@@ -233,9 +233,9 @@ fn read_checked(path: &Path, private: bool) -> Result<Option<Vec<u8>>, Result<St
     let file = match std::fs::OpenOptions::new().read(true).custom_flags(flags).open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(Ok(format!("Couldn’t read Token Manager’s accounts: {e}"))),
+        Err(e) => return Err(Ok(format!(/* words */ "Couldn’t read Token Manager’s accounts: {e}"))),
     };
-    let meta = file.metadata().map_err(|e| Ok(format!("Couldn’t read Token Manager’s accounts: {e}")))?;
+    let meta = file.metadata().map_err(|e| Ok(format!(/* words */ "Couldn’t read Token Manager’s accounts: {e}")))?;
     // Check the open file. A rename after a pathname check could swap it.
     // SAFETY: geteuid takes no arguments and has no preconditions.
     if private && (meta.mode() & 0o077 != 0 || meta.uid() != unsafe { libc::geteuid() }) {
@@ -252,7 +252,7 @@ fn read_checked(path: &Path, private: bool) -> Result<Option<Vec<u8>>, Result<St
         return Err(too_big());
     }
     let mut b = Vec::new();
-    file.take(MOST + 1).read_to_end(&mut b).map_err(|e| Ok(format!("Couldn’t read Token Manager’s accounts: {e}")))?;
+    file.take(MOST + 1).read_to_end(&mut b).map_err(|e| Ok(format!(/* words */ "Couldn’t read Token Manager’s accounts: {e}")))?;
     if b.len() as u64 > MOST {
         return Err(too_big());
     }
@@ -348,7 +348,7 @@ pub fn new_uuid() -> String {
 /// The key: from the key `file` ([`keyfile`]) or the login keyring; made
 /// (and kept) when there is none and nothing sealed yet.
 fn key(file: Option<PathBuf>, sealed_exists: bool) -> Result<Zeroizing<[u8; 32]>, String> {
-    let missing = || "Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.".to_owned();
+    let missing = || /* words */ "Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.".to_owned();
     let mut bytes = match file {
         Some(file) => match read_key(&file) {
             Ok(b) => b,
@@ -374,7 +374,7 @@ fn key(file: Option<PathBuf>, sealed_exists: bool) -> Result<Zeroizing<[u8; 32]>
             Err(e) => return Err(format!("Couldn’t reach the login keyring: {e}")),
         },
     };
-    let key: [u8; 32] = bytes.as_slice().try_into().map_err(|_| "Token Manager’s key is damaged.".to_owned())?;
+    let key: [u8; 32] = bytes.as_slice().try_into().map_err(|_| /* words */ "Token Manager’s key is damaged.".to_owned())?;
     bytes.zeroize();
     Ok(Zeroizing::new(key))
 }
@@ -451,7 +451,7 @@ fn open(key: &[u8; 32], bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
 }
 
 fn open_as(magic: &[u8; 4], key: &[u8; 32], bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
-    let damaged = || "Token Manager’s file is damaged.".to_owned();
+    let damaged = || /* words */ "Token Manager’s file is damaged.".to_owned();
     if bytes.len() < 5 + 24 || &bytes[..4] != magic || bytes[4] != FORMAT {
         return Err(damaged());
     }
@@ -460,7 +460,7 @@ fn open_as(magic: &[u8; 4], key: &[u8; 32], bytes: &[u8]) -> Result<Zeroizing<Ve
     XChaCha20Poly1305::new(key.into())
         .decrypt(&XNonce::try_from(nonce).map_err(|_| damaged())?, Payload { msg: sealed, aad: header })
         .map(Zeroizing::new)
-        .map_err(|_| "Token Manager’s file can’t be opened with its key.".to_owned())
+        .map_err(|_| /* words */ "Token Manager’s file can’t be opened with its key.".to_owned())
 }
 
 /// The sealed store, with its key (opened once).
@@ -581,14 +581,14 @@ impl Store {
         }
         match later {
             None => match std::fs::remove_file(self.later_path()) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("Couldn’t save Token Manager’s accounts: {e}")),
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!(/* words */ "Couldn’t save Token Manager’s accounts: {e}")),
                 _ => {}
             },
-            Some(sealed) => write_private(&self.later_path(), &sealed).map_err(|e| format!("Couldn’t save Token Manager’s accounts: {e}"))?,
+            Some(sealed) => write_private(&self.later_path(), &sealed).map_err(|e| format!(/* words */ "Couldn’t save Token Manager’s accounts: {e}"))?,
         }
-        write_private(&self.path, &base).map_err(|e| format!("Couldn’t save Token Manager’s accounts: {e}"))?;
+        write_private(&self.path, &base).map_err(|e| format!(/* words */ "Couldn’t save Token Manager’s accounts: {e}"))?;
         let dir = self.path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-        std::fs::File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!("Couldn’t sync Token Manager’s folder: {e}"))?;
+        std::fs::File::open(dir).and_then(|d| d.sync_all()).map_err(|e| format!(/* words */ "Couldn’t sync Token Manager’s folder: {e}"))?;
         Ok(())
     }
 
@@ -607,7 +607,7 @@ impl Store {
     fn read_base(&self) -> Result<Saved, String> {
         let Some(bytes) = read_file(&self.path).map_err(|e| e.unwrap_or_else(|e| e))? else { return Ok(Saved::default()) };
         let plain = open(&self.key, &bytes)?;
-        serde_json::from_slice(&plain).map_err(|_| "Token Manager’s file is damaged.".to_owned())
+        serde_json::from_slice(&plain).map_err(|_| /* words */ "Token Manager’s file is damaged.".to_owned())
     }
 
     /// The sidecar beside the vault ([`LATER`]).
@@ -637,7 +637,7 @@ impl Store {
     fn read_later(&self) -> Result<Later, Result<String, String>> {
         let Some(bytes) = read_file(&self.later_path())? else { return Ok(Later::default()) };
         let plain = open_as(LATER_MAGIC, &self.key, &bytes).map_err(Err)?;
-        serde_json::from_slice(&plain).map_err(|_| Err("Token Manager’s file is damaged.".to_owned()))
+        serde_json::from_slice(&plain).map_err(|_| Err(/* words */ "Token Manager’s file is damaged.".to_owned()))
     }
 
     /// Account `id`'s sign-in `renewed` (from `prior`, of the sign-in made

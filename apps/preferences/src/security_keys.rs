@@ -234,7 +234,7 @@ fn set_up(sh: &Arc<Mutex<Shared>>, proxy: &olo_kit::Proxy, me: &str, device: &De
                 Err(e) => s.error = Some(olo_kit::tr!("The key couldn’t be kept ({}).", e)),
             }
         }
-        Err(olo_fido::Error::Cancelled) => tracing::info!("setting a security key up: cancelled"),
+        Err(olo_fido::Error::Cancelled) => tracing::info!("setting a security key up: canceled"),
         Err(e) => {
             tracing::warn!(error = ?e, "setting a security key up failed");
             s.error = Some(olo_kit::tr!("{} Choose Set Up… to try again.", e));

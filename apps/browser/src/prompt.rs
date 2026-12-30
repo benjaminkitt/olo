@@ -258,7 +258,7 @@ impl Browser {
             SightEvent::Hidden(_) if !prompt.shown => {}
             SightEvent::Hidden(_) | SightEvent::Lost(_) | SightEvent::Ended(_) | SightEvent::Shown { local: false, .. } => {
                 self.dismiss_prompt(cx);
-                self.status = tr("Browser cancelled the request because the window was not visible.").into();
+                self.status = tr("Browser canceled the request because the window was not visible.").into();
                 cx.invalidate();
             }
             _ => {}

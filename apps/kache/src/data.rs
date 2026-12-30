@@ -179,7 +179,7 @@ pub fn causes(events: &mut [Event]) {
                 (Some(r), ..) if r != "other" => match r {
                     "unsupported" => olo_kit::en!("not supported by kache"),
                     "not-a-compile" => olo_kit::en!("not a compile"),
-                    _ => olo_kit::en!("kache's own reason"),
+                    _ => olo_kit::en!("kache’s own reason"),
                 },
                 _ if e.keys.is_empty() => olo_kit::en!("not recorded"),
                 (_, Some(j), _) => changed(&events[j].keys, &e.keys),
@@ -461,14 +461,14 @@ impl Live {
 
 /// A line of JSON to the daemon's socket, its line back.
 fn ask(socket: &std::path::Path, request: &Value, timeout: Duration) -> Result<Value, String> {
-    let s = std::os::unix::net::UnixStream::connect(socket).map_err(|e| olo_kit::tr!("kache's daemon isn't answering ({})", e))?;
+    let s = std::os::unix::net::UnixStream::connect(socket).map_err(|e| olo_kit::tr!("kache’s daemon isn’t answering ({})", e))?;
     let _ = s.set_read_timeout(Some(timeout));
     let _ = s.set_write_timeout(Some(timeout));
     let mut w = &s;
     w.write_all(format!("{request}\n").as_bytes()).map_err(|e| e.to_string())?;
     let mut line = String::new();
-    std::io::BufReader::new(&s).read_line(&mut line).map_err(|e| olo_kit::tr!("kache's daemon didn't answer ({})", e))?;
-    let v: Value = serde_json::from_str(&line).map_err(|e| olo_kit::tr!("kache's daemon answered something unreadable ({})", e))?;
+    std::io::BufReader::new(&s).read_line(&mut line).map_err(|e| olo_kit::tr!("kache’s daemon didn’t answer ({})", e))?;
+    let v: Value = serde_json::from_str(&line).map_err(|e| olo_kit::tr!("kache’s daemon answered something unreadable ({})", e))?;
     if v["ok"].as_bool() == Some(false) {
         return Err(v["error"].as_str().unwrap_or("kache's daemon refused").to_owned());
     }
@@ -703,7 +703,7 @@ pub fn service(method: &str) -> Result<UserUnit, String> {
     if demo() {
         return Ok(made_up(now_ms()).unit.unwrap_or_default());
     }
-    olo_system::systemd::user_job(UNIT, method).map_err(|e| olo_kit::tr!("kache's service: {}", e))
+    olo_system::systemd::user_job(UNIT, method).map_err(|e| olo_kit::tr!("kache’s service: {}", e))
 }
 
 /// A setting of kache's, as shown and edited (its `[cache]` key).
@@ -917,7 +917,7 @@ pub fn save_settings(values: &[Option<String>]) -> Result<(), String> {
 
 /// `values` set in config `text`: the new text.
 pub fn set_in(text: &str, values: &[Option<String>]) -> Result<String, String> {
-    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| olo_kit::tr!("kache's settings file can't be read: {}", e))?;
+    let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| olo_kit::tr!("kache’s settings file can’t be read: {}", e))?;
     if !doc.contains_key("cache") {
         doc["cache"] = toml_edit::table();
     }
@@ -927,19 +927,21 @@ pub fn set_in(text: &str, values: &[Option<String>]) -> Result<String, String> {
             cache.remove(s.key);
             continue;
         };
-        let name = s.label.trim_end_matches(':');
-        let name = if name.is_empty() { s.about } else { name };
+        let field = || {
+            let label = if s.label.is_empty() { s.about } else { s.label };
+            olo_kit::words::label_name(olo_kit::words::tr(label))
+        };
         cache[s.key] = match s.kind {
-            Kind::Number => toml_edit::value(v.parse::<i64>().map_err(|_| olo_kit::tr!("{}: a whole number, please", name))?),
+            Kind::Number => toml_edit::value(v.parse::<i64>().map_err(|_| olo_kit::tr!("{}: a whole number, please", field()))?),
             Kind::Switch => toml_edit::value(v == "true"),
             Kind::IndexModeOff => match v.to_ascii_lowercase().as_str() {
                 "off" | "auto" | "conservative" => toml_edit::value(v.to_ascii_lowercase()),
-                _ => return Err(olo_kit::tr!("{}: expected auto, conservative, or off", name)),
+                _ => return Err(olo_kit::tr!("{}: expected auto, conservative, or off", field())),
             },
             Kind::Size => {
                 let v = v.replace(olo_kit::style::decimal_mark(), ".");
                 if !size_reads(&v) {
-                    return Err(olo_kit::tr!("{}: a size such as 95GiB, please", name));
+                    return Err(olo_kit::tr!("{}: a size such as 95GiB, please", field()));
                 }
                 toml_edit::value(v)
             }
@@ -964,23 +966,24 @@ fn size_reads(v: &str) -> bool {
 
 /// Bytes as people read them ("688 GB").
 pub fn bytes(n: u64) -> String {
+    use olo_kit::files::SizeUnit;
     let b = n as f64;
     let (v, unit) = match b {
-        b if b >= 1e12 => (b / 1e12, "TB"),
-        b if b >= 1e9 => (b / 1e9, "GB"),
-        b if b >= 1e6 => (b / 1e6, "MB"),
-        b if b >= 1e3 => (b / 1e3, "KB"),
+        b if b >= 1e12 => (b / 1e12, SizeUnit::Terabyte),
+        b if b >= 1e9 => (b / 1e9, SizeUnit::Gigabyte),
+        b if b >= 1e6 => (b / 1e6, SizeUnit::Megabyte),
+        b if b >= 1e3 => (b / 1e3, SizeUnit::Kilobyte),
         _ => return olo_kit::files::byte_count(n),
     };
-    format!("{} {unit}", olo_kit::style::fixed(v, usize::from(v < 100.0)))
+    unit.format(v, usize::from(v < 100.0))
 }
 
 /// A span as people say it: "3.2 s", "4 min", "2 h 10 min".
 pub fn span(ms: u64) -> String {
     match ms {
-        0..1000 => format!("{ms} ms"),
-        1000..60_000 => format!("{} s", olo_kit::style::decimal(ms as f64 / 1000.0)),
-        60_000..3_600_000 => format!("{} min", ms / 60_000),
+        0..1000 => olo_kit::tr!("{} ms", ms),
+        1000..60_000 => olo_kit::tr!("{} s", olo_kit::style::decimal(ms as f64 / 1000.0)),
+        60_000..3_600_000 => olo_kit::tr!("{} min", ms / 60_000),
         _ => olo_kit::tr!("{} h {} min", olo_kit::style::integer(ms / 3_600_000), ms % 3_600_000 / 60_000),
     }
 }
@@ -1203,6 +1206,25 @@ mod tests {
         assert!(set_in(text, &values).unwrap_err().contains("Slots per test"));
     }
 
+    /// A custom value can come from a hand-edited file. The error should
+    /// name the field as it appears in Settings and leave the file alone.
+    #[test]
+    fn a_bad_setting_names_the_field_in_the_windows_language() {
+        let scratch = crate::test_dir::new("kache-labels-");
+        let path = scratch.path().join("config.toml");
+        crate::test_language::in_locale("fr", "UTC", &[("OLO_KACHE_CONFIG", path.to_str().unwrap())], || {
+            let path = config_path();
+            for (language, key, label) in [("fr", "local_max_size", "Espace maximal\u{202f}:"), ("zh-Hans", "scheduler_test_slots", "每次测试的槽位：")] {
+                olo_kit::words::set(language);
+                let original = format!("[cache]\n{key} = \"lots\"\n");
+                std::fs::write(&path, &original).unwrap();
+                let error = save_settings(&settings()).unwrap_err();
+                assert!(error.starts_with(label), "{language}: {error}");
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+            }
+        });
+    }
+
     /// The live log read as it grows; read again when rotated.
     #[test]
     fn the_live_log_is_read_as_it_grows() {
@@ -1352,6 +1374,10 @@ mod tests {
             assert_eq!(span(3200), "3,2 s");
             assert_eq!(bytes(1_500_000), "1,5 MB");
             assert_eq!(bytes(0), "0 Byte");
+            olo_kit::words::set("ru");
+            assert_eq!(span(450), "450 мс");
+            assert_eq!(span(3200), "3,2 с");
+            assert_eq!(bytes(1_500_000), "1,5 МБ");
         });
     }
 

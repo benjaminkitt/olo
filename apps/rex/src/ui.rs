@@ -1362,10 +1362,19 @@ pub fn focus_block_from_cli(host_key: String, session_id: String, block_id: Stri
     show_target(Target::Pane(BlockKey { host_key, session_id, block_id }), None);
 }
 
-pub fn focus_session_from_cli(host_key: String, session_id: String) {
+pub enum LaunchTarget {
+    Opening,
+    Existing,
+}
+
+pub fn select_session_from_cli(host_key: String, session_id: String, target: LaunchTarget) {
     if let Some(w) = workspace() {
         w.messenger().send(WinMsg::SelectSession(host_key, session_id));
-        w.messenger().send(WinMsg::Raise);
+        // A new workspace opens in front already. A second activation
+        // can hide the host key question that opened alongside it.
+        if matches!(target, LaunchTarget::Existing) {
+            w.messenger().send(WinMsg::Raise);
+        }
     }
 }
 
@@ -5218,9 +5227,6 @@ impl RexWindow {
         }
         let viewport = cx.viewport_size();
         self.observe_window_state(cx);
-        // (What its panes view may take its terminals by, as it is now.)
-        self.terminals_shown.set(self.shows_terminals(f32::from(viewport.width)));
-        let active = self.window_active && self.terminals_shown.get() && !self.find_open;
         let scale = cx.scale_factor();
         let surface = cx.surface_id();
         let hub = the_hub().clone();
@@ -5282,8 +5288,19 @@ impl RexWindow {
         self.present_pinned_tab(sess_info.as_ref());
         let elsewhere = sess_info.as_ref().and_then(|(_, session)| self.elsewhere(session));
         self.presentation.ghost = elsewhere.is_some();
-        if self.presentation.ghost {
-            self.terminals_shown.set(false);
+        // A prompt can cover the terminal through activation and every
+        // resize. Take the visible tab once when it comes back into view.
+        let visible = !self.presentation.ghost && self.shows_terminals(f32::from(viewport.width));
+        let was_visible = self.terminals_shown.replace(visible);
+        let active = self.window_active && visible && !self.find_open;
+        if visible
+            && !was_visible
+            && self.window_active
+            && self.role == WinRole::Workspace
+            && self.presentation.pinned.is_none()
+            && let Some((host, session)) = &sess_info
+        {
+            hub.take_tab_in_front(host, &session.session_id);
         }
         if crate::alternate::profile().is_some() {
             let selected = sess_info.as_ref().filter(|_| !self.presentation.ghost && self.active_screen.is_none());
@@ -6828,7 +6845,13 @@ impl RexWindow {
                             let menu_row = ChildMenuRow::from(child);
                             let viewing_child_tr = matches!(&active_view, Some(crate::activity_watch::ViewTarget::PaneTranscript { bk, .. }) if bk == &child.bk);
                             let sub_selected = !child.ancestor_only && (shown.as_ref() == Some(&child.bk) || active_in_folded_child);
-                            let sub_menu_key = ActivityTarget::Child { host: *instance, pane: child.bk.clone(), record: child.row.entry.id.clone(), window: child.row.entry.window_id.clone() };
+                            let sub_menu_key = ActivityTarget::Child {
+                                host: *instance,
+                                pane: child.bk.clone(),
+                                record: child.row.entry.id.clone(),
+                                window: child.row.entry.window_id.clone(),
+                                command: child.command,
+                            };
                             let sub_menu_target = on_menu_row(&sub_menu_key);
                             let tip_key = format!("rex-sub-{}", child.row.entry.id);
                             let mut tip_text = format!("{} ({}) — Click to open terminal", child_title, child.harness.clone().unwrap_or_else(|| child.row.entry.what()));
@@ -9089,16 +9112,8 @@ fn render_single_pane(
                 // buttons, small actions beside what they act on. They
                 // were bevelled wells drawn here, which read as fields
                 // to type in.)
-                // (Quieter in a pane without the keyboard, as its title and
-                // marks are: the link's blue was the loudest thing there. In
-                // a dark look less so: faded on the dark head it went a
-                // medium-dark blue, the Neon look's R1 #9.)
-                let quiet_link = if theme::palette().mode == olo_theme::ThemeMode::Dark { 0.9 } else { 0.7 };
-                bar = bar.child(
-                    div()
-                        .opacity(if focused { 1.0 } else { quiet_link })
-                        .child(widgets::LinkButton::new(pp).beside(style::PLAIN_SIZE).id(format!("rex-ports-{}", bk.block_id)).on_click(move |_, _| olo_kit::app_menu::open_settings("rex/ports"))),
-                );
+                // The port stays clickable when another pane has the keyboard.
+                bar = bar.child(widgets::LinkButton::new(pp).beside(style::PLAIN_SIZE).id(format!("rex-ports-{}", bk.block_id)).on_click(move |_, _| olo_kit::app_menu::open_settings("rex/ports")));
             }
             if let Some(zp) = zoom_pill {
                 let z = bk_zoom.clone();
@@ -10925,7 +10940,7 @@ fn agent_row_word(act: AgentActivity, folded_urgent: Option<&(String, u8)>) -> O
 #[derive(Clone, PartialEq, Eq)]
 enum ActivityTarget {
     Pane { host: u64, pane: BlockKey },
-    Child { host: u64, pane: BlockKey, record: String, window: String },
+    Child { host: u64, pane: BlockKey, record: String, window: String, command: bool },
     Screen { host: u64, id: olo_screen_pane::ScreenId, started: Option<u64>, launch: Option<olo_screen_pane::screens::LaunchIdentity> },
 }
 
@@ -11152,7 +11167,8 @@ pub(crate) struct ChildMenuRow {
     pub(crate) bk: BlockKey,
     pub(crate) window_id: String,
     pub(crate) title: String,
-    pub(crate) help: crate::agent::Help,
+    /// A shell command has no agent transcript, reference or approval settings.
+    pub(crate) help: Option<crate::agent::Help>,
     pub(crate) minds: bool,
     /// A tab its agent made itself (`NativeSubagent::tab`): no child to
     /// stop, a tab to close.
@@ -11166,7 +11182,7 @@ impl From<&NativeChildItem> for ChildMenuRow {
             bk: child.bk.clone(),
             window_id: child.row.entry.window_id.clone(),
             title: activity_child_title(&child.row.entry),
-            help: child.help.clone(),
+            help: (!child.command).then(|| child.help.clone()),
             minds: child.row.entry.is_shared_minder(),
             tab: child.row.entry.tab,
             close_pin: child.close_pin.clone(),
@@ -11223,7 +11239,16 @@ pub(crate) fn activity_child_menu(hub: &RexHub, child: &ChildMenuRow, viewing_tr
     // under it moves to its parent, as the agents service has it.)
     let can_stop_tree = !child.tab && if minds { child_has_agents } else { has_sub_kids };
     let stands = child.close_pin.as_ref().is_some_and(|pin| hub.child_tab_close_pin_stands(&child.bk.host_key, pin));
-    let mut menu = agent_row_menu("sub", viewing_transcript, &child.help, tracker, fold)
+    let menu = if let Some(help) = &child.help {
+        agent_row_menu("sub", viewing_transcript, help, tracker, fold)
+    } else {
+        let mut menu = Menu::new("").item("Show Terminal", "sub.terminal").item(olo_kit_base::tracker::LABEL, "sub.open_in_tracker").enabled(tracker);
+        if let Some(fold) = fold {
+            menu = menu.item(fold, "sub.toggle_fold");
+        }
+        menu
+    };
+    let mut menu = menu
         .separator()
         .item(
             if child.tab {
@@ -12390,10 +12415,10 @@ mod activity_tests {
             session.windows.push(child);
         }
         let follow = desk.hub.test_agent_follower("work");
-        let show = |id: &str, title: &str| {
+        let show = |id: &str, title: &str, cli: &str| {
             let frame = json!({"t":"snapshot","proto":1,"cursor":1,"agents":[{
                 "id":id, "host_key":"", "session_id":"S", "window_id":"child", "block_id":"nested",
-                "parent_window_id":"W", "parent_block_id":"B", "title":title, "cli":"command",
+                "parent_window_id":"W", "parent_block_id":"B", "title":title, "cli":cli,
                 "model":"", "effort":"", "state":"working"
             }]});
             follow(Some(&frame.to_string()));
@@ -12407,15 +12432,38 @@ mod activity_tests {
             drawn(&desk.window, |_| ());
         };
         let open = || drawn(&desk.window, |cx| menu::shown(cx).is_some());
-        show("review-1", "Review");
-        let at = drawn(&desk.window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "ListItem" && n.name.as_ref().is_some_and(|name| name.as_ref() == "Review")).unwrap().bounds.center());
-        for down in [true, false] {
-            drawn(&desk.window, move |cx| cx.headless_button(at, MouseButton::Right, down)).recv_timeout(Duration::from_secs(3)).unwrap();
-        }
+        let check_menu = |agent| {
+            let at = drawn(&desk.window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "ListItem" && n.name.as_ref().is_some_and(|name| name.as_ref() == "Review")).unwrap().bounds.center());
+            for down in [true, false] {
+                drawn(&desk.window, move |cx| cx.headless_button(at, MouseButton::Right, down)).recv_timeout(Duration::from_secs(3)).unwrap();
+            }
+            let choices = drawn(&desk.window, |cx| {
+                menu::shown(cx)
+                    .unwrap()
+                    .items
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        menu::MenuItem::Action(a) => Some(a.command.to_string()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            });
+            for command in ["sub.terminal", "sub.open_in_tracker", "sub.stop", "sub.force_stop"] {
+                assert!(choices.iter().any(|c| c == command), "{choices:?}");
+            }
+            for command in ["sub.transcript", "sub.copy_ref", "sub.keep_going", "sub.auto_approve"] {
+                assert_eq!(choices.iter().any(|c| c == command), agent, "{command} in {choices:?}");
+            }
+        };
+        show("agent", "Review", "codex");
+        check_menu(true);
+        show("review-1", "Review", "command");
+        assert!(!open(), "a command inherited an agent's menu");
+        check_menu(false);
         assert!(open());
-        show("review-1", "Revised");
+        show("review-1", "Revised", "command");
         assert!(open(), "a title change keeps the row");
-        show("review-2", "Revised");
+        show("review-2", "Revised", "command");
         assert!(!open(), "a new record with the same tab and title inherited the old menu");
 
         // The leading edge of the icon belongs to the pane. Only its
@@ -12434,6 +12482,14 @@ mod activity_tests {
         assert_eq!(drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.active_host.clone()).unwrap()), "work");
         click(arrow.center());
         assert!(!child_visible(), "the disclosure arrow should still fold the row");
+        let filter = |action: &'static str| {
+            drawn(&desk.window, move |cx| cx.update_main_view(|v: &mut RexWindow, cx| v.local_action(action, cx)).unwrap());
+            drawn(&desk.window, |_| ());
+        };
+        filter("activity.filter.query:Revised");
+        assert!(child_visible(), "search hid a match under its folded parent");
+        filter("activity.filter.clear");
+        assert!(!child_visible(), "clearing search lost the original fold");
     }
 
     #[test]
@@ -13243,17 +13299,14 @@ fn parse_candidate_local_path(token: &str, home: Option<&std::path::Path>) -> Op
     if raw.is_empty() || raw.starts_with(olo_kit_base::tracker::REX_SCHEME) {
         return None;
     }
-    if let Some(rest) = raw.strip_prefix("file://") {
-        let path_part = rest.strip_prefix("localhost").unwrap_or(rest);
-        if path_part.starts_with('/') {
-            let p = olo_kit_base::tracker::RexPath::parse(&format!("rex://local{path_part}"))?.local_path()?;
-            return Some((p, true));
-        }
-        return None;
+    if raw.starts_with("file://") {
+        // In a file URI /~ names a folder at the root. A Rex URI reserves it for home.
+        let (host, path) = crate::links::parse_file_url(raw)?;
+        return matches!(host, "" | "localhost").then(|| (PathBuf::from(path), true));
     }
     if let Some(rest) = raw.strip_prefix("~/") {
         let h = home?;
-        return Some((h.join(rest), true));
+        return Some((h.join(rest.trim_start_matches('/')), true));
     }
     if raw.starts_with('/') {
         let p = PathBuf::from(raw);
@@ -13295,9 +13348,10 @@ pub(crate) fn rewrite_local_paths_for_remote(text: &str, home: Option<&std::path
         let unquoted = ['"', '\''].iter().find_map(|q| trimmed.strip_prefix(*q).and_then(|s| s.strip_suffix(*q))).unwrap_or(trimmed);
         if let Some((cand, _under_home)) = parse_candidate_local_path(unquoted, home)
             && !is_bare_system_dir(&cand)
+            && let Some(local) = olo_kit_base::tracker::RexPath::local(&cand)
             && exists(&cand)
         {
-            line_rewrites.push(Some(olo_kit_base::tracker::RexPath::local(&cand).to_uri()));
+            line_rewrites.push(Some(local.to_uri()));
         } else {
             all_lines_paths = false;
             break;
@@ -13345,7 +13399,8 @@ pub(crate) fn rewrite_local_paths_for_remote(text: &str, home: Option<&std::path
         let (core, trail_punct) = if let Some((cand, explicit)) = parse_candidate_local_path(inner, home)
             && exists(&cand)
         {
-            return (!is_bare_system_dir(&cand)).then(|| (format!("{lead_q}{}{trail_q}", olo_kit_base::tracker::RexPath::local(&cand).to_uri()), explicit));
+            let local = olo_kit_base::tracker::RexPath::local(&cand)?;
+            return (!is_bare_system_dir(&cand)).then(|| (format!("{lead_q}{}{trail_q}", local.to_uri()), explicit));
         } else {
             let trimmed = inner.trim_end_matches([',', ';', ')', ']', '.']);
             (trimmed, &inner[trimmed.len()..])
@@ -13355,7 +13410,8 @@ pub(crate) fn rewrite_local_paths_for_remote(text: &str, home: Option<&std::path
             && !is_bare_system_dir(&cand)
             && exists(&cand)
         {
-            return Some((format!("{lead_q}{}{trail_punct}{trail_q}", olo_kit_base::tracker::RexPath::local(&cand).to_uri()), explicit));
+            let local = olo_kit_base::tracker::RexPath::local(&cand)?;
+            return Some((format!("{lead_q}{}{trail_punct}{trail_q}", local.to_uri()), explicit));
         }
         None
     };
@@ -13440,6 +13496,20 @@ mod paste_tests {
             assert_eq!(meta.mode() & 0o077, 0);
             assert_eq!(std::fs::read(path).unwrap(), bytes);
         }
+    }
+
+    #[test]
+    fn a_paste_never_turns_a_literal_root_folder_or_raw_home_into_another_local_file() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::path::Path;
+        let home = Path::new(std::ffi::OsStr::from_bytes(b"/home/dev\xff"));
+        for text in ["file:///~/notes", "/~/notes", "~/notes", "see ~/notes"] {
+            assert_eq!(rewrite_local_paths_for_remote(text, Some(home), |_| true), text);
+        }
+        let local = rewrite_local_paths_for_remote("file:///home/dev/desk/../note%20", None, |_| true);
+        assert_eq!(local, "rex://local/home/dev/desk/../note%20");
+        let doubled = rewrite_local_paths_for_remote("~//notes", Some(Path::new("/home/dev")), |_| true);
+        assert_eq!(doubled, "rex://local/home/dev/notes");
     }
 
     #[test]

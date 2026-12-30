@@ -414,7 +414,7 @@ pub const APP_KEYS: &[AppKey] = &[
     k("disk-usage.up", DISK_USAGE, "up", "Up a level", &["Cmd+Up"], &["Alt+Up"], &["Alt+Up"]),
     k("drive-setup.eject", Some("olo.drive-setup"), "eject", "Eject", &["Cmd+E"], &["Ctrl+E"], &["Alt+E"]),
     k("doctor.check", DOCTOR, "check", "Check Again", &["Cmd+R"], &["F5"], &["Alt+R"]),
-    k("doctor.fix-all", DOCTOR, "fix-all", "Fix and apply what's checked", &["Shift+Cmd+F"], &["Ctrl+Shift+F"], &["Shift+Alt+F"]),
+    k("doctor.fix-all", DOCTOR, "fix-all", "Fix and apply what’s checked", &["Shift+Cmd+F"], &["Ctrl+Shift+F"], &["Shift+Alt+F"]),
     k("doctor.choose-all", DOCTOR, "choose-all", "Check everything", &["Cmd+A"], &["Ctrl+A"], &["Alt+A"]),
     k("speedtest.start", SPEEDTEST, "start", "Start Test", &["Cmd+R"], &["F5"], &["Alt+R"]),
     k("speedtest.stop", SPEEDTEST, "stop", "Stop", &["Cmd+Period"], &["Ctrl+Period"], &["Alt+Period"]),
@@ -432,14 +432,14 @@ pub const APP_KEYS: &[AppKey] = &[
     k("todo.board", TODO, "layout:board", "As a board", &["Cmd+B"], &["Ctrl+B"], &["Alt+B"]),
     k("todo.list", TODO, "layout:list", "As a list", &["Cmd+L"], &["Ctrl+L"], &["Alt+L"]),
     k("todo.details", TODO, "details", "Hide or show the details", &["Cmd+I"], &["Ctrl+I"], &["Alt+I"]),
-    k("todo.paste-attachment", TODO, "paste-attachment", "Attach what's on the clipboard", &["Shift+Cmd+V"], &["Ctrl+Shift+V"], &["Alt+Shift+V"]),
+    k("todo.paste-attachment", TODO, "paste-attachment", "Attach what’s on the clipboard", &["Shift+Cmd+V"], &["Ctrl+Shift+V"], &["Alt+Shift+V"]),
     // Phone (its menus' keys were its own alone: not in Preferences, nor
     // on the shortcuts sheet, and the kit said so in the log at each
     // start).
     k("phone.new-message", PHONE, "new-message", "New message", &["Cmd+N"], &["Ctrl+N"], &["Alt+N"]),
     k("phone.messages", PHONE, "tab:messages", "Messages", &["Cmd+1"], &["Ctrl+1"], &["Alt+1"]),
     k("phone.contacts", PHONE, "tab:contacts", "Contacts", &["Cmd+2"], &["Ctrl+2"], &["Alt+2"]),
-    k("phone.music", PHONE, "music:toggle", "Play or pause the phone's music", &["Cmd+P"], &["Ctrl+P"], &["Alt+P"]),
+    k("phone.music", PHONE, "music:toggle", "Play or pause the phone’s music", &["Cmd+P"], &["Ctrl+P"], &["Alt+P"]),
     // The others whose menus had keys of their own alone (found by the
     // window review, which now reports any: `app_menu::review`).
     k("calendar.new-event", CALENDAR, "new-event", "New event", &["Cmd+N"], &["Ctrl+N"], &["Alt+N"]),
@@ -712,7 +712,7 @@ pub const APP_KEYS: &[AppKey] = &[
     k("notifications.view-cards", NOTIFICATIONS, "view-cards", "Cards", &["Cmd+3"], &["Ctrl+3"], &["Alt+3"]),
     k("notifications.view-conversations", NOTIFICATIONS, "view-conversations", "Conversations", &["Cmd+4"], &["Ctrl+4"], &["Alt+4"]),
     k("notifications.archived", NOTIFICATIONS, "archived", "Cleared", &["Cmd+5"], &["Ctrl+5"], &["Alt+5"]),
-    k("palette.alternate", PALETTE, "alternate", "Do the result's other action", &["Cmd+Return"], &["Ctrl+Return"], &["Alt+Return"]),
+    k("palette.alternate", PALETTE, "alternate", "Do the result’s other action", &["Cmd+Return"], &["Ctrl+Return"], &["Alt+Return"]),
     // Telegram: Telegram Desktop's where it has them.
     k("telegram.contacts", TELEGRAM, "contacts", "Contacts", &["Cmd+K"], &["Ctrl+K"], &["Alt+K"]),
     k("telegram.attach", TELEGRAM, "attach", "Attach Files", &["Cmd+O"], &["Ctrl+O"], &["Alt+O"]),

@@ -18,15 +18,20 @@ use std::{
     },
 };
 
+const CODEX_HOME: &str = /* words */ "Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.";
+const CODEX_LINKS: &str = /* words */ "Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.";
+const CODEX_SETTINGS: &str = /* words */ "Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.";
+const CODEX_RULES: &str = /* words */ "Check the skills.config list in the Codex settings and startup options.";
+
 /// Makes folder `path` where nothing is there, and says whether it did.
 fn private_folder(path: &Path) -> Result<bool> {
     match fs::create_dir(path) {
         Ok(()) => return Ok(true),
-        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(unreadable()),
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(error(CODEX_LINKS)),
         Err(_) => {}
     }
     if !fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
-        return Err(unreadable());
+        return Err(error(CODEX_LINKS));
     }
     Ok(false)
 }
@@ -323,7 +328,7 @@ fn agy(rules: Option<&Path>, run: &Path, rows: &[Installed], state: &Path, argv:
 
 fn keep_rules(table: &toml::Table, rules: &mut Vec<toml::Value>) -> Result<()> {
     if let Some(entries) = table.get("skills").and_then(|v| v.get("config")) {
-        rules.extend_from_slice(entries.as_array().ok_or_else(conflict)?);
+        rules.extend_from_slice(entries.as_array().ok_or_else(|| error(CODEX_RULES))?);
     }
     Ok(())
 }
@@ -365,18 +370,19 @@ fn codex(engine: &ArmadaEngine, home: &Path, found: io::Result<InHome>, revision
     let state = &engine.state_dir;
     let registry = &engine.integrations.files;
     let dir = home.join(CODEX_SKILLS);
-    let found = found.map_err(|_| unreadable())?;
+    let links_failed = |_| error(CODEX_LINKS);
+    let found = found.map_err(links_failed)?;
     if rows.is_empty() && found.skills.is_none() {
         return Ok(Some(vec![]));
     }
-    if home.starts_with(cwd) || !home.is_absolute() || found.repository.map_err(|_| unreadable())? {
-        return Err(conflict());
+    if home.starts_with(cwd) || !home.is_absolute() || found.repository.map_err(links_failed)? {
+        return Err(error(CODEX_HOME));
     }
     // (With none to link, nothing is made, and old links are cleared from the home the start
     // found, by what it found there, whatever has its name by now.)
     let skills = if selected.is_empty() {
         if found.linked {
-            return Err(unreadable());
+            return Err(error(CODEX_LINKS));
         }
         found.skills
     } else {
@@ -384,18 +390,18 @@ fn codex(engine: &ArmadaEngine, home: &Path, found: io::Result<InHome>, revision
         // lookup. A link counts even when its target is missing.
         match fs::symlink_metadata(home.join(".git")) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => return Err(unreadable()),
-            Ok(_) => return Err(conflict()),
+            Err(_) => return Err(error(CODEX_LINKS)),
+            Ok(_) => return Err(error(CODEX_HOME)),
         }
-        fs::create_dir_all(home).map_err(|_| unreadable())?;
+        fs::create_dir_all(home).map_err(links_failed)?;
         private_folder(&home.join("skills"))?;
         if private_folder(&dir)? {
             registry.lock().unwrap().folders += 1;
         }
-        Some(fs::File::open(&dir).map_err(|_| unreadable())?.into())
+        Some(fs::File::open(&dir).map_err(links_failed)?.into())
     };
     let gate = if let Some(fd) = &skills {
-        let folder = id(&fs::metadata(by_fd(fd)).map_err(|_| unreadable())?);
+        let folder = id(&fs::metadata(by_fd(fd)).map_err(links_failed)?);
         Some(registry.lock().unwrap().linking(folder))
     } else {
         None
@@ -408,30 +414,30 @@ fn codex(engine: &ArmadaEngine, home: &Path, found: io::Result<InHome>, revision
     // Use one link so an exclusion never hides the selected copy.
     let link = |r: &Installed| dir.join(format!("{}-{}", r.name, r.revision));
     let known = rows.iter().map(|r| (link(r), object(state, r))).collect::<BTreeMap<_, _>>();
-    let links = skills.as_ref().map(|skills| skill_entries(&by_fd(skills))).transpose().map_err(|_| unreadable())?;
+    let links = skills.as_ref().map(|skills| skill_entries(&by_fd(skills))).transpose().map_err(links_failed)?;
     for entry in links.into_iter().flatten() {
-        let entry = entry.map_err(|_| unreadable())?;
+        let entry = entry.map_err(links_failed)?;
         let path = entry.path();
-        let dest = path.read_link().map_err(|_| conflict())?;
+        let dest = path.read_link().map_err(links_failed)?;
         let expected = known.get(&dir.join(entry.file_name()));
         // Older links named the state folder relative to the daemon's
         // working folder. Only replace one that names this exact revision.
         let old =
             dest.is_relative() && expected.is_some_and(|target| target.ends_with(dest.strip_prefix(".").unwrap_or(&dest)) && target.strip_prefix(state).is_ok_and(|object| dest.ends_with(object)));
         if !old && !dest.starts_with(state.join("skills/objects")) {
-            return Err(conflict());
+            return Err(error(CODEX_LINKS));
         }
         if expected != Some(&dest) {
-            fs::remove_file(&path).map_err(|_| unreadable())?;
+            fs::remove_file(&path).map_err(links_failed)?;
         }
     }
     // Also exclude links a later launch in the same account might add.
     let mut disabled = vec![];
     for (path, dest) in known {
         if selected.iter().any(|r| link(r) == path) {
-            let path = by_fd(skills.as_ref().ok_or_else(unreadable)?).join(path.file_name().ok_or_else(unreadable)?);
+            let path = by_fd(skills.as_ref().ok_or_else(|| error(CODEX_LINKS))?).join(path.file_name().ok_or_else(|| error(CODEX_LINKS))?);
             if !path.exists() {
-                symlink(dest, path).map_err(|_| unreadable())?;
+                symlink(dest, path).map_err(links_failed)?;
             }
         } else {
             disabled.push(path.join("SKILL.md").to_string_lossy().into_owned());
@@ -449,14 +455,14 @@ fn hide(home: &Path, cwd: &Held, disabled: Vec<String>, argv: &mut Vec<String>) 
         match CodexAccount::in_start(cwd, by, folder) {
             CodexAccount::Read(t) => keep_rules(&t, &mut rules)?,
             CodexAccount::NoFile => {}
-            _ => return Err(conflict()),
+            CodexAccount::Unreadable(_) => return Err(error(CODEX_SETTINGS)),
         }
         Ok(rules)
     };
     let mut found = vec![];
     for parent in cwd.path().ancestors() {
         found.push(kept(By::Daemon, &parent.join(".codex"))?);
-        if cwd.find(By::Daemon, &parent.join(".git")).map_err(|_| unreadable())?.is_some() {
+        if cwd.find(By::Daemon, &parent.join(".git")).map_err(|_| error(CODEX_SETTINGS))?.is_some() {
             break;
         }
     }
@@ -470,7 +476,7 @@ fn hide(home: &Path, cwd: &Held, disabled: Vec<String>, argv: &mut Vec<String>) 
         };
         let Some(setting) = setting else { continue };
         if matches!(setting.split_once('=').map(|(k, _)| k.trim()), Some("skills.config" | "skills")) {
-            keep_rules(&setting.parse::<toml::Table>().map_err(|_| conflict())?, &mut rules)?;
+            keep_rules(&setting.parse::<toml::Table>().map_err(|_| error(CODEX_RULES))?, &mut rules)?;
         }
     }
     for path in disabled {
@@ -489,10 +495,7 @@ impl ArmadaEngine {
     fn skills_to_launch(&self, agent: &StoredAgent) -> Result<(Vec<Installed>, Vec<Installed>)> {
         let m = &agent.manifest;
         let all = self.db.all_skills().map_err(db)?;
-        let rows: Vec<_> = all
-            .into_iter()
-            .filter(|r| readers(r).contains(&m.cli) && valid_name(&r.name) && r.copies.first().is_some_and(|c| Path::new(&c.folder).join(&r.name) == object(&self.state_dir, r)))
-            .collect();
+        let rows: Vec<_> = all.into_iter().filter(|r| readers(r).contains(&m.cli) && valid_revision(r) && r.copies.first().is_some_and(|c| c.folder == saved_folder(&self.state_dir, r))).collect();
         let mut picked = BTreeMap::new();
         if !agent.lineage.is_fork && !agent.lineage.read_only_fork {
             for r in &rows {
@@ -543,7 +546,7 @@ impl ArmadaEngine {
         match m.cli {
             CliKind::Pi => {
                 for row in &selected {
-                    add(argv, "--skill", object(state, row).to_string_lossy().into_owned());
+                    add(argv, "--skill", object(state, row).to_str().ok_or_else(unreadable)?.to_owned());
                 }
             }
             CliKind::Antigravity => agy(rules, run, &selected, state, argv)?,
@@ -559,6 +562,7 @@ impl ArmadaEngine {
                     // a relative path must never stand in for this one.
                     let hash = hex(Sha256::new().chain_update(state.as_os_str().as_bytes()).chain_update(serde_json::to_vec(&(plugin, key)).unwrap()).finalize());
                     let bundle = state.join("skills/bundles").join(&hash);
+                    let argument = bundle.to_str().ok_or_else(unreadable)?;
                     let manifest = format!(r#"{{"name":"{plugin}"}}"#);
                     if !bundle.exists() {
                         publish(&bundle, |stage| {
@@ -574,7 +578,7 @@ impl ArmadaEngine {
                     if !claude_plugin(&bundle, state, manifest.as_bytes(), &group).unwrap_or(false) {
                         return Err(error("The saved Claude plugin has changed. Check the skills/bundles folder on the host."));
                     }
-                    add(argv, "--plugin-dir", bundle.to_string_lossy().into_owned());
+                    add(argv, "--plugin-dir", argument.to_owned());
                 }
             }
             CliKind::Codex | CliKind::Command => unreachable!(),

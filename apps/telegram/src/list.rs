@@ -488,6 +488,15 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
         .child(canvas_el)
         // (The row under the pointer is lit.)
         .moves_matter_at_edges()
+        .on_scroll_of(
+            &tg.list_scroll,
+            cx.listener(|tg: &mut Tg, _: &Point<Pixels>, cx| {
+                if tg.list_hover.is_some() {
+                    tg.list_hover = tg.list_row_at(f32::from(cx.mouse_position().y - cx.listener_bounds().origin.y));
+                }
+                cx.invalidate();
+            }),
+        )
         .on_mouse_move(move |e: &MouseMoveEvent, cx| {
             let local_y = f32::from(e.position.y - cx.listener_bounds().origin.y);
             t_move.update(cx, move |tg, cx| {
@@ -620,7 +629,7 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
         .top(body.origin.y)
         .w(body.size.width)
         .h(body.size.height)
-        .child(ScrollView::new(&tg.list_scroll).border(false).background(list_bg).auto_hide(true).on_scroll(cx.listener(|_: &mut Tg, _: &Point<Pixels>, cx| cx.invalidate())).child(content));
+        .child(ScrollView::new(&tg.list_scroll).border(false).background(list_bg).auto_hide(true).child(content));
     if total == 0 && !searching && tg.store.complete {
         let msg = if tg.view.archive {
             "No archived chats."

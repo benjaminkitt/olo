@@ -173,7 +173,7 @@ pub fn ask_program(name: &str, args: &[&str]) -> Result<String, String> {
     let mut c = why.chars();
     Err(match c.next() {
         Some(first) => first.to_uppercase().chain(c).collect(),
-        None => olo_kit::words::tr("Olo Doctor couldn't set it.").to_owned(),
+        None => olo_kit::words::tr("Olo Doctor couldn’t set it.").to_owned(),
     })
 }
 
@@ -419,6 +419,24 @@ impl Prefs {
                 "--add-imap-account" => add_imap = true,
                 _ => rest.push(a.clone()),
             }
+        }
+        // An older command palette can send the English labels it indexed.
+        for label in [&mut tab, &mut group, &mut show].into_iter().flatten() {
+            let current = match label.as_str() {
+                "Colour" => "Color",
+                "Desktop Colour" => "Desktop Color",
+                "Olo's Choice" => "Olo’s Choice",
+                "Everything else's brightness" => "Everything else’s brightness",
+                "The kernel's own (recommended)" => "The kernel’s own (recommended)",
+                "Clean up the microphone's sound" => "Clean up the microphone’s sound",
+                "Even out the voice's level" => "Even out the voice’s level",
+                "A resting palm can't click (its pressure doesn't count)" => "A resting palm can’t click (its pressure doesn’t count)",
+                "Bell count colour" => "Bell count color",
+                "Favour the front app as you type and click" => "Favor the front app as you type and click",
+                "Fill the chosen tab with its group’s colour" => "Fill the chosen tab with its group’s color",
+                _ => continue,
+            };
+            *label = current.to_owned();
         }
         let (files, panels) = files_and_panels(&rest);
         if panels.is_empty() && files.is_empty() {
@@ -991,13 +1009,22 @@ impl Destination {
 /// the visible words are translated. The arguments remain stable.
 fn destinations(query: &str, otalk_enabled: bool) -> Vec<Destination> {
     let query = query.trim().to_lowercase();
+    let query = if query.contains('\'') { query.replace('\'', "’") } else { query };
     if query.is_empty() {
         return Vec::new();
     }
     let alias = Panel::from_arg(&query.replace(' ', "-"));
     let matches = |text: &str| {
         let text = text.to_lowercase();
-        query.split_whitespace().all(|part| text.contains(part))
+        // The launcher restores the original search after an upgrade.
+        query.split_whitespace().all(|part| {
+            text.contains(part)
+                || match part {
+                    "colour" => text.contains("color"),
+                    "favour" => text.contains("favor"),
+                    _ => false,
+                }
+        })
     };
     let mut found = Vec::new();
     for &(title, panels) in SYSTEM.iter().chain(APPLICATIONS) {

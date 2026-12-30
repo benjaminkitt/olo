@@ -9,6 +9,17 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Read Supervisor's settings or a saved report, including any extra
+/// fields Supervisor needs at restart. A stray pipe mustn't block a reader.
+pub fn read_regular(path: &std::path::Path) -> std::io::Result<String> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Expected a regular file"));
+    }
+    std::io::read_to_string(file)
+}
+
 /// Every number the supervisor's judgements go by, tunable in
 /// Preferences ▸ Performance.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -385,7 +396,7 @@ impl PerformanceSettings {
     }
 
     fn read_stamp(path: &std::path::Path) -> u8 {
-        std::fs::read_to_string(Self::migration_stamp_for(path)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+        read_regular(&Self::migration_stamp_for(path)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
     }
 
     fn write_stamp(path: &std::path::Path, level: u8) {
@@ -447,7 +458,7 @@ impl PerformanceSettings {
 
     /// What `file` says, the one the settings at `path` are in.
     fn read_file(file: &std::path::Path, path: &std::path::Path) -> std::io::Result<PerformanceSettings> {
-        match std::fs::read_to_string(file) {
+        match read_regular(file) {
             Ok(text) => Self::read_text(&text, path),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 if file == path {
@@ -1223,7 +1234,7 @@ impl SupervisorState {
     /// The file as it is, whoever wrote it (the supervisor itself,
     /// taking over from the one before it).
     pub fn read_from(path: &std::path::Path) -> SupervisorState {
-        std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        read_regular(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
 
     pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
@@ -1479,6 +1490,35 @@ mod tests {
         std::os::unix::fs::symlink(&stamp, &settings).unwrap();
         assert!(PerformanceSettings::change_in(&settings, |s| s.background_nice = 8).is_err());
         assert_eq!(std::fs::read_to_string(&settings).unwrap(), before);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn supervisor_readers_do_not_wait_for_a_writer_on_a_stray_pipe() {
+        use std::{
+            ffi::CString,
+            path::Path,
+            process::Command,
+            time::{Duration, Instant},
+        };
+
+        const TEST: &str = "performance::tests::supervisor_readers_do_not_wait_for_a_writer_on_a_stray_pipe";
+        let run = test_invocation::Invocation { marker: "OLO_TEST_PERFORMANCE_FIFO", test: TEST, args: &["--exact", TEST] };
+        if run.is_child() {
+            assert!(PerformanceSettings::read_from(Path::new("pipe.json")).is_err());
+            assert!(PerformanceSettings::read_from(Path::new("performance.json")).unwrap().enabled);
+            assert!(!SupervisorState::load_from(Path::new("olo-supervisor.json")).running);
+            return;
+        }
+        let dir = crate::test_dir::new("supervisor-pipes-");
+        for name in ["pipe.json", "performance.migrations", "olo-supervisor.json"] {
+            let path = CString::new(dir.path().join(name).as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: the private test path is terminated and lives through mkfifo.
+            assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        }
+        std::fs::write(dir.path().join("performance.json"), r#"{"enabled":true}"#).unwrap();
+        let mut child = run.prepare(Command::new(std::env::current_exe().unwrap()).current_dir(dir.path())).spawn().unwrap();
+        assert!(test_child::wait(&mut child, Instant::now() + Duration::from_secs(4)).success());
     }
 
     #[cfg(target_os = "linux")]

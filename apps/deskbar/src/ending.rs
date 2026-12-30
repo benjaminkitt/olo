@@ -132,9 +132,9 @@ fn cancel_label(why: SessionEndWhy) -> &'static str {
 /// What the notice says once a program ended before it answered.
 fn cancelled_summary(why: SessionEndWhy) -> &'static str {
     match why {
-        SessionEndWhy::LogOut => olo_kit::tr!("Log out cancelled"),
-        SessionEndWhy::Restart => olo_kit::tr!("Restart cancelled"),
-        SessionEndWhy::ShutDown => olo_kit::tr!("Shut down cancelled"),
+        SessionEndWhy::LogOut => olo_kit::tr!("Log out canceled"),
+        SessionEndWhy::Restart => olo_kit::tr!("Restart canceled"),
+        SessionEndWhy::ShutDown => olo_kit::tr!("Shut down canceled"),
     }
 }
 

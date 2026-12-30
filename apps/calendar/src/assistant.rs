@@ -840,7 +840,7 @@ pub fn settle_demo(turns: &mut Vec<Turn>) {
     gone.state = State::Cancelled;
     turns.push(Turn {
         question: olo_kit::words::tr("Or would it be better to cancel dinner?").into(),
-        answer: olo_kit::words::tr("Either works: moving it, or cancelling it.").into(),
+        answer: olo_kit::words::tr("Either works: moving it, or canceling it.").into(),
         events: Vec::new(),
         proposals: vec![moved, gone],
         failed: false,

@@ -84,7 +84,7 @@ impl Lost {
         match self {
             Lost::Fonts => olo_kit::tr!("fonts"),
             Lost::Sizes => olo_kit::tr!("text sizes"),
-            Lost::Colours => olo_kit::tr!("colours"),
+            Lost::Colours => olo_kit::tr!("colors"),
             Lost::Underline => olo_kit::tr!("underline"),
             Lost::CodeStyles => olo_kit::tr!("styles and links in code"),
             Lost::Alignment => olo_kit::tr!("alignment"),
@@ -361,10 +361,10 @@ mod tests {
             Some(&page),
         );
         let said = |loss: Option<Loss>| loss.map(|l| l.said());
-        assert_eq!(said(lossy.lost(Saved::Markdown, false)).as_deref(), Some("Markdown can’t keep: colours, underline, alignment, indents, tab stops, spaces or tabs at the start of a line."));
+        assert_eq!(said(lossy.lost(Saved::Markdown, false)).as_deref(), Some("Markdown can’t keep: colors, underline, alignment, indents, tab stops, spaces or tabs at the start of a line."));
         assert_eq!(
             said(lossy.lost(Saved::Markdown, true)).as_deref(),
-            Some("Markdown can’t keep: colours, underline, alignment, indents, tab stops, header and footer, spaces or tabs at the start of a line.")
+            Some("Markdown can’t keep: colors, underline, alignment, indents, tab stops, header and footer, spaces or tabs at the start of a line.")
         );
 
         let words = keeps(1, "Words", &[run(5, Style::default())], &[Para::default()], Align::Left, Some(&page));

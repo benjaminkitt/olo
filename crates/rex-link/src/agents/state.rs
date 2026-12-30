@@ -739,7 +739,7 @@ pub fn classify_screen_rich(cli: AgentCli, activity: Activity, screen_text: &str
             if screen_text.trim().is_empty() || (agent == olo_agent_screen::Agent::Antigravity && olo_agent_screen::is_agy_signing_in(screen_text)) {
                 (SubagentLiveState::Working, Some(STARTING.into()))
             } else {
-                (SubagentLiveState::WaitingQuestion, Some("needs input (unrecognised dialog)".into()))
+                (SubagentLiveState::WaitingQuestion, Some("needs input (unrecognized dialog)".into()))
             }
         }
         Activity::Error => (SubagentLiveState::Error, last_nonempty()),

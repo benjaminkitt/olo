@@ -108,7 +108,7 @@ usage: olo-screen                         open Agent Screens (watch, take contro
        olo-screen review NAME [--window ID] [--json]
                                              the layout review of Olo apps' windows as drawn
                                              now: errors (blurry, seams), then what almost
-                                             lines up or sits off-centre, to look at closely
+                                             lines up or sits off-center, to look at closely
        olo-screen focus|close|minimize|zoom NAME [--window ID]
        olo-screen resize NAME WxH [--window ID]    its content's size
        olo-screen place NAME X Y [WxH] [--window ID]
@@ -138,7 +138,7 @@ usage: olo-screen                         open Agent Screens (watch, take contro
        olo-screen type NAME TEXT          type text (what a US keyboard types)
        olo-screen type NAME --stdin       type plain text, dropping one final newline
                                            To press Return, add a second newline or run
-                                           olo-screen key NAME Return afterwards.
+                                           olo-screen key NAME Return afterward.
                                            For a Vault secret use oa screen fill --window ID with a FIND.
 
 While the person controls a screen (Agent Screens' Take Control), every
@@ -148,6 +148,10 @@ it (windows, tree, look) still answers.
 FIND is --name NAME (exact, else part of it; a value counts too), --role ROLE,
 --match ROLE:TEXT, --text TEXT (in the name or value), --index N (from 0, when
 several match) and --window ID.
+`tree --visible-only` shows index=N for --window ID --role ROLE --name NAME.
+Use the full name, or the value if there is no name. With neither, omit
+--name. Indexes include matches outside the visible area.
+A partial name, --text or --match can match a different set of controls.
 
 Actions print JSON: what they matched and, under after, how the screen is
 once it has settled (nothing changed for a quarter of a second and no page
@@ -1794,19 +1798,11 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
         }),
         "tree" => screen().and_then(|s| {
             let only = window_arg(rest)?;
-            let mut trees = trees(&s, only)?;
+            let trees = trees(&s, only)?;
             let filter = Filter::from_args(rest)?;
             if has(rest, "--json") {
-                for t in &mut trees {
-                    let c = t.content;
-                    let mut depth: std::collections::HashMap<u64, usize> = std::collections::HashMap::new();
-                    t.nodes.retain(|n| {
-                        let d = n.parent.and_then(|p| depth.get(&p)).map_or(0, |d| d + 1);
-                        depth.insert(n.id, d);
-                        filter.keeps(n, d, c, &t.popups)
-                    });
-                }
-                println!("{}", serde_json::to_string_pretty(&trees).unwrap_or_default());
+                let shown: Vec<_> = trees.into_iter().map(|t| t.listed(&filter)).collect();
+                println!("{}", serde_json::to_string_pretty(&shown).unwrap_or_default());
             } else {
                 print!("{}", outline(&trees, &filter));
             }
@@ -1939,7 +1935,7 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
                     (f.center.0 as f64, f.center.1 as f64, Some(f))
                 }
                 None => {
-                    let (x, y) = point(rest, "click")?;
+                    let (x, y) = screen_point(&s, rest, "click")?;
                     (x, y, None)
                 }
             };
@@ -1953,9 +1949,10 @@ fn run_command(args: &[String], at: u64) -> Option<Result<(), String>> {
             Ok(())
         })(),
         "move" => (|| {
-            let (x, y) = point(rest, "move")?;
-            input(vec![SyntheticEvent::Move { x, y }])?;
-            tell_after(&screen()?, quick)
+            let s = screen()?;
+            let (x, y) = screen_point(&s, rest, "move")?;
+            s.input(vec![SyntheticEvent::Move { x, y }])?;
+            tell_after(&s, quick)
         })(),
         "down" => (|| {
             let (x, y) = point(rest, "down")?;
@@ -2706,6 +2703,14 @@ fn pair(a: &str) -> Option<(f64, f64)> {
     Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
 }
 
+fn screen_point(screen: &screens::Screen, rest: &[String], what: &str) -> Result<(f64, f64), String> {
+    let (x, y) = point(rest, what)?;
+    if !(0.0..f64::from(screen.width)).contains(&x) || !(0.0..f64::from(screen.height)).contains(&y) {
+        return Err(format!("{what} at {x},{y} is outside screen {} ({}×{} logical points)", screen.name, screen.width, screen.height));
+    }
+    Ok((x, y))
+}
+
 /// Where, as agents write it: `X Y`, `X,Y` or `--at X,Y` (the screen's
 /// logical points).
 fn point(rest: &[String], what: &str) -> Result<(f64, f64), String> {
@@ -2859,7 +2864,7 @@ fn app_window(s: &screens::Screen, id: Option<u64>) -> Result<WindowInfo, String
 
 /// One window's tree, its nodes placed on the screen.
 #[derive(Serialize)]
-struct ScreenTree {
+struct ScreenTree<Node = commands::UiNode> {
     window: u64,
     app_id: String,
     title: String,
@@ -2867,7 +2872,7 @@ struct ScreenTree {
     /// Where its content is on the screen.
     content: Frame,
     /// In tree order, a node's children after it; x and y are the screen's.
-    nodes: Vec<commands::UiNode>,
+    nodes: Vec<Node>,
     /// Where its open menus and dropdowns are (their items are in
     /// `nodes`, under a `Menu` each).
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -2993,8 +2998,22 @@ fn with_popups(nodes: &mut Vec<commands::UiNode>, popups: &[Frame], rest: &mut V
     shown
 }
 
-/// What the windows on `s` (or just window `only`) show. Windows of apps
-/// not built on the kit, or minimized, have none.
+fn app_trees(pid: u32, focus_only: bool) -> Vec<commands::WindowTree> {
+    let reply = if focus_only { commands::focus_tree(pid).or_else(|| atspi::focused_trees(pid)) } else { commands::tree(pid).filter(|t| !t.is_empty()).or_else(|| atspi::trees(pid)) };
+    // A layer such as Deskbar has no window in the compositor's list.
+    reply.unwrap_or_default().into_iter().filter(|t| t.layer.is_none()).collect()
+}
+
+/// Read one program against the same window list that supplied the
+/// keyboard focus. An open menu needs its ancestors and popup geometry.
+fn focused_trees(all: &[WindowInfo], window: &WindowInfo) -> Option<Vec<ScreenTree>> {
+    window.content?;
+    let pid = u32::try_from(window.pid?).ok()?;
+    let mut answer = [(pid, app_trees(pid, window.popups.is_empty()))];
+    place_trees(all, &mut answer, Some(window.id)).ok()
+}
+
+/// What the windows on `s` (or just window `only`) show.
 fn trees(s: &screens::Screen, only: Option<u64>) -> Result<Vec<ScreenTree>, String> {
     let all: Vec<WindowInfo> = s.windows()?;
     if let Some(id) = only.filter(|id| !all.iter().any(|w| w.id == *id)) {
@@ -3005,11 +3024,8 @@ fn trees(s: &screens::Screen, only: Option<u64>) -> Result<Vec<ScreenTree>, Stri
     let mut pids: Vec<u32> = all.iter().filter(|w| w.content.is_some() && only.is_none_or(|id| w.id == id)).filter_map(|w| w.pid.map(|p| p as u32)).collect();
     pids.sort_unstable();
     pids.dedup();
-    // A program not on Olo's kit: its tree over AT-SPI (GTK, Qt).
-    let asked: Vec<_> = pids.iter().map(|&pid| (pid, std::thread::spawn(move || commands::tree(pid).filter(|t| !t.is_empty()).or_else(|| atspi::trees(pid))))).collect();
-    // Windows only: Deskbar and other layer surfaces have no window here.
-    let mut answers: Vec<(u32, Vec<commands::WindowTree>)> =
-        asked.into_iter().map(|(pid, t)| (pid, t.join().ok().flatten().unwrap_or_default().into_iter().filter(|t| t.layer.is_none()).collect())).collect();
+    let asked: Vec<_> = pids.iter().map(|&pid| (pid, std::thread::spawn(move || app_trees(pid, false)))).collect();
+    let mut answers: Vec<_> = asked.into_iter().map(|(pid, t)| (pid, t.join().unwrap_or_default())).collect();
     place_trees(&all, &mut answers, only)
 }
 
@@ -3224,6 +3240,32 @@ impl Filter {
     }
 }
 
+#[derive(Serialize)]
+struct ListedNode {
+    #[serde(flatten)]
+    node: commands::UiNode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    index: Option<usize>,
+}
+
+impl ScreenTree {
+    fn listed(self, filter: &Filter) -> ScreenTree<ListedNode> {
+        let Self { window, app_id, title, focused, content, nodes, popups } = self;
+        let indices = filter.visible_only.then(|| find::indices(&nodes));
+        let mut depth = std::collections::HashMap::new();
+        let nodes = nodes
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, node)| {
+                let d = node.parent.and_then(|p| depth.get(&p)).map_or(0, |d| d + 1);
+                depth.insert(node.id, d);
+                filter.keeps(&node, d, content, &popups).then(|| ListedNode { node, index: indices.as_ref().and_then(|all| all[i]) })
+            })
+            .collect();
+        ScreenTree { window, app_id, title, focused, content, nodes, popups }
+    }
+}
+
 /// The trees as an indented outline, one node a line.
 fn outline(trees: &[ScreenTree], filter: &Filter) -> String {
     use std::fmt::Write;
@@ -3236,7 +3278,8 @@ fn outline(trees: &[ScreenTree], filter: &Filter) -> String {
         // A table's rows are reported each once, by name and place; their
         // cells (and the unnamed area behind them) only with --cells.
         let mut in_row: Option<(f32, f32)> = None;
-        for n in &t.nodes {
+        let indices = filter.visible_only.then(|| find::indices(&t.nodes));
+        for (i, n) in t.nodes.iter().enumerate() {
             let d = n.parent.and_then(|p| depth.get(&p)).map_or(0, |d| d + 1);
             depth.insert(n.id, d);
             let repeat = last.is_some_and(|l| l.role == n.role && l.name == n.name && l.value == n.value && l.detail == n.detail && l.x == n.x && l.y == n.y && l.width == n.width);
@@ -3304,6 +3347,9 @@ fn outline(trees: &[ScreenTree], filter: &Filter) -> String {
             }
             if let Some(over) = &n.covered {
                 let _ = write!(o, " under={:?}", filter.cut(over));
+            }
+            if let Some(index) = indices.as_ref().and_then(|all| all[i]) {
+                let _ = write!(o, " index={index}");
             }
             o.push('\n');
         }
@@ -3552,8 +3598,8 @@ fn main() {
         // (Re-executed by an upgrade, the same pid: what it said it
         // controlled before isn't so now.)
         screens::clear_controlled_by_me();
-        // Leave room for the window tab and tile margins in a horizontal third.
-        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 1000.0, 640.0).min_size(380.0, 224.0).keep_size("main"), move |cx| viewer::Viewer::new(show, cx));
+        // Leave room for the frame and tab in both kinds of third.
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 1000.0, 640.0).min_size(350.0, 224.0).keep_size("main"), move |cx| viewer::Viewer::new(show, cx));
         // What the workers and other starts say goes to the window.
         olo_kit::message_handler(app, move |message, _| {
             window.messenger().send(message);
@@ -4903,6 +4949,70 @@ mod tests {
     }
 
     #[test]
+    fn a_quick_answer_can_read_the_focused_control_without_requesting_the_page() {
+        if private_cli_test("tests::a_quick_answer_can_read_the_focused_control_without_requesting_the_page") {
+            return;
+        }
+        let name = "focus";
+        let _child = live_cli_fixture(name);
+        let pid = std::process::id();
+        let _screen = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| {
+            assert!(matches!(serde_json::from_str::<Request>(line).unwrap(), Request::ListWindows));
+            json!({"type":"windows", "windows":[{"id":7,"app_id":"fixture","title":"Address book","pid":pid,
+                "surface":41,"workspace":0,"minimized":false,"focused":true,"kept":true,"content":{"x":100,"y":40,"width":320,"height":180}}]})
+        });
+        let (send, reads) = std::sync::mpsc::channel();
+        let path = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join(format!("olo-menus-{pid}.sock"));
+        let _app = CliFixtureServer::new(path, move |line| {
+            let full = serde_json::from_str::<serde_json::Value>(line).unwrap()["tree"].as_bool().unwrap();
+            send.send(full).unwrap();
+            let mut nodes = vec![json!({"id":1,"role":"TextInput","name":"Email","x":10,"y":20,"width":80,"height":20,"enabled":true,"focused":true})];
+            if full {
+                nodes.push(json!({"id":2,"role":"Button","name":"Send","x":10,"y":60,"width":80,"height":20,"enabled":true}));
+            }
+            json!([{"title":"Address book","surface":41,"width":320,"height":180,"active":true,"nodes":nodes}])
+        });
+        let screen = screens::get(name).unwrap();
+        let field = afterwards(&screen, true, None).focus.focused.unwrap();
+        assert_eq!((field.window, field.name.as_deref(), field.center), (7, Some("Email"), (150., 70.)));
+        assert!(!reads.try_iter().any(|full| full), "quick focus requested every control");
+        assert_eq!(trees(&screen, Some(7)).unwrap()[0].nodes.len(), 2);
+    }
+
+    #[test]
+    fn clicks_and_moves_stay_inside_the_screens_logical_bounds() {
+        if private_cli_test("tests::clicks_and_moves_stay_inside_the_screens_logical_bounds") {
+            return;
+        }
+        let name = "edges";
+        let child = live_cli_fixture(name);
+        let mut descriptor = write_cli_fixture_screen(name, &child, [1; 16]);
+        descriptor["scale"] = json!(1.5);
+        std::fs::write(screens::dir().join(format!("{name}.json")), descriptor.to_string()).unwrap();
+        let _recorder = screens::take_recorder_lock(name).unwrap();
+        let (inputs, sent) = std::sync::mpsc::channel();
+        let _screen = CliFixtureServer::new(screens::dir().join(format!("{name}.sock")), move |line| match serde_json::from_str::<Request>(line).unwrap() {
+            Request::ListWindows => json!({"type":"windows", "windows":[]}),
+            Request::Synthetic { events } => {
+                inputs.send(events).unwrap();
+                json!({"type":"ok"})
+            }
+            other => panic!("unexpected request {other:?}"),
+        });
+        cli(&args(&["click", name, "799.75,599.5", "--quick"])).unwrap().unwrap();
+        assert_eq!(sent.try_recv().unwrap(), screens::click(799.75, 599.5, screens::LEFT, 1));
+        cli(&args(&["move", name, "0", "0", "--quick"])).unwrap().unwrap();
+        assert_eq!(sent.try_recv().unwrap(), [SyntheticEvent::Move { x: 0., y: 0. }]);
+        for command in ["click", "move"] {
+            for point in ["800,0", "0,600", "-0.1,1", "1,-1", "NaN,2", "2,inf"] {
+                let result = cli(&args(&[command, name, "--at", point, "--quick"])).unwrap();
+                assert!(result.is_err(), "{command} {point} was accepted on an 800 by 600 screen");
+                assert!(sent.try_recv().is_err(), "{command} {point} reached the compositor");
+            }
+        }
+    }
+
+    #[test]
     fn named_controls_reject_a_press_that_would_reach_another_window_or_layer() {
         if private_cli_test("tests::named_controls_reject_a_press_that_would_reach_another_window_or_layer") {
             return;
@@ -4927,7 +5037,8 @@ mod tests {
         });
         let path = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join(format!("olo-menus-{pid}.sock"));
         let _kit = CliFixtureServer::new(path, |line| {
-            assert_eq!(serde_json::from_str::<serde_json::Value>(line).unwrap(), json!({"tree":true}));
+            // Older applications return their entire tree for both requests.
+            assert!(serde_json::from_str::<serde_json::Value>(line).unwrap()["tree"].is_boolean());
             json!([{"title":"Address book","surface":41,"width":320,"height":180,"active":true,"nodes":[
                 {"id":1,"role":"TextInput","name":"Email","x":10,"y":20,"width":80,"height":20,"enabled":true},
                 {"id":2,"role":"ComboBox","name":"List","x":10,"y":60,"width":80,"height":20,"enabled":true},

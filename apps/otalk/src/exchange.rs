@@ -103,7 +103,7 @@ pub fn preview(path: &str) -> Result<()> {
 }
 
 fn running(cancel: &StopFlag) -> Result<()> {
-    ensure!(!cancel.load(Ordering::Acquire), "The package review was cancelled.");
+    ensure!(!cancel.load(Ordering::Acquire), "The package review was canceled.");
     Ok(())
 }
 
@@ -448,8 +448,8 @@ Text("Trial")
         assert_eq!(registry.load("counter", &draft.id)?, competing);
 
         cancel.store(true, Ordering::Release);
-        assert!(trial_with_cancel(&profile, "missing", "unread", cancel.clone()).unwrap_err().to_string().contains("cancelled"));
-        assert!(adopt_with_cancel(&profile, "counter", "missing", "unread", cancel).unwrap_err().to_string().contains("cancelled"));
+        assert!(trial_with_cancel(&profile, "missing", "unread", cancel.clone()).unwrap_err().to_string().contains("canceled"));
+        assert!(adopt_with_cancel(&profile, "counter", "missing", "unread", cancel).unwrap_err().to_string().contains("canceled"));
         assert!(!profile.root.join(".trials").try_exists()?);
         Ok(())
     }

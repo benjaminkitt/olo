@@ -6232,7 +6232,7 @@ impl DocView {
             "find-again" => {
                 self.find_next(cx);
             }
-            // The other way from Find's "Search backwards".
+            // The other way from Find's "Search backward".
             "find-previous" => {
                 self.find_step(true, cx);
             }
@@ -6408,7 +6408,7 @@ impl View for FindView {
             fields = fields.child(TextControl::new(cx, &self.with).label("Replace with:").divider(divider));
         }
         let mut checks = div().flex().flex_col().child(check("Case-sensitive", self.s.case, |s, on| s.case = on)).child(check("Wrap-around search", self.s.wrap, |s, on| s.wrap = on)).child(check(
-            "Search backwards",
+            "Search backward",
             self.s.backwards,
             |s, on| s.backwards = on,
         ));
@@ -10933,7 +10933,7 @@ mod tests {
         });
         released(&window, release, "the writer let go");
         let again = reopened(&window);
-        let colours = on(&window, |d, _| d.keeps_now().and_then(|k| k.lost(crate::keeps::Saved::Markdown, false)).map(|l| l.said())).expect("Markdown keeps the colours");
+        let colours = on(&window, |d, _| d.keeps_now().and_then(|k| k.lost(crate::keeps::Saved::Markdown, false)).map(|l| l.said())).expect("Markdown keeps the colors");
         shown(&window, &colours);
         shown(&window, &keeps(&next));
         to_panel(&window, &again, file_panel::PanelMsg::Save);
@@ -10972,7 +10972,7 @@ mod tests {
         });
         let _ = release.send(());
         rest.recv_timeout(HANG_GUARD).expect("hit the hang guard waiting for the late answer");
-        let colours = on(&window, |d, _| d.keeps_now().and_then(|k| k.lost(crate::keeps::Saved::Markdown, false)).map(|l| l.said())).expect("Markdown keeps the colours");
+        let colours = on(&window, |d, _| d.keeps_now().and_then(|k| k.lost(crate::keeps::Saved::Markdown, false)).map(|l| l.said())).expect("Markdown keeps the colors");
         shown(&window, &colours);
         let second = std::ffi::OsString::from(second_of("Late.md"));
         assert!(!says(&keeps(&second)), "the late answer’s question was shown: {:?}", said());

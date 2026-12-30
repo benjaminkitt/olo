@@ -126,6 +126,49 @@ fn codex_unmarked_status(line: &str) -> bool {
     line.strip_prefix("Working (").and_then(|rest| rest.strip_suffix(" • esc to interrupt)")).is_some_and(codex_clock)
 }
 
+/// A Codex clock immediately above its field and any queued messages.
+/// Activity uses this only when the ordinary reading was idle. None
+/// means the queue or clock may continue above the rows supplied.
+/// Extra rows read for this check never enter an approval decision.
+pub fn codex_clock_at_field(bottom: &str) -> Option<bool> {
+    let lines = foreground_rows(Agent::Codex, bottom);
+    let above = if let Some((top, _)) = codex_ruled_field(&lines) {
+        &lines[..top]
+    } else if let Some(field) = lines.iter().rposition(|l| l.starts_with(['›', '»'])) {
+        &lines[..field]
+    } else {
+        // A tall draft can leave only its continuation and bottom rule.
+        let clipped = lines.iter().position(|l| l.starts_with("────")).is_some_and(|end| lines[..end].iter().all(|l| l.trim().is_empty() || l.starts_with("  ")));
+        return (!clipped).then_some(false);
+    };
+    let before = codex_pending_lists(above, |_, _| {});
+    // A wrapped heading leaves two spaces before its next word.
+    // Message continuations start four spaces in.
+    let arrow = before.iter().any(|l| l.starts_with("  ↳ "));
+    if before.iter().all(|l| l.trim().is_empty() || l.starts_with("    ") || (arrow && l.starts_with("  ")) || l.trim() == "shift+← edit last queued message") {
+        return None;
+    }
+    let mut rows = before.iter().rev().copied().skip_while(|l| l.trim().is_empty());
+    let last = rows.next()?.trim_end();
+    if !last.starts_with("    ") && (codex_status(last) || codex_unmarked_status(last)) {
+        return Some(true);
+    }
+    // Codex can break the interrupt hint at a word or inside it.
+    // Require the full clock on two adjacent rows, never a bare hint.
+    let tail = last.trim_start();
+    if !tail.ends_with(')') || !(" • esc to interrupt)".ends_with(tail) || tail.ends_with(" • esc to interrupt)")) {
+        return Some(false);
+    }
+    let head = rows.next()?.trim_end();
+    if head.is_empty() || head.starts_with("    ") {
+        return Some(false);
+    }
+    Some(["", " "].into_iter().any(|space| {
+        let joined = format!("{head}{space}{tail}");
+        codex_status(&joined) || codex_unmarked_status(&joined)
+    }))
+}
+
 /// Codex's own word that it is at work, wherever its field has pushed
 /// it: its status line stands above its field, and the field grows with
 /// what is typed or queued in it. Looked for in the screen's last six
@@ -1245,6 +1288,30 @@ pub fn classify(agent: Agent, screen: &str) -> State {
     } else {
         State::Idle
     }
+}
+
+/// The status shown for a terminal tab. A pasted spinner can be a
+/// continuation of a Codex draft. Only discount it inside a complete
+/// field with its footer in view. Input and approval checks still use
+/// the original screen and `classify`.
+pub fn display_state(agent: Agent, screen: &str) -> State {
+    let state = classify(agent, screen);
+    if agent != Agent::Codex || state != State::Working {
+        return state;
+    }
+    let mut clocks = screen.lines().rev().enumerate().filter(|(_, l)| !l.trim().is_empty()).take(6).filter(|(_, l)| codex_status(l)).peekable();
+    if !clocks.peek().is_some_and(|(_, row)| row.starts_with("  ")) {
+        return state;
+    }
+    let rows: Vec<_> = screen.lines().collect();
+    if let Some((top, bottom)) = codex_ruled_field(&rows)
+        && codex_ready_under(&rows, bottom)
+        && clocks.all(|(from_end, row)| row.starts_with("  ") && (top + 2..bottom).contains(&(rows.len() - 1 - from_end)))
+        && !codex_at_work(&rows)
+    {
+        return State::Idle;
+    }
+    state
 }
 
 /// Codex replaces the prompt with a dialog. A later prompt or work
@@ -4750,6 +4817,25 @@ mod tests {
         assert_eq!(classify(Agent::Codex, &waiting), State::Blocked);
         assert_eq!(codex_questions(&waiting).unwrap().waiting, 1);
         assert_eq!(parse_question(Agent::Codex, &format!("{waiting}\n{busy}\n{field}")), None);
+    }
+
+    #[test]
+    fn a_codex_clock_above_a_long_queue_must_belong_to_the_field() {
+        let field = "────────────────────────\n› Ask Codex to do anything\n────────────────────────\n  model high · Amber";
+        let queue = "• Messages to be submitted after next tool call\n  ↳ First message\n    and more";
+        let clock = "• Working (3m 02s • esc to interrupt)";
+        for clipped in ["    and more", "  immediately)\n  ↳ First message", "    and more\n  shift+← edit last queued message"] {
+            assert_eq!(codex_clock_at_field(&format!("{clipped}\n{field}")), None);
+        }
+        for split in ["esc to\n  interrupt", "esc to inter\nrupt"] {
+            let busy = clock.replace("esc to interrupt", split);
+            assert_eq!(codex_clock_at_field(&format!("{busy}\n{queue}\n{field}")), Some(true));
+            assert_eq!(codex_clock_at_field(&format!("{busy}\n• Answered.\n{queue}\n{field}")), Some(false));
+        }
+        let quoted = format!("• Done.\n{queue}\n    {clock}\n{field}");
+        assert_eq!(codex_clock_at_field(&quoted), Some(false));
+        let draft = field.replace("Ask Codex to do anything", clock);
+        assert_eq!(codex_clock_at_field(&format!("• Done.\n{draft}")), Some(false));
     }
 
     #[test]

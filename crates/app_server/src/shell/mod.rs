@@ -215,7 +215,13 @@ fn end_fullscreen_on_unmap(window: &WindowElement) -> bool {
 /// keyboard but was never seen, and Setup waited for it.
 pub fn in_front_of_fullscreen(space: &Space<WindowElement>, output: &Output, full: &WindowElement) -> Vec<WindowElement> {
     let Some(region) = space.output_geometry(output) else { return Vec::new() };
-    space.elements().rev().take_while(|w| *w != full).filter(|w| !w.meta().fullscreen.get() && space.element_bbox(w).is_some_and(|b| region.overlaps(b))).cloned().collect()
+    above_fullscreen(space, full).filter(|w| space.element_bbox(w).is_some_and(|b| region.overlaps(b))).cloned().collect()
+}
+
+/// Input and drawing use the same stacking order. Only drawing has to
+/// include the shadow of a menu just beyond the display's edge.
+pub(crate) fn above_fullscreen<'a>(space: &'a Space<WindowElement>, full: &'a WindowElement) -> impl Iterator<Item = &'a WindowElement> {
+    space.elements().rev().take_while(move |w| *w != full).filter(|w| !w.meta().fullscreen.get())
 }
 
 impl<BackendData: Backend> BufferHandler for AnvilState<BackendData> {
@@ -284,7 +290,7 @@ impl<BackendData: Backend> CompositorHandler for AnvilState<BackendData> {
                     let fenced = surface.clone();
                     let res = state.handle.insert_source(source, move |_, _, data| {
                         let dh = data.display_handle.clone();
-                        tracing::debug!(target: "olo::rounds", surface = ?fenced.id(), ?round, "fence signalled");
+                        tracing::debug!(target: "olo::rounds", surface = ?fenced.id(), ?round, "fence signaled");
                         data.client_compositor_state(&client).blocker_cleared(data, &dh);
                         if let Some(n) = round {
                             data.round_ready(&fenced, n);
@@ -305,7 +311,7 @@ impl<BackendData: Backend> CompositorHandler for AnvilState<BackendData> {
                     let fenced = surface.clone();
                     let res = state.handle.insert_source(source, move |_, _, data| {
                         let dh = data.display_handle.clone();
-                        tracing::debug!(target: "olo::rounds", surface = ?fenced.id(), ?round, "fence signalled");
+                        tracing::debug!(target: "olo::rounds", surface = ?fenced.id(), ?round, "fence signaled");
                         data.client_compositor_state(&client).blocker_cleared(data, &dh);
                         if let Some(n) = round {
                             data.round_ready(&fenced, n);

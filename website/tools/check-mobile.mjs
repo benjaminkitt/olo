@@ -7,7 +7,7 @@
 // the page is in, a background one decoding), every control in a finger's
 // reach on a touch screen, and no error or failed request: in light, dark
 // and night, at each size, and in each state (Deskbar by itself and by its
-// button, its foot in reach; every menu, over its neighbours and fitted
+// button, its foot in reach; every menu, over its neighbors and fitted
 // again when the screen turns; every look and icon set, each icon its own;
 // Two Readers' tree; each of the plate's notes tapped, its own balloon;
 // every app's Get Info, the app tapped; Agent view; every page the guide
@@ -358,7 +358,7 @@ const TURNING = "document.querySelector('#manual .page.is-turning, #manual .page
 const PICTURES_IN = "[...document.images].filter(i => i.getClientRects().length && (i.getAttribute('src') || i.getAttribute('srcset'))).every(i => i.complete)";
 // Within a finger's reach on a touch screen: a tap on a control's middle,
 // D points above it and below it, and just inside each of its edges (those
-// it shares with a neighbour too), brought to the middle of the screen (a
+// it shares with a neighbor too), brought to the middle of the screen (a
 // tap is on the screen: one by its top edge is tapped there), lands on it,
 // its own reach or what is in it, and on nothing over it.
 const REACH = `((controls) => {
@@ -664,11 +664,11 @@ async function job(size, theme) {
       if (!(await until(state(size.w < 1240), 2000))) p.push("Deskbar not back to itself at the top");
     });
     // Every window's every menu, opened by a tap on its title: on the screen;
-    // over its neighbours (a tap on its first command under a later title,
+    // over its neighbors (a tap on its first command under a later title,
     // whose reach hangs into it on a touch screen, is the command's); its
     // commands in a finger's reach on a touch screen; and fitted on the
     // screen again when the screen turns (or the window narrows) with it open.
-    await run("every window's every menu: on the screen, over its neighbours, its commands in reach, fitted again when the screen turns", async (p) => {
+    await run("every window's every menu: on the screen, over its neighbors, its commands in reach, fitted again when the screen turns", async (p) => {
       const n = await ev("document.querySelectorAll('.sec .menu-title').length");
       for (let i = 0; i < n; i++) {
         await tap(".sec .menu-title", i);
@@ -766,7 +766,7 @@ async function job(size, theme) {
       p.push(...await audit("Two Readers, What It Reads"));
       await tap("[data-xray=person]");
       // Each of the plate's numbers tapped on its middle: the balloon says its
-      // own note's words (never a neighbour's), and goes at a second tap.
+      // own note's words (never a neighbor's), and goes at a second tap.
       const notes = await ev("document.querySelectorAll('.note').length");
       for (let i = 0; i < notes; i++) {
         const [num, want] = await ev(`(n => [n.textContent.trim(), document.querySelector(n.getAttribute('href')).textContent.trim()])(document.querySelectorAll('.note')[${i}])`);

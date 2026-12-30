@@ -276,7 +276,7 @@ impl PqcWizard {
                 }
             }
             None => {
-                let why = if self.helper_ready { "The administrator helper stopped." } else { "Administrator authentication was cancelled." };
+                let why = if self.helper_ready { "The administrator helper stopped." } else { "Administrator authentication was canceled." };
                 let left: Vec<String> = self.queued.drain(..).map(|(_, id, _)| id).chain(std::mem::take(&mut self.running).into_values()).collect();
                 for id in left {
                     self.history.end(&id, cx);

@@ -33,6 +33,9 @@ impl Note {
     pub fn new(title: impl Into<String>) -> Self {
         Self { title: title.into(), body: String::new(), kind: NoteKind::Plain }
     }
+    pub fn on_output(self, _output: String) -> Self {
+        self
+    }
     pub fn progress(title: impl Into<String>, done: f32) -> Self {
         Self { title: title.into(), body: String::new(), kind: NoteKind::Progress(Some(done)) }
     }

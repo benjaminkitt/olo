@@ -301,23 +301,21 @@ mod tests {
     /// one of a process that runs is, and so is another computer's.
     #[test]
     fn a_lock_left_behind_is_nobodys() {
-        let dir = std::env::temp_dir().join(format!("olo-chrome-prefs-lock-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("olo-chrome-prefs-lock-");
+        let dir = scratch.path();
         let here = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
         let lock = |to: String| {
             let _ = std::fs::remove_file(dir.join("SingletonLock"));
             std::os::unix::fs::symlink(to, dir.join("SingletonLock")).unwrap();
         };
-        assert!(!running(&dir), "no lock");
+        assert!(!running(dir), "no lock");
         lock(format!("{}-{}", here.trim(), std::process::id()));
-        assert!(running(&dir), "this process runs");
+        assert!(running(dir), "this process runs");
         // (A process number above any the kernel gives out.)
         lock(format!("{}-4194999", here.trim()));
-        assert!(!running(&dir), "a process that has ended");
+        assert!(!running(dir), "a process that has ended");
         lock("another-computer-1234".into());
-        assert!(running(&dir), "another computer's can't be asked");
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(running(dir), "another computer's can't be asked");
     }
 
     /// A screen's profile set up before (marked) has sign-in turned off
@@ -325,8 +323,8 @@ mod tests {
     /// own Chrome's profile is left as it is.
     #[test]
     fn a_marked_screens_profile_has_sign_in_turned_off_once_more() {
-        let dir = std::env::temp_dir().join(format!("olo-chrome-prefs-marked-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("olo-chrome-prefs-marked-");
+        let dir = scratch.path().join("files");
         let profile = dir.join("Default");
         std::fs::create_dir_all(&profile).unwrap();
         let before = json!({"signin": {"allowed": true}, "browser": {"custom_chrome_frame": true}});
@@ -337,7 +335,6 @@ mod tests {
         apply(&dir, true, true);
         let after: Value = serde_json::from_slice(&std::fs::read(profile.join("Preferences")).unwrap()).unwrap();
         assert_eq!(after, json!({"signin": {"allowed": false, "allowed_on_next_startup": false}, "browser": {"custom_chrome_frame": true}}));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -383,8 +380,8 @@ mod tests {
 
     #[test]
     fn profiles_are_set_up_once() {
-        let dir = std::env::temp_dir().join(format!("olo-chrome-prefs-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("olo-chrome-prefs-");
+        let dir = scratch.path().join("files");
         apply(&dir, false, true);
         let file = dir.join("Default/Preferences");
         let p: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
@@ -395,13 +392,12 @@ mod tests {
         std::fs::write(&file, r#"{"browser":{"custom_chrome_frame":true}}"#).unwrap();
         apply(&dir, false, true);
         assert!(std::fs::read_to_string(&file).unwrap().contains("true"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_screens_profile_starts_ready() {
-        let dir = std::env::temp_dir().join(format!("olo-chrome-ready-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("olo-chrome-ready-");
+        let dir = scratch.path().join("files");
         apply(&dir, true, true);
         assert!(dir.join(FIRST_RUN).exists(), "past Chrome's first run (its terms window)");
         let p: Value = serde_json::from_slice(&std::fs::read(dir.join("Default/Preferences")).unwrap()).unwrap();
@@ -410,6 +406,5 @@ mod tests {
         let _ = std::fs::remove_file(dir.join(FIRST_RUN));
         apply(&dir, true, true);
         assert!(dir.join(FIRST_RUN).exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

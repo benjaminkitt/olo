@@ -278,7 +278,7 @@ fn ask_hearing(request: Request, hear: &mut dyn FnMut(Said) -> i32, stop: &Stop)
                 Some(Reply::Failed(e)) => Err(e),
                 Some(Reply::PackageFailure(f)) => Err(crate::review::failure_words(f)),
                 // pkexec: 126 refused, 127 not authorized or cancelled.
-                _ if matches!(status.code(), Some(126 | 127)) => Err("Not allowed (authentication was refused or cancelled).".into()),
+                _ if matches!(status.code(), Some(126 | 127)) => Err("Not allowed (authentication was refused or canceled).".into()),
                 _ => Err("The helper didn’t answer.".into()),
             }
         }

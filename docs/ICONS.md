@@ -2,17 +2,17 @@
 
 Every Olo icon belongs to one set that looks as if one artist drew it in
 one sitting. That is the bar. An icon that is pretty on its own but sits
-differently from its neighbours is wrong.
+differently from its neighbors is wrong.
 
 ![The set's forms](img/icon-reference.png)
 
 *Some of the set (the folder, the application, home, the archive, the
 calculator, the installer, the disk and Terminal) on the light, dark
-and night panel colours, at 64 px with the 16 px rendering beside each.*
+and night panel colors, at 64 px with the 16 px rendering beside each.*
 
 Every icon is a drawing, an SVG written by hand (`data/icons/svg`), that
 Olo renders for the exact pixels it's shown at. This guide is the
-style, how a drawing is made and judged, how a theme colours the set,
+style, how a drawing is made and judged, how a theme colors the set,
 and how code shows an icon.
 
 ## Style
@@ -24,12 +24,12 @@ high-resolution displays.
 |---|---|
 | View | Isometric, from slightly above, as if the object sits on a desk: one projection for every icon ("The projection", below). **Never straight-on.** Badges and symbols (About, Bluetooth, Restart) are thick discs standing, not flat. |
 | Outline | One crisp dark outline around each form's silhouette, of the same weight on every icon (the renderer sets it for the size). No outline on interior detail. |
-| Colour | Bold, saturated, friendly: folder manila, Be blue (the application cube), BeOS tab yellow, signal green (the installer's arrow), alert red (home's roof), and neutral greys from silver to charcoal. Don't add a new dominant hue without reason. |
+| Color | Bold, saturated, friendly: folder manila, Be blue (the application cube), BeOS tab yellow, signal green (the installer's arrow), alert red (home's roof), and neutral grays from silver to charcoal. Don't add a new dominant hue without reason. |
 | Shading | Flat-shaded faces, each with a soft gradient. One light, from the top left: the top faces lightest, the front next, the side darkest. |
 | Shadow | A soft contact shadow beneath the object, large sizes only. No long drop shadows. |
 | Proportion | Slightly chunky and tactile. Detail must still read at 32 px, and the silhouette at 16 px: a drawing says what shows at which size. |
 | Content | No text, letters or numerals, except when the glyph *is* the symbol (the "i" of About, StyledEdit's B). No brand logos except the marks Olo draws its own take on (below). |
-| Themes | One drawing in every theme; the theme gives the colours ("A theme's colours"). Check every icon on the light, dark and night panel colours. Dark-grey objects (the trash, System, a black phone) need their outline and highlights to separate them from dark panels. |
+| Themes | One drawing in every theme; the theme gives the colors ("An icon set's colors"). Check every icon on the light, dark and night panel colors. Dark-gray objects (the trash, System, a black phone) need their outline and highlights to separate them from dark panels. |
 
 Composite icons (a document with a tick, a folder with a magnifier) put
 the primary object at the back left and the modifier in front at the
@@ -38,7 +38,7 @@ lower right, overlapping it by about a third.
 Things that come as a set are drawn from one set of pieces, so they
 agree: the document kinds (one page), the skies (one sun, moon, cloud,
 drop, flake), the phones (one phone seen from behind, each model its
-colour and its cameras), the toolbar's letters and alignments.
+color and its cameras), the toolbar's letters and alignments.
 
 Other programs (Chrome, Slack, Telegram) and the services in
 Preferences ▸ Integrations (GitHub) get Olo's own take on their mark:
@@ -68,13 +68,13 @@ drawn for small sizes, flat drawings, pixel art. The pictures and their
 tools are gone (they're in the repository's history; the 181 drawings
 were each written from looking at its picture; icons since, Calendar's
 the first, are drawn as drawings from the start: looked at on
-`icontrace.py review`'s sheet beside their neighbours, in every set
+`icontrace.py review`'s sheet beside their neighbors, in every set
 (`svgicon --theme ID`), and at 16 to 40 pixels enlarged).
 
 **The grid.** `viewBox="0 0 64 64"`. The object's paths keep within 3
 and 61 both ways, so that with its outline it's within 2 and 62 (the
 test measures it: what reaches the edge is cut off), and it fills that
-square as its neighbours do. Its main
+square as its neighbors do. Its main
 verticals and corners are on whole units, even ones where it can be: a
 unit is half a pixel at 32 pixels and a pixel at 64.
 
@@ -158,22 +158,22 @@ GTK through Olo's icon theme), where it shows whole.
 once and its pixels kept in `~/.cache/olo/icons` (`svg::own`): read
 back in 2 µs (7 at 256), less than decoding the PNG took (10 and 520).
 
-**An icon set's colours.** The classic set is the drawings; another
+**An icon set's colors.** The classic set is the drawings; another
 icon set (`olo_theme::looks::ICON_SETS`: Platinum's, BeOS's) without a
 drawing of its own for an icon (`data/themes/ID/icons/svg/NAME.svg`)
 shows the classic one its own way, by the rules it keeps beside its
 icons, `data/themes/ID/icons/recolour.txt` (`olo_xdg::svg::recolour`,
 `themes::recolour`): so an icon has the same angle, size and detail in
-every set, and each set its palette. Platinum's: the ink black, greys
-a lilac grey, the folder lilac blue, blues toward periwinkle,
+every set, and each set its palette. Platinum's: the ink black, grays
+a lilac gray, the folder lilac blue, blues toward periwinkle,
 everything a little softer. BeOS's: as R5 drew its icons, each face
-one flat colour from its 8-bit palette (a cube of six levels a
-channel and 32 greys), a black outline, no soft shadow. AmigaOS's: as
+one flat color from its 8-bit palette (a cube of six levels a
+channel and 32 grays), a black outline, no soft shadow. AmigaOS's: as
 Workbench drew its icons, each face flat and in one of a Workbench
-screen's sixteen pens (Workbench 3's grey, black, white and blue,
-MagicWB's two greys, tan and pink, and eight more for a sixteen-colour
+screen's sixteen pens (Workbench 3's gray, black, white and blue,
+MagicWB's two grays, tan and pink, and eight more for a sixteen-color
 screen), outlined in black. Aqua's: after Mac OS X's first Aqua, the
-faces rounder and shinier (`gloss`), the blues Aqua's, the greys cool,
+faces rounder and shinier (`gloss`), the blues Aqua's, the grays cool,
 and a soft deep-blue outline, half there, in place of the black one
 (Ben, 2026-11-17: "generate and add an AmigaOS and Aqua theme + icon
 pack for each"). All keep the brand's ring as it is.
@@ -193,16 +193,16 @@ hand-built SVGs for each icon set". So:
 
 - A mark is the mark: its own geometry (Chrome's arms each a tangent of
   its white ring, Telegram's plane, GitHub's cat, Slack's four pieces),
-  its own colours, nothing added to it.
+  its own colors, nothing added to it.
 - What carries it is a thick badge (a tile, for Slack) standing, its
   edge showing to the left and above, in a front plane that rises **1 in
   8**, half the set's angle (`LEAN`): enough to stand on the same desk
   as the rest, little enough that the mark isn't bent. The contact
   shadow stays level.
 - Each set its manner (`SETS`): the classic set's soft faces, ink
-  outline and shadow; Platinum's ink and lilac greys, a little softer;
+  outline and shadow; Platinum's ink and lilac grays, a little softer;
   BeOS's flat faces on its palette and AmigaOS's in a Workbench
-  screen's pens, outlined in black, no shadow (the marks' colours
+  screen's pens, outlined in black, no shadow (the marks' colors
   chosen by hand there, `BEOS` and `AMIGA_OF`: the nearest pen made
   Slack's yellow orange); Aqua's gel, a lens of light over the upper
   half of the face and a glow from below, its outline soft (under what
@@ -217,14 +217,14 @@ hand-built SVGs for each icon set". So:
 **The Flat set** is the one set of drawings of its own
 (`data/themes/flat/icons/svg/`, 181: every icon but the brand's ring;
 other people's marks from `tools/dev/markicons`, below): Ben, 2026-11-17, "generate and add a modern
-flat icon pack", and, of a first one made by recolouring the angled
+flat icon pack", and, of a first one made by recoloring the angled
 drawings, "the idea of the flat ones is that they would also be front
 facing not angled". Each thing is seen straight on, in plain faces: no
-outlines, no gradients, no soft shadow; a few clear colours from one
+outlines, no gradients, no soft shadow; a few clear colors from one
 small palette (`forms.py`'s: blue, red, amber, green, purple and a
-slate grey in steps); corners rounded; a white thing (a page, a cloud,
-a white phone) with a thin grey rim so it shows on a white window. A
-page's rim is a 1 px darker grey (`#94a3b8`) at 16, 24, and 32 pixels
+slate gray in steps); corners rounded; a white thing (a page, a cloud,
+a white phone) with a thin gray rim so it shows on a white window. A
+page's rim is a 1 px darker gray (`#94a3b8`) at 16, 24, and 32 pixels
 (scaling to about 1.17-1.25 px at intermediate sizes 20, 28, and 40 px;
 `page` in `forms.py` draws both), since the thin one can't be seen on a
 white list row. The same rules as every drawing hold: the 64 grid, the
@@ -243,28 +243,28 @@ classic set flattened until it's drawn).
 
 ```text
 ink 0b0b16                     # the classic ink (1b1b1f) becomes this
-grey 240 0.24                  # greys take this hue and saturation
+grey 240 0.24                  # grays take this hue and saturation
 turn 25-56 to 232 0.72 +0.12 in folder folder-open tracker
                                # hues 25 to 56: to hue 232, 0.72 of the saturation, 0.12 lighter, in those icons
 turn 196-232 by 10 0.84 +0.07  # ... turned by 10 degrees, in every icon
-flat                           # each face one colour: a gradient's stops take their mean
-levels 0 51 102 152 203 255    # a colour's red, green and blue each take the nearest of these
-greys 8                        # a grey is a multiple of this
+flat                           # each face one color: a gradient's stops take their mean
+levels 0 51 102 152 203 255    # a color's red, green and blue each take the nearest of these
+greys 8                        # a gray is a multiple of this
 no shadow                      # the soft shadow under a thing isn't drawn
-palette 959595 000000 ffffff   # every colour takes the nearest of these (a system's few pens)
+palette 959595 000000 ffffff   # every color takes the nearest of these (a system's few pens)
 gloss 0.1                      # a gradient's first stop this much lighter, its last darker
-outline 30465f 0.55            # outlines in this colour, this much there; `outline none`: none
+outline 30465f 0.55            # outlines in this color, this much there; `outline none`: none
 keep olo slack github          # these stay as they are
 ```
 
-A colour is a grey when its channels differ by less than 0.12; any
+A color is a gray when its channels differ by less than 0.12; any
 other takes the first `turn` that holds it, so the particular come
-first; `flat`, `levels` and `greys` come after them (a colour is
+first; `flat`, `levels` and `greys` come after them (a color is
 turned, then set on the levels), `palette` last of all; `outline` is
 the outlines' alone (a drawing's other ink is `ink`'s). Look at a set with `svgicon --theme ID
 IN.svg OUT.png SIZE`. The rendering is kept per set like any other. A
 set draws an icon of its own only where its rules can't say it (a
-different thing, not a different colour).
+different thing, not a different color).
 
 **Writing one.**
 
@@ -285,13 +285,13 @@ $T extrude -3,-1.5 5,0 13,0 13,11 …                  # a flat shape given dept
 $T grid PICTURE.png /var/tmp/…/g.png                 # look at it on the grid
 $T sheet /var/tmp/…/s.png A.png B.png C.png          # several on the grid at once
 $T outline PICTURE.png                               # its silhouette, in grid units
-$T region PICTURE.png 30,20                          # one part's polygon and colour
-$T pick PICTURE.png 30,20 12,40                      # colours
+$T region PICTURE.png 30,20                          # one part's polygon and color
+$T pick PICTURE.png 30,20 12,40                      # colors
 $T compare PICTURE.png data/icons/svg/NAME.svg /var/tmp/…/c.png
 ```
 
 `review` is where a drawing is judged: at true size, on the light and
-the dark panel, beside its neighbours (name a few of them too): it's
+the dark panel, beside its neighbors (name a few of them too): it's
 the small sizes that have to be right. `compare` shows a picture and
 the drawing at 256 pixels, their difference, and both small. Then look
 at it in the apps, in a test session at 1×, 1.5× and 2×, light and
@@ -299,20 +299,20 @@ dark. Then
 `cargo test -p olo-xdg svg` (every drawing is on the grid, renders, and
 stays on the canvas).
 Improve as you draw: one projection, one outline, the same optical size
-as its neighbours, nothing that only reads large left to carry the
+as its neighbors, nothing that only reads large left to carry the
 small sizes.
 
 ## Review checklist
 
 On `icontrace.py review`'s sheet and then in the apps, at 64 px and 16
-px, on all three panel colours:
+px, on all three panel colors:
 
 1. The one projection: the front on the right, the top showing, nothing
    mirrored; a flat thing seen from above like its kin.
-2. The same outline weight as its neighbours; forms' faces told apart by
+2. The same outline weight as its neighbors; forms' faces told apart by
    lightness, not lines.
 3. Lit from the top left, a contact shadow, no long shadow.
-4. The same optical size as its neighbours, within the canvas (the test
+4. The same optical size as its neighbors, within the canvas (the test
    measures that: 2 to 62 of the grid).
 5. Legible at 16 px: the silhouette alone identifies it, and what only
    reads large is `from48`.
@@ -321,22 +321,22 @@ px, on all three panel colours:
 ## Themes
 
 A theme (Preferences ▸ Themes; `olo_theme::looks::THEMES`: Classic,
-Platinum, BeOS and the colour schemes from elsewhere) has an icon set,
+Platinum, BeOS and the color schemes from elsewhere) has an icon set,
 and the person can give it another (Customize… ▸ Icons;
 `Appearance::icons`). Every app follows at once.
 
 | Id | Name | Its icons | Whose |
 |---|---|---|---|
 | `classic` | Classic (the default) | After BeOS, glossy and bright: the drawings as they're written, `data/icons/svg`. | Classic's, and every scheme's. |
-| `platinum` | Platinum | After Mac OS 9: the same drawings with a black outline, lilac greys, a lilac-blue folder, periwinkle blues and softer accents. | Platinum's. |
-| `beos` | BeOS | As BeOS R5 drew its icons: each face one flat colour of its 8-bit palette, black outlines, no soft shadow. | BeOS's. |
+| `platinum` | Platinum | After Mac OS 9: the same drawings with a black outline, lilac grays, a lilac-blue folder, periwinkle blues and softer accents. | Platinum's. |
+| `beos` | BeOS | As BeOS R5 drew its icons: each face one flat color of its 8-bit palette, black outlines, no soft shadow. | BeOS's. |
 
 Custom icon sets are stored in `data/themes/<id>/`:
 
 | Path | What |
 |---|---|
-| `icons/recolour.txt` | Its way with the classic set's drawings ("An icon set's colours", above). |
-| `icons/svg/<name>.svg` | A drawing of its own for an icon, where a different colour doesn't say it (none yet). |
+| `icons/recolour.txt` | Its way with the classic set's drawings ("An icon set's colors", above). |
+| `icons/svg/<name>.svg` | A drawing of its own for an icon, where a different color doesn't say it (none yet). |
 
 Rules:
 
@@ -356,16 +356,16 @@ Rules:
   …), the nearest to what the phone says it is
   (`olo_protocol::phone::picture`; `phone` for one that matches none).
   Each is the phone seen from behind, where one differs from another
-  (its colour, its cameras), with no maker's mark; a new model is
+  (its color, its cameras), with no maker's mark; a new model is
   `iconforms.phone(...)`. Check them at 16 px (Preferences ▸ Phone's
   list) and 48 px (its panel) in a row: the same pose, the same size,
-  told apart by colour and cameras.
+  told apart by color and cameras.
 * Install and upgrade copy the drawings and each theme's `icons/` to
   `~/.local/share/olo/` (`upgrade.rs`, `sync_data`), and take away the
   pictures an older Olo kept there.
 * **Other programs** (GTK, Qt) get Olo's icons as a freedesktop icon
   theme app_server writes (`icon_theme.rs`): each icon rendered by Olo
-  at each size in the theme's colours, as PNGs. Never hand another
+  at each size in the theme's colors, as PNGs. Never hand another
   program a drawing itself: its renderer doesn't know the size classes
   and would show the large detail and the small stand-ins at once.
 
@@ -393,7 +393,7 @@ in Backgrounds by Collection:
 | Mac OS 9 Extras, Photos, Nostalgia | The disc's Additional Desktop Pictures (3D, Convergence, Ensemble; photographs; Nostalgia, older pictures) | the 9.2.2 disc's CD Extras |
 | Mac OS 9 Patterns, Large Patterns | Its Additional Desktop Patterns (PICT resources: pixel patterns, decoded) and Large Patterns (JPEG tiles) | the 9.2.2 disc |
 | Mac OS X | Each release's Aqua Blue and Aqua Graphite, redrawn each time (Cheetah's, Jaguar's, Panther's, Tiger's) | the 10.0–10.4 install discs (HFS+; the pictures in `Essentials.pkg`'s or `MediaFiles.pkg`'s `Archive.pax.gz`) |
-| Mac OS X Abstract, Nature, Black & White, Patterns | What each release added: the Abstracts, Flows, Lines and Tiles; Cheetah's and Jaguar's photographs and Tiger's Nature and Plants; Tiger's Black & White; the Ripples tiles (the 128-pixel solid colours left out: Desktop Colour is that) | the same; one of each, a wide-screen original over its 5:4 twin |
+| Mac OS X Abstract, Nature, Black & White, Patterns | What each release added: the Abstracts, Flows, Lines and Tiles; Cheetah's and Jaguar's photographs and Tiger's Nature and Plants; Tiger's Black & White; the Ripples tiles (the 128-pixel solid colors left out: Desktop Color is that) | the same; one of each, a wide-screen original over its 5:4 twin |
 | AmigaOS 3.9 | Its 30 backdrops (1024×768) | the AmigaOS 3.9 CD (ISO 9660) |
 | AmigaOS 3.9 Patterns | Its Workbench patterns (JPEG and IFF ILBM tiles; Pixel64's twins of Pixel128's left out) | the same |
 | Windows 3.1 | Its eleven tiles (Arcade, Argyle, Castle, Egypt, Honey, Red Brick, Rivets, Squares, Thatch, Zigzag, 256 Color; its logo left out) | Windows 3.11's floppies (FAT; MS COMPRESS's KWAJ files, expanded with libmspack) |
@@ -402,27 +402,27 @@ in Backgrounds by Collection:
 | Windows 2000 | Its eleven tiles (Blue Lace 16, Coffee Bean, Feather Texture, Gone Fishing, Greenstone, Prairie Wind, Rhododendron, River Sumida, Santa Fe Stucco, Soap Bubbles, Zapotec; its NT logos left out) | Windows 2000 Professional's CD (`I386/*.BM_`, single-file cabinets) |
 | OS/2 Warp 4 | Its eight pictures (Garden, Garden 2, Ocean, Ocean 2, Space, Space 2, Warp 03, Warp 04; its logos left out: the Warp desktop, WARP02, OS2LOGO, OS2WARP, FTP-PM's backdrop) | OS/2 Warp 4's CD (`OS2IMAGE/DISK_*/BUNDLE`: PACK2 archives, unpacked with deark's `os2pack2`; three are OS/2 bitmap arrays, its richest bitmap taken) |
 | OS/2 Warp 4 Patterns | Its 35 textures (`\OS2\BITMAP`: Big Blue, Burlap, Gold, Green Marble, Pool, Rice Mat, Wicker, TXTR_000–011 as Texture 1–12, …) | the same |
-| CDE | Its 24 backdrops (Sun's logo, the plain fills and "no backdrop" left out), in the Default palette as CDE drew them: KnitLight, WaterDrops, RicePaper and Pebbles in their workspaces' colours (sets 3, 5, 6, 7), the rest in workspace One's | CDE 2.5.2's source (`programs/backdrops`, `programs/palettes`), rendered by `tools/cdebackdrops.py` |
+| CDE | Its 24 backdrops (Sun's logo, the plain fills and "no backdrop" left out), in the Default palette as CDE drew them: KnitLight, WaterDrops, RicePaper and Pebbles in their workspaces' colors (sets 3, 5, 6, 7), the rest in workspace One's | CDE 2.5.2's source (`programs/backdrops`, `programs/palettes`), rendered by `tools/cdebackdrops.py` |
 
 BeOS shipped no wallpapers worth having (two Be logos, a TV overlay, two
-photos of its people) and NeXTSTEP none (its desktop was a plain grey);
+photos of its people) and NeXTSTEP none (its desktop was a plain gray);
 IRIX drew its backgrounds as it ran. CDE's backdrops are pictures in
-symbolic colours the window manager filled from the palette, so
+symbolic colors the window manager filled from the palette, so
 `tools/cdebackdrops.py` does what CDE did, each step read from its
-source rather than guessed: a palette colour's shadows and select
-colour by Motif's CalculateColorsRGB (lib/Xm/Color.c, integer arithmetic
-as C truncates it); workspace n's colour set {3, 5, 6, 7}[n mod 4] and a
+source rather than guessed: a palette color's shadows and select
+color by Motif's CalculateColorsRGB (lib/Xm/Color.c, integer arithmetic
+as C truncates it); workspace n's color set {3, 5, 6, 7}[n mod 4] and a
 backdrop's foreground the set's background, its background the set's
 bottom shadow (dtwm, WmResource.c); an XBM's set bits the foreground and
 the rest the background; an XPM's `background`, `foreground`,
 `topShadowColor`, `bottomShadowColor` and `selectColor` the set's own
-(Motif's ImageCache.c finds the set that holds the two colours it was
-given) and its `iconGray`/`iconColor` symbols the file's colours, its
+(Motif's ImageCache.c finds the set that holds the two colors it was
+given) and its `iconGray`/`iconColor` symbols the file's colors, its
 strings read literally as libXpm does (the skies use `\` as a pixel).
 Pixel-art tiles (Mac OS 9's
 8 and 16 pixel ones, Windows 3.1's and 95's) are made larger by nearest
-neighbour, 4×: their pixels are the design. Dithered tiles (OS/2's, 10
-to 120 colours, the dither visible) are blurred 0.9 pixels as a mosaic
+neighbor, 4×: their pixels are the design. Dithered tiles (OS/2's, 10
+to 120 colors, the dither visible) are blurred 0.9 pixels as a mosaic
 first (`finishwallpaper.py tile IN OUT 0.9`): 4x-UltraSharp sharpened
 the dither into a cross-hatch, and 0.9 merges it and keeps the texture.
 Each theme names its default (`Theme::wallpaper`): Classic Blueberry
@@ -441,7 +441,7 @@ How a picture is made, in two steps, both kept:
    3840×2160, widened to 16:9 by continuing its background, lettering
    kept as it is (`--dark`: the same picture for dark mode). A tile
    (`--tile`): its mosaic drawn again at 4× or more, the middle tile
-   cut out and its edges cross-faded with its neighbours, so it repeats
+   cut out and its edges cross-faded with its neighbors, so it repeats
    without a seam. 3×3, or more tiles along a strip's short side until
    it's within 2:1 (the model refuses past 3:1: a 16×256 strip's 3×3 was
    192×3072), at a smaller scale where the mosaic would be over the
@@ -458,8 +458,8 @@ How a picture is made, in two steps, both kept:
    are edges (its own faint canvas texture in flat areas is not wanted:
    there the picture's gradients stay as they were); a photograph from
    1920 wide, the model's everywhere; a small tile from its 3×3 mosaic;
-   8- and 16-pixel Mac pixel patterns by nearest-neighbour (their
-   pixels are the design). Quantised with a fine dither, so deep
+   8- and 16-pixel Mac pixel patterns by nearest-neighbor (their
+   pixels are the design). Quantized with a fine dither, so deep
    gradients don't band.
 
 Which route a picture takes depends on what it is:
@@ -468,7 +468,7 @@ Which route a picture takes depends on what it is:
   1600, the "wide screen" versions) is cropped to 16:9 and finished
   (step 2) from its own pixels: nothing drawn that wasn't there.
 - A 4:3 or 5:4 original whose composition a crop would cut (an Aqua, an
-  Abstract) is widened by step 1, then finished, then its colours set
+  Abstract) is widened by step 1, then finished, then its colors set
   back to the original's (`finishwallpaper.py match ORIGINAL IN OUT`:
   each YCbCr channel's mean and spread): the model brightened them and
   spread their colours 10–26%. A dithered original's dither doubles its
@@ -520,7 +520,7 @@ areas (where flaws show; `flaws()` says how):
 - **The image model's own flaws.** It draws 8 bits a channel with no
   dither, so a slow gradient is a staircase of flat bands (Halo's dark
   sky: 9 levels of red across 1,800 pixels), and its decoder leaves a
-  faint cross-hatch and colour blotches a level or two deep, seen as
+  faint cross-hatch and color blotches a level or two deep, seen as
   mottling in dark gradients. Every redrawn picture had both.
 - **JPEG's.** The retro collections were kept as JPEG at quality 95
   (4:4:4): its 8×8 blocks showed in their gradients (the step across a
@@ -533,12 +533,12 @@ areas (where flaws show; `flaws()` says how):
    7×7 window under 1.5 levels restored, over 3.5 kept as it is,
    feathered between), and only there: a photograph's grain and a
    stone's sparkle are the picture's, not flaws, and stay to the pixel.
-2. A JPEG: **FBCNN** (blind JPEG restoration, its colour model; spandrel
+2. A JPEG: **FBCNN** (blind JPEG restoration, its color model; spandrel
    loads it from `data/wallpapers/src/models/fbcnn_color.pth`, from the
    authors' v1.0 release) on the smooth ground within 12 pixels of a
    sharp edge (`edge_zone`), where JPEG rings, its result **held to
    what the file says the original was** (`project`: each 8×8 block's
-   DCT coefficients within the interval the file's quantised value
+   DCT coefficients within the interval the file's quantized value
    stands for, by its own tables), so it can take out ringing and never
    invent or lose what the file holds (unheld, it took a tenth of a
    granite photograph's sparkle). Only there, because that is all it
@@ -563,7 +563,7 @@ areas (where flaws show; `flaws()` says how):
 
 A tile is worked on as a mosaic of itself wide enough that its middle
 sees only its own repeats, and the middle taken, so it still repeats
-without a seam; one of 256 colours or fewer is pixel art (its pixels
+without a seam; one of 256 colors or fewer is pixel art (its pixels
 are the design) and kept exactly. The result is saved as **lossless
 WebP** (`genwallpaper.save_picture`; the pixels exactly, checked by
 reading it back; a quarter smaller than PNG; libwebp's method 4, the
@@ -599,7 +599,7 @@ bounds, theme, name)` (the wordmark, `brand::wordmark_centred`, is the
 same in every theme). Use these sizes: 16 for lists, menus and the
 Deskbar; 32 for Tracker mini icons and dialogs; 48 to 64 for the
 Tracker icon view and desktop; 128 for About boxes. Don't tint or
-recolour an icon in code: colours are the drawing's and the theme's.
+recolor an icon in code: colors are the drawing's and the theme's.
 Outside the kit: `olo_xdg::load_icon(name, px)` (kept once rendered),
 `olo_xdg::render_own_icon(theme, name, px)` for what's written
 elsewhere (a PNG: `Image::to_png`).

@@ -4085,7 +4085,7 @@ fn main() {
         // olo-termd's, which ends with it.
         olo_kit::refuse_moves_while(|| {
             (std::env::var_os("OLO_SCREEN").is_some() && olo_kit_base::moving::home().is_none())
-                .then(|| olo_kit::words::tr("Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep").to_owned())
+                .then(|| olo_kit::words::tr("Terminal’s shells here belong to this screen and end with it: open the person’s own Terminal for work to keep").to_owned())
         });
         widgets::strip::on_window_dropped(|window, onto, place| {
             let (Some(window), Some(onto)) = (ui::window_of(window), ui::window_of(onto)) else { return };

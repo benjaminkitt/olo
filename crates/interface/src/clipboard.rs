@@ -167,6 +167,10 @@ impl<T: Default + Send + 'static> Drop for Owed<T> {
         let due = owing.asked.first_key_value().is_some_and(|(_, late)| late.is_some());
         if due && !std::mem::replace(&mut owing.giving, true) {
             drop(owing);
+            // One wake covers this batch, including nested requests.
+            #[cfg(target_os = "linux")]
+            olo_app::pool::reply(give_late, crate::LinuxDispatcher::send_late);
+            #[cfg(not(target_os = "linux"))]
             olo_app::pool::run(give_late).detach();
         }
     }
@@ -181,7 +185,9 @@ fn give_late() {
             return;
         };
         drop(owing);
-        late();
+        // This answer is out of the queue. A panic in its recipient
+        // must leave the thread available to deliver the next one.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(late));
     }
 }
 

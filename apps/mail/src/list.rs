@@ -434,10 +434,10 @@ pub fn reveal(v: &mut Mail, row: usize) {
 /// What the place says when it has nothing.
 fn empty(v: &Mail) -> (&'static str, &'static str) {
     if !v.finding.is_empty() {
-        return ("Nothing found", "Only each mailbox's newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.");
+        return ("Nothing found", "Only each mailbox’s newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.");
     }
     match &v.settings.place {
-        Place::All { of: Gathered::Inboxes } => ("All caught up", "Nothing's in any inbox. New mail shows here as it comes."),
+        Place::All { of: Gathered::Inboxes } => ("All caught up", "Nothing’s in any inbox. New mail shows here as it comes."),
         Place::All { of: Gathered::Unread } => ("Nothing unread", "Every conversation has been read."),
         Place::All { of: Gathered::Starred } => ("Nothing starred", "Star a conversation (S) to keep it here."),
         Place::All { of: Gathered::Snoozed } => ("Nothing snoozed", "Snooze a conversation (H) and it waits here until its time."),

@@ -95,7 +95,7 @@ pub fn backgrounds_ui(ui: &mut Ui, st: &mut BackgroundsState) {
 
     let ws = st.workspace;
     let rgb = s.workspace_color(ws as u32);
-    ui.bbox("Desktop Colour", |ui| {
+    ui.bbox("Desktop Color", |ui| {
         // Every workspace has its own entry before one is changed.
         let set = ui.bind(rgb, move |s, c: [u8; 3]| {
             while s.workspace_colors.len() <= ws {

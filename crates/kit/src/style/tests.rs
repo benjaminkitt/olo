@@ -156,6 +156,22 @@ fn a_selection_without_the_keyboard_stands_out_less_but_is_seen() {
     }
 }
 
+#[test]
+fn a_custom_dark_look_keeps_dark_text_readable_on_a_pale_selection() {
+    use olo_theme::{ThemeMode, contrast, looks};
+
+    let mut custom = looks::Custom::default();
+    for (role, color) in [("ink", "#102030"), ("panel", "#efefef"), ("document", "#ffffff"), ("highlight", "#b6d2f0")] {
+        custom.dark.insert(role.into(), color.into());
+    }
+    let p = looks::customized("classic", &custom, ThemeMode::Dark);
+    let ink = selection_text(&p, p.list_item_text, true);
+    for ground in [p.list_selected_background, selection_ground(&p, p.list_background, true), selection_ground(&p, p.panel_background, true)] {
+        let ratio = contrast(ink, ground);
+        assert!(ratio >= 4.5, "{ink:?} on {ground:?} reads at {ratio:.2} to 1");
+    }
+}
+
 /// A card's quiet words (a caption under a figure, a label beside its
 /// value) read at 4.5 to 1 on the card, on the card under the pointer
 /// and in the gutter, and are quieter than its text, in every look,
@@ -580,13 +596,13 @@ fn a_sentence_is_cut_where_a_word_ends_without_a_painter() {
     assert_eq!(fit_words_with(&ts, said.clone(), SMALL_SIZE, &font, width("Codex uses Token Manager no")).as_ref(), "Codex uses Token Manager…");
     assert_eq!(fit_words_with(&ts, said.clone(), SMALL_SIZE, &font, width("Codex uses Token Manager now (its serv")).as_ref(), "Codex uses Token Manager now…");
 
-    let note: SharedString = "The accent colour of “Cédar Market Customers” is blue.".into();
+    let note: SharedString = "The accent color of “Cédar Market Customers” is blue.".into();
     for last in ["Céd", "Cédar Market Custo"] {
-        let expected = format!("The accent colour of “{last}…”");
+        let expected = format!("The accent color of “{last}…”");
         let shown = fit_words_with(&ts, note.clone(), SMALL_SIZE, &font, width(&expected));
         assert_eq!(shown.as_ref(), expected);
     }
-    assert_eq!(fit_words_with(&ts, note, SMALL_SIZE, &font, width("The accent colour of “Cé…”")).as_ref(), "The accent colour of…");
+    assert_eq!(fit_words_with(&ts, note, SMALL_SIZE, &font, width("The accent color of “Cé…”")).as_ref(), "The accent color of…");
     let name: SharedString = "“Ce\u{301}dar Market Customers” is blue.".into();
     assert_eq!(fit_words_with(&ts, name.clone(), SMALL_SIZE, &font, width("“Cé…”")).as_ref(), "…");
     let kept = "“Ce\u{301}d…”";

@@ -16,6 +16,8 @@
 // Chrome reports for the frame, and a fill goes only to that frame, and
 // only while it is still at that origin.
 
+importScripts("tree.js");
+
 const HOST = "com.olodesktop.passwords";
 // A page's logins are kept this long (milliseconds), so its menu is ready.
 const KNOWN_FOR = 10 * 60 * 1000;
@@ -69,7 +71,10 @@ function connect() {
     }
     // The host asking for the windows' widget trees (for agents).
     if (m.tree !== undefined) {
-      windowTrees().then((windows) => port?.postMessage({ tree: m.tree, windows }));
+      const connection = port;
+      windowTrees(m.focus_only === true).then((windows) => {
+        if (port === connection) connection.postMessage(treeReply(m.tree, windows));
+      });
       return;
     }
     if (m.resolve_pick) {
@@ -1221,11 +1226,63 @@ tellDownloads();
 
 // ---- Widget trees, for agents ----
 
+// The native host closes its pipe on a message over 1 MiB. Keep whole
+// nodes first, then use spare room for link addresses, visible ones first.
+// Never send a shortened URL that could name a different destination.
+function treeReply(tree, windows) {
+  const encoder = new TextEncoder();
+  // Chromium can escape these characters as six ASCII bytes.
+  const bytes = (v) => encoder.encode(JSON.stringify(v).replace(/[<\u2028\u2029]/g, "000000")).length;
+  const reply = { tree, windows: [] };
+  let room = (1 << 20) - bytes(reply);
+  const links = [], later = [];
+  for (const { nodes, ...w } of windows) {
+    w.nodes = [];
+    const header = bytes(w) + 1;
+    if (header > room) continue;
+    room -= header;
+    reply.windows.push(w);
+    for (const node of nodes) {
+      const value = node.role === "Link" && node.value;
+      if (value) delete node.value;
+      const cost = bytes(node) + 1;
+      if (cost > room) break;
+      room -= cost;
+      w.nodes.push(node);
+      if (value) (node.offscreen ? later : links).push([node, value]);
+    }
+  }
+  for (const [node, value] of links.concat(later)) {
+    const cost = bytes({ value });
+    if (cost <= room) {
+      node.value = value;
+      room -= cost;
+    }
+  }
+  return reply;
+}
+
+// Chrome can reject the entire injection when a single frame disappears
+// or cannot be read. Retry only the main frame of the same active web tab.
+async function readPage(tab, focusOnly) {
+  const read = async (target) => {
+    const script = focusOnly ? { func: readOloPage, args: [true] } : { files: ["tree.js"] };
+    const frames = await chrome.scripting.executeScript({ target, ...script }).catch(() => []);
+    return stitch(frames);
+  };
+  const page = await read({ tabId: tab.id, allFrames: true });
+  if (page || !/^https?:\/\//i.test(tab.url)) return page;
+  const now = await chrome.tabs.get(tab.id);
+  if (!now?.active || now.incognito || now.windowId !== tab.windowId || now.url !== tab.url) return null;
+  const main = await read({ tabId: tab.id });
+  return main?.url && main.url !== tab.url ? null : main;
+}
+
 // Each window's active page as a widget tree (tree.js), placed in the
 // window's content (logical pixels): the page's CSS pixels times its zoom,
 // below Chrome's own tab strip and toolbar.
-async function windowTrees() {
-  const wins = await chrome.windows.getAll({ populate: true, windowTypes: ["normal", "popup", "app"] });
+async function windowTrees(focusOnly) {
+  const wins = await chrome.windows.getAll({ populate: true, windowTypes: ["normal", "popup", "app"] }).catch(() => []);
   return Promise.all(
     wins.filter((w) => !w.incognito && w.state !== "minimized").map(async (w) => {
       const tabs = regularTabs(w);
@@ -1245,10 +1302,12 @@ async function windowTrees() {
       if (!tab) return out;
       let page = null;
       let zoom = 1;
-      try {
-        zoom = await chrome.tabs.getZoom(tab.id);
-        page = stitch(await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["tree.js"] }));
-      } catch {}
+      if (!focusOnly || w.focused) {
+        try {
+          zoom = await chrome.tabs.getZoom(tab.id);
+          page = await readPage(tab, focusOnly);
+        } catch {}
+      }
       // The page fills the bottom of the window, full width.
       const ph = page ? page.height * zoom : 0;
       const top = page ? Math.max(0, w.height - ph) : 0;
@@ -1257,10 +1316,13 @@ async function windowTrees() {
       const doc = out.nodes.length + 1;
       out.nodes.push({ id: doc, parent: 1, role: "Document", name: tab.title || "", value: tab.url || "", x: 0, y: top, width: w.width, height: ph, enabled: true, busy: tab.status === "loading" });
       for (const n of page?.nodes || []) {
+        // Frame nodes place the control. A frame on its own doesn't
+        // tell us what has the keyboard inside it.
+        if (focusOnly && (!n.focused || n.role === "Iframe")) continue;
         out.nodes.push({
           ...n,
           id: n.id + doc,
-          parent: (n.parent || 0) + doc,
+          parent: focusOnly ? doc : (n.parent || 0) + doc,
           x: n.x * zoom,
           y: top + n.y * zoom,
           width: n.width * zoom,
@@ -1276,10 +1338,10 @@ async function windowTrees() {
 // under its iframe's, placed in the iframe's content box and clipped to
 // it (and to the iframes around it), in the top frame's CSS pixels.
 function stitch(results) {
-  const top = results.find((r) => r.frameId === 0)?.result;
-  if (!top) return null;
+  const top = results.find((r) => r?.frameId === 0)?.result;
+  if (!Array.isArray(top?.nodes) || !(top.height > 0)) return null;
   const frames = new Map();
-  for (const r of results) if (r.frameId !== 0 && r.result?.frame) frames.set(r.result.frame, r.result);
+  for (const r of results) if (r?.frameId !== 0 && r?.result?.frame && Array.isArray(r.result.nodes)) frames.set(r.result.frame, r.result);
   const cut = (a, b) => {
     const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
     const right = Math.max(x, Math.min(a.x + a.width, b.x + b.width)), bottom = Math.max(y, Math.min(a.y + a.height, b.y + b.height));
@@ -1289,22 +1351,27 @@ function stitch(results) {
   let next = 1;
   const add = (page, at, clip, parent, depth) => {
     const ids = new Map();
-    for (const { frame, inner, ...n } of page.nodes) {
+    for (const node of page.nodes) {
+      if (!node || typeof node.role !== "string" || ![node.x, node.y, node.width, node.height].every(Number.isFinite)) continue;
+      const { frame, inner, ...n } = node;
       const id = next++;
       ids.set(n.id, id);
-      let box = { x: at.x + n.x, y: at.y + n.y, width: n.width, height: n.height };
-      if (clip) box = cut(box, clip);
-      nodes.push({ ...n, ...box, id, parent: n.parent ? ids.get(n.parent) : parent });
+      const box = { x: at.x + n.x, y: at.y + n.y, width: n.width, height: n.height };
+      const shown = cut(box, clip);
+      // Keep the position of a hidden node for scroll-to. A partly shown
+      // node takes clicks only within the part the page can display.
+      if (!shown.width || !shown.height) n.offscreen = true;
+      nodes.push({ ...n, ...(n.offscreen ? box : shown), id, parent: ids.get(n.parent) ?? parent });
       const child = frame && frames.get(frame);
       if (child && inner && depth < 8) {
         frames.delete(frame);
         const view = { x: at.x + inner.x, y: at.y + inner.y, width: inner.width, height: inner.height };
-        add(child, view, clip ? cut(view, clip) : view, id, depth + 1);
+        add(child, view, cut(view, clip), id, depth + 1);
       }
     }
   };
-  add(top, { x: 0, y: 0 }, null, 0, 0);
-  return { ...top, nodes, truncated: results.some((r) => r.result?.truncated) };
+  add(top, { x: 0, y: 0 }, { x: 0, y: 0, width: top.width, height: top.height }, 0, 0);
+  return { ...top, nodes, truncated: results.some((r) => r?.result?.truncated) };
 }
 
 // ---- olo-slack ----

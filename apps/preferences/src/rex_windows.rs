@@ -811,7 +811,6 @@ impl View for AddHostWindow {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        let p = theme::palette();
         let said = if self.saved_only { Of::Nothing } else { rex_live::setup() };
         if !self.saved_only && (matches!(said, Of::Other) || rex_live::from_before(Page::Setup) || !rex_live::there()) {
             return no_page(matches!(said, Of::Other), Page::Setup, "Olo Rex Client isn’t running. It adds the host, sets it up and connects to it: open it, then add the host here.");
@@ -844,7 +843,7 @@ impl View for AddHostWindow {
                                 None => title,
                             })
                             .size(style::SMALL_SIZE)
-                            .color(style::c(p.failure))
+                            .color(crate::form::problem_ink())
                             .wrap(true),
                         ),
                     ),

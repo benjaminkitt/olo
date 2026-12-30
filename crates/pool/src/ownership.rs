@@ -313,6 +313,11 @@ impl Change {
         // The rename can succeed before a directory sync fails. Never
         // reopen admission on the assumption that the old file survived.
         LOCAL.get().unwrap().entries.lock().unwrap().get_mut(&self.provider).unwrap().program = saved.as_ref().map(|_| row.clone()).map_err(|_| Hold::Unreadable);
+        // The file watch can fire before the directory sync completes,
+        // while the previous owner still holds the program in memory.
+        if saved.is_ok() && self.provider == Provider::Codex && row.mode == Mode::TokenPool && row.pending.is_none() {
+            crate::codex_daemon::CODEX_OWNER.changed();
+        }
         saved
     }
 

@@ -203,11 +203,11 @@ def exercise_themes(session, title, target, intent, *, check, wait_for, save_rep
         field(chosen, "Label")
         palette_page("Color")
         field("Hex color", "TextInput", chosen)
-        field("Colour", "ColorWell", " ".join(map(str, bytes.fromhex(chosen[1:]))))
+        field("Color", "ColorWell", " ".join(map(str, bytes.fromhex(chosen[1:]))))
         for restored in ("#000000", proposed):
             session.click("Undo", title)
             field("Hex color", "TextInput", restored)
-        field("Colour", "ColorWell", " ".join(map(str, rgb)))
+        field("Color", "ColorWell", " ".join(map(str, rgb)))
         untouched()
         check(placement() == before and attached(first["pid"]), "Color editing changed the active terminal.")
         evidence("wheel", cyan=cyan, shifted=chosen, red=red, restored=proposed)

@@ -449,7 +449,7 @@ def exercise_files(session, title, intent, studio, sample, rpc, host, sid, proje
         before_links = set(changed.parent.parent.iterdir())
         refused = answer(session, owner, worker, check, wait_for, False, SEEN, local_request)
         check(refused["result"] == "interrupted" and refused["results"] == [block] and refused["status"] == "cancelled"
-              and refused["reason"] == "Opening the link was cancelled." and not SEEN.exists()
+              and refused["reason"] == "Opening the link was canceled." and not SEEN.exists()
               and set(changed.parent.parent.iterdir()) == before_links, "Cancel downloaded or opened the file.")
         verify()
         opened = answer(session, owner, worker, check, wait_for, True, SEEN, local_request)

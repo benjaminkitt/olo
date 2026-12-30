@@ -527,7 +527,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         if let Some(t) = act.turn.take().and_then(|t| t.timer) {
             self.handle.remove(t);
         }
-        info!(serial = act.serial, ?stopped, "session end cancelled");
+        info!(serial = act.serial, ?stopped, "session end canceled");
         for m in self.session_ends.managers.iter().filter(|m| m.is_alive()) {
             m.cancelled(act.serial);
         }

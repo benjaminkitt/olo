@@ -136,7 +136,7 @@ fn a_pins_place_goes_with_its_set_and_comments_are_read_as_far_as_printed() {
         let want = PinArrange { band: Some("This Week".into()), at: Some(at), emphasis: Some("strong".into()), hue: Some("teal".into()), density: Some("compact".into()) };
         assert_eq!(**board, want, "{place}");
     }
-    for wrong in ["--first=yes", "--last=", "--by-date=no", "--hue=", "--before="] {
+    for wrong in ["--first=yes", "--last=", "--by-date=no", "--hue=", "--before=", "--frist", "--densiy=compact", "--attenton"] {
         let ((code, said, _), sent) = asked(PINS_BOARD, &["pin", "set", "t", "plan", "--title", "New", wrong]);
         assert!(code == Some(2) && said.contains(wrong.split('=').next().unwrap()) && sent.is_empty(), "{wrong}: {code:?} {said}: {sent:?}");
     }

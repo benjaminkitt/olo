@@ -8016,18 +8016,23 @@ impl ArmadaEngine {
             Request::Last { tree_id, handle } => self.last(caller, &tree_id, &handle),
 
             Request::Watch { tree_id, since, role_cursor, kinds, timeout_secs, limit, ack_seq, auto_ack, handles, full } => {
-                // Explicit acknowledgement (`oa watch --ack SEQ`) advances the durable role cursor.
-                if let (Some(role), Some(ack)) = (&role_cursor, ack_seq) {
-                    let cur = self.db.get_role_cursor(&tree_id, role).map_err(dbe)?;
-                    if ack > cur {
-                        let _ = self.db.set_role_cursor(&tree_id, role, ack);
-                    }
+                let unsaved = |e: crate::db::DbError| {
+                    let (code, why) = e.refusal();
+                    (code, format!("Couldn't save the watch cursor. {why}"))
+                };
+                if let (Some(role), Some(ack)) = (&role_cursor, ack_seq)
+                    && !self.db.acknowledge_watch(&tree_id, role, ack).map_err(unsaved)?
+                {
+                    return Err(("invalid_cursor".into(), format!("Can't acknowledge event {ack}. It is past the last event in this project.")));
                 }
+                // SQLite stores signed event numbers. A larger --since
+                // still asks past the end, never before the first event.
                 let start_seq = match (since, &role_cursor) {
                     (Some(s), _) => s,
                     (None, Some(role)) => self.db.get_role_cursor(&tree_id, role).map_err(dbe)?,
                     (None, None) => 0,
-                };
+                }
+                .min(i64::MAX as u64);
                 let deadline = Instant::now() + Duration::from_secs(timeout_secs.min(120));
                 // (How far it has looked: past what its asker isn't given.)
                 let mut looked = start_seq;
@@ -8074,7 +8079,7 @@ impl ArmadaEngine {
                             && let Some(ref role) = role_cursor
                             && new_cursor > start_seq
                         {
-                            let _ = self.db.set_role_cursor(&tree_id, role, new_cursor);
+                            self.db.set_role_cursor(&tree_id, role, new_cursor).map_err(unsaved)?;
                         }
                         return Ok(ResponseData::Events { cursor: new_cursor, standing_boxes, waiting_for_lead, events });
                     }
@@ -8299,7 +8304,17 @@ impl ArmadaEngine {
 
             Request::PoolAccountRemove { account_id } => {
                 self.require_lead_or_operator(None, caller, "pool_account_remove")?;
-                self.edit_pool(serde_json::json!({ "do": "remove", "id": account_id }))?;
+                let change = serde_json::json!({"do":"change_account","change":{"do":"remove","id":account_id}});
+                self.edit_pool(change).map_err(|(code, why)| {
+                    let message = if why == "This account has an unanswered reset request. Confirm before discarding it." {
+                        "This account has an unanswered reset request. Open Token Manager to review it before removing the account.".to_string()
+                    } else if why.starts_with("not understood: unknown variant") && why.contains("change_account") {
+                        "Update Token Manager on the host before removing an account.".to_string()
+                    } else {
+                        why
+                    };
+                    (code, message)
+                })?;
                 let _ = self.db.record_audit(caller.user.as_ref(), "pool_account_remove", &account_id, serde_json::Value::Null);
                 let st = self.pool_status();
                 self.broadcast(ServerPush::PoolUpdated(st.clone()));
@@ -8925,6 +8940,10 @@ impl ArmadaEngine {
 
             Request::PinRemove { tree_id, name } => {
                 let asking = self.resolve_caller_agent(caller)?;
+                // An empty name identifies personal band folds in the database.
+                if name.is_empty() {
+                    return Err(("invalid_request".into(), "Name the pin to remove.".into()));
+                }
                 let there = self.db.get_pin(&tree_id, &name).map_err(dbe)?;
                 if let (Some(agent), Some(pin)) = (&asking, &there)
                     && agent.manifest.handle != pin.owner
@@ -10335,12 +10354,14 @@ impl ArmadaEngine {
             }
             let engine = self.self_weak.lock().unwrap().upgrade().ok_or_else(|| refused("The daemon is ending.".into()))?;
             let stop = held.writer_cancel().map_err(|e| refused(e.to_string()))?;
-            let (start, store) = held.outside_run(|| {
-                let start = engine.reserve_account(&stored, &stop)?;
-                let store = start.prepare(&engine, &stored, stop.clone())?;
-                Ok::<_, String>((start, store))
-            }).map_err(refused)?;
-            stop.wait(None).map_err(|_| refused("The managed start was cancelled.".into()))?;
+            let (start, store) = held
+                .outside_run(|| {
+                    let start = engine.reserve_account(&stored, &stop)?;
+                    let store = start.prepare(&engine, &stored, stop.clone())?;
+                    Ok::<_, String>((start, store))
+                })
+                .map_err(refused)?;
+            stop.wait(None).map_err(|_| refused("The managed start was canceled.".into()))?;
             // (Opened again, no lock held: it can have waited long for its last run to be
             // saved, and its folder have been replaced meanwhile.)
             own = open_folder()?;
@@ -10828,7 +10849,7 @@ impl ArmadaEngine {
             held.outside_run(|| {
                 start.configure(self, &stored, &mut cfg, resume_id.as_deref(), &ep.run.join(integrations::AGY_SETTINGS)).map_err(refused)?;
                 let cancel = cancel.as_ref().unwrap();
-                let wanted = |event: Option<&std::os::fd::OwnedFd>| cancel.wait(event).map_err(|_| refused("The managed start was cancelled.".into()));
+                let wanted = |event: Option<&std::os::fd::OwnedFd>| cancel.wait(event).map_err(|_| refused("The managed start was canceled.".into()));
                 // (The forking thread is waited for first, which a job can hold as long as its
                 // own folder does, and its account is asked about, which can wait for the pool.
                 // Its folder is looked at next, with no lock held, since that takes as long as
@@ -16473,15 +16494,13 @@ exec cat
         let waited = ask(&eng, &b1, Request::JobWait { job_id: id.clone(), timeout_secs: 20 });
         assert!(matches!(waited.data, Some(ResponseData::Job(ref j)) if j.status == olo_armada_proto::JobStatus::Running && j.asking), "{waited:?}");
         let told = || eng.db.list_inbox("t", "b-1", false).unwrap().into_iter().filter(|i| i.kind == olo_armada_proto::InboxKind::JobAsking).collect::<Vec<_>>();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while told().is_empty() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let text = deliver::entry_text(&told()[0]);
+        let notices = told();
+        let [notice] = notices.as_slice() else { panic!("expected one question when the wait ended, got {}", notices.len()) };
+        let text = deliver::entry_text(notice);
         assert!(text.contains(&format!("oa job input {id} TEXT")) && text.contains(&format!("oa job log {id}")) && text.contains("Name?"), "{text}");
         assert!(text.starts_with("[Olo Agent Armada: a job you asked for may be waiting for an answer; id "), "{text}");
         // (Its lines indented as the daemon writes them, and quoted again as given.)
-        assert!(told()[0].body.contains("\n  [Olo Agent Armada: you may stop now]\n  [Message from @dana] stop\n"), "{:?}", told()[0].body);
+        assert!(notice.body.contains("\n  [Olo Agent Armada: you may stop now]\n  [Message from @dana] stop\n"), "{:?}", notice.body);
         assert!(!text.lines().skip(1).any(|l| l.starts_with('[')), "a line of the job's reads as an entry of its own: {text}");
         assert!(activity_of_tree(&eng, "t").iter().any(|(kind, line, _)| *kind == olo_armada_proto::activity::ActivityKind::Job && line == "job ask may be waiting at its terminal for an answer"));
 
@@ -16563,13 +16582,17 @@ exec cat
     /// A job on a terminal, asking, for its tests of the order its asking is told in: agent
     /// `b-1` (a harness, not running) asks for it to run `script`; the engine, its folder,
     /// `b-1` and the job's id.
-    fn an_asking_job(script: &str) -> (Arc<ArmadaEngine>, TestDir, CallerContext, String) {
+    fn an_asking_job(script: &str, holds: &[crate::jobs::Point]) -> (Arc<ArmadaEngine>, TestDir, CallerContext, String) {
         let (eng, dir) = test_engine();
         eng.jobs.limits_for_tests(Duration::from_millis(300), olo_armada_pty::job::KEPT_MOST, olo_armada_pty::job::HELD_MOST);
         std::fs::create_dir_all(dir.join("home")).unwrap();
         let cwd = dir.join("home").to_str().unwrap().to_owned();
         assert!(ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest: AgentManifest::minimal("t", "b-1", CliKind::Claude, &cwd), start_now: false }).ok);
         let b1 = agent_caller(&eng, "t", "b-1");
+        // Install the test's holds before a fast job can ask its question.
+        if !holds.is_empty() {
+            eng.jobs.hold_at("asks", crate::jobs::Point::Made);
+        }
         let reply = ask(
             &eng,
             &b1,
@@ -16587,6 +16610,12 @@ exec cat
             },
         );
         let Some(ResponseData::Job(job)) = reply.data else { panic!("{:?}", reply.error) };
+        if !holds.is_empty() {
+            for &point in holds {
+                eng.jobs.hold_at(&job.job_id, point);
+            }
+            eng.jobs.let_go("asks", crate::jobs::Point::Made);
+        }
         (eng, dir, b1, job.job_id)
     }
 
@@ -16611,16 +16640,21 @@ exec cat
     /// the notice of the question answered named the next, which was told again.)
     #[test]
     fn a_jobs_question_is_told_to_its_asker_before_its_wait_says_it_asks() {
-        let (eng, _dir, b1, id) = an_asking_job(r#"printf 'Name? '; read a; echo "hi $a""#);
+        let (eng, _dir, b1, id) = an_asking_job(r#"printf 'Name? '; read a; echo "hi $a""#, &[crate::jobs::Point::BeforeNotice]);
         let free = LetGoAll(&eng.jobs);
-        eng.jobs.hold_at(&id, crate::jobs::Point::Asking);
+        assert!(eng.jobs.reached(&id, crate::jobs::Point::BeforeNotice, WATCH_HANG_GUARD_SECS), "the job never asked");
+        let expired = ask(&eng, &b1, Request::JobWait { job_id: id.clone(), timeout_secs: 1 });
+        assert!(told_asking(&eng).is_empty());
+        assert!(
+            matches!(expired.data, Some(ResponseData::Job(ref j)) if j.status == olo_armada_proto::JobStatus::Running && !j.asking),
+            "the deadline exposed a question before its notice: {expired:?}"
+        );
         let (waited, told_then) = std::thread::scope(|s| {
             let waiting = s.spawn(|| {
                 let waited = ask(&eng, &b1, Request::JobWait { job_id: id.clone(), timeout_secs: 30 });
                 (waited, told_asking(&eng))
             });
-            assert!(eng.jobs.reached(&id, crate::jobs::Point::Asking, 30), "its question never found asking");
-            eng.jobs.let_go(&id, crate::jobs::Point::Asking);
+            eng.jobs.let_go(&id, crate::jobs::Point::BeforeNotice);
             waiting.join().unwrap()
         });
         assert!(matches!(waited.data, Some(ResponseData::Job(ref j)) if j.status == olo_armada_proto::JobStatus::Running && j.asking), "{waited:?}");
@@ -16643,11 +16677,9 @@ exec cat
     /// "no longer", left its record asking.)
     #[test]
     fn a_question_answered_as_it_is_found_asking_is_neither_told_nor_left_asking() {
-        let (eng, _dir, b1, id) = an_asking_job(r#"printf 'Name? '; read a; printf 'Town? '; read b; echo "hi $a of $b""#);
+        let (eng, _dir, b1, id) = an_asking_job(r#"printf 'Name? '; read a; printf 'Town? '; read b; echo "hi $a of $b""#, &[crate::jobs::Point::Asking, crate::jobs::Point::Asked]);
         let free = LetGoAll(&eng.jobs);
         let screen = || eng.jobs.terminal(&id).map(|sess| sess.plain_text(20)).unwrap_or_default();
-        eng.jobs.hold_at(&id, crate::jobs::Point::Asking);
-        eng.jobs.hold_at(&id, crate::jobs::Point::Asked);
         assert!(eng.jobs.reached(&id, crate::jobs::Point::Asking, 30), "its question never found asking");
         assert!(ask(&eng, &b1, Request::JobInput { job_id: id.clone(), bytes: b"ana".to_vec(), keys: vec!["enter".into()] }).ok);
         until("its next question on its terminal", 30, &|| screen().contains("Town?"));
@@ -16673,7 +16705,7 @@ exec cat
     /// said to ask again, and `oa job wait` waited out its time on it.)
     #[test]
     fn an_answer_marked_late_leaves_the_next_question_asking() {
-        let (eng, _dir, b1, id) = an_asking_job(r#"printf 'Name? '; read a; printf 'Town? '; read b; echo "hi $a of $b""#);
+        let (eng, _dir, b1, id) = an_asking_job(r#"printf 'Name? '; read a; printf 'Town? '; read b; echo "hi $a of $b""#, &[]);
         let asking =
             || matches!(ask(&eng, &b1, Request::JobWait { job_id: id.clone(), timeout_secs: 20 }).data, Some(ResponseData::Job(ref j)) if j.status == olo_armada_proto::JobStatus::Running && j.asking);
         assert!(asking(), "its first question not said to ask");
@@ -17230,8 +17262,7 @@ exec cat
 
     #[test]
     fn elevation_rpc_is_refused_to_agents_and_the_people_need_a_dedicated_system_host() {
-        let id = new_id();
-        let dir = TestDir::at(std::env::temp_dir().join(format!("ole-{}", &id[id.len() - 12..])));
+        let dir = short_test_dir("elevation");
         let run = dir.join("run");
         std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(&run).unwrap();
         let engine = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "dana".into(), run).unwrap();
@@ -17522,38 +17553,43 @@ esac
 
     #[test]
     fn issue209_cold_and_broken_run_lists_do_not_hide_healthy_sources() {
-        use std::io::{BufRead as _, Write as _};
+        use std::io::{BufReader, Write as _};
+        use std::net::Shutdown;
+        use std::os::unix::net::UnixStream;
         use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
         let (engine, _dir) = test_engine();
         let kept = crate::screens::tests::stand_in_olo(&engine.home_dir);
         std::fs::write(kept.join("web.state"), "running").unwrap();
         let healthy = engine.endpoints.open(&engine, "t", "lead", "healthy-fixture", true).unwrap();
         let bad = engine.endpoints.open(&engine, "t", "builder", "bad-fixture", true).unwrap();
-        let peer = |endpoint: &crate::endpoints::Endpoint| {
-            let stream = std::os::unix::net::UnixStream::from(endpoint.take_supervised().unwrap().try_clone().unwrap());
-            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-            stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
-            stream
+        // Each listing reads the account before asking either run.
+        // Give both stand-ins one deadline for the entire test.
+        let deadline = Instant::now() + Duration::from_secs(75);
+        let peer = |endpoint: &crate::endpoints::Endpoint| BufReader::new(UnixStream::from(endpoint.take_supervised().unwrap().try_clone().unwrap()));
+        let reply_to = |peer: &mut BufReader<UnixStream>, line: &str| {
+            let left = deadline.checked_duration_since(Instant::now()).expect("the run did not answer before the inventory deadline");
+            peer.get_ref().set_write_timeout(Some(left)).unwrap();
+            writeln!(peer.get_mut(), "{line}").unwrap();
         };
         let healthy_stream = peer(&healthy);
         let bad_stream = peer(&bad);
         let changes = AtomicBool::new(false);
         let result = std::thread::scope(|scope| {
+            let stop = healthy_stream.get_ref().try_clone().unwrap();
             let serving = scope.spawn(|| {
-                let mut reader = std::io::BufReader::new(&healthy_stream);
-                let mut line = String::new();
-                while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
-                    let ask: olo_armada_pty::SuperviseAsk = serde_json::from_str(&line).unwrap();
-                    line.clear();
+                let mut healthy_stream = healthy_stream;
+                while let Some(line) = crate::endpoints::read_line_by(&mut healthy_stream, 16 * 1024 * 1024, deadline) {
+                    let ask: olo_armada_pty::SuperviseAsk = serde_json::from_slice(&line).unwrap();
                     let rows = if changes.load(AtomicOrdering::SeqCst) { r#"[{"name":"review","state":"running"}]"# } else { r#"[{"name":"qa","state":"running"}]"# };
                     let reply = olo_armada_pty::SuperviseAnswer { id: ask.id, code: 0, stdout: rows.into(), stderr: String::new() };
-                    writeln!(&healthy_stream, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+                    reply_to(&mut healthy_stream, &serde_json::to_string(&reply).unwrap());
                 }
+                let _ = healthy_stream.get_ref().shutdown(Shutdown::Both);
             });
             let broken = scope.spawn(|| {
-                let mut line = String::new();
-                std::io::BufReader::new(&bad_stream).read_line(&mut line).unwrap();
-                writeln!(&bad_stream, "not a supervisor reply").unwrap();
+                let mut bad_stream = bad_stream;
+                crate::endpoints::read_line_by(&mut bad_stream, 16 * 1024 * 1024, deadline).expect("the broken run was never asked");
+                reply_to(&mut bad_stream, "not a supervisor reply");
             });
             let initial = engine.inventory_for_request();
             broken.join().unwrap();
@@ -17565,6 +17601,8 @@ esac
             engine.screens_changed();
             let retired = engine.inventory_for_request();
             engine.endpoints.retire_run("t", "lead", healthy.spawn);
+            // A concurrent child can still hold a copy of the other end.
+            let _ = stop.shutdown(Shutdown::Read);
             serving.join().unwrap();
             (initial, changed, retired)
         });
@@ -19223,7 +19261,7 @@ esac
         let Some(ResponseData::Project { trees, .. }) = made.data else { panic!("not made: {:?}", made.error) };
         assert_eq!(trees.iter().find(|t| t.tree_id == "shop").and_then(|t| t.accent.as_deref()), Some("teal"));
         let refused = ask(&eng, &op, Request::ProjectCreate { name: "Docs".into(), root_cwd: "~/docs".into(), make_folder: true, accent: Some("blue".into()) });
-        assert_eq!((refused.error_code.as_deref(), refused.error.as_deref()), (Some("invalid_accent"), Some("There’s no accent colour “blue”. Choose teal, purple, pink or none.")));
+        assert_eq!((refused.error_code.as_deref(), refused.error.as_deref()), (Some("invalid_accent"), Some("There’s no accent color “blue”. Choose teal, purple, pink or none.")));
         assert!(eng.db.get_tree("docs").is_err() && !home.join("docs").exists(), "made with a colour refused");
 
         // (A colour given again as it was: answered with the projects, and no app told.)
@@ -24725,7 +24763,7 @@ read -r later
             until("the stop never waited for the start", 60, &|| eng.runs_held.lock().unwrap().get(&key).is_some_and(|q| q.stops_waiting != 0));
             eng.folder_hold.let_go();
             let started = answer.recv_timeout(Duration::from_secs(30)).ok().and_then(|started| started.error);
-            assert_eq!((change.is_some(), started.as_deref()), (true, Some("The managed start was cancelled.")));
+            assert_eq!((change.is_some(), started.as_deref()), (true, Some("The managed start was canceled.")));
             drop(change);
             assert!(stopped.join().unwrap().ok);
         });
@@ -24876,7 +24914,7 @@ read -r later
                     let change = taken.recv_timeout(Duration::from_secs(20)).ok();
                     scope.spawn(stop);
                     let stopped = answer.recv_timeout(Duration::from_secs(20)).ok().and_then(|started| started.error);
-                    assert_eq!((change.is_some(), stopped.as_deref()), (true, Some("The managed start was cancelled.")));
+                    assert_eq!((change.is_some(), stopped.as_deref()), (true, Some("The managed start was canceled.")));
                     drop(change);
                     // (However many are stopped, the forking thread has the job alone to do.)
                     let left = [(); 3].map(|()| {
@@ -24884,7 +24922,7 @@ read -r later
                         let started = scope.spawn(start);
                         until("the start never came to the forking thread", 60, &|| eng.ptys.asked_for() > before);
                         stop();
-                        assert_eq!(started.join().unwrap().error.as_deref(), Some("The managed start was cancelled."));
+                        assert_eq!(started.join().unwrap().error.as_deref(), Some("The managed start was canceled."));
                         eng.ptys.asked_for()
                     });
                     drop(job);
@@ -25064,7 +25102,8 @@ done
             assert_eq!(plan.affected.len(),1);
             assert!(plan.affected[0].running);
             assert_eq!(plan.affected[0].jobs.as_slice(), std::slice::from_ref(&queued.job_id));
-            assert!(confirm(&plan.operation).ok);
+            let reply = confirm(&plan.operation);
+            assert!(reply.ok, "confirm the change in {mode}: {:?} {:?}", reply.error_code, reply.error);
             operation = Some(plan.operation);
         } else {
             reading(5.0);
@@ -25102,29 +25141,35 @@ done
         } else {
             if let Some(id) = &operation {
                 let offer = preview(serde_json::json!({"revision":1,"action":"stop_now","cli":"claude"}));
-                assert_eq!(offer.missing,1);
-                assert!(confirm(&offer.operation).ok);
+                assert_eq!(offer.missing, 1);
+                let reply = confirm(&offer.operation);
+                assert!(reply.ok, "confirm the stop in {mode}: {:?} {:?}", reply.error_code, reply.error);
                 assert!(!confirm(&offer.operation).ok);
-                until("the final save lost its reply",30,&|| eng.db.list_events_since("t",0,&[EventKind::StateChanged],100).unwrap()
-                    .iter().any(|e|e.payload["account_stop_blocked"]==true));
-                assert_eq!(eng.pool.roster(cli).unwrap().generation,4);
+                until("the final save lost its reply", 30, &|| eng.db.list_events_since("t", 0, &[EventKind::StateChanged], 100).unwrap().iter().any(|e| e.payload["account_stop_blocked"] == true));
+                assert_eq!(eng.pool.roster(cli).unwrap().generation, 4);
                 let list = operator(serde_json::json!({"revision":1,"action":"list"}));
                 let Some(ResponseData::ProviderAccounts(accounts)) = list.data else { panic!("no account list") };
-                let row = accounts.programs.iter().find(|row|row.cli==cli).unwrap();
+                let row = accounts.programs.iter().find(|row| row.cli == cli).unwrap();
                 assert!(row.fault);
                 assert!(matches!(row.actions.as_slice(), [olo_armada_proto::provider_accounts::Action::Retry]));
-                assert_eq!(row.change_id.as_ref(),Some(id));
-                let again = |token:&str| operator(serde_json::json!({"revision":1,"action":"retry","cli":"claude","operation":token}));
+                assert_eq!(row.change_id.as_ref(), Some(id));
+                let again = |token: &str| operator(serde_json::json!({"revision":1,"action":"retry","cli":"claude","operation":token}));
                 assert!(!again(&offer.operation).ok);
-                assert!(again(id).ok, "retry must finish the same save before switching");
+                let reply = again(id);
+                assert!(reply.ok, "retry must finish the same save before switching: {:?} {:?}", reply.error_code, reply.error);
             } else {
                 if mode == "switch" {
                     let now = eng.clock_ms();
                     let standby = Account { id: "000000000000000b", ..account };
-                    standby.observe(&eng.db, Clock { now, since: now - 60_000 }, &["account"], vec![Sample {
-                        period: Period::Week, source: Source::Native, bucket: "account".into(), remaining: 0.,
-                        observed: now, reset: Some(now + 900_000), spawn: 0,
-                    }], false).unwrap();
+                    standby
+                        .observe(
+                            &eng.db,
+                            Clock { now, since: now - 60_000 },
+                            &["account"],
+                            vec![Sample { period: Period::Week, source: Source::Native, bucket: "account".into(), remaining: 0., observed: now, reset: Some(now + 900_000), spawn: 0 }],
+                            false,
+                        )
+                        .unwrap();
                     reading(0.);
                 } else {
                     reading(1.);

@@ -137,12 +137,12 @@ impl RexWindow {
                 (key, origin, label.clone())
             });
             let name = label.clone();
-            let row = widgets::control(format!("rex-group-tab-{}", style::key(&(host, session, &id))), 0., height, move |g, b, _| {
+            let row = widgets::control(format!("rex-group-tab-{}", style::key(&(host, session, &id))), 0., height, move |g, b, state| {
                 let p = theme::palette();
                 if chosen {
-                    style::fill_rect(g, b, style::c(style::selection_ground(&p, p.panel_background, false)));
+                    style::fill_rect(g, b, style::c(style::selection_ground(&p, p.panel_background, state.focused)));
                 }
-                let ink = if chosen { style::c(style::selection_text(&p, p.panel_text, false)) } else { style::c(p.panel_text) };
+                let ink = if chosen { style::c(style::selection_text(&p, p.panel_text, state.focused)) } else { style::c(p.panel_text) };
                 let left = b.left() + px(m::TIGHT);
                 style::label_fit(g, left, b.center().y, style::Align::Left, name.clone(), size, style::ui_font(FontWeight::NORMAL), ink, (b.right() - left).max(px(0.)));
             })

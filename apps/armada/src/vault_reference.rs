@@ -58,7 +58,7 @@ pub(crate) fn vault_reference(item: &VaultItemSummary, target: VaultTarget, proj
             format!("SSH key “{}” in the Vault {about}. Only release signing uses it. oa vault public {} {}", one_line(&item.title), shell_word(&item.tree_id), shell_word(&item.item_id))
         }
         VaultTarget::Item if let Some(public) = public.filter(|_| crate::vault_tab::is_ssh_key(item)) => {
-            let says = if item.key_use == Some(VaultKeyUse::Inactive) || !shared || !public.signs { "" } else { " Agents sign through SSH with it." };
+            let says = if item.key_use == Some(VaultKeyUse::Ssh) && shared && public.signs { " Agents sign through SSH with it." } else { "" };
             format!("SSH key “{}” in the Vault {about}.{says} {get} {}", one_line(&item.title), vault_field_option(public.key))
         }
         VaultTarget::Item => format!("Vault item “{}” {about}. {get} --outline", one_line(&item.title)),

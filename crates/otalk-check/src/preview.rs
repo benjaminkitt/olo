@@ -165,7 +165,7 @@ fn perform(app: &mut Runtime, fixture: &Fixture, view: &View, mut action: InputA
 
 pub fn preview_with(program: Arc<Program>, fixture: &Fixture, steps: &[Step], others: &[Arc<Program>], cancel: StopFlag) -> Result<Preview> {
     validate(fixture, steps)?;
-    ensure!(!cancel.load(Ordering::Relaxed), "The preview was cancelled.");
+    ensure!(!cancel.load(Ordering::Relaxed), "The preview was canceled.");
     let deadline = Instant::now() + Duration::from_secs(10);
     let (mut app, recording) = isolated(program.clone(), fixture, others, cancel.clone(), deadline)?;
     app.open()?;
@@ -175,7 +175,7 @@ pub fn preview_with(program: Arc<Program>, fixture: &Fixture, steps: &[Step], ot
     focus.replay(&mut view);
     let mut inputs = steps.to_vec();
     for (step, recorded) in steps.iter().zip(&mut inputs) {
-        ensure!(!cancel.load(Ordering::Relaxed), "The preview was cancelled.");
+        ensure!(!cancel.load(Ordering::Relaxed), "The preview was canceled.");
         ensure!(Instant::now() < deadline, "The preview timed out.");
         match step {
             Step::Click { key } => {

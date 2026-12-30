@@ -1040,7 +1040,7 @@ impl View for Review {
                 if dnf::real() && arch::real() && olo_system::env::at_the_computer() {
                     cx.work(|| olo_system::power::reboot().map_err(|e| e.to_string()), |_| Msg::Close);
                 } else {
-                    self.to_main.send(AppMsg::Note(olo_kit::words::tr("This isn't the session at the computer, so the computer isn't restarted.").into(), true));
+                    self.to_main.send(AppMsg::Note(olo_kit::words::tr("This isn’t the session at the computer, so the computer isn’t restarted.").into(), true));
                     cx.close_window();
                 }
             }

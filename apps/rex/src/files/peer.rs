@@ -180,7 +180,7 @@ async fn stop_second_preview(hub: &RexHub, pane: &Pane, second: &Path, cache: &P
     assert_eq!(cache.read_dir()?.count(), 2);
     assert!(hub.state.lock().unwrap().quick_look_cache.is_empty());
     hub.stop_transfer(&pane.key, id);
-    assert_eq!(pending.await.err().as_deref(), Some("Transfer cancelled."));
+    assert_eq!(pending.await.err().as_deref(), Some("Transfer canceled."));
     assert!(pane.job_id().is_none() && pane.block.lock().unwrap().upload_progress.is_none());
     while cache.read_dir()?.next().is_some() {
         sleep(Duration::from_millis(10)).await;
@@ -287,7 +287,7 @@ async fn transfers(hub: &RexHub, root: &Path, binary: PathBuf) -> scratch::Resul
     })
     .await;
     hub.stop_transfer(&key, id);
-    assert_eq!(download.await.unwrap_err(), "Transfer cancelled.");
+    assert_eq!(download.await.unwrap_err(), "Transfer canceled.");
     assert!(pane.block.lock().unwrap().upload_progress.is_none());
     assert!(hub.state.lock().unwrap().quick_look_cache.is_empty());
     while cache.read_dir()?.next().is_some() {

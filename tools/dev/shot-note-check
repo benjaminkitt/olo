@@ -324,8 +324,11 @@ class Desk:
         return was[0]
 
     def menu_items(self):
-        """The items of a menu of the service's that's up (a card's, opened with a right click), by name."""
-        return [n.get("name") for t in ask_app(self.pid, {"tree": True}) or [] for n in t.get("nodes", []) if n.get("role") == "MenuItem"]
+        """The rows in the popup opened by right-clicking a card."""
+        # The banner layer also lists actions that lack buttons as MenuItems
+        # for agents. Those entries stay in its tree when the popup closes.
+        return [n.get("name") for t in ask_app(self.pid, {"tree": True}) or [] if not t.get("layer")
+                for n in t.get("nodes", []) if n.get("role") == "MenuItem"]
 
     def history_picture(self, name):
         """Read the card and the drop exclusion from the same settled History window."""
@@ -573,7 +576,7 @@ def main():
         ts("click", NAME, *map(str, middle(delete)), "right", check=True)
         items = until("the card's menu", lambda: desk.menu_items(), 5)
         ts("shot", NAME, os.path.join(OUT, "right-click-delete.png"), check=True)
-        if not ("Copy" in items and items[-1] == "Delete"):
+        if not ("Copy" in items and items.count("Show in Tracker") == 1 and items[-1] == "Delete"):
             sys.exit(f"FAILED: a right click on Delete didn't open the card's menu, its actions in it and Delete last: {items}")
         # (Escape: the menu goes, nothing chosen.)
         ts("key", NAME, "1")
@@ -621,7 +624,7 @@ def main():
         direct = subprocess.run([os.path.join(BUILT, "olo-screenshot"), *old], capture_output=True, text=True, timeout=30, env=desk.env)
         if old[:3] != ["--saved", "delete", again] or direct.returncode != 1 or "left alone" not in direct.stderr or not os.path.exists(again):
             sys.exit(f"FAILED: Screenshot asked to delete with the old file's receipt ({old}) said {direct.returncode}: {direct.stderr}")
-        print("ok: the next picture given a deleted one's name is left alone by the old note's Delete (its receipt is the old file's), through the centre and asked directly")
+        print("ok: the next picture given a deleted one's name is left alone by the old note's Delete (its receipt is the old file's), through the center and asked directly")
 
         # 7. A note anyone sends saying it's Screenshot's: its Delete names a file Screenshot never saved, and
         # deletes nothing; another of Screenshot's modes as an action is dropped by the centre.
@@ -634,7 +637,7 @@ def main():
         # note came with no file; and Record is another of Screenshot's modes.)
         sn = until("the spoofed note no longer open at its sender", lambda: (lambda n: n and not n["live"] and n)(desk.note_by_id(spoof)), 10)
         if sn.get("runs"):
-            sys.exit(f"FAILED: the centre kept an action for a file the note didn't come with, or another of Screenshot's modes: {sn.get('runs')}")
+            sys.exit(f"FAILED: the center kept an action for a file the note didn't come with, or another of Screenshot's modes: {sn.get('runs')}")
         desk.cli("--dismiss", str(spoof))
         # One that names the file as its own, its receipt the file's very identity (anyone may stat it): the
         # centre keeps its Delete, and Screenshot, asked, leaves the file alone (it never saved it): its helper
@@ -644,7 +647,7 @@ def main():
         named = gdbus_notify(bus, "Screenshot", "Nothing to see", "", "['delete', 'Delete']", hints, 0)
         nn = until("the note naming the file no longer open at its sender", lambda: (lambda n: n and not n["live"] and n)(desk.note_by_id(named)), 10)
         if [k for k, _ in nn.get("runs", [])] != ["delete"]:
-            sys.exit(f"FAILED: the centre dropped a Delete naming the note's own file and its receipt ({fid}): this check can't be made: {nn.get('runs')}")
+            sys.exit(f"FAILED: the center dropped a Delete naming the note's own file and its receipt ({fid}): this check can't be made: {nn.get('runs')}")
         since = checkpoint()
         desk.invoke(named, "delete")
         ended = until("its Delete to have run", lambda: helped("delete", precious, fid, since), 15)

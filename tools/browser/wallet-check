@@ -425,7 +425,7 @@ def approvals(desk, site, vault, engine):
         if vault.expect_cancel:
             assert vault.cancelled, "The old field still had a live request"
         else:
-            assert not vault.cancelled, "Changing windows cancelled the selected approval"
+            assert not vault.cancelled, "Changing windows canceled the selected approval"
             activate()
             if kind == "unlock":
                 suggestion(desk, None)

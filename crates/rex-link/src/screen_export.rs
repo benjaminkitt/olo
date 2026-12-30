@@ -99,26 +99,23 @@ fn setup_signals() -> Option<OwnedFd> {
     }
 }
 
-/// True if any live (non-zombie) process other than `leader_pid` still belongs
-/// to process group `leader_pid`.
+/// An unreadable name or a missing stat file cannot confirm an exit.
+fn exited_in_proc(pid: i32) -> bool {
+    matches!(crate::screens::read_proc_stat(pid), Ok((b'Z' | b'X' | b'x', _, _)))
+}
+
+/// Keep the group until we can rule out other live encoders.
 fn pgid_has_other_live_member(leader_pid: i32) -> bool {
-    let Ok(rd) = std::fs::read_dir("/proc") else { return false };
-    for entry in rd.flatten() {
+    let Ok(rd) = std::fs::read_dir("/proc") else { return true };
+    for entry in rd {
+        let Ok(entry) = entry else { return true };
         let Ok(pid) = entry.file_name().to_string_lossy().parse::<i32>() else { continue };
         if pid == leader_pid {
             continue;
         }
-        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { continue };
-        let Some((_, rest)) = stat.rsplit_once(')') else { continue };
-        let mut fields = rest.split_whitespace();
-        let Some(state) = fields.next() else { continue };
-        if matches!(state.as_bytes().first().copied(), Some(b'Z' | b'X' | b'x')) {
-            continue;
-        }
-        let _ppid = fields.next();
-        if let Some(pgrp) = fields.next().and_then(|s| s.parse::<i32>().ok())
-            && pgrp == leader_pid
-        {
+        // SAFETY: getpgid only asks the kernel for the process group.
+        // Read stat only for members of our export's group.
+        if unsafe { libc::getpgid(pid) } == leader_pid && !exited_in_proc(pid) {
             return true;
         }
     }
@@ -130,8 +127,7 @@ fn leader_has_exited(leader_pid: i32, child_pidfd: Option<&OwnedFd>) -> bool {
     if let Some(fd) = child_pidfd {
         return pidfd_exited(fd);
     }
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{leader_pid}/stat")) else { return true };
-    stat.rsplit_once(')').and_then(|(_, rest)| rest.trim_start().as_bytes().first().copied()).is_some_and(|s| matches!(s, b'Z' | b'X' | b'x'))
+    exited_in_proc(leader_pid)
 }
 
 /// Terminate the export child's ENTIRE process group cleanly while the leader
@@ -577,6 +573,45 @@ fn export_run(parsed: &ExportArgs) -> i32 {
 mod tests {
     use super::*;
     use olo_rex_link::screen_wire::parse_part_spec;
+
+    #[test]
+    fn cancelling_an_export_reaps_processes_with_non_utf8_names() {
+        use std::os::unix::{ffi::OsStrExt as _, process::ExitStatusExt as _};
+        let (_scratch, root) = crate::scratch::new("export-cancel");
+        let odd = root.join(std::ffi::OsStr::from_bytes(b"enc) S \n\xff"));
+        std::os::unix::fs::symlink("/usr/bin/cat", &odd).unwrap();
+        // Each stand-in lives until signalled or until wait closes its
+        // private input pipe. The latter leaves a normal exit to detect.
+        let stubborn = |group| {
+            let mut command = Command::new(&odd);
+            command.env_clear().process_group(group).stdin(Stdio::piped()).stdout(Stdio::null());
+            // SAFETY: signal changes only the child's disposition before exec.
+            unsafe {
+                command.pre_exec(|| {
+                    if libc::signal(libc::SIGTERM, libc::SIG_IGN) == libc::SIG_ERR {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            let child = command.spawn().unwrap();
+            let stat = std::fs::read(format!("/proc/{}/stat", child.id())).unwrap();
+            assert!(std::str::from_utf8(&stat).is_err());
+            child
+        };
+
+        // Without a pidfd the export checks the leader in /proc.
+        let mut leader = stubborn(0);
+        kill_and_reap(&mut leader, None);
+        let single = leader.wait().unwrap().signal();
+
+        // The leader exits first. Cancellation must still reach its encoder.
+        let mut leader = Command::new("/usr/bin/cat").env_clear().process_group(0).stdin(Stdio::piped()).spawn().unwrap();
+        let mut encoder = stubborn(leader.id() as i32);
+        drop(leader.stdin.take());
+        kill_and_reap(&mut leader, None);
+        assert_eq!((single, encoder.wait().unwrap().signal()), (Some(libc::SIGKILL), Some(libc::SIGKILL)));
+    }
 
     #[test]
     fn parses_part_specs_and_progress_lines() {

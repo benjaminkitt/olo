@@ -239,6 +239,7 @@ fn file_urls_parse_rfc8089_and_format_remote_tips() {
     assert_eq!(pane_link_tip(false, Some("build-a"), &["build-a"], "file:///var/tmp/report%20"), "rex://build-a/var/tmp/report%20");
     assert_eq!(pane_link_tip(false, Some("build-a"), &["build-a"], "file:///var/tmp/report%0A"), "rex://build-a/var/tmp/report%0A");
     assert_eq!(pane_link_tip(false, Some("build-a"), &["build-a"], "file:/var/tmp/shot.png"), "rex://build-a/var/tmp/shot.png");
+    assert_eq!(pane_link_tip(false, Some("build-a"), &["build-a"], "file:///desk/%2E%2E/note"), "rex://build-a/desk/../note");
     assert_eq!(pane_link_tip(false, Some("build-a"), &["build-a"], "file://build-a/var/tmp/shot.png#L3"), "rex://build-a/var/tmp/shot.png");
     assert_eq!(pane_link_tip(false, Some("gpu"), &["fd7a::1"], "file://[FD7A:0::1]/var/tmp/shot.png"), "rex://gpu/var/tmp/shot.png");
     // Foreign host authority or unrepresentable /~ (including /~/../etc/hosts) is NOT rewritten to build-a.

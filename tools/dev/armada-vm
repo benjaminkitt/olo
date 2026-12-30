@@ -32,7 +32,7 @@ each machine takes:
   the machine reaches nothing of this computer the agent can't. Its disk is
   a qcow2 overlay of --disk GB over the image, written here (no qemu-img),
   which the guest's cloud-init grows its root into. Its seed is a folder
-  QEMU shows as a FAT drive labelled CIDATA (no ISO tool). The guest's host
+  QEMU shows as a FAT drive labeled CIDATA (no ISO tool). The guest's host
   key is made here and put in the seed, so `ssh` and `copy` know it before
   the first connection and take no other: its port is open to everything
   on this computer. Its forwards bind 127.0.0.1 alone. Its network is

@@ -14,6 +14,9 @@ every step is drawn, so two builds draw the same number of frames; at
 16.7 a build that skips frames looks cheaper than it is), and prints
 what the resize's own seconds cost a step.
 
+Use the same TSESSION_DIR as the benchmark. When set, its olo-bench/home
+and desks/prf/bus replace the default paths in these examples.
+
   resize-cost prf old 6 olo.tracker /var/tmp/me/olo-tracker.before /var/tmp/olo-bench/home/Big
   resize-cost prf new 6 olo.tracker target/release/olo-tracker /var/tmp/olo-bench/home/Big
 
@@ -33,7 +36,7 @@ twice). Instructions vary less than cycles. For where the cost is, OLO_FRAME_PHA
 `perf record` the same way, and tools/dev/memhist (who allocates):
 HACKING, "Fast and light".
 """
-import glob, json, os, shlex, signal, socket, subprocess, sys, time
+import glob, json, os, runpy, shlex, signal, socket, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TS = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/tsession")]
@@ -45,7 +48,8 @@ def main():
         sys.exit(__doc__)
     name, label, rounds, app_id, cmd = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5:]
     cmd[0] = os.path.abspath(os.path.expanduser(cmd[0]))
-    d = f"/var/tmp/olo-dev/{name}"
+    session = runpy.run_path(TS[1])
+    d = session["sdir"](name)
     env = dict(os.environ, TSESSION_PROFILE="release", TSESSION_GPU="1")
     step = float(os.environ.get("STEP_MS", "45")) / 1000
 
@@ -53,7 +57,7 @@ def main():
         return subprocess.run(TS + list(a), env=env, capture_output=True, text=True).stdout
 
     def req(r):
-        e = json.load(open(f"{d}/env.json"))
+        e = session["load_env"](name)
         s = socket.socket(socket.AF_UNIX)
         s.settimeout(10)
         s.connect(e["OLO_SOCKET"])
@@ -71,7 +75,7 @@ def main():
     # window, as Notifications' is, outlives its window and takes the next
     # run's request, the measured one sitting idle): ended, by pid, only
     # those with this session's socket in their environment.
-    sock = json.load(open(f"{d}/env.json"))["OLO_SOCKET"].encode()
+    sock = session["load_env"](name)["OLO_SOCKET"].encode()
     base = os.path.basename(cmd[0]).encode()
     for pid in [p for p in os.listdir("/proc") if p.isdigit()]:
         try:

@@ -510,7 +510,7 @@ def exercise(desk, url, dest, server, engine):
     until(lambda: not popups(desk))
     desk.key(28)
     title(desk, "Focus moved")
-    print("Changing the focused field cancelled the account picker", flush=True)
+    print("Changing the focused field canceled the account picker", flush=True)
     desk.navigate(url + "/account-frame")
     title(desk, "Different origin")
     until(lambda: desk.control("Reload"))

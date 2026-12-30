@@ -72,7 +72,7 @@ impl Screenshot {
             Ok(Some((r, g, b))) => (OK, HashMap::from([("color".to_owned(), OwnedValue::try_from(Value::from((r, g, b))).expect("numbers"))])),
             Ok(None) => (CANCELLED, HashMap::new()),
             Err(e) => {
-                tracing::warn!("portal: no colour picked: {e}");
+                tracing::warn!("portal: no color picked: {e}");
                 (FAILED, HashMap::new())
             }
         }

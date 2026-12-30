@@ -700,7 +700,7 @@ impl Lock {
                 self.finger_refused = self.finger.clone();
             }
             Msg::Finger { event: fingerprint::Event::NoMatch, .. } => {
-                self.finger = Some(olo_kit::tr!("Fingerprint not recognised").into());
+                self.finger = Some(olo_kit::tr!("Fingerprint not recognized").into());
                 self.finger_refused = self.finger.clone();
                 self.shake();
             }
@@ -711,7 +711,7 @@ impl Lock {
                     // (A look begun before the device connected.)
                     _ if self.device_here => {}
                     olo_system::face::Look::Match => self.unlock(Verified::Face),
-                    olo_system::face::Look::NotYou => self.face_note = Some(olo_kit::tr!("Your face wasn’t recognised.").into()),
+                    olo_system::face::Look::NotYou => self.face_note = Some(olo_kit::tr!("Your face wasn’t recognized.").into()),
                     _ => {}
                 }
             }

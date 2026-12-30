@@ -328,7 +328,7 @@ fn launch(dir: &Path) -> String {
     // is, as the pool says it gave up before looking who began: one of the
     // two always sees the other; #29.)
     if !still_to_begin(dir) {
-        return "The sign-in was cancelled.".to_owned();
+        return "The sign-in was canceled.".to_owned();
     }
     let e = cmd.exec();
     format!("Couldn’t start {program}: {e}")
@@ -452,9 +452,9 @@ impl Watched {
             let e = std::io::Error::last_os_error();
             match e.raw_os_error() {
                 Some(libc::ENOENT | libc::ENOTDIR) if i > 0 => break,
-                Some(libc::ENOENT | libc::ENOTDIR) => return Err("The sign-in’s folder is gone: sign in again.".to_owned()),
+                Some(libc::ENOENT | libc::ENOTDIR) => return Err(/* words */ "The sign-in’s folder is gone: sign in again.".to_owned()),
                 Some(libc::ENOSPC) => return Err("Token Manager couldn’t follow the sign-in: the system’s limit of watched folders is reached (fs.inotify.max_user_watches).".to_owned()),
-                _ => return Err(format!("Token Manager couldn’t follow the sign-in: {e}")),
+                _ => return Err(format!(/* words */ "Token Manager couldn’t follow the sign-in: {e}")),
             }
         }
         Ok(())
@@ -719,7 +719,7 @@ impl Watch {
         }
         // (Never looked for every two seconds instead: nothing runs while
         // nothing changes. Astra's review, #18.)
-        let mut watched = Watched::new().ok_or_else(|| format!("Token Manager couldn’t follow the sign-in: {}", std::io::Error::last_os_error()))?;
+        let mut watched = Watched::new().ok_or_else(|| format!(/* words */ "Token Manager couldn’t follow the sign-in: {}", std::io::Error::last_os_error()))?;
         watched.arm(&folders)?;
         let launched = launcher(dir);
         Ok(Watch {
@@ -755,7 +755,7 @@ impl Watch {
             });
             match import::read_separate(p, &dir) {
                 Ok(found) => Ok(found),
-                Err(e) if e.absent() => Err(why.unwrap_or_else(|| format!("{} ended in Terminal before it was signed in.", program(p)))),
+                Err(e) if e.absent() => Err(why.unwrap_or_else(|| format!(/* words */ "{} ended in Terminal before it was signed in.", program(p)))),
                 Err(e) => Err(e.text()),
             }
         };
@@ -776,7 +776,7 @@ impl Watch {
         // often instead; Astra's second review, #44.)
         if cancel.wake.is_none() {
             given_up(&mut self.launched);
-            return Some(Err(format!("Token Manager couldn’t follow the {} sign-in.", program(p))));
+            return Some(Err(format!(/* words */ "Token Manager couldn’t follow the {} sign-in.", program(p))));
         }
         // What's there already: a sign-in (taken); one that will never be
         // read (not a plain file, a link on its way: said at once, its
@@ -816,7 +816,7 @@ impl Watch {
                 return Some(match import::read_separate(p, &dir) {
                     Ok(found) => Ok(found),
                     Err(e) if !e.absent() => Err(e.text()),
-                    Err(_) => Err(format!("The {} sign-in timed out.", program(p))),
+                    Err(_) => Err(format!(/* words */ "The {} sign-in timed out.", program(p))),
                 });
             }
             let mut fds = vec![libc::pollfd { fd: self.watched.fd.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
@@ -1267,7 +1267,7 @@ mod tests {
         let spec = Spec { provider: Provider::Claude, program: "/nonexistent/olo-pool-test-client".into(), args: vec![], pools: vec![], person: vec![] };
         crate::store::write_private(&dir.join(SPEC), &serde_json::to_vec(&spec).unwrap()).unwrap();
         mark(&dir, CANCELLED, b"").unwrap();
-        assert_eq!(launch(&dir), "The sign-in was cancelled.", "begun though it was given up");
+        assert_eq!(launch(&dir), "The sign-in was canceled.", "begun though it was given up");
         let gone = dir.with_file_name(format!("{}gone", import::SEPARATE_PREFIX));
         assert!(mark(&gone, LAUNCHED, b"1 1\n").is_err());
         assert!(!gone.exists(), "its directory made again");

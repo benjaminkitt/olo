@@ -112,7 +112,7 @@ fn trim(v: f32) -> String {
 fn align_name(a: TabAlign) -> &'static str {
     match a {
         TabAlign::Left => "Left",
-        TabAlign::Center => "Centre",
+        TabAlign::Center => "Center",
         TabAlign::Right => "Right",
         TabAlign::Decimal => "Decimal",
     }

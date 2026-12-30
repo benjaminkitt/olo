@@ -312,7 +312,7 @@ impl Greeter {
         self.to_daemon = None;
         self.forget();
         self.leave();
-        self.failure = Some((olo_kit::tr!("The login service isn't answering ({})", why), false));
+        self.failure = Some((olo_kit::tr!("The login service isn’t answering ({})", why), false));
     }
 
     fn user(&self) -> Option<&User> {
@@ -610,7 +610,7 @@ impl Greeter {
                     let said = self.said.take().filter(|(_, error)| *error);
                     let detail = match said {
                         Some((said, _)) => said,
-                        None if reason == "the login was given up" => olo_kit::tr!("Cancelled").into(),
+                        None if reason == "the login was given up" => olo_kit::tr!("Canceled").into(),
                         None => reason.strip_prefix("the login couldn't start: ").unwrap_or(&reason).to_owned(),
                     };
                     format!("{}\n{detail}", olo_kit::tr!("Can’t sign in"))
@@ -646,7 +646,7 @@ impl Greeter {
                     Some(id) => {
                         self.ask(Request::Start { session: id, login: Some(self.begun) });
                     }
-                    None => self.no_session(olo_kit::tr!("There's no session to start").to_owned()),
+                    None => self.no_session(olo_kit::tr!("There’s no session to start").to_owned()),
                 }
             }
             // Theirs starts as ours ends.
@@ -2083,7 +2083,7 @@ fn a_login_refused_before_it_asks_is_begun_again_ever_more_slowly() {
 fn someone_let_in_with_no_session_to_start_is_let_in_ever_more_slowly() {
     test_language::in_language("en", || {
         let olo = Session { id: "olo".into(), name: "Olo".into(), command: vec!["olo".into()], desktop_names: vec![] };
-        for (sessions, says) in [(vec![], "There's no session to start"), (vec![olo], "no session “olo”")] {
+        for (sessions, says) in [(vec![], "There’s no session to start"), (vec![olo], "no session “olo”")] {
             let (mut greeter, daemon) = at_the_login_screen();
             for wait in [1, 2, 4] {
                 greeter.heard(Msg::Heard(Event::Sessions { sessions: sessions.clone() }));
@@ -2116,7 +2116,7 @@ fn a_refusal_and_a_disconnect_say_why_until_the_panel_is_typed_in() {
     assert_eq!(greeter.note(), ("Anmeldedienst antwortet nicht (EIO)".into(), true));
     olo_kit::words::set("en");
     greeter.heard(Msg::Gone("EIO".into()));
-    assert_eq!(greeter.note(), ("The login service isn't answering (EIO)".into(), true));
+    assert_eq!(greeter.note(), ("The login service isn’t answering (EIO)".into(), true));
 }
 
 /// A sign-in over Remote Desktop goes to Olo's session, the only one

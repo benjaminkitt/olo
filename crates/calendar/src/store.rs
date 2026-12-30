@@ -353,6 +353,10 @@ impl Kept {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{event::When, ical::Line, rrule::civil, standin::Standin};
@@ -574,8 +578,8 @@ mod tests {
     /// calendar forgotten is gone from it.
     #[test]
     fn kept_on_disk() {
-        let dir = std::path::PathBuf::from(format!("/var/tmp/olo-calendar-store-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = test_dir::new("olo-calendar-store-");
+        let dir = scratch.path().join("store");
         let mut home = Kept {
             account: "ben@example.org".into(),
             href: "https://caldav.example.org/dav/calendars/user/ben@example.org/Default/".into(),
@@ -603,6 +607,5 @@ mod tests {
         home.forget(&dir);
         assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
         assert!(Kept::load_all(&dir.join("nothing-here")).is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

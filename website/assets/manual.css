@@ -8,7 +8,7 @@
    cut to what their caption names rather than ever being scaled. On a
    phone a page is set again at a reading size, as long as it is.
 
-   Colours: paper and ink of the manual's own, and each chapter's accent
+   Colors: paper and ink of the manual's own, and each chapter's accent
    (an ink for its rules and labels, a fill for what carries white type:
    its edge tab, its opener's band). Type: Sora and Noto Sans, as the site. */
 
@@ -32,7 +32,7 @@
   --m-kbd: #FFFDF7;
   --m-kbd-edge: #8E8573;
   /* Chapter accents (ink): cobalt, teal, amber, brick, plum, slate; and
-     their fills, the same colours, for white type. */
+     their fills, the same colors, for white type. */
   --c1: #2752C2; --c2: #0B7D84; --c3: #B86E00; --c4: #B4402B; --c5: #6A49AE; --c6: #46566B;
   --f1: #2752C2; --f2: #0B7D84; --f3: #B86E00; --f4: #B4402B; --f5: #6A49AE; --f6: #46566B;
   --aspect: .74;                  /* a page's width to its height */
@@ -57,11 +57,11 @@
   --m-kbd: #262D39;
   --m-kbd-edge: #6B7486;
   /* The inks lighter, to read on the dark; the fills as deep and as
-     saturated as in the light, never greyed. */
+     saturated as in the light, never grayed. */
   --c1: #7EA2FF; --c2: #45C2C6; --c3: #EDB04A; --c4: #F08A72; --c5: #B79BF4; --c6: #A5B3C6;
   --f1: #2B50BE; --f2: #0B7279; --f3: #A3600A; --f4: #A93B27; --f5: #6145A8; --f6: #4A5A70;
 }
-/* At night the window is warmed as the screen is, which greys a cool
+/* At night the window is warmed as the screen is, which grays a cool
    blue: chapter 1's is bluer, to stay a dusty blue once warmed. */
 /* Its inks brighter, so that warmed, running text reads in the cream that
    bold, the lede and the chapter's list do (bold by its weight alone). */
@@ -146,7 +146,7 @@
   padding: .2em .25em .16em; margin: 0; border: 1px solid var(--m-kbd-edge); border-bottom-width: .14em; border-radius: .26em;
   background: var(--m-kbd); color: var(--m-ink); vertical-align: .06em;
 }
-/* An arrow sits on the face's maths axis, below a capital's middle: raised to it. */
+/* An arrow sits on the face's math axis, below a capital's middle: raised to it. */
 .book kbd .ar { display: inline-block; transform: translateY(-.07em); }
 .book .msteps { margin: .5em 0 0; padding: 0; list-style: none; counter-reset: st; display: grid; gap: .35em; }
 .book .msteps li { position: relative; padding-left: 1.6em; counter-increment: st; }
@@ -185,7 +185,7 @@
 .book .mfig:last-child { margin-bottom: 0; }
 .book .mfig + p { margin-top: 0; }
 /* The frame: the picture's own width, or the part of it a caption is
-   about (--cx, --cy, --cw, --ch, in its points), centred on the measure,
+   about (--cx, --cy, --cw, --ch, in its points), centered on the measure,
    wider ones going into the margins. */
 .book .fig-pic {
   --fw: var(--w);
@@ -199,7 +199,7 @@
 .book .fig-pic a:focus-visible { outline-offset: -3px; }
 /* A picture cut to its point opens whole: its mark says so. */
 /* A picture cut to its point opens whole: the mark at the right end of
-   its caption, on the measure's edge, centred on the first line. (Out of
+   its caption, on the measure's edge, centered on the first line. (Out of
    the picture, it never sits on what the picture shows.) */
 .book .fig-zoom {
   position: relative; flex: none; width: 16px; height: 16px; box-sizing: border-box; margin-top: calc((1.4em - 16px) / 2);
@@ -518,7 +518,7 @@
 
 /* The edge tabs, at the fore-edge of their pages: a chapter not reached
    yet on the right, one turned past on the left; the open one pulled out
-   6 points, in its colour (the rest a shade back). Each its number and
+   6 points, in its color (the rest a shade back). Each its number and
    one word, at 9 points or more. */
 .mn-tabs { position: absolute; inset: 0; pointer-events: none; --ink: #F4F6FA; }
 .mn-etab {
@@ -537,7 +537,7 @@
 .mn-etab[aria-current="true"] { filter: none; }
 .mn-etab.at-r[aria-current="true"] { transform: translateX(6px); }
 .mn-etab.at-l[aria-current="true"] { transform: translateX(-6px); }
-/* The index's tab: no chapter's colour, a neutral slate in any look. */
+/* The index's tab: no chapter's color, a neutral slate in any look. */
 .mn-etab.ix { background: #555E6C; }
 :root[data-theme="dark"] .mn-etab.ix, :root[data-theme="night"] .mn-etab.ix { background: #475163; }
 

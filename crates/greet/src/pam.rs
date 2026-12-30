@@ -388,7 +388,7 @@ impl Drop for Pam {
 
 #[cfg(test)]
 mod tests {
-    use std::{cell::RefCell, path::PathBuf, rc::Rc};
+    use std::{cell::RefCell, rc::Rc};
 
     use super::*;
 
@@ -403,14 +403,14 @@ mod tests {
     /// and its environment read.
     #[test]
     fn a_conversation_through_private_services() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-greet-pam-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = crate::test_dir::new("olo-greet-pam-");
+        let dir = scratch.path();
         let script = dir.join("check.sh");
         std::fs::write(&script, "#!/bin/sh\nread -r p\n[ \"$p\" = \"open sesame\" ]\n").unwrap();
         std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         std::fs::write(
             dir.join("login"),
-            format!("auth required pam_exec.so type=auth expose_authtok quiet {}\nauth required pam_permit.so\naccount required pam_permit.so\nsession required pam_permit.so\n", script.display()),
+            format!("auth required pam_exec.so type=auth expose_authtok quiet [{}]\nauth required pam_permit.so\naccount required pam_permit.so\nsession required pam_permit.so\n", script.to_string_lossy().replace(']', r"\]")),
         )
         .unwrap();
         std::fs::write(dir.join("deny"), "auth required pam_deny.so\naccount required pam_permit.so\n").unwrap();
@@ -427,7 +427,7 @@ mod tests {
         };
         let user = me();
         // The right password: in, a session opened.
-        let mut p = Pam::start("login", &user, Some(&dir), with(Some("open sesame"), asked.clone())).unwrap();
+        let mut p = Pam::start("login", &user, Some(dir), with(Some("open sesame"), asked.clone())).unwrap();
         p.putenv("XDG_SESSION_TYPE", "wayland").unwrap();
         assert_eq!(p.authenticate(), Ok(()));
         assert!(asked.borrow().iter().any(|(k, _)| *k == PromptKind::Secret), "{:?}", asked.borrow());
@@ -435,12 +435,11 @@ mod tests {
         assert!(p.env().contains(&("XDG_SESSION_TYPE".into(), "wayland".into())));
         drop(p);
         // A wrong one, a refusing service, and giving up: not in.
-        let mut p = Pam::start("login", &user, Some(&dir), with(Some("open sesame!"), asked.clone())).unwrap();
+        let mut p = Pam::start("login", &user, Some(dir), with(Some("open sesame!"), asked.clone())).unwrap();
         assert!(p.authenticate().is_err());
-        let mut p = Pam::start("deny", &user, Some(&dir), with(Some("anything"), asked.clone())).unwrap();
+        let mut p = Pam::start("deny", &user, Some(dir), with(Some("anything"), asked.clone())).unwrap();
         assert!(p.authenticate().is_err());
-        let mut p = Pam::start("login", &user, Some(&dir), with(None, asked.clone())).unwrap();
+        let mut p = Pam::start("login", &user, Some(dir), with(None, asked.clone())).unwrap();
         assert!(p.authenticate().is_err());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

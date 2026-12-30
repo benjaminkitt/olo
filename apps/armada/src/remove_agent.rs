@@ -6,10 +6,10 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use olo_armada_proto::files::size_said;
 use olo_armada_proto::{PruneList, PrunePart, Request, ResponseData};
 use olo_kit::widgets::Alert;
 use olo_kit::{Cx, LocalWindow};
+use olo_kit_base::files::format_size;
 use olo_kit_base::words::of_said;
 
 use crate::{ArmadaApp, Msg};
@@ -337,8 +337,8 @@ fn size(part: &PrunePart) -> Option<String> {
     let bytes = part.bytes?;
     Some(match (bytes, part.at_least) {
         (0, false) => olo_kit::tr!("empty").to_owned(),
-        (_, true) => olo_kit::tr!("at least {}", size_said(bytes)),
-        (_, false) => size_said(bytes),
+        (_, true) => olo_kit::tr!("at least {}", format_size(bytes)),
+        (_, false) => format_size(bytes),
     })
 }
 
@@ -545,11 +545,11 @@ mod tests {
              This removes all this host keeps of b-2:\n\
              • its record: its settings and what was shared with it\n\
              • 1 ended job it asked for: its record and its log\n\
-             • its folder of the daemon’s, at least 3.0\u{a0}MB\n    \
-             – “a-link”, 5\u{a0}KB\n    \
-             – the files put for it to read (files), 2.0\u{a0}MB\n    \
-             – its screens’ state: their browsers’ profiles, sign-ins among them (xdg-state), at least 1.0\u{a0}MB\n    \
-             – `it`s`, 5\u{a0}KB\n\
+             • its folder of the daemon’s, at least 2.9 MB\n    \
+             – “a-link”, 4.0 KB\n    \
+             – the files put for it to read (files), 1.9 MB\n    \
+             – its screens’ state: their browsers’ profiles, sign-ins among them (xdg-state), at least 977 KB\n    \
+             – `it`s`, 4.0 KB\n\
              • its temporary folder, empty\n\
              \n\
              It leaves:\n\

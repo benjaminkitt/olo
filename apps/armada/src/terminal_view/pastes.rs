@@ -69,7 +69,7 @@ impl TerminalView {
         if let Some(hold) = &mut self.held {
             hold.discard();
         }
-        self.show_notice(olo_kit::tr!("Paste cancelled.").into(), cx);
+        self.show_notice(olo_kit::tr!("Paste canceled.").into(), cx);
     }
 
     fn check_paste_time(&mut self, cx: &mut Cx<Self>) {

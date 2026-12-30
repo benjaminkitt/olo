@@ -70,7 +70,7 @@ impl ScreenControlRequest {
         use std::fs::TryLockError;
         loop {
             if !wanted() {
-                return Err("Take Control was cancelled.".into());
+                return Err("Take Control was canceled.".into());
             }
             match file.try_lock() {
                 Ok(()) => return Ok(()),

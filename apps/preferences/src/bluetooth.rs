@@ -195,14 +195,14 @@ pub(crate) fn link(proxy: olo_kit::Proxy) -> &'static Link {
                     let action = match next {
                         Err(RecvTimeoutError::Disconnected) => break,
                         Err(RecvTimeoutError::Timeout) | Ok(Request::Changed) => None,
-                        Ok(Request::Power(adapter, on)) => Some(bt::set_powered(&adapter, on).map_err(|e| (e, "Bluetooth couldn't be turned on or off."))),
+                        Ok(Request::Power(adapter, on)) => Some(bt::set_powered(&adapter, on).map_err(|e| (e, "Bluetooth couldn’t be turned on or off."))),
                         Ok(Request::Search(adapter)) => {
                             let r = bt::start_discovery(&adapter);
                             if r.is_ok() {
                                 searching = Some((adapter, Instant::now()));
                             }
                             // Already searching is fine.
-                            Some(r.or_else(|e| if e.to_string().contains("InProgress") { Ok(()) } else { Err(e) }).map_err(|e| (e, "Couldn't search for devices.")))
+                            Some(r.or_else(|e| if e.to_string().contains("InProgress") { Ok(()) } else { Err(e) }).map_err(|e| (e, "Couldn’t search for devices.")))
                         }
                     };
                     let status = bt::status_if_running().map_err(|e| e.to_string()).and_then(|s| s.ok_or_else(|| "BlueZ isn't running".to_owned()));
@@ -323,11 +323,11 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     link.find_once(&mut st.searched, status.as_ref().and_then(|s| s.as_ref().ok()));
     let status = match status {
         None => return ui.add(EmptyState::new("Looking for Bluetooth…").icon("bluetooth")),
-        Some(Err(_)) => return ui.add(EmptyState::new("The Bluetooth service (bluetoothd) isn't running.").icon("bluetooth")),
+        Some(Err(_)) => return ui.add(EmptyState::new("The Bluetooth service (bluetoothd) isn’t running.").icon("bluetooth")),
         Some(Ok(s)) => s,
     };
     let Some(adapter) = status.adapter.clone() else {
-        ui.add(EmptyState::new("There's no Bluetooth adapter.").icon("bluetooth"));
+        ui.add(EmptyState::new("There’s no Bluetooth adapter.").icon("bluetooth"));
         return;
     };
 
@@ -351,7 +351,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         ui.add(
             olo_kit::widgets::Banner::new(
                 olo_kit::widgets::Tone::Failure,
-                "Bluetooth's hardware isn't answering",
+                olo_kit::words::tr_keyed("Bluetooth's hardware isn't answering", "Bluetooth’s hardware isn’t answering"),
                 "Nothing connects until it starts again. Olo Doctor restarts it (it asks for your password).",
             )
             .trailing(olo_kit::widgets::Button::new("Open Olo Doctor").on_click(|_, _| {
@@ -399,9 +399,9 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                 && !d.connected
             {
                 if d.paired {
-                    act(link, d.path.clone(), "Connecting…", "The device didn't connect.", bt::connect);
+                    act(link, d.path.clone(), "Connecting…", "The device didn’t connect.", bt::connect);
                 } else {
-                    act(link, d.path.clone(), "Pairing…", "Pairing didn't work.", bt::pair);
+                    act(link, d.path.clone(), "Pairing…", "Pairing didn’t work.", bt::pair);
                 }
             }
         }
@@ -455,17 +455,17 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
             let busy = doing.contains_key(&d.path);
             let p = d.path.clone();
             row = if !d.paired {
-                row.child(Button::new("Pair").default(true).enabled(!busy).on_click(move |_, _| act(link, p.clone(), "Pairing…", "Pairing didn't work.", bt::pair)))
+                row.child(Button::new("Pair").default(true).enabled(!busy).on_click(move |_, _| act(link, p.clone(), "Pairing…", "Pairing didn’t work.", bt::pair)))
             } else if d.connected {
-                row.child(Button::new("Disconnect").enabled(!busy).on_click(move |_, _| act(link, p.clone(), "Disconnecting…", "The device couldn't be disconnected.", bt::disconnect)))
+                row.child(Button::new("Disconnect").enabled(!busy).on_click(move |_, _| act(link, p.clone(), "Disconnecting…", "The device couldn’t be disconnected.", bt::disconnect)))
             } else {
-                row.child(Button::new("Connect").default(true).enabled(!busy).on_click(move |_, _| act(link, p.clone(), "Connecting…", "The device didn't connect.", bt::connect)))
+                row.child(Button::new("Connect").default(true).enabled(!busy).on_click(move |_, _| act(link, p.clone(), "Connecting…", "The device didn’t connect.", bt::connect)))
             };
             if d.paired {
                 let (adapter, p) = (adapter.path.clone(), d.path.clone());
                 row = row.child(Button::new("Remove").enabled(!busy).on_click(move |_, _| {
                     let adapter = adapter.clone();
-                    act(link, p.clone(), "Removing…", "The device couldn't be removed.", move |dev| bt::remove(&adapter, dev));
+                    act(link, p.clone(), "Removing…", "The device couldn’t be removed.", move |dev| bt::remove(&adapter, dev));
                 }));
             }
             if d.paired && is_airpods(&d) {

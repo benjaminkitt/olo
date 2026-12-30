@@ -427,7 +427,7 @@ impl Author {
                 Err(error) if !saved => return Ok(Answer::Unsent(error.to_string())),
                 Err(error) => return Err(error),
             };
-            ensure!(!cancel.load(Ordering::Relaxed), "Check cancelled.");
+            ensure!(!cancel.load(Ordering::Relaxed), "Check canceled.");
             let changed = Arc::new(AtomicBool::new(false));
             let current = id.clone();
             let dirty = changed.clone();
@@ -439,7 +439,7 @@ impl Author {
                 }
             });
             let review = client.review_reply(&app, &draft, &request.base, &host.review_example()?, cancel.clone())?;
-            ensure!(!cancel.load(Ordering::Relaxed), "Check cancelled.");
+            ensure!(!cancel.load(Ordering::Relaxed), "Check canceled.");
             ensure!(host.ask(&request)?.as_deref() == Some(&draft), "The reply changed. Refresh the review.");
             let files = if review.files.is_empty() { "No source files changed.".to_owned() } else { format!("Changed files    {}", review.files.join(", ")) };
             let Some(preview) = review.preview else {
@@ -534,7 +534,7 @@ impl Author {
                 self.results.clear();
                 self.tab = 1;
                 self.status = if cancelled {
-                    "Edit cancelled."
+                    "Edit canceled."
                 } else if empty {
                     "Request cleared."
                 } else {
@@ -551,7 +551,7 @@ impl Author {
                         Err(error) => return Ok(Answer::CompareFailed(error.to_string())),
                     };
                     let screen = Screen { name, draft, host };
-                    ensure!(!cancel.load(Ordering::Relaxed), "Preview cancelled.");
+                    ensure!(!cancel.load(Ordering::Relaxed), "Preview canceled.");
                     Ok(Answer::Screen(screen))
                 });
             }
@@ -586,7 +586,7 @@ impl Author {
         self.trusted_job("Applying the reply…", cx, move |id, cancel| {
             let current = host.ask(&question.request)?.context("The reply is no longer available.")?;
             ensure!(draft == current && !changed.load(Ordering::Acquire), "The reply changed. Refresh the review.");
-            ensure!(!cancel.load(Ordering::Relaxed), "Apply cancelled.");
+            ensure!(!cancel.load(Ordering::Relaxed), "Apply canceled.");
             let request = Request { version: VERSION, app, id, window: None, base: Some(question.request.base), operation: Operation::Apply { draft } };
             Ok(Answer::Applied(Box::new(client.apply_reviewed(request, &token, cancel))))
         });
@@ -615,7 +615,7 @@ impl Author {
                 self.changes.screen = Some(screen);
                 self.tab = 3;
             }
-            Ok(Answer::Screen(_)) => self.status = "Preview cancelled.".into(),
+            Ok(Answer::Screen(_)) => self.status = "Preview canceled.".into(),
             Ok(Answer::CompareFailed(error)) => {
                 self.status = format!("Couldn’t open the preview windows. {error}");
             }
@@ -659,7 +659,7 @@ impl Author {
                     _ => "No reply yet. Your request is saved here.".into(),
                 };
             }
-            Ok(Answer::Reply { .. }) | Err(_) if cancelled && self.changes.mode == Mode::Waiting => self.status = "Check cancelled.".into(),
+            Ok(Answer::Reply { .. }) | Err(_) if cancelled && self.changes.mode == Mode::Waiting => self.status = "Check canceled.".into(),
             Ok(Answer::Reply { review, description }) => {
                 self.changes.mode = Mode::Reply;
                 self.changes.answer = review;
@@ -1042,7 +1042,7 @@ mod tests {
                 let review =
                     Review { id: "check".into(), draft: "draft".into(), token: "test".into(), changed: Arc::default(), _watch: None, files: String::new(), sample: Default::default(), details_at: 0 };
                 let checked = Answer::Reply { review: Some(Box::new(review)), description: "Late reply".into() };
-                for result in [Ok(checked), Ok(Answer::Pending), Err("Check cancelled.".to_owned())] {
+                for result in [Ok(checked), Ok(Answer::Pending), Err("Check canceled.".to_owned())] {
                     // Hold the worker's reply while a change notification and Cancel arrive.
                     a.request = Some("check".into());
                     a.changes.running = Some(Arc::default());

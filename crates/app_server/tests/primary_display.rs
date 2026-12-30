@@ -782,6 +782,29 @@ fn watch_painted(server: &Server) -> impl FnMut() -> Vec<String> {
 }
 
 #[test]
+#[ignore = "live: Agent Screens watches an independent pointer on a private display"]
+fn a_pointer_move_alone_tells_other_clients_to_take_a_picture() {
+    let server = Server::start();
+    let output = "HEADLESS-1";
+    let mut painted = watch_painted(&server);
+    let move_to = |x| server.ask(Request::Synthetic { events: vec![SyntheticEvent::Move { x, y: 120.0 }] });
+    move_to(100.0);
+    let desktop = server.display_picture(output);
+    let before = server.screenshot(output, true);
+    painted();
+
+    // Reading the display waits for the next frame. Only the screenshot
+    // with its pointer should change on this otherwise empty desktop.
+    move_to(200.0);
+    assert!(server.display_picture(output) == desktop);
+    assert!(server.screenshot(output, true) != before);
+    assert_eq!(painted(), [output]);
+    move_to(200.0);
+    server.display_picture(output);
+    assert!(painted().is_empty(), "a stationary pointer reported another frame");
+}
+
+#[test]
 #[ignore = "live: a headless display with a Painted subscriber"]
 fn window_opacity_reports_each_hint_change_once() {
     let server = Server::start();

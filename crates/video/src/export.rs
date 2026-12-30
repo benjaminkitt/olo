@@ -770,8 +770,8 @@ mod tests {
     /// pictures and marks as asked, and the square where it should be.
     #[test]
     fn a_recording_cut_cropped_and_halved() {
-        let dir = PathBuf::from(format!("/var/tmp/olo-export-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let scratch = crate::test_dir::new("olo-export-test-");
+        let dir = scratch.path();
         let (src, dst) = (dir.join("r.mp4"), dir.join("e.mp4"));
         let (w, h) = (320u32, 240u32);
         let mut enc = crate::H264::new(w, h, 30).unwrap();
@@ -818,7 +818,6 @@ mod tests {
         assert!(red[0] > 160 && red[1] < 80, "{red:?}");
         let grey = at(5, 10);
         assert!((100..160).contains(&grey[0]), "{grey:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// An export writes only files of its own: what is at the names it
@@ -1351,8 +1350,8 @@ mod tests {
             formats::Packet,
         };
         let Ok(mut aac) = crate::aac::Aac::new(48_000, 2, 160_000) else { return eprintln!("no libfdk-aac here") };
-        let dir = PathBuf::from(format!("/var/tmp/olo-export-sound-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let scratch = crate::test_dir::new("olo-export-sound-");
+        let dir = scratch.path();
         let (src, dst) = (dir.join("r.mp4"), dir.join("e.mp4"));
         let (w, h) = (64u32, 48u32);
         let mut enc = crate::H264::new(w, h, 30).unwrap();
@@ -1411,7 +1410,6 @@ mod tests {
         let (first, second) = (crossings(&left[4_000..20_000]), crossings(&left[28_000..44_000]));
         assert!((first - 440.0).abs() < 15.0, "{first} Hz, then {second} Hz");
         assert!((second - 880.0).abs() < 25.0, "{first} Hz, then {second} Hz");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A video to try an editor on (`OLO_FIXTURE=PATH cargo test

@@ -564,7 +564,7 @@ impl ArmadaApp {
             .button_label
             .as_ref()
             .zip(banner.action)
-            .map(|(label, action)| self.notice_target(Button::new(label.clone()).small().tip(banner.detail.clone()).on_click(cx.msg(Msg::RunUpdateAction(action)))));
+            .map(|(label, action)| self.notice_target(Button::new(label.clone()).small().beside(style::PLAIN_SIZE).tip(banner.detail.clone()).on_click(cx.msg(Msg::RunUpdateAction(action)))));
 
         div()
             .relative()
@@ -597,7 +597,7 @@ impl ArmadaApp {
                             .relative()
                             .flex_1()
                             .min_w_0()
-                            .child(StringView::new(banner.summary.clone()).small(true).cut_words(true).height(m::LABEL_ROW))
+                            .child(StringView::new(banner.summary.clone()).small(true).beside(style::PLAIN_SIZE).cut_words(true).height(m::SMALL_BUTTON_HEIGHT))
                             .child(olo_kit::widgets::control("update-bar-words", 0.0, 0.0, |_, _, _| {}).fills().tip(banner.detail.clone())),
                     )
                     .children(btn),
@@ -622,11 +622,9 @@ impl ArmadaApp {
         .h(px(olo_kit::menu::BAR_HEIGHT))
         .flex_shrink_0();
 
-        let btn = banner
-            .button_label
-            .as_ref()
-            .zip(banner.action)
-            .map(|(label, action)| div().flex_shrink_0().child(self.notice_target(Button::new(label.clone()).small().tip(banner.detail.clone()).on_click(cx.msg(Msg::RunUpdateAction(action))))));
+        let btn = banner.button_label.as_ref().zip(banner.action).map(|(label, action)| {
+            div().flex_shrink_0().child(self.notice_target(Button::new(label.clone()).small().beside(style::PLAIN_SIZE).tip(banner.detail.clone()).on_click(cx.msg(Msg::RunUpdateAction(action)))))
+        });
 
         div()
             .size_full()
@@ -645,7 +643,8 @@ impl ArmadaApp {
                     .gap(px(m::TIGHT))
                     .items_center()
                     .child(dot)
-                    .children(words.map(|label| StringView::new(label.to_owned()).small(true).height(m::LABEL_ROW)))
+                    // Equal heights keep the notice and its button on the menu baseline at fractional scales.
+                    .children(words.map(|label| StringView::new(label.to_owned()).small(true).beside(style::PLAIN_SIZE).height(m::SMALL_BUTTON_HEIGHT)))
                     .child(olo_kit::widgets::control("update-bar-line-words", 0.0, 0.0, |_, _, _| {}).fills().tip(banner.detail.clone())),
             )
             .children(btn)
@@ -757,6 +756,44 @@ mod tests {
             .expect("the failed install and daemon update are both pending");
         assert!(mixed.summary.contains("private fixture could not download"), "{}", mixed.summary);
         assert!(matches!(mixed.action, Some(UpdateAction::OpenSetupWizard)));
+    }
+
+    #[test]
+    fn the_update_line_and_the_agent_heading_align_with_their_neighbors_at_each_scale() {
+        use crate::projects::test_host::{ask, drawn_sized, project};
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        let summary = ask(&window, |app, cx| {
+            app.daemon_behind = true;
+            app.trees = vec![project("t", "Cedar Market", 1)];
+            app.active_tree = Some("t".into());
+            app.agents = vec![crate::tree_rows::agent("lead", olo_armada_proto::AgentState::Idle)];
+            app.selected_agent = Some("lead".into());
+            app.tab = crate::MainTab::Agent;
+            cx.invalidate();
+            app.host_update_banner().unwrap().summary
+        });
+        let beside = [("Go", summary.as_str()), ("Go", "Update…"), ("Cedar Market", "lead")];
+        let below = [(summary.as_str(), "Update…")];
+        let mut offsets = Vec::new();
+        for (width, height, neighbors) in [(694., 403., beside.as_slice()), (346., 230., below.as_slice())] {
+            drawn_sized(&window, width, height, |_| true);
+            for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+                window.with(move |cx| cx.set_headless_scale(scale));
+                olo_kit::lint::until_drawn(&window, "the updated scale", move |_, cx| cx.scale_factor() == scale);
+                let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+                let baseline = |name: &str| {
+                    lines.iter().filter(|(text, ..)| text == name).map(|(_, y, _)| (*y * scale).round() as i32).min().unwrap_or_else(|| panic!("missing {name} at {width}, {scale}× in {lines:?}"))
+                };
+                for &(left, right) in neighbors {
+                    if baseline(left) != baseline(right) {
+                        offsets.push((width, scale, left, right, baseline(left), baseline(right)));
+                    }
+                }
+            }
+        }
+        assert!(offsets.is_empty(), "uneven baselines in device pixels: {offsets:?}");
+        window.close();
     }
 
     #[test]

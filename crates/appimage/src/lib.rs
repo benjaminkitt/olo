@@ -477,6 +477,10 @@ pub fn launch(path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -513,8 +517,8 @@ mod tests {
     /// `~/AppImages` first; let go of with its AppImage.
     #[test]
     fn entries_kept() {
-        let root = PathBuf::from(format!("/var/tmp/olo-appimage-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = test_dir::new("olo-appimage-");
+        let root = scratch.path();
         // SAFETY: the only test here that reads or sets them.
         unsafe {
             std::env::set_var("HOME", root.join("home"));
@@ -550,6 +554,5 @@ mod tests {
         update(|_| {});
         assert_eq!(names("app"), Some(b.clone()));
         assert_eq!(names("app-window"), None);
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -244,7 +244,7 @@ fn attachments(t: &ToDo, cx: &mut Cx<ToDoApp>) -> Element {
         SMALL,
         Look::Raised,
         cx.listener(|_: &mut ToDoApp, e: &MouseDownEvent, cx| {
-            let menu = olo_kit::Menu::new("Attach").item("File…", "attach-file").item("Link…", "attach-link").separator().item("What's on the Clipboard", "paste-attachment");
+            let menu = olo_kit::Menu::new("Attach").item("File…", "attach-file").item("Link…", "attach-link").separator().item("What’s on the Clipboard", "paste-attachment");
             let view = cx.view_ref();
             olo_kit::menu::context_menu(cx, menu, e.position, move |cmd, cx| {
                 let cmd = cmd.to_owned();

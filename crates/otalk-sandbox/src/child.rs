@@ -35,7 +35,7 @@ impl Bridge {
     fn done(&self, request: Request) -> Result<(), String> {
         match self.call(request)? {
             Response::Ok => Ok(()),
-            _ => Err("Expected acknowledgement from Olo.".into()),
+            _ => Err("Expected acknowledgment from Olo.".into()),
         }
     }
     fn optional(&self, request: Request) -> Result<Option<String>, String> {

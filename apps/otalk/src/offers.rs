@@ -139,7 +139,7 @@ const INTERVAL: Duration = Duration::from_millis(40);
 
 fn check_wait(cancel: &AtomicBool, until: Instant) -> io::Result<()> {
     if cancel.load(Ordering::Acquire) {
-        return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "The offer was cancelled."));
+        return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "The offer was canceled."));
     }
     if Instant::now() >= until {
         return Err(io::ErrorKind::TimedOut.into());

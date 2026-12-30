@@ -676,7 +676,7 @@ fn enrol(link: &'static Link) {
     });
     // (Olo Doctor was never asked: the box can be ticked again.)
     if let Err(e) = started {
-        tracing::warn!("remote desktop: the enrolment can't be started: {e}");
+        tracing::warn!("remote desktop: the enrollment can't be started: {e}");
         let mut s = link.shared.lock().unwrap();
         s.enrolling = false;
         s.said = failed();
@@ -1151,7 +1151,7 @@ fn to_connect(
             // (Where a problem's note goes, with its button at the right as
             // the rows have theirs, the words beside it on its line.)
             let again = Button::new("Try Again").small().on_click(move |_, _| link.tell_again());
-            let words = StringView::new("The new password is saved, but Remote Desktop still accepts only the old one.").color(style::c(p.failure)).wrap(true);
+            let words = StringView::new("The new password is saved, but Remote Desktop still accepts only the old one.").color(crate::form::problem_ink()).wrap(true);
             let words = div().flex_1().min_w_0().min_h(px(ROW)).flex().items_center().child(words);
             ui.add(div().mt(px(m::TIGHT - m::STACK)).flex().flex_row().items_start().gap(px(m::SPACING)).child(words).child(div().flex_shrink_0().child(again)));
         }

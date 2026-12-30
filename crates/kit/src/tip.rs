@@ -778,35 +778,28 @@ fn show(cx: &mut WindowCx, key: SharedString, text: Body, anchor: Bounds<Pixels>
     }
 }
 
-/// `t` as a tip says it: its first [`MAX_LINES`] lines and
-/// [`MAX_CHARS`] characters, "…" where it's cut.
+/// Where the displayed text ends if the tip cannot show it all.
+/// Stop at the first omitted character even for a very long line.
+fn cut_at(text: &str) -> Option<usize> {
+    let mut lines = 1;
+    for (n, (at, ch)) in text.char_indices().enumerate() {
+        if n == MAX_CHARS || (ch == '\n' && lines == MAX_LINES) {
+            return Some(at);
+        }
+        lines += usize::from(ch == '\n');
+    }
+    None
+}
+
+/// Whether a text tip would omit part of this message. Offer another
+/// way to read the full text when every detail matters.
+pub fn would_clip(text: &str) -> bool {
+    cut_at(text).is_some()
+}
+
 fn clipped(t: SharedString) -> SharedString {
-    let mut out = String::new();
-    let (mut chars, mut cut) = (0, false);
-    for (i, line) in t.split('\n').enumerate() {
-        if i == MAX_LINES {
-            cut = true;
-            break;
-        }
-        if i > 0 {
-            out.push('\n');
-            chars += 1;
-        }
-        let n = line.chars().count();
-        if chars + n > MAX_CHARS {
-            out.extend(line.chars().take(MAX_CHARS - chars));
-            cut = true;
-            break;
-        }
-        out.push_str(line);
-        chars += n;
-    }
-    if !cut {
-        return t;
-    }
-    out.truncate(out.trim_end().len());
-    out.push('…');
-    out.into()
+    let Some(at) = cut_at(&t) else { return t };
+    format!("{}…", t[..at].trim_end()).into()
 }
 
 /// The height of `text` wrapped to `width` in the plain font, for sizing
@@ -1175,6 +1168,13 @@ mod tests {
     fn a_tip_says_only_so_much() {
         // Short: as it is.
         assert_eq!(clipped("Open (⌘O)".into()).as_ref(), "Open (⌘O)");
+        // A full first line leaves no room for even the next newline.
+        let line = "é".repeat(MAX_CHARS);
+        assert!(!would_clip(&line));
+        assert!(would_clip(&format!("{line}\nmore")));
+        assert!(!would_clip(&["x"; MAX_LINES].join("\n")));
+        assert!(would_clip(&["x"; MAX_LINES + 1].join("\n")));
+        assert_eq!(clipped(format!("{line}\nmore").into()).as_ref(), format!("{line}…"));
         // A file's worth: cut short, whatever its shape.
         let long: String = "word ".repeat(20_000);
         let c = clipped(long.into());

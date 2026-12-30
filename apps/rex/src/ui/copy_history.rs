@@ -112,7 +112,7 @@ impl RexWindow {
             match result.await {
                 Ok(result) => result,
                 Err(_) if local => Ok(Value::Null),
-                Err(_) => Err("Copy movement cancelled.".into()),
+                Err(_) => Err("Copy movement canceled.".into()),
             }
         }))
     }

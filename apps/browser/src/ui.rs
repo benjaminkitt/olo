@@ -1131,7 +1131,7 @@ impl Browser {
                         0 => tr("Downloading…"),
                         1 => tr("Paused"),
                         2 => tr("Complete"),
-                        3 => tr("Cancelled"),
+                        3 => tr("Canceled"),
                         _ => tr("Failed"),
                     };
                     let total = download.total.filter(|t| *t > 0 && download.status <= 1);
@@ -1143,7 +1143,8 @@ impl Browser {
                     if download.status == 0
                         && let Some(rate) = download.rate.filter(|n| *n > 0)
                     {
-                        text.push_str(&format!(" · {}/s", files::format_size(rate)));
+                        text.push_str(" · ");
+                        text.push_str(&olo_kit::tr!("{}/s", files::format_size(rate)));
                     }
                     let mut line = div().flex().gap(px(m::TIGHT)).items_center();
                     match download.status {

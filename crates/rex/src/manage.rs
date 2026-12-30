@@ -530,17 +530,33 @@ impl Action {
     /// Like [`Self::what`], naming `host` where a shared server's scope is
     /// stated ("everyone on dev-box shares").
     pub fn what_on(&self, server: &Server, host: Option<&str>) -> String {
+        self.explanation(server, host, str::to_owned, false)
+    }
+
+    /// Translate each part before joining the explanation. The restart
+    /// command stays on its own line for the Server window to display.
+    pub fn what_on_with(&self, server: &Server, host: Option<&str>, say: impl Fn(&str) -> String) -> String {
+        self.explanation(server, host, say, true)
+    }
+
+    fn explanation(&self, server: &Server, host: Option<&str>, say: impl Fn(&str) -> String, panel: bool) -> String {
+        // The command and older hosts still use the original sentences.
+        // Each one remains the lookup key for the window's translation.
+        let wording = |original: &str, english: std::fmt::Arguments<'_>| {
+            let translated = say(original);
+            if panel && translated == original { english.to_string() } else { translated }
+        };
         let where_on = host.filter(|h| !h.is_empty()).unwrap_or("this host");
         match self {
-            Action::Start(_) => "It starts now, and whenever the machine starts.".to_owned(),
-            Action::Stop(_) => "It stays stopped, even when the machine restarts, until you start it here.".to_owned(),
-            Action::Restart(Service::Login) => "Open sessions keep running.".to_owned(),
+            Action::Start(_) => say("It starts now, and whenever the machine starts."),
+            Action::Stop(_) => say("It stays stopped, even when the machine restarts, until you start it here."),
+            Action::Restart(Service::Login) => say("Open sessions keep running."),
             Action::Restart(Service::Shared) => String::new(),
-            Action::Allow(p) => format!("Their sessions will run as {}, with that account’s own files and rights.", p.name),
+            Action::Allow(p) => say(&format!("Their sessions will run as {}, with that account’s own files and rights.", p.name)),
             Action::Remove(_) => String::new(),
-            Action::Join(name) => format!("Then {name} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account."),
-            Action::Leave(name) => format!("{name} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end."),
-            Action::Update | Action::ChangeChannel(_) => self.update_plan(server).map_or_else(|reason| reason, |plan| plan.impact()),
+            Action::Join(name) => say(&format!("Then {name} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.")),
+            Action::Leave(name) => say(&format!("{name} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.")),
+            Action::Update | Action::ChangeChannel(_) => self.update_plan(server).map_or_else(|reason| say(&reason), |plan| plan.impact_with(&say)),
             // (One kind: what applying it does besides, then how it is
             // kept. Several: said once for all of them; each kind's
             // own note, one after another, was a wall of words over
@@ -548,8 +564,12 @@ impl Action {
             Action::Tune(kinds) => match kinds.as_slice() {
                 [crate::tune::Tune::Shell] => {
                     format!(
-                        "{} It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.",
-                        crate::tune::Tune::Shell.note().unwrap_or_default()
+                        "{} {}",
+                        say(crate::tune::Tune::Shell.note().unwrap_or_default()),
+                        wording(
+                            "It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.",
+                            format_args!("Choose Put Back… in Tweaks to restore the previous shell for new accounts and the original shell for each account Rex changed.")
+                        )
                     )
                 }
                 [crate::tune::Tune::RexLimits] => {
@@ -558,36 +578,88 @@ impl Action {
                     let user = tuning.and_then(|t| t.rex_limits.user.as_deref()).filter(|a| !a.is_empty() && *a != "you");
                     let stale_only = tuning.is_some_and(|t| t.rex_limits.stale && t.of(crate::tune::Tune::RexLimits).met());
                     let pending = tuning.is_some_and(|t| t.rex_limits_pending_restart().is_some());
-                    let pending_note = if pending { " The table shows what is configured for the next start; the running server still holds its earlier limits." } else { "" };
-                    match (shared, stale_only, user) {
-                        (true, true, _) => format!(
-                            "Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {where_on} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.{pending_note}"
+                    let mut note = match (shared, stale_only, user) {
+                        (true, true, _) => wording(
+                            &format!(
+                                "Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {where_on} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready."
+                            ),
+                            format_args!(
+                                "The Rex service changed. Olo will rebuild the limits file without changing your limits. They apply to everyone on {where_on} the next time the shared Rex server starts. Restarting it ends the programs in everyone’s tabs. When you’re ready, restart it in the Server window."
+                            ),
                         ),
-                        (true, false, _) => format!(
-                            "This changes the Rex server everyone on {where_on} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.{pending_note}"
+                        (true, false, _) => wording(
+                            &format!(
+                                "This changes the Rex server everyone on {where_on} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks."
+                            ),
+                            format_args!(
+                                "These limits apply to everyone on {where_on} the next time the shared Rex server starts. Restarting it ends the programs in everyone’s tabs. When you’re ready, restart it in the Server window. To restore the old limits, choose Put Back… in Tweaks."
+                            ),
                         ),
-                        (false, true, Some(acct)) => format!(
-                            "Rex’s service changed; Olo writes {acct}’s limit file again from the new one, keeping your limits. Only {acct}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.{pending_note}\nTo restart: systemctl --user restart rex.service"
+                        (false, true, Some(acct)) => wording(
+                            &format!(
+                                "Rex’s service changed; Olo writes {acct}’s limit file again from the new one, keeping your limits. Only {acct}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program."
+                            ),
+                            format_args!(
+                                "The Rex service changed. Olo will rebuild the settings file for {acct} and keep the current limits. Only this account’s Rex server changes. Restarting it ends the programs in all its tabs."
+                            ),
                         ),
-                        (false, true, None) => format!(
-                            "Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.{pending_note}\nTo restart: systemctl --user restart rex.service"
+                        (false, true, None) => wording(
+                            "Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.",
+                            format_args!(
+                                "The Rex service changed. Olo will rebuild your settings file and keep your current limits. Only your Rex server changes. Restarting it ends the programs in all your tabs."
+                            ),
                         ),
-                        (false, false, Some(acct)) => format!(
-                            "Only {acct}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.{pending_note}\nTo restart: systemctl --user restart rex.service"
+                        (false, false, Some(acct)) => wording(
+                            &format!(
+                                "Only {acct}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program."
+                            ),
+                            format_args!(
+                                "These limits apply only to the Rex server for {acct} on this host. They take effect the next time it starts. Restarting it ends the programs in all its tabs. To restore the old limits, choose Put Back… in Tweaks."
+                            ),
                         ),
-                        (false, false, None) => format!(
-                            "Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.{pending_note}\nTo restart: systemctl --user restart rex.service"
+                        (false, false, None) => wording(
+                            "Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.",
+                            format_args!(
+                                "These limits apply only to your Rex server on this host. They take effect the next time it starts. Restarting it ends the programs in all your tabs. To restore the old limits, choose Put Back… in Tweaks."
+                            ),
                         ),
+                    };
+                    if pending {
+                        note.push(' ');
+                        note.push_str(&wording(
+                            "The table shows what is configured for the next start; the running server still holds its earlier limits.",
+                            format_args!("The table shows the limits for the next start. The running server still uses its previous limits."),
+                        ));
+                    }
+                    if !shared {
+                        note.push_str("\nTo restart: systemctl --user restart rex.service");
+                    }
+                    note
+                }
+                [kind] => {
+                    let kept = wording(
+                        "The new values are kept across reboots and can be put back with Put Back… in Tweaks.",
+                        format_args!("Your changes stay in effect after a restart. To restore the previous settings, choose Put Back… in Tweaks."),
+                    );
+                    match kind.note() {
+                        Some(note) if *kind == crate::tune::Tune::Sessions => {
+                            let note = wording(note, format_args!("The SSH server reloads its settings and keeps existing connections open."));
+                            format!("{note} {kept}")
+                        }
+                        Some(note) => format!("{} {kept}", say(note)),
+                        None => kept,
                     }
                 }
-                [kind] => format!("{} The new values are kept across reboots and can be put back with Put Back… in Tweaks.", kind.note().unwrap_or_default()).trim().to_owned(),
                 kinds => {
                     let mut said = Vec::new();
                     if kinds.contains(&crate::tune::Tune::Sessions) {
-                        said.push("Connections already open aren’t touched.".to_owned());
+                        said.push(say("Connections already open aren’t touched."));
                     }
                     if kinds.iter().any(|kind| matches!(kind, crate::tune::Tune::Files | crate::tune::Tune::TempFiles)) {
-                        said.push("Open files and temporary files take effect from each program’s next sign-in or start.".to_owned());
+                        said.push(wording(
+                            "Open files and temporary files take effect from each program’s next sign-in or start.",
+                            format_args!("Each program uses the new open file limits and temporary folder the next time you sign in or start that program."),
+                        ));
                     }
                     if kinds.contains(&crate::tune::Tune::RexLimits) {
                         let rex_note = match server.tuning.as_ref() {
@@ -600,9 +672,12 @@ impl Action {
                             ),
                             None => "Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.".to_owned(),
                         };
-                        said.push(rex_note);
+                        said.push(say(&rex_note));
                     }
-                    said.push("Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.".to_owned());
+                    said.push(wording(
+                        "Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.",
+                        format_args!("Your changes stay in effect after a restart. Higher values stay as they are. To restore the previous settings, choose Put Back… in Tweaks."),
+                    ));
                     said.join(" ")
                 }
             },
@@ -611,43 +686,59 @@ impl Action {
             // installed while an account still signs in to it" over a
             // well that removed it: Opus's look.)
             Action::Untune(crate::tune::Tune::Shell) => {
-                let back = "New accounts get the shell they were given before, and each account Rex changed gets its own again.";
+                let back = say("New accounts get the shell they were given before, and each account Rex changed gets its own again.");
                 match server.tuning.as_ref() {
                     Some(tuning) if !tuning.brush_goes() => {
                         let users: Vec<&str> = tuning.brush_users.iter().filter(|user| !tuning.was_accounts.iter().any(|(name, _)| name == *user)).map(String::as_str).collect();
-                        format!("{back} Brush stays installed: {} still {} it.", users.join(", "), if users.len() == 1 { "uses" } else { "use" })
+                        let verb = if users.len() == 1 { "uses" } else { "use" };
+                        let users = users.join(", ");
+                        let kept = wording(&format!("Brush stays installed: {users} still {verb} it."), format_args!("Brush stays installed because {users} still {verb} it."));
+                        format!("{back} {kept}")
                     }
-                    _ => format!("{back} Brush is then taken off."),
+                    _ => format!("{back} {}", say("Brush is then taken off.")),
                 }
             }
-            Action::Untune(crate::tune::Tune::TempFiles) => "Programs use /tmp again, from their next sign-in or start.".to_owned(),
+            Action::Untune(crate::tune::Tune::TempFiles) => say("Programs use /tmp again, from their next sign-in or start."),
             Action::Untune(crate::tune::Tune::RexLimits) => match server.tuning.as_ref() {
                 Some(t) if t.rex_limits.scope == crate::tune::RexScope::User => {
                     let mut msg = match t.rex_limits.user.as_deref().filter(|a| !a.is_empty() && *a != "you") {
-                        Some(acct) => format!(
-                            "Only {acct}’s limit file is removed; other accounts aren’t touched. {acct}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted."
+                        Some(acct) => wording(
+                            &format!(
+                                "Only {acct}’s limit file is removed; other accounts aren’t touched. {acct}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted."
+                            ),
+                            format_args!(
+                                "Olo removes the limits file for {acct} and leaves other accounts alone. This account’s Rex server returns to its own limits the next time it starts. Olo won’t restart it."
+                            ),
                         ),
-                        None => "Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted."
-                            .to_owned(),
+                        None => wording(
+                            "Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.",
+                            format_args!("Olo removes your limits file and leaves other accounts alone. Your Rex server returns to its own limits the next time it starts. Olo won’t restart it."),
+                        ),
                     };
                     if t.rex_limits.kept_sys {
-                        msg.push_str(&format!(" The shared server’s limit file ({}) stays as it is.", crate::tune::REX_SYSTEM_DROPIN));
+                        msg.push(' ');
+                        msg.push_str(&say(&format!("The shared server’s limit file ({}) stays as it is.", crate::tune::REX_SYSTEM_DROPIN)));
                     }
                     msg
                 }
                 Some(t) => {
-                    let mut msg = "Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.".to_owned();
+                    let mut msg = say("Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.");
                     if t.rex_limits.kept_usr {
-                        match t.rex_limits.user.as_deref().filter(|a| !a.is_empty() && *a != "you") {
-                            Some(acct) => msg.push_str(&format!(" {acct}’s own Rex server keeps its limits.")),
-                            None => msg.push_str(" Your own Rex server keeps its limits."),
-                        }
+                        msg.push(' ');
+                        let kept = match t.rex_limits.user.as_deref().filter(|a| !a.is_empty() && *a != "you") {
+                            Some(acct) => say(&format!("{acct}’s own Rex server keeps its limits.")),
+                            None => say("Your own Rex server keeps its limits."),
+                        };
+                        msg.push_str(&kept);
                     }
                     msg
                 }
-                None => "Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.".to_owned(),
+                None => say("Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted."),
             },
-            Action::Untune(kind) => format!("Olo’s {} taken away, and the host’s own settings again.", if kind.files().len() == 1 { "file is" } else { "files are" }),
+            Action::Untune(kind) if kind.files().len() == 1 => {
+                wording("Olo’s file is taken away, and the host’s own settings again.", format_args!("Olo removes its file. The host uses its own settings again."))
+            }
+            Action::Untune(_) => wording("Olo’s files are taken away, and the host’s own settings again.", format_args!("Olo removes its files. The host uses its own settings again.")),
         }
     }
 
@@ -698,16 +789,17 @@ impl Action {
                         if *kind == crate::tune::Tune::RexLimits && tuning.rex_limits.blocked.is_some() {
                             return (*kind, Vec::new());
                         }
-                        if *kind == crate::tune::Tune::RexLimits && tuning.of(*kind).met() && tuning.rex_limits.stale {
-                            return (*kind, vec![("Rex service file", "out of date".to_owned(), "updated".to_owned())]);
-                        }
-                        let rows = tuning
+                        let mut rows = tuning
                             .of(*kind)
                             .values
                             .iter()
                             .filter(|v| !v.met())
-                            .map(|v| (v.name, v.now.map_or("?".to_owned(), |now| crate::tune::said(v.name, now)), crate::tune::said(v.name, v.wanted)));
-                        (*kind, rows.collect())
+                            .map(|v| (v.name, v.now.map_or("?".to_owned(), |now| crate::tune::said(v.name, now)), crate::tune::said(v.name, v.wanted)))
+                            .collect::<Vec<_>>();
+                        if *kind == crate::tune::Tune::RexLimits && tuning.rex_limits.stale {
+                            rows.insert(0, ("Rex service file", "out of date".to_owned(), "updated".to_owned()));
+                        }
+                        (*kind, rows)
                     })
                     .filter(|(_, rows): &(_, Vec<_>)| !rows.is_empty())
                     .collect();
@@ -793,11 +885,15 @@ impl Action {
                                 }
                             }
                         }
-                        // Rex server limits drop-in gone stale after a Rex upgrade,
-                        // with all four numeric limits already met.
-                        Tune::RexLimits if stands.met() && tuning.rex_limits.stale => {
-                            let label = if several { kind.title() } else { "Rex service file" };
-                            lines.push(value(label, "out of date".to_owned(), "updated".to_owned(), true, false, false));
+                        // Rebuilding the file can also raise limits from the new unit.
+                        Tune::RexLimits if tuning.rex_limits.stale => {
+                            let group = several && !stands.met();
+                            if group {
+                                lines.push(Change::Group(kind.title().to_owned()));
+                            }
+                            let label = if several && !group { kind.title() } else { "Rex service file" };
+                            lines.push(value(label, "out of date".to_owned(), "updated".to_owned(), true, group, false));
+                            lines.extend(amounts().map(|(name, now, new)| value(name, now, new, false, group, true)));
                         }
                         // Temporary files, by itself: each variable Rex sets. Among
                         // others: one line of it, by its own name.
@@ -1119,6 +1215,9 @@ mod tests {
             shown.lines().all(|l| l.chars().count() == wide || !l.contains("  "))
         };
         let one = Action::Tune(vec![Tune::Kernel]);
+        let undo = Action::Untune(Tune::Kernel);
+        assert_eq!(undo.what(&server), "Olo’s file is taken away, and the host’s own settings again.");
+        assert_eq!(undo.what_on_with(&server, None, str::to_owned), "Olo removes its file. The host uses its own settings again.");
         assert_eq!(words(&one.shown(&server)), ["now new", "fs.inotify.max_user_watches 524,288 no limit"]);
         assert!(in_columns(&one.shown(&server)), "{}", one.shown(&server));
         assert_eq!((one.title().as_str(), one.verb(), one.warning(&server)), ("Apply “Kernel limits”", "Apply", None));
@@ -1303,6 +1402,11 @@ mod tests {
             comes.replace("rex.v1.kept.system=0", "rex.v1.kept.system=1").replace("rex.v1.stale.system=0", "rex.v1.stale.system=1\nrex.v1.pkg.system=/usr/bin/rex server run --log-format text --old");
         let stale_server = Server { tuning: Some(Tuning::read(&rex_stale)), ..Server::default() };
         assert_eq!(table(&apply_rex, &stale_server), ["Rex service file: out of date -> updated (plain)"]);
+        // The replacement unit raises two ceilings above Olo’s suggested limits.
+        let raised = rex_with_unit_hi.replace("rex.v1.stale.system=0", "rex.v1.stale.system=1\nrex.v1.pkg.system=/usr/bin/rex server run --log-format text");
+        let refreshed = Server { tuning: Some(Tuning::read(&raised)), ..Server::default() };
+        assert_eq!(table(&apply_rex, &refreshed), ["Rex service file: out of date -> updated (plain)", "--max-windows: 512 -> 1,024 #", "--max-blocks: 4,096 -> 8,192 #"]);
+        assert!(apply_rex.shown(&refreshed).contains("8,192"));
         assert!(
             apply_rex.what(&stale_server).contains("take effect when it next starts") && !apply_rex.what(&stale_server).contains("drop-in") && !apply_rex.what(&stale_server).contains("hold from"),
             "{}",

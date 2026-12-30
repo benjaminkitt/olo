@@ -503,23 +503,23 @@ pub fn leaf_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into())
 }
 
-/// Whether `path` equals `ancestor` or lies beneath it (handles both local and `rex://`).
-/// Rejects unmatched `..` segments in home-relative `rex://` suffixes (e.g.
-/// `~/../shared` is NOT beneath `~`, while hidden names like `..foo` are).
+/// Only the host can tell where a parent step leads after following a
+/// link. A path with such a step cannot supply a chain of child folders.
+fn remote_suffix<'a>(path: &'a RexPath, ancestor: &RexPath) -> Option<&'a str> {
+    if !path.same_host(ancestor) {
+        return None;
+    }
+    if path.path == ancestor.path {
+        return Some("");
+    }
+    let tail = if ancestor.path == "/" { path.path.strip_prefix('/')? } else { path.path.strip_prefix(&ancestor.path)?.strip_prefix('/')? };
+    (!tail.split('/').any(|part| part == "..")).then_some(tail)
+}
+
+/// Whether `path` equals `ancestor` or lies beneath it.
 pub fn starts_with_dir(path: &Path, ancestor: &Path) -> bool {
     match (rex_path(path), rex_path(ancestor)) {
-        (Some(p), Some(a)) => {
-            if !p.same_host(&a) {
-                return false;
-            }
-            if p.path == a.path {
-                return true;
-            }
-            let Some(tail) = (if a.path == "/" { p.path.strip_prefix('/') } else { p.path.strip_prefix(&a.path).and_then(|r| r.strip_prefix('/')) }) else {
-                return false;
-            };
-            tail != ".." && !tail.starts_with("../")
-        }
+        (Some(p), Some(a)) => remote_suffix(&p, &a).is_some(),
         (None, None) => path.starts_with(ancestor),
         _ => false,
     }
@@ -528,19 +528,7 @@ pub fn starts_with_dir(path: &Path, ancestor: &Path) -> bool {
 /// Child path segments from `ancestor` down to `path` (empty if equal, `None` if unrelated).
 pub fn relative_segments(path: &Path, ancestor: &Path) -> Option<Vec<String>> {
     match (rex_path(path), rex_path(ancestor)) {
-        (Some(p), Some(a)) => {
-            if !p.same_host(&a) {
-                return None;
-            }
-            if p.path == a.path {
-                return Some(Vec::new());
-            }
-            let tail = if a.path == "/" { p.path.strip_prefix('/')? } else { p.path.strip_prefix(&a.path)?.strip_prefix('/')? };
-            if tail == ".." || tail.starts_with("../") {
-                return None;
-            }
-            Some(tail.split('/').filter(|s| !s.is_empty()).map(str::to_owned).collect())
-        }
+        (Some(p), Some(a)) => Some(remote_suffix(&p, &a)?.split('/').filter(|s| !s.is_empty()).map(str::to_owned).collect()),
         (None, None) => path.strip_prefix(ancestor).ok().map(|r| r.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect()),
         _ => None,
     }
@@ -1632,12 +1620,13 @@ pub(crate) mod tests {
             assert!(!starts_with_dir(Path::new(elsewhere), &home));
             assert_eq!(relative_segments(Path::new(elsewhere), &home), None);
         }
-        // Escaping `~` via `..` must NOT match `starts_with_dir` or produce traversal segments.
-        assert!(!starts_with_dir(Path::new("rex://dev-box/~/../shared"), &home));
-        assert_eq!(relative_segments(Path::new("rex://dev-box/~/../shared"), &home), None);
-        assert!(!starts_with_dir(Path::new("rex://dev-box/~/.."), &home));
-        assert_eq!(relative_segments(Path::new("rex://dev-box/~/.."), &home), None);
-        assert!(!starts_with_dir(Path::new("rex://dev-box/~/src/../../etc"), &home));
+        for path in ["rex://dev-box/~/../shared", "rex://dev-box/~/..", "rex://dev-box/~/link/../file", "rex://dev-box/~/src/../../etc", "rex://dev-box/~/src/.."] {
+            assert!(!starts_with_dir(Path::new(path), &home), "{path}");
+            assert_eq!(relative_segments(Path::new(path), &home), None, "{path}");
+        }
+        let hidden = Path::new("rex://dev-box/~/src/..foo");
+        assert!(starts_with_dir(hidden, &home));
+        assert_eq!(relative_segments(hidden, &home), Some(vec!["src".to_owned(), "..foo".to_owned()]));
 
         // Non-UTF-8 local column paths round-trip through relative_components + join_os.
         #[cfg(unix)]

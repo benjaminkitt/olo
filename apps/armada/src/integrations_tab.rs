@@ -253,8 +253,11 @@ impl Catalog {
                     result.listed = true;
                     result.entries.extend(data.skills.into_iter().filter(|s| s.scope == scope && matches!(s.origin, Origin::Imported { .. })).map(Entry::Skill))
                 }
-                Err(e) => result.errors.push(format!("{} · {}", tr(if scope == Scope::Host { "Global" } else { "Project" }), e)),
-                _ => result.errors.push(tr("the daemon answered something else").into()),
+                other => {
+                    let place = tr(if scope == Scope::Host { "Global" } else { "Project" });
+                    let reason = other.err().unwrap_or_else(|| tr("the daemon answered something else").into());
+                    result.errors.push(format!("{place} · {reason}"));
+                }
             }
         }
         result
@@ -820,10 +823,14 @@ impl ArmadaApp {
             page = page.child(head.child(div().flex_1()).child(add)).child(bar().child(range).child(filter));
         }
         let errors = &pane.catalog.errors;
-        if let Some(first) = errors.first() {
-            page = page.child(StringView::new(first.clone()).small(true).color(style::c(theme::palette().failure)).cut(true).height(m::LABEL_ROW));
+        if !errors.is_empty() {
+            let p = theme::palette();
+            let ink = style::c(olo_theme::readable(p.failure, p.panel_background, 4.5));
+            for error in errors {
+                page = page.child(StringView::new(error.clone()).small(true).color(ink).cut(true).height(m::LABEL_ROW));
+            }
         }
-        let remaining = h - (if together { 1.0 } else { 2.0 }) * (m::CONTROL_HEIGHT + gap) - if errors.is_empty() { 0.0 } else { m::LABEL_ROW + gap };
+        let remaining = h - (if together { 1.0 } else { 2.0 }) * (m::CONTROL_HEIGHT + gap) - errors.len() as f32 * (m::LABEL_ROW + gap);
         let table = self.integration_table(cx, w, &project);
         page = page.child(div().w_full().flex_1().min_h_0().child(table));
         if let Some(row) = item.filter(|_| !short) {
@@ -1102,14 +1109,21 @@ mod tests {
             });
             (shown, item, opened)
         };
+        let failed_scopes = || {
+            let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+            ["Project", "Global"].map(|scope| lines.iter().any(|(line, ..)| line.starts_with(&format!("{} · ", tr(scope)))))
+        };
         assert!(says("Couldn’t read the MCP servers"));
+        assert_eq!(failed_scopes(), [true, true]);
         assert_eq!(add("Add Server…", "integrations.add"), (false, false, false));
         project_lists.store(true, Ordering::Relaxed);
         ask(&window, |app, cx| app.message(Msg::Integrations(Action::Refresh), cx));
         assert!(says("No MCP servers"));
+        assert_eq!(failed_scopes(), [false, true]);
         assert_eq!(add("Add Server…", "integrations.add"), (true, true, true));
         ask(&window, |app, cx| app.message(Msg::Integrations(Action::View(true)), cx));
         assert!(says("Couldn’t read the skills"));
+        assert_eq!(failed_scopes(), [true, true]);
         assert_eq!(add("Import Skill…", "integrations.import"), (true, true, true));
         window.close();
     }

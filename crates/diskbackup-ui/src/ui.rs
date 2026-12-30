@@ -252,7 +252,7 @@ pub fn header(s: &Settings, st: &State, mode: &BackupMode, compact: bool, on_act
         }
         match &l.check {
             Some(c) if c.whole() => said.push_str(&format!(" {}", olo_kit::words::tr("Validated: all there."))),
-            Some(Check { error: Some(e), .. }) => said.push_str(&format!(" {}", olo_kit::tr!("Not checked ({}).", olo_kit::words::of_said(e)))),
+            Some(Check { error: Some(e), .. }) => said.push_str(&format!(" {}", olo_kit::tr!("Not checked ({}).", crate::words::service_error(e)))),
             _ => {}
         }
         words = words.child(StringView::new(said).wrap(true).dim(true));
@@ -578,7 +578,7 @@ pub fn backups<V: olo_kit::View>(
     let first = usize::from(unfinished.is_some());
     let said = match snapshots {
         None => olo_kit::words::tr("Reading the backups…").to_owned(),
-        Some(Err(e)) => olo_kit::tr!("The backups can’t be listed: {}.", olo_kit::words::of_said(e)),
+        Some(Err(e)) => olo_kit::tr!("The backups can’t be listed: {}.", crate::words::service_error(e)),
         Some(Ok(l)) => {
             let mut t = if l.is_empty() {
                 olo_kit::words::tr("No backup has finished yet.").to_owned()
@@ -772,7 +772,7 @@ pub fn destination(s: &Settings, st: &State, looked: Option<&Result<Where, Strin
                 None => (olo_kit::words::tr("Checking the connection…").to_owned(), false),
                 Some(Ok(Where::Drive(a))) => (format!("Connected. {}", and(taken.clone(), format!("your Drive has {}", space(a.limit.map_or(0, |l| l.saturating_sub(a.used)), a.limit)))), false),
                 Some(Ok(_)) => (String::new(), false),
-                Some(Err(e)) => (olo_kit::tr!("Not connected: {}.", olo_kit::words::of_said(e)), true),
+                Some(Err(e)) => (olo_kit::tr!("Not connected: {}.", crate::words::service_error(e)), true),
             };
             let mut buttons = Vec::new();
             if matches!(looked, Some(Err(_))) {

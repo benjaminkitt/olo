@@ -10,7 +10,7 @@ async fn a_custom_socket_error_keeps_the_path_private_and_preserves_other_failur
     assert_eq!(login_error(&endpoint, &denied, Some(AgentIssue::Empty), None).await, base);
     let RexEndpoint::Ssh { target, .. } = &mut endpoint else { unreachable!() };
     target.agent_socket = Some(path.clone());
-    let cancelled = RexError::Ssh("SSH authentication cancelled".into());
+    let cancelled = RexError::Ssh("SSH authentication canceled".into());
     assert_eq!(login_error(&endpoint, &cancelled, Some(AgentIssue::Unavailable), None).await, cancelled.to_string());
     let unavailable = olo_kit::words::tr("The custom SSH agent socket is unavailable. Check the path in Preferences.");
     assert_eq!(login_error(&endpoint, &denied, Some(AgentIssue::Unavailable), None).await, format!("{base}. {unavailable}"));
@@ -48,7 +48,7 @@ async fn an_agent_failure_names_the_provider_used_by_that_attempt() {
     model.apply(agents::AGENT, &serde_json::json!({"value":"bitwarden"})).unwrap();
     assert_eq!(configured_agent(&model), (Some(dir.path().join("bitwarden")), Some("Bitwarden")));
     let denied = RexError::SshRefused("guest@example.test:22".into());
-    let cancelled = RexError::Ssh("SSH authentication cancelled".into());
+    let cancelled = RexError::Ssh("SSH authentication canceled".into());
     for issue in [AgentIssue::Empty, AgentIssue::Unavailable] {
         let message = login_error(&endpoint, &denied, Some(issue), provider).await;
         assert!(message.contains("1Password") && !message.contains("Bitwarden") && !message.contains(dir.path().to_str().unwrap()));
@@ -262,7 +262,7 @@ fn an_ssh_alias_requires_the_same_running_instance_and_account() {
 
 #[test]
 fn cancellation_and_changed_host_keys_wait_for_manual_retry() {
-    assert!(needs_attention(&RexError::Ssh("SSH authentication cancelled".into())));
+    assert!(needs_attention(&RexError::Ssh("SSH authentication canceled".into())));
     assert!(needs_attention(&RexError::SshHostChanged { host: "dev".into(), line: 1, path: "known_hosts".into() }));
     assert!(!needs_attention(&RexError::Timeout));
 }

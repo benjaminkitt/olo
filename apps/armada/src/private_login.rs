@@ -87,6 +87,7 @@ struct Dialog {
     // The program ended without an account, and the terminal keeps what
     // it printed.
     refused: bool,
+    reason: Option<wire::Failure>,
 }
 
 #[derive(Clone)]
@@ -123,7 +124,7 @@ pub(super) fn open(
     look: TermLook,
     host: crate::config::HostEntry,
     user: olo_armada_proto::UserIdentity,
-    connection: impl Fn(&crate::config::HostEntry, &olo_armada_proto::UserIdentity) -> Option<(Arc<ArmadaConn>, String)> + Send + Sync + 'static,
+    connection: impl Fn(&crate::config::HostEntry, &olo_armada_proto::UserIdentity) -> Option<(Arc<ArmadaConn>, String, Option<u8>)> + Send + Sync + 'static,
 ) {
     windows.retain(|w| w.window.is_open());
     let existing = windows.iter().find(|w| w.program == program && w.host == host && w.user == user);
@@ -132,8 +133,8 @@ pub(super) fn open(
     }
     let (original, owner) = (host.clone(), user.clone());
     let dial = Arc::new(move || {
-        let (conn, ticket) = connection(&original, &owner).ok_or(io::ErrorKind::NotConnected)?;
-        conn.open_login(ticket, program).map_err(|_| io::ErrorKind::NotConnected.into())
+        let (conn, ticket, version) = connection(&original, &owner).ok_or(io::ErrorKind::NotConnected)?;
+        conn.open_login(ticket, program, version).map_err(|_| io::ErrorKind::NotConnected.into())
     });
     let window = open_window(options(program), move |cx| {
         let dialog = Dialog::new(program, dial, cx);
@@ -159,7 +160,7 @@ impl Dialog {
             )
             .without_debug_dump()
         });
-        let mut dlg = Self { program, dial, terminal, sender: None, phase: Kind::Start, key: None, epoch: 0, disconnected: false, refused: false };
+        let mut dlg = Self { program, dial, terminal, sender: None, phase: Kind::Start, key: None, epoch: 0, disconnected: false, refused: false, reason: None };
         dlg.connect(cx);
         dlg
     }
@@ -169,6 +170,7 @@ impl Dialog {
         self.phase = Kind::Start;
         self.disconnected = false;
         self.refused = false;
+        self.reason = None;
         let (epoch, dial, key, inbox) = (self.epoch, self.dial.clone(), self.key.clone(), cx.messenger());
         let (tx, rx) = wire::write_queue();
         let last = Arc::new(Mutex::new(None));
@@ -334,6 +336,7 @@ impl View for Dialog {
                 // a terminal with nothing to read.)
                 NoAccount if self.phase == Start && self.key.is_some() && self.terminal.read(cx).holds_text() => {
                     self.phase = NoAccount;
+                    self.reason = wire::Failure::read(&bytes);
                     self.refused = true;
                     self.key = None;
                     self.sender = None;
@@ -343,6 +346,7 @@ impl View for Dialog {
                 }
                 Standby | SaveFailed | NoAccount | AlreadyActive | InUse | Added => {
                     self.phase = kind;
+                    self.reason = wire::Failure::read(&bytes);
                     self.terminal.update(cx, |term, cx| term.empty(cx));
                     if !matches!(kind, Standby | SaveFailed) {
                         self.key = None;
@@ -394,40 +398,45 @@ impl View for Dialog {
                 }
             });
         }
-        let again = |dismiss, retry| button_row().child(cancel(dismiss))
-            .child(Button::new("Try Again").default(true).on_click(cx.msg(retry)));
+        let again = |dismiss, retry| button_row().child(cancel(dismiss)).child(Button::new("Try Again").default(true).on_click(cx.msg(retry)));
+        let no_account = match self.reason {
+            Some(wire::Failure::TimedOut) => "Sign-in timed out after 10 minutes.",
+            Some(wire::Failure::Stopped) => "The scheduler stopped sign-in.",
+            Some(wire::Failure::CouldNotStart) => "The sign-in program couldn’t start.",
+            None => "No account added",
+        };
         if self.shows_terminal() {
             let (heading, buttons) = match self.phase {
-                _ if self.refused => ("No account added", again(Msg::Dismiss, Msg::Again)),
-                Exited => ("Sign-in ended", button_row().child(cancel(Msg::Discard(Cancel)))
-                    .child(Button::new("Save Account").default(true).on_click(cx.msg(send(Close))))),
+                _ if self.refused => (no_account, again(Msg::Dismiss, Msg::Again)),
+                Exited => ("Sign-in ended", button_row().child(cancel(Msg::Discard(Cancel))).child(Button::new("Save Account").default(true).on_click(cx.msg(send(Close))))),
                 _ => ("Signing in", button_row().child(cancel(Msg::Discard(Cancel)))),
             };
-            col = col.child(StringView::new(heading).bold(true))
-                .child(div().h(px(256.)).w_full().child(self.terminal.element()))
-                .child(buttons);
+            col = col.child(StringView::new(heading).bold(true).wrap(true)).child(div().h(px(256.)).w_full().child(self.terminal.element())).child(buttons);
         } else {
             let close = || button_row().child(Button::new("Close").default(true).on_click(cx.msg(Msg::Dismiss)));
             let (title, detail, buttons) = if self.disconnected {
-                ("The sign-in terminal disconnected.", "Reconnect before the sign-in expires to continue.",
-                    button_row().child(cancel(Msg::Dismiss)).child(Button::new("Reconnect").default(true).on_click(cx.msg(Msg::Again))))
+                (
+                    "The sign-in terminal disconnected.",
+                    "Reconnect before the sign-in expires to continue.",
+                    button_row().child(cancel(Msg::Dismiss)).child(Button::new("Reconnect").default(true).on_click(cx.msg(Msg::Again))),
+                )
             } else {
                 match self.phase {
                     SaveFailed => ("Account Pool couldn’t save this sign-in.", "Cancel discards the unsaved sign-in.", again(Msg::Discard(Cancel), send(Retry))),
-                    Standby => ("Replace the sign-in for this standby account?", "Account Pool will discard the old sign-in. The account will stay on standby.",
-                        crate::keep_or_go(cx, Button::new("Replace").on_click(cx.msg(send(Confirm))), "Cancel", Msg::Discard(Decline))),
+                    Standby => (
+                        "Replace the sign-in for this standby account?",
+                        "Account Pool will discard the old sign-in. The account will stay on standby.",
+                        crate::keep_or_go(cx, Button::new("Replace").on_click(cx.msg(send(Confirm))), "Cancel", Msg::Discard(Decline)),
+                    ),
                     AlreadyActive => ("This account is already active.", "Account Pool kept the existing sign-in.", close()),
                     InUse => ("A running program is using this account.", "The program keeps its account and continues working.", close()),
                     Added => ("Account added", "Running programs keep their current accounts.", close()),
-                    NoAccount => ("No account added", "Try Again opens a new sign-in terminal.", again(Msg::Dismiss, Msg::Again)),
+                    NoAccount => (no_account, "Try Again opens a new sign-in terminal.", again(Msg::Dismiss, Msg::Again)),
                     _ => unreachable!(),
                 }
             };
-            let (icon, accent) = if !self.disconnected && matches!(self.phase, AlreadyActive | Added) {
-                ("info", crate::theme::palette().keyboard_navigation)
-            } else {
-                ("warning", olo_kit::widgets::WARNING_AMBER)
-            };
+            let (icon, accent) =
+                if !self.disconnected && matches!(self.phase, AlreadyActive | Added) { ("info", crate::theme::palette().keyboard_navigation) } else { ("warning", olo_kit::widgets::WARNING_AMBER) };
             let body = vec![StringView::new(detail).wrap(true).into_element()];
             col = col.child(crate::beos_alert_card("private-login-outcome", icon, accent, title, body, buttons));
         }
@@ -888,6 +897,30 @@ mod edit_keys {
         loop {
             let (kind, bytes) = Kind::read(&mut *server).unwrap();
             if kind != Kind::Size { return (kind, bytes.to_vec()) }
+        }
+    }
+
+    #[test]
+    fn no_account_explains_failure_and_keeps_the_programs_output() {
+        let _lint = olo_kit::lint::Lint::new();
+        for (cause, expected, printed) in [
+            (None, "No account added", false),
+            (Some(1), "Sign-in timed out after 10 minutes.", true),
+            (Some(2), "The scheduler stopped sign-in.", true),
+            (Some(3), "The sign-in program couldn’t start.", false),
+        ] {
+            let (win, _peers) = dialog(CliKind::Claude, 1);
+            from_daemon(&win, Kind::Key, &[7; 32]);
+            if printed {
+                from_daemon(&win, Kind::Output, b"Waiting for a reply\r\n");
+            }
+            from_daemon(&win, Kind::NoAccount, cause.as_slice());
+            let nodes = olo_kit::lint::nodes(&win);
+            let tr = olo_kit::words::tr;
+            assert!(nodes.iter().any(|n| n.name.as_deref() == Some(tr(expected))), "missing message for cause {cause:?}");
+            assert!(nodes.iter().any(|n| n.name.as_deref() == Some(tr("Try Again")) && n.enabled));
+            assert_eq!(nodes.iter().any(|n| n.role == "Terminal"), printed);
+            win.close();
         }
     }
 

@@ -10,7 +10,7 @@ use olo_sync::Mutex;
 use std::sync::Arc;
 
 use olo_kit::{
-    Child, ClickEvent, Cx, Element, IntoElement, Painter, ParentElement as _, Styled as _, WindowCx, canvas, div, point, px, size, style, theme,
+    Child, ClickEvent, Cx, Element, IntoElement, Painter, ParentElement as _, Styled as _, WindowCx, canvas, div, point, px, size, style,
     widgets::{Button, StringView, TextControl, TextField, TextFieldEvent},
 };
 use olo_tg::{
@@ -246,7 +246,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         tell_telegram();
         st.end_signin();
     }
-    let failure = style::c(theme::palette().failure);
+    let failure = crate::form::problem_ink();
     let status = match &known {
         Known::Checking => olo_kit::words::tr("Checking…").to_owned(),
         Known::NoApi => olo_kit::words::tr("Not set up: Telegram needs an API ID to sign in with.").to_owned(),

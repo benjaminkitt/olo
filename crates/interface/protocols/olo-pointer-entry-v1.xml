@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="olo_pointer_entry_v1">
+  <copyright>
+    Copyright (c) 2026 the authors of Olo. MIT License (the LICENSE file
+    at the root of Olo's repository).
+  </copyright>
+
+  <interface name="olo_pointer_entry_v1" version="1">
+    <description summary="recognize a window that appeared under the pointer">
+      A client can bind this object to guard newly shown controls from
+      a second click meant for the window underneath. Only the most
+      recent binding on a connection receives events.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <event name="stationary">
+      <description summary="the surface gained pointer focus without a move">
+        This event precedes wl_pointer.enter. It applies only to the
+        next enter with this surface and serial. Without a matching
+        event the client should accept a click immediately.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="serial" type="uint" summary="the enter serial"/>
+    </event>
+  </interface>
+</protocol>

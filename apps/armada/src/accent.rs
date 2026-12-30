@@ -38,7 +38,7 @@ pub(crate) fn chip(accent: Option<&str>) -> Option<(Rgba, SharedString)> {
 pub(crate) fn strip(hue: Hue) -> Element {
     let fill = theme::palette().hue(hue);
     // (Named as the kit names a labelled field: its label without its colon.)
-    let name: SharedString = olo_kit::words::label_name(olo_kit::words::tr("Accent colour:")).to_owned().into();
+    let name: SharedString = olo_kit::words::label_name(olo_kit::words::tr("Accent color:")).to_owned().into();
     let colour = said(hue);
     let key = style::key(("accent-strip", fill, &colour));
     canvas(move |g, b| {

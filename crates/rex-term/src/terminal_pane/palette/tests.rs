@@ -60,6 +60,39 @@ fn contrast_follows_the_match_and_keeps_hidden_text_hidden() {
 }
 
 #[test]
+fn a_white_status_bullet_stays_visible_on_the_light_terminal() {
+    use olo_rex_vt::{GhosttyTerminal, RenderState};
+
+    let white = Rgb::new(255, 255, 255);
+    let mut theme = TerminalTheme { background: white, ..Default::default() };
+    theme.palette[15] = white;
+    let mut term = GhosttyTerminal::new(20, 6).unwrap();
+    term.apply_theme(&theme).unwrap();
+    term.vt_write("\x1b[97m●\x1b[0m PLUM\r\n\x1b[38;2;255;255;255m●\r\n\x1b[107m●\r\n\x1b[49;8m●\r\n\x1b[28;7m●".as_bytes());
+    let mut screen = RenderState::new().unwrap();
+    screen.update(&term).unwrap();
+    let active = screen.colors().palette;
+    let rows = screen.extract_rows(&active, true).unwrap();
+    let palette = Palette::new(&active, &theme, false);
+    let mut ink = palette.row(settings::MINIMUM_CONTRAST);
+    for (i, row) in rows.iter().take(5).enumerate() {
+        let mark = &row.cells[0];
+        assert_eq!(mark.codepoint, '●' as u32);
+        let fg = mark.fg.unwrap_or(theme.foreground);
+        let bg = mark.bg.unwrap_or(theme.background);
+        assert_eq!((fg, bg), (white, white));
+        let shown = ink.resolve(mark, '●', fg, bg, false);
+        if i < 2 {
+            assert!(shown.contrast(white) >= 4.5, "invisible answer marker on row {i}: {shown:?}");
+            assert_eq!(ink.resolve(mark, '●', fg, bg, true), white);
+            assert_eq!(palette.row(1.).resolve(mark, '●', fg, bg, false), white);
+        } else {
+            assert_eq!(shown, white, "explicit background, concealment and reverse video stay unchanged");
+        }
+    }
+}
+
+#[test]
 fn changing_only_a_masked_theme_entry_invalidates_forced_rows() {
     let mut theme = TerminalTheme::default();
     let active = theme.palette_256();

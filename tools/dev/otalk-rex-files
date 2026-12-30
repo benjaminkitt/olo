@@ -280,7 +280,7 @@ def exercise_choices(session, title, target, intent, sample, block, prompt, term
                 ("pane.insert_file", "Insert File", pair, [first, second]),
                 ("pane.insert_photo", "Insert Photo", photo, [image])):
             picker(action, window, select=select)
-            record(action, "Cancelled after selecting files. The shell stayed empty.")
+            record(action, "Canceled after selecting files. The shell stayed empty.")
             picker(action, window, "Open", select, text=" ".join(map(quote, paths)))
             record(action, "Only the selected local paths reached the prompt, in order.")
 
@@ -383,8 +383,8 @@ def exercise_choices(session, title, target, intent, sample, block, prompt, term
                 wait_for("the approved private URI", lambda: LINK_SEEN.read_text() == LINK)
                 LINK_SEEN.unlink()
             else:
-                interrupted(result, "Opening the link was cancelled.", "cancelled")
-                check(not LINK_SEEN.exists(), "Cancelling the link launched the viewer.")
+                interrupted(result, "Opening the link was canceled.", "cancelled")
+                check(not LINK_SEEN.exists(), "Canceling the link launched the viewer.")
             check_input()
             check(choices()[schemes] == "ask", "Answering one link changed the preference.")
 

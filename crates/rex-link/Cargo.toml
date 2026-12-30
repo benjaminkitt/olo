@@ -48,6 +48,8 @@ olo-agent-screen.workspace = true
 # puts it where each reads its standing instructions, `context`. No
 # dependencies of its own.)
 olo-agent-context.workspace = true
+# Pin a context folder during removal and restore a replacement without overwriting it.
+rustix = { version = "1", features = ["fs"] }
 # (In the build already, under serde_json: the search for a word in a
 # message, which is most of what the helper does to each one.)
 memchr = "2"
@@ -69,7 +71,6 @@ regex = { version = "1", optional = true }
 # of the test's own, spoken to as the app speaks to it. (The app's Rex
 # client depends on this crate; only this crate's tests on it.)
 [dev-dependencies]
-rustix = { version = "1", features = ["fs"] }
 tempfile = "3"
 olo-rex-client.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "io-util", "net"] }

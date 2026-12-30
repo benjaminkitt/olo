@@ -6,8 +6,8 @@
 //! display, from when the device is in it.
 //!
 //! Each connection's clipboard work (following the session's clipboard,
-//! putting the device's text on it, turning text into the device's
-//! UTF-16 and back) runs on two threads of its own, one for the device's
+//! putting the device's text on it, converting text for the device)
+//! runs on two threads of its own, one for the device's
 //! text and one for the rest: RDP's handlers hand them jobs and never
 //! wait, and a display slow to take the device's text holds up nothing
 //! else. Nothing that outlives a handler holds the Session, so all of it
@@ -30,6 +30,8 @@ const MOST: usize = 4 << 20;
 /// The device's texts put on the session's clipboard and not yet seen
 /// coming back, at most.
 const ECHOES: usize = 4;
+const UNICODE: ClipboardFormatId = ClipboardFormatId::CF_UNICODETEXT;
+const TEXT: ClipboardFormatId = ClipboardFormatId::CF_TEXT;
 
 pub struct Clipboard {
     pub session: Arc<Session>,
@@ -43,7 +45,7 @@ impl ServerEventSender for Clipboard {
 
 impl CliprdrBackendFactory for Clipboard {
     fn build_cliprdr_backend(&self) -> Box<dyn CliprdrBackend> {
-        Box::new(Backend { session: Arc::clone(&self.session), shared: Arc::default(), jobs: None, puts: None, follower: None })
+        Box::new(Backend { session: Arc::clone(&self.session), shared: Arc::default(), requested: None, waiting: None, jobs: None, puts: None, follower: None })
     }
 }
 
@@ -62,6 +64,8 @@ struct Shared {
     /// The device's clipboard holds what was offered from here, until
     /// the device copies something of its own.
     offered: bool,
+    /// Each copy on either side supersedes any text still in transit.
+    copied: watch::Sender<()>,
     /// Which following of the session's clipboard this is: what an
     /// earlier one says late is ignored.
     following: u64,
@@ -73,7 +77,7 @@ enum Job {
     /// `WAYLAND_DISPLAY`'s), or stop following it (None).
     Follow(Option<Option<String>>),
     /// The device asked for the text: answer it.
-    Answer,
+    Answer(Request),
 }
 
 /// The device's text on its way to the session's clipboard, on a thread
@@ -118,43 +122,78 @@ impl Puts {
     }
 }
 
-/// The device's text, as it came (UTF-16), for the session's clipboard.
-struct Put {
-    utf16: Vec<u8>,
-    /// The display of the session it was copied for.
-    display: Option<String>,
-    /// What it was copied under.
+/// A format data response carries neither a request ID nor a format.
+struct Request {
+    format: ClipboardFormatId,
     since: Since,
 }
 
-/// The box, the lock and where the device is, as they were when the
-/// device's text came: it goes on the session's clipboard only while
-/// none has changed since (unticked and ticked again too).
+/// The device's text as it came, for conversion on the clipboard thread.
+struct Put {
+    data: Vec<u8>,
+    request: Request,
+    /// The display of the session it was copied for.
+    display: Option<String>,
+}
+
+impl Put {
+    fn text(&self) -> Option<String> {
+        if self.request.format == UNICODE {
+            return Some(utf16_text(&self.data));
+        }
+        // CF_TEXT has no code page here. Only ASCII is unambiguous.
+        let bytes = self.data.split(|b| *b == 0).next()?;
+        std::str::from_utf8(bytes).ok().filter(|text| text.is_ascii()).map(str::to_owned)
+    }
+}
+
+/// The box, lock, desktop and copy must stay the same from the request
+/// through the paste. Unticking and ticking the box counts as a change.
 struct Since {
     ticked: watch::Receiver<bool>,
     locked: watch::Receiver<bool>,
     place: watch::Receiver<Place>,
+    copied: watch::Receiver<()>,
 }
 
 impl Since {
-    fn now(session: &Session) -> Since {
-        Since { ticked: session.clipboard.subscribe(), locked: session.locked.subscribe(), place: session.place.subscribe() }
+    fn now(session: &Session, shared: &Shared) -> Since {
+        Since { ticked: session.clipboard.subscribe(), locked: session.locked.subscribe(), place: session.place.subscribe(), copied: shared.copied.subscribe() }
     }
 
-    fn holds(&self) -> bool {
-        [self.ticked.has_changed(), self.locked.has_changed(), self.place.has_changed()].into_iter().all(|changed| matches!(changed, Ok(false)))
+    fn still_open(&self, session: &Session) -> bool {
+        session.clipboard_open()
+            && matches!(*self.place.borrow(), Place::Desktop(_))
+            && [self.ticked.has_changed(), self.locked.has_changed(), self.place.has_changed(), self.copied.has_changed()].into_iter().all(|changed| matches!(changed, Ok(false)))
     }
 }
 
 struct Backend {
     session: Arc<Session>,
     shared: Arc<Mutex<Shared>>,
+    /// Ask for one format at a time so each reply has a known encoding.
+    /// If the device copies again, only the newest offer waits.
+    requested: Option<Request>,
+    waiting: Option<Request>,
     /// The connection's clipboard thread, once the channel is ready.
     jobs: Option<std_mpsc::Sender<Job>>,
     /// The thread that puts the device's text on the session's clipboard.
     puts: Option<Arc<Puts>>,
     /// What tells the thread where the device is and what the box says.
     follower: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Backend {
+    fn request(&mut self, request: Request) {
+        if !request.since.still_open(&self.session) {
+            return;
+        }
+        if self.requested.is_some() {
+            self.waiting = Some(request);
+        } else if self.session.send(ServerEvent::Clipboard(ClipboardMessage::SendInitiatePaste(request.format))) {
+            self.requested = Some(request);
+        }
+    }
 }
 
 impl Drop for Backend {
@@ -192,7 +231,13 @@ fn offer(session: &Session, shared: &Mutex<Shared>) {
 /// [`offer`]'s word to the device, while the clipboard is open.
 fn tell(session: &Session, s: &mut Shared) {
     let formats = match (&s.here, s.offered) {
-        (Some(_), _) => vec![ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)],
+        (Some(text), _) => {
+            let mut formats = vec![ClipboardFormat::new(UNICODE)];
+            if text.is_ascii() {
+                formats.push(ClipboardFormat::new(TEXT));
+            }
+            formats
+        }
         (None, true) => Vec::new(),
         (None, false) => return,
     };
@@ -219,6 +264,7 @@ fn copied(session: &Weak<Session>, shared: &Mutex<Shared>, following: u64, text:
         return;
     }
     s.echoes.clear();
+    s.copied.send_replace(());
     s.here = text;
     if session.clipboard_open() {
         tell(&session, &mut s);
@@ -293,21 +339,25 @@ fn work(jobs: &std_mpsc::Receiver<Job>, session: &Weak<Session>, shared: &Arc<Mu
                     }
                 }
             }
-            Job::Answer => answer(session, shared),
+            Job::Answer(request) => answer(session, shared, &request),
         }
     }
     drop(watch);
 }
 
-/// The device asked for the text copied here: it gets it in UTF-16,
-/// while the clipboard is open, or an error.
-fn answer(session: &Weak<Session>, shared: &Mutex<Shared>) {
+/// Answer in the format the device requested while the offer still holds.
+fn answer(session: &Weak<Session>, shared: &Mutex<Shared>, request: &Request) {
     let Some(session) = session.upgrade() else { return };
-    let text = shared.lock().unwrap().here.clone().filter(|_| session.clipboard_open());
-    let response = match text {
-        Some(text) => OwnedFormatDataResponse::new_unicode_string(&text),
-        None => OwnedFormatDataResponse::new_error(),
+    let text = {
+        let s = shared.lock().unwrap();
+        s.here.as_ref().filter(|_| s.offered && request.since.still_open(&session)).cloned()
     };
+    let response = match text.as_deref() {
+        Some(text) if request.format == UNICODE => OwnedFormatDataResponse::new_unicode_string(text),
+        Some(text) if request.format == TEXT && text.is_ascii() => OwnedFormatDataResponse::new_string(text),
+        _ => OwnedFormatDataResponse::new_error(),
+    };
+    let response = if request.since.still_open(&session) { response } else { OwnedFormatDataResponse::new_error() };
     session.send(ServerEvent::Clipboard(ClipboardMessage::SendFormatData(response)));
 }
 
@@ -326,12 +376,11 @@ fn putting(puts: &Puts, session: &Weak<Session>, shared: &Mutex<Shared>) {
 }
 
 /// The device's text on the session's clipboard on its display, while
-/// the clipboard is open and as it was when the text came: looked at
-/// again once the display has been reached, before it is copied there,
-/// and after (then taken off again).
+/// the same copy is current. Check again once the display is ready
+/// and after copying there so a change can still withdraw the text.
 fn put(session: &Weak<Session>, shared: &Mutex<Shared>, put: &Put) {
-    let text = utf16_text(&put.utf16);
-    let open = || put.since.holds() && session.upgrade().is_some_and(|s| s.clipboard_open());
+    let Some(text) = put.text() else { return };
+    let open = || session.upgrade().is_some_and(|s| put.request.since.still_open(&s));
     if !open() {
         return;
     }
@@ -398,34 +447,41 @@ impl CliprdrBackend for Backend {
     fn on_process_negotiated_capabilities(&mut self, _capabilities: ClipboardGeneralCapabilityFlags) {}
 
     fn on_remote_copy(&mut self, formats: &[ClipboardFormat]) {
-        // (The device's clipboard is its own again.)
-        self.shared.lock().unwrap().offered = false;
-        if self.session.clipboard_open() && formats.iter().any(|f| f.id() == ClipboardFormatId::CF_UNICODETEXT) {
-            self.session.send(ServerEvent::Clipboard(ClipboardMessage::SendInitiatePaste(ClipboardFormatId::CF_UNICODETEXT)));
-        }
+        self.waiting = None;
+        let mut s = self.shared.lock().unwrap();
+        s.offered = false;
+        s.copied.send_replace(());
+        let Some(format) = [UNICODE, TEXT].into_iter().find(|id| formats.iter().any(|f| f.id() == *id)) else { return };
+        let since = Since::now(&self.session, &s);
+        drop(s);
+        self.request(Request { format, since });
     }
 
     fn on_format_data_request(&mut self, request: FormatDataRequest) {
         // (Answered on the clipboard thread; only text is ever offered.)
-        if request.format == ClipboardFormatId::CF_UNICODETEXT
-            && self.session.clipboard_open()
+        if matches!(request.format, UNICODE | TEXT)
             && let Some(jobs) = &self.jobs
-            && jobs.send(Job::Answer).is_ok()
         {
-            return;
+            let since = Since::now(&self.session, &self.shared.lock().unwrap());
+            if since.still_open(&self.session) && jobs.send(Job::Answer(Request { format: request.format, since })).is_ok() {
+                return;
+            }
         }
         self.session.send(ServerEvent::Clipboard(ClipboardMessage::SendFormatData(OwnedFormatDataResponse::new_error())));
     }
 
     fn on_format_data_response(&mut self, response: FormatDataResponse<'_>) {
-        // (Taken first: a change from here on is one since.)
-        let since = Since::now(&self.session);
-        if response.is_error() || !self.session.clipboard_open() || response.data().len() > MOST {
+        let Some(request) = self.requested.take() else { return };
+        if let Some(newer) = self.waiting.take() {
+            self.request(newer);
             return;
         }
-        let Place::Desktop(display) = since.place.borrow().clone() else { return };
+        if response.is_error() || !request.since.still_open(&self.session) || response.data().len() > MOST {
+            return;
+        }
+        let Place::Desktop(display) = request.since.place.borrow().clone() else { return };
         if let Some(puts) = &self.puts {
-            puts.give(Put { utf16: response.data().to_vec(), display, since });
+            puts.give(Put { data: response.data().to_vec(), request, display });
         }
     }
 
@@ -441,42 +497,185 @@ impl CliprdrBackend for Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ironrdp_cliprdr::{
+        CliprdrServer,
+        pdu::{Capabilities, ClipboardPdu, ClipboardProtocolVersion, FormatList, FormatListResponse},
+    };
+    use ironrdp_core::{decode, encode_vec};
+    use ironrdp_svc::{SvcMessage, SvcProcessor};
     use olo_protocol::remote_desktop::Device;
 
-    /// Invariant 9, and the box taking effect at once: while it's ticked
-    /// and the session open, what the device copies is asked for; once
-    /// it's unticked during the connection, nothing more is asked for and
-    /// a request for the text here gets an error at once. (The session's
-    /// display is one that isn't there: nothing here reads a real
-    /// clipboard.)
-    #[test]
-    fn unticking_the_box_stops_the_clipboard_at_once() {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        runtime.block_on(async {
+    /// Run the server's clipboard channel in memory. Intercept the two ends
+    /// of the desktop clipboard before the runtime can start its watcher.
+    struct Link {
+        session: Arc<Session>,
+        server: CliprdrServer,
+        events: mpsc::UnboundedReceiver<ServerEvent>,
+        puts: Arc<Puts>,
+        long_names: bool,
+    }
+
+    impl Link {
+        fn open(long_names: bool) -> Self {
             let session = Session::new(Device { name: "test".into(), network: "Ethernet".into() }, false, true).unwrap();
-            let (tx, mut events) = mpsc::unbounded_channel();
-            *session.events.lock().unwrap() = Some(tx);
-            session.locked.send_replace(false);
             session.place.send_replace(Place::Desktop(Some("/nonexistent/olo-rd-test".into())));
-            let mut backend = Clipboard { session: Arc::clone(&session) }.build_cliprdr_backend();
-            backend.on_ready();
-            let text = [ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)];
+            let (tx, events) = mpsc::unbounded_channel();
+            let mut clipboard = Clipboard { session: Arc::clone(&session) };
+            clipboard.set_sender(tx);
+            let mut server = CliprdrServer::new(clipboard.build_cliprdr_backend());
+            server.start().unwrap();
+            let mut flags = ClipboardGeneralCapabilityFlags::empty();
+            flags.set(ClipboardGeneralCapabilityFlags::USE_LONG_FORMAT_NAMES, long_names);
+            let caps = Capabilities::new(ClipboardProtocolVersion::V2, flags);
+            server.process(&encode_vec(&ClipboardPdu::Capabilities(caps)).unwrap()).unwrap();
+            let mut link = Self { session, server, events, puts: Arc::default(), long_names };
+            link.announce(&[UNICODE]);
+            assert!(link.server.is_ready());
+            assert!(link.events.try_recv().is_err(), "asked for text while locked");
+            let backend = link.server.downcast_backend_mut::<Backend>().unwrap();
+            backend.follower.take().unwrap().abort();
+            backend.puts.replace(Arc::clone(&link.puts)).unwrap().close();
+            link.session.locked.send_replace(false);
+            link
+        }
 
-            backend.on_remote_copy(&text);
-            assert!(
-                matches!(events.try_recv(), Ok(ServerEvent::Clipboard(ClipboardMessage::SendInitiatePaste(f))) if f == ClipboardFormatId::CF_UNICODETEXT),
-                "the device's text wasn't asked for while the box was ticked"
-            );
+        fn announce(&mut self, formats: &[ClipboardFormatId]) {
+            let formats: Vec<_> = formats.iter().copied().map(ClipboardFormat::new).collect();
+            let list = FormatList::new_unicode(&formats, self.long_names).unwrap();
+            let ack = self.server.process(&encode_vec(&ClipboardPdu::FormatList(list)).unwrap()).unwrap();
+            assert_eq!(ack[0].encode_unframed_pdu().unwrap(), encode_vec(&ClipboardPdu::FormatListResponse(FormatListResponse::Ok)).unwrap());
+        }
 
-            session.follow(false, false);
-            backend.on_remote_copy(&text);
-            assert!(events.try_recv().is_err(), "the device's text was asked for after the box was unticked");
-            backend.on_format_data_request(FormatDataRequest { format: ClipboardFormatId::CF_UNICODETEXT });
-            match events.try_recv() {
+        fn copy_there(&mut self, formats: &[ClipboardFormatId], format: ClipboardFormatId) {
+            self.announce(formats);
+            self.expect_request(format);
+        }
+
+        fn expect_request(&mut self, format: ClipboardFormatId) {
+            let Ok(ServerEvent::Clipboard(ClipboardMessage::SendInitiatePaste(id))) = self.events.try_recv() else {
+                panic!("no request for the device's {format:?} text");
+            };
+            let request: Vec<SvcMessage> = self.server.initiate_paste(id).unwrap().into();
+            assert_eq!(request[0].encode_unframed_pdu().unwrap(), encode_vec(&ClipboardPdu::FormatDataRequest(FormatDataRequest { format })).unwrap());
+        }
+
+        fn reply(&mut self, response: OwnedFormatDataResponse) -> Option<String> {
+            self.server.process(&encode_vec(&ClipboardPdu::FormatDataResponse(response)).unwrap()).unwrap();
+            self.puts.next.lock().unwrap().put.take().and_then(|p| p.text())
+        }
+
+        fn copy_here(&mut self, text: &str) -> Vec<ClipboardFormatId> {
+            let backend = self.server.downcast_backend::<Backend>().unwrap();
+            copied(&Arc::downgrade(&self.session), &backend.shared, 0, Some(text.into()));
+            let Ok(ServerEvent::Clipboard(ClipboardMessage::SendInitiateCopy(formats))) = self.events.try_recv() else {
+                panic!("the desktop didn't offer the copied text");
+            };
+            let list: Vec<SvcMessage> = self.server.initiate_copy(&formats).unwrap().into();
+            let bytes = list[0].encode_unframed_pdu().unwrap();
+            let ClipboardPdu::FormatList(list) = decode(&bytes).unwrap() else { panic!("no format list") };
+            self.server.process(&encode_vec(&ClipboardPdu::FormatListResponse(FormatListResponse::Ok)).unwrap()).unwrap();
+            list.get_formats(self.long_names).unwrap().iter().map(ClipboardFormat::id).collect()
+        }
+
+        async fn paste_there(&mut self, format: ClipboardFormatId, expected: OwnedFormatDataResponse) {
+            let request = ClipboardPdu::FormatDataRequest(FormatDataRequest { format });
+            self.server.process(&encode_vec(&request).unwrap()).unwrap();
+            let event = tokio::time::timeout(std::time::Duration::from_secs(5), self.events.recv()).await.unwrap();
+            let Some(ServerEvent::Clipboard(ClipboardMessage::SendFormatData(reply))) = event else { panic!("no reply") };
+            let response: Vec<SvcMessage> = self.server.submit_format_data(reply).unwrap().into();
+            assert_eq!(response[0].encode_unframed_pdu().unwrap(), encode_vec(&ClipboardPdu::FormatDataResponse(expected)).unwrap());
+        }
+    }
+
+    #[tokio::test]
+    async fn unicode_pastes_both_ways_after_the_device_repeats_its_offer_on_unlock() {
+        for long_names in [true, false] {
+            let mut link = Link::open(long_names);
+            link.copy_there(&[UNICODE], UNICODE);
+            assert_eq!(link.reply(OwnedFormatDataResponse::new_unicode_string("色 🐟")).as_deref(), Some("色 🐟"));
+            link.copy_there(&[TEXT, UNICODE], UNICODE);
+            assert_eq!(link.reply(OwnedFormatDataResponse::new_unicode_string("雪")).as_deref(), Some("雪"));
+            assert_eq!(link.copy_here("週末"), [UNICODE]);
+            link.paste_there(UNICODE, OwnedFormatDataResponse::new_unicode_string("週末")).await;
+            link.paste_there(TEXT, OwnedFormatDataResponse::new_error()).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_late_reply_cannot_cross_a_change_in_clipboard_sharing() {
+        let mut link = Link::open(true);
+        link.copy_there(&[UNICODE], UNICODE);
+        link.session.follow(false, false);
+        link.session.follow(false, true);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_unicode_string("old")), None);
+        link.copy_there(&[UNICODE], UNICODE);
+        link.session.locked.send_replace(true);
+        link.session.locked.send_replace(false);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_unicode_string("before lock")), None);
+        link.copy_there(&[UNICODE], UNICODE);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_unicode_string("new")).as_deref(), Some("new"));
+    }
+
+    #[tokio::test]
+    async fn rapid_copies_paste_only_the_newest_offer_in_its_own_format() {
+        let mut link = Link::open(true);
+        link.copy_there(&[UNICODE], UNICODE);
+        link.announce(&[UNICODE]);
+        link.announce(&[TEXT]);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_unicode_string("old")), None);
+        link.expect_request(TEXT);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_string("new")).as_deref(), Some("new"));
+        link.copy_there(&[TEXT], TEXT);
+        link.announce(&[]);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_string("cleared")), None);
+        assert!(link.events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_late_reply_cannot_replace_a_new_copy_on_the_desktop() {
+        let mut link = Link::open(true);
+        link.copy_there(&[UNICODE], UNICODE);
+        link.copy_here("new");
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_unicode_string("old")), None);
+        link.paste_there(UNICODE, OwnedFormatDataResponse::new_unicode_string("new")).await;
+    }
+
+    #[tokio::test]
+    async fn a_device_offering_only_plain_text_can_copy_ascii() {
+        let mut link = Link::open(false);
+        link.copy_there(&[TEXT], TEXT);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_string("a line")).as_deref(), Some("a line"));
+        link.copy_there(&[TEXT], TEXT);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_data(vec![0xe9, 0])), None);
+    }
+
+    #[tokio::test]
+    async fn a_device_requesting_only_plain_text_can_paste_ascii() {
+        let mut link = Link::open(false);
+        let formats = link.copy_here("a line");
+        assert!(formats.contains(&TEXT));
+        assert!(formats.contains(&UNICODE));
+        link.paste_there(TEXT, OwnedFormatDataResponse::new_string("a line")).await;
+    }
+
+    /// Invariant 9. Unticking the box stops both directions at once.
+    #[tokio::test]
+    async fn unticking_the_box_stops_the_clipboard_at_once() {
+        let mut link = Link::open(true);
+        link.copy_there(&[UNICODE], UNICODE);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_unicode_string("device")).as_deref(), Some("device"));
+        link.copy_here("desktop");
+        link.session.follow(false, false);
+        for format in [UNICODE, TEXT] {
+            let request = ClipboardPdu::FormatDataRequest(FormatDataRequest { format });
+            link.server.process(&encode_vec(&request).unwrap()).unwrap();
+            match link.events.try_recv() {
                 Ok(ServerEvent::Clipboard(ClipboardMessage::SendFormatData(r))) => assert!(r.is_error(), "the text here went to the device after the box was unticked"),
                 _ => panic!("the device's request went unanswered"),
             }
-        });
+            link.announce(&[format]);
+            assert!(link.events.try_recv().is_err(), "the device's text was asked for after the box was unticked");
+        }
     }
 
     /// The device holds text offered from here as the session locks. When

@@ -183,7 +183,7 @@ pub fn valid_name(name: &str) -> Result<(), String> {
         return Err(olo_kit::words::tr("Give it a name.").into());
     }
     if n.contains(['/', '\\']) || n.starts_with(['.', '-']) || n.ends_with(".lock") || n.contains("..") {
-        return Err(olo_kit::words::tr("A name can't have a slash, start with a dot or a dash, or end in .lock.").into());
+        return Err(olo_kit::words::tr("A name can’t have a slash, start with a dot or a dash, or end in .lock.").into());
     }
     if n.chars().any(|c| c.is_whitespace() || c.is_control() || "~^:?*[@{".contains(c)) {
         return Err("A name can't have spaces or any of ~ ^ : ? * [ @ {.".into());
@@ -264,7 +264,7 @@ pub fn add(main: &Path, name: &str, path: &Path, progress: &Progress) -> Result<
         std::fs::write(admin.join("HEAD"), format!("ref: {refname}\n"))
     })();
     if let Err(e) = made_dirs {
-        return undo(olo_kit::tr!("Can't make {}: {}", path.display(), e));
+        return undo(olo_kit::tr!("Can’t make {}: {}", path.display(), e));
     }
     let wt = match git2::Repository::open(path) {
         Ok(r) => r,
@@ -310,7 +310,7 @@ fn find(repo: &git2::Repository, path: &Path) -> Result<git2::Worktree, String> 
         .flatten()
         .filter_map(|n| repo.find_worktree(n).ok())
         .find(|w| tidy(w.path()) == tidy(path))
-        .ok_or_else(|| olo_kit::words::tr("That isn't one of the repository's worktrees.").to_owned())
+        .ok_or_else(|| olo_kit::words::tr("That isn’t one of the repository’s worktrees.").to_owned())
 }
 
 /// Rename the worktree at `path` to `new` (its folder, beside where it
@@ -327,11 +327,11 @@ pub fn rename(main: &Path, path: &Path, new: &str) -> Result<PathBuf, String> {
     }
     // Where git keeps it: its gitdir file says where its folder is.
     let admin = repo.commondir().join("worktrees").join(wt.name().unwrap_or(&old));
-    std::fs::rename(path, &to).map_err(|e| olo_kit::tr!("Can't move it: {}", e))?;
+    std::fs::rename(path, &to).map_err(|e| olo_kit::tr!("Can’t move it: {}", e))?;
     let gitdir = format!("{}\n", to.join(".git").display());
     if let Err(e) = std::fs::write(admin.join("gitdir"), gitdir) {
         let _ = std::fs::rename(&to, path);
-        return Err(olo_kit::tr!("Can't tell git where it went: {}", e));
+        return Err(olo_kit::tr!("Can’t tell git where it went: {}", e));
     }
     if let Ok(mut b) = repo.find_branch(&old, git2::BranchType::Local)
         && repo.find_branch(new, git2::BranchType::Local).is_err()
@@ -361,7 +361,7 @@ pub fn remove(main: &Path, path: &Path, tidy: bool) -> Result<(), String> {
     wt.prune(Some(&mut opts)).map_err(|e| e.message().to_owned())?;
     // (libgit2 leaves an emptied folder behind at times.)
     if path.exists() {
-        std::fs::remove_dir_all(path).map_err(|e| olo_kit::tr!("Can't remove {}: {}", path.display(), e))?;
+        std::fs::remove_dir_all(path).map_err(|e| olo_kit::tr!("Can’t remove {}: {}", path.display(), e))?;
     }
     if tidy && let Some(parent) = path.parent() {
         let _ = std::fs::remove_dir(parent);
@@ -1023,8 +1023,8 @@ mod tests {
 
     #[test]
     fn worktrees_made_renamed_and_removed() {
-        let dir = std::env::temp_dir().join(format!("olo-git-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = crate::test_dir::new("olo-git-");
+        let dir = scratch.path().join("files");
         let main = dir.join("proj");
         std::fs::create_dir_all(&main).unwrap();
         let repo = git2::Repository::init(&main).unwrap();
@@ -1088,7 +1088,6 @@ mod tests {
         assert!(!to.exists() && !to.parent().unwrap().exists());
         assert_eq!(worktrees(&r2.main).len(), 1);
         assert!(repo.find_branch("fix2", git2::BranchType::Local).is_ok());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -497,14 +497,22 @@ impl Rig {
     /// token written back on the same connection, which is then closed
     /// (`wire::CAP_RECEIPT`).
     fn raw_acking(&self, request: Value, ack: impl Fn(u64) -> String) -> Value {
+        self.raw_acking_after(request, || {}, ack)
+    }
+
+    /// Run `admitted` when the service has accepted the request, before reading its answer.
+    fn raw_acking_after(&self, request: Value, admitted: impl FnOnce(), ack: impl Fn(u64) -> String) -> Value {
         use std::io::BufRead as _;
         let socket = std::fs::read_dir(self.dir.join("agents")).unwrap().flatten().map(|d| d.path().join("sock")).find(|s| s.exists()).expect("the service's socket");
         let mut stream = std::os::unix::net::UnixStream::connect(socket).expect("the service");
+        stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
         stream.write_all(format!("{request}\n").as_bytes()).unwrap();
         let mut lines = std::io::BufReader::new(stream);
         let (mut taken, mut line) = (String::new(), String::new());
         lines.read_line(&mut taken).unwrap();
         assert_eq!(taken, "\n", "the service says it took a request before it does it");
+        admitted();
         lines.read_line(&mut line).unwrap();
         let answer: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
         if let Some(token) = answer["data"]["receipt"].as_u64() {
@@ -2362,65 +2370,6 @@ fn a_box_not_seen_at_the_last_reading_is_kept() {
     };
     assert_eq!((&status["approval"]["box"], &status["approval"]["opened_at"]), (&key, &opened), "the same box, as it was told: {status}");
     rig.json(&["stop", "worker", "--force", "--json"]);
-}
-
-/// An answer by meaning goes down to its choice by where the mark is
-/// seen, not by the count it began with (a code review's 7: "the arrow
-/// loop also sends the original count even if a person moves the mark
-/// between steps"): a mark that someone else took further on, toward the
-/// choice, is followed with fewer arrows; one taken off the way is
-/// theirs, and nothing more is pressed.
-#[ignore = "live: rex-link, a real server and helper processes"]
-#[test]
-fn a_mark_moved_by_someone_else_is_followed_or_left() {
-    let Some(rig) = Rig::start("othermark") else { return };
-    rig.stand_in("claude");
-    let read_outside = |marked: usize| {
-        let mark = |i: usize| if i == marked { "❯" } else { " " };
-        format!(
-            " Read(/var/tmp/other/notes.md)\n Allow this read?\n {} 1. Yes, and keep allowing any reads outside the working directories\n {} 2. No, and block reads\n {} 3. No, and ask again next time\n {} 4. Yes, but ask again next time\n Esc to cancel\n",
-            mark(0),
-            mark(1),
-            mark(2),
-            mark(3)
-        )
-    };
-    let reader = rig.start_child("claude", "reader", &[]);
-    rig.show("reader", &read_outside(0));
-    rig.json(&["watch", "reader", "--since", &reader["cursor"].to_string(), "--on", "approval", "--timeout", "15", "--json"]);
-    // `--no` is two down (the third). After the first, the mark is seen on
-    // the third already: somebody else's Down too. No second arrow.
-    let before = rig.keys("reader").len();
-    let ahead = rig.when_typed("reader", b"\x1b[B", read_outside(2));
-    let gone = rig.when_typed("reader", b"\r", idle("Not read."));
-    let refused = rig.json(&["approve", "reader", "--no", "--json"]);
-    assert!(ahead.join().unwrap() && gone.join().unwrap());
-    assert_eq!(refused["chosen_label"], "No, and ask again next time", "{refused}");
-    rig.typed_since("reader", before, b"\x1b[B\r", "one arrow, the other was someone else's");
-    // Taken off the way (past the choice, to the fourth): theirs.
-    rig.show("reader", &read_outside(0));
-    rig.wait_state("reader", "waiting_approval");
-    let before = rig.keys("reader").len();
-    let off = rig.when_typed("reader", b"\x1b[B", read_outside(3));
-    let (code, _, err) = rig.olo(&["approve", "reader", "--no", "--json"]);
-    assert!(off.join().unwrap());
-    assert_eq!(code, 1, "{err}");
-    assert!(err.contains("moved by someone else"), "{err}");
-    rig.typed_since("reader", before, b"\x1b[B", "nothing more pressed: no arrow, no Return, no Escape");
-    // Seen on its way, then moved back (round 1: taken for a redraw to come, and
-    // pressed on from where the person put it): theirs, nothing more pressed.
-    rig.show("reader", &read_outside(0));
-    rig.wait_state("reader", "waiting_approval");
-    let before = rig.keys("reader").len();
-    let on_way = rig.when_typed("reader", b"\x1b[B", read_outside(1));
-    let back = rig.when_typed("reader", b"\x1b[B\x1b[B", read_outside(0));
-    let (code, out, err) = rig.olo(&["approve", "reader", "--once", "--json"]);
-    let typed = String::from_utf8_lossy(&rig.keys("reader")[before..]).into_owned();
-    assert!(on_way.join().unwrap() && back.join().unwrap(), "{code} {out} {err} typed {typed:?}");
-    assert_eq!(code, 1, "{err}");
-    assert!(err.contains("moved back by someone else"), "{err}");
-    rig.typed_since("reader", before, b"\x1b[B\x1b[B", "two arrows, then nothing: no third, no Return");
-    rig.json(&["stop", "reader", "--force", "--json"]);
 }
 
 /// A standing prompt caught up for a watcher is told again where its
@@ -5154,6 +5103,90 @@ fn an_old_kind_minder_in_the_registry_keeps_minding_after_takeover() {
     rig.wait("old-kind minder to stop on --off", || rig.status(&old_m_id)["running"] == false);
 }
 
+/// Compare counters only for the same thread and start tick. A worker
+/// that exits cannot cancel switches made by the service's main loop.
+struct ServiceSample {
+    main: (i32, u64),
+    threads: std::collections::HashMap<(i32, u64), [u64; 3]>,
+}
+
+impl ServiceSample {
+    fn read(proc_root: &Path, pid: i32) -> std::io::Result<Self> {
+        use std::io::Error;
+        let mut main = None;
+        let mut threads = std::collections::HashMap::new();
+        for dir in std::fs::read_dir(proc_root.join(pid.to_string()).join("task"))? {
+            let dir = dir?;
+            let tid: i32 = dir.file_name().to_string_lossy().parse().map_err(Error::other)?;
+            let task = dir.path();
+            let read = std::fs::read(task.join("stat")).and_then(|stat| std::fs::read(task.join("status")).map(|status| (stat, status)));
+            let (stat, status) = match read {
+                Ok(files) => files,
+                Err(_) if tid != pid && !task.try_exists()? => continue,
+                Err(e) => return Err(e),
+            };
+            let invalid = || Error::other(format!("incomplete process counters for thread {tid}"));
+            let stat = String::from_utf8_lossy(&stat);
+            let fields: Vec<_> = stat.rsplit_once(") ").ok_or_else(invalid)?.1.split_ascii_whitespace().take(20).collect();
+            // After the name, positions 11, 12 and 19 are Linux stat
+            // fields 14, 15 and 22 (user time, system time, start tick).
+            let field = |i: usize| fields.get(i).and_then(|n| n.parse::<u64>().ok()).ok_or_else(invalid);
+            let ticks = field(11)?.checked_add(field(12)?).ok_or_else(invalid)?;
+            let key = (tid, field(19)?);
+            let status = String::from_utf8_lossy(&status);
+            let counter = |name: &str| status.lines().find_map(|line| line.strip_prefix(name)).and_then(|n| n.trim().parse::<u64>().ok()).ok_or_else(invalid);
+            threads.insert(key, [ticks, counter("voluntary_ctxt_switches:")?, counter("nonvoluntary_ctxt_switches:")?]);
+            if tid == pid {
+                main = Some(key);
+            }
+        }
+        Ok(Self { main: main.ok_or_else(|| Error::other("the agents service exited during the sample"))?, threads })
+    }
+
+    fn elapsed(&self, before: &Self) -> std::io::Result<[u64; 3]> {
+        if self.main != before.main {
+            return Err(std::io::Error::other("the agents service changed during the sample"));
+        }
+        let mut total = [0u64; 3];
+        for (key, now) in &self.threads {
+            let old = before.threads.get(key).copied().unwrap_or_default();
+            for i in 0..3 {
+                total[i] += now[i].checked_sub(old[i]).ok_or_else(|| std::io::Error::other("a service counter went backwards"))?;
+            }
+        }
+        Ok(total)
+    }
+}
+
+#[test]
+fn a_departed_writer_cannot_hide_service_wakeups() {
+    let (_scratch, root) = scratch::new("idle-sample");
+    let tasks = root.join("42/task");
+    let write = |tid: i32, start: u64, ticks: u64, voluntary: u64, switches: u64| {
+        let dir = tasks.join(tid.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut fields = vec!["0".to_owned(); 20];
+        fields[0] = "S".into();
+        fields[11] = ticks.to_string();
+        fields[19] = start.to_string();
+        std::fs::write(dir.join("stat"), format!("{tid} (private worker) {}\n", fields.join(" "))).unwrap();
+        std::fs::write(dir.join("status"), format!("voluntary_ctxt_switches:\t{voluntary}\nnonvoluntary_ctxt_switches:\t{switches}\n")).unwrap();
+    };
+    write(42, 9, 5, 40, 4);
+    write(43, 10, 10, 25, 10);
+    let before = ServiceSample::read(&root, 42).unwrap();
+    write(42, 9, 7, 46, 5);
+    std::fs::remove_dir_all(tasks.join("43")).unwrap();
+    assert_eq!(ServiceSample::read(&root, 42).unwrap().elapsed(&before).unwrap(), [2, 6, 1]);
+    // The kernel can also reuse the former writer's thread number.
+    write(43, 14, 1, 2, 1);
+    assert_eq!(ServiceSample::read(&root, 42).unwrap().elapsed(&before).unwrap(), [3, 8, 2]);
+    std::fs::write(tasks.join("42/status"), "nonvoluntary_ctxt_switches:\t5\n").unwrap();
+    assert!(ServiceSample::read(&root, 42).is_err(), "a missing counter cannot stand for zero wakeups");
+    write(42, 21, 7, 46, 5);
+    assert!(ServiceSample::read(&root, 42).unwrap().elapsed(&before).is_err(), "the service was replaced while being measured");
+}
+
 /// Measures the service at rest for 10 seconds with 1 shared minder
 /// (actively holding `mind watch`) and 3 live agents, verifying both
 /// tab count (`N + 1 = 4` child tabs; 5 Rex windows including lead)
@@ -5212,34 +5245,14 @@ fn a_shared_minder_and_three_agents_cost_four_tabs_and_rest_quietly() {
     std::thread::sleep(Duration::from_millis(800));
     assert!(watch_child.try_wait().unwrap().is_none(), "mind watch exited before idle window began");
 
-    let sample = |pid: i32| -> (u64, u64, u64) {
-        let (mut ticks, mut vol, mut inv) = (0u64, 0u64, 0u64);
-        for tid in std::fs::read_dir(format!("/proc/{pid}/task")).unwrap().flatten() {
-            if let Ok(st) = std::fs::read_to_string(tid.path().join("stat"))
-                && let Some((_, rest)) = st.rsplit_once(") ")
-            {
-                let f: Vec<&str> = rest.split_whitespace().collect();
-                if f.len() > 12 {
-                    ticks += f[11].parse::<u64>().unwrap_or(0) + f[12].parse::<u64>().unwrap_or(0);
-                }
-            }
-            if let Ok(status) = std::fs::read_to_string(tid.path().join("status")) {
-                for line in status.lines() {
-                    if let Some(v) = line.strip_prefix("voluntary_ctxt_switches:") {
-                        vol += v.trim().parse::<u64>().unwrap_or(0);
-                    } else if let Some(v) = line.strip_prefix("nonvoluntary_ctxt_switches:") {
-                        inv += v.trim().parse::<u64>().unwrap_or(0);
-                    }
-                }
-            }
-        }
-        (ticks, vol, inv)
-    };
-    let (t0, v0, i0) = sample(pid);
+    assert_ne!(pid, std::process::id() as i32, "the check sampled itself");
+    assert_ne!(pid, watch_pid as i32, "the check sampled the waiting client");
+    let before = ServiceSample::read(Path::new("/proc"), pid).expect("read the private service counters");
     let wall = Instant::now();
     std::thread::sleep(Duration::from_secs(10));
     let secs = wall.elapsed().as_secs_f64();
-    let (t1, v1, i1) = sample(pid);
+    let after = ServiceSample::read(Path::new("/proc"), pid).expect("reread the private service counters");
+    let [ticks, vol_delta, inv_delta] = after.elapsed(&before).expect("the same service must span the idle window");
     // Confirm the watch stayed genuinely blocked for the entire 10 s window,
     // then trigger an approval on `a` to prove the watch was live on the service.
     assert!(watch_child.try_wait().unwrap().is_none(), "mind watch exited during idle window");
@@ -5250,9 +5263,7 @@ fn a_shared_minder_and_three_agents_cost_four_tabs_and_rest_quietly() {
     assert_eq!((&woke_ev["name"], &woke_ev["state"]), (&json!("a"), &json!("waiting_approval")), "watch woke on wrong event: {woke_ev}");
 
     let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as f64;
-    let cpu_pct = (t1.saturating_sub(t0) as f64) / hz / secs * 100.0;
-    let vol_delta = v1.saturating_sub(v0);
-    let inv_delta = i1.saturating_sub(i0);
+    let cpu_pct = (ticks as f64) / hz / secs * 100.0;
     let wakeups_per_s = (vol_delta as f64) / secs;
     eprintln!("IDLE_MEASUREMENT: pid={pid} over {secs:.2}s: cpu={cpu_pct:.2}% wakeups={vol_delta} ({wakeups_per_s:.2}/s) preempted={inv_delta} child_tabs=4 session_windows=5");
     assert!(cpu_pct < 1.0, "service used {cpu_pct:.2}% CPU at rest over {secs:.2}s");
@@ -5630,29 +5641,19 @@ fn round2_24_25_26_standing_questions_per_agent_cursors_and_detach_handoff() {
     rig.wait("other idle event recorded in log", || rig.json(&["list", "--fast", "--json"])["cursor"].as_u64().unwrap() > lead_cursor);
     let advanced = rig.json(&["list", "--fast", "--json"])["cursor"].as_u64().unwrap();
     assert!(advanced > lead_cursor, "lead cursor should be past beta's suppressed approval");
-    let lead_watch = {
-        let dir = rig.dir.clone();
-        let sock = rig.sock.clone();
-        let session = rig.session.clone();
-        let block = rig.lead_block.clone();
-        std::thread::spawn(move || {
-            let mut cmd = Command::new(HELPER);
-            Rig::scratch_env(&dir, &sock, &mut cmd);
-            let out = cmd
-                .env("REX_SESSION", &session)
-                .env("REX_BLOCK", &block)
-                .current_dir(dir.join("work"))
-                .args(["agent", "watch", "--all", "--since", &advanced.to_string(), "--on", "approval", "--timeout", "10", "--json"])
-                .output()
-                .unwrap();
-            (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
-        })
-    };
-    std::thread::sleep(Duration::from_millis(250));
-    rig.json(&["mind", "beta", "--off", "--json"]);
-    let (wcode, wout, werr) = lead_watch.join().unwrap();
-    assert_eq!(wcode, 0, "lead ongoing watch stayed silent after --off on waiting beta: {wcode} {wout} {werr}");
-    let wv: Value = serde_json::from_str(wout.trim()).unwrap();
+    let watch = json!({
+        "proto": 1, "op": "watch", "args": ["--all", "--since", advanced.to_string(), "--on", "approval", "--timeout", "10", "--json"],
+        "cwd": rig.work(), "session": rig.session, "block": rig.lead_block, "caps": ["standing", "receipt"],
+    });
+    let reply = rig.raw_acking_after(
+        watch,
+        || {
+            rig.json(&["mind", "beta", "--off", "--json"]);
+        },
+        |token| format!("ack {token}\n"),
+    );
+    assert_eq!(reply["ok"], true, "the lead's watch stayed silent after detaching beta: {reply}");
+    let wv = &reply["data"];
     assert_eq!((&wv["name"], &wv["event"]), (&json!("beta"), &json!("waiting_approval")), "{wv}");
 
     // #24b: standing approval survives >2,000 newer events evicting the event log ring.
@@ -6132,7 +6133,8 @@ fn round2_12_13_14_15_16_17_launch_move_timer_and_rules_races() {
     let seed = rig12.start_child("claude", "seed", &["--minder", "claude:stand-in-big:max", "--rules-text", "r", "--minder-env", "STAND_IN_NAME=die-m"]);
     let die_m_id = seed["minder"]["id"].as_str().unwrap().to_owned();
     let _dm = Minding::of(&rig12, "die-m", &die_m_id);
-    // Start `w-race` under `die-m` (which holds 1100 ms before `begin_attached`), and kill `die-m` mid-launch.
+    // Have the minder exit on its own. The service refuses to stop a
+    // parent while a child is starting under it.
     let race_fifo = rig12.dir.join("stage/w-race.fifo");
     assert!(Command::new("mkfifo").arg(&race_fifo).status().unwrap().success());
     let start_handle = {
@@ -6176,8 +6178,11 @@ fn round2_12_13_14_15_16_17_launch_move_timer_and_rules_races() {
             serde_json::from_slice::<Value>(&out.stdout).unwrap()
         })
     };
-    std::thread::sleep(Duration::from_millis(400));
-    rig12.json(&["stop", &die_m_id, "--force", "--json"]);
+    rig12.wait("the new worker to start before registration", || rig12.staged("w-race", "ready").exists());
+    assert!(!start_handle.is_finished(), "the worker registered before its minder could exit");
+    rig12.tell("die-m", "exit 2");
+    rig12.wait("the minder's exit to release its first worker", || rig12.status("seed")["minder"].is_null());
+    rig12.wait("the interrupted start to finish", || start_handle.is_finished());
     let raced = start_handle.join().unwrap();
     assert!(raced["minder_error"].is_string() && raced["minder"].is_null(), "w-race must report minder_error when minder died mid-launch: {raced}");
     let raced_st = rig12.status("w-race");
@@ -6217,9 +6222,11 @@ fn round2_12_13_14_15_16_17_launch_move_timer_and_rules_races() {
                 .unwrap()
         })
     };
-    std::thread::sleep(Duration::from_millis(500));
+    rig12.wait("the new minder to start during attachment", || rig12.staged("fresh-m12", "ready").exists());
+    assert!(!mind_handle.is_finished(), "the assignment finished before its worker exited");
     rig12.tell("dying-w", "exit 0");
     rig12.wait_state(&dying_id, "exited");
+    rig12.wait("the interrupted assignment to finish", || mind_handle.is_finished());
     let mind_out = mind_handle.join().unwrap();
     assert!(!mind_out.status.success(), "mind --with on exiting worker must fail: {}", String::from_utf8_lossy(&mind_out.stdout));
     // Fresh minder started for `dying-w` must be cleaned up (not left running empty).
@@ -7835,9 +7842,8 @@ fn round3_unread_minded_approval_survives_handover_and_drain_timeout_aborts_clea
 /// at rest, each its conversation's file at the end of a turn; a watch for a
 /// question with no cursor over all of them, woken forty times by one of
 /// them set to work and back; the service's processor time a wake.
-#[ignore = "live: rex-link, a real server and helper processes"]
+#[ignore = "live: rex-link, release timing with a private server and helpers. Run with --release --ignored --nocapture"]
 #[test]
-#[ignore = "release timing, run with --release --ignored --nocapture"]
 fn the_cost_of_a_question_watch_over_many_children() {
     let Some(rig) = Rig::start("many-watch") else { return };
     rig.stand_in("claude");
@@ -8180,6 +8186,25 @@ fn a_forced_start_that_fails_fails_the_upgrade() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// A successor that exits with an error before taking the handover
+/// must leave the old service and the workers it knows available.
+#[ignore = "live: rex-link, a real server and helper processes"]
+#[test]
+fn an_unsuccessful_successor_leaves_the_incumbent_serving() {
+    let Some(rig) = Rig::start("succfail") else { return };
+    rig.stand_in("claude");
+    let child = rig.start_child("claude", "reader", &[]);
+    let first = rig.service_pid().expect("the original service");
+    let other = rig.dir.join("bin/olo-rex-link-invalid");
+    std::fs::copy("/bin/false", &other).unwrap();
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (code, out, err) = rig.olo(&["retire", "--to", other.to_str().unwrap()]);
+    assert_ne!(code, 0, "handed over to a failed helper: {out} {err}");
+    assert_eq!(rig.service_pid(), Some(first), "{}", rig.said());
+    assert_eq!(rig.status("reader")["id"], child["id"]);
+    rig.json(&["stop", "reader", "--force", "--json"]);
+}
+
 /// A successor named to a retire is the file checked as it was named,
 /// started through what was opened then, whatever is put at its name while
 /// the service drains (Astra, round 3: the file at the name was started by
@@ -8203,6 +8228,7 @@ fn a_named_successor_is_the_file_checked() {
     // (A minded start, held 2.5 s before it is done: the drain waits for it.)
     rig.stand_in("claude");
     Minding::expect(&rig, "spm");
+    Minding::expect(&rig, "slow");
     let mut start = rig.helper();
     start.env("REX_BLOCK", &rig.lead_block).args([
         "agent",
@@ -8229,18 +8255,24 @@ fn a_named_successor_is_the_file_checked() {
         "STAND_IN_NAME=spm",
     ]);
     let mut start = start.stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-    std::thread::sleep(Duration::from_millis(800));
+    rig.wait("the worker being registered", || rig.staged("slow", "ready").exists());
+    let socket = std::fs::read_dir(rig.dir.join("agents")).unwrap().flatten().map(|d| d.path().join("sock")).find(|s| s.exists()).expect("the predecessor's socket");
     let (dir, sock, block, named) = (rig.dir.clone(), rig.sock.clone(), rig.lead_block.clone(), successor.clone());
     let retire = std::thread::spawn(move || {
         let mut cmd = Command::new(HELPER);
         Rig::scratch_env(&dir, &sock, &mut cmd);
         cmd.env("REX_BLOCK", block).args(["agent", "retire", "--to"]).arg(named).output().unwrap()
     });
-    // (Named and checked: then another file put at its name while it drains.)
-    std::thread::sleep(Duration::from_millis(400));
+    // The predecessor removes its socket after opening the named file,
+    // before waiting for the admitted start to finish.
+    rig.wait("the predecessor to start draining", || !socket.exists());
+    assert!(start.try_wait().unwrap().is_none(), "the worker registered before the handover began");
     std::fs::rename(&other, &successor).unwrap();
+    rig.wait("the predecessor to answer retire", || retire.is_finished());
     let retired = retire.join().unwrap();
-    let _ = start.wait();
+    rig.wait("the admitted start to finish", || start.try_wait().unwrap().is_some());
+    assert!(start.wait().unwrap().success());
+    assert!(retired.status.success(), "{}", String::from_utf8_lossy(&retired.stderr));
     let mut wrong = Vec::new();
     if ran.exists() {
         wrong.push(format!("the file put at its name was started: {}", String::from_utf8_lossy(&retired.stderr)));

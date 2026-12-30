@@ -24,7 +24,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::panes::{Places, agent_of, argv_session, base, claude_record, codex_rollouts, codex_threads, project_name, uuid};
+use crate::panes::{Places, agent_of, argv_session, base, claude_record, codex_rollouts, project_name, uuid};
 use crate::procs::{Proc, all_procs_stat, subtree_procs};
 
 const USAGE: &str = "usage: olo-rex-link agent <trust PATH...|inspect>";
@@ -719,9 +719,7 @@ fn resolve_session_and_transcript(
     args: &[String],
     known_sid: Option<&str>,
     known_transcript: Option<&str>,
-    rollouts: &HashMap<String, PathBuf>,
-    codex_open: &mut Option<Vec<(String, String)>>,
-    taken: &mut HashSet<String>,
+    rollouts: &mut Option<HashMap<String, PathBuf>>,
 ) -> (Option<String>, Option<PathBuf>, &'static str) {
     let mut sid: Option<String> = None;
     let mut confidence: &'static str = "none";
@@ -811,14 +809,17 @@ fn resolve_session_and_transcript(
         confidence = "known";
     }
 
-    if let Some(ref s) = sid {
-        taken.insert(s.clone());
-    }
-
     if let Some(tp) = known_transcript.filter(|s| !s.is_empty()) {
         let p = PathBuf::from(tp);
-        // Only trust cached transcript if it matches any newly discovered `sid`!
-        let matches_sid = sid.as_deref().is_none_or(|s| tp.contains(s));
+        // A folder name or a launch timestamp can contain the ID, too.
+        // A Codex rollout ends with its own conversation ID.
+        let matches_sid = sid.as_deref().is_none_or(|s| {
+            if cli == "codex" {
+                p.file_stem().and_then(|stem| stem.to_str()).is_some_and(|stem| stem == s || stem.strip_suffix(s).is_some_and(|prefix| prefix.ends_with('-')))
+            } else {
+                tp.contains(s)
+            }
+        });
         if p.exists() && matches_sid {
             return (sid, Some(p), confidence);
         }
@@ -834,29 +835,10 @@ fn resolve_session_and_transcript(
             // 2026-11-26.)
             sid.as_ref().map(|id| proj.join(format!("{id}.jsonl"))).filter(|p| p.exists())
         }
-        "codex" => {
-            if let Some(ref id) = sid {
-                // A known conversation may have no rollout yet. A
-                // sibling in the same checkout cannot answer for it.
-                rollouts.get(id).filter(|p| p.exists()).cloned()
-            } else {
-                // Ask Codex's app-server daemon for open threads in `cwd` (excludes already-taken IDs!).
-                let threads = codex_open.get_or_insert_with(|| codex_threads(places));
-                let mut from_daemon: Option<PathBuf> = None;
-                for (tid, tcwd) in threads.iter() {
-                    if tcwd == cwd && !taken.contains(tid) {
-                        taken.insert(tid.clone());
-                        sid = Some(tid.clone());
-                        confidence = "daemon";
-                        from_daemon = rollouts.get(tid).filter(|p| p.exists()).cloned();
-                        break;
-                    }
-                }
-                // (No further: the newest rollout written since it
-                // started may be any other Codex's.)
-                from_daemon
-            }
-        }
+        // A shared Codex server lists open threads by folder. Even a
+        // single result can belong to another pane in this checkout.
+        // Look up a file only for a conversation this child identified.
+        "codex" => sid.as_ref().and_then(|id| rollouts.get_or_insert_with(|| codex_rollouts(places)).get(id)).filter(|p| p.exists()).cloned(),
         "agy" => {
             // (Its own, by the lock it holds or its command line, or
             // none until it has one: the newest written since it
@@ -908,25 +890,174 @@ fn iso_ms(s: &str) -> Option<u64> {
     u64::try_from(((days * 24 + h) * 60 + min) * 60_000 + sec * 1000 + ms).ok()
 }
 
+/// One cursor per live worker. Keep only a location and file identity,
+/// never a prompt or an answer. Only the file reader locks this.
+pub(crate) type TranscriptReader = std::sync::Arc<std::sync::Mutex<TranscriptCursor>>;
+
+#[derive(Default)]
+pub(crate) struct TranscriptCursor {
+    previous: Option<TranscriptPosition>,
+    #[cfg(test)]
+    bytes_read: usize,
+}
+
+struct TranscriptPosition {
+    identity: (u64, u64),
+    length: u64,
+    unfinished: usize,
+    changed: (i64, i64),
+    edges: u64,
+    // None also records useful evidence. An older Codex rollout can
+    // contain completions but no task_started records at all.
+    marker: Option<(u64, usize)>,
+}
+
+impl TranscriptCursor {
+    fn read_at(&mut self, file: &File, bytes: &mut [u8], offset: u64) -> io::Result<()> {
+        use std::os::unix::fs::FileExt as _;
+        file.read_exact_at(bytes, offset)?;
+        #[cfg(test)]
+        {
+            self.bytes_read += bytes.len();
+        }
+        Ok(())
+    }
+
+    // Check both ends of the previous contents before trusting an append.
+    fn edges(&mut self, file: &File, length: u64) -> Option<u64> {
+        use std::hash::Hasher as _;
+        let mut bytes = [0; 256];
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        self.read_at(file, &mut bytes, 0).ok()?;
+        hash.write(&bytes);
+        let from = length.checked_sub(bytes.len() as u64)?;
+        self.read_at(file, &mut bytes, from).ok()?;
+        hash.write(&bytes);
+        Some(hash.finish())
+    }
+}
+
+/// Keep the last 512 KiB for messages and tools. If a large tool
+/// result displaced the start of the turn, look back for that one
+/// record. Carry a split line between pages only while it can fit.
+fn transcript_rows(path: &Path, starts_turn: fn(&Value) -> bool, cursor: &mut TranscriptCursor) -> Vec<Value> {
+    const PAGE: usize = 512 * 1024;
+    let Ok(file) = File::open(path) else { return Vec::new() };
+    let Ok(meta) = file.metadata() else { return Vec::new() };
+    use std::os::unix::fs::MetadataExt as _;
+    let identity = (meta.dev(), meta.ino());
+    let changed = (meta.ctime(), meta.ctime_nsec());
+    let length = meta.len();
+    let previous = cursor
+        .previous
+        .take()
+        .filter(|old| old.identity == identity && (length > old.length || (length == old.length && old.changed == changed)) && cursor.edges(&file, old.length) == Some(old.edges));
+    // A write can split a task_started row. Include its prefix in the
+    // next search. If a whole page held no newline, the first bytes of
+    // that page belong to an oversized row and cannot start a record.
+    let floor = previous.as_ref().map_or(0, |old| old.length - old.unfinished as u64);
+    let boundary = previous.as_ref().is_some_and(|old| old.unfinished < PAGE);
+    let mut unfinished = 0;
+    let mut marker = None;
+    let mut end = length;
+    let mut page = Vec::new();
+    let mut rows = Vec::new();
+    while end > 0 {
+        // Always read the current tail. A later page need only reach
+        // the last newline seen by this worker.
+        let tail = end == length;
+        let start = end.saturating_sub(PAGE as u64).max(if tail { 0 } else { floor });
+        let n = (end - start) as usize;
+        let prefix = page.iter().take(PAGE).position(|&ch| ch == b'\n').unwrap_or(page.len().min(PAGE));
+        page.resize(n + prefix, 0);
+        page.copy_within(..prefix, n);
+        if cursor.read_at(&file, &mut page[..n], start).is_err() {
+            return rows;
+        }
+        if tail {
+            unfinished = page.iter().rev().take_while(|&&byte| byte != b'\n').count();
+        }
+        let whole = start == 0 || (start == floor && boundary);
+        let mut at = start;
+        let mut earlier = None;
+        for line in page.split(|&ch| ch == b'\n') {
+            let offset = at;
+            at += line.len() as u64 + 1;
+            if (offset == start && !whole) || line.is_empty() || line.len() > PAGE {
+                continue;
+            }
+            let Ok(row) = serde_json::from_slice::<Value>(line) else { continue };
+            if starts_turn(&row) {
+                marker = Some((offset, line.len()));
+                if !tail {
+                    earlier = Some(row);
+                    continue;
+                }
+            }
+            if tail {
+                rows.push(row);
+            }
+        }
+        if let Some(row) = earlier {
+            rows.insert(0, row);
+        }
+        if marker.is_some() {
+            break;
+        }
+        if start <= floor {
+            if let Some((offset, size)) = previous.as_ref().and_then(|old| old.marker) {
+                let mut bytes = vec![0; size];
+                if cursor.read_at(&file, &mut bytes, offset).is_ok()
+                    && let Ok(row) = serde_json::from_slice::<Value>(&bytes)
+                    && starts_turn(&row)
+                {
+                    rows.insert(0, row);
+                    marker = Some((offset, size));
+                } else {
+                    // The file was rewritten underneath an apparent append.
+                    // With the old position discarded, locate the turn again.
+                    return transcript_rows(path, starts_turn, cursor);
+                }
+            }
+            break;
+        }
+        end = start;
+    }
+    if length > PAGE as u64
+        && let Some(edges) = cursor.edges(&file, length)
+        && let Ok(now) = file.metadata()
+        && now.len() == length
+        && (now.ctime(), now.ctime_nsec()) == changed
+    {
+        cursor.previous = Some(TranscriptPosition { identity, length, unfinished, changed, edges, marker });
+    } else {
+        // Another write raced this read. A later pass will revalidate
+        // the last stable position against the file before using it.
+        cursor.previous = previous;
+    }
+    rows
+}
+
+fn claude_turn_start(v: &Value) -> bool {
+    v["type"].as_str() == Some("user")
+        && !v["isMeta"].as_bool().unwrap_or(false)
+        && !v.pointer("/message/content").and_then(Value::as_array).is_some_and(|parts| !parts.is_empty() && parts.iter().all(|p| p["type"].as_str() == Some("tool_result")))
+        // (What Claude Code writes in their name *begins* so. A
+        // person's own message that speaks of such a tag,
+        // "Explain <command-name> in this transcript", is theirs.)
+        && !extract_claude_text(v).is_some_and(|t| t.trim_start().starts_with("<local-command-") || t.trim_start().starts_with("<command-name>"))
+}
+
 fn inspect_claude_transcript(path: &Path) -> TranscriptInspection {
-    // Read last 512 KiB so even long final assistant messages & tool args are complete!
-    let tail = read_tail_text(path, 512 * 1024);
+    inspect_claude_with_cursor(path, &mut TranscriptCursor::default())
+}
+
+fn inspect_claude_with_cursor(path: &Path, cursor: &mut TranscriptCursor) -> TranscriptInspection {
+    let parsed = transcript_rows(path, claude_turn_start, cursor);
     let mut state: &'static str = "unknown";
     let mut error: Option<String> = None;
     let mut pending_tools: Vec<PendingToolInfo> = Vec::new();
     let mut completed_tool_ids: HashSet<String> = HashSet::new();
-
-    // Collect entries in order so we can join multi-line chunks of the same assistant message.id.
-    let mut parsed: Vec<Value> = Vec::new();
-    for line in tail.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
-            parsed.push(v);
-        }
-    }
 
     // Track completed tool_use_ids from user tool_result entries.
     for v in &parsed {
@@ -946,20 +1077,7 @@ fn inspect_claude_transcript(path: &Path) -> TranscriptInspection {
     // When the last turn began: the time on the person's last message
     // (not on what a tool gave back, which is written as theirs too, nor
     // on what Claude Code writes of itself in their name).
-    let turn_started_ms = parsed
-        .iter()
-        .rev()
-        .find(|v| {
-            v["type"].as_str() == Some("user")
-                && !v["isMeta"].as_bool().unwrap_or(false)
-                && !v.pointer("/message/content").and_then(Value::as_array).is_some_and(|parts| !parts.is_empty() && parts.iter().all(|p| p["type"].as_str() == Some("tool_result")))
-                // (What Claude Code writes in their name *begins* so. A
-                // person's own message that speaks of such a tag,
-                // "Explain <command-name> in this transcript", is theirs.)
-                && !extract_claude_text(v).is_some_and(|t| t.trim_start().starts_with("<local-command-") || t.trim_start().starts_with("<command-name>"))
-        })
-        .and_then(|v| v["timestamp"].as_str())
-        .and_then(iso_ms);
+    let turn_started_ms = parsed.iter().rev().find(|v| claude_turn_start(v)).and_then(|v| v["timestamp"].as_str()).and_then(iso_ms);
 
     // Determine tail state, error, and any uncompleted pending tool_use by scanning backwards.
     // (What tools gave back, a line of its own, is passed over to the calls
@@ -1128,9 +1246,22 @@ fn extract_claude_text(v: &Value) -> Option<String> {
 }
 
 fn inspect_agy_transcript(path: &Path) -> TranscriptInspection {
-    // Prefer `transcript_full.jsonl` beside `transcript.jsonl` if available so long messages/commands are NEVER truncated!
-    let full_path = path.with_file_name("transcript_full.jsonl");
-    let read_path = if full_path.exists() { full_path.as_path() } else { path };
+    inspect_agy_watching(path, |_| {})
+}
+
+/// Antigravity can append a long answer while its compact transcript
+/// stays unchanged. Use the same file for the watch and both length
+/// checks around a send.
+pub(crate) fn agy_full_transcript(path: &Path) -> Option<(PathBuf, std::fs::Metadata)> {
+    let full = path.with_file_name("transcript_full.jsonl");
+    let meta = std::fs::metadata(&full).ok()?;
+    meta.is_file().then_some((full, meta))
+}
+
+fn inspect_agy_watching(path: &Path, before_read: impl FnOnce(&Path)) -> TranscriptInspection {
+    let full = agy_full_transcript(path);
+    let read_path = full.as_ref().map_or(path, |(p, _)| p.as_path());
+    before_read(read_path);
     let tail = read_tail_text(read_path, 512 * 1024);
 
     let mut state: &'static str = "unknown";
@@ -1332,23 +1463,16 @@ impl CodexQueue {
 }
 
 fn inspect_codex_transcript(path: &Path) -> TranscriptInspection {
-    let tail = read_tail_text(path, 512 * 1024);
+    inspect_codex_with_cursor(path, &mut TranscriptCursor::default())
+}
+
+fn inspect_codex_with_cursor(path: &Path, cursor: &mut TranscriptCursor) -> TranscriptInspection {
+    let parsed = transcript_rows(path, |v| v["type"] == "event_msg" && v["payload"]["type"] == "task_started", cursor);
     let mut state: &'static str = "unknown";
     let mut last_message: Option<String> = None;
     let mut error: Option<String> = None;
     let mut pending_tools: Vec<PendingToolInfo> = Vec::new();
     let mut completed_calls: HashSet<String> = HashSet::new();
-
-    let mut parsed: Vec<Value> = Vec::new();
-    for line in tail.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
-            parsed.push(v);
-        }
-    }
 
     for v in &parsed {
         if v["type"].as_str() == Some("response_item") {
@@ -1497,13 +1621,19 @@ fn run_inspect() -> i32 {
 /// whole, the tool call it waits on, the programs it runs. One pass over
 /// `/proc` for all of them.
 pub(crate) fn inspect_items(items: &[InspectItemRequest]) -> Vec<InspectItemResult> {
-    inspect_items_with(items, Places::here(), read_transcript)
+    inspect_watching(items, false, |_| None)
+}
+
+/// The service can first learn the file's name during this inspection.
+/// Give it the actual path before the read so a later write wakes it.
+pub(crate) fn inspect_watching(items: &[InspectItemRequest], verify_own_run: bool, mut before_read: impl FnMut(Option<&Path>) -> Option<TranscriptReader>) -> Vec<InspectItemResult> {
+    inspect_processes(items, Places::here(), |cli, path| read_for_worker(cli, path, &mut before_read), subtree_procs, all_procs_stat, verify_own_run)
 }
 
 /// A mock service has a private rollout directory and no host daemon.
 /// Its explicitly named transcripts must be in the same fixture.
 #[cfg(test)]
-pub(crate) fn inspect_fixture(mut items: Vec<InspectItemRequest>, dir: &Path) -> Vec<InspectItemResult> {
+pub(crate) fn inspect_fixture(mut items: Vec<InspectItemRequest>, dir: &Path, mut before_read: impl FnMut(Option<&Path>) -> Option<TranscriptReader>) -> Vec<InspectItemResult> {
     let places = Places { home: dir.to_owned(), claude: dir.join("claude"), codex: dir.join("codex") };
     for item in &mut items {
         // A mock pane has no live process. Use the same transcript-only
@@ -1511,7 +1641,27 @@ pub(crate) fn inspect_fixture(mut items: Vec<InspectItemRequest>, dir: &Path) ->
         item.exited = true;
         item.known_transcript = item.known_transcript.take().filter(|p| Path::new(p).starts_with(dir));
     }
-    inspect_items_with(&items, places, |cli, path| read_transcript(cli, path.filter(|p| p.starts_with(dir))))
+    inspect_items_with(&items, places, |cli, path| {
+        let path = path.filter(|p| p.starts_with(dir));
+        read_for_worker(cli, path, &mut before_read)
+    })
+}
+
+fn read_for_worker(cli: &str, path: Option<&Path>, before_read: impl FnOnce(Option<&Path>) -> Option<TranscriptReader>) -> TranscriptInspection {
+    if let ("agy", Some(path)) = (cli, path) {
+        return inspect_agy_watching(path, |file| {
+            before_read(Some(file));
+        });
+    }
+    if let (Some(path), Some(reader)) = (path, before_read(path)) {
+        let mut cursor = reader.lock().unwrap_or_else(|e| e.into_inner());
+        match cli {
+            "claude" => return inspect_claude_with_cursor(path, &mut cursor),
+            "codex" => return inspect_codex_with_cursor(path, &mut cursor),
+            _ => {}
+        }
+    }
+    read_transcript(cli, path)
 }
 
 fn read_transcript(cli: &str, path: Option<&Path>) -> TranscriptInspection {
@@ -1523,7 +1673,19 @@ fn read_transcript(cli: &str, path: Option<&Path>) -> TranscriptInspection {
     }
 }
 
-fn inspect_items_with(items: &[InspectItemRequest], places: Places, mut read: impl FnMut(&str, Option<&Path>) -> TranscriptInspection) -> Vec<InspectItemResult> {
+#[cfg(test)]
+fn inspect_items_with(items: &[InspectItemRequest], places: Places, read: impl FnMut(&str, Option<&Path>) -> TranscriptInspection) -> Vec<InspectItemResult> {
+    inspect_processes(items, places, read, subtree_procs, all_procs_stat, false)
+}
+
+fn inspect_processes(
+    items: &[InspectItemRequest],
+    places: Places,
+    mut read: impl FnMut(&str, Option<&Path>) -> TranscriptInspection,
+    subtree_procs: impl Fn(i32) -> Option<Vec<Proc>>,
+    all_procs_stat: impl Fn() -> Vec<Proc>,
+    verify_own_run: bool,
+) -> Vec<InspectItemResult> {
     use std::cell::LazyCell;
 
     fn build_index(procs: &[Proc]) -> (HashMap<i32, &Proc>, HashMap<i32, Vec<&Proc>>) {
@@ -1537,20 +1699,9 @@ fn inspect_items_with(items: &[InspectItemRequest], places: Places, mut read: im
 
     // On a kernel without task/*/children, share one index per phase
     // across the batch. Most calls only need the pane's own subtree.
-    let global_procs = LazyCell::new(all_procs_stat);
+    let global_procs = LazyCell::new(&all_procs_stat);
     let global_index = LazyCell::new(|| build_index(&global_procs));
-    let need_codex = items.iter().any(|i| i.cli == "codex");
-    let rollouts = if need_codex { codex_rollouts(&places) } else { HashMap::new() };
-    let mut codex_open: Option<Vec<(String, String)>> = None;
-    let mut taken: HashSet<String> = HashSet::new();
-
-    for item in items {
-        if let Some(ref ks) = item.known_session_id
-            && !ks.is_empty()
-        {
-            taken.insert(ks.clone());
-        }
-    }
+    let mut rollouts = None;
 
     // Phase 1: locate each agent process (walking only `shell_pid`'s subtree
     // when known), resolve its session/transcript, and read its transcript.
@@ -1579,10 +1730,8 @@ fn inspect_items_with(items: &[InspectItemRequest], places: Places, mut read: im
         let pid = process.map(|(pid, _)| pid);
         let cwd = if !proc_cwd.is_empty() { proc_cwd } else { item.cwd.clone() };
         let item_places = places_for_pid(pid, &places);
-        let item_rollouts = if item.cli == "codex" && item_places.codex != places.codex { Some(codex_rollouts(&item_places)) } else { None };
-        let active_rollouts = item_rollouts.as_ref().unwrap_or(&rollouts);
-        let mut custom_codex_open = item.exited.then(Vec::new);
-        let active_codex_open = if item.exited || item_places.codex != places.codex { &mut custom_codex_open } else { &mut codex_open };
+        let mut item_rollouts = None;
+        let active_rollouts = if item_places.codex != places.codex { &mut item_rollouts } else { &mut rollouts };
 
         let (cli_session_id, transcript_path, session_confidence) = resolve_session_and_transcript(
             &item_places,
@@ -1593,8 +1742,6 @@ fn inspect_items_with(items: &[InspectItemRequest], places: Places, mut read: im
             item.known_session_id.as_deref(),
             item.known_transcript.as_deref(),
             active_rollouts,
-            active_codex_open,
-            &mut taken,
         );
 
         let inspected = read(&item.cli, transcript_path.as_deref());
@@ -1604,19 +1751,33 @@ fn inspect_items_with(items: &[InspectItemRequest], places: Places, mut read: im
     // Phase 2: read each agent's live child processes STRICTLY AFTER reading
     // its transcript so any background shell started before the turn ended is
     // never missed due to a stale pre-transcript `/proc` snapshot.
-    let fresh_global = LazyCell::new(all_procs_stat);
+    let fresh_global = LazyCell::new(&all_procs_stat);
     let fresh_index = LazyCell::new(|| build_index(&fresh_global));
     let mut results = Vec::with_capacity(pending.len());
     for p_item in pending {
         let mut pid = None;
         let mut background_shells = Vec::new();
+        let resting = matches!(p_item.inspected.state, "done" | "waiting" | "aborted" | "idle");
         if let Some((p, started)) = p_item.process {
             let local = subtree_procs(p);
             let index = local.as_deref().map(build_index);
             let (by_pid, by_ppid) = index.as_ref().unwrap_or_else(|| &fresh_index);
-            if by_pid.get(&p).is_some_and(|now| now.start_ticks == started && !matches!(now.state, 'Z' | 'X')) {
+            let same = |now: &Proc| now.start_ticks == started && !matches!(now.state, 'Z' | 'X');
+            if by_pid.get(&p).copied().is_some_and(same) {
                 pid = Some(p);
                 background_shells = find_background_shells(&p_item.item.cli, p, &p_item.codex_home, by_ppid);
+                // A different sibling can exit during each read of Linux's
+                // children files. Only an explicit status about to say
+                // "someone" needs to check the parent IDs independently.
+                if verify_own_run && resting && index.is_some() && !background_shells.iter().any(|s| s.kind == "task") {
+                    let (parents, children) = &*fresh_index;
+                    if parents.get(&p).copied().is_some_and(same) && crate::procs::proc_stat_of(p).as_ref().is_some_and(same) {
+                        background_shells = find_background_shells(&p_item.item.cli, p, &p_item.codex_home, children);
+                    } else {
+                        pid = None;
+                        background_shells.clear();
+                    }
+                }
             }
         }
         let has_active_task = background_shells.iter().any(|s| s.kind == "task");
@@ -1624,7 +1785,7 @@ fn inspect_items_with(items: &[InspectItemRequest], places: Places, mut read: im
             None
         } else if has_active_task {
             Some("own_run")
-        } else if matches!(p_item.inspected.state, "done" | "waiting" | "aborted" | "idle") {
+        } else if resting {
             Some("someone")
         } else {
             None
@@ -1711,13 +1872,61 @@ mod tests {
     fn a_codex_rollout_missing_from_disk_is_not_a_siblings_in_the_same_folder() {
         let (_fixture, dir) = crate::scratch::new("codex-sibling");
         let places = Places { home: dir.clone(), codex: dir.join("codex"), claude: dir.join("claude") };
-        let sibling = dir.join("sibling.jsonl");
+        let sibling = dir.join("rollout-mine-sibling.jsonl");
         std::fs::write(&sibling, "{}\n").unwrap();
-        let rollouts = HashMap::from([("sibling".to_owned(), sibling)]);
-        let mut loaded = Some(vec![("sibling".to_owned(), "/work".to_owned())]);
-        let (sid, file, _) = resolve_session_and_transcript(&places, "codex", &[], "/work", &[], Some("mine"), None, &rollouts, &mut loaded, &mut HashSet::new());
-        assert_eq!(sid.as_deref(), Some("mine"));
-        assert!(file.is_none(), "{file:?}");
+        let mut rollouts = Some(HashMap::from([("sibling".to_owned(), sibling.clone())]));
+        for (known, cached) in [(Some("mine"), None), (None, None), (Some("mine"), sibling.to_str())] {
+            let (sid, file, _) = resolve_session_and_transcript(&places, "codex", &[], "/work", &[], known, cached, &mut rollouts);
+            assert_eq!(sid.as_deref(), known);
+            assert!(file.is_none(), "{file:?}");
+        }
+    }
+
+    #[test]
+    fn a_long_rollout_is_read_once_until_its_file_or_turn_changes() {
+        use std::io::Write as _;
+        use std::os::unix::fs::MetadataExt as _;
+        let (_fixture, dir) = crate::scratch::new("turn-pages");
+        let path = dir.join("rollout.jsonl");
+        let result = json!({"type":"response_item","payload":{"type":"function_call_output","output":"t".repeat(2 * 1024 * 1024)}});
+        let started = |id: &str| json!({"type":"event_msg","timestamp":"2026-01-01T00:00:00Z","payload":{"type":"task_started","turn_id":id}});
+        let done = json!({"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"All done."}});
+        let active = |id: &str| format!("{}\n{result}\n", started(id));
+        let mut cursor = TranscriptCursor::default();
+        let mut read = || {
+            cursor.bytes_read = 0;
+            let current = inspect_codex_with_cursor(&path, &mut cursor);
+            (current, cursor.bytes_read)
+        };
+        // A legacy file has no task_started at all. A second status
+        // request should read the tail and at most two small checks.
+        std::fs::write(&path, format!("{result}\n{done}\n")).unwrap();
+        assert_eq!(read().0.state, "done");
+        let (again, quiet_cost) = read();
+        assert_eq!(again.last_message.as_deref(), Some("All done."));
+        let original = std::fs::metadata(&path).unwrap().ino();
+        std::fs::write(&path, active("one")).unwrap();
+        assert_eq!(read().0.codex_turn.as_deref(), Some("one"));
+        let mut append = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+        // The file watch can wake between two writes of a single row.
+        let completion = done.to_string();
+        let (first, rest) = completion.split_at(completion.len() / 2);
+        append.write_all(first.as_bytes()).unwrap();
+        let (partial, partial_cost) = read();
+        assert_eq!((partial.state, partial.codex_turn.as_deref()), ("working", Some("one")));
+        writeln!(append, "{rest}").unwrap();
+        let (completed, append_cost) = read();
+        assert_eq!((completed.state, completed.codex_turn.as_deref()), ("done", Some("one")));
+        // An in-place rewrite can replace only the first record.
+        std::fs::write(&path, format!("{}{done}\n", active("two"))).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().ino(), original);
+        assert_eq!(read().0.codex_turn.as_deref(), Some("two"));
+        let next = dir.join("next");
+        std::fs::write(&next, active("new")).unwrap();
+        std::fs::rename(next, &path).unwrap();
+        assert_ne!(std::fs::metadata(&path).unwrap().ino(), original);
+        assert_eq!(read().0.codex_turn.as_deref(), Some("new"));
+        assert!(quiet_cost < 600 * 1024 && partial_cost < 600 * 1024 && append_cost < 600 * 1024, "reread {quiet_cost} bytes at rest, {partial_cost} mid-row, {append_cost} on append");
     }
 
     /// When the last turn in a conversation's file began, by the file's own word.

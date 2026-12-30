@@ -99,7 +99,7 @@ impl PendingCall {
         let mut ready = call.followers;
         while let Some((next, reply)) = ready.pop() {
             if let Some(call) = pending.remove(&next) {
-                let result = if cancelled { Err(RexError::Closed("preceding Rex request cancelled".into())) } else { Ok(reply) };
+                let result = if cancelled { Err(RexError::Closed("preceding Rex request canceled".into())) } else { Ok(reply) };
                 let _ = call.tx.send(result);
                 ready.extend(call.followers);
             }

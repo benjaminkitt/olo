@@ -110,10 +110,8 @@ pub struct PinsPane {
     /// The pins may not be those the host has: its list of them failed, or they are from a
     /// connection since lost. None of their buttons is pressed till it says.
     pub(crate) unsure: bool,
-    /// How the person sorted each pin's table, by its list's id ("pin/PROJECT/PIN/table-N":
-    /// neither a project's id nor a pin's name has a "/"): the title of the column as its
-    /// agent gave it, and ascending (kept with the window's other tables' sorts). A pin's
-    /// go when its project's pins come without it; another project's stay.
+    /// Each table's column title and direction, kept for its host and pin.
+    /// The list ID stays the same when an agent replaces a pin by name.
     pub(crate) sorts: std::collections::BTreeMap<String, (String, bool)>,
     scroll: ScrollHandle,
     updates: ScrollHandle,
@@ -786,6 +784,33 @@ impl PinsPane {
         PinsPane { sorts, ..Default::default() }
     }
 
+    fn table_sort_key(id: &str, host: &str, made: i64) -> String {
+        format!("{id}\0{host}\0{made}")
+    }
+
+    /// Older windows saved only the list ID, pin/PROJECT/PIN/table-N.
+    /// Bind each old choice to the first confirmed listing of its project.
+    fn keep_table_sorts(&mut self, was: &HashMap<&str, &PinInfo>, now: &HashMap<&str, &PinInfo>) {
+        let Some(tree) = &self.tree else { return };
+        let here = format!("pin/{tree}/");
+        let mut older = Vec::new();
+        self.sorts.retain(|id, sort| {
+            let Some(rest) = id.strip_prefix(&here) else { return true };
+            let Some((name, table)) = rest.split_once('/') else { return false };
+            if let Some((_, owner)) = table.split_once('\0') {
+                let Some((host, made)) = owner.rsplit_once('\0') else { return false };
+                return host != self.host || now.get(name).is_some_and(|pin| made.parse::<i64>().ok() == Some(pin.created_at));
+            }
+            if let Some(pin) = now.get(name).filter(|pin| was.get(name).is_none_or(|old| old.created_at == pin.created_at)) {
+                older.push((Self::table_sort_key(id, &self.host, pin.created_at), sort.clone()));
+            }
+            false
+        });
+        for (id, sort) in older {
+            self.sorts.entry(id).or_insert(sort);
+        }
+    }
+
     /// The text fields of the pins shown ([`ArmadaApp::edit_field`]): another project's may
     /// have the keyboard still, and what Edit pasted would go in one nobody sees.
     pub(crate) fn fields(&self) -> impl Iterator<Item = &Child<TextField>> {
@@ -877,7 +902,7 @@ pub enum PinsMsg {
     Glimpsed(Vec<(String, u64)>),
     /// A pin's table sorted by the person (its list's id): by the column of that title,
     /// and ascending; none, as its agent gave it.
-    TableSorted(String, Option<(String, bool)>),
+    TableSorted(PinOf, String, Option<(String, bool)>),
     Typed(PinOf, String),
     Entered(PinOf, String),
     /// A pin's files saved, opened or shown (`pin_files`).
@@ -1029,7 +1054,10 @@ impl ArmadaApp {
                     cx.invalidate();
                 }
             }
-            PinsMsg::TableSorted(id, sort) => {
+            PinsMsg::TableSorted(pin, id, sort) => {
+                if self.pin_here(&pin).is_none() {
+                    return;
+                }
                 match sort {
                     Some(sort) => self.pins_pane.sorts.insert(id, sort),
                     None => self.pins_pane.sorts.remove(&id),
@@ -1626,7 +1654,10 @@ impl ArmadaApp {
         if came {
             // (Since the pins the folds are of, where a listing without any came between.)
             let last = self.pins_pane.folds_of.take();
-            self.pins_pane.folds_placed(last.as_deref().map(folds::by_name).as_ref().unwrap_or(&then), &now, &changed);
+            let last = last.as_deref().map(folds::by_name);
+            let before = last.as_ref().unwrap_or(&then);
+            self.pins_pane.folds_placed(before, &now, &changed);
+            self.pins_pane.keep_table_sorts(before, &now);
             // (And what was put in it, its presses with that. A listing that failed removes none.)
             self.pins_pane.forms_kept(pins);
             self.pins_pane.locals_settled(pins);
@@ -1639,10 +1670,6 @@ impl ArmadaApp {
         // Only a successful listing can tell us that the host removed
         // a pin or changed who will receive its attachments.
         if came {
-            if let Some(tree) = self.active_tree.as_deref() {
-                let here = format!("pin/{tree}/");
-                self.pins_pane.sorts.retain(|id, _| id.strip_prefix(&here).is_none_or(|rest| pins.iter().any(|p| rest.starts_with(&format!("{}/", p.name)))));
-            }
             self.check_comment_pin(cx);
             self.attached_kept(cx);
         } else if self.pins_pane.folds_of.is_none() {
@@ -2692,14 +2719,16 @@ impl PinsPane {
                         if *right { column.right() } else { column }
                     })
                     .collect();
-                let model = self.tables.entry((self.of(pin), *count)).or_insert_with(|| ListModel::new(false)).clone();
+                let owner = self.of(pin);
+                let model = self.tables.entry((owner.clone(), *count)).or_insert_with(|| ListModel::new(false)).clone();
                 let rows_shown = rows.len().clamp(1, prop_number(block, data, "show").map_or(6, |n| n as usize).clamp(1, 20));
                 // (Sorted by a click on a column's title, the sort kept by the title its agent
                 // gave it: a column of numbers as numbers ("9" before "10", "-2" before "1.5"),
                 // any other as words, a cell with nothing in it last.)
                 let id = format!("pin/{}/{}/table-{}", pin.tree_id, pin.name, *count);
+                let key = Self::table_sort_key(&id, &owner.host, owner.made);
                 let titles: Vec<String> = columns.iter().map(|c| clean(&c.0, MOST_LABEL)).collect();
-                model.state_mut().sort = self.sorts.get(&id).and_then(|(title, up)| titles.iter().position(|t| t == title).map(|column| (column, *up)));
+                model.state_mut().sort = self.sorts.get(&key).and_then(|(title, up)| titles.iter().position(|t| t == title).map(|column| (column, *up)));
                 // (Whether the column sorted by is one of numbers, read once a sort, the first
                 // time a row's key is asked: never where the table isn't sorted.)
                 let numbers = std::cell::OnceCell::new();
@@ -2716,7 +2745,7 @@ impl PinsPane {
                 }
                 let current = on.and_then(|row| found[row].clone());
                 let (cells, order) = (rows.clone(), model.clone());
-                let list = ColumnListView::new(cx, id.clone(), &model, cols, rows.len(), move |_: &H, cell: &mut Cell, g: &mut Painter| {
+                let list = ColumnListView::new(cx, id, &model, cols, rows.len(), move |_: &H, cell: &mut Cell, g: &mut Painter| {
                     let row = order.app_row(cell.row);
                     if let Some(text) = cells.get(row).and_then(|row| row.get(cell.column)) {
                         olo_kit::found::marking(found.get(row).cloned().flatten(), || cell.text(g, text.clone()));
@@ -2725,7 +2754,9 @@ impl PinsPane {
                 .empty_text("Nothing yet.");
                 let sorted = model.clone();
                 let list =
-                    list.on_sort(cx.msg_with(move |_: &()| H::pin_msg(PinsMsg::TableSorted(id.clone(), sorted.state().sort.and_then(|(column, up)| titles.get(column).map(|t| (t.clone(), up)))))));
+                    list.on_sort(cx.msg_with(move |_: &()| {
+                        H::pin_msg(PinsMsg::TableSorted(owner.clone(), key.clone(), sorted.state().sort.and_then(|(column, up)| titles.get(column).map(|t| (t.clone(), up)))))
+                    }));
                 let table = div().h(px(olo_kit::widgets::list_height(rows_shown, m::LIST_ROW, true))).w_full().flex_shrink_0().child(list).into_element();
                 let table = self.find_held(current.as_ref(), table);
                 if dropped.is_empty() {
@@ -6204,6 +6235,36 @@ mod tests {
         }
 
         #[test]
+        fn a_replacement_while_away_keeps_its_folds_when_an_old_edit_finishes() {
+            let board = Board::new(plan(), vec![]);
+            // This host accepts changes to the pin's width but keeps
+            // no personal folds. Following a link opens the pin here.
+            ask(&board.window, |app, cx| {
+                app.status.as_mut().unwrap().pins = 0;
+                app.pane_knows_host();
+                app.open_for_me("plan", true, vec!["dates".into()], cx);
+                assert!(!app.pins_pane.folded(&app.pins[0]));
+            });
+            board.press(PinsMsg::Place("plan".into(), true));
+            let (request, held) = board.next();
+            assert!(matches!(request, Request::PinPlace { .. }));
+            ask(&board.window, |app, cx| app.set_active_tree(Some("next".into()), cx));
+            let mut replacement = plan();
+            replacement.created_at += 1;
+            let made = replacement.created_at;
+            board.push(vec![replacement], vec![]);
+            held.send(Err("The old pin is gone")).unwrap();
+            olo_kit::lint::until_drawn(&board.window, "the earlier project receives the replacement", move |app, _| {
+                app.left_projects.values().any(|left| left.pins.first().is_some_and(|pin| pin.created_at == made))
+            });
+            let folded = ask(&board.window, |app, cx| {
+                app.set_active_tree(Some("t".into()), cx);
+                app.pins_pane.folded(&app.pins[0])
+            });
+            assert!(folded, "following a link in the old pin opened its replacement");
+        }
+
+        #[test]
         fn got_it_only_answers_the_question_that_was_shown() {
             let mut pin = plan();
             pin.attention = Some(olo_armada_proto::PinAttention { why: "Check the dates".into(), by: "sam".into(), since: 1, ask_id: "first".into() });
@@ -6342,6 +6403,21 @@ mod tests {
                 let mut pin = plan();
                 pin.person_folds.insert("zoe".into(), [(String::new(), false)].into());
                 pin
+            }
+
+            #[test]
+            fn a_snapshot_started_before_remove_keeps_only_its_band_reply() {
+                let board = Board::new(plan(), vec![week(false)]);
+                let earlier = ask(&board.window, |app, _| app.pushed.ask());
+                board.press(PinsMsg::Remove("plan".into()));
+                let (request, read) = board.next();
+                assert!(matches!(request, Request::PinList { .. }));
+                read.send(Ok(ResponseData::Pins(Vec::new()))).unwrap();
+                olo_kit::lint::until_drawn(&board.window, "the listing after Remove Pin", |app, _| app.pins.is_empty());
+                board.snapshot(earlier, plan(), week(true));
+                let (empty, bands) = ask(&board.window, |app, _| (app.pins.is_empty(), app.pin_bands.clone()));
+                assert!(empty, "the older listing brought the removed pin back");
+                assert_eq!(bands, [week(true)]);
             }
 
             #[test]
@@ -9474,6 +9550,18 @@ mod tests {
         until_nodes(&window, "on none again", |nodes| says(nodes, "4 found") && !says(nodes, "Refund May"));
         find_next(&window);
         until_nodes(&window, "gone to, its section held open", |nodes| says(nodes, "2 of 4") && seen(nodes, "Refund May"));
+        // Beta disappears as Delta moves above Alpha. Next should
+        // continue after Alpha, the last pin before the old match.
+        let mut pins = board(beta("Refund May", 11));
+        pins.retain(|pin| pin.name != "beta");
+        pins.iter_mut().find(|pin| pin.name == "delta").unwrap().place = Some(5.0);
+        ask(&window, move |app, cx| {
+            app.pins_came(pins, cx);
+            cx.invalidate();
+        });
+        until_nodes(&window, "Beta removed", |nodes| says(nodes, "3 found"));
+        find_next(&window);
+        until_nodes(&window, "June after Alpha in the new order", |nodes| says(nodes, "3 of 3") && seen(nodes, "Refund June"));
         window.close();
     }
 

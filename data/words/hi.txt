@@ -34,7 +34,7 @@
 (Pictures need "items": [{"picture": KEY}].)
 (तस्वीरों को "items": [{"picture": KEY}] चाहिए।)
 
-(The desktop is {} now: these show when it's {}.)
+(The desktop is {} now: these show when it’s {}.)
 (डेस्कटॉप अभी {0} है। ये सेटिंग तब दिखेंगी जब वह {1} होगा।)
 
 (The last try didn't go through: {}.)
@@ -76,7 +76,7 @@ other: +{n}
 one: +{n} और
 other: +{n} और
 
-/etc/hosts can't be read: {}
+/etc/hosts can’t be read: {}
 /etc/hosts नहीं पढ़ सके: {}
 
 /etc/sudoers.d/olo-agent-armada removed
@@ -481,7 +481,7 @@ A backup reads one file at a time, and leaves what it read out of memory: it nev
 A battery kept full wears faster: for a computer that's mostly plugged in.
 बैटरी हमेशा पूरी चार्ज रहे तो जल्दी घिसती है। यह सेटिंग उन कंप्यूटरों के लिए है जो अक्सर बिजली से जुड़े रहते हैं।
 
-A board's lanes are the list's sections, one for each stage of the work, and last what's done. Drag to-dos between them.
+A board’s lanes are the list’s sections, one for each stage of the work, and last what’s done. Drag to-dos between them.
 सूची का हर खंड बोर्ड पर एक कॉलम बनता है। हर कॉलम काम का एक चरण दिखाता है और आखिरी कॉलम में पूरे हुए कार्य रहते हैं। कार्य को खींचकर दूसरे कॉलम में ले जाएँ।
 
 A browser policy explicitly sets PostQuantumKeyAgreementEnabled to false, downgrading HTTPS connections in Chrome/Chromium to classical X25519. Writing Olo's managed policy restores ML-KEM hybrid TLS key exchange.
@@ -592,7 +592,7 @@ A month
 A move needs Olo’s helper on both hosts, built for their machines.
 ले जाने के लिए दोनों होस्ट पर Olo का सहायक प्रोग्राम चाहिए, जो उनकी मशीनों के लिए बना हो।
 
-A name can't have a slash, start with a dot or a dash, or end in .lock.
+A name can’t have a slash, start with a dot or a dash, or end in .lock.
 नाम में स्लैश नहीं हो सकता। वह बिंदु या डैश से शुरू नहीं हो सकता और .lock पर खत्म नहीं हो सकता।
 
 A name was taken during the upload. Start the upload again to choose what to do.
@@ -676,6 +676,15 @@ A program that asks for more may have as many as this host’s own settings give
 A project needs a folder on the host.
 प्रोजेक्ट के लिए होस्ट पर एक फ़ोल्डर चाहिए।
 
+A project needs a name.
+प्रोजेक्ट का नाम ज़रूरी है।
+
+A project’s name can’t hold a control character.
+प्रोजेक्ट के नाम में कंट्रोल कैरेक्टर नहीं हो सकते।
+
+A project’s name is at most {} letters.
+प्रोजेक्ट के नाम में ज़्यादा से ज़्यादा {} अक्षर हो सकते हैं।
+
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 एक रिकॉर्डिंग पहले से चल रही है।\n\nOlo एक समय में एक ही रिकॉर्डिंग करता है। दूसरी शुरू करने के लिए पहले “रिकॉर्ड करें…” मेनू में “रिकॉर्डिंग बंद करें” चुनें।
 
@@ -694,7 +703,7 @@ A reference looks like op://vault/item/field (Passwords’ Copy Secret Reference
 A repository’s key needs to be trusted
 सॉफ़्टवेयर स्रोत की कुंजी पर भरोसे की पुष्टि चाहिए
 
-A resting palm can't click (its pressure doesn't count)
+A resting palm can’t click (its pressure doesn’t count)
 हथेली टिकाने पर क्लिक नहीं होगा (उसका दबाव नहीं गिना जाता)
 
 A rising swell
@@ -873,7 +882,7 @@ Activity
 Activity Monitor
 गतिविधि मॉनिटर
 
-Activity Monitor doesn't change {}.
+Activity Monitor doesn’t change {}.
 गतिविधि मॉनिटर {} नहीं बदलता।
 
 Activity Preview
@@ -1125,13 +1134,13 @@ After
 After BeOS: glossy, bright and friendly.
 BeOS की तरह चमकदार, उजला और सहज।
 
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
 BeOS की तरह चमकदार, उजला और सहज। दिन में आसमानी स्लेटी, रात में समुद्री नीला।
 
-After Mac OS 9: black outlines, lilac greys.
+After Mac OS 9: black outlines, lilac grays.
 Mac OS 9 की तरह काली बाहरी रेखाएँ और हल्का बैंगनी-स्लेटी रंग।
 
-After Mac OS X's Aqua: shinier and bluer, with soft outlines.
+After Mac OS X’s Aqua: shinier and bluer, with soft outlines.
 Mac OS X के Aqua की तरह ज़्यादा चमकदार नीला रंग और मुलायम किनारे।
 
 After a minute
@@ -1151,7 +1160,7 @@ After {n} seconds
 one: {n} सेकंड बाद
 other: {n} सेकंड बाद
 
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 इसके बाद {} रोक दिया जाता है; उसकी फ़ाइलें जहाँ हैं वहीं रहती हैं।
 
 Again
@@ -1183,6 +1192,9 @@ Agent Screen Logs
 
 Agent Screen “{}” is waiting for a code
 एजेंट स्क्रीन “{}” को कोड चाहिए
+
+Agent Screens Control menu
+नियंत्रण
 
 Agent Screens
 एजेंट स्क्रीन
@@ -1502,6 +1514,12 @@ Also for subagents watched by a minder
 Also from the Deskbar: click the cup.
 Deskbar में कप पर क्लिक करके भी खोल सकते हैं।
 
+Also give Brush to the {} accounts already on {}
+पहले से मौजूद {} खातों को भी {} पर Brush दें
+
+Also give Brush to {}, the account already on {}
+{} खाते को भी Brush दें, जो {} पर पहले से मौजूद है
+
 Also here: {}
 यहाँ ये भी हैं: {}
 
@@ -1758,10 +1776,10 @@ Another program is using {}.
 Another program set the fans’ curves
 किसी दूसरे प्रोग्राम ने पंखों के वक्र तय किए हैं
 
-Another program’s photo was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
 किसी दूसरे प्रोग्राम का फ़ोटो रद्द कर दिया गया, क्योंकि कैमरा की विंडो दिख नहीं रही थी।
 
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 किसी दूसरे प्रोग्राम का वीडियो रद्द कर दिया गया, क्योंकि कैमरा की विंडो दिख नहीं रही थी।
 
 Another skill of this name is there
@@ -1936,7 +1954,7 @@ Apply {n} Changes
 one: {n} बदलाव लागू करें
 other: {n} बदलाव लागू करें
 
-Applying asks for an administrator's password once while this window is open.
+Applying asks for an administrator’s password once while this window is open.
 यह विंडो खुली रहने तक लागू करने के लिए प्रशासक का पासवर्ड सिर्फ़ एक बार पूछा जाएगा।
 
 Applying…
@@ -1984,7 +2002,7 @@ Apps appear here once they have sent a notification.
 Apps are waiting for logins.
 ऐप लॉगिन की प्रतीक्षा कर रहे हैं।
 
-Apps get the microphone's sound as it is.
+Apps get the microphone’s sound as it is.
 ऐप को माइक्रोफ़ोन की मूल आवाज़ मिलती है।
 
 Apr
@@ -2077,7 +2095,7 @@ Arranging
 Arrived out of order
 क्रम से बाहर पहुँचे
 
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 BeOS R5 के आइकन जैसे: सपाट सतहें, 8-बिट रंग और काली बाहरी रेखाएँ।
 
 As Board
@@ -2089,7 +2107,7 @@ As It Should Be ({})
 As List
 सूची के रूप में
 
-As Workbench drew its icons: flat faces in a screen's sixteen pens, black outlines.
+As Workbench drew its icons: flat faces in a screen’s sixteen pens, black outlines.
 Workbench के आइकन जैसे: स्क्रीन के सोलह रंग, सपाट सतहें और काली बाहरी रेखाएँ।
 
 As a board
@@ -2260,6 +2278,9 @@ Asking the host…
 Asking whether {} can use sudo
 जाँच रहे हैं कि {} sudo इस्तेमाल कर सकता है या नहीं
 
+Asking {} about its backup service…
+{} की बैकअप सेवा की जाँच हो रही है…
+
 Asking {} for its mail settings…
 {} से उसकी मेल सेटिंग्स पूछी जा रही हैं…
 
@@ -2332,10 +2353,10 @@ At the Top
 At the start
 शुरुआत में
 
-At the time it's due
+At the time it’s due
 तय समय पर
 
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 इस घनत्व पर, हिंटिंग अक्षरों के स्ट्रोक और आधार रेखा को पूरे पिक्सेल पर रखती है। इससे पाठ साफ़ रहता है और उसके किनारों पर रंग नहीं आते।
 
 At {}
@@ -2347,7 +2368,7 @@ At {} pixels per inch, each pixel's red, green and blue stripes are drawn separa
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
 {} पिक्सेल प्रति इंच पर अलग-अलग पिक्सेल दिखने के लिए बहुत छोटे हैं। पाठ ठीक वैसे ही बनाया जाता है जैसा उसे डिज़ाइन किया गया था, जैसे macOS में Retina डिस्प्ले पर।
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 {} पिक्सेल प्रति इंच पर, हिंटिंग अक्षरों के स्ट्रोक और आधार रेखा को पूरे पिक्सेल पर रखती है। इससे पाठ साफ़ रहता है और उसके किनारों पर रंग नहीं आते।
 
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
@@ -2356,7 +2377,7 @@ At {} pixels per inch, text is hinted so its stems and baseline fall on whole pi
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
 {} पिक्सेल प्रति इंच पर, हिंटिंग अक्षरों के स्ट्रोक और आधार रेखा को पूरे पिक्सेल पर रखती है। पिक्सेल में अलग से बनाने के लिए रंग पट्टियाँ नहीं हैं।
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 {} पिक्सेल प्रति इंच पर, हिंटिंग अक्षरों के स्ट्रोक और आधार रेखा को पूरे पिक्सेल पर रखती है। रंग पट्टियों का क्रम मालूम नहीं है, इसलिए वे अलग-अलग नहीं बनाई जातीं।
 
 At {}. Give it the code from {}?
@@ -2383,7 +2404,7 @@ Attach Link…
 Attach a file or a link
 फ़ाइल या लिंक संलग्न करें
 
-Attach what's on the clipboard
+Attach what’s on the clipboard
 क्लिपबोर्ड की सामग्री संलग्न करें
 
 Attached files: {}
@@ -2495,7 +2516,7 @@ other: ऑटो मोड ने {} के {n} कमांड अस्वी�
 Auto mode refused: {}
 ऑटो मोड ने अस्वीकार किया: {}
 
-Auto profile · the firmware's own curve
+Auto profile · the firmware’s own curve
 स्वचालित प्रोफ़ाइल · फ़र्मवेयर का अपना पंखा नियंत्रण
 
 Auto-Tiling
@@ -2699,6 +2720,12 @@ other: {n} पासवर्ड और साइन-इन
 one: सेटिंग सहेजने के बाद {n} फ़ाइल बनी। पहले के बैकअप से उस फ़ाइल की पिछली सामग्री वापस नहीं मिल सकती।
 other: सेटिंग सहेजने के बाद {n} फ़ाइलें बनीं। पहले के बैकअप से उन फ़ाइलों की पिछली सामग्री वापस नहीं मिल सकती।
 
+Backup Service Stopped
+बैकअप सेवा रुकी हुई है
+
+Backup Service Update Required
+बैकअप सेवा का अपडेट ज़रूरी है
+
 Backup didn’t finish
 बैकअप पूरा नहीं हुआ
 
@@ -2825,16 +2852,16 @@ Blue:
 Bluetooth
 Bluetooth
 
-Bluetooth couldn't be turned on or off.
+Bluetooth couldn’t be turned on or off.
 Bluetooth चालू या बंद नहीं हो सका।
 
 Bluetooth couldn’t open the phone’s messages ({}).
 Bluetooth फ़ोन के संदेश नहीं खोल सका ({})।
 
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
 Bluetooth डिवाइस और Touch ID फ़िंगरप्रिंट हर कंप्यूटर के अपने होते हैं। यहाँ फिर पेयर करें और उँगलियाँ दर्ज करें।
 
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 Bluetooth डिवाइस, Wi-Fi नेटवर्क और Touch ID फ़िंगरप्रिंट हर कंप्यूटर के अपने होते हैं। यहाँ फिर पेयर करें, नेटवर्क से जुड़ें और उँगलियाँ दर्ज करें।
 
 Bluetooth is off.
@@ -3140,16 +3167,16 @@ Camera still off
 Camera still on
 कैमरा अब भी चालू है
 
-Can't make {}: {}
+Can’t make {}: {}
 {} नहीं बना सके: {}
 
-Can't move it: {}
+Can’t move it: {}
 स्थान नहीं बदल सके: {}
 
-Can't remove {}: {}
+Can’t remove {}: {}
 {} नहीं हटा सके: {}
 
-Can't tell git where it went: {}
+Can’t tell git where it went: {}
 git को नया स्थान नहीं बता सके: {}
 
 Cancel
@@ -3193,13 +3220,13 @@ Cancel {n} jobs?
 one: {n} जॉब रद्द करें?
 other: {n} जॉब रद्द करें?
 
-Cancelled
+Canceled
 रद्द
 
-Cancelled the job {}.
+Canceled the job {}.
 जॉब {} रद्द किया गया।
 
-Cancelled {n} jobs.
+Canceled {n} jobs.
 one: {n} जॉब रद्द किया गया।
 other: {n} जॉब रद्द किए गए।
 
@@ -3229,6 +3256,9 @@ Can’t move {} to {}
 
 Can’t reach {}
 {} तक नहीं पहुँच सकते
+
+Can’t run
+चल नहीं सकता
 
 Can’t sign in
 साइन इन नहीं हो सकता
@@ -3503,6 +3533,9 @@ Choose All
 Choose Another Folder…
 दूसरा फ़ोल्डर चुनें…
 
+Choose Another Host…
+दूसरा होस्ट चुनें…
+
 Choose Conversation…
 वार्तालाप चुनें…
 
@@ -3748,7 +3781,7 @@ Clean Up Microphone Sound
 Clean Up Now
 अभी साफ़ करें
 
-Clean up the microphone's sound
+Clean up the microphone’s sound
 माइक्रोफ़ोन की आवाज़ साफ़ करें
 
 Cleaned up (made up).
@@ -3764,7 +3797,7 @@ other: सफ़ाई पूरी: {n} प्रविष्टियाँ �
 Cleaning up
 सफ़ाई हो रही है
 
-Cleaning up the microphone's sound: {} ms behind{}.
+Cleaning up the microphone’s sound: {} ms behind{}.
 माइक्रोफ़ोन की आवाज़ साफ़ हो रही है: {} ms की देरी{}।
 
 Clear
@@ -4036,16 +4069,13 @@ Colors
 Colors in:
 रंगों का उपयोग:
 
-Colour
-रंग
-
-Colour:
+Color:
 रंग:
 
-Coloured by use: green unused, red used up.
+Colored by use: green unused, red used up.
 रंग उपयोग दिखाते हैं: हरा यानी इस्तेमाल नहीं हुआ, लाल यानी पूरा इस्तेमाल हुआ।
 
-Colours:
+Colors:
 रंग:
 
 Column View
@@ -4245,6 +4275,12 @@ Connect to a host before signing in to a provider.
 
 Connect to this host to see its files.
 इसकी फ़ाइलें देखने के लिए इस होस्ट से कनेक्ट करें।
+
+Connect to {} to see how it is set.
+सेटिंग देखने के लिए {} से कनेक्ट करें।
+
+Connect to {} to set up or manage its backups.
+बैकअप सेट अप करने या सँभालने के लिए {} से कनेक्ट करें।
 
 Connect when Olo Rex Client starts
 Olo Rex Client शुरू होने पर जुड़ें
@@ -4474,6 +4510,12 @@ Copy Command
 Copy Conversation
 बातचीत कॉपी करें
 
+Me
+मैं
+
+Copy {}
+{} कॉपी करें
+
 Copy Debug Info
 डीबग जानकारी कॉपी करें
 
@@ -4582,7 +4624,7 @@ Could not read local olo-armadad binary.
 Could not start background SSH runtime.
 बैकग्राउंड SSH रनटाइम शुरू नहीं हो सका।
 
-Couldn't be cached
+Couldn’t be cached
 कैश नहीं हो सका
 
 Couldn't check for a newer release.
@@ -4591,37 +4633,37 @@ Couldn't check for a newer release.
 Couldn’t create a folder: {}
 फ़ोल्डर नहीं बना सके: {}
 
-Couldn't create a link: {}
+Couldn’t create a link: {}
 लिंक नहीं बना सके: {}
 
 Couldn't look for a newer release: {}
 नया संस्करण नहीं खोज सके: {}
 
-Couldn't paste: {}
+Couldn’t paste: {}
 पेस्ट नहीं कर सके: {}
 
 Couldn't reach {} on GitHub.
 GitHub पर {} तक नहीं पहुँच सके।
 
-Couldn't reload: {}
+Couldn’t reload: {}
 फिर शुरू नहीं कर सके: {}
 
-Couldn't save the change: {}
+Couldn’t save the change: {}
 बदलाव सहेजा नहीं जा सका: {}
 
-Couldn't save the setting: {}
+Couldn’t save the setting: {}
 सेटिंग नहीं सहेज सके: {}
 
 Couldn't save update settings: {}
 अपडेट सेटिंग सहेजी नहीं जा सकीं: {}
 
-Couldn't save what was dropped: {}
+Couldn’t save what was dropped: {}
 छोड़े गए आइटम नहीं सहेज सके: {}
 
-Couldn't save: {}
+Couldn’t save: {}
 सहेज नहीं सके: {}
 
-Couldn't search for devices.
+Couldn’t search for devices.
 डिवाइस खोजे नहीं जा सके।
 
 Couldn’t Inspect {}
@@ -5224,7 +5266,7 @@ Delete this backup? The space only it took is freed; files other backups hold to
 Delete this comment?
 यह टिप्पणी हटाएँ?
 
-Delete to the line's start
+Delete to the line’s start
 पंक्ति की शुरुआत तक मिटाएँ
 
 Delete {n} Screens
@@ -5423,7 +5465,7 @@ Desktop (Preferences)
 Desktop Background
 डेस्कटॉप पृष्ठभूमि
 
-Desktop Colour
+Desktop Color
 डेस्कटॉप का रंग
 
 Destination
@@ -5517,7 +5559,7 @@ Existing {} account was left untouched.
 A new sign-in replaced this one.
 नया लॉगिन शुरू होने से यह लॉगिन रुक गया।
 
-Sign-in cancelled. Existing {} account unchanged.
+Sign-in canceled. Existing {} account unchanged.
 लॉगिन रद्द हो गया। {} का मौजूदा खाता नहीं बदला।
 
 {} sign-in timed out after 10 minutes.
@@ -5588,6 +5630,9 @@ The host couldn’t verify the sign-in file from {}. Start a new sign-in.
 
 Direct sign-in
 सीधा लॉगिन
+
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
+सीधे बैकअप के लिए SSH कनेक्शन चाहिए। Olo किसी और तरीके से {} से जुड़ता है।
 
 Direct host sign-in ({})
 होस्ट पर सीधा लॉगिन ({})
@@ -5798,7 +5843,7 @@ other: परेशान न करें ({n} मिनट और)
 Do Not Disturb is on
 परेशान न करें चालू है
 
-Do the result's other action
+Do the result’s other action
 नतीजे की दूसरी कार्रवाई करें
 
 Dockerfile
@@ -5830,9 +5875,6 @@ Doing
 
 Domain:
 डोमेन:
-
-Don't Allow
-अनुमति न दें
 
 Done
 हो गया
@@ -6071,7 +6113,7 @@ ENE
 ESE
 पूर्व-दक्षिणपूर्व
 
-Each Network's Own
+Each Network’s Own
 हर नेटवर्क की अपनी सेटिंग
 
 Each above everything else, as it started (rtkit)
@@ -6092,7 +6134,7 @@ Each box {} shows that Auto Approve may answer counts down {} over it, then is a
 Each box {} shows that Auto Approve may answer is answered Yes at once.
 {} का हर बॉक्स, जिसका जवाब अपने आप मंज़ूरी दे सकती है, तुरंत हाँ पाता है।
 
-Each cluster's cores change speed together; the governor decides how
+Each cluster’s cores change speed together; the governor decides how
 एक समूह के कोर साथ-साथ गति बदलते हैं। तरीका गति नियंत्रक तय करता है
 
 Each command acts on every job selected that it can. Choose one alone to see its output.
@@ -6110,7 +6152,7 @@ Each display has workspaces of its own.
 Each display is at its own best resolution and scale now: no rotation, mirroring, HDR or VRR, and night light off. Yours come back as you leave.
 हर डिस्प्ले अपने सबसे अच्छे रिज़ॉल्यूशन और स्केल पर है। घुमाव, मिररिंग, HDR, VRR और नाइट लाइट बंद हैं। बाहर निकलने पर आपकी सेटिंग लौट आएँगी।
 
-Each display is drawn by the graphics it's wired to, so no frame crosses between them; the second sleeps while nothing uses it.
+Each display is drawn by the graphics it’s wired to, so no frame crosses between them; the second sleeps while nothing uses it.
 हर डिस्प्ले का चित्र उससे जुड़े ग्राफ़िक्स चिप पर बनता है। फ़्रेम को चिप के बीच भेजना नहीं पड़ता और दूसरा चिप खाली होने पर सो जाता है।
 
 Each display’s Deskbar keeps the workspace that display shows open; each other one is its heading, with an arrow that shows its applications and puts them away again, in that Deskbar alone.
@@ -6128,7 +6170,7 @@ Each kind of input in the last minute: how many, never which keys
 Each kind opens in this app wherever you open it, in Olo and in other programs. You can also choose it in Tracker with {}.
 Olo या दूसरे प्रोग्राम में जहाँ भी खोलें, इस प्रकार की फ़ाइल अपने तय ऐप में खुलेगी। Tracker में “{}” से भी चुन सकते हैं।
 
-Each network's own
+Each network’s own
 हर नेटवर्क की अपनी सेटिंग
 
 Each new window takes a tile, and the others make room.
@@ -6491,7 +6533,7 @@ Ethernet
 Even Columns
 समान चौड़ाई के कॉलम
 
-Even Out the Voice's Level
+Even Out the Voice’s Level
 बोलने की आवाज़ एकसमान करें
 
 Even With the Lid Closed
@@ -6506,7 +6548,7 @@ Even after {} logs out. This machine has no polkit, so {} can’t allow it alone
 Even out the tiles
 टाइलें बराबर करें
 
-Even out the voice's level
+Even out the voice’s level
 बोलने की आवाज़ एकसमान करें
 
 Events:
@@ -6593,7 +6635,7 @@ Every interface
 Every key press and every frame go through the window server’s loop and its input thread. With this on they have processor {}, one of the fastest, to themselves: builds, browsers and every other program of yours run on the others, so nothing can keep them waiting.
 हर कुंजी और फ़्रेम विंडो सर्वर के लूप और इनपुट थ्रेड से होकर जाता है। इसे चालू करने पर तेज़ प्रोसेसरों में से एक, {}, सिर्फ़ इनके लिए रहेगा। बिल्ड, ब्राउज़र और बाकी प्रोग्राम दूसरे प्रोसेसरों पर चलेंगे, ताकि इनपुट या फ़्रेम को इंतज़ार न करना पड़े।
 
-Every list's to-dos show here.
+Every list’s to-dos show here.
 यहाँ सभी सूचियों के कार्य दिखते हैं।
 
 Every month
@@ -6677,7 +6719,7 @@ Everything
 Everything Else
 बाकी सब
 
-Everything else's brightness
+Everything else’s brightness
 बाकी सामग्री की चमक
 
 Everything in the one you choose is shown until you stop sharing.
@@ -6746,7 +6788,7 @@ Export Video
 Export Video…
 वीडियो निर्यात करें…
 
-Export cancelled.
+Export canceled.
 निर्यात रद्द हुआ।
 
 Exporting… {}%
@@ -6920,10 +6962,10 @@ Fastmail ने पता और ऐप पासवर्ड स्वीका
 Favorites
 पसंदीदा
 
-Favour the front app as you type and click
+Favor the front app as you type and click
 हर कुंजी और क्लिक के बाद सामने के ऐप को प्राथमिकता दें
 
-Favoured
+Favored
 प्राथमिकता मिली
 
 Feb
@@ -7037,7 +7079,7 @@ Fill It In
 Fill Password…
 पासवर्ड भरें…
 
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 चुने गए टैब को उसके समूह के रंग से भरें
 
 Filter
@@ -7172,7 +7214,7 @@ Fit Width
 Fix
 ठीक करें
 
-Fix and apply what's checked
+Fix and apply what’s checked
 चुनी हुई चीज़ें ठीक करें और लागू करें
 
 Fix in Olo Doctor…
@@ -7577,7 +7619,7 @@ Full Screen
 Full Width
 पूरी चौड़ाई
 
-Full access couldn't be asked for. {}
+Full access couldn’t be asked for. {}
 पूरी पहुँच नहीं माँग सके। {}
 
 Full permissions updated; restarting agent seamlessly with verified resume.
@@ -7904,7 +7946,7 @@ H.264 (हर जगह चलता है, प्रोसेसर पर)
 H.264 (plays everywhere, on {})
 H.264 (हर जगह चलता है, {} पर)
 
-HDR needs a setting at the computer's start: Olo Doctor offers it (“The built-in display's HDR is off”).
+HDR needs a setting at the computer’s start: Olo Doctor offers it (“The built-in display’s HDR is off”).
 HDR के लिए कंप्यूटर शुरू होते समय एक सेटिंग चाहिए। Olo Doctor में “बिल्ट-इन डिस्प्ले का HDR बंद है” चुनें।
 
 HDR video and pictures shine up to {} cd/m²; everything else is shown this bright.
@@ -8231,7 +8273,7 @@ How fast it runs now
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 कॉल पर बोलते समय या “आज़माएँ” चुनने पर इस माइक्रोफ़ोन की आवाज़ का स्तर मापा जाता है।
 
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list’s color.
 आज तक कितने कार्य हैं और उनमें से पहले कुछ, समय सीमा बीत चुके पहले, हर एक अपनी सूची के रंग में।
 
 How the host knew them isn’t kept with this
@@ -8373,8 +8415,11 @@ If Passwords asks, allow it there.
 If it does, confirm here, and on the phone too.
 अगर हाँ, तो यहाँ और फ़ोन पर पुष्टि करें।
 
-If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
+If nothing shows on the touchpad, your shirt doesn’t reach it: press Space to skip this.
 अगर टचपैड पर कुछ नहीं दिखता तो आपकी आस्तीन वहाँ नहीं पहुँचती। इसे छोड़ने के लिए स्पेस दबाएँ।
+
+If the machine loses power, up to a minute of what was just written can be lost.
+बिजली जाने पर पिछले एक मिनट में लिखा गया डेटा खो सकता है।
 
 If you wait, Agent Screens updates by itself when the screens have stopped.
 इंतज़ार करने पर स्क्रीन बंद होते ही एजेंट स्क्रीन अपने आप अपडेट होगी।
@@ -8406,7 +8451,7 @@ Image
 Immediately
 तुरंत
 
-Immediately needs a small helper that only the administrator can install. Until it's installed, Immediately restarts or shuts down as Restart and Shut Down do.
+Immediately needs a small helper that only the administrator can install. Until it’s installed, Immediately restarts or shuts down as Restart and Shut Down do.
 “तुरंत” के लिए छोटा सहायक चाहिए जिसे केवल प्रशासक इंस्टॉल कर सकता है। तब तक तुरंत रीस्टार्ट और शट डाउन सामान्य तरीके से होंगे।
 
 Import
@@ -8452,7 +8497,7 @@ Importing {} of {}…
 Import…
 आयात करें…
 
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 समूह का रंग थोड़ा फीका दिखता है, ताकि गहरे रंगों में चुना गया टैब अलग दिखे। बिना समूह वाले टैब के रंग टर्मिनल के ही रहते हैं।
 
 In Downloads ▸ Rex ▸ {}.
@@ -8545,7 +8590,7 @@ In the emoji picker, describe what you want to say and press ⌘↩ for five emo
 In the middle of the screen
 स्क्रीन के बीच में
 
-In the tray it's an icon's size; its name and value are in its tip.
+In the tray it’s an icon’s size; its name and value are in its tip.
 ट्रे में यह एक आइकन जितना दिखता है। नाम और मान देखने के लिए पॉइंटर उस पर रखें।
 
 In use
@@ -8554,7 +8599,7 @@ In use
 In use, with the weights it began from (not fine-tuned yet), on the {}.
 {} पर शुरुआती वज़नों के साथ चल रहा है (अभी अतिरिक्त प्रशिक्षण नहीं हुआ)।
 
-In use: Olo's own for a {}, made from {} touches of real hands on one; it caught {}% of palms and took {}% of fingers for palms. Train for Your Palm fits it to yours.
+In use: Olo’s own for a {}, made from {} touches of real hands on one; it caught {}% of palms and took {}% of fingers for palms. Train for Your Palm fits it to yours.
 अभी {} के लिए Olo का मॉडल चालू है। इसे इसी तरह के उपकरण पर हाथों के {} स्पर्श से बनाया गया। इसने {}% हथेलियाँ पहचानीं और {}% उँगलियों को हथेली समझा। “अपनी हथेली के लिए प्रशिक्षण” से इसे अपने अनुसार ढालें।
 
 In use: yours, trained {} on {} touches; on touches kept back it caught {}% of palms and took {}% of fingers for palms.
@@ -8615,7 +8660,7 @@ Includes {}. Built {}. Your windows stay open.
 Includes {}. Choose one item alone to preview it.
 इसमें {} शामिल हैं। पूर्वावलोकन के लिए एक आइटम चुनें।
 
-Includes {}. Installing it restarts the window server. Olo's windows stay open, but {} will close.
+Includes {}. Installing it restarts the window server. Olo’s windows stay open, but {} will close.
 इसमें {} शामिल हैं। इंस्टॉल करने पर विंडो सर्वर फिर शुरू होगा। Olo की विंडो खुली रहेंगी, लेकिन {} बंद हो जाएँगे।
 
 Includes {}. Your windows stay open.
@@ -8651,7 +8696,7 @@ Index file (Btrfs)
 Info and Above
 Info और ऊपर
 
-Ink Colour
+Ink Color
 स्याही का रंग
 
 Input
@@ -8816,6 +8861,9 @@ Installs Olo’s host helper for {} into ~/.local/share/olo/rex-link as {} (veri
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 Olo होस्ट सहायक को ~/.local/share/olo/rex-link में {} के रूप में इंस्टॉल करता है (SHA-256 सत्यापित).
 
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
+नए खातों के लिए bash के साथ काम करने वाला तेज़ लॉगिन शेल इंस्टॉल करता है।
+
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 systemd सेवा (KillMode=process, SIGURG हॉट-अपग्रेड) इंस्टॉल करता है, उसे शुरू करता है, और डेमन के जवाब का इंतज़ार करता है।
 
@@ -8960,7 +9008,7 @@ It holds the connections to your hosts. Open it to see the ports forwarded here,
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 यह होस्ट से उसका इस्तेमाल करने वाले सभी लोगों के लिए हट जाता है; आपने इस कंप्यूटर पर जो सहेजा है, वह बना रहता है। इसे रखना और नज़र से हटाना हो, तो इसकी जगह इसे संग्रहित करें।
 
-It isn't a WireGuard configuration: {}.
+It isn’t a WireGuard configuration: {}.
 यह WireGuard कॉन्फ़िगरेशन नहीं है: {}।
 
 It isn’t one of your installed applications, and it runs:
@@ -8972,7 +9020,7 @@ It isn’t there any more.
 It lasts until it's turned off, the link goes away or the computer restarts. Changing it asks for an administrator's password once while this window is open.
 बंद करने, कनेक्शन टूटने या कंप्यूटर रीस्टार्ट होने तक लागू रहेगा। इस विंडो के खुले रहने तक बदलाव के लिए प्रशासक का पासवर्ड एक बार पूछा जाएगा।
 
-It learned from {} of your touches, but app_server didn't keep it: it's likely older than this Preferences. Upgrade Olo (the new build in Deskbar's tray), then train again.
+It learned from {} of your touches, but app_server didn’t keep it: it’s likely older than this Preferences. Upgrade Olo (the new build in Deskbar’s tray), then train again.
 आपके {} स्पर्श से प्रशिक्षण हुआ, लेकिन app_server ने इसे नहीं रखा। शायद वह वरीयताओं के इस संस्करण से पुराना है। Deskbar की ट्रे से Olo का नया बिल्ड लगाएँ, फिर प्रशिक्षण दें।
 
 It leaves:
@@ -9056,7 +9104,7 @@ It won’t start again when {} restarts.
 It wrote nothing: it ended before it started.
 इसने कुछ नहीं लिखा: यह शुरू होने से पहले ही समाप्त हो गया।
 
-It's in use now, in place of Olo's own.
+It’s in use now, in place of Olo’s own.
 अब Olo के अपने मॉडल की जगह यही इस्तेमाल हो रहा है।
 
 Italian
@@ -9104,7 +9152,7 @@ Its check’s reason for the latest, below: {}. {} lists the rest.
 Its check’s reason: {}.
 जाँच का कारण: {}।
 
-Its click is its own: a resting palm can't press.
+Its click is its own: a resting palm can’t press.
 क्लिक के लिए अलग से दबाना होगा। टिकी हुई हथेली क्लिक नहीं करेगी।
 
 Its command is for the agent that asked for it, those above that agent, and the project’s lead.
@@ -9241,6 +9289,12 @@ Not delivered: {} is a command and takes no messages
 
 Not saved: choose which “{}” to keep.
 सहेजा नहीं गया: चुनें कि कौन-सा “{}” रखना है।
+
+A hidden copy may remain at “{}”.
+“{}” पर एक छिपी हुई कॉपी बची हो सकती है।
+
+Not shown. Agents can’t sign in through SSH with it.
+दिखाई नहीं जाती। एजेंट इससे SSH पर साइन इन नहीं कर सकते।
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 दिखाई नहीं जाती। साझा किए जाने पर एजेंट इससे SSH पर साइन इन कर सकेंगे।
@@ -9679,10 +9733,10 @@ attachments and tags
 attachments, sections and tags
 अटैचमेंट, खंड और टैग
 
-can't reach the sound server
+can’t reach the sound server
 साउंड सर्वर तक पहुँचा नहीं जा सकता
 
-can't record
+can’t record
 रिकॉर्ड नहीं किया जा सकता
 
 the item lists no ID it can be read by
@@ -9730,10 +9784,10 @@ the camera stopped before it gave the picture
 the host answered something else
 होस्ट ने कुछ और जवाब दिया
 
-the microphone the person agreed to couldn't be opened
+the microphone the person agreed to couldn’t be opened
 जिस माइक्रोफ़ोन की मंज़ूरी दी गई थी, वह खुल नहीं सका
 
-the microphone the person agreed to isn't connected any more
+the microphone the person agreed to isn’t connected any more
 जिस माइक्रोफ़ोन की मंज़ूरी दी गई थी, वह अब जुड़ा नहीं है
 
 the microphone was disconnected
@@ -9742,7 +9796,7 @@ the microphone was disconnected
 the recorder stopped
 रिकॉर्डर रुक गया
 
-the sound server can't be asked about the microphone
+the sound server can’t be asked about the microphone
 साउंड सर्वर से माइक्रोफ़ोन के बारे में पूछा नहीं जा सकता
 
 the sound server moved the recording to another microphone
@@ -9760,7 +9814,7 @@ the sound server could not confirm the microphone
 the sound server opened the microphone “{}”, not “{}”
 साउंड सर्वर ने “{}” माइक्रोफ़ोन खोला, जबकि “{}” चुना गया था
 
-the sound server didn't say which microphone it opened for “{}”
+the sound server didn’t say which microphone it opened for “{}”
 साउंड सर्वर ने नहीं बताया कि उसने “{}” के लिए कौन सा माइक्रोफ़ोन खोला
 
 the sound server stopped
@@ -9865,6 +9919,12 @@ These packages need something that can’t be found: {}. The rest can be updated
 
 Don’t Update
 अपडेट न करें
+
+Update once the running screens below are stopped.
+अपडेट से पहले नीचे दी गई चालू स्क्रीन रोकें।
+
+Update once they are stopped.
+इनके रुकने के बाद अपडेट करें।
 
 Update the Rest
 बाकी को अपडेट करें
@@ -10093,7 +10153,7 @@ The selected jobs had already ended.
 The job had already ended.
 जॉब पहले ही समाप्त हो चुका था।
 
-Job {} was cancelled
+Job {} was canceled
 जॉब {} रद्द हुआ
 
 Jobs
@@ -10276,6 +10336,9 @@ Keeps background work from slowing what you use.
 Keeps other apps’ passwords, unlocked as you log in.
 दूसरे ऐप के पासवर्ड रखता है, जो लॉगिन करते ही खुल जाते हैं।
 
+Keeps programs’ scratch files on disk where /tmp is in memory.
+अगर /tmp मेमोरी में है तो प्रोग्राम की अस्थायी फ़ाइलें डिस्क पर रखता है।
+
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 भारी सिंक्रोनस राइट या डिस्कार्ड से NVMe ड्राइव भर जाने पर रीड विलंब को सीमित रखता है, जबकि Linux का डिफ़ॉल्ट "none" सिर्फ़ बैकग्राउंड राइटबैक को नियंत्रित करता है (queue/scheduler)।
 
@@ -10387,10 +10450,10 @@ Keys and Typing
 Key’s PIN:
 कुंजी का PIN:
 
-Kilometres
+Kilometers
 किलोमीटर
 
-Kilometres an Hour
+Kilometers an Hour
 किलोमीटर प्रति घंटा
 
 Kind
@@ -10636,7 +10699,7 @@ other: {n} लेआउट। खोज में कम इस्तेमा�
 one: {} ने {n} जवाब भेजा
 other: {} ने {n} जवाब भेजे
 
-{} to {}
+Message from {} to {}
 {} से {} को
 
 {} wrote to {}: {}
@@ -10662,6 +10725,9 @@ other: {} ने {n} जवाब भेजे
 
 {}, can’t be changed
 {}, बदला नहीं जा सकता
+
+{}, {} after Rex restarts
+{}, Rex फिर शुरू होने पर {}
 
 {}: keyboards there use {} too.
 {} के कीबोर्ड भी {} इस्तेमाल करते हैं।
@@ -10692,6 +10758,9 @@ Olo अभी English (US) पर सेट है।
 
 Keep English (US)
 English (US) ही रखें
+
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
+{} की बैकअप सेवा Olo के पुराने संस्करण की है। यहाँ बैकअप सँभालने के लिए इसे अपडेट करें। मौजूदा सेटिंग और बैकअप सुरक्षित रहेंगे।
 
 {}’s replies show here.
 {} के जवाब यहाँ दिखते हैं।
@@ -10750,7 +10819,7 @@ Leave Rescue
 Leave it to Claude: nothing is answered; it waits for a person
 Claude पर छोड़ें: कोई जवाब नहीं दिया जाता; यह किसी व्यक्ति का इंतज़ार करता है
 
-Leave the DNS servers empty to use the network's. DNS servers set for every link (the DNS tab) take the place of these.
+Leave the DNS servers empty to use the network’s. DNS servers set for every link (the DNS tab) take the place of these.
 नेटवर्क के DNS सर्वर इस्तेमाल करने के लिए इसे खाली छोड़ें। DNS टैब में सभी कनेक्शन के लिए सर्वर दिए हों तो वे इनके बजाय इस्तेमाल होंगे।
 
 Leaving zombies
@@ -10852,11 +10921,17 @@ Let {} run containers
 Let {} use Token Manager?
 {} को Token Manager का उपयोग करने दें?
 
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
+Rex में ज़्यादा टैब, पैनल और सत्र रखने देता है। Rex की डिफ़ॉल्ट सीमा 64 टैब है।
+
 Lets a build’s many small writes reach the disk together.
 बिल्ड के कई छोटे लेखन कार्य एक साथ डिस्क तक पहुँचाता है।
 
 Lets agents there use your accounts, even with this computer off.
 यह कंप्यूटर बंद होने पर भी वहाँ के एजेंट आपके खाते इस्तेमाल कर सकते हैं।
+
+Lets builds and agents open many files and start many tasks at once.
+बिल्ड और एजेंट को एक साथ कई फ़ाइलें खोलने और कई काम शुरू करने देता है।
 
 Lets coding agents title their Terminal tab.
 कोडिंग एजेंट को अपने Terminal टैब का शीर्षक तय करने देता है।
@@ -10986,7 +11061,7 @@ Link’s rate
 Link…
 लिंक…
 
-Linux's scheduler as it comes (EEVDF): fair to every program, whatever it's doing. Olo's own threads someone waits on are realtime, above every program under either scheduler, and under builds and other heavy work the desktop stays quickest with this one.
+Linux’s scheduler as it comes (EEVDF): fair to every program, whatever it’s doing. Olo’s own threads someone waits on are realtime, above every program under either scheduler, and under builds and other heavy work the desktop stays quickest with this one.
 Linux का अपना शेड्यूलर (EEVDF) हर प्रोग्राम को निष्पक्ष समय देता है। दोनों शेड्यूलर में Olo के वे थ्रेड रीयल-टाइम प्राथमिकता पर चलते हैं जिनका कोई इंतज़ार कर रहा है। बिल्ड जैसे भारी काम के बीच डेस्कटॉप इस शेड्यूलर पर सबसे तेज़ रहता है।
 
 Linux’s own
@@ -11292,7 +11367,7 @@ Low Latency
 Lower background work
 पृष्ठभूमि के काम की प्राथमिकता घटाएँ
 
-Lower this computer's sound while you speak
+Lower this computer’s sound while you speak
 बोलते समय कंप्यूटर की आवाज़ घटाएँ
 
 Lower to nice
@@ -11655,10 +11730,10 @@ Message…
 Meter
 मीटर
 
-Metres
+Meters
 मीटर
 
-Metres a Second
+Meters a Second
 मीटर प्रति सेकंड
 
 Mice
@@ -11679,7 +11754,7 @@ Miles
 Miles an Hour
 मील प्रति घंटा
 
-Millimetres
+Millimeters
 मिलीमीटर
 
 Mini Icon View
@@ -11952,10 +12027,10 @@ Move all {} archived chats back to your chat list?
 Move both archived chats back to your chat list?
 दोनों संग्रहित चैट वापस चैट सूची में लाएँ?
 
-Move every tile's window back one
+Move every tile’s window back one
 हर विंडो को एक टाइल पीछे ले जाएँ
 
-Move every tile's window on one
+Move every tile’s window on one
 हर विंडो को एक टाइल आगे ले जाएँ
 
 Move the archived chat back to your chat list?
@@ -11967,16 +12042,16 @@ Move the pointer
 Move the pointer on a thread of its own
 पॉइंटर अलग थ्रेड पर चलाएँ
 
-Move the tile's edge down
+Move the tile’s edge down
 टाइल का किनारा नीचे ले जाएँ
 
-Move the tile's edge left
+Move the tile’s edge left
 टाइल का किनारा बाईं ओर ले जाएँ
 
-Move the tile's edge right
+Move the tile’s edge right
 टाइल का किनारा दाईं ओर ले जाएँ
 
-Move the tile's edge up
+Move the tile’s edge up
 टाइल का किनारा ऊपर ले जाएँ
 
 Move to Another Host…
@@ -12129,7 +12204,7 @@ Name, vault, username or address
 Name:
 नाम:
 
-Named, it's a heading: its name at the left, the line going on from it.
+Named, it’s a heading: its name at the left, the line going on from it.
 नाम देने पर यह शीर्षक बनता है: बाईं ओर नाम, उसके आगे रेखा।
 
 Names
@@ -12192,7 +12267,7 @@ Network
 Network name
 नेटवर्क नाम
 
-NetworkManager isn't running.
+NetworkManager isn’t running.
 NetworkManager नहीं चल रहा है।
 
 Never
@@ -12394,7 +12469,7 @@ New ones go in
 New ones go in:
 नए यहाँ जाएँगे:
 
-New shells can't start until it's running again.
+New shells can’t start until it’s running again.
 सेवा फिर चालू होने तक नए शेल शुरू नहीं हो सकते।
 
 New since you last looked
@@ -12478,10 +12553,10 @@ Next window above the tile
 Next window below the tile
 टाइल के नीचे अगली विंडो
 
-Next window to the tile's left
+Next window to the tile’s left
 टाइल के बाईं ओर अगली विंडो
 
-Next window to the tile's right
+Next window to the tile’s right
 टाइल के दाईं ओर अगली विंडो
 
 Next workspace
@@ -12871,6 +12946,47 @@ No power profiles daemon is running, so there's no power mode to follow.
 No precipitation in the next hour
 अगले घंटे में बारिश या बर्फ़ की संभावना नहीं
 
+Cloud ceiling
+बादलों की ऊपरी सीमा
+
+Now ({}): {}. {}.
+अभी ({}): {}। {}।
+
+{}: {}, {} to {}, precipitation {}
+{}: {}, {} से {} तक, वर्षण की संभावना {}
+
+Rain starting in about {n} minutes
+one: लगभग {n} मिनट में बारिश शुरू होगी
+other: लगभग {n} मिनट में बारिश शुरू होगी
+
+Rain stopping in about {n} minutes
+one: लगभग {n} मिनट में बारिश रुक जाएगी
+other: लगभग {n} मिनट में बारिश रुक जाएगी
+
+Snow starting in about {n} minutes
+one: लगभग {n} मिनट में बर्फ़बारी शुरू होगी
+other: लगभग {n} मिनट में बर्फ़बारी शुरू होगी
+
+Snow stopping in about {n} minutes
+one: लगभग {n} मिनट में बर्फ़बारी रुक जाएगी
+other: लगभग {n} मिनट में बर्फ़बारी रुक जाएगी
+
+Sleet starting in about {n} minutes
+one: लगभग {n} मिनट में बर्फ़-मिश्रित बारिश शुरू होगी
+other: लगभग {n} मिनट में बर्फ़-मिश्रित बारिश शुरू होगी
+
+Sleet stopping in about {n} minutes
+one: लगभग {n} मिनट में बर्फ़-मिश्रित बारिश रुक जाएगी
+other: लगभग {n} मिनट में बर्फ़-मिश्रित बारिश रुक जाएगी
+
+Freezing rain starting in about {n} minutes
+one: लगभग {n} मिनट में जमने वाली बारिश शुरू होगी
+other: लगभग {n} मिनट में जमने वाली बारिश शुरू होगी
+
+Freezing rain stopping in about {n} minutes
+one: लगभग {n} मिनट में जमने वाली बारिश रुक जाएगी
+other: लगभग {n} मिनट में जमने वाली बारिश रुक जाएगी
+
 No precipitation this hour
 इस घंटे बारिश या बर्फ़ नहीं
 
@@ -12943,6 +13059,9 @@ No, Exit
 No: it did no better ({}), so the weights before stay
 नहीं: सुधार नहीं हुआ ({}), इसलिए पुराने वज़न रखे गए
 
+Nobody can sign in through it until it is started again. Open sessions keep running.
+जब तक सर्वर फिर से शुरू नहीं होता, कोई भी इसके ज़रिए साइन इन नहीं कर पाएगा। खुले सत्र चलते रहेंगे।
+
 Nobody holds it.
 इसे किसी ने नहीं पकड़ा है।
 
@@ -12972,6 +13091,9 @@ Noise model:
 
 Noise model: {}
 शोर का मॉडल: {}
+
+Noise suppression is unavailable. The microphone still works.
+शोर कम करने की सुविधा उपलब्ध नहीं है। माइक्रोफ़ोन अब भी काम कर रहा है।
 
 None
 कुछ नहीं
@@ -13102,13 +13224,13 @@ GNOME कीरिंग से आयात नहीं हुआ (अलग �
 Not changed. {}
 नहीं बदला। {}
 
-Not changed: an administrator's password is needed.
+Not changed: an administrator’s password is needed.
 नहीं बदला: प्रशासक का पासवर्ड चाहिए।
 
-Not changed: changes as an administrator are made in the person's own session.
+Not changed: changes as an administrator are made in the person’s own session.
 नहीं बदला: प्रशासकीय बदलाव उपयोगकर्ता के अपने सत्र में किए जाते हैं।
 
-Not changed: the network's helper stopped.
+Not changed: the network’s helper stopped.
 नहीं बदला: नेटवर्क सहायक बंद हो गया।
 
 Not checked ({}).
@@ -13204,7 +13326,13 @@ Not pasted: it’s more than a terminal takes at once ({}).
 Not raised: no sudo here
 नहीं बढ़ाई गईं: यहाँ sudo नहीं है
 
-Not recognised. Try again
+Not reached over SSH
+SSH से कनेक्ट नहीं है
+
+Not read
+अभी नहीं पढ़ा
+
+Not recognized. Try again
 पहचान नहीं हुई। फिर कोशिश करें
 
 Software updates and Reload Olo need an Olo session.
@@ -13321,7 +13449,7 @@ Nothing can be installed on {} from here: it isn’t reached over SSH.
 Nothing can be removed from a read-only disk.
 केवल-पढ़ने वाली डिस्क से कुछ भी हटाया नहीं जा सकता।
 
-Nothing changed: Olo's own model is still in use.
+Nothing changed: Olo’s own model is still in use.
 कुछ नहीं बदला। Olo का अपना मॉडल अब भी चालू है।
 
 Nothing changed: Token Manager can’t read its record of your clients’ settings.
@@ -13690,7 +13818,7 @@ Olo Agent Armada on {} answers 2.5 seconds after it sees a box, with no countdow
 Olo Agent Armada on {} waits 20 seconds and has no limit: update it to choose these.
 {} पर Olo Agent Armada 20 सेकंड इंतज़ार करता है और इसकी कोई सीमा नहीं है: इन्हें चुनने के लिए उसे अपडेट करें।
 
-Olo Agent Armada's host daemon (olo-armadad) runs on Linux with systemd. Choose a Linux host over SSH or run on a Linux machine.
+Olo Agent Armada’s host daemon (olo-armadad) runs on Linux with systemd. Choose a Linux host over SSH or run on a Linux machine.
 Olo Agent Armada का होस्ट डेमन (olo-armadad) systemd वाले Linux पर चलता है। SSH से कोई Linux होस्ट चुनें या किसी Linux मशीन पर चलाएँ।
 
 Olo Desktop
@@ -13711,7 +13839,7 @@ Olo Doctor और सिस्टम अपडेट को सॉफ़्ट�
 Olo Doctor can set up the hardware power service.
 Olo Doctor हार्डवेयर पावर सेवा सेट कर सकता है।
 
-Olo Doctor couldn't set it.
+Olo Doctor couldn’t set it.
 Olo Doctor यह सेट नहीं कर सका।
 
 Olo Doctor found {} things to fix: {}, and more. Click to see them.
@@ -13758,6 +13886,9 @@ Olo Rex Client और वरीयताएँ अलग-अलग संस्�
 
 Olo Rex Client and Preferences are of different releases: open both again
 Olo Rex Client और वरीयताएँ अलग-अलग संस्करणों के हैं: दोनों को फिर से खोलें
+
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
+Olo Rex Client, SSH से root के रूप में सेटिंग बदलता है। Olo किसी और तरीके से {} से जुड़ता है।
 
 Olo Rex Client changes {} as {}:
 Olo Rex Client {1} के रूप में {0} बदलता है:
@@ -13960,10 +14091,10 @@ Olo {} होस्ट पर है
 Olo {} is there. {}
 Olo {} वहाँ है। {}
 
-Olo's Choice
+Olo’s Choice
 Olo की पसंद
 
-Olo's boot splash
+Olo’s boot splash
 Olo की बूट स्क्रीन
 
 Olo's display rule is out of date
@@ -13978,16 +14109,16 @@ Olo का इनपुट नियम पुराना है
 Olo's input rule isn't installed
 Olo का इनपुट नियम इंस्टॉल नहीं है
 
-Olo's login screen
+Olo’s login screen
 Olo की लॉगिन स्क्रीन
 
-Olo's own
+Olo’s own
 Olo का अपना
 
-Olo's own model is still in use.
+Olo’s own model is still in use.
 Olo का अपना मॉडल अब भी चालू है।
 
-Olo's own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)
+Olo’s own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)
 असली हाथों के {} स्पर्श से बना Olo का हथेली मॉडल। वरीयताएँ ▸ टचपैड और माउस ▸ स्पर्श में अपना मॉडल तैयार कर सकते हैं
 
 Olo's releases couldn't be listed: {}
@@ -14086,7 +14217,7 @@ On TV
 On This Computer
 इस कंप्यूटर पर
 
-On a PC keyboard, Alt is where a Mac's ⌘ is: swapped, the key beside the space bar is ⌘ (with the Mac profile) and the Windows key is Option. Each keyboard keeps its own setting, so an Apple keyboard plugged in stays as it is.
+On a PC keyboard, Alt is where a Mac’s ⌘ is: swapped, the key beside the space bar is ⌘ (with the Mac profile) and the Windows key is Option. Each keyboard keeps its own setting, so an Apple keyboard plugged in stays as it is.
 PC कीबोर्ड पर Alt उसी जगह है जहाँ Mac पर ⌘ है। कुंजियाँ बदलने पर Mac प्रोफ़ाइल में स्पेस के बगल की कुंजी ⌘ और Windows कुंजी Option बनती है। हर कीबोर्ड की अलग सेटिंग है, इसलिए साथ जुड़ा Apple कीबोर्ड पहले जैसा रहेगा।
 
 On a call
@@ -14191,7 +14322,7 @@ One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 उसी ऐप की समान शीर्षक और टेक्स्ट वाली सूचना, पुरानी सूचना की जगह लेगी अगर वह अभी दिख रही है या अपठित है।
 
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group’s color, Terminal’s {}.
 टैग, ग्राफ़, टैब समूह और Terminal के {} जैसे आइटम अलग पहचानने के रंगों में से एक।
 
 One of {}'s quotas
@@ -14296,6 +14427,60 @@ Open Notifications
 Open Olo Doctor
 Olo Doctor खोलें
 
+Olo Doctor found a critical problem
+Olo Doctor को एक गंभीर समस्या मिली
+
+Olo Doctor found {n} problems
+one: Olo Doctor को एक समस्या मिली
+other: Olo Doctor को {n} समस्याएँ मिलीं
+
+Olo has {n} suggestions
+one: Olo का एक सुझाव है
+other: Olo के {n} सुझाव हैं
+
+Show in Olo Doctor
+Olo Doctor में दिखाएँ
+
+Show in Logs
+Logs में दिखाएँ
+
+{} crashed
+{} अचानक बंद हो गया
+
+{n} crashes
+one: {n} क्रैश
+other: {n} क्रैश
+
+{} (in its {} thread)
+{} (इसके {} थ्रेड में)
+
+Olo’s window server
+Olo का विंडो सर्वर
+
+Olo’s session
+Olo का सत्र
+
+Terminal’s shells
+टर्मिनल के शेल
+
+Olo fixed Bluetooth
+Olo ने ब्लूटूथ ठीक कर दिया
+
+Olo fixed the Wi-Fi
+Olo ने वाई-फ़ाई ठीक कर दिया
+
+Bluetooth isn’t answering
+ब्लूटूथ जवाब नहीं दे रहा
+
+Wi-Fi couldn’t join
+वाई-फ़ाई से कनेक्ट नहीं हो सका
+
+Bluetooth’s hardware had stopped answering ({}). Olo started it again: devices connect again.
+ब्लूटूथ अडैप्टर ने जवाब देना बंद कर दिया था ({}). Olo ने इसे फिर से शुरू कर दिया। अब डिवाइस फिर से कनेक्ट हो सकते हैं।
+
+The Wi-Fi chip had stopped joining networks ({}). Olo started it again and joined {}.
+वाई-फ़ाई चिप नेटवर्क से कनेक्ट नहीं हो रही थी ({}). Olo ने इसे फिर से शुरू किया और “{}” से कनेक्ट किया।
+
 Open Olo Doctor…
 Olo Doctor खोलें…
 
@@ -14389,7 +14574,7 @@ Open in another app: press R
 Open it to see what it and this computer’s Rex server are.
 यह और इस कंप्यूटर का Rex सर्वर क्या हैं, यह देखने के लिए इसे खोलें।
 
-Open kache's Log
+Open kache’s Log
 kache का लॉग खोलें
 
 Open links on this computer
@@ -14587,7 +14772,7 @@ Overview
 Overview of every window
 सभी विंडो का अवलोकन
 
-Overview of the application's windows
+Overview of the application’s windows
 ऐप्लिकेशन की विंडो का अवलोकन
 
 Overwrite the old data with zeros (slow)
@@ -14641,13 +14826,13 @@ Paired with {}.
 Pairing
 पेयरिंग
 
-Pairing didn't work.
+Pairing didn’t work.
 पेयरिंग नहीं हो सकी।
 
 Pairing didn’t finish. Try again, with the phone unlocked on its Bluetooth settings.
 पेयरिंग पूरी नहीं हुई। फ़ोन को अनलॉक करके उसकी Bluetooth सेटिंग खोलें और फिर कोशिश करें।
 
-Pairing with {} didn't work: {}.
+Pairing with {} didn’t work: {}.
 {} से पेयर नहीं हो सका: {}।
 
 Pairing…
@@ -14667,6 +14852,42 @@ Palms and Hovering Fingers
 
 Palms caught
 पहचानी गई हथेलियाँ
+
+Home in the Disk Usage chart
+होम
+
+The new model
+नया मॉडल
+
+Olo’s own model
+Olo का मॉडल
+
+Size alone
+केवल आकार
+
+Starting kache…
+kache शुरू हो रहा है…
+
+Stopping kache…
+kache रुक रहा है…
+
+Restarting kache…
+kache फिर से शुरू हो रहा है…
+
+Cleaning up the store…
+स्टोरेज साफ़ हो रहा है…
+
+kache couldn’t start. Choose {} to see why.
+kache शुरू नहीं हो सका। कारण जानने के लिए {} चुनें।
+
+kache is running.
+kache चल रहा है।
+
+kache is stopped.
+kache बंद है।
+
+Saved (demo). Restart kache to use these settings.
+सेटिंग सहेजी गईं (डेमो)। इन्हें लागू करने के लिए kache को फिर से शुरू करें।
 
 Palms while typing
 टाइप करते समय हथेलियाँ
@@ -14692,7 +14913,7 @@ Paragraph
 Part of a package group
 पैकेज समूह का हिस्सा
 
-Part of an app's name
+Part of an app’s name
 ऐप के नाम का हिस्सा
 
 Partition
@@ -15147,7 +15368,7 @@ Play Sound Through It
 Play a sound when Olo starts
 Olo शुरू होने पर ध्वनि बजाएँ
 
-Play or pause the phone's music
+Play or pause the phone’s music
 फ़ोन का संगीत चलाएँ या रोकें
 
 Play sound through:
@@ -15678,6 +15899,9 @@ Raise Soft Limit to Hard
 Raise the limits on open files and file watches
 खुली फ़ाइलों और फ़ाइल निगरानी की सीमाएँ बढ़ाएँ
 
+Raises the kernel’s ceilings that file watchers and large programs hit.
+फ़ाइलों की निगरानी करने वाले और बड़े प्रोग्राम जिन कर्नेल सीमाओं तक पहुँचते हैं, उन्हें बढ़ाता है।
+
 Ran for
 चलने की अवधि
 
@@ -15714,6 +15938,9 @@ Read
 
 Read Quota Now
 अभी कोटा पढ़ें
+
+Read Settings
+सेटिंग पढ़ें
 
 Read and set the clipboard
 क्लिपबोर्ड पढ़ें और बदलें
@@ -15756,6 +15983,9 @@ Reading Project…
 
 Reading Your Password Store
 आपका पासवर्ड स्टोर पढ़ा जा रहा है
+
+Reading backup settings from {}…
+{} की बैकअप सेटिंग पढ़ी जा रही हैं…
 
 Reading battery…
 बैटरी की जानकारी पढ़ रहे हैं…
@@ -15916,7 +16146,7 @@ Record a few seconds as you talk on a call, with the room as it is; then hear an
 Record from:
 रिकॉर्ड करने का स्रोत:
 
-Record the Computer's Sound
+Record the Computer’s Sound
 कंप्यूटर की आवाज़ रिकॉर्ड करें
 
 Record the Microphone
@@ -15982,7 +16212,7 @@ Reference
 Reference:
 संदर्भ:
 
-Refining Olo's model on {} touches…
+Refining Olo’s model on {} touches…
 {} स्पर्श से Olo का मॉडल बेहतर बना रहे हैं…
 
 Refresh
@@ -16478,7 +16708,7 @@ Restart Now…
 Restart Recording
 रिकॉर्डिंग फिर शुरू करें
 
-Restart and Shut Down end every program and stop the system in order, as Deskbar's menu does; Immediately doesn't wait for that. Held long, most computers' own firmware cuts the power whatever is set here (often after 4 to 10 seconds).
+Restart and Shut Down end every program and stop the system in order, as Deskbar’s menu does; Immediately doesn’t wait for that. Held long, most computers' own firmware cuts the power whatever is set here (often after 4 to 10 seconds).
 “रीस्टार्ट” और “शट डाउन” Deskbar के मेनू की तरह हर प्रोग्राम बंद करके सिस्टम को क्रम से बंद करते हैं। “तुरंत” इसके लिए इंतज़ार नहीं करता। बटन देर तक दबाए रखने पर अधिकांश कंप्यूटर का फ़र्मवेयर यहाँ की सेटिंग की परवाह किए बिना बिजली काट देता है (आम तौर पर 4 से 10 सेकंड में)।
 
 Restart kache
@@ -16498,6 +16728,12 @@ Restart, Asking First
 
 Restarted Codex service (pid {}).
 Codex सेवा रीस्टार्ट हुई (pid {})।
+
+Restarting ends every tab’s program. To restart:
+सभी टैब के प्रोग्राम बंद होंगे। फिर शुरू करने के लिए चलाएँ
+
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
+फिर शुरू करने पर सभी टैब के प्रोग्राम बंद हो जाते हैं। फिर शुरू करने के लिए {} खोलें।
 
 Restarting or stopping it ends every session.
 इसे रीस्टार्ट करने या रोकने से सभी सत्र समाप्त हो जाते हैं।
@@ -16646,6 +16882,9 @@ Rex and Olo there:
 Rex isn’t installed
 Rex इंस्टॉल नहीं है
 
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
+Rex, root के रूप में {} की सेटिंग पढ़ता है। जब तक आप कोई कार्रवाई नहीं चुनते, कुछ नहीं बदलता।
+
 Rex server
 Rex सर्वर
 
@@ -16657,6 +16896,9 @@ Rex का इंस्टॉलर इसे ~/.local/bin में रखत�
 
 Rex’s own server. It can’t be disconnected or removed.
 Rex का अपना सर्वर। इसे डिस्कनेक्ट या हटाया नहीं जा सकता।
+
+Rex’s service changed after these limits were set. Apply them again.
+ये सीमाएँ तय होने के बाद Rex सेवा बदल गई है। इन्हें फिर लागू करें।
 
 Rich Text (RTF)…
 रिच टेक्स्ट (RTF)…
@@ -17449,6 +17691,9 @@ Server
 Server delivers at
 सर्वर की भेजने की दर
 
+Server window
+सर्वर विंडो
+
 Server:
 सर्वर:
 
@@ -17776,7 +18021,7 @@ Shares this computer's connection as a Wi-Fi network of its own; the adapter lea
 Sharing
 साझाकरण
 
-Sharing this computer's connection as “{}”.
+Sharing this computer’s connection as “{}”.
 इस कंप्यूटर का कनेक्शन “{}” नाम से साझा हो रहा है।
 
 Shell
@@ -18013,7 +18258,7 @@ Show typing immediately
 Show what a message says
 संदेश की सामग्री दिखाएँ
 
-Show what's used, not what's left
+Show what’s used, not what’s left
 इस्तेमाल हुई मात्रा दिखाएँ
 
 Show:
@@ -18268,7 +18513,7 @@ Slow
 Slower
 और धीमा
 
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 धीमा, ठंडा और शांत: प्रोसेसर बिजली बचाते हैं और फ़र्मवेयर पावर सीमा घटाता है। बैटरी सबसे देर तक चलती है।
 
 Slowest
@@ -18283,7 +18528,7 @@ Small
 Small Month
 छोटा कैलेंडर
 
-Small: one line. Medium and Large: all it shows, Large's sky bigger.
+Small: one line. Medium and Large: all it shows, Large’s sky bigger.
 छोटे आकार में एक पंक्ति। मध्यम और बड़े में पूरी जानकारी; बड़े में आसमान की तस्वीर भी बड़ी है।
 
 Smaller
@@ -18352,7 +18597,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 कुछ जुड़े खातों को Google Drive की अनुमति नहीं मिली। उनमें फिर लॉगिन करके अनुमति दें।
 
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 कुछ फ़ाइलों पर SELinux के लिए लेबल नहीं लग सका: {}
 
 Some items are left out…
@@ -18382,7 +18627,7 @@ Some waiting
 Sonnet 5.5
 Sonnet 5.5
 
-Sorry, that didn't work. Please try again.
+Sorry, that didn’t work. Please try again.
 काम नहीं हुआ। फिर कोशिश करें।
 
 Sort By
@@ -18811,20 +19056,39 @@ Stop “{}” updating itself?
 Stop the login server
 लॉगिन सर्वर रोकें
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-“{}”{} रोकें? एजेंट के प्रोग्राम बंद हो जाएँगे और सहेजा न गया काम खो जाएगा। स्क्रीन शुरू करें से यह अपने इतिहास के साथ फिर खुलेगी।
-
 Stop the screen {}?
 क्या स्क्रीन {} रोकें?
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 एजेंट के प्रोग्राम बंद हो जाएँगे और सहेजा न गया काम खो जाएगा। “स्क्रीन शुरू करें” से स्क्रीन अपने इतिहास के साथ फिर खुलेगी।
 
+Stop {n} screens?
+one: क्या {n} स्क्रीन रोकें?
+other: क्या {n} स्क्रीन रोकें?
+
 The agent list is out of date.
 एजेंट सूची पुरानी है।
 
 The agent list is unavailable.
 एजेंट सूची उपलब्ध नहीं है।
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+एजेंटों के प्रोग्राम बंद हो जाएँगे और सहेजा न गया काम खो जाएगा। “स्क्रीन शुरू करें” से हर स्क्रीन अपने इतिहास के साथ फिर खुलेगी।
+
+{} will keep running because its history can’t be read.
+{} चलती रहेगी क्योंकि इसका इतिहास पढ़ा नहीं जा सका।
+
+{} and {} will keep running because their histories can’t be read.
+{} और {} चलती रहेंगी क्योंकि इनका इतिहास पढ़ा नहीं जा सका।
+
+{} and {} more will keep running because their histories can’t be read.
+{} और {} अन्य स्क्रीन चलती रहेंगी क्योंकि इनका इतिहास पढ़ा नहीं जा सका।
+
+{} will keep running because its session start time is unknown.
+{} चलती रहेगी क्योंकि इसके सत्र के शुरू होने का समय पता नहीं है।
+
+{} will keep running because their session start times are unknown.
+{} चलती रहेंगी क्योंकि इनके सत्रों के शुरू होने का समय पता नहीं है।
 
 Stopped
 रुका हुआ
@@ -18849,6 +19113,9 @@ Stopped part way, {}
 
 Stopped the screen {}.
 स्क्रीन {} रोक दी गई।
+
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
+Rex, एजेंट, सेवाएँ, टाइमर और crontab भी रुक जाते हैं। SSH चालू रहता है।
 
 Stopped {n} screens.
 one: {n} स्क्रीन रोकी गई।
@@ -19145,7 +19412,7 @@ TCP’s own, idle
 TCP’s round trip
 TCP का आवागमन समय
 
-TLS couldn't be set up: {}
+TLS couldn’t be set up: {}
 TLS कनेक्शन नहीं बना: {}
 
 TLS opened in
@@ -19313,7 +19580,7 @@ Tell me of:
 Tell me when an agent whose pane isn’t in front:
 मुझे बताएँ जब कोई एजेंट जिसका पैनल सामने नहीं है:
 
-Tell me when it runs out, and when it's back
+Tell me when it runs out, and when it’s back
 कोटा खत्म होने और फिर मिलने पर बताएँ
 
 Tell palms apart with a palm model
@@ -19361,7 +19628,7 @@ Terminal जिस सेटिंग फ़ाइल को पढ़ नही
 Terminal shows each tab’s pull request on GitHub and whether its checks pass.
 Terminal हर टैब का GitHub पुल अनुरोध और उसकी जाँच का नतीजा दिखाता है।
 
-Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
+Terminal’s shells here belong to this screen and end with it: open the person’s own Terminal for work to keep
 यहाँ के शेल इस स्क्रीन के साथ बंद होते हैं। काम जारी रखना हो तो अपने सत्र का Terminal खोलें
 
 Terminals on the shared server run as rex, which the package makes without one.
@@ -19433,10 +19700,10 @@ That is the official Olo repository.
 That isn't a telephone number or an address.
 यह फ़ोन नंबर या पता नहीं है।
 
-That isn't a value.
+That isn’t a value.
 यह मान सही नहीं है।
 
-That isn't one of the repository's worktrees.
+That isn’t one of the repository’s worktrees.
 यह इस रिपॉज़िटरी की वर्कट्री नहीं है।
 
 That isn’t an SSH address: ssh://you@host
@@ -19469,10 +19736,10 @@ Passwords में यह गोपनीय मान खाली है।
 That tab connects the account to Mail and Calendar with its own sign-in.
 वह टैब खाते को अपने साइन-इन से Mail और Calendar से जोड़ता है।
 
-That's all of them. Press {} to learn your hands.
+That’s all of them. Press {} to learn your hands.
 सभी स्पर्श दर्ज हो गए। आपके हाथ पहचानने का प्रशिक्षण शुरू करने के लिए {} दबाएँ।
 
-That's all this step needs.
+That’s all this step needs.
 इस चरण के लिए इतना काफ़ी है।
 
 That’s too big to be a .repo file.
@@ -19487,16 +19754,16 @@ API ID एक संख्या है।
 The API hash is 32 letters and digits (0–9, a–f).
 API हैश में 32 अंक और अक्षर होते हैं (0–9, a–f)।
 
-The AirPods service isn't running.
+The AirPods service isn’t running.
 AirPods सेवा नहीं चल रही।
 
-The Bluetooth service (bluetoothd) isn't running.
+The Bluetooth service (bluetoothd) isn’t running.
 Bluetooth सेवा (bluetoothd) नहीं चल रही है।
 
 The CLI’s default
 CLI का डिफ़ॉल्ट
 
-The CPU doesn't offer “{}”.
+The CPU doesn’t offer “{}”.
 CPU में “{}” विकल्प नहीं है।
 
 The DiskBackup service isn’t running
@@ -19586,7 +19853,7 @@ Token Manager के खाते नहीं ले जाए जा सके
 Token Manager’s service couldn’t be started there: {}
 वहाँ Token Manager की सेवा शुरू नहीं हो सकी: {}
 
-The VPN couldn't be saved.
+The VPN couldn’t be saved.
 VPN सहेज नहीं सके।
 
 The Vault Is Empty
@@ -19662,6 +19929,9 @@ The backup goes on by itself once it’s back, from where it got to.
 The backup is damaged.
 बैकअप क्षतिग्रस्त है।
 
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
+{} पर बैकअप सेवा नहीं चल रही। तय समय पर बैकअप फिर शुरू करने और यहाँ सेटिंग सँभालने के लिए सेवा शुरू करें।
+
 The backup {} didn’t finish: {}
 बैकअप {} पूरा नहीं हुआ: {}
 
@@ -19698,7 +19968,7 @@ The charge limit is no longer available.
 The clipboard holds no file or picture to attach.
 क्लिपबोर्ड में संलग्न करने के लिए कोई फ़ाइल या चित्र नहीं है।
 
-The clock service (systemd-timedated) isn't answering.
+The clock service (systemd-timedated) isn’t answering.
 घड़ी की सेवा (systemd-timedated) जवाब नहीं दे रही।
 
 The code from {}, at {}.
@@ -19737,7 +20007,7 @@ The daemon refused.
 The day before, at {}
 एक दिन पहले, {}
 
-The day's hit rate, the pool's slots in use, and the last hours' builds and hits.
+The day’s hit rate, the pool’s slots in use, and the last hours' builds and hits.
 आज की कैश हिट दर, पूल के इस्तेमाल में स्लॉट और पिछले घंटों के बिल्ड व हिट।
 
 The default words, under a line that names no one.
@@ -19749,13 +20019,13 @@ The destination changed during the upload. Check these names on the host: {}.
 The destination folder changed. Open it and start the upload again.
 गंतव्य फ़ोल्डर बदल गया। उसे खोलकर अपलोड फिर शुरू करें।
 
-The device couldn't be disconnected.
+The device couldn’t be disconnected.
 डिवाइस डिस्कनेक्ट नहीं हो सका।
 
-The device couldn't be removed.
+The device couldn’t be removed.
 डिवाइस हटाया नहीं जा सका।
 
-The device didn't connect.
+The device didn’t connect.
 डिवाइस नहीं जुड़ा।
 
 The disk is full.
@@ -19764,7 +20034,7 @@ The disk is full.
 The displays turn off after {}, before the screen saver can lock the screen.
 डिस्प्ले {} बाद बंद हो जाते हैं, इससे पहले कि स्क्रीनसेवर स्क्रीन लॉक कर सके।
 
-The displays' settings are Olo's own again, from when you leave Rescue.
+The displays’ settings are Olo’s own again, from when you leave Rescue.
 बचाव मोड छोड़ने पर डिस्प्ले फिर Olo की सेटिंग इस्तेमाल करेंगे।
 
 The export failed: {}
@@ -19917,10 +20187,10 @@ The icons {} is drawn with, everywhere.
 The infrared camera couldn’t be opened (its shutter, or another program).
 इन्फ़्रारेड कैमरा नहीं खुला। शटर जाँचें या देखें कि कोई दूसरा प्रोग्राम इसे इस्तेमाल तो नहीं कर रहा।
 
-The journal couldn't be read: {}
+The journal couldn’t be read: {}
 जर्नल नहीं पढ़ सके: {}
 
-The kernel's own (recommended)
+The kernel’s own (recommended)
 कर्नेल का अपना (सुझाया गया)
 
 The key couldn’t be kept ({}).
@@ -19950,7 +20220,7 @@ The key stopped waiting with no touch, and is blinking again: touch {} now.
 The key this app signs in to the host with isn’t one OpenSSH public key (ed25519, RSA, ECDSA or a security key’s) on one line, so Set Up writes nothing of it. Choose such a key for this host, then try again.
 यह ऐप जिस कुंजी से होस्ट में साइन इन करता है, वह एक पंक्ति में एक OpenSSH सार्वजनिक कुंजी (ed25519, RSA, ECDSA या किसी सुरक्षा कुंजी की) नहीं है, इसलिए सेट अप उसका कुछ भी नहीं लिखता। इस होस्ट के लिए ऐसी कुंजी चुनें, फिर दोबारा कोशिश करें।
 
-The key to DiskBackup's backups: without it they can't be read. DiskBackup keeps a copy in this computer's keyring; on another computer, it reads it from here.
+The key to DiskBackup’s backups: without it they can’t be read. DiskBackup keeps a copy in this computer’s keyring; on another computer, it reads it from here.
 यह DiskBackup के बैकअप की कुंजी है। इसके बिना उन्हें पढ़ नहीं सकते। DiskBackup इस कंप्यूटर की कीरिंग में इसकी प्रति रखता है; दूसरे कंप्यूटर पर इसे यहाँ से पढ़ता है।
 
 The key was removed: a touch of it no longer stands for your password.
@@ -19998,7 +20268,7 @@ The list changed. Open the menu again.
 The list of Google accounts couldn’t be saved ({}).
 Google खातों की सूची सहेज नहीं सके ({})।
 
-The log can't be opened: {}
+The log can’t be opened: {}
 लॉग नहीं खोल सके: {}
 
 The log stopped coming: {}
@@ -20019,7 +20289,7 @@ The login server takes its place.
 The look of every icon, window and control, in every app, and a wallpaper to match.
 सभी ऐप के आइकन, विंडो और कंट्रोल का रूप, और उनसे मेल खाता वॉलपेपर।
 
-The look's own
+The look’s own
 इसी रूप का अपना
 
 The loss is a number, in percent.
@@ -20049,7 +20319,7 @@ The microphone can’t be recorded ({}).
 The model
 मॉडल
 
-The model wasn't good enough to keep
+The model wasn’t good enough to keep
 मॉडल का नतीजा अच्छा नहीं था, इसलिए उसे नहीं रखा गया
 
 The module
@@ -20067,16 +20337,16 @@ The move didn’t finish, and {} is stopped
 The move was given up
 ले जाना छोड़ दिया गया
 
-The network couldn't be asked for receivers.
+The network couldn’t be asked for receivers.
 नेटवर्क पर रिसीवर नहीं खोज सके।
 
-The network couldn't be forgotten.
+The network couldn’t be forgotten.
 नेटवर्क भुलाया नहीं जा सका।
 
-The network couldn't be joined.
+The network couldn’t be joined.
 नेटवर्क से जुड़ नहीं सके।
 
-The network couldn't be left.
+The network couldn’t be left.
 नेटवर्क से डिस्कनेक्ट नहीं हो सके।
 
 The network failed.
@@ -20314,7 +20584,7 @@ The sign-in was made, but {} didn’t confirm it has it ({}). If its account sti
 The sign-in wasn’t finished
 लॉगिन पूरा नहीं हुआ
 
-The sky and temperature now, and what's coming.
+The sky and temperature now, and what’s coming.
 अभी का मौसम और तापमान, और आगे का पूर्वानुमान।
 
 The sound stopped reaching the video: {}
@@ -20353,7 +20623,7 @@ The terminal didn’t open: {}
 The terminal you typed in had ended, so what you typed wasn’t sent to it.
 जिस टर्मिनल में आपने टाइप किया वह ख़त्म हो चुका था, इसलिए आपका टाइप किया उसे नहीं भेजा गया।
 
-The test didn't finish: {}.
+The test didn’t finish: {}.
 परीक्षण पूरा नहीं हुआ: {}।
 
 The time zone lookup answered {}.
@@ -20392,7 +20662,7 @@ The upload’s temporary file changed.
 The upload’s temporary folder changed.
 अपलोड का अस्थायी फ़ोल्डर बदल गया।
 
-The user session's systemd didn't answer.
+The user session’s systemd didn’t answer.
 उपयोगकर्ता सत्र के systemd ने जवाब नहीं दिया।
 
 The video couldn’t be made: {}
@@ -20404,7 +20674,7 @@ The video “{}” is saved.
 The voice message couldn’t be recorded ({}).
 वॉइस संदेश रिकॉर्ड नहीं हो सका ({})।
 
-The voice service isn't running.
+The voice service isn’t running.
 आवाज़ की सेवा नहीं चल रही।
 
 The window server didn’t give its settings.
@@ -20416,13 +20686,13 @@ The windows in rows of about square cells.
 The workspace each display shows stays open in every Deskbar; each other one is its heading, with an arrow that shows its applications and puts them away again.
 हर डिस्प्ले पर दिख रहा कार्यक्षेत्र सभी Deskbar में खुला रहता है। बाकी के शीर्षक दिखते हैं; उनके तीर से ऐप दिखा या छिपा सकते हैं।
 
-The {} couldn't be changed.
+The {} couldn’t be changed.
 {} बदला नहीं जा सका।
 
 The {} is a whole number.
 {} पूर्णांक होना चाहिए।
 
-The {} wasn't changed: an administrator's password is needed.
+The {} wasn’t changed: an administrator’s password is needed.
 {} नहीं बदला: प्रशासक का पासवर्ड चाहिए।
 
 Their new windows open there, on the display they open on. Uncheck an app to open its windows where you are again.
@@ -20479,13 +20749,13 @@ There isn’t enough free disk space for the update. Clean the package cache (Ma
 There isn’t room for them on {}. Choose a shorter time, or make room there.
 {} पर उनके लिए पर्याप्त जगह नहीं है। कम अवधि चुनें या वहाँ जगह बनाएँ।
 
-There's no Bluetooth adapter.
+There’s no Bluetooth adapter.
 कोई Bluetooth अडैप्टर नहीं है।
 
 There's no Ethernet adapter. A USB or Thunderbolt one shows here once it's plugged in.
 ईथरनेट अडैप्टर नहीं है। USB या Thunderbolt अडैप्टर जोड़ते ही यहाँ दिखेगा।
 
-There's no Wi-Fi adapter.
+There’s no Wi-Fi adapter.
 Wi-Fi अडैप्टर नहीं है।
 
 There: {} <{}>  ·  Here: {} <{}>
@@ -20575,7 +20845,7 @@ This Computer Is Already Set Up
 This Computer Is Ready
 यह कंप्यूटर तैयार है
 
-This Computer's Microphones
+This Computer’s Microphones
 इस कंप्यूटर के माइक्रोफ़ोन
 
 This Computer’s
@@ -20662,7 +20932,7 @@ This computer runs Fedora {}.
 This computer uses Fedora's FUTURE crypto policy, which enforces OpenSSL @SECLEVEL=3 (3072-bit RSA minimum) and breaks everyday sites and tools that still serve 2048-bit TLS certificates (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
 यह कंप्यूटर Fedora की FUTURE क्रिप्टो नीति इस्तेमाल करता है। यह OpenSSL @SECLEVEL=3 (कम से कम 3072-बिट RSA) अनिवार्य करती है, इसलिए 2048-बिट TLS प्रमाणपत्र वाली रोज़मर्रा की साइटें और टूल काम नहीं करते (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git)।
 
-This computer's sensor sees when someone is in front of it.
+This computer’s sensor sees when someone is in front of it.
 कंप्यूटर का सेंसर पहचानता है कि कोई इसके सामने है या नहीं।
 
 This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
@@ -20691,6 +20961,9 @@ This conversation belongs to {}. {} cannot resume it.
 
 This display reports no modes.
 डिस्प्ले ने कोई मोड नहीं बताया।
+
+This ends every session on the shared server, and every program running in them.
+साझा सर्वर के सभी सत्र और उनमें चल रहे सभी प्रोग्राम बंद हो जाएँगे।
 
 This event
 यह कार्यक्रम
@@ -20871,7 +21144,7 @@ This is your own account: systemd writes one link in it, {}/.config/systemd/user
 This isn’t an Olo backup.
 यह Olo का बैकअप नहीं है।
 
-This isn't the session at the computer, so the computer isn't restarted.
+This isn’t the session at the computer, so the computer isn’t restarted.
 यह कंप्यूटर का स्थानीय सत्र नहीं है, इसलिए कंप्यूटर रीस्टार्ट नहीं हुआ।
 
 This isn’t a repository’s address (git@host:owner/name.git, or https://…).
@@ -20953,10 +21226,10 @@ This step is done
 This step’s input would be sudo’s, which asks for a password here.
 इस चरण का इनपुट sudo का होगा, जो यहाँ पासवर्ड माँगता है।
 
-This touchpad doesn't report pressure, so it is left to libinput.
+This touchpad doesn’t report pressure, so it is left to libinput.
 यह टचपैड दबाव नहीं बताता, इसलिए इसे libinput पर छोड़ा गया है।
 
-This touchpad uses libinput's palm rejection.
+This touchpad uses libinput’s palm rejection.
 इस टचपैड पर हथेली के स्पर्श को libinput रोकता है।
 
 This upload exceeds 16 TiB. Upload the files in smaller groups.
@@ -21130,6 +21403,9 @@ To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 प्रोजेक्ट के किसी एजेंट को देखने के लिए Olo Agent Armada में एजेंट स्क्रीन खोलें.
 
+To watch this screen live on “{}”, choose {}.
+“{}” पर इस स्क्रीन को लाइव देखने के लिए “{}” चुनें।
+
 To {}
 {} को
 
@@ -21232,6 +21508,306 @@ Token Manager “{}” पर {} खातों के साथ चल रह�
 Token Manager is running on “{}”. Click to open it.
 Token Manager “{}” पर चल रहा है। खोलने के लिए क्लिक करें।
 
+That account left Token Manager while its sign-in was read.
+लॉगिन की जानकारी पढ़ते समय खाता Token Manager से हटा दिया गया।
+
+That account isn’t in Token Manager any more.
+यह खाता अब Token Manager में नहीं है।
+
+The sign-in couldn’t be imported.
+लॉगिन की जानकारी आयात नहीं हो सकी।
+
+The keyring is locked. Nothing was imported.
+कीरिंग लॉक है। कुछ आयात नहीं हुआ।
+
+An API key can’t be imported as a subscription.
+API कुंजी को सदस्यता के रूप में आयात नहीं कर सकते।
+
+The sign-in timed out. Nothing was imported.
+लॉगिन का समय समाप्त हुआ। कुछ आयात नहीं हुआ।
+
+The sign-in ended. Nothing was imported.
+लॉगिन समाप्त हुआ। कुछ आयात नहीं हुआ।
+
+There’s no sign-in there: sign in first.
+वहाँ लॉगिन की जानकारी नहीं है। पहले लॉगिन करें।
+
+Claude Code is signed in with an API key, not a subscription.
+Claude Code में सदस्यता की जगह API कुंजी से लॉगिन हुआ है।
+
+Codex is signed in with an API key, not ChatGPT.
+Codex में ChatGPT की जगह API कुंजी से लॉगिन हुआ है।
+
+{} isn’t a sign-in this version understands.
+यह संस्करण {} में दी गई लॉगिन जानकारी नहीं पहचानता।
+
+{} is too big to be a sign-in.
+{} लॉगिन की फ़ाइल के लिए बहुत बड़ी है।
+
+{} isn’t a file.
+{} कोई फ़ाइल नहीं है।
+
+Token Manager doesn’t serve {}.
+Token Manager में {} की सुविधा नहीं है।
+
+A newer sign-in for that account was taken meanwhile.
+इस बीच उस खाते की नई लॉगिन जानकारी आयात हो गई।
+
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+{} को पढ़ लिया गया, लेकिन अभी सहेज नहीं सके ({})। अपने आप फिर कोशिश होगी।
+
+An account needs a name.
+खाते को एक नाम दें।
+
+It’s answering a request now; pause it and try again when that’s done.
+खाता अभी एक अनुरोध का जवाब दे रहा है। खाते को रोकें और अनुरोध पूरा होने के बाद फिर कोशिश करें।
+
+Token Manager’s accounts aren’t open yet.
+Token Manager ने अभी खाते नहीं खोले हैं।
+
+Token Manager’s accounts aren’t open.
+Token Manager के खाते खुले नहीं हैं।
+
+Token Manager’s gateway isn’t running yet.
+Token Manager का गेटवे अभी चालू नहीं हुआ है।
+
+Token Manager’s saver has stopped.
+Token Manager की सहेजने वाली सेवा बंद हो गई है।
+
+Saving Token Manager’s accounts is taking longer than it should.
+Token Manager के खाते सहेजने में उम्मीद से ज़्यादा समय लग रहा है।
+
+Couldn’t acquire the shared pool store lock.
+साझा पूल के संग्रह पर लॉक नहीं लग सका।
+
+This copy of Token Manager has handed over.
+Token Manager की इस प्रति ने काम दूसरी प्रति को सौंप दिया है।
+
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Manager ने बैकअप से खाते बहाल करके फिर खोले हैं।
+
+Token Manager’s folder can’t be read: {}
+Token Manager का फ़ोल्डर पढ़ नहीं सकते ({})।
+
+Couldn’t read Token Manager’s accounts: {}
+Token Manager के खाते पढ़ नहीं सके ({})।
+
+Couldn’t save Token Manager’s accounts: {}
+Token Manager के खाते सहेज नहीं सके ({})।
+
+Couldn’t sync Token Manager’s folder: {}
+Token Manager का फ़ोल्डर सिंक नहीं हो सका ({})।
+
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+लॉगिन कीरिंग में Token Manager की कुंजी नहीं है। इसलिए खाते नहीं खोल सकते।
+
+Token Manager’s key is damaged.
+Token Manager की कुंजी खराब है।
+
+Token Manager’s file is damaged.
+Token Manager की फ़ाइल खराब है।
+
+Token Manager’s file can’t be opened with its key.
+Token Manager की कुंजी से इसकी फ़ाइल नहीं खुलती।
+
+No such account.
+ऐसा कोई खाता नहीं है।
+
+Its sign-in isn’t saved yet.
+इसकी लॉगिन जानकारी अभी नहीं सहेजी गई है।
+
+Its sign-in is kept on {}’s Token Manager.
+इसकी लॉगिन जानकारी {} के Token Manager में सहेजी गई है।
+
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+{} का Token Manager इसकी लॉगिन जानकारी रखता है और रीसेट क्रेडिट इस्तेमाल करता है।
+
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+{} इस खाते के रीसेट क्रेडिट इस्तेमाल करता है और इसकी लॉगिन जानकारी रखता है।
+
+A previous reset claim still needs to be reconciled.
+पिछले रीसेट अनुरोध के नतीजे की जाँच बाकी है।
+
+This account is unavailable.
+यह खाता उपलब्ध नहीं है।
+
+No reset credit to use for it now.
+इस खाते के लिए अभी कोई रीसेट क्रेडिट उपलब्ध नहीं है।
+
+It was signed in as another account as its reset was claimed.
+रीसेट का अनुरोध करते समय किसी दूसरे खाते से लॉगिन हुआ।
+
+This account's Claude organization isn't known: sign in again.
+इस खाते का Claude संगठन पता नहीं है। फिर लॉगिन करें।
+
+The claim is taking longer than it should; look again in a minute.
+अनुरोध पूरा होने में उम्मीद से ज़्यादा समय लग रहा है। एक मिनट बाद फिर देखें।
+
+Token Manager couldn’t keep the claim before making it: {}
+Token Manager अनुरोध भेजने से पहले उसे सहेज नहीं सका ({})।
+
+One of those accounts isn’t in Token Manager any more.
+इनमें से एक खाता अब Token Manager में नहीं है।
+
+One of those accounts left Token Manager meanwhile.
+इस बीच इनमें से एक खाता Token Manager से हटा दिया गया।
+
+{}’s sign-in is kept on {}.
+{} की लॉगिन जानकारी {} पर रखी गई है।
+
+{} is signed out here: sign in to it first.
+यहाँ {} से लॉगआउट हो चुका है। पहले इस खाते में लॉगिन करें।
+
+A reset credit is being claimed for {}. Try again in a minute.
+{} के लिए रीसेट क्रेडिट इस्तेमाल हो रहा है। एक मिनट बाद फिर कोशिश करें।
+
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+यहाँ {} की लॉगिन जानकारी अभी तक नहीं सहेजी गई है। थोड़ी देर बाद फिर कोशिश करें।
+
+{} has no sign-in here that another pool could keep.
+यहाँ {} की ऐसी कोई लॉगिन जानकारी नहीं है जिसे दूसरा पूल सहेज सके।
+
+That they were given couldn’t be saved here ({}), so nothing was given.
+यहाँ हस्तांतरण का रिकॉर्ड नहीं सहेज सके ({})। कोई खाता नहीं दिया गया।
+
+This Token Manager doesn’t serve {}.
+यह Token Manager {} का समर्थन नहीं करता।
+
+{} came with no sign-in.
+{} के साथ लॉगिन की जानकारी नहीं मिली।
+
+They couldn’t be saved here ({}), so nothing was taken.
+यहाँ खाते नहीं सहेज सके ({})। कोई खाता नहीं लिया गया।
+
+Token Manager didn’t answer in time; nothing was given.
+Token Manager ने समय पर जवाब नहीं दिया। कोई खाता नहीं दिया गया।
+
+Another sign-in to {} began on this computer, and took this one’s place.
+इस कंप्यूटर पर {} में नया लॉगिन शुरू हुआ और उसने इस लॉगिन की जगह ले ली।
+
+The sign-in timed out: nothing came back from the browser.
+ब्राउज़र से जवाब नहीं आया और लॉगिन का समय समाप्त हो गया।
+
+The sign-in to {} was declined in the browser.
+ब्राउज़र में {} का लॉगिन अस्वीकार हुआ।
+
+{}’s sign-in page said: {}
+{} के लॉगिन पेज पर यह संदेश मिला “{}”।
+
+The sign-in page couldn’t be opened in your browser: {}
+आपके ब्राउज़र में लॉगिन पेज नहीं खोल सके ({})।
+
+{}’s sign-in came back with no token.
+{} में लॉगिन करने पर टोकन नहीं मिला।
+
+{}’s sign-in came back with nothing to renew it by.
+{} में लॉगिन करने पर नवीनीकरण का टोकन नहीं मिला।
+
+Paste the authorization code or callback URL first.
+पहले प्राधिकरण कोड या कॉलबैक URL चिपकाएँ।
+
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+यह कॉलबैक URL किसी दूसरे लॉगिन लिंक से मिला है। ऊपर का लिंक कॉपी करें और उसी से लॉगिन करें।
+
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+इस URL में प्राधिकरण कोड नहीं मिला। ब्राउज़र से कॉलबैक का पूरा पता या सिर्फ़ कोड चिपकाएँ।
+
+That code is from a different sign-in link. Copy the link above and sign in from it.
+यह कोड किसी दूसरे लॉगिन लिंक से मिला है। ऊपर का लिंक कॉपी करें और उसी से लॉगिन करें।
+
+That doesn’t contain an authorization code before ‘#’.
+“#” से पहले प्राधिकरण कोड नहीं है।
+
+That doesn’t look like an authorization code or callback URL.
+यह प्राधिकरण कोड या कॉलबैक URL जैसा नहीं लगता।
+
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+{} में {} के रूप में लॉगिन हुआ है। Token Manager में यह {} है, {} ({}) नहीं। {} में {} के रूप में लॉगिन करें और “फिर लॉगिन करें” चुनें।
+
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+{} में {} के रूप में लॉगिन हुआ है, {} के रूप में नहीं। {} में {} के रूप में लॉगिन करें और {} के लिए “फिर लॉगिन करें” चुनें। या “खाता जोड़ें” चुनकर {} जोड़ें।
+
+The {} sign-in timed out.
+{} में लॉगिन का समय समाप्त हो गया।
+
+{} ended in Terminal before it was signed in.
+लॉगिन पूरा होने से पहले टर्मिनल में {} बंद हो गया।
+
+The sign-in’s folder is gone: sign in again.
+लॉगिन का फ़ोल्डर अब नहीं है। फिर लॉगिन करें।
+
+Token Manager couldn’t follow the {} sign-in.
+Token Manager, {} के लॉगिन की प्रगति नहीं देख सका।
+
+Token Manager couldn’t follow the sign-in: {}
+Token Manager लॉगिन की प्रगति नहीं देख सका ({})।
+
+Couldn’t wait for the sign-in: {}
+लॉगिन पूरा होने का इंतज़ार नहीं कर सके ({})।
+
+Couldn’t wait for the sign-in on this computer: {}
+इस कंप्यूटर पर लॉगिन पूरा होने का इंतज़ार नहीं कर सके ({})।
+
+Couldn’t finish the sign-in: {}
+लॉगिन पूरा नहीं कर सके ({})।
+
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+Codex को लॉगिन का जवाब इस कंप्यूटर के पोर्ट {} पर मिलता है। इस पोर्ट का इस्तेमाल कर रहा प्रोग्राम बंद करें और फिर लॉगिन करें। अक्सर टर्मिनल में कोई पिछला Codex लॉगिन जवाब का इंतज़ार कर रहा होता है।
+
+The sign-in was declined. Nothing was imported.
+लॉगिन अस्वीकार हुआ। कुछ आयात नहीं हुआ।
+
+Couldn’t read {}: {}
+{} पढ़ नहीं सके ({})।
+
+Sign In to {} Again
+{} में फिर लॉगिन करें
+
+Sign In to {} with Link
+लिंक से {} में लॉगिन करें
+
+Sign In to {} with Link…
+लिंक से {} में लॉगिन करें…
+
+Paste code (code#state) or callback URL
+कोड (code#state) या कॉलबैक URL चिपकाएँ
+
+Paste callback URL (http://127.0.0.1:1455/…) or code
+कॉलबैक URL (http://127.0.0.1:1455/…) या कोड चिपकाएँ
+
+Paste authorization code or callback URL
+प्राधिकरण कोड या कॉलबैक URL चिपकाएँ
+
+Authorization code
+प्राधिकरण कोड
+
+Signing In…
+लॉगिन हो रहा है…
+
+You can’t sign in with the sample accounts in this preview.
+इस पूर्वावलोकन के नमूना खातों से लॉगिन नहीं कर सकते।
+
+Sign in to {} on {}
+{} में लॉगिन करें (होस्ट {})
+
+Sign in to {}
+{} में लॉगिन करें
+
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+1. लॉगिन करने के लिए यह लिंक कॉपी करके किसी ब्राउज़र में खोलें। आप निजी विंडो या दूसरी प्रोफ़ाइल इस्तेमाल कर सकते हैं।
+
+2. After you sign in, paste the code shown in the browser.
+2. लॉगिन के बाद ब्राउज़र में दिखा कोड चिपकाएँ।
+
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. लॉगिन के बाद ब्राउज़र एक स्थानीय पता खोलेगा। पेज लोड नहीं होगा। पता बार से पूरा URL या उसमें दिया कोड चिपकाएँ।
+
+2. After you sign in, paste the authorization code or callback URL.
+2. लॉगिन के बाद प्राधिकरण कोड या कॉलबैक URL चिपकाएँ।
+
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
+लॉगआउट करने पर Token Manager बंद हो सकता है। इसे चालू रखने के लिए व्यवस्थापक से root के रूप में {} चलाने को कहें।
+
 Token Manager is stopping.
 Token Manager बंद हो रहा है।
 
@@ -21331,7 +21907,7 @@ Touch
 Touch ID
 Touch ID
 
-Touch ID isn't used here: its sensor works only with the Mac it's paired to, whose Secure Enclave alone can read what it senses. Use the computer's own fingerprint reader, or your password.
+Touch ID isn’t used here: its sensor works only with the Mac it’s paired to, whose Secure Enclave alone can read what it senses. Use the computer’s own fingerprint reader, or your password.
 यहाँ Touch ID इस्तेमाल नहीं हो सकता। इसका सेंसर सिर्फ़ उस Mac के साथ काम करता है जिससे यह पेयर है, और उस Mac का Secure Enclave ही इसका डेटा पढ़ सकता है। कंप्यूटर का अपना फ़िंगरप्रिंट रीडर या पासवर्ड इस्तेमाल करें।
 
 Touch ID, touch your security key, or enter your password
@@ -21361,7 +21937,7 @@ Tracker
 Tracker couldn’t show it: {}
 Tracker इसे नहीं दिखा सका: {}
 
-Tracker's Open With ▸ offers these for this kind, in this order.
+Tracker’s Open With ▸ offers these for this kind, in this order.
 इस प्रकार की फ़ाइल के लिए Tracker के “इससे खोलें” में ये ऐप इसी क्रम में दिखेंगे।
 
 Tracking speed
@@ -21385,10 +21961,10 @@ Train for Your Palm
 Train for Your Palm…
 अपनी हथेली के लिए प्रशिक्षण…
 
-Trained on {} of your touches ({} palms, {} fingers). It's kept with your settings (and in backups); Preferences ▸ Touchpad & Mouse ▸ Touch shows it, and can turn it off or forget it.
+Trained on {} of your touches ({} palms, {} fingers). It’s kept with your settings (and in backups); Preferences ▸ Touchpad & Mouse ▸ Touch shows it, and can turn it off or forget it.
 आपके {} स्पर्श ({} हथेलियाँ, {} उँगलियाँ) से प्रशिक्षण हुआ। मॉडल आपकी सेटिंग और बैकअप में रहेगा। वरीयताएँ ▸ टचपैड और माउस ▸ स्पर्श में इसे देखें, बंद करें या हटाएँ।
 
-Trained on {} of your touches, it did worse than Olo's untrained model on the {} kept back to test it, so it wasn't saved and nothing changed. Train again, resting your hands as you really do.
+Trained on {} of your touches, it did worse than Olo’s untrained model on the {} kept back to test it, so it wasn’t saved and nothing changed. Train again, resting your hands as you really do.
 आपके {0} स्पर्श से प्रशिक्षण हुआ, लेकिन परीक्षण के लिए रखे {1} स्पर्श पर यह Olo के मूल मॉडल से कम सटीक था। इसलिए इसे सहेजा नहीं गया और कुछ नहीं बदला। हाथ रोज़ की तरह टिकाकर फिर प्रशिक्षण दें।
 
 Transient {} capacity (retrying in {}s) — {}
@@ -21532,7 +22108,7 @@ Turn on remote access, then scan the code with Rex on your phone.
 Turn the display off after:
 डिस्प्ले बंद होने से पहले:
 
-Turn the tile's split
+Turn the tile’s split
 टाइल का विभाजन घुमाएँ
 
 Turn the touchpad off while a mouse is plugged in
@@ -21730,7 +22306,7 @@ Unarchive {} Chats
 Unavailable in this session. Olo Doctor sets this up; then log out and back in.
 इस सत्र में उपलब्ध नहीं। Olo Doctor इसे सेट अप करता है; फिर लॉग आउट करके दोबारा लॉग इन करें।
 
-Unavailable with this computer's power driver.
+Unavailable with this computer’s power driver.
 इस कंप्यूटर के पावर ड्राइवर पर उपलब्ध नहीं है।
 
 Under the Tray
@@ -21928,6 +22504,9 @@ Update Agent Screens (→ {})
 Update Agent Screens now?
 एजेंट स्क्रीन अभी अपडेट करें?
 
+Update All
+सभी अपडेट करें
+
 Update Interval
 अपडेट का अंतराल
 
@@ -22054,6 +22633,9 @@ Update available
 Update every:
 अपडेट का अंतराल:
 
+Update failed
+अपडेट नहीं हो सका
+
 Update failed: {} ({})
 अपडेट विफल: {} ({})
 
@@ -22113,6 +22695,9 @@ Updates Token Manager on this host to {} as {} using in-place handover so runnin
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 अपडेट डाउनलोड होने के बाद कंप्यूटर रीस्टार्ट होने पर इंस्टॉल होंगे।
+
+Updates automatically next time you connect.
+अगली बार कनेक्ट करने पर अपने आप अपडेट होगा।
 
 Update…
 अपडेट करें…
@@ -22515,6 +23100,9 @@ Your backups are encrypted before they leave {}. Their key is kept in Passwords 
 
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
 क्या {} को Google Drive ({}) से डिस्कनेक्ट करें? बैकअप रुक जाएँगे और {} से साइन इन की जानकारी हटा दी जाएगी। Drive में बैकअप बने रहेंगे। बैकअप जारी रखने या बहाल करने के लिए फिर से कनेक्ट करें।
+
+Backup service is installed on {}.
+{} पर बैकअप सेवा इंस्टॉल है।
 
 Backup service isn’t running
 बैकअप सेवा नहीं चल रही है
@@ -23032,31 +23620,31 @@ What you typed didn’t reach {}.
 What {} must not forget: given to it again each time it compacts its context, so it stays with it.
 जो {} को नहीं भूलना चाहिए: हर बार अपना संदर्भ संक्षिप्त करने पर उसे फिर से दिया जाता है, ताकि वह उसके पास बना रहे।
 
-What's checked off shows here, the newest first.
+What’s checked off shows here, the newest first.
 पूरे हुए कार्य यहाँ दिखते हैं। सबसे हाल में पूरा हुआ कार्य पहले दिखता है।
 
-What's due after today, the soonest first, each by its day.
+What’s due after today, the soonest first, each by its day.
 आज के बाद जिनकी अंतिम तारीख है, सबसे निकट वाला पहले, हर एक अपने दिन के साथ।
 
-What's due today, and anything overdue, shows here.
+What’s due today, and anything overdue, shows here.
 आज के कार्य और वे कार्य जिनकी समय सीमा बीत चुकी है, यहाँ दिखते हैं।
 
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What’s made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 sRGB में बनी सामग्री (लगभग सभी सामग्री) अपने असली रंगों में दिखेगी। विस्तृत रंग उन्हीं चीज़ों पर लागू होंगे जिनमें वे मौजूद हैं।
 
-What's next (or on now): when, what and where, and what comes after it.
+What’s next (or on now): when, what and where, and what comes after it.
 अभी या आगे होने वाले कार्यक्रम का समय, नाम, स्थान और उसके बाद का कार्यक्रम।
 
-What's on the Clipboard
+What’s on the Clipboard
 क्लिपबोर्ड की सामग्री
 
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What’s still to come today, in order, each in its calendar’s color; then the days after.
 आज के बाकी कार्यक्रम समय के क्रम में, हर एक अपने कैलेंडर के रंग में। फिर अगले दिनों के कार्यक्रम।
 
-What's unread and what waits in apps, as cards to work through.
+What’s unread and what waits in apps, as cards to work through.
 अपठित और ऐप में लंबित चीज़ें अलग-अलग कार्ड पर, ताकि एक-एक करके देख सकें।
 
-What's waiting (red)
+What’s waiting (red)
 लंबित (लाल)
 
 Whatever the model says: it adds palms, never takes these away.
@@ -23203,7 +23791,7 @@ Why misses missed
 Wi-Fi
 Wi-Fi
 
-Wi-Fi couldn't be turned on or off.
+Wi-Fi couldn’t be turned on or off.
 Wi-Fi चालू या बंद नहीं हो सका।
 
 Wi-Fi networks
@@ -23549,7 +24137,7 @@ You can keep using {} while your files are copied. Then it stops for good, after
 You chose {}
 आपने {} चुना
 
-You don't have permission to see inside this folder.
+You don’t have permission to see inside this folder.
 आपको इस फ़ोल्डर की सामग्री देखने की अनुमति नहीं है।
 
 You don’t have permission to read it in 1Password.
@@ -23618,7 +24206,7 @@ Your backups are encrypted before they leave this computer. Their key is kept in
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 आपका ब्राउज़र उस खाते से लॉगिन था। पहले वहाँ से लॉग आउट करें, या पेज खुलने पर खाते ▸ लॉगिन लिंक कॉपी करें चुनें और उसे निजी विंडो में चिपकाएँ।
 
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 चेहरा पहचाना नहीं गया। अपना पासवर्ड लिखें।
 
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
@@ -23669,7 +24257,7 @@ Your own skills are left alone. Delete them to have Olo’s at the next agent’
 Your own:
 अपना:
 
-Your palm model couldn't be saved
+Your palm model couldn’t be saved
 आपका हथेली मॉडल सहेजा नहीं जा सका
 
 Your palm model is ready: saving…
@@ -23813,7 +24401,7 @@ a backup
 a backup and the unfinished one
 एक बैकअप और अधूरा बैकअप
 
-a crate's misses together, the last 24 hours
+a crate’s misses together, the last 24 hours
 पिछले 24 घंटे के कैश मिस, क्रेट के अनुसार
 
 a day ago
@@ -23926,13 +24514,13 @@ answered by an allow rule
 answered by {}
 {} ने उत्तर दिया
 
-app_server's main thread: nice {}{}, {}
+app_server’s main thread: nice {}{}, {}
 app_server का मुख्य थ्रेड: nice {}{}, {}
 
 applied
 लागू
 
-as in 1Password's sidebar, or its UUID
+as in 1Password’s sidebar, or its UUID
 1Password की साइडबार वाला नाम या उसका UUID
 
 as it goes
@@ -23992,13 +24580,13 @@ bell rang
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
 brush {} GitHub पर उसके प्रोजेक्ट से डाउनलोड किया जाता है, Olo के जाने हुए बिल्ड से मिलाया जाता है, और खाते को देने से पहले आज़माया जाता है। आपके अपने खाते का शेल नहीं बदलता।
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
 brush आपके टाइप किए टेक्स्ट के आगे स्लेटी सुझाव दिखाता है। ये इसी कंप्यूटर पर आपकी कमांड से बने छोटे मॉडल से आते हैं। अभी आपका शेल {} है। Olo Doctor के सुझाव से इसे brush बना सकते हैं।
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
 brush में टाइप करने पर आगे स्लेटी सुझाव दिखते हैं। इसी कंप्यूटर पर आपकी कमांड से बना छोटा मॉडल टेक्स्ट, फ़ोल्डर, पिछली कमांड, समय और दिन ध्यान में रखता है और काम के साथ सीखता है।
 
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hints, from a tiny model of your own commands
 आपकी कमांड से बने छोटे मॉडल के स्लेटी सुझाव, brush में
 
 built most, the last 24 hours
@@ -24016,20 +24604,23 @@ by {}, {}
 bypassing Token Manager
 Token Manager को छोड़कर चल रहा है
 
-cancelled
+canceled
 रद्द
 
-cancelled before it started
+canceled before it started
 शुरू होने से पहले रद्द
 
-cancelled by {}
+canceled by {}
 {} द्वारा रद्द
 
-cancelled by {} before it started
+canceled by {} before it started
 शुरू होने से पहले {} द्वारा रद्द
 
 cannot connect to {}: {}
 {} से कनेक्ट नहीं हो सका: {}
+
+can’t apply here
+यहाँ लागू नहीं कर सकते
 
 can’t be offered to SSH: {}
 SSH को नहीं दी जा सकती: {}
@@ -24076,10 +24667,10 @@ compiles going on
 could not load {}: {}
 {} लोड नहीं हो सका: {}
 
-couldn't save the boost: {}
+couldn’t save the boost: {}
 आवाज़ का बूस्ट सहेज नहीं सके: {}
 
-couldn't save the setting: {}
+couldn’t save the setting: {}
 सेटिंग सहेज नहीं सके: {}
 
 couldn’t be opened
@@ -24191,6 +24782,9 @@ every hour
 every {n} minutes
 one: हर {n} मिनट
 other: हर {n} मिनट
+
+excluding
+इन्हें छोड़कर
 
 exit code {}
 एग्ज़िट कोड {}
@@ -24318,6 +24912,9 @@ install {n} packages
 one: {n} पैकेज इंस्टॉल करें
 other: {n} पैकेज इंस्टॉल करें
 
+installed, not what new accounts are given
+इंस्टॉल है, लेकिन नए खातों के लिए डिफ़ॉल्ट नहीं है
+
 installing
 इंस्टॉल हो रहा है
 
@@ -24345,7 +24942,7 @@ it can’t be read as a picture
 it changed as it was read ({} of {})
 पढ़ते समय यह बदल गई ({} में से {})
 
-it couldn't be ended: {}
+it couldn’t be ended: {}
 इसे समाप्त नहीं कर सके: {}
 
 it couldn’t be drawn at this size
@@ -24456,6 +25053,51 @@ it’s a link, and its name comes from the launcher it leads to
 just now
 बस अभी
 
+{} GB
+{} GB
+
+{} TB
+{} TB
+
+{}/s
+{}/सेकंड
+
+{} µs
+{} µs
+
+{} Hz
+{} Hz
+
+{} MHz
+{} MHz
+
+{} GHz
+{} GHz
+
+{} W
+{} W
+
+{} V
+{} V
+
+{} rpm
+{} rpm
+
+{} fps
+{} fps
+
+{}k
+{}k
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+पिछले 24 घंटों में कैश किए जा सकने वाले {} संकलनों के नतीजे Kache को कैश से मिले
+
+Kache had no compilations to cache in the last 24 hours
+पिछले 24 घंटों में ऐसा कोई संकलन नहीं हुआ जिसे Kache कैश कर सके
+
+{} in its store
+कैश में {}
+
 kache is stopped
 kache बंद है
 
@@ -24465,19 +25107,19 @@ kache बंद है: बिल्ड बिना कैश जारी ह�
 kache is stopped: it failed
 kache विफल होकर बंद हो गया
 
-kache isn't set up as a service
+kache isn’t set up as a service
 kache सेवा के रूप में सेट नहीं है
 
-kache's daemon answered something unreadable ({})
+kache’s daemon answered something unreadable ({})
 kache की सेवा का जवाब पढ़ नहीं सके ({})
 
-kache's daemon didn't answer ({})
+kache’s daemon didn’t answer ({})
 kache की सेवा ने जवाब नहीं दिया ({})
 
-kache's daemon isn't answering
+kache’s daemon isn’t answering
 kache की सेवा जवाब नहीं दे रही
 
-kache's daemon isn't answering ({})
+kache’s daemon isn’t answering ({})
 kache की सेवा जवाब नहीं दे रही ({})
 
 kache's own settings, in {}; kache takes them as it starts again.
@@ -24489,13 +25131,13 @@ kache की अपनी: {}
 kache's own: {} now
 kache की अपनी: अभी {}
 
-kache's service can't be asked
+kache’s service can’t be asked
 kache की सेवा से पूछ नहीं सके
 
-kache's service: {}
+kache’s service: {}
 kache की सेवा: {}
 
-kache's settings file can't be read: {}
+kache’s settings file can’t be read: {}
 kache की सेटिंग फ़ाइल नहीं पढ़ सके: {}
 
 kache{} is running
@@ -24531,10 +25173,10 @@ less than a minute left
 level {} of 7
 7 में से स्तर {}
 
-libinput's default
+libinput’s default
 libinput का डिफ़ॉल्ट
 
-libinput's own: Olo's touch filter is off
+libinput’s own: Olo’s touch filter is off
 libinput का अपना: Olo का स्पर्श फ़िल्टर बंद है
 
 limited
@@ -24554,6 +25196,9 @@ medium
 
 minimum and maximum both {}%
 न्यूनतम और अधिकतम दोनों {}%
+
+mirrored
+मिरर की गई
 
 misses, the last 24 hours
 पिछले 24 घंटे में कैश मिस
@@ -24597,8 +25242,23 @@ no display ports
 no limit
 कोई सीमा नहीं
 
+no limit on blocks
+ब्लॉक की कोई सीमा नहीं
+
+no limit on panes
+पैनल की कोई सीमा नहीं
+
+no limit on sessions
+सत्रों की कोई सीमा नहीं
+
+no limit on tabs
+टैब की कोई सीमा नहीं
+
 no limit to its space
 जगह की कोई सीमा नहीं
+
+no longer applied
+अब लागू नहीं है
 
 no network: it goes on once there’s one
 नेटवर्क नहीं है: जुड़ते ही जारी होगा
@@ -24712,6 +25372,12 @@ of {} · {} swap used
 offline: sent when back
 ऑफ़लाइन: जुड़ते ही भेजेंगे
 
+older build in use
+पुराना संस्करण चल रहा है
+
+older build on host
+होस्ट पर पुराना संस्करण है
+
 olo-agent-armada and /home/olo-agent-armada kept as requested
 olo-agent-armada और /home/olo-agent-armada कहे अनुसार रखे गए
 
@@ -24739,7 +25405,7 @@ olo-armadad चल रहा है
 olo-armadad v{} active
 olo-armadad v{} सक्रिय
 
-olo-complete didn't answer while learning.
+olo-complete didn’t answer while learning.
 प्रशिक्षण के दौरान olo-complete ने जवाब नहीं दिया।
 
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
@@ -24933,6 +25599,9 @@ process {}
 pull request #{} {}{}
 पुल अनुरोध #{} {}{}
 
+put back
+बहाल
+
 putting it in place
 जगह पर रखा जा रहा है
 
@@ -24980,7 +25649,7 @@ running in {}
 sav, sv2
 sav, sv2
 
-scx_lavd, made for a computer someone is sitting at: what it judges is being waited for runs first, with builds and other long work around it. It gives a program's priority little weight, and under heavy work the window server waited for the processor three times as long as with the kernel's own. It is loaded over the kernel's own, which takes over again by itself if LAVD ever stops.
+scx_lavd, made for a computer someone is sitting at: what it judges is being waited for runs first, with builds and other long work around it. It gives a program’s priority little weight, and under heavy work the window server waited for the processor three times as long as with the kernel’s own. It is loaded over the kernel’s own, which takes over again by itself if LAVD ever stops.
 scx_lavd सामने बैठकर इस्तेमाल किए जाने वाले कंप्यूटर के लिए बना है। यह जिस काम का इंतज़ार हो रहा हो उसे पहले चलाता है और बिल्ड जैसे लंबे काम बीच में रखता है। यह प्रोग्राम की प्राथमिकता को कम महत्व देता है। भारी काम में विंडो सर्वर ने CPU के लिए कर्नेल के अपने शेड्यूलर से तीन गुना इंतज़ार किया। यह कर्नेल के शेड्यूलर पर लोड होता है। LAVD रुके तो कर्नेल अपने आप सँभाल लेता है।
 
 server rejected all {} key(s) offered by SSH agent
@@ -25145,7 +25814,7 @@ the host answered something else than the item
 the host couldn’t be reached
 होस्ट तक नहीं पहुँचा जा सका
 
-the host didn't answer
+the host didn’t answer
 होस्ट ने जवाब नहीं दिया
 
 the host ended it
@@ -25295,7 +25964,7 @@ the ~/.ssh of its own an older build gave it, with 1 private key (ssh)
 the ~/.ssh of its own an older build gave it, with {} private keys (ssh)
 इसका अपना ~/.ssh, जो इसे किसी पुराने संस्करण ने दिया था, {} निजी कुंजियों के साथ (ssh)
 
-the {} didn't get going: {}
+the {} didn’t get going: {}
 {} शुरू नहीं हुआ: {}
 
 then “{}” in front
@@ -25337,6 +26006,12 @@ tidying
 
 timed out connecting to SSH at {}:{}
 {}:{} पर SSH से कनेक्ट करते समय टाइम आउट हो गया
+
+to push from here.
+से यहाँ के बदलाव भेजें।
+
+to sync edits both ways, or
+से दोनों तरफ़ बदलाव सिंक करें या
 
 today
 आज
@@ -25382,6 +26057,9 @@ too large; not read
 
 took {} ms
 {} मि॰से॰ लगे
+
+top level only
+सिर्फ़ ऊपर का स्तर
 
 turned off
 बंद है
@@ -25528,6 +26206,9 @@ without {}
 
 without {}, {} and {} more
 {}, {} और {} अन्य के बिना
+
+work, family
+जैसे work, family
 
 working
 काम कर रहा है
@@ -25677,6 +26358,10 @@ other: {n} संचित रीसेट
 one: {n} अवरुद्ध
 other: {n} अवरुद्ध
 
+{n} blocks
+one: {n} ब्लॉक
+other: {n} ब्लॉक
+
 {n} can’t sign in
 one: {n} साइन इन नहीं कर सकता
 other: {n} साइन इन नहीं कर सकते
@@ -25692,6 +26377,10 @@ other: {n} क्लोन हुए
 {n} coming up
 one: {n} आगामी कार्य
 other: {n} आगामी कार्य
+
+{n} conflict copies
+one: {n} टकराव वाली कॉपी
+other: {n} टकराव वाली कॉपियाँ
 
 {n} conversations
 one: {n} बातचीत
@@ -26223,7 +26912,7 @@ other: {n} कार्यरत
 {} About a microsecond each, on the {}.
 {} {} पर हर बार लगभग एक माइक्रोसेकंड।
 
-{} Activity Monitor can do it once you give it full access, with an administrator's password.
+{} Activity Monitor can do it once you give it full access, with an administrator’s password.
 {} प्रशासक के पासवर्ड से पूरी पहुँच देने के बाद गतिविधि मॉनिटर यह कर सकेगा।
 
 {} Auto Approve answers Yes in {} s.
@@ -26415,6 +27104,9 @@ other: {n} कार्यरत
 {} bytes
 {} बाइट
 
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} अब लॉगिन सर्वर के ज़रिए साइन इन नहीं कर पाएगा। इस खाते के खुले सत्र खत्म होने तक चलते रहेंगे।
+
 {} can use passwordless sudo on this computer.
 {} इस कंप्यूटर पर बिना पासवर्ड वाला sudo इस्तेमाल कर सकता है।
 
@@ -26475,13 +27167,13 @@ other: {n} कार्यरत
 {} copied: 1Password doesn’t let other apps read its archive.
 {} कॉपी हुए। 1Password दूसरे ऐप को अपना संग्रह पढ़ने नहीं देता।
 
-{} couldn't be added: {}.
+{} couldn’t be added: {}.
 {} को जोड़ा नहीं जा सका: {}।
 
-{} couldn't be forgotten: {}.
+{} couldn’t be forgotten: {}.
 {} को हटाया नहीं जा सका: {}।
 
-{} couldn't be found: {}
+{} couldn’t be found: {}
 {} नहीं मिला: {}
 
 {} couldn’t all be put back: {}
@@ -26529,16 +27221,16 @@ other: {n} कार्यरत
 {} days ago
 {} दिन पहले
 
-{} didn't answer ({})
+{} didn’t answer ({})
 {} ने जवाब नहीं दिया ({})
 
-{} didn't answer a request: {}
+{} didn’t answer a request: {}
 {} ने अनुरोध का जवाब नहीं दिया: {}
 
-{} didn't say where it is.
+{} didn’t say where it is.
 {} ने अपना स्थान नहीं बताया।
 
-{} didn't start pairing: {}.
+{} didn’t start pairing: {}.
 {} ने पेयरिंग शुरू नहीं की: {}।
 
 {} didn’t accept your keys for root
@@ -26555,6 +27247,9 @@ other: {n} कार्यरत
 
 {} didn’t download: {}
 {} डाउनलोड नहीं हुआ: {}
+
+{} didn’t say how it is set.
+{} ने अपनी सेटिंग नहीं बताई।
 
 {} didn’t say how its limits stand.
 {} ने अपनी सीमाओं की स्थिति नहीं बताई।
@@ -26805,7 +27500,7 @@ Passwords में {} से इसे Passwords लॉक होने तक 
 {} is gone: its job can’t run again.
 {} नहीं रहा: इसका जॉब फिर से नहीं चल सकता।
 
-{} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
+{} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don’t reach it.
 {} ने इनपुट डिवाइस अपने नियंत्रण में ले रखे हैं। इससे नियंत्रित माउस इसके वर्चुअल पॉइंटर से चलता है और यहाँ की सेटिंग उस पर लागू नहीं होती।
 
 {} is in the middle of a step. It reads this when the step ends.
@@ -26937,13 +27632,13 @@ Olo, {} की पिछली सेटिंग्स बहाल नही�
 {} is {}, {} is {}: programs built for one don’t run on the other.
 {} {} है, {} {} है: एक के लिए बने प्रोग्राम दूसरे पर नहीं चलते।
 
-{} isn't paired with.
+{} isn’t paired with.
 {} से पेयरिंग नहीं है।
 
-{} isn't running. Start it to see its terminal.
+{} isn’t running. Start it to see its terminal.
 {} नहीं चल रहा। इसका टर्मिनल देखने के लिए इसे शुरू करें।
 
-{} isn't shaped.
+{} isn’t shaped.
 {} पर ट्रैफ़िक सीमा नहीं है।
 
 {} isn't there (a disk not plugged in?)
@@ -27108,7 +27803,7 @@ Olo के {1} संदेशों में से {0} अभी {2} मे�
 {} of them
 इनमें से {}
 
-{} of them belong to someone else. Activity Monitor can act on those once you give it full access, with an administrator's password.
+{} of them belong to someone else. Activity Monitor can act on those once you give it full access, with an administrator’s password.
 इनमें से {} दूसरे उपयोगकर्ता के हैं। प्रशासक का पासवर्ड देकर पूरी पहुँच देने पर गतिविधि मॉनिटर इन्हें संभाल सकेगा।
 
 {} of these are there now.
@@ -27355,7 +28050,7 @@ other: {} ने इस होस्ट का स्क्रॉल इति�
 {} stayed in the Trash.
 रद्दी में रह गया: {}।
 
-{} steps in the last minute (a wheel's notches, a touchpad's moves)
+{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
 पिछले मिनट में {} कदम (पहिए के खटके या टचपैड की हरकतें)
 
 {} still isn’t set up
@@ -27874,7 +28569,7 @@ Tailscale पर, {}
 {}; not allowed {} (sign in again)
 {}; {} की अनुमति नहीं मिली (फिर लॉगिन करें)
 
-{}Run by {}. Echo cancellation isn't tried: a recording has no speakers' sound beside it to take out.
+{}Run by {}. Echo cancellation isn’t tried: a recording has no speakers' sound beside it to take out.
 {0}{1} ने चलाया। रिकॉर्डिंग में हटाने के लिए स्पीकर की आवाज़ नहीं होती, इसलिए गूँज हटाने का परीक्षण नहीं हुआ।
 
 {}a heading {}
@@ -27919,7 +28614,7 @@ Tailscale पर, {}
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
 होस्ट पर Olo Agent Armada का यह संस्करण आने के बाद {} की बातचीत यहाँ चुनी जाती है।
 
-{}’s data centre
+{}’s data center
 {} का डेटा सेंटर
 
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
@@ -28067,7 +28762,7 @@ other: इस विंडो में “{}” और {n} अन्य प्�
 “{}” can’t be imported. {}
 “{}” आयात नहीं कर सकते। {}
 
-“{}” can't go inside itself.
+“{}” can’t go inside itself.
 “{}” को उसी के अंदर नहीं रख सकते।
 
 “{}” can’t be deleted: 1Password keeps it for every account.
@@ -28091,7 +28786,7 @@ other: इस विंडो में “{}” और {n} अन्य प्�
 “{}” couldn't be printed. {}
 “{}” प्रिंट नहीं कर सके। {}
 
-“{}” couldn't be read: {}
+“{}” couldn’t be read: {}
 “{}” नहीं पढ़ सके: {}
 
 “{}” couldn't be saved. {}
@@ -28214,28 +28909,28 @@ other: इस विंडो में “{}” और {n} अन्य प्�
 “{}” is {}: more than this computer has room for ({} free).
 “{}” {} की है: इस कंप्यूटर पर इतनी जगह नहीं है ({} खाली)।
 
-“{}” isn't a domain.
+“{}” isn’t a domain.
 “{}” डोमेन नहीं है।
 
-“{}” isn't a number
+“{}” isn’t a number
 “{}” संख्या नहीं है
 
 “{}” isn't a picture StyledEdit can read.
 “{}” ऐसी तस्वीर नहीं है जिसे StyledEdit पढ़ सके।
 
-“{}” isn't an IP address.
+“{}” isn’t an IP address.
 “{}” IP पता नहीं है।
 
 “{}” isn’t in the Trash any more
 “{}” अब रद्दी में नहीं है
 
-“{}” isn't known
+“{}” isn’t known
 “{}” की पहचान नहीं हुई
 
 “{}” isn’t there any more
 “{}” अब वहाँ नहीं है
 
-“{}” isn't understood
+“{}” isn’t understood
 “{}” समझ नहीं आया
 
 “{}” isn’t a day I can read for when it ends: try Nov 20, 2026-11-20 or Friday.
@@ -28617,7 +29312,7 @@ Automatic: {}
 the display says
 डिस्प्ले के अनुसार
 
-Olo's guess
+Olo’s guess
 Olo का अनुमान
 
 your choice
@@ -28647,10 +29342,10 @@ Vertical BGR stripes
 None (no stripes to use)
 कोई उपयोगी धारी नहीं
 
-Grey-scale, hinted
+Grayscale, hinted
 ग्रे-स्केल, पिक्सेल से संरेखित
 
-Grey-scale, as designed
+Grayscale, as designed
 ग्रे-स्केल, मूल डिज़ाइन के अनुसार
 
 Dry
@@ -29820,7 +30515,7 @@ Versions
 Installed as
 इंस्टॉल करने का कारण
 
-Licence
+License
 लाइसेंस
 
 Home page
@@ -29901,7 +30596,7 @@ Drafts
 All caught up
 कोई नया मेल नहीं
 
-Nothing's in any inbox. New mail shows here as it comes.
+Nothing’s in any inbox. New mail shows here as it comes.
 सभी इनबॉक्स खाली हैं। नया मेल आते ही यहाँ दिखेगा।
 
 Reply All
@@ -29949,7 +30644,7 @@ Found {}. Rotating an SSH key requires adding the new public key to GitHub and y
 Search on Server
 सर्वर पर खोजें
 
-Only each mailbox's newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.
+Only each mailbox’s newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.
 यहाँ हर मेलबॉक्स के केवल सबसे नए संदेश रखे जाते हैं। पुराने संदेशों के लिए सर्वर पर खोजें या यहाँ रखे सभी संदेशों में खोजने के लिए “in:anywhere” लिखें।
 
 {} cannot start because pool.accounts is missing. Restore the file from backup.
@@ -30487,6 +31182,15 @@ Enter your password
 Signing in
 साइन इन हो रहा है
 
+Sign-in timed out after 10 minutes.
+साइन इन के लिए मिले 10 मिनट खत्म हो गए।
+
+The scheduler stopped sign-in.
+शेड्यूलर ने साइन इन रोक दिया।
+
+The sign-in program couldn’t start.
+साइन इन करने वाला प्रोग्राम शुरू नहीं हो सका।
+
 No account added
 कोई खाता नहीं जोड़ा गया
 
@@ -30544,13 +31248,13 @@ Incorrect password
 Welcome
 स्वागत है
 
-There's no session to start
+There’s no session to start
 शुरू करने के लिए कोई सत्र नहीं है
 
 The session couldn’t start
 सत्र शुरू नहीं हो सका
 
-The login service isn't answering ({})
+The login service isn’t answering ({})
 लॉगिन सेवा से जवाब नहीं मिला ({})
 
 its connection ended
@@ -30574,10 +31278,10 @@ Swipe your finger or enter your password
 Touch ID or enter your password
 Touch ID का इस्तेमाल करें या पासवर्ड लिखें
 
-Fingerprint not recognised
+Fingerprint not recognized
 फ़िंगरप्रिंट पहचाना नहीं गया
 
-Your face wasn’t recognised.
+Your face wasn’t recognized.
 आपका चेहरा पहचाना नहीं गया।
 
 This computer is locked.
@@ -30751,10 +31455,10 @@ Adding Olo to the login screen
 Adding RPM Fusion
 RPM Fusion जोड़ा जा रहा है
 
-Installing Olo's login screen
+Installing Olo’s login screen
 Olo की लॉगिन स्क्रीन इंस्टॉल हो रही है
 
-Installing Olo's boot splash
+Installing Olo’s boot splash
 Olo की बूट स्क्रीन इंस्टॉल हो रही है
 
 {}, {}; {} GB free.
@@ -30823,7 +31527,7 @@ More Options
 Installer
 इंस्टॉलर
 
-The Installer runs as you, not as root: it asks for the administrator's password when it needs it.
+The Installer runs as you, not as root: it asks for the administrator’s password when it needs it.
 इंस्टॉलर अपने खाते से चलाएँ। ज़रूरत पड़ने पर यह एडमिनिस्ट्रेटर का पासवर्ड माँगेगा।
 
 Olo installs on Fedora (44 or newer) and on Arch Linux and the systems made from it (CachyOS, EndeavourOS); this is neither.
@@ -30832,7 +31536,7 @@ Olo installs on Fedora (44 or newer) and on Arch Linux and the systems made from
 Olo needs Fedora 44 or newer; this is Fedora {}. Upgrade Fedora first.
 Olo के लिए Fedora 44 या नया संस्करण चाहिए। पहले Fedora {} को अपग्रेड करें।
 
-This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo's repository sets up an atomic one.
+This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo’s repository sets up an atomic one.
 यह Fedora Atomic (Silverblue, Kinoite) है। इंस्टॉलर Fedora Workstation के लिए है। Fedora Atomic पर Olo की रिपॉज़िटरी से tools/setup.sh चलाएँ।
 
 Olo is made for x86_64 and aarch64 computers; this is {}.
@@ -30847,10 +31551,10 @@ The Installer installs on Fedora Workstation 44 or newer, and on Arch Linux and 
 Check the network connection, then try again.
 नेटवर्क कनेक्शन जाँचें और फिर कोशिश करें।
 
-Check the network connection, then try again. If the system's software was updating, let it finish first.
+Check the network connection, then try again. If the system’s software was updating, let it finish first.
 नेटवर्क कनेक्शन जाँचें। अगर सिस्टम अपडेट हो रहा है, तो उसके पूरा होने पर फिर कोशिश करें।
 
-RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo works without).
+RPM Fusion’s servers may be busy: try again in a while, or go on without it (Olo works without).
 RPM Fusion के सर्वर व्यस्त हो सकते हैं। बाद में फिर कोशिश करें या इसके बिना आगे बढ़ें। Olo इसके बिना भी चलता है।
 
 RSA keys smaller than 3072 bits still work (Olo warns rather than blocking), but fall short of transition guidance. Replace with Ed25519 when ready.
@@ -30862,7 +31566,7 @@ Olo खोजा जा रहा है
 Check the network connection, then try again: what has come so far is kept.
 नेटवर्क कनेक्शन जाँचें और फिर कोशिश करें। डाउनलोड किया गया डेटा बना रहेगा।
 
-Try again: if the archive was damaged, it's downloaded again.
+Try again: if the archive was damaged, it’s downloaded again.
 फिर कोशिश करें। दूषित आर्काइव दोबारा डाउनलोड होगा।
 
 Another Olo installation is running.
@@ -30880,28 +31584,28 @@ The archive is missing a part: try again.
 Try again.
 फिर कोशिश करें।
 
-The limits on open files couldn't be raised ({}): Olo Doctor offers to raise them.
+The limits on open files couldn’t be raised ({}): Olo Doctor offers to raise them.
 खुली फ़ाइलों की सीमा नहीं बढ़ सकी ({})। Olo Doctor में इसे बढ़ा सकते हैं।
 
-The link couldn't be connected.
+The link couldn’t be connected.
 लिंक कनेक्ट नहीं हो सका।
 
 Try again: this computer has no other login screen, so Olo needs its own.
 फिर कोशिश करें। इस कंप्यूटर पर कोई दूसरी लॉगिन स्क्रीन नहीं है, इसलिए Olo को अपनी स्क्रीन चाहिए।
 
-Try again, or leave it out: Olo is on the login screen's session menu either way.
+Try again, or leave it out: Olo is on the login screen’s session menu either way.
 फिर कोशिश करें या यह चरण छोड़ दें। दोनों ही स्थितियों में लॉगिन स्क्रीन के सत्र मेन्यू में Olo मिलेगा।
 
 Try again, or leave it out.
 फिर कोशिश करें या यह चरण छोड़ दें।
 
-Olo's boot splash couldn't be drawn
+Olo’s boot splash couldn’t be drawn
 Olo की बूट स्क्रीन नहीं बन सकी।
 
-Olo couldn't be made your session ({}): choose it from the login screen's gear.
+Olo couldn’t be made your session ({}): choose it from the login screen’s gear.
 Olo को आपका सत्र नहीं बनाया जा सका ({})। लॉगिन स्क्रीन के गियर मेन्यू से Olo चुनें।
 
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 Olo का लाइसेंस पढ़ें। Olo इंस्टॉल करने के लिए आपको इसे स्वीकार करना होगा।
 
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
@@ -31009,7 +31713,7 @@ this release
 Olo settings before an import ({})
 आयात से पहले की Olo सेटिंग ({})
 
-This account's processes
+This account’s processes
 इस खाते की प्रक्रियाएँ
 
 Asking for the password…
@@ -31064,7 +31768,7 @@ Pages read from swap at once (2ⁿ)
 Memory kept free (KB)
 खाली रखी गई मेमोरी (KB)
 
-Group a session's tasks for fairness
+Group a session’s tasks for fairness
 उचित बँटवारे के लिए सत्र के कार्य समूह में रखें
 
 The highest process ID
@@ -31189,7 +31893,7 @@ kache में समर्थित नहीं
 not a compile
 संकलन नहीं
 
-kache's own reason
+kache’s own reason
 kache का अपना कारण
 
 not recorded
@@ -31271,7 +31975,7 @@ GNOME की पावर सेवा ({})
 GNOME's XSettings daemon ({})
 GNOME की XSettings सेवा ({})
 
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 GNOME की रंग सेवा ({})
 
 GNOME's dconf service ({}), where olo-dconf answers
@@ -31872,6 +32576,9 @@ The fix installs it as a program only the administrator can change ({}).
 rtkit isn't installed
 rtkit इंस्टॉल नहीं है
 
+Olo Doctor installs and starts rtkit so app_server, the session and Deskbar can run at higher priority.
+Olo Doctor, rtkit को इंस्टॉल करके शुरू करता है ताकि app_server, सत्र और Deskbar ज़्यादा प्राथमिकता के साथ चल सकें।
+
 The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.
 प्रदर्शन पर्यवेक्षक rtkit से app_server, सत्र और Deskbar को ज़्यादा प्राथमिकता देता है। इस पैकेज (Fedora, Debian और Ubuntu पर rtkit) के बिना ये सामान्य प्राथमिकता पर चलते हैं।
 
@@ -32014,7 +32721,7 @@ A program that follows files as they change is told of each, and up to {} may wa
 Only {} files may be open at once on this computer
 इस कंप्यूटर पर एक साथ केवल {} फ़ाइलें खुल सकती हैं
 
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 इस कंप्यूटर की {} फ़ाइलों की सीमा में सभी प्रोग्राम की खुली फ़ाइलें गिनी जाती हैं। सीमा पूरी होने पर कोई प्रोग्राम दूसरी फ़ाइल नहीं खोल सकता।
 
 Olo's limits on following files are an older Olo's
@@ -32221,7 +32928,7 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 यह सत्र सेटिंग से पहले शुरू हुआ या लॉगिन स्क्रीन ने इसे बाँटा नहीं। Olo की लॉगिन स्क्रीन से फिर लॉगिन करें। सत्र फिर भी न बँटे तो कारण जर्नल में देखें (journalctl -t olo-login)।
 
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 Olo की लॉगिन स्क्रीन डेस्कटॉप को पृष्ठभूमि के काम से अलग कर सकती है। तब पृष्ठभूमि प्रोग्राम खाली CPU समय में चलते हैं और मेमोरी कम पड़ने पर सबसे पहले उसे छोड़ते हैं ({} में “{}”)। सुधार वह सेटिंग लिखता है जिससे systemd नए सत्रों में यह विभाजन बनाए रखता है। फिर से लॉगिन करें या कंप्यूटर फिर शुरू करें।
 
 Background programs can't be kept apart from the desktop
@@ -32494,10 +33201,10 @@ Now: another scheduler is loaded ({}), not by Olo.
 Now: another scheduler is loaded ({}) where LAVD would be.
 अभी LAVD की जगह दूसरा शेड्यूलर ({}) चल रहा है।
 
-Now: the kernel's own is scheduling.
+Now: the kernel’s own is scheduling.
 अभी कर्नेल का अपना शेड्यूलर चल रहा है।
 
-LAVD is chosen, but the kernel's own is scheduling now: LAVD stopped, or the kernel put it out (Logs says why, under olo-scheduler).
+LAVD is chosen, but the kernel’s own is scheduling now: LAVD stopped, or the kernel put it out (Logs says why, under olo-scheduler).
 LAVD चुना गया है, लेकिन अभी कर्नेल का अपना शेड्यूलर चल रहा है। LAVD रुक गया है या कर्नेल ने उसे बंद कर दिया है। वजह जानने के लिए Logs में olo-scheduler देखें।
 
 {} KB/s
@@ -32587,13 +33294,13 @@ NVIDIA ड्राइवर पैकेज ({}) इंस्टॉल है�
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
 Secure Boot चालू है। जाँचें कि मॉड्यूल पर हस्ताक्षर करने के लिए इस्तेमाल की गई कुंजी पर कर्नेल भरोसा करता है या नहीं।
 
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 सुधार में सिस्टम की रिपॉज़िटरी से NVIDIA का ड्राइवर ({}) और कर्नेल हेडर इंस्टॉल होंगे। इनसे इस कर्नेल के लिए ड्राइवर बनेगा। इसके बाद कंप्यूटर रीस्टार्ट करें। कंप्यूटर के पूछने पर ड्राइवर की साइनिंग कुंजी दर्ज करें (सिक्योर बूट)।
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
 सुधार में सिस्टम की रिपॉज़िटरी से NVIDIA का ड्राइवर ({}) और कर्नेल हेडर इंस्टॉल होंगे। इनसे इस कर्नेल के लिए ड्राइवर बनेगा। इसके बाद कंप्यूटर रीस्टार्ट करें।
 
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 सुधार में सिस्टम की NVIDIA रिपॉज़िटरी से इस कर्नेल के लिए बना ड्राइवर ({}) इंस्टॉल होगा। इसके बाद कंप्यूटर रीस्टार्ट करें। कंप्यूटर के पूछने पर ड्राइवर की साइनिंग कुंजी दर्ज करें (सिक्योर बूट)।
 
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
@@ -32620,7 +33327,7 @@ Intel का वीडियो ड्राइवर इंस्टॉल ह�
 Intel graphics can't decode videos
 Intel ग्राफ़िक्स वीडियो डिकोड नहीं कर सकता
 
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 Intel का वीडियो ड्राइवर ({}) इंस्टॉल नहीं है। इसलिए वीडियो डिकोड करने के लिए प्रोसेसर का इस्तेमाल होता है (4K और 60 फ़्रेम प्रति सेकंड पर पूरा एक कोर) या NVIDIA कार्ड को स्लीप से जगाया जाता है। सुधार में सिस्टम की रिपॉज़िटरी से ड्राइवर इंस्टॉल होगा। इसके बाद खुलने वाले वीडियो Intel GPU पर डिकोड होंगे और एक चौथाई कोर ही लगेगा।
 
 Install the Video Driver
@@ -32635,10 +33342,10 @@ Fedora's driver for the Intel graphics leaves out H.264 and HEVC (for their pate
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
 rpmfusion.org के निर्देशों के अनुसार RPM Fusion की “free” और “nonfree” रिपॉज़िटरी जोड़ें और {} इंस्टॉल करें।
 
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
 सुधार में RPM Fusion का ड्राइवर ({}) इंस्टॉल होगा। इसके बाद खुलने वाले वीडियो इसका इस्तेमाल करेंगे।
 
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 सुधार में rpmfusion.org के निर्देशों के अनुसार रिलीज़ पैकेज से RPM Fusion की रिपॉज़िटरी जोड़ी जाएँगी और ड्राइवर ({}) इंस्टॉल होगा। इसके बाद खुलने वाले वीडियो इसका इस्तेमाल करेंगे।
 
 Install the Full Video Driver
@@ -33315,7 +34022,7 @@ Browser को ले जाने के लिए उसकी निजी �
 Browser can be moved once the windows of its other profiles are closed.
 Browser को ले जाने के लिए दूसरी प्रोफ़ाइलों की विंडो बंद करें।
 
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 विंडो दिखाई न देने के कारण Browser ने अनुरोध रद्द कर दिया।
 
 Browser cannot grant this permission.
@@ -34551,6 +35258,18 @@ Changes apply when agents next start.
 Choose a shared Vault field.
 तिजोरी का कोई साझा फ़ील्ड चुनें।
 
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+कौशल के लिए ऐसा फ़ोल्डर चुनें जिसे पढ़ा जा सके, जिसमें SKILL.md और साधारण फ़ाइलें हों और कोई लिंक न हो।
+
+Olo already provides a skill with this name.
+Olo में इस नाम का कौशल पहले से है।
+
+That name is already in use in this scope.
+इस दायरे में यह नाम पहले से इस्तेमाल में है।
+
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
+Armada होस्ट के skills फ़ोल्डर में लिख नहीं सका। अनुमतियाँ और खाली जगह जाँचें।
+
 Choose the folder on the host that contains SKILL.md.
 होस्ट पर SKILL.md वाला फ़ोल्डर चुनें।
 
@@ -35686,7 +36405,7 @@ Auto-tiling
 Banners and Deskbar
 बैनर और Deskbar
 
-Bell count colour:
+Bell count color:
 घंटी पर संख्या का रंग:
 
 Between windows
@@ -36247,6 +36966,18 @@ Try Again…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 सहेजा गया Claude प्लगइन बदल गया है। होस्ट पर skills/bundles फ़ोल्डर जाँचें।
 
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+Codex के होम फ़ोल्डर के लिए पूरा पथ दें। एजेंट के फ़ोल्डर से बाहर ऐसा फ़ोल्डर चुनें जिसमें .git प्रविष्टि न हो।
+
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+Armada Codex के कौशल के लिंक सेट नहीं कर सका। Codex के होम फ़ोल्डर में skills/olo-armada-managed जाँचें।
+
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+Armada Codex की सेटिंग नहीं पढ़ सका। Codex के होम फ़ोल्डर और प्रोजेक्ट के .codex फ़ोल्डर में config.toml जाँचें।
+
+Check the skills.config list in the Codex settings and startup options.
+Codex की सेटिंग और स्टार्टअप विकल्पों में skills.config सूची जाँचें।
+
 Updating Olo’s skills…
 Olo कौशल अपडेट हो रहे हैं…
 
@@ -36305,7 +37036,7 @@ Development
 Devices
 डिवाइस
 
-Don't fade when\nmouse is here
+Don’t fade when\nmouse is here
 माउस यहाँ हो तो\nमंद न करें
 
 Fade now when\nmouse is here
@@ -36362,7 +37093,7 @@ Settings matching “{}”
 Show a red dot for unread items
 बिना पढ़े आइटम पर लाल बिंदु दिखाएँ
 
-Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
+Show a window from its tab’s menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
 विंडो का शीर्षक राइट-क्लिक करें या Deskbar में उसकी पंक्ति खोलें और “टीवी पर दिखाएँ” चुनें। Viewer या Tracker से फ़िल्म चलाने के लिए “यहाँ चलाएँ” चुनें।
 
 System tools
@@ -36607,6 +37338,12 @@ Choose at least one project.
 
 Select the projects for this shared entry.
 इस साझा प्रविष्टि के लिए प्रोजेक्ट चुनें।
+
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+कौशल का नाम किसी अक्षर या अंक से शुरू करें। अधिकतम 64 ASCII अक्षर, अंक, हाइफ़न या अंडरस्कोर इस्तेमाल करें।
+
+The skill or its projects changed. Refresh the skill list and try again.
+कौशल या उसके प्रोजेक्ट बदल गए हैं। कौशल की सूची रीफ़्रेश करें और फिर कोशिश करें।
 
 The saved skill has changed. Import it again.
 सहेजा गया कौशल बदल गया है। इसे फिर से आयात करें।
@@ -37086,7 +37823,7 @@ background work started by {}
 background work (by its name)
 पृष्ठभूमि का काम (नाम के अनुसार)
 
-a terminal's job, busy for a minute and more
+a terminal’s job, busy for a minute and more
 टर्मिनल का काम, जो एक मिनट या उससे ज़्यादा से व्यस्त है
 
 Core limit
@@ -37203,13 +37940,13 @@ Waiting for a password…
 Getting an address…
 पता लिया जा रहा है…
 
-Couldn't connect
+Couldn’t connect
 कनेक्ट नहीं हो सका
 
-The password wasn't accepted.
+The password wasn’t accepted.
 पासवर्ड स्वीकार नहीं किया गया।
 
-The network didn't answer.
+The network didn’t answer.
 नेटवर्क ने जवाब नहीं दिया।
 
 No address was given out.
@@ -37323,7 +38060,7 @@ Encoder
 Errors
 त्रुटियाँ
 
-Every program's
+Every program’s
 सभी प्रोग्राम
 
 Every thermal sensor
@@ -37443,7 +38180,7 @@ Normally
 Not running
 नहीं चल रहा
 
-Nothing: it's asleep
+Nothing: it’s asleep
 कुछ नहीं (निष्क्रिय)
 
 Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
@@ -37488,7 +38225,7 @@ Render
 Reports a second
 प्रति सेकंड रिपोर्ट
 
-Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo’s udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
 माउस हिलाते समय कुछ रिपोर्ट नहीं मिलीं। USB ने रिसीवर को सुला दिया होगा (Olo का udev नियम इसे रोकता है) या 2.4 GHz कनेक्शन पर पैकेट खो रहे हैं। रिसीवर पास लाएँ।
 
 Resident
@@ -37518,7 +38255,7 @@ Tracker में प्रोग्राम दिखाएँ
 Show Programs in Tracker
 Tracker में प्रोग्राम दिखाएँ
 
-Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+Some touches wait for app_server: the pad’s reports are judged on the thread that draws, and it was busy
 कुछ स्पर्शों को प्रतीक्षा करनी पड़ी क्योंकि टचपैड रिपोर्ट सँभालने वाला app_server का ड्रॉइंग थ्रेड व्यस्त था।
 
 Sooner
@@ -37542,7 +38279,7 @@ System time
 Temperatures
 तापमान
 
-The mouse's reports arrive as they should
+The mouse’s reports arrive as they should
 माउस की रिपोर्ट सामान्य रूप से आ रही हैं
 
 The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
@@ -37649,22 +38386,22 @@ other: {n} प्रक्रियाएँ
 GPU Clock
 GPU आवृत्ति
 
-app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server hasn’t said yet, or this session has no displays of its own (a headless one).
 app_server ने अभी कोई डिस्प्ले नहीं बताया है या इस सत्र का अपना डिस्प्ले नहीं है।
 
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
 हर छूटे फ़्रेम के लिए app_server चित्र बनाने का कुल समय, हर चरण का समय, vblank के बाद की देरी और अन्य रुकावटें दर्ज करता है। Logs में “frames” खोजें। app_server फिर से शुरू होने तक रिकॉर्डिंग जारी रहती है।
 
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 brush में धूसर सुझाव इसी कंप्यूटर पर आपकी कमांड के छोटे मॉडल से आ सकते हैं। यह आपकी लिखी कमांड, फ़ोल्डर, इस शेल की पिछली कमांड, समय और दिन देखता है। इसे वरीयताएँ ▸ Terminal में चालू करें।
 
 On, but olo-complete isn’t running: brush starts it as you next type in it.
 चालू है। अगली बार टाइप करने पर brush, olo-complete शुरू करेगा।
 
-TCP's bytes, each second
+TCP’s bytes, each second
 प्रति सेकंड TCP बाइट
 
-TCP's bytes, each second (other users' need full access)
+TCP’s bytes, each second (other users' need full access)
 प्रति सेकंड TCP बाइट (अन्य उपयोगकर्ताओं के लिए पूर्ण पहुँच चाहिए)
 
 Cool: a little ahead of the heat
@@ -37676,7 +38413,7 @@ Cooler: well ahead of the heat, and louder
 Coolest: at the first sign of work, the loudest
 सबसे ठंडा (काम शुरू होते ही पंखे चलते हैं और सबसे अधिक शोर करते हैं)
 
-Auto: the firmware's own curve
+Auto: the firmware’s own curve
 स्वतः (फ़र्मवेयर का अपना कर्व)
 
 realtime
@@ -37832,7 +38569,7 @@ The Vault changed. Open the item again.
 This signing request expired.
 इस हस्ताक्षर अनुरोध का समय समाप्त हो गया है।
 
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 इस हस्ताक्षर अनुरोध का जवाब दिया गया या इसे रद्द कर दिया गया।
 
 {n} signing requests
@@ -38179,6 +38916,15 @@ Some windows didn’t reach {}. They are on your desktop.
 
 The windows couldn’t be moved.
 विंडो नहीं खिसकाई जा सकीं।
+
+There are no windows to move on this screen.
+इस स्क्रीन पर खिसकाने के लिए कोई विंडो नहीं है।
+
+The selected workspace is no longer available.
+चुना हुआ कार्यस्थान अब उपलब्ध नहीं है।
+
+The window server sent an unexpected reply.
+विंडो सर्वर से अनपेक्षित जवाब मिला।
 
 Account Details
 खाते का विवरण
@@ -39053,6 +39799,9 @@ Saved
 Not saved
 सहेजा नहीं गया
 
+“{}” isn’t a folder.
+“{}” कोई फ़ोल्डर नहीं है।
+
 There isn’t enough room on the disk for “{}”.
 डिस्क पर “{}” के लिए पर्याप्त जगह नहीं है।
 
@@ -39138,43 +39887,43 @@ Cancel Shut Down
 {} isn’t answering.
 {} जवाब नहीं दे रहा है।
 
-Log out cancelled
+Log out canceled
 लॉगआउट रद्द हुआ
 
-Restart cancelled
+Restart canceled
 रीस्टार्ट रद्द हुआ
 
-Shut down cancelled
+Shut down canceled
 शट डाउन रद्द हुआ
 
 {} stopped before it answered.
 {} जवाब देने से पहले बंद हो गया।
 
-Accent Colour
+Accent Color
 प्रमुख रंग
 
-Accent colour:
+Accent color:
 प्रमुख रंग:
 
-The project’s accent colour wasn’t changed: {}
+The project’s accent color wasn’t changed: {}
 प्रोजेक्ट का प्रमुख रंग नहीं बदला: {}
 
-The accent colour of “{}” wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 “{}” का प्रमुख रंग नहीं बदला: {}
 
 {} on {}, {}
 {} ({}), {}
 
-{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what's sent to it.
+{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what’s sent to it.
 {} में पुराना AirPlay है: उस पर दिखाई गई स्क्रीन कुछ सेकंड पीछे रहती है, और नेटवर्क पर दूसरे लोग देख सकते हैं कि उसे क्या भेजा जा रहा है।
 
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
 “{}” का इस्तेमाल केवल उसी नेटवर्क पर करें जिस पर आप भरोसा करते हैं। वहाँ कोई दूसरा डिवाइस उसकी जगह जवाब दे सकता है और आप जो चलाते या दिखाते हैं, वह उसे मिल सकता है।
 
-{} changed the accent colour of the project “{}” to {}
+{} changed the accent color of the project “{}” to {}
 {} ने “{}” प्रोजेक्ट का प्रमुख रंग बदलकर {} किया
 
-{} removed the accent colour of the project “{}”
+{} removed the accent color of the project “{}”
 {} ने “{}” प्रोजेक्ट का प्रमुख रंग हटा दिया
 
 Rich Text (RTF)
@@ -39186,7 +39935,7 @@ fonts
 text sizes
 टेक्स्ट के आकार
 
-colours
+colors
 रंग
 
 underline
@@ -39364,7 +40113,7 @@ other: {n} संपादित वीडियो मूल फ़ाइलो
 It closes once it’s sent.
 संदेश भेजे जाने के बाद यह बंद होगा।
 
-It couldn't be disconnected.
+It couldn’t be disconnected.
 डिस्कनेक्ट नहीं हो सका।
 
 {} · Recorder
@@ -39517,7 +40266,7 @@ Play sound on the other device
 The connected device didn’t ask for sound when it connected.
 कनेक्ट किए गए डिवाइस ने कनेक्ट होते समय आवाज़ नहीं माँगी।
 
-The connection couldn't be changed.
+The connection couldn’t be changed.
 कनेक्शन बदला नहीं जा सका।
 
 Share the clipboard’s text
@@ -39891,10 +40640,10 @@ The Trash on this host leads out of your home, so nothing is moved to it from he
 The Trash’s own folders can’t be changed from here.
 रद्दी के अपने फ़ोल्डर यहाँ से नहीं बदले जा सकते।
 
-The VPN couldn't be connected.
+The VPN couldn’t be connected.
 VPN कनेक्ट नहीं हो सका।
 
-The VPN couldn't be removed.
+The VPN couldn’t be removed.
 VPN हटाया नहीं जा सका।
 
 The folder couldn’t be made: {}.
@@ -39909,7 +40658,7 @@ The host couldn’t read what was asked of it. Start the download again.
 The host’s list of the items to download is damaged, so nothing was downloaded.
 डाउनलोड किए जाने वाले आइटम की होस्ट की सूची ख़राब है, इसलिए कुछ भी डाउनलोड नहीं हुआ।
 
-The hotspot couldn't be started.
+The hotspot couldn’t be started.
 हॉटस्पॉट शुरू नहीं हो सका।
 
 The record of where “{}” came from is damaged.
@@ -40261,7 +41010,7 @@ Bright colors for bold text
 Cancel Update Review
 अपडेट की समीक्षा रद्द करें
 
-Cancelled before changing Rex.
+Canceled before changing Rex.
 Rex में बदलाव से पहले रद्द कर दिया गया।
 
 Change Channel
@@ -41365,10 +42114,10 @@ Create an invitation, then compare the codes on both devices before you accept.
 Display P3 when available
 उपलब्ध होने पर Display P3
 
-Forward selection cancelled.
+Forward selection canceled.
 पोर्ट फ़ॉरवर्ड का चयन रद्द किया गया।
 
-Host selection cancelled.
+Host selection canceled.
 होस्ट का चयन रद्द किया गया।
 
 Hosts ({}/{})
@@ -41455,7 +42204,7 @@ The managed service didn’t confirm the restart. Check its Server window.
 The proxy returned an incomplete HTTP response.
 प्रॉक्सी ने अधूरा HTTP जवाब दिया।
 
-The request was cancelled.
+The request was canceled.
 अनुरोध रद्द किया गया।
 
 The selected host is unavailable.
@@ -42121,7 +42870,7 @@ Place in Tab
 Place the prompt, then press Return in the terminal to send it.
 प्रॉम्प्ट डालें और भेजने के लिए टर्मिनल में Enter दबाएँ।
 
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 प्रॉम्प्ट डालना रद्द किया गया।
 
 Prompt
@@ -42352,7 +43101,7 @@ Rex खुल रहा है…
 Opening app…
 ऐप खुल रहा है…
 
-Opening cancelled.
+Opening canceled.
 खोलना रद्द किया गया।
 
 Opening preview…
@@ -42385,7 +43134,7 @@ Resume Latest
 Review failed
 समीक्षा विफल रही
 
-Saving cancelled.
+Saving canceled.
 सहेजना रद्द किया गया।
 
 Switch…
@@ -42526,7 +43275,7 @@ Open Split
 Open Split starts the agent on the right. You choose when to send the prompt.
 “पैनल खोलें” एजेंट को दाईं ओर शुरू करता है। प्रॉम्प्ट कब भेजना है, यह आप तय करते हैं।
 
-Opening the agent was cancelled.
+Opening the agent was canceled.
 एजेंट खोलना रद्द किया गया।
 
 Opening {} on the right…
@@ -42610,7 +43359,7 @@ Copy Mode closed.
 Copy Pane Link
 पैनल का लिंक कॉपी करें
 
-Copy movement cancelled.
+Copy movement canceled.
 कॉपी मोड में कर्सर की चाल रद्द हुई।
 
 Could not attach to the destination. {}
@@ -42925,7 +43674,7 @@ This window is already closing.
 Too many file transfers are in progress.
 एक साथ बहुत सारी फ़ाइलें भेजी जा रही हैं।
 
-Transfer cancelled.
+Transfer canceled.
 ट्रांसफ़र रद्द हुआ।
 
 Unknown program
@@ -43189,10 +43938,10 @@ No available viewer can open this selection.
 No file block was created.
 कोई फ़ाइल ब्लॉक नहीं बना।
 
-Opening the link was cancelled.
+Opening the link was canceled.
 लिंक खोलना रद्द किया गया।
 
-Paste cancelled.
+Paste canceled.
 पेस्ट रद्द हुआ।
 
 Return to the shell prompt before changing folders.
@@ -43704,3 +44453,207 @@ Allow…
 
 Olo Passwords has no SSH keys to offer
 Olo Passwords के पास देने के लिए कोई SSH कुंजी नहीं है
+
+Adding {} to the rex group
+{} को rex समूह में जोड़ा जा रहा है
+
+Allowing {} to sign in
+{} को साइन इन करने की अनुमति दी जा रही है
+
+Apply the suggested settings
+सुझाई गई सेटिंग लागू करें
+
+Apply “{}”
+“{}” लागू करें
+
+Applying the suggested settings
+सुझाई गई सेटिंग लागू हो रही हैं
+
+Applying “{}”
+“{}” लागू हो रहा है
+
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Olo GitHub पर प्रोजेक्ट से Brush डाउनलोड करता है, उसकी तुलना ज्ञात बिल्ड से करता है और किसी खाते को देने से पहले उसे आज़माता है।
+
+Brush is then taken off.
+इसके बाद Brush हटा दिया जाएगा।
+
+Brush stays installed: {} still use it.
+{} अभी भी Brush इस्तेमाल करते हैं, इसलिए यह इंस्टॉल रहेगा।
+
+Brush stays installed: {} still uses it.
+{} अभी भी Brush इस्तेमाल करता है, इसलिए यह इंस्टॉल रहेगा।
+
+Connections already open aren’t touched.
+खुले कनेक्शन पर असर नहीं पड़ेगा।
+
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+कंप्यूटर फिर से चालू करने पर भी सभी सेटिंग कायम रहेंगी। पुरानी सेटिंग के लिए उन्नत सेटिंग में “बहाल करें…” चुनें। जो मान पहले से अधिक हैं वे कम नहीं होंगे।
+
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+उन्नत सेटिंग में “बहाल करें…” चुनकर नए खातों का पिछला शेल और Rex से बदले गए हर खाते का अपना शेल वापस पा सकते हैं।
+
+It starts now, and whenever the machine starts.
+सर्वर अभी शुरू होगा और हर बार कंप्यूटर चालू होने पर भी शुरू होगा।
+
+It stays stopped, even when the machine restarts, until you start it here.
+जब तक आप यहाँ से सर्वर शुरू नहीं करते, कंप्यूटर फिर से चालू करने पर भी सर्वर बंद रहेगा।
+
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+नए खातों को पहले वाला शेल और Rex से बदले गए हर खाते को अपना मूल शेल वापस मिलेगा।
+
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+Olo की फ़ाइल हटेगी। Rex सर्वर अगली बार शुरू होने पर अपनी सीमाएँ फिर से इस्तेमाल करेगा। सर्वर अभी फिर से शुरू नहीं किया जाएगा।
+
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+Olo की फ़ाइल हटेगी। साझा Rex सर्वर अगली बार शुरू होने पर अपनी सीमाएँ फिर से इस्तेमाल करेगा। सर्वर अभी फिर से शुरू नहीं किया जाएगा।
+
+Olo’s file is taken away, and the host’s own settings again.
+Olo की फ़ाइल हटेगी और होस्ट की अपनी सेटिंग बहाल होंगी।
+
+Olo’s files are taken away, and the host’s own settings again.
+Olo की फ़ाइलें हटेंगी और होस्ट की अपनी सेटिंग बहाल होंगी।
+
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+इस होस्ट पर केवल आपका Rex सर्वर बदलेगा। दूसरे खातों पर असर नहीं पड़ेगा। नई सीमाएँ अगली बार शुरू होने पर लागू होंगी। पुरानी सीमाओं के लिए उन्नत सेटिंग में “बहाल करें…” चुनें। सर्वर फिर से शुरू करने पर हर टैब के प्रोग्राम बंद हो जाएँगे।
+
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+केवल आपकी सीमा फ़ाइल हटेगी। दूसरे खातों पर असर नहीं पड़ेगा। आपका Rex सर्वर अगली बार शुरू होने पर अपनी सीमाएँ फिर से इस्तेमाल करेगा। चल रहा सर्वर फिर से शुरू नहीं किया जाएगा।
+
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+इस होस्ट पर केवल {} का Rex सर्वर बदलेगा। दूसरे खातों पर असर नहीं पड़ेगा। नई सीमाएँ अगली बार शुरू होने पर लागू होंगी। पुरानी सीमाओं के लिए उन्नत सेटिंग में “बहाल करें…” चुनें। सर्वर फिर से शुरू करने पर हर टैब के प्रोग्राम बंद हो जाएँगे।
+
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+केवल {} की सीमा फ़ाइल हटेगी। दूसरे खातों पर असर नहीं पड़ेगा। {} का Rex सर्वर अगली बार शुरू होने पर अपनी सीमाएँ फिर से इस्तेमाल करेगा। चल रहा सर्वर फिर से शुरू नहीं किया जाएगा।
+
+Open files and temporary files take effect from each program’s next sign-in or start.
+खुली और अस्थायी फ़ाइलों की सेटिंग हर प्रोग्राम पर अगले साइन इन या अगली बार शुरू होने पर लागू होगी।
+
+Open sessions keep running.
+खुले सत्र चलते रहेंगे।
+
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+प्रोग्राम अगले साइन इन या अगली बार शुरू होने पर /var/tmp इस्तेमाल करेंगे। कंप्यूटर फिर से चालू होने पर /tmp खाली हो जाता है, लेकिन /var/tmp नहीं।
+
+Programs use /tmp again, from their next sign-in or start.
+प्रोग्राम अगले साइन इन या अगली बार शुरू होने पर फिर से /tmp इस्तेमाल करेंगे।
+
+Put back “{}”
+“{}” बहाल करें
+
+Putting back “{}”
+“{}” बहाल हो रहा है
+
+Removing {}
+“{}” हटाया जा रहा है
+
+Restart the login server
+लॉगिन सर्वर फिर से शुरू करें
+
+Restart the shared server
+साझा सर्वर फिर से शुरू करें
+
+Restarting the login server
+लॉगिन सर्वर फिर से शुरू हो रहा है
+
+Restarting the shared server
+साझा सर्वर फिर से शुरू हो रहा है
+
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Rex सर्वर अगली बार शुरू होने पर नई सीमाएँ इस्तेमाल करेगा। दोबारा शुरू करने से हर टैब के प्रोग्राम बंद हो जाएँगे, इसलिए Olo सर्वर को अपने आप फिर से शुरू नहीं करता।
+
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+{} का साझा Rex सर्वर अगली बार शुरू होने पर नई सीमाएँ इस्तेमाल करेगा। दोबारा शुरू करने से सभी के हर टैब के प्रोग्राम बंद हो जाएँगे, इसलिए Olo सर्वर को अपने आप फिर से शुरू नहीं करता।
+
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+Rex सेवा बदल गई है। Olo आपकी सीमाएँ बरकरार रखकर नई सेवा के अनुसार फ़ाइल फिर से बनाएगा। बदलाव {} पर साझा Rex सर्वर के अगली बार शुरू होने पर लागू होगा। दोबारा शुरू करने से सभी के हर टैब के प्रोग्राम बंद हो जाएँगे। तैयार होने पर सर्वर विंडो से खुद सर्वर फिर से शुरू करें।
+
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex सेवा बदल गई है। Olo आपके मान बरकरार रखकर आपकी सीमा फ़ाइल फिर से बनाएगा। इस होस्ट पर केवल आपका Rex सर्वर बदलेगा। दूसरे खातों पर असर नहीं पड़ेगा। सर्वर फिर से शुरू करने पर हर टैब के प्रोग्राम बंद हो जाएँगे।
+
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex सेवा बदल गई है। Olo आपके मान बरकरार रखकर {} की सीमा फ़ाइल फिर से बनाएगा। इस होस्ट पर केवल {} का Rex सर्वर बदलेगा। दूसरे खातों पर असर नहीं पड़ेगा। सर्वर फिर से शुरू करने पर हर टैब के प्रोग्राम बंद हो जाएँगे।
+
+Starting the login server
+लॉगिन सर्वर शुरू हो रहा है
+
+Starting the shared server
+साझा सर्वर शुरू हो रहा है
+
+Stopping the login server
+लॉगिन सर्वर रोका जा रहा है
+
+Stopping the shared server
+साझा सर्वर रोका जा रहा है
+
+Take {} out of the rex group
+{} को rex समूह से हटाएँ
+
+Taking {} out of the rex group
+{} को rex समूह से हटाया जा रहा है
+
+The SSH server reads its settings again; open connections stay.
+SSH सर्वर अपनी सेटिंग फिर से पढ़ेगा। खुले कनेक्शन बने रहेंगे।
+
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+कंप्यूटर फिर से चालू करने पर भी नए मान कायम रहेंगे। पुराने मान वापस लाने के लिए उन्नत सेटिंग में “बहाल करें…” चुनें।
+
+The shared server’s limit file ({}) stays as it is.
+साझा सर्वर की सीमा फ़ाइल ({}) नहीं बदलेगी।
+
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+तालिका में अगली बार शुरू होने पर लागू होने वाले मान हैं। चल रहा सर्वर अभी भी पुरानी सीमाएँ इस्तेमाल कर रहा है।
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+अगली बार साइन इन करने पर {} साझा सर्वर इस्तेमाल कर सकेगा। इस पर हर टर्मिनल rex खाते से चलता है।
+
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+नई सीमाएँ {} पर साझा Rex सर्वर के अगली बार शुरू होने पर लागू होंगी। दोबारा शुरू करने से सभी के हर टैब के प्रोग्राम बंद हो जाएँगे। तैयार होने पर सर्वर विंडो से खुद सर्वर फिर से शुरू करें। पुरानी सीमाओं के लिए उन्नत सेटिंग में “बहाल करें…” चुनें।
+
+Updating Rex
+Rex अपडेट हो रहा है
+
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+आपका Rex सर्वर अगली बार शुरू होने पर नई सीमाएँ इस्तेमाल करेगा। दोबारा शुरू करने से हर टैब के प्रोग्राम बंद हो जाएँगे, इसलिए Olo सर्वर को अपने आप फिर से शुरू नहीं करता।
+
+Your own Rex server keeps its limits.
+आपके निजी Rex सर्वर की सीमाएँ बरकरार रहेंगी।
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+अगली बार साइन इन करने पर {} साझा सर्वर इस्तेमाल नहीं कर सकेगा। खुले सत्र समाप्त होने तक चलते रहेंगे।
+
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+{} का Rex सर्वर अगली बार शुरू होने पर नई सीमाएँ इस्तेमाल करेगा। दोबारा शुरू करने से हर टैब के प्रोग्राम बंद हो जाएँगे, इसलिए Olo सर्वर को अपने आप फिर से शुरू नहीं करता।
+
+{}’s own Rex server keeps its limits.
+{} के निजी Rex सर्वर की सीमाएँ बरकरार रहेंगी।
+
+“{}” is removed from “accounts” and “defaults”.
+“accounts” और “defaults” से “{}” को हटाया जाएगा।
+
+This account has an unanswered reset request. Confirm before discarding it.
+इस खाते के रीसेट अनुरोध का जवाब नहीं आया है। इसे हटाने से पहले पुष्टि करें।
+
+The reset request or account changed. Review the account and try again.
+रीसेट अनुरोध या खाता बदल गया है। खाते की जाँच करें और फिर कोशिश करें।
+
+Sync one account at a time when several have unanswered reset requests.
+अगर कई खातों के रीसेट अनुरोधों का जवाब नहीं आया है, तो एक बार में एक ही खाता सिंक करें।
+
+Remove “{}” and discard its unanswered reset request?
+“{}” को हटाएँ और इसका अनुत्तरित रीसेट अनुरोध भी हटा दें?
+
+Replace the sign-in for “{}” and discard its unanswered reset request?
+“{}” का साइन-इन बदलें और इसका अनुत्तरित रीसेट अनुरोध हटा दें?
+
+Token Manager can no longer check whether the provider used a reset credit.
+इसके बाद Token Manager यह नहीं जाँच पाएगा कि प्रदाता ने रीसेट क्रेडिट इस्तेमाल किया है या नहीं।
+
+Update Token Manager on the host before changing accounts.
+खातों में बदलाव करने से पहले होस्ट पर Token Manager को अपडेट करें।
+
+This transfer has ended or changed.
+यह ट्रांसफ़र पूरा हो गया है या बदल गया है।
+
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
+Token Manager इस सिंक को पहले जैसा नहीं कर पाया। फिर से कोशिश करने से पहले जाँचें कि खाता किस कंप्यूटर पर है।

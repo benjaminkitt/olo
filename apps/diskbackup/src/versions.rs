@@ -145,7 +145,7 @@ impl VersionsWindow {
             let out = match r {
                 Ok(()) => Ok(olo_kit::tr!("Restored as {}.", shown)),
                 Err(e) if e == olo_diskbackup::Error::Cancelled.to_string() => Err("Stopped.".into()),
-                Err(e) => Err(olo_kit::tr!("Couldn’t restore: {}.", olo_kit::words::of_said(&e.to_string()))),
+                Err(e) => Err(olo_kit::tr!("Couldn’t restore: {}.", olo_diskbackup_ui::words::service_error(&e.to_string()))),
             };
             proxy.send(Done::Restored(out));
         });
@@ -174,7 +174,7 @@ impl View for VersionsWindow {
                     state.cursor = Some(i);
                 }
             }
-            Done::Listed(Err(e)) => self.status = (olo_kit::tr!("Its versions can’t be read: {}.", olo_kit::words::of_said(&e.to_string())), true),
+            Done::Listed(Err(e)) => self.status = (olo_kit::tr!("Its versions can’t be read: {}.", olo_diskbackup_ui::words::service_error(&e.to_string())), true),
             Done::Progress(bytes) => {
                 if self.restoring.is_some() {
                     self.status = (olo_kit::tr!("Restoring: {} so far…", crate::app::size(bytes)), false);

@@ -2727,6 +2727,25 @@ mod tests {
     }
 
     #[test]
+    fn a_codex_clock_above_a_long_queue_keeps_the_tab_working() {
+        use crate::agent::{self, Agent, State};
+
+        let (link, _sent) = Link::test_recording();
+        let size = Size { cols: 90, rows: 60 };
+        let session = Session::start(olo_kit_base::Proxy::new(|_| {}), &link, size, (8, 16), Scheme::light(), Start::Spawn { command: None, cwd: None });
+        let mut feed = crate::io::Feeder::default();
+        let queue = "    with another line\r\n".repeat(33);
+        let rule = "─".repeat(68);
+        for (clock, expected) in [("• Working (12s • esc to interrupt)", State::Working), ("• The result", State::Idle)] {
+            let screen = format!(
+                "\x1b[2J\x1b[20;1H{clock}\r\n• Messages to be submitted after next tool call\r\n  ↳ Check this\r\n{queue}{rule}\r\n› Ask Codex to do anything\r\n{rule}\r\n  model high · Amber\r\n  ← for agents · ? for shortcuts"
+            );
+            feed.feed(&mut session.term.lock(), &session.shared, screen.as_bytes(), &mut Vec::new());
+            assert_eq!(agent::activity(Agent::Codex, &session.term.lock()).1, expected);
+        }
+    }
+
+    #[test]
     fn a_tall_question_at_the_foot_of_a_sixty_row_tab_can_be_approved() {
         use crate::agent::{self, Agent, State};
 
@@ -2833,6 +2852,9 @@ mod tests {
             let session = Session::start(olo_kit_base::Proxy::new(|_| {}), &link, size, (8, 16), Scheme::light(), Start::Spawn { command: None, cwd: None });
             let shell = session.id;
             crate::io::Feeder::default().feed(&mut session.term.lock(), &session.shared, screen.as_bytes(), &mut Vec::new());
+            if agent == Agent::Codex {
+                assert_eq!(crate::agent::activity(agent, &session.term.lock()).1, State::Idle);
+            }
             let mut tab = Tab::new(session);
             tab.agent = Some((agent, State::Idle));
             tab.keep_going = Some(crate::KeepGoing { since: std::time::Instant::now() - crate::keep_going_quiet(), said: None, _timer: crate::ui::Timer::none() });
@@ -2849,8 +2871,9 @@ mod tests {
             run(Agent::Antigravity, &agy("Draft for later")),
             run(Agent::Claude, &format!("\r\n{}", claude("Review the change"))),
             run(Agent::Claude, &format!("{keys}\r\n{}", claude(""))),
+            run(Agent::Codex, &format!("\x1b[27;1H{rule}\r\n› Explain this line\r\n  • Working (12s • esc to interrupt)\r\n{rule}\r\n  GPT-5.5 default · /work")),
         ];
-        assert_eq!(sent, [b"2 checks remain".to_vec(), b"2 checks remain".to_vec(), vec![], vec![], vec![]]);
+        assert_eq!(sent, [b"2 checks remain".to_vec(), b"2 checks remain".to_vec(), vec![], vec![], vec![], vec![]]);
     }
 
     fn terminal_for_undo(link: Link) -> Terminal {

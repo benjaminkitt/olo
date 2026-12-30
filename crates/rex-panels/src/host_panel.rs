@@ -755,20 +755,13 @@ pub(crate) fn tweaks_suggested(tuning: &olo_rex_client::tune::Tuning) -> Vec<olo
 /// Plain-word amount for one Rex server limit value ("512 tabs", "1 tab",
 /// "no limit on tabs").
 fn rex_limit_amount(flag: &str, value: u64) -> String {
-    use olo_rex_client::tune::said;
     let (singular, plural, none) = match flag {
-        "--max-windows" => ("1 tab", "{} tabs", "no limit on tabs"),
-        "--max-panes" => ("1 pane", "{} panes", "no limit on panes"),
-        "--max-sessions" => ("1 session", "{} sessions", "no limit on sessions"),
-        _ => ("1 block", "{} blocks", "no limit on blocks"),
+        "--max-windows" => ("1 tab", "{n} tabs", "no limit on tabs"),
+        "--max-panes" => ("1 pane", "{n} panes", "no limit on panes"),
+        "--max-sessions" => ("1 session", "{n} sessions", "no limit on sessions"),
+        _ => ("1 block", "{n} blocks", "no limit on blocks"),
     };
-    if value == u64::MAX {
-        olo_kit::words::tr(none).into()
-    } else if value == 1 {
-        olo_kit::words::tr(singular).into()
-    } else {
-        olo_kit::words::tr(plural).replace("{}", &said(flag, value))
-    }
+    if value == u64::MAX { olo_kit::words::tr(none).into() } else { olo_kit::words::grouped_count(value, singular, plural) }
 }
 
 /// Plain-word waiting-for-restart status for [`Tune::RexLimits`]: names the
@@ -792,14 +785,17 @@ fn pending_restart_status(kept: bool, running: olo_rex_client::tune::RexLimitVal
 /// status words (after the dot beside the tweak's name).
 pub(crate) fn tweak_state(tuning: &olo_rex_client::tune::Tuning, tune: olo_rex_client::tune::Tune) -> (Light, String) {
     use olo_rex_client::tune::Tune;
-    let said = |name: &str, value| olo_kit::words::of_said(&olo_rex_client::tune::said(name, value));
+    let said = |name: &str, value| match tune {
+        Tune::Sessions | Tune::RexLimits if value != u64::MAX => style::integer(value),
+        _ => olo_kit::words::of_said(&olo_rex_client::tune::said(name, value)),
+    };
     let stands = tuning.of(tune);
     let short: Vec<_> = stands.values.iter().filter(|v| !v.met()).collect();
     if tune == Tune::RexLimits && tuning.rex_limits.blocked.is_some() {
         return (Light::Off, olo_kit::words::tr("can’t apply here").into());
     }
     if tune == Tune::RexLimits && tuning.rex_limits.stale {
-        return (Light::Waiting, olo_kit::words::tr("no longer applied").into());
+        return (Light::Waiting, olo_kit::words::tr("out of date").into());
     }
     if tune == Tune::RexLimits
         && let Some((running, configured)) = tuning.rex_limits_pending_restart()
@@ -1045,6 +1041,15 @@ fn tweaks_page<V: crate::Holds>(
     .on_select(move |_, _| wake.invalidate());
     let suggested = tweaks_suggested(tuning);
     let all = button("Apply Suggested…", "host-tweaks-all", ask(ServerDo::Ask(Action::Tune(suggested.clone()))), !suggested.is_empty());
+    let mut actions = div().w_full().flex().flex_row().child(all);
+    // An update to the packaged command leaves Olo's limits loaded.
+    // Keep Put Back available while the selected row offers to refresh them.
+    if selected == Tune::RexLimits && tuning.rex_limits.stale && tuning.rex_limits.blocked.is_none() && tuning.of(selected).kept {
+        let undo = button("Put Back…", "host-tweak-rex-undo", ask(ServerDo::Ask(Action::Untune(selected))), true);
+        let needed = wide.max(button_width("Apply Suggested…", false)) + m::SPACING + wide;
+        actions = if available >= needed { actions.justify_between() } else { actions.flex_col().items_start() };
+        actions = actions.gap(px(m::SPACING)).child(undo);
+    }
     (
         div()
             .w_full()
@@ -1053,7 +1058,7 @@ fn tweaks_page<V: crate::Holds>(
             .gap(px(m::SPACING))
             .child(div().w_full().h(px(olo_kit::widgets::list_height(choices.len(), m::LIST_ROW, true))).child(list))
             .child(row(selected))
-            .child(div().flex().flex_row().child(all))
+            .child(actions)
             .into_element(),
         false,
     )
@@ -2286,6 +2291,20 @@ mod tests {
     }
 
     #[test]
+    fn german_host_limits_show_local_counts_and_units() {
+        use olo_rex_client::tune::{Tune, Tuning};
+
+        crate::test_language::in_language("de", || {
+            let t = Tuning::read(
+                "MaxSessions 10\nrex.v1.mode=shared\nrex.v1.kept.system=0\nrex.v1.status.system=ok\nrex.v1.unit.system=/usr/bin/rex server run\n\
+                 rex.v1.loaded.system=/usr/bin/rex server run --max-windows 512 --max-panes 128 --max-sessions 128\n",
+            );
+            assert_eq!(tweak_state(&t, Tune::Sessions).1, "10 jetzt, 1.024 empfohlen");
+            assert_eq!(tweak_state(&t, Tune::RexLimits).1, "1.024 Blöcke jetzt, 4.096 empfohlen");
+        });
+    }
+
+    #[test]
     fn rex_server_limits_row_says_short_pending_restart_met_and_stale() {
         use olo_rex_client::tune::{RexLimitValues, Tune, Tuning};
         let base = "ram 65536000\nrex.v1.mode=shared\nrex.v1.kept.system=0\nrex.v1.kept.user=0\nrex.v1.status.system=ok\nrex.v1.unit.system=/usr/bin/rex server run --log-format text\nrex.v1.stale.system=0\n";
@@ -2346,7 +2365,7 @@ mod tests {
              rex.v1.unit.system=/usr/bin/rex server run --log-format text\nrex.v1.loaded.system={wanted_cmd}\n\
              rex.v1.pkg.system=/usr/bin/rex server run --old\nrex.v1.stale.system=1\n"
         ));
-        assert_eq!(tweak_state(&stale, Tune::RexLimits), (Light::Waiting, "no longer applied".into()));
+        assert_eq!(tweak_state(&stale, Tune::RexLimits), (Light::Waiting, "out of date".into()));
         // Apply Suggested excludes the sign-in shell.
         let all_met = "ram 65536000\nMaxSessions 1024\nopen files 1048576\nopen files at start 1048576\nDefaultLimitNOFILE 1048576\nDefaultLimitNOFILESoft 1048576\nDefaultTasksMax infinity\nfs.file-max 9223372036854775807\nfs.inotify.max_user_watches 2147483647\n\
             fs.inotify.max_user_instances 2147483647\nfs.inotify.max_queued_events 1048576\nfs.aio-max-nr 1048576\nkernel.pid_max 4194304\nvm.max_map_count 1048576\nvm.dirty_background_bytes 8589934592\n\

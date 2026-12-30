@@ -60,7 +60,7 @@ impl TrustedHost for Editor {
         ensure!(self.permissions()?.iter().any(|r| r.operation == operation), "Access changed. Review the current requests.");
         let review = Review::for_window(&self.profile, &self.app, operation)?;
         let response = self.owner.review(if revoke { review.revoke() } else { review })?;
-        ensure!(response["changed"] == true, "Review cancelled. Access is unchanged.");
+        ensure!(response["changed"] == true, "Review canceled. Access is unchanged.");
         Ok(())
     }
 

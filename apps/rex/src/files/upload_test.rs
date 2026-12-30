@@ -54,9 +54,9 @@ pub(super) async fn exercise(hub: &RexHub, pane: &Pane, root: &Path) -> scratch:
         cut?;
         let failure = result.unwrap_err();
         if stop {
-            assert_eq!(failure, "Transfer cancelled.");
+            assert_eq!(failure, "Transfer canceled.");
         } else {
-            assert_ne!(failure, "Transfer cancelled.");
+            assert_ne!(failure, "Transfer canceled.");
         }
         assert!(pane.job_id().is_none() && pane.block.lock().unwrap().upload_progress.is_none());
         pane.check()?;

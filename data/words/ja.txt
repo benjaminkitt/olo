@@ -34,7 +34,7 @@
 (Pictures need "items": [{"picture": KEY}].)
 (画像には "items": [{"picture": KEY}] が必要です。)
 
-(The desktop is {} now: these show when it's {}.)
+(The desktop is {} now: these show when it’s {}.)
 （現在のデスクトップは{}です。これらは{}のときに表示されます。）
 
 (The last try didn't go through: {}.)
@@ -73,7 +73,7 @@ other: +{n}
 +{n} more
 other: ほか{n}件
 
-/etc/hosts can't be read: {}
+/etc/hosts can’t be read: {}
 /etc/hostsを読み込めません：{}
 
 /etc/sudoers.d/olo-agent-armada removed
@@ -478,7 +478,7 @@ A backup reads one file at a time, and leaves what it read out of memory: it nev
 A battery kept full wears faster: for a computer that's mostly plugged in.
 満充電を保つとバッテリーの劣化が早まります。普段は電源につないで使う場合の設定です。
 
-A board's lanes are the list's sections, one for each stage of the work, and last what's done. Drag to-dos between them.
+A board’s lanes are the list’s sections, one for each stage of the work, and last what’s done. Drag to-dos between them.
 ボードでは、リストのセクションが作業段階ごとに列で並びます。最後の列は完了したタスク用です。タスクはドラッグして別の列に移せます。
 
 A browser policy explicitly sets PostQuantumKeyAgreementEnabled to false, downgrading HTTPS connections in Chrome/Chromium to classical X25519. Writing Olo's managed policy restores ML-KEM hybrid TLS key exchange.
@@ -589,7 +589,7 @@ A month
 A move needs Olo’s helper on both hosts, built for their machines.
 移動には、両方のホストにそのマシン向けにビルドされたOloのヘルパーが必要です。
 
-A name can't have a slash, start with a dot or a dash, or end in .lock.
+A name can’t have a slash, start with a dot or a dash, or end in .lock.
 名前にスラッシュは使えません。先頭のピリオドやハイフン、末尾の.lockも使えません。
 
 A name was taken during the upload. Start the upload again to choose what to do.
@@ -673,6 +673,15 @@ A program that asks for more may have as many as this host’s own settings give
 A project needs a folder on the host.
 プロジェクトにはホスト上のフォルダーが必要です。
 
+A project needs a name.
+プロジェクト名を入力してください。
+
+A project’s name can’t hold a control character.
+プロジェクト名に制御文字は使えません。
+
+A project’s name is at most {} letters.
+プロジェクト名は {} 文字以内で入力してください。
+
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 すでに録画中です。\n\nOloが一度に行う録画は1つだけです。別の録画を始めるには、まず「録画…」メニューで「録画を停止」を選んでください。
 
@@ -691,7 +700,7 @@ A reference looks like op://vault/item/field (Passwords’ Copy Secret Reference
 A repository’s key needs to be trusted
 リポジトリの鍵を信頼するか確認してください
 
-A resting palm can't click (its pressure doesn't count)
+A resting palm can’t click (its pressure doesn’t count)
 手のひらの圧力をクリックに含めない
 
 A rising swell
@@ -868,7 +877,7 @@ Activity
 Activity Monitor
 アクティビティモニタ
 
-Activity Monitor doesn't change {}.
+Activity Monitor doesn’t change {}.
 アクティビティモニタでは{}を変更できません。
 
 Activity Preview
@@ -1120,13 +1129,13 @@ After
 After BeOS: glossy, bright and friendly.
 BeOSを手本にした、光沢のある明るく親しみやすいデザイン。
 
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
 BeOSを手本にした、光沢のある明るいデザイン。昼は空を思わせるグレー、夜は海のような青。
 
-After Mac OS 9: black outlines, lilac greys.
+After Mac OS 9: black outlines, lilac grays.
 Mac OS 9を手本にした、黒い輪郭と淡い紫がかったグレー。
 
-After Mac OS X's Aqua: shinier and bluer, with soft outlines.
+After Mac OS X’s Aqua: shinier and bluer, with soft outlines.
 Mac OS XのAquaを手本に、青と光沢を強調した柔らかな輪郭。
 
 After a minute
@@ -1144,7 +1153,7 @@ other: {n}分後
 After {n} seconds
 other: {n}秒後
 
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 その後、{}は停止します。ファイルはそのまま残ります。
 
 Again
@@ -1176,6 +1185,9 @@ Agent Screen Logs
 
 Agent Screen “{}” is waiting for a code
 エージェント画面「{}」がコードを待っています
+
+Agent Screens Control menu
+操作
 
 Agent Screens
 エージェント画面
@@ -1495,6 +1507,12 @@ Also for subagents watched by a minder
 Also from the Deskbar: click the cup.
 Deskbarのカップをクリックしても操作できます。
 
+Also give Brush to the {} accounts already on {}
+既存の {} 個のアカウントにも {} で Brush を設定
+
+Also give Brush to {}, the account already on {}
+既存のアカウント {} にも {} で Brush を設定
+
 Also here: {}
 ほかにも: {}
 
@@ -1750,10 +1768,10 @@ Another program is using {}.
 Another program set the fans’ curves
 別のプログラムがファン曲線を設定しています
 
-Another program’s photo was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
 「カメラ」のウィンドウが見えていなかったため、ほかのプログラムの写真はキャンセルされました。
 
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 「カメラ」のウィンドウが見えていなかったため、ほかのプログラムのビデオはキャンセルされました。
 
 Another skill of this name is there
@@ -1927,7 +1945,7 @@ Apply once to let Olo follow the mode and the power supply: an administrator's p
 Apply {n} Changes
 other: {n}件の変更を適用
 
-Applying asks for an administrator's password once while this window is open.
+Applying asks for an administrator’s password once while this window is open.
 このウィンドウを開いている間、適用時に管理者のパスワードを求めるのは一度だけです。
 
 Applying…
@@ -1975,7 +1993,7 @@ Apps appear here once they have sent a notification.
 Apps are waiting for logins.
 ログイン情報を待っているアプリがあります。
 
-Apps get the microphone's sound as it is.
+Apps get the microphone’s sound as it is.
 マイクの音をそのままアプリに渡します。
 
 Apr
@@ -2068,7 +2086,7 @@ Arranging
 Arrived out of order
 順不同で受信
 
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 BeOS R5風のアイコン。8ビットの色で平らな面を塗り、黒い線で縁取ります。
 
 As Board
@@ -2080,7 +2098,7 @@ As It Should Be ({})
 As List
 リスト表示
 
-As Workbench drew its icons: flat faces in a screen's sixteen pens, black outlines.
+As Workbench drew its icons: flat faces in a screen’s sixteen pens, black outlines.
 Workbench風のアイコン。画面の16色で平らな面を塗り、黒い線で縁取ります。
 
 As a board
@@ -2251,6 +2269,9 @@ Asking the host…
 Asking whether {} can use sudo
 {} がsudoを使えるか確認中
 
+Asking {} about its backup service…
+{} のバックアップサービスを確認中…
+
 Asking {} for its mail settings…
 {}にメール設定を問い合わせています…
 
@@ -2323,10 +2344,10 @@ At the Top
 At the start
 先頭
 
-At the time it's due
+At the time it’s due
 期限の時刻
 
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 この画素密度ではヒンティングで文字の線とベースラインをピクセルの境界にそろえます。文字が鮮明になり、色にじみが出ません。
 
 At {}
@@ -2338,7 +2359,7 @@ At {} pixels per inch, each pixel's red, green and blue stripes are drawn separa
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
 1インチあたり{}ピクセルでは、個々のピクセルを見分けられません。macOSのRetinaディスプレイと同じく、文字を設計どおりに描画します。
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 1インチあたり{}ピクセルではヒンティングで文字の線とベースラインをピクセルの境界にそろえます。文字が鮮明になり、色にじみが出ません。
 
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
@@ -2347,7 +2368,7 @@ At {} pixels per inch, text is hinted so its stems and baseline fall on whole pi
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
 1インチあたり{}ピクセルではヒンティングで文字の線とベースラインをピクセルの境界にそろえます。ピクセルに色の縞がないため、縞ごとの描画は行いません。
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 1インチあたり{}ピクセルではヒンティングで文字の線とベースラインをピクセルの境界にそろえます。色の縞の順番が不明なため、縞ごとの描画は行いません。
 
 At {}. Give it the code from {}?
@@ -2374,7 +2395,7 @@ Attach Link…
 Attach a file or a link
 ファイルまたはリンクを添付
 
-Attach what's on the clipboard
+Attach what’s on the clipboard
 クリップボードの内容を添付
 
 Attached files: {}
@@ -2482,7 +2503,7 @@ other: 自動モードが{}のコマンドを{n}件拒否しました
 Auto mode refused: {}
 自動モードが拒否しました：{}
 
-Auto profile · the firmware's own curve
+Auto profile · the firmware’s own curve
 自動プロファイル · ファームウェアの制御曲線
 
 Auto-Tiling
@@ -2683,6 +2704,12 @@ other: パスワードとログイン情報 {n} 件
 {n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
 other: 設定のバックアップ後に {n} 個のファイルが作成されました。以前のバックアップからは、これらのファイルの元の内容を復元できません。
 
+Backup Service Stopped
+バックアップサービスは停止中です
+
+Backup Service Update Required
+バックアップサービスの更新が必要です
+
 Backup didn’t finish
 バックアップ未完了
 
@@ -2809,16 +2836,16 @@ Blue:
 Bluetooth
 Bluetooth
 
-Bluetooth couldn't be turned on or off.
+Bluetooth couldn’t be turned on or off.
 Bluetoothのオン/オフを切り替えられませんでした。
 
 Bluetooth couldn’t open the phone’s messages ({}).
 Bluetoothで電話のメッセージを開けませんでした（{}）。
 
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
 Bluetooth機器とTouch IDの指紋はコンピューターごとに登録します。ここでもう一度ペアリングと指紋登録を行ってください。
 
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 Bluetooth機器、Wi-Fiネットワーク、Touch IDの指紋はコンピューターごとに登録します。ここでもう一度ペアリング、接続、指紋登録を行ってください。
 
 Bluetooth is off.
@@ -3124,16 +3151,16 @@ Camera still off
 Camera still on
 カメラはオンのまま
 
-Can't make {}: {}
+Can’t make {}: {}
 {}を作成できません：{}
 
-Can't move it: {}
+Can’t move it: {}
 移動できません：{}
 
-Can't remove {}: {}
+Can’t remove {}: {}
 {}を削除できません：{}
 
-Can't tell git where it went: {}
+Can’t tell git where it went: {}
 移動先をGitに通知できません：{}
 
 Cancel
@@ -3175,13 +3202,13 @@ other: {n}件のジョブをキャンセル
 Cancel {n} jobs?
 other: {n}件のジョブをキャンセルしますか？
 
-Cancelled
+Canceled
 キャンセル済み
 
-Cancelled the job {}.
+Canceled the job {}.
 ジョブ{}をキャンセルしました。
 
-Cancelled {n} jobs.
+Canceled {n} jobs.
 other: {n}件のジョブをキャンセルしました。
 
 Cannot download olo-armadad on this host
@@ -3210,6 +3237,9 @@ Can’t move {} to {}
 
 Can’t reach {}
 {}に接続できません
+
+Can’t run
+実行できません
 
 Can’t sign in
 サインインできません
@@ -3484,6 +3514,9 @@ Choose All
 Choose Another Folder…
 別のフォルダーを選択…
 
+Choose Another Host…
+別のホストを選択…
+
 Choose Conversation…
 会話を選択…
 
@@ -3727,7 +3760,7 @@ Clean Up Microphone Sound
 Clean Up Now
 今すぐ整理
 
-Clean up the microphone's sound
+Clean up the microphone’s sound
 マイクの音を整える
 
 Cleaned up (made up).
@@ -3742,7 +3775,7 @@ other: 整理完了：{n}件削除、{}解放
 Cleaning up
 後片付け中
 
-Cleaning up the microphone's sound: {} ms behind{}.
+Cleaning up the microphone’s sound: {} ms behind{}.
 マイクの音を処理中：遅延{} ms{}。
 
 Clear
@@ -4012,16 +4045,13 @@ Colors
 Colors in:
 色の表示先:
 
-Colour
-色
-
-Colour:
+Color:
 色:
 
-Coloured by use: green unused, red used up.
+Colored by use: green unused, red used up.
 使用量を色で表示します。緑は未使用、赤は使い切った状態です。
 
-Colours:
+Colors:
 色:
 
 Column View
@@ -4221,6 +4251,12 @@ Connect to a host before signing in to a provider.
 
 Connect to this host to see its files.
 ファイルを見るには、このホストに接続してください。
+
+Connect to {} to see how it is set.
+{} に接続して設定を確認してください。
+
+Connect to {} to set up or manage its backups.
+{} に接続してバックアップを設定、管理してください。
 
 Connect when Olo Rex Client starts
 Olo Rex Clientの起動時に接続する
@@ -4444,6 +4480,12 @@ Copy Command
 Copy Conversation
 会話をコピー
 
+Me
+自分
+
+Copy {}
+{}をコピー
+
 Copy Debug Info
 デバッグ情報をコピー
 
@@ -4552,7 +4594,7 @@ Could not read local olo-armadad binary.
 Could not start background SSH runtime.
 バックグラウンドの SSH ランタイムを開始できませんでした。
 
-Couldn't be cached
+Couldn’t be cached
 キャッシュ不可
 
 Couldn't check for a newer release.
@@ -4561,37 +4603,37 @@ Couldn't check for a newer release.
 Couldn’t create a folder: {}
 フォルダーを作成できません：{}
 
-Couldn't create a link: {}
+Couldn’t create a link: {}
 リンクを作成できません：{}
 
 Couldn't look for a newer release: {}
 新しいリリースを確認できませんでした：{}
 
-Couldn't paste: {}
+Couldn’t paste: {}
 貼り付けできません：{}
 
 Couldn't reach {} on GitHub.
 GitHubで{}に接続できませんでした。
 
-Couldn't reload: {}
+Couldn’t reload: {}
 再起動できません：{}
 
-Couldn't save the change: {}
+Couldn’t save the change: {}
 変更を保存できませんでした：{}
 
-Couldn't save the setting: {}
+Couldn’t save the setting: {}
 設定を保存できません：{}
 
 Couldn't save update settings: {}
 アップデート設定を保存できませんでした: {}
 
-Couldn't save what was dropped: {}
+Couldn’t save what was dropped: {}
 ドロップした項目を保存できません：{}
 
-Couldn't save: {}
+Couldn’t save: {}
 保存できません：{}
 
-Couldn't search for devices.
+Couldn’t search for devices.
 デバイスを検索できませんでした。
 
 Couldn’t Inspect {}
@@ -5194,7 +5236,7 @@ Delete this backup? The space only it took is freed; files other backups hold to
 Delete this comment?
 このコメントを削除しますか？
 
-Delete to the line's start
+Delete to the line’s start
 行の先頭まで削除
 
 Delete {n} Screens
@@ -5389,7 +5431,7 @@ Desktop (Preferences)
 Desktop Background
 デスクトップ背景
 
-Desktop Colour
+Desktop Color
 デスクトップの色
 
 Destination
@@ -5482,7 +5524,7 @@ Existing {} account was left untouched.
 A new sign-in replaced this one.
 新しいサインインが始まったため、このサインインは終了しました。
 
-Sign-in cancelled. Existing {} account unchanged.
+Sign-in canceled. Existing {} account unchanged.
 サインインをキャンセルしました。現在の {} アカウントに変更はありません。
 
 {} sign-in timed out after 10 minutes.
@@ -5553,6 +5595,9 @@ The host couldn’t verify the sign-in file from {}. Start a new sign-in.
 
 Direct sign-in
 直接サインイン
+
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
+直接バックアップには SSH 接続が必要です。Olo は別の方法で {} に接続しています。
 
 Direct host sign-in ({})
 ホストへの直接サインイン（{}）
@@ -5758,7 +5803,7 @@ other: 通知を一時停止（あと{n}分）
 Do Not Disturb is on
 通知を一時停止中
 
-Do the result's other action
+Do the result’s other action
 結果のもう一方のアクションを実行
 
 Dockerfile
@@ -5790,9 +5835,6 @@ Doing
 
 Domain:
 ドメイン:
-
-Don't Allow
-許可しない
 
 Done
 完了
@@ -6031,7 +6073,7 @@ ENE
 ESE
 東南東
 
-Each Network's Own
+Each Network’s Own
 各ネットワークの設定
 
 Each above everything else, as it started (rtkit)
@@ -6052,7 +6094,7 @@ Each box {} shows that Auto Approve may answer counts down {} over it, then is a
 Each box {} shows that Auto Approve may answer is answered Yes at once.
 自動承認が答えてよい{}のボックスには、すぐに「はい」と答えます。
 
-Each cluster's cores change speed together; the governor decides how
+Each cluster’s cores change speed together; the governor decides how
 同じクラスタのコアは一緒に速度が変わります。変更の仕方は周波数ガバナーが決めます
 
 Each command acts on every job selected that it can. Choose one alone to see its output.
@@ -6070,7 +6112,7 @@ Each display has workspaces of its own.
 Each display is at its own best resolution and scale now: no rotation, mirroring, HDR or VRR, and night light off. Yours come back as you leave.
 各ディスプレイを最適な解像度と倍率に設定しました。回転、ミラーリング、HDR、VRR、夜間照明はオフです。終了すると元の設定に戻ります。
 
-Each display is drawn by the graphics it's wired to, so no frame crosses between them; the second sleeps while nothing uses it.
+Each display is drawn by the graphics it’s wired to, so no frame crosses between them; the second sleeps while nothing uses it.
 各ディスプレイは直結したGPUで描画します。GPU間でフレームを転送せず、使っていないGPUは休止します。
 
 Each display’s Deskbar keeps the workspace that display shows open; each other one is its heading, with an arrow that shows its applications and puts them away again, in that Deskbar alone.
@@ -6088,7 +6130,7 @@ Each kind of input in the last minute: how many, never which keys
 Each kind opens in this app wherever you open it, in Olo and in other programs. You can also choose it in Tracker with {}.
 Oloでもほかのプログラムでも、この種類のファイルは指定したアプリで開きます。Trackerの「{}」からも指定できます。
 
-Each network's own
+Each network’s own
 各ネットワークの設定
 
 Each new window takes a tile, and the others make room.
@@ -6451,7 +6493,7 @@ Ethernet
 Even Columns
 列の幅を揃える
 
-Even Out the Voice's Level
+Even Out the Voice’s Level
 声の音量を揃える
 
 Even With the Lid Closed
@@ -6466,7 +6508,7 @@ Even after {} logs out. This machine has no polkit, so {} can’t allow it alone
 Even out the tiles
 タイルを均等にする
 
-Even out the voice's level
+Even out the voice’s level
 声の音量を揃える
 
 Events:
@@ -6553,7 +6595,7 @@ Every interface
 Every key press and every frame go through the window server’s loop and its input thread. With this on they have processor {}, one of the fastest, to themselves: builds, browsers and every other program of yours run on the others, so nothing can keep them waiting.
 キー入力と描画はウィンドウサーバーのメインループと入力スレッドが処理します。オンにすると、高速なプロセッサー{}を専用に確保します。ビルドやブラウザーなどはほかのプロセッサー上で動くので、入力や描画を待たせません。
 
-Every list's to-dos show here.
+Every list’s to-dos show here.
 すべてのリストのタスクがここに表示されます。
 
 Every month
@@ -6631,7 +6673,7 @@ Everything
 Everything Else
 その他すべて
 
-Everything else's brightness
+Everything else’s brightness
 その他の部分の明るさ
 
 Everything in the one you choose is shown until you stop sharing.
@@ -6700,7 +6742,7 @@ Export Video
 Export Video…
 動画を書き出す…
 
-Export cancelled.
+Export canceled.
 書き出しをキャンセルしました。
 
 Exporting… {}%
@@ -6871,10 +6913,10 @@ Fastmailがアドレスとアプリ用パスワードを受け付けませんで
 Favorites
 お気に入り
 
-Favour the front app as you type and click
+Favor the front app as you type and click
 キー入力やクリックのたびに前面のアプリを優先する
 
-Favoured
+Favored
 優先
 
 Feb
@@ -6988,7 +7030,7 @@ Fill It In
 Fill Password…
 パスワードを入力…
 
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 選択中のタブをグループの色で塗る
 
 Filter
@@ -7123,7 +7165,7 @@ Fit Width
 Fix
 修正
 
-Fix and apply what's checked
+Fix and apply what’s checked
 チェックした項目を修正して適用
 
 Fix in Olo Doctor…
@@ -7528,7 +7570,7 @@ Full Screen
 Full Width
 全幅
 
-Full access couldn't be asked for. {}
+Full access couldn’t be asked for. {}
 フルアクセスを要求できませんでした。{}
 
 Full permissions updated; restarting agent seamlessly with verified resume.
@@ -7855,7 +7897,7 @@ H.264（幅広い機器で再生可能、CPUを使用）
 H.264 (plays everywhere, on {})
 H.264（幅広い機器で再生可能、{}を使用）
 
-HDR needs a setting at the computer's start: Olo Doctor offers it (“The built-in display's HDR is off”).
+HDR needs a setting at the computer’s start: Olo Doctor offers it (“The built-in display’s HDR is off”).
 HDRには起動時の設定が必要です。Olo Doctorの「内蔵ディスプレイのHDRがオフ」で設定できます。
 
 HDR video and pictures shine up to {} cd/m²; everything else is shown this bright.
@@ -8182,7 +8224,7 @@ How fast it runs now
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 通話中に話すか「試す」を選ぶと、マイクの音量を測定します。
 
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list’s color.
 今日が期限のタスクの数と、その最初のいくつか。期限超過を先に、それぞれリストの色で表示します。
 
 How the host knew them isn’t kept with this
@@ -8323,8 +8365,11 @@ Passwords に確認されたら、そこで許可してください。
 If it does, confirm here, and on the phone too.
 番号が同じなら、ここでも電話でも承認してください。
 
-If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
+If nothing shows on the touchpad, your shirt doesn’t reach it: press Space to skip this.
 タッチパッドに何も表示されなければ、袖は触れていません。スペースキーでこの手順をスキップできます。
+
+If the machine loses power, up to a minute of what was just written can be lost.
+電源が切れると、直前の最大 1 分間に書き込んだデータが失われることがあります。
 
 If you wait, Agent Screens updates by itself when the screens have stopped.
 待つと、画面が停止した時点でエージェント画面が自動で更新されます。
@@ -8356,7 +8401,7 @@ Image
 Immediately
 すぐに
 
-Immediately needs a small helper that only the administrator can install. Until it's installed, Immediately restarts or shuts down as Restart and Shut Down do.
+Immediately needs a small helper that only the administrator can install. Until it’s installed, Immediately restarts or shuts down as Restart and Shut Down do.
 「直ちに」を使うには管理者が補助プログラムをインストールする必要があります。それまでは通常の再起動・システム終了と同じ手順で動作します。
 
 Import
@@ -8401,7 +8446,7 @@ Importing {} of {}…
 Import…
 インポート…
 
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 暗い配色でも選択中のタブが目立つよう、色を落とした色合いで塗ります。グループに属さないタブはターミナルの色のままです。
 
 In Downloads ▸ Rex ▸ {}.
@@ -8494,7 +8539,7 @@ In the emoji picker, describe what you want to say and press ⌘↩ for five emo
 In the middle of the screen
 画面の中央
 
-In the tray it's an icon's size; its name and value are in its tip.
+In the tray it’s an icon’s size; its name and value are in its tip.
 トレイではアイコン1個分の大きさです。ポインターを重ねると名前と値が表示されます。
 
 In use
@@ -8503,7 +8548,7 @@ In use
 In use, with the weights it began from (not fine-tuned yet), on the {}.
 {}で使用中。初期の重みを使用しています（未調整）。
 
-In use: Olo's own for a {}, made from {} touches of real hands on one; it caught {}% of palms and took {}% of fingers for palms. Train for Your Palm fits it to yours.
+In use: Olo’s own for a {}, made from {} touches of real hands on one; it caught {}% of palms and took {}% of fingers for palms. Train for Your Palm fits it to yours.
 {}用のOlo標準モデルを使用中です。同じ機種での{}回のタッチから学習し、手のひらの{}%を検出しました。指を手のひらと誤認した割合は{}%です。「手のひらに合わせて学習」で調整できます。
 
 In use: yours, trained {} on {} touches; on touches kept back it caught {}% of palms and took {}% of fingers for palms.
@@ -8560,7 +8605,7 @@ Includes {}. Built {}. Your windows stay open.
 Includes {}. Choose one item alone to preview it.
 {} を含みます。プレビューするには項目を 1 つだけ選択してください。
 
-Includes {}. Installing it restarts the window server. Olo's windows stay open, but {} will close.
+Includes {}. Installing it restarts the window server. Olo’s windows stay open, but {} will close.
 対象: {}。インストールするとウィンドウサーバーが再起動します。Oloのウィンドウは開いたままですが、{}は閉じます。
 
 Includes {}. Your windows stay open.
@@ -8596,7 +8641,7 @@ Index file (Btrfs)
 Info and Above
 Info 以上
 
-Ink Colour
+Ink Color
 インクの色
 
 Input
@@ -8761,6 +8806,9 @@ Installs Olo’s host helper for {} into ~/.local/share/olo/rex-link as {} (veri
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 Olo ホストヘルパーを ~/.local/share/olo/rex-link へ {} としてインストールします（SHA-256 検証済み）。
 
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
+新規アカウント用に bash と互換性のある高速なログインシェルをインストールします。
+
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 systemd サービス（KillMode=process、SIGURG によるホットアップグレード）をインストールして起動し、デーモンが応答するのを待ちます。
 
@@ -8905,7 +8953,7 @@ It holds the connections to your hosts. Open it to see the ports forwarded here,
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 ホストを使う全員から削除されます。このコンピューターに保存したものは残ります。残したまま目の前から片付けるには、代わりにアーカイブしてください。
 
-It isn't a WireGuard configuration: {}.
+It isn’t a WireGuard configuration: {}.
 WireGuardの設定ではありません：{}。
 
 It isn’t one of your installed applications, and it runs:
@@ -8917,7 +8965,7 @@ It isn’t there any more.
 It lasts until it's turned off, the link goes away or the computer restarts. Changing it asks for an administrator's password once while this window is open.
 オフにするか、接続が切れるか、再起動するまで有効です。変更にはこのウィンドウを開いている間に一度だけ管理者のパスワードが必要です。
 
-It learned from {} of your touches, but app_server didn't keep it: it's likely older than this Preferences. Upgrade Olo (the new build in Deskbar's tray), then train again.
+It learned from {} of your touches, but app_server didn’t keep it: it’s likely older than this Preferences. Upgrade Olo (the new build in Deskbar’s tray), then train again.
 {}回のタッチで学習しましたが、app_serverが結果を保存できませんでした。環境設定より古いバージョンの可能性があります。DeskbarのトレイからOloを更新して再学習してください。
 
 It leaves:
@@ -9001,7 +9049,7 @@ It won’t start again when {} restarts.
 It wrote nothing: it ended before it started.
 開始前に終了したため、出力はありません。
 
-It's in use now, in place of Olo's own.
+It’s in use now, in place of Olo’s own.
 Oloの標準モデルに代わって使用中です。
 
 Italian
@@ -9049,7 +9097,7 @@ Its check’s reason for the latest, below: {}. {} lists the rest.
 Its check’s reason: {}.
 チェックの理由：{}。
 
-Its click is its own: a resting palm can't press.
+Its click is its own: a resting palm can’t press.
 クリックは独立して検出するため、手のひらを置くだけでは反応しません。
 
 Its command is for the agent that asked for it, those above that agent, and the project’s lead.
@@ -9186,6 +9234,12 @@ Not delivered: {} is a command and takes no messages
 
 Not saved: choose which “{}” to keep.
 保存していません：どちらの「{}」を残すか選んでください。
+
+A hidden copy may remain at “{}”.
+「{}」に隠しファイルとしてコピーが残っている可能性があります。
+
+Not shown. Agents can’t sign in through SSH with it.
+表示しません。エージェントはこの鍵で SSH にサインインできません。
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 表示しません。共有すると、エージェントがこの鍵で SSH にサインインできます。
@@ -9619,10 +9673,10 @@ attachments and tags
 attachments, sections and tags
 添付項目、セクション、タグ
 
-can't reach the sound server
+can’t reach the sound server
 サウンドサーバーに接続できません
 
-can't record
+can’t record
 録音できません
 
 the item lists no ID it can be read by
@@ -9670,10 +9724,10 @@ the camera stopped before it gave the picture
 the host answered something else
 ホストが別の内容を返しました
 
-the microphone the person agreed to couldn't be opened
+the microphone the person agreed to couldn’t be opened
 承認されたマイクを開けませんでした
 
-the microphone the person agreed to isn't connected any more
+the microphone the person agreed to isn’t connected any more
 承認されたマイクはもう接続されていません
 
 the microphone was disconnected
@@ -9682,7 +9736,7 @@ the microphone was disconnected
 the recorder stopped
 録画処理が止まりました
 
-the sound server can't be asked about the microphone
+the sound server can’t be asked about the microphone
 マイクについてサウンドサーバーに問い合わせできません
 
 the sound server moved the recording to another microphone
@@ -9700,7 +9754,7 @@ the sound server could not confirm the microphone
 the sound server opened the microphone “{}”, not “{}”
 サウンドサーバーが開いたマイクは「{}」です（指定は「{}」）
 
-the sound server didn't say which microphone it opened for “{}”
+the sound server didn’t say which microphone it opened for “{}”
 サウンドサーバーは「{}」に対して開いたマイクを通知しませんでした
 
 the sound server stopped
@@ -9792,6 +9846,12 @@ These packages need something that can’t be found: {}. The rest can be updated
 
 Don’t Update
 更新しない
+
+Update once the running screens below are stopped.
+更新する前に、下の実行中の画面を停止してください。
+
+Update once they are stopped.
+停止してから更新してください。
 
 Update the Rest
 残りを更新
@@ -10018,7 +10078,7 @@ The selected jobs had already ended.
 The job had already ended.
 ジョブはすでに終了していました。
 
-Job {} was cancelled
+Job {} was canceled
 ジョブ {} はキャンセルされました
 
 Jobs
@@ -10201,6 +10261,9 @@ Keeps background work from slowing what you use.
 Keeps other apps’ passwords, unlocked as you log in.
 他のアプリのパスワードを保存し、ログイン時にロックを解除します。
 
+Keeps programs’ scratch files on disk where /tmp is in memory.
+/tmp がメモリー上にある場合、プログラムの一時ファイルをディスクに保存します。
+
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 大量の同期書き込みやdiscardがNVMeドライブに集中しても読み込み遅延を抑えます。Linux標準の「none」はバックグラウンドの書き出ししか制限しません（queue/scheduler）。
 
@@ -10312,10 +10375,10 @@ Keys and Typing
 Key’s PIN:
 キーのPIN:
 
-Kilometres
+Kilometers
 キロメートル
 
-Kilometres an Hour
+Kilometers an Hour
 時速キロメートル
 
 Kind
@@ -10558,7 +10621,7 @@ other: {n}件の配列。検索ではまれな配列も見つかります。
 {} sent {n} replies
 other: {}が返信を {n} 件送りました
 
-{} to {}
+Message from {} to {}
 {}から{}へ
 
 {} wrote to {}: {}
@@ -10584,6 +10647,9 @@ other: {}が返信を {n} 件送りました
 
 {}, can’t be changed
 {}、変更できません
+
+{}, {} after Rex restarts
+{}、Rex の再起動後は {}
 
 {}: keyboards there use {} too.
 {}のキーボードでも{}を使います。
@@ -10614,6 +10680,9 @@ Olo は英語 (US)に設定されています。
 
 Keep English (US)
 英語 (US)のままにする
+
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
+{} のバックアップサービスは古い Olo のものです。ここでバックアップを管理するには更新してください。設定とバックアップはそのまま残ります。
 
 {}’s replies show here.
 {}の返信はここに表示されます。
@@ -10672,7 +10741,7 @@ Leave Rescue
 Leave it to Claude: nothing is answered; it waits for a person
 Claude に任せる：何も答えず、人を待ちます
 
-Leave the DNS servers empty to use the network's. DNS servers set for every link (the DNS tab) take the place of these.
+Leave the DNS servers empty to use the network’s. DNS servers set for every link (the DNS tab) take the place of these.
 ネットワークのDNSサーバーを使うには空欄にします。「DNS」タブで全接続共通のサーバーを指定している場合はそちらを優先します。
 
 Leaving zombies
@@ -10774,11 +10843,17 @@ Let {} run containers
 Let {} use Token Manager?
 {}に Token Manager を使わせますか？
 
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
+タブ、ペイン、セッションの上限を増やします。Rex の既定のタブ数の上限は 64 です。
+
 Lets a build’s many small writes reach the disk together.
 ビルド時の細かい書き込みをまとめてディスクへ反映します。
 
 Lets agents there use your accounts, even with this computer off.
 このコンピューターの電源が切れていても、リモートのエージェントがアカウントを使えます。
+
+Lets builds and agents open many files and start many tasks at once.
+ビルドとエージェントが多数のファイルを開き、多くのタスクを同時に開始できるようにします。
 
 Lets coding agents title their Terminal tab.
 コーディングエージェントがTerminalのタブ名を設定できるようにします。
@@ -10906,7 +10981,7 @@ Link’s rate
 Link…
 リンク…
 
-Linux's scheduler as it comes (EEVDF): fair to every program, whatever it's doing. Olo's own threads someone waits on are realtime, above every program under either scheduler, and under builds and other heavy work the desktop stays quickest with this one.
+Linux’s scheduler as it comes (EEVDF): fair to every program, whatever it’s doing. Olo’s own threads someone waits on are realtime, above every program under either scheduler, and under builds and other heavy work the desktop stays quickest with this one.
 Linux標準のスケジューラー（EEVDF）は、すべてのプログラムにCPU時間を公平に割り当てます。どちらのスケジューラーでも、ほかの処理が待っているOloのスレッドはリアルタイム優先度で動きます。ビルドなどで高負荷のときは、こちらの方がデスクトップの応答が速くなります。
 
 Linux’s own
@@ -11209,7 +11284,7 @@ Low Latency
 Lower background work
 バックグラウンド作業の優先度を下げる
 
-Lower this computer's sound while you speak
+Lower this computer’s sound while you speak
 話している間はコンピューターの音量を下げる
 
 Lower to nice
@@ -11572,10 +11647,10 @@ Message…
 Meter
 メーター
 
-Metres
+Meters
 メートル
 
-Metres a Second
+Meters a Second
 メートル毎秒
 
 Mice
@@ -11596,7 +11671,7 @@ Miles
 Miles an Hour
 マイル毎時
 
-Millimetres
+Millimeters
 ミリメートル
 
 Mini Icon View
@@ -11869,10 +11944,10 @@ Move all {} archived chats back to your chat list?
 Move both archived chats back to your chat list?
 アーカイブ済みのチャット2件をチャット一覧に戻しますか？
 
-Move every tile's window back one
+Move every tile’s window back one
 各ウィンドウを前のタイルへ移動
 
-Move every tile's window on one
+Move every tile’s window on one
 各ウィンドウを次のタイルへ移動
 
 Move the archived chat back to your chat list?
@@ -11884,16 +11959,16 @@ Move the pointer
 Move the pointer on a thread of its own
 専用スレッドでポインターを動かす
 
-Move the tile's edge down
+Move the tile’s edge down
 タイルの端を下へ移動
 
-Move the tile's edge left
+Move the tile’s edge left
 タイルの端を左へ移動
 
-Move the tile's edge right
+Move the tile’s edge right
 タイルの端を右へ移動
 
-Move the tile's edge up
+Move the tile’s edge up
 タイルの端を上へ移動
 
 Move to Another Host…
@@ -12046,7 +12121,7 @@ Name, vault, username or address
 Name:
 名前:
 
-Named, it's a heading: its name at the left, the line going on from it.
+Named, it’s a heading: its name at the left, the line going on from it.
 名前を付けると見出しになります。左に名前を表示し、その右に線を引きます。
 
 Names
@@ -12109,7 +12184,7 @@ Network
 Network name
 ネットワーク名
 
-NetworkManager isn't running.
+NetworkManager isn’t running.
 NetworkManagerが実行されていません。
 
 Never
@@ -12310,7 +12385,7 @@ New ones go in
 New ones go in:
 新しいワークツリーの保存先:
 
-New shells can't start until it's running again.
+New shells can’t start until it’s running again.
 サービスが再開するまで、新しいシェルは起動できません。
 
 New since you last looked
@@ -12394,10 +12469,10 @@ Next window above the tile
 Next window below the tile
 タイルの下に次のウィンドウ
 
-Next window to the tile's left
+Next window to the tile’s left
 タイルの左に次のウィンドウ
 
-Next window to the tile's right
+Next window to the tile’s right
 タイルの右に次のウィンドウ
 
 Next workspace
@@ -12787,6 +12862,39 @@ No power profiles daemon is running, so there's no power mode to follow.
 No precipitation in the next hour
 今後1時間は降水なし
 
+Cloud ceiling
+雲高
+
+Now ({}): {}. {}.
+現在（{}）：{}。{}。
+
+{}: {}, {} to {}, precipitation {}
+{}：{}、{}〜{}、降水確率{}
+
+Rain starting in about {n} minutes
+other: 約{n}分後に雨が降り始めます
+
+Rain stopping in about {n} minutes
+other: 約{n}分後に雨がやみます
+
+Snow starting in about {n} minutes
+other: 約{n}分後に雪が降り始めます
+
+Snow stopping in about {n} minutes
+other: 約{n}分後に雪がやみます
+
+Sleet starting in about {n} minutes
+other: 約{n}分後にみぞれが降り始めます
+
+Sleet stopping in about {n} minutes
+other: 約{n}分後にみぞれがやみます
+
+Freezing rain starting in about {n} minutes
+other: 約{n}分後に着氷性の雨が降り始めます
+
+Freezing rain stopping in about {n} minutes
+other: 約{n}分後に着氷性の雨がやみます
+
 No precipitation this hour
 この時間帯は降水なし
 
@@ -12859,6 +12967,9 @@ No, Exit
 No: it did no better ({}), so the weights before stay
 改善がなかったため（{}）、以前の重みを使います
 
+Nobody can sign in through it until it is started again. Open sessions keep running.
+サーバーを再起動するまで、誰もこのサーバーからサインインできません。既存のセッションは継続します。
+
 Nobody holds it.
 保持しているものはありません。
 
@@ -12888,6 +12999,9 @@ Noise model:
 
 Noise model: {}
 ノイズモデル：{}
+
+Noise suppression is unavailable. The microphone still works.
+ノイズ抑制は利用できません。マイクは引き続き使えます。
 
 None
 なし
@@ -13018,13 +13132,13 @@ Not brought over from GNOME Keyring (another password): {}.
 Not changed. {}
 変更していません。{}
 
-Not changed: an administrator's password is needed.
+Not changed: an administrator’s password is needed.
 変更には管理者のパスワードが必要です。
 
-Not changed: changes as an administrator are made in the person's own session.
+Not changed: changes as an administrator are made in the person’s own session.
 変更していません。管理者権限が必要な操作は自分のセッションで行ってください。
 
-Not changed: the network's helper stopped.
+Not changed: the network’s helper stopped.
 ネットワークの補助プログラムが停止したため、変更できませんでした。
 
 Not checked ({}).
@@ -13120,7 +13234,13 @@ Not pasted: it’s more than a terminal takes at once ({}).
 Not raised: no sudo here
 引き上げなし: ここでは sudo を使えません
 
-Not recognised. Try again
+Not reached over SSH
+SSH 接続なし
+
+Not read
+未取得
+
+Not recognized. Try again
 認識できません。もう一度お試しください
 
 Software updates and Reload Olo need an Olo session.
@@ -13237,7 +13357,7 @@ SSH経由で接続していないため、ここから{}へインストールす
 Nothing can be removed from a read-only disk.
 読み取り専用のディスクからは何も削除できません。
 
-Nothing changed: Olo's own model is still in use.
+Nothing changed: Olo’s own model is still in use.
 変更はありません。引き続きOloの標準モデルを使います。
 
 Nothing changed: Token Manager can’t read its record of your clients’ settings.
@@ -13606,7 +13726,7 @@ Olo Agent Armada on {} answers 2.5 seconds after it sees a box, with no countdow
 Olo Agent Armada on {} waits 20 seconds and has no limit: update it to choose these.
 {}の Olo Agent Armada は20秒待ち、上限はありません。選べるようにするには更新してください。
 
-Olo Agent Armada's host daemon (olo-armadad) runs on Linux with systemd. Choose a Linux host over SSH or run on a Linux machine.
+Olo Agent Armada’s host daemon (olo-armadad) runs on Linux with systemd. Choose a Linux host over SSH or run on a Linux machine.
 Olo Agent Armada のホストデーモン（olo-armadad）は、systemd を使う Linux で動作します。SSH 経由の Linux ホストを選ぶか、Linux マシンで実行してください。
 
 Olo Desktop
@@ -13627,7 +13747,7 @@ Olo Doctor と OSアップデートがソフトウェアや更新をインスト
 Olo Doctor can set up the hardware power service.
 Olo Doctorでハードウェアの電源サービスを設定できます。
 
-Olo Doctor couldn't set it.
+Olo Doctor couldn’t set it.
 Olo Doctorで設定できませんでした。
 
 Olo Doctor found {} things to fix: {}, and more. Click to see them.
@@ -13674,6 +13794,9 @@ Olo Rex Clientと環境設定のバージョンが異なります。両方を終
 
 Olo Rex Client and Preferences are of different releases: open both again
 Olo Rex Clientと環境設定のバージョンが異なります。両方を開き直してください
+
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
+Olo Rex Client は SSH 経由で root として設定を変更します。Olo は別の方法で {} に接続しています。
 
 Olo Rex Client changes {} as {}:
 Olo Rex Clientは{1}として{0}を変更します：
@@ -13876,10 +13999,10 @@ Olo {} はホストにあります
 Olo {} is there. {}
 Olo {} はそこにあります。{}
 
-Olo's Choice
+Olo’s Choice
 Oloのおすすめ
 
-Olo's boot splash
+Olo’s boot splash
 Oloの起動画面
 
 Olo's display rule is out of date
@@ -13894,16 +14017,16 @@ Oloの入力ルールが古くなっています
 Olo's input rule isn't installed
 Oloの入力ルールがインストールされていません
 
-Olo's login screen
+Olo’s login screen
 Oloのログイン画面
 
-Olo's own
+Olo’s own
 Olo標準
 
-Olo's own model is still in use.
+Olo’s own model is still in use.
 Oloの標準モデルを引き続き使用しています。
 
-Olo's own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)
+Olo’s own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)
 実際のタッチ{}回から学習したOlo標準の手のひらモデルです。自分のモデルは「環境設定」▸「タッチパッドとマウス」▸「タッチ」で作成できます
 
 Olo's releases couldn't be listed: {}
@@ -14002,7 +14125,7 @@ On TV
 On This Computer
 このコンピューター
 
-On a PC keyboard, Alt is where a Mac's ⌘ is: swapped, the key beside the space bar is ⌘ (with the Mac profile) and the Windows key is Option. Each keyboard keeps its own setting, so an Apple keyboard plugged in stays as it is.
+On a PC keyboard, Alt is where a Mac’s ⌘ is: swapped, the key beside the space bar is ⌘ (with the Mac profile) and the Windows key is Option. Each keyboard keeps its own setting, so an Apple keyboard plugged in stays as it is.
 PCのAltはMacの⌘の位置にあります。入れ替えると、Macプロファイルではスペースバーの隣が⌘、WindowsキーがOptionになります。設定はキーボードごとに保存されるため、Appleのキーボードを接続してもその設定は変わりません。
 
 On a call
@@ -14107,7 +14230,7 @@ One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 同じアプリでタイトルと本文が同じなら、表示中・未読の通知を置き換えます。
 
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group’s color, Terminal’s {}.
 タグ、グラフ、タブグループ、Terminalの{}などを区別する色です。
 
 One of {}'s quotas
@@ -14212,6 +14335,57 @@ Open Notifications
 Open Olo Doctor
 Olo Doctorを開く
 
+Olo Doctor found a critical problem
+Olo Doctor が重大な問題を検出しました
+
+Olo Doctor found {n} problems
+other: Olo Doctor が{n}件の問題を検出しました
+
+Olo has {n} suggestions
+other: Olo から{n}件の提案があります
+
+Show in Olo Doctor
+Olo Doctor で表示
+
+Show in Logs
+Logs で表示
+
+{} crashed
+{} が異常終了しました
+
+{n} crashes
+other: 異常終了{n}件
+
+{} (in its {} thread)
+{}（{} スレッド）
+
+Olo’s window server
+Olo のウインドウサーバー
+
+Olo’s session
+Olo セッション
+
+Terminal’s shells
+ターミナルのシェル
+
+Olo fixed Bluetooth
+Olo が Bluetooth を復旧しました
+
+Olo fixed the Wi-Fi
+Olo が Wi-Fi を復旧しました
+
+Bluetooth isn’t answering
+Bluetooth が応答していません
+
+Wi-Fi couldn’t join
+Wi-Fi に接続できませんでした
+
+Bluetooth’s hardware had stopped answering ({}). Olo started it again: devices connect again.
+Bluetooth アダプターが応答しなくなりました（{}）。Olo が再起動したため、デバイスを再接続できます。
+
+The Wi-Fi chip had stopped joining networks ({}). Olo started it again and joined {}.
+Wi-Fi チップがネットワークに接続できなくなったため（{}）、Olo が再起動して「{}」に接続しました。
+
 Open Olo Doctor…
 Olo Doctorを開く…
 
@@ -14305,7 +14479,7 @@ Open in another app: press R
 Open it to see what it and this computer’s Rex server are.
 開くと、アプリとこのコンピューターのRexサーバーの情報を確認できます。
 
-Open kache's Log
+Open kache’s Log
 kacheのログを開く
 
 Open links on this computer
@@ -14503,7 +14677,7 @@ Overview
 Overview of every window
 すべてのウィンドウの概要
 
-Overview of the application's windows
+Overview of the application’s windows
 アプリケーションのウィンドウの概要
 
 Overwrite the old data with zeros (slow)
@@ -14557,13 +14731,13 @@ Paired with {}.
 Pairing
 ペアリング
 
-Pairing didn't work.
+Pairing didn’t work.
 ペアリングできませんでした。
 
 Pairing didn’t finish. Try again, with the phone unlocked on its Bluetooth settings.
 ペアリングが完了しませんでした。電話のロックを解除してBluetooth設定を開き、もう一度お試しください。
 
-Pairing with {} didn't work: {}.
+Pairing with {} didn’t work: {}.
 {}とペアリングできませんでした：{}。
 
 Pairing…
@@ -14583,6 +14757,42 @@ Palms and Hovering Fingers
 
 Palms caught
 検出した手のひら
+
+Home in the Disk Usage chart
+ホーム
+
+The new model
+新しいモデル
+
+Olo’s own model
+Olo のモデル
+
+Size alone
+サイズのみ
+
+Starting kache…
+kache を起動中…
+
+Stopping kache…
+kache を停止中…
+
+Restarting kache…
+kache を再起動中…
+
+Cleaning up the store…
+ストアを整理中…
+
+kache couldn’t start. Choose {} to see why.
+kache を起動できませんでした。{} を選んで原因を確認してください。
+
+kache is running.
+kache は実行中です。
+
+kache is stopped.
+kache は停止中です。
+
+Saved (demo). Restart kache to use these settings.
+設定を保存しました（デモ）。適用するには kache を再起動してください。
 
 Palms while typing
 入力中の手のひら
@@ -14608,7 +14818,7 @@ Paragraph
 Part of a package group
 パッケージグループに含まれています
 
-Part of an app's name
+Part of an app’s name
 アプリ名の一部
 
 Partition
@@ -15061,7 +15271,7 @@ Play Sound Through It
 Play a sound when Olo starts
 Oloの起動時に音を鳴らす
 
-Play or pause the phone's music
+Play or pause the phone’s music
 電話の音楽を再生または一時停止
 
 Play sound through:
@@ -15592,6 +15802,9 @@ Raise Soft Limit to Hard
 Raise the limits on open files and file watches
 オープンファイル数とファイル監視の上限を引き上げ
 
+Raises the kernel’s ceilings that file watchers and large programs hit.
+ファイル監視や大きなプログラムが達するカーネルの上限を引き上げます。
+
 Ran for
 実行時間
 
@@ -15627,6 +15840,9 @@ Read
 
 Read Quota Now
 利用枠を今すぐ取得
+
+Read Settings
+設定を読み取る
 
 Read and set the clipboard
 クリップボードの読み書き
@@ -15669,6 +15885,9 @@ Reading Project…
 
 Reading Your Password Store
 パスワードストアを読み込み中
+
+Reading backup settings from {}…
+{} のバックアップ設定を読み込み中…
 
 Reading battery…
 バッテリー情報を取得中…
@@ -15829,7 +16048,7 @@ Record a few seconds as you talk on a call, with the room as it is; then hear an
 Record from:
 録音元:
 
-Record the Computer's Sound
+Record the Computer’s Sound
 コンピューターの音を録音
 
 Record the Microphone
@@ -15895,7 +16114,7 @@ Reference
 Reference:
 参照:
 
-Refining Olo's model on {} touches…
+Refining Olo’s model on {} touches…
 {}回のタッチでOloのモデルを調整中…
 
 Refresh
@@ -16390,7 +16609,7 @@ Restart Now…
 Restart Recording
 録画をやり直す
 
-Restart and Shut Down end every program and stop the system in order, as Deskbar's menu does; Immediately doesn't wait for that. Held long, most computers' own firmware cuts the power whatever is set here (often after 4 to 10 seconds).
+Restart and Shut Down end every program and stop the system in order, as Deskbar’s menu does; Immediately doesn’t wait for that. Held long, most computers' own firmware cuts the power whatever is set here (often after 4 to 10 seconds).
 「再起動」と「システム終了」はDeskbarのメニューと同様に、安全な順序でプログラムとシステムを終了します。「直ちに」は終了処理を待ちません。多くの機種では、この設定にかかわらずボタンを長押し（通常4～10秒）すると電源が切れます。
 
 Restart kache
@@ -16410,6 +16629,12 @@ Restart, Asking First
 
 Restarted Codex service (pid {}).
 Codexサービスを再起動しました（pid {}）。
+
+Restarting ends every tab’s program. To restart:
+全タブのプログラムが終了します。再起動するには次を実行します
+
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
+再起動すると全員のタブのプログラムが終了します。再起動するには {} を開いてください。
 
 Restarting or stopping it ends every session.
 再起動または停止すると、すべてのセッションが終了します。
@@ -16558,6 +16783,9 @@ Rex and Olo there:
 Rex isn’t installed
 Rexがインストールされていません
 
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
+Rex は root として {} の設定を読み取ります。操作を選ぶまで変更は行いません。
+
 Rex server
 Rexサーバー
 
@@ -16569,6 +16797,9 @@ Rex のインストーラーが ~/.local/bin に Rex を配置します。
 
 Rex’s own server. It can’t be disconnected or removed.
 Rex自身のサーバーです。切断や削除はできません。
+
+Rex’s service changed after these limits were set. Apply them again.
+上限の設定後に Rex のサービスが変わりました。上限をもう一度適用してください。
 
 Rich Text (RTF)…
 リッチテキスト（RTF）…
@@ -17356,6 +17587,9 @@ Server
 Server delivers at
 サーバーからの転送速度
 
+Server window
+サーバーウィンドウ
+
 Server:
 サーバー:
 
@@ -17683,7 +17917,7 @@ Shares this computer's connection as a Wi-Fi network of its own; the adapter lea
 Sharing
 共有
 
-Sharing this computer's connection as “{}”.
+Sharing this computer’s connection as “{}”.
 このコンピューターの接続を「{}」として共有しています。
 
 Shell
@@ -17920,7 +18154,7 @@ Show typing immediately
 Show what a message says
 メッセージ本文を表示
 
-Show what's used, not what's left
+Show what’s used, not what’s left
 残量の代わりに使用量を表示
 
 Show:
@@ -18175,7 +18409,7 @@ Slow
 Slower
 遅く
 
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 速度を抑えて静かに冷却します。CPUは省電力を優先し、ファームウェアが電力上限を下げます。バッテリーが最も長持ちします。
 
 Slowest
@@ -18190,7 +18424,7 @@ Small
 Small Month
 ミニカレンダー
 
-Small: one line. Medium and Large: all it shows, Large's sky bigger.
+Small: one line. Medium and Large: all it shows, Large’s sky bigger.
 小は1行表示です。中と大はすべての項目を表示し、大では空の表示が広くなります。
 
 Smaller
@@ -18259,7 +18493,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 接続済みの一部のアカウントでGoogle Driveが許可されていません。対象のアカウントで再サインインし、アクセスを許可してください。
 
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 一部のファイルにSELinuxのラベルを付けられませんでした：{}
 
 Some items are left out…
@@ -18289,7 +18523,7 @@ Some waiting
 Sonnet 5.5
 Sonnet 5.5
 
-Sorry, that didn't work. Please try again.
+Sorry, that didn’t work. Please try again.
 うまくいきませんでした。もう一度お試しください。
 
 Sort By
@@ -18715,20 +18949,38 @@ Stop “{}” updating itself?
 Stop the login server
 ログインサーバーを停止
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-「{}」{}を停止しますか？エージェントのプログラムが閉じ、未保存の作業は失われます。「画面を開始」で履歴とともに開き直せます。
-
 Stop the screen {}?
 画面 {} を停止しますか？
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 エージェントのプログラムが閉じ、未保存の作業は失われます。「画面を開始」で履歴とともに画面を開き直せます。
 
+Stop {n} screens?
+other: {n} 個の画面を停止しますか？
+
 The agent list is out of date.
 エージェント一覧は最新ではありません。
 
 The agent list is unavailable.
 エージェント一覧を取得できません。
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+エージェントのプログラムが閉じ、未保存の作業は失われます。「画面を開始」で各画面を履歴とともに開き直せます。
+
+{} will keep running because its history can’t be read.
+{} は履歴を読み取れないため、引き続き実行されます。
+
+{} and {} will keep running because their histories can’t be read.
+{} と {} は履歴を読み取れないため、引き続き実行されます。
+
+{} and {} more will keep running because their histories can’t be read.
+{} と他の {} 個の画面は履歴を読み取れないため、引き続き実行されます。
+
+{} will keep running because its session start time is unknown.
+{} はセッションの開始時刻が不明なため、引き続き実行されます。
+
+{} will keep running because their session start times are unknown.
+{} は各セッションの開始時刻が不明なため、引き続き実行されます。
 
 Stopped
 停止中
@@ -18753,6 +19005,9 @@ Stopped part way, {}
 
 Stopped the screen {}.
 画面 {} を停止しました。
+
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
+Rex、エージェント、サービス、タイマー、crontab も停止します。SSH は接続を維持します。
 
 Stopped {n} screens.
 other: 画面 {n} 個を停止しました。
@@ -19048,7 +19303,7 @@ TCPの測定値（無負荷時）
 TCP’s round trip
 TCPの往復時間
 
-TLS couldn't be set up: {}
+TLS couldn’t be set up: {}
 TLS接続を確立できません：{}
 
 TLS opened in
@@ -19216,7 +19471,7 @@ Tell me of:
 Tell me when an agent whose pane isn’t in front:
 前面にないペインのエージェントが次の状態になったら通知：
 
-Tell me when it runs out, and when it's back
+Tell me when it runs out, and when it’s back
 利用枠を使い切ったときと回復時に通知
 
 Tell palms apart with a palm model
@@ -19264,7 +19519,7 @@ Terminal は読み取れない設定ファイルをそのままにします。�
 Terminal shows each tab’s pull request on GitHub and whether its checks pass.
 Terminalは各タブに対応するGitHubのプルリクエストとチェック結果を表示します。
 
-Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
+Terminal’s shells here belong to this screen and end with it: open the person’s own Terminal for work to keep
 この画面のTerminalで開いたシェルは画面とともに終了します。作業を残すには、自分のセッションでTerminalを開いてください
 
 Terminals on the shared server run as rex, which the package makes without one.
@@ -19336,10 +19591,10 @@ That is the official Olo repository.
 That isn't a telephone number or an address.
 電話番号またはアドレスを入力してください。
 
-That isn't a value.
+That isn’t a value.
 無効な値です。
 
-That isn't one of the repository's worktrees.
+That isn’t one of the repository’s worktrees.
 このリポジトリのワークツリーではありません。
 
 That isn’t an SSH address: ssh://you@host
@@ -19372,10 +19627,10 @@ Passwords内の秘密情報が空です。
 That tab connects the account to Mail and Calendar with its own sign-in.
 そのタブでは、独自のサインインでアカウントをMailとCalendarに接続します。
 
-That's all of them. Press {} to learn your hands.
+That’s all of them. Press {} to learn your hands.
 すべてのタッチが揃いました。{}を押すと学習を開始します。
 
-That's all this step needs.
+That’s all this step needs.
 この手順に必要なタッチが揃いました。
 
 That’s too big to be a .repo file.
@@ -19390,16 +19645,16 @@ API IDは数値で指定します。
 The API hash is 32 letters and digits (0–9, a–f).
 APIハッシュは0～9とa～fの32文字です。
 
-The AirPods service isn't running.
+The AirPods service isn’t running.
 AirPodsサービスは停止中です。
 
-The Bluetooth service (bluetoothd) isn't running.
+The Bluetooth service (bluetoothd) isn’t running.
 Bluetoothサービス（bluetoothd）が動いていません。
 
 The CLI’s default
 CLI の既定
 
-The CPU doesn't offer “{}”.
+The CPU doesn’t offer “{}”.
 このCPUは「{}」に対応していません。
 
 The DiskBackup service isn’t running
@@ -19489,7 +19744,7 @@ Token Managerのアカウントを移動できませんでした
 Token Manager’s service couldn’t be started there: {}
 Token Managerのサービスをそこで開始できませんでした：{}
 
-The VPN couldn't be saved.
+The VPN couldn’t be saved.
 VPNを保存できませんでした。
 
 The Vault Is Empty
@@ -19561,6 +19816,9 @@ The backup goes on by itself once it’s back, from where it got to.
 The backup is damaged.
 バックアップが破損しています。
 
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
+{} のバックアップサービスが停止しています。予定したバックアップを再開し、ここで設定を管理するにはサービスを起動してください。
+
 The backup {} didn’t finish: {}
 {}のバックアップが完了しませんでした：{}
 
@@ -19597,7 +19855,7 @@ The charge limit is no longer available.
 The clipboard holds no file or picture to attach.
 クリップボードに添付できるファイルや画像がありません。
 
-The clock service (systemd-timedated) isn't answering.
+The clock service (systemd-timedated) isn’t answering.
 時計サービス（systemd-timedated）が応答しません。
 
 The code from {}, at {}.
@@ -19636,7 +19894,7 @@ The daemon refused.
 The day before, at {}
 前日の{}
 
-The day's hit rate, the pool's slots in use, and the last hours' builds and hits.
+The day’s hit rate, the pool’s slots in use, and the last hours' builds and hits.
 今日のヒット率、プールの使用中の枠、直近数時間のビルド数とキャッシュヒット数。
 
 The default words, under a line that names no one.
@@ -19648,13 +19906,13 @@ The destination changed during the upload. Check these names on the host: {}.
 The destination folder changed. Open it and start the upload again.
 アップロード先のフォルダが変わりました。開き直してアップロードしてください。
 
-The device couldn't be disconnected.
+The device couldn’t be disconnected.
 デバイスを切断できませんでした。
 
-The device couldn't be removed.
+The device couldn’t be removed.
 デバイスを削除できませんでした。
 
-The device didn't connect.
+The device didn’t connect.
 デバイスに接続できませんでした。
 
 The disk is full.
@@ -19663,7 +19921,7 @@ The disk is full.
 The displays turn off after {}, before the screen saver can lock the screen.
 {} でディスプレイが消えるため、スクリーンセーバーは画面をロックできません。
 
-The displays' settings are Olo's own again, from when you leave Rescue.
+The displays’ settings are Olo’s own again, from when you leave Rescue.
 復旧モードを終了すると、ディスプレイ設定はOloの標準に戻ります。
 
 The export failed: {}
@@ -19816,10 +20074,10 @@ The icons {} is drawn with, everywhere.
 The infrared camera couldn’t be opened (its shutter, or another program).
 赤外線カメラを開けませんでした。シャッターが閉じていないか、ほかのプログラムが使っていないか確認してください。
 
-The journal couldn't be read: {}
+The journal couldn’t be read: {}
 ジャーナルを読み込めませんでした：{}
 
-The kernel's own (recommended)
+The kernel’s own (recommended)
 カーネル標準（推奨）
 
 The key couldn’t be kept ({}).
@@ -19849,7 +20107,7 @@ The key stopped waiting with no touch, and is blinking again: touch {} now.
 The key this app signs in to the host with isn’t one OpenSSH public key (ed25519, RSA, ECDSA or a security key’s) on one line, so Set Up writes nothing of it. Choose such a key for this host, then try again.
 このアプリがホストへのサインインに使うキーは、1 行に 1 つの OpenSSH 公開鍵（ed25519、RSA、ECDSA、またはセキュリティキーのもの）ではないため、設定はその何も書き込みません。このホストにそのようなキーを選んでから、もう一度お試しください。
 
-The key to DiskBackup's backups: without it they can't be read. DiskBackup keeps a copy in this computer's keyring; on another computer, it reads it from here.
+The key to DiskBackup’s backups: without it they can’t be read. DiskBackup keeps a copy in this computer’s keyring; on another computer, it reads it from here.
 DiskBackupのバックアップを読み取るための鍵です。このコンピューターのキーリングにはコピーがあります。別のコンピューターではここから鍵を取得します。
 
 The key was removed: a touch of it no longer stands for your password.
@@ -19897,7 +20155,7 @@ The list changed. Open the menu again.
 The list of Google accounts couldn’t be saved ({}).
 Googleアカウントの一覧を保存できませんでした（{}）。
 
-The log can't be opened: {}
+The log can’t be opened: {}
 ログを開けません：{}
 
 The log stopped coming: {}
@@ -19918,7 +20176,7 @@ The login server takes its place.
 The look of every icon, window and control, in every app, and a wallpaper to match.
 すべてのアプリのアイコン、ウィンドウ、コントロールの外観と、それに合う壁紙。
 
-The look's own
+The look’s own
 現在の外観に従う
 
 The loss is a number, in percent.
@@ -19948,7 +20206,7 @@ The microphone can’t be recorded ({}).
 The model
 モデル
 
-The model wasn't good enough to keep
+The model wasn’t good enough to keep
 精度が不十分なためモデルは保存されませんでした
 
 The module
@@ -19966,16 +20224,16 @@ The move didn’t finish, and {} is stopped
 The move was given up
 移動を中止しました
 
-The network couldn't be asked for receivers.
+The network couldn’t be asked for receivers.
 ネットワーク上の受信機を検索できませんでした。
 
-The network couldn't be forgotten.
+The network couldn’t be forgotten.
 ネットワークの登録を解除できませんでした。
 
-The network couldn't be joined.
+The network couldn’t be joined.
 ネットワークに参加できませんでした。
 
-The network couldn't be left.
+The network couldn’t be left.
 ネットワークから切断できませんでした。
 
 The network failed.
@@ -20212,7 +20470,7 @@ The sign-in was made, but {} didn’t confirm it has it ({}). If its account sti
 The sign-in wasn’t finished
 サインインは完了しませんでした
 
-The sky and temperature now, and what's coming.
+The sky and temperature now, and what’s coming.
 現在の空模様と気温、これからの予報。
 
 The sound stopped reaching the video: {}
@@ -20251,7 +20509,7 @@ The terminal didn’t open: {}
 The terminal you typed in had ended, so what you typed wasn’t sent to it.
 入力していたターミナルは終了していたため、入力した内容は送られませんでした。
 
-The test didn't finish: {}.
+The test didn’t finish: {}.
 テストが完了しませんでした：{}。
 
 The time zone lookup answered {}.
@@ -20290,7 +20548,7 @@ The upload’s temporary file changed.
 The upload’s temporary folder changed.
 アップロードの一時フォルダが変わりました。
 
-The user session's systemd didn't answer.
+The user session’s systemd didn’t answer.
 ユーザーセッションのsystemdが応答しませんでした。
 
 The video couldn’t be made: {}
@@ -20302,7 +20560,7 @@ The video “{}” is saved.
 The voice message couldn’t be recorded ({}).
 音声メッセージを録音できませんでした（{}）。
 
-The voice service isn't running.
+The voice service isn’t running.
 音声サービスは停止中です。
 
 The window server didn’t give its settings.
@@ -20314,13 +20572,13 @@ The windows in rows of about square cells.
 The workspace each display shows stays open in every Deskbar; each other one is its heading, with an arrow that shows its applications and puts them away again.
 各画面に表示中のワークスペースは、すべてのDeskbarで展開されます。それ以外は見出しだけを表示し、矢印でアプリ一覧を開閉できます。
 
-The {} couldn't be changed.
+The {} couldn’t be changed.
 {}を変更できませんでした。
 
 The {} is a whole number.
 {}には整数を入力してください。
 
-The {} wasn't changed: an administrator's password is needed.
+The {} wasn’t changed: an administrator’s password is needed.
 {}を変更するには管理者のパスワードが必要です。
 
 Their new windows open there, on the display they open on. Uncheck an app to open its windows where you are again.
@@ -20377,13 +20635,13 @@ There isn’t enough free disk space for the update. Clean the package cache (Ma
 There isn’t room for them on {}. Choose a shorter time, or make room there.
 {}の空き容量が足りません。期間を短くするか、空き容量を確保してください。
 
-There's no Bluetooth adapter.
+There’s no Bluetooth adapter.
 Bluetoothアダプタがありません。
 
 There's no Ethernet adapter. A USB or Thunderbolt one shows here once it's plugged in.
 有線LANアダプターがありません。USBまたはThunderboltのアダプターを接続すると表示されます。
 
-There's no Wi-Fi adapter.
+There’s no Wi-Fi adapter.
 Wi-Fiアダプターがありません。
 
 There: {} <{}>  ·  Here: {} <{}>
@@ -20473,7 +20731,7 @@ This Computer Is Already Set Up
 This Computer Is Ready
 このコンピューターの準備ができました
 
-This Computer's Microphones
+This Computer’s Microphones
 このコンピューターのマイク
 
 This Computer’s
@@ -20560,7 +20818,7 @@ This computer runs Fedora {}.
 This computer uses Fedora's FUTURE crypto policy, which enforces OpenSSL @SECLEVEL=3 (3072-bit RSA minimum) and breaks everyday sites and tools that still serve 2048-bit TLS certificates (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
 このコンピューターは Fedora の暗号ポリシー FUTURE を使っています。OpenSSL の @SECLEVEL=3（RSA は 3072 ビット以上）が必須になり、2048 ビットの TLS 証明書を使う身近なサイトやツールが使えなくなります（crates.io、PyPI、1Password、Slack、AWS、cargo、pip、curl、git）。
 
-This computer's sensor sees when someone is in front of it.
+This computer’s sensor sees when someone is in front of it.
 このコンピューターのセンサーは、正面に人がいるかを検知します。
 
 This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
@@ -20589,6 +20847,9 @@ This conversation belongs to {}. {} cannot resume it.
 
 This display reports no modes.
 このディスプレイから表示モードの情報を取得できません。
+
+This ends every session on the shared server, and every program running in them.
+共有サーバーのすべてのセッションと、そこで実行中のすべてのプログラムが終了します。
 
 This event
 この予定
@@ -20758,7 +21019,7 @@ This is your own account: systemd writes one link in it, {}/.config/systemd/user
 This isn’t an Olo backup.
 Oloのバックアップではありません。
 
-This isn't the session at the computer, so the computer isn't restarted.
+This isn’t the session at the computer, so the computer isn’t restarted.
 再起動はコンピューター本体のセッションでのみ実行できます。
 
 This isn’t a repository’s address (git@host:owner/name.git, or https://…).
@@ -20839,10 +21100,10 @@ This step is done
 This step’s input would be sudo’s, which asks for a password here.
 この手順の入力は sudo のものになり、sudo はここでパスワードを求めます。
 
-This touchpad doesn't report pressure, so it is left to libinput.
+This touchpad doesn’t report pressure, so it is left to libinput.
 このタッチパッドは圧力を通知しないため、処理をlibinputに任せます。
 
-This touchpad uses libinput's palm rejection.
+This touchpad uses libinput’s palm rejection.
 このタッチパッドでは、libinput が手のひらの接触を除外します。
 
 This upload exceeds 16 TiB. Upload the files in smaller groups.
@@ -21016,6 +21277,9 @@ To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 プロジェクトのエージェントを見るには、Olo Agent Armada の「エージェント画面」を開きます。
 
+To watch this screen live on “{}”, choose {}.
+「{}」のこの画面をライブで見るには、「{}」を選んでください。
+
 To {}
 {}へ
 
@@ -21118,6 +21382,306 @@ Token Manager is running on “{}”, with {} accounts. Click to open it.
 Token Manager is running on “{}”. Click to open it.
 「{}」でToken Managerが動作中です。クリックして開きます。
 
+That account left Token Manager while its sign-in was read.
+サインイン情報の読み取り中にアカウントがToken Managerから削除されました。
+
+That account isn’t in Token Manager any more.
+このアカウントはすでにToken Managerから削除されています。
+
+The sign-in couldn’t be imported.
+サインイン情報を読み込めませんでした。
+
+The keyring is locked. Nothing was imported.
+キーリングがロックされています。何も読み込まれませんでした。
+
+An API key can’t be imported as a subscription.
+APIキーをサブスクリプションとして読み込むことはできません。
+
+The sign-in timed out. Nothing was imported.
+サインインがタイムアウトしました。何も読み込まれませんでした。
+
+The sign-in ended. Nothing was imported.
+サインインが終了しました。何も読み込まれませんでした。
+
+There’s no sign-in there: sign in first.
+サインイン情報がありません。先にサインインしてください。
+
+Claude Code is signed in with an API key, not a subscription.
+Claude Codeはサブスクリプションの代わりにAPIキーでサインインしています。
+
+Codex is signed in with an API key, not ChatGPT.
+CodexはChatGPTの代わりにAPIキーでサインインしています。
+
+{} isn’t a sign-in this version understands.
+このバージョンでは{}のサインイン情報を認識できません。
+
+{} is too big to be a sign-in.
+{}はサインイン情報としては大きすぎます。
+
+{} isn’t a file.
+{}はファイルではありません。
+
+Token Manager doesn’t serve {}.
+Token Managerは{}に対応していません。
+
+A newer sign-in for that account was taken meanwhile.
+その間にこのアカウントの新しいサインイン情報が読み込まれました。
+
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+{}を読み取りましたが、まだ保存できませんでした（{}）。自動で再試行します。
+
+An account needs a name.
+アカウント名を入力してください。
+
+It’s answering a request now; pause it and try again when that’s done.
+リクエストを処理中です。アカウントを一時停止し、処理が終わってからやり直してください。
+
+Token Manager’s accounts aren’t open yet.
+Token Managerはまだアカウントを開いていません。
+
+Token Manager’s accounts aren’t open.
+Token Managerのアカウントが開いていません。
+
+Token Manager’s gateway isn’t running yet.
+Token Managerのゲートウェイはまだ起動していません。
+
+Token Manager’s saver has stopped.
+Token Managerの保存処理が停止しました。
+
+Saving Token Manager’s accounts is taking longer than it should.
+Token Managerのアカウントの保存に予想以上の時間がかかっています。
+
+Couldn’t acquire the shared pool store lock.
+共有プールの保存領域をロックできませんでした。
+
+This copy of Token Manager has handed over.
+このToken Managerは別のインスタンスに処理を引き継ぎました。
+
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Managerはバックアップからアカウントを復元し、開き直しました。
+
+Token Manager’s folder can’t be read: {}
+Token Managerのフォルダーを読み取れません（{}）。
+
+Couldn’t read Token Manager’s accounts: {}
+Token Managerのアカウントを読み取れませんでした（{}）。
+
+Couldn’t save Token Manager’s accounts: {}
+Token Managerのアカウントを保存できませんでした（{}）。
+
+Couldn’t sync Token Manager’s folder: {}
+Token Managerのフォルダーを同期できませんでした（{}）。
+
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+ログインキーリングにToken Managerの鍵がないため、アカウントを開けません。
+
+Token Manager’s key is damaged.
+Token Managerの鍵が壊れています。
+
+Token Manager’s file is damaged.
+Token Managerのファイルが壊れています。
+
+Token Manager’s file can’t be opened with its key.
+Token Managerの鍵でファイルを開けません。
+
+No such account.
+このアカウントは存在しません。
+
+Its sign-in isn’t saved yet.
+サインイン情報がまだ保存されていません。
+
+Its sign-in is kept on {}’s Token Manager.
+サインイン情報は{}のToken Managerに保存されています。
+
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+{}のToken Managerがサインイン情報を保存し、リセット用クレジットを使用します。
+
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+{}がこのアカウントのリセット用クレジットを使用し、サインイン情報を保存しています。
+
+A previous reset claim still needs to be reconciled.
+前回のリセット申請の結果を確認する必要があります。
+
+This account is unavailable.
+このアカウントは利用できません。
+
+No reset credit to use for it now.
+このアカウントで今使えるリセット用クレジットはありません。
+
+It was signed in as another account as its reset was claimed.
+リセットの申請中に別のアカウントでサインインしました。
+
+This account's Claude organization isn't known: sign in again.
+このアカウントのClaude組織が不明です。もう一度サインインしてください。
+
+The claim is taking longer than it should; look again in a minute.
+申請に時間がかかっています。1分後にもう一度確認してください。
+
+Token Manager couldn’t keep the claim before making it: {}
+Token Managerは申請の送信前に記録を保存できませんでした（{}）。
+
+One of those accounts isn’t in Token Manager any more.
+選択したアカウントの1つはすでにToken Managerにありません。
+
+One of those accounts left Token Manager meanwhile.
+その間にアカウントの1つがToken Managerから削除されました。
+
+{}’s sign-in is kept on {}.
+{}のサインイン情報は{}に保存されています。
+
+{} is signed out here: sign in to it first.
+ここでは{}からサインアウトしています。先にサインインしてください。
+
+A reset credit is being claimed for {}. Try again in a minute.
+{}のリセット用クレジットを使用中です。1分後にやり直してください。
+
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+ここには{}のサインイン情報がまだ保存されていません。しばらくしてからやり直してください。
+
+{} has no sign-in here that another pool could keep.
+ここには他のプールが保存できる{}のサインイン情報がありません。
+
+That they were given couldn’t be saved here ({}), so nothing was given.
+ここに引き渡しの記録を保存できなかったため（{}）、何も引き渡しませんでした。
+
+This Token Manager doesn’t serve {}.
+このToken Managerは{}に対応していません。
+
+{} came with no sign-in.
+{}にはサインイン情報が含まれていませんでした。
+
+They couldn’t be saved here ({}), so nothing was taken.
+ここにアカウントを保存できなかったため（{}）、何も受け取りませんでした。
+
+Token Manager didn’t answer in time; nothing was given.
+Token Managerが時間内に応答しませんでした。何も引き渡しませんでした。
+
+Another sign-in to {} began on this computer, and took this one’s place.
+このコンピューターで{}への新しいサインインが始まり、今回の操作は取り消されました。
+
+The sign-in timed out: nothing came back from the browser.
+ブラウザーから応答がなく、サインインがタイムアウトしました。
+
+The sign-in to {} was declined in the browser.
+ブラウザーで{}へのサインインが拒否されました。
+
+{}’s sign-in page said: {}
+{}のサインインページに「{}」と表示されました。
+
+The sign-in page couldn’t be opened in your browser: {}
+ブラウザーでサインインページを開けませんでした（{}）。
+
+{}’s sign-in came back with no token.
+{}へのサインインでトークンが返されませんでした。
+
+{}’s sign-in came back with nothing to renew it by.
+{}へのサインインで更新用のトークンが返されませんでした。
+
+Paste the authorization code or callback URL first.
+先に認証コードまたはコールバックURLを貼り付けてください。
+
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+そのコールバックURLは別のサインインリンクのものです。上のリンクをコピーして、そこからサインインしてください。
+
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+そのURLに認証コードが見つかりません。ブラウザーのコールバックアドレス全体か、コードそのものを貼り付けてください。
+
+That code is from a different sign-in link. Copy the link above and sign in from it.
+そのコードは別のサインインリンクのものです。上のリンクをコピーして、そこからサインインしてください。
+
+That doesn’t contain an authorization code before ‘#’.
+「#」の前に認証コードがありません。
+
+That doesn’t look like an authorization code or callback URL.
+入力内容は認証コードやコールバックURLの形式ではありません。
+
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+{}に{}でサインインしています。Token Managerでは{}に該当し、{}（{}）とは異なります。{}に{}でサインインしてから「再サインイン」を選択してください。
+
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+{}に{}でサインインしています。{}でのサインインが必要です。{}に{}でサインインしてから、{}の「再サインイン」を選択してください。または「アカウントを追加」で{}を追加してください。
+
+The {} sign-in timed out.
+{}へのサインインがタイムアウトしました。
+
+{} ended in Terminal before it was signed in.
+サインインが完了する前にターミナルで{}が終了しました。
+
+The sign-in’s folder is gone: sign in again.
+サインイン用のフォルダーがありません。もう一度サインインしてください。
+
+Token Manager couldn’t follow the {} sign-in.
+Token Managerは{}へのサインイン状況を確認できませんでした。
+
+Token Manager couldn’t follow the sign-in: {}
+Token Managerはサインイン状況を確認できませんでした（{}）。
+
+Couldn’t wait for the sign-in: {}
+サインインの完了を待てませんでした（{}）。
+
+Couldn’t wait for the sign-in on this computer: {}
+このコンピューターでサインインの完了を待てませんでした（{}）。
+
+Couldn’t finish the sign-in: {}
+サインインを完了できませんでした（{}）。
+
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+Codexはこのコンピューターのポート{}でサインインの応答を受け取ります。このポートを使っているプログラムを閉じて、もう一度サインインしてください。多くの場合、ターミナルでCodexのサインインが待機中です。
+
+The sign-in was declined. Nothing was imported.
+サインインが拒否されました。何も読み込まれませんでした。
+
+Couldn’t read {}: {}
+{}を読み取れませんでした（{}）。
+
+Sign In to {} Again
+{}に再サインイン
+
+Sign In to {} with Link
+リンクで{}にサインイン
+
+Sign In to {} with Link…
+リンクで{}にサインイン…
+
+Paste code (code#state) or callback URL
+コード（code#state）かコールバックURLを貼り付けてください
+
+Paste callback URL (http://127.0.0.1:1455/…) or code
+コールバックURL（http://127.0.0.1:1455/…）かコードを貼り付けてください
+
+Paste authorization code or callback URL
+認証コードかコールバックURLを貼り付けてください
+
+Authorization code
+認証コード
+
+Signing In…
+サインイン中…
+
+You can’t sign in with the sample accounts in this preview.
+このプレビューのサンプルアカウントではサインインできません。
+
+Sign in to {} on {}
+{}にサインイン（ホストは{}）
+
+Sign in to {}
+{}にサインイン
+
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+1. リンクをコピーし、ブラウザーで開いてサインインします。プライベートウィンドウや別のプロファイルも使えます。
+
+2. After you sign in, paste the code shown in the browser.
+2. サインイン後、ブラウザーに表示されたコードを貼り付けます。
+
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. サインイン後にブラウザーが開くローカルアドレスではページが読み込まれません。アドレスバーのURL全体か、URL内のコードを貼り付けます。
+
+2. After you sign in, paste the authorization code or callback URL.
+2. サインイン後、認証コードかコールバックURLを貼り付けます。
+
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
+サインアウトするとToken Managerが停止する場合があります。動作を続けるには、管理者にrootで{}を実行するよう依頼してください。
+
 Token Manager is stopping.
 Token Managerを終了しています。
 
@@ -21217,7 +21781,7 @@ Touch
 Touch ID
 Touch ID
 
-Touch ID isn't used here: its sensor works only with the Mac it's paired to, whose Secure Enclave alone can read what it senses. Use the computer's own fingerprint reader, or your password.
+Touch ID isn’t used here: its sensor works only with the Mac it’s paired to, whose Secure Enclave alone can read what it senses. Use the computer’s own fingerprint reader, or your password.
 Touch IDセンサーはペアリング先のMacでのみ使えます。そのMacのSecure Enclaveだけがセンサーの情報を読み取れます。このコンピューターの指紋センサーかパスワードを使ってください。
 
 Touch ID, touch your security key, or enter your password
@@ -21247,7 +21811,7 @@ Tracker
 Tracker couldn’t show it: {}
 Tracker で表示できませんでした：{}
 
-Tracker's Open With ▸ offers these for this kind, in this order.
+Tracker’s Open With ▸ offers these for this kind, in this order.
 Trackerの「このアプリで開く」には、この種類に対応するアプリがこの順序で表示されます。
 
 Tracking speed
@@ -21271,10 +21835,10 @@ Train for Your Palm
 Train for Your Palm…
 手のひらに合わせて学習…
 
-Trained on {} of your touches ({} palms, {} fingers). It's kept with your settings (and in backups); Preferences ▸ Touchpad & Mouse ▸ Touch shows it, and can turn it off or forget it.
+Trained on {} of your touches ({} palms, {} fingers). It’s kept with your settings (and in backups); Preferences ▸ Touchpad & Mouse ▸ Touch shows it, and can turn it off or forget it.
 {}回のタッチ（手のひら{}回、指{}回）で学習しました。モデルは設定とバックアップに保存されます。「環境設定」▸「タッチパッドとマウス」▸「タッチ」で確認、無効化、削除ができます。
 
-Trained on {} of your touches, it did worse than Olo's untrained model on the {} kept back to test it, so it wasn't saved and nothing changed. Train again, resting your hands as you really do.
+Trained on {} of your touches, it did worse than Olo’s untrained model on the {} kept back to test it, so it wasn’t saved and nothing changed. Train again, resting your hands as you really do.
 {}回のタッチで学習しましたが、テスト用の{}回ではOlo標準のモデルより精度が低かったため、変更を保存しませんでした。普段どおりに手を置いて、もう一度学習してください。
 
 Transient {} capacity (retrying in {}s) — {}
@@ -21418,7 +21982,7 @@ Turn on remote access, then scan the code with Rex on your phone.
 Turn the display off after:
 ディスプレイを消灯するまで:
 
-Turn the tile's split
+Turn the tile’s split
 タイルの分割方向を切り替える
 
 Turn the touchpad off while a mouse is plugged in
@@ -21616,7 +22180,7 @@ Unarchive {} Chats
 Unavailable in this session. Olo Doctor sets this up; then log out and back in.
 このセッションでは利用できません。Olo Doctor で設定してから、ログアウトしてログインし直してください。
 
-Unavailable with this computer's power driver.
+Unavailable with this computer’s power driver.
 このコンピューターの電源ドライバーでは利用できません。
 
 Under the Tray
@@ -21814,6 +22378,9 @@ Update Agent Screens (→ {})
 Update Agent Screens now?
 今すぐエージェント画面を更新しますか？
 
+Update All
+すべて更新
+
 Update Interval
 更新間隔
 
@@ -21940,6 +22507,9 @@ Update available
 Update every:
 更新間隔:
 
+Update failed
+更新に失敗
+
 Update failed: {} ({})
 更新に失敗: {}（{}）
 
@@ -21999,6 +22569,9 @@ Updates Token Manager on this host to {} as {} using in-place handover so runnin
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 更新のダウンロードが完了しました。コンピューターを再起動するとインストールします。
+
+Updates automatically next time you connect.
+次回の接続時に自動更新します。
 
 Update…
 アップデート…
@@ -22401,6 +22974,9 @@ Your backups are encrypted before they leave {}. Their key is kept in Passwords 
 
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
 {} を Google Drive（{}）から切断しますか？ バックアップを停止し、{} からログイン情報を削除します。Drive 上のバックアップは残ります。再接続するとバックアップを再開したり復元したりできます。
+
+Backup service is installed on {}.
+{} にバックアップサービスをインストール済みです。
 
 Backup service isn’t running
 バックアップサービスが実行されていません
@@ -22918,31 +23494,31 @@ What you typed didn’t reach {}.
 What {} must not forget: given to it again each time it compacts its context, so it stays with it.
 {}が忘れてはならないこと：コンテキストを圧縮するたびにもう一度渡され、覚えたままになります。
 
-What's checked off shows here, the newest first.
+What’s checked off shows here, the newest first.
 完了したタスクが新しい順に表示されます。
 
-What's due after today, the soonest first, each by its day.
+What’s due after today, the soonest first, each by its day.
 明日以降が期限のタスクを、期限の近い順に、日付とともに表示します。
 
-What's due today, and anything overdue, shows here.
+What’s due today, and anything overdue, shows here.
 今日が期限のタスクと期限を過ぎたタスクが表示されます。
 
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What’s made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 ほとんどのコンテンツが使うsRGBは、本来の色で表示します。広色域はそれに対応したコンテンツで使います。
 
-What's next (or on now): when, what and where, and what comes after it.
+What’s next (or on now): when, what and where, and what comes after it.
 次の予定または進行中の予定の日時、内容、場所と、その後に続く予定。
 
-What's on the Clipboard
+What’s on the Clipboard
 クリップボードの内容
 
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What’s still to come today, in order, each in its calendar’s color; then the days after.
 今日これからの予定を時刻順に、それぞれのカレンダーの色で表示します。その後に翌日以降の予定が続きます。
 
-What's unread and what waits in apps, as cards to work through.
+What’s unread and what waits in apps, as cards to work through.
 未読項目とアプリ内の保留項目を、順に確認できるカードで表示します。
 
-What's waiting (red)
+What’s waiting (red)
 待機中（赤）
 
 Whatever the model says: it adds palms, never takes these away.
@@ -23089,7 +23665,7 @@ Why misses missed
 Wi-Fi
 Wi-Fi
 
-Wi-Fi couldn't be turned on or off.
+Wi-Fi couldn’t be turned on or off.
 Wi-Fiをオンまたはオフにできませんでした。
 
 Wi-Fi networks
@@ -23434,7 +24010,7 @@ You can keep using {} while your files are copied. Then it stops for good, after
 You chose {}
 {} を選択しました
 
-You don't have permission to see inside this folder.
+You don’t have permission to see inside this folder.
 このフォルダーの中身を見る権限がありません。
 
 You don’t have permission to read it in 1Password.
@@ -23503,7 +24079,7 @@ Your backups are encrypted before they leave this computer. Their key is kept in
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 ブラウザがそのアカウントでサインインしていました。先にそちらでサインアウトするか、ページが開いたら「アカウント」▸「サインインリンクをコピー」を選び、プライベートウインドウに貼り付けてください。
 
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 顔を認識できませんでした。パスワードを入力してください。
 
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
@@ -23554,7 +24130,7 @@ Your own skills are left alone. Delete them to have Olo’s at the next agent’
 Your own:
 カスタム:
 
-Your palm model couldn't be saved
+Your palm model couldn’t be saved
 手のひらモデルを保存できませんでした
 
 Your palm model is ready: saving…
@@ -23698,7 +24274,7 @@ a backup
 a backup and the unfinished one
 バックアップ1件と未完了の1件
 
-a crate's misses together, the last 24 hours
+a crate’s misses together, the last 24 hours
 過去24時間のクレート別キャッシュミス
 
 a day ago
@@ -23806,13 +24382,13 @@ answered by an allow rule
 answered by {}
 {} が回答済み
 
-app_server's main thread: nice {}{}, {}
+app_server’s main thread: nice {}{}, {}
 app_serverのメインスレッド：nice {}{}、{}
 
 applied
 適用済み
 
-as in 1Password's sidebar, or its UUID
+as in 1Password’s sidebar, or its UUID
 1Passwordのサイドバーの名前またはUUID
 
 as it goes
@@ -23872,13 +24448,13 @@ bell rang
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
 brush {} を GitHub のプロジェクトからダウンロードし、Olo が把握しているビルドと照合して、アカウントに割り当てる前に試します。あなた自身のアカウントのシェルは変更しません。
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
 brushは入力したコマンドの後に灰色で候補を表示します。このコンピューターで使ったコマンドから学ぶ小さなモデルを使います。現在のシェルは{}です。Olo Doctorでbrushに変更できます。
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
 brushは入力中のコマンドに続く候補を灰色で表示します。自分のコマンドを学ぶ小さなモデルが、入力内容、フォルダー、直前のコマンド、時刻、曜日を考慮し、使うほど学習します。
 
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hints, from a tiny model of your own commands
 自分のコマンドから学習したbrushの入力候補
 
 built most, the last 24 hours
@@ -23896,20 +24472,23 @@ by {}, {}
 bypassing Token Manager
 Token Manager を経由していません
 
-cancelled
+canceled
 キャンセル済み
 
-cancelled before it started
+canceled before it started
 開始前にキャンセル済み
 
-cancelled by {}
+canceled by {}
 {}がキャンセル
 
-cancelled by {} before it started
+canceled by {} before it started
 開始前に{}がキャンセル
 
 cannot connect to {}: {}
 {} に接続できません：{}
+
+can’t apply here
+ここでは適用できません
 
 can’t be offered to SSH: {}
 SSHに提供できません: {}
@@ -23956,10 +24535,10 @@ compiles going on
 could not load {}: {}
 {} を読み込めませんでした：{}
 
-couldn't save the boost: {}
+couldn’t save the boost: {}
 ゲインを保存できません：{}
 
-couldn't save the setting: {}
+couldn’t save the setting: {}
 設定を保存できません：{}
 
 couldn’t be opened
@@ -24069,6 +24648,9 @@ every hour
 
 every {n} minutes
 other: {n}分ごと
+
+excluding
+除外
 
 exit code {}
 終了コード{}
@@ -24193,6 +24775,9 @@ in {}
 install {n} packages
 other: {n}個のパッケージをインストール
 
+installed, not what new accounts are given
+インストール済み、新規アカウントの既定ではありません
+
 installing
 インストール中
 
@@ -24220,7 +24805,7 @@ it can’t be read as a picture
 it changed as it was read ({} of {})
 読み取り中に変更されました（{1} 中 {0}）
 
-it couldn't be ended: {}
+it couldn’t be ended: {}
 終了できませんでした：{}
 
 it couldn’t be drawn at this size
@@ -24331,6 +24916,51 @@ it’s a link, and its name comes from the launcher it leads to
 just now
 たった今
 
+{} GB
+{} GB
+
+{} TB
+{} TB
+
+{}/s
+{}/秒
+
+{} µs
+{} µs
+
+{} Hz
+{} Hz
+
+{} MHz
+{} MHz
+
+{} GHz
+{} GHz
+
+{} W
+{} W
+
+{} V
+{} V
+
+{} rpm
+{} rpm
+
+{} fps
+{} fps
+
+{}k
+{}千
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+過去24時間にKacheがキャッシュできたコンパイルのうち、{}でキャッシュの結果を再利用しました
+
+Kache had no compilations to cache in the last 24 hours
+過去24時間にKacheがキャッシュできるコンパイルはありませんでした
+
+{} in its store
+キャッシュに{}
+
 kache is stopped
 kacheは停止中
 
@@ -24340,19 +24970,19 @@ kacheは停止中：キャッシュなしでビルドを続行
 kache is stopped: it failed
 kacheはエラーで停止
 
-kache isn't set up as a service
+kache isn’t set up as a service
 kacheはサービスとして設定されていません
 
-kache's daemon answered something unreadable ({})
+kache’s daemon answered something unreadable ({})
 kacheサービスの応答を読めません（{}）
 
-kache's daemon didn't answer ({})
+kache’s daemon didn’t answer ({})
 kacheサービスが応答しませんでした（{}）
 
-kache's daemon isn't answering
+kache’s daemon isn’t answering
 kacheサービスが応答しません
 
-kache's daemon isn't answering ({})
+kache’s daemon isn’t answering ({})
 kacheサービスが応答しません（{}）
 
 kache's own settings, in {}; kache takes them as it starts again.
@@ -24364,13 +24994,13 @@ kacheの標準値：{}
 kache's own: {} now
 kacheの標準値：現在{}
 
-kache's service can't be asked
+kache’s service can’t be asked
 kacheサービスに問い合わせできません
 
-kache's service: {}
+kache’s service: {}
 kacheサービス：{}
 
-kache's settings file can't be read: {}
+kache’s settings file can’t be read: {}
 kacheの設定ファイルを読めません：{}
 
 kache{} is running
@@ -24406,10 +25036,10 @@ less than a minute left
 level {} of 7
 レベル{} / 7
 
-libinput's default
+libinput’s default
 libinputの標準
 
-libinput's own: Olo's touch filter is off
+libinput’s own: Olo’s touch filter is off
 libinputに任せる：Oloのタッチフィルターはオフ
 
 limited
@@ -24429,6 +25059,9 @@ medium
 
 minimum and maximum both {}%
 最小・最大とも{}%
+
+mirrored
+ミラーリング
 
 misses, the last 24 hours
 過去24時間のキャッシュミス
@@ -24472,8 +25105,23 @@ no display ports
 no limit
 制限なし
 
+no limit on blocks
+ブロック数の上限なし
+
+no limit on panes
+ペイン数の上限なし
+
+no limit on sessions
+セッション数の上限なし
+
+no limit on tabs
+タブ数の上限なし
+
 no limit to its space
 容量制限なし
+
+no longer applied
+適用されていません
 
 no network: it goes on once there’s one
 ネットワークなし：接続時に再開します
@@ -24586,6 +25234,12 @@ of {} · {} swap used
 offline: sent when back
 オフライン：再接続時に送信
 
+older build in use
+旧バージョンを使用中
+
+older build on host
+ホストに旧バージョンあり
+
 olo-agent-armada and /home/olo-agent-armada kept as requested
 olo-agent-armada と /home/olo-agent-armada を指定どおり保持
 
@@ -24613,7 +25267,7 @@ olo-armadad 実行中
 olo-armadad v{} active
 olo-armadad v{} 稼働中
 
-olo-complete didn't answer while learning.
+olo-complete didn’t answer while learning.
 学習中にolo-completeが応答しませんでした。
 
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
@@ -24802,6 +25456,9 @@ process {}
 pull request #{} {}{}
 プルリクエスト#{} {}{}
 
+put back
+元に戻しました
+
 putting it in place
 配置中
 
@@ -24847,7 +25504,7 @@ running in {}
 sav, sv2
 sav, sv2
 
-scx_lavd, made for a computer someone is sitting at: what it judges is being waited for runs first, with builds and other long work around it. It gives a program's priority little weight, and under heavy work the window server waited for the processor three times as long as with the kernel's own. It is loaded over the kernel's own, which takes over again by itself if LAVD ever stops.
+scx_lavd, made for a computer someone is sitting at: what it judges is being waited for runs first, with builds and other long work around it. It gives a program’s priority little weight, and under heavy work the window server waited for the processor three times as long as with the kernel’s own. It is loaded over the kernel’s own, which takes over again by itself if LAVD ever stops.
 scx_lavdは対話的な利用に向けたスケジューラーです。応答を待たれていると判断した処理を先に動かし、その合間にビルドなどを実行します。プログラムの優先度はあまり重視しません。高負荷時の測定では、ウィンドウサーバーのCPU待ち時間がカーネル標準の3倍になりました。LAVDが停止した場合はカーネル標準に自動で戻ります。
 
 server rejected all {} key(s) offered by SSH agent
@@ -25012,7 +25669,7 @@ the host answered something else than the item
 the host couldn’t be reached
 ホストに接続できませんでした
 
-the host didn't answer
+the host didn’t answer
 ホストが応答しませんでした
 
 the host ended it
@@ -25159,7 +25816,7 @@ the ~/.ssh of its own an older build gave it, with 1 private key (ssh)
 the ~/.ssh of its own an older build gave it, with {} private keys (ssh)
 以前のバージョンが作ったこのエージェント専用の ~/.ssh（秘密鍵 {} 個を含む）（ssh）
 
-the {} didn't get going: {}
+the {} didn’t get going: {}
 {}が起動しませんでした：{}
 
 then “{}” in front
@@ -25200,6 +25857,12 @@ tidying
 
 timed out connecting to SSH at {}:{}
 {}:{} へのSSH接続がタイムアウトしました
+
+to push from here.
+でここから送信します。
+
+to sync edits both ways, or
+で双方向に同期するか、
 
 today
 今日
@@ -25245,6 +25908,9 @@ too large; not read
 
 took {} ms
 {} ミリ秒かかりました
+
+top level only
+最上位のみ
 
 turned off
 オフ
@@ -25390,6 +26056,9 @@ without {}
 without {}, {} and {} more
 {}、{}、ほか{}件なし
 
+work, family
+例　work, family
+
 working
 作業中
 
@@ -25510,6 +26179,9 @@ other: 予備のリセット {n} 回
 {n} blocked
 other: ブロック中 {n} 件
 
+{n} blocks
+other: {n} 個のブロック
+
 {n} can’t sign in
 other: サインインできない {n}件
 
@@ -25521,6 +26193,9 @@ other: {n}件クローン済み
 
 {n} coming up
 other: 今後の予定 {n} 件
+
+{n} conflict copies
+other: 競合コピー {n} 件
 
 {n} conversations
 other: {n}件の会話
@@ -25939,7 +26614,7 @@ other: {n} 作業中
 {} About a microsecond each, on the {}.
 {} {}上では1回あたり約1マイクロ秒です。
 
-{} Activity Monitor can do it once you give it full access, with an administrator's password.
+{} Activity Monitor can do it once you give it full access, with an administrator’s password.
 {} 管理者のパスワードでフルアクセスを許可すると、アクティビティモニタから操作できます。
 
 {} Auto Approve answers Yes in {} s.
@@ -26131,6 +26806,9 @@ other: {n} 作業中
 {} bytes
 {}バイト
 
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} はログインサーバーからサインインできなくなります。開いているセッションは終了するまで継続します。
+
 {} can use passwordless sudo on this computer.
 {} は このコンピューターでパスワードなしの sudo を使えます。
 
@@ -26191,13 +26869,13 @@ other: {n} 作業中
 {} copied: 1Password doesn’t let other apps read its archive.
 {}。1Passwordはほかのアプリがアーカイブ済みの項目を読むことを許可していません。
 
-{} couldn't be added: {}.
+{} couldn’t be added: {}.
 {}を追加できませんでした: {}。
 
-{} couldn't be forgotten: {}.
+{} couldn’t be forgotten: {}.
 {}の登録を解除できませんでした: {}。
 
-{} couldn't be found: {}
+{} couldn’t be found: {}
 {}が見つかりません：{}
 
 {} couldn’t all be put back: {}
@@ -26245,16 +26923,16 @@ other: {n} 作業中
 {} days ago
 {}日前
 
-{} didn't answer ({})
+{} didn’t answer ({})
 {}が応答しませんでした（{}）
 
-{} didn't answer a request: {}
+{} didn’t answer a request: {}
 {}が要求に応答しませんでした：{}
 
-{} didn't say where it is.
+{} didn’t say where it is.
 {}の場所を取得できませんでした。
 
-{} didn't start pairing: {}.
+{} didn’t start pairing: {}.
 {}がペアリングを開始しませんでした：{}。
 
 {} didn’t accept your keys for root
@@ -26271,6 +26949,9 @@ other: {n} 作業中
 
 {} didn’t download: {}
 {}をダウンロードできませんでした：{}
+
+{} didn’t say how it is set.
+{} から設定の情報が届きませんでした。
 
 {} didn’t say how its limits stand.
 {}から上限の設定状況が返されませんでした。
@@ -26521,7 +27202,7 @@ Passwordsの{}で、Passwordsがロックされるまで元に戻せます。
 {} is gone: its job can’t run again.
 {}はもういません。そのジョブは再実行できません。
 
-{} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
+{} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don’t reach it.
 {}が入力機器を直接制御しています。対象のマウスは仮想ポインターを経由するため、ここでの設定は反映されません。
 
 {} is in the middle of a step. It reads this when the step ends.
@@ -26653,13 +27334,13 @@ Olo は {} の設定を元に戻せませんでした。ディスプレイの設
 {} is {}, {} is {}: programs built for one don’t run on the other.
 {}は{}、{}は{}です。一方向けのプログラムはもう一方では動きません。
 
-{} isn't paired with.
+{} isn’t paired with.
 {}とはペアリングされていません。
 
-{} isn't running. Start it to see its terminal.
+{} isn’t running. Start it to see its terminal.
 {} は動いていません。ターミナルを見るには起動してください。
 
-{} isn't shaped.
+{} isn’t shaped.
 {}に通信制限はありません。
 
 {} isn't there (a disk not plugged in?)
@@ -26824,7 +27505,7 @@ Oloの全{1}項目のうち{0}項目を{2}で利用できます。残りは英�
 {} of them
 うち{}件
 
-{} of them belong to someone else. Activity Monitor can act on those once you give it full access, with an administrator's password.
+{} of them belong to someone else. Activity Monitor can act on those once you give it full access, with an administrator’s password.
 うち{}件は別のユーザーの所有です。管理者のパスワードでフルアクセスを許可すると、アクティビティモニタで操作できます。
 
 {} of these are there now.
@@ -27070,7 +27751,7 @@ other: {} がこのホストのスクロール履歴を {n} 行に設定しま�
 {} stayed in the Trash.
 ゴミ箱に残りました: {}
 
-{} steps in the last minute (a wheel's notches, a touchpad's moves)
+{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
 直近1分に{}ステップ（ホイールの目盛り・タッチパッドの移動）
 
 {} still isn’t set up
@@ -27589,7 +28270,7 @@ Tailscale経由で{}
 {}; not allowed {} (sign in again)
 {}。{}は未許可（再サインインしてください）
 
-{}Run by {}. Echo cancellation isn't tried: a recording has no speakers' sound beside it to take out.
+{}Run by {}. Echo cancellation isn’t tried: a recording has no speakers' sound beside it to take out.
 {}処理：{}。録音には差し引くためのスピーカー音声がないので、エコー除去はテストしません。
 
 {}a heading {}
@@ -27634,7 +28315,7 @@ Tailscale経由で{}
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
 ホストにこのバージョンの Olo Agent Armada が入ると、{}の会話をここで選べます。
 
-{}’s data centre
+{}’s data center
 {}のデータセンター
 
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
@@ -27778,7 +28459,7 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 “{}” can’t be imported. {}
 「{}」をインポートできません。{}
 
-“{}” can't go inside itself.
+“{}” can’t go inside itself.
 「{}」をその中に移動することはできません。
 
 “{}” can’t be deleted: 1Password keeps it for every account.
@@ -27802,7 +28483,7 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 “{}” couldn't be printed. {}
 「{}」を印刷できませんでした。{}
 
-“{}” couldn't be read: {}
+“{}” couldn’t be read: {}
 「{}」を読み込めません：{}
 
 “{}” couldn't be saved. {}
@@ -27925,28 +28606,28 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 “{}” is {}: more than this computer has room for ({} free).
 「{}」は {} あり、このコンピュータの空き容量を超えています（空き {}）。
 
-“{}” isn't a domain.
+“{}” isn’t a domain.
 「{}」はドメイン名ではありません。
 
-“{}” isn't a number
+“{}” isn’t a number
 「{}」は数値ではありません
 
 “{}” isn't a picture StyledEdit can read.
 「{}」はStyledEditで読み込める画像ではありません。
 
-“{}” isn't an IP address.
+“{}” isn’t an IP address.
 「{}」はIPアドレスではありません。
 
 “{}” isn’t in the Trash any more
 「{}」はもうゴミ箱にありません
 
-“{}” isn't known
+“{}” isn’t known
 「{}」は不明です
 
 “{}” isn’t there any more
 「{}」はもうこの場所にありません
 
-“{}” isn't understood
+“{}” isn’t understood
 「{}」を認識できません
 
 “{}” isn’t a day I can read for when it ends: try Nov 20, 2026-11-20 or Friday.
@@ -28327,7 +29008,7 @@ Automatic: {}
 the display says
 ディスプレイの報告
 
-Olo's guess
+Olo’s guess
 Olo の推定
 
 your choice
@@ -28357,10 +29038,10 @@ Vertical BGR stripes
 None (no stripes to use)
 使用できるストライプなし
 
-Grey-scale, hinted
+Grayscale, hinted
 グレースケール（ヒンティングあり）
 
-Grey-scale, as designed
+Grayscale, as designed
 グレースケール（字形どおり）
 
 Dry
@@ -29512,7 +30193,7 @@ Versions
 Installed as
 インストール理由
 
-Licence
+License
 ライセンス
 
 Home page
@@ -29593,7 +30274,7 @@ Drafts
 All caught up
 新着メールはありません
 
-Nothing's in any inbox. New mail shows here as it comes.
+Nothing’s in any inbox. New mail shows here as it comes.
 すべての受信箱が空です。新しいメールが届くとここに表示されます。
 
 Reply All
@@ -29641,7 +30322,7 @@ Found {}. Rotating an SSH key requires adding the new public key to GitHub and y
 Search on Server
 サーバで検索
 
-Only each mailbox's newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.
+Only each mailbox’s newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.
 ここには各メールボックスの最新のメールだけが保存されます。古いメールはサーバで検索してください。「in:anywhere」で、ここに保存されたすべてのメールを検索できます。
 
 {} cannot start because pool.accounts is missing. Restore the file from backup.
@@ -30172,6 +30853,15 @@ Enter your password
 Signing in
 サインイン中
 
+Sign-in timed out after 10 minutes.
+サインインが10分でタイムアウトしました。
+
+The scheduler stopped sign-in.
+スケジューラーがサインインを中断しました。
+
+The sign-in program couldn’t start.
+サインイン用のプログラムを起動できませんでした。
+
 No account added
 アカウントは追加されませんでした
 
@@ -30229,13 +30919,13 @@ Incorrect password
 Welcome
 ようこそ
 
-There's no session to start
+There’s no session to start
 開始できるセッションがありません
 
 The session couldn’t start
 セッションを開始できませんでした
 
-The login service isn't answering ({})
+The login service isn’t answering ({})
 ログインサービスが応答しません（{}）
 
 its connection ended
@@ -30259,10 +30949,10 @@ Swipe your finger or enter your password
 Touch ID or enter your password
 Touch IDを使うか、パスワードを入力してください
 
-Fingerprint not recognised
+Fingerprint not recognized
 指紋を認識できませんでした
 
-Your face wasn’t recognised.
+Your face wasn’t recognized.
 顔を認識できませんでした。
 
 This computer is locked.
@@ -30436,10 +31126,10 @@ Adding Olo to the login screen
 Adding RPM Fusion
 RPM Fusion を追加中
 
-Installing Olo's login screen
+Installing Olo’s login screen
 Olo のログイン画面をインストール中
 
-Installing Olo's boot splash
+Installing Olo’s boot splash
 Olo の起動画面をインストール中
 
 {}, {}; {} GB free.
@@ -30508,7 +31198,7 @@ More Options
 Installer
 インストーラー
 
-The Installer runs as you, not as root: it asks for the administrator's password when it needs it.
+The Installer runs as you, not as root: it asks for the administrator’s password when it needs it.
 通常のユーザーでインストーラーを起動してください。必要なときに管理者パスワードを求めます。
 
 Olo installs on Fedora (44 or newer) and on Arch Linux and the systems made from it (CachyOS, EndeavourOS); this is neither.
@@ -30517,7 +31207,7 @@ Olo installs on Fedora (44 or newer) and on Arch Linux and the systems made from
 Olo needs Fedora 44 or newer; this is Fedora {}. Upgrade Fedora first.
 Olo には Fedora 44 以降が必要です。まず Fedora {} をアップグレードしてください。
 
-This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo's repository sets up an atomic one.
+This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo’s repository sets up an atomic one.
 これは Fedora Atomic（Silverblue、Kinoite）です。インストーラーは Fedora Workstation 用です。Fedora Atomic では Olo リポジトリーの tools/setup.sh を使ってください。
 
 Olo is made for x86_64 and aarch64 computers; this is {}.
@@ -30532,10 +31222,10 @@ The Installer installs on Fedora Workstation 44 or newer, and on Arch Linux and 
 Check the network connection, then try again.
 ネットワーク接続を確認して、もう一度お試しください。
 
-Check the network connection, then try again. If the system's software was updating, let it finish first.
+Check the network connection, then try again. If the system’s software was updating, let it finish first.
 ネットワーク接続を確認してください。システムの更新中なら、完了してからもう一度お試しください。
 
-RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo works without).
+RPM Fusion’s servers may be busy: try again in a while, or go on without it (Olo works without).
 RPM Fusion のサーバーが混み合っている可能性があります。しばらくしてから再試行するか、RPM Fusion なしで続けてください。Olo はそのままでも動作します。
 
 RSA keys smaller than 3072 bits still work (Olo warns rather than blocking), but fall short of transition guidance. Replace with Ed25519 when ready.
@@ -30547,7 +31237,7 @@ Olo を検索中
 Check the network connection, then try again: what has come so far is kept.
 ネットワーク接続を確認して、もう一度お試しください。ダウンロード済みのデータは保持されます。
 
-Try again: if the archive was damaged, it's downloaded again.
+Try again: if the archive was damaged, it’s downloaded again.
 もう一度お試しください。アーカイブが破損している場合は再ダウンロードします。
 
 Another Olo installation is running.
@@ -30565,28 +31255,28 @@ The archive is missing a part: try again.
 Try again.
 もう一度お試しください。
 
-The limits on open files couldn't be raised ({}): Olo Doctor offers to raise them.
+The limits on open files couldn’t be raised ({}): Olo Doctor offers to raise them.
 開けるファイル数の上限を引き上げられませんでした（{}）。Olo Doctor で引き上げられます。
 
-The link couldn't be connected.
+The link couldn’t be connected.
 リンクを接続できませんでした。
 
 Try again: this computer has no other login screen, so Olo needs its own.
 もう一度お試しください。このコンピューターにはほかのログイン画面がないため、Olo のログイン画面が必要です。
 
-Try again, or leave it out: Olo is on the login screen's session menu either way.
+Try again, or leave it out: Olo is on the login screen’s session menu either way.
 再試行するか、この手順をスキップしてください。どちらの場合もログイン画面のセッションメニューに Olo が表示されます。
 
 Try again, or leave it out.
 再試行するか、この手順をスキップしてください。
 
-Olo's boot splash couldn't be drawn
+Olo’s boot splash couldn’t be drawn
 Olo の起動画面を描画できませんでした。
 
-Olo couldn't be made your session ({}): choose it from the login screen's gear.
+Olo couldn’t be made your session ({}): choose it from the login screen’s gear.
 Olo をセッションに設定できませんでした（{}）。ログイン画面の歯車から Olo を選んでください。
 
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 Olo のライセンスをお読みください。インストールには同意が必要です。
 
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
@@ -30694,7 +31384,7 @@ this release
 Olo settings before an import ({})
 読み込み前のOloの設定（{}）
 
-This account's processes
+This account’s processes
 このアカウントのプロセス
 
 Asking for the password…
@@ -30748,7 +31438,7 @@ Pages read from swap at once (2ⁿ)
 Memory kept free (KB)
 空けておくメモリ（KB）
 
-Group a session's tasks for fairness
+Group a session’s tasks for fairness
 公平な配分のためセッションごとにタスクをまとめる
 
 The highest process ID
@@ -30871,7 +31561,7 @@ kache 未対応
 not a compile
 コンパイル対象外
 
-kache's own reason
+kache’s own reason
 kache 固有の理由
 
 not recorded
@@ -30952,7 +31642,7 @@ GNOMEの電源管理デーモン（{}）
 GNOME's XSettings daemon ({})
 GNOMEのXSettingsデーモン（{}）
 
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 GNOMEの色管理デーモン（{}）
 
 GNOME's dconf service ({}), where olo-dconf answers
@@ -31543,6 +32233,9 @@ The fix installs it as a program only the administrator can change ({}).
 rtkit isn't installed
 rtkitがインストールされていません
 
+Olo Doctor installs and starts rtkit so app_server, the session and Deskbar can run at higher priority.
+Olo Doctor は rtkit をインストールして起動し、app_server、セッション、Deskbar の優先度を上げられるようにします。
+
 The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.
 パフォーマンス監視機能はrtkitでapp_server、セッション、Deskbarの優先度を上げます。rtkit（Fedora、Debian、Ubuntuでのパッケージ名）がないと通常の優先度になります。
 
@@ -31684,7 +32377,7 @@ A program that follows files as they change is told of each, and up to {} may wa
 Only {} files may be open at once on this computer
 このコンピューターで同時に開けるファイルは{}個だけです
 
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 すべてのプログラムが開いているファイルの合計が上限の{}個に達すると、どのプログラムも新たにファイルを開けません。
 
 Olo's limits on following files are an older Olo's
@@ -31891,7 +32584,7 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 このセッションは設定前に始まったか、ログイン画面が分割を見送ったため、まだ分かれていません。Oloのログイン画面からログインし直してください。分かれない場合はログイン画面が理由をジャーナルに記録します（journalctl -t olo-login）。
 
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 Oloのログイン画面でセッションをデスクトップとバックグラウンド処理に分けると、バックグラウンドのプログラムはCPUが空いたときに動作し、メモリ不足時には最初にメモリを解放します（{}の「{}」）。systemdがこの分割を保つにはログインセッションの設定が必要です。修正すると設定を書き込み、次のセッションから有効になります。ログインし直すか再起動してください。
 
 Background programs can't be kept apart from the desktop
@@ -32164,10 +32857,10 @@ Now: another scheduler is loaded ({}), not by Olo.
 Now: another scheduler is loaded ({}) where LAVD would be.
 LAVDの代わりに別のスケジューラー（{}）が動作中です。
 
-Now: the kernel's own is scheduling.
+Now: the kernel’s own is scheduling.
 カーネルのスケジューラーが動作中です。
 
-LAVD is chosen, but the kernel's own is scheduling now: LAVD stopped, or the kernel put it out (Logs says why, under olo-scheduler).
+LAVD is chosen, but the kernel’s own is scheduling now: LAVD stopped, or the kernel put it out (Logs says why, under olo-scheduler).
 LAVDが選択されていますが、現在はカーネルのスケジューラーが動作中です。LAVDが停止したか、カーネルがLAVDを無効にしました。理由はLogsの「olo-scheduler」で確認できます。
 
 {} KB/s
@@ -32257,13 +32950,13 @@ NVIDIA ドライバーパッケージ（{}）はインストール済みです�
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
 セキュアブートが有効です。モジュールの署名に使われた鍵をカーネルが信頼しているか確認してください。
 
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 修正すると、システムのリポジトリからNVIDIAドライバー（{}）とカーネルヘッダーをインストールし、このカーネル用にビルドします。完了後に再起動してください。署名鍵の登録を求められたら、ドライバーの鍵を登録してください（セキュアブート）。
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
 修正すると、システムのリポジトリからNVIDIAドライバー（{}）とカーネルヘッダーをインストールし、このカーネル用にビルドします。完了後に再起動してください。
 
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 修正すると、システムのNVIDIAリポジトリからこのカーネル用のNVIDIAドライバー（{}）をインストールします。完了後に再起動してください。署名鍵の登録を求められたら、ドライバーの鍵を登録してください（セキュアブート）。
 
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
@@ -32290,7 +32983,7 @@ Intelのビデオドライバーはインストール済みです。H.264、HEVC
 Intel graphics can't decode videos
 Intelグラフィックスで動画をデコードできません
 
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 Intelのビデオドライバー（{}）がないため、プロセッサーで動画をデコードするか、NVIDIAカードのスリープを解除して使います。4Kで毎秒60フレームの場合、プロセッサーでは1コアを使い切ります。修正すると、システムのリポジトリからドライバーをインストールします。その後に開く動画はIntelのGPUでデコードされ、使うのは1コアの4分の1です。
 
 Install the Video Driver
@@ -32305,10 +32998,10 @@ FedoraのIntelグラフィックス用ドライバーは特許の関係でH.264�
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
 rpmfusion.orgの手順に従ってRPM Fusionの「free」と「nonfree」リポジトリを追加し、{}をインストールしてください。
 
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
 修正すると、RPM Fusionからドライバー（{}）をインストールします。その後に開く動画はこのドライバーを使います。
 
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 修正すると、rpmfusion.orgの手順に従ってリリースパッケージからRPM Fusionのリポジトリを追加し、ドライバー（{}）をインストールします。その後に開く動画はこのドライバーを使います。
 
 Install the Full Video Driver
@@ -32983,7 +33676,7 @@ Browser can be moved once its private windows are closed.
 Browser can be moved once the windows of its other profiles are closed.
 他のプロファイルのウィンドウを閉じると、Browser を移動できます。
 
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 ウィンドウが表示されていなかったため、Browser がリクエストをキャンセルしました。
 
 Browser cannot grant this permission.
@@ -34213,6 +34906,18 @@ Changes apply when agents next start.
 Choose a shared Vault field.
 保管庫の共有フィールドを選択してください。
 
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+SKILL.md と通常のファイルを含み、リンクのない、読み取り可能なスキルフォルダーを選択してください。
+
+Olo already provides a skill with this name.
+Olo にはすでに同じ名前のスキルがあります。
+
+That name is already in use in this scope.
+この範囲ではこの名前はすでに使われています。
+
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
+Armada はホストの skills フォルダーに書き込めませんでした。アクセス権と空き容量を確認してください。
+
 Choose the folder on the host that contains SKILL.md.
 ホストでSKILL.mdを含むフォルダーを選択してください。
 
@@ -35341,7 +36046,7 @@ Auto-tiling
 Banners and Deskbar
 バナーと Deskbar
 
-Bell count colour:
+Bell count color:
 ベルの件数の色:
 
 Between windows
@@ -35902,6 +36607,18 @@ Try Again…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 保存した Claude プラグインが変更されました。ホストの skills/bundles フォルダーを確認してください。
 
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+Codex のホームには絶対パスを指定してください。エージェントのフォルダーの外にある、.git を含まないフォルダーを選んでください。
+
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+Armada は Codex のスキルへのリンクを設定できませんでした。Codex のホームにある skills/olo-armada-managed を確認してください。
+
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+Armada は Codex の設定を読み取れませんでした。Codex のホームとプロジェクトの .codex フォルダーにある config.toml を確認してください。
+
+Check the skills.config list in the Codex settings and startup options.
+Codex の設定と起動オプションで skills.config のリストを確認してください。
+
 Updating Olo’s skills…
 Olo のスキルを更新中…
 
@@ -35959,7 +36676,7 @@ Development
 Devices
 デバイス
 
-Don't fade when\nmouse is here
+Don’t fade when\nmouse is here
 ここにマウスで\n暗くしない
 
 Fade now when\nmouse is here
@@ -36016,7 +36733,7 @@ Settings matching “{}”
 Show a red dot for unread items
 未読項目に赤い点を表示
 
-Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
+Show a window from its tab’s menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
 ウィンドウのタイトルを右クリックするかDeskbarの項目から「テレビで表示」を選びます。動画はViewerまたはTrackerの「再生先」で再生できます。
 
 System tools
@@ -36261,6 +36978,12 @@ Choose at least one project.
 
 Select the projects for this shared entry.
 この項目を共有するプロジェクトを選択してください。
+
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+スキル名は英字か数字で始め、半角英数字、ハイフン、アンダースコアを使って 64 文字以内で入力してください。
+
+The skill or its projects changed. Refresh the skill list and try again.
+スキルまたはそのプロジェクトが変更されました。スキル一覧を更新して、もう一度お試しください。
 
 The saved skill has changed. Import it again.
 保存したスキルが変更されました。もう一度読み込んでください。
@@ -36739,7 +37462,7 @@ background work started by {}
 background work (by its name)
 バックグラウンド処理（名前による）
 
-a terminal's job, busy for a minute and more
+a terminal’s job, busy for a minute and more
 1分以上動作し続けているターミナルのジョブ
 
 Core limit
@@ -36856,13 +37579,13 @@ Waiting for a password…
 Getting an address…
 アドレスを取得中…
 
-Couldn't connect
+Couldn’t connect
 接続できませんでした
 
-The password wasn't accepted.
+The password wasn’t accepted.
 パスワードが拒否されました。
 
-The network didn't answer.
+The network didn’t answer.
 ネットワークから応答がありませんでした。
 
 No address was given out.
@@ -36976,7 +37699,7 @@ Encoder
 Errors
 エラー
 
-Every program's
+Every program’s
 すべてのプログラム
 
 Every thermal sensor
@@ -37096,7 +37819,7 @@ Normally
 Not running
 停止中
 
-Nothing: it's asleep
+Nothing: it’s asleep
 なし（スリープ中）
 
 Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
@@ -37141,7 +37864,7 @@ Render
 Reports a second
 毎秒のレポート数
 
-Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo’s udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
 マウスを動かすとレポートが途切れます。USB の自動サスペンド（Olo の udev ルールで抑止）か、2.4 GHz の通信でパケットが失われている可能性があります。受信機を近づけてください。
 
 Resident
@@ -37171,7 +37894,7 @@ Tracker でプログラムを表示
 Show Programs in Tracker
 Tracker でプログラムを表示
 
-Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+Some touches wait for app_server: the pad’s reports are judged on the thread that draws, and it was busy
 タッチパッドのレポートを処理する app_server の描画スレッドがビジーで、一部のタッチ処理が遅れました。
 
 Sooner
@@ -37195,7 +37918,7 @@ System time
 Temperatures
 温度
 
-The mouse's reports arrive as they should
+The mouse’s reports arrive as they should
 マウスのレポートは正常に届いています
 
 The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
@@ -37300,22 +38023,22 @@ other: {n}プロセス
 GPU Clock
 GPU クロック
 
-app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server hasn’t said yet, or this session has no displays of its own (a headless one).
 app_server からの情報がまだないか、このセッションには専用のディスプレイがありません。
 
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
 フレームが落ちるたびに、app_server が描画時間とその内訳、垂直帰線期間からの表示の遅れ、ほかの遅延要因を記録します。「Logs」で「frames」を検索してください。記録は app_server の再起動まで続きます。
 
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 brush の灰色の候補は、このコンピューターでコマンドを学習した小さなモデルから表示できます。入力内容、フォルダー、このシェルのコマンド履歴、時刻、曜日を考慮します。「環境設定」▸「Terminal」で有効にできます。
 
 On, but olo-complete isn’t running: brush starts it as you next type in it.
 オンです。次の入力時に brush が olo-complete を起動します。
 
-TCP's bytes, each second
+TCP’s bytes, each second
 毎秒の TCP バイト数
 
-TCP's bytes, each second (other users' need full access)
+TCP’s bytes, each second (other users' need full access)
 毎秒の TCP バイト数（他のユーザー分はフルアクセスが必要）
 
 Cool: a little ahead of the heat
@@ -37327,7 +38050,7 @@ Cooler: well ahead of the heat, and louder
 Coolest: at the first sign of work, the loudest
 冷却優先（負荷がかかるとすぐに冷却、動作音が最大）
 
-Auto: the firmware's own curve
+Auto: the firmware’s own curve
 自動（ファームウェアの設定）
 
 realtime
@@ -37483,7 +38206,7 @@ The Vault changed. Open the item again.
 This signing request expired.
 この署名依頼の期限が切れました。
 
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 この署名依頼は回答済みか取り消されています。
 
 {n} signing requests
@@ -37827,6 +38550,15 @@ Some windows didn’t reach {}. They are on your desktop.
 
 The windows couldn’t be moved.
 ウィンドウを移動できませんでした。
+
+There are no windows to move on this screen.
+この画面には移動できるウィンドウがありません。
+
+The selected workspace is no longer available.
+選択したワークスペースはもう利用できません。
+
+The window server sent an unexpected reply.
+ウィンドウサーバーから予期しない応答がありました。
 
 Account Details
 アカウントの詳細
@@ -38674,6 +39406,9 @@ Saved
 Not saved
 未保存
 
+“{}” isn’t a folder.
+「{}」はフォルダーではありません。
+
 There isn’t enough room on the disk for “{}”.
 ディスクに「{}」を保存する空き容量がありません。
 
@@ -38758,43 +39493,43 @@ Cancel Shut Down
 {} isn’t answering.
 {}が応答しません。
 
-Log out cancelled
+Log out canceled
 ログアウトをキャンセルしました
 
-Restart cancelled
+Restart canceled
 再起動をキャンセルしました
 
-Shut down cancelled
+Shut down canceled
 システム終了をキャンセルしました
 
 {} stopped before it answered.
 {}は応答する前に終了しました。
 
-Accent Colour
+Accent Color
 アクセントカラー
 
-Accent colour:
+Accent color:
 アクセントカラー:
 
-The project’s accent colour wasn’t changed: {}
+The project’s accent color wasn’t changed: {}
 プロジェクトのアクセントカラーは変更されませんでした：{}
 
-The accent colour of “{}” wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 「{}」のアクセントカラーは変更されませんでした：{}
 
 {} on {}, {}
 {}（{}）、{}
 
-{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what's sent to it.
+{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what’s sent to it.
 {}のAirPlayは古いバージョンです。表示される画面は数秒遅れ、送信した内容をネットワーク上のほかの人に見られる可能性があります。
 
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
 「{}」は信頼できるネットワークでのみ使用してください。同じネットワークの別の機器が代わりに応答し、再生または表示する内容を受け取る可能性があります。
 
-{} changed the accent colour of the project “{}” to {}
+{} changed the accent color of the project “{}” to {}
 {} がプロジェクト「{}」のアクセントカラーを {} に変更しました
 
-{} removed the accent colour of the project “{}”
+{} removed the accent color of the project “{}”
 {} がプロジェクト「{}」のアクセントカラーを解除しました
 
 Rich Text (RTF)
@@ -38806,7 +39541,7 @@ fonts
 text sizes
 文字サイズ
 
-colours
+colors
 色
 
 underline
@@ -38980,7 +39715,7 @@ other: 編集した{n}件の動画は、元のファイルの横に、表示さ�
 It closes once it’s sent.
 メッセージが送られたら閉じます。
 
-It couldn't be disconnected.
+It couldn’t be disconnected.
 切断できませんでした。
 
 {} · Recorder
@@ -39133,7 +39868,7 @@ Play sound on the other device
 The connected device didn’t ask for sound when it connected.
 接続中のデバイスは、接続時に音を要求しませんでした。
 
-The connection couldn't be changed.
+The connection couldn’t be changed.
 接続を変更できませんでした。
 
 Share the clipboard’s text
@@ -39502,10 +40237,10 @@ The Trash on this host leads out of your home, so nothing is moved to it from he
 The Trash’s own folders can’t be changed from here.
 ゴミ箱自体のフォルダーは、ここからは変更できません。
 
-The VPN couldn't be connected.
+The VPN couldn’t be connected.
 VPNに接続できませんでした。
 
-The VPN couldn't be removed.
+The VPN couldn’t be removed.
 VPNを削除できませんでした。
 
 The folder couldn’t be made: {}.
@@ -39520,7 +40255,7 @@ The host couldn’t read what was asked of it. Start the download again.
 The host’s list of the items to download is damaged, so nothing was downloaded.
 ホストから届いたダウンロード項目の一覧が壊れているため、何もダウンロードしませんでした。
 
-The hotspot couldn't be started.
+The hotspot couldn’t be started.
 ホットスポットを開始できませんでした。
 
 The record of where “{}” came from is damaged.
@@ -39868,7 +40603,7 @@ Bright colors for bold text
 Cancel Update Review
 更新内容の確認をキャンセル
 
-Cancelled before changing Rex.
+Canceled before changing Rex.
 Rex を変更する前にキャンセルしました。
 
 Change Channel
@@ -40972,10 +41707,10 @@ Create an invitation, then compare the codes on both devices before you accept.
 Display P3 when available
 利用できる場合は Display P3 を使用
 
-Forward selection cancelled.
+Forward selection canceled.
 転送の選択をキャンセルしました。
 
-Host selection cancelled.
+Host selection canceled.
 ホストの選択をキャンセルしました。
 
 Hosts ({}/{})
@@ -41062,7 +41797,7 @@ The managed service didn’t confirm the restart. Check its Server window.
 The proxy returned an incomplete HTTP response.
 プロキシからの HTTP 応答が不完全です。
 
-The request was cancelled.
+The request was canceled.
 リクエストをキャンセルしました。
 
 The selected host is unavailable.
@@ -41728,7 +42463,7 @@ Place in Tab
 Place the prompt, then press Return in the terminal to send it.
 プロンプトを挿入し、ターミナルで Return キーを押して送信してください。
 
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 プロンプトの挿入をキャンセルしました。
 
 Prompt
@@ -41959,7 +42694,7 @@ Rex を開いています…
 Opening app…
 アプリを開いています…
 
-Opening cancelled.
+Opening canceled.
 開く操作をキャンセルしました。
 
 Opening preview…
@@ -41992,7 +42727,7 @@ Resume Latest
 Review failed
 確認に失敗しました
 
-Saving cancelled.
+Saving canceled.
 保存をキャンセルしました。
 
 Switch…
@@ -42133,7 +42868,7 @@ Open Split
 Open Split starts the agent on the right. You choose when to send the prompt.
 「ペインを開く」で右側にエージェントが起動します。プロンプトを送るタイミングは自分で決められます。
 
-Opening the agent was cancelled.
+Opening the agent was canceled.
 エージェントを開く操作をキャンセルしました。
 
 Opening {} on the right…
@@ -42217,7 +42952,7 @@ Copy Mode closed.
 Copy Pane Link
 ペインのリンクをコピー
 
-Copy movement cancelled.
+Copy movement canceled.
 コピーモードでの移動を取り消しました。
 
 Could not attach to the destination. {}
@@ -42532,7 +43267,7 @@ This window is already closing.
 Too many file transfers are in progress.
 同時に転送中のファイルが多すぎます。
 
-Transfer cancelled.
+Transfer canceled.
 転送を取り消しました。
 
 Unknown program
@@ -42796,10 +43531,10 @@ No available viewer can open this selection.
 No file block was created.
 ファイルブロックが作成されませんでした。
 
-Opening the link was cancelled.
+Opening the link was canceled.
 リンクを開く操作を取り消しました。
 
-Paste cancelled.
+Paste canceled.
 ペーストを取り消しました。
 
 Return to the shell prompt before changing folders.
@@ -43311,3 +44046,207 @@ Allow…
 
 Olo Passwords has no SSH keys to offer
 Olo Passwordsに提供できるSSH鍵がありません
+
+Adding {} to the rex group
+{} を rex グループに追加中
+
+Allowing {} to sign in
+{} のサインインを許可中
+
+Apply the suggested settings
+推奨設定を適用
+
+Apply “{}”
+「{}」を適用
+
+Applying the suggested settings
+推奨設定を適用中
+
+Applying “{}”
+「{}」を適用中
+
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Olo は GitHub のプロジェクトから Brush をダウンロードし、既知のビルドと照合して動作を確認してからアカウントに割り当てます。
+
+Brush is then taken off.
+その後、Brush をアンインストールします。
+
+Brush stays installed: {} still use it.
+{} がまだ Brush を使っているため、インストールしたままにします。
+
+Brush stays installed: {} still uses it.
+{} がまだ Brush を使っているため、インストールしたままにします。
+
+Connections already open aren’t touched.
+現在の接続は維持されます。
+
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+すべての設定は再起動後も保持されます。「詳細設定」の「元に戻す…」で以前の設定に戻せます。すでに高い値は引き下げません。
+
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+「詳細設定」の「元に戻す…」を選ぶと、新規アカウント用のシェルと、Rex が変更した各アカウントのシェルがそれぞれ元に戻ります。
+
+It starts now, and whenever the machine starts.
+今すぐサーバーを起動し、以後はコンピューターの起動時にも起動します。
+
+It stays stopped, even when the machine restarts, until you start it here.
+ここで起動するまで、コンピューターを再起動してもサーバーは停止したままです。
+
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+新規アカウント用のシェルと、Rex が変更した各アカウントのシェルがそれぞれ元に戻ります。
+
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+Olo のファイルを削除します。Rex サーバーは次回起動時に元の上限に戻ります。今は再起動しません。
+
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+Olo のファイルを削除します。共有 Rex サーバーは次回起動時に元の上限に戻ります。今は再起動しません。
+
+Olo’s file is taken away, and the host’s own settings again.
+Olo のファイルを削除し、ホスト本来の設定に戻します。
+
+Olo’s files are taken away, and the host’s own settings again.
+Olo のファイルを削除し、ホスト本来の設定に戻します。
+
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+変更するのはこのホスト上のあなたの Rex サーバーだけです。他のアカウントに影響はありません。新しい上限は次回起動時に反映されます。「詳細設定」の「元に戻す…」で以前の上限に戻せます。再起動するとすべてのタブでプログラムが終了します。
+
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+あなたの上限設定ファイルだけを削除します。他のアカウントに影響はありません。あなたの Rex サーバーは次回起動時に元の上限に戻ります。実行中のサーバーは再起動しません。
+
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+変更するのはこのホスト上の {} の Rex サーバーだけです。他のアカウントに影響はありません。新しい上限は次回起動時に反映されます。「詳細設定」の「元に戻す…」で以前の上限に戻せます。再起動するとすべてのタブでプログラムが終了します。
+
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+{} の上限設定ファイルだけを削除します。他のアカウントに影響はありません。{} の Rex サーバーは次回起動時に元の上限に戻ります。実行中のサーバーは再起動しません。
+
+Open files and temporary files take effect from each program’s next sign-in or start.
+開くファイルと一時ファイルの設定は、各プログラムの次回のサインイン時または起動時に反映されます。
+
+Open sessions keep running.
+開いているセッションは引き続き実行されます。
+
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+各プログラムは次回のサインイン時または起動時から /var/tmp を使います。コンピューターの再起動時に /tmp は空になりますが、/var/tmp の内容は残ります。
+
+Programs use /tmp again, from their next sign-in or start.
+各プログラムは次回のサインイン時または起動時から再び /tmp を使います。
+
+Put back “{}”
+「{}」を元に戻す
+
+Putting back “{}”
+「{}」を元に戻しています
+
+Removing {}
+「{}」を削除中
+
+Restart the login server
+ログインサーバーを再起動
+
+Restart the shared server
+共有サーバーを再起動
+
+Restarting the login server
+ログインサーバーを再起動中
+
+Restarting the shared server
+共有サーバーを再起動中
+
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Rex サーバーは次回の起動時に新しい上限を使います。再起動するとすべてのタブでプログラムが終了するため、Olo は自動で再起動しません。
+
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+{} の共有 Rex サーバーは次回の起動時に新しい上限を使います。再起動すると全員のすべてのタブでプログラムが終了するため、Olo は自動で再起動しません。
+
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+Rex のサービスが変更されました。Olo は現在の上限を保持して新しいサービスに合わせて設定ファイルを作り直します。変更は {} で全員が共有する Rex サーバーの次回起動時に反映されます。再起動すると全員のすべてのタブでプログラムが終了します。準備ができたら「サーバー」ウインドウから再起動してください。
+
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex のサービスが変更されました。Olo は現在の上限を保持してあなたの設定ファイルを作り直します。変更するのはこのホスト上のあなたの Rex サーバーだけです。他のアカウントに影響はありません。再起動するとすべてのタブでプログラムが終了します。
+
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex のサービスが変更されました。Olo は現在の上限を保持して {} の設定ファイルを作り直します。変更するのはこのホスト上の {} の Rex サーバーだけです。他のアカウントに影響はありません。再起動するとすべてのタブでプログラムが終了します。
+
+Starting the login server
+ログインサーバーを起動中
+
+Starting the shared server
+共有サーバーを起動中
+
+Stopping the login server
+ログインサーバーを停止中
+
+Stopping the shared server
+共有サーバーを停止中
+
+Take {} out of the rex group
+{} を rex グループから削除
+
+Taking {} out of the rex group
+{} を rex グループから削除中
+
+The SSH server reads its settings again; open connections stay.
+SSH サーバーが設定を読み直します。現在の接続は維持されます。
+
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+新しい値は再起動後も保持されます。「詳細設定」の「元に戻す…」で以前の値に戻せます。
+
+The shared server’s limit file ({}) stays as it is.
+共有サーバーの上限設定ファイル（{}）は変更しません。
+
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+表は次回の起動時の設定です。実行中のサーバーはまだ以前の上限を使っています。
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+次回のサインインから {} は共有サーバーを使えます。サーバー上のすべてのターミナルは rex アカウントで動作します。
+
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+新しい上限は {} で全員が共有する Rex サーバーの次回起動時に反映されます。再起動すると全員のすべてのタブでプログラムが終了します。準備ができたら「サーバー」ウインドウから再起動してください。「詳細設定」の「元に戻す…」で以前の上限に戻せます。
+
+Updating Rex
+Rex を更新中
+
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+あなたの Rex サーバーは次回の起動時に新しい上限を使います。再起動するとすべてのタブでプログラムが終了するため、Olo は自動で再起動しません。
+
+Your own Rex server keeps its limits.
+あなたの個人用 Rex サーバーは現在の上限を維持します。
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+次回のサインインから {} は共有サーバーを使えなくなります。開いているセッションは終了するまで引き続き実行されます。
+
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+{} の Rex サーバーは次回の起動時に新しい上限を使います。再起動するとすべてのタブでプログラムが終了するため、Olo は自動で再起動しません。
+
+{}’s own Rex server keeps its limits.
+{} の個人用 Rex サーバーは現在の上限を維持します。
+
+“{}” is removed from “accounts” and “defaults”.
+「accounts」と「defaults」から「{}」を削除します。
+
+This account has an unanswered reset request. Confirm before discarding it.
+このアカウントのリセット申請にはまだ回答がありません。破棄する前に確認してください。
+
+The reset request or account changed. Review the account and try again.
+リセット申請またはアカウントが変更されました。アカウントを確認してから、もう一度お試しください。
+
+Sync one account at a time when several have unanswered reset requests.
+未回答のリセット申請があるアカウントが複数ある場合は、1 つずつ同期してください。
+
+Remove “{}” and discard its unanswered reset request?
+「{}」を削除し、未回答のリセット申請を破棄しますか？
+
+Replace the sign-in for “{}” and discard its unanswered reset request?
+「{}」のサインイン情報を置き換え、未回答のリセット申請を破棄しますか？
+
+Token Manager can no longer check whether the provider used a reset credit.
+今後、プロバイダーがリセット用クレジットを使ったかどうかを Token Manager で確認できなくなります。
+
+Update Token Manager on the host before changing accounts.
+アカウントを変更する前に、ホストの Token Manager を更新してください。
+
+This transfer has ended or changed.
+この転送は終了したか、内容が変更されました。
+
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
+Token Manager でこの同期を元に戻せませんでした。どのコンピューターにアカウントがあるかを確認してから、もう一度お試しください。

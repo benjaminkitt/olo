@@ -34,7 +34,7 @@
 (Pictures need "items": [{"picture": KEY}].)
 (그림에는 "items": [{"picture": KEY}]가 필요합니다.)
 
-(The desktop is {} now: these show when it's {}.)
+(The desktop is {} now: these show when it’s {}.)
 (현재 데스크톱은 {0}입니다. 이 설정은 {1}일 때 적용됩니다.)
 
 (The last try didn't go through: {}.)
@@ -73,7 +73,7 @@ other: +{n}
 +{n} more
 other: 외 {n}개
 
-/etc/hosts can't be read: {}
+/etc/hosts can’t be read: {}
 /etc/hosts를 읽을 수 없습니다: {}
 
 /etc/sudoers.d/olo-agent-armada removed
@@ -478,7 +478,7 @@ A backup reads one file at a time, and leaves what it read out of memory: it nev
 A battery kept full wears faster: for a computer that's mostly plugged in.
 배터리를 완전히 충전해 두면 수명이 짧아집니다. 주로 전원을 연결해 쓰는 컴퓨터를 위한 설정입니다.
 
-A board's lanes are the list's sections, one for each stage of the work, and last what's done. Drag to-dos between them.
+A board’s lanes are the list’s sections, one for each stage of the work, and last what’s done. Drag to-dos between them.
 목록의 각 섹션은 보드에서 작업 단계별 열로 표시됩니다. 마지막 열에는 완료한 할 일이 모입니다. 할 일을 다른 열로 드래그해 옮기세요.
 
 A browser policy explicitly sets PostQuantumKeyAgreementEnabled to false, downgrading HTTPS connections in Chrome/Chromium to classical X25519. Writing Olo's managed policy restores ML-KEM hybrid TLS key exchange.
@@ -589,7 +589,7 @@ A month
 A move needs Olo’s helper on both hosts, built for their machines.
 이동하려면 두 호스트 모두에 해당 머신용으로 빌드된 Olo 도우미가 있어야 합니다.
 
-A name can't have a slash, start with a dot or a dash, or end in .lock.
+A name can’t have a slash, start with a dot or a dash, or end in .lock.
 이름에는 슬래시를 쓸 수 없고 점이나 대시로 시작하거나 .lock으로 끝날 수 없습니다.
 
 A name was taken during the upload. Start the upload again to choose what to do.
@@ -673,6 +673,15 @@ A program that asks for more may have as many as this host’s own settings give
 A project needs a folder on the host.
 프로젝트에는 호스트의 폴더가 필요합니다.
 
+A project needs a name.
+프로젝트 이름을 입력하세요.
+
+A project’s name can’t hold a control character.
+프로젝트 이름에 제어 문자를 사용할 수 없습니다.
+
+A project’s name is at most {} letters.
+프로젝트 이름은 {}자 이내로 입력하세요.
+
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 이미 녹화 중입니다.\n\nOlo는 한 번에 하나만 녹화합니다. 다른 녹화를 시작하려면 먼저 ‘녹화…’ 메뉴에서 ‘녹음·녹화 중지’를 선택하세요.
 
@@ -691,7 +700,7 @@ A reference looks like op://vault/item/field (Passwords’ Copy Secret Reference
 A repository’s key needs to be trusted
 저장소 키를 신뢰할지 확인하세요
 
-A resting palm can't click (its pressure doesn't count)
+A resting palm can’t click (its pressure doesn’t count)
 손바닥을 올려놓아도 클릭되지 않음 (압력 제외)
 
 A rising swell
@@ -868,7 +877,7 @@ Activity
 Activity Monitor
 활성 상태 보기
 
-Activity Monitor doesn't change {}.
+Activity Monitor doesn’t change {}.
 활성 상태 보기에서는 {} 항목을 변경하지 않습니다.
 
 Activity Preview
@@ -1120,13 +1129,13 @@ After
 After BeOS: glossy, bright and friendly.
 BeOS처럼 밝고 친근한 유광 디자인입니다.
 
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
 BeOS처럼 밝고 친근한 유광 디자인입니다. 낮에는 하늘빛 회색, 밤에는 짙은 바다색입니다.
 
-After Mac OS 9: black outlines, lilac greys.
+After Mac OS 9: black outlines, lilac grays.
 Mac OS 9처럼 검은 테두리와 옅은 보랏빛 회색을 씁니다.
 
-After Mac OS X's Aqua: shinier and bluer, with soft outlines.
+After Mac OS X’s Aqua: shinier and bluer, with soft outlines.
 Mac OS X의 Aqua처럼 더 반짝이는 파란색과 부드러운 테두리를 씁니다.
 
 After a minute
@@ -1144,7 +1153,7 @@ other: {n}분 후
 After {n} seconds
 other: {n}초 후
 
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 그 후 {}은(는) 중지되며, 파일은 그대로 남습니다.
 
 Again
@@ -1176,6 +1185,9 @@ Agent Screen Logs
 
 Agent Screen “{}” is waiting for a code
 에이전트 화면 ‘{}’에서 코드를 기다리는 중
+
+Agent Screens Control menu
+제어
 
 Agent Screens
 에이전트 화면
@@ -1495,6 +1507,12 @@ Also for subagents watched by a minder
 Also from the Deskbar: click the cup.
 Deskbar의 컵을 클릭해도 됩니다.
 
+Also give Brush to the {} accounts already on {}
+기존 계정 {}개에도 Brush 적용 ({} 호스트)
+
+Also give Brush to {}, the account already on {}
+{} 계정에도 Brush 적용 ({}의 기존 계정)
+
 Also here: {}
 여기 함께: {}
 
@@ -1750,10 +1768,10 @@ Another program is using {}.
 Another program set the fans’ curves
 다른 프로그램이 팬 곡선을 설정함
 
-Another program’s photo was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
 카메라 창이 보이지 않아 다른 프로그램의 사진을 취소했습니다.
 
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 카메라 창이 보이지 않아 다른 프로그램의 비디오를 취소했습니다.
 
 Another skill of this name is there
@@ -1927,7 +1945,7 @@ Apply once to let Olo follow the mode and the power supply: an administrator's p
 Apply {n} Changes
 other: 변경 사항 {n}개 적용
 
-Applying asks for an administrator's password once while this window is open.
+Applying asks for an administrator’s password once while this window is open.
 이 창이 열려 있는 동안에는 처음 적용할 때만 관리자 암호를 묻습니다.
 
 Applying…
@@ -1975,7 +1993,7 @@ Apps appear here once they have sent a notification.
 Apps are waiting for logins.
 앱이 로그인을 기다리고 있습니다.
 
-Apps get the microphone's sound as it is.
+Apps get the microphone’s sound as it is.
 앱에 마이크 소리를 그대로 전달합니다.
 
 Apr
@@ -2068,7 +2086,7 @@ Arranging
 Arrived out of order
 순서가 바뀌어 도착
 
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 BeOS R5 아이콘처럼 8비트 단색 면에 검은 테두리를 씁니다.
 
 As Board
@@ -2080,7 +2098,7 @@ As It Should Be ({})
 As List
 목록으로 보기
 
-As Workbench drew its icons: flat faces in a screen's sixteen pens, black outlines.
+As Workbench drew its icons: flat faces in a screen’s sixteen pens, black outlines.
 Workbench 아이콘처럼 화면의 펜 16색으로 면을 채우고 검은 테두리를 씁니다.
 
 As a board
@@ -2251,6 +2269,9 @@ Asking the host…
 Asking whether {} can use sudo
 {}이(가) sudo를 쓸 수 있는지 확인 중
 
+Asking {} about its backup service…
+{}의 백업 서비스 확인 중…
+
 Asking {} for its mail settings…
 {}에 메일 설정을 묻는 중…
 
@@ -2323,10 +2344,10 @@ At the Top
 At the start
 맨 앞에
 
-At the time it's due
+At the time it’s due
 마감 시간에
 
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 이 픽셀 밀도에서는, 힌팅을 적용해 글자의 획과 기준선을 픽셀 경계에 맞춥니다. 색 번짐 없이 글자가 선명해집니다.
 
 At {}
@@ -2338,7 +2359,7 @@ At {} pixels per inch, each pixel's red, green and blue stripes are drawn separa
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
 인치당 {}픽셀에서는 개별 픽셀이 눈에 띄지 않을 만큼 작습니다. macOS의 Retina 디스플레이처럼 글자를 설계한 모양 그대로 그립니다.
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 인치당 {}픽셀에서는, 힌팅을 적용해 글자의 획과 기준선을 픽셀 경계에 맞춥니다. 색 번짐 없이 글자가 선명해집니다.
 
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
@@ -2347,7 +2368,7 @@ At {} pixels per inch, text is hinted so its stems and baseline fall on whole pi
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
 인치당 {}픽셀에서는, 힌팅을 적용해 글자의 획과 기준선을 픽셀 경계에 맞춥니다. 픽셀에 색 줄무늬가 없어 줄무늬별로 그리지 않습니다.
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 인치당 {}픽셀에서는, 힌팅을 적용해 글자의 획과 기준선을 픽셀 경계에 맞춥니다. 색 줄무늬의 순서를 알 수 없어 따로 그리지 않습니다.
 
 At {}. Give it the code from {}?
@@ -2374,7 +2395,7 @@ Attach Link…
 Attach a file or a link
 파일 또는 링크 첨부
 
-Attach what's on the clipboard
+Attach what’s on the clipboard
 클립보드 내용 첨부
 
 Attached files: {}
@@ -2482,7 +2503,7 @@ other: 자동 모드가 {}의 명령 {n}개를 거부했습니다
 Auto mode refused: {}
 자동 모드가 거부함: {}
 
-Auto profile · the firmware's own curve
+Auto profile · the firmware’s own curve
 자동 프로필 · 펌웨어 기본 곡선
 
 Auto-Tiling
@@ -2683,6 +2704,12 @@ other: 비밀번호 및 로그인 정보 {n}개
 {n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
 other: 설정을 백업한 후 파일 {n}개가 생성되었습니다. 이전 백업으로는 이 파일의 이전 내용을 복원할 수 없습니다.
 
+Backup Service Stopped
+백업 서비스 중지됨
+
+Backup Service Update Required
+백업 서비스 업데이트 필요
+
 Backup didn’t finish
 백업을 마치지 못함
 
@@ -2809,16 +2836,16 @@ Blue:
 Bluetooth
 Bluetooth
 
-Bluetooth couldn't be turned on or off.
+Bluetooth couldn’t be turned on or off.
 Bluetooth를 켜거나 끌 수 없습니다.
 
 Bluetooth couldn’t open the phone’s messages ({}).
 Bluetooth에서 휴대전화의 메시지를 열 수 없습니다({}).
 
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
 Bluetooth 기기와 Touch ID 지문은 컴퓨터별로 관리합니다. 여기서 다시 페어링하고 지문을 등록하세요.
 
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 Bluetooth 기기, Wi-Fi 네트워크, Touch ID 지문은 컴퓨터별로 관리합니다. 여기서 다시 페어링하고 네트워크에 연결한 뒤 지문을 등록하세요.
 
 Bluetooth is off.
@@ -3124,16 +3151,16 @@ Camera still off
 Camera still on
 카메라가 아직 켜져 있음
 
-Can't make {}: {}
+Can’t make {}: {}
 {} 생성 실패: {}
 
-Can't move it: {}
+Can’t move it: {}
 이동할 수 없습니다: {}
 
-Can't remove {}: {}
+Can’t remove {}: {}
 {} 제거 실패: {}
 
-Can't tell git where it went: {}
+Can’t tell git where it went: {}
 새 위치를 git에 알릴 수 없습니다: {}
 
 Cancel
@@ -3175,13 +3202,13 @@ other: 작업 {n}개 취소
 Cancel {n} jobs?
 other: 작업 {n}개를 취소할까요?
 
-Cancelled
+Canceled
 취소됨
 
-Cancelled the job {}.
+Canceled the job {}.
 작업 {}을(를) 취소했습니다.
 
-Cancelled {n} jobs.
+Canceled {n} jobs.
 other: 작업 {n}개를 취소했습니다.
 
 Cannot download olo-armadad on this host
@@ -3210,6 +3237,9 @@ Can’t move {} to {}
 
 Can’t reach {}
 {}에 연결할 수 없음
+
+Can’t run
+실행할 수 없음
 
 Can’t sign in
 로그인할 수 없음
@@ -3484,6 +3514,9 @@ Choose All
 Choose Another Folder…
 다른 폴더 선택…
 
+Choose Another Host…
+다른 호스트 선택…
+
 Choose Conversation…
 대화 선택…
 
@@ -3727,7 +3760,7 @@ Clean Up Microphone Sound
 Clean Up Now
 지금 정리
 
-Clean up the microphone's sound
+Clean up the microphone’s sound
 마이크 소음 제거
 
 Cleaned up (made up).
@@ -3742,7 +3775,7 @@ other: 정리 완료: 항목 {n}개 제거, {} 확보
 Cleaning up
 정리 중
 
-Cleaning up the microphone's sound: {} ms behind{}.
+Cleaning up the microphone’s sound: {} ms behind{}.
 마이크 소음 제거 중: {}ms 지연{}.
 
 Clear
@@ -4012,16 +4045,13 @@ Colors
 Colors in:
 색상 기준:
 
-Colour
-색상
-
-Colour:
+Color:
 색상:
 
-Coloured by use: green unused, red used up.
+Colored by use: green unused, red used up.
 사용량에 따라 미사용은 초록색, 모두 사용하면 빨간색입니다.
 
-Colours:
+Colors:
 색상:
 
 Column View
@@ -4221,6 +4251,12 @@ Connect to a host before signing in to a provider.
 
 Connect to this host to see its files.
 파일을 보려면 이 호스트에 연결하세요.
+
+Connect to {} to see how it is set.
+{}에 연결하여 설정을 확인하세요.
+
+Connect to {} to set up or manage its backups.
+{}에 연결하여 백업을 설정하거나 관리하세요.
 
 Connect when Olo Rex Client starts
 Olo Rex Client 시작 시 연결
@@ -4444,6 +4480,12 @@ Copy Command
 Copy Conversation
 대화 복사
 
+Me
+나
+
+Copy {}
+{} 복사
+
 Copy Debug Info
 디버그 정보 복사
 
@@ -4552,7 +4594,7 @@ Could not read local olo-armadad binary.
 Could not start background SSH runtime.
 백그라운드 SSH 런타임을 시작할 수 없습니다.
 
-Couldn't be cached
+Couldn’t be cached
 캐시할 수 없었음
 
 Couldn't check for a newer release.
@@ -4561,37 +4603,37 @@ Couldn't check for a newer release.
 Couldn’t create a folder: {}
 폴더를 만들 수 없습니다: {}
 
-Couldn't create a link: {}
+Couldn’t create a link: {}
 링크를 만들 수 없습니다: {}
 
 Couldn't look for a newer release: {}
 새 릴리스를 확인할 수 없습니다: {}
 
-Couldn't paste: {}
+Couldn’t paste: {}
 붙여넣을 수 없습니다: {}
 
 Couldn't reach {} on GitHub.
 GitHub에서 {}에 연결할 수 없습니다.
 
-Couldn't reload: {}
+Couldn’t reload: {}
 다시 시작할 수 없습니다: {}
 
-Couldn't save the change: {}
+Couldn’t save the change: {}
 변경 사항을 저장하지 못했습니다: {}
 
-Couldn't save the setting: {}
+Couldn’t save the setting: {}
 설정을 저장할 수 없습니다: {}
 
 Couldn't save update settings: {}
 업데이트 설정을 저장할 수 없습니다: {}
 
-Couldn't save what was dropped: {}
+Couldn’t save what was dropped: {}
 끌어다 놓은 항목을 저장할 수 없습니다: {}
 
-Couldn't save: {}
+Couldn’t save: {}
 저장할 수 없습니다: {}
 
-Couldn't search for devices.
+Couldn’t search for devices.
 기기를 검색할 수 없습니다.
 
 Couldn’t Inspect {}
@@ -5194,7 +5236,7 @@ Delete this backup? The space only it took is freed; files other backups hold to
 Delete this comment?
 이 댓글을 삭제하시겠습니까?
 
-Delete to the line's start
+Delete to the line’s start
 줄의 처음까지 삭제
 
 Delete {n} Screens
@@ -5389,7 +5431,7 @@ Desktop (Preferences)
 Desktop Background
 데스크톱 배경
 
-Desktop Colour
+Desktop Color
 데스크톱 색상
 
 Destination
@@ -5482,7 +5524,7 @@ Existing {} account was left untouched.
 A new sign-in replaced this one.
 새 로그인이 시작되어 이 로그인이 종료되었습니다.
 
-Sign-in cancelled. Existing {} account unchanged.
+Sign-in canceled. Existing {} account unchanged.
 로그인을 취소했습니다. 기존 {} 계정은 변경되지 않았습니다.
 
 {} sign-in timed out after 10 minutes.
@@ -5553,6 +5595,9 @@ The host couldn’t verify the sign-in file from {}. Start a new sign-in.
 
 Direct sign-in
 직접 로그인
+
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
+직접 백업하려면 SSH로 연결해야 합니다. Olo는 다른 방법으로 {}에 연결합니다.
 
 Direct host sign-in ({})
 호스트에 직접 로그인({})
@@ -5758,7 +5803,7 @@ other: 방해 금지 ({n}분 남음)
 Do Not Disturb is on
 방해 금지 켜짐
 
-Do the result's other action
+Do the result’s other action
 결과의 다른 동작 실행
 
 Dockerfile
@@ -5790,9 +5835,6 @@ Doing
 
 Domain:
 도메인:
-
-Don't Allow
-허용 안 함
 
 Done
 완료
@@ -6031,7 +6073,7 @@ ENE
 ESE
 동남동
 
-Each Network's Own
+Each Network’s Own
 네트워크별 설정
 
 Each above everything else, as it started (rtkit)
@@ -6052,7 +6094,7 @@ Each box {} shows that Auto Approve may answer counts down {} over it, then is a
 Each box {} shows that Auto Approve may answer is answered Yes at once.
 자동 승인이 답할 수 있는 {}의 각 상자에 즉시 예로 답합니다.
 
-Each cluster's cores change speed together; the governor decides how
+Each cluster’s cores change speed together; the governor decides how
 클러스터 안의 코어는 함께 속도를 바꿉니다. 조절기가 그 방식을 결정합니다
 
 Each command acts on every job selected that it can. Choose one alone to see its output.
@@ -6070,7 +6112,7 @@ Each display has workspaces of its own.
 Each display is at its own best resolution and scale now: no rotation, mirroring, HDR or VRR, and night light off. Yours come back as you leave.
 각 디스플레이에 최적 해상도와 배율을 적용했습니다. 회전, 미러링, HDR, VRR, 야간 조명은 꺼져 있습니다. 나가면 원래 설정으로 돌아갑니다.
 
-Each display is drawn by the graphics it's wired to, so no frame crosses between them; the second sleeps while nothing uses it.
+Each display is drawn by the graphics it’s wired to, so no frame crosses between them; the second sleeps while nothing uses it.
 각 디스플레이는 직접 연결된 그래픽 장치로 그립니다. 프레임을 장치 사이로 보내지 않으며, 두 번째 장치는 쓸 일이 없으면 절전 상태에 들어갑니다.
 
 Each display’s Deskbar keeps the workspace that display shows open; each other one is its heading, with an arrow that shows its applications and puts them away again, in that Deskbar alone.
@@ -6088,7 +6130,7 @@ Each kind of input in the last minute: how many, never which keys
 Each kind opens in this app wherever you open it, in Olo and in other programs. You can also choose it in Tracker with {}.
 Olo와 다른 프로그램 어디서든 이 형식의 파일을 해당 앱으로 엽니다. Tracker의 {}에서도 선택할 수 있습니다.
 
-Each network's own
+Each network’s own
 네트워크별 설정
 
 Each new window takes a tile, and the others make room.
@@ -6451,7 +6493,7 @@ Ethernet
 Even Columns
 열 너비 균등하게
 
-Even Out the Voice's Level
+Even Out the Voice’s Level
 음성 크기 일정하게
 
 Even With the Lid Closed
@@ -6466,7 +6508,7 @@ Even after {} logs out. This machine has no polkit, so {} can’t allow it alone
 Even out the tiles
 타일 크기 맞추기
 
-Even out the voice's level
+Even out the voice’s level
 음성 크기 일정하게
 
 Events:
@@ -6553,7 +6595,7 @@ Every interface
 Every key press and every frame go through the window server’s loop and its input thread. With this on they have processor {}, one of the fastest, to themselves: builds, browsers and every other program of yours run on the others, so nothing can keep them waiting.
 모든 키 입력과 프레임은 창 서버의 루프와 입력 스레드를 거칩니다. 이 옵션을 켜면 가장 빠른 프로세서 중 하나인 {}번을 전용으로 사용합니다. 빌드, 브라우저 등 다른 프로그램은 나머지 프로세서에서 실행되어 입력과 화면 갱신을 지연시키지 않습니다.
 
-Every list's to-dos show here.
+Every list’s to-dos show here.
 모든 목록의 할 일이 여기에 표시됩니다.
 
 Every month
@@ -6631,7 +6673,7 @@ Everything
 Everything Else
 기타 모든 항목
 
-Everything else's brightness
+Everything else’s brightness
 나머지 항목의 밝기
 
 Everything in the one you choose is shown until you stop sharing.
@@ -6700,7 +6742,7 @@ Export Video
 Export Video…
 동영상 내보내기…
 
-Export cancelled.
+Export canceled.
 내보내기를 취소했습니다.
 
 Exporting… {}%
@@ -6871,10 +6913,10 @@ Fastmail이 주소와 앱 암호를 받아들이지 않았습니다: {}
 Favorites
 즐겨찾기
 
-Favour the front app as you type and click
+Favor the front app as you type and click
 키 입력과 클릭 뒤에 앞쪽 앱 우선
 
-Favoured
+Favored
 우선
 
 Feb
@@ -6988,7 +7030,7 @@ Fill It In
 Fill Password…
 암호 입력…
 
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 선택한 탭을 그룹 색으로 채우기
 
 Filter
@@ -7123,7 +7165,7 @@ Fit Width
 Fix
 수정
 
-Fix and apply what's checked
+Fix and apply what’s checked
 선택한 항목 수정 및 적용
 
 Fix in Olo Doctor…
@@ -7528,7 +7570,7 @@ Full Screen
 Full Width
 전체 너비
 
-Full access couldn't be asked for. {}
+Full access couldn’t be asked for. {}
 전체 접근 권한을 요청할 수 없습니다. {}
 
 Full permissions updated; restarting agent seamlessly with verified resume.
@@ -7855,7 +7897,7 @@ H.264 (대부분의 기기에서 재생, CPU 사용)
 H.264 (plays everywhere, on {})
 H.264 (대부분의 기기에서 재생, {} 사용)
 
-HDR needs a setting at the computer's start: Olo Doctor offers it (“The built-in display's HDR is off”).
+HDR needs a setting at the computer’s start: Olo Doctor offers it (“The built-in display’s HDR is off”).
 HDR을 쓰려면 부팅 시 적용할 설정이 필요합니다. Olo Doctor의 ‘내장 디스플레이의 HDR이 꺼져 있음’에서 설정할 수 있습니다.
 
 HDR video and pictures shine up to {} cd/m²; everything else is shown this bright.
@@ -8182,7 +8224,7 @@ How fast it runs now
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 통화 중 말할 때나 ‘시험해 보기’를 사용할 때 마이크 음량을 측정합니다.
 
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list’s color.
 오늘 마감인 할 일의 수와 그중 처음 몇 개를, 기한 지난 것부터, 각각 목록의 색으로 보여 줍니다.
 
 How the host knew them isn’t kept with this
@@ -8323,8 +8365,11 @@ Passwords에서 물으면 그곳에서 허용하세요.
 If it does, confirm here, and on the phone too.
 번호가 같으면 여기와 휴대전화 양쪽에서 확인하세요.
 
-If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
+If nothing shows on the touchpad, your shirt doesn’t reach it: press Space to skip this.
 터치패드에 아무것도 표시되지 않으면 소매가 닿지 않은 것입니다. 스페이스 바를 눌러 건너뛰세요.
+
+If the machine loses power, up to a minute of what was just written can be lost.
+전원이 끊기면 최대 1분 전에 쓴 데이터까지 손실될 수 있습니다.
 
 If you wait, Agent Screens updates by itself when the screens have stopped.
 기다리면 화면이 멈춘 뒤 에이전트 화면이 자동으로 업데이트됩니다.
@@ -8356,7 +8401,7 @@ Image
 Immediately
 즉시
 
-Immediately needs a small helper that only the administrator can install. Until it's installed, Immediately restarts or shuts down as Restart and Shut Down do.
+Immediately needs a small helper that only the administrator can install. Until it’s installed, Immediately restarts or shuts down as Restart and Shut Down do.
 ‘즉시’ 기능에는 관리자만 설치할 수 있는 작은 보조 프로그램이 필요합니다. 설치하기 전에는 일반 재시작 및 종료와 같은 방식으로 동작합니다.
 
 Import
@@ -8401,7 +8446,7 @@ Importing {} of {}…
 Import…
 가져오기…
 
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 어두운 색에서도 선택한 탭이 눈에 띄도록 흐린 색조로 채웁니다. 그룹에 없는 탭은 터미널 색을 유지합니다.
 
 In Downloads ▸ Rex ▸ {}.
@@ -8494,7 +8539,7 @@ In the emoji picker, describe what you want to say and press ⌘↩ for five emo
 In the middle of the screen
 화면 가운데
 
-In the tray it's an icon's size; its name and value are in its tip.
+In the tray it’s an icon’s size; its name and value are in its tip.
 트레이에는 아이콘 크기로 표시되며 이름과 값은 도움말에 나옵니다.
 
 In use
@@ -8503,7 +8548,7 @@ In use
 In use, with the weights it began from (not fine-tuned yet), on the {}.
 {}에서 초기 가중치로 사용 중입니다. 아직 추가 학습 전입니다.
 
-In use: Olo's own for a {}, made from {} touches of real hands on one; it caught {}% of palms and took {}% of fingers for palms. Train for Your Palm fits it to yours.
+In use: Olo’s own for a {}, made from {} touches of real hands on one; it caught {}% of palms and took {}% of fingers for palms. Train for Your Palm fits it to yours.
 사용 중: {0}용 Olo 기본 모델. 실제 손의 터치 {1}회로 학습해 손바닥의 {2}%를 감지했고 손가락의 {3}%를 손바닥으로 오인했습니다. ‘내 손바닥 학습’으로 맞춤 설정할 수 있습니다.
 
 In use: yours, trained {} on {} touches; on touches kept back it caught {}% of palms and took {}% of fingers for palms.
@@ -8560,7 +8605,7 @@ Includes {}. Built {}. Your windows stay open.
 Includes {}. Choose one item alone to preview it.
 {} 포함. 미리보려면 항목을 하나만 선택하세요.
 
-Includes {}. Installing it restarts the window server. Olo's windows stay open, but {} will close.
+Includes {}. Installing it restarts the window server. Olo’s windows stay open, but {} will close.
 {} 포함. 설치하면 창 서버가 재시작됩니다. Olo 창은 유지되고 {} 창은 닫힙니다.
 
 Includes {}. Your windows stay open.
@@ -8596,7 +8641,7 @@ Index file (Btrfs)
 Info and Above
 Info 이상
 
-Ink Colour
+Ink Color
 잉크 색상
 
 Input
@@ -8761,6 +8806,9 @@ Installs Olo’s host helper for {} into ~/.local/share/olo/rex-link as {} (veri
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 Olo 호스트 도우미를 ~/.local/share/olo/rex-link에 {} 계정으로 설치합니다(SHA-256 검증).
 
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
+새 계정에 bash와 호환되는 빠른 로그인 셸을 설치합니다.
+
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 systemd 서비스(KillMode=process, SIGURG 핫 업그레이드)를 설치해 시작하고, 데몬이 응답할 때까지 기다립니다.
 
@@ -8905,7 +8953,7 @@ It holds the connections to your hosts. Open it to see the ports forwarded here,
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 호스트를 쓰는 모든 사람에게서 삭제됩니다. 이 컴퓨터에 저장한 것은 남습니다. 남겨 두고 눈앞에서 치우려면 대신 보관하세요.
 
-It isn't a WireGuard configuration: {}.
+It isn’t a WireGuard configuration: {}.
 WireGuard 설정이 아닙니다: {}.
 
 It isn’t one of your installed applications, and it runs:
@@ -8917,7 +8965,7 @@ It isn’t there any more.
 It lasts until it's turned off, the link goes away or the computer restarts. Changing it asks for an administrator's password once while this window is open.
 끄거나 연결을 끊거나 컴퓨터를 재시작할 때까지 유지됩니다. 이 창이 열려 있는 동안 변경할 때 관리자 암호를 한 번 묻습니다.
 
-It learned from {} of your touches, but app_server didn't keep it: it's likely older than this Preferences. Upgrade Olo (the new build in Deskbar's tray), then train again.
+It learned from {} of your touches, but app_server didn’t keep it: it’s likely older than this Preferences. Upgrade Olo (the new build in Deskbar’s tray), then train again.
 터치 {}회로 학습했지만 app_server가 결과를 저장하지 못했습니다. 환경설정보다 이전 버전일 수 있습니다. Deskbar 트레이에서 새 Olo 빌드로 업그레이드한 뒤 다시 학습하세요.
 
 It leaves:
@@ -9001,7 +9049,7 @@ It won’t start again when {} restarts.
 It wrote nothing: it ended before it started.
 시작 전에 끝나서 출력이 없습니다.
 
-It's in use now, in place of Olo's own.
+It’s in use now, in place of Olo’s own.
 지금은 Olo 기본 모델 대신 이 모델을 사용합니다.
 
 Italian
@@ -9049,7 +9097,7 @@ Its check’s reason for the latest, below: {}. {} lists the rest.
 Its check’s reason: {}.
 검사 이유: {}.
 
-Its click is its own: a resting palm can't press.
+Its click is its own: a resting palm can’t press.
 손바닥을 올려놓아도 클릭되지 않으며 직접 눌러야 합니다.
 
 Its command is for the agent that asked for it, those above that agent, and the project’s lead.
@@ -9186,6 +9234,12 @@ Not delivered: {} is a command and takes no messages
 
 Not saved: choose which “{}” to keep.
 저장되지 않음: 어느 ‘{}’을(를) 유지할지 선택하세요.
+
+A hidden copy may remain at “{}”.
+‘{}’에 숨겨진 복사본이 남아 있을 수 있습니다.
+
+Not shown. Agents can’t sign in through SSH with it.
+표시하지 않습니다. 에이전트는 이 키로 SSH에 로그인할 수 없습니다.
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 표시하지 않습니다. 공유하면 에이전트가 이 키로 SSH에 로그인할 수 있습니다.
@@ -9619,10 +9673,10 @@ attachments and tags
 attachments, sections and tags
 첨부 항목, 섹션, 태그
 
-can't reach the sound server
+can’t reach the sound server
 사운드 서버에 연결할 수 없습니다
 
-can't record
+can’t record
 녹음할 수 없습니다
 
 the item lists no ID it can be read by
@@ -9670,10 +9724,10 @@ the camera stopped before it gave the picture
 the host answered something else
 호스트가 다른 응답을 보냈습니다
 
-the microphone the person agreed to couldn't be opened
+the microphone the person agreed to couldn’t be opened
 승인한 마이크를 열지 못했습니다
 
-the microphone the person agreed to isn't connected any more
+the microphone the person agreed to isn’t connected any more
 승인한 마이크가 더 이상 연결되어 있지 않습니다
 
 the microphone was disconnected
@@ -9682,7 +9736,7 @@ the microphone was disconnected
 the recorder stopped
 녹화기가 멈췄습니다
 
-the sound server can't be asked about the microphone
+the sound server can’t be asked about the microphone
 사운드 서버에 마이크를 확인할 수 없습니다
 
 the sound server moved the recording to another microphone
@@ -9700,7 +9754,7 @@ the sound server could not confirm the microphone
 the sound server opened the microphone “{}”, not “{}”
 사운드 서버가 연 마이크는 “{}”입니다. 요청한 마이크는 “{}”입니다
 
-the sound server didn't say which microphone it opened for “{}”
+the sound server didn’t say which microphone it opened for “{}”
 사운드 서버가 “{}” 요청에 어떤 마이크를 열었는지 알리지 않았습니다
 
 the sound server stopped
@@ -9792,6 +9846,12 @@ These packages need something that can’t be found: {}. The rest can be updated
 
 Don’t Update
 업데이트 안 함
+
+Update once the running screens below are stopped.
+업데이트하기 전에 아래에서 실행 중인 화면을 중지하세요.
+
+Update once they are stopped.
+중지한 뒤 업데이트하세요.
 
 Update the Rest
 나머지 업데이트
@@ -10018,7 +10078,7 @@ The selected jobs had already ended.
 The job had already ended.
 작업이 이미 끝났습니다.
 
-Job {} was cancelled
+Job {} was canceled
 작업 {} 취소됨
 
 Jobs
@@ -10201,6 +10261,9 @@ Keeps background work from slowing what you use.
 Keeps other apps’ passwords, unlocked as you log in.
 다른 앱의 암호를 보관하며 로그인할 때 잠금이 해제됩니다.
 
+Keeps programs’ scratch files on disk where /tmp is in memory.
+/tmp가 메모리에 있을 때 프로그램의 임시 파일을 디스크에 저장합니다.
+
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 대량의 동기 쓰기나 discard가 NVMe 드라이브에 몰릴 때도 읽기 지연 시간을 일정 수준 이내로 유지합니다. Linux 기본값인 "none"은 백그라운드 라이트백만 조절합니다(queue/scheduler).
 
@@ -10312,10 +10375,10 @@ Keys and Typing
 Key’s PIN:
 키의 PIN:
 
-Kilometres
+Kilometers
 킬로미터
 
-Kilometres an Hour
+Kilometers an Hour
 시속 킬로미터
 
 Kind
@@ -10558,7 +10621,7 @@ other: 배열 {n}개. 검색하면 드문 배열도 찾을 수 있습니다.
 {} sent {n} replies
 other: {}이(가) 답장 {n}개를 보냄
 
-{} to {}
+Message from {} to {}
 {} → {}
 
 {} wrote to {}: {}
@@ -10584,6 +10647,9 @@ other: {}이(가) 답장 {n}개를 보냄
 
 {}, can’t be changed
 {}, 변경할 수 없음
+
+{}, {} after Rex restarts
+{}, Rex를 다시 시작하면 {}
 
 {}: keyboards there use {} too.
 {}의 키보드도 {} 배열을 사용합니다.
@@ -10614,6 +10680,9 @@ Olo는 영어 (미국) 배열로 설정되어 있습니다.
 
 Keep English (US)
 영어 (미국) 유지
+
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
+{}의 백업 서비스는 이전 Olo 버전에서 설치되었습니다. 여기서 백업을 관리하려면 업데이트하세요. 기존 설정과 백업은 그대로 유지됩니다.
 
 {}’s replies show here.
 {}의 답장이 여기에 표시됩니다.
@@ -10672,7 +10741,7 @@ Leave Rescue
 Leave it to Claude: nothing is answered; it waits for a person
 Claude에게 맡기기: 아무것도 답하지 않으며, 사람을 기다립니다
 
-Leave the DNS servers empty to use the network's. DNS servers set for every link (the DNS tab) take the place of these.
+Leave the DNS servers empty to use the network’s. DNS servers set for every link (the DNS tab) take the place of these.
 네트워크의 DNS를 쓰려면 DNS 서버를 비워 두세요. DNS 탭에서 모든 연결에 서버를 지정하면 그 설정을 우선합니다.
 
 Leaving zombies
@@ -10774,11 +10843,17 @@ Let {} run containers
 Let {} use Token Manager?
 {}이(가) Token Manager를 사용하도록 할까요?
 
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
+탭, 패널, 세션의 한도를 늘립니다. Rex의 기본 한도는 탭 64개입니다.
+
 Lets a build’s many small writes reach the disk together.
 빌드의 수많은 작은 쓰기 작업을 묶어서 디스크에 기록합니다.
 
 Lets agents there use your accounts, even with this computer off.
 이 컴퓨터가 꺼져 있어도 호스트의 에이전트가 내 계정을 사용할 수 있습니다.
+
+Lets builds and agents open many files and start many tasks at once.
+빌드와 에이전트가 여러 파일을 열고 많은 작업을 동시에 시작할 수 있습니다.
 
 Lets coding agents title their Terminal tab.
 코딩 에이전트가 Terminal 탭 제목을 설정할 수 있게 합니다.
@@ -10906,7 +10981,7 @@ Link’s rate
 Link…
 링크…
 
-Linux's scheduler as it comes (EEVDF): fair to every program, whatever it's doing. Olo's own threads someone waits on are realtime, above every program under either scheduler, and under builds and other heavy work the desktop stays quickest with this one.
+Linux’s scheduler as it comes (EEVDF): fair to every program, whatever it’s doing. Olo’s own threads someone waits on are realtime, above every program under either scheduler, and under builds and other heavy work the desktop stays quickest with this one.
 Linux 기본 스케줄러(EEVDF)는 작업 종류와 관계없이 모든 프로그램에 공평하게 시간을 배분합니다. 어느 스케줄러를 쓰든 다른 작업이 기다리는 Olo 스레드는 실시간 우선순위로 실행됩니다. 빌드 등 부하가 클 때는 이 설정에서 데스크톱이 가장 빠르게 반응합니다.
 
 Linux’s own
@@ -11209,7 +11284,7 @@ Low Latency
 Lower background work
 백그라운드 작업 우선순위 낮추기
 
-Lower this computer's sound while you speak
+Lower this computer’s sound while you speak
 말할 때 컴퓨터 음량 낮추기
 
 Lower to nice
@@ -11572,10 +11647,10 @@ Message…
 Meter
 계기
 
-Metres
+Meters
 미터
 
-Metres a Second
+Meters a Second
 초속 미터
 
 Mice
@@ -11596,7 +11671,7 @@ Miles
 Miles an Hour
 시속 마일
 
-Millimetres
+Millimeters
 밀리미터
 
 Mini Icon View
@@ -11869,10 +11944,10 @@ Move all {} archived chats back to your chat list?
 Move both archived chats back to your chat list?
 보관된 채팅 두 개를 모두 채팅 목록으로 되돌릴까요?
 
-Move every tile's window back one
+Move every tile’s window back one
 모든 창을 이전 타일로 이동
 
-Move every tile's window on one
+Move every tile’s window on one
 모든 창을 다음 타일로 이동
 
 Move the archived chat back to your chat list?
@@ -11884,16 +11959,16 @@ Move the pointer
 Move the pointer on a thread of its own
 전용 스레드에서 포인터 이동
 
-Move the tile's edge down
+Move the tile’s edge down
 타일 가장자리를 아래로
 
-Move the tile's edge left
+Move the tile’s edge left
 타일 가장자리를 왼쪽으로
 
-Move the tile's edge right
+Move the tile’s edge right
 타일 가장자리를 오른쪽으로
 
-Move the tile's edge up
+Move the tile’s edge up
 타일 가장자리를 위로
 
 Move to Another Host…
@@ -12046,7 +12121,7 @@ Name, vault, username or address
 Name:
 이름:
 
-Named, it's a heading: its name at the left, the line going on from it.
+Named, it’s a heading: its name at the left, the line going on from it.
 이름을 붙이면 왼쪽에 이름을 표시하고 그 오른쪽으로 선을 이은 제목이 됩니다.
 
 Names
@@ -12109,7 +12184,7 @@ Network
 Network name
 네트워크 이름
 
-NetworkManager isn't running.
+NetworkManager isn’t running.
 NetworkManager가 실행 중이 아닙니다.
 
 Never
@@ -12310,7 +12385,7 @@ New ones go in
 New ones go in:
 새 항목의 위치:
 
-New shells can't start until it's running again.
+New shells can’t start until it’s running again.
 다시 실행되기 전에는 새 셸을 시작할 수 없습니다.
 
 New since you last looked
@@ -12394,10 +12469,10 @@ Next window above the tile
 Next window below the tile
 타일 아래에 다음 창
 
-Next window to the tile's left
+Next window to the tile’s left
 타일 왼쪽에 다음 창
 
-Next window to the tile's right
+Next window to the tile’s right
 타일 오른쪽에 다음 창
 
 Next workspace
@@ -12787,6 +12862,39 @@ No power profiles daemon is running, so there's no power mode to follow.
 No precipitation in the next hour
 앞으로 한 시간 동안 강수 없음
 
+Cloud ceiling
+운고
+
+Now ({}): {}. {}.
+현재({}): {}. {}.
+
+{}: {}, {} to {}, precipitation {}
+{}: {}, {}~{}, 강수 확률 {}
+
+Rain starting in about {n} minutes
+other: 약 {n}분 후 비가 내리기 시작합니다
+
+Rain stopping in about {n} minutes
+other: 약 {n}분 후 비가 그칩니다
+
+Snow starting in about {n} minutes
+other: 약 {n}분 후 눈이 내리기 시작합니다
+
+Snow stopping in about {n} minutes
+other: 약 {n}분 후 눈이 그칩니다
+
+Sleet starting in about {n} minutes
+other: 약 {n}분 후 진눈깨비가 내리기 시작합니다
+
+Sleet stopping in about {n} minutes
+other: 약 {n}분 후 진눈깨비가 그칩니다
+
+Freezing rain starting in about {n} minutes
+other: 약 {n}분 후 어는 비가 내리기 시작합니다
+
+Freezing rain stopping in about {n} minutes
+other: 약 {n}분 후 어는 비가 그칩니다
+
 No precipitation this hour
 이번 시간대 강수 없음
 
@@ -12859,6 +12967,9 @@ No, Exit
 No: it did no better ({}), so the weights before stay
 아니요. 성능이 나아지지 않아({}) 이전 가중치를 유지합니다
 
+Nobody can sign in through it until it is started again. Open sessions keep running.
+서버를 다시 시작할 때까지 누구도 이 서버를 통해 로그인할 수 없습니다. 열린 세션은 계속 실행됩니다.
+
 Nobody holds it.
 보유한 항목이 없습니다.
 
@@ -12888,6 +12999,9 @@ Noise model:
 
 Noise model: {}
 소음 모델: {}
+
+Noise suppression is unavailable. The microphone still works.
+소음 억제를 사용할 수 없습니다. 마이크는 계속 작동합니다.
 
 None
 없음
@@ -13018,13 +13132,13 @@ GNOME 키 모음에서 가져오지 못했습니다(다른 암호): {}.
 Not changed. {}
 변경하지 않았습니다. {}
 
-Not changed: an administrator's password is needed.
+Not changed: an administrator’s password is needed.
 변경하지 않았습니다. 관리자 암호가 필요합니다.
 
-Not changed: changes as an administrator are made in the person's own session.
+Not changed: changes as an administrator are made in the person’s own session.
 변경하지 않았습니다. 관리자 권한 변경은 사용자 본인의 세션에서만 가능합니다.
 
-Not changed: the network's helper stopped.
+Not changed: the network’s helper stopped.
 변경하지 않았습니다. 네트워크 보조 프로그램이 중지되었습니다.
 
 Not checked ({}).
@@ -13120,7 +13234,13 @@ Not pasted: it’s more than a terminal takes at once ({}).
 Not raised: no sudo here
 올리지 않음: 여기에는 sudo가 없음
 
-Not recognised. Try again
+Not reached over SSH
+SSH로 연결되지 않음
+
+Not read
+아직 읽지 않음
+
+Not recognized. Try again
 인식하지 못했습니다. 다시 시도하세요
 
 Software updates and Reload Olo need an Olo session.
@@ -13237,7 +13357,7 @@ Nothing can be installed on {} from here: it isn’t reached over SSH.
 Nothing can be removed from a read-only disk.
 읽기 전용 디스크에서는 아무것도 제거할 수 없습니다.
 
-Nothing changed: Olo's own model is still in use.
+Nothing changed: Olo’s own model is still in use.
 변경 사항이 없습니다. Olo 기본 모델을 계속 사용합니다.
 
 Nothing changed: Token Manager can’t read its record of your clients’ settings.
@@ -13606,7 +13726,7 @@ Olo Agent Armada on {} answers 2.5 seconds after it sees a box, with no countdow
 Olo Agent Armada on {} waits 20 seconds and has no limit: update it to choose these.
 {}의 Olo Agent Armada는 20초 기다리며 제한이 없습니다. 선택하려면 업데이트하세요.
 
-Olo Agent Armada's host daemon (olo-armadad) runs on Linux with systemd. Choose a Linux host over SSH or run on a Linux machine.
+Olo Agent Armada’s host daemon (olo-armadad) runs on Linux with systemd. Choose a Linux host over SSH or run on a Linux machine.
 Olo Agent Armada의 호스트 데몬(olo-armadad)은 systemd를 쓰는 Linux에서 실행됩니다. SSH로 연결할 Linux 호스트를 고르거나 Linux 컴퓨터에서 실행하세요.
 
 Olo Desktop
@@ -13627,7 +13747,7 @@ Olo Doctor와 운영체제 업데이트에서 소프트웨어와 업데이트를
 Olo Doctor can set up the hardware power service.
 Olo Doctor에서 하드웨어 전원 서비스를 설정할 수 있습니다.
 
-Olo Doctor couldn't set it.
+Olo Doctor couldn’t set it.
 Olo Doctor가 설정하지 못했습니다.
 
 Olo Doctor found {} things to fix: {}, and more. Click to see them.
@@ -13674,6 +13794,9 @@ Olo Rex Client와 환경설정의 버전이 다릅니다. 둘 다 종료한 다�
 
 Olo Rex Client and Preferences are of different releases: open both again
 Olo Rex Client와 환경설정의 버전이 다릅니다. 둘 다 다시 여세요
+
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
+Olo Rex Client는 SSH를 통해 root 권한으로 설정을 변경합니다. Olo는 다른 방법으로 {}에 연결합니다.
 
 Olo Rex Client changes {} as {}:
 Olo Rex Client가 {1} 권한으로 {0}을(를) 변경합니다:
@@ -13876,10 +13999,10 @@ Olo {}이(가) 호스트에 있습니다
 Olo {} is there. {}
 Olo {}이(가) 거기 있습니다. {}
 
-Olo's Choice
+Olo’s Choice
 Olo 권장
 
-Olo's boot splash
+Olo’s boot splash
 Olo 부팅 화면
 
 Olo's display rule is out of date
@@ -13894,16 +14017,16 @@ Olo 입력 규칙이 오래됨
 Olo's input rule isn't installed
 Olo 입력 규칙이 설치되지 않음
 
-Olo's login screen
+Olo’s login screen
 Olo 로그인 화면
 
-Olo's own
+Olo’s own
 Olo 기본값
 
-Olo's own model is still in use.
+Olo’s own model is still in use.
 Olo 기본 모델을 계속 사용합니다.
 
-Olo's own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)
+Olo’s own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)
 실제 손의 터치 {}회로 만든 Olo 기본 손바닥 모델입니다. 환경설정 ▸ 터치패드 및 마우스 ▸ 터치에서 나에게 맞게 학습할 수 있습니다
 
 Olo's releases couldn't be listed: {}
@@ -14002,7 +14125,7 @@ TV에
 On This Computer
 이 컴퓨터
 
-On a PC keyboard, Alt is where a Mac's ⌘ is: swapped, the key beside the space bar is ⌘ (with the Mac profile) and the Windows key is Option. Each keyboard keeps its own setting, so an Apple keyboard plugged in stays as it is.
+On a PC keyboard, Alt is where a Mac’s ⌘ is: swapped, the key beside the space bar is ⌘ (with the Mac profile) and the Windows key is Option. Each keyboard keeps its own setting, so an Apple keyboard plugged in stays as it is.
 PC 키보드에서 Alt는 Mac의 ⌘ 위치에 있습니다. 두 키를 바꾸면 Mac 프로필에서 스페이스 바 옆 키가 ⌘가 되고 Windows 키는 Option이 됩니다. 키보드별 설정이므로 함께 연결한 Apple 키보드는 영향을 받지 않습니다.
 
 On a call
@@ -14107,7 +14230,7 @@ One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 같은 앱에서 제목과 내용이 같으면 표시 중이거나 읽지 않은 알림을 교체합니다.
 
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group’s color, Terminal’s {}.
 태그, 그래프, 탭 그룹, Terminal의 {} 등 항목을 구분할 때 쓰는 색상입니다.
 
 One of {}'s quotas
@@ -14212,6 +14335,57 @@ Open Notifications
 Open Olo Doctor
 Olo Doctor 열기
 
+Olo Doctor found a critical problem
+Olo Doctor가 심각한 문제를 발견했습니다
+
+Olo Doctor found {n} problems
+other: Olo Doctor가 문제 {n}개를 발견했습니다
+
+Olo has {n} suggestions
+other: Olo의 제안 {n}개
+
+Show in Olo Doctor
+Olo Doctor에서 보기
+
+Show in Logs
+Logs에서 보기
+
+{} crashed
+{} 앱이 예기치 않게 종료되었습니다
+
+{n} crashes
+other: 비정상 종료 {n}건
+
+{} (in its {} thread)
+{}({} 스레드)
+
+Olo’s window server
+Olo 창 서버
+
+Olo’s session
+Olo 세션
+
+Terminal’s shells
+터미널 셸
+
+Olo fixed Bluetooth
+Olo가 Bluetooth를 복구했습니다
+
+Olo fixed the Wi-Fi
+Olo가 Wi-Fi를 복구했습니다
+
+Bluetooth isn’t answering
+Bluetooth가 응답하지 않습니다
+
+Wi-Fi couldn’t join
+Wi-Fi에 연결할 수 없습니다
+
+Bluetooth’s hardware had stopped answering ({}). Olo started it again: devices connect again.
+Bluetooth 어댑터가 응답하지 않아({}) Olo가 다시 시작했습니다. 이제 기기를 연결할 수 있습니다.
+
+The Wi-Fi chip had stopped joining networks ({}). Olo started it again and joined {}.
+Wi-Fi 칩이 네트워크에 연결되지 않아({}) Olo가 칩을 다시 시작하고 “{}”에 연결했습니다.
+
 Open Olo Doctor…
 Olo Doctor 열기…
 
@@ -14305,7 +14479,7 @@ Open in another app: press R
 Open it to see what it and this computer’s Rex server are.
 열면 앱과 이 컴퓨터의 Rex 서버 정보를 확인할 수 있습니다.
 
-Open kache's Log
+Open kache’s Log
 kache 로그 열기
 
 Open links on this computer
@@ -14503,7 +14677,7 @@ Overview
 Overview of every window
 모든 창 개요
 
-Overview of the application's windows
+Overview of the application’s windows
 응용 프로그램 창 개요
 
 Overwrite the old data with zeros (slow)
@@ -14557,13 +14731,13 @@ Paired with {}.
 Pairing
 페어링
 
-Pairing didn't work.
+Pairing didn’t work.
 페어링하지 못했습니다.
 
 Pairing didn’t finish. Try again, with the phone unlocked on its Bluetooth settings.
 페어링이 완료되지 않았습니다. 휴대전화의 잠금을 해제하고 Bluetooth 설정을 연 상태에서 다시 시도하세요.
 
-Pairing with {} didn't work: {}.
+Pairing with {} didn’t work: {}.
 {} 기기와 페어링하지 못했습니다: {}.
 
 Pairing…
@@ -14583,6 +14757,42 @@ Palms and Hovering Fingers
 
 Palms caught
 감지한 손바닥
+
+Home in the Disk Usage chart
+홈
+
+The new model
+새 모델
+
+Olo’s own model
+Olo 모델
+
+Size alone
+크기만 사용
+
+Starting kache…
+kache 시작 중…
+
+Stopping kache…
+kache 중지 중…
+
+Restarting kache…
+kache 다시 시작 중…
+
+Cleaning up the store…
+저장소 정리 중…
+
+kache couldn’t start. Choose {} to see why.
+kache를 시작하지 못했습니다. 원인을 확인하려면 {} 메뉴를 선택하세요.
+
+kache is running.
+kache가 실행 중입니다.
+
+kache is stopped.
+kache가 중지되었습니다.
+
+Saved (demo). Restart kache to use these settings.
+설정을 저장했습니다(데모). 적용하려면 kache를 다시 시작하세요.
 
 Palms while typing
 입력 중 손바닥 접촉
@@ -14608,7 +14818,7 @@ Paragraph
 Part of a package group
 패키지 그룹에 포함
 
-Part of an app's name
+Part of an app’s name
 앱 이름의 일부
 
 Partition
@@ -15061,7 +15271,7 @@ Play Sound Through It
 Play a sound when Olo starts
 Olo 시작 시 소리 재생
 
-Play or pause the phone's music
+Play or pause the phone’s music
 휴대폰의 음악 재생 또는 일시 정지
 
 Play sound through:
@@ -15592,6 +15802,9 @@ Raise Soft Limit to Hard
 Raise the limits on open files and file watches
 열린 파일 및 파일 감시 한도 올리기
 
+Raises the kernel’s ceilings that file watchers and large programs hit.
+파일 감시 도구와 대규모 프로그램이 도달하는 커널 한도를 높입니다.
+
 Ran for
 실행 시간
 
@@ -15627,6 +15840,9 @@ Read
 
 Read Quota Now
 지금 사용 한도 읽기
+
+Read Settings
+설정 읽기
 
 Read and set the clipboard
 클립보드 읽기 및 쓰기
@@ -15669,6 +15885,9 @@ Reading Project…
 
 Reading Your Password Store
 암호 저장소를 읽는 중
+
+Reading backup settings from {}…
+{}에서 백업 설정 읽는 중…
 
 Reading battery…
 배터리 정보 읽는 중…
@@ -15829,7 +16048,7 @@ Record a few seconds as you talk on a call, with the room as it is; then hear an
 Record from:
 녹음 장치:
 
-Record the Computer's Sound
+Record the Computer’s Sound
 컴퓨터 소리 녹음
 
 Record the Microphone
@@ -15895,7 +16114,7 @@ Reference
 Reference:
 참조:
 
-Refining Olo's model on {} touches…
+Refining Olo’s model on {} touches…
 터치 {}회로 Olo 모델 조정 중…
 
 Refresh
@@ -16390,7 +16609,7 @@ Restart Now…
 Restart Recording
 녹화 다시 시작
 
-Restart and Shut Down end every program and stop the system in order, as Deskbar's menu does; Immediately doesn't wait for that. Held long, most computers' own firmware cuts the power whatever is set here (often after 4 to 10 seconds).
+Restart and Shut Down end every program and stop the system in order, as Deskbar’s menu does; Immediately doesn’t wait for that. Held long, most computers' own firmware cuts the power whatever is set here (often after 4 to 10 seconds).
 ‘재시작’과 ‘시스템 종료’는 Deskbar 메뉴처럼 모든 프로그램을 끝내고 시스템을 순서대로 종료합니다. ‘즉시’는 이 과정을 기다리지 않습니다. 대부분의 컴퓨터는 여기 설정과 관계없이 전원 버튼을 길게 누르면(보통 4~10초) 펌웨어가 전원을 차단합니다.
 
 Restart kache
@@ -16410,6 +16629,12 @@ Restart, Asking First
 
 Restarted Codex service (pid {}).
 Codex 서비스를 재시작했습니다(pid {}).
+
+Restarting ends every tab’s program. To restart:
+모든 탭의 프로그램이 종료됩니다. 다음 명령으로 다시 시작하세요
+
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
+다시 시작하면 모든 사용자의 탭에서 프로그램이 종료됩니다. 다시 시작하려면 {}을 여세요.
 
 Restarting or stopping it ends every session.
 재시작하거나 중지하면 모든 세션이 종료됩니다.
@@ -16558,6 +16783,9 @@ Rex and Olo there:
 Rex isn’t installed
 Rex가 설치되지 않음
 
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
+Rex가 root 권한으로 {}의 설정을 읽습니다. 작업을 선택하기 전에는 아무것도 변경하지 않습니다.
+
 Rex server
 Rex 서버
 
@@ -16569,6 +16797,9 @@ Rex 설치 프로그램이 Rex를 ~/.local/bin에 설치합니다.
 
 Rex’s own server. It can’t be disconnected or removed.
 Rex 자체 서버입니다. 연결을 끊거나 제거할 수 없습니다.
+
+Rex’s service changed after these limits were set. Apply them again.
+이 한도를 설정한 후 Rex 서비스가 변경되었습니다. 한도를 다시 적용하세요.
 
 Rich Text (RTF)…
 서식 있는 텍스트 (RTF)…
@@ -17356,6 +17587,9 @@ Server
 Server delivers at
 서버 전송 속도
 
+Server window
+서버 창
+
 Server:
 서버:
 
@@ -17683,7 +17917,7 @@ Shares this computer's connection as a Wi-Fi network of its own; the adapter lea
 Sharing
 공유
 
-Sharing this computer's connection as “{}”.
+Sharing this computer’s connection as “{}”.
 이 컴퓨터의 연결을 ‘{}’ 이름으로 공유합니다.
 
 Shell
@@ -17920,7 +18154,7 @@ Show typing immediately
 Show what a message says
 메시지 내용 표시
 
-Show what's used, not what's left
+Show what’s used, not what’s left
 남은 양 대신 사용량 표시
 
 Show:
@@ -18175,7 +18409,7 @@ Slow
 Slower
 더 느리게
 
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 속도와 발열, 소음을 낮춥니다. 프로세서는 절전을 우선하고 펌웨어는 전력 한도를 낮춰 배터리가 가장 오래갑니다.
 
 Slowest
@@ -18190,7 +18424,7 @@ Small
 Small Month
 작은 달력
 
-Small: one line. Medium and Large: all it shows, Large's sky bigger.
+Small: one line. Medium and Large: all it shows, Large’s sky bigger.
 작게는 한 줄로, 중간과 크게는 모든 정보를 표시합니다. 크게에서는 하늘 그림이 더 큽니다.
 
 Smaller
@@ -18259,7 +18493,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 일부 연결된 계정에 Google Drive 권한이 없습니다. 해당 계정에 다시 로그인해 허용하세요.
 
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 일부 파일에 SELinux 레이블을 붙이지 못했습니다: {}
 
 Some items are left out…
@@ -18289,7 +18523,7 @@ Some waiting
 Sonnet 5.5
 Sonnet 5.5
 
-Sorry, that didn't work. Please try again.
+Sorry, that didn’t work. Please try again.
 성공하지 못했습니다. 다시 시도하세요.
 
 Sort By
@@ -18715,20 +18949,38 @@ Stop “{}” updating itself?
 Stop the login server
 로그인 서버 중지
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-“{}”{}을(를) 중지할까요? 에이전트의 프로그램이 닫히고 저장하지 않은 작업이 사라집니다. 화면 시작을 누르면 기록과 함께 다시 열립니다.
-
 Stop the screen {}?
 {} 화면을 중지할까요?
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 에이전트의 프로그램이 닫히고 저장하지 않은 작업이 사라집니다. “화면 시작”을 누르면 기록과 함께 화면이 다시 열립니다.
 
+Stop {n} screens?
+other: 화면 {n}개를 중지할까요?
+
 The agent list is out of date.
 에이전트 목록이 최신 상태가 아닙니다.
 
 The agent list is unavailable.
 에이전트 목록을 사용할 수 없습니다.
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+에이전트의 프로그램이 닫히고 저장하지 않은 작업이 사라집니다. “화면 시작”을 누르면 각 화면이 기록과 함께 다시 열립니다.
+
+{} will keep running because its history can’t be read.
+{} 화면은 기록을 읽을 수 없어 계속 실행됩니다.
+
+{} and {} will keep running because their histories can’t be read.
+{} 및 {} 화면은 기록을 읽을 수 없어 계속 실행됩니다.
+
+{} and {} more will keep running because their histories can’t be read.
+{} 외 화면 {}개는 기록을 읽을 수 없어 계속 실행됩니다.
+
+{} will keep running because its session start time is unknown.
+{}의 세션 시작 시간을 확인할 수 없어 계속 실행됩니다.
+
+{} will keep running because their session start times are unknown.
+{}의 세션 시작 시간을 확인할 수 없어 계속 실행됩니다.
 
 Stopped
 중지됨
@@ -18753,6 +19005,9 @@ Stopped part way, {}
 
 Stopped the screen {}.
 화면 {}을(를) 중지했습니다.
+
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
+Rex, 에이전트, 서비스, 타이머 및 crontab도 중지됩니다. SSH 연결은 유지됩니다.
 
 Stopped {n} screens.
 other: 화면 {n}개를 중지했습니다.
@@ -19048,7 +19303,7 @@ TCP 자체 측정값, 유휴 시
 TCP’s round trip
 TCP 왕복 시간
 
-TLS couldn't be set up: {}
+TLS couldn’t be set up: {}
 TLS를 설정할 수 없습니다: {}
 
 TLS opened in
@@ -19216,7 +19471,7 @@ Tell me of:
 Tell me when an agent whose pane isn’t in front:
 앞면에 없는 패널의 에이전트에 알림을 보낼 상황:
 
-Tell me when it runs out, and when it's back
+Tell me when it runs out, and when it’s back
 소진되거나 다시 쓸 수 있을 때 알림
 
 Tell palms apart with a palm model
@@ -19264,7 +19519,7 @@ Terminal은 읽을 수 없는 설정 파일을 그대로 둡니다. 환경설정
 Terminal shows each tab’s pull request on GitHub and whether its checks pass.
 Terminal에 각 탭의 GitHub 풀 리퀘스트와 검사 통과 여부가 표시됩니다.
 
-Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
+Terminal’s shells here belong to this screen and end with it: open the person’s own Terminal for work to keep
 이 Terminal의 셸은 에이전트 화면 전용이며 화면 종료 시 함께 끝납니다. 계속 보관할 작업은 사용자 본인의 Terminal에서 여세요
 
 Terminals on the shared server run as rex, which the package makes without one.
@@ -19336,10 +19591,10 @@ That is the official Olo repository.
 That isn't a telephone number or an address.
 전화번호나 주소 형식이 아닙니다.
 
-That isn't a value.
+That isn’t a value.
 올바른 값이 아닙니다.
 
-That isn't one of the repository's worktrees.
+That isn’t one of the repository’s worktrees.
 이 저장소의 작업 트리가 아닙니다.
 
 That isn’t an SSH address: ssh://you@host
@@ -19372,10 +19627,10 @@ Passwords의 비밀 값이 비어 있습니다.
 That tab connects the account to Mail and Calendar with its own sign-in.
 그 탭은 자체 로그인으로 계정을 Mail과 Calendar에 연결합니다.
 
-That's all of them. Press {} to learn your hands.
+That’s all of them. Press {} to learn your hands.
 입력을 모두 마쳤습니다. {} 키를 눌러 손의 터치 패턴을 학습하세요.
 
-That's all this step needs.
+That’s all this step needs.
 이 단계에 필요한 터치를 모두 마쳤습니다.
 
 That’s too big to be a .repo file.
@@ -19390,16 +19645,16 @@ API ID는 숫자입니다.
 The API hash is 32 letters and digits (0–9, a–f).
 API 해시는 숫자와 영문자로 된 32자리 값입니다(0~9, a~f).
 
-The AirPods service isn't running.
+The AirPods service isn’t running.
 AirPods 서비스가 실행 중이지 않습니다.
 
-The Bluetooth service (bluetoothd) isn't running.
+The Bluetooth service (bluetoothd) isn’t running.
 Bluetooth 서비스(bluetoothd)가 실행되고 있지 않습니다.
 
 The CLI’s default
 CLI 기본값
 
-The CPU doesn't offer “{}”.
+The CPU doesn’t offer “{}”.
 CPU가 ‘{}’ 옵션을 제공하지 않습니다.
 
 The DiskBackup service isn’t running
@@ -19489,7 +19744,7 @@ Token Manager의 계정을 옮길 수 없습니다
 Token Manager’s service couldn’t be started there: {}
 그곳에서 Token Manager 서비스를 시작할 수 없습니다: {}
 
-The VPN couldn't be saved.
+The VPN couldn’t be saved.
 VPN을 저장할 수 없습니다.
 
 The Vault Is Empty
@@ -19561,6 +19816,9 @@ The backup goes on by itself once it’s back, from where it got to.
 The backup is damaged.
 백업이 손상되었습니다.
 
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
+{}에서 백업 서비스가 실행되고 있지 않습니다. 예약된 백업을 재개하고 여기에서 설정을 관리하려면 서비스를 시작하세요.
+
 The backup {} didn’t finish: {}
 백업 {} 미완료: {}
 
@@ -19597,7 +19855,7 @@ The charge limit is no longer available.
 The clipboard holds no file or picture to attach.
 클립보드에 첨부할 파일이나 그림이 없습니다.
 
-The clock service (systemd-timedated) isn't answering.
+The clock service (systemd-timedated) isn’t answering.
 시계 서비스(systemd-timedated)가 응답하지 않습니다.
 
 The code from {}, at {}.
@@ -19636,7 +19894,7 @@ The daemon refused.
 The day before, at {}
 하루 전 {}
 
-The day's hit rate, the pool's slots in use, and the last hours' builds and hits.
+The day’s hit rate, the pool’s slots in use, and the last hours' builds and hits.
 오늘의 캐시 적중률, 풀의 사용 중인 슬롯, 최근 몇 시간의 빌드와 적중 횟수.
 
 The default words, under a line that names no one.
@@ -19648,13 +19906,13 @@ The destination changed during the upload. Check these names on the host: {}.
 The destination folder changed. Open it and start the upload again.
 대상 폴더가 변경되었습니다. 열고 업로드를 다시 시작하세요.
 
-The device couldn't be disconnected.
+The device couldn’t be disconnected.
 기기의 연결을 끊을 수 없습니다.
 
-The device couldn't be removed.
+The device couldn’t be removed.
 기기를 제거할 수 없습니다.
 
-The device didn't connect.
+The device didn’t connect.
 기기가 연결되지 않았습니다.
 
 The disk is full.
@@ -19663,7 +19921,7 @@ The disk is full.
 The displays turn off after {}, before the screen saver can lock the screen.
 디스플레이가 {} 후에 꺼지므로 화면 보호기가 화면을 잠그지 못합니다.
 
-The displays' settings are Olo's own again, from when you leave Rescue.
+The displays’ settings are Olo’s own again, from when you leave Rescue.
 복구 모드에서 나가면 Olo의 기존 디스플레이 설정으로 돌아갑니다.
 
 The export failed: {}
@@ -19816,10 +20074,10 @@ The icons {} is drawn with, everywhere.
 The infrared camera couldn’t be opened (its shutter, or another program).
 적외선 카메라를 열 수 없습니다. 셔터가 닫혔거나 다른 프로그램이 사용 중일 수 있습니다.
 
-The journal couldn't be read: {}
+The journal couldn’t be read: {}
 저널을 읽을 수 없습니다: {}
 
-The kernel's own (recommended)
+The kernel’s own (recommended)
 커널 기본값 (권장)
 
 The key couldn’t be kept ({}).
@@ -19849,7 +20107,7 @@ The key stopped waiting with no touch, and is blinking again: touch {} now.
 The key this app signs in to the host with isn’t one OpenSSH public key (ed25519, RSA, ECDSA or a security key’s) on one line, so Set Up writes nothing of it. Choose such a key for this host, then try again.
 이 앱이 호스트에 로그인할 때 쓰는 키가 한 줄에 하나인 OpenSSH 공개 키(ed25519, RSA, ECDSA 또는 보안 키의 것)가 아니어서 설정은 그 무엇도 쓰지 않습니다. 이 호스트에 그런 키를 고른 다음 다시 시도하세요.
 
-The key to DiskBackup's backups: without it they can't be read. DiskBackup keeps a copy in this computer's keyring; on another computer, it reads it from here.
+The key to DiskBackup’s backups: without it they can’t be read. DiskBackup keeps a copy in this computer’s keyring; on another computer, it reads it from here.
 DiskBackup의 백업을 읽는 데 필요한 키입니다. 이 컴퓨터의 키 모음에도 사본이 있으며 다른 컴퓨터에서는 여기서 키를 읽습니다.
 
 The key was removed: a touch of it no longer stands for your password.
@@ -19897,7 +20155,7 @@ The list changed. Open the menu again.
 The list of Google accounts couldn’t be saved ({}).
 Google 계정 목록을 저장할 수 없습니다({}).
 
-The log can't be opened: {}
+The log can’t be opened: {}
 로그를 열 수 없습니다: {}
 
 The log stopped coming: {}
@@ -19918,7 +20176,7 @@ The login server takes its place.
 The look of every icon, window and control, in every app, and a wallpaper to match.
 모든 앱의 아이콘, 창, 컨트롤 모양과 그에 맞는 배경화면입니다.
 
-The look's own
+The look’s own
 스타일 기본값
 
 The loss is a number, in percent.
@@ -19948,7 +20206,7 @@ The microphone can’t be recorded ({}).
 The model
 모델
 
-The model wasn't good enough to keep
+The model wasn’t good enough to keep
 성능이 충분하지 않아 모델을 보관하지 않았습니다
 
 The module
@@ -19966,16 +20224,16 @@ The move didn’t finish, and {} is stopped
 The move was given up
 이동을 중단함
 
-The network couldn't be asked for receivers.
+The network couldn’t be asked for receivers.
 네트워크에서 수신기를 찾을 수 없습니다.
 
-The network couldn't be forgotten.
+The network couldn’t be forgotten.
 네트워크를 제거할 수 없습니다.
 
-The network couldn't be joined.
+The network couldn’t be joined.
 네트워크에 연결할 수 없습니다.
 
-The network couldn't be left.
+The network couldn’t be left.
 네트워크 연결을 끊을 수 없습니다.
 
 The network failed.
@@ -20212,7 +20470,7 @@ The sign-in was made, but {} didn’t confirm it has it ({}). If its account sti
 The sign-in wasn’t finished
 로그인이 완료되지 않았습니다
 
-The sky and temperature now, and what's coming.
+The sky and temperature now, and what’s coming.
 현재 하늘 상태와 기온, 앞으로의 예보.
 
 The sound stopped reaching the video: {}
@@ -20251,7 +20509,7 @@ The terminal didn’t open: {}
 The terminal you typed in had ended, so what you typed wasn’t sent to it.
 입력하던 터미널이 끝나서, 입력한 내용은 보내지 않았습니다.
 
-The test didn't finish: {}.
+The test didn’t finish: {}.
 테스트를 마치지 못했습니다: {}.
 
 The time zone lookup answered {}.
@@ -20290,7 +20548,7 @@ The upload’s temporary file changed.
 The upload’s temporary folder changed.
 임시 업로드 폴더가 변경되었습니다.
 
-The user session's systemd didn't answer.
+The user session’s systemd didn’t answer.
 사용자 세션의 systemd가 응답하지 않았습니다.
 
 The video couldn’t be made: {}
@@ -20302,7 +20560,7 @@ The video “{}” is saved.
 The voice message couldn’t be recorded ({}).
 음성 메시지를 녹음할 수 없습니다({}).
 
-The voice service isn't running.
+The voice service isn’t running.
 음성 서비스가 실행 중이지 않습니다.
 
 The window server didn’t give its settings.
@@ -20314,13 +20572,13 @@ The windows in rows of about square cells.
 The workspace each display shows stays open in every Deskbar; each other one is its heading, with an arrow that shows its applications and puts them away again.
 각 디스플레이에 표시된 작업 공간은 모든 Deskbar에서 펼쳐집니다. 다른 작업 공간은 제목으로 표시되며 화살표를 눌러 앱 목록을 펼치거나 접을 수 있습니다.
 
-The {} couldn't be changed.
+The {} couldn’t be changed.
 {} 항목을 변경할 수 없습니다.
 
 The {} is a whole number.
 {} 값은 정수입니다.
 
-The {} wasn't changed: an administrator's password is needed.
+The {} wasn’t changed: an administrator’s password is needed.
 {} 항목을 변경하지 않았습니다. 관리자 암호가 필요합니다.
 
 Their new windows open there, on the display they open on. Uncheck an app to open its windows where you are again.
@@ -20377,13 +20635,13 @@ There isn’t enough free disk space for the update. Clean the package cache (Ma
 There isn’t room for them on {}. Choose a shorter time, or make room there.
 {}에 공간이 부족합니다. 기간을 줄이거나 호스트의 공간을 확보하세요.
 
-There's no Bluetooth adapter.
+There’s no Bluetooth adapter.
 Bluetooth 어댑터가 없습니다.
 
 There's no Ethernet adapter. A USB or Thunderbolt one shows here once it's plugged in.
 이더넷 어댑터가 없습니다. USB나 Thunderbolt 어댑터를 연결하면 여기에 표시됩니다.
 
-There's no Wi-Fi adapter.
+There’s no Wi-Fi adapter.
 Wi-Fi 어댑터가 없습니다.
 
 There: {} <{}>  ·  Here: {} <{}>
@@ -20473,7 +20731,7 @@ This Computer Is Already Set Up
 This Computer Is Ready
 이 컴퓨터 준비 완료
 
-This Computer's Microphones
+This Computer’s Microphones
 이 컴퓨터의 마이크
 
 This Computer’s
@@ -20560,7 +20818,7 @@ This computer runs Fedora {}.
 This computer uses Fedora's FUTURE crypto policy, which enforces OpenSSL @SECLEVEL=3 (3072-bit RSA minimum) and breaks everyday sites and tools that still serve 2048-bit TLS certificates (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
 이 컴퓨터는 Fedora의 FUTURE 암호화 정책을 사용합니다. 이 정책은 OpenSSL @SECLEVEL=3(RSA 3072비트 이상)을 요구하므로, 아직 2048비트 TLS 인증서를 쓰는 일상적인 사이트와 도구가 작동하지 않습니다(crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
 
-This computer's sensor sees when someone is in front of it.
+This computer’s sensor sees when someone is in front of it.
 이 컴퓨터의 센서는 앞에 사람이 있는지 감지합니다.
 
 This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
@@ -20589,6 +20847,9 @@ This conversation belongs to {}. {} cannot resume it.
 
 This display reports no modes.
 이 디스플레이는 지원 모드를 알려 주지 않습니다.
+
+This ends every session on the shared server, and every program running in them.
+공유 서버의 모든 세션과 해당 세션에서 실행 중인 모든 프로그램이 종료됩니다.
 
 This event
 이 일정
@@ -20758,7 +21019,7 @@ This is your own account: systemd writes one link in it, {}/.config/systemd/user
 This isn’t an Olo backup.
 Olo 백업이 아닙니다.
 
-This isn't the session at the computer, so the computer isn't restarted.
+This isn’t the session at the computer, so the computer isn’t restarted.
 컴퓨터에서 직접 로그인한 세션이 아니므로 재시작하지 않습니다.
 
 This isn’t a repository’s address (git@host:owner/name.git, or https://…).
@@ -20839,10 +21100,10 @@ This step is done
 This step’s input would be sudo’s, which asks for a password here.
 이 단계의 입력은 sudo가 받게 되며, sudo는 여기서 암호를 요구합니다.
 
-This touchpad doesn't report pressure, so it is left to libinput.
+This touchpad doesn’t report pressure, so it is left to libinput.
 이 터치패드는 압력을 보고하지 않아 libinput에 처리를 맡깁니다.
 
-This touchpad uses libinput's palm rejection.
+This touchpad uses libinput’s palm rejection.
 이 터치패드에서는 libinput이 손바닥 접촉을 무시합니다.
 
 This upload exceeds 16 TiB. Upload the files in smaller groups.
@@ -21016,6 +21277,9 @@ To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 프로젝트의 에이전트를 보려면 Olo Agent Armada에서 에이전트 화면을 여세요.
 
+To watch this screen live on “{}”, choose {}.
+“{}”의 이 화면을 실시간으로 보려면 “{}” 메뉴를 선택하세요.
+
 To {}
 {}에게
 
@@ -21118,6 +21382,306 @@ Token Manager is running on “{}”, with {} accounts. Click to open it.
 Token Manager is running on “{}”. Click to open it.
 ‘{}’에서 Token Manager가 실행 중입니다. 클릭하여 엽니다.
 
+That account left Token Manager while its sign-in was read.
+로그인 정보를 읽는 동안 Token Manager에서 계정이 삭제되었습니다.
+
+That account isn’t in Token Manager any more.
+이 계정은 더 이상 Token Manager에 없습니다.
+
+The sign-in couldn’t be imported.
+로그인 정보를 가져올 수 없습니다.
+
+The keyring is locked. Nothing was imported.
+키 모음이 잠겨 있습니다. 아무것도 가져오지 않았습니다.
+
+An API key can’t be imported as a subscription.
+API 키를 구독으로 가져올 수 없습니다.
+
+The sign-in timed out. Nothing was imported.
+로그인 시간이 초과되었습니다. 아무것도 가져오지 않았습니다.
+
+The sign-in ended. Nothing was imported.
+로그인이 종료되었습니다. 아무것도 가져오지 않았습니다.
+
+There’s no sign-in there: sign in first.
+로그인 정보가 없습니다. 먼저 로그인하세요.
+
+Claude Code is signed in with an API key, not a subscription.
+Claude Code에 구독 대신 API 키로 로그인했습니다.
+
+Codex is signed in with an API key, not ChatGPT.
+Codex에 ChatGPT 대신 API 키로 로그인했습니다.
+
+{} isn’t a sign-in this version understands.
+이 버전에서는 {}의 로그인 정보를 인식할 수 없습니다.
+
+{} is too big to be a sign-in.
+{} 파일은 로그인 정보로 쓰기에 너무 큽니다.
+
+{} isn’t a file.
+{} 항목은 파일이 아닙니다.
+
+Token Manager doesn’t serve {}.
+Token Manager에서 {} 서비스를 지원하지 않습니다.
+
+A newer sign-in for that account was taken meanwhile.
+그사이 이 계정의 최신 로그인 정보를 가져왔습니다.
+
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+{} 항목을 읽었지만 아직 저장할 수 없습니다({}). 자동으로 다시 시도합니다.
+
+An account needs a name.
+계정 이름을 입력하세요.
+
+It’s answering a request now; pause it and try again when that’s done.
+계정이 요청을 처리하고 있습니다. 계정을 일시 정지하고 처리가 끝나면 다시 시도하세요.
+
+Token Manager’s accounts aren’t open yet.
+Token Manager에서 아직 계정을 열지 않았습니다.
+
+Token Manager’s accounts aren’t open.
+Token Manager의 계정이 열려 있지 않습니다.
+
+Token Manager’s gateway isn’t running yet.
+Token Manager 게이트웨이가 아직 실행되지 않았습니다.
+
+Token Manager’s saver has stopped.
+Token Manager의 저장 서비스가 중지되었습니다.
+
+Saving Token Manager’s accounts is taking longer than it should.
+Token Manager 계정을 저장하는 데 예상보다 오래 걸립니다.
+
+Couldn’t acquire the shared pool store lock.
+공유 풀 저장소를 잠글 수 없습니다.
+
+This copy of Token Manager has handed over.
+이 Token Manager가 다른 인스턴스에 작업을 넘겼습니다.
+
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Manager가 백업에서 계정을 복원하고 다시 열었습니다.
+
+Token Manager’s folder can’t be read: {}
+Token Manager 폴더를 읽을 수 없습니다({}).
+
+Couldn’t read Token Manager’s accounts: {}
+Token Manager 계정을 읽을 수 없습니다({}).
+
+Couldn’t save Token Manager’s accounts: {}
+Token Manager 계정을 저장할 수 없습니다({}).
+
+Couldn’t sync Token Manager’s folder: {}
+Token Manager 폴더를 동기화할 수 없습니다({}).
+
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+로그인 키 모음에 Token Manager의 키가 없어 계정을 열 수 없습니다.
+
+Token Manager’s key is damaged.
+Token Manager 키가 손상되었습니다.
+
+Token Manager’s file is damaged.
+Token Manager 파일이 손상되었습니다.
+
+Token Manager’s file can’t be opened with its key.
+Token Manager 키로 파일을 열 수 없습니다.
+
+No such account.
+해당 계정이 없습니다.
+
+Its sign-in isn’t saved yet.
+로그인 정보가 아직 저장되지 않았습니다.
+
+Its sign-in is kept on {}’s Token Manager.
+로그인 정보는 {}의 Token Manager에 저장되어 있습니다.
+
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+{}의 Token Manager에서 로그인 정보를 보관하고 초기화 크레딧을 사용합니다.
+
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+{}에서 이 계정의 초기화 크레딧을 사용하고 로그인 정보를 보관합니다.
+
+A previous reset claim still needs to be reconciled.
+이전 초기화 요청의 결과를 확인해야 합니다.
+
+This account is unavailable.
+이 계정을 사용할 수 없습니다.
+
+No reset credit to use for it now.
+이 계정에 지금 사용할 수 있는 초기화 크레딧이 없습니다.
+
+It was signed in as another account as its reset was claimed.
+초기화를 요청하는 동안 다른 계정으로 로그인했습니다.
+
+This account's Claude organization isn't known: sign in again.
+이 계정의 Claude 조직을 알 수 없습니다. 다시 로그인하세요.
+
+The claim is taking longer than it should; look again in a minute.
+요청 처리에 예상보다 오래 걸립니다. 1분 후에 다시 확인하세요.
+
+Token Manager couldn’t keep the claim before making it: {}
+Token Manager에서 요청을 보내기 전에 기록을 저장할 수 없었습니다({}).
+
+One of those accounts isn’t in Token Manager any more.
+선택한 계정 중 하나가 더 이상 Token Manager에 없습니다.
+
+One of those accounts left Token Manager meanwhile.
+그사이 Token Manager에서 계정 하나가 삭제되었습니다.
+
+{}’s sign-in is kept on {}.
+{}의 로그인 정보는 {}에 저장되어 있습니다.
+
+{} is signed out here: sign in to it first.
+여기서는 {} 계정에서 로그아웃한 상태입니다. 먼저 로그인하세요.
+
+A reset credit is being claimed for {}. Try again in a minute.
+{} 계정의 초기화 크레딧을 사용 중입니다. 1분 후에 다시 시도하세요.
+
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+여기에 {}의 로그인 정보가 아직 저장되지 않았습니다. 잠시 후 다시 시도하세요.
+
+{} has no sign-in here that another pool could keep.
+여기에는 다른 풀에서 저장할 수 있는 {}의 로그인 정보가 없습니다.
+
+That they were given couldn’t be saved here ({}), so nothing was given.
+여기에 전달 기록을 저장할 수 없어({}) 아무것도 전달하지 않았습니다.
+
+This Token Manager doesn’t serve {}.
+이 Token Manager에서는 {} 서비스를 지원하지 않습니다.
+
+{} came with no sign-in.
+{} 계정에 로그인 정보가 없습니다.
+
+They couldn’t be saved here ({}), so nothing was taken.
+여기에 계정을 저장할 수 없어({}) 아무것도 받지 않았습니다.
+
+Token Manager didn’t answer in time; nothing was given.
+Token Manager가 제때 응답하지 않아 아무것도 전달하지 않았습니다.
+
+Another sign-in to {} began on this computer, and took this one’s place.
+이 컴퓨터에서 {} 로그인을 새로 시작해 이전 로그인을 대체했습니다.
+
+The sign-in timed out: nothing came back from the browser.
+브라우저에서 응답이 없어 로그인 시간이 초과되었습니다.
+
+The sign-in to {} was declined in the browser.
+브라우저에서 {} 로그인이 거부되었습니다.
+
+{}’s sign-in page said: {}
+{} 로그인 페이지에 “{}” 메시지가 표시되었습니다.
+
+The sign-in page couldn’t be opened in your browser: {}
+브라우저에서 로그인 페이지를 열 수 없습니다({}).
+
+{}’s sign-in came back with no token.
+{} 로그인 시 토큰을 받지 못했습니다.
+
+{}’s sign-in came back with nothing to renew it by.
+{} 로그인 시 갱신용 토큰을 받지 못했습니다.
+
+Paste the authorization code or callback URL first.
+먼저 인증 코드나 콜백 URL을 붙여넣으세요.
+
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+다른 로그인 링크의 콜백 URL입니다. 위 링크를 복사해 해당 링크로 로그인하세요.
+
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+URL에서 인증 코드를 찾을 수 없습니다. 브라우저의 전체 콜백 주소나 코드 자체를 붙여넣으세요.
+
+That code is from a different sign-in link. Copy the link above and sign in from it.
+다른 로그인 링크의 코드입니다. 위 링크를 복사해 해당 링크로 로그인하세요.
+
+That doesn’t contain an authorization code before ‘#’.
+“#” 앞에 인증 코드가 없습니다.
+
+That doesn’t look like an authorization code or callback URL.
+인증 코드나 콜백 URL 형식이 아닙니다.
+
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+{}에 {} 계정으로 로그인했습니다. Token Manager에서는 {} 계정이며 {}({}) 계정과 다릅니다. {}에 {} 계정으로 로그인한 다음 “다시 로그인”을 선택하세요.
+
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+{}에 {} 계정으로 로그인했습니다. {} 계정으로 로그인해야 합니다. {}에 {} 계정으로 로그인한 다음 {}에서 “다시 로그인”을 선택하세요. 또는 “계정 추가”를 선택해 {} 계정을 추가하세요.
+
+The {} sign-in timed out.
+{} 로그인 시간이 초과되었습니다.
+
+{} ended in Terminal before it was signed in.
+로그인을 마치기 전에 터미널에서 {} 프로그램이 종료되었습니다.
+
+The sign-in’s folder is gone: sign in again.
+로그인 폴더가 없어졌습니다. 다시 로그인하세요.
+
+Token Manager couldn’t follow the {} sign-in.
+Token Manager에서 {} 로그인 진행 상황을 확인할 수 없습니다.
+
+Token Manager couldn’t follow the sign-in: {}
+Token Manager에서 로그인 진행 상황을 확인할 수 없습니다({}).
+
+Couldn’t wait for the sign-in: {}
+로그인 완료를 기다릴 수 없습니다({}).
+
+Couldn’t wait for the sign-in on this computer: {}
+이 컴퓨터에서 로그인 완료를 기다릴 수 없습니다({}).
+
+Couldn’t finish the sign-in: {}
+로그인을 완료할 수 없습니다({}).
+
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+Codex는 이 컴퓨터의 포트 {}에서 로그인 응답을 받습니다. 이 포트를 사용 중인 프로그램을 닫고 다시 로그인하세요. 터미널에서 Codex 로그인이 응답을 기다리는 경우가 많습니다.
+
+The sign-in was declined. Nothing was imported.
+로그인이 거부되었습니다. 아무것도 가져오지 않았습니다.
+
+Couldn’t read {}: {}
+{} 항목을 읽을 수 없습니다({}).
+
+Sign In to {} Again
+{}에 다시 로그인
+
+Sign In to {} with Link
+링크로 {}에 로그인
+
+Sign In to {} with Link…
+링크로 {}에 로그인…
+
+Paste code (code#state) or callback URL
+코드(code#state) 또는 콜백 URL 붙여넣기
+
+Paste callback URL (http://127.0.0.1:1455/…) or code
+콜백 URL(http://127.0.0.1:1455/…) 또는 코드 붙여넣기
+
+Paste authorization code or callback URL
+인증 코드 또는 콜백 URL 붙여넣기
+
+Authorization code
+인증 코드
+
+Signing In…
+로그인 중…
+
+You can’t sign in with the sample accounts in this preview.
+이 미리보기의 예시 계정으로는 로그인할 수 없습니다.
+
+Sign in to {} on {}
+{}에 로그인(호스트 {})
+
+Sign in to {}
+{}에 로그인
+
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+1. 링크를 복사한 뒤 브라우저에서 열어 로그인하세요. 비공개 창이나 다른 프로필을 사용해도 됩니다.
+
+2. After you sign in, paste the code shown in the browser.
+2. 로그인 후 브라우저에 표시된 코드를 붙여넣으세요.
+
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. 로그인하면 브라우저에서 로컬 주소를 엽니다. 페이지가 로드되지 않아도 주소 표시줄의 전체 URL이나 URL에 있는 코드를 붙여넣으세요.
+
+2. After you sign in, paste the authorization code or callback URL.
+2. 로그인 후 인증 코드나 콜백 URL을 붙여넣으세요.
+
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
+로그아웃하면 Token Manager가 중지될 수 있습니다. 계속 실행하려면 관리자에게 root 권한으로 {} 명령을 실행해 달라고 요청하세요.
+
 Token Manager is stopping.
 Token Manager를 종료하는 중입니다.
 
@@ -21217,7 +21781,7 @@ Touch
 Touch ID
 Touch ID
 
-Touch ID isn't used here: its sensor works only with the Mac it's paired to, whose Secure Enclave alone can read what it senses. Use the computer's own fingerprint reader, or your password.
+Touch ID isn’t used here: its sensor works only with the Mac it’s paired to, whose Secure Enclave alone can read what it senses. Use the computer’s own fingerprint reader, or your password.
 여기서는 Touch ID를 사용할 수 없습니다. 센서는 페어링된 Mac에서만 작동하며 해당 Mac의 Secure Enclave만 데이터를 읽을 수 있습니다. 컴퓨터의 지문 판독기나 암호를 사용하세요.
 
 Touch ID, touch your security key, or enter your password
@@ -21247,7 +21811,7 @@ Tracker
 Tracker couldn’t show it: {}
 Tracker에서 표시하지 못했습니다: {}
 
-Tracker's Open With ▸ offers these for this kind, in this order.
+Tracker’s Open With ▸ offers these for this kind, in this order.
 Tracker의 ‘다음으로 열기’에서 이 종류의 파일을 열 앱을 다음 순서로 제안합니다.
 
 Tracking speed
@@ -21271,10 +21835,10 @@ Train for Your Palm
 Train for Your Palm…
 내 손바닥 학습…
 
-Trained on {} of your touches ({} palms, {} fingers). It's kept with your settings (and in backups); Preferences ▸ Touchpad & Mouse ▸ Touch shows it, and can turn it off or forget it.
+Trained on {} of your touches ({} palms, {} fingers). It’s kept with your settings (and in backups); Preferences ▸ Touchpad & Mouse ▸ Touch shows it, and can turn it off or forget it.
 내 터치 {}회(손바닥 {}회, 손가락 {}회)로 학습했습니다. 모델은 설정과 백업에 보관됩니다. 환경설정 ▸ 터치패드 및 마우스 ▸ 터치에서 확인하거나 끄거나 삭제할 수 있습니다.
 
-Trained on {} of your touches, it did worse than Olo's untrained model on the {} kept back to test it, so it wasn't saved and nothing changed. Train again, resting your hands as you really do.
+Trained on {} of your touches, it did worse than Olo’s untrained model on the {} kept back to test it, so it wasn’t saved and nothing changed. Train again, resting your hands as you really do.
 터치 {0}회로 학습했지만 검증용 터치 {1}회에서 추가 학습 전의 Olo 기본 모델보다 성능이 낮아 저장하지 않았습니다. 평소처럼 손을 얹고 다시 학습하세요.
 
 Transient {} capacity (retrying in {}s) — {}
@@ -21418,7 +21982,7 @@ Turn on remote access, then scan the code with Rex on your phone.
 Turn the display off after:
 디스플레이 끄기까지:
 
-Turn the tile's split
+Turn the tile’s split
 타일 분할 방향 바꾸기
 
 Turn the touchpad off while a mouse is plugged in
@@ -21616,7 +22180,7 @@ Unarchive {} Chats
 Unavailable in this session. Olo Doctor sets this up; then log out and back in.
 이 세션에서는 사용할 수 없습니다. Olo Doctor에서 설정한 다음 로그아웃했다가 다시 로그인하세요.
 
-Unavailable with this computer's power driver.
+Unavailable with this computer’s power driver.
 이 컴퓨터의 전원 드라이버에서 지원하지 않습니다.
 
 Under the Tray
@@ -21814,6 +22378,9 @@ Update Agent Screens (→ {})
 Update Agent Screens now?
 에이전트 화면을 지금 업데이트할까요?
 
+Update All
+모두 업데이트
+
 Update Interval
 갱신 간격
 
@@ -21940,6 +22507,9 @@ Update available
 Update every:
 갱신 간격:
 
+Update failed
+업데이트 실패
+
 Update failed: {} ({})
 업데이트 실패: {} ({})
 
@@ -21999,6 +22569,9 @@ Updates Token Manager on this host to {} as {} using in-place handover so runnin
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 업데이트를 다운로드한 뒤 컴퓨터를 재시작하면 설치합니다.
+
+Updates automatically next time you connect.
+다음에 연결할 때 자동으로 업데이트됩니다.
 
 Update…
 업데이트…
@@ -22401,6 +22974,9 @@ Your backups are encrypted before they leave {}. Their key is kept in Passwords 
 
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
 {}을 Google Drive({})에서 연결 해제할까요? 백업이 중지되고 {}에서 로그인 정보가 삭제됩니다. Drive의 백업은 그대로 유지됩니다. 백업을 계속하거나 복원하려면 다시 연결하세요.
+
+Backup service is installed on {}.
+{}에 백업 서비스가 설치되어 있습니다.
 
 Backup service isn’t running
 백업 서비스가 실행되고 있지 않습니다
@@ -22918,31 +23494,31 @@ What you typed didn’t reach {}.
 What {} must not forget: given to it again each time it compacts its context, so it stays with it.
 {}이(가) 잊으면 안 되는 것: 컨텍스트를 압축할 때마다 다시 전달되어 계속 기억합니다.
 
-What's checked off shows here, the newest first.
+What’s checked off shows here, the newest first.
 완료한 일이 최근에 완료한 순서로 표시됩니다.
 
-What's due after today, the soonest first, each by its day.
+What’s due after today, the soonest first, each by its day.
 오늘 이후에 마감되는 할 일을, 가까운 것부터, 각각 날짜와 함께 보여 줍니다.
 
-What's due today, and anything overdue, shows here.
+What’s due today, and anything overdue, shows here.
 오늘 마감인 일과 기한이 지난 일이 표시됩니다.
 
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What’s made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 sRGB용 콘텐츠(거의 모든 콘텐츠)는 원래 의도한 색으로 표시합니다. 넓은 색 영역은 이를 지원하는 콘텐츠에만 적용합니다.
 
-What's next (or on now): when, what and where, and what comes after it.
+What’s next (or on now): when, what and where, and what comes after it.
 현재 또는 다음 일정의 시각, 내용, 장소와 그다음 일정.
 
-What's on the Clipboard
+What’s on the Clipboard
 클립보드 내용
 
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What’s still to come today, in order, each in its calendar’s color; then the days after.
 오늘 남은 일정을 캘린더 색상으로 시간순으로 표시하고 이후 날짜의 일정도 보여 줍니다.
 
-What's unread and what waits in apps, as cards to work through.
+What’s unread and what waits in apps, as cards to work through.
 읽지 않은 알림과 앱에서 대기 중인 항목을 하나씩 확인할 카드로 표시합니다.
 
-What's waiting (red)
+What’s waiting (red)
 대기 중인 항목 (빨간색)
 
 Whatever the model says: it adds palms, never takes these away.
@@ -23089,7 +23665,7 @@ Why misses missed
 Wi-Fi
 Wi-Fi
 
-Wi-Fi couldn't be turned on or off.
+Wi-Fi couldn’t be turned on or off.
 Wi-Fi를 켜거나 끌 수 없습니다.
 
 Wi-Fi networks
@@ -23434,7 +24010,7 @@ You can keep using {} while your files are copied. Then it stops for good, after
 You chose {}
 {}을(를) 선택했습니다
 
-You don't have permission to see inside this folder.
+You don’t have permission to see inside this folder.
 이 폴더의 내용을 볼 권한이 없습니다.
 
 You don’t have permission to read it in 1Password.
@@ -23503,7 +24079,7 @@ Your backups are encrypted before they leave this computer. Their key is kept in
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 브라우저가 그 계정으로 로그인되어 있었습니다. 먼저 그곳에서 로그아웃하거나, 페이지가 열리면 계정 ▸ 로그인 링크 복사를 선택해 개인 정보 보호 윈도우에 붙여 넣으세요.
 
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 얼굴을 인식하지 못했습니다. 암호를 입력하세요.
 
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
@@ -23554,7 +24130,7 @@ Your own skills are left alone. Delete them to have Olo’s at the next agent’
 Your own:
 사용자 지정:
 
-Your palm model couldn't be saved
+Your palm model couldn’t be saved
 내 손바닥 모델을 저장할 수 없습니다
 
 Your palm model is ready: saving…
@@ -23698,7 +24274,7 @@ a backup
 a backup and the unfinished one
 백업 하나와 미완료 백업
 
-a crate's misses together, the last 24 hours
+a crate’s misses together, the last 24 hours
 지난 24시간의 캐시 미스를 크레이트별로 집계
 
 a day ago
@@ -23806,13 +24382,13 @@ answered by an allow rule
 answered by {}
 {} 님이 답변함
 
-app_server's main thread: nice {}{}, {}
+app_server’s main thread: nice {}{}, {}
 app_server 주 스레드: nice {}{}, {}
 
 applied
 적용됨
 
-as in 1Password's sidebar, or its UUID
+as in 1Password’s sidebar, or its UUID
 1Password 사이드바의 이름 또는 UUID
 
 as it goes
@@ -23872,13 +24448,13 @@ bell rang
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
 brush {}은(는) GitHub의 프로젝트에서 내려받아, Olo가 아는 빌드와 대조하고, 계정에 지정하기 전에 시험해 봅니다. 내 계정의 셸은 바뀌지 않습니다.
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
 이 컴퓨터에서 내 명령으로 만든 작은 모델이 입력 뒤에 회색 힌트를 표시합니다. 현재 셸은 {}입니다. Olo Doctor에서 권장 셸인 brush로 바꿀 수 있습니다.
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
 이 컴퓨터에서 내 명령으로 만든 작은 모델이 brush 입력 뒤에 회색 힌트를 표시합니다. 입력 내용, 폴더, 이전 명령, 시간과 요일을 고려하며 사용할수록 학습합니다.
 
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hints, from a tiny model of your own commands
 내 명령으로 만든 작은 모델의 brush 회색 힌트
 
 built most, the last 24 hours
@@ -23896,20 +24472,23 @@ by {}, {}
 bypassing Token Manager
 Token Manager를 우회하는 중
 
-cancelled
+canceled
 취소됨
 
-cancelled before it started
+canceled before it started
 시작 전에 취소됨
 
-cancelled by {}
+canceled by {}
 {}이(가) 취소함
 
-cancelled by {} before it started
+canceled by {} before it started
 시작 전에 {}이(가) 취소함
 
 cannot connect to {}: {}
 {}에 연결할 수 없음: {}
+
+can’t apply here
+여기에서는 적용할 수 없음
 
 can’t be offered to SSH: {}
 SSH에 제공할 수 없음: {}
@@ -23956,10 +24535,10 @@ compiles going on
 could not load {}: {}
 {}을(를) 불러올 수 없음: {}
 
-couldn't save the boost: {}
+couldn’t save the boost: {}
 증폭 설정을 저장할 수 없음: {}
 
-couldn't save the setting: {}
+couldn’t save the setting: {}
 설정을 저장할 수 없음: {}
 
 couldn’t be opened
@@ -24069,6 +24648,9 @@ every hour
 
 every {n} minutes
 other: {n}분마다
+
+excluding
+제외
 
 exit code {}
 종료 코드 {}
@@ -24193,6 +24775,9 @@ in {}
 install {n} packages
 other: 패키지 {n}개 설치
 
+installed, not what new accounts are given
+설치되었지만 새 계정의 기본값은 아님
+
 installing
 설치 중
 
@@ -24220,7 +24805,7 @@ it can’t be read as a picture
 it changed as it was read ({} of {})
 읽는 중에 바뀌었습니다({1} 중 {0})
 
-it couldn't be ended: {}
+it couldn’t be ended: {}
 종료할 수 없음: {}
 
 it couldn’t be drawn at this size
@@ -24331,6 +24916,51 @@ it’s a link, and its name comes from the launcher it leads to
 just now
 지금
 
+{} GB
+{} GB
+
+{} TB
+{} TB
+
+{}/s
+{}/초
+
+{} µs
+{}µs
+
+{} Hz
+{}Hz
+
+{} MHz
+{}MHz
+
+{} GHz
+{}GHz
+
+{} W
+{}W
+
+{} V
+{}V
+
+{} rpm
+{}rpm
+
+{} fps
+{}fps
+
+{}k
+{}천
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+지난 24시간 동안 Kache는 캐시 가능한 컴파일 중 {}에서 캐시된 결과를 사용했습니다
+
+Kache had no compilations to cache in the last 24 hours
+지난 24시간 동안 Kache에 캐시할 수 있는 컴파일이 없었습니다
+
+{} in its store
+캐시 사용량 {}
+
 kache is stopped
 kache 중지됨
 
@@ -24340,19 +24970,19 @@ kache 중지됨: 캐시 없이 빌드 진행
 kache is stopped: it failed
 kache 중지됨: 실패
 
-kache isn't set up as a service
+kache isn’t set up as a service
 kache가 서비스로 설정되지 않음
 
-kache's daemon answered something unreadable ({})
+kache’s daemon answered something unreadable ({})
 kache 데몬 응답을 읽을 수 없음 ({})
 
-kache's daemon didn't answer ({})
+kache’s daemon didn’t answer ({})
 kache 데몬 응답 없음 ({})
 
-kache's daemon isn't answering
+kache’s daemon isn’t answering
 kache 데몬이 응답하지 않음
 
-kache's daemon isn't answering ({})
+kache’s daemon isn’t answering ({})
 kache 데몬이 응답하지 않음 ({})
 
 kache's own settings, in {}; kache takes them as it starts again.
@@ -24364,13 +24994,13 @@ kache 자체 설정: {}
 kache's own: {} now
 kache 자체 설정: 현재 {}
 
-kache's service can't be asked
+kache’s service can’t be asked
 kache 서비스에 요청할 수 없음
 
-kache's service: {}
+kache’s service: {}
 kache 서비스: {}
 
-kache's settings file can't be read: {}
+kache’s settings file can’t be read: {}
 kache 설정 파일을 읽을 수 없음: {}
 
 kache{} is running
@@ -24406,10 +25036,10 @@ less than a minute left
 level {} of 7
 7단계 중 {}단계
 
-libinput's default
+libinput’s default
 libinput 기본값
 
-libinput's own: Olo's touch filter is off
+libinput’s own: Olo’s touch filter is off
 libinput 기본값: Olo 터치 필터 꺼짐
 
 limited
@@ -24429,6 +25059,9 @@ medium
 
 minimum and maximum both {}%
 최소·최대 모두 {}%
+
+mirrored
+미러링
 
 misses, the last 24 hours
 지난 24시간의 캐시 미스
@@ -24472,8 +25105,23 @@ no display ports
 no limit
 제한 없음
 
+no limit on blocks
+블록 수 제한 없음
+
+no limit on panes
+패널 수 제한 없음
+
+no limit on sessions
+세션 수 제한 없음
+
+no limit on tabs
+탭 수 제한 없음
+
 no limit to its space
 공간 제한 없음
+
+no longer applied
+더 이상 적용되지 않음
 
 no network: it goes on once there’s one
 네트워크 없음: 연결되면 재개
@@ -24586,6 +25234,12 @@ of {} · {} swap used
 offline: sent when back
 오프라인: 연결되면 전송
 
+older build in use
+이전 버전 사용 중
+
+older build on host
+호스트에 이전 버전 설치됨
+
 olo-agent-armada and /home/olo-agent-armada kept as requested
 olo-agent-armada와 /home/olo-agent-armada를 요청대로 보관함
 
@@ -24613,7 +25267,7 @@ olo-armadad 실행 중
 olo-armadad v{} active
 olo-armadad v{} 활성
 
-olo-complete didn't answer while learning.
+olo-complete didn’t answer while learning.
 학습 중 olo-complete가 응답하지 않았습니다.
 
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
@@ -24802,6 +25456,9 @@ process {}
 pull request #{} {}{}
 풀 리퀘스트 #{} {}{}
 
+put back
+복원됨
+
 putting it in place
 설치 적용 중
 
@@ -24847,7 +25504,7 @@ running in {}
 sav, sv2
 sav, sv2
 
-scx_lavd, made for a computer someone is sitting at: what it judges is being waited for runs first, with builds and other long work around it. It gives a program's priority little weight, and under heavy work the window server waited for the processor three times as long as with the kernel's own. It is loaded over the kernel's own, which takes over again by itself if LAVD ever stops.
+scx_lavd, made for a computer someone is sitting at: what it judges is being waited for runs first, with builds and other long work around it. It gives a program’s priority little weight, and under heavy work the window server waited for the processor three times as long as with the kernel’s own. It is loaded over the kernel’s own, which takes over again by itself if LAVD ever stops.
 scx_lavd는 사람이 직접 쓰는 컴퓨터를 위한 스케줄러입니다. 누군가 기다린다고 판단한 작업을 먼저 실행하고 빌드 등 긴 작업은 그 사이에 배치합니다. 프로그램 우선순위의 비중이 작아 부하가 클 때 창 서버의 CPU 대기 시간이 커널 기본값의 세 배였습니다. 기본 스케줄러 위에 로드되며 LAVD가 멈추면 자동으로 기본값으로 돌아갑니다.
 
 server rejected all {} key(s) offered by SSH agent
@@ -25012,7 +25669,7 @@ the host answered something else than the item
 the host couldn’t be reached
 호스트에 연결할 수 없습니다
 
-the host didn't answer
+the host didn’t answer
 호스트가 응답하지 않음
 
 the host ended it
@@ -25159,7 +25816,7 @@ the ~/.ssh of its own an older build gave it, with 1 private key (ssh)
 the ~/.ssh of its own an older build gave it, with {} private keys (ssh)
 이전 버전이 만들어 준 이 에이전트 전용 ~/.ssh, 개인 키 {}개 포함(ssh)
 
-the {} didn't get going: {}
+the {} didn’t get going: {}
 {} 시작 실패: {}
 
 then “{}” in front
@@ -25200,6 +25857,12 @@ tidying
 
 timed out connecting to SSH at {}:{}
 {}:{}의 SSH에 연결하는 중 시간 초과됨
+
+to push from here.
+옵션으로 여기에서 보냅니다.
+
+to sync edits both ways, or
+옵션으로 양방향 동기화하거나
 
 today
 오늘
@@ -25245,6 +25908,9 @@ too large; not read
 
 took {} ms
 {}밀리초 소요
+
+top level only
+최상위만
 
 turned off
 꺼짐
@@ -25390,6 +26056,9 @@ without {}
 without {}, {} and {} more
 {}, {} 외 {}개 없음
 
+work, family
+예) work, family
+
 working
 작업 중
 
@@ -25510,6 +26179,9 @@ other: 저장된 초기화 {n}회
 {n} blocked
 other: 막힘 {n}개
 
+{n} blocks
+other: 블록 {n}개
+
 {n} can’t sign in
 other: 로그인할 수 없음 {n}개
 
@@ -25521,6 +26193,9 @@ other: {n}개 복제됨
 
 {n} coming up
 other: 예정 {n}건
+
+{n} conflict copies
+other: 충돌 사본 {n}개
 
 {n} conversations
 other: 대화 {n}개
@@ -25939,7 +26614,7 @@ other: {n}개 작업 중
 {} About a microsecond each, on the {}.
 {} {}에서 회당 약 1마이크로초입니다.
 
-{} Activity Monitor can do it once you give it full access, with an administrator's password.
+{} Activity Monitor can do it once you give it full access, with an administrator’s password.
 {} 관리자 암호로 전체 접근을 허용하면 활성 상태 보기에서 처리할 수 있습니다.
 
 {} Auto Approve answers Yes in {} s.
@@ -26131,6 +26806,9 @@ other: {n}개 작업 중
 {} bytes
 {}바이트
 
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} 계정은 더 이상 로그인 서버를 통해 로그인할 수 없습니다. 열려 있는 세션은 종료할 때까지 유지됩니다.
+
 {} can use passwordless sudo on this computer.
 {}은(는) 이 컴퓨터에서 암호 없는 sudo를 쓸 수 있습니다.
 
@@ -26191,13 +26869,13 @@ other: {n}개 작업 중
 {} copied: 1Password doesn’t let other apps read its archive.
 {} 복사됨: 1Password는 다른 앱에서 보관함을 읽지 못하게 합니다.
 
-{} couldn't be added: {}.
+{} couldn’t be added: {}.
 {} 기기를 추가할 수 없습니다: {}.
 
-{} couldn't be forgotten: {}.
+{} couldn’t be forgotten: {}.
 {} 등록을 해제할 수 없습니다: {}.
 
-{} couldn't be found: {}
+{} couldn’t be found: {}
 {} 찾기 실패: {}
 
 {} couldn’t all be put back: {}
@@ -26245,16 +26923,16 @@ other: {n}개 작업 중
 {} days ago
 {}일 전
 
-{} didn't answer ({})
+{} didn’t answer ({})
 {} 응답 없음 ({})
 
-{} didn't answer a request: {}
+{} didn’t answer a request: {}
 {} 요청에 응답하지 않음: {}
 
-{} didn't say where it is.
+{} didn’t say where it is.
 {} 위치를 알려 주지 않았습니다.
 
-{} didn't start pairing: {}.
+{} didn’t start pairing: {}.
 {} 페어링 시작 실패: {}.
 
 {} didn’t accept your keys for root
@@ -26271,6 +26949,9 @@ other: {n}개 작업 중
 
 {} didn’t download: {}
 {} 다운로드 실패: {}
+
+{} didn’t say how it is set.
+{}에서 설정 정보를 보내지 않았습니다.
 
 {} didn’t say how its limits stand.
 {}이(가) 한도 상태를 응답하지 않았습니다.
@@ -26521,7 +27202,7 @@ Passwords의 {}(으)로 Passwords가 잠길 때까지 되돌릴 수 있습니다
 {} is gone: its job can’t run again.
 {}이(가) 없어졌습니다: 그 작업은 다시 실행할 수 없습니다.
 
-{} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
+{} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don’t reach it.
 {} 프로그램이 입력 장치를 독점하고 있습니다. 해당 마우스는 가상 포인터를 통해 작동하므로 여기서 바꾼 설정이 적용되지 않습니다.
 
 {} is in the middle of a step. It reads this when the step ends.
@@ -26653,13 +27334,13 @@ Olo가 {}의 이전 설정을 복원하지 못했습니다. 디스플레이 설�
 {} is {}, {} is {}: programs built for one don’t run on the other.
 {}은(는) {}, {}은(는) {}입니다. 한쪽용으로 빌드된 프로그램은 다른 쪽에서 실행되지 않습니다.
 
-{} isn't paired with.
+{} isn’t paired with.
 {} 기기가 페어링되어 있지 않습니다.
 
-{} isn't running. Start it to see its terminal.
+{} isn’t running. Start it to see its terminal.
 {}이(가) 실행 중이 아닙니다. 터미널을 보려면 시작하세요.
 
-{} isn't shaped.
+{} isn’t shaped.
 {}에 속도 제한이 없습니다.
 
 {} isn't there (a disk not plugged in?)
@@ -26824,7 +27505,7 @@ Olo 문구 {1}개 중 {0}개가 {2}(으)로 제공됩니다. 나머지는 영어
 {} of them
 그중 {}개
 
-{} of them belong to someone else. Activity Monitor can act on those once you give it full access, with an administrator's password.
+{} of them belong to someone else. Activity Monitor can act on those once you give it full access, with an administrator’s password.
 다른 사용자의 프로세스가 {}개 있습니다. 관리자 암호로 전체 접근을 허용하면 활성 상태 보기에서 처리할 수 있습니다.
 
 {} of these are there now.
@@ -27070,7 +27751,7 @@ other: {} 님이 이 호스트의 스크롤 기록을 {n}줄로 설정했습니�
 {} stayed in the Trash.
 휴지통에 남았습니다: {}.
 
-{} steps in the last minute (a wheel's notches, a touchpad's moves)
+{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
 지난 1분간 {}단계 (휠 눈금 또는 터치패드 움직임)
 
 {} still isn’t set up
@@ -27589,7 +28270,7 @@ RAM의 {}%
 {}; not allowed {} (sign in again)
 {}. {} 권한 없음 (다시 로그인)
 
-{}Run by {}. Echo cancellation isn't tried: a recording has no speakers' sound beside it to take out.
+{}Run by {}. Echo cancellation isn’t tried: a recording has no speakers' sound beside it to take out.
 {0}{1}에서 실행했습니다. 녹음에는 제거할 스피커 소리가 섞이지 않아 에코 제거를 시험하지 않습니다.
 
 {}a heading {}
@@ -27634,7 +28315,7 @@ RAM의 {}%
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
 호스트에 이 버전의 Olo Agent Armada가 있으면 {}의 대화를 여기서 선택합니다.
 
-{}’s data centre
+{}’s data center
 {} 데이터 센터
 
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
@@ -27778,7 +28459,7 @@ other: 이 창에서 ‘{}’ 외 프로그램 {n}개가 아직 실행 중입니
 “{}” can’t be imported. {}
 ‘{}’ 항목을 가져올 수 없습니다. {}
 
-“{}” can't go inside itself.
+“{}” can’t go inside itself.
 ‘{}’ 항목을 자기 안에 넣을 수 없습니다.
 
 “{}” can’t be deleted: 1Password keeps it for every account.
@@ -27802,7 +28483,7 @@ other: 이 창에서 ‘{}’ 외 프로그램 {n}개가 아직 실행 중입니
 “{}” couldn't be printed. {}
 ‘{}’ 항목을 인쇄할 수 없습니다. {}
 
-“{}” couldn't be read: {}
+“{}” couldn’t be read: {}
 ‘{}’ 항목을 읽을 수 없습니다: {}
 
 “{}” couldn't be saved. {}
@@ -27925,28 +28606,28 @@ Tracker에서 ‘{}’ 항목을 표시할 수 없습니다. {}
 “{}” is {}: more than this computer has room for ({} free).
 “{}”의 크기는 {}로, 이 컴퓨터의 여유 공간보다 큽니다(여유 공간 {}).
 
-“{}” isn't a domain.
+“{}” isn’t a domain.
 ‘{}’ 값은 도메인이 아닙니다.
 
-“{}” isn't a number
+“{}” isn’t a number
 ‘{}’ 값은 숫자가 아닙니다
 
 “{}” isn't a picture StyledEdit can read.
 ‘{}’ 파일은 StyledEdit에서 읽을 수 있는 그림이 아닙니다.
 
-“{}” isn't an IP address.
+“{}” isn’t an IP address.
 ‘{}’ 값은 IP 주소가 아닙니다.
 
 “{}” isn’t in the Trash any more
 ‘{}’ 항목이 더 이상 휴지통에 없습니다
 
-“{}” isn't known
+“{}” isn’t known
 ‘{}’ 항목을 알 수 없습니다
 
 “{}” isn’t there any more
 ‘{}’ 항목이 더 이상 없습니다
 
-“{}” isn't understood
+“{}” isn’t understood
 ‘{}’ 내용을 해석할 수 없습니다
 
 “{}” isn’t a day I can read for when it ends: try Nov 20, 2026-11-20 or Friday.
@@ -28327,7 +29008,7 @@ Automatic: {}
 the display says
 디스플레이에서 보고함
 
-Olo's guess
+Olo’s guess
 Olo의 추정
 
 your choice
@@ -28357,10 +29038,10 @@ Vertical BGR stripes
 None (no stripes to use)
 사용할 수 있는 줄무늬 없음
 
-Grey-scale, hinted
+Grayscale, hinted
 회색조, 힌팅 적용
 
-Grey-scale, as designed
+Grayscale, as designed
 회색조, 원래 글자 모양 유지
 
 Dry
@@ -29512,7 +30193,7 @@ Versions
 Installed as
 설치 이유
 
-Licence
+License
 라이선스
 
 Home page
@@ -29593,7 +30274,7 @@ Drafts
 All caught up
 새 메일이 없습니다
 
-Nothing's in any inbox. New mail shows here as it comes.
+Nothing’s in any inbox. New mail shows here as it comes.
 모든 받은편지함이 비어 있습니다. 새 메일이 오면 여기에 표시됩니다.
 
 Reply All
@@ -29641,7 +30322,7 @@ Found {}. Rotating an SSH key requires adding the new public key to GitHub and y
 Search on Server
 서버에서 검색
 
-Only each mailbox's newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.
+Only each mailbox’s newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.
 여기에는 각 편지함의 최신 메일만 저장됩니다. 이전 메일은 서버에서 검색하세요. 여기에 저장된 모든 메일을 검색하려면 “in:anywhere”를 입력하세요.
 
 {} cannot start because pool.accounts is missing. Restore the file from backup.
@@ -30172,6 +30853,15 @@ Enter your password
 Signing in
 로그인 중
 
+Sign-in timed out after 10 minutes.
+로그인 제한 시간 10분이 지났습니다.
+
+The scheduler stopped sign-in.
+스케줄러가 로그인을 중단했습니다.
+
+The sign-in program couldn’t start.
+로그인 프로그램을 시작할 수 없습니다.
+
 No account added
 추가된 계정 없음
 
@@ -30229,13 +30919,13 @@ Incorrect password
 Welcome
 환영합니다
 
-There's no session to start
+There’s no session to start
 시작할 세션이 없습니다
 
 The session couldn’t start
 세션을 시작할 수 없었습니다
 
-The login service isn't answering ({})
+The login service isn’t answering ({})
 로그인 서비스가 응답하지 않습니다({})
 
 its connection ended
@@ -30259,10 +30949,10 @@ Swipe your finger or enter your password
 Touch ID or enter your password
 Touch ID를 사용하거나 암호를 입력하세요
 
-Fingerprint not recognised
+Fingerprint not recognized
 지문을 인식하지 못했습니다
 
-Your face wasn’t recognised.
+Your face wasn’t recognized.
 얼굴을 인식하지 못했습니다.
 
 This computer is locked.
@@ -30436,10 +31126,10 @@ Adding Olo to the login screen
 Adding RPM Fusion
 RPM Fusion 추가 중
 
-Installing Olo's login screen
+Installing Olo’s login screen
 Olo 로그인 화면 설치 중
 
-Installing Olo's boot splash
+Installing Olo’s boot splash
 Olo 시작 화면 설치 중
 
 {}, {}; {} GB free.
@@ -30508,7 +31198,7 @@ More Options
 Installer
 설치 프로그램
 
-The Installer runs as you, not as root: it asks for the administrator's password when it needs it.
+The Installer runs as you, not as root: it asks for the administrator’s password when it needs it.
 일반 사용자 계정으로 설치 프로그램을 실행하세요. 필요할 때 관리자 암호를 요청합니다.
 
 Olo installs on Fedora (44 or newer) and on Arch Linux and the systems made from it (CachyOS, EndeavourOS); this is neither.
@@ -30517,7 +31207,7 @@ Olo installs on Fedora (44 or newer) and on Arch Linux and the systems made from
 Olo needs Fedora 44 or newer; this is Fedora {}. Upgrade Fedora first.
 Olo에는 Fedora 44 이상이 필요합니다. 먼저 Fedora {} 버전을 업그레이드하세요.
 
-This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo's repository sets up an atomic one.
+This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo’s repository sets up an atomic one.
 이 시스템은 Fedora Atomic(Silverblue, Kinoite)입니다. 설치 프로그램은 Fedora Workstation용입니다. Fedora Atomic에서는 Olo 저장소의 tools/setup.sh를 사용하세요.
 
 Olo is made for x86_64 and aarch64 computers; this is {}.
@@ -30532,10 +31222,10 @@ The Installer installs on Fedora Workstation 44 or newer, and on Arch Linux and 
 Check the network connection, then try again.
 네트워크 연결을 확인하고 다시 시도하세요.
 
-Check the network connection, then try again. If the system's software was updating, let it finish first.
+Check the network connection, then try again. If the system’s software was updating, let it finish first.
 네트워크 연결을 확인하세요. 시스템을 업데이트하는 중이면 완료 후 다시 시도하세요.
 
-RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo works without).
+RPM Fusion’s servers may be busy: try again in a while, or go on without it (Olo works without).
 RPM Fusion 서버가 사용 중일 수 있습니다. 잠시 후 다시 시도하거나 RPM Fusion 없이 계속하세요. Olo는 그대로 작동합니다.
 
 RSA keys smaller than 3072 bits still work (Olo warns rather than blocking), but fall short of transition guidance. Replace with Ed25519 when ready.
@@ -30547,7 +31237,7 @@ Olo 찾는 중
 Check the network connection, then try again: what has come so far is kept.
 네트워크 연결을 확인하고 다시 시도하세요. 다운로드한 데이터는 유지됩니다.
 
-Try again: if the archive was damaged, it's downloaded again.
+Try again: if the archive was damaged, it’s downloaded again.
 다시 시도하세요. 압축 파일이 손상된 경우 다시 다운로드합니다.
 
 Another Olo installation is running.
@@ -30565,28 +31255,28 @@ The archive is missing a part: try again.
 Try again.
 다시 시도하세요.
 
-The limits on open files couldn't be raised ({}): Olo Doctor offers to raise them.
+The limits on open files couldn’t be raised ({}): Olo Doctor offers to raise them.
 열린 파일 수 한도를 높이지 못했습니다({}). Olo Doctor에서 높일 수 있습니다.
 
-The link couldn't be connected.
+The link couldn’t be connected.
 링크를 연결할 수 없습니다.
 
 Try again: this computer has no other login screen, so Olo needs its own.
 다시 시도하세요. 이 컴퓨터에 다른 로그인 화면이 없어 Olo 로그인 화면이 필요합니다.
 
-Try again, or leave it out: Olo is on the login screen's session menu either way.
+Try again, or leave it out: Olo is on the login screen’s session menu either way.
 다시 시도하거나 이 단계를 건너뛰세요. 어느 쪽이든 로그인 화면의 세션 메뉴에 Olo가 표시됩니다.
 
 Try again, or leave it out.
 다시 시도하거나 이 단계를 건너뛰세요.
 
-Olo's boot splash couldn't be drawn
+Olo’s boot splash couldn’t be drawn
 Olo 시작 화면을 그릴 수 없습니다.
 
-Olo couldn't be made your session ({}): choose it from the login screen's gear.
+Olo couldn’t be made your session ({}): choose it from the login screen’s gear.
 Olo를 세션으로 설정하지 못했습니다({}). 로그인 화면의 톱니바퀴 메뉴에서 Olo를 선택하세요.
 
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 Olo 라이선스를 읽어 보세요. Olo를 설치하려면 라이선스에 동의해야 합니다.
 
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
@@ -30694,7 +31384,7 @@ this release
 Olo settings before an import ({})
 가져오기 전 Olo 설정({})
 
-This account's processes
+This account’s processes
 이 계정의 프로세스
 
 Asking for the password…
@@ -30748,7 +31438,7 @@ Pages read from swap at once (2ⁿ)
 Memory kept free (KB)
 비워 둘 메모리(KB)
 
-Group a session's tasks for fairness
+Group a session’s tasks for fairness
 공정한 배분을 위해 세션별로 작업 그룹화
 
 The highest process ID
@@ -30871,7 +31561,7 @@ kache 미지원
 not a compile
 컴파일 대상 아님
 
-kache's own reason
+kache’s own reason
 kache 내부 사유
 
 not recorded
@@ -30952,7 +31642,7 @@ GNOME 전원 데몬 ({})
 GNOME's XSettings daemon ({})
 GNOME XSettings 데몬 ({})
 
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 GNOME 색상 데몬 ({})
 
 GNOME's dconf service ({}), where olo-dconf answers
@@ -31543,6 +32233,9 @@ The fix installs it as a program only the administrator can change ({}).
 rtkit isn't installed
 rtkit이 설치되지 않았습니다
 
+Olo Doctor installs and starts rtkit so app_server, the session and Deskbar can run at higher priority.
+Olo Doctor가 rtkit을 설치하고 시작하면 app_server, 세션, Deskbar를 더 높은 우선순위로 실행할 수 있습니다.
+
 The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.
 성능 관리자는 rtkit으로 app_server, 세션, Deskbar의 우선순위를 높입니다. rtkit 패키지(Fedora, Debian, Ubuntu)가 없으면 일반 우선순위로 실행됩니다.
 
@@ -31684,7 +32377,7 @@ A program that follows files as they change is told of each, and up to {} may wa
 Only {} files may be open at once on this computer
 이 컴퓨터에서는 파일을 동시에 {}개만 열 수 있습니다
 
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 모든 프로그램에서 연 파일 수의 합이 이 컴퓨터의 한도인 {}개에 이르면 어떤 프로그램도 파일을 더 열 수 없습니다.
 
 Olo's limits on following files are an older Olo's
@@ -31891,7 +32584,7 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 설정 이전에 시작했거나 로그인 화면에서 분할을 건너뛰어 이 세션은 나뉘지 않았습니다. Olo 로그인 화면에서 다시 로그인하세요. 여전히 같다면 저널에서 이유를 확인하세요(journalctl -t olo-login).
 
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 Olo 로그인 화면은 세션을 데스크톱과 백그라운드 작업으로 나눌 수 있습니다. 백그라운드 프로그램은 CPU가 빌 때 실행되고 메모리가 부족하면 가장 먼저 내놓습니다({}의 ‘{}’). 수정하면 systemd가 분할을 유지하는 데 필요한 설정을 기록합니다. 새 세션부터 적용되므로 다시 로그인하거나 재시작하세요.
 
 Background programs can't be kept apart from the desktop
@@ -32164,10 +32857,10 @@ Now: another scheduler is loaded ({}), not by Olo.
 Now: another scheduler is loaded ({}) where LAVD would be.
 LAVD 대신 다른 스케줄러({})가 실행 중입니다.
 
-Now: the kernel's own is scheduling.
+Now: the kernel’s own is scheduling.
 커널 자체 스케줄러가 실행 중입니다.
 
-LAVD is chosen, but the kernel's own is scheduling now: LAVD stopped, or the kernel put it out (Logs says why, under olo-scheduler).
+LAVD is chosen, but the kernel’s own is scheduling now: LAVD stopped, or the kernel put it out (Logs says why, under olo-scheduler).
 LAVD를 선택했지만 현재 커널 자체 스케줄러가 실행 중입니다. LAVD가 중지되었거나 커널이 LAVD를 비활성화했습니다. 이유는 Logs의 olo-scheduler 항목에서 확인할 수 있습니다.
 
 {} KB/s
@@ -32257,13 +32950,13 @@ NVIDIA 드라이버 패키지({})가 설치되어 있습니다. 컴퓨터를 다
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
 보안 부팅이 켜져 있습니다. 커널이 모듈 서명에 사용된 키를 신뢰하는지 확인하세요.
 
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 수정하면 시스템 저장소에서 NVIDIA 드라이버({})와 커널 헤더를 설치하고 이 커널에 맞게 드라이버를 빌드합니다. 완료되면 다시 시작하세요. 서명 키 등록 요청이 표시되면 드라이버의 키를 등록하세요(보안 부팅).
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
 수정하면 시스템 저장소에서 NVIDIA 드라이버({})와 커널 헤더를 설치하고 이 커널에 맞게 드라이버를 빌드합니다. 완료되면 다시 시작하세요.
 
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 수정하면 시스템의 NVIDIA 저장소에서 이 커널에 맞게 빌드된 NVIDIA 드라이버({})를 설치합니다. 완료되면 다시 시작하세요. 서명 키 등록 요청이 표시되면 드라이버의 키를 등록하세요(보안 부팅).
 
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
@@ -32290,7 +32983,7 @@ Intel 비디오 드라이버가 설치되어 있습니다. Intel GPU에서 H.264
 Intel graphics can't decode videos
 Intel 그래픽이 동영상을 디코딩할 수 없습니다
 
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 Intel 비디오 드라이버({})가 설치되어 있지 않아 프로세서로 동영상을 디코딩하거나 NVIDIA 카드의 절전 모드를 해제합니다. 4K 동영상을 초당 60프레임으로 재생하면 프로세서 코어 하나를 모두 씁니다. 수정하면 시스템 저장소에서 드라이버를 설치합니다. 이후에 여는 동영상은 Intel GPU에서 디코딩하므로 코어의 4분의 1만 씁니다.
 
 Install the Video Driver
@@ -32305,10 +32998,10 @@ Fedora의 Intel 그래픽 드라이버는 특허 때문에 H.264와 HEVC를 지�
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
 rpmfusion.org의 안내에 따라 RPM Fusion의 free 및 nonfree 저장소를 추가하고 {} 패키지를 설치하세요.
 
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
 수정하면 RPM Fusion의 드라이버({})를 설치합니다. 이후에 여는 동영상은 이 드라이버를 사용합니다.
 
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 수정하면 rpmfusion.org의 안내에 따라 릴리스 패키지로 RPM Fusion 저장소를 추가하고 드라이버({})를 설치합니다. 이후에 여는 동영상은 이 드라이버를 사용합니다.
 
 Install the Full Video Driver
@@ -32983,7 +33676,7 @@ Browser can be moved once its private windows are closed.
 Browser can be moved once the windows of its other profiles are closed.
 다른 프로필의 창을 닫으면 Browser를 이동할 수 있습니다.
 
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 창이 보이지 않아 Browser가 요청을 취소했습니다.
 
 Browser cannot grant this permission.
@@ -34213,6 +34906,18 @@ Changes apply when agents next start.
 Choose a shared Vault field.
 금고에서 공유된 필드를 선택하세요.
 
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+SKILL.md와 일반 파일이 들어 있고 링크가 없는, 읽을 수 있는 스킬 폴더를 선택하세요.
+
+Olo already provides a skill with this name.
+Olo에서 이미 이 이름의 스킬을 제공합니다.
+
+That name is already in use in this scope.
+이 범위에서 이미 사용 중인 이름입니다.
+
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
+Armada가 호스트의 skills 폴더에 쓰지 못했습니다. 권한과 여유 공간을 확인하세요.
+
 Choose the folder on the host that contains SKILL.md.
 호스트에서 SKILL.md가 있는 폴더를 선택하세요.
 
@@ -35341,7 +36046,7 @@ Auto-tiling
 Banners and Deskbar
 배너와 Deskbar
 
-Bell count colour:
+Bell count color:
 종 아이콘의 개수 색상:
 
 Between windows
@@ -35902,6 +36607,18 @@ Try Again…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 저장된 Claude 플러그인이 변경되었습니다. 호스트의 skills/bundles 폴더를 확인하세요.
 
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+Codex 홈에 절대 경로를 사용하세요. 에이전트 폴더 밖에서 .git 항목이 없는 폴더를 선택하세요.
+
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+Armada가 Codex 스킬 링크를 설정하지 못했습니다. Codex 홈에서 skills/olo-armada-managed를 확인하세요.
+
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+Armada가 Codex 설정을 읽지 못했습니다. Codex 홈과 프로젝트의 .codex 폴더에서 config.toml을 확인하세요.
+
+Check the skills.config list in the Codex settings and startup options.
+Codex 설정과 시작 옵션에서 skills.config 목록을 확인하세요.
+
 Updating Olo’s skills…
 Olo 스킬 업데이트 중…
 
@@ -35959,7 +36676,7 @@ Development
 Devices
 기기
 
-Don't fade when\nmouse is here
+Don’t fade when\nmouse is here
 마우스가 여기 있으면\n어둡게 안 함
 
 Fade now when\nmouse is here
@@ -36016,7 +36733,7 @@ Settings matching “{}”
 Show a red dot for unread items
 읽지 않은 항목에 빨간 점 표시
 
-Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
+Show a window from its tab’s menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
 창 제목을 오른쪽 클릭하거나 Deskbar에서 해당 창의 메뉴를 열어 ‘TV에 표시’를 선택하세요. Viewer나 Tracker에서 영화를 보내려면 ‘재생 기기’를 선택하세요.
 
 System tools
@@ -36261,6 +36978,12 @@ Choose at least one project.
 
 Select the projects for this shared entry.
 이 항목을 공유할 프로젝트를 선택하세요.
+
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+스킬 이름은 영문자 또는 숫자로 시작하세요. 영문자, 숫자, 하이픈, 밑줄을 최대 64자까지 사용할 수 있습니다.
+
+The skill or its projects changed. Refresh the skill list and try again.
+스킬 또는 해당 프로젝트가 변경되었습니다. 스킬 목록을 새로 고친 후 다시 시도하세요.
 
 The saved skill has changed. Import it again.
 저장된 스킬이 변경되었습니다. 다시 가져오세요.
@@ -36739,7 +37462,7 @@ background work started by {}
 background work (by its name)
 백그라운드 작업(이름 기준)
 
-a terminal's job, busy for a minute and more
+a terminal’s job, busy for a minute and more
 1분 이상 계속 실행 중인 터미널 작업
 
 Core limit
@@ -36856,13 +37579,13 @@ Waiting for a password…
 Getting an address…
 주소를 받는 중…
 
-Couldn't connect
+Couldn’t connect
 연결할 수 없음
 
-The password wasn't accepted.
+The password wasn’t accepted.
 암호가 거부되었습니다.
 
-The network didn't answer.
+The network didn’t answer.
 네트워크가 응답하지 않았습니다.
 
 No address was given out.
@@ -36976,7 +37699,7 @@ Encoder
 Errors
 오류
 
-Every program's
+Every program’s
 모든 프로그램
 
 Every thermal sensor
@@ -37096,7 +37819,7 @@ Normally
 Not running
 실행 중 아님
 
-Nothing: it's asleep
+Nothing: it’s asleep
 없음(절전 중)
 
 Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
@@ -37141,7 +37864,7 @@ Render
 Reports a second
 초당 보고 수
 
-Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo’s udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
 마우스를 움직일 때 일부 보고가 누락됩니다. USB 자동 절전(Olo의 udev 규칙으로 방지)으로 수신기가 멈췄거나 2.4 GHz 연결에서 패킷이 손실될 수 있습니다. 수신기를 가까이 옮기세요.
 
 Resident
@@ -37171,7 +37894,7 @@ Tracker에서 프로그램 보기
 Show Programs in Tracker
 Tracker에서 프로그램 보기
 
-Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+Some touches wait for app_server: the pad’s reports are judged on the thread that draws, and it was busy
 터치패드 보고를 처리하는 app_server 그리기 스레드가 바빠 일부 터치가 지연되었습니다.
 
 Sooner
@@ -37195,7 +37918,7 @@ System time
 Temperatures
 온도
 
-The mouse's reports arrive as they should
+The mouse’s reports arrive as they should
 마우스 보고가 정상적으로 도착합니다
 
 The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
@@ -37300,22 +38023,22 @@ other: {n}개 프로세스
 GPU Clock
 GPU 클럭
 
-app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server hasn’t said yet, or this session has no displays of its own (a headless one).
 app_server가 아직 화면 정보를 보내지 않았거나 이 세션에 자체 화면이 없습니다.
 
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
 프레임이 누락될 때마다 app_server가 전체 및 단계별 그리기 시간, 수직 귀선 이후 표시 지연과 다른 지연 원인을 기록합니다. Logs에서 “frames”로 필터링하세요. app_server를 다시 시작할 때까지 기록합니다.
 
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 이 컴퓨터에서 명령을 학습한 작은 모델이 brush에 회색 제안을 표시할 수 있습니다. 입력한 내용, 폴더, 현재 셸의 이전 명령, 시간과 요일을 반영합니다. 환경설정 ▸ Terminal에서 켜세요.
 
 On, but olo-complete isn’t running: brush starts it as you next type in it.
 켜져 있습니다. 다음 입력 시 brush가 olo-complete를 시작합니다.
 
-TCP's bytes, each second
+TCP’s bytes, each second
 초당 TCP 바이트 수
 
-TCP's bytes, each second (other users' need full access)
+TCP’s bytes, each second (other users' need full access)
 초당 TCP 바이트 수(다른 사용자 정보는 전체 접근 권한 필요)
 
 Cool: a little ahead of the heat
@@ -37327,7 +38050,7 @@ Cooler: well ahead of the heat, and louder
 Coolest: at the first sign of work, the loudest
 가장 시원하게(부하가 생기면 즉시 냉각하며 가장 시끄러움)
 
-Auto: the firmware's own curve
+Auto: the firmware’s own curve
 자동(펌웨어의 팬 곡선)
 
 realtime
@@ -37483,7 +38206,7 @@ The Vault changed. Open the item again.
 This signing request expired.
 이 서명 요청이 만료되었습니다.
 
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 이미 응답했거나 취소된 서명 요청입니다.
 
 {n} signing requests
@@ -37827,6 +38550,15 @@ Some windows didn’t reach {}. They are on your desktop.
 
 The windows couldn’t be moved.
 창을 옮길 수 없습니다.
+
+There are no windows to move on this screen.
+이 화면에는 옮길 창이 없습니다.
+
+The selected workspace is no longer available.
+선택한 작업 공간을 더 이상 사용할 수 없습니다.
+
+The window server sent an unexpected reply.
+창 서버에서 예상치 못한 응답을 받았습니다.
 
 Account Details
 계정 세부 정보
@@ -38674,6 +39406,9 @@ Saved
 Not saved
 저장되지 않음
 
+“{}” isn’t a folder.
+“{}”은(는) 폴더가 아닙니다.
+
 There isn’t enough room on the disk for “{}”.
 디스크에 ‘{}’을(를) 저장할 공간이 부족합니다.
 
@@ -38758,43 +39493,43 @@ Cancel Shut Down
 {} isn’t answering.
 {}이(가) 응답하지 않습니다.
 
-Log out cancelled
+Log out canceled
 로그아웃이 취소됨
 
-Restart cancelled
+Restart canceled
 재시작이 취소됨
 
-Shut down cancelled
+Shut down canceled
 시스템 종료가 취소됨
 
 {} stopped before it answered.
 {}이(가) 응답하기 전에 종료되었습니다.
 
-Accent Colour
+Accent Color
 강조색
 
-Accent colour:
+Accent color:
 강조색:
 
-The project’s accent colour wasn’t changed: {}
+The project’s accent color wasn’t changed: {}
 프로젝트 강조색을 바꾸지 못했습니다: {}
 
-The accent colour of “{}” wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 “{}”의 강조색을 바꾸지 못했습니다: {}
 
 {} on {}, {}
 {}({}), {}
 
-{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what's sent to it.
+{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what’s sent to it.
 {}의 AirPlay는 이전 버전입니다. 표시되는 화면이 몇 초 늦고, 보내는 내용을 네트워크의 다른 사람이 볼 수도 있습니다.
 
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
 ‘{}’ 기기는 신뢰하는 네트워크에서만 사용하세요. 같은 네트워크의 다른 기기가 대신 응답해 재생하거나 표시하는 내용을 받을 수 있습니다.
 
-{} changed the accent colour of the project “{}” to {}
+{} changed the accent color of the project “{}” to {}
 {} 님이 “{}” 프로젝트의 강조색을 {}(으)로 바꿨습니다
 
-{} removed the accent colour of the project “{}”
+{} removed the accent color of the project “{}”
 {} 님이 “{}” 프로젝트의 강조색을 제거했습니다
 
 Rich Text (RTF)
@@ -38806,7 +39541,7 @@ fonts
 text sizes
 텍스트 크기
 
-colours
+colors
 색상
 
 underline
@@ -38980,7 +39715,7 @@ other: 편집한 동영상 {n}개를 원본 옆에 표시된 이름의 MP4로 �
 It closes once it’s sent.
 메시지가 전송되면 닫힙니다.
 
-It couldn't be disconnected.
+It couldn’t be disconnected.
 연결을 끊을 수 없습니다.
 
 {} · Recorder
@@ -39133,7 +39868,7 @@ Play sound on the other device
 The connected device didn’t ask for sound when it connected.
 연결된 기기가 연결할 때 소리를 요청하지 않았습니다.
 
-The connection couldn't be changed.
+The connection couldn’t be changed.
 연결을 변경할 수 없습니다.
 
 Share the clipboard’s text
@@ -39502,10 +40237,10 @@ The Trash on this host leads out of your home, so nothing is moved to it from he
 The Trash’s own folders can’t be changed from here.
 휴지통 자체의 폴더는 여기서 변경할 수 없습니다.
 
-The VPN couldn't be connected.
+The VPN couldn’t be connected.
 VPN에 연결할 수 없습니다.
 
-The VPN couldn't be removed.
+The VPN couldn’t be removed.
 VPN을 제거할 수 없습니다.
 
 The folder couldn’t be made: {}.
@@ -39520,7 +40255,7 @@ The host couldn’t read what was asked of it. Start the download again.
 The host’s list of the items to download is damaged, so nothing was downloaded.
 호스트가 보낸 다운로드 항목 목록이 손상되어 아무것도 다운로드하지 않았습니다.
 
-The hotspot couldn't be started.
+The hotspot couldn’t be started.
 핫스팟을 시작할 수 없습니다.
 
 The record of where “{}” came from is damaged.
@@ -39868,7 +40603,7 @@ Bright colors for bold text
 Cancel Update Review
 업데이트 검토 취소
 
-Cancelled before changing Rex.
+Canceled before changing Rex.
 Rex를 변경하기 전에 취소했습니다.
 
 Change Channel
@@ -40972,10 +41707,10 @@ Create an invitation, then compare the codes on both devices before you accept.
 Display P3 when available
 가능한 경우 Display P3 사용
 
-Forward selection cancelled.
+Forward selection canceled.
 포워딩 선택을 취소했습니다.
 
-Host selection cancelled.
+Host selection canceled.
 호스트 선택을 취소했습니다.
 
 Hosts ({}/{})
@@ -41062,7 +41797,7 @@ The managed service didn’t confirm the restart. Check its Server window.
 The proxy returned an incomplete HTTP response.
 프록시가 불완전한 HTTP 응답을 보냈습니다.
 
-The request was cancelled.
+The request was canceled.
 요청을 취소했습니다.
 
 The selected host is unavailable.
@@ -41728,7 +42463,7 @@ Place in Tab
 Place the prompt, then press Return in the terminal to send it.
 프롬프트를 넣은 후 터미널에서 Enter 키를 눌러 보내세요.
 
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 프롬프트 넣기를 취소했습니다.
 
 Prompt
@@ -41959,7 +42694,7 @@ Rex 여는 중…
 Opening app…
 앱 여는 중…
 
-Opening cancelled.
+Opening canceled.
 열기를 취소했습니다.
 
 Opening preview…
@@ -41992,7 +42727,7 @@ Resume Latest
 Review failed
 검토 실패
 
-Saving cancelled.
+Saving canceled.
 저장을 취소했습니다.
 
 Switch…
@@ -42133,7 +42868,7 @@ Open Split
 Open Split starts the agent on the right. You choose when to send the prompt.
 “패널 열기”를 선택하면 오른쪽에서 에이전트가 시작됩니다. 프롬프트는 원할 때 보내세요.
 
-Opening the agent was cancelled.
+Opening the agent was canceled.
 에이전트 열기를 취소했습니다.
 
 Opening {} on the right…
@@ -42217,7 +42952,7 @@ Copy Mode closed.
 Copy Pane Link
 패널 링크 복사
 
-Copy movement cancelled.
+Copy movement canceled.
 복사 모드에서 이동을 취소했습니다.
 
 Could not attach to the destination. {}
@@ -42532,7 +43267,7 @@ This window is already closing.
 Too many file transfers are in progress.
 동시에 전송 중인 파일이 너무 많습니다.
 
-Transfer cancelled.
+Transfer canceled.
 전송을 취소했습니다.
 
 Unknown program
@@ -42796,10 +43531,10 @@ No available viewer can open this selection.
 No file block was created.
 파일 블록이 생성되지 않았습니다.
 
-Opening the link was cancelled.
+Opening the link was canceled.
 링크 열기를 취소했습니다.
 
-Paste cancelled.
+Paste canceled.
 붙여넣기를 취소했습니다.
 
 Return to the shell prompt before changing folders.
@@ -43311,3 +44046,207 @@ Allow…
 
 Olo Passwords has no SSH keys to offer
 Olo Passwords에 제공할 SSH 키가 없습니다
+
+Adding {} to the rex group
+{} 계정을 rex 그룹에 추가하는 중
+
+Allowing {} to sign in
+{} 계정의 로그인 허용 중
+
+Apply the suggested settings
+권장 설정 적용
+
+Apply “{}”
+‘{}’ 적용
+
+Applying the suggested settings
+권장 설정 적용 중
+
+Applying “{}”
+‘{}’ 적용 중
+
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Olo는 GitHub 프로젝트에서 Brush를 다운로드하고 알려진 빌드와 대조한 다음 테스트를 마치고 계정에 지정합니다.
+
+Brush is then taken off.
+그다음 Brush를 제거합니다.
+
+Brush stays installed: {} still use it.
+{} 계정이 아직 Brush를 사용하므로 설치 상태를 유지합니다.
+
+Brush stays installed: {} still uses it.
+{} 계정이 아직 Brush를 사용하므로 설치 상태를 유지합니다.
+
+Connections already open aren’t touched.
+기존 연결은 유지됩니다.
+
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+다시 시작해도 설정이 모두 유지됩니다. 세부 설정에서 ‘되돌리기…’를 선택하면 이전 설정을 복원할 수 있습니다. 이미 더 높은 값은 낮추지 않습니다.
+
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+세부 설정에서 ‘되돌리기…’를 선택하면 새 계정의 셸과 Rex가 변경한 각 계정의 셸이 원래대로 돌아갑니다.
+
+It starts now, and whenever the machine starts.
+지금 서버를 시작하고 이후에도 컴퓨터를 켤 때마다 시작합니다.
+
+It stays stopped, even when the machine restarts, until you start it here.
+여기서 서버를 시작할 때까지 컴퓨터를 다시 시작해도 서버는 중지된 상태로 유지됩니다.
+
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+새 계정의 셸과 Rex가 변경한 각 계정의 셸이 원래대로 돌아갑니다.
+
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+Olo 파일을 제거합니다. Rex 서버는 다음에 시작할 때 원래 한도를 사용합니다. 지금은 다시 시작하지 않습니다.
+
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+Olo 파일을 제거합니다. 공유 Rex 서버는 다음에 시작할 때 원래 한도를 사용합니다. 지금은 다시 시작하지 않습니다.
+
+Olo’s file is taken away, and the host’s own settings again.
+Olo 파일을 제거하고 호스트의 원래 설정을 복원합니다.
+
+Olo’s files are taken away, and the host’s own settings again.
+Olo 파일을 제거하고 호스트의 원래 설정을 복원합니다.
+
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+이 호스트에서 내 Rex 서버만 변경되며 다른 계정은 그대로 유지됩니다. 새 한도는 다음에 시작할 때 적용됩니다. 세부 설정의 ‘되돌리기…’로 이전 한도를 복원할 수 있습니다. 다시 시작하면 모든 탭의 프로그램이 종료됩니다.
+
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+내 한도 파일만 제거하며 다른 계정은 그대로 유지됩니다. 내 Rex 서버는 다음에 시작할 때 원래 한도를 사용합니다. 실행 중인 서버를 다시 시작하지 않습니다.
+
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+이 호스트에서 {} 계정의 Rex 서버만 변경되며 다른 계정은 그대로 유지됩니다. 새 한도는 다음에 시작할 때 적용됩니다. 세부 설정의 ‘되돌리기…’로 이전 한도를 복원할 수 있습니다. 다시 시작하면 모든 탭의 프로그램이 종료됩니다.
+
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+{} 계정의 한도 파일만 제거하며 다른 계정은 그대로 유지됩니다. {} 계정의 Rex 서버는 다음에 시작할 때 원래 한도를 사용합니다. 실행 중인 서버를 다시 시작하지 않습니다.
+
+Open files and temporary files take effect from each program’s next sign-in or start.
+열린 파일과 임시 파일 설정은 각 프로그램이 다음에 로그인하거나 시작할 때 적용됩니다.
+
+Open sessions keep running.
+열려 있는 세션은 계속 실행됩니다.
+
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+각 프로그램이 다음에 로그인하거나 시작할 때 /var/tmp를 사용합니다. 컴퓨터를 다시 시작하면 /tmp는 비워지지만 /var/tmp는 그대로 유지됩니다.
+
+Programs use /tmp again, from their next sign-in or start.
+각 프로그램이 다음에 로그인하거나 시작할 때 다시 /tmp를 사용합니다.
+
+Put back “{}”
+‘{}’ 되돌리기
+
+Putting back “{}”
+‘{}’ 되돌리는 중
+
+Removing {}
+‘{}’ 제거 중
+
+Restart the login server
+로그인 서버 다시 시작
+
+Restart the shared server
+공유 서버 다시 시작
+
+Restarting the login server
+로그인 서버 다시 시작 중
+
+Restarting the shared server
+공유 서버 다시 시작 중
+
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Rex 서버를 다음에 시작할 때 새 한도가 적용됩니다. 다시 시작하면 모든 탭의 프로그램이 종료되므로 Olo가 자동으로 다시 시작하지 않습니다.
+
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+{}의 공유 Rex 서버를 다음에 시작할 때 새 한도가 적용됩니다. 다시 시작하면 모든 사용자의 모든 탭에서 프로그램이 종료되므로 Olo가 자동으로 다시 시작하지 않습니다.
+
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+Rex 서비스가 변경되었습니다. Olo가 현재 한도를 유지하면서 새 서비스에 맞춰 한도 파일을 다시 작성합니다. 변경 사항은 {}의 공유 Rex 서버를 다음에 시작할 때 적용됩니다. 다시 시작하면 모든 사용자의 모든 탭에서 프로그램이 종료됩니다. 준비가 되면 서버 창에서 직접 다시 시작하세요.
+
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex 서비스가 변경되었습니다. Olo가 현재 한도를 유지하면서 내 한도 파일을 다시 작성합니다. 이 호스트에서 내 Rex 서버만 변경되며 다른 계정은 그대로 유지됩니다. 다시 시작하면 모든 탭의 프로그램이 종료됩니다.
+
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Rex 서비스가 변경되었습니다. Olo가 현재 한도를 유지하면서 {} 계정의 한도 파일을 다시 작성합니다. 이 호스트에서 {} 계정의 Rex 서버만 변경되며 다른 계정은 그대로 유지됩니다. 다시 시작하면 모든 탭의 프로그램이 종료됩니다.
+
+Starting the login server
+로그인 서버 시작 중
+
+Starting the shared server
+공유 서버 시작 중
+
+Stopping the login server
+로그인 서버 중지 중
+
+Stopping the shared server
+공유 서버 중지 중
+
+Take {} out of the rex group
+rex 그룹에서 {} 계정 제거
+
+Taking {} out of the rex group
+rex 그룹에서 {} 계정을 제거하는 중
+
+The SSH server reads its settings again; open connections stay.
+SSH 서버가 설정을 다시 읽습니다. 기존 연결은 유지됩니다.
+
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+다시 시작해도 새 값이 유지됩니다. 세부 설정에서 ‘되돌리기…’를 선택하면 이전 값을 복원할 수 있습니다.
+
+The shared server’s limit file ({}) stays as it is.
+공유 서버의 한도 파일({})은 그대로 유지됩니다.
+
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+표에는 다음 시작 시 사용할 값이 표시됩니다. 실행 중인 서버는 아직 이전 한도를 사용합니다.
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+다음 로그인부터 {} 계정으로 공유 서버를 사용할 수 있습니다. 서버의 모든 터미널은 rex 계정으로 실행됩니다.
+
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+새 한도는 {}의 공유 Rex 서버를 다음에 시작할 때 적용됩니다. 다시 시작하면 모든 사용자의 모든 탭에서 프로그램이 종료됩니다. 준비가 되면 서버 창에서 직접 다시 시작하세요. 세부 설정의 ‘되돌리기…’로 이전 한도를 복원할 수 있습니다.
+
+Updating Rex
+Rex 업데이트 중
+
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+내 Rex 서버를 다음에 시작할 때 새 한도가 적용됩니다. 다시 시작하면 모든 탭의 프로그램이 종료되므로 Olo가 자동으로 다시 시작하지 않습니다.
+
+Your own Rex server keeps its limits.
+내 개인 Rex 서버는 기존 한도를 유지합니다.
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+다음 로그인부터 {} 계정으로 공유 서버를 사용할 수 없습니다. 열려 있는 세션은 종료할 때까지 계속 실행됩니다.
+
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+{} 계정의 Rex 서버를 다음에 시작할 때 새 한도가 적용됩니다. 다시 시작하면 모든 탭의 프로그램이 종료되므로 Olo가 자동으로 다시 시작하지 않습니다.
+
+{}’s own Rex server keeps its limits.
+{} 계정의 개인 Rex 서버는 기존 한도를 유지합니다.
+
+“{}” is removed from “accounts” and “defaults”.
+‘accounts’와 ‘defaults’에서 ‘{}’ 항목을 제거합니다.
+
+This account has an unanswered reset request. Confirm before discarding it.
+이 계정의 초기화 요청에 아직 답변이 없습니다. 요청을 삭제하기 전에 확인하세요.
+
+The reset request or account changed. Review the account and try again.
+초기화 요청이나 계정이 변경되었습니다. 계정을 확인한 후 다시 시도하세요.
+
+Sync one account at a time when several have unanswered reset requests.
+초기화 요청에 답변이 없는 계정이 여러 개라면 한 번에 하나씩 동기화하세요.
+
+Remove “{}” and discard its unanswered reset request?
+“{}” 계정을 제거하고 답변이 없는 초기화 요청을 삭제할까요?
+
+Replace the sign-in for “{}” and discard its unanswered reset request?
+“{}” 계정의 로그인 정보를 바꾸고 답변이 없는 초기화 요청을 삭제할까요?
+
+Token Manager can no longer check whether the provider used a reset credit.
+이제 Token Manager에서 제공업체가 초기화 크레딧을 사용했는지 확인할 수 없게 됩니다.
+
+Update Token Manager on the host before changing accounts.
+계정을 변경하기 전에 호스트의 Token Manager를 업데이트하세요.
+
+This transfer has ended or changed.
+이 전송이 끝났거나 내용이 변경되었습니다.
+
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
+Token Manager에서 이 동기화를 되돌리지 못했습니다. 어느 컴퓨터에 계정이 있는지 확인한 후 다시 시도하세요.

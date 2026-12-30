@@ -80,6 +80,7 @@ enum Request {
     Drain(stop::Event),
     Select(SelectionEvent),
     LoginFinished(Option<(Source, u64)>),
+    LoginReplied,
     Rollout,
     Rechoose(Box<Change>),
     Rolled(Result<()>),
@@ -479,7 +480,11 @@ fn serve(
                         engine.account_news(source.program, &olo_armada_proto::new_id(), AccountStep::LoginBlocked, words);
                         engine.account_view_changed();
                     }
-                } else if matches!(&roster, RosterState::Held(p) if p.change.settled())
+                }
+            }
+            Request::LoginReplied => {
+                if !frozen
+                    && matches!(&roster, RosterState::Held(p) if p.change.settled())
                     && let Some(tx) = notify.upgrade()
                 {
                     let _ = tx.send(Request::Select(SelectionEvent::Resume));
@@ -1450,6 +1455,12 @@ impl ArmadaEngine {
         if let Some(worker) = self.meter_for(cli) {
             let owner = roster.and_then(|r| Some((Source::from_roster(cli, &r).ok()?, r.generation)));
             let _ = worker.tx.send(Request::LoginFinished(owner));
+        }
+    }
+
+    pub(in crate::engine) fn login_replied(&self, cli: CliKind) {
+        if let Some(worker) = self.meter_for(cli) {
+            let _ = worker.tx.send(Request::LoginReplied);
         }
     }
 

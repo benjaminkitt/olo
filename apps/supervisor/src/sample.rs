@@ -35,11 +35,19 @@ pub struct Proc {
     pub ppid: i32,
     pub name: String,
     pub state: char,
+    pub threads: u32,
     /// When it started (clock ticks after boot): with the pid, which
     /// process this is (pids are used again).
     pub start: u64,
     pub runs: Arc<Runs>,
     pub sample: Sample,
+}
+
+impl Proc {
+    /// The leader can exit while other threads are still running.
+    pub fn zombie(&self) -> bool {
+        self.state == 'Z' && self.threads == 1
+    }
 }
 
 /// Terminal's visible shell runs under olo-termd. Its foreground process
@@ -181,20 +189,30 @@ pub fn processes(uid: u32, t: f64, looker: &mut Looker, only_under: Option<i32>)
     let Some(pid) = only_under else { return processes_in(root, uid, t, looker) };
     let mut all = HashSet::new();
     let mut pending = vec![pid];
+    let mut incomplete = false;
     while let Some(pid) = pending.pop() {
         if !all.insert(pid) {
             continue;
         }
         // Any thread can have started a child. Supervisor::look checks
         // the parents again in case a PID changed hands in the meantime.
-        let Ok(tasks) = std::fs::read_dir(root.join(pid.to_string()).join("task")) else { continue };
-        for task in tasks.flatten() {
-            if let Ok(children) = std::fs::read_to_string(task.path().join("children")) {
-                pending.extend(children.split_ascii_whitespace().filter_map(|s| s.parse::<i32>().ok()));
+        let tasks = match std::fs::read_dir(root.join(pid.to_string()).join("task")) {
+            Ok(tasks) => tasks,
+            Err(e) => {
+                incomplete |= e.kind() != std::io::ErrorKind::NotFound;
+                continue;
+            }
+        };
+        for task in tasks {
+            match task.and_then(|t| std::fs::read_to_string(t.path().join("children"))) {
+                Ok(children) => pending.extend(children.split_ascii_whitespace().filter_map(|s| s.parse::<i32>().ok())),
+                Err(e) => incomplete |= e.kind() != std::io::ErrorKind::NotFound,
             }
         }
     }
-    scan(root, uid, t, looker, all)
+    let mut look = scan(root, uid, t, looker, all);
+    look.cut_short |= incomplete;
+    look
 }
 
 /// A look's readers and what they have read.
@@ -234,8 +252,17 @@ impl Reading {
 /// and a busy machine's `/proc` reads can block: a test of this should not
 /// measure the machine — DEVLOOP-1).
 fn processes_in(root: &Path, uid: u32, t: f64, looker: &mut Looker) -> Look {
-    let Ok(dir) = std::fs::read_dir(root) else { return Look::default() };
-    let all: HashSet<i32> = dir.flatten().filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok()).collect();
+    // An incomplete directory listing cannot tell us which processes
+    // exited. Keep outstanding readers and findings until a complete scan.
+    let missing = || Look { cut_short: true, ..Default::default() };
+    let Ok(dir) = std::fs::read_dir(root) else { return missing() };
+    let mut all = HashSet::new();
+    for entry in dir {
+        let Ok(entry) = entry else { return missing() };
+        if let Some(pid) = entry.file_name().to_str().and_then(|name| name.parse().ok()) {
+            all.insert(pid);
+        }
+    }
     scan(root, uid, t, looker, all)
 }
 
@@ -272,7 +299,8 @@ fn scan(root: &Path, uid: u32, t: f64, looker: &mut Looker, all: HashSet<i32>) -
     let mut state = shared.state.lock().unwrap();
     while !state.finished && !cut_short {
         let now = state.time();
-        let over = now.duration_since(began) >= LOOK_MOST;
+        let elapsed = now.duration_since(began);
+        let over = elapsed >= LOOK_MOST;
         let wait = match state.now {
             Some((_, since, _)) => SLOW.saturating_sub(now.duration_since(since)),
             None => SLOW,
@@ -301,7 +329,16 @@ fn scan(root: &Path, uid: u32, t: f64, looker: &mut Looker, all: HashSet<i32>) -
             cut_short = true;
             continue;
         }
-        let wait = wait.max(std::time::Duration::from_millis(1));
+        let wait = wait.max(std::time::Duration::from_millis(1)).min(LOOK_MOST - elapsed);
+        #[cfg(test)]
+        if let Some((at, _, _)) = state.now
+            && let Some(clock) = &mut state.clock
+            && clock.blocked == Some(shared.pids[at])
+        {
+            // The fixture holds this read until the look returns.
+            clock.now += wait;
+            continue;
+        }
         #[cfg(test)]
         let wait = if state.clock.is_some() {
             guard.checked_duration_since(std::time::Instant::now()).expect("sampler hang guard waiting for the reader to finish or reach the blocked process")
@@ -355,12 +392,12 @@ fn reader(id: u32, root: &Path, uid: u32, t: f64, hz: f64, shared: &Shared, owne
                 && clock.stop_after == Some(at)
             {
                 clock.now += LOOK_MOST;
-                // A blocked read can start at the deadline.
-                // Otherwise the deadline falls between reads.
                 if clock.blocked != Some(shared.pids[at]) {
                     shared.changed.notify_one();
                     return;
                 }
+                // Start the blocked read with only one millisecond left.
+                clock.now -= std::time::Duration::from_millis(1);
             }
             state.next += 1;
             state.now = Some((at, state.time(), id));
@@ -369,9 +406,6 @@ fn reader(id: u32, root: &Path, uid: u32, t: f64, hz: f64, shared: &Shared, owne
                 && clock.blocked == Some(shared.pids[at])
             {
                 let _ = clock.events.send(tests::Pipe::Waiting);
-                if clock.stop_after != Some(at) {
-                    clock.now += SLOW;
-                }
                 shared.changed.notify_one();
             }
             at
@@ -466,6 +500,7 @@ fn read_one(root: &Path, pid: i32, uid: u32, t: f64, hz: f64, owners: &std::sync
         ppid: f.get(1)?.parse().ok()?,
         name,
         state,
+        threads: f.get(17)?.parse().ok()?,
         start,
         runs,
         sample: Sample { t, cpu, switches: field(status, "voluntary_ctxt_switches").and_then(|v| v.parse().ok()).unwrap_or(0), io, memory: kb(status, "RssAnon") + kb(status, "VmSwap") },
@@ -588,6 +623,18 @@ mod tests {
         assert_eq!(scan(3.0), [5, 10]);
         assert_eq!(scan(4.0), [20, 40]);
         assert_eq!(scan(5.0), [50, 5]);
+    }
+
+    #[test]
+    fn an_unreadable_process_directory_is_not_an_empty_scan() {
+        let dir = fixtures::scratch("olo-proc-unavailable-");
+        let root = dir.path().join("proc");
+        let (mut looker, _) = fixture(None);
+        std::fs::write(&root, b"").unwrap();
+        assert!(processes_in(&root, 1000, 1.0, &mut looker).partial());
+        std::fs::remove_file(&root).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        assert!(!processes_in(&root, 1000, 2.0, &mut looker).partial());
     }
 
     #[test]

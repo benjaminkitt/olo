@@ -9,6 +9,7 @@
 use olo_kit::{
     WindowOptions,
     lint::{Lint, assert_clean},
+    words::label_name,
 };
 use olo_protocol::{Mode, OutputInfo, PowerStatus, Settings};
 
@@ -217,8 +218,6 @@ fn an_empty_app_rules_table_can_highlight_both_settings_by_their_headings() {
     let (w, h) = panel.design();
     let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, settings, cx));
     click(&window, "Tab", "App Rules");
-    // The tab click can arrive while the fitted window still shows
-    // Layout's offscreen controls. Wait for the new page to settle.
     olo_kit::lint::settle(&window);
     for name in ["Always float", "Open on"] {
         let shown = olo_kit::words::tr(name);
@@ -258,7 +257,8 @@ fn the_pointer_menu_keeps_its_theme_while_appearance_reopens() {
     use std::{fs, sync::mpsc};
 
     let mut lint = Lint::new();
-    let icons = std::env::temp_dir().join(format!("olo-pointer-themes-{}", std::process::id()));
+    let scratch = test_dir::new("olo-pointer-themes-");
+    let icons = scratch.path().join("icons");
     fs::create_dir_all(icons.join("studio/cursors")).unwrap();
     fs::write(icons.join("studio/index.theme"), "[Icon Theme]\nName=Studio Pointer\n").unwrap();
     let folder = icons.clone();
@@ -275,7 +275,7 @@ fn the_pointer_menu_keeps_its_theme_while_appearance_reopens() {
         let settings = settings.clone();
         lint.tree_after(&options, move |cx| PanelView::new(panel, settings.clone(), cx), |_, _| {})
             .into_iter()
-            .find(|node| node.role == "ComboBox" && node.name.as_deref() == Some(olo_kit::tr!("Pointer:").trim_end_matches(':')))
+            .find(|node| node.role == "ComboBox" && node.name.as_deref() == Some(label_name(olo_kit::words::tr("Pointer:"))))
             .and_then(|node| node.value)
     };
     assert_eq!(pointer_shown().as_deref(), Some("Studio Pointer"));
@@ -288,7 +288,6 @@ fn the_pointer_menu_keeps_its_theme_while_appearance_reopens() {
     let during_refresh = pointer_shown();
     resume.send(()).unwrap();
     worker.join().unwrap();
-    fs::remove_dir_all(icons).unwrap();
     assert_eq!(during_refresh.as_deref(), Some("Studio Pointer"));
 }
 
@@ -344,7 +343,7 @@ fn ui_lint_security_controls_are_on_their_own_tabs() {
         for (tab, nodes) in lint.trees(&options, move |cx| PanelView::new(panel, Settings::default(), cx)) {
             for node in nodes {
                 if let Some(name) = node.name {
-                    locations.entry(name.trim_end_matches(':').to_owned()).or_default().push((panel, tab.clone().unwrap_or_default()));
+                    locations.entry(label_name(&name).to_owned()).or_default().push((panel, tab.clone().unwrap_or_default()));
                 }
             }
         }
@@ -397,7 +396,7 @@ fn ui_lint_never_pauses_the_saved_controls_only_on_a_supported_host() {
             continue;
         }
         let (_, nodes) = tree.iter().find(|(name, _)| name.as_deref() == Some("Screen Lock")).unwrap();
-        let enabled = |name: &str| nodes.iter().find(|n| n.name.as_deref().is_some_and(|s| s.trim_end_matches(':') == name)).map(|n| n.enabled);
+        let enabled = |name: &str| nodes.iter().find(|n| n.name.as_deref().is_some_and(|s| label_name(s) == name)).map(|n| n.enabled);
         assert_eq!(enabled("Never lock by itself"), Some(policy.is_some()));
         for name in ["Password lock", "Lock after the screen saver starts", "Lock when the displays turn off", "Lock when you walk away"] {
             assert_eq!(enabled(name), Some(policy != Some(true)), "{name}");
@@ -535,7 +534,15 @@ fn preferences_home_lists_every_panel_and_finds_settings_in_both_tabs() {
             assert_eq!(buttons.iter().filter(|s| **s == name).count(), 1, "{panel:?}: {buttons:?}");
         }
     }
-    for (query, panel) in [("hot corners", Panel::HotCorners), ("trackpad", Panel::Touchpad), ("mail model", Panel::Mail)] {
+    for (query, panel) in [
+        ("hot corners", Panel::HotCorners),
+        ("trackpad", Panel::Touchpad),
+        ("mail model", Panel::Mail),
+        ("desktop colour", Panel::Backgrounds),
+        ("everything else's brightness", Panel::Display),
+        ("everything else’s brightness", Panel::Display),
+        ("favour the front app", Panel::Power),
+    ] {
         let nodes = lint.tree_after(&options, crate::Launcher::new, move |v, cx| v.search.update(cx, |s, cx| s.choose(query, cx)));
         assert!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|name| name.contains(olo_kit::words::tr(panel.title())))), "{query}: {nodes:?}");
     }
@@ -1150,7 +1157,7 @@ fn ui_lint_display_colour() {
         }
         view
     });
-    assert_clean("Display's Colour tab", &found);
+    assert_clean("Display's Color tab", &found);
 }
 
 /// The selected values in Display use the catalog even when a reason or
@@ -1170,7 +1177,7 @@ fn ui_lint_display_automatic_choices_are_localized() {
             ("Farbstreifen", "Automatisch: Unbekannt (von Olo geschätzt)"),
             ("Text", "Automatisch: Graustufen mit Hinting"),
         ],
-        "en" => &[("Use as", "Extended desktop"), ("Technology", "Automatic: Mini-LED LCD (Olo's guess)"), ("Stripes", "Automatic: Unknown (Olo's guess)"), ("Text", "Automatic: Grey-scale, hinted")],
+        "en" => &[("Use as", "Extended desktop"), ("Technology", "Automatic: Mini-LED LCD (Olo’s guess)"), ("Stripes", "Automatic: Unknown (Olo’s guess)"), ("Text", "Automatic: Grayscale, hinted")],
         "ja" => &[("使用方法：", "拡張デスクトップ"), ("回転：", "標準")],
         "ru" => &[("Использовать как", "Расширенный рабочий стол"), ("Поворот", "Стандарт")],
         _ => return,
@@ -1380,7 +1387,7 @@ fn ui_lint_rex_host() {
             };
             let fields = nodes("settings");
             let grants = nodes("permissions");
-            let named = |node: &olo_kit::commands::UiNode, text: &'static str| node.name.as_deref().is_some_and(|s| s.trim_end_matches(':') == olo_kit::words::tr(text));
+            let named = |node: &olo_kit::commands::UiNode, text: &'static str| node.name.as_deref().is_some_and(|s| label_name(s) == olo_kit::words::tr(text));
             assert_eq!(fields.iter().find(|n| named(n, "Address") && n.role == "TextInput").map(|n| n.enabled), Some(remote), "{key}: {fields:?}");
             assert!(!fields.iter().any(|n| named(n, "Open links on this computer")));
             assert!(!grants.iter().any(|n| named(n, "Address")));
@@ -1719,7 +1726,7 @@ fn ui_lint_settings_index() {
                         (Panel::Performance, _) => "TextInput",
                         _ => "ComboBox",
                     };
-                    assert!(nodes.iter().any(|n| n.role == role && n.name.as_deref().unwrap_or("").trim_end_matches(':') == kind), "missing {kind} control");
+                    assert!(nodes.iter().any(|n| n.role == role && label_name(n.name.as_deref().unwrap_or("")) == kind), "missing {kind} control");
                 } else {
                     assert!(nodes.iter().any(|n| n.role == "Group" && n.name.as_deref() == group), "missing {group:?} thresholds");
                 }
@@ -1768,7 +1775,7 @@ fn ui_lint_settings_index() {
                 ROLES.contains(&n.role.as_str())
                     || panel == Panel::Windows && tab.as_deref() == Some("App Rules") && n.role == "ColumnHeader" && matches!(n.name.as_deref(), Some("Always float" | "Open on"))
             }) {
-                let name = n.name.as_deref().unwrap_or("").trim().trim_end_matches(':').trim().to_owned();
+                let name = label_name(n.name.as_deref().unwrap_or("").trim_start()).to_owned();
                 // (A list's rows are what's in it, not settings: a device's
                 // buttons, a made-up one's name.)
                 // (A row scrolled out of sight is under nothing: the kit
@@ -1938,6 +1945,5 @@ fn opening_language_leaves_other_programs_alone() {
     assert_eq!(fs::read_to_string(&path).unwrap(), "LANG=it_IT.UTF-8\nLANGUAGE=\"en_US:en\"\n");
 }
 
-#[cfg(target_os = "linux")]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;

@@ -67,13 +67,13 @@ fn check_saved(program: &Program, state: &Value) -> Result<()> {
 }
 
 fn compile(source: &str, assets: &Pictures, cancel: &AtomicBool) -> Result<Arc<Program>> {
-    ensure!(!cancel.load(Ordering::Acquire), "Opening the panel was cancelled.");
+    ensure!(!cancel.load(Ordering::Acquire), "Opening the panel was canceled.");
     ensure!(source.len() <= 128 << 10, "Keep the panel source within 128 KiB.");
     ensure!(!source.trim().is_empty() && files::split(source, files::APP).len() == 1, "Supply one OTalk file with an app and a view.");
     let end = Instant::now() + Duration::from_secs(3);
     let stopped = || cancel.load(Ordering::Acquire) || Instant::now() >= end;
     let result = Compiler::default().cancellable(Inputs { app: source, ..Inputs::default() }, stopped);
-    ensure!(!cancel.load(Ordering::Acquire), "Opening the panel was cancelled.");
+    ensure!(!cancel.load(Ordering::Acquire), "Opening the panel was canceled.");
     ensure!(Instant::now() < end, "The panel took too long to compile. Try a smaller view.");
     let program = result.map_err(|failure| {
         let Some(first) = failure.problems.first() else { return anyhow::anyhow!("The panel did not compile.") };

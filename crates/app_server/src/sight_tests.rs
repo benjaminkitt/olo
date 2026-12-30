@@ -154,6 +154,40 @@ struct Program {
 }
 
 #[test]
+fn a_menus_shadow_reaches_the_full_screen_next_door_without_taking_input() {
+    use crate::focus::PointerFocusTarget;
+    use smithay::{
+        backend::renderer::{Color32F, element::Element, pixman::PixmanRenderer},
+        utils::Point,
+        wayland::shell::xdg::XdgShellHandler,
+    };
+
+    isolated("input_handler::sight_tests::a_menus_shadow_reaches_the_full_screen_next_door_without_taking_input", || {
+        let mut rig = Rig::start();
+        let mut app = super::touch_input_tests::Window::on_panel(&mut rig, 0, false);
+        let full = rig.state.all_windows().into_iter().find(|w| w.app_id() == "olo.test.touch-0").unwrap();
+        rig.state.fullscreen_request(full.0.toplevel().unwrap().clone(), None);
+        app.follow_sizes(&mut rig);
+        let mut other = Program::open(&mut rig, "olo.test.beside", (WIDTH + 1, 80));
+        let window = other.window(&rig);
+        rig.request_ok(olo_protocol::Request::Activate { id: window.id() });
+        let _menu = other.open_menu(&mut rig, (0, 25));
+        rig.state.space.refresh();
+        let at = rig.state.space.element_location(&window).unwrap();
+        let menu = window.menu_rects(at)[0];
+        assert_eq!(menu.loc.x, WIDTH + 1);
+        assert_eq!(crate::shell::shown_fullscreen(&rig.state.space, &rig.panels[0]), Some(full.clone()));
+        let point = Point::from((WIDTH - 1, menu.loc.y + menu.size.h / 2));
+        let target = rig.state.surface_under((f64::from(point.x), f64::from(point.y)).into());
+        assert!(matches!(target, Some((PointerFocusTarget::WlSurface(s), _)) if full.wl_surface().as_deref() == Some(&s)));
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let (drawn, _) = crate::render::output_elements(&rig.panels[0], &rig.state.space, [], &mut renderer, None, Color32F::BLACK, false);
+        let over = drawn.iter().filter(|e| e.geometry(1.0.into()).contains(point)).count();
+        assert_eq!(over, 2, "the shadow and the full-screen window under it");
+    });
+}
+
+#[test]
 fn unmapping_the_window_of_a_focused_popup_lets_go_of_its_grab() {
     use crate::focus::{KeyboardFocusTarget, WaylandFocus};
     use smithay::{

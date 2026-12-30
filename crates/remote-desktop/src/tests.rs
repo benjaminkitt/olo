@@ -1595,11 +1595,18 @@ fn an_upgrade_waits_for_the_device_connected() {
         press_a(&mut stream).await;
         rig.seen("the device's key after the upgrade", pressed_a).await;
 
+        // A replacement service may have created its own marker by the
+        // time the old device disconnects.
+        let previous = rig.dir.path().join("previous");
+        std::fs::rename(&markers, &previous).unwrap();
+        std::fs::create_dir(&markers).unwrap();
+        std::fs::write(&marker, "").unwrap();
         rig.wake.send(Wake::Disconnect).unwrap();
         until_closed(stream).await;
         let exit = tokio::time::timeout(HANG_GUARD, rig.ended.take().unwrap()).await.expect("hit the hang guard waiting for the copy to start again as the new program");
         assert_eq!(exit.unwrap(), Exit::Upgrade);
-        assert!(!marker.exists(), "the marker outlived the old version");
+        assert!(!previous.join("Session").exists(), "the marker outlived the old version");
+        assert!(marker.exists(), "the new version lost its marker");
         // The new version, in the same process: a marker found under its
         // pid isn't its own. Through a link where the folder goes, nothing
         // is removed.
@@ -1639,6 +1646,29 @@ fn an_upgrade_waits_for_the_device_connected() {
         assert_eq!(exit.unwrap(), Exit::Upgrade);
         assert!(!marker.exists(), "the marker outlived the unit's old version");
     });
+}
+
+#[test]
+fn both_unit_commands_keep_the_literal_program_path() {
+    let dir = test_dir::new("remote-unit-");
+    let folder = dir.path().join("Olo $5 $$ ${HOME} 100% 東京");
+    std::fs::create_dir(&folder).unwrap();
+    let exe = folder.join(rd::PROGRAM);
+    let file = dir.path().join(rd::UNIT);
+    assert!(crate::service::write_unit_in(dir.path(), &exe).unwrap());
+    let unit = std::fs::read_to_string(&file).unwrap();
+    let commands: Vec<_> = unit.lines().filter(|line| line.starts_with("Exec")).collect();
+    let quoted = dir.path().join("Olo $5 $$ ${HOME} 100%% 東京").join(rd::PROGRAM);
+    assert_eq!(commands, [format!("ExecStart=\"{}\" --before-sign-in", quoted.display()), format!("ExecStopPost=\"{}\" --restore-sound", quoted.display())]);
+    assert!(!crate::service::write_unit_in(dir.path(), &exe).unwrap());
+
+    // systemd checks the decoded executable name, even inside quotes.
+    // Keep the last working unit when an upgrade moved to such a path.
+    for name in [r"Olo\tools", "Olo's", "Olo \"work\"", "Olo\ttools", "Olo\nbuild", "Olo\rbuild", "Olo\x01", "Olo\x7f"] {
+        let bad = dir.path().join(name).join(rd::PROGRAM);
+        assert!(crate::service::write_unit_in(dir.path(), &bad).is_err(), "installed an unusable unit for {name:?}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), unit);
+    }
 }
 
 /// An upgrade and a stop heard together while nothing is connected

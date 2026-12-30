@@ -38,7 +38,7 @@ pub fn ui(ui: &mut Ui) {
         let label = "Save new documents in:";
         let divider = crate::form::divider_for(&[label]);
         // Edit ▸ Undo names the control, as it does for every labelled one.
-        let step = format!("“{}”", tr(label).trim_end_matches(':').trim());
+        let step = format!("“{}”", olo_kit::words::label_name(tr(label)));
         let own_folder = folders.as_ref().map(|f| f.own.clone()).unwrap_or_default();
         let (picks, at) = (menu.clone(), chosen.clone().unwrap_or_else(|| own_folder.clone()));
         let field = menu.field("save-folder").label(label).divider(divider).enabled(ui.enabled() && !menu.waiting()).on_change(move |index: &usize, _| match picks.picked(*index) {
@@ -228,18 +228,49 @@ mod test_dir;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use olo_kit::{WindowOptions, lint};
+    use std::fs;
+
+    fn in_private_home(language: &str) -> bool {
+        let mut scratch = None;
+        lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(test_dir::new("saving-folder-")).path();
+            child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home).env("OLO_LANGUAGE", language).current_dir(home);
+            if let Some(package) = std::env::var_os("CARGO_MANIFEST_DIR") {
+                child.env("CARGO_MANIFEST_DIR", package);
+            }
+        })
+        .is_none()
+    }
+
+    #[test]
+    fn undo_names_the_save_folder_and_other_fields_without_their_colons() {
+        if !in_private_home("fr") {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        fs::create_dir("Documents").unwrap();
+        look_now(&std::env::current_dir().unwrap());
+        let undo = |panel: crate::Panel, field| {
+            crate::set_for_tests(crate::lint::fresh_prefs());
+            let (w, h) = panel.design();
+            let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| crate::PanelView::new(panel, Settings::default(), cx));
+            lint::settle(&window);
+            crate::lint::click(&window, "ComboBox", field);
+            assert!(lint::drawn(&window, |cx| olo_kit::menu::choose_shown(cx, "1")), "{field}");
+            window.close();
+            crate::prefs().history.undo_label()
+        };
+        for (lang, folder, mode) in [("fr", "Enregistrer les nouveaux documents dans", "Mode par défaut"), ("zh-Hans", "新文档保存到", "默认模式")] {
+            olo_kit::words::set(lang);
+            let labels = [undo(crate::Panel::StyledEdit, folder), undo(crate::Panel::Windows, mode)];
+            assert_eq!(labels, [folder, mode].map(|name| olo_kit::tr!("Undo {}", format!("“{name}”"))));
+        }
+    }
 
     #[test]
     fn saving_follows_the_chosen_folder_while_the_pane_is_open() {
-        use olo_kit::{WindowOptions, lint};
-        use std::fs;
-
-        let mut scratch = None;
-        let ran = lint::own_program_with(std::thread::current().name().unwrap(), |child| {
-            let home = scratch.insert(test_dir::new("saving-folder-")).path();
-            child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home).current_dir(home);
-        });
-        if ran.is_some() {
+        if !in_private_home("en") {
             return;
         }
         let _lint = lint::Lint::new();

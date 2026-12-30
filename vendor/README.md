@@ -489,11 +489,16 @@ and carries its licence:
   late, lost or can't be waited for (`WaitStatus`), and `wait_for` is
   true only for work that is done. `device_lost` says that the program is
   to start anew. A window's failed idle wait sets it as well, so it never
-  proves that the GPU is past anything. `hold_queue`, `release_queue`,
-  `refuse_memory` and `surface_of_no_window` are for tests: they make the
-  GPU late, have it refuse memory, and give a window's renderer a surface
-  without a window. Check with `jato dev test -p olo-interface --lib
-  blade_renderer -- --ignored`.
+  proves that the GPU is past anything. Interface enables Blade's
+  `test-support` feature as a development dependency. Its Vulkan tests
+  hold and release the queue, simulate allocation and binding failures,
+  and give the renderer a surface without a window. Ordinary builds
+  omit those controls. On a private software Vulkan device, run
+  `jato dev test -p olo-interface --lib platform::blade:: -- --ignored`.
+  On GLES, dropping the last copy of a `SyncPoint` queues the fence
+  for deletion when the submitting context is next current. WebGL
+  also deletes outstanding fences when the context wrapper goes away,
+  since the page can keep its canvas alive.
 - **blade-util 0.3.0** (MIT, same authors): its buffer belt (per-frame
   GPU buffers): chunks are made a power of two in size, so a frame that
   grows reuses them rather than making a new one every frame (none is

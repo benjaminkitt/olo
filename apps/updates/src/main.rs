@@ -443,7 +443,7 @@ impl OsUpdates {
     /// Restart the computer (what waits for the next start is done then).
     pub fn restart(&mut self, cx: &mut Cx<Self>) {
         if !(dnf::real() && arch::real() && olo_system::env::at_the_computer()) {
-            self.say("This isn't the session at the computer, so the computer isn't restarted.", true);
+            self.say("This isn’t the session at the computer, so the computer isn’t restarted.", true);
             cx.invalidate();
             return;
         }

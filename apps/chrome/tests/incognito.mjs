@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 
 const worker = readFileSync(new URL("../extension/background.js", import.meta.url), "utf8");
+const treeScript = readFileSync(new URL("../extension/tree.js", import.meta.url), "utf8");
 const slackRelay = readFileSync(new URL("../extension/slack.js", import.meta.url), "utf8");
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const copy = (value) => JSON.parse(JSON.stringify(value));
@@ -95,7 +96,11 @@ async function browser() {
       },
     },
   };
-  const scope = { chrome, URL, console, crypto: { randomUUID }, setTimeout() {}, clearTimeout() {}, setInterval() { return 1; }, clearInterval() {} };
+  const scope = { chrome, URL, TextEncoder, console, crypto: { randomUUID }, setTimeout() {}, clearTimeout() {}, setInterval() { return 1; }, clearInterval() {} };
+  scope.importScripts = (file) => {
+    assert.equal(file, "tree.js");
+    runInNewContext(treeScript, scope, { filename: file, timeout: 1000 });
+  };
   runInNewContext(worker, scope, { filename: "background.js", timeout: 1000 });
   await settle();
   const ticketedPicks = messages.some((m) => m.can?.includes("pick_ticket"));
@@ -137,6 +142,191 @@ test("native window listings omit private windows and tree reads", async () => {
   assert.deepEqual(tree[0].nodes.filter((n) => n.role === "Tab").map((n) => n.value), [b.regular.url, "https://other.example/"]);
   assert.deepEqual(b.pageReads, [b.regular.id]);
   assert.deepEqual(b.messages.find((m) => m.windows_info === 2).windows.map((w) => w.title), ["Regular", "Minimized"]);
+});
+
+async function treeReply(b, inject) {
+  b.chrome.scripting.executeScript = async ({ target }) => inject(target);
+  const tree = b.messages.length + 1;
+  await b.native.emit({ tree });
+  await settle();
+  return b.messages.find((m) => m.tree === tree);
+}
+
+function row(id, name, y, more = {}) {
+  return { id, name, role: "Link", x: 0, y, width: 60, height: 20, enabled: true, clickable: true, ...more };
+}
+
+test("a denied frame leaves the active document readable and never redirects the read", async () => {
+  const b = await browser();
+  const targets = [];
+  const reply = await treeReply(b, (target) => {
+    targets.push(copy(target));
+    if (target.allFrames) throw new Error("a subframe went away");
+    return [{ frameId: 0, result: { height: 480, width: 800, nodes: [row(1, "Search", 12)] } }];
+  });
+  const nodes = reply.windows[0].nodes;
+  assert.equal(nodes.find((n) => n.role === "Document").height, 480);
+  assert.equal(nodes.find((n) => n.name === "Search").y, 132);
+  assert.deepEqual(targets, [{ tabId: 11, allFrames: true }, { tabId: 11 }]);
+
+  const changed = await treeReply(b, () => {
+    b.regular.url = "chrome://settings/";
+    throw new Error("tab navigated");
+  });
+  assert.equal(changed.windows[0].nodes.find((n) => n.role === "Document").height, 0);
+  assert.ok(!changed.windows[0].nodes.some((n) => n.name === "Search"));
+});
+
+test("failed and clipped frames keep their siblings and stay below Chrome's toolbar", async () => {
+  const b = await browser();
+  b.chrome.tabs.getZoom = async () => 1.25;
+  const frame = (id, token, y) => row(id, token, y, {
+    role: "Iframe", frame: token, inner: { x: 0, y, width: 60, height: 20 },
+  });
+  const reply = await treeReply(b, () => [
+    { frameId: 0, result: { height: 400, width: 640, nodes: [
+      row(1, "Above", -25), row(2, "Part", -8), frame(3, "broken", 48), frame(4, "working", -10), row(5, "Next", 120),
+    ] } },
+    { frameId: 1, result: { frame: "broken" } },
+    { frameId: 2, result: { frame: "working", nodes: [row(1, "Nested", 2)] } },
+  ]);
+  const nodes = reply.windows[0].nodes;
+  const named = (name) => nodes.find((n) => n.name === name);
+  assert.equal(named("Next")?.y, 250);
+  assert.equal(named("Above").offscreen, true);
+  assert.ok(named("Above").height > 0, "still searchable for scrolling");
+  assert.deepEqual([named("Part").y, named("Part").height], [100, 15]);
+  assert.deepEqual([named("Nested").y, named("Nested").height], [100, 12.5]);
+  assert.equal(named("Nested").parent, named("working").id);
+});
+
+function pageWith(children) {
+  const document = { elementFromPoint: () => null };
+  const element = (localName, innerText, attrs = {}) => ({
+    localName, innerText, baseURI: "https://page.example/guide/", children: [], childNodes: [],
+    getAttribute: (key) => attrs[key] ?? null, hasAttribute: (key) => Object.hasOwn(attrs, key), getRootNode: () => document,
+    getBoundingClientRect: () => ({ left: 1, top: 2, width: 80, height: 12 }),
+  });
+  document.body = element("body", "");
+  document.body.children = children(element);
+  const window = {};
+  window.top = window;
+  return runInNewContext(treeScript, {
+    window, document, URL, location: { href: "https://page.example/" }, innerWidth: 600, innerHeight: 300,
+    getComputedStyle: () => ({ display: "block" }),
+  }, { timeout: 1000 });
+}
+
+test("the page walker resolves safe links and keeps reading past an unusable element", async () => {
+  const page = await pageWith((element) => [
+    element("a", "Topic", { href: "a%23b#one" }),
+    { getBoundingClientRect() { throw new Error("detached element"); } },
+    element("a", "Topic", { href: "/else?q=two" }),
+    element("a", "Private", { href: "https://user:pass@page.example/" }),
+    element("a", "Internal", { href: "chrome://settings/" }),
+    element("a", "Handler", { href: "javascript:void(0)" }),
+    element("a", "Huge", { href: "https://page.example/" + "x".repeat(4096) }),
+  ]);
+  assert.deepEqual(copy(page.nodes).map((n) => n.value), [
+    "https://page.example/guide/a%23b#one", "https://page.example/else?q=two", undefined, undefined, undefined, undefined,
+  ]);
+});
+
+test("a control's ARIA role cannot unmask a password or hidden input", async () => {
+  const page = await pageWith((element) => ["password", "hidden"].map((type) => ({
+    ...element("input", "", { role: "textbox", onclick: "" }), type, value: "synthetic-only",
+  })));
+  assert.deepEqual(copy(page.nodes).map(({ role, value }) => [role, value]), [["PasswordInput", "••••••••"]]);
+  assert.ok(!JSON.stringify(page).includes("synthetic-only"));
+});
+
+test("a page of long links fits the native host and keeps ordinary link names", async () => {
+  const b = await browser();
+  const value = "https://page.example/" + "x".repeat(1100);
+  const page = await pageWith((element) => Array.from({ length: 1100 }, (_, i) => ({
+    ...element("a", "Résumé " + i, { href: value }),
+    getBoundingClientRect: () => ({ left: 0, top: (i - 1099) * 24, width: 80, height: 18 }),
+  })));
+  const reply = await treeReply(b, () => [{ frameId: 0, result: page }]);
+  assert.ok(Buffer.byteLength(JSON.stringify(reply)) <= 1 << 20, "host closes its pipe above 1 MiB");
+  const posted = reply.windows[0].nodes.filter((n) => n.role === "Link");
+  assert.equal(posted.length, 1100);
+  assert.equal(posted.at(-1).value, value, "the link in view keeps its address");
+  assert.ok(posted.every((n) => n.value === undefined || n.value === value), "never send a shortened destination");
+  assert.ok(posted.some((n) => n.offscreen && !n.value));
+  const next = await treeReply(b, () => [{ frameId: 0, result: { ...page, nodes: [page.nodes.at(-1)] } }]);
+  assert.equal(next.windows[0].nodes.at(-1).value, value);
+});
+
+test("a focus-only reply follows the active iframe and shadow root without scanning the page", async () => {
+  const b = await browser();
+  b.windows[0].focused = true;
+  b.windows[1].focused = false;
+  b.chrome.tabs.getZoom = async () => 1.25;
+  const requests = [];
+  let visited = 0, restricted = false, hidden = false, shadowed = false;
+  b.chrome.scripting.executeScript = async ({ target, files, func, args }) => {
+    requests.push(target.tabId);
+    let token;
+    const read = async (localName, x, y) => {
+      const main = localName === "iframe";
+      const document = { hasFocus: () => true, elementFromPoint: () => null };
+      const window = { __oloFrame: token };
+      window.top = main ? window : {};
+      const element = {
+        localName, getRootNode: () => document, childNodes: [], children: [],
+        getBoundingClientRect: () => ({ left: x, top: y, width: 120, height: 32 }),
+        getAttribute: (key) => key === "aria-label" ? (main ? "Sign in" : "Password") : key === "role" ? "textbox" : null,
+        hasAttribute: () => false,
+      };
+      if (main) {
+        document.activeElement = element;
+        element.contentWindow = { postMessage: (message) => { token = message.__oloFrame; } };
+      } else {
+        element.type = "password";
+        element.value = "synthetic-only";
+        if (hidden) element.parentElement = { getAttribute: (key) => key === "aria-hidden" ? "true" : null };
+        // A named form control can shadow the form's parentElement.
+        if (shadowed) element.parentElement = { getAttribute: () => null, parentElement: element };
+        document.activeElement = { shadowRoot: { activeElement: element } };
+      }
+      document.body = { getBoundingClientRect() { visited++; throw new Error("ordinary page walk"); } };
+      // Chrome serializes the injection into a fresh isolated world.
+      const src = files ? treeScript : "(" + func.toString() + ")(...args)";
+      return runInNewContext(src, {
+        document, window, args, URL, location: { href: b.regular.url }, innerWidth: 640, innerHeight: 400,
+        getComputedStyle: () => ({ display: "block" }),
+      }, { timeout: 1000 });
+    };
+    const top = await read("iframe", 40, 20);
+    const frames = [{ frameId: 0, result: top }];
+    if (!restricted) frames.push({ frameId: 2, result: await read("input", 8, 4) });
+    return frames;
+  };
+  async function focus(id) {
+    await b.native.emit({ tree: id, focus_only: true });
+    await settle();
+    const windows = b.messages.find((m) => m.tree === id).windows;
+    assert.deepEqual(windows.map((w) => w.title), ["Regular"]);
+    assert.ok(!JSON.stringify(windows).includes("synthetic-only"));
+    return windows[0].nodes.filter((n) => !["Window", "Tab", "Document"].includes(n.role));
+  }
+  const nodes = await focus(81);
+  assert.equal(visited, 0, "no page walk");
+  assert.equal(nodes.length, 1);
+  const field = nodes[0];
+  assert.deepEqual([field.role, field.name, field.value, field.focused], ["PasswordInput", "Password", "••••••••", true]);
+  assert.deepEqual([field.x, field.y, field.width, field.height], [60, 130, 140, 35]);
+  hidden = true;
+  assert.deepEqual(await focus(82), [], "an ancestor can hide a field");
+  hidden = false;
+  shadowed = true;
+  assert.deepEqual(await focus(83), [], "an invalid chain of ancestors has no verified control");
+  restricted = true;
+  assert.deepEqual(await focus(84), [], "no focused control behind an inaccessible frame");
+  b.windows[0].focused = false;
+  assert.deepEqual(await focus(85), []);
+  assert.deepEqual(requests, [11, 11, 11, 11], "no private or background page read");
 });
 
 test("native open and tree commands stay in regular windows", async () => {

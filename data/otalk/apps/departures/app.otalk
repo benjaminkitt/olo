@@ -15,7 +15,7 @@ app Departures {
                     hint: "Station, time or train", change: t => query = t)
             }
             DataTable(["Time", "To", "Status", "Track", "Train", "Via", "Arrives", "Cars"],
-                schedule, query: query, name: "Departures", id: "board",
+                schedule, query: if query.trim().lower == "cancelled" { "Canceled" } else { query }, name: "Departures", id: "board",
                 empty: "No matching trains", unsortable: [2],
                 states: service, state_column: 2, primary_column: 0)
         }
@@ -73,7 +73,7 @@ fn value(slot: Int, column: Int, status: ItemState) -> Text for line departures.
         0 => departure(slot)
         1 => station(slot)
         2 => match status {
-            .error => "Cancelled"
+            .error => "Canceled"
             .warning => "+5 min"
             _ => if slot == 0 { "Boarding" } else { "On time" }
         }

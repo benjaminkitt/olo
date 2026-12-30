@@ -157,7 +157,7 @@ def exercise(session, title, target, intent, sample, block, prompt, terminal, *,
 
         picker(choose, "Cancel")
         studio()
-        check(not documents(files), "Cancelling the selection started Viewer.")
+        check(not documents(files), "Canceling the selection started Viewer.")
         picker(choose, "Quick Look")
 
         # Never call front() or activate a document before observing focus.

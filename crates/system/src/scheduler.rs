@@ -40,7 +40,7 @@ impl Choice {
 
     pub fn label(self) -> &'static str {
         match self {
-            Choice::Kernel => "The kernel's own (recommended)",
+            Choice::Kernel => "The kernel’s own (recommended)",
             Choice::Lavd => "LAVD",
         }
     }
@@ -48,10 +48,10 @@ impl Choice {
     pub fn about(self) -> &'static str {
         match self {
             Choice::Kernel => {
-                "Linux's scheduler as it comes (EEVDF): fair to every program, whatever it's doing. Olo's own threads someone waits on are realtime, above every program under either scheduler, and under builds and other heavy work the desktop stays quickest with this one."
+                "Linux’s scheduler as it comes (EEVDF): fair to every program, whatever it’s doing. Olo’s own threads someone waits on are realtime, above every program under either scheduler, and under builds and other heavy work the desktop stays quickest with this one."
             }
             Choice::Lavd => {
-                "scx_lavd, made for a computer someone is sitting at: what it judges is being waited for runs first, with builds and other long work around it. It gives a program's priority little weight, and under heavy work the window server waited for the processor three times as long as with the kernel's own. It is loaded over the kernel's own, which takes over again by itself if LAVD ever stops."
+                "scx_lavd, made for a computer someone is sitting at: what it judges is being waited for runs first, with builds and other long work around it. It gives a program’s priority little weight, and under heavy work the window server waited for the processor three times as long as with the kernel’s own. It is loaded over the kernel’s own, which takes over again by itself if LAVD ever stops."
             }
         }
     }
@@ -156,8 +156,8 @@ impl State {
             (Some(ops), _) if lavd_version(ops).is_some() => format!("Now: {} is scheduling.", lavd_version(ops).unwrap_or_default()),
             (Some(ops), Choice::Kernel) => format!("Now: another scheduler is loaded ({ops}), not by Olo."),
             (Some(ops), Choice::Lavd) => format!("Now: another scheduler is loaded ({ops}) where LAVD would be."),
-            (None, Choice::Kernel) => "Now: the kernel's own is scheduling.".to_owned(),
-            (None, Choice::Lavd) => "LAVD is chosen, but the kernel's own is scheduling now: LAVD stopped, or the kernel put it out (Logs says why, under olo-scheduler).".to_owned(),
+            (None, Choice::Kernel) => "Now: the kernel’s own is scheduling.".to_owned(),
+            (None, Choice::Lavd) => "LAVD is chosen, but the kernel’s own is scheduling now: LAVD stopped, or the kernel put it out (Logs says why, under olo-scheduler).".to_owned(),
         }
     }
 }
@@ -181,7 +181,7 @@ mod tests {
         put(p.sched_ext().join("state"), "disabled\n");
         let s = look(&p).unwrap();
         assert_eq!((s.chosen, s.installed, s.loaded.clone()), (Choice::Kernel, false, None));
-        assert_eq!(s.now(), "Now: the kernel's own is scheduling.");
+        assert_eq!(s.now(), "Now: the kernel’s own is scheduling.");
         // Someone else's, loaded by hand.
         put(p.sched_ext().join("state"), "enabled\n");
         put(p.sched_ext().join("root/ops"), "rusty_1.0.9\n");
@@ -196,7 +196,7 @@ mod tests {
         assert_eq!(s.now(), "Now: LAVD 1.1.4 is scheduling.");
         // Put out by the kernel.
         put(p.sched_ext().join("state"), "disabled\n");
-        assert!(look(&p).unwrap().now().starts_with("LAVD is chosen, but the kernel's own is scheduling now"));
+        assert!(look(&p).unwrap().now().starts_with("LAVD is chosen, but the kernel’s own is scheduling now"));
         // Its link without its program chooses nothing.
         std::fs::remove_file(p.program()).unwrap();
         assert_eq!(look(&p).unwrap().chosen, Choice::Kernel);

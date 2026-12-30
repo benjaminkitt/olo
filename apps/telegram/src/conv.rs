@@ -178,8 +178,8 @@ pub struct Conv {
     pub revealed: HashSet<MsgId>,
     pub typing_sent: f64,
     pub focus_field: bool,
-    /// What's under the pointer: a message and what clicking it does.
-    pub hover: Option<(MsgId, Option<Hit>)>,
+    /// The pointer in the scrolling content, including after a wheel turn.
+    pointer: Option<Point<Pixels>>,
     /// The messages as last painted, for the pointer.
     painted: Rc<RefCell<Vec<Painted>>>,
 }
@@ -271,7 +271,7 @@ impl Conv {
             revealed: HashSet::new(),
             typing_sent: 0.0,
             focus_field: true,
-            hover: None,
+            pointer: None,
             painted: Rc::default(),
         }
     }
@@ -617,19 +617,21 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
                 let (Some(msg), Some((_, laid))) = (found, conv.layouts.laid.get(&key)) else { continue };
                 let laid = laid.clone();
                 let mut picture = match &msg.media {
-                    Some(md) if md.visual() && msg.pending.is_none() => pics.get(&Pic::Thumb(msg.chat, msg.id), backend),
+                    Some(md) if md.visual() && msg.pending.is_none() => pics.get(&Pic::Thumb(msg.chat, msg.id, msg.attachment), backend),
                     _ => None,
                 };
                 // An animated sticker: its frame at its device size, once
                 // its file is here (its thumbnail till then).
                 if let (Some(Media::Sticker { animated: true, .. }), Some(r), None) = (&msg.media, laid.media, &msg.pending) {
-                    let key = (msg.chat, msg.id);
-                    let file = Pic::File(msg.chat, msg.id);
+                    let key = (msg.chat, msg.id, msg.attachment);
+                    let file = Pic::File(msg.chat, msg.id, msg.attachment);
                     if pics.file(&file).is_none() {
                         pics.fetch_file(file.clone(), backend);
                     }
                     let size = (((r.w * scale).round() as u16).max(1), ((r.h * scale).round() as u16).max(1));
-                    let hovered = conv.hover.as_ref().is_some_and(|h| h.0 == msg.id);
+                    // A long scroll can expose a sticker outside the previous drawing.
+                    let origin = point(px(MARGIN), px(lift + it.y));
+                    let hovered = conv.pointer.is_some_and(|q| bubble::contains(origin, msg, &laid, q) || bubble::hit_at(origin, msg, &laid, q).is_some());
                     if let Some(frame) = stickers.shown(key, pics.file(&file), size, hovered, now) {
                         picture = Some(frame);
                     }
@@ -644,7 +646,7 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
                     y: it.y,
                     picture,
                     sender_pic,
-                    progress: pics.progress.get(&Pic::File(msg.chat, msg.id)).copied(),
+                    progress: pics.progress.get(&Pic::File(msg.chat, msg.id, msg.attachment)).copied(),
                     read: msg.out && msg.id <= chat.read_outbox,
                     playing,
                     selected: flashing.is_some_and(|f| f.0 == msg.id),
@@ -728,15 +730,13 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
                     if laid.shape == bubble::Shape::Bubble && laid.avatar {
                         olo_kit::review::own_grid(gr, Bounds { origin: point(o.x, o.y + px(laid.bubble.bottom() - bubble::AVATAR)), size: size(px(bubble::AVATAR), px(bubble::AVATAR)) });
                     }
-                    // Compute local hit bounds once for fast rejection; advertise
-                    // the visible message body (`bubble::item_bounds`) to agents
-                    // so `bounds.center()` always hits even on narrow stickers,
-                    // large emoji, or short bubbles with wide reaction rows.
                     let local_o = point(px(MARGIN), px(lift + *y));
                     let local_whole = message_bounds(local_o, laid);
-                    let who = if m.out { "You".to_owned() } else { m.from.as_ref().map_or_else(String::new, |f| f.name.clone()) };
-                    let said = if who.is_empty() { m.summary() } else { format!("{who}: {}", m.summary()) };
-                    crate::seen(gr, olo_kit::agent::Node { role: "ListItem", name: Some(said.into()), bounds: bubble::item_bounds(o, m, laid), enabled: true, clickable: true, ..Default::default() });
+                    if let Some(bounds) = bubble::item_bounds(o, m, laid, gr.content_mask().bounds) {
+                        let who = if m.out { "You".to_owned() } else { m.from.as_ref().map_or_else(String::new, |f| f.name.clone()) };
+                        let said = if who.is_empty() { m.summary() } else { format!("{who}: {}", m.summary()) };
+                        olo_kit::agent::record(gr, olo_kit::agent::Node { role: "ListItem", name: Some(said.into()), bounds, enabled: true, clickable: true, ..Default::default() });
+                    }
                     // Where the pointer's moves matter: across each painted hit
                     // sub-rect edge (without duplicating rects already added by
                     // `hit_rects` below) so animated stickers stop the moment
@@ -754,6 +754,7 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
     .w_full()
     .h(px(content.max(view_h)));
     let (t_move, t_click, t_menu, t_out) = (me.clone(), me.clone(), me.clone(), me.clone());
+    let conv = tg.conv.as_ref().expect("a conversation");
     let scroller = div()
         .id("conv-messages")
         .w_full()
@@ -762,16 +763,28 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
         // (Heard only across the edges the drawing notes: messages', and
         // those of what a click acts on, where the pointer's a hand.)
         .moves_matter_at_edges()
+        .on_scroll_of(
+            &conv.scroll,
+            cx.listener(|tg: &mut Tg, _: &Point<Pixels>, cx| {
+                if let Some(c) = tg.conv.as_mut()
+                    && c.pointer.is_some()
+                {
+                    c.pointer = Some(cx.mouse_position() - cx.listener_bounds().origin);
+                }
+                cx.invalidate();
+            }),
+        )
         .on_mouse_move(move |e: &MouseMoveEvent, cx| {
             let local = e.position - cx.listener_bounds().origin;
             t_move.update(cx, move |tg, cx| {
                 let Some(c) = tg.conv.as_mut() else { return };
+                let was = c.pointer.and_then(|q| c.hit_at(q));
                 let now = c.hit_at(local);
                 // (Onto an animated sticker or off one: it plays or stops.)
                 let sticker = |h: &Option<(MsgId, Option<Hit>)>| h.as_ref().is_some_and(|h| tg.stickers.is_shown((c.chat, h.0)));
-                let moved = now.as_ref().map(|h| h.0) != c.hover.as_ref().map(|h| h.0);
-                let redraw = moved && (sticker(&now) || sticker(&c.hover));
-                c.hover = now;
+                let moved = now.as_ref().map(|h| h.0) != was.as_ref().map(|h| h.0);
+                let redraw = moved && (sticker(&now) || sticker(&was));
+                c.pointer = Some(local);
                 if redraw {
                     cx.invalidate();
                 }
@@ -781,7 +794,7 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
             if !*on {
                 t_out.update(cx, move |tg, cx| {
                     let Some(c) = tg.conv.as_mut() else { return };
-                    let was = c.hover.take();
+                    let was = c.pointer.take().and_then(|q| c.hit_at(q));
                     if was.is_some_and(|h| tg.stickers.is_shown((c.chat, h.0))) {
                         cx.invalidate();
                     }
@@ -819,11 +832,13 @@ pub fn render(tg: &mut Tg, rect: Bounds<Pixels>, cx: &mut Cx<Tg>) -> Element {
                 });
             });
         });
-    let conv = tg.conv.as_ref().expect("a conversation");
-    let list_el =
-        div().absolute().left(list.origin.x).top(list.origin.y).w(list.size.width).h(list.size.height).child(
-            ScrollView::new(&conv.scroll).border(false).background(rgba(look.ground)).auto_hide(true).on_scroll(cx.listener(|_: &mut Tg, _: &Point<Pixels>, cx| cx.invalidate())).child(scroller),
-        );
+    let list_el = div()
+        .absolute()
+        .left(list.origin.x)
+        .top(list.origin.y)
+        .w(list.size.width)
+        .h(list.size.height)
+        .child(ScrollView::new(&conv.scroll).border(false).background(rgba(look.ground)).auto_hide(true).child(scroller));
     let mut overlay: Vec<Element> = Vec::new();
     if !loaded || empty {
         let (text, dim) = (if !loaded { "Loading messages…" } else { "No messages here yet." }, look.dim);

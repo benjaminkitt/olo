@@ -124,7 +124,10 @@ fn speed(dir: &Path, cpu: usize) -> (u64, u64) {
 /// (ties: the highest numbered), never one with CPU 0; None with fewer
 /// than [`FEWEST`] online. `OLO_KEPT_CORE` (a list) chooses instead.
 pub fn kept_in(dir: &Path) -> Option<Vec<usize>> {
-    let online = online_in(dir);
+    kept_among(dir, &online_in(dir))
+}
+
+fn kept_among(dir: &Path, online: &[usize]) -> Option<Vec<usize>> {
     if online.len() < FEWEST {
         return None;
     }
@@ -133,7 +136,7 @@ pub fn kept_in(dir: &Path) -> Option<Vec<usize>> {
         return (!chosen.is_empty() && chosen.len() < online.len()).then_some(chosen);
     }
     let mut best: Option<((u64, u64), Vec<usize>)> = None;
-    for &cpu in &online {
+    for &cpu in online {
         let siblings = std::fs::read_to_string(dir.join(format!("cpu{cpu}/topology/thread_siblings_list"))).map(|t| parse_list(&t)).unwrap_or_else(|_| vec![cpu]);
         let siblings: Vec<usize> = siblings.into_iter().filter(|s| online.contains(s)).collect();
         // (Each core once: from its first thread.)
@@ -204,6 +207,16 @@ pub struct Taken {
 }
 
 impl Cores {
+    /// Use one reading of the online list for the reserved core and the
+    /// processors left to background work. A CPU can go offline between reads.
+    pub fn for_online(online: &[usize], keep: bool) -> (Vec<usize>, Cores) {
+        let cpu = cpu_dir();
+        let devices = cpu.ancestors().nth(2).unwrap_or(Path::new("/sys/devices"));
+        let kept = if keep { kept_among(&cpu, online).unwrap_or_default() } else { Vec::new() };
+        let cores = Self::read_online(devices, &kept, online, &amd_types);
+        (kept, cores)
+    }
+
     /// This computer's, with `kept` kept.
     pub fn now(kept: &[usize]) -> Cores {
         let cpu = cpu_dir();
@@ -215,9 +228,12 @@ impl Cores {
     /// computer's) describes. `amd_types` says each processor's type by
     /// AMD's own instruction, which no file has.
     pub fn read(devices: &Path, kept: &[usize], amd_types: &dyn Fn(&[usize]) -> Option<Vec<u32>>) -> Cores {
+        Self::read_online(devices, kept, &online_in(&devices.join("system/cpu")), amd_types)
+    }
+
+    fn read_online(devices: &Path, kept: &[usize], online: &[usize], amd_types: &dyn Fn(&[usize]) -> Option<Vec<u32>>) -> Cores {
         let cpu = devices.join("system/cpu");
-        let online = online_in(&cpu);
-        let fast = performance_cpus(devices, &cpu, &online, amd_types).filter(|fast| !fast.is_empty() && fast.len() < online.len());
+        let fast = performance_cpus(devices, &cpu, online, amd_types).filter(|fast| !fast.is_empty() && fast.len() < online.len());
         let mut cores: Vec<Core> = Vec::new();
         for &c in online.iter().filter(|c| !kept.contains(c)) {
             let siblings = std::fs::read_to_string(cpu.join(format!("cpu{c}/topology/thread_siblings_list"))).map(|t| parse_list(&t)).unwrap_or_default();
@@ -750,7 +766,19 @@ impl Limit {
         if *by == Held::default() {
             Held::default()
         } else {
-            let mut held = Held { born: by.choices(), none: by.some_chose_nothing(), ..Default::default() };
+            let mut held = Held { none: by.some_chose_nothing(), ..Default::default() };
+            // Prefer the parent's own choice, then live threads and then
+            // recent choices. Keep the strongest candidates at the end,
+            // where remember() will retain them longest.
+            for choice in by.own.get(&parent).into_iter().chain(by.own.values()).chain(by.born.iter().rev()) {
+                if !held.born.contains(choice) {
+                    held.born.push(choice.clone());
+                    if held.born.len() == CHOICES_KEPT {
+                        break;
+                    }
+                }
+            }
+            held.born.reverse();
             if !by.over.is_some_and(|over| started_after(over, start, || runs_as(parent, pid))) {
                 (held.to, held.less) = (by.to.clone(), by.less.clone());
             }
@@ -999,12 +1027,30 @@ impl Limit {
             // (Exactly: while the person's group allows only some
             // processors, a limit seen through it can look like no limit, and
             // one that was never limited must not be now.)
-            if !affinity(tid).is_some_and(|now| self.left_at(&now, &self.earlier)) {
+            let now = match affinity_of(tid) {
+                Ok(now) => now,
+                Err(e) => {
+                    swept.failed += usize::from(!gone(&e));
+                    return false;
+                }
+            };
+            if !self.left_at(&now, &self.earlier) {
                 return false;
             }
-            let set = !realtime(tid) && set_affinity(tid, &self.to).is_ok();
-            (swept.threads, swept.failed) = (swept.threads + usize::from(set), swept.failed + usize::from(!set));
-            set
+            if realtime(tid) {
+                swept.failed += 1;
+                return false;
+            }
+            match set_affinity(tid, &self.to) {
+                Ok(()) => {
+                    swept.threads += 1;
+                    true
+                }
+                Err(e) => {
+                    swept.failed += usize::from(!gone(&e));
+                    false
+                }
+            }
         });
         swept.failed += usize::from(!all);
         swept.processes = (swept.threads > 0) as usize;
@@ -1952,6 +1998,28 @@ mod tests {
     /// where the limit leaves both exactly as many processors as it has, and
     /// where the thread that chose has ended since. Where some thread had
     /// chosen nothing, the new program may have been started by that one.
+    #[test]
+    fn a_mask_change_reports_an_unreadable_live_thread_for_retry() {
+        let mut child = std::process::Command::new("/usr/bin/cat").stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let pid = child.id() as i32;
+        let previous = affinity(pid).unwrap();
+        let limit = Limit { to: vec![previous[0]], earlier: vec![previous], ..Default::default() };
+        let result = while_on(&UNREADABLE, pid, || limit.pass_on(pid));
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert_eq!(result, Swept { processes: 0, threads: 0, failed: 1 });
+    }
+
+    #[test]
+    fn a_child_inherits_a_bounded_set_of_choices_including_its_parents() {
+        let own = (1..=96).map(|tid| (tid, vec![tid as usize])).collect();
+        let parent = Held { own, to: vec![vec![0]], ..Default::default() };
+        let child = Limit::born(&parent, 1, 100, 30);
+        assert_eq!(child.born.len(), 64);
+        assert!(child.born.contains(&vec![1]));
+        assert_eq!(parent.own.len(), 96);
+    }
+
     #[test]
     fn a_program_is_born_with_what_the_one_that_started_it_chose() {
         let Some(mut program) = Program::start() else { return };

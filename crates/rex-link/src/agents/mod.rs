@@ -783,21 +783,31 @@ mod tests {
             ("given-at-start", AgentCli::Claude, "given-at-start", "known"),
             ("claude-record", AgentCli::Claude, "own-1", "record"),
             ("codex-open", AgentCli::Codex, "own-2", "open"),
+            ("codex-neighbor", AgentCli::Codex, "own-2", "daemon"),
             ("agy-argv", AgentCli::Agy, "own-3", "argv"),
             ("agy-lock", AgentCli::Agy, "own-4", "lock"),
         ] {
             kept.entries.push(entry(id, cli, sid, how));
         }
+        let mut resumed = entry("codex-resumed", AgentCli::Codex, "someone-else", "daemon");
+        resumed.resume_id = Some("chosen".to_owned());
+        kept.entries.push(resumed);
+        // An older caller can also supply a registry before migration.
+        assert!(kept.resolve_target_scoped("local", Some("s1"), None, false, "someone-el").is_err());
+        assert_eq!(kept.resolve_target_scoped("local", Some("s1"), None, false, "own-2").unwrap().id, "codex-open");
         let (_fixture, dir) = super::scratch::new("registry");
         let file = dir.join("registry.json");
         kept.save_to(&file).unwrap();
         let mut reg = SubagentRegistry::read_from(&file).unwrap_or_else(|e| panic!("{e}"));
         let of = |reg: &SubagentRegistry, id: &str| reg.entries.iter().find(|e| e.id == id).map(|e| (e.cli_session_id.clone(), e.session_confidence.clone(), e.transcript_path.is_some())).unwrap();
-        for forgotten in ["agy-open", "agy-guess", "claude-written", "resumed", "kept-as-known"] {
+        for forgotten in ["agy-open", "agy-guess", "claude-written", "resumed", "kept-as-known", "codex-neighbor", "codex-resumed"] {
             assert_eq!(of(&reg, forgotten), (None, None, false), "{forgotten}");
         }
         // (What it was started with is its own, guess or no guess.)
         assert_eq!(reg.entries.iter().find(|e| e.id == "resumed").unwrap().effective_session_id(), Some("given-at-start"));
+        assert_eq!(reg.resolve_target_scoped("local", Some("s1"), None, false, "own-2").unwrap().id, "codex-open");
+        assert_eq!(reg.live_using_session_id("local", "chosen").unwrap().id, "codex-resumed");
+        assert!(reg.live_using_session_id("local", "someone-else").is_none());
         for (sure, sid, how) in [("claude-record", "own-1", "record"), ("codex-open", "own-2", "open"), ("agy-argv", "own-3", "argv"), ("agy-lock", "own-4", "lock")] {
             assert_eq!(of(&reg, sure), (Some(sid.to_owned()), Some(how.to_owned()), true), "{sure}");
         }

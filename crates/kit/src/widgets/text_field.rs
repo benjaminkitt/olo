@@ -1792,7 +1792,16 @@ impl TextField {
         // (A line longer than the field scrolls across it: what the field
         // cuts is scrolled out of sight, not cut off.)
         crate::review::scroll_area(g, bounds);
-        g.with_content_mask(Some(ContentMask { bounds }), |g| {
+        // Stop before a dot that would be cut in half. Keep the full line
+        // for clicks and let it scroll to the caret while editing.
+        let mut visible = bounds;
+        if field.password
+            && !focused
+            && let Some(end) = line.index_for_x((bounds.right() - left).max(px(0.)))
+        {
+            visible.size.width = (style::snap_coord(g, left + line.x_for_index(end)) - bounds.left()).clamp(px(0.), bounds.size.width);
+        }
+        g.with_content_mask(Some(ContentMask { bounds: visible }), |g| {
             if !selected.is_empty() {
                 let start = gap.map_or(selected.start, |g| g.visible(selected.start, false));
                 let end = gap.map_or(selected.end, |g| g.visible(selected.end, true));

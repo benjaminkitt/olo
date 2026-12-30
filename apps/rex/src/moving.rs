@@ -679,7 +679,7 @@ async fn run(hub: &Arc<RexHub>, mv: &Move, turn: u64, stop: &AtomicBool) -> Resu
             said.push(olo_kit::tr!("These still name the old home, left as they are: {}.", mentions.iter().filter_map(|m| m.as_str()).take(8).collect::<Vec<_>>().join(", ")).to_string());
         }
         if let Ok(Some(e)) = migrate::relabel(&mut d, &to).await {
-            said.push(olo_kit::tr!("Some files couldn’t be labelled for SELinux: {}", e).to_string());
+            said.push(olo_kit::tr!("Some files couldn’t be labeled for SELinux: {}", e).to_string());
         }
         if let Ok(Some(note)) = migrate::login_shell(&mut d, &from, &to).await {
             said.push(note);

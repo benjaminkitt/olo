@@ -237,7 +237,7 @@ async fn approved(permit: &Permit, title: &str, question: &str, verb: &str) -> R
 }
 
 async fn confirm(permit: &Permit, title: &str, question: &str, verb: &str) -> Result<(), String> {
-    if approved(permit, title, question, verb).await? { Ok(()) } else { Err("The request was cancelled.".into()) }
+    if approved(permit, title, question, verb).await? { Ok(()) } else { Err("The request was canceled.".into()) }
 }
 
 async fn select(win: WinId, choice: Choice, permit: Permit) -> Answer {
@@ -449,7 +449,7 @@ impl RexWindow {
             }
         }
         ProviderRun::pending(async move {
-            let choice = rx.await.map_err(|_| "Host selection cancelled.")?;
+            let choice = rx.await.map_err(|_| "Host selection canceled.")?;
             permit.waiting()?;
             if !choice.current(operation) {
                 return Err(GONE.into());

@@ -452,7 +452,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
             _ => offered(ui, st, &found),
         }
         if let Some(why) = error {
-            ui.problem_note(olo_kit::tr!("Couldn't save: {}", why));
+            ui.problem_note(olo_kit::tr!("Couldn’t save: {}", why));
         }
     });
     let pick = ui.on_view(|v, i: &usize, cx| {
@@ -701,10 +701,10 @@ fn offered(ui: &mut Ui, st: &State, found: &Found) {
     let (reset_tx, reset_mime) = (st.tx.clone(), mime.clone());
     ui.row(|ui| {
         // (The note takes what the button leaves, wrapped.)
-        let note = ui.collect(|ui| ui.note("Tracker's Open With ▸ offers these for this kind, in this order."));
+        let note = ui.collect(|ui| ui.note("Tracker’s Open With ▸ offers these for this kind, in this order."));
         ui.add(div().flex_1().min_w(px(0.0)).children(note));
         ui.enabled_if(offer.set, |ui| {
-            ui.button("Olo's Choice", move |_, _| {
+            ui.button("Olo’s Choice", move |_, _| {
                 let _ = reset_tx.send(Job::Offer(reset_mime.clone(), Vec::new()));
             })
         });

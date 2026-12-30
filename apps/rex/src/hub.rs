@@ -1421,9 +1421,10 @@ impl BlockRuntime {
         let screen = self.screen_bottom(ACTIVITY_LOOK);
         let (name, exe, args) = self.agent_program();
         self.agent_activity = match which_agent(name.as_deref(), &exe, &args, &screen) {
-            Some(agent) => match olo_agent_screen::classify(agent, &screen) {
+            Some(agent) => match olo_agent_screen::display_state(agent, &screen) {
                 olo_agent_screen::State::Working => AgentActivity::Working,
                 olo_agent_screen::State::Blocked => AgentActivity::Blocked,
+                olo_agent_screen::State::Idle if agent == crate::agent::Agent::Codex && self.codex_working_above(&screen) => AgentActivity::Working,
                 olo_agent_screen::State::Idle => AgentActivity::Idle,
             },
             None => {
@@ -1432,6 +1433,21 @@ impl BlockRuntime {
             }
         };
         self.agent_activity
+    }
+
+    // A queued preview can push the clock above the normal 16 rows.
+    // Keep program detection and approval parsing on their own readings.
+    fn codex_working_above(&self, tail: &str) -> bool {
+        let mut working = olo_agent_screen::codex_clock_at_field(tail);
+        if working.is_none() {
+            let text = self.terminal.active_bottom_text(ACTIVITY_LOOK * 2, |more| {
+                working = olo_agent_screen::codex_clock_at_field(more);
+                working.is_some()
+            });
+            // At the top the terminal returns without asking for more.
+            working = working.or_else(|| olo_agent_screen::codex_clock_at_field(&text));
+        }
+        working.unwrap_or(false)
     }
 
     /// Whether its agent's own screen says no turn is on: one of the
@@ -13165,7 +13181,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                 }
                 Err(e) => {
                     attempt += 1;
-                    let interrupted = screen.is_some() && screen != crate::ui::sign_in::screen() && matches!(&e, olo_rex_client::RexError::Ssh(why) if why == "SSH authentication cancelled");
+                    let interrupted = screen.is_some() && screen != crate::ui::sign_in::screen() && matches!(&e, olo_rex_client::RexError::Ssh(why) if why == "SSH authentication canceled");
                     let manual = crate::alternate::profile().is_some() && !interrupted && routes::needs_attention(&e);
                     let err_msg = if manual { routes::login_error(&endpoint, &e, agent_issue, provider).await } else { e.to_string() };
                     let reconnect_seq = {
@@ -13644,7 +13660,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             if shell {
                 let (fg, bg, cursor, palette, scheme) = themes::to_rex_theme_args(&theme);
                 if let Err(error) = ctrl.terminal_set_theme(&key.session_id, &key.block_id, &fg, &bg, cursor.as_deref(), &palette, scheme).await {
-                    tracing::debug!("Rex: could not set pane colours: {error}");
+                    tracing::debug!("Rex: could not set pane colors: {error}");
                 }
             }
             if colours.changed().await.is_err() {
@@ -15856,7 +15872,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         block_id: Option<String>,
         within: Option<Duration>,
     ) -> bridge::BridgeResponse {
-        use olo_rex_link::agents::wire::{PROTO, Request, Response};
+        use olo_rex_link::agents::wire::{PROTO, Request};
         let mut req = Request { proto: PROTO, op: op.to_owned(), session: session_id.unwrap_or_default(), block: block_id.unwrap_or_default(), ..Default::default() };
         if let Some(v) = args {
             req.cwd = v.get("cwd").and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -15874,9 +15890,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
             "stop" | "close" | "kill" => Duration::from_secs(300),
             _ => Duration::from_secs(60),
         });
-        let Ok(line) = serde_json::to_string(&req) else { return bridge::BridgeResponse::err("olo agent: the request couldn't be written\n") };
-        let answer = crate::activity_watch::run_host_link_within_pinned(&self.state, host_key, pin, &["agent", "request"], Some(&(line + "\n")), within).await;
-        let Some(answer) = answer.and_then(|out| serde_json::from_str::<Response>(out.trim()).ok()) else {
+        let Some(answer) = crate::activity_watch::run_host_link_within_pinned(&self.state, host_key, pin, &req, within).await else {
             return bridge::BridgeResponse {
                 ok: false,
                 stdout: None,

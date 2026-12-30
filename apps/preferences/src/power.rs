@@ -713,7 +713,7 @@ fn mode_choices(ui: &mut Ui, power: Option<&PowerStatus>, facts: Option<&Facts>,
         for mode in Mode::ALL {
             let enabled = modes.is_some_and(|m| m.available.contains(&mode));
             let server = server.clone();
-            let description = if !enabled && modes.is_some() { "Unavailable with this computer's power driver." } else { mode.about() };
+            let description = if !enabled && modes.is_some() { "Unavailable with this computer’s power driver." } else { mode.about() };
             ui.add(
                 // (A mode the person changed says so, whichever is in use.)
                 RadioButton::new(
@@ -768,7 +768,7 @@ fn mode_choices(ui: &mut Ui, power: Option<&PowerStatus>, facts: Option<&Facts>,
         let at_once = ui.collect(|ui| {
             ui.check("Limit the built-in display to 60 Hz", power.limits_refresh(mode), move |s, v| s.power.choose(mode, |c| c.limit_refresh = Some(v)));
             ui.check("Dim the built-in display when idle", power.dims_at_rest(mode), move |s, v| s.power.choose(mode, |c| c.dim_at_rest = Some(v)));
-            ui.check_wrapped("Favour the front app as you type and click", power.boosts_after_input(mode), move |s, v| s.power.choose(mode, |c| c.boost_after_input = Some(v)));
+            ui.check_wrapped("Favor the front app as you type and click", power.boosts_after_input(mode), move |s, v| s.power.choose(mode, |c| c.boost_after_input = Some(v)));
         });
         crate::windows::section(ui, "Apply immediately", at_once);
     }
@@ -907,7 +907,7 @@ fn idle_ui(ui: &mut Ui, facts: Option<&Facts>, st: &State) {
             // under the box's words where it shows.)
             if let Some(why) = failure {
                 let indent = if limit.is_some() { m::MARK_SIZE + m::MARK_GAP } else { 0.0 };
-                ui.add(div().pl(px(indent)).child(StringView::new(why).wrap(true).color(olo_kit::style::c(olo_kit::theme::palette().failure))));
+                ui.add(div().pl(px(indent)).child(StringView::new(why).wrap(true).color(crate::form::problem_ink())));
             }
         }
     });
@@ -995,7 +995,7 @@ fn presence_box(ui: &mut Ui, sensor: Option<bool>) {
     let presence = ui.collect(|ui| {
         ui.check("Wake the display when you come back", p.wake_on_return, |s, v| s.power.wake_on_return = v);
         ui.check("Dim the display while you look away", p.dim_when_looking_away, |s, v| s.power.dim_when_looking_away = v);
-        ui.note(if readable { "This computer's sensor sees when someone is in front of it." } else { "Olo can't read the sensor yet: Olo Doctor installs what it needs." });
+        ui.note(if readable { "This computer’s sensor sees when someone is in front of it." } else { "Olo can't read the sensor yet: Olo Doctor installs what it needs." });
     });
     crate::windows::section(ui, "Presence", presence);
 }

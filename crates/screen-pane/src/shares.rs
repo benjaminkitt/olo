@@ -249,15 +249,15 @@ impl View for Shares {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        let empty = |text: &'static str| div().size_full().child(EmptyState::new(text).icon("passwords")).into_any_element();
+        let empty = |text: SharedString| EmptyState::new(text).icon("passwords").compact(self.short);
         let d = match &self.state {
-            State::Asking => return empty("Asking Passwords… (unlock it if it asks)."),
+            State::Asking => return div().size_full().child(empty("Asking Passwords… (unlock it if it asks).".into())).into_any_element(),
             State::NotRunning => {
-                let e = EmptyState::new("Passwords isn’t open: what’s shared comes from it.").icon("passwords").action("Open Passwords", cx.listener(|s: &mut Shares, _, cx| s.open_passwords(cx)));
+                let e = empty("Passwords isn’t running.".into()).action("Open Passwords", cx.listener(|s: &mut Shares, _, cx| s.open_passwords(cx)));
                 return div().size_full().child(e).into_any_element();
             }
             State::Problem(message) => {
-                let e = EmptyState::new(message.clone()).icon("passwords").action("Try Again", cx.listener(|s: &mut Shares, _, cx| s.ask(cx)));
+                let e = empty(message.clone().into()).action("Try Again", cx.listener(|s: &mut Shares, _, cx| s.ask(cx)));
                 return div().size_full().child(e).into_any_element();
             }
             State::Ready(d) => d,

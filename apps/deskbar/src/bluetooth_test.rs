@@ -173,7 +173,7 @@ fn bluetooth_is_followed_and_asked_once() {
     assert!(now().is_some_and(|b| b.devices[0].connected));
 
     // Out of reach: that is said. On its way by itself: it isn't.
-    let failed = (tr("The device didn't connect.").to_owned(), "Studio Headphones".to_owned());
+    let failed = (tr("The device didn’t connect.").to_owned(), "Studio Headphones".to_owned());
     for (refusal, said) in [(Refusal::Failed("br-connection-page-timeout".into()), Some(failed)), (Refusal::InProgress("Operation already in progress".into()), None)] {
         let rx = ask(&mut asks, &connect);
         asked.recv_timeout(HANG_GUARD).unwrap();

@@ -396,7 +396,7 @@ fn row_at(frame: Bounds<Pixels>, y: Pixels) -> Option<usize> {
 /// The colours of a query's text: filters' keys in blue, what is left
 /// out in red.
 fn coloured(text: &str, keys: &[&str], p: &Palette) -> Vec<(Range<usize>, Hsla)> {
-    let (key, not) = (c(p.hues.blue), c(p.failure));
+    let (key, not) = (c(p.hue_text(olo_theme::Hue::Blue)), c(p.failure));
     let mut out = Vec::new();
     for t in tokens(text, keys) {
         let mut j = t.range.start;
@@ -910,9 +910,8 @@ impl IntoElement for FilterBar {
                 let mut menu = Menu::new(facet.label.clone()).item(facet.any.clone(), "any").checked(chosen.is_empty()).separator();
                 for v in &facet.values {
                     menu = menu.item(v.label.clone(), format!("v:{}", v.value)).checked(chosen.iter().any(|c| c.eq_ignore_ascii_case(&v.value)));
-                    // How many have it, where a shortcut would be.
                     if let Some(n) = v.count {
-                        menu = menu.keys(style::thousands(n));
+                        menu = menu.detail(style::thousands(n));
                     }
                 }
                 let (facet, text, keys, on_change) = (facet.clone(), text.clone(), keys.clone(), on_change.clone());
@@ -971,7 +970,7 @@ impl IntoElement for FilterBar {
                 cells[at].push(
                     control(SharedString::from(format!("{}-clear", self.id)), w, m::CONTROL_HEIGHT, move |g, r, s| {
                         let p = theme::palette();
-                        let ink = if s.hovered { c(p.keyboard_navigation) } else { c(p.hues.blue) };
+                        let ink = if s.hovered { c(olo_theme::readable(p.keyboard_navigation, p.panel_background, 4.5)) } else { style::link_ink(&p, p.panel_background) };
                         let words = style::label(g, r.left() + px(m::TEXT_INSET), r.center().y, style::Align::Left, clear, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), ink);
                         if s.focused {
                             crate::widgets::buttons::focus_underline(g, words, &p);

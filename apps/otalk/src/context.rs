@@ -241,7 +241,7 @@ pub(crate) fn approved(profile: &Profile, live: &Draft, draft: &Draft, selection
 fn review(selection: &Selection, client: &mut Client, program: &Program, current: impl Fn() -> Result<()>, confirm: impl FnOnce() -> Result<bool>) -> Result<Fixture> {
     current()?;
     selection.check(client, program).map_err(|_| anyhow!("{UNAVAILABLE}"))?;
-    ensure!(confirm()?, "The private preview was cancelled.");
+    ensure!(confirm()?, "The private preview was canceled.");
     current()?;
     // A failed delivery withholds every selected row. Service diagnostics
     // and record contents must not appear in command output.
@@ -322,7 +322,7 @@ mod tests {
             let app = &ready.program;
             let access = Access::Read("Entry".into());
             let current = || Ok(());
-            assert!(review(&selection, client, app, current, || Ok(false)).unwrap_err().to_string().contains("cancelled"));
+            assert!(review(&selection, client, app, current, || Ok(false)).unwrap_err().to_string().contains("canceled"));
             store.grant(&ready, &access, Long::Once, now())?;
             assert!(review(&selection, client, app, current, || panic!("A one-use grant cannot authorize a preview.")).is_err());
             assert_eq!(client.may(&access)?, May::Yes);

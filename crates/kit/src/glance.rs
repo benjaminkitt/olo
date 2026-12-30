@@ -2,7 +2,7 @@
 //! (`olo_protocol::glance`), the same wherever it's shown (Deskbar's row,
 //! a cell beside other widgets, the tray, a preview).
 //!
-//! - [`height`]: how tall it is at a size, from what it has.
+//! - [`height_in`]: how tall it is at a size and a given width.
 //! - [`paint`]: at a size in a row: small, its headline on one line;
 //!   medium or large, the headline (an icon, the value big, the title
 //!   after it, the detail under), a note, then its body: slots across
@@ -48,6 +48,20 @@ fn slots_height(slots: &[Slot]) -> f32 {
     let row = if slots.iter().any(|s| s.icon.is_some()) { SLOTS } else { SLOTS_PLAIN };
     row + if slots.iter().any(|s| s.level.is_some()) { LEVELS } else { 0.0 }
 }
+
+/// Keep a count directly above its bar. Share the hours evenly between
+/// rows so the last row doesn't leave a single bar across the widget.
+fn slot_rows(slots: &[Slot], width: f32) -> std::slice::Chunks<'_, Slot> {
+    if slots.is_empty() || slots.iter().any(|s| s.icon.is_some()) {
+        return slots.chunks(slots.len().max(1));
+    }
+    let font = style::ui_font(FontWeight::NORMAL);
+    let widest = slots.iter().map(|s| style::text_width_app(&s.value, style::SMALL_SIZE, &font)).fold(10.0, f32::max);
+    // Two points between counts. Limit the extra height on short screens.
+    let (across, _) = olo_kit_base::masonry::columns(width, widest + 2.0, 0.0);
+    let rows = slots.len().div_ceil(across).min(4);
+    slots.chunks(slots.len().div_ceil(rows))
+}
 /// A span's row.
 const SPAN: f32 = 18.0;
 /// A small glance's one line.
@@ -74,6 +88,18 @@ fn head_of(gl: &Glance, size: Size) -> f32 {
 /// How tall `glance` is drawn at `size` (one not come yet: its headline's).
 pub fn height(glance: Option<&Glance>, size: Size) -> f32 {
     height_for(glance, size, Inbox::default())
+}
+
+/// Height after wrapping hourly counts to the width between text insets.
+pub fn height_in(glance: Option<&Glance>, size: Size, width: f32) -> f32 {
+    let h = height(glance, size);
+    if size != Size::Small
+        && let Some(Body::Slots { slots, .. }) = glance.and_then(|gl| gl.body.as_ref())
+    {
+        h + slot_rows(slots, width).len().saturating_sub(1) as f32 * slots_height(slots)
+    } else {
+        h
+    }
 }
 
 /// [`height`], knowing an inbox's live state (a post-clear receipt keeps
@@ -138,7 +164,18 @@ pub fn paint(g: &mut Painter, r: Bounds<Pixels>, glance: &Glance, size: Size, in
             y += NOTE;
         }
         match &glance.body {
-            Some(Body::Slots { slots, hue }) => paint_slots(g, left, right, y, slots, *hue, size, &p),
+            Some(Body::Slots { slots, hue }) => {
+                let mut rows = slot_rows(slots, right - left);
+                let pitch = slots_height(slots);
+                // A caller that reserved only one row still gets all its bars.
+                if y + pitch * rows.len() as f32 > f32::from(r.bottom() + style::hairline(g)) - PAD {
+                    rows = slots.chunks(slots.len().max(1));
+                }
+                for row in rows {
+                    paint_slots(g, left, right, y, row, *hue, size, &p);
+                    y += pitch;
+                }
+            }
             Some(Body::Spans { spans, min, max }) => paint_spans(g, left, right, y + 2.0, spans, *min, *max, &p),
             Some(Body::Lines { lines }) => paint_lines(g, left, right, y + 2.0, lines, &p),
             Some(Body::Inbox { .. }) | None => {}
@@ -1274,13 +1311,11 @@ fn paint_head(g: &mut Painter, left: f32, right: f32, top: f32, gl: &Glance, siz
     if !gl.value.is_empty() {
         let b = style::label_fit(g, px(x), px(first), Align::Left, gl.value.clone(), value_size, bold.clone(), ink, px((right - x).max(0.0)));
         said(g, &gl.value, b);
-        after = f32::from(b.right()) + 5.0;
+        after = f32::from(b.right()) + crate::metrics::TIGHT;
     }
     if !gl.title.is_empty() && after < right {
-        // (On the value's baseline, not its middle: smaller words beside
-        // big figures.)
-        let y = first + (value_size - style::PLAIN_SIZE) * 0.36;
-        let b = style::label_fit(g, px(after), px(y), Align::Left, gl.title.clone(), style::PLAIN_SIZE, bold, ink, px(right - after));
+        let baseline = style::baseline_at(g, px(first), value_size);
+        let b = style::label_on_baseline_fit(g, px(after), baseline, Align::Left, gl.title.clone(), style::PLAIN_SIZE, bold, ink, px(right - after));
         said(g, &gl.title, b);
     }
     if !gl.detail.is_empty() {
@@ -1370,15 +1405,19 @@ fn paint_slots(g: &mut Painter, left: f32, right: f32, top: f32, slots: &[Slot],
     let s = g.scale_factor();
     // Keep every column and its accessible label. On a narrow strip
     // leave space between complete times instead of drawing “10:…”.
+    let gap = crate::metrics::TIGHT / 2.0;
     let mut next_label = left;
+    let height = slots_height(slots);
     for (i, slot) in slots.iter().enumerate() {
         let cx = left + w * (i as f32 + 0.5);
-        let cell = Bounds::from_corners(point(px(left + w * i as f32), px(top)), point(px(left + w * (i + 1) as f32), px(top + slots_height(slots))));
+        let cell = Bounds::from_corners(point(px(left + w * i as f32), px(top)), point(px(left + w * (i + 1) as f32), px(top + height)));
         let width = style::text_width_app(&slot.label, style::SMALL_SIZE, &plain);
-        let x = (cx - width / 2.0).max(left);
+        // A first time that fills its column starts at the same inset
+        // as the heading icon. Shorter times stay over their counts.
+        let x = if i == 0 && !icons && width + gap >= w { left } else { (cx - width / 2.0).max(left) };
         if x >= next_label && x + width <= right {
             style::label(g, px(x), px(top + 6.0), Align::Left, slot.label.clone(), style::SMALL_SIZE, plain.clone(), dim);
-            next_label = x + width + 3.0;
+            next_label = x + width + gap;
         }
         if let Some(icon) = &slot.icon {
             let b = style::snap_centred(g, point(px(cx), px(top + 13.0 + 10.0)), icon_size, icon_size);
@@ -1399,7 +1438,7 @@ fn paint_slots(g: &mut Painter, left: f32, right: f32, top: f32, slots: &[Slot],
                 let h = (full * level).max(2.0 / s);
                 let bar = style::snap(g, Bounds::from_corners(point(px(cx - bw / 2.0), px(bottom - h)), point(px(cx + bw / 2.0), px(bottom))));
                 g.paint_quad(fill(bar, colour).corner_radii(px(1.5)));
-                value = format!("{value}, {}%", (level * 100.0).round());
+                value = format!("{value}, {}", style::percent(f64::from((level * 100.0).round()), 0));
             }
         }
         agent::record(g, agent::Node { role: "ListItem", name: Some(slot.label.clone().into()), value: Some(value.into()), bounds: cell, enabled: true, ..Default::default() });
@@ -1459,7 +1498,7 @@ fn paint_spans(g: &mut Painter, left: f32, right: f32, top: f32, spans: &[Span],
             let paint = linear_gradient(90.0, linear_color_stop(style::c(warmth(p, a)), 0.0), linear_color_stop(style::c(warmth(p, b)), 1.0));
             g.paint_quad(fill(seg, paint).corner_radii(px(thick / 2.0)));
         }
-        let value = format!("{} to {}", span.low_text, span.high_text);
+        let value = crate::tr!("{} to {}", span.low_text, span.high_text);
         agent::record(g, agent::Node { role: "ListItem", name: Some(span.label.clone().into()), value: Some(value.into()), bounds: row, enabled: true, ..Default::default() });
     }
 }
@@ -2007,6 +2046,104 @@ mod tests {
     }
 
     #[test]
+    fn the_agent_reads_a_slots_level_in_the_widgets_language() {
+        use crate::{Cx, Element, Styled as _, View, WindowOptions, canvas, lint, metrics};
+
+        struct Hours;
+        impl View for Hours {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let slot = Slot { label: "14".into(), value: "24".into(), level: Some(0.125), icon: None };
+                let gl = Glance { body: Some(Body::Slots { slots: vec![slot], hue: None }), ..Glance::default() };
+                canvas(move |g, r| paint(g, r, &gl, Size::Medium, 9., Inbox::default())).size_full()
+            }
+        }
+        crate::test_language::in_language("fr", || {
+            let nodes = lint::Lint::new().tree_after(&WindowOptions::new("Kache", metrics::DESKBAR_WIDTH, 108.), |_| Hours, |_, _| {});
+            let slot = nodes.iter().find(|n| n.role == "ListItem" && n.name.as_deref() == Some("14")).unwrap();
+            assert_eq!(slot.value.as_deref(), Some("24, 13\u{a0}%"));
+        });
+    }
+
+    #[test]
+    fn twelve_hours_of_builds_keep_each_count_over_its_own_bar() {
+        use crate::{Cx, Element, Styled as _, View, WindowOptions, canvas, lint, metrics, open_window};
+
+        struct Hours(Glance);
+        impl View for Hours {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let gl = self.0.clone();
+                canvas(move |g, r| paint(g, r, &gl, Size::Medium, 9., Inbox::default())).size_full()
+            }
+        }
+        let _lint = lint::Lint::new();
+        for (width, large) in [(metrics::DESKBAR_WIDTH, "1,2 k"), (metrics::DESKBAR_WIDTH, "11\u{202f}200,0\u{a0}k"), (128., "11,2 k"), (420., "11,2 k")] {
+            let counts = ["128", "44", "96", "600", "23", "184", "250", large, "99", "140", "468", "8"];
+            let slots = counts.iter().enumerate().map(|(i, value)| Slot { label: format!("{} h", 10 + i), value: value.to_string(), level: Some(0.5), icon: None }).collect();
+            let gl = Glance { body: Some(Body::Slots { slots, hue: None }), ..Glance::default() };
+            let h = height_in(Some(&gl), Size::Medium, width - 18.);
+            assert!(h <= 216., "{h} pt for twelve hours");
+            let window = open_window(WindowOptions::new("Kache", width, h), move |_| Hours(gl.clone()));
+            for scale in [1., 1.25, 1.5, 1.75, 2.] {
+                lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+                lint::until_drawn(&window, "the Deskbar scale", move |_, cx| cx.scale_factor() == scale);
+                let (lines, tree, cut) = lint::drawn(&window, |cx| (crate::review::drawn_text(cx), crate::agent::tree(cx), cx.cut_texts()));
+                assert!(cut.is_empty(), "{width} pt at {scale}×: {cut:?}");
+                let cells: Vec<_> = tree.nodes.iter().filter(|n| n.role == "ListItem").collect();
+                assert_eq!(cells.len(), counts.len());
+                for (i, (cell, count)) in cells.iter().zip(counts).enumerate() {
+                    assert_eq!(cell.name.as_deref(), Some(format!("{} h", 10 + i).as_str()));
+                    assert!(cell.value.as_deref().unwrap().starts_with(count));
+                    let line = lines.iter().find(|line| line.label == count).unwrap_or_else(|| panic!("missing {count} in {lines:?}"));
+                    assert!((line.rect.center().x - cell.x - cell.width / 2.).abs() <= 1. / scale, "{line:?}, {cell:?}");
+                    assert!(line.rect.width() + 1. < cell.width && cell.y + cell.height <= h + 0.01, "{line:?}, {cell:?}");
+                    if i > 0 {
+                        let last = cells[i - 1];
+                        assert!(cell.x + 0.01 >= last.x + last.width || cell.y + 0.01 >= last.y + last.height);
+                    }
+                }
+            }
+            window.close();
+        }
+    }
+
+    #[test]
+    fn the_widget_title_shares_the_rates_baseline_and_the_first_hour_meets_the_inset() {
+        use crate::{Cx, Element, Styled as _, View, WindowOptions, canvas, lint, metrics, open_window};
+
+        struct Status;
+        impl View for Status {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let slots = (4..10).map(|h| Slot { label: format!("{h} AM"), value: "44".into(), level: Some(0.5), icon: None }).collect();
+                let gl = Glance { icon: Some("kache".into()), value: "63 %".into(), title: "Kache".into(), body: Some(Body::Slots { slots, hue: None }), ..Glance::default() };
+                canvas(move |g, r| paint(g, r, &gl, Size::Medium, 9., Inbox::default())).size_full()
+            }
+        }
+        let _lint = lint::Lint::new();
+        let window = open_window(WindowOptions::new("Kache", metrics::DESKBAR_WIDTH, 90.), |_| Status);
+        let mut faults = Vec::new();
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+            lint::until_drawn(&window, "the Deskbar scale", move |_, cx| cx.scale_factor() == scale);
+            let lines = lint::drawn(&window, crate::review::drawn_text);
+            let line = |label: &str| lines.iter().find(|t| t.label == label).unwrap_or_else(|| panic!("missing {label} in {lines:?}"));
+            let (value, title, first) = (line("63 %"), line("Kache"), line("4 AM"));
+            let gap = title.rect.left() - value.rect.right();
+            let inset = (9. * scale).round() / scale;
+            if value.baseline != title.baseline || gap < metrics::TIGHT - 0.5 || (first.rect.left() - inset).abs() > 0.01 {
+                faults.push((scale, value.baseline, title.baseline, gap, first.rect.left(), inset));
+            }
+        }
+        window.close();
+        assert!(faults.is_empty(), "scale, baselines, title gap, first hour and inset: {faults:?}");
+    }
+
+    #[test]
     fn daily_temperatures_stay_whole_in_a_narrow_deskbar() {
         use crate::{Cx, Element, Styled as _, View, WindowOptions, canvas, lint, metrics, open_window};
         const FULL: &str = "Leichter Regen · Max. 12°, min. 6°";
@@ -2020,14 +2157,18 @@ mod tests {
                 canvas(move |g, r| paint(g, r, &gl, Size::Medium, 9., Inbox::default())).size_full()
             }
         }
-        let _lint = lint::Lint::new();
-        for (width, expected) in [(metrics::DESKBAR_WIDTH, "Max. 12°, min. 6°"), (300., FULL)] {
-            let window = open_window(WindowOptions::new("Days", width, 100.), |_| Days);
-            let (labels, cut) = lint::drawn(&window, |cx| (cx.agent_nodes(), cx.cut_texts()));
-            window.close();
-            assert!(labels.iter().any(|n| n.name.as_ref().is_some_and(|s| s.as_str() == expected)), "{width} pt: {labels:?}");
-            assert!(cut.is_empty(), "{width} pt: {cut:?}");
-        }
+        crate::test_language::in_language("de", || {
+            let _lint = lint::Lint::new();
+            for (width, expected) in [(metrics::DESKBAR_WIDTH, "Max. 12°, min. 6°"), (300., FULL)] {
+                let window = open_window(WindowOptions::new("Days", width, 100.), |_| Days);
+                let (labels, cut) = lint::drawn(&window, |cx| (cx.agent_nodes(), cx.cut_texts()));
+                window.close();
+                assert!(labels.iter().any(|n| n.name.as_ref().is_some_and(|s| s.as_str() == expected)), "{width} pt: {labels:?}");
+                let day = labels.iter().find(|n| n.name.as_ref().is_some_and(|s| s.as_str() == "Heute")).unwrap();
+                assert_eq!(day.value.as_ref().map(|v| v.as_str()), Some("6° bis 12°"));
+                assert!(cut.is_empty(), "{width} pt: {cut:?}");
+            }
+        });
     }
 
     #[test]
@@ -2040,6 +2181,7 @@ mod tests {
         gl.note = Some("Rain stopping in 34 minutes".into());
         gl.body = Some(Body::Slots { slots: vec![Slot { label: "14".into(), icon: Some("weather".into()), ..Slot::default() }; 6], hue: None });
         assert_eq!(height(Some(&gl), Size::Medium), PAD + HEAD + NOTE + SLOTS + PAD);
+        assert_eq!(height_in(Some(&gl), Size::Medium, 110.), height(Some(&gl), Size::Medium));
         gl.body = Some(Body::Slots { slots: vec![Slot { level: Some(0.4), icon: Some("weather".into()), ..Slot::default() }; 6], hue: None });
         assert_eq!(height(Some(&gl), Size::Large), PAD + HEAD_LARGE + NOTE + SLOTS + LEVELS + PAD);
         // No icon among them: the label over the value.

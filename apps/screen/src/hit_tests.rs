@@ -139,6 +139,61 @@ fn an_index_selects_between_visible_duplicates_without_scrolling() {
 }
 
 #[test]
+fn the_visible_tree_gives_the_index_that_click_reaches_in_the_whole_window() {
+    let hidden = UiNode { offscreen: true, ..button(NAME, 210.) };
+    let t = page(vec![
+        button("Show the other 40", 140.),
+        button("SHOW THE OTHER 4", 920.),
+        UiNode { role: "Heading".into(), ..button(NAME, 160.) },
+        UiNode { width: 0., ..button(NAME, 180.) },
+        hidden.clone(),
+        hidden,
+        UiNode { value: Some(NAME.into()), role: "button".into(), ..button("Old", 900.) },
+        UiNode { value: Some(NAME.into()), ..button(NAME, 305.) },
+        button(NAME, 405.),
+    ]);
+    let filter = Filter { role: Some("Button".into()), visible_only: true, ..Default::default() };
+    let shown = outline(std::slice::from_ref(&t), &filter);
+    let indices: Vec<_> = shown.lines().filter(|l| l.contains(&format!("Button {NAME:?}"))).filter_map(|l| l.split_whitespace().find_map(|s| s.strip_prefix("index="))).collect();
+    assert_eq!(indices, ["2", "3"], "{shown}");
+    // The host sends coordinates relative to the window. Both outputs
+    // must use the same matches after the window is placed on screen.
+    let window: WindowInfo = serde_json::from_value(json!({
+        "id":7, "app_id":t.app_id, "title":t.title, "pid":91, "surface":42,
+        "workspace":0, "minimized":false, "focused":true, "kept":true, "content":VIEW
+    }))
+    .unwrap();
+    let mut host = commands::WindowTree { surface: Some(42), nodes: t.nodes.clone(), ..Default::default() };
+    for n in &mut host.nodes {
+        n.x -= VIEW.x as f32;
+        n.y -= VIEW.y as f32;
+    }
+    let mut placed = place_trees(&[window], &mut [(91, vec![host])], Some(7)).unwrap();
+    assert_eq!(outline(&placed, &filter), shown);
+    for (index, wanted) in indices.iter().zip([315., 415.]) {
+        let q = query(true, &["--window", "7", "--role", "Button", "--name", NAME, "--index", index]);
+        let first = find::pick(find::matches(&placed, &q), q.index);
+        let pressed = resolve(&screen(), &q, first, true, |_| panic!("the visible control should not require scrolling")).unwrap();
+        assert_eq!(pressed.center, (918., wanted));
+    }
+    let tree = json!(t.listed(&filter));
+    assert_eq!(json!(placed.remove(0).listed(&filter)), tree);
+    assert_eq!(tree["nodes"][1]["index"], 2);
+    assert_eq!(tree["nodes"][2]["index"], 3);
+
+    let single = |y| UiNode { name: None, ..button(NAME, y) };
+    let unnamed = || page(vec![button("Open", 900.), single(305.), UiNode { value: Some("Open".into()), ..single(405.) }]);
+    assert_eq!(json!(unnamed().listed(&Filter::default())), json!(unnamed()));
+    let tree = json!(unnamed().listed(&filter));
+    for (i, flags) in [["--role", "Button"].as_slice(), &["--role", "Button", "--name", "Open"]].into_iter().enumerate() {
+        let mut q = query(true, flags);
+        q.index = tree["nodes"][i]["index"].as_u64().unwrap() as usize;
+        let picked = find::pick(find::matches(&[unnamed()], &q), q.index).unwrap();
+        assert_eq!(picked.center, (918., 315. + i as f32 * 100.));
+    }
+}
+
+#[test]
 fn explicit_scroll_can_discover_the_exact_button() {
     let q = query(false, &["--name", NAME]);
     let target = UiNode { offscreen: true, ..button(NAME, 756.) };

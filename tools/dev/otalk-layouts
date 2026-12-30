@@ -207,7 +207,7 @@ def captions(app, language):
         "fieldbook": ("Decrease {}", "Increase {}", "Calendar for {}"),
         "upkeep": ("Decrease {}", "Increase {}", "Calendar for {}", *SHORT_MONTHS, "{0} {1} {2}"),
         "calculator": ("Undo", "Redo", "Copy", "Paste"),
-        "screenshot": ("Record…", "New Screenshot", "Save", "Copy to Clipboard", "Cancelled",
+        "screenshot": ("Record…", "New Screenshot", "Save", "Copy to Clipboard", "Canceled",
                        "Copied to the clipboard", "Saved and copied to the clipboard"),
     }
     if app in native:
@@ -704,8 +704,8 @@ def screenshot_errors(nodes, content, text, state, opening=False):
         return next((n for n in nodes if n["role"] == role and n.get("name") == text(label)), None)
 
     problem = SHOT_NAMES[state][2] if state in SHOT_NAMES else None
-    if opening and not visible(named("Label", "Cancelled"), content):
-        yield "The cancelled capture should show its status in the desktop language."
+    if opening and not visible(named("Label", "Canceled"), content):
+        yield "The canceled capture should show its status in the desktop language."
     for name, enabled in (("Copy to Clipboard", not opening), ("Save", not opening and not problem)):
         button = named("Button", name)
         if not visible(button, content) or button["enabled"] != enabled or bool(button.get("clickable")) != enabled:

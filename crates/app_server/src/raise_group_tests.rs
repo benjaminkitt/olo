@@ -20,6 +20,7 @@ use wayland_client::{
 use wayland_protocols::xdg::decoration::zv1::client::{zxdg_decoration_manager_v1::ZxdgDecorationManagerV1, zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1};
 use wayland_protocols::xdg::dialog::v1::client::{xdg_dialog_v1::XdgDialogV1, xdg_wm_dialog_v1::XdgWmDialogV1};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+use wayland_protocols::xdg::toplevel_tag::v1::client::xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1;
 
 use super::{Rig, isolated};
 use crate::{
@@ -59,6 +60,7 @@ struct Heard {
     decorations: Option<ZxdgDecorationManagerV1>,
     /// Modal dialogs: an alert, which may name no parent.
     dialogs: Option<XdgWmDialogV1>,
+    tags: Option<XdgToplevelTagManagerV1>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     manager: Option<OloRaiseGroupManagerV1>,
     synced: usize,
@@ -94,6 +96,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Heard {
                 "xdg_wm_base" => c.shell = Some(registry.bind(name, version.min(6), qh, ())),
                 "zxdg_decoration_manager_v1" => c.decorations = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_dialog_v1" => c.dialogs = Some(registry.bind(name, 1, qh, ())),
+                "xdg_toplevel_tag_manager_v1" => c.tags = Some(registry.bind(name, 1, qh, ())),
                 "olo_raise_group_manager_v1" => {
                     c.offered = true;
                     if c.raises {
@@ -206,6 +209,7 @@ delegate_noop!(Heard: ignore ZxdgDecorationManagerV1);
 delegate_noop!(Heard: ignore ZxdgToplevelDecorationV1);
 delegate_noop!(Heard: ignore XdgWmDialogV1);
 delegate_noop!(Heard: ignore XdgDialogV1);
+delegate_noop!(Heard: ignore XdgToplevelTagManagerV1);
 delegate_noop!(Heard: ignore OloRaiseGroupManagerV1);
 delegate_noop!(Heard: ignore OloRaiseGroupV1);
 
@@ -275,16 +279,22 @@ impl Program {
     /// As `begin`, a child of this program's window `parent` (a sheet or
     /// a dialog) if one is named.
     fn begin_child(&mut self, rig: &mut Rig, n: usize, parent: Option<usize>) -> u64 {
-        self.begin_as(rig, n, parent, false)
+        self.begin_as(rig, n, parent, None)
     }
 
     /// As `begin_child`, an alert: a modal dialog, as the kit's alerts
     /// are, over `parent` or naming none.
     fn begin_alert(&mut self, rig: &mut Rig, n: usize, parent: Option<usize>) -> u64 {
-        self.begin_as(rig, n, parent, true)
+        self.begin_as(rig, n, parent, Some(true))
     }
 
-    fn begin_as(&mut self, rig: &mut Rig, n: usize, parent: Option<usize>, modal: bool) -> u64 {
+    /// A floating panel, as the portal opens for a FileChooser request
+    /// that names no parent.
+    fn begin_panel(&mut self, rig: &mut Rig, n: usize) -> u64 {
+        self.begin_as(rig, n, None, Some(false))
+    }
+
+    fn begin_as(&mut self, rig: &mut Rig, n: usize, parent: Option<usize>, modal: Option<bool>) -> u64 {
         let qh = self.queue.handle();
         let surface = self.heard.surfaces[n].clone();
         let xdg = self.heard.shell.as_ref().unwrap().get_xdg_surface(&surface, &qh, surface.clone());
@@ -294,8 +304,13 @@ impl Program {
         if let Some(parent) = parent {
             toplevel.set_parent(Some(&self.windows[&parent].1));
         }
-        if modal {
-            self.heard.dialogs.as_ref().expect("app_server offers xdg_wm_dialog_v1").get_xdg_dialog(&toplevel, &qh, ()).set_modal();
+        if let Some(modal) = modal {
+            let dialog = self.heard.dialogs.as_ref().expect("app_server offers xdg_wm_dialog_v1").get_xdg_dialog(&toplevel, &qh, ());
+            if modal {
+                dialog.set_modal();
+            } else {
+                self.heard.tags.as_ref().unwrap().set_toplevel_tag(&toplevel, "floating".into());
+            }
         }
         let decoration = self.heard.decorations.as_ref().unwrap().get_toplevel_decoration(&toplevel, &qh, ());
         surface.commit();
@@ -1439,6 +1454,72 @@ fn an_act_waits_for_a_window_waiting_for_its_display() {
         rig.state.displays_changed();
         assert_eq!((top(&rig, 2), focused(&rig)), (vec![a_id, b_id], Some(a_id)), "the act not raised once B was placed");
         assert!(!tracker.entered(&mut rig).contains(&b), "B had the keyboard");
+    });
+}
+
+#[test]
+fn a_dialog_shown_before_its_parents_display_returns_follows_unless_moved() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_dialog_shown_before_its_parents_display_returns_follows_unless_moved", || {
+        let mut rig = Rig::start();
+        let mut before = Program::connect(&mut rig, "olo.test.editor", false);
+        before.open(&mut rig);
+        before.quit(&mut rig);
+        let saved = rig.state.layout.iter_mut().find(|p| p.title == "olo.test.editor 0").unwrap();
+        saved.screen = Some(("DP-9".into(), [0, 0, WIDTH, HEIGHT]));
+        saved.screen_key = None;
+        saved.focused = false;
+        saved.x = 170;
+        saved.y = 90;
+        rig.state.display_wait_until = Some(Instant::now() + Duration::from_secs(3600));
+
+        // Other Wayland clients can draw their dialogs while the parent
+        // waits. Olo's own dialogs stay hidden until it has a place.
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        editor.heard.hold = true;
+        let (parent, first, second) = (editor.surface(), editor.surface(), editor.surface());
+        let document = editor.begin(&mut rig, parent);
+        editor.draw(&mut rig, parent);
+        assert!(rig.state.waiting_for_display.iter().any(|w| w.id() == document));
+        let waiting = editor.begin_child(&mut rig, first, Some(parent));
+        editor.draw(&mut rig, first);
+        let moved = editor.begin_child(&mut rig, second, Some(parent));
+        editor.draw(&mut rig, second);
+        let there = frame(&rig, moved);
+        rig.request_ok(Request::Place { id: moved, frame: olo_protocol::Frame { x: 35, y: 50, width: there.size.w, height: there.size.h } });
+        let moved_window = window(&rig, moved);
+        rig.state.glide_finish(&moved_window);
+        let kept = frame(&rig, moved);
+        let mut other = Program::connect(&mut rig, "olo.test.other", false);
+        let front = other.open(&mut rig);
+        rig.request_ok(Request::Activate { id: front });
+        assert_eq!((top(&rig, 1), focused(&rig)), (vec![front], Some(front)));
+        rig.state.display_wait_until = Some(Instant::now());
+        rig.state.displays_changed();
+        assert_eq!(frame(&rig, moved), kept);
+        assert_eq!((top(&rig, 1), focused(&rig)), (vec![front], Some(front)));
+        assert_eq!(frame(&rig, waiting).loc, crate::layout::over_parent(frame(&rig, document), frame(&rig, waiting).size));
+    });
+}
+
+#[test]
+fn arrange_refuses_two_places_for_one_tab_group_before_moving_any_windows() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::arrange_refuses_two_places_for_one_tab_group_before_moving_any_windows", || {
+        let mut rig = Rig::start();
+        let mut app = Program::connect(&mut rig, "olo.test.editor", true);
+        let mut other = Program::connect(&mut rig, "olo.test.other", true);
+        let (a, b, c) = (app.open(&mut rig), app.open(&mut rig), other.open(&mut rig));
+        tick(&mut rig);
+        assert!(rig.state.behind_in_group(&window(&rig, a)));
+        let before = frame(&rig, c);
+        let place = |id, x| olo_protocol::Placement { id, x, y: 0.0, w: 0.25, h: 1.0 };
+        for last in [b, a] {
+            let (reply, _) = rig.ask(&Request::Arrange { windows: vec![place(c, 0.0), place(b, 0.25), place(last, 0.5)] });
+            assert!(matches!(reply, Reply::Error { .. }), "{reply:?}");
+            let untouched = window(&rig, c);
+            rig.state.glide_finish(&untouched);
+            assert_eq!(frame(&rig, c), before);
+        }
+        rig.request_ok(Request::Arrange { windows: vec![place(c, 0.0), place(b, 0.25)] });
     });
 }
 
@@ -4438,6 +4519,69 @@ fn went_over(rig: &mut Rig, kids: &[bool], back: Back, had: Option<u64>) {
 /// Window `id`'s place in the stacking, bottom first.
 fn depth(rig: &Rig, id: u64) -> Option<usize> {
     rig.state.space.elements().position(|w| w.id() == id)
+}
+
+/// A file chooser can open between a returning Terminal's first configure
+/// and its first buffer. Either client may draw first.
+#[test]
+fn a_new_file_panel_keeps_the_keyboard_as_another_program_returns() {
+    crate::test_panels::isolated_with_env(
+        "input_handler::touch_input_tests::raise_group_tests::a_new_file_panel_keeps_the_keyboard_as_another_program_returns",
+        &[("WAYLAND_DISPLAY", "wayland-panel-back")],
+        || {
+            #[derive(Debug, PartialEq)]
+            enum Case {
+                TerminalFirst,
+                PanelFirst,
+                NoPanel,
+                AnotherWindow,
+            }
+            use Case::*;
+            for case in [TerminalFirst, PanelFirst, NoPanel, AnotherWindow] {
+                let mut rig = Rig::start();
+                went_over(&mut rig, &[], Back::Restarted, None);
+                let mut terminal = Program::connect(&mut rig, "olo.test.app", false);
+                terminal.heard.hold = true;
+                let doc = terminal.surface();
+                let doc_id = terminal.begin(&mut rig, doc);
+                assert_eq!(focused(&rig), Some(doc_id));
+                if case == NoPanel {
+                    terminal.draw(&mut rig, doc);
+                    terminal.drawn(&mut rig, doc);
+                    assert_eq!(focused(&rig), Some(doc_id));
+                    continue;
+                }
+                let mut portal = Program::connect(&mut rig, "olo.test.files", false);
+                portal.heard.hold = true;
+                let panel = portal.surface();
+                let panel_id = portal.begin_panel(&mut rig, panel);
+                assert_eq!(focused(&rig), Some(panel_id));
+                if case == PanelFirst {
+                    portal.draw(&mut rig, panel);
+                    portal.drawn(&mut rig, panel);
+                }
+                terminal.draw(&mut rig, doc);
+                terminal.drawn(&mut rig, doc);
+                if case == AnotherWindow {
+                    let mut other = Program::connect(&mut rig, "olo.test.other", false);
+                    let chosen = other.open(&mut rig);
+                    portal.draw(&mut rig, panel);
+                    portal.drawn(&mut rig, panel);
+                    assert_eq!(focused(&rig), Some(chosen), "the late panel took the keyboard from a new window");
+                    continue;
+                }
+                if case == TerminalFirst {
+                    portal.draw(&mut rig, panel);
+                    portal.drawn(&mut rig, panel);
+                }
+                assert_eq!(focused(&rig), Some(panel_id), "{case:?}");
+                assert!(active(&rig, panel_id) && !active(&rig, doc_id));
+                assert!(depth(&rig, panel_id).unwrap() > depth(&rig, doc_id).unwrap());
+                portal.close(&mut rig, panel);
+                assert_eq!(focused(&rig), Some(doc_id));
+            }
+        },
+    );
 }
 
 /// An alert gone with its program as [`alert_went`] says, then the

@@ -439,7 +439,7 @@ fn ask(sudo: &Path, stream: UnixStream, args: &[OsString], quiet: bool) -> Outco
                 if matches!(e, Event::Gone) {
                     eprintln!("sudo: not run: Terminal closed before a password was given");
                 } else {
-                    eprintln!("sudo: not run: cancelled in Terminal's password window");
+                    eprintln!("sudo: not run: canceled in Terminal's password window");
                 }
                 return Outcome::No(1);
             }
@@ -467,6 +467,10 @@ fn ask(sudo: &Path, stream: UnixStream, args: &[OsString], quiet: bool) -> Outco
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
 
 #[cfg(test)]
 mod tests {
@@ -546,7 +550,7 @@ exit 1
     struct Window {
         lines: std::io::Lines<BufReader<UnixStream>>,
         out: UnixStream,
-        dir: PathBuf,
+        dir: tempfile::TempDir,
         asked: std::thread::JoinHandle<bool>,
     }
 
@@ -559,10 +563,8 @@ exit 1
         /// fingerprint sensor held (as `sudo::Approval` holds it), and
         /// Approved said before Go.
         fn opened(name: &str, env: &[(&str, &str)], approved: bool) -> Window {
-            let dir = std::env::temp_dir().join(format!("olo-sudo-test-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            let sudo = dir.join("sudo");
+            let dir = super::test_dir::new(&format!("olo-sudo-test-{name}-"));
+            let sudo = dir.path().join("sudo");
             std::fs::write(&sudo, STAND_IN).unwrap();
             std::fs::set_permissions(&sudo, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
             // Each window clears the flags other windows may have set.
@@ -571,14 +573,14 @@ exit 1
                 for knob in ["OLO_TEST_LECTURE", "OLO_TEST_FACE", "OLO_TEST_NO_FINGER", "OLO_SUDO_APPROVED"] {
                     std::env::remove_var(knob);
                 }
-                std::env::set_var("OLO_TEST_DIR", &dir);
+                std::env::set_var("OLO_TEST_DIR", dir.path());
                 std::env::set_var("OLO_TEST_GUARD", HANG_GUARD.as_secs().to_string());
                 for (k, v) in env {
                     std::env::set_var(k, v);
                 }
             }
             if approved {
-                std::fs::create_dir(dir.join("sensor")).unwrap();
+                std::fs::create_dir(dir.path().join("sensor")).unwrap();
             }
             let (ours, theirs) = UnixStream::pair().unwrap();
             ours.set_read_timeout(Some(HANG_GUARD)).unwrap();
@@ -617,7 +619,7 @@ exit 1
             use std::os::fd::AsRawFd;
 
             // Fail if the first check has already stopped listening.
-            let mut pipe = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(self.dir.join("sensor")).unwrap();
+            let mut pipe = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(self.dir.path().join("sensor")).unwrap();
             writeln!(pipe, "{result}").unwrap();
 
             // A password can win while the sensor still listens. Wait
@@ -630,9 +632,7 @@ exit 1
         }
 
         fn finish(self) -> bool {
-            let ok = self.asked.join().unwrap();
-            let _ = std::fs::remove_dir_all(&self.dir);
-            ok
+            self.asked.join().unwrap()
         }
     }
 
@@ -691,7 +691,7 @@ exit 1
         assert_eq!(w.next(), Ask::Prompt("Password:".into()));
         w.reply(Reply::Answer("right".into()));
         assert_eq!(w.next(), Ask::Done(true));
-        let started = w.dir.join("camera-starts").exists();
+        let started = w.dir.path().join("camera-starts").exists();
         assert!(w.finish());
         assert!(!started, "the camera was started for a request approved without asking");
         // (And asked of a person, it is: the stand-in is what it says.)
@@ -700,7 +700,7 @@ exit 1
         assert_eq!(w.next(), Ask::Prompt("Password:".into()));
         w.reply(Reply::Answer("right".into()));
         assert_eq!(w.next(), Ask::Done(true));
-        let started = w.dir.join("camera-starts").exists();
+        let started = w.dir.path().join("camera-starts").exists();
         assert!(w.finish());
         assert!(started);
         // SAFETY: the tests that set them run one at a time (TESTS).

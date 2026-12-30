@@ -280,10 +280,14 @@ fn voice_section(ui: &mut Ui, st: &mut State, devices: &Devices) {
     let save = move |s: voice::Settings| _ = tx.send(Change::Voice(s));
     let width = crate::windows::page_width(ui.width());
     let divider = crate::form::divider_for(&["Tuned for:", "Background noise:", "Noise model:", "Microphone boost:"]).max(130.0);
-    ui.note(voice_note(&state, &settings, devices));
+    if settings.enabled && settings.noise != voice::Noise::Off && state.noise_unavailable {
+        ui.problem_note(olo_kit::words::tr("Noise suppression is unavailable. The microphone still works."));
+    } else {
+        ui.note(voice_note(&state, &settings, devices));
+    }
     ui.ruled_section("Voice Processing", |ui| {
         let s2 = save.clone();
-        ui.add_mark(CheckBox::new("Clean up the microphone's sound", settings.enabled).on_toggle(move |on, _| s2(voice::Settings { enabled: *on, ..settings })));
+        ui.add_mark(CheckBox::new("Clean up the microphone’s sound", settings.enabled).on_toggle(move |on, _| s2(voice::Settings { enabled: *on, ..settings })));
         let modes: Vec<SharedString> = voice::Mode::ALL.iter().map(|m| SharedString::from(m.label())).collect();
         let at = voice::Mode::ALL.iter().position(|m| *m == settings.mode).unwrap_or(0);
         let s2 = save.clone();
@@ -347,7 +351,7 @@ fn voice_section(ui: &mut Ui, st: &mut State, devices: &Devices) {
             ui.note(boost_note(state.speech_db, boost));
         }
         let s2 = save.clone();
-        ui.add_mark(CheckBox::new("Even out the voice's level", settings.normalize).enabled(settings.enabled).on_toggle(move |on, _| s2(voice::Settings { normalize: *on, ..settings })));
+        ui.add_mark(CheckBox::new("Even out the voice’s level", settings.normalize).enabled(settings.enabled).on_toggle(move |on, _| s2(voice::Settings { normalize: *on, ..settings })));
         let microphone = state.microphone.clone();
         ui.button("Try It…", move |_, cx| crate::voice_try::open(settings, microphone.clone(), cx));
     });
@@ -380,10 +384,10 @@ fn boost_note(speech_db: Option<f32>, boost: f32) -> String {
 /// What the voice service is doing, in a line.
 fn voice_note(state: &voice::State, settings: &voice::Settings, devices: &Devices) -> String {
     if !settings.enabled {
-        return olo_kit::words::tr("Apps get the microphone's sound as it is.").into();
+        return olo_kit::words::tr("Apps get the microphone’s sound as it is.").into();
     }
     if state.pid == 0 {
-        return olo_kit::words::tr("The voice service isn't running.").into();
+        return olo_kit::words::tr("The voice service isn’t running.").into();
     }
     if let Some(e) = &state.error {
         return olo_kit::tr!("Not working: {}.", e);
@@ -392,13 +396,13 @@ fn voice_note(state: &voice::State, settings: &voice::Settings, devices: &Device
     let echo = if !settings.echo_cancellation {
         ""
     } else if state.echo_cancelling {
-        ", echo cancelled"
+        ", echo canceled"
     } else if devices.default_device(Kind::Output).is_some_and(|o| o.private) {
         ", no echo with headphones"
     } else {
         ""
     };
-    olo_kit::tr!("Cleaning up the microphone's sound: {} ms behind{}.", state.latency_ms, echo)
+    olo_kit::tr!("Cleaning up the microphone’s sound: {} ms behind{}.", state.latency_ms, echo)
 }
 
 /// The AirPods behind a sound device, if it is theirs.
@@ -452,7 +456,7 @@ fn airpods_input(ui: &mut Ui, divider: f32) {
     if state.connected().is_none() {
         return;
     }
-    let choices = [(MicrophoneChoice::Computer, "This Computer's Microphones"), (MicrophoneChoice::AirPods, "AirPods (High Quality)"), (MicrophoneChoice::AirPodsHeadset, "AirPods (Call Quality)")];
+    let choices = [(MicrophoneChoice::Computer, "This Computer’s Microphones"), (MicrophoneChoice::AirPods, "AirPods (High Quality)"), (MicrophoneChoice::AirPodsHeadset, "AirPods (Call Quality)")];
     let at = choices.iter().position(|(c, _)| *c == settings.microphone).unwrap_or(0);
     let names: Vec<SharedString> = choices.iter().map(|(_, n)| SharedString::from(*n)).collect();
     let note = match settings.microphone {
@@ -587,6 +591,14 @@ mod tests {
         let levels: Vec<_> = nodes.iter().filter(|n| n.role == "Slider").filter_map(|n| n.value.as_ref().map(SharedString::as_str)).collect();
         crate::lint::click(&window, "Tab", "Voice");
         let voice = lint::drawn(&window, |cx| cx.agent_nodes());
+        // A failed model leaves the microphone and the requested noise
+        // level in place. Only the status changes when it recovers.
+        for unavailable in [true, false] {
+            link(olo_kit::proxy()).voice.lock().unwrap().0.noise_unavailable = unavailable;
+            window.update(|_, cx| cx.notify());
+            let warning = lint::drawn(&window, |cx| cx.agent_nodes().iter().any(|n| n.name.as_ref().is_some_and(|s| s.contains("Rauschunterdrückung ist nicht verfügbar"))));
+            assert_eq!(warning, unavailable);
+        }
         window.close();
         let boost = voice.iter().find(|n| n.role == "ComboBox" && n.name.as_ref().is_some_and(|s| s.as_str() == "Mikrofonverstärkung")).and_then(|n| n.value.as_ref().map(SharedString::as_str));
         assert_eq!((levels.as_slice(), boost), (["40\u{a0}%", "80\u{a0}%"].as_slice(), Some("Keine")));

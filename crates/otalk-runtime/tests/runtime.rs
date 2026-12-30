@@ -123,7 +123,7 @@ fn limits_are_local_to_one_turn() {
     }
     let cancel = Arc::new(AtomicBool::new(true));
     r.set_cancel(cancel.clone());
-    assert!(r.invoke(id, &[]).unwrap_err().say.contains("cancelled"));
+    assert!(r.invoke(id, &[]).unwrap_err().say.contains("canceled"));
     cancel.store(false, Ordering::Relaxed);
     r.invoke(id, &[]).unwrap();
     assert_eq!(r.state()["n"], 1);
@@ -272,7 +272,7 @@ fn a_failed_check_rolls_back_only_if_the_host_started_a_transaction() {
             ledger.lock().unwrap().reject = true;
         }
         let err = runtime.run_check(2).unwrap_err();
-        assert!(err.say.contains(if cancel { "cancelled" } else { "expired" }), "{err}");
+        assert!(err.say.contains(if cancel { "canceled" } else { "expired" }), "{err}");
         assert_eq!(runtime.state()["saved"], 0);
         let state = ledger.lock().unwrap();
         assert_eq!(state.turns.first(), Some(&"begin"));

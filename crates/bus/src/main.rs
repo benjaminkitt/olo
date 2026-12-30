@@ -9,25 +9,38 @@
 //! themselves. `--ready` prints "ready" once it listens.
 
 use std::{
-    ffi::CString,
-    os::unix::ffi::{OsStrExt as _, OsStringExt as _},
+    fs::File,
+    io::{self, Read as _},
+    os::{fd::FromRawFd as _, unix::ffi::OsStringExt as _},
     path::PathBuf,
 };
 
 use olo_bus::bus::Bus;
 
-/// The socket file, removed as the bus ends (SIGTERM).
-static mut SOCKET: Option<CString> = None;
-
-extern "C" fn end(_: libc::c_int) {
-    // SAFETY: set once before the handler is installed; unlink and _exit
-    // are async-signal-safe.
-    unsafe {
-        if let Some(path) = &*std::ptr::addr_of!(SOCKET) {
-            libc::unlink(path.as_ptr());
+// olo-session blocks its signals, and the broker inherits that mask.
+// Read termination alongside the listener so the normal cleanup path
+// can check the socket's identity before unlinking it.
+fn termination(with_parent: bool) -> io::Result<async_io::Async<File>> {
+    // SAFETY: set the mask before starting threads. The set is initialized
+    // here and the new descriptor is handed to File exactly once.
+    let file = unsafe {
+        let mut signals: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut signals);
+        libc::sigaddset(&mut signals, libc::SIGTERM);
+        libc::sigaddset(&mut signals, libc::SIGINT);
+        if libc::sigprocmask(libc::SIG_SETMASK, &signals, std::ptr::null_mut()) < 0 {
+            return Err(io::Error::last_os_error());
         }
-        libc::_exit(0);
-    }
+        if with_parent && libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM as libc::c_ulong, 0, 0, 0) < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let fd = libc::signalfd(-1, &signals, libc::SFD_NONBLOCK | libc::SFD_CLOEXEC);
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        File::from_raw_fd(fd)
+    };
+    async_io::Async::new_nonblocking(file)
 }
 
 /// `org.a11y.Bus` and `org.a11y.Status`, as at-spi-bus-launcher serves
@@ -191,53 +204,35 @@ fn main() -> std::process::ExitCode {
     let a11y = args.iter().position(|a| a == "--a11y").and_then(|i| args.get(i + 1)).cloned();
     let ready = args.iter().any(|a| a == "--ready");
     olo_bus::fdo::expect(args.windows(2).filter(|w| w[0] == "--expect").map(|w| w[1].clone()).collect());
-    if let Some(path) = address.strip_prefix("unix:path=").map(|p| p.split(',').next().unwrap_or(p)) {
-        // A socket left by a bus that died: ours now.
-        let _ = std::fs::remove_file(path);
-        // SAFETY: before the handler and any thread.
-        unsafe { *std::ptr::addr_of_mut!(SOCKET) = CString::new(PathBuf::from(path).as_os_str().as_bytes()).ok() };
-    }
-    // SAFETY: the handler only unlinks and exits; with `--with-parent`,
-    // ending with our parent (the screen's olo-session) however it ends.
-    unsafe {
-        // (olo-session blocks its signals to read them itself: a mask
-        // inherited from it would keep SIGTERM from ever coming.)
-        let mut none: libc::sigset_t = std::mem::zeroed();
-        libc::sigemptyset(&mut none);
-        libc::sigprocmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
-        libc::signal(libc::SIGTERM, end as *const () as libc::sighandler_t);
-        libc::signal(libc::SIGINT, end as *const () as libc::sighandler_t);
-        if args.iter().any(|a| a == "--with-parent") {
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM as libc::c_ulong, 0, 0, 0);
-        }
-    }
+    let signals = termination(args.iter().any(|a| a == "--with-parent"));
     let result: anyhow::Result<()> = smol::block_on(async {
-        let mut bus = Bus::for_address(Some(&address)).await?;
-        // Its services, served by a client of the bus as any service is,
-        // there before it says it's ready.
-        let services = {
-            let address = address.clone();
-            async move {
-                let mut b = zbus::connection::Builder::address(address.as_str())?
-                    .name("org.freedesktop.impl.portal.PermissionStore")?
-                    .serve_at("/org/freedesktop/impl/portal/PermissionStore", PermissionStore::default())?
-                    .name("org.freedesktop.portal.Documents")?
-                    .serve_at("/org/freedesktop/portal/documents", Documents)?;
-                if let Some(a11y) = a11y {
-                    b = b.name("org.a11y.Bus")?.serve_at("/org/a11y/bus", A11y { address: a11y })?.serve_at("/org/a11y/bus", A11yStatus)?;
-                }
-                anyhow::Ok(b.build().await?)
+        let signals = signals?;
+        let mut bus = Bus::for_session(&address).await?;
+        let address = bus.address().clone();
+        let services = async move {
+            let mut builder = zbus::connection::Builder::address(address)?
+                .name("org.freedesktop.impl.portal.PermissionStore")?
+                .serve_at("/org/freedesktop/impl/portal/PermissionStore", PermissionStore::default())?
+                .name("org.freedesktop.portal.Documents")?
+                .serve_at("/org/freedesktop/portal/documents", Documents)?;
+            if let Some(a11y) = a11y {
+                builder = builder.name("org.a11y.Bus")?.serve_at("/org/a11y/bus", A11y { address: a11y })?.serve_at("/org/a11y/bus", A11yStatus)?;
             }
+            let _connection = builder.build().await?;
+            if ready {
+                println!("ready");
+            }
+            // Keep the services connected for the life of the bus.
+            std::future::pending::<anyhow::Result<()>>().await
         };
-        // (The bus answers while its services connect.)
-        let running = smol::spawn(async move { bus.run().await });
-        let conn = services.await?;
-        if ready {
-            println!("ready");
-        }
-        let r = running.await;
-        drop(conn);
-        r
+        let stop = async {
+            let mut signal = [0u8; std::mem::size_of::<libc::signalfd_siginfo>()];
+            signals.read_with(|mut file| file.read(&mut signal)).await?;
+            Ok(())
+        };
+        let result = smol::future::or(stop, smol::future::or(services, bus.run())).await;
+        bus.cleanup().await?;
+        result
     });
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,

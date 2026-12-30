@@ -749,21 +749,18 @@ impl JobRunner {
                 };
                 return Err(format!("job `{job_id}` ran under the daemon before this one, which was started again meanwhile: how it ended isn't known{log}"));
             }
-            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
-                return self.db.get_job(job_id).map_err(|e| e.to_string())?.ok_or_else(|| no_job(job_id));
-            };
             let st = mu.lock().unwrap_or_else(|e| e.into_inner());
             if !st.active.contains(job_id) {
                 continue;
             }
-            // (One that may be waiting at its terminal for an answer is said to be, at once:
-            // waited through, an agent's wait for it ended only with its time.)
-            // (Said as the runner's word says, which its record is saved before:
-            // `said_asking`.)
-            if st.asking.contains(job_id) {
+            // The runner publishes a question after it saves the record and
+            // notifies the agent. Use that same state when the wait expires.
+            let asking = st.asking.contains(job_id);
+            let rem = deadline.saturating_duration_since(Instant::now());
+            if asking || rem.is_zero() {
                 drop(st);
                 let mut rec = self.db.get_job(job_id).map_err(|e| e.to_string())?.ok_or_else(|| no_job(job_id))?;
-                rec.asking = rec.status == JobStatus::Running;
+                rec.asking = asking && rec.status == JobStatus::Running;
                 return Ok(rec);
             }
             // (Woken as any job of this runner's ends, or may be asking.)
@@ -2477,6 +2474,8 @@ pub(crate) enum Point {
     /// On a terminal, a spell found asking, its last lines read, its telling not begun:
     /// outside [`Asking::order`]. (Keyed by the job's id: the watch knows no names.)
     Asking,
+    /// The job record says it asks. Its agent hasn't received the notice yet.
+    BeforeNotice,
     /// That spell's telling over, said to ask or not, the order let go (by its id too).
     Asked,
 }
@@ -2688,6 +2687,8 @@ fn said_asking(db: &Db, coord: &(StdMutex<CoordState>, Condvar), push_tx: &crate
         st.told_asking.clone()
     };
     let Ok(Some(job)) = db.set_job_asking(job_id, true) else { return None };
+    #[cfg(test)]
+    hold_here(coord, job_id, Point::BeforeNotice);
     let summary = format!("job `{}` may be waiting at its terminal for an answer", job.name);
     emit_event(db, coord, push_tx, &job.tree_id, job.requested_by.as_deref(), EventKind::JobAsking, summary, serde_json::to_value(&job).unwrap_or_default());
     let kept = told.and_then(|told| told(&job, last));
@@ -2963,8 +2964,8 @@ pub fn how_it_ended(job: &JobRecord) -> String {
     match job.status {
         JobStatus::Succeeded => "succeeded (exit 0)".into(),
         JobStatus::Cancelled => match &job.cancelled_by {
-            Some(by) => format!("was cancelled by {by}"),
-            None => "was cancelled".into(),
+            Some(by) => format!("was canceled by {by}"),
+            None => "was canceled".into(),
         },
         _ => match job.signal {
             Some(sig) => format!("failed: ended by signal {sig} ({}, exit {code})", signal_name(sig)),
@@ -3255,13 +3256,22 @@ mod tests {
         }
     }
 
+    // Job paths can contain spaces. Pass the folder to the runner and
+    // use relative names in the scripts.
+    fn job_output(parent: &Path) -> PathBuf {
+        let work = parent.join("job output");
+        std::fs::create_dir(&work).unwrap();
+        work
+    }
+
     /// A job takes none of the daemon's descriptors: while the daemon hands itself to its
     /// next build, every terminal's and socket's is open across exec, and a job started then
     /// took them all.
     #[test]
     fn a_job_takes_none_of_the_daemons_descriptors() {
         use std::os::fd::AsRawFd as _;
-        let dir = crate::engine::tests::short_test_dir("jobs-test");
+        let root = crate::engine::tests::short_test_dir("jobs-test");
+        let dir = job_output(&root);
         let db = Arc::new(Db::open(dir.join("armada.db")).unwrap());
         let runner = JobRunner::new(db, dir.clone(), Arc::new(olo_sync::Mutex::new(Vec::new())), Arc::new(PtyManager::new()));
         // (One of the daemon's, open across exec, at a number nothing else of the tests' has.)
@@ -3270,8 +3280,10 @@ mod tests {
         let fd = unsafe { libc::fcntl(held.as_raw_fd(), libc::F_DUPFD, 300) };
         assert!(fd >= 300);
         let listed = dir.join("fds");
-        let script = format!("for f in /proc/self/fd/*; do echo ${{f##*/}}; done > {}", listed.display());
-        let job = runner.submit("t1".into(), Some("lead".into()), "fds".into(), vec!["/bin/sh".into(), "-c".into(), script], "/var/tmp".into(), None, None, None, false, None, None, false, None).unwrap();
+        let script = "for f in /proc/self/fd/*; do echo ${f##*/}; done > fds";
+        let job = runner
+            .submit("t1".into(), Some("lead".into()), "fds".into(), vec!["/bin/sh".into(), "-c".into(), script.into()], dir.display().to_string(), None, None, None, false, None, None, false, None)
+            .unwrap();
         let ended = runner.wait_job(&job.job_id, 10).unwrap();
         // SAFETY: the copy made above, ours to close.
         unsafe { libc::close(fd) };
@@ -3347,7 +3359,8 @@ mod tests {
     #[test]
     fn jobs_running_as_the_daemon_went_are_taken_up_or_said_to_have_ended() {
         const HANG_GUARD_SECS: u64 = 75;
-        let dir = crate::engine::tests::TestDir::make("olo-jobs-", "", usize::MAX, None);
+        let root = crate::engine::tests::TestDir::make("olo-jobs-", "", usize::MAX, None);
+        let dir = job_output(&root);
         let db = Arc::new(Db::open(dir.join("armada.db")).unwrap());
         let saved = |id: &str, by: &str, pid: i32| {
             let record = JobRecord { pid: Some(pid), pid_started: proc_start(pid).map(|(at, _)| at), started_at: Some(now_ms()), ..a_job(id, by, JobStatus::Running) };
@@ -3366,13 +3379,26 @@ mod tests {
         running("persons", "@olo-test", "read line; exit 7");
         let agents = running("agents", "builder-1", "read line");
         let waited = dir.join("waited");
-        db.save_job(&JobRecord { command: vec!["/bin/sh".into(), "-c".into(), format!("echo >> {}", waited.display())], output_path: Some(dir.join("waiting.log").to_string_lossy().into_owned()), ..a_job("waiting", "@olo-test", JobStatus::Queued) }).unwrap();
+        db.save_job(&JobRecord {
+            command: vec!["/bin/sh".into(), "-c".into(), "echo >> waited".into()],
+            cwd: dir.display().to_string(),
+            output_path: Some(dir.join("waiting.log").to_string_lossy().into_owned()),
+            ..a_job("waiting", "@olo-test", JobStatus::Queued)
+        })
+        .unwrap();
         // (A person's job a daemon stopped left running: no child of this process, its
         // shell gone and it handed on; holding a place of the build slot.)
         // Save stdin before the shell redirects its background job to /dev/null.
         let out = Command::new("sh").args(["-c", "exec 3<&0; cat <&3 >/dev/null 2>&1 & echo $!"]).stdin(input).output().unwrap();
         let outlived: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
-        db.save_job(&JobRecord { pid: Some(outlived), pid_started: proc_start(outlived).map(|(at, _)| at), started_at: Some(now_ms()), slot_name: Some("build".into()), ..a_job("outlived", "@olo-test", JobStatus::Running) }).unwrap();
+        db.save_job(&JobRecord {
+            pid: Some(outlived),
+            pid_started: proc_start(outlived).map(|(at, _)| at),
+            started_at: Some(now_ms()),
+            slot_name: Some("build".into()),
+            ..a_job("outlived", "@olo-test", JobStatus::Running)
+        })
+        .unwrap();
         db.save_slot(&SlotInfo { name: "build".into(), capacity: 4, held_by: vec!["outlived".into()], queued: Vec::new(), holders: Vec::new(), waiting: Vec::new() }).unwrap();
         // (One that had ended as the daemon went, its place not given back yet: saved ended,
         // then given back, and the exec came between.)
@@ -3414,9 +3440,7 @@ mod tests {
     #[test]
     fn an_agents_job_must_match_the_child_that_was_handed_over() {
         const HANG_GUARD_SECS: u64 = 75;
-        let path = std::env::temp_dir().join(new_id());
-        std::fs::create_dir(&path).unwrap();
-        let dir = crate::engine::tests::TestDir::at(path);
+        let dir = crate::engine::tests::short_test_dir("jobs-test");
         let db = Arc::new(Db::open(dir.join("armada.db")).unwrap());
         let mut handed = AgentChildren::new();
         for name in ["pid", "start", "gone"] {
@@ -3456,9 +3480,7 @@ mod tests {
     #[test]
     fn a_cancel_saved_before_exec_reaches_the_inherited_agent_job() {
         const HANG_GUARD_SECS: u64 = 75;
-        let path = std::env::temp_dir().join(new_id());
-        std::fs::create_dir(&path).unwrap();
-        let dir = crate::engine::tests::TestDir::at(path);
+        let dir = crate::engine::tests::short_test_dir("jobs-test");
         let db = Arc::new(Db::open(dir.join("armada.db")).unwrap());
         // The runner reaps the child by PID, as it does after exec.
         let (input, gate) = pipe().unwrap();
@@ -3614,13 +3636,45 @@ mod tests {
     /// Job `name` asked of `runner` by `by` (an agent's where `agents` says so): `script`, by
     /// the shell.
     fn ask(runner: &JobRunner, name: &str, by: &str, script: &str, retry: bool, agents: Option<AgentsJob>) -> JobRecord {
-        runner.submit("t1".into(), Some(by.into()), name.into(), vec!["/bin/sh".into(), "-c".into(), script.into()], "/var/tmp".into(), None, None, None, retry, agents, None, false, None).unwrap()
+        runner
+            .submit(
+                "t1".into(),
+                Some(by.into()),
+                name.into(),
+                vec!["/bin/sh".into(), "-c".into(), script.into()],
+                runner.state_dir.display().to_string(),
+                None,
+                None,
+                None,
+                retry,
+                agents,
+                None,
+                false,
+                None,
+            )
+            .unwrap()
     }
 
     /// Job `name` asked of `runner` by a person, on a terminal of its own (B-2): `script`, by
     /// the shell.
     fn ask_tty(runner: &JobRunner, name: &str, script: &str) -> JobRecord {
-        runner.submit("t1".into(), Some("@olo-test".into()), name.into(), vec!["/bin/sh".into(), "-c".into(), script.into()], "/var/tmp".into(), None, None, None, false, None, None, false, Some(OnTerminal { init: None })).unwrap()
+        runner
+            .submit(
+                "t1".into(),
+                Some("@olo-test".into()),
+                name.into(),
+                vec!["/bin/sh".into(), "-c".into(), script.into()],
+                runner.state_dir.display().to_string(),
+                None,
+                None,
+                None,
+                false,
+                None,
+                None,
+                false,
+                Some(OnTerminal { init: None }),
+            )
+            .unwrap()
     }
 
     /// The agents a test's jobs are asked by, each its record in `db`: the runner saves an
@@ -3678,10 +3732,11 @@ mod tests {
     /// ran on, nobody's.)
     #[test]
     fn jobs_asked_or_starting_as_the_daemon_is_updated_are_started_once_by_its_next_build() {
-        let dir = crate::engine::tests::short_test_dir("jobs-test");
+        let root = crate::engine::tests::short_test_dir("jobs-test");
+        let dir = job_output(&root);
         let db = Arc::new(Db::open(dir.join("armada.db")).unwrap());
         let ran = |name: &str| dir.join(format!("ran-{name}"));
-        let once = |name: &str| format!("echo >> {}", ran(name).display());
+        let once = |name: &str| format!("echo >> ran-{name}");
         agents_in(&db, &["builder-1", "builder-2"]);
         let old = runner_on(&db, &dir);
         // (One on a terminal too, its process held at its terminal's gate: B-2's.)
@@ -3735,13 +3790,14 @@ mod tests {
     /// Operation canceled".)
     #[test]
     fn a_start_left_at_its_gate_is_started_again_where_the_update_is_let_go() {
-        let dir = crate::engine::tests::short_test_dir("jobs-test");
+        let root = crate::engine::tests::short_test_dir("jobs-test");
+        let dir = job_output(&root);
         let db = Arc::new(Db::open(dir.join("armada.db")).unwrap());
         let ran = dir.join("ran");
         let runner = runner_on(&db, &dir);
         runner.hold_at("starting", Point::Made);
         runner.hold_at("starting", Point::LeftAtGate);
-        let starting = ask(&runner, "starting", "@olo-test", &format!("echo >> {}", ran.display()), false, None);
+        let starting = ask(&runner, "starting", "@olo-test", "echo >> ran", false, None);
         assert!(runner.reached("starting", Point::Made, 10), "its process wasn't made");
         let hold = runner.hold_for_update(Arc::new(|| {}));
         hold.went_on_without(Duration::from_secs(10));
@@ -3752,6 +3808,15 @@ mod tests {
         let ended = runner.wait_job(&starting.job_id, 10).unwrap();
         assert_eq!(ended.status, JobStatus::Succeeded, "{}", how_it_ended(&ended));
         assert_eq!(lines(&ran), 1, "it ran other than once");
+    }
+
+    struct LetGoFailing<'a>(&'a JobRunner);
+    impl Drop for LetGoFailing<'_> {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                self.0.let_go_all();
+            }
+        }
     }
 
     /// A cancel asked as a job ends never undoes its end: the end saved while the cancel is
@@ -3771,14 +3836,6 @@ mod tests {
         // (A failure in the scope lets every hold go as it unwinds, before the scope waits
         // for its threads. The cancel held at its write was otherwise waited for for good:
         // with descriptors scarce the test failed in it and ran on till it was ended by hand.)
-        struct LetGoFailing<'a>(&'a JobRunner);
-        impl Drop for LetGoFailing<'_> {
-            fn drop(&mut self) {
-                if std::thread::panicking() {
-                    self.0.let_go_all();
-                }
-            }
-        }
         std::thread::scope(|s| {
             let _failing = LetGoFailing(&runner);
             let cancelling = s.spawn(|| runner.cancel(&job.job_id));
@@ -3808,7 +3865,8 @@ mod tests {
     /// tries "ended while the daemon was away", its tries cut.)
     #[test]
     fn jobs_ending_as_the_daemon_is_updated_keep_their_own_end() {
-        let dir = crate::engine::tests::short_test_dir("jobs-test");
+        let root = crate::engine::tests::short_test_dir("jobs-test");
+        let dir = job_output(&root);
         let db = Arc::new(Db::open(dir.join("armada.db")).unwrap());
         agents_in(&db, &["builder-1"]);
         let old = runner_on(&db, &dir);
@@ -3833,12 +3891,12 @@ mod tests {
         // to wait for, so the update can still read its end.)
         let ended_tty = ask_tty(&old, "ended-tty", "test -t 0 && exit 6");
         let agents = ask(&old, "agents", "builder-1", "exit 4", false, Some(agents_job()));
-        let waits = format!("n=0; while [ ! -e {go} ] && [ -d {dir} ] && [ $n -lt 6000 ]; do sleep 0.02; n=$((n + 1)); done; [ -e {go} ] && exit 5; exit 9", go = go.display(), dir = dir.display());
-        let late = ask(&old, "late", "@olo-test", &waits, false, None);
+        let waits = r#"n=0; while [ ! -e go ] && [ -d "$PWD" ] && [ $n -lt 6000 ]; do sleep 0.02; n=$((n + 1)); done; [ -e go ] && exit 5; exit 9"#;
+        let late = ask(&old, "late", "@olo-test", waits, false, None);
         let cancelled = ask(&old, "cancelled", "@olo-test", "sleep 30", false, None);
         let tries = dir.join("tries");
-        let script = format!("echo >> {t}; if [ $(wc -l < {t}) -lt 2 ]; then echo '503 Service Unavailable'; exit 1; fi", t = tries.display());
-        let retried = ask(&old, "retried", "@olo-test", &script, true, None);
+        let script = "echo >> tries; if [ $(wc -l < tries) -lt 2 ]; then echo '503 Service Unavailable'; exit 1; fi";
+        let retried = ask(&old, "retried", "@olo-test", script, true, None);
         for name in ["ended", "ended-tty", "agents"] {
             assert!(old.reached(name, Point::Ended, 10), "{name} didn't end");
         }
@@ -3882,46 +3940,57 @@ mod tests {
 
     #[test]
     fn named_lock_serializes_concurrent_jobs_and_emits_events() {
+        use crate::engine::{PushSink, PushSub};
+        const HANG_GUARD_SECS: u64 = 75;
         let dir = crate::engine::tests::short_test_dir("jobs-test");
         let db = Arc::new(Db::open(dir.join("armada.db")).unwrap());
-        let pushes = Arc::new(olo_sync::Mutex::new(Vec::new()));
+        let (tx, changes) = std::sync::mpsc::sync_channel::<ServerPush>(64);
+        let pushes = Arc::new(olo_sync::Mutex::new(vec![PushSub { id: 1, tx: PushSink::Stream(tx.into()), present: None, scoped_pty: false, on_full: None }]));
         let runner = JobRunner::new(db.clone(), dir.clone(), pushes, Arc::new(PtyManager::new()));
-        runner.configure_slot("build", 1);
+        let work = job_output(&dir);
+        let submit = |name: &str, script: &str| {
+            let command = vec!["/bin/sh".into(), "-c".into(), script.into()];
+            runner
+                .submit("t1".into(), Some("lead".into()), name.into(), command, work.display().to_string(), Some("merge-gate".into()), Some("build".into()), None, false, None, None, false, None)
+                .unwrap()
+        };
 
-        let log_file = dir.join("order.log");
-        let cmd1 = vec!["/bin/sh".into(), "-c".into(), format!("echo A-start >> {}; sleep 0.12; echo A-end >> {}", log_file.display(), log_file.display())];
-        let cmd2 = vec!["/bin/sh".into(), "-c".into(), format!("echo B-start >> {}; echo B-end >> {}", log_file.display(), log_file.display())];
-
-        let j1 = runner.submit("t1".into(), Some("lead".into()), "j1".into(), cmd1, "/var/tmp".into(), Some("merge-gate".into()), Some("build".into()), None, false, None, None, false, None).unwrap();
-        // (The second asked for once the first holds the lock: its first line is written
-        // holding it. A 20 ms sleep in its place was not always long enough for the first's
-        // thread to take it, and the second ran first, 1 run of the core's suite in 64.)
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while !std::fs::read_to_string(&log_file).is_ok_and(|log| log.starts_with("A-start")) {
-            assert!(std::time::Instant::now() < end, "the first job never started");
-            std::thread::sleep(std::time::Duration::from_millis(10));
+        // Both jobs have room in the build slot. Hold the first at its
+        // start gate until the second has queued for the same lock.
+        runner.configure_slot("build", 2);
+        let _release = LetGoFailing(&runner);
+        runner.hold_at("j1", Point::Made);
+        let j1 = submit("j1", "echo A-start >> order.log; echo A-end >> order.log");
+        assert!(runner.reached("j1", Point::Made, HANG_GUARD_SECS), "the first job never started");
+        let j2 = submit("j2", "echo B-start >> order.log; echo B-end >> order.log");
+        let deadline = Instant::now() + Duration::from_secs(HANG_GUARD_SECS);
+        while !runner.list_locks().iter().any(|lock| lock.held_by.as_ref() == Some(&j1.job_id) && lock.queued.contains(&j2.job_id)) {
+            changes.recv_timeout(deadline.saturating_duration_since(Instant::now())).expect("the second job never queued for the lock");
         }
-        let j2 = runner.submit("t1".into(), Some("lead".into()), "j2".into(), cmd2, "/var/tmp".into(), Some("merge-gate".into()), Some("build".into()), None, false, None, None, false, None).unwrap();
+        runner.let_go("j1", Point::Made);
+        for job in [&j1, &j2] {
+            let done = runner.wait_job(&job.job_id, HANG_GUARD_SECS).unwrap();
+            assert_eq!(done.status, JobStatus::Succeeded, "{}", how_it_ended(&done));
+        }
+        assert_eq!(std::fs::read_to_string(work.join("order.log")).unwrap(), "A-start\nA-end\nB-start\nB-end\n");
 
-        let done1 = runner.wait_job(&j1.job_id, 5).unwrap();
-        let done2 = runner.wait_job(&j2.job_id, 5).unwrap();
-        assert_eq!(done1.status, JobStatus::Succeeded);
-        assert_eq!(done2.status, JobStatus::Succeeded);
-
-        let lines: Vec<String> = std::fs::read_to_string(&log_file).unwrap().lines().map(str::to_owned).collect();
-        assert_eq!(lines, vec!["A-start", "A-end", "B-start", "B-end"]);
-
-        // Verify cancel actually terminates a long-running job process.
+        // Cancel after the runner can signal the process group.
         let sleeper = runner
-            .submit("t1".into(), Some("lead".into()), "sleep".into(), vec!["/bin/sh".into(), "-c".into(), "sleep 30".into()], "/var/tmp".into(), None, None, None, false, None, None, false, None)
+            .submit("t1".into(), Some("lead".into()), "sleep".into(), vec!["/bin/sleep".into(), "120".into()], work.display().to_string(), None, None, None, false, None, None, false, None)
             .unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        let running = {
+            let (lock, changed) = &*runner.coord;
+            let (state, _) = changed
+                .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(HANG_GUARD_SECS), |s| s.active.contains(&sleeper.job_id) && !s.running_pgids.contains_key(&sleeper.job_id))
+                .unwrap();
+            state.running_pgids.contains_key(&sleeper.job_id)
+        };
         runner.cancel(&sleeper.job_id);
-        let cancelled = runner.wait_job(&sleeper.job_id, 5).unwrap();
+        let cancelled = runner.wait_job(&sleeper.job_id, HANG_GUARD_SECS).unwrap();
+        assert!(running, "the sleeping job never started");
         assert_eq!(cancelled.status, JobStatus::Cancelled);
 
         let events = db.list_events_since("t1", 0, &[EventKind::JobFinished], 10).unwrap();
         assert_eq!(events.len(), 3);
-
     }
 }

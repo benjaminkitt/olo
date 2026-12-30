@@ -1672,16 +1672,16 @@ fn a_disabled_search_field_is_not_enabled_to_agents() {
 /// say their titles (Astra's and Neon's reviews, 2026-11-28: the frame
 /// kept the old titles, and the old Edit opened the new View by its
 /// place).
-struct Retitled {
-    edit: bool,
-}
+struct Retitled(&'static [&'static str]);
 
 impl View for Retitled {
     type Message = ();
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         use olo_kit::{Menu, menu::MenuBar, widgets::StringView};
-        let bar = MenuBar::of(self, cx, |v: &mut Retitled, _| vec![Menu::new("File").item("Close", "close"), Menu::new(if v.edit { "Edit" } else { "View" }).item("Copy", "copy")]);
+        let bar = MenuBar::of(self, cx, |v: &mut Retitled, _| {
+            v.0.iter().map(|&title| if title == "File" { Menu::new(title).item("Close", "close") } else { Menu::new(title).item("Copy", "copy") }).collect()
+        });
         div().size_full().flex().flex_col().child(bar).child(div().flex().flex_col().p(px(m::WINDOW_INSET)).children((1..=90).map(|i| StringView::new(format!("Line {i}")))))
     }
 }
@@ -1691,16 +1691,16 @@ fn a_pinned_bar_says_its_menus_titles_as_they_change() {
     let mut lint = Lint::new();
     let options = WindowOptions::new("Retitled", 300.0, 200.0).fits_content();
     let titles = |nodes: &[olo_kit_base::commands::UiNode]| nodes.iter().filter(|n| n.role == "MenuBarItem").filter_map(|n| n.name.clone()).collect::<Vec<_>>();
-    let before = lint.tree_after(&options, |_| Retitled { edit: true }, |_, _| {});
+    let before = lint.tree_after(&options, |_| Retitled(&["File", "Edit"]), |_, _| {});
     // (In the language the lint runs in, `OLO_LANGUAGE`: Astra's review,
     // 2026-11-29, in French "Fichier" and "Édition".)
     let tr = |t: &'static str| olo_kit::words::tr(t).to_owned();
     assert_eq!(titles(&before), [tr("File"), tr("Edit")], "pinned, as it opens");
     let after = lint.tree_after(
         &options,
-        |_| Retitled { edit: true },
+        |_| Retitled(&["File", "Edit"]),
         |v, cx| {
-            v.edit = false;
+            v.0 = &["File", "View"];
             cx.invalidate();
         },
     );
@@ -1718,12 +1718,12 @@ fn a_pinned_bar_says_its_menus_said_as_theyre_used() {
     let tr = |t: &'static str| olo_kit::words::tr(t).to_owned();
     let after = lint.tree_after(
         &options,
-        |_| Retitled { edit: true },
+        |_| Retitled(&["File", "Edit"]),
         |v, cx| {
             // (Said otherwise, the body not run again: a key looked up
             // afterwards, the view not in use, asks for the menus as they
             // are.)
-            v.edit = false;
+            v.0 = &["File", "View"];
             let window = cx.window_id();
             cx.looper().handle().post(move |looper| {
                 olo_kit::with_window_on(looper, window, |cx| {
@@ -1734,6 +1734,37 @@ fn a_pinned_bar_says_its_menus_said_as_theyre_used() {
         },
     );
     assert_eq!(titles(&after), [tr("File"), tr("View")], "drawn as said");
+}
+
+/// A menu refresh on the press used to open whichever menu took
+/// Edit's place, even if Edit had moved or disappeared.
+#[test]
+fn a_pinned_bar_opens_only_the_title_pressed_across_a_refresh() {
+    use olo_kit::{lint, menu, words::tr};
+    let _lint = Lint::new();
+    let open = |titles: &'static [&'static str]| olo_kit::open_window(WindowOptions::new("Retitled", 420., 200.).fits_content(), move |_| Retitled(titles));
+    let press = |now: &'static [&'static str]| {
+        let window = open(&["File", "Edit"]);
+        let at = lint::drawn(&window, |cx| {
+            cx.agent_nodes().into_iter().find(|n| n.role == "MenuBarItem" && n.name.as_ref().is_some_and(|s| s.as_ref() == tr("Edit"))).expect("Edit is visible").bounds.center()
+        });
+        ask(&window, move |v, cx| {
+            v.0 = now;
+            cx.headless_click(at)
+        })
+        .recv_timeout(lint::DRAWN_GUARD)
+        .expect("the display queued the click");
+        let titles = lint::drawn(&window, |cx| menu::open_menus(cx).into_iter().map(|m| m.title.to_string()).collect::<Vec<_>>());
+        window.close();
+        titles
+    };
+    assert_eq!(press(&["Edit", "View"]), [tr("Edit")]);
+    assert!(press(&["File", "View"]).is_empty());
+    assert!(press(&["Edit", "Edit"]).is_empty());
+    let window = open(&["File", "Edit", "Edit"]);
+    let opened = lint::drawn(&window, |cx| menu::open_bar_menu_titled(cx, tr("Edit")));
+    window.close();
+    assert!(!opened, "a name alone does not identify one of two Edit menus");
 }
 
 /// What has the keyboard in [`Asked`], looking the chords pressed in it

@@ -34,7 +34,7 @@
 (Pictures need "items": [{"picture": KEY}].)
 (Картинкам нужны "items": [{"picture": KEY}].)
 
-(The desktop is {} now: these show when it's {}.)
+(The desktop is {} now: these show when it’s {}.)
 (Сейчас оформление рабочего стола: {0}. Эти настройки видны при выборе {1}.)
 
 (The last try didn't go through: {}.)
@@ -82,7 +82,7 @@ few: Ещё {n}
 many: Ещё {n}
 other: Ещё {n}
 
-/etc/hosts can't be read: {}
+/etc/hosts can’t be read: {}
 Не удалось прочитать /etc/hosts: {}
 
 /etc/sudoers.d/olo-agent-armada removed
@@ -487,7 +487,7 @@ A backup reads one file at a time, and leaves what it read out of memory: it nev
 A battery kept full wears faster: for a computer that's mostly plugged in.
 Постоянная полная зарядка ускоряет износ батареи. Эта настройка пригодится, если компьютер обычно работает от сети.
 
-A board's lanes are the list's sections, one for each stage of the work, and last what's done. Drag to-dos between them.
+A board’s lanes are the list’s sections, one for each stage of the work, and last what’s done. Drag to-dos between them.
 Каждый раздел списка — это колонка на доске для одного этапа работы. В последнюю колонку попадают выполненные задачи. Перетаскивайте задачи между колонками.
 
 A browser policy explicitly sets PostQuantumKeyAgreementEnabled to false, downgrading HTTPS connections in Chrome/Chromium to classical X25519. Writing Olo's managed policy restores ML-KEM hybrid TLS key exchange.
@@ -598,7 +598,7 @@ A month
 A move needs Olo’s helper on both hosts, built for their machines.
 Для переноса нужна вспомогательная программа Olo на обоих узлах, собранная для их машин.
 
-A name can't have a slash, start with a dot or a dash, or end in .lock.
+A name can’t have a slash, start with a dot or a dash, or end in .lock.
 Имя не может содержать косую черту, начинаться с точки или дефиса или оканчиваться на .lock.
 
 A name was taken during the upload. Start the upload again to choose what to do.
@@ -682,6 +682,15 @@ A program that asks for more may have as many as this host’s own settings give
 A project needs a folder on the host.
 Проекту нужна папка на хосте.
 
+A project needs a name.
+Введите название проекта.
+
+A project’s name can’t hold a control character.
+Название проекта не может содержать управляющие символы.
+
+A project’s name is at most {} letters.
+Название проекта не должно превышать {} символов.
+
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 Запись уже идёт.\n\nOlo делает только одну запись за раз. Чтобы начать другую, сначала выберите «Остановить запись» в меню «Записать…».
 
@@ -700,7 +709,7 @@ A reference looks like op://vault/item/field (Passwords’ Copy Secret Reference
 A repository’s key needs to be trusted
 Нужно подтвердить доверие к ключу репозитория
 
-A resting palm can't click (its pressure doesn't count)
+A resting palm can’t click (its pressure doesn’t count)
 Не учитывать давление лежащей ладони
 
 A rising swell
@@ -883,7 +892,7 @@ Activity
 Activity Monitor
 Монитор активности
 
-Activity Monitor doesn't change {}.
+Activity Monitor doesn’t change {}.
 Монитор активности не меняет {}.
 
 Activity Preview
@@ -1135,13 +1144,13 @@ After
 After BeOS: glossy, bright and friendly.
 В духе BeOS: блеск, яркие цвета и дружелюбный вид.
 
-After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.
+After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.
 В духе BeOS: блеск, яркие цвета и дружелюбный вид. Днём — серо-голубые тона, ночью — морская синева.
 
-After Mac OS 9: black outlines, lilac greys.
+After Mac OS 9: black outlines, lilac grays.
 В духе Mac OS 9: чёрные контуры и серые тона с сиреневым оттенком.
 
-After Mac OS X's Aqua: shinier and bluer, with soft outlines.
+After Mac OS X’s Aqua: shinier and bluer, with soft outlines.
 В духе Aqua из Mac OS X: больше блеска и синевы, мягкие контуры.
 
 After a minute
@@ -1165,7 +1174,7 @@ few: Через {n} секунды
 many: Через {n} секунд
 other: Через {n} секунды
 
-Afterwards, {} is stopped; its files stay where they are.
+Afterward, {} is stopped; its files stay where they are.
 После этого {} останавливается; его файлы остаются на месте.
 
 Again
@@ -1197,6 +1206,9 @@ Agent Screen Logs
 
 Agent Screen “{}” is waiting for a code
 Экран агента «{}» ждёт код
+
+Agent Screens Control menu
+Управление
 
 Agent Screens
 Экраны агентов
@@ -1516,6 +1528,12 @@ Also for subagents watched by a minder
 Also from the Deskbar: click the cup.
 Можно также нажать на чашку в Deskbar.
 
+Also give Brush to the {} accounts already on {}
+Назначить Brush и для существующих учётных записей ({} на {})
+
+Also give Brush to {}, the account already on {}
+Назначить Brush и для учётной записи {}, которая уже есть на {}
+
 Also here: {}
 Также здесь: {}
 
@@ -1774,10 +1792,10 @@ Another program is using {}.
 Another program set the fans’ curves
 Кривые вентиляторов задала другая программа
 
-Another program’s photo was cancelled because Camera’s window was out of sight.
+Another program’s photo was canceled because Camera’s window was out of sight.
 Фото другой программы отменено, потому что окна «Камеры» не было видно.
 
-Another program’s video was cancelled because Camera’s window was out of sight.
+Another program’s video was canceled because Camera’s window was out of sight.
 Видео другой программы отменено, потому что окна «Камеры» не было видно.
 
 Another skill of this name is there
@@ -1954,7 +1972,7 @@ few: Применить {n} изменения
 many: Применить {n} изменений
 other: Применить {n} изменения
 
-Applying asks for an administrator's password once while this window is open.
+Applying asks for an administrator’s password once while this window is open.
 Пока окно открыто, для применения изменений пароль администратора потребуется только один раз.
 
 Applying…
@@ -2002,7 +2020,7 @@ Apps appear here once they have sent a notification.
 Apps are waiting for logins.
 Приложения ожидают данные для входа.
 
-Apps get the microphone's sound as it is.
+Apps get the microphone’s sound as it is.
 Приложения получают звук микрофона без обработки.
 
 Apr
@@ -2095,7 +2113,7 @@ Arranging
 Arrived out of order
 Получено не по порядку
 
-As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines.
+As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines.
 Как у значков BeOS R5: плоские заливки в 8-битной палитре и чёрные контуры.
 
 As Board
@@ -2107,7 +2125,7 @@ As It Should Be ({})
 As List
 В виде списка
 
-As Workbench drew its icons: flat faces in a screen's sixteen pens, black outlines.
+As Workbench drew its icons: flat faces in a screen’s sixteen pens, black outlines.
 Как у значков Workbench: плоские заливки в 16 цветах экрана и чёрные контуры.
 
 As a board
@@ -2278,6 +2296,9 @@ Asking the host…
 Asking whether {} can use sudo
 Проверка, может ли {} использовать sudo
 
+Asking {} about its backup service…
+Проверка службы резервного копирования на {}…
+
 Asking {} for its mail settings…
 Запрос настроек почты у {}…
 
@@ -2350,10 +2371,10 @@ At the Top
 At the start
 В начале
 
-At the time it's due
+At the time it’s due
 В назначенный срок
 
-At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At this density, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 При такой плотности хинтинг выравнивает штрихи и базовую линию текста по целым пикселям. Текст остаётся чётким, без цветных ореолов.
 
 At {}
@@ -2365,7 +2386,7 @@ At {} pixels per inch, each pixel's red, green and blue stripes are drawn separa
 At {} pixels per inch, pixels are too small to see: text is drawn exactly as designed, as macOS does on Retina displays.
 При {} пикселях на дюйм отдельные пиксели слишком малы, чтобы их различить. Текст рисуется точно по контурам шрифта, как в macOS на дисплеях Retina.
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without colour fringes.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels, crisp without color fringes.
 При {} пикселях на дюйм хинтинг выравнивает штрихи и базовую линию текста по целым пикселям. Текст остаётся чётким, без цветных ореолов.
 
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as it's turned so its stripes run down.
@@ -2374,7 +2395,7 @@ At {} pixels per inch, text is hinted so its stems and baseline fall on whole pi
 At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as its pixels have no stripes to draw with.
 При {} пикселях на дюйм хинтинг выравнивает штрихи и базовую линию текста по целым пикселям. У пикселей нет полос, которые можно нарисовать отдельно.
 
-At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its colour stripes isn't known.
+At {} pixels per inch, text is hinted so its stems and baseline fall on whole pixels; not drawn per stripe, as the order of its color stripes isn't known.
 При {} пикселях на дюйм хинтинг выравнивает штрихи и базовую линию текста по целым пикселям. Порядок цветных полос неизвестен, поэтому они не рисуются отдельно.
 
 At {}. Give it the code from {}?
@@ -2401,7 +2422,7 @@ Attach Link…
 Attach a file or a link
 Прикрепить файл или ссылку
 
-Attach what's on the clipboard
+Attach what’s on the clipboard
 Прикрепить содержимое буфера обмена
 
 Attached files: {}
@@ -2521,7 +2542,7 @@ other: Автоматический режим отклонил {n} команд
 Auto mode refused: {}
 Отклонено автоматическим режимом: {}
 
-Auto profile · the firmware's own curve
+Auto profile · the firmware’s own curve
 Автопрофиль · кривая вентиляторов из прошивки
 
 Auto-Tiling
@@ -2731,6 +2752,12 @@ few: После сохранения настроек появились {n} ф�
 many: После сохранения настроек появилось {n} файлов. Из предыдущей резервной копии нельзя восстановить их прежнее содержимое.
 other: После сохранения настроек появилось {n} файла. Из предыдущей резервной копии нельзя восстановить их прежнее содержимое.
 
+Backup Service Stopped
+Служба резервного копирования остановлена
+
+Backup Service Update Required
+Обновите службу резервного копирования
+
 Backup didn’t finish
 Копирование не завершено
 
@@ -2857,16 +2884,16 @@ Blue:
 Bluetooth
 Bluetooth
 
-Bluetooth couldn't be turned on or off.
+Bluetooth couldn’t be turned on or off.
 Не удалось включить или выключить Bluetooth.
 
 Bluetooth couldn’t open the phone’s messages ({}).
 Не удалось открыть сообщения телефона по Bluetooth ({}).
 
-Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.
+Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.
 Сопряжения Bluetooth и отпечатки Touch ID привязаны к компьютеру. На этом компьютере устройства нужно сопрячь, а отпечатки зарегистрировать заново.
 
-Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.
+Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.
 Устройства Bluetooth, сети Wi-Fi и отпечатки Touch ID привязаны к компьютеру. Здесь необходимо заново выполнить сопряжение, подключиться к сетям и зарегистрировать отпечатки.
 
 Bluetooth is off.
@@ -3172,16 +3199,16 @@ Camera still off
 Camera still on
 Камера всё ещё включена
 
-Can't make {}: {}
+Can’t make {}: {}
 Не удалось создать {}: {}
 
-Can't move it: {}
+Can’t move it: {}
 Не удалось переместить: {}
 
-Can't remove {}: {}
+Can’t remove {}: {}
 Не удалось удалить {}: {}
 
-Can't tell git where it went: {}
+Can’t tell git where it went: {}
 Не удалось сообщить git новое расположение: {}
 
 Cancel
@@ -3229,13 +3256,13 @@ few: Отменить {n} задания?
 many: Отменить {n} заданий?
 other: Отменить {n} задания?
 
-Cancelled
+Canceled
 Отменено
 
-Cancelled the job {}.
+Canceled the job {}.
 Задание {} отменено.
 
-Cancelled {n} jobs.
+Canceled {n} jobs.
 one: Отменено {n} задание.
 few: Отменено {n} задания.
 many: Отменено {n} заданий.
@@ -3267,6 +3294,9 @@ Can’t move {} to {}
 
 Can’t reach {}
 Не удаётся связаться с {}
+
+Can’t run
+Запуск невозможен
 
 Can’t sign in
 Не удаётся войти
@@ -3541,6 +3571,9 @@ Choose All
 Choose Another Folder…
 Выбрать другую папку…
 
+Choose Another Host…
+Выбрать другой узел…
+
 Choose Conversation…
 Выбрать диалог…
 
@@ -3790,7 +3823,7 @@ Clean Up Microphone Sound
 Clean Up Now
 Очистить сейчас
 
-Clean up the microphone's sound
+Clean up the microphone’s sound
 Очистить звук микрофона
 
 Cleaned up (made up).
@@ -3808,7 +3841,7 @@ other: Удалено {n} записи, освобождено {}
 Cleaning up
 Очистка
 
-Cleaning up the microphone's sound: {} ms behind{}.
+Cleaning up the microphone’s sound: {} ms behind{}.
 Обработка звука микрофона: задержка {} мс{}.
 
 Clear
@@ -4084,16 +4117,13 @@ Colors
 Colors in:
 Цвета в:
 
-Colour
-Цвет
-
-Colour:
+Color:
 Цвет:
 
-Coloured by use: green unused, red used up.
+Colored by use: green unused, red used up.
 Цвет зависит от расхода: зелёный — ничего не потрачено, красный — всё израсходовано.
 
-Colours:
+Colors:
 Цвета:
 
 Column View
@@ -4293,6 +4323,12 @@ Connect to a host before signing in to a provider.
 
 Connect to this host to see its files.
 Подключитесь к этому хосту, чтобы увидеть его файлы.
+
+Connect to {} to see how it is set.
+Подключитесь к {}, чтобы посмотреть настройки.
+
+Connect to {} to set up or manage its backups.
+Подключитесь к {}, чтобы настроить резервное копирование или управлять им.
 
 Connect when Olo Rex Client starts
 Подключаться при запуске Olo Rex Client
@@ -4534,6 +4570,12 @@ Copy Command
 Copy Conversation
 Скопировать беседу
 
+Me
+Я
+
+Copy {}
+Копировать {}
+
 Copy Debug Info
 Копировать отладочные сведения
 
@@ -4642,7 +4684,7 @@ Could not read local olo-armadad binary.
 Could not start background SSH runtime.
 Не удалось запустить фоновую среду SSH.
 
-Couldn't be cached
+Couldn’t be cached
 Не удалось закешировать
 
 Couldn't check for a newer release.
@@ -4651,37 +4693,37 @@ Couldn't check for a newer release.
 Couldn’t create a folder: {}
 Не удалось создать папку: {}
 
-Couldn't create a link: {}
+Couldn’t create a link: {}
 Не удалось создать ссылку: {}
 
 Couldn't look for a newer release: {}
 Не удалось проверить наличие нового выпуска: {}
 
-Couldn't paste: {}
+Couldn’t paste: {}
 Не удалось вставить: {}
 
 Couldn't reach {} on GitHub.
 Не удалось подключиться к {} на GitHub.
 
-Couldn't reload: {}
+Couldn’t reload: {}
 Не удалось перезапустить: {}
 
-Couldn't save the change: {}
+Couldn’t save the change: {}
 Не удалось сохранить изменение: {}
 
-Couldn't save the setting: {}
+Couldn’t save the setting: {}
 Не удалось сохранить настройку: {}
 
 Couldn't save update settings: {}
 Не удалось сохранить настройки обновлений: {}
 
-Couldn't save what was dropped: {}
+Couldn’t save what was dropped: {}
 Не удалось сохранить перенесённые данные: {}
 
-Couldn't save: {}
+Couldn’t save: {}
 Не удалось сохранить: {}
 
-Couldn't search for devices.
+Couldn’t search for devices.
 Не удалось начать поиск устройств.
 
 Couldn’t Inspect {}
@@ -5284,7 +5326,7 @@ Delete this backup? The space only it took is freed; files other backups hold to
 Delete this comment?
 Удалить этот комментарий?
 
-Delete to the line's start
+Delete to the line’s start
 Удалить до начала строки
 
 Delete {n} Screens
@@ -5491,7 +5533,7 @@ Desktop (Preferences)
 Desktop Background
 Фон рабочего стола
 
-Desktop Colour
+Desktop Color
 Цвет рабочего стола
 
 Destination
@@ -5587,7 +5629,7 @@ Existing {} account was left untouched.
 A new sign-in replaced this one.
 Эта попытка входа завершена, так как началась новая.
 
-Sign-in cancelled. Existing {} account unchanged.
+Sign-in canceled. Existing {} account unchanged.
 Вход отменён. Текущая учётная запись {} не изменилась.
 
 {} sign-in timed out after 10 minutes.
@@ -5658,6 +5700,9 @@ The host couldn’t verify the sign-in file from {}. Start a new sign-in.
 
 Direct sign-in
 Прямой вход
+
+Direct backups run on hosts reached over SSH. Olo reaches {} another way.
+Для прямого резервного копирования нужен SSH. Olo подключается к {} другим способом.
 
 Direct host sign-in ({})
 Прямой вход на хосте ({})
@@ -5878,7 +5923,7 @@ other: Не беспокоить (ещё {n} минуты)
 Do Not Disturb is on
 Режим «Не беспокоить» включён
 
-Do the result's other action
+Do the result’s other action
 Выполнить другое действие результата
 
 Dockerfile
@@ -5910,9 +5955,6 @@ Doing
 
 Domain:
 Домен:
-
-Don't Allow
-Запретить
 
 Done
 Готово
@@ -6151,7 +6193,7 @@ ENE
 ESE
 ВЮВ
 
-Each Network's Own
+Each Network’s Own
 Настройки каждой сети
 
 Each above everything else, as it started (rtkit)
@@ -6172,7 +6214,7 @@ Each box {} shows that Auto Approve may answer counts down {} over it, then is a
 Each box {} shows that Auto Approve may answer is answered Yes at once.
 Каждое окно {}, на которое может ответить автоодобрение, сразу получает ответ «Да».
 
-Each cluster's cores change speed together; the governor decides how
+Each cluster’s cores change speed together; the governor decides how
 Ядра одного кластера меняют частоту вместе, по выбранной политике
 
 Each command acts on every job selected that it can. Choose one alone to see its output.
@@ -6190,7 +6232,7 @@ Each display has workspaces of its own.
 Each display is at its own best resolution and scale now: no rotation, mirroring, HDR or VRR, and night light off. Yours come back as you leave.
 Для каждого экрана сейчас выбраны оптимальные разрешение и масштаб. Поворот, дублирование, HDR, VRR и ночная подсветка отключены. При выходе вернутся ваши настройки.
 
-Each display is drawn by the graphics it's wired to, so no frame crosses between them; the second sleeps while nothing uses it.
+Each display is drawn by the graphics it’s wired to, so no frame crosses between them; the second sleeps while nothing uses it.
 Каждый экран обслуживает та видеокарта, к которой он подключён. Кадры не передаются между видеокартами, а вторая засыпает, пока не нужна.
 
 Each display’s Deskbar keeps the workspace that display shows open; each other one is its heading, with an arrow that shows its applications and puts them away again, in that Deskbar alone.
@@ -6208,7 +6250,7 @@ Each kind of input in the last minute: how many, never which keys
 Each kind opens in this app wherever you open it, in Olo and in other programs. You can also choose it in Tracker with {}.
 Файлы этого типа будут открываться в выбранном приложении как в Olo, так и в других программах. Выбрать его можно и в Tracker через «{}».
 
-Each network's own
+Each network’s own
 Настройки каждой сети
 
 Each new window takes a tile, and the others make room.
@@ -6571,7 +6613,7 @@ Ethernet
 Even Columns
 Выровнять ширину столбцов
 
-Even Out the Voice's Level
+Even Out the Voice’s Level
 Выравнивать громкость голоса
 
 Even With the Lid Closed
@@ -6586,7 +6628,7 @@ Even after {} logs out. This machine has no polkit, so {} can’t allow it alone
 Even out the tiles
 Выровнять плитки
 
-Even out the voice's level
+Even out the voice’s level
 Выравнивать громкость голоса
 
 Events:
@@ -6673,7 +6715,7 @@ Every interface
 Every key press and every frame go through the window server’s loop and its input thread. With this on they have processor {}, one of the fastest, to themselves: builds, browsers and every other program of yours run on the others, so nothing can keep them waiting.
 Каждое нажатие клавиши и каждый кадр проходят через цикл оконного сервера и его поток ввода. Если включить эту настройку, им будет выделен один из самых быстрых процессоров — {}. Сборки, браузеры и прочие программы будут работать на остальных и не задержат ввод и вывод.
 
-Every list's to-dos show here.
+Every list’s to-dos show here.
 Здесь собраны задачи из всех списков.
 
 Every month
@@ -6769,7 +6811,7 @@ Everything
 Everything Else
 Всё остальное
 
-Everything else's brightness
+Everything else’s brightness
 Яркость остального содержимого
 
 Everything in the one you choose is shown until you stop sharing.
@@ -6838,7 +6880,7 @@ Export Video
 Export Video…
 Экспортировать видео…
 
-Export cancelled.
+Export canceled.
 Экспорт отменён.
 
 Exporting… {}%
@@ -7018,10 +7060,10 @@ Fastmail отклонил адрес и пароль приложения: {}
 Favorites
 Избранное
 
-Favour the front app as you type and click
+Favor the front app as you type and click
 Отдавать приоритет приложению на переднем плане после каждого нажатия и щелчка
 
-Favoured
+Favored
 С повышенным приоритетом
 
 Feb
@@ -7135,7 +7177,7 @@ Fill It In
 Fill Password…
 Ввести пароль…
 
-Fill the chosen tab with its group’s colour
+Fill the chosen tab with its group’s color
 Заливать выбранную вкладку цветом её группы
 
 Filter
@@ -7270,7 +7312,7 @@ Fit Width
 Fix
 Исправить
 
-Fix and apply what's checked
+Fix and apply what’s checked
 Исправить и применить отмеченное
 
 Fix in Olo Doctor…
@@ -7675,7 +7717,7 @@ Full Screen
 Full Width
 Во всю ширину
 
-Full access couldn't be asked for. {}
+Full access couldn’t be asked for. {}
 Не удалось запросить полный доступ. {}
 
 Full permissions updated; restarting agent seamlessly with verified resume.
@@ -8002,7 +8044,7 @@ H.264 (широкая совместимость, на ЦП)
 H.264 (plays everywhere, on {})
 H.264 (широкая совместимость, на {})
 
-HDR needs a setting at the computer's start: Olo Doctor offers it (“The built-in display's HDR is off”).
+HDR needs a setting at the computer’s start: Olo Doctor offers it (“The built-in display’s HDR is off”).
 Для HDR нужен параметр загрузки компьютера. Olo Doctor предлагает его в разделе «HDR встроенного экрана выключен».
 
 HDR video and pictures shine up to {} cd/m²; everything else is shown this bright.
@@ -8329,7 +8371,7 @@ How fast it runs now
 How loud this microphone is gets measured as you talk on a call, or with Try It.
 Уровень измеряется во время звонка или проверки.
 
-How many are due today, and the first of them, the overdue first, each in its list's colour.
+How many are due today, and the first of them, the overdue first, each in its list’s color.
 Сколько задач на сегодня и первые из них, сначала просроченные, каждая цветом своего списка.
 
 How the host knew them isn’t kept with this
@@ -8473,8 +8515,11 @@ If Passwords asks, allow it there.
 If it does, confirm here, and on the phone too.
 Если да, подтвердите здесь и на телефоне.
 
-If nothing shows on the touchpad, your shirt doesn't reach it: press Space to skip this.
+If nothing shows on the touchpad, your shirt doesn’t reach it: press Space to skip this.
 Если панель не отмечает касаний, рукав до неё не достаёт. Нажмите пробел, чтобы пропустить.
+
+If the machine loses power, up to a minute of what was just written can be lost.
+При отключении питания можно потерять данные, записанные за последнюю минуту.
 
 If you wait, Agent Screens updates by itself when the screens have stopped.
 Если подождать, Экраны агентов обновятся автоматически после остановки экранов.
@@ -8506,7 +8551,7 @@ Image
 Immediately
 Сразу
 
-Immediately needs a small helper that only the administrator can install. Until it's installed, Immediately restarts or shuts down as Restart and Shut Down do.
+Immediately needs a small helper that only the administrator can install. Until it’s installed, Immediately restarts or shuts down as Restart and Shut Down do.
 Для немедленного выключения нужна небольшая вспомогательная программа. Установить её может только администратор. Без неё немедленный перезапуск и выключение выполняются обычным способом.
 
 Import
@@ -8554,7 +8599,7 @@ Importing {} of {}…
 Import…
 Импортировать…
 
-In a dimmed shade, so the chosen tab stands out in dark colours. A tab in no group keeps the terminal’s colours.
+In a dimmed shade, so the chosen tab stands out in dark colors. A tab in no group keeps the terminal’s colors.
 Приглушённым оттенком, чтобы выбранная вкладка выделялась в тёмных цветах. Вкладка вне группы сохраняет цвета терминала.
 
 In Downloads ▸ Rex ▸ {}.
@@ -8647,7 +8692,7 @@ In the emoji picker, describe what you want to say and press ⌘↩ for five emo
 In the middle of the screen
 В центре экрана
 
-In the tray it's an icon's size; its name and value are in its tip.
+In the tray it’s an icon’s size; its name and value are in its tip.
 В трее занимает место одного значка. Название и значение видны при наведении.
 
 In use
@@ -8656,7 +8701,7 @@ In use
 In use, with the weights it began from (not fine-tuned yet), on the {}.
 На {} используются исходные веса модели, без дообучения.
 
-In use: Olo's own for a {}, made from {} touches of real hands on one; it caught {}% of palms and took {}% of fingers for palms. Train for Your Palm fits it to yours.
+In use: Olo’s own for a {}, made from {} touches of real hands on one; it caught {}% of palms and took {}% of fingers for palms. Train for Your Palm fits it to yours.
 Сейчас используется модель Olo для {0}, обученная на {1} касаниях рук к такой панели. Распознано {2}% касаний ладонью; {3}% касаний пальцем ошибочно отнесено к ладоням. Чтобы настроить модель под себя, выберите «Обучить на моих касаниях».
 
 In use: yours, trained {} on {} touches; on touches kept back it caught {}% of palms and took {}% of fingers for palms.
@@ -8725,7 +8770,7 @@ Includes {}. Built {}. Your windows stay open.
 Includes {}. Choose one item alone to preview it.
 Включает {}. Выберите один элемент для предпросмотра.
 
-Includes {}. Installing it restarts the window server. Olo's windows stay open, but {} will close.
+Includes {}. Installing it restarts the window server. Olo’s windows stay open, but {} will close.
 Включает {}. При установке перезапустится оконный сервер. Окна Olo останутся открытыми, но будут закрыты: {}.
 
 Includes {}. Your windows stay open.
@@ -8761,7 +8806,7 @@ Index file (Btrfs)
 Info and Above
 Info и выше
 
-Ink Colour
+Ink Color
 Цвет чернил
 
 Input
@@ -8926,6 +8971,9 @@ Installs Olo’s host helper for {} into ~/.local/share/olo/rex-link as {} (veri
 Installs Olo’s host helper into ~/.local/share/olo/rex-link as {} (verified by SHA-256).
 Устанавливает хост-помощник Olo в ~/.local/share/olo/rex-link от имени {} (проверено SHA-256).
 
+Installs a fast, bash-compatible shell as new accounts’ sign-in shell.
+Устанавливает быструю оболочку входа, совместимую с bash, для новых учётных записей.
+
 Installs the systemd service (KillMode=process, SIGURG hot-upgrade), starts it, and waits for the daemon to answer.
 Устанавливает службу systemd (KillMode=process, горячее обновление по SIGURG), запускает её и ждёт ответа демона.
 
@@ -9070,7 +9118,7 @@ It holds the connections to your hosts. Open it to see the ports forwarded here,
 It is deleted from the host for everyone who uses it; what you saved on this computer stays. To keep it and have it out of the way, Archive it instead.
 Он удаляется с хоста для всех, кто им пользуется; то, что вы сохранили на этом компьютере, останется. Чтобы сохранить его и убрать с глаз, лучше архивируйте его.
 
-It isn't a WireGuard configuration: {}.
+It isn’t a WireGuard configuration: {}.
 Это не конфигурация WireGuard: {}.
 
 It isn’t one of your installed applications, and it runs:
@@ -9082,7 +9130,7 @@ It isn’t there any more.
 It lasts until it's turned off, the link goes away or the computer restarts. Changing it asks for an administrator's password once while this window is open.
 Действует до отключения, разрыва связи или перезапуска компьютера. Пока окно открыто, для изменения пароль администратора потребуется только один раз.
 
-It learned from {} of your touches, but app_server didn't keep it: it's likely older than this Preferences. Upgrade Olo (the new build in Deskbar's tray), then train again.
+It learned from {} of your touches, but app_server didn’t keep it: it’s likely older than this Preferences. Upgrade Olo (the new build in Deskbar’s tray), then train again.
 Модель обучена на ваших касаниях ({}), но app_server не сохранил её. Вероятно, он старее этой версии настроек. Обновите Olo через трей Deskbar и повторите обучение.
 
 It leaves:
@@ -9166,7 +9214,7 @@ It won’t start again when {} restarts.
 It wrote nothing: it ended before it started.
 Вывода нет: оно завершилось до запуска.
 
-It's in use now, in place of Olo's own.
+It’s in use now, in place of Olo’s own.
 Теперь вместо штатной модели Olo используется эта.
 
 Italian
@@ -9214,7 +9262,7 @@ Its check’s reason for the latest, below: {}. {} lists the rest.
 Its check’s reason: {}.
 Причина проверки: {}.
 
-Its click is its own: a resting palm can't press.
+Its click is its own: a resting palm can’t press.
 Для щелчка нужно нажать пальцем. Лежащая на панели ладонь не сработает.
 
 Its command is for the agent that asked for it, those above that agent, and the project’s lead.
@@ -9351,6 +9399,12 @@ Not delivered: {} is a command and takes no messages
 
 Not saved: choose which “{}” to keep.
 Не сохранено: выберите, какое значение «{}» оставить.
+
+A hidden copy may remain at “{}”.
+Возможно, осталась скрытая копия по пути «{}».
+
+Not shown. Agents can’t sign in through SSH with it.
+Не показывается. Агенты не могут входить с ним по SSH.
 
 Not shown. Agents can sign in through SSH with it once it is shared.
 Не показывается. Агенты смогут входить с ним по SSH, когда к нему откроют доступ.
@@ -9799,10 +9853,10 @@ attachments and tags
 attachments, sections and tags
 вложения, разделы и метки
 
-can't reach the sound server
+can’t reach the sound server
 нет связи со звуковым сервером
 
-can't record
+can’t record
 запись невозможна
 
 the item lists no ID it can be read by
@@ -9850,10 +9904,10 @@ the camera stopped before it gave the picture
 the host answered something else
 хост ответил что-то другое
 
-the microphone the person agreed to couldn't be opened
+the microphone the person agreed to couldn’t be opened
 не удалось открыть подтверждённый микрофон
 
-the microphone the person agreed to isn't connected any more
+the microphone the person agreed to isn’t connected any more
 подтверждённый микрофон больше не подключён
 
 the microphone was disconnected
@@ -9862,7 +9916,7 @@ the microphone was disconnected
 the recorder stopped
 запись прервалась
 
-the sound server can't be asked about the microphone
+the sound server can’t be asked about the microphone
 не удаётся узнать у звукового сервера о микрофоне
 
 the sound server moved the recording to another microphone
@@ -9880,7 +9934,7 @@ the sound server could not confirm the microphone
 the sound server opened the microphone “{}”, not “{}”
 звуковой сервер открыл микрофон «{}» вместо «{}»
 
-the sound server didn't say which microphone it opened for “{}”
+the sound server didn’t say which microphone it opened for “{}”
 звуковой сервер не сообщил, какой микрофон он открыл для «{}»
 
 the sound server stopped
@@ -10011,6 +10065,12 @@ These packages need something that can’t be found: {}. The rest can be updated
 
 Don’t Update
 Не обновлять
+
+Update once the running screens below are stopped.
+Перед обновлением остановите работающие экраны в списке ниже.
+
+Update once they are stopped.
+Обновите после их остановки.
 
 Update the Rest
 Обновить остальное
@@ -10243,7 +10303,7 @@ The selected jobs had already ended.
 The job had already ended.
 Задание уже завершилось.
 
-Job {} was cancelled
+Job {} was canceled
 Задание {} отменено
 
 Jobs
@@ -10426,6 +10486,9 @@ Keeps background work from slowing what you use.
 Keeps other apps’ passwords, unlocked as you log in.
 Хранит пароли других приложений и разблокируется при входе.
 
+Keeps programs’ scratch files on disk where /tmp is in memory.
+Хранит временные файлы программ на диске, когда /tmp находится в памяти.
+
 Keeps read latency bounded when heavy synchronous writes or discards flood an NVMe drive, whereas Linux’s default "none" only throttles background writeback (queue/scheduler).
 Удерживает задержки чтения в норме при интенсивной синхронной записи или discard на NVMe, тогда как стандартный в Linux «none» ограничивает лишь фоновый сброс (queue/scheduler).
 
@@ -10537,10 +10600,10 @@ Keys and Typing
 Key’s PIN:
 PIN-код ключа:
 
-Kilometres
+Kilometers
 Километры
 
-Kilometres an Hour
+Kilometers an Hour
 Километры в час
 
 Kind
@@ -10792,7 +10855,7 @@ few: {}: {n} новых ответа
 many: {}: {n} новых ответов
 other: {}: {n} нового ответа
 
-{} to {}
+Message from {} to {}
 {} → {}
 
 {} wrote to {}: {}
@@ -10818,6 +10881,9 @@ other: {}: {n} нового ответа
 
 {}, can’t be changed
 {}, нельзя изменить
+
+{}, {} after Rex restarts
+{}, {} после перезапуска Rex
 
 {}: keyboards there use {} too.
 {}: там на клавиатурах тоже используется раскладка «{}».
@@ -10848,6 +10914,9 @@ Olo is set to English (US).
 
 Keep English (US)
 Оставить «Английская (США)»
+
+{}’s backup service is from an older Olo. Update it to manage backups here: existing settings and backups stay untouched.
+Служба резервного копирования на {} относится к старой версии Olo. Обновите её, чтобы управлять копиями здесь. Настройки и резервные копии сохранятся.
 
 {}’s replies show here.
 Здесь появляются ответы {}.
@@ -10906,7 +10975,7 @@ Leave Rescue
 Leave it to Claude: nothing is answered; it waits for a person
 Оставить Claude: ничего не отвечается; ждёт человека
 
-Leave the DNS servers empty to use the network's. DNS servers set for every link (the DNS tab) take the place of these.
+Leave the DNS servers empty to use the network’s. DNS servers set for every link (the DNS tab) take the place of these.
 Чтобы использовать DNS сети, оставьте поля пустыми. Серверы, заданные для всех подключений на вкладке «DNS», имеют приоритет.
 
 Leaving zombies
@@ -11008,11 +11077,17 @@ Let {} run containers
 Let {} use Token Manager?
 Разрешить {} использовать Token Manager?
 
+Lets Rex hold more tabs, panes and sessions; Rex’s default is 64 tabs.
+Увеличивает число вкладок, панелей и сеансов. По умолчанию Rex допускает 64 вкладки.
+
 Lets a build’s many small writes reach the disk together.
 Позволяет записывать множество мелких операций сборки на диск пакетами.
 
 Lets agents there use your accounts, even with this computer off.
 Позволяет агентам там использовать ваши учётные записи, даже когда этот компьютер выключен.
+
+Lets builds and agents open many files and start many tasks at once.
+Позволяет сборкам и агентам открывать много файлов и запускать много задач одновременно.
 
 Lets coding agents title their Terminal tab.
 Позволяет агентам для разработки задавать заголовок своей вкладки Terminal.
@@ -11146,7 +11221,7 @@ Link’s rate
 Link…
 Ссылка…
 
-Linux's scheduler as it comes (EEVDF): fair to every program, whatever it's doing. Olo's own threads someone waits on are realtime, above every program under either scheduler, and under builds and other heavy work the desktop stays quickest with this one.
+Linux’s scheduler as it comes (EEVDF): fair to every program, whatever it’s doing. Olo’s own threads someone waits on are realtime, above every program under either scheduler, and under builds and other heavy work the desktop stays quickest with this one.
 Штатный планировщик Linux (EEVDF) справедливо распределяет время между всеми программами. В обоих планировщиках потоки Olo, от которых зависит отклик, работают с приоритетом реального времени. Под нагрузкой, например во время сборки, рабочий стол быстрее всего реагирует со штатным планировщиком.
 
 Linux’s own
@@ -11458,7 +11533,7 @@ Low Latency
 Lower background work
 Понижать приоритет фоновых задач
 
-Lower this computer's sound while you speak
+Lower this computer’s sound while you speak
 Приглушать звук компьютера во время речи
 
 Lower to nice
@@ -11821,10 +11896,10 @@ Message…
 Meter
 Индикатор
 
-Metres
+Meters
 Метры
 
-Metres a Second
+Meters a Second
 Метры в секунду
 
 Mice
@@ -11845,7 +11920,7 @@ Miles
 Miles an Hour
 Мили в час
 
-Millimetres
+Millimeters
 Миллиметры
 
 Mini Icon View
@@ -12118,10 +12193,10 @@ Move all {} archived chats back to your chat list?
 Move both archived chats back to your chat list?
 Вернуть оба архивных чата в список чатов?
 
-Move every tile's window back one
+Move every tile’s window back one
 Сдвинуть каждое окно на плитку назад
 
-Move every tile's window on one
+Move every tile’s window on one
 Сдвинуть каждое окно на плитку вперёд
 
 Move the archived chat back to your chat list?
@@ -12133,16 +12208,16 @@ Move the pointer
 Move the pointer on a thread of its own
 Двигать указатель в отдельном потоке
 
-Move the tile's edge down
+Move the tile’s edge down
 Сдвинуть край плитки вниз
 
-Move the tile's edge left
+Move the tile’s edge left
 Сдвинуть край плитки влево
 
-Move the tile's edge right
+Move the tile’s edge right
 Сдвинуть край плитки вправо
 
-Move the tile's edge up
+Move the tile’s edge up
 Сдвинуть край плитки вверх
 
 Move to Another Host…
@@ -12295,7 +12370,7 @@ Name, vault, username or address
 Name:
 Имя:
 
-Named, it's a heading: its name at the left, the line going on from it.
+Named, it’s a heading: its name at the left, the line going on from it.
 Если задать имя, получится заголовок: имя слева, линия продолжается вправо.
 
 Names
@@ -12358,7 +12433,7 @@ Network
 Network name
 Имя сети
 
-NetworkManager isn't running.
+NetworkManager isn’t running.
 NetworkManager не запущен.
 
 Never
@@ -12562,7 +12637,7 @@ New ones go in
 New ones go in:
 Куда добавлять новые:
 
-New shells can't start until it's running again.
+New shells can’t start until it’s running again.
 Пока служба не перезапустится, открыть новую оболочку не удастся.
 
 New since you last looked
@@ -12646,10 +12721,10 @@ Next window above the tile
 Next window below the tile
 Следующее окно под плиткой
 
-Next window to the tile's left
+Next window to the tile’s left
 Следующее окно слева от плитки
 
-Next window to the tile's right
+Next window to the tile’s right
 Следующее окно справа от плитки
 
 Next workspace
@@ -13039,6 +13114,63 @@ No power profiles daemon is running, so there's no power mode to follow.
 No precipitation in the next hour
 В ближайший час без осадков
 
+Cloud ceiling
+Высота нижней границы облаков
+
+Now ({}): {}. {}.
+Сейчас ({}): {}. {}.
+
+{}: {}, {} to {}, precipitation {}
+{}: {}, от {} до {}, вероятность осадков {}
+
+Rain starting in about {n} minutes
+one: Дождь начнётся примерно через {n} минуту
+few: Дождь начнётся примерно через {n} минуты
+many: Дождь начнётся примерно через {n} минут
+other: Дождь начнётся примерно через {n} минуты
+
+Rain stopping in about {n} minutes
+one: Дождь закончится примерно через {n} минуту
+few: Дождь закончится примерно через {n} минуты
+many: Дождь закончится примерно через {n} минут
+other: Дождь закончится примерно через {n} минуты
+
+Snow starting in about {n} minutes
+one: Снег начнётся примерно через {n} минуту
+few: Снег начнётся примерно через {n} минуты
+many: Снег начнётся примерно через {n} минут
+other: Снег начнётся примерно через {n} минуты
+
+Snow stopping in about {n} minutes
+one: Снег закончится примерно через {n} минуту
+few: Снег закончится примерно через {n} минуты
+many: Снег закончится примерно через {n} минут
+other: Снег закончится примерно через {n} минуты
+
+Sleet starting in about {n} minutes
+one: Мокрый снег начнётся примерно через {n} минуту
+few: Мокрый снег начнётся примерно через {n} минуты
+many: Мокрый снег начнётся примерно через {n} минут
+other: Мокрый снег начнётся примерно через {n} минуты
+
+Sleet stopping in about {n} minutes
+one: Мокрый снег закончится примерно через {n} минуту
+few: Мокрый снег закончится примерно через {n} минуты
+many: Мокрый снег закончится примерно через {n} минут
+other: Мокрый снег закончится примерно через {n} минуты
+
+Freezing rain starting in about {n} minutes
+one: Ледяной дождь начнётся примерно через {n} минуту
+few: Ледяной дождь начнётся примерно через {n} минуты
+many: Ледяной дождь начнётся примерно через {n} минут
+other: Ледяной дождь начнётся примерно через {n} минуты
+
+Freezing rain stopping in about {n} minutes
+one: Ледяной дождь закончится примерно через {n} минуту
+few: Ледяной дождь закончится примерно через {n} минуты
+many: Ледяной дождь закончится примерно через {n} минут
+other: Ледяной дождь закончится примерно через {n} минуты
+
 No precipitation this hour
 В этом часу без осадков
 
@@ -13111,6 +13243,9 @@ No, Exit
 No: it did no better ({}), so the weights before stay
 Нет: результат не улучшился ({}), сохранены прежние веса
 
+Nobody can sign in through it until it is started again. Open sessions keep running.
+До следующего запуска сервера никто не сможет войти через него. Открытые сеансы продолжат работу.
+
 Nobody holds it.
 Никто не удерживает.
 
@@ -13140,6 +13275,9 @@ Noise model:
 
 Noise model: {}
 Модель шумоподавления: {}
+
+Noise suppression is unavailable. The microphone still works.
+Шумоподавление недоступно. Микрофон продолжает работать.
 
 None
 Нет
@@ -13270,13 +13408,13 @@ Not brought over from GNOME Keyring (another password): {}.
 Not changed. {}
 Без изменений. {}
 
-Not changed: an administrator's password is needed.
+Not changed: an administrator’s password is needed.
 Без изменений: нужен пароль администратора.
 
-Not changed: changes as an administrator are made in the person's own session.
+Not changed: changes as an administrator are made in the person’s own session.
 Без изменений: для действий от имени администратора откройте собственный сеанс пользователя.
 
-Not changed: the network's helper stopped.
+Not changed: the network’s helper stopped.
 Без изменений: вспомогательная сетевая служба остановлена.
 
 Not checked ({}).
@@ -13372,7 +13510,13 @@ Not pasted: it’s more than a terminal takes at once ({}).
 Not raised: no sudo here
 Не подняты: здесь нет sudo
 
-Not recognised. Try again
+Not reached over SSH
+Нет подключения по SSH
+
+Not read
+Ещё не прочитаны
+
+Not recognized. Try again
 Не распознано. Попробуйте снова
 
 Software updates and Reload Olo need an Olo session.
@@ -13489,7 +13633,7 @@ Nothing can be installed on {} from here: it isn’t reached over SSH.
 Nothing can be removed from a read-only disk.
 С диска, доступного только для чтения, ничего удалить нельзя.
 
-Nothing changed: Olo's own model is still in use.
+Nothing changed: Olo’s own model is still in use.
 Без изменений. По-прежнему используется штатная модель Olo.
 
 Nothing changed: Token Manager can’t read its record of your clients’ settings.
@@ -13858,7 +14002,7 @@ Olo Agent Armada на {} отвечает через 2,5 секунды посл
 Olo Agent Armada on {} waits 20 seconds and has no limit: update it to choose these.
 Olo Agent Armada на {} ждёт 20 секунд и не имеет ограничения: обновите его, чтобы выбрать это.
 
-Olo Agent Armada's host daemon (olo-armadad) runs on Linux with systemd. Choose a Linux host over SSH or run on a Linux machine.
+Olo Agent Armada’s host daemon (olo-armadad) runs on Linux with systemd. Choose a Linux host over SSH or run on a Linux machine.
 Демон хоста Olo Agent Armada (olo-armadad) работает в Linux с systemd. Выберите хост Linux по SSH или запустите его на машине с Linux.
 
 Olo Desktop
@@ -13879,7 +14023,7 @@ Olo Doctor и «Обновления ОС» используют пакеты {}
 Olo Doctor can set up the hardware power service.
 Olo Doctor может настроить службу управления питанием.
 
-Olo Doctor couldn't set it.
+Olo Doctor couldn’t set it.
 Olo Doctor не удалось применить настройку.
 
 Olo Doctor found {} things to fix: {}, and more. Click to see them.
@@ -13926,6 +14070,9 @@ Olo Rex Client и Настройки — разных версий. Закрой
 
 Olo Rex Client and Preferences are of different releases: open both again
 Olo Rex Client и Настройки — разных версий: откройте оба заново
+
+Olo Rex Client changes a machine’s settings as root, over SSH. Olo reaches {} another way.
+Olo Rex Client меняет настройки по SSH от имени root. Olo подключается к {} другим способом.
 
 Olo Rex Client changes {} as {}:
 Olo Rex Client изменит {} от имени {}:
@@ -14128,10 +14275,10 @@ Olo {} на хосте
 Olo {} is there. {}
 Olo {} там. {}
 
-Olo's Choice
+Olo’s Choice
 Выбор Olo
 
-Olo's boot splash
+Olo’s boot splash
 Заставка при загрузке Olo
 
 Olo's display rule is out of date
@@ -14146,16 +14293,16 @@ Olo's input rule is out of date
 Olo's input rule isn't installed
 Правило ввода Olo не установлено
 
-Olo's login screen
+Olo’s login screen
 Экран входа в Olo
 
-Olo's own
+Olo’s own
 Встроенный в Olo
 
-Olo's own model is still in use.
+Olo’s own model is still in use.
 По-прежнему используется штатная модель Olo.
 
-Olo's own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)
+Olo’s own palm model, made from {} touches of real hands (Preferences ▸ Touchpad & Mouse ▸ Touch trains one of yours)
 Встроенная модель Olo, обученная на реальных касаниях ({}). Свою модель можно обучить в разделе «Настройки ▸ Сенсорная панель и мышь ▸ Касания»
 
 Olo's releases couldn't be listed: {}
@@ -14254,7 +14401,7 @@ On TV
 On This Computer
 На этом компьютере
 
-On a PC keyboard, Alt is where a Mac's ⌘ is: swapped, the key beside the space bar is ⌘ (with the Mac profile) and the Windows key is Option. Each keyboard keeps its own setting, so an Apple keyboard plugged in stays as it is.
+On a PC keyboard, Alt is where a Mac’s ⌘ is: swapped, the key beside the space bar is ⌘ (with the Mac profile) and the Windows key is Option. Each keyboard keeps its own setting, so an Apple keyboard plugged in stays as it is.
 На клавиатуре ПК клавиша Alt расположена там же, где ⌘ на Mac. После обмена клавиша рядом с пробелом станет ⌘ (в профиле Mac), а клавиша Windows — Option. Настройка отдельная для каждой клавиатуры и не затронет подключённую клавиатуру Apple.
 
 On a call
@@ -14359,7 +14506,7 @@ One file may still be in {}’s folder: Agent ▸ Remove Pasted Files… removes
 One like it again from the same app (its title and text) takes the earlier one's place while that's still showing or unread.
 Если уведомление видно или не прочитано, такое же (приложение, заголовок и текст) заменит его.
 
-One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.
+One of the colors things are told apart by: tags, graphs, a tab group’s color, Terminal’s {}.
 Один из цветов для различения меток, графиков, групп вкладок и {} в Terminal.
 
 One of {}'s quotas
@@ -14464,6 +14611,66 @@ Open Notifications
 Open Olo Doctor
 Открыть Olo Doctor
 
+Olo Doctor found a critical problem
+Olo Doctor обнаружил критическую проблему
+
+Olo Doctor found {n} problems
+one: Olo Doctor обнаружил {n} проблему
+few: Olo Doctor обнаружил {n} проблемы
+many: Olo Doctor обнаружил {n} проблем
+other: Olo Doctor обнаружил {n} проблемы
+
+Olo has {n} suggestions
+one: У Olo {n} предложение
+few: У Olo {n} предложения
+many: У Olo {n} предложений
+other: У Olo {n} предложения
+
+Show in Olo Doctor
+Показать в Olo Doctor
+
+Show in Logs
+Показать в Logs
+
+{} crashed
+Сбой в работе {}
+
+{n} crashes
+one: {n} сбой
+few: {n} сбоя
+many: {n} сбоев
+other: {n} сбоя
+
+{} (in its {} thread)
+{} (в потоке «{}»)
+
+Olo’s window server
+Оконный сервер Olo
+
+Olo’s session
+Сеанс Olo
+
+Terminal’s shells
+Оболочки терминала
+
+Olo fixed Bluetooth
+Olo восстановил работу Bluetooth
+
+Olo fixed the Wi-Fi
+Olo восстановил работу Wi-Fi
+
+Bluetooth isn’t answering
+Bluetooth не отвечает
+
+Wi-Fi couldn’t join
+Не удалось подключиться к Wi-Fi
+
+Bluetooth’s hardware had stopped answering ({}). Olo started it again: devices connect again.
+Адаптер Bluetooth перестал отвечать ({}). Olo перезапустил его. Устройства снова могут подключаться.
+
+The Wi-Fi chip had stopped joining networks ({}). Olo started it again and joined {}.
+Модуль Wi-Fi перестал подключаться к сетям ({}). Olo перезапустил его и подключился к сети «{}».
+
 Open Olo Doctor…
 Открыть Olo Doctor…
 
@@ -14557,7 +14764,7 @@ Open in another app: press R
 Open it to see what it and this computer’s Rex server are.
 Откройте его, чтобы увидеть сведения о нём и о сервере Rex этого компьютера.
 
-Open kache's Log
+Open kache’s Log
 Открыть журнал kache
 
 Open links on this computer
@@ -14755,7 +14962,7 @@ Overview
 Overview of every window
 Обзор всех окон
 
-Overview of the application's windows
+Overview of the application’s windows
 Обзор окон приложения
 
 Overwrite the old data with zeros (slow)
@@ -14809,13 +15016,13 @@ Paired with {}.
 Pairing
 Сопряжение
 
-Pairing didn't work.
+Pairing didn’t work.
 Не удалось создать пару.
 
 Pairing didn’t finish. Try again, with the phone unlocked on its Bluetooth settings.
 Создание пары не завершилось. Повторите попытку, разблокировав телефон и открыв настройки Bluetooth.
 
-Pairing with {} didn't work: {}.
+Pairing with {} didn’t work: {}.
 Не удалось создать пару с {}: {}.
 
 Pairing…
@@ -14835,6 +15042,42 @@ Palms and Hovering Fingers
 
 Palms caught
 Распознано ладоней
+
+Home in the Disk Usage chart
+Дом
+
+The new model
+Новая модель
+
+Olo’s own model
+Модель Olo
+
+Size alone
+Только размер
+
+Starting kache…
+Запуск kache…
+
+Stopping kache…
+Остановка kache…
+
+Restarting kache…
+Перезапуск kache…
+
+Cleaning up the store…
+Очистка хранилища…
+
+kache couldn’t start. Choose {} to see why.
+Не удалось запустить kache. Чтобы узнать причину, выберите {}.
+
+kache is running.
+kache работает.
+
+kache is stopped.
+kache остановлен.
+
+Saved (demo). Restart kache to use these settings.
+Настройки сохранены (демонстрация). Перезапустите kache, чтобы применить их.
 
 Palms while typing
 Касания ладонью при наборе
@@ -14860,7 +15103,7 @@ Paragraph
 Part of a package group
 Входит в группу пакетов
 
-Part of an app's name
+Part of an app’s name
 Часть названия приложения
 
 Partition
@@ -15319,7 +15562,7 @@ Play Sound Through It
 Play a sound when Olo starts
 Воспроизводить звук при запуске Olo
 
-Play or pause the phone's music
+Play or pause the phone’s music
 Воспроизвести или приостановить музыку на телефоне
 
 Play sound through:
@@ -15850,6 +16093,9 @@ Raise Soft Limit to Hard
 Raise the limits on open files and file watches
 Поднять лимиты на открытые файлы и отслеживание файлов
 
+Raises the kernel’s ceilings that file watchers and large programs hit.
+Повышает лимиты ядра, которых достигают средства слежения за файлами и крупные программы.
+
 Ran for
 Время работы
 
@@ -15888,6 +16134,9 @@ Read
 
 Read Quota Now
 Проверить квоту
+
+Read Settings
+Прочитать настройки
 
 Read and set the clipboard
 Читать и изменять буфер обмена
@@ -15930,6 +16179,9 @@ Reading Project…
 
 Reading Your Password Store
 Чтение вашего хранилища паролей
+
+Reading backup settings from {}…
+Чтение настроек резервного копирования с {}…
 
 Reading battery…
 Чтение данных батареи…
@@ -16090,7 +16342,7 @@ Record a few seconds as you talk on a call, with the room as it is; then hear an
 Record from:
 Источник записи:
 
-Record the Computer's Sound
+Record the Computer’s Sound
 Записывать звук компьютера
 
 Record the Microphone
@@ -16156,7 +16408,7 @@ Reference
 Reference:
 Ссылка:
 
-Refining Olo's model on {} touches…
+Refining Olo’s model on {} touches…
 Дообучение модели Olo на ваших касаниях ({})…
 
 Refresh
@@ -16654,7 +16906,7 @@ Restart Now…
 Restart Recording
 Начать запись заново
 
-Restart and Shut Down end every program and stop the system in order, as Deskbar's menu does; Immediately doesn't wait for that. Held long, most computers' own firmware cuts the power whatever is set here (often after 4 to 10 seconds).
+Restart and Shut Down end every program and stop the system in order, as Deskbar’s menu does; Immediately doesn’t wait for that. Held long, most computers' own firmware cuts the power whatever is set here (often after 4 to 10 seconds).
 При обычном перезапуске и выключении, как и в меню Deskbar, программы завершаются, а система штатно останавливается. Вариант «Немедленно» этого не ждёт. При длительном удержании кнопки питания прошивка большинства компьютеров отключает питание независимо от настройки (обычно через 4–10 секунд).
 
 Restart kache
@@ -16674,6 +16926,12 @@ Restart, Asking First
 
 Restarted Codex service (pid {}).
 Служба Codex перезапущена (pid {}).
+
+Restarting ends every tab’s program. To restart:
+Все программы во вкладках завершатся. Для перезапуска выполните
+
+Restarting ends the programs in everyone’s tabs. Open the {} to restart.
+Перезапуск завершит программы во вкладках всех пользователей. Для перезапуска откройте {}.
 
 Restarting or stopping it ends every session.
 Перезапуск или остановка завершат все сеансы.
@@ -16822,6 +17080,9 @@ Rex и Olo на узле:
 Rex isn’t installed
 Rex не установлен
 
+Rex reads {}’s settings as root. Nothing is changed until you choose something to do.
+Rex читает настройки {} от имени root. Пока вы не выберете действие, ничего не изменится.
+
 Rex server
 Сервер Rex
 
@@ -16833,6 +17094,9 @@ Rex’s own installer puts it in ~/.local/bin.
 
 Rex’s own server. It can’t be disconnected or removed.
 Собственный сервер Rex. Его нельзя отключить или удалить.
+
+Rex’s service changed after these limits were set. Apply them again.
+Служба Rex изменилась после установки этих лимитов. Примените их ещё раз.
 
 Rich Text (RTF)…
 Форматированный текст (RTF)…
@@ -17635,6 +17899,9 @@ Server
 Server delivers at
 Скорость передачи сервера
 
+Server window
+окно «Сервер»
+
 Server:
 Сервер:
 
@@ -17962,7 +18229,7 @@ Shares this computer's connection as a Wi-Fi network of its own; the adapter lea
 Sharing
 Общий доступ
 
-Sharing this computer's connection as “{}”.
+Sharing this computer’s connection as “{}”.
 Компьютер раздаёт интернет через сеть «{}».
 
 Shell
@@ -18199,7 +18466,7 @@ Show typing immediately
 Show what a message says
 Показывать текст сообщений
 
-Show what's used, not what's left
+Show what’s used, not what’s left
 Показывать израсходованное
 
 Show:
@@ -18454,7 +18721,7 @@ Slow
 Slower
 Медленнее
 
-Slower, cooler and quieter: the processors favour saving energy and the firmware lowers its power limits. The battery lasts longest.
+Slower, cooler and quieter: the processors favor saving energy and the firmware lowers its power limits. The battery lasts longest.
 Медленнее, прохладнее и тише: процессоры отдают предпочтение экономии, а прошивка снижает пределы мощности. Батарея работает дольше всего.
 
 Slowest
@@ -18469,7 +18736,7 @@ Small
 Small Month
 Мини-календарь
 
-Small: one line. Medium and Large: all it shows, Large's sky bigger.
+Small: one line. Medium and Large: all it shows, Large’s sky bigger.
 Малый размер — одна строка. Средний и большой показывают все данные; в большом крупнее изображение неба.
 
 Smaller
@@ -18538,7 +18805,7 @@ Sol 6.1
 Some accounts connected weren’t allowed Google Drive: sign in again there, and allow it.
 У некоторых подключённых аккаунтов нет доступа к Google Drive. Войдите в них снова и разрешите доступ.
 
-Some files couldn’t be labelled for SELinux: {}
+Some files couldn’t be labeled for SELinux: {}
 Не удалось пометить некоторые файлы для SELinux: {}
 
 Some items are left out…
@@ -18568,7 +18835,7 @@ Some waiting
 Sonnet 5.5
 Sonnet 5.5
 
-Sorry, that didn't work. Please try again.
+Sorry, that didn’t work. Please try again.
 Не получилось. Попробуйте ещё раз.
 
 Sort By
@@ -19003,20 +19270,41 @@ Stop “{}” updating itself?
 Stop the login server
 Остановить сервер входа
 
-Stop “{}”{}? The agent’s programs close and unsaved work is lost. Start Screen opens it again with its history.
-Остановить «{}»{}? Программы агента закроются, а несохранённая работа будет потеряна. Кнопка «Запустить экран» снова открывает экран с его историей.
-
 Stop the screen {}?
 Остановить экран {}?
 
 The agent’s programs close and unsaved work is lost. Start Screen opens the screen again with its history.
 Программы агента закроются, а несохранённая работа будет потеряна. Команда «Запустить экран» снова откроет экран с его историей.
 
+Stop {n} screens?
+one: Остановить {n} экран?
+few: Остановить {n} экрана?
+many: Остановить {n} экранов?
+other: Остановить {n} экрана?
+
 The agent list is out of date.
 Список агентов устарел.
 
 The agent list is unavailable.
 Список агентов недоступен.
+
+The agents’ programs close and unsaved work is lost. Start Screen opens each screen again with its history.
+Программы агентов закроются, а несохранённая работа будет потеряна. Команда «Запустить экран» снова откроет каждый экран с его историей.
+
+{} will keep running because its history can’t be read.
+{} продолжит работу, так как не удалось прочитать историю экрана.
+
+{} and {} will keep running because their histories can’t be read.
+{} и {} продолжат работу, так как не удалось прочитать их истории.
+
+{} and {} more will keep running because their histories can’t be read.
+{} и ещё {} продолжат работу, так как не удалось прочитать их истории.
+
+{} will keep running because its session start time is unknown.
+{} продолжит работу, так как время начала сеанса неизвестно.
+
+{} will keep running because their session start times are unknown.
+{} продолжат работу, так как время начала их сеансов неизвестно.
 
 Stopped
 Остановлено
@@ -19041,6 +19329,9 @@ Stopped part way, {}
 
 Stopped the screen {}.
 Экран {} остановлен.
+
+Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
+Rex, агенты, службы, таймеры и crontab тоже остановятся. SSH продолжит работать.
 
 Stopped {n} screens.
 one: Остановлен {n} экран.
@@ -19339,7 +19630,7 @@ TCP’s own, idle
 TCP’s round trip
 Время отклика TCP
 
-TLS couldn't be set up: {}
+TLS couldn’t be set up: {}
 Не удалось установить соединение TLS: {}
 
 TLS opened in
@@ -19507,7 +19798,7 @@ Tell me of:
 Tell me when an agent whose pane isn’t in front:
 Сообщать, когда агент в фоновой панели:
 
-Tell me when it runs out, and when it's back
+Tell me when it runs out, and when it’s back
 Сообщать об исчерпании и восстановлении квоты
 
 Tell palms apart with a palm model
@@ -19555,7 +19846,7 @@ Terminal оставляет как есть файл настроек, кото�
 Terminal shows each tab’s pull request on GitHub and whether its checks pass.
 Terminal показывает запрос на слияние текущей вкладки на GitHub и состояние его проверок.
 
-Terminal's shells here belong to this screen and end with it: open the person's own Terminal for work to keep
+Terminal’s shells here belong to this screen and end with it: open the person’s own Terminal for work to keep
 Оболочки Terminal на этом экране закроются вместе с ним. Для работы, которую нужно продолжить позже, откройте Terminal в своём сеансе
 
 Terminals on the shared server run as rex, which the package makes without one.
@@ -19627,10 +19918,10 @@ That is the official Olo repository.
 That isn't a telephone number or an address.
 Это не номер телефона и не адрес.
 
-That isn't a value.
+That isn’t a value.
 Недопустимое значение.
 
-That isn't one of the repository's worktrees.
+That isn’t one of the repository’s worktrees.
 Это не рабочее дерево данного репозитория.
 
 That isn’t an SSH address: ssh://you@host
@@ -19663,10 +19954,10 @@ That secret is empty in Passwords.
 That tab connects the account to Mail and Calendar with its own sign-in.
 Эта вкладка подключает учётную запись к Mail и Calendar через собственный вход.
 
-That's all of them. Press {} to learn your hands.
+That’s all of them. Press {} to learn your hands.
 Все примеры собраны. Нажмите {}, чтобы обучить модель на ваших касаниях.
 
-That's all this step needs.
+That’s all this step needs.
 Для этого шага достаточно.
 
 That’s too big to be a .repo file.
@@ -19681,16 +19972,16 @@ The API ID is a number.
 The API hash is 32 letters and digits (0–9, a–f).
 Хеш API состоит из 32 символов: цифр 0–9 и букв a–f.
 
-The AirPods service isn't running.
+The AirPods service isn’t running.
 Служба AirPods не запущена.
 
-The Bluetooth service (bluetoothd) isn't running.
+The Bluetooth service (bluetoothd) isn’t running.
 Служба Bluetooth (bluetoothd) не запущена.
 
 The CLI’s default
 По умолчанию в CLI
 
-The CPU doesn't offer “{}”.
+The CPU doesn’t offer “{}”.
 ЦП не поддерживает «{}».
 
 The DiskBackup service isn’t running
@@ -19780,7 +20071,7 @@ Token Manager’s accounts couldn’t be moved
 Token Manager’s service couldn’t be started there: {}
 Не удалось запустить там службу Token Manager: {}
 
-The VPN couldn't be saved.
+The VPN couldn’t be saved.
 Не удалось сохранить VPN.
 
 The Vault Is Empty
@@ -19864,6 +20155,9 @@ The backup goes on by itself once it’s back, from where it got to.
 The backup is damaged.
 Резервная копия повреждена.
 
+The backup service on {} isn’t running. Start it to resume scheduled backups and manage settings here.
+Служба резервного копирования на {} не работает. Запустите её, чтобы возобновить копирование по расписанию и управлять настройками здесь.
+
 The backup {} didn’t finish: {}
 Копирование {} не завершено: {}
 
@@ -19900,7 +20194,7 @@ The charge limit is no longer available.
 The clipboard holds no file or picture to attach.
 В буфере обмена нет файла или изображения, которое можно прикрепить.
 
-The clock service (systemd-timedated) isn't answering.
+The clock service (systemd-timedated) isn’t answering.
 Служба часов systemd-timedated не отвечает.
 
 The code from {}, at {}.
@@ -19939,7 +20233,7 @@ The daemon refused.
 The day before, at {}
 Накануне, в {}
 
-The day's hit rate, the pool's slots in use, and the last hours' builds and hits.
+The day’s hit rate, the pool’s slots in use, and the last hours' builds and hits.
 Доля попаданий за день, занятые слоты пула, сборки и попадания за последние часы.
 
 The default words, under a line that names no one.
@@ -19951,13 +20245,13 @@ The destination changed during the upload. Check these names on the host: {}.
 The destination folder changed. Open it and start the upload again.
 Папка назначения изменилась. Откройте её и начните загрузку заново.
 
-The device couldn't be disconnected.
+The device couldn’t be disconnected.
 Не удалось отключить устройство.
 
-The device couldn't be removed.
+The device couldn’t be removed.
 Не удалось удалить устройство.
 
-The device didn't connect.
+The device didn’t connect.
 Устройство не подключилось.
 
 The disk is full.
@@ -19966,7 +20260,7 @@ The disk is full.
 The displays turn off after {}, before the screen saver can lock the screen.
 Экраны выключаются раньше ({}), и заставка не успеет заблокировать экран.
 
-The displays' settings are Olo's own again, from when you leave Rescue.
+The displays’ settings are Olo’s own again, from when you leave Rescue.
 При выходе из режима восстановления экраны вернутся к настройкам Olo.
 
 The export failed: {}
@@ -20119,10 +20413,10 @@ The icons {} is drawn with, everywhere.
 The infrared camera couldn’t be opened (its shutter, or another program).
 Не удалось открыть инфракрасную камеру. Проверьте шторку и не занята ли камера другой программой.
 
-The journal couldn't be read: {}
+The journal couldn’t be read: {}
 Не удалось прочитать системный журнал: {}
 
-The kernel's own (recommended)
+The kernel’s own (recommended)
 Штатный планировщик ядра (рекомендуется)
 
 The key couldn’t be kept ({}).
@@ -20152,7 +20446,7 @@ The key stopped waiting with no touch, and is blinking again: touch {} now.
 The key this app signs in to the host with isn’t one OpenSSH public key (ed25519, RSA, ECDSA or a security key’s) on one line, so Set Up writes nothing of it. Choose such a key for this host, then try again.
 Ключ, с которым это приложение входит на хост, — не один открытый ключ OpenSSH (ed25519, RSA, ECDSA или ключ безопасности) в одной строке, поэтому настройка ничего из него не записывает. Выберите такой ключ для этого хоста и попробуйте снова.
 
-The key to DiskBackup's backups: without it they can't be read. DiskBackup keeps a copy in this computer's keyring; on another computer, it reads it from here.
+The key to DiskBackup’s backups: without it they can’t be read. DiskBackup keeps a copy in this computer’s keyring; on another computer, it reads it from here.
 Ключ для чтения резервных копий DiskBackup. Без него данные недоступны. Копия ключа хранится в связке ключей этого компьютера, а на другом компьютере DiskBackup возьмёт ключ отсюда.
 
 The key was removed: a touch of it no longer stands for your password.
@@ -20200,7 +20494,7 @@ The list changed. Open the menu again.
 The list of Google accounts couldn’t be saved ({}).
 Не удалось сохранить список учётных записей Google ({}).
 
-The log can't be opened: {}
+The log can’t be opened: {}
 Не удалось открыть журнал: {}
 
 The log stopped coming: {}
@@ -20221,7 +20515,7 @@ The login server takes its place.
 The look of every icon, window and control, in every app, and a wallpaper to match.
 Оформление значков, окон и элементов управления во всех приложениях, а также подходящие обои.
 
-The look's own
+The look’s own
 Из оформления
 
 The loss is a number, in percent.
@@ -20251,7 +20545,7 @@ The microphone can’t be recorded ({}).
 The model
 Модель
 
-The model wasn't good enough to keep
+The model wasn’t good enough to keep
 Результаты модели недостаточно хороши; она не сохранена
 
 The module
@@ -20269,16 +20563,16 @@ The move didn’t finish, and {} is stopped
 The move was given up
 Перенос прерван
 
-The network couldn't be asked for receivers.
+The network couldn’t be asked for receivers.
 Не удалось найти приёмники в сети.
 
-The network couldn't be forgotten.
+The network couldn’t be forgotten.
 Не удалось забыть сеть.
 
-The network couldn't be joined.
+The network couldn’t be joined.
 Не удалось присоединиться к сети.
 
-The network couldn't be left.
+The network couldn’t be left.
 Не удалось отключиться от сети.
 
 The network failed.
@@ -20518,7 +20812,7 @@ The sign-in was made, but {} didn’t confirm it has it ({}). If its account sti
 The sign-in wasn’t finished
 Вход не был завершён
 
-The sky and temperature now, and what's coming.
+The sky and temperature now, and what’s coming.
 Текущая погода и температура, а также ближайший прогноз.
 
 The sound stopped reaching the video: {}
@@ -20557,7 +20851,7 @@ The terminal didn’t open: {}
 The terminal you typed in had ended, so what you typed wasn’t sent to it.
 Терминал, в котором вы печатали, уже закрылся, поэтому напечатанное ему не отправлено.
 
-The test didn't finish: {}.
+The test didn’t finish: {}.
 Тест не завершён: {}.
 
 The time zone lookup answered {}.
@@ -20596,7 +20890,7 @@ The upload’s temporary file changed.
 The upload’s temporary folder changed.
 Временная папка загрузки изменилась.
 
-The user session's systemd didn't answer.
+The user session’s systemd didn’t answer.
 Служба systemd пользовательского сеанса не ответила.
 
 The video couldn’t be made: {}
@@ -20608,7 +20902,7 @@ The video “{}” is saved.
 The voice message couldn’t be recorded ({}).
 Не удалось записать голосовое сообщение ({}).
 
-The voice service isn't running.
+The voice service isn’t running.
 Голосовая служба не запущена.
 
 The window server didn’t give its settings.
@@ -20620,13 +20914,13 @@ The windows in rows of about square cells.
 The workspace each display shows stays open in every Deskbar; each other one is its heading, with an arrow that shows its applications and puts them away again.
 Текущее пространство каждого экрана раскрыто во всех панелях Deskbar. Рядом с заголовками остальных есть стрелки для открытия и скрытия списка приложений.
 
-The {} couldn't be changed.
+The {} couldn’t be changed.
 Не удалось изменить {}.
 
 The {} is a whole number.
 Параметр «{}» должен быть целым числом.
 
-The {} wasn't changed: an administrator's password is needed.
+The {} wasn’t changed: an administrator’s password is needed.
 Параметр «{}» не изменён: нужен пароль администратора.
 
 Their new windows open there, on the display they open on. Uncheck an app to open its windows where you are again.
@@ -20683,13 +20977,13 @@ There isn’t enough free disk space for the update. Clean the package cache (Ma
 There isn’t room for them on {}. Choose a shorter time, or make room there.
 На {} недостаточно места. Выберите меньший период или освободите место там.
 
-There's no Bluetooth adapter.
+There’s no Bluetooth adapter.
 Адаптер Bluetooth не найден.
 
 There's no Ethernet adapter. A USB or Thunderbolt one shows here once it's plugged in.
 Нет адаптера Ethernet. Адаптер USB или Thunderbolt появится здесь после подключения.
 
-There's no Wi-Fi adapter.
+There’s no Wi-Fi adapter.
 Нет адаптера Wi-Fi.
 
 There: {} <{}>  ·  Here: {} <{}>
@@ -20779,7 +21073,7 @@ This Computer Is Already Set Up
 This Computer Is Ready
 Этот компьютер готов
 
-This Computer's Microphones
+This Computer’s Microphones
 Микрофоны компьютера
 
 This Computer’s
@@ -20866,7 +21160,7 @@ This computer runs Fedora {}.
 This computer uses Fedora's FUTURE crypto policy, which enforces OpenSSL @SECLEVEL=3 (3072-bit RSA minimum) and breaks everyday sites and tools that still serve 2048-bit TLS certificates (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
 На этом компьютере действует политика шифрования Fedora FUTURE. Она требует OpenSSL @SECLEVEL=3 (RSA не менее 3072 бит) и блокирует привычные сайты и инструменты, у которых ещё есть TLS-сертификаты на 2048 бит (crates.io, PyPI, 1Password, Slack, AWS, cargo, pip, curl, git).
 
-This computer's sensor sees when someone is in front of it.
+This computer’s sensor sees when someone is in front of it.
 Датчик компьютера определяет, есть ли перед ним человек.
 
 This computer’s Olo is older and keeps only each item’s fields and tags. To bring attachments and sections too, update Olo on this computer before you import.
@@ -20895,6 +21189,9 @@ This conversation belongs to {}. {} cannot resume it.
 
 This display reports no modes.
 Экран не сообщил ни одного режима.
+
+This ends every session on the shared server, and every program running in them.
+Все сеансы на общем сервере и все запущенные в них программы завершатся.
 
 This event
 Это событие
@@ -21097,7 +21394,7 @@ This is your own account: systemd writes one link in it, {}/.config/systemd/user
 This isn’t an Olo backup.
 Это не резервная копия Olo.
 
-This isn't the session at the computer, so the computer isn't restarted.
+This isn’t the session at the computer, so the computer isn’t restarted.
 Это не локальный сеанс компьютера, поэтому перезапуск не выполнен.
 
 This isn’t a repository’s address (git@host:owner/name.git, or https://…).
@@ -21181,10 +21478,10 @@ This step is done
 This step’s input would be sudo’s, which asks for a password here.
 Ввод этого шага достался бы sudo, который здесь спрашивает пароль.
 
-This touchpad doesn't report pressure, so it is left to libinput.
+This touchpad doesn’t report pressure, so it is left to libinput.
 Эта панель не сообщает силу нажатия. Обработкой занимается libinput.
 
-This touchpad uses libinput's palm rejection.
+This touchpad uses libinput’s palm rejection.
 На этой сенсорной панели касания ладонью отсеивает libinput.
 
 This upload exceeds 16 TiB. Upload the files in smaller groups.
@@ -21358,6 +21655,9 @@ To use it, turn on Olo’s typing helper in Preferences ▸ Olo Rex Client.
 To watch a project’s agent, open Agent Screens in Olo Agent Armada.
 Чтобы увидеть агента проекта, откройте «Экраны агентов» в Olo Agent Armada.
 
+To watch this screen live on “{}”, choose {}.
+Чтобы наблюдать за этим экраном на «{}» в реальном времени, выберите «{}».
+
 To {}
 В {}
 
@@ -21460,6 +21760,306 @@ Token Manager работает на «{}», учётных записей: {}. �
 Token Manager is running on “{}”. Click to open it.
 Token Manager работает на «{}». Нажмите, чтобы открыть его.
 
+That account left Token Manager while its sign-in was read.
+Пока Token Manager читал данные для входа, учётную запись удалили.
+
+That account isn’t in Token Manager any more.
+В Token Manager больше нет этой учётной записи.
+
+The sign-in couldn’t be imported.
+Не удалось импортировать данные для входа.
+
+The keyring is locked. Nothing was imported.
+Связка ключей заблокирована. Ничего не импортировано.
+
+An API key can’t be imported as a subscription.
+Ключ API нельзя импортировать как подписку.
+
+The sign-in timed out. Nothing was imported.
+Время для входа истекло. Ничего не импортировано.
+
+The sign-in ended. Nothing was imported.
+Вход завершён. Ничего не импортировано.
+
+There’s no sign-in there: sign in first.
+Данные для входа отсутствуют. Сначала войдите в учётную запись.
+
+Claude Code is signed in with an API key, not a subscription.
+Для входа в Claude Code использован ключ API вместо подписки.
+
+Codex is signed in with an API key, not ChatGPT.
+Для входа в Codex использован ключ API вместо ChatGPT.
+
+{} isn’t a sign-in this version understands.
+Эта версия не распознаёт данные для входа в {}.
+
+{} is too big to be a sign-in.
+Файл {} слишком велик для данных входа.
+
+{} isn’t a file.
+{} не является файлом.
+
+Token Manager doesn’t serve {}.
+Token Manager не поддерживает {}.
+
+A newer sign-in for that account was taken meanwhile.
+За это время для учётной записи импортировали более свежие данные для входа.
+
+{} was read, but couldn’t be saved yet ({}). It is tried again by itself.
+Удалось прочитать {}, но сохранить пока не удалось ({}). Попытка повторится автоматически.
+
+An account needs a name.
+Укажите имя учётной записи.
+
+It’s answering a request now; pause it and try again when that’s done.
+Сейчас учётная запись обрабатывает запрос. Приостановите её и повторите попытку, когда обработка завершится.
+
+Token Manager’s accounts aren’t open yet.
+Token Manager ещё не открыл учётные записи.
+
+Token Manager’s accounts aren’t open.
+Учётные записи Token Manager не открыты.
+
+Token Manager’s gateway isn’t running yet.
+Шлюз Token Manager ещё не запущен.
+
+Token Manager’s saver has stopped.
+Служба сохранения Token Manager остановлена.
+
+Saving Token Manager’s accounts is taking longer than it should.
+Сохранение учётных записей Token Manager занимает больше времени, чем ожидалось.
+
+Couldn’t acquire the shared pool store lock.
+Не удалось заблокировать общее хранилище пула.
+
+This copy of Token Manager has handed over.
+Эта копия Token Manager передала управление другой.
+
+Token Manager’s accounts were put back from a backup: they’re opened again.
+Token Manager восстановил учётные записи из резервной копии и снова открыл их.
+
+Token Manager’s folder can’t be read: {}
+Не удаётся прочитать папку Token Manager ({}).
+
+Couldn’t read Token Manager’s accounts: {}
+Не удалось прочитать учётные записи Token Manager ({}).
+
+Couldn’t save Token Manager’s accounts: {}
+Не удалось сохранить учётные записи Token Manager ({}).
+
+Couldn’t sync Token Manager’s folder: {}
+Не удалось синхронизировать папку Token Manager ({}).
+
+Token Manager’s key is missing from the login keyring, so its accounts can’t be opened.
+В связке ключей для входа нет ключа Token Manager. Открыть учётные записи невозможно.
+
+Token Manager’s key is damaged.
+Ключ Token Manager повреждён.
+
+Token Manager’s file is damaged.
+Файл Token Manager повреждён.
+
+Token Manager’s file can’t be opened with its key.
+Ключ Token Manager не подходит к его файлу.
+
+No such account.
+Такой учётной записи нет.
+
+Its sign-in isn’t saved yet.
+Данные для входа ещё не сохранены.
+
+Its sign-in is kept on {}’s Token Manager.
+Данные для входа хранятся в Token Manager на {}.
+
+Its sign-in is kept on {}’s Token Manager, which claims its resets.
+На {} программа Token Manager хранит данные для входа и использует кредиты сброса.
+
+This account’s reset credits are claimed by {}, which keeps its sign-in.
+{} использует кредиты сброса этой учётной записи и хранит её данные для входа.
+
+A previous reset claim still needs to be reconciled.
+Нужно проверить результат предыдущего запроса на сброс.
+
+This account is unavailable.
+Эта учётная запись недоступна.
+
+No reset credit to use for it now.
+Сейчас у этой учётной записи нет доступных кредитов сброса.
+
+It was signed in as another account as its reset was claimed.
+Во время запроса на сброс выполнен вход в другую учётную запись.
+
+This account's Claude organization isn't known: sign in again.
+Организация Claude для этой учётной записи неизвестна. Войдите снова.
+
+The claim is taking longer than it should; look again in a minute.
+Обработка запроса заняла больше времени, чем ожидалось. Проверьте ещё раз через минуту.
+
+Token Manager couldn’t keep the claim before making it: {}
+Token Manager не смог сохранить запрос перед отправкой ({}).
+
+One of those accounts isn’t in Token Manager any more.
+Одной из этих учётных записей больше нет в Token Manager.
+
+One of those accounts left Token Manager meanwhile.
+За это время одну из учётных записей удалили из Token Manager.
+
+{}’s sign-in is kept on {}.
+Данные для входа в {} хранятся на {}.
+
+{} is signed out here: sign in to it first.
+Здесь выполнен выход из {}. Сначала войдите в эту учётную запись.
+
+A reset credit is being claimed for {}. Try again in a minute.
+Для {} сейчас используется кредит сброса. Повторите попытку через минуту.
+
+{}’s sign-in isn’t saved here yet. Try again in a moment.
+Данные для входа в {} здесь ещё не сохранены. Повторите попытку чуть позже.
+
+{} has no sign-in here that another pool could keep.
+Для {} здесь нет данных входа, которые мог бы сохранить другой пул.
+
+That they were given couldn’t be saved here ({}), so nothing was given.
+Не удалось сохранить запись о передаче ({}). Ничего не передано.
+
+This Token Manager doesn’t serve {}.
+Эта копия Token Manager не поддерживает {}.
+
+{} came with no sign-in.
+Для {} не поступили данные для входа.
+
+They couldn’t be saved here ({}), so nothing was taken.
+Не удалось сохранить учётные записи здесь ({}). Ничего не принято.
+
+Token Manager didn’t answer in time; nothing was given.
+Token Manager не ответил вовремя. Ничего не передано.
+
+Another sign-in to {} began on this computer, and took this one’s place.
+На этом компьютере вместо текущего входа в {} начат новый.
+
+The sign-in timed out: nothing came back from the browser.
+Время для входа истекло. Браузер не ответил.
+
+The sign-in to {} was declined in the browser.
+В браузере отклонён вход в {}.
+
+{}’s sign-in page said: {}
+На странице входа в {} появилось сообщение «{}».
+
+The sign-in page couldn’t be opened in your browser: {}
+Не удалось открыть страницу входа в браузере ({}).
+
+{}’s sign-in came back with no token.
+При входе в {} не получен токен.
+
+{}’s sign-in came back with nothing to renew it by.
+При входе в {} не получен токен обновления.
+
+Paste the authorization code or callback URL first.
+Сначала вставьте код авторизации или URL обратного вызова.
+
+That callback URL is from a different sign-in link. Copy the link above and sign in from it.
+Этот URL обратного вызова получен по другой ссылке для входа. Скопируйте ссылку выше и войдите по ней.
+
+Couldn’t find an authorization code in that URL. Paste the full callback address from your browser, or the code itself.
+В этом URL нет кода авторизации. Вставьте полный адрес обратного вызова из браузера или сам код.
+
+That code is from a different sign-in link. Copy the link above and sign in from it.
+Этот код получен по другой ссылке для входа. Скопируйте ссылку выше и войдите по ней.
+
+That doesn’t contain an authorization code before ‘#’.
+Перед символом «#» нет кода авторизации.
+
+That doesn’t look like an authorization code or callback URL.
+Введённые данные не похожи на код авторизации или URL обратного вызова.
+
+{} is signed in as {}, which is {} in Token Manager, not {} ({}). Sign in to {} as {}, then choose Sign In Again.
+В {} выполнен вход как {}. В Token Manager это {} вместо {} ({}). Войдите в {} как {} и выберите «Войти снова».
+
+{} is signed in as {}, not as {}. Sign in to {} as {}, then choose Sign In Again for {}; or choose Add Account to add {}.
+В {} выполнен вход как {} вместо {}. Войдите в {} как {} и выберите «Войти снова» для {}. Чтобы добавить ещё одну учётную запись, выберите «Добавить учётную запись» и добавьте {}.
+
+The {} sign-in timed out.
+Время для входа в {} истекло.
+
+{} ended in Terminal before it was signed in.
+Программа {} завершила работу в Терминале до окончания входа.
+
+The sign-in’s folder is gone: sign in again.
+Папки для входа больше нет. Войдите снова.
+
+Token Manager couldn’t follow the {} sign-in.
+Token Manager не смог проследить за входом в {}.
+
+Token Manager couldn’t follow the sign-in: {}
+Token Manager не смог проследить за входом ({}).
+
+Couldn’t wait for the sign-in: {}
+Не удалось дождаться входа ({}).
+
+Couldn’t wait for the sign-in on this computer: {}
+Не удалось дождаться входа на этом компьютере ({}).
+
+Couldn’t finish the sign-in: {}
+Не удалось завершить вход ({}).
+
+Codex’s sign-in comes back on port {} of this computer, and another program has it. Close that program (a Codex sign-in left waiting in a terminal, most often), then sign in again.
+Для ответа на запрос входа Codex нужен порт {} этого компьютера. Закройте программу, которая занимает этот порт, и войдите снова. Часто в терминале ещё ожидается вход в Codex.
+
+The sign-in was declined. Nothing was imported.
+Вход отклонён. Ничего не импортировано.
+
+Couldn’t read {}: {}
+Не удалось прочитать {} ({}).
+
+Sign In to {} Again
+Снова войти в {}
+
+Sign In to {} with Link
+Войти в {} по ссылке
+
+Sign In to {} with Link…
+Войти в {} по ссылке…
+
+Paste code (code#state) or callback URL
+Вставьте код (code#state) или URL обратного вызова
+
+Paste callback URL (http://127.0.0.1:1455/…) or code
+Вставьте URL обратного вызова (http://127.0.0.1:1455/…) или код
+
+Paste authorization code or callback URL
+Вставьте код авторизации или URL обратного вызова
+
+Authorization code
+Код авторизации
+
+Signing In…
+Вход…
+
+You can’t sign in with the sample accounts in this preview.
+Войти с помощью демонстрационных учётных записей нельзя.
+
+Sign in to {} on {}
+Войти в {} на {}
+
+Sign in to {}
+Войти в {}
+
+1. Copy this link and open it in a browser to sign in. You can use a private window or another profile.
+1. Скопируйте ссылку и откройте её в браузере, чтобы войти. Можно использовать приватное окно или другой профиль.
+
+2. After you sign in, paste the code shown in the browser.
+2. После входа вставьте код, показанный в браузере.
+
+2. After you sign in, the browser opens a local address that won’t load. Paste the full URL from the address bar or the code from that URL.
+2. После входа браузер откроет локальный адрес. Страница не загрузится. Вставьте полный URL из адресной строки или код из этого URL.
+
+2. After you sign in, paste the authorization code or callback URL.
+2. После входа вставьте код авторизации или URL обратного вызова.
+
+Token Manager may stop when you sign out. To keep it running, ask an administrator to run {} as root.
+При выходе из системы Token Manager может остановиться. Чтобы он продолжал работать, попросите администратора выполнить {} от имени root.
+
 Token Manager is stopping.
 Token Manager завершает работу.
 
@@ -21559,7 +22159,7 @@ Touch
 Touch ID
 Touch ID
 
-Touch ID isn't used here: its sensor works only with the Mac it's paired to, whose Secure Enclave alone can read what it senses. Use the computer's own fingerprint reader, or your password.
+Touch ID isn’t used here: its sensor works only with the Mac it’s paired to, whose Secure Enclave alone can read what it senses. Use the computer’s own fingerprint reader, or your password.
 Touch ID здесь недоступен. Датчик работает только с тем Mac, с которым он сопряжён: считать данные может только Secure Enclave этого Mac. Используйте встроенный сканер отпечатков компьютера или пароль.
 
 Touch ID, touch your security key, or enter your password
@@ -21589,7 +22189,7 @@ Tracker
 Tracker couldn’t show it: {}
 Tracker не смог его показать: {}
 
-Tracker's Open With ▸ offers these for this kind, in this order.
+Tracker’s Open With ▸ offers these for this kind, in this order.
 В меню Tracker «Открыть с помощью» приложения для этого типа файлов перечислены в указанном порядке.
 
 Tracking speed
@@ -21613,10 +22213,10 @@ Train for Your Palm
 Train for Your Palm…
 Обучить по ладони…
 
-Trained on {} of your touches ({} palms, {} fingers). It's kept with your settings (and in backups); Preferences ▸ Touchpad & Mouse ▸ Touch shows it, and can turn it off or forget it.
+Trained on {} of your touches ({} palms, {} fingers). It’s kept with your settings (and in backups); Preferences ▸ Touchpad & Mouse ▸ Touch shows it, and can turn it off or forget it.
 Обучение на ваших касаниях: всего {0}, ладонью — {1}, пальцем — {2}. Модель хранится вместе с настройками и попадает в резервные копии. Откройте «Настройки ▸ Сенсорная панель и мышь ▸ Касания», чтобы посмотреть, отключить или удалить модель.
 
-Trained on {} of your touches, it did worse than Olo's untrained model on the {} kept back to test it, so it wasn't saved and nothing changed. Train again, resting your hands as you really do.
+Trained on {} of your touches, it did worse than Olo’s untrained model on the {} kept back to test it, so it wasn’t saved and nothing changed. Train again, resting your hands as you really do.
 Обучение выполнено на ваших касаниях ({0}). На отложенных примерах ({1}) результат хуже, чем у исходной модели Olo. Модель не сохранена, настройки прежние. Повторите обучение, положив руки как обычно.
 
 Transient {} capacity (retrying in {}s) — {}
@@ -21760,7 +22360,7 @@ Turn on remote access, then scan the code with Rex on your phone.
 Turn the display off after:
 Гасить экран через:
 
-Turn the tile's split
+Turn the tile’s split
 Повернуть разделение плитки
 
 Turn the touchpad off while a mouse is plugged in
@@ -21958,7 +22558,7 @@ Unarchive {} Chats
 Unavailable in this session. Olo Doctor sets this up; then log out and back in.
 Недоступно в этом сеансе. Olo Doctor это настроит; затем выйдите из системы и войдите снова.
 
-Unavailable with this computer's power driver.
+Unavailable with this computer’s power driver.
 Драйвер питания этого компьютера не поддерживает эту функцию.
 
 Under the Tray
@@ -22156,6 +22756,9 @@ Update Agent Screens (→ {})
 Update Agent Screens now?
 Обновить Экраны агентов сейчас?
 
+Update All
+Обновить всё
+
 Update Interval
 Интервал обновления
 
@@ -22282,6 +22885,9 @@ Update available
 Update every:
 Обновлять каждые:
 
+Update failed
+Сбой обновления
+
 Update failed: {} ({})
 Ошибка обновления: {} ({})
 
@@ -22341,6 +22947,9 @@ Updates Token Manager on this host to {} as {} using in-place handover so runnin
 
 Updates are downloaded and wait for the computer to restart: they’re installed then.
 Обновления загружаются заранее и устанавливаются при перезапуске компьютера.
+
+Updates automatically next time you connect.
+Обновится автоматически при следующем подключении.
 
 Update…
 Обновить…
@@ -22743,6 +23352,9 @@ Your backups are encrypted before they leave {}. Their key is kept in Passwords 
 
 Disconnect {} from Google Drive ({})? Backups stop and its sign-in is forgotten on {}. The backups in your Drive stay as they are: connect again to go on from them, or to restore from them.
 Отключить {} от Google Drive ({})? Копирование остановится, а данные для входа на {} будут удалены. Копии на Google Drive останутся. Подключитесь снова, чтобы продолжить копирование или восстановить файлы.
+
+Backup service is installed on {}.
+Служба резервного копирования установлена на {}.
 
 Backup service isn’t running
 Служба резервного копирования не запущена
@@ -23260,31 +23872,31 @@ What you typed didn’t reach {}.
 What {} must not forget: given to it again each time it compacts its context, so it stays with it.
 То, что {} не должен забыть: даётся снова при каждом сжатии контекста, чтобы оставалось с ним.
 
-What's checked off shows here, the newest first.
+What’s checked off shows here, the newest first.
 Здесь показаны выполненные задачи, начиная с последних.
 
-What's due after today, the soonest first, each by its day.
+What’s due after today, the soonest first, each by its day.
 Задачи со сроком после сегодняшнего дня, сначала ближайшие, каждая со своим днём.
 
-What's due today, and anything overdue, shows here.
+What’s due today, and anything overdue, shows here.
 Здесь показаны задачи на сегодня и все просроченные.
 
-What's made for sRGB (nearly everything) looks as it was made; wider colours are for what has them.
+What’s made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.
 Содержимое в sRGB (почти всё) выглядит так, как задумано. Более широкая палитра используется для материалов с расширенным цветовым охватом.
 
-What's next (or on now): when, what and where, and what comes after it.
+What’s next (or on now): when, what and where, and what comes after it.
 Текущее или ближайшее событие: время, название и место, а также что будет после него.
 
-What's on the Clipboard
+What’s on the Clipboard
 Содержимое буфера обмена
 
-What's still to come today, in order, each in its calendar's colour; then the days after.
+What’s still to come today, in order, each in its calendar’s color; then the days after.
 Оставшиеся события дня по порядку, каждое в цвете календаря. Затем — события следующих дней.
 
-What's unread and what waits in apps, as cards to work through.
+What’s unread and what waits in apps, as cards to work through.
 Непрочитанные уведомления и дела, ожидающие в приложениях, в виде отдельных карточек.
 
-What's waiting (red)
+What’s waiting (red)
 Ожидающие (красный)
 
 Whatever the model says: it adds palms, never takes these away.
@@ -23431,7 +24043,7 @@ Why misses missed
 Wi-Fi
 Wi-Fi
 
-Wi-Fi couldn't be turned on or off.
+Wi-Fi couldn’t be turned on or off.
 Не удалось включить или выключить Wi-Fi.
 
 Wi-Fi networks
@@ -23779,7 +24391,7 @@ You can keep using {} while your files are copied. Then it stops for good, after
 You chose {}
 Вы выбрали {}
 
-You don't have permission to see inside this folder.
+You don’t have permission to see inside this folder.
 У вас нет прав на просмотр содержимого этой папки.
 
 You don’t have permission to read it in 1Password.
@@ -23848,7 +24460,7 @@ Your backups are encrypted before they leave this computer. Their key is kept in
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 В браузере был выполнен вход в ту учётную запись. Сначала выйдите из неё там или выберите «Учётные записи» ▸ «Скопировать ссылку для входа», когда страница откроется, и вставьте ссылку в приватное окно.
 
-Your face wasn’t recognised. Type your password.
+Your face wasn’t recognized. Type your password.
 Лицо не распознано. Введите пароль.
 
 Your face wasn’t seen well enough: sit facing the camera, at arm’s length, and try again.
@@ -23899,7 +24511,7 @@ Your own skills are left alone. Delete them to have Olo’s at the next agent’
 Your own:
 Свой вариант:
 
-Your palm model couldn't be saved
+Your palm model couldn’t be saved
 Не удалось сохранить вашу модель ладони
 
 Your palm model is ready: saving…
@@ -24043,7 +24655,7 @@ a backup
 a backup and the unfinished one
 одна копия и незавершённая копия
 
-a crate's misses together, the last 24 hours
+a crate’s misses together, the last 24 hours
 промахи по крейтам за последние 24 часа
 
 a day ago
@@ -24166,13 +24778,13 @@ answered by an allow rule
 answered by {}
 ответил(а) {}
 
-app_server's main thread: nice {}{}, {}
+app_server’s main thread: nice {}{}, {}
 главный поток app_server: nice {}{}, {}
 
 applied
 применено
 
-as in 1Password's sidebar, or its UUID
+as in 1Password’s sidebar, or its UUID
 как в боковой панели 1Password, или UUID
 
 as it goes
@@ -24232,13 +24844,13 @@ bell rang
 brush {} is downloaded from its project on GitHub, checked against the build Olo knows, and tried before the account is given it. Your own account’s shell is not changed.
 brush {} загружается из его проекта на GitHub, сверяется со сборкой, известной Olo, и проверяется, прежде чем учётная запись его получит. Оболочка вашей собственной учётной записи не меняется.
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer. Your shell is {}: Olo Doctor makes it brush (a suggestion).
 Серая подсказка brush после введённого текста. Её строит небольшая модель ваших команд на этом компьютере. Текущая оболочка — {}. Через Olo Doctor её можно сменить на brush.
 
-brush’s grey hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
+brush’s gray hint after what you type, from a tiny model of your own commands on this computer: it weighs what’s typed, the folder, the commands before, the hour and the day, and learns as you go.
 Серая подсказка brush после введённого текста. Небольшая модель учится на ваших командах прямо на компьютере, учитывая введённый текст, папку, предыдущие команды, час и день.
 
-brush’s grey hints, from a tiny model of your own commands
+brush’s gray hints, from a tiny model of your own commands
 серые подсказки brush от небольшой модели ваших команд
 
 built most, the last 24 hours
@@ -24256,20 +24868,23 @@ by {}, {}
 bypassing Token Manager
 в обход Token Manager
 
-cancelled
+canceled
 отменено
 
-cancelled before it started
+canceled before it started
 отменено до запуска
 
-cancelled by {}
+canceled by {}
 отменено: {}
 
-cancelled by {} before it started
+canceled by {} before it started
 отменено до запуска: {}
 
 cannot connect to {}: {}
 не удаётся подключиться к {}: {}
+
+can’t apply here
+здесь неприменимо
 
 can’t be offered to SSH: {}
 нельзя предложить SSH: {}
@@ -24316,10 +24931,10 @@ compiles going on
 could not load {}: {}
 не удалось загрузить {}: {}
 
-couldn't save the boost: {}
+couldn’t save the boost: {}
 не удалось сохранить усиление: {}
 
-couldn't save the setting: {}
+couldn’t save the setting: {}
 не удалось сохранить настройку: {}
 
 couldn’t be opened
@@ -24435,6 +25050,9 @@ one: раз в {n} минуту
 few: раз в {n} минуты
 many: раз в {n} минут
 other: раз в {n} минуты
+
+excluding
+кроме
 
 exit code {}
 код выхода {}
@@ -24568,6 +25186,9 @@ few: установить {n} пакета
 many: установить {n} пакетов
 other: установить {n} пакета
 
+installed, not what new accounts are given
+установлена, но не выбрана для новых учётных записей
+
 installing
 установка
 
@@ -24595,7 +25216,7 @@ it can’t be read as a picture
 it changed as it was read ({} of {})
 он изменился во время чтения ({} из {})
 
-it couldn't be ended: {}
+it couldn’t be ended: {}
 не удалось завершить: {}
 
 it couldn’t be drawn at this size
@@ -24706,6 +25327,51 @@ it’s a link, and its name comes from the launcher it leads to
 just now
 только что
 
+{} GB
+{} ГБ
+
+{} TB
+{} ТБ
+
+{}/s
+{}/с
+
+{} µs
+{} мкс
+
+{} Hz
+{} Гц
+
+{} MHz
+{} МГц
+
+{} GHz
+{} ГГц
+
+{} W
+{} Вт
+
+{} V
+{} В
+
+{} rpm
+{} об/мин
+
+{} fps
+{} кадр/с
+
+{}k
+{} к
+
+Kache: {} of cacheable compilations were hits in the last 24 hours
+За последние 24 часа Kache использовал готовый результат для {} компиляций, которые можно было кешировать
+
+Kache had no compilations to cache in the last 24 hours
+За последние 24 часа не было компиляций, которые Kache мог бы кешировать
+
+{} in its store
+{} в хранилище
+
 kache is stopped
 kache остановлен
 
@@ -24715,19 +25381,19 @@ kache остановлен: сборки продолжаются без кеш�
 kache is stopped: it failed
 kache остановлен из-за сбоя
 
-kache isn't set up as a service
+kache isn’t set up as a service
 kache не настроен как служба
 
-kache's daemon answered something unreadable ({})
+kache’s daemon answered something unreadable ({})
 не удалось прочитать ответ службы kache ({})
 
-kache's daemon didn't answer ({})
+kache’s daemon didn’t answer ({})
 служба kache не ответила ({})
 
-kache's daemon isn't answering
+kache’s daemon isn’t answering
 служба kache не отвечает
 
-kache's daemon isn't answering ({})
+kache’s daemon isn’t answering ({})
 служба kache не отвечает ({})
 
 kache's own settings, in {}; kache takes them as it starts again.
@@ -24739,13 +25405,13 @@ kache's own: {}
 kache's own: {} now
 настройка kache: сейчас {}
 
-kache's service can't be asked
+kache’s service can’t be asked
 не удалось запросить состояние службы kache
 
-kache's service: {}
+kache’s service: {}
 служба kache: {}
 
-kache's settings file can't be read: {}
+kache’s settings file can’t be read: {}
 не удалось прочитать настройки kache: {}
 
 kache{} is running
@@ -24781,10 +25447,10 @@ less than a minute left
 level {} of 7
 уровень {} из 7
 
-libinput's default
+libinput’s default
 по умолчанию в libinput
 
-libinput's own: Olo's touch filter is off
+libinput’s own: Olo’s touch filter is off
 обрабатывает libinput: фильтр касаний Olo отключён
 
 limited
@@ -24804,6 +25470,9 @@ medium
 
 minimum and maximum both {}%
 минимум и максимум — {}%
+
+mirrored
+зеркальная копия
 
 misses, the last 24 hours
 промахи за последние 24 часа
@@ -24847,8 +25516,23 @@ no display ports
 no limit
 без ограничения
 
+no limit on blocks
+без ограничения числа блоков
+
+no limit on panes
+без ограничения числа панелей
+
+no limit on sessions
+без ограничения числа сеансов
+
+no limit on tabs
+без ограничения числа вкладок
+
 no limit to its space
 место не ограничено
+
+no longer applied
+больше не действует
 
 no network: it goes on once there’s one
 нет сети: продолжится после подключения
@@ -24964,6 +25648,12 @@ of {} · {} swap used
 offline: sent when back
 нет сети: будет отправлено после подключения
 
+older build in use
+используется старая версия
+
+older build on host
+на узле старая версия
+
 olo-agent-armada and /home/olo-agent-armada kept as requested
 olo-agent-armada и /home/olo-agent-armada сохранены, как вы просили
 
@@ -24991,7 +25681,7 @@ olo-armadad работает
 olo-armadad v{} active
 olo-armadad v{} активен
 
-olo-complete didn't answer while learning.
+olo-complete didn’t answer while learning.
 olo-complete не ответил во время обучения.
 
 olo-complete didn’t start: Deskbar’s Upgrade installs it.
@@ -25195,6 +25885,9 @@ process {}
 pull request #{} {}{}
 запрос на слияние №{} {}{}
 
+put back
+восстановлено
+
 putting it in place
 установка на место
 
@@ -25246,7 +25939,7 @@ running in {}
 sav, sv2
 sav, sv2
 
-scx_lavd, made for a computer someone is sitting at: what it judges is being waited for runs first, with builds and other long work around it. It gives a program's priority little weight, and under heavy work the window server waited for the processor three times as long as with the kernel's own. It is loaded over the kernel's own, which takes over again by itself if LAVD ever stops.
+scx_lavd, made for a computer someone is sitting at: what it judges is being waited for runs first, with builds and other long work around it. It gives a program’s priority little weight, and under heavy work the window server waited for the processor three times as long as with the kernel’s own. It is loaded over the kernel’s own, which takes over again by itself if LAVD ever stops.
 scx_lavd рассчитан на интерактивную работу: сначала запускает задачи, результатов которых, по его оценке, кто-то ждёт. Между ними выполняются сборки и другие долгие задачи. Приоритет программ влияет мало. Под большой нагрузкой оконный сервер ждал процессор втрое дольше, чем со штатным планировщиком. Если LAVD остановится, штатный планировщик ядра автоматически продолжит работу.
 
 server rejected all {} key(s) offered by SSH agent
@@ -25411,7 +26104,7 @@ the host answered something else than the item
 the host couldn’t be reached
 не удалось связаться с хостом
 
-the host didn't answer
+the host didn’t answer
 хост не ответил
 
 the host ended it
@@ -25567,7 +26260,7 @@ the ~/.ssh of its own an older build gave it, with 1 private key (ssh)
 the ~/.ssh of its own an older build gave it, with {} private keys (ssh)
 его собственный ~/.ssh, созданный старой версией (закрытых ключей: {}) (ssh)
 
-the {} didn't get going: {}
+the {} didn’t get going: {}
 не удалось запустить {}: {}
 
 then “{}” in front
@@ -25611,6 +26304,12 @@ tidying
 
 timed out connecting to SSH at {}:{}
 истекло время ожидания SSH-подключения к {}:{}
+
+to push from here.
+для отправки отсюда.
+
+to sync edits both ways, or
+для двусторонней синхронизации или
 
 today
 сегодня
@@ -25656,6 +26355,9 @@ too large; not read
 
 took {} ms
 заняло {} мс
+
+top level only
+только верхний уровень
 
 turned off
 выключено
@@ -25806,6 +26508,9 @@ without {}
 
 without {}, {} and {} more
 без {}, {} и ещё {}
+
+work, family
+например, work, family
 
 working
 работает
@@ -26011,6 +26716,12 @@ few: {n} заблокированы
 many: {n} заблокировано
 other: {n} заблокировано
 
+{n} blocks
+one: {n} блок
+few: {n} блока
+many: {n} блоков
+other: {n} блока
+
 {n} can’t sign in
 one: без входа: {n}
 few: без входа: {n}
@@ -26034,6 +26745,12 @@ one: {n} предстоящая задача
 few: {n} предстоящие задачи
 many: {n} предстоящих задач
 other: Предстоящих задач: {n}
+
+{n} conflict copies
+one: {n} конфликтная копия
+few: {n} конфликтные копии
+many: {n} конфликтных копий
+other: {n} конфликтной копии
 
 {n} conversations
 one: {n} разговор
@@ -26791,7 +27508,7 @@ other: {n} работают
 {} About a microsecond each, on the {}.
 {} Около микросекунды на операцию на {}.
 
-{} Activity Monitor can do it once you give it full access, with an administrator's password.
+{} Activity Monitor can do it once you give it full access, with an administrator’s password.
 {} Дайте Монитору активности полный доступ, введя пароль администратора.
 
 {} Auto Approve answers Yes in {} s.
@@ -26983,6 +27700,9 @@ Armada удалён: {}
 {} bytes
 {} байт
 
+{} can no longer sign in through the login server. Their open sessions keep running until they end.
+{} больше не сможет войти через сервер входа. Открытые сеансы этой учётной записи останутся активными до их завершения.
+
 {} can use passwordless sudo on this computer.
 {} может использовать sudo без пароля на этом компьютере.
 
@@ -27043,13 +27763,13 @@ Armada удалён: {}
 {} copied: 1Password doesn’t let other apps read its archive.
 {}: 1Password не даёт другим приложениям читать свой архив.
 
-{} couldn't be added: {}.
+{} couldn’t be added: {}.
 Не удалось добавить {}: {}.
 
-{} couldn't be forgotten: {}.
+{} couldn’t be forgotten: {}.
 Не удалось удалить {}: {}.
 
-{} couldn't be found: {}
+{} couldn’t be found: {}
 Не удалось найти {}: {}
 
 {} couldn’t all be put back: {}
@@ -27097,16 +27817,16 @@ Armada удалён: {}
 {} days ago
 {} дн. назад
 
-{} didn't answer ({})
+{} didn’t answer ({})
 {} не отвечает ({})
 
-{} didn't answer a request: {}
+{} didn’t answer a request: {}
 {} не отвечает на запрос: {}
 
-{} didn't say where it is.
+{} didn’t say where it is.
 {} не сообщает своё местоположение.
 
-{} didn't start pairing: {}.
+{} didn’t start pairing: {}.
 Не удалось начать сопряжение с {}: {}.
 
 {} didn’t accept your keys for root
@@ -27123,6 +27843,9 @@ Armada удалён: {}
 
 {} didn’t download: {}
 Не удалось скачать {}: {}
+
+{} didn’t say how it is set.
+Узел {} не сообщил свои настройки.
 
 {} didn’t say how its limits stand.
 {} не сообщил состояние своих лимитов.
@@ -27373,7 +28096,7 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is gone: its job can’t run again.
 {} больше нет: его задание нельзя запустить снова.
 
-{} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.
+{} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don’t reach it.
 {} перехватывает устройства ввода. Мышь, которую оно перехватило, управляет виртуальным указателем и не реагирует на эти настройки.
 
 {} is in the middle of a step. It reads this when the step ends.
@@ -27505,13 +28228,13 @@ Olo не удалось восстановить прежние настройк
 {} is {}, {} is {}: programs built for one don’t run on the other.
 {} — это {}, {} — это {}: программы, собранные для одного, не работают на другом.
 
-{} isn't paired with.
+{} isn’t paired with.
 Сопряжения с {} нет.
 
-{} isn't running. Start it to see its terminal.
+{} isn’t running. Start it to see its terminal.
 {} не запущен. Запустите его, чтобы увидеть его терминал.
 
-{} isn't shaped.
+{} isn’t shaped.
 Для {} нет ограничений трафика.
 
 {} isn't there (a disk not plugged in?)
@@ -27611,7 +28334,7 @@ Olo не удалось восстановить прежние настройк
 {}: создан проект «{}» в {}
 
 {} min
-{} min
+{} мин
 
 {} min ago
 {} мин назад
@@ -27676,7 +28399,7 @@ Olo не удалось восстановить прежние настройк
 {} of them
 из них {}
 
-{} of them belong to someone else. Activity Monitor can act on those once you give it full access, with an administrator's password.
+{} of them belong to someone else. Activity Monitor can act on those once you give it full access, with an administrator’s password.
 Из них {} принадлежат другому пользователю. Чтобы Монитор активности мог ими управлять, дайте ему полный доступ, введя пароль администратора.
 
 {} of these are there now.
@@ -27845,7 +28568,7 @@ Olo не удалось восстановить прежние настройк
 Работает: {}
 
 {} s
-{} s
+{} с
 
 {} s ago
 {} с назад
@@ -27925,7 +28648,7 @@ other: {}: на этом хосте теперь хранится {n} строк
 {} stayed in the Trash.
 Осталось в корзине: {}.
 
-{} steps in the last minute (a wheel's notches, a touchpad's moves)
+{} steps in the last minute (a wheel’s notches, a touchpad’s moves)
 Шагов за минуту: {} (щелчки колеса, движения по тачпаду)
 
 {} still isn’t set up
@@ -28444,7 +29167,7 @@ other: {}: на этом хосте теперь хранится {n} строк
 {}; not allowed {} (sign in again)
 {} · нет разрешения на {} (войдите снова)
 
-{}Run by {}. Echo cancellation isn't tried: a recording has no speakers' sound beside it to take out.
+{}Run by {}. Echo cancellation isn’t tried: a recording has no speakers' sound beside it to take out.
 {}Запущено из {}. Эхоподавление не применяется: в записи нет звука из динамиков, который нужно убрать.
 
 {}a heading {}
@@ -28489,7 +29212,7 @@ Token Manager на {} — от более старого Olo. Обновите �
 {}’s conversation is chosen here once the host has this version of Olo Agent Armada.
 Беседа {} выбирается здесь, когда на хосте будет эта версия Olo Agent Armada.
 
-{}’s data centre
+{}’s data center
 Центр обработки данных {}
 
 {}’s identity couldn’t be checked ({}). Nothing was sent to it.
@@ -28645,7 +29368,7 @@ other: В этом окне работают «{}» и ещё {n} програм
 “{}” can’t be imported. {}
 Не удаётся импортировать «{}». {}
 
-“{}” can't go inside itself.
+“{}” can’t go inside itself.
 Нельзя поместить «{}» внутрь самой себя.
 
 “{}” can’t be deleted: 1Password keeps it for every account.
@@ -28669,7 +29392,7 @@ other: В этом окне работают «{}» и ещё {n} програм
 “{}” couldn't be printed. {}
 Не удалось напечатать «{}». {}
 
-“{}” couldn't be read: {}
+“{}” couldn’t be read: {}
 Не удалось прочитать «{}»: {}
 
 “{}” couldn't be saved. {}
@@ -28792,28 +29515,28 @@ other: В этом окне работают «{}» и ещё {n} програм
 “{}” is {}: more than this computer has room for ({} free).
 «{}» занимает {}: больше, чем есть места на этом компьютере (свободно {}).
 
-“{}” isn't a domain.
+“{}” isn’t a domain.
 «{}» — недопустимое доменное имя.
 
-“{}” isn't a number
+“{}” isn’t a number
 «{}» — не число
 
 “{}” isn't a picture StyledEdit can read.
 StyledEdit не может прочитать изображение «{}».
 
-“{}” isn't an IP address.
+“{}” isn’t an IP address.
 «{}» — недопустимый IP-адрес.
 
 “{}” isn’t in the Trash any more
 «{}» больше нет в Корзине
 
-“{}” isn't known
+“{}” isn’t known
 Неизвестное имя «{}»
 
 “{}” isn’t there any more
 «{}» больше нет
 
-“{}” isn't understood
+“{}” isn’t understood
 Не удалось распознать «{}»
 
 “{}” isn’t a day I can read for when it ends: try Nov 20, 2026-11-20 or Friday.
@@ -29197,7 +29920,7 @@ Automatic: {}
 the display says
 по данным дисплея
 
-Olo's guess
+Olo’s guess
 по оценке Olo
 
 your choice
@@ -29227,10 +29950,10 @@ Vertical BGR stripes
 None (no stripes to use)
 Нет пригодных полос
 
-Grey-scale, hinted
+Grayscale, hinted
 Градации серого с хинтингом
 
-Grey-scale, as designed
+Grayscale, as designed
 Градации серого без хинтинга
 
 Dry
@@ -30436,7 +31159,7 @@ Versions
 Installed as
 Причина
 
-Licence
+License
 Лицензия
 
 Home page
@@ -30517,7 +31240,7 @@ Drafts
 All caught up
 Новых писем нет
 
-Nothing's in any inbox. New mail shows here as it comes.
+Nothing’s in any inbox. New mail shows here as it comes.
 Во всех ящиках папки «Входящие» пусты. Новые письма появятся здесь.
 
 Reply All
@@ -30565,7 +31288,7 @@ Found {}. Rotating an SSH key requires adding the new public key to GitHub and y
 Search on Server
 Искать на сервере
 
-Only each mailbox's newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.
+Only each mailbox’s newest mail is kept here: search on the server for the rest, or everywhere kept with “in:anywhere”.
 Здесь хранятся только последние письма из каждого ящика. Ищите остальные на сервере. Чтобы искать во всех сохранённых здесь письмах, введите «in:anywhere».
 
 {} cannot start because pool.accounts is missing. Restore the file from backup.
@@ -31117,6 +31840,15 @@ Enter your password
 Signing in
 Вход в систему
 
+Sign-in timed out after 10 minutes.
+Истекли 10 минут, отведённые на вход.
+
+The scheduler stopped sign-in.
+Планировщик прервал вход.
+
+The sign-in program couldn’t start.
+Не удалось запустить программу входа.
+
 No account added
 Аккаунт не добавлен
 
@@ -31174,13 +31906,13 @@ Incorrect password
 Welcome
 Добро пожаловать
 
-There's no session to start
+There’s no session to start
 Нет сеанса для запуска
 
 The session couldn’t start
 Не удалось запустить сеанс
 
-The login service isn't answering ({})
+The login service isn’t answering ({})
 Служба входа не отвечает ({})
 
 its connection ended
@@ -31204,10 +31936,10 @@ Swipe your finger or enter your password
 Touch ID or enter your password
 Используйте Touch ID или введите пароль
 
-Fingerprint not recognised
+Fingerprint not recognized
 Отпечаток пальца не распознан
 
-Your face wasn’t recognised.
+Your face wasn’t recognized.
 Не удалось распознать лицо.
 
 This computer is locked.
@@ -31381,10 +32113,10 @@ Adding Olo to the login screen
 Adding RPM Fusion
 Добавление RPM Fusion
 
-Installing Olo's login screen
+Installing Olo’s login screen
 Установка экрана входа Olo
 
-Installing Olo's boot splash
+Installing Olo’s boot splash
 Установка заставки Olo
 
 {}, {}; {} GB free.
@@ -31453,7 +32185,7 @@ More Options
 Installer
 Установщик
 
-The Installer runs as you, not as root: it asks for the administrator's password when it needs it.
+The Installer runs as you, not as root: it asks for the administrator’s password when it needs it.
 Запустите установщик от своего имени. При необходимости он запросит пароль администратора.
 
 Olo installs on Fedora (44 or newer) and on Arch Linux and the systems made from it (CachyOS, EndeavourOS); this is neither.
@@ -31462,7 +32194,7 @@ Olo installs on Fedora (44 or newer) and on Arch Linux and the systems made from
 Olo needs Fedora 44 or newer; this is Fedora {}. Upgrade Fedora first.
 Для Olo нужна Fedora 44 или новее. Сначала обновите Fedora {}.
 
-This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo's repository sets up an atomic one.
+This is an atomic Fedora (Silverblue, Kinoite): the Installer installs on Fedora Workstation. tools/setup.sh in Olo’s repository sets up an atomic one.
 У вас Fedora Atomic (Silverblue, Kinoite). Установщик рассчитан на Fedora Workstation. Для Fedora Atomic используйте tools/setup.sh из репозитория Olo.
 
 Olo is made for x86_64 and aarch64 computers; this is {}.
@@ -31477,10 +32209,10 @@ The Installer installs on Fedora Workstation 44 or newer, and on Arch Linux and 
 Check the network connection, then try again.
 Проверьте подключение к сети и повторите попытку.
 
-Check the network connection, then try again. If the system's software was updating, let it finish first.
+Check the network connection, then try again. If the system’s software was updating, let it finish first.
 Проверьте подключение к сети. Если система обновляется, дождитесь завершения и повторите попытку.
 
-RPM Fusion's servers may be busy: try again in a while, or go on without it (Olo works without).
+RPM Fusion’s servers may be busy: try again in a while, or go on without it (Olo works without).
 Возможно, серверы RPM Fusion заняты. Повторите попытку позже или продолжите без RPM Fusion. Olo работает и без него.
 
 RSA keys smaller than 3072 bits still work (Olo warns rather than blocking), but fall short of transition guidance. Replace with Ed25519 when ready.
@@ -31492,7 +32224,7 @@ Finding Olo
 Check the network connection, then try again: what has come so far is kept.
 Проверьте подключение к сети и повторите попытку. Загруженные данные сохранятся.
 
-Try again: if the archive was damaged, it's downloaded again.
+Try again: if the archive was damaged, it’s downloaded again.
 Повторите попытку. Если архив повреждён, он загрузится заново.
 
 Another Olo installation is running.
@@ -31510,28 +32242,28 @@ The archive is missing a part: try again.
 Try again.
 Повторите попытку.
 
-The limits on open files couldn't be raised ({}): Olo Doctor offers to raise them.
+The limits on open files couldn’t be raised ({}): Olo Doctor offers to raise them.
 Не удалось увеличить лимит открытых файлов ({}). Его можно увеличить в Olo Doctor.
 
-The link couldn't be connected.
+The link couldn’t be connected.
 Не удалось подключить соединение.
 
 Try again: this computer has no other login screen, so Olo needs its own.
 Повторите попытку. На компьютере нет другого экрана входа, поэтому Olo нужен собственный.
 
-Try again, or leave it out: Olo is on the login screen's session menu either way.
+Try again, or leave it out: Olo is on the login screen’s session menu either way.
 Повторите попытку или пропустите этот шаг. Olo в любом случае появится в меню сеансов на экране входа.
 
 Try again, or leave it out.
 Повторите попытку или пропустите этот шаг.
 
-Olo's boot splash couldn't be drawn
+Olo’s boot splash couldn’t be drawn
 Не удалось создать заставку Olo.
 
-Olo couldn't be made your session ({}): choose it from the login screen's gear.
+Olo couldn’t be made your session ({}): choose it from the login screen’s gear.
 Не удалось назначить Olo сеансом по умолчанию ({}). Выберите Olo в меню с шестерёнкой на экране входа.
 
-Read Olo’s licence. To install Olo, you must agree to it.
+Read Olo’s license. To install Olo, you must agree to it.
 Прочитайте лицензию Olo. Для установки необходимо принять её условия.
 
 Olo installs in your home folder (~/.local). Choose Olo or your current desktop each time you log in.
@@ -31639,7 +32371,7 @@ this release
 Olo settings before an import ({})
 Настройки Olo до импорта ({})
 
-This account's processes
+This account’s processes
 Процессы этой учётной записи
 
 Asking for the password…
@@ -31696,7 +32428,7 @@ Pages read from swap at once (2ⁿ)
 Memory kept free (KB)
 Запас свободной памяти (КБ)
 
-Group a session's tasks for fairness
+Group a session’s tasks for fairness
 Группировка по сеансам для равных долей
 
 The highest process ID
@@ -31825,7 +32557,7 @@ kache не поддерживает
 not a compile
 не компиляция
 
-kache's own reason
+kache’s own reason
 внутренняя причина kache
 
 not recorded
@@ -31909,7 +32641,7 @@ GNOME's power daemon ({})
 GNOME's XSettings daemon ({})
 Служба XSettings GNOME ({})
 
-GNOME's colour daemon ({})
+GNOME's color daemon ({})
 Служба цвета GNOME ({})
 
 GNOME's dconf service ({}), where olo-dconf answers
@@ -32530,6 +33262,9 @@ The fix installs it as a program only the administrator can change ({}).
 rtkit isn't installed
 rtkit не установлен
 
+Olo Doctor installs and starts rtkit so app_server, the session and Deskbar can run at higher priority.
+Olo Doctor установит и запустит rtkit, чтобы app_server, сеанс и Deskbar могли работать с более высоким приоритетом.
+
 The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.
 Диспетчер производительности повышает приоритет app_server, сеанса и Deskbar через rtkit. Без этого пакета (rtkit в Fedora, Debian и Ubuntu) они работают с обычным приоритетом.
 
@@ -32674,7 +33409,7 @@ A program that follows files as they change is told of each, and up to {} may wa
 Only {} files may be open at once on this computer
 На этом компьютере можно открыть одновременно лишь {} файлов
 
-Every program's open files count towards this computer's {}. With none left, no program can open a file.
+Every program's open files count toward this computer's {}. With none left, no program can open a file.
 Все открытые файлы программ учитываются в общем лимите компьютера ({}). Когда лимит исчерпан, ни одна программа не может открыть новый файл.
 
 Olo's limits on following files are an older Olo's
@@ -32881,7 +33616,7 @@ The session delegation setting is installed
 This session isn't divided into the desktop and background work, though: it was started before the setting, or the login screen skipped it. Log out and in again through Olo's login screen; if it still isn't, the login screen says why in the journal (journalctl -t olo-login).
 Сеанс не разделён. Он начался до изменения или экран входа пропустил разделение. Войдите снова через экран Olo. Если ничего не изменится, причина будет в журнале (journalctl -t olo-login).
 
-Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart.
+Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart.
 Экран входа Olo может отделить рабочий стол от фоновой работы. Тогда фоновые программы займут только свободные процессоры и первыми освободят память при её нехватке ({}, «{}»). Исправление записывает настройку, без которой systemd не сохраняет разделение. Она действует со следующего сеанса. Войдите снова или перезагрузите компьютер.
 
 Background programs can't be kept apart from the desktop
@@ -33154,10 +33889,10 @@ Now: another scheduler is loaded ({}), not by Olo.
 Now: another scheduler is loaded ({}) where LAVD would be.
 Вместо LAVD работает другой планировщик ({}).
 
-Now: the kernel's own is scheduling.
+Now: the kernel’s own is scheduling.
 Сейчас работает встроенный планировщик ядра.
 
-LAVD is chosen, but the kernel's own is scheduling now: LAVD stopped, or the kernel put it out (Logs says why, under olo-scheduler).
+LAVD is chosen, but the kernel’s own is scheduling now: LAVD stopped, or the kernel put it out (Logs says why, under olo-scheduler).
 Выбран LAVD, но сейчас работает встроенный планировщик ядра. LAVD остановился или ядро отключило его. Причина указана в Logs в разделе olo-scheduler.
 
 {} KB/s
@@ -33247,13 +33982,13 @@ The NVIDIA driver package ({}) is installed. Restart the computer. If the card s
 Secure Boot is on. Check that the kernel trusts the key used to sign the module.
 Безопасная загрузка включена. Проверьте, доверяет ли ядро ключу, которым подписан модуль.
 
-The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 Olo Doctor установит драйвер NVIDIA ({} из системных репозиториев) и заголовочные файлы для сборки драйвера под это ядро. Затем перезагрузите компьютер. Когда компьютер предложит зарегистрировать ключ подписи драйвера, сделайте это (Secure Boot).
 
 The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.
 Olo Doctor установит драйвер NVIDIA ({} из системных репозиториев) и заголовочные файлы для сборки драйвера под это ядро. Затем перезагрузите компьютер.
 
-The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot).
+The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot).
 Olo Doctor установит драйвер NVIDIA для этого ядра ({} из системного репозитория NVIDIA). Затем перезагрузите компьютер. Когда компьютер предложит зарегистрировать ключ подписи драйвера, сделайте это (Secure Boot).
 
 The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done.
@@ -33280,7 +34015,7 @@ Intel's video driver is installed: H.264, HEVC, VP9 and AV1 play on the Intel GP
 Intel graphics can't decode videos
 Графический процессор Intel не может декодировать видео
 
-Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.
+Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.
 Видеодрайвер Intel ({}) не установлен. Поэтому видео декодирует центральный процессор (целое ядро для 4K при 60 кадрах в секунду) или для этого просыпается видеокарта NVIDIA. Olo Doctor установит драйвер из системных репозиториев. После этого открываемые видео будет декодировать графический процессор Intel, занимая четверть ядра.
 
 Install the Video Driver
@@ -33295,10 +34030,10 @@ Fedora's driver for the Intel graphics leaves out H.264 and HEVC (for their pate
 Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says.
 Добавьте репозитории «free» и «nonfree» из RPM Fusion и установите {} по инструкции на rpmfusion.org.
 
-The fix installs it ({}, from RPM Fusion); videos opened afterwards use it.
+The fix installs it ({}, from RPM Fusion); videos opened afterward use it.
 Olo Doctor установит драйвер ({} из RPM Fusion). Видео, открытые после установки, будут использовать этот драйвер.
 
-The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it.
+The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it.
 Olo Doctor подключит репозитории RPM Fusion с помощью пакетов выпуска по инструкции на rpmfusion.org и установит драйвер ({}). Видео, открытые после установки, будут использовать этот драйвер.
 
 Install the Full Video Driver
@@ -33979,7 +34714,7 @@ Browser can be moved once its private windows are closed.
 Browser can be moved once the windows of its other profiles are closed.
 Чтобы переместить Browser, закройте окна других профилей.
 
-Browser cancelled the request because the window was not visible.
+Browser canceled the request because the window was not visible.
 Browser отменил запрос, так как окно не было видно.
 
 Browser cannot grant this permission.
@@ -35227,6 +35962,18 @@ Changes apply when agents next start.
 Choose a shared Vault field.
 Выберите доступное проекту поле сейфа.
 
+Choose a readable skill folder with SKILL.md and ordinary files, without links.
+Выберите доступную для чтения папку навыка с файлом SKILL.md и обычными файлами, без ссылок.
+
+Olo already provides a skill with this name.
+В Olo уже есть навык с таким именем.
+
+That name is already in use in this scope.
+В этой области уже используется такое имя.
+
+Armada couldn’t write to the skills folder on the host. Check permissions and free space.
+Armada не удалось записать файлы в папку skills на хосте. Проверьте права доступа и свободное место.
+
 Choose the folder on the host that contains SKILL.md.
 Выберите на узле папку с файлом SKILL.md.
 
@@ -36376,7 +37123,7 @@ Auto-tiling
 Banners and Deskbar
 Баннеры и Deskbar
 
-Bell count colour:
+Bell count color:
 Цвет счётчика на колокольчике:
 
 Between windows
@@ -36937,6 +37684,18 @@ Try Again…
 The saved Claude plugin has changed. Check the skills/bundles folder on the host.
 Сохранённый плагин Claude изменился. Проверьте папку skills/bundles на хосте.
 
+Choose a Codex home outside the agent’s folder. Use an absolute path to a folder with no .git entry.
+Укажите абсолютный путь к домашней папке Codex. Выберите за пределами папки агента папку без файла или каталога .git.
+
+Armada couldn’t set up the Codex skill links. Check skills/olo-armada-managed in the Codex home.
+Armada не удалось настроить ссылки на навыки Codex. Проверьте skills/olo-armada-managed в домашней папке Codex.
+
+Armada couldn’t read the Codex settings. Check config.toml in the Codex home and the project’s .codex folder.
+Armada не удалось прочитать настройки Codex. Проверьте config.toml в домашней папке Codex и в папке .codex проекта.
+
+Check the skills.config list in the Codex settings and startup options.
+Проверьте список skills.config в настройках и параметрах запуска Codex.
+
 Updating Olo’s skills…
 Обновление навыков Olo…
 
@@ -36997,7 +37756,7 @@ Development
 Devices
 Устройства
 
-Don't fade when\nmouse is here
+Don’t fade when\nmouse is here
 Курсор здесь:\nне затемнять
 
 Fade now when\nmouse is here
@@ -37054,7 +37813,7 @@ Settings matching “{}”
 Show a red dot for unread items
 Отмечать непрочитанное красной точкой
 
-Show a window from its tab's menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
+Show a window from its tab’s menu (right-click its title) or its row in Deskbar: Show on TV. Play a film from Viewer or Tracker: Play On.
 В меню заголовка окна (правая кнопка мыши) или в его строке в Deskbar выберите «Показать на телевизоре». Для показа фильма выберите «Воспроизвести на» в Viewer или Tracker.
 
 System tools
@@ -37299,6 +38058,12 @@ Choose at least one project.
 
 Select the projects for this shared entry.
 Выберите проекты для этой общей записи.
+
+Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
+Начните имя навыка с буквы или цифры. Используйте до 64 символов ASCII из числа букв, цифр, дефисов и знаков подчёркивания.
+
+The skill or its projects changed. Refresh the skill list and try again.
+Навык или его проекты изменились. Обновите список навыков и повторите попытку.
 
 The saved skill has changed. Import it again.
 Сохранённый навык изменился. Импортируйте его заново.
@@ -37780,7 +38545,7 @@ background work started by {}
 background work (by its name)
 фоновая работа (по имени)
 
-a terminal's job, busy for a minute and more
+a terminal’s job, busy for a minute and more
 задание терминала, занятое минуту или дольше
 
 Core limit
@@ -37897,13 +38662,13 @@ Waiting for a password…
 Getting an address…
 Получение адреса…
 
-Couldn't connect
+Couldn’t connect
 Не удалось подключиться
 
-The password wasn't accepted.
+The password wasn’t accepted.
 Пароль отклонён.
 
-The network didn't answer.
+The network didn’t answer.
 Сеть не ответила.
 
 No address was given out.
@@ -38017,7 +38782,7 @@ Encoder
 Errors
 Ошибки
 
-Every program's
+Every program’s
 Все программы
 
 Every thermal sensor
@@ -38137,7 +38902,7 @@ Normally
 Not running
 Не запущен
 
-Nothing: it's asleep
+Nothing: it’s asleep
 Ничего (спящий режим)
 
 Off. Turned on, it lowers builds and other background work so the active window’s app and Olo itself stay quick, and watches for stuck processes, leaks and memory hogs.
@@ -38182,7 +38947,7 @@ Render
 Reports a second
 Отчётов в секунду
 
-Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo's udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
+Reports going missing while the mouse moves: a receiver asleep (USB autosuspend; Olo’s udev rule keeps it awake) or a 2.4 GHz link dropping packets (move the receiver nearer)
 При движении мыши теряются отчёты. Возможно, приостановка USB усыпила приёмник (правило udev в Olo этому мешает) или связь на 2,4 ГГц теряет пакеты. Подвиньте приёмник ближе.
 
 Resident
@@ -38212,7 +38977,7 @@ Show Program in Tracker
 Show Programs in Tracker
 Показать программы в Tracker
 
-Some touches wait for app_server: the pad's reports are judged on the thread that draws, and it was busy
+Some touches wait for app_server: the pad’s reports are judged on the thread that draws, and it was busy
 Некоторые касания задержались, потому что поток отрисовки app_server, который обрабатывает отчёты тачпада, был занят.
 
 Sooner
@@ -38236,7 +39001,7 @@ System time
 Temperatures
 Температуры
 
-The mouse's reports arrive as they should
+The mouse’s reports arrive as they should
 Отчёты мыши поступают без перебоев
 
 The supervisor hasn’t found anything wrong with this process, and hasn’t changed its priority.
@@ -38347,22 +39112,22 @@ other: {n} процесса
 GPU Clock
 Частота ГП
 
-app_server hasn't said yet, or this session has no displays of its own (a headless one).
+app_server hasn’t said yet, or this session has no displays of its own (a headless one).
 app_server ещё не сообщил об экранах или у сеанса нет собственных экранов.
 
 Every dropped frame is then logged with what went into it: how long it took to draw and the parts of that, how far past its vblank it showed, and what else held app_server up meanwhile. Open Logs and filter for "frames". It stays on until app_server restarts.
 При каждом пропуске кадра app_server записывает общее время отрисовки и время каждого этапа, задержку показа после vblank и другие причины задержки. Откройте Logs и отфильтруйте записи по слову «frames». Запись ведётся до перезапуска app_server.
 
-brush’s grey hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
+brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.
 Серые подсказки в brush может давать небольшая модель ваших команд на этом компьютере. Она учитывает ввод, папку, предыдущие команды в этой оболочке, время и день недели. Включите её в разделе «Настройки» ▸ «Terminal».
 
 On, but olo-complete isn’t running: brush starts it as you next type in it.
 Включено. При следующем вводе brush запустит olo-complete.
 
-TCP's bytes, each second
+TCP’s bytes, each second
 Байты TCP в секунду
 
-TCP's bytes, each second (other users' need full access)
+TCP’s bytes, each second (other users' need full access)
 Байты TCP в секунду (для других пользователей нужен полный доступ)
 
 Cool: a little ahead of the heat
@@ -38374,7 +39139,7 @@ Cooler: well ahead of the heat, and louder
 Coolest: at the first sign of work, the loudest
 Минимальный нагрев (вентиляторы включаются при любой нагрузке и шумят сильнее всего)
 
-Auto: the firmware's own curve
+Auto: the firmware’s own curve
 Авто (кривая прошивки)
 
 realtime
@@ -38530,7 +39295,7 @@ The Vault changed. Open the item again.
 This signing request expired.
 Срок этого запроса подписи истёк.
 
-This signing request was answered or cancelled.
+This signing request was answered or canceled.
 На запрос подписи уже ответили или его отменили.
 
 {n} signing requests
@@ -38883,6 +39648,15 @@ Some windows didn’t reach {}. They are on your desktop.
 
 The windows couldn’t be moved.
 Не удалось переместить окна.
+
+There are no windows to move on this screen.
+На этом экране нет окон для перемещения.
+
+The selected workspace is no longer available.
+Выбранное рабочее пространство больше недоступно.
+
+The window server sent an unexpected reply.
+Оконный сервер отправил неожиданный ответ.
 
 Account Details
 Сведения об учётной записи
@@ -39811,6 +40585,9 @@ Saved
 Not saved
 Не сохранено
 
+“{}” isn’t a folder.
+«{}» не является папкой.
+
 There isn’t enough room on the disk for “{}”.
 На диске недостаточно места для «{}».
 
@@ -39898,43 +40675,43 @@ Cancel Shut Down
 {} isn’t answering.
 {} не отвечает.
 
-Log out cancelled
+Log out canceled
 Выход отменён
 
-Restart cancelled
+Restart canceled
 Перезапуск отменён
 
-Shut down cancelled
+Shut down canceled
 Выключение отменено
 
 {} stopped before it answered.
 Приложение {} завершилось, не ответив.
 
-Accent Colour
+Accent Color
 Акцентный цвет
 
-Accent colour:
+Accent color:
 Акцентный цвет:
 
-The project’s accent colour wasn’t changed: {}
+The project’s accent color wasn’t changed: {}
 Акцентный цвет проекта не изменён: {}
 
-The accent colour of “{}” wasn’t changed: {}
+The accent color of “{}” wasn’t changed: {}
 Акцентный цвет проекта «{}» не изменён: {}
 
 {} on {}, {}
 {} на {}, {}
 
-{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what's sent to it.
+{} has an older AirPlay: a screen shown on it is a few seconds behind, and others on the network could see what’s sent to it.
 {} поддерживает только старую версию AirPlay: экран показывается на нём с задержкой в несколько секунд, а другие в сети могут увидеть то, что ему отправляется.
 
 Use “{}” only on a network you trust. Another device there could answer in its place and get what you play or show.
 Используйте «{}» только в сети, которой доверяете. Другое устройство в ней может ответить вместо него и получить то, что вы воспроизводите или показываете.
 
-{} changed the accent colour of the project “{}” to {}
+{} changed the accent color of the project “{}” to {}
 {}: акцентный цвет проекта «{}» изменён на {}
 
-{} removed the accent colour of the project “{}”
+{} removed the accent color of the project “{}”
 {}: акцентный цвет проекта «{}» удалён
 
 Rich Text (RTF)
@@ -39946,7 +40723,7 @@ fonts
 text sizes
 размеры текста
 
-colours
+colors
 цвета
 
 underline
@@ -40132,7 +40909,7 @@ other: {n} изменённого видео экспортируются ряд
 It closes once it’s sent.
 Окно закроется, как только письмо уйдёт.
 
-It couldn't be disconnected.
+It couldn’t be disconnected.
 Не удалось отключиться.
 
 {} · Recorder
@@ -40285,7 +41062,7 @@ Play sound on the other device
 The connected device didn’t ask for sound when it connected.
 Подключённое устройство не запросило звук при подключении.
 
-The connection couldn't be changed.
+The connection couldn’t be changed.
 Не удалось изменить подключение.
 
 Share the clipboard’s text
@@ -40669,10 +41446,10 @@ The Trash on this host leads out of your home, so nothing is moved to it from he
 The Trash’s own folders can’t be changed from here.
 Собственные папки корзины нельзя изменить отсюда.
 
-The VPN couldn't be connected.
+The VPN couldn’t be connected.
 Не удалось подключить VPN.
 
-The VPN couldn't be removed.
+The VPN couldn’t be removed.
 Не удалось удалить VPN.
 
 The folder couldn’t be made: {}.
@@ -40687,7 +41464,7 @@ The host couldn’t read what was asked of it. Start the download again.
 The host’s list of the items to download is damaged, so nothing was downloaded.
 Список элементов для скачивания, полученный от хоста, повреждён, поэтому ничего не скачано.
 
-The hotspot couldn't be started.
+The hotspot couldn’t be started.
 Не удалось запустить точку доступа.
 
 The record of where “{}” came from is damaged.
@@ -41047,7 +41824,7 @@ Bright colors for bold text
 Cancel Update Review
 Отменить просмотр обновления
 
-Cancelled before changing Rex.
+Canceled before changing Rex.
 Действие отменено. Rex не изменён.
 
 Change Channel
@@ -42151,10 +42928,10 @@ Create an invitation, then compare the codes on both devices before you accept.
 Display P3 when available
 Использовать Display P3 при наличии
 
-Forward selection cancelled.
+Forward selection canceled.
 Выбор перенаправления отменён.
 
-Host selection cancelled.
+Host selection canceled.
 Выбор узла отменён.
 
 Hosts ({}/{})
@@ -42241,7 +43018,7 @@ The managed service didn’t confirm the restart. Check its Server window.
 The proxy returned an incomplete HTTP response.
 Прокси-сервер вернул неполный ответ HTTP.
 
-The request was cancelled.
+The request was canceled.
 Запрос отменён.
 
 The selected host is unavailable.
@@ -42907,7 +43684,7 @@ Place in Tab
 Place the prompt, then press Return in the terminal to send it.
 Вставьте запрос и нажмите Enter в терминале для отправки.
 
-Placing the prompt was cancelled.
+Placing the prompt was canceled.
 Вставка запроса отменена.
 
 Prompt
@@ -43138,7 +43915,7 @@ Opening Rex…
 Opening app…
 Открытие приложения…
 
-Opening cancelled.
+Opening canceled.
 Открытие отменено.
 
 Opening preview…
@@ -43171,7 +43948,7 @@ Resume Latest
 Review failed
 Ошибка проверки
 
-Saving cancelled.
+Saving canceled.
 Сохранение отменено.
 
 Switch…
@@ -43312,7 +44089,7 @@ Open Split
 Open Split starts the agent on the right. You choose when to send the prompt.
 Кнопка «Открыть панель» запускает агента справа. Вы сами решаете, когда отправить запрос.
 
-Opening the agent was cancelled.
+Opening the agent was canceled.
 Открытие агента отменено.
 
 Opening {} on the right…
@@ -43396,7 +44173,7 @@ Copy Mode closed.
 Copy Pane Link
 Копировать ссылку на панель
 
-Copy movement cancelled.
+Copy movement canceled.
 Перемещение в режиме копирования отменено.
 
 Could not attach to the destination. {}
@@ -43711,7 +44488,7 @@ This window is already closing.
 Too many file transfers are in progress.
 Одновременно передаётся слишком много файлов.
 
-Transfer cancelled.
+Transfer canceled.
 Передача отменена.
 
 Unknown program
@@ -43975,10 +44752,10 @@ No available viewer can open this selection.
 No file block was created.
 Блок файлов не создан.
 
-Opening the link was cancelled.
+Opening the link was canceled.
 Открытие ссылки отменено.
 
-Paste cancelled.
+Paste canceled.
 Вставка отменена.
 
 Return to the shell prompt before changing folders.
@@ -44490,3 +45267,207 @@ Allow…
 
 Olo Passwords has no SSH keys to offer
 В Olo Passwords нет ключей SSH
+
+Adding {} to the rex group
+Добавление {} в группу rex
+
+Allowing {} to sign in
+Предоставление права входа для {}
+
+Apply the suggested settings
+Применить предложенные настройки
+
+Apply “{}”
+Применить «{}»
+
+Applying the suggested settings
+Применение предложенных настроек
+
+Applying “{}”
+Применение «{}»
+
+Brush is downloaded from its project on GitHub, checked against the build Olo knows, and tried before any account is given it.
+Olo загрузит Brush со страницы проекта на GitHub, сверит с известной сборкой и проверит работу оболочки перед назначением учётной записи.
+
+Brush is then taken off.
+Затем Brush будет удалён.
+
+Brush stays installed: {} still use it.
+Brush останется установленным, поскольку {} ещё используют эту оболочку.
+
+Brush stays installed: {} still uses it.
+Brush останется установленным, поскольку {} ещё использует эту оболочку.
+
+Connections already open aren’t touched.
+Открытые соединения сохранятся.
+
+Everything is kept across reboots and can be put back with Put Back… in Tweaks. Nothing already set higher is lowered.
+Все настройки сохранятся после перезагрузки. Вернуть прежние можно командой «Восстановить…» в разделе «Тонкая настройка». Более высокие значения не уменьшатся.
+
+It can be put back with Put Back… in Tweaks: new accounts get the shell they were given before, and each account Rex changed gets its own again.
+Выберите «Восстановить…» в разделе «Тонкая настройка», чтобы вернуть прежнюю оболочку новым учётным записям и исходную оболочку каждой записи, изменённой Rex.
+
+It starts now, and whenever the machine starts.
+Сервер запустится сейчас и будет запускаться при каждом включении компьютера.
+
+It stays stopped, even when the machine restarts, until you start it here.
+Сервер останется остановленным даже после перезагрузки компьютера, пока вы не запустите его здесь.
+
+New accounts get the shell they were given before, and each account Rex changed gets its own again.
+Новые учётные записи получат прежнюю оболочку, а каждая запись, изменённая Rex, получит свою исходную оболочку.
+
+Olo’s file is removed, and Rex goes back to its limits when it next starts. It isn’t restarted.
+Файл Olo удаляется. Сервер Rex вернётся к своим ограничениям при следующем запуске. Сервер не перезапускается.
+
+Olo’s file is removed, and the shared Rex server goes back to its limits when it next starts. It isn’t restarted.
+Файл Olo удаляется. Общий сервер Rex вернётся к своим ограничениям при следующем запуске. Сервер не перезапускается.
+
+Olo’s file is taken away, and the host’s own settings again.
+Olo удалит свой файл и восстановит настройки узла.
+
+Olo’s files are taken away, and the host’s own settings again.
+Olo удалит свои файлы и восстановит настройки узла.
+
+Only your Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Изменится только ваш сервер Rex на этом узле. Другие учётные записи не затрагиваются. Новые ограничения вступят в силу при следующем запуске. Вернуть прежние можно командой «Восстановить…» в разделе «Тонкая настройка». Перезапуск завершит программы на всех вкладках.
+
+Only your limit file is removed; other accounts aren’t touched. Your Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Удаляется только ваш файл ограничений. Другие учётные записи не затрагиваются. Ваш сервер Rex вернётся к своим ограничениям при следующем запуске. Сервер не перезапускается.
+
+Only {}’s Rex server on this host is changed; other accounts aren’t touched. The new limits take effect when it next starts. You can put the old limits back with Put Back… in Tweaks. Restarting ends every tab’s program.
+Изменится только сервер Rex пользователя {} на этом узле. Другие учётные записи не затрагиваются. Новые ограничения вступят в силу при следующем запуске. Вернуть прежние можно командой «Восстановить…» в разделе «Тонкая настройка». Перезапуск завершит программы на всех вкладках.
+
+Only {}’s limit file is removed; other accounts aren’t touched. {}’s Rex server goes back to its own limits when it next starts. The running server isn’t restarted.
+Удаляется только файл ограничений для {}. Другие учётные записи не затрагиваются. Сервер Rex пользователя {} вернётся к своим ограничениям при следующем запуске. Сервер не перезапускается.
+
+Open files and temporary files take effect from each program’s next sign-in or start.
+Настройки открытых и временных файлов вступят в силу для каждой программы при следующем входе или запуске.
+
+Open sessions keep running.
+Открытые сеансы продолжат работу.
+
+Programs are told to use /var/tmp, from their next sign-in or start. Unlike /tmp, /var/tmp isn’t emptied when the machine restarts.
+Со следующего входа или запуска программы будут использовать /var/tmp. В отличие от /tmp, содержимое /var/tmp сохраняется при перезагрузке компьютера.
+
+Programs use /tmp again, from their next sign-in or start.
+Со следующего входа или запуска программы снова будут использовать /tmp.
+
+Put back “{}”
+Восстановить «{}»
+
+Putting back “{}”
+Восстановление «{}»
+
+Removing {}
+Удаление «{}»
+
+Restart the login server
+Перезапустить сервер входа
+
+Restart the shared server
+Перезапустить общий сервер
+
+Restarting the login server
+Перезапуск сервера входа
+
+Restarting the shared server
+Перезапуск общего сервера
+
+Rex’s server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Новые ограничения сервера Rex вступят в силу при следующем запуске. Olo не перезапускает сервер, так как это завершит программы на всех вкладках.
+
+Rex’s server, shared by everyone on {}, gets its new limits when it next starts. Restarting it ends the programs in everyone’s tabs, so it isn’t restarted for you.
+Новые ограничения общего сервера Rex на узле {} вступят в силу при следующем запуске. Olo не перезапускает сервер, так как это завершит программы на всех вкладках всех пользователей.
+
+Rex’s service changed; Olo writes its limit file again from the new one, keeping your limits. This changes the Rex server everyone on {} shares. They take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready.
+Служба Rex изменилась. Olo заново создаст файл на основе новой службы, сохранив ваши ограничения. Изменение вступит в силу при следующем запуске общего сервера Rex на узле {}. Перезапуск завершит программы на всех вкладках всех пользователей. Когда будете готовы, перезапустите сервер в окне «Сервер».
+
+Rex’s service changed; Olo writes your limit file again from the new one, keeping your limits. Only your Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Служба Rex изменилась. Olo заново создаст ваш файл ограничений, сохранив значения. Изменится только ваш сервер Rex на этом узле. Другие учётные записи не затрагиваются. Перезапуск завершит программы на всех вкладках.
+
+Rex’s service changed; Olo writes {}’s limit file again from the new one, keeping your limits. Only {}’s Rex server on this host is changed; other accounts aren’t touched. Restarting ends every tab’s program.
+Служба Rex изменилась. Olo заново создаст файл ограничений для {}, сохранив ваши значения. Изменится только сервер Rex пользователя {} на этом узле. Другие учётные записи не затрагиваются. Перезапуск завершит программы на всех вкладках.
+
+Starting the login server
+Запуск сервера входа
+
+Starting the shared server
+Запуск общего сервера
+
+Stopping the login server
+Остановка сервера входа
+
+Stopping the shared server
+Остановка общего сервера
+
+Take {} out of the rex group
+Исключить {} из группы rex
+
+Taking {} out of the rex group
+Исключение {} из группы rex
+
+The SSH server reads its settings again; open connections stay.
+Сервер SSH перечитает настройки. Открытые соединения сохранятся.
+
+The new values are kept across reboots and can be put back with Put Back… in Tweaks.
+Новые значения сохранятся после перезагрузки. Вернуть прежние можно командой «Восстановить…» в разделе «Тонкая настройка».
+
+The shared server’s limit file ({}) stays as it is.
+Файл ограничений общего сервера ({}) останется без изменений.
+
+The table shows what is configured for the next start; the running server still holds its earlier limits.
+В таблице показаны значения для следующего запуска. На работающем сервере пока действуют прежние ограничения.
+
+Then {} can use the shared server, the next time they sign in. Every terminal on it runs as the rex account.
+При следующем входе {} получит доступ к общему серверу. Все терминалы на нём работают от имени учётной записи rex.
+
+This changes the Rex server everyone on {} shares. The new limits take effect when it next starts. Restarting it ends the programs in everyone’s tabs, so Rex leaves that to you: restart it from the Server window when you’re ready. You can put the old limits back with Put Back… in Tweaks.
+Новые ограничения вступят в силу при следующем запуске общего сервера Rex на узле {}. Перезапуск завершит программы на всех вкладках всех пользователей. Когда будете готовы, перезапустите сервер в окне «Сервер». Вернуть прежние ограничения можно командой «Восстановить…» в разделе «Тонкая настройка».
+
+Updating Rex
+Обновление Rex
+
+Your Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Новые ограничения вашего сервера Rex вступят в силу при следующем запуске. Olo не перезапускает сервер, так как это завершит программы на всех вкладках.
+
+Your own Rex server keeps its limits.
+Ваш личный сервер Rex сохраняет свои ограничения.
+
+{} can no longer use the shared server, the next time they sign in. Their open sessions keep running until they end.
+При следующем входе {} потеряет доступ к общему серверу. Открытые сеансы продолжат работу до их завершения.
+
+{}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
+Новые ограничения сервера Rex пользователя {} вступят в силу при следующем запуске. Olo не перезапускает сервер, так как это завершит программы на всех вкладках.
+
+{}’s own Rex server keeps its limits.
+Личный сервер Rex пользователя {} сохраняет свои ограничения.
+
+“{}” is removed from “accounts” and “defaults”.
+Запись «{}» будет удалена из «accounts» и «defaults».
+
+This account has an unanswered reset request. Confirm before discarding it.
+Для этого аккаунта есть запрос на сброс без ответа. Подтвердите, что хотите удалить запрос.
+
+The reset request or account changed. Review the account and try again.
+Запрос на сброс или аккаунт изменился. Проверьте аккаунт и повторите попытку.
+
+Sync one account at a time when several have unanswered reset requests.
+Если запросы на сброс остались без ответа для нескольких аккаунтов, синхронизируйте их по одному.
+
+Remove “{}” and discard its unanswered reset request?
+Удалить аккаунт «{}» и его запрос на сброс без ответа?
+
+Replace the sign-in for “{}” and discard its unanswered reset request?
+Заменить данные для входа в аккаунт «{}» и удалить его запрос на сброс без ответа?
+
+Token Manager can no longer check whether the provider used a reset credit.
+Token Manager больше не сможет проверить, использовал ли поставщик кредит сброса.
+
+Update Token Manager on the host before changing accounts.
+Перед изменением аккаунтов обновите Token Manager на хосте.
+
+This transfer has ended or changed.
+Передача завершена или изменена.
+
+Token Manager couldn’t undo this sync. Check which computer has the account before trying again.
+Token Manager не удалось отменить синхронизацию. Прежде чем повторить попытку, проверьте, на каком компьютере находится аккаунт.

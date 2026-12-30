@@ -728,7 +728,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     // A restart takes a moment; don't let clicks pile up meanwhile.
     let settling = st.restarted.is_some_and(|t| t.elapsed() < Duration::from_secs(5));
     let note = match (&st.error, pid, settling) {
-        (Some(e), _, _) => olo_kit::tr!("Couldn't reload: {}", e),
+        (Some(e), _, _) => olo_kit::tr!("Couldn’t reload: {}", e),
         (None, None, _) if !st.demo => tr("Software updates and Reload Olo need an Olo session.").to_owned(),
         (None, Some(_), true) => olo_kit::words::tr("Reloading…").to_owned(),
         _ => String::new(),
@@ -909,7 +909,7 @@ fn software_update(ui: &mut Ui, st: &mut State) {
             ui.add(StringView::new("A new build of Olo is ready.").bold(true));
             let what = listing(&upgrade_names(&available_programs(available), olo_xdg::experimental::otalk_enabled()));
             let detail = if !u.closing.is_empty() {
-                olo_kit::tr!("Includes {}. Installing it restarts the window server. Olo's windows stay open, but {} will close.", what, listing(&u.closing))
+                olo_kit::tr!("Includes {}. Installing it restarts the window server. Olo’s windows stay open, but {} will close.", what, listing(&u.closing))
             } else {
                 olo_kit::tr!("Includes {}. Your windows stay open.", what)
             };

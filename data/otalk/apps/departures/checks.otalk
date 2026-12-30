@@ -11,7 +11,7 @@ check departures.board "Show the first train, all column headings and a delayed 
     expect screen.has("Cars")
     expect screen.has("Boarding")
     expect screen.has("+5 min")
-    expect screen.has("Cancelled")
+    expect screen.has("Canceled")
     expect !screen.has("23:55")
     click("Time")
     click("Time")

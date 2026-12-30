@@ -1431,10 +1431,10 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(Shortcut::Swap(Dir::Down), "swap-down", FOCUS, "Swap with the tile below", &["Ctrl+Alt+Shift+Cmd+J"], &["Ctrl+Alt+Shift+Cmd+J"], &["Ctrl+Alt+Shift+Cmd+J"]),
     s(Shortcut::Swap(Dir::Up), "swap-up", FOCUS, "Swap with the tile above", &["Ctrl+Alt+Shift+Cmd+K"], &["Ctrl+Alt+Shift+Cmd+K"], &["Ctrl+Alt+Shift+Cmd+K"]),
     s(Shortcut::Swap(Dir::Right), "swap-right", FOCUS, "Swap with the tile to the right", &["Ctrl+Alt+Shift+Cmd+L"], &["Ctrl+Alt+Shift+Cmd+L"], &["Ctrl+Alt+Shift+Cmd+L"]),
-    s(Shortcut::Resize(Dir::Left), "resize-left", EDGES, "Move the tile's edge left", &["Ctrl+Alt+Shift+Cmd+Left"], &["Ctrl+Alt+Shift+Cmd+Left"], &["Ctrl+Alt+Shift+Cmd+Left"]),
-    s(Shortcut::Resize(Dir::Right), "resize-right", EDGES, "Move the tile's edge right", &["Ctrl+Alt+Shift+Cmd+Right"], &["Ctrl+Alt+Shift+Cmd+Right"], &["Ctrl+Alt+Shift+Cmd+Right"]),
-    s(Shortcut::Resize(Dir::Up), "resize-up", EDGES, "Move the tile's edge up", &["Ctrl+Alt+Shift+Cmd+Up"], &["Ctrl+Alt+Shift+Cmd+Up"], &["Ctrl+Alt+Shift+Cmd+Up"]),
-    s(Shortcut::Resize(Dir::Down), "resize-down", EDGES, "Move the tile's edge down", &["Ctrl+Alt+Shift+Cmd+Down"], &["Ctrl+Alt+Shift+Cmd+Down"], &["Ctrl+Alt+Shift+Cmd+Down"]),
+    s(Shortcut::Resize(Dir::Left), "resize-left", EDGES, "Move the tile’s edge left", &["Ctrl+Alt+Shift+Cmd+Left"], &["Ctrl+Alt+Shift+Cmd+Left"], &["Ctrl+Alt+Shift+Cmd+Left"]),
+    s(Shortcut::Resize(Dir::Right), "resize-right", EDGES, "Move the tile’s edge right", &["Ctrl+Alt+Shift+Cmd+Right"], &["Ctrl+Alt+Shift+Cmd+Right"], &["Ctrl+Alt+Shift+Cmd+Right"]),
+    s(Shortcut::Resize(Dir::Up), "resize-up", EDGES, "Move the tile’s edge up", &["Ctrl+Alt+Shift+Cmd+Up"], &["Ctrl+Alt+Shift+Cmd+Up"], &["Ctrl+Alt+Shift+Cmd+Up"]),
+    s(Shortcut::Resize(Dir::Down), "resize-down", EDGES, "Move the tile’s edge down", &["Ctrl+Alt+Shift+Cmd+Down"], &["Ctrl+Alt+Shift+Cmd+Down"], &["Ctrl+Alt+Shift+Cmd+Down"]),
     s(Shortcut::NextLayout, "next-layout", AUTO_TILING, "Next auto-tiling layout", &["Ctrl+Alt+Cmd+Space"], &["Ctrl+Alt+Cmd+Space"], &["Ctrl+Alt+Cmd+Space"]),
     s(Shortcut::PreviousLayout, "previous-layout", AUTO_TILING, "Previous auto-tiling layout", &["Ctrl+Alt+Shift+Cmd+Space"], &["Ctrl+Alt+Shift+Cmd+Space"], &["Ctrl+Alt+Shift+Cmd+Space"]),
     s(Shortcut::RotateTiles(true), "rotate-tiles", REARRANGE, "Rotate the tiles", &["Ctrl+Alt+Cmd+R"], &["Ctrl+Alt+Cmd+R"], &["Ctrl+Alt+Cmd+R"]),
@@ -1442,7 +1442,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(Shortcut::FlipTiles(true), "flip-tiles-across", REARRANGE, "Flip the tiles left and right", &["Ctrl+Alt+Cmd+X"], &["Ctrl+Alt+Cmd+X"], &["Ctrl+Alt+Cmd+X"]),
     s(Shortcut::FlipTiles(false), "flip-tiles-up-down", REARRANGE, "Flip the tiles top and bottom", &["Ctrl+Alt+Cmd+Y"], &["Ctrl+Alt+Cmd+Y"], &["Ctrl+Alt+Cmd+Y"]),
     s(Shortcut::EvenOutTiles, "even-out-tiles", REARRANGE, "Even out the tiles", &["Ctrl+Alt+Cmd+Equal"], &["Ctrl+Alt+Cmd+Equal"], &["Ctrl+Alt+Cmd+Equal"]),
-    s(Shortcut::ToggleSplit, "toggle-split", EDGES, "Turn the tile's split", &["Ctrl+Alt+Cmd+S"], &["Ctrl+Alt+Cmd+S"], &["Ctrl+Alt+Cmd+S"]),
+    s(Shortcut::ToggleSplit, "toggle-split", EDGES, "Turn the tile’s split", &["Ctrl+Alt+Cmd+S"], &["Ctrl+Alt+Cmd+S"], &["Ctrl+Alt+Cmd+S"]),
     s(Shortcut::MoreGap, "more-gap", AUTO_TILING, "More space between windows", &["Ctrl+Alt+Cmd+BracketRight"], &["Ctrl+Alt+Cmd+BracketRight"], &["Ctrl+Alt+Cmd+BracketRight"]),
     s(Shortcut::LessGap, "less-gap", AUTO_TILING, "Less space between windows", &["Ctrl+Alt+Cmd+BracketLeft"], &["Ctrl+Alt+Cmd+BracketLeft"], &["Ctrl+Alt+Cmd+BracketLeft"]),
     s(Shortcut::MoreMains, "more-main-windows", AUTO_TILING, "More main windows", &["Ctrl+Alt+Cmd+I"], &["Ctrl+Alt+Cmd+I"], &["Ctrl+Alt+Cmd+I"]),
@@ -1450,21 +1450,21 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(Shortcut::BiggerMain, "bigger-main", AUTO_TILING, "Make the main windows bigger", &["Ctrl+Alt+Cmd+Period"], &["Ctrl+Alt+Cmd+Period"], &["Ctrl+Alt+Cmd+Period"]),
     s(Shortcut::SmallerMain, "smaller-main", AUTO_TILING, "Make the main windows smaller", &["Ctrl+Alt+Cmd+Comma"], &["Ctrl+Alt+Cmd+Comma"], &["Ctrl+Alt+Cmd+Comma"]),
     s(Shortcut::AllWorkspaces, "all-workspaces", WORKSPACES, "Show on all workspaces", &["Ctrl+Alt+Cmd+A"], &["Ctrl+Alt+Cmd+A"], &["Ctrl+Alt+Cmd+A"]),
-    s(Shortcut::Preselect(Dir::Left), "preselect-left", EDGES, "Next window to the tile's left", &["Ctrl+Shift+Cmd+H"], &["Ctrl+Shift+Cmd+H"], &["Ctrl+Shift+Cmd+H"]),
+    s(Shortcut::Preselect(Dir::Left), "preselect-left", EDGES, "Next window to the tile’s left", &["Ctrl+Shift+Cmd+H"], &["Ctrl+Shift+Cmd+H"], &["Ctrl+Shift+Cmd+H"]),
     s(Shortcut::Preselect(Dir::Down), "preselect-down", EDGES, "Next window below the tile", &["Ctrl+Shift+Cmd+J"], &["Ctrl+Shift+Cmd+J"], &["Ctrl+Shift+Cmd+J"]),
     s(Shortcut::Preselect(Dir::Up), "preselect-up", EDGES, "Next window above the tile", &["Ctrl+Shift+Cmd+K"], &["Ctrl+Shift+Cmd+K"], &["Ctrl+Shift+Cmd+K"]),
-    s(Shortcut::Preselect(Dir::Right), "preselect-right", EDGES, "Next window to the tile's right", &["Ctrl+Shift+Cmd+L"], &["Ctrl+Shift+Cmd+L"], &["Ctrl+Shift+Cmd+L"]),
+    s(Shortcut::Preselect(Dir::Right), "preselect-right", EDGES, "Next window to the tile’s right", &["Ctrl+Shift+Cmd+L"], &["Ctrl+Shift+Cmd+L"], &["Ctrl+Shift+Cmd+L"]),
     s(Shortcut::FocusInOrder(true), "focus-next-tile", FOCUS, "Focus the next tile", &["Ctrl+Alt+Cmd+N"], &["Ctrl+Alt+Cmd+N"], &["Ctrl+Alt+Cmd+N"]),
     s(Shortcut::FocusInOrder(false), "focus-previous-tile", FOCUS, "Focus the previous tile", &["Ctrl+Alt+Cmd+P"], &["Ctrl+Alt+Cmd+P"], &["Ctrl+Alt+Cmd+P"]),
     s(Shortcut::SwapInOrder(true), "swap-next-tile", FOCUS, "Swap with the next tile", &["Ctrl+Alt+Shift+Cmd+N"], &["Ctrl+Alt+Shift+Cmd+N"], &["Ctrl+Alt+Shift+Cmd+N"]),
     s(Shortcut::SwapInOrder(false), "swap-previous-tile", FOCUS, "Swap with the previous tile", &["Ctrl+Alt+Shift+Cmd+P"], &["Ctrl+Alt+Shift+Cmd+P"], &["Ctrl+Alt+Shift+Cmd+P"]),
     s(Shortcut::ColumnWidth, "column-width", EDGES, "Next column width (Scrolling)", &["Ctrl+Alt+Cmd+W"], &["Ctrl+Alt+Cmd+W"], &["Ctrl+Alt+Cmd+W"]),
-    s(Shortcut::RotateWindows(true), "rotate-windows", REARRANGE, "Move every tile's window on one", &["Ctrl+Alt+Shift+Cmd+Period"], &["Ctrl+Alt+Shift+Cmd+Period"], &["Ctrl+Alt+Shift+Cmd+Period"]),
+    s(Shortcut::RotateWindows(true), "rotate-windows", REARRANGE, "Move every tile’s window on one", &["Ctrl+Alt+Shift+Cmd+Period"], &["Ctrl+Alt+Shift+Cmd+Period"], &["Ctrl+Alt+Shift+Cmd+Period"]),
     s(
         Shortcut::RotateWindows(false),
         "rotate-windows-back",
         REARRANGE,
-        "Move every tile's window back one",
+        "Move every tile’s window back one",
         &["Ctrl+Alt+Shift+Cmd+Comma"],
         &["Ctrl+Alt+Shift+Cmd+Comma"],
         &["Ctrl+Alt+Shift+Cmd+Comma"],
@@ -1621,7 +1621,7 @@ pub const SHORTCUTS: &[ShortcutInfo] = &[
     s(Shortcut::SwitchAppsHere, "switch-apps-here", SWITCHING, "Switch applications on the workspaces showing", &["Alt+Tab"], &[], &[]),
     s(Shortcut::SwitchWindows, "switch-windows", SWITCHING, "Switch windows of the application", &["Cmd+Grave"], &["Alt+Grave"], &["Ctrl+Grave"]),
     s(Shortcut::Overview, "overview", SWITCHING, "Overview of every window", &["Ctrl+Up"], &["Cmd+Tab"], &["Cmd+Space"]),
-    s(Shortcut::AppOverview, "app-overview", SWITCHING, "Overview of the application's windows", &["Ctrl+Down"], &["Ctrl+Down"], &["Ctrl+Down"]),
+    s(Shortcut::AppOverview, "app-overview", SWITCHING, "Overview of the application’s windows", &["Ctrl+Down"], &["Ctrl+Down"], &["Ctrl+Down"]),
     s(Shortcut::Palette, "palette", DESKTOP, "Command palette", &["Cmd+Space"], &["Cmd+S"], &["Alt+Space"]),
     s(Shortcut::Find, "find", DESKTOP, "Find", &["Alt+Cmd+Space"], &["Cmd+F"], &["Ctrl+Alt+F"]),
     s(Shortcut::QuickTerminal, QUICK_TERMINAL, DESKTOP, "Show or Hide Quick Terminal", &[], &[], &[]),
@@ -1845,7 +1845,7 @@ fn kept_chord(chord: Chord) -> Option<&'static str> {
     if MODIFIER_KEYS.contains(&chord.key) {
         return Some("A modifier key alone can't start a command.");
     } else if chord.key == ESCAPE {
-        return Some("Escape is kept for cancelling.");
+        return Some("Escape is kept for canceling.");
     }
     Reserved::of(chord).map(|kept| match kept {
         Reserved::Rescue => "These keys are kept for Olo Rescue.",

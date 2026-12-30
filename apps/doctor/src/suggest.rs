@@ -65,14 +65,14 @@ pub fn scan() -> Report {
 fn terminal_welcome(r: &mut Report, path: PathBuf) {
     let title = "A welcome in Terminal";
     if path.is_file() {
-        r.fine.push(Fine { title: title.into(), detail: "A new shell opens with Olo's ring in colour, what this computer is and how it's doing, and a haiku.".into() });
+        r.fine.push(Fine { title: title.into(), detail: "A new shell opens with Olo's ring in color, what this computer is and how it's doing, and a haiku.".into() });
         r.undo.push(Undo { id: "undo:terminal-welcome".into(), title: title.into(), fix: Fix { label: "Remove Welcome".into(), root: false, steps: vec![Step::RemoveFile { path }] } });
     } else {
         r.findings.push(Finding {
             id: "terminal-welcome".into(),
             severity: Severity::Suggestion,
             title: title.into(),
-            detail: "Open each new shell with Olo's ring in colour, a summary of this computer (its system, processor, memory, disk, battery) and a haiku. Only in Olo's Terminal; nothing is added to your shell's files.".into(),
+            detail: "Open each new shell with Olo's ring in color, a summary of this computer (its system, processor, memory, disk, battery) and a haiku. Only in Olo's Terminal; nothing is added to your shell's files.".into(),
             fix: Some(Fix { label: "Install Welcome".into(), root: false, steps: vec![Step::WriteFile { path, content: "Olo Terminal's welcome is on while this file is here.\n".into(), mode: 0o644 }] }),
         });
     }

@@ -17,7 +17,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -163,6 +163,9 @@ struct Registration {
     // An app can register a service from a different connection.
     // GetAll's reply identifies the connection exporting the item.
     owner: OnceLock<String>,
+    // A signal can overtake the first reply while the icon is being
+    // resolved. Until we know the owner, coalesce these into one check.
+    changed_while_opening: AtomicBool,
     // Property replies can arrive out of order across a pair of NewStatus signals.
     reading: AtomicU64,
     menu_reading: AtomicU64,
@@ -283,7 +286,7 @@ impl Watcher {
 
     fn record(&self, bus: String, path: String, at: Sequence) -> (Arc<Registration>, bool) {
         let owner = if bus.starts_with(':') { OnceLock::from(bus.clone()) } else { OnceLock::new() };
-        let registration = Arc::new(Registration { bus, path, at, owner, reading: AtomicU64::new(0), menu_reading: AtomicU64::new(0) });
+        let registration = Arc::new(Registration { bus, path, at, owner, changed_while_opening: AtomicBool::new(false), reading: AtomicU64::new(0), menu_reading: AtomicU64::new(0) });
         let mut items = self.items.lock().unwrap();
         if let Some(old) = items.iter_mut().find(|r| r.same_item(&registration)) {
             if old.at < at {
@@ -645,12 +648,27 @@ fn kept_badges(bus: &str, live: &HashSet<String>) -> Vec<Badge> {
     kept
 }
 
+/// A retry can finish before the worker receives an earlier signal or
+/// property reply. ListNames confirms which connections are still live.
+/// It has no counts, so only the first list sets a cutoff for badges.
+struct Owners {
+    first: Sequence,
+    latest: Sequence,
+    names: HashSet<String>,
+}
+
+impl Owners {
+    fn live(&self, sender: &str, at: Sequence) -> bool {
+        at > self.latest || self.names.contains(sender)
+    }
+}
+
 /// Retire the registration that lost its owner. The watcher may
 /// already have replaced it while GetAll or the exit was in flight.
-fn retire(conn: &Connection, items: &Items, known: &mut Vec<Known>, name: &str, old: &str, at: Sequence) -> bool {
+fn retire(conn: &Connection, items: &Items, known: &mut Vec<Known>, lost: impl Fn(&Registration) -> bool) -> bool {
     let mut gone = Vec::new();
     items.lock().unwrap().retain(|r| {
-        if !r.lost(name, old, at) {
+        if !lost(r) {
             return true;
         }
         gone.push(r.key());
@@ -660,7 +678,7 @@ fn retire(conn: &Connection, items: &Items, known: &mut Vec<Known>, name: &str, 
         unregistered(conn, &gone);
     }
     let before = known.len();
-    known.retain(|k| !k.registration.lost(name, old, at));
+    known.retain(|k| !lost(&k.registration));
     known.len() != before
 }
 
@@ -677,7 +695,7 @@ fn run(
     let mut feed: Option<BadgeFeed> = None;
     let mut retry = Some(Instant::now());
     let mut delay = Duration::from_secs(1);
-    let mut since = None;
+    let mut owners: Option<Owners> = None;
     let mut badges = Vec::new();
     let current = |registration: &Arc<Registration>| registered.lock().unwrap().iter().any(|item| Arc::ptr_eq(item, registration));
     let mut serial = 0u64;
@@ -729,11 +747,13 @@ fn run(
                     slot @ None => slot.insert(listen(&conn, tx.clone())?),
                 };
                 let (at, live) = feed.snapshot(&conn)?;
-                let first = since.is_none();
+                let first = owners.is_none();
+                let cutoff = owners.as_ref().map_or(at, |list| list.first);
+                let list = owners.insert(Owners { first: cutoff, latest: at, names: live });
+                let icons_changed = retire(&conn, &registered, &mut known, |r| r.owner.get().is_some_and(|o| !list.live(o, r.at)));
+                let live = &list.names;
                 if first {
-                    since = Some(at);
-                    badges = kept_badges(bus, &live);
-                    tell_waiting(&badges, &known, &positions);
+                    badges = kept_badges(bus, live);
                 } else {
                     // ListNames has no counts. Keep the first cutoff and
                     // any direct changes received since that reply.
@@ -741,12 +761,12 @@ fn run(
                     badges.retain(|b| live.contains(&b.sender));
                     if badges.len() != count {
                         save_badges(bus, &badges);
-                        tell_waiting(&badges, &known, &positions);
                     }
                 }
+                tell_waiting(&badges, &known, &positions);
                 // Show what the live senders already reported even if
                 // the bus refuses the match for future updates.
-                publish(&known, &badges, false);
+                publish(&known, &badges, icons_changed);
                 let subscribed = feed.subscribe(&conn);
                 if first {
                     for k in &known {
@@ -758,7 +778,7 @@ fn run(
                 subscribed
             })();
             retry = result.err().map(|e| {
-                if since.is_none() {
+                if owners.is_none() {
                     // No sender has been confirmed yet. Clear stale rows
                     // in Notifications but keep the cache for the retry.
                     tell_waiting(&badges, &known, &positions);
@@ -812,14 +832,23 @@ fn run(
                 if !current(&registration) || registration.reading.load(Ordering::Relaxed) != reading || !registration.accepts(&owner) {
                     continue;
                 }
+                if let Some(list) = &owners
+                    && !list.live(&owner, at)
+                {
+                    if retire(&conn, &registered, &mut known, |r| r.lost(&owner, &owner, list.latest)) {
+                        tell_waiting(&badges, &known, &positions);
+                        publish(&known, &badges, true);
+                    }
+                    continue;
+                }
                 // Until the exit watch starts, the PID can outlive its bus owner.
                 // Keep the ordinary icon and verify the owner again after ListNames,
                 // including when the earlier GetAll reply reaches us late.
-                if item.presentation.is_some() && since.is_some_and(|start| at <= start) {
+                if registration.changed_while_opening.swap(false, Ordering::Relaxed) || item.presentation.is_some() && owners.as_ref().is_some_and(|list| at <= list.first) {
                     read(&conn, &tx, registration, false);
                     continue;
                 }
-                let recheck_presentation = since.is_none() && item.presentation.take().is_some();
+                let recheck_presentation = owners.is_none() && item.presentation.take().is_some();
                 serial += 1;
                 item.serial = serial;
                 if let Some(menu) = &menu_path {
@@ -856,7 +885,7 @@ fn run(
                 }
             }
             Event::Badge { at, sender, app, downloads, props } => {
-                if since.is_some_and(|first| at > first) && receive_badge(&mut badges, sender, &app, downloads, &props) {
+                if owners.as_ref().is_some_and(|list| at > list.first && list.live(&sender, at)) && receive_badge(&mut badges, sender, &app, downloads, &props) {
                     save_badges(bus, &badges);
                     tell_waiting(&badges, &known, &positions);
                     publish(&known, &badges, false);
@@ -866,8 +895,15 @@ fn run(
                 // A process can change its preference while the first
                 // GetAll is still resolving the icon.
                 if !menu && !known.iter().any(|k| k.owner == sender && k.registration.path == path) {
-                    let opening = registered.lock().unwrap().iter().find(|r| r.path == path && r.owner.get() == Some(&sender)).cloned();
-                    if let Some(registration) = opening {
+                    let mut opening = Vec::new();
+                    for r in registered.lock().unwrap().iter().filter(|r| r.path == path) {
+                        match r.owner.get() {
+                            Some(owner) if owner == &sender => opening.push(r.clone()),
+                            None => r.changed_while_opening.store(true, Ordering::Relaxed),
+                            _ => {}
+                        }
+                    }
+                    for registration in opening {
                         read(&conn, &tx, registration, false);
                     }
                 }
@@ -888,7 +924,7 @@ fn run(
                 }
             }
             Event::Gone { name, old, at } => {
-                let icons_changed = retire(&conn, &registered, &mut known, &name, &old, at);
+                let icons_changed = retire(&conn, &registered, &mut known, |r| r.lost(&name, &old, at));
                 let badges_changed = remove_badges(&mut badges, &name);
                 if badges_changed {
                     save_badges(bus, &badges);
@@ -1866,6 +1902,77 @@ mod tests {
             peer.finish();
             names.sort_unstable();
             assert_eq!(names, [":1.4", ":1.5", ":1.6"]);
+        });
+    }
+
+    #[test]
+    fn tray_order_a_change_can_overtake_the_first_icon() {
+        private_tray(|| {
+            let peer = Peer::start();
+            peer.ready();
+            // The registering connection need not own the service.
+            peer.register("org.example.Notes", ":1.6");
+            let first = peer.answer_read(":1.5", "Before");
+            let change = || Event::Changed { sender: ":1.5".into(), path: ITEM_PATH.into(), menu: false };
+            peer.worker.send(change()).unwrap();
+            peer.worker.send(first).unwrap();
+            // The badge lets us see the tray after both events without
+            // waiting for an icon that should never appear.
+            peer.badge(2);
+            peer.worker.send(peer.events.recv_timeout(GUARD).unwrap()).unwrap();
+            let waiting = peer.trays.recv_timeout(GUARD).unwrap();
+            assert!(waiting.items.is_empty(), "stale icon: {:?}", waiting.items);
+            let earlier = peer.call("GetAll");
+            peer.worker.send(change()).unwrap();
+            let latest = peer.call("GetAll");
+            peer.worker.send(peer.answer_get(latest, ":1.5", "Latest", None)).unwrap();
+            peer.worker.send(peer.answer_get(earlier, ":1.5", "Earlier", None)).unwrap();
+            let trays = peer.finish();
+            assert_eq!(trays.iter().map(|t| t.items[0].title.as_str()).collect::<Vec<_>>(), ["Latest"]);
+        });
+    }
+
+    #[test]
+    fn tray_order_a_sender_lost_before_the_exit_match_leaves_no_icon() {
+        private_tray(|| {
+            let peer = Peer::start();
+            let add = peer.call("AddMatch");
+            peer.register("org.example.Notes", ":1.6");
+            peer.refuse(add);
+            peer.worker.send(peer.answer_read(":1.5", "Notes")).unwrap();
+            // The actual exporter went away before exits were delivered.
+            peer.subscribe("NameOwnerChanged");
+            peer.list(&[":1.6"]);
+            peer.subscribe("Update");
+            let public = Watcher::new(mpsc::channel().0, peer.items.clone());
+            let trays = peer.finish();
+            assert!(trays.last().is_none_or(|t| t.items.is_empty()), "a departed sender left its icon: {trays:?}");
+            assert!(public.registered_status_notifier_items().is_empty());
+        });
+    }
+
+    #[test]
+    fn tray_order_a_retry_keeps_only_queued_counts_from_live_senders() {
+        private_tray(|| {
+            for alive in [true, false] {
+                let peer = Peer::start();
+                peer.subscribe("NameOwnerChanged");
+                peer.list(&[":1.5", ":1.6"]);
+                peer.refuse(peer.call("AddMatch"));
+                let retry = peer.call("ListNames");
+                // The bus can still address an update directly to Deskbar
+                // while it waits for this retry's list of connections.
+                peer.badge(4);
+                let gone = if alive { ":1.6" } else { ":1.5" };
+                peer.owner(gone, gone, "");
+                peer.forward_through_exit(gone);
+                let live = if alive { ":1.5" } else { ":1.6" };
+                peer.conn.reply(&retry.header(), &[live].as_slice()).unwrap();
+                peer.subscribe("Update");
+                let trays = peer.finish();
+                let shown = trays.iter().flat_map(|tray| tray.badges.iter().filter_map(|b| b.count)).collect::<Vec<_>>();
+                assert_eq!(shown, if alive { vec![4] } else { vec![] }, "a retry replayed a departed sender's count");
+            }
         });
     }
 

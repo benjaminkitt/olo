@@ -387,7 +387,7 @@ impl Auth {
             HelperEvent::Done(false) => {
                 self.field.update(cx, |f, cx| f.clear_secret(cx));
                 if self.conv.error.is_empty() || self.conv.checking {
-                    self.conv.error = "Sorry, that didn't work. Please try again.".into();
+                    self.conv.error = olo_kit::words::tr("Sorry, that didn’t work. Please try again.").into();
                 }
                 if second && self.helper.is_some() {
                     // Another go at the password, the finger still

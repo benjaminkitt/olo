@@ -230,7 +230,7 @@ pub const SCHEMES: &[Scheme] = &[
     Scheme {
         id: "catppuccin-mocha",
         name: "Catppuccin Mocha",
-        about: "Catppuccin's darkest flavour, and Latte by day.",
+        about: "Catppuccin's darkest flavor, and Latte by day.",
         light: LATTE,
         dark: Variant {
             name: "Mocha",
@@ -256,7 +256,7 @@ pub const SCHEMES: &[Scheme] = &[
     Scheme {
         id: "catppuccin-macchiato",
         name: "Catppuccin Macchiato",
-        about: "Catppuccin's middle flavour, and Latte by day.",
+        about: "Catppuccin's middle flavor, and Latte by day.",
         light: LATTE,
         dark: Variant {
             name: "Macchiato",
@@ -282,7 +282,7 @@ pub const SCHEMES: &[Scheme] = &[
     Scheme {
         id: "catppuccin-frappe",
         name: "Catppuccin Frappé",
-        about: "Catppuccin's softest dark flavour, and Latte by day.",
+        about: "Catppuccin's softest dark flavor, and Latte by day.",
         light: LATTE,
         dark: Variant {
             name: "Frappé",
@@ -764,7 +764,7 @@ pub const SCHEMES: &[Scheme] = &[
     Scheme {
         id: "solarized",
         name: "Solarized",
-        about: "Ethan Schoonover's sixteen colours: cream by day, deep teal at night.",
+        about: "Ethan Schoonover's sixteen colors: cream by day, deep teal at night.",
         light: Variant {
             name: "Light",
             ground: hex(0xfdf6e3),
@@ -1034,7 +1034,7 @@ pub const SCHEMES: &[Scheme] = &[
     Scheme {
         id: "tomorrow",
         name: "Tomorrow",
-        about: "Chris Kempson's plain, bright colours: Tomorrow by day, Tomorrow Night.",
+        about: "Chris Kempson's plain, bright colors: Tomorrow by day, Tomorrow Night.",
         light: Variant {
             name: "Tomorrow",
             ground: hex(0xffffff),
@@ -1079,7 +1079,7 @@ pub const SCHEMES: &[Scheme] = &[
     Scheme {
         id: "zenburn",
         name: "Zenburn",
-        about: "Jani Nurminen's low-contrast calm on warm grey; by day on paper, Olo's own.",
+        about: "Jani Nurminen's low-contrast calm on warm gray; by day on paper, Olo's own.",
         light: Variant {
             name: "Light",
             ground: hex(0xf7f5e6),

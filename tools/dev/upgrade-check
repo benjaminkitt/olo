@@ -195,7 +195,7 @@ if sys.stdin.readline():
         nudge(desktop_id("test"), {os.path.realpath(sys.executable)}, [str(p.pid) for p in clients])
         replies = [p.communicate("\n", timeout=HANG_GUARD)[0].strip() for p in clients]
         if replies != ["nudged", "quiet"]:
-            sys.exit(f"upgrade-check: wrong clients signalled {replies}")
+            sys.exit(f"upgrade-check: wrong clients signaled {replies}")
         print("upgrade-check: only the client of the selected desktop received SIGURG")
 
 

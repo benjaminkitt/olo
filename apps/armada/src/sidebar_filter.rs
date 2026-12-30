@@ -418,88 +418,107 @@ pub(crate) struct TreeView {
     pub foldable_closed: usize,
 }
 
+/// Parent links for the sidebar, Fleet and the terminal previews. When a
+/// project contains a loop, promote the smallest key in that loop. A child
+/// seen before its parents stays under them, even if a push arrives first.
+pub(super) struct TreeLinks {
+    parent: Vec<Option<usize>>,
+    pub(super) children: Vec<Vec<usize>>,
+    pub(super) roots: Vec<usize>,
+}
+
+impl TreeLinks {
+    fn parent_indices<T, K: Ord + std::hash::Hash>(rows: &[T], keys: impl Fn(&T) -> (&K, Option<&K>)) -> Vec<Option<usize>> {
+        let index: HashMap<_, _> = rows.iter().enumerate().map(|(i, r)| (keys(r).0, i)).collect();
+        let mut parent: Vec<_> = rows.iter().map(|r| keys(r).1.and_then(|p| index.get(p).copied())).collect();
+        let mut visited = vec![None; rows.len()];
+        for start in 0..rows.len() {
+            let mut next = Some(start);
+            while let Some(i) = next {
+                if visited[i] == Some(start) {
+                    // Only the repeated part of this path belongs to the loop.
+                    let mut root = i;
+                    let mut member = parent[i];
+                    while let Some(j) = member.filter(|&j| j != i) {
+                        if keys(&rows[j]).0 < keys(&rows[root]).0 {
+                            root = j;
+                        }
+                        member = parent[j];
+                    }
+                    parent[root] = None;
+                    break;
+                }
+                if visited[i].is_some() {
+                    break;
+                }
+                visited[i] = Some(start);
+                next = parent[i];
+            }
+        }
+        parent
+    }
+
+    pub(super) fn new<T, K: Ord + std::hash::Hash>(rows: &[T], keys: impl Fn(&T) -> (&K, Option<&K>), compare: impl Fn(&T, &T) -> std::cmp::Ordering) -> Self {
+        let parent = Self::parent_indices(rows, keys);
+        let mut roots = Vec::new();
+        let mut children = vec![Vec::new(); rows.len()];
+        for (i, above) in parent.iter().enumerate() {
+            match above {
+                Some(p) => children[*p].push(i),
+                None => roots.push(i),
+            }
+        }
+        for group in std::iter::once(&mut roots).chain(&mut children) {
+            group.sort_by(|&a, &b| compare(&rows[a], &rows[b]));
+        }
+        Self { parent, children, roots }
+    }
+
+    pub(super) fn ordered(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let mut stack: Vec<_> = self.roots.iter().rev().map(|&r| (r, 0)).collect();
+        std::iter::from_fn(move || {
+            let (i, depth) = stack.pop()?;
+            stack.extend(self.children[i].iter().rev().map(|&child| (child, depth + 1)));
+            Some((i, depth))
+        })
+    }
+
+    /// Each sibling group stays in the same order when children come first.
+    pub(super) fn post_order(&self) -> Vec<(usize, usize)> {
+        let mut stack: Vec<_> = self.roots.iter().map(|&r| (r, 0)).collect();
+        let mut order = Vec::with_capacity(self.parent.len());
+        while let Some((i, depth)) = stack.pop() {
+            order.push((i, depth));
+            stack.extend(self.children[i].iter().map(|&child| (child, depth + 1)));
+        }
+        order.reverse();
+        order
+    }
+}
+
 /// Build the visible sidebar rows from unified [`TreeRowInput`]s.
-pub(crate) fn build_tree_view(
-    inputs: &[TreeRowInput],
-    query_active: bool,
-    show_stopped: bool,
-    query_wants_stopped: bool,
-    kept_stopped: Option<&RowKey>,
-    folded: &BTreeSet<RowKey>,
-) -> TreeView {
+pub(crate) fn build_tree_view(inputs: &mut [TreeRowInput], query_active: bool, show_stopped: bool, query_wants_stopped: bool, kept_stopped: Option<&RowKey>, folded: &BTreeSet<RowKey>) -> TreeView {
     let n = inputs.len();
     if n == 0 {
         return TreeView::default();
     }
-    let idx_by_key: HashMap<&RowKey, usize> = inputs.iter().enumerate().map(|(i, r)| (&r.key, i)).collect();
-
-    // Resolve valid parent indices (guarding against cycles or missing parents).
-    let mut parent_of: Vec<Option<usize>> = vec![None; n];
-    for (i, r) in inputs.iter().enumerate() {
-        if let Some(p) = r.parent.as_ref().and_then(|pk| idx_by_key.get(pk).copied())
-            && p != i
-        {
-            parent_of[i] = Some(p);
-        }
-    }
-    // Break any cycle conservatively so DFS always terminates.
-    for i in 0..n {
-        let mut cur = parent_of[i];
-        let mut hops = 0;
-        while let Some(p) = cur {
-            if p == i || hops > n {
-                parent_of[i] = None;
-                break;
-            }
-            cur = parent_of[p];
-            hops += 1;
-        }
-    }
-
-    let mut children_of: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let mut roots: Vec<usize> = Vec::new();
-    for (i, p) in parent_of.iter().enumerate() {
-        match p {
-            Some(pi) => children_of[*pi].push(i),
-            None => roots.push(i),
-        }
-    }
-
-    let sort_siblings = |list: &mut Vec<usize>| {
-        list.sort_by(|&a, &b| {
-            let (ra, rb) = (&inputs[a], &inputs[b]);
-            ra.group
-                .cmp(&rb.group)
-                .then_with(|| ra.priority.cmp(&rb.priority))
-                .then_with(|| olo_kit_base::files::natural_cmp(&ra.sort_name, &rb.sort_name))
-        });
-    };
-    sort_siblings(&mut roots);
-    for list in &mut children_of {
-        sort_siblings(list);
-    }
-
-    // Post-order list so bottom-up aggregation is iterative and exact.
-    let mut post_order: Vec<usize> = Vec::with_capacity(n);
-    {
-        let mut stack: Vec<(usize, bool)> = roots.iter().rev().map(|&r| (r, false)).collect();
-        while let Some((u, expanded)) = stack.pop() {
-            if expanded {
-                post_order.push(u);
-            } else {
-                stack.push((u, true));
-                for &c in children_of[u].iter().rev() {
-                    stack.push((c, false));
-                }
-            }
-        }
+    let tree = TreeLinks::new(
+        inputs,
+        |r| (&r.key, r.parent.as_ref()),
+        |a, b| a.group.cmp(&b.group).then_with(|| a.priority.cmp(&b.priority)).then_with(|| olo_kit_base::files::natural_cmp(&a.sort_name, &b.sort_name)),
+    );
+    let post_order = tree.post_order();
+    let TreeLinks { parent: parent_of, children: children_of, roots } = tree;
+    // Selection and recursive folding follow the same links as the rows on screen.
+    for &i in &roots {
+        inputs[i].parent = None;
     }
 
     let include_stopped = show_stopped || query_wants_stopped;
 
     // 1. Stopped-row hiding: keep live rows, kept_stopped, and ancestors of kept live rows.
     let mut survives_stopped = vec![false; n];
-    for &u in &post_order {
+    for &(u, _) in &post_order {
         let r = &inputs[u];
         let direct = !r.is_stopped || include_stopped || kept_stopped == Some(&r.key);
         let child_live = children_of[u].iter().any(|&c| survives_stopped[c]);
@@ -520,7 +539,7 @@ pub(crate) fn build_tree_view(
     // 2. Search filtering: keep matching rows and all ancestors above them.
     let mut has_matching_desc = vec![false; n];
     let mut survives_query = vec![false; n];
-    for &u in &post_order {
+    for &(u, _) in &post_order {
         if !survives_stopped[u] {
             continue;
         }
@@ -651,15 +670,12 @@ pub(crate) fn resolve_selected_row(view: &TreeView, inputs: &[TreeRowInput], sel
 /// All ancestors of `key` in the input tree (nearest parent first), for unfolding when an
 /// agent inside a folded branch is jumped to from Activity, Fleet, Show Lead, or palette.
 pub(crate) fn ancestors_of(inputs: &[TreeRowInput], key: &RowKey) -> Vec<RowKey> {
-    let parent_by_key: HashMap<&RowKey, Option<&RowKey>> = inputs.iter().map(|r| (&r.key, r.parent.as_ref())).collect();
+    let parent = TreeLinks::parent_indices(inputs, |r| (&r.key, r.parent.as_ref()));
     let mut out = Vec::new();
-    let mut cur = parent_by_key.get(key).copied().flatten();
-    while let Some(p) = cur {
-        if out.len() > inputs.len() || out.contains(p) {
-            break;
-        }
-        out.push(p.clone());
-        cur = parent_by_key.get(p).copied().flatten();
+    let mut cur = inputs.iter().position(|r| &r.key == key).and_then(|i| parent[i]);
+    while let Some(i) = cur {
+        out.push(inputs[i].key.clone());
+        cur = parent[i];
     }
     out
 }
@@ -743,19 +759,6 @@ pub(crate) fn fold_summary_line(summary: &FoldSummary) -> String {
 
 // ---- Shared Filter Control (used by Sidebar and Agent Screens) -------------
 
-/// Format an integer count with thousands separators for menu key columns.
-fn count_label(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
 fn chosen_facet_values(f: &Facet, q: &Query) -> Vec<String> {
     f.chosen(q).iter().map(|n| f.values.iter().find(|v| n.is(&v.value)).map_or_else(|| n.as_str().to_owned(), |v| v.value.clone())).collect()
 }
@@ -764,7 +767,7 @@ fn chosen_facet_values(f: &Facet, q: &Query) -> Vec<String> {
 pub(crate) fn build_filter_menu(query_text: &str, facets: &[Facet], show_stopped: bool, stopped_count: usize) -> Menu {
     let mut popup = Menu::new("Filter").item("Show Stopped", "toggle:stopped").checked(show_stopped);
     if stopped_count > 0 {
-        popup = popup.keys(count_label(stopped_count));
+        popup = popup.detail(style::thousands(stopped_count));
     }
 
     if !facets.is_empty() {
@@ -780,7 +783,7 @@ pub(crate) fn build_filter_menu(query_text: &str, facets: &[Facet], show_stopped
                 if let Some(n) = v.count
                     && n > 0
                 {
-                    popup = popup.keys(count_label(n));
+                    popup = popup.detail(style::thousands(n));
                 }
             }
         }
@@ -797,7 +800,7 @@ pub(crate) fn build_filter_menu(query_text: &str, facets: &[Facet], show_stopped
                     if let Some(n) = v.count
                         && n > 0
                     {
-                        sub = sub.keys(count_label(n));
+                        sub = sub.detail(style::thousands(n));
                     }
                 }
                 popup = popup.submenu(sub);
@@ -1191,6 +1194,72 @@ mod tests {
         })
     }
 
+    #[test]
+    fn parent_cycles_keep_each_agent_in_the_project_and_fleet_once() {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = open_with_agents(Vec::new(), None);
+        let (selected, destinations) = ask(&window, |app, cx| {
+            // A child may arrive before the loop its parent belongs to.
+            let mut agents = vec![
+                make_agent("leaf", Some("beta"), CliKind::Claude, AgentState::Idle),
+                make_agent("alpha", Some("beta"), CliKind::Claude, AgentState::Idle),
+                make_agent("beta", Some("alpha"), CliKind::Claude, AgentState::Idle),
+                make_agent("solo", Some("solo"), CliKind::Claude, AgentState::Idle),
+            ];
+            for a in &mut agents {
+                a.status_note = Some("Reading".into());
+            }
+            agents.push(make_agent("old", None, CliKind::Claude, AgentState::Stopped));
+            app.sidebar_show_stopped = false;
+            app.apply_snapshot(FullSnapshot { active_tree: Some("t".into()), agents, project_only: true, ..Default::default() }, false, cx);
+            (app.selected_agent.clone(), crate::projects::test_host::read_menu(&app.fleet_destinations()))
+        });
+        let rows = tree_row_handles(&window);
+        ask(&window, |app, cx| app.message(Msg::ToggleFold(RowKey::Agent("alpha".into()), false), cx));
+        let folded = tree_row_handles(&window);
+        ask(&window, |app, cx| app.message(Msg::ShowAgent("alpha".into()), cx));
+        let shown = tree_row_handles(&window);
+        ask(&window, |app, cx| app.message(Msg::SidebarFiltered("leaf".into()), cx));
+        let filtered = tree_row_handles(&window);
+        ask(&window, |app, cx| {
+            app.message(Msg::SidebarFiltered(String::new()), cx);
+            app.tab = MainTab::Board;
+            app.board_pane.view = crate::board::BoardView::Fleet;
+            cx.invalidate();
+        });
+        let nodes = olo_kit::lint::nodes(&window);
+        window.close();
+        let handles = ["alpha", "beta", "leaf", "solo"];
+        let ships: Vec<_> = nodes.iter().filter(|n| n.role == "Button").filter_map(|n| n.name.as_deref()?.strip_suffix(": Reading")).collect();
+        assert_eq!(selected.as_deref(), Some("alpha"), "rows {rows:?}, destinations {destinations:?}, Fleet {ships:?}");
+        assert_eq!(rows, handles);
+        assert_eq!(folded, ["alpha", "solo"]);
+        assert_eq!(shown, folded);
+        assert_eq!(filtered, ["alpha", "beta", "leaf"]);
+        for handle in handles {
+            assert_eq!(destinations.iter().filter(|d| *d == handle).count(), 1, "{destinations:?}");
+            assert_eq!(ships.iter().filter(|s| **s == handle).count(), 1, "{ships:?}");
+        }
+    }
+
+    #[test]
+    fn the_filter_menu_lines_up_single_and_double_digit_counts() {
+        let _lint = olo_kit::lint::Lint::new();
+        let mut agents: Vec<_> = (0..12).map(|i| make_agent(&format!("agent-{i}"), None, CliKind::Command, AgentState::Working)).collect();
+        agents.push(make_agent("idle", None, CliKind::Command, AgentState::Idle));
+        let window = open_with_agents(agents, None);
+        olo_kit::lint::settle(&window);
+        let lines = ask(&window, |app, cx| {
+            let popup = build_filter_menu("", &sidebar_facets(&app.agents, &[]), false, 0);
+            let anchor = Bounds::new(point(px(20.), px(60.)), olo_kit::size(px(100.), px(m::CONTROL_HEIGHT)));
+            let menu = menu::popup(cx, popup, anchor, Corner::BottomLeft, |_, _| {}).expect("the filter menu opens");
+            menu.with(cx, olo_kit::review::drawn_text).expect("the open menu draws")
+        });
+        window.close();
+        let right = |value: &str| lines.iter().find(|line| line.label == value).unwrap_or_else(|| panic!("missing {value} in {lines:?}")).rect.max.x;
+        assert!((right("1") - right("12")).abs() < 1., "the counts end at {} and {}", right("1"), right("12"));
+    }
+
     /// Fault-first test: typing in the sidebar's filter field narrows the tree's rows and
     /// keeps matching rows' ancestors. Failed on e57f5b58f before the field existed.
     #[test]
@@ -1526,7 +1595,29 @@ mod tests {
             Some(saved),
         );
         assert_eq!(tree_row_handles(&restored), vec!["lead", "b-mid"], "fold kept across restart");
+
+        // Search opens the branch to show the match. Pressing its latch
+        // here must not silently change how the tree looks after search.
+        ask(&restored, |app, cx| app.message(Msg::SidebarFiltered("b-work".into()), cx));
+        press_latch(&restored, "b-mid", 1);
+        assert_eq!(tree_row_handles(&restored), ["lead", "b-mid", "b-work"]);
+        ask(&restored, |app, cx| app.message(Msg::SidebarFiltered(String::new()), cx));
+        assert_eq!(tree_row_handles(&restored), ["lead", "b-mid"]);
+
+        // Both clicks on the triangle belong to it. Neither opens b-mid's terminal.
+        ask(&restored, |app, cx| app.message(Msg::ShowAgent("lead".into()), cx));
+        let row = row_of(&restored, "b-mid");
+        let at = point(px(row.x + latch_centre(1)), px(row.y + 13.0));
+        press_latch(&restored, "b-mid", 1);
+        assert_eq!(tree_row_handles(&restored), ["lead", "b-mid", "b-work"]);
+        for down in [true, false] {
+            ask(&restored, move |_, cx| cx.headless_clicks(at, MouseButton::Left, down, Default::default(), 2)).recv_timeout(WAIT).unwrap();
+        }
+        let selected = ask(&restored, |app, _| app.selected_agent.clone());
+        let folded = tree_row_handles(&restored);
         restored.close();
+        assert_eq!(selected.as_deref(), Some("lead"), "a double-click on the latch opened b-mid");
+        assert_eq!(folded, ["lead", "b-mid"]);
     }
 
     /// Ben's tree (2026-12-21): a row keeps its place while agents work and rest and while a
@@ -1932,6 +2023,12 @@ mod tests {
             assert_eq!(tree_row_handles(&window), order, "led by {lead:?}");
             let stepped = ask(&window, |app, _| app.ordered_agents().into_iter().map(|(a, _)| a.handle).collect::<Vec<_>>());
             assert_eq!(stepped, order, "and to the commands that step through them, led by {lead:?}");
+            let shown = ask(&window, |app, cx| {
+                app.choose_agent("b-api".into());
+                app.command("lead.show", cx);
+                app.selected_agent.clone()
+            });
+            assert_eq!(shown.as_deref(), lead.or(Some("b-api")), "Show Lead, led by {lead:?}");
         }
         window.close();
     }

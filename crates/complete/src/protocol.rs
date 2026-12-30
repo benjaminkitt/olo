@@ -282,6 +282,10 @@ pub fn start() -> bool {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -290,8 +294,8 @@ mod tests {
     /// nothing.
     #[test]
     fn a_brush_that_asks_is_found_by_its_mark() {
-        let dir = std::env::temp_dir().join(format!("olo-complete-mark-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = super::test_dir::new("olo-complete-mark-");
+        let dir = scratch.path();
         let file = dir.join("brush");
         for at in [0usize, 4096, (1 << 20) - 10, (1 << 20) + 3, 3 << 20] {
             let mut bytes = vec![7u8; (3 << 20) + HINTER_MARK.len() + 5];
@@ -303,7 +307,7 @@ mod tests {
         almost.pop();
         std::fs::write(&file, [vec![0u8; 1 << 20], almost].concat()).unwrap();
         assert!(!asks_for_hints(&file));
-        std::fs::remove_dir_all(&dir).unwrap();
+        scratch.close().unwrap();
         assert!(!asks_for_hints(&file));
     }
 }

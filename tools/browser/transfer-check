@@ -115,9 +115,9 @@ def exercise(desk, site, engine):
     revised = folder / "revised.dat"
     running(2, revised.name)
     desk.button("Cancel")
-    until(lambda: any(s.startswith("Cancelled") for s in labels()) and not desk.control("Cancel"))
+    until(lambda: any(s.startswith("Canceled") for s in labels()) and not desk.control("Cancel"))
     settled(saved)
-    print(engine, "cancelled the transfer and removed its partial file.", flush=True)
+    print(engine, "canceled the transfer and removed its partial file.", flush=True)
 
     if chromium:
         close_list()

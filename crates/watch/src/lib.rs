@@ -868,8 +868,12 @@ impl State {
         let mut flipped = std::mem::take(&mut self.to_tell);
         moved.append(&mut self.to_look);
         if overflow {
-            // Too much to say what: everything followed changed, and is
-            // looked at again.
+            // A lost IN_IGNORED can leave us with a watch number the
+            // kernel has retired. Check every watch again even if the
+            // replacement file got the same inode number.
+            for dir in self.dirs.values_mut() {
+                dir.ino = None;
+            }
             let all: Vec<PathBuf> = self.paths.keys().cloned().collect();
             for p in &all {
                 self.again(p);
@@ -1096,6 +1100,10 @@ fn run(s: &Service, ino: i32, woken: OwnedFd) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
 
 #[cfg(test)]
 mod tests {
@@ -2171,6 +2179,32 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_still_reports_new_files_after_an_overflow_lost_its_watch() {
+        const NAME: &str = "a_folder_still_reports_new_files_after_an_overflow_lost_its_watch";
+        if alone(NAME) {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().to_path_buf();
+        let _watch = watch([dir.clone()], |_| {}).unwrap();
+        let mut state = service().unwrap().state.lock().unwrap();
+        // The directory is deleted and its inode number reused before
+        // the queue drains. Reproduce that kernel state without depending
+        // on the filesystem's choice of inode or the machine's queue size.
+        let wd = state.dirs[&dir].wd.unwrap();
+        // SAFETY: this test owns the watch and holds the queue lock.
+        assert_eq!(unsafe { libc::inotify_rm_watch(state.fd.as_raw_fd(), wd) }, 0);
+        let mut ignored = [0u8; std::mem::size_of::<libc::inotify_event>()];
+        assert_eq!(rustix::io::read(&state.fd, &mut ignored[..]).unwrap(), ignored.len());
+        let _ = state.calls(Burst { overflow: true, ..Burst::default() });
+
+        let new = dir.join("new");
+        std::fs::write(&new, "changed").unwrap();
+        assert_eq!(folder_changes(&mut state, || {}), [dir, new]);
+        println!("{NAME}: ran alone");
+    }
+
+    #[test]
     fn waiting_for_a_missing_file_sleeps_through_its_neighbors_writes() {
         use rustix::event::{PollFd, PollFlags, Timespec, poll};
         use std::fs;
@@ -2335,8 +2369,8 @@ mod tests {
     #[test]
     fn a_folder_made_again_is_told_of_alone() {
         const GUARD: Duration = Duration::from_secs(75);
-        let root = std::env::temp_dir().join(format!("olo-kit-watch-again-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = test_dir::new("olo-watch-again-");
+        let root = scratch.path();
         let dir = root.join("shown");
         let names = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect::<HashSet<_>>();
         std::fs::create_dir_all(&dir).unwrap();
@@ -2367,7 +2401,6 @@ mod tests {
             }
             assert_eq!(listed, names(&dir), "round {round}");
         }
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A folder in the place of another is told of, and so is each folder followed under it
@@ -2375,13 +2408,13 @@ mod tests {
     /// index kept what its folders had held.)
     #[test]
     fn folders_under_a_folder_swapped_for_another_are_told_of() {
-        let root = std::env::temp_dir().join(format!("olo-kit-watch-swapped-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let scratch = test_dir::new("olo-watch-swapped-");
+        let root = scratch.path();
         let (dir, other) = (root.join("dir"), root.join("other"));
         for dir in [&dir, &other] {
             std::fs::create_dir_all(dir.join("same/deep")).unwrap();
         }
-        let followed = [root.clone(), dir.clone(), dir.join("same"), dir.join("same/deep")];
+        let followed = [root.to_owned(), dir.clone(), dir.join("same"), dir.join("same/deep")];
         let (tx, rx) = mpsc::channel();
         let _watch = watch_dir_entries(followed.clone(), &[], told(tx)).unwrap();
         std::fs::rename(&dir, root.join("gone")).unwrap();
@@ -2392,7 +2425,6 @@ mod tests {
         while !followed.iter().all(|dir| seen.contains(dir)) {
             seen.extend(rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| panic!("told only of {seen:?}")));
         }
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A folder made just as it is asked after, before the folder above it is watched for it,
@@ -2400,9 +2432,8 @@ mod tests {
     /// in it till it changed again.)
     #[test]
     fn a_folder_made_as_its_watch_is_set_up_is_followed() {
-        let root = std::env::temp_dir().join(format!("olo-kit-watch-meanwhile-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let scratch = test_dir::new("olo-watch-meanwhile-");
+        let root = scratch.path();
         let dir = root.join("dir");
         let made = dir.clone();
         MEANWHILE.set(Some(Box::new(move || std::fs::create_dir(made).unwrap())));
@@ -2411,7 +2442,6 @@ mod tests {
         assert!(dir.exists() && watch.unwatched([&dir]).is_empty(), "it has no watch of its own");
         std::fs::write(dir.join("x"), "").unwrap();
         assert!(rx.recv_timeout(Duration::from_secs(20)).unwrap().contains(&dir.join("x")));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn cpu_ms() -> f64 {

@@ -96,7 +96,7 @@ use tiny_skia::Pixmap;
 use super::{
     WindowElement,
     autotile::{BuiltAs, Node},
-    tiling::{Part, Placed},
+    tiling::{ArrangedPart, Placed, ZoomedAlong},
     wm::{PreZoom, ZoomedFrom},
 };
 use crate::{
@@ -485,10 +485,12 @@ struct Arranged {
     frame: Rect,
     tile: Option<Tile>,
     /// The part its tile's edges were dragged to.
-    part: Option<Part>,
+    part: Option<ArrangedPart>,
     /// Zoomed, and where it unzooms to (a tile's frame; none: its own).
     zoomed: bool,
     zoomed_from: Option<Rect>,
+    along: Option<ZoomedAlong>,
+    to_part: Option<f64>,
 }
 
 /// A window being moved, and the drag guide shown for it.
@@ -1055,16 +1057,17 @@ impl<B: Backend + 'static> AnvilState<B> {
         Some(Arranged {
             frame: goal.map_or_else(|| self.space.element_geometry(window), |(to, _)| Some(to))?,
             tile: Self::tiled(window),
-            part: Self::custom_part(window),
+            part: Self::arranged_part(window),
             zoomed: self.is_zoomed(window) || goal.is_some_and(|(_, zoom)| zoom),
             zoomed_from: window.user_data().get::<ZoomedFrom>().and_then(|z| *z.0.borrow()),
+            along: Self::zoomed_along(window),
+            to_part: Self::part_zoomed(window),
         })
     }
 
     /// `window` arranged as `a` says, gliding there.
     fn snap_arrange(&mut self, window: &WindowElement, a: &Arranged) {
-        Self::set_tiled(window, a.tile);
-        Self::set_part(window, a.part);
+        Self::restore_tile(window, a.tile, a.part);
         window.user_data().insert_if_missing(ZoomedFrom::default);
         *window.user_data().get::<ZoomedFrom>().unwrap().0.borrow_mut() = a.zoomed_from;
         self.snap_put(window, a.frame);
@@ -1086,6 +1089,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     fn snap_guide(&self, window: &WindowElement, output: &Output, locked_tile: Option<Tile>) -> Option<BuiltGuide> {
         let area = self.tile_area(output)?;
         let auto = self.snap_auto(window, output)?;
+        let tree = if auto { self.auto_tiles_on(output).0 } else { None };
         // Another window of the same app takes drops as tabs (`window_drop`),
         // not as a swap.
         let client = window.meta().owner.borrow().as_ref().map(|(_, c)| c.clone());
@@ -1097,14 +1101,17 @@ impl<B: Backend + 'static> AnvilState<B> {
                 || w.meta().covered.get()
                 || w.meta().fullscreen.get()
                 || Self::floats_always(w)
-                || (if auto { !self.auto_tiled(w) } else { self.auto_tiled(w) })
+                || (if auto { !tree.is_some_and(|t| t.contains(w.id())) } else { self.auto_tiled(w) })
                 || !super::tiling::resizable(w)
                 || (client.is_some() && w.meta().owner.borrow().as_ref().map(|(_, c)| c.clone()) == client)
             {
                 continue;
             }
             let Some(a) = self.snap_arranged(w) else { continue };
-            if !a.frame.overlaps(area) {
+            // A scrolling column can extend past its strip onto another
+            // display without putting a single visible pixel there.
+            let visible = w.kept_to().map_or(Some(a.frame), |clip| clip.intersection(a.frame));
+            if !visible.is_some_and(|frame| frame.overlaps(area)) {
                 continue;
             }
             let id = w.id();
@@ -1349,6 +1356,9 @@ impl<B: Backend + 'static> AnvilState<B> {
     fn snap_relay(&mut self) {
         let Some(snap) = self.snap.as_ref().filter(|s| !s.by_keys) else { return };
         let (window, mut at, was) = (snap.window.clone(), snap.at, snap.output.clone());
+        if self.space.output_geometry(&was).is_none() && window.meta().ghost.replace(false) {
+            crate::window_drop::tell(&window, None, false);
+        }
         // (The display it was over taken out: the nearest point of the
         // displays left, where the pointer's next motion puts it.)
         if self.space.output_under(at).next().is_none() {
@@ -1774,6 +1784,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         let placed = match (how, snap.picked.or(snap.zone)) {
             (End::Cancelled, _) => {
                 self.snap_arrange(window, &snap.before);
+                Self::set_zoomed_along(window, snap.before.along);
+                Self::set_zoomed_to_part(window, snap.before.to_part);
                 Self::set_own_frame(window, snap.pre);
                 self.auto_stop_moving(window);
                 if snap.auto || self.auto_tiled(window) {
@@ -1805,19 +1817,32 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// (`auto_dropped`).
     fn snap_keep(&mut self, snap: &Snap, place: Place) -> bool {
         let (window, before) = (&snap.window, snap.before);
+        // The target may have closed or been minimized since its letter
+        // appeared. Only a window still on screen can trade places.
+        let partner = if let Place::Window(id) = place {
+            let Some(other) = self.space.elements().find(|w| w.id() == id && w.alive()).cloned() else { return false };
+            Some(other)
+        } else {
+            None
+        };
         if snap.auto {
             let area = self.tile_area(&snap.output);
-            let gone = match place {
-                Place::Whole => area.is_none(),
-                Place::Window(id) => self.window_by_id(id).is_none(),
-                Place::Tile(_) | Place::Unlock(_) => false,
-            };
-            if gone {
+            if matches!(place, Place::Whole) && area.is_none() {
                 return false;
             }
             // (As the move began, for Undo Window Arrangement.)
             let was = self.placed(std::slice::from_ref(window)).pop();
-            let was = was.map(|now| Placed { frame: before.frame, tile: before.tile, part: before.part, zoomed: before.zoomed, zoomed_from: before.zoomed_from, pre: snap.pre, ..now });
+            let was = was.map(|now| Placed {
+                frame: before.frame,
+                tile: before.tile,
+                part: before.part,
+                zoomed: before.zoomed,
+                zoomed_from: before.zoomed_from,
+                along: before.along,
+                to_part: before.to_part,
+                pre: snap.pre,
+                ..now
+            });
             tracing::info!(window = window.id(), place = %place.name(), "placed via drag guide in auto-tiling");
             // (One to lock is in hand till its slot is sure, `lock_slot_on`.)
             if !matches!(place, Place::Tile(_)) {
@@ -1843,8 +1868,8 @@ impl<B: Backend + 'static> AnvilState<B> {
                     self.auto_tick();
                     self.zoom_window_into(window, area);
                 }
-                Place::Window(id) => {
-                    let Some(other) = self.window_by_id(id) else { return false };
+                Place::Window(_) => {
+                    let other = partner.expect("checked the swap target");
                     // (In no tiles while it was held: from a display in
                     // Standard mode, `snap_holds`.)
                     if !self.auto_tiled(window) {
@@ -1860,17 +1885,11 @@ impl<B: Backend + 'static> AnvilState<B> {
             return true;
         }
         let Some(frame) = self.snap_frame(snap, place) else { return false };
-        // (The window to swap with has closed.)
-        if let Place::Window(id) = place
-            && self.window_by_id(id).is_none()
-        {
-            return false;
-        }
         tracing::info!(window = window.id(), place = %place.name(), "placed via drag guide");
         let arranged = before.tile.is_some() || before.zoomed;
         let own = if arranged { snap.pre.unwrap_or(Rect::new(before.frame.loc, snap.own)) } else { before.frame };
         self.leave_tiles(window, &snap.output, frame);
-        let free = Arranged { frame, tile: None, part: None, zoomed: false, zoomed_from: None };
+        let free = Arranged { frame, tile: None, part: None, zoomed: false, zoomed_from: None, along: None, to_part: None };
         match place {
             Place::Tile(tile) => {
                 self.snap_arrange(window, &Arranged { tile: Some(tile), ..free });
@@ -1883,7 +1902,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             Place::Unlock(_) => return false,
             Place::Window(id) => {
                 let Some(theirs) = snap.others.iter().find(|(i, _)| *i == id).map(|(_, a)| *a) else { return false };
-                let Some(other) = self.window_by_id(id) else { return false };
+                let other = partner.expect("checked the swap target");
                 let their_own = other.user_data().get::<PreZoom>().and_then(|p| *p.0.borrow()).unwrap_or(theirs.frame);
                 self.snap_arrange(&other, &before);
                 other.meta().glow.set(Some((std::time::Instant::now(), GLOW_FADE)));

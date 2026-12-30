@@ -160,7 +160,7 @@ pub enum OpenWithMsg {
 
 impl OpenWithWin {
     pub fn new(kind: String, paths: Vec<PathBuf>, cx: &mut Cx<Self>) -> OpenWithWin {
-        let field = text_field(cx, |f| f.hint("Part of an app's name").name("Find an app"));
+        let field = text_field(cx, |f| f.hint("Part of an app’s name").name("Find an app"));
         field.focus(cx);
         cx.subscribe(&field, |w: &mut OpenWithWin, e: &TextFieldEvent, cx| match e {
             TextFieldEvent::Changed => w.filter(cx),

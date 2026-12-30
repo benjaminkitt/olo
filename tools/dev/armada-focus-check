@@ -413,7 +413,7 @@ def main():
             got = value_of(w, "Board Entry", "abcdef")
             check(got == "abcdef", f"the field kept the keyboard through the push ({got!r})")
 
-        print("A confirmation asked and cancelled:")
+        print("A confirmation asked and canceled:")
         ask(w["pid"], {"invoke": "tab.vault"})
         alpha = find(w, lambda x: x.get("role") == "Row" and (x.get("name") or "").startswith("Alpha Login"))
         check(alpha is not None, "the vault's items are listed")
@@ -432,7 +432,7 @@ def main():
                 time.sleep(0.6)
                 beta = find(w, lambda x: x.get("role") == "Row" and (x.get("name") or "").startswith("Beta Login") and x.get("selected"), 3.0)
                 picked = [n.get("name") for n in nodes(w["pid"]) if n.get("role") == "Row" and n.get("selected")]
-                check(beta is not None, f"cancelled, Down moves the items' selection: the list has the keyboard back ({picked})")
+                check(beta is not None, f"canceled, Down moves the items' selection: the list has the keyboard back ({picked})")
 
         print("The message bar:")
         ask(w["pid"], {"invoke": "tab.agent"})

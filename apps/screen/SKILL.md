@@ -201,7 +201,7 @@ inside the same window can take focus after the field check. History
 keeps the fill's time, actor, kind and outcome. Screen recordings can
 still show what the screen drew. For plain text, `olo-screen type NAME
 --stdin` drops one final newline. To press Return at the end, send two
-final newlines or run `olo-screen key NAME Return` afterwards. Newlines
+final newlines or run `olo-screen key NAME Return` afterward. Newlines
 inside the input and in a text argument each press Return.
 
 **In Olo's Chrome** (the usual way, for a sign-in page): right-click the
@@ -267,6 +267,16 @@ item, under the window it opened from. Programs not built on Olo's kit
 same roles and names (a GTK button is a `Button`), so `click --name`,
 `set` and `wait` work on them too; one that gives none needs a picture
 (its open menus are still in `windows` as `popups`).
+
+With `tree --visible-only`, each control you can target shows `index=N`
+(`index` in JSON). The count starts at zero and includes matches outside
+the visible area. Even if only one copy shows, use its index with the
+window ID, role and full name. For example, a link marked `index=3` in
+window 7 takes `olo-screen click agent --window 7 --role Link --name
+"Read more" --index 3` if its name is "Read more". Use the value for
+`--name` if the control has no name. If it has neither, omit `--name`.
+A partial name, `--text` or `--match` can select a different set of
+controls. Read the tree again if the page changes.
 
 ```sh
 olo-screen look agent                             # the whole screen; prints the file's path (--json: {"path": …})
@@ -377,7 +387,7 @@ with the nearest it has.
 Checking how an Olo app looks (one you are changing): `olo-screen
 review agent [--window 3] [--json]` lists what its windows look to have
 wrong as drawn now: errors (a blurry icon or line, a seam), then what
-almost lines up, is almost one height, or sits off-centre, each with
+almost lines up, is almost one height, or sits off-center, each with
 where. Look closely at each, at every scale the screen is set to.
 
 ## What was done on a screen

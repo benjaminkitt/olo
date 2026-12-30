@@ -190,6 +190,7 @@ pub fn note(number: u32, replaces: bool, app_id: &str, gtk_id: &str, n: &HashMap
         replaces,
         app_name,
         desktop_entry: Some(app_id.to_owned()),
+        output: None,
         icon,
         picture,
         summary: text("title").unwrap_or_default(),

@@ -142,7 +142,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         cx.notify();
     });
     ui.add(MenuField::new("shaping-preset", presets, like).label("Like:").divider(DIVIDER).on_change(fill));
-    let labels: Vec<_> = LABELS.iter().zip(["kbit/s", "ms", "ms", "%"]).map(|(label, unit)| format!("{} ({unit})", olo_kit::words::tr(label).trim_end_matches(':'))).collect();
+    let labels: Vec<_> = LABELS.iter().zip(["kbit/s", "ms", "ms", "%"]).map(|(label, unit)| format!("{} ({unit})", olo_kit::words::label_name(olo_kit::words::tr(label)))).collect();
     let divider = crate::form::divider_for(&labels.iter().map(String::as_str).collect::<Vec<_>>());
     let row = || div().flex().flex_row().items_center().gap(px(m::SPACING * 2.0));
     let column = || div().flex_1().min_w_0();
@@ -186,4 +186,31 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
             .child(Button::new(label).default(changed).enabled(changed && edited.as_ref().is_ok_and(|s| s.is_on()) && !busy).on_click(apply))
             .into_element(),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Panel, PanelView};
+    use olo_kit::{WindowOptions, lint};
+    use olo_protocol::Settings;
+
+    #[test]
+    fn shaping_labels_put_the_unit_next_to_the_translated_name() {
+        crate::test_language::in_locale("fr", "UTC", &[("OLO_NM_BUS", "")], || {
+            let _lint = lint::Lint::new();
+            let panel = Panel::Network;
+            let at = panel.sections().iter().position(|s| s.name == "Shaping").unwrap();
+            let (w, h) = panel.design();
+            for (language, label) in [("fr", "Bande passante (kbit/s)"), ("zh-Hans", "带宽 (kbit/s)")] {
+                olo_kit::words::set(language);
+                crate::set_for_tests(crate::lint::fresh_prefs());
+                let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::at(panel, at, Settings::default(), cx));
+                lint::settle(&window);
+                let nodes = lint::nodes(&window);
+                window.close();
+                let labels: Vec<_> = nodes.iter().filter(|n| n.role == "Label" && !n.offscreen).filter_map(|n| n.name.as_deref()).collect();
+                assert!(labels.contains(&label), "{language}: {labels:?}");
+            }
+        });
+    }
 }

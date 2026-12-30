@@ -46,7 +46,7 @@ When you follow a link from an open page, the address bar keeps that
 page's address until the next page takes over. If you choose Stop while
 the other site is still responding, Reload returns to the page you kept.
 The address bar also follows a page that updates its own address as
-you read. Cancelling “Leave this page?” keeps the draft and its address.
+you read. Canceling “Leave this page?” keeps the draft and its address.
 
 To open an HTML file from this computer, choose File > Open File… or
 type its path in the address bar. Browser takes a full path, a path from
@@ -208,11 +208,11 @@ is dark**. Sites with their own dark version still follow the desktop.
 The engines check the page background and adapt light pages as
 they paint. A site can keep its own dark palette, including light
 callouts. A page that requires `color-scheme: only light` keeps its
-light colours.
+light colors.
 
 While automatic darkening is on, the compositor limits the brightness
 of the page, including photos, canvas, video and embedded frames. The
-ceiling is 82% of each colour channel, or 64% while Night Light is
+ceiling is 82% of each color channel, or 64% while Night Light is
 active on a dark desktop. The effect follows full-screen video and
 Ladybird's separate player. It leaves downloaded media and print output
 unchanged. Turning automatic darkening off for a site also removes the
@@ -224,7 +224,7 @@ with Mac keys, Ctrl+Shift+D with Windows keys and Alt+Shift+D with BeOS
 keys. The change applies to open pages without a reload. It covers
 the host in the address bar, including its frames, on every port.
 `shop.example` and `www.shop.example` have separate choices.
-An external SVG in a dark colour can keep its colour and lose contrast
+An external SVG in a dark color can keep its color and lose contrast
 on a darkened page, so uncheck **Darken This Site** if a logo is hard
 to see. In Preferences, select a site and click **Remove** to darken
 it again.
@@ -669,7 +669,7 @@ still there before filling.
 After a sign-in, use **Save Login** or **Update Password** below the
 address bar. You can read the new page while the offer is open.
 On a two-factor setup page, Passwords can read the setup image
-and ask whether to add or replace the authenticator. Cancelling keeps
+and ask whether to add or replace the authenticator. Canceling keeps
 the previous setting. Browser skips these Passwords features in a
 private window or on an Agent Screen.
 

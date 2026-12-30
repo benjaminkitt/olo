@@ -301,7 +301,7 @@ fn telegram(ui: &mut Ui, st: &mut State, s: &NotificationSettings) {
 
 fn alerts(ui: &mut Ui, st: &mut State, s: &NotificationSettings) {
     quiet_hours(ui, st, s, "Do Not Disturb");
-    let divider = crate::form::divider_for(&["Show banners for:", "Bell count colour:", "Fade over:"]);
+    let divider = crate::form::divider_for(&["Show banners for:", "Bell count color:", "Fade over:"]);
     let banners = ui.collect(|ui| {
         // 0: never (errors still show).
         const BANNER_SECONDS: [u32; 6] = [3, 6, 10, 20, 30, 0];
@@ -325,10 +325,10 @@ fn alerts(ui: &mut Ui, st: &mut State, s: &NotificationSettings) {
         // The count on the tray's bell: the look's own blue (the colour
         // of unread, as the dots are), or a hue.
         let hues = olo_theme::Hue::ALL;
-        let names: Vec<SharedString> = std::iter::once("The look's own").chain(hues.iter().map(|h| h.name())).map(SharedString::from).collect();
+        let names: Vec<SharedString> = std::iter::once("The look’s own").chain(hues.iter().map(|h| h.name())).map(SharedString::from).collect();
         let at = s.badge.and_then(|b| hues.iter().position(|h| *h == b)).map_or(0, |i| i + 1);
         let on = set(ui, move |s, i: usize| s.badge = i.checked_sub(1).and_then(|i| hues.get(i).copied()));
-        ui.add(MenuField::new("bell-badge", names, at).label("Bell count colour:").divider(divider).width(PAGE).on_change(on));
+        ui.add(MenuField::new("bell-badge", names, at).label("Bell count color:").divider(divider).width(PAGE).on_change(on));
         // Unread dots belong to the desktop. Keep these two changes on
         // its undo stack. The other controls write notifications.json.
         const DOT_SECONDS: [u32; 7] = [1, 2, 3, 5, 10, 20, 30];

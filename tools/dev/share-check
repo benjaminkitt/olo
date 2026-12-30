@@ -16,7 +16,8 @@ their display, their PipeWire nor their bus. Then:
    and remote desktops ask for), drawn in (`embedded`) and left out
    (`hidden`). Each must have its PipeWire node within 5 s, and give a
    reader its picture, of the right size and not blank; and then a second
-   reader, come after the first has gone, the same.
+   reader, come after the first has gone, the same. Drag the terminal
+   by its tab while sharing the screen with the pointer apart.
 2. **Through the portal, as Chrome asks** (`olo-portal share-test`, which
    asks for one source, the pointer apart where it is offered, remembered
    while the app runs). Return and Escape cancel the picker. Click Share
@@ -123,7 +124,7 @@ def picture(path, size=None):
     if size and im.size != size:
         return f"{im.size[0]}×{im.size[1]}, not {size[0]}×{size[1]}"
     if len(im.getcolors(maxcolors=1 << 24) or [0, 0]) < 2:
-        return "one colour all over"
+        return "one color all over"
     return None
 
 
@@ -136,6 +137,56 @@ def read(env, node, out, size):
     if r.returncode:
         return (r.stdout + r.stderr).strip().splitlines()[-1] if (r.stdout + r.stderr).strip() else f"exit {r.returncode}"
     return picture(out, size)
+
+
+def drag(env, node):
+    """A moving window needs pictures even when the pointer moves on every frame."""
+    what = "a screen share keeps updating while the window moves"
+    window = next(w for w in windows() if w["app_id"] == "olo.terminal")
+    tab = window["tab_frame"]
+    x, y = (tab[k] + tab[d] // 2 for k, d in (("x", "width"), ("y", "height")))
+    direction = 1 if x < SCREEN[0] // 4 else -1  # Logical points at 2×.
+    tsession("move", N, str(x), str(y))
+    log = Path(SCRATCH) / "drag.log"
+    reader = spawn([PORTAL, "cursor-test", str(node), "7"], env, log)
+    if not wait("the first cursor", 3, lambda: "cursor at (" in log.read_text()):
+        say(False, what, "no cursor before the drag")
+        return
+    def move(steps):
+        # Count distinct pointer positions delivered with an image during
+        # the drag. A single image after releasing the button isn't enough.
+        before = log.read_text().count(", with frame")
+        for dx in steps:
+            event = dict(type="move", x=x + direction * dx, y=y)
+            with socket.socket(socket.AF_UNIX) as sock:
+                sock.settimeout(2)
+                sock.connect(env["OLO_SOCKET"])
+                sock.sendall(json.dumps(dict(type="synthetic", events=[event])).encode() + b"\n")
+                if json.loads(sock.makefile().readline())["type"] != "ok":
+                    raise RuntimeError("app_server refused the drag")
+            time.sleep(0.012)
+        return log.read_text().count(", with frame") - before
+
+    tsession("down", N, str(x), str(y))
+    try:
+        out = move(range(1, 121))
+        moved = next(w for w in windows() if w["id"] == window["id"])
+        back = move(range(119, -1, -1))
+    finally:
+        tsession("up", N)
+    try:
+        reader.wait(timeout=8)
+    except subprocess.TimeoutExpired:
+        reader.kill()
+        say(False, what, "cursor-test did not finish")
+        return
+    lines = log.read_text().splitlines()
+    if reader.returncode or not lines or "buffers with only the cursor" not in lines[-1]:
+        say(False, what, "no report from cursor-test")
+        return
+    frames, cursor_only = (int(part.split()[0]) for part in lines[-1].split(",")[:2])
+    changed = abs(moved["frame"]["x"] - window["frame"]["x"]) > 50
+    say(changed and min(out, back) >= 2 and frames > cursor_only, what, f"window moved: {changed}, {out} positions out, {back} back, {lines[-1]}")
 
 
 def stream_case(env, source, name, cursor, size):
@@ -155,6 +206,8 @@ def stream_case(env, source, name, cursor, size):
         for nth in ("a reader", "a second reader, after the first has gone"):
             why = read(env, node, f"{SCRATCH}/{name}-{cursor}-{nth.split()[1]}.png", size)
             say(why is None, f"{what}: {nth} has its picture", why or "")
+        if source == "-" and cursor == "metadata":
+            drag(env, node)
     finally:
         p.kill()
         p.wait()
@@ -221,7 +274,7 @@ def portal_case(env, bus, types, what, size, asks, once=False, restore=False, re
         text, _ = p.communicate()
         text += "\n(no answer in 45 s)"
     if refuse:
-        cancelled = p.returncode != 0 and "Start: cancelled" in text and not os.path.exists(out)
+        cancelled = p.returncode != 0 and ("Start: canceled" in text or "Start: cancelled" in text) and not os.path.exists(out)
         say(cancelled, f"through the portal, {what}: the picker cancels", "" if cancelled else text[-200:])
     else:
         why = None if p.returncode == 0 else (text.strip().splitlines() or ["no output"])[-1]
@@ -279,7 +332,13 @@ def dialogs(env, bus):
                 tsession("reload", N)
                 if lines.readline():
                     raise RuntimeError("the old compositor still answers")
-        if not wait("Terminal after reload", 12, lambda: any(w["app_id"] == "olo.terminal" for w in windows())):
+        # Terminal appears in the list before its first buffer arrives.
+        # Let app_server restore its placement and focus before asking
+        # for a new dialog on the reloaded desktop.
+        def restored():
+            return any(w["app_id"] == "olo.terminal" and w.get("focused") and w.get("content") and not w.get("settling") for w in windows())
+
+        if not wait("Terminal after reload", 12, restored):
             say(False, "Terminal returns after reload")
             return
         panel = worker.submit(call, "FileChooser", "OpenFile", "osssa{sv}", path + "/request/test/file", app, "", "Open after reload", {})

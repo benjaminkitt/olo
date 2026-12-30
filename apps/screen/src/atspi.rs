@@ -14,6 +14,8 @@ use olo_kit::commands::{FieldLabel, UiNode, WindowTree};
 use olo_screen_fill_wire::Refusal;
 use zbus::{blocking::Connection, zvariant::OwnedObjectPath};
 
+mod focus;
+
 const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
 const COMPONENT: &str = "org.a11y.atspi.Component";
 const TEXT: &str = "org.a11y.atspi.Text";
@@ -125,6 +127,14 @@ fn title_case(name: &str) -> String {
 /// The program `pid`'s windows (its AT-SPI frames, dialogs and windows),
 /// each a tree; None if it isn't on the accessibility bus.
 pub fn trees(pid: u32) -> Option<Vec<WindowTree>> {
+    read_trees(pid, false)
+}
+
+pub fn focused_trees(pid: u32) -> Option<Vec<WindowTree>> {
+    read_trees(pid, true)
+}
+
+fn read_trees(pid: u32, focus_only: bool) -> Option<Vec<WindowTree>> {
     let c = a11y_bus()?;
     let frames = frames(&c, pid)?;
     let mut out = Vec::new();
@@ -137,7 +147,11 @@ pub fn trees(pid: u32) -> Option<Vec<WindowTree>> {
         // (Places are from the window's geometry, its content to Olo.)
         let (_, _, w, h): (i32, i32, i32, i32) = call(&c, &frame, COMPONENT, "GetExtents", &(1u32,)).unwrap_or_default();
         let mut tree = WindowTree { title, width: w.max(0) as u32, height: h.max(0) as u32, active: has(&states, state::ACTIVE), ..Default::default() };
-        walk(&c, &frame, None, None, 0, &mut tree.nodes);
+        if focus_only {
+            focus::read(&c, &frame, &states, &mut tree.nodes);
+        } else {
+            walk(&c, &frame, None, None, 0, &mut tree.nodes);
+        }
         out.push(tree);
     }
     Some(out)
@@ -363,45 +377,51 @@ fn walk(c: &Connection, r: &Ref, parent: Option<u64>, named: Option<&str>, depth
     if depth > 0 && !has(&states, state::SHOWING) {
         return;
     }
+    let name;
+    let (me, named) = if let Some(mut node) = read_node(c, r, named, depth == 0, &states) {
+        let id = nodes.len() as u64 + 1;
+        node.id = id;
+        node.parent = parent;
+        name = node.name.clone();
+        nodes.push(node);
+        (Some(id), name.as_deref())
+    } else {
+        (parent, named)
+    };
+    for child in children(c, r) {
+        walk(c, &child, me, named, depth + 1, nodes);
+    }
+}
+
+/// Full trees and focus replies use identical roles, geometry and
+/// value handling, including the mask on password fields.
+fn read_node(c: &Connection, r: &Ref, named: Option<&str>, root: bool, states: &[u32]) -> Option<UiNode> {
     let role_name: String = call(c, r, ACCESSIBLE, "GetRoleName", &()).unwrap_or_default();
     let (role, clicks) = role(&role_name);
     let (x, y, w, h): (i32, i32, i32, i32) = call(c, r, COMPONENT, "GetExtents", &(1u32,)).unwrap_or((0, 0, 0, 0));
     let name: Option<String> = property::<String>(c, r, ACCESSIBLE, "Name").filter(|n| !n.is_empty());
     let value = value_of(c, r, &role);
-    let id = nodes.len() as u64 + 1;
-    let checkable = has(&states, state::CHECKABLE) || matches!(role.as_str(), "CheckBox" | "RadioButton" | "ToggleButton");
+    let checkable = has(states, state::CHECKABLE) || matches!(role.as_str(), "CheckBox" | "RadioButton" | "ToggleButton");
     // Containers say nothing to an agent (their children do), nor does
     // what has no size, nor a label saying its button's name again.
     let container = matches!(role.as_str(), "Panel" | "Filler" | "Unknown" | "Section" | "Grouping" | "ScrollPane" | "Viewport" | "Generic");
     let repeat = role == "Label" && name.is_some() && name.as_deref() == named;
-    let keep = depth == 0 || ((name.is_some() || value.is_some() || clicks || !container) && w > 0 && h > 0 && !repeat);
-    let my_name = if keep { name.clone() } else { None };
-    let me = if keep {
-        nodes.push(UiNode {
-            id,
-            parent,
-            role,
-            name,
-            value,
-            x: x as f32,
-            y: y as f32,
-            width: w.max(0) as f32,
-            height: h.max(0) as f32,
-            enabled: has(&states, state::ENABLED) || has(&states, state::SENSITIVE),
-            clickable: clicks,
-            focused: has(&states, state::FOCUSED),
-            checked: checkable.then(|| has(&states, state::CHECKED)),
-            selected: has(&states, state::SELECTABLE).then(|| has(&states, state::SELECTED)),
-            ..Default::default()
-        });
-        Some(id)
-    } else {
-        parent
-    };
-    let named = if keep { my_name.as_deref() } else { named };
-    for child in children(c, r) {
-        walk(c, &child, me, named, depth + 1, nodes);
-    }
+    let keep = root || ((name.is_some() || value.is_some() || clicks || !container) && w > 0 && h > 0 && !repeat);
+    keep.then_some(UiNode {
+        role,
+        name,
+        value,
+        x: x as f32,
+        y: y as f32,
+        width: w.max(0) as f32,
+        height: h.max(0) as f32,
+        enabled: has(states, state::ENABLED) || has(states, state::SENSITIVE),
+        clickable: clicks,
+        focused: has(states, state::FOCUSED),
+        checked: checkable.then(|| has(states, state::CHECKED)),
+        selected: has(states, state::SELECTABLE).then(|| has(states, state::SELECTED)),
+        ..Default::default()
+    })
 }
 
 /// A field's text, a slider's or spin button's number.

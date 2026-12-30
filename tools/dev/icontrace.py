@@ -15,10 +15,10 @@ measuring it, and comparing the drawing with it.
         Its silhouette as a polygon, in grid units (corners found, edges
         straightened to within --tol, 0.35 by default).
     icontrace.py region PICTURE X,Y [--like N] [--tol UNITS]
-        The area of one colour around grid point X,Y (colours within
-        --like, 28 by default, of it) as a polygon; and its mean colour.
+        The area of one color around grid point X,Y (colors within
+        --like, 28 by default, of it) as a polygon; and its mean color.
     icontrace.py pick PICTURE X,Y [X,Y...]
-        The colours at those grid points.
+        The colors at those grid points.
     icontrace.py round X,Y[,R] X,Y[,R] ...
         The path data of that polygon with each corner rounded to its
         radius R (grid units; none: sharp), to paste into a drawing.

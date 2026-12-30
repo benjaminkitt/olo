@@ -21,6 +21,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use olo_protocol::Tile;
@@ -43,16 +44,56 @@ use crate::state::{AnvilState, Backend};
 #[derive(Default)]
 struct Tiled(Cell<Option<Tile>>);
 
+/// Undo can change a minimized window's frame. Ask the app for its size
+/// when the window returns, without bringing it forward now.
+#[derive(Default)]
+struct SizeOnRestore(Cell<Option<Size<i32, Logical>>>);
+
+/// A floating frame made smaller to fit a display at a larger scale.
+/// Keep the original relative to that display, even across several steps.
+struct BeforeScale {
+    output: smithay::output::WeakOutput,
+    own: Rectangle<i32, Logical>,
+    asked: Size<i32, Logical>,
+    moves: u32,
+}
+
+#[derive(Default)]
+struct Scaled(Cell<Option<BeforeScale>>);
+
+impl BeforeScale {
+    fn still_fitted(&self, window: &WindowElement, output: &Output, size: Size<i32, Logical>) -> bool {
+        self.moves == window.meta().moves_by_hand.get() && self.asked == size && self.output.upgrade().as_ref() == Some(output)
+    }
+}
+
 /// A part of the tile area, as fractions (x, y, width, height), as
 /// `Tile::fraction` gives.
 pub type Part = (f32, f32, f32, f32);
+
+/// Windows placed together share edges. A later Arrange can place a
+/// different set across the same area, including any of these windows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ArrangedPart {
+    pub(crate) fraction: Part,
+    pub(crate) arrangement: Option<u64>,
+}
+
+static NEXT_ARRANGEMENT: AtomicU64 = AtomicU64::new(1);
+
+/// Reserve the numbers of windows that have yet to reconnect.
+pub(crate) fn reserve_arrangement(id: u64) {
+    if let Some(next) = id.checked_add(1) {
+        NEXT_ARRANGEMENT.fetch_max(next, Ordering::Relaxed);
+    }
+}
 
 /// A window's own arrangement, kept while it wears its group's (or
 /// another display's group's, on a trip there and back).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Arrangement {
     tile: Option<Tile>,
-    part: Option<Part>,
+    part: Option<ArrangedPart>,
     along: Option<ZoomedAlong>,
     /// Zoomed, and the frames Restore and unzooming go back to.
     zoomed: bool,
@@ -97,7 +138,7 @@ pub struct Placed {
     pub(super) window: WindowElement,
     pub(super) frame: Rectangle<i32, Logical>,
     pub(super) tile: Option<Tile>,
-    pub(super) part: Option<Part>,
+    pub(super) part: Option<ArrangedPart>,
     /// Its own frame, if it was tiled or zoomed (for Restore).
     pub(super) pre: Option<Rectangle<i32, Logical>>,
     /// Zoomed, or zoomed along one axis, and where unzooming goes back
@@ -113,7 +154,7 @@ pub struct Placed {
 /// The part a tiled window has after its edges were dragged, in place of
 /// its tile's own.
 #[derive(Default)]
-struct TilePart(Cell<Option<Part>>);
+struct TilePart(Cell<Option<ArrangedPart>>);
 
 /// The way Zoom Vertically and Zoom Horizontally zoom a window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,7 +183,7 @@ pub(crate) struct ZoomedAlong {
     axis: Axis,
     from: Rectangle<i32, Logical>,
     kept: bool,
-    tile: Option<(Tile, Option<Part>)>,
+    tile: Option<(Tile, Option<ArrangedPart>)>,
 }
 
 #[derive(Default)]
@@ -1031,6 +1072,38 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.space.output_under(pointer).next().cloned().or_else(|| self.main_output())
     }
 
+    /// An explicit Place moves a fixed panel and can resize a window
+    /// on either axis within the limits its client set.
+    pub(crate) fn place_frame(&mut self, window: &WindowElement, frame: olo_protocol::Frame) {
+        let least = super::groups::least_frame(window);
+        let most = most_frame(window);
+        let fit = |n: i32, min, max| {
+            let n = if max > 0 { n.min(max) } else { n };
+            n.max(min)
+        };
+        let size = (fit(frame.width, least.w, most.w), fit(frame.height, least.h, most.h));
+        let to = self.reachable(Rectangle::new((frame.x, frame.y).into(), size.into()));
+        // A fixed panel already at its size has nothing to redraw.
+        // If a different size is on the way, supersede it as usual.
+        let WindowSurface::Wayland(t) = window.0.underlying_surface();
+        if (least.w == most.w || least.h == most.h)
+            && window.geometry().size == to.size
+            && !self.glide_frames
+            && !self.gliding(window)
+            && !self.is_zoomed(window)
+            && !t.has_pending_changes()
+            && !super::grabs::size_in_flight(t)
+        {
+            self.unfollow(window);
+            self.space.relocate_element(window, to.loc);
+            return;
+        }
+        self.set_frame(window, to, false);
+        if !self.gliding(window) {
+            super::grabs::repeat_place_if_needed(window);
+        }
+    }
+
     /// Put a window's frame (tab and border included) at `frame`, no longer
     /// zoomed. `remember`: keep where it was, for Restore.
     pub fn set_frame(&mut self, window: &WindowElement, frame: Rectangle<i32, Logical>, remember: bool) {
@@ -1079,6 +1152,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// no longer zoomed along one axis: every arrangement, and any hand
     /// move or resize, comes through here.
     pub(super) fn set_tiled(window: &WindowElement, tile: Option<Tile>) {
+        if let Some(saved) = window.user_data().get::<Scaled>() {
+            saved.0.set(None);
+        }
         window.user_data().insert_if_missing(Tiled::default);
         window.user_data().get::<Tiled>().unwrap().0.set(tile);
         Self::set_part(window, None);
@@ -1086,11 +1162,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         Self::set_zoomed_to_part(window, None);
     }
 
-    fn zoomed_along(window: &WindowElement) -> Option<ZoomedAlong> {
+    pub(super) fn zoomed_along(window: &WindowElement) -> Option<ZoomedAlong> {
         window.user_data().get::<Along>().and_then(|a| a.0.get())
     }
 
-    fn set_zoomed_along(window: &WindowElement, z: Option<ZoomedAlong>) {
+    pub(super) fn set_zoomed_along(window: &WindowElement, z: Option<ZoomedAlong>) {
         window.user_data().insert_if_missing(Along::default);
         window.user_data().get::<Along>().unwrap().0.set(z);
     }
@@ -1156,7 +1232,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let (Some(area), Some(here)) = (self.zoom_area(window), self.space.element_geometry(window)) else { return };
         let pre = window.user_data().get::<PreZoom>().and_then(|p| *p.0.borrow());
         let along = Self::zoomed_along(window);
-        let tile = Self::tiled(window).map(|t| (t, Self::custom_part(window)));
+        let tile = Self::tiled(window).map(|t| (t, Self::arranged_part(window)));
         if self.is_zoomed(window) {
             // Zoomed both ways: just the other way now.
             let zoomed_from = window.user_data().get::<ZoomedFrom>().and_then(|z| z.0.borrow_mut().take());
@@ -1181,7 +1257,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             Self::set_zoomed_along(window, None);
             match z.tile {
                 Some((tile, part)) => {
-                    Self::set_tile_state(window, Some(tile), part);
+                    Self::restore_tile(window, Some(tile), part);
                     self.retile(window, tile);
                 }
                 None => self.set_frame(window, unzoomed_along(here, z.from, area, axis), false),
@@ -1217,13 +1293,17 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         info!(window = window.id(), ?axis, along = ?Self::zoomed_axis(window), zoomed = self.is_zoomed(window), "zoomed along");
     }
 
-    pub(super) fn set_part(window: &WindowElement, part: Option<Part>) {
+    pub(super) fn set_part(window: &WindowElement, part: Option<ArrangedPart>) {
         window.user_data().insert_if_missing(TilePart::default);
         window.user_data().get::<TilePart>().unwrap().0.set(part);
     }
 
-    pub(super) fn custom_part(window: &WindowElement) -> Option<Part> {
+    pub(crate) fn arranged_part(window: &WindowElement) -> Option<ArrangedPart> {
         window.user_data().get::<TilePart>().and_then(|p| p.0.get())
+    }
+
+    pub(super) fn custom_part(window: &WindowElement) -> Option<Part> {
+        Self::arranged_part(window).map(|p| p.fraction)
     }
 
     /// How a window is tiled (its tile, and the part its edges were
@@ -1232,8 +1312,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         (Self::tiled(window), Self::tiled(window).and(Self::custom_part(window)))
     }
 
-    /// A window back from a restart, tiled as it was.
+    /// The part chosen by auto-tiling, independent of Arrange requests.
     pub fn set_tile_state(window: &WindowElement, tile: Option<Tile>, part: Option<Part>) {
+        Self::restore_tile(window, tile, part.map(|fraction| ArrangedPart { fraction, arrangement: None }));
+    }
+
+    pub(crate) fn restore_tile(window: &WindowElement, tile: Option<Tile>, part: Option<ArrangedPart>) {
         Self::set_tiled(window, tile);
         Self::set_part(window, tile.and(part));
     }
@@ -1254,7 +1338,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let WindowSurface::Wayland(t) = w.0.underlying_surface();
         Arrangement {
             tile: Self::tiled(w),
-            part: Self::custom_part(w),
+            part: Self::arranged_part(w),
             along: Self::zoomed_along(w),
             zoomed: t.with_pending_state(|s| s.states.contains(xdg_toplevel::State::Maximized)),
             pre: w.user_data().get::<PreZoom>().and_then(|p| *p.0.borrow()),
@@ -1267,7 +1351,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// it was (told so now; its frame is put back by whoever called,
     /// `refit` say).
     pub(crate) fn rearrange(w: &WindowElement, a: Arrangement) {
-        Self::set_tile_state(w, a.tile, a.part);
+        Self::restore_tile(w, a.tile, a.part);
         Self::set_zoomed_along(w, a.along);
         Self::set_zoomed_to_part(w, a.to_part);
         w.user_data().insert_if_missing(PreZoom::default);
@@ -1293,7 +1377,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// windows is in front later (a tab clicked, a window back from
     /// another workspace), the group stays where it is.
     pub(super) fn share_arrangement(&mut self, leader: &WindowElement, w: &WindowElement) {
-        Self::set_tile_state(w, Self::tiled(leader), Self::custom_part(leader));
+        Self::restore_tile(w, Self::tiled(leader), Self::arranged_part(leader));
         Self::set_zoomed_along(w, Self::zoomed_along(leader));
         Self::set_zoomed_to_part(w, Self::part_zoomed(leader));
         let pre = leader.user_data().get::<PreZoom>().and_then(|p| *p.0.borrow());
@@ -1330,9 +1414,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// `window` was arranged into `cell` of `area`: tiled there, so
     /// dragging an edge resizes its neighbours, and re-tiled into the
     /// same part when its display changes.
-    fn set_cell(&mut self, window: &WindowElement, area: Rectangle<i32, Logical>, cell: Rectangle<i32, Logical>) {
+    fn set_cell(&mut self, window: &WindowElement, area: Rectangle<i32, Logical>, cell: Rectangle<i32, Logical>, arrangement: u64) {
         Self::set_tiled(window, Some(Tile::Cell));
-        Self::set_part(window, Some(fraction_of(area, cell, self.tile_gap())));
+        Self::set_part(window, Some(ArrangedPart { fraction: fraction_of(area, cell, self.tile_gap()), arrangement: Some(arrangement) }));
     }
 
     /// Put a tiled window back in its part of its display: its tile's, or
@@ -1340,24 +1424,47 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     pub fn retile(&mut self, window: &WindowElement, tile: Tile) {
         let Some(custom) = Self::custom_part(window) else { return self.tile_window(window, tile) };
         let Some((area, gap)) = self.tile_area_of(window) else { return };
-        let frame = self.arranged_frame(window, area, gap).unwrap_or_else(|| self.given_way(window, part(area, custom, gap), area));
+        let frame = self.arranged_frame(window).unwrap_or_else(|| self.given_way(window, part(area, custom, gap), area));
         self.set_frame(window, frame, true);
     }
 
-    /// Where an arranged window (its own part of the tiling area,
-    /// `custom_part`) goes in `area`: settled with the others arranged in
-    /// it, as they were when arranged (`settle_cells`), so the area
-    /// changing (Deskbar coming, going) keeps them side by side. (Each
-    /// given way on its own from its part, halves settled to 600 and 400
-    /// overlapped by 60 in an area of 900: Astra's review, 2026-11-29.)
-    /// None where they can't all be settled there.
-    fn arranged_frame(&self, window: &WindowElement, area: Rectangle<i32, Logical>, gap: i32) -> Option<Rectangle<i32, Logical>> {
-        let mates: Vec<WindowElement> =
-            self.space.elements().filter(|w| !self.behind_in_group(w) && Self::custom_part(w).is_some() && self.tile_area_of(w).is_some_and(|(a, _)| a == area)).cloned().collect();
-        let at = mates.iter().position(|w| w == window)?;
-        let cells: Vec<Rectangle<i32, Logical>> = mates.iter().filter_map(|w| Self::custom_part(w).map(|f| part(area, f, gap))).collect();
-        let leasts: Vec<Size<i32, Logical>> = mates.iter().map(|w| self.least_frame(w)).collect();
-        settle_cells(&cells, &leasts, area, gap).map(|settled| settled[at])
+    fn arranged_frame(&self, window: &WindowElement) -> Option<Rectangle<i32, Logical>> {
+        if self.behind_in_group(window) {
+            return None;
+        }
+        let arrangement = Self::arranged_part(window)?.arrangement;
+        self.arranged_frames(self.space.elements().filter(|w| Self::arranged_part(w).is_some_and(|p| p.arrangement == arrangement))).remove(&window.id())
+    }
+
+    /// Fit each set once, before moving any of its windows. A separate
+    /// request may cover the whole display without moving the shared edge
+    /// of a pair underneath. Windows on different displays fit separately.
+    fn arranged_frames<'a>(&self, windows: impl Iterator<Item = &'a WindowElement>) -> HashMap<u64, Rectangle<i32, Logical>> {
+        #[derive(Default)]
+        struct Set {
+            ids: Vec<u64>,
+            cells: Vec<Rectangle<i32, Logical>>,
+            least: Vec<Size<i32, Logical>>,
+        }
+        let mut sets = HashMap::new();
+        for w in windows {
+            let Some(p) = Self::arranged_part(w) else { continue };
+            if self.behind_in_group(w) {
+                continue;
+            }
+            let Some((area, gap)) = self.tile_area_of(w) else { continue };
+            let set = sets.entry((p.arrangement, rect(area), gap)).or_insert_with(Set::default);
+            set.ids.push(w.id());
+            set.cells.push(part(area, p.fraction, gap));
+            set.least.push(self.least_frame(w));
+        }
+        let mut frames = HashMap::new();
+        for ((_, bounds, gap), set) in sets {
+            let area = unrect(bounds);
+            let fitted = settle_cells(&set.cells, &set.least, area, gap).unwrap_or_else(|| set.cells.into_iter().zip(set.least).map(|(cell, least)| give_way(cell, least, area)).collect());
+            frames.extend(set.ids.into_iter().zip(fitted));
+        }
+        frames
     }
 
     /// Where a tiled window belongs now (what `retile` would make it): its
@@ -1367,7 +1474,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let tile = Self::tiled(window)?;
         let (area, gap) = self.tile_area_of(window)?;
         if Self::custom_part(window).is_some()
-            && let Some(frame) = self.arranged_frame(window, area, gap)
+            && let Some(frame) = self.arranged_frame(window)
         {
             return Some(frame);
         }
@@ -1764,7 +1871,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             self.tile_followers.retain(|f| f.window.alive());
             // The frames the drag asked for (they may not have drawn them yet).
             for (w, r) in drag_frames(&t, t.applied) {
-                Self::set_part(&w, Some(fraction_of(area, r, gap)));
+                let arrangement = Self::arranged_part(&w).and_then(|p| p.arrangement);
+                Self::set_part(&w, Some(ArrangedPart { fraction: fraction_of(area, r, gap), arrangement }));
             }
             // The dragged window follows now too, from where the drag put
             // it: laid out again below, a frame it draws for a round on
@@ -1966,11 +2074,18 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// (it was unplugged, and is back): exactly as it left, whatever Olo
     /// did with it meanwhile.
     pub(crate) fn move_to_output(&mut self, window: &WindowElement, from: &Output, to: &Output, home: bool) {
+        self.move_to_output_with(window, from, to, home, None);
+    }
+
+    pub(crate) fn move_to_output_with(&mut self, window: &WindowElement, from: &Output, to: &Output, home: bool, together: Option<&mut Vec<WindowElement>>) {
+        if let Some(saved) = window.user_data().get::<Scaled>() {
+            saved.0.set(None);
+        }
         // (No longer kept to the display it leaves.)
         if self.auto.confined.remove(&window.id()) {
             *window.meta().confined.borrow_mut() = None;
         }
-        self.carry_to_output(window, from, to, home);
+        self.carry_to_output(window, from, to, home, together);
         window.meta().arrived.set(self.space.element_geometry(window).filter(|_| window.meta().placed.get()));
         // Full screen, it fills the display it's on now, at its size (off
         // the one it left: the display it left drew it, over its own
@@ -1992,7 +2107,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.auto.changed();
     }
 
-    fn carry_to_output(&mut self, window: &WindowElement, from: &Output, to: &Output, home: bool) {
+    fn carry_to_output(&mut self, window: &WindowElement, from: &Output, to: &Output, home: bool, together: Option<&mut Vec<WindowElement>>) {
         let (Some(dest), Some(zoom_dest)) = (self.usable_area(to), self.tile_area(to)) else { return };
         let zoomed = self.is_zoomed(window);
         let along = Self::zoomed_along(window);
@@ -2091,7 +2206,27 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             let slot = self.free_cascade_slot(to, window);
             self.space.relocate_element(window, slot);
         }
-        self.refit(window);
+        if let Some(arriving) = together
+            && Self::arranged_part(window).is_some()
+        {
+            arriving.push(window.clone());
+        } else {
+            self.refit(window);
+        }
+    }
+
+    /// A display came back. Wait for both sides of each shared edge to
+    /// reach it before fitting either side to the room it has now.
+    pub(crate) fn fit_arriving(&mut self, arriving: &[WindowElement]) {
+        if arriving.is_empty() {
+            return;
+        }
+        let sets: std::collections::HashSet<_> = arriving.iter().filter_map(Self::arranged_part).map(|p| p.arrangement).collect();
+        let frames = self.arranged_frames(self.space.elements().filter(|w| Self::arranged_part(w).is_some_and(|p| sets.contains(&p.arrangement))));
+        for w in arriving {
+            self.refit_with_cell(w, frames.get(&w.id()).copied());
+            w.meta().arrived.set(self.space.element_geometry(w).filter(|_| w.meta().placed.get()));
+        }
     }
 
     /// What goes along with a window to another display (`Carried`).
@@ -2219,6 +2354,30 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         of_own_size(Self::tiled(window).is_some(), self.is_zoomed(window), Self::zoomed_along(window).is_some(), Self::zoomed_to_part(window))
     }
 
+    /// Save the frame before fixup_positions moves its corner to keep it
+    /// on the smaller display. A client may still be drawing its last size.
+    pub(crate) fn keep_frames_before_scaling(&self, output: &Output, before: Rectangle<i32, Logical>) {
+        let Some(area) = self.usable_area(output) else { return };
+        for w in self.space.elements() {
+            let Some(frame) = self.heading_frame(w) else { continue };
+            if frame.size.w <= area.size.w && frame.size.h <= area.size.h {
+                continue;
+            }
+            if !before.contains(frame.loc + frame.size.downscale(2).to_point()) || w.meta().fullscreen.get() || !self.own_size(w) || self.auto_tiled(w) || self.behind_in_group(w) {
+                continue;
+            }
+            w.user_data().insert_if_missing(Scaled::default);
+            let saved = &w.user_data().get::<Scaled>().unwrap().0;
+            let own = saved.take().filter(|s| s.still_fitted(w, output, frame.size)).unwrap_or_else(|| BeforeScale {
+                output: output.downgrade(),
+                own: Rectangle::new(frame.loc - before.loc, frame.size),
+                asked: frame.size,
+                moves: w.meta().moves_by_hand.get(),
+            });
+            saved.set(Some(own));
+        }
+    }
+
     /// Fit a window to the display it is on now: re-tile or re-zoom it
     /// there (along its axis, if it is zoomed along one), else shrink it
     /// to fit and bring its tab into view. A window that fits and can be
@@ -2227,6 +2386,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// (from another workspace, from being hidden) and when displays
     /// change, and nothing should move then for no reason.
     pub fn refit(&mut self, window: &WindowElement) {
+        self.refit_with_cell(window, None);
+    }
+
+    fn refit_with_cell(&mut self, window: &WindowElement, cell: Option<Rectangle<i32, Logical>>) {
         // Full screen, it fills its display at the display's size (kept so
         // as the scale changes, `shell::mod`): its tile or own frame waits
         // for it to leave full screen. (Put back in its tile as it came
@@ -2252,7 +2415,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             return;
         }
         if let Some(tile) = Self::tiled(window) {
-            self.retile(window, tile);
+            if let Some(frame) = cell {
+                self.set_frame(window, frame, true);
+            } else {
+                self.retile(window, tile);
+            }
             return;
         }
         // A step of a glide can already fit while its destination no
@@ -2284,18 +2451,36 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         // A window of its own size only has to be on the display (the
         // margins are for arranging).
-        let area = self.window_output(window).and_then(|o| self.usable_area(&o));
-        let (Some(area), Some(frame)) = (area, self.space.element_geometry(window)) else { return };
-        // Back up to the least its app needs, as far as there's room: a
-        // display that was too small for it (a bigger scale, a smaller
-        // screen) squeezed it under that, and a roomier one gives it back.
-        let least = super::groups::least_frame(window);
-        let size = Size::from((frame.size.w.max(least.w).min(area.size.w), frame.size.h.max(least.h).min(area.size.h)));
-        if size == frame.size && in_reach(frame, area) {
-            return;
+        let Some(output) = self.window_output(window) else { return };
+        let (Some(area), Some(frame)) = (self.usable_area(&output), self.space.element_geometry(window)) else { return };
+        // If the first resize is still in flight, ask for the original
+        // size again even though that is what the client last drew.
+        let fitted = window.user_data().get::<Scaled>().and_then(|saved| {
+            let kept = saved.0.take()?;
+            let heading = destination()?;
+            kept.still_fitted(window, &output, heading.size).then_some((saved, kept, heading))
+        });
+        let mut wanted = frame;
+        if let Some((_, saved, _)) = &fitted {
+            let Some(screen) = self.space.output_geometry(&output) else { return };
+            wanted = Rectangle::new(screen.loc + saved.own.loc, saved.own.size);
         }
-        let loc = Point::from((frame.loc.x.clamp(area.loc.x, area.loc.x + area.size.w - size.w), frame.loc.y.clamp(area.loc.y, area.loc.y + area.size.h - size.h)));
-        if size != frame.size {
+        let least = super::groups::least_frame(window);
+        let size = Size::from((wanted.size.w.max(least.w).min(area.size.w), wanted.size.h.max(least.h).min(area.size.h)));
+        let loc = if size == wanted.size && in_reach(wanted, area) {
+            wanted.loc
+        } else {
+            Point::from((wanted.loc.x.clamp(area.loc.x, area.loc.x + area.size.w - size.w), wanted.loc.y.clamp(area.loc.y, area.loc.y + area.size.h - size.h)))
+        };
+        let mut asked = frame.size;
+        if let Some((saved, mut kept, heading)) = fitted {
+            asked = heading.size;
+            if size.w < wanted.size.w || size.h < wanted.size.h {
+                kept.asked = size;
+                saved.0.set(Some(kept));
+            }
+        }
+        if size != asked {
             self.set_frame(window, Rectangle::new(loc, size), false);
         } else if loc != frame.loc {
             self.space.relocate_element(window, loc);
@@ -2309,16 +2494,23 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         all.into_iter().filter(|w| self.window_output(w).as_ref() == Some(output) && !self.behind_in_group(w)).collect()
     }
 
-    /// How each of `windows` that shows is now.
+    /// The current frames, including the ones minimized windows will return to.
     pub(super) fn placed(&self, windows: &[WindowElement]) -> Vec<Placed> {
         windows
             .iter()
             .filter_map(|w| {
+                let frame = self.space.element_geometry(w).or_else(|| {
+                    if !w.meta().minimized.get() || !self.parked.0.borrow().contains(w) {
+                        return None;
+                    }
+                    let size = w.user_data().get::<SizeOnRestore>().and_then(|s| s.0.get()).unwrap_or_else(|| w.geometry().size);
+                    Some(Rectangle::new(w.meta().saved_location.get(), size))
+                })?;
                 Some(Placed {
                     window: w.clone(),
-                    frame: self.space.element_geometry(w)?,
+                    frame,
                     tile: Self::tiled(w),
-                    part: Self::custom_part(w),
+                    part: Self::arranged_part(w),
                     pre: w.user_data().get::<PreZoom>().and_then(|p| *p.0.borrow()),
                     zoomed: self.is_zoomed(w),
                     along: Self::zoomed_along(w),
@@ -2439,27 +2631,35 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     pub fn undo_arrangement(&mut self) {
         let before = std::mem::take(&mut self.arranged);
         let among = std::mem::take(&mut self.arranged_among);
-        let windows: Vec<WindowElement> = before.iter().map(|p| p.window.clone()).filter(|w| self.space.element_location(w).is_some()).collect();
+        let windows: Vec<WindowElement> = before.iter().map(|p| p.window.clone()).collect();
         let now = self.placed(&windows);
         // The displays as they were: each back exactly where it was (out
         // past an edge too, as it was left); else where it can be reached.
         let same_displays = among == self.display_frames();
         for p in &before {
-            if !windows.contains(&p.window) {
+            if !now.iter().any(|placed| placed.window == p.window) {
                 continue;
             }
             // Where its display is now, if that moved since.
             let delta = self.display_moved(p.frame, &among);
             let shift = |r: Rectangle<i32, Logical>| Rectangle::new(r.loc + delta, r.size);
             let p = &Placed { frame: shift(p.frame), pre: p.pre.map(shift), zoomed_from: p.zoomed_from.map(shift), along: p.along.map(|z| ZoomedAlong { from: shift(z.from), ..z }), ..p.clone() };
-            if p.zoomed {
+            if p.window.meta().minimized.get() {
+                let frame = if same_displays { p.frame } else { self.put_back_at(p.frame) };
+                p.window.meta().saved_location.set(frame.loc);
+                *p.window.meta().left_among.borrow_mut() = self.display_frames();
+                p.window.user_data().insert_if_missing(SizeOnRestore::default);
+                p.window.user_data().get::<SizeOnRestore>().unwrap().0.set((!p.zoomed).then_some(frame.size));
+                if p.zoomed {
+                    self.zoom_restored(&p.window, p.pre);
+                }
+            } else if p.zoomed {
                 self.zoom_window(&p.window);
             } else {
                 let frame = if same_displays { p.frame } else { self.put_back_at(p.frame) };
                 self.set_frame(&p.window, frame, false);
             }
-            Self::set_tiled(&p.window, p.tile);
-            Self::set_part(&p.window, p.tile.and(p.part));
+            Self::restore_tile(&p.window, p.tile, p.part);
             Self::set_zoomed_along(&p.window, p.along);
             Self::set_zoomed_to_part(&p.window, p.to_part);
             p.window.user_data().insert_if_missing(PreZoom::default);
@@ -2468,7 +2668,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             p.window.user_data().get::<ZoomedFrom>().unwrap().0.replace(p.zoomed_from);
             p.window.decoration().tab_offset = p.tab_offset;
         }
-        info!(windows = windows.len(), "undid an arrangement");
+        info!(windows = now.len(), "undid an arrangement");
         self.arranged = now;
         self.arranged_among = self.display_frames();
     }
@@ -2573,12 +2773,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// each, except the rolled-up ones: those share the last cell, fanned
     /// out in it (`fan_in`), rather than each leaving a cell nearly empty.
     fn tile_grid(&mut self, area: Rectangle<i32, Logical>, windows: &[WindowElement]) {
+        let arrangement = NEXT_ARRANGEMENT.fetch_add(1, Ordering::Relaxed);
         let (rolled, open): (Vec<WindowElement>, Vec<WindowElement>) = windows.iter().cloned().partition(|w| w.rolled());
         let mut cells = grid(area, open.len() + usize::from(!rolled.is_empty()), self.tile_gap());
         let shared = if rolled.is_empty() { None } else { cells.pop() };
         for (w, cell) in open.iter().zip(cells) {
             self.set_frame(w, cell, true);
-            self.set_cell(w, area, cell);
+            self.set_cell(w, area, cell, arrangement);
         }
         let Some(cell) = shared else { return };
         let tabs: Vec<i32> = rolled
@@ -2599,7 +2800,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             let x = frame.loc.x.min(area.loc.x + area.size.w - size.w).max(area.loc.x);
             let frame = Rectangle::new(Point::from((x, frame.loc.y)), size);
             self.set_frame(w, frame, true);
-            self.set_cell(w, area, frame);
+            self.set_cell(w, area, frame, arrangement);
             w.decoration().tab_offset = offset + cell.loc.x - x;
         }
     }
@@ -2671,9 +2872,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 p.frame = frame;
             }
         }
+        let arrangement = NEXT_ARRANGEMENT.fetch_add(1, Ordering::Relaxed);
         for (w, cell, frame) in &placed {
             self.set_frame(w, *frame, true);
-            self.set_cell(w, area, *cell);
+            self.set_cell(w, area, *cell, arrangement);
         }
         info!(windows = placed.len(), floating, "arranged");
         (placed.len(), floating)
@@ -2817,9 +3019,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // A change of layout can put a parked window on another display
         // when its original display is missing (display_of).
         self.sight_changed = true;
-        let all: Vec<WindowElement> = self.space.elements().cloned().collect();
+        let mut all: Vec<WindowElement> = self.space.elements().cloned().collect();
+        // Find each display first, so a set that came over together can
+        // settle its edges on the surviving display.
+        all.retain(|w| self.bring_onto_display(w));
+        let frames = self.arranged_frames(all.iter());
         for w in &all {
-            self.rehome_window(w);
+            self.refit_with_cell(w, frames.get(&w.id()).copied());
         }
         // The pointer too, if it was on a display that's gone.
         let pointer = self.pointer.current_location();
@@ -2850,11 +3056,20 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// the Deskbar may have moved). A window someone made bigger than its
     /// display, across two, stays so.
     pub fn welcome_back(&mut self, w: &WindowElement, displays_changed: bool) {
+        if let Some(size) = w.user_data().get::<SizeOnRestore>().and_then(|s| s.0.take())
+            && let Some(location) = self.space.element_location(w)
+        {
+            self.set_frame(w, Rectangle::new(location, size), false);
+        }
         if displays_changed {
             self.rehome_window(w);
-        } else if Self::tiled(w).is_some() || self.is_zoomed(w) || Self::zoomed_along(w).is_some() || Self::zoomed_to_part(w) {
+        } else if self.follows_tiling_area(w) {
             self.refit(w);
         }
+    }
+
+    fn follows_tiling_area(&self, w: &WindowElement) -> bool {
+        Self::tiled(w).is_some() || self.is_zoomed(w) || Self::zoomed_along(w).is_some() || Self::zoomed_to_part(w)
     }
 
     /// The space around arranged windows changed (`Settings::tiling`):
@@ -2862,18 +3077,25 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     /// with it, at once; the rest when they come back (`welcome_back`).
     pub fn tiling_space_changed(&mut self) {
         self.auto.changed();
-        let all: Vec<WindowElement> = self.space.elements().filter(|w| !self.behind_in_group(w)).cloned().collect();
+        let all: Vec<WindowElement> = self.space.elements().filter(|w| !self.behind_in_group(w) && self.follows_tiling_area(w)).cloned().collect();
+        let frames = self.arranged_frames(all.iter());
         for w in &all {
-            self.welcome_back(w, false);
+            self.refit_with_cell(w, frames.get(&w.id()).copied());
         }
     }
 
     /// One window (mapped): onto the main display if it is on none, then
     /// fitted to the display it is on.
     pub fn rehome_window(&mut self, w: &WindowElement) {
-        let Some(frame) = self.space.element_geometry(w) else { return };
+        if self.bring_onto_display(w) {
+            self.refit(w);
+        }
+    }
+
+    fn bring_onto_display(&mut self, w: &WindowElement) -> bool {
+        let Some(frame) = self.space.element_geometry(w) else { return false };
         if !self.on_a_display(frame) {
-            let Some(main) = self.main_output() else { return };
+            let Some(main) = self.main_output() else { return false };
             let slot = self.free_cascade_slot(&main, w);
             info!(window = w.id(), "window to the main display");
             // Smaller if it would run off the display from there.
@@ -2898,7 +3120,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         {
             Self::set_zoomed_along(w, Some(ZoomedAlong { from: Rectangle::new(at, z.from.size), ..z }));
         }
-        self.refit(w);
+        true
     }
 }
 

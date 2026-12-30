@@ -186,7 +186,7 @@ impl RexWindow {
         let answer = cx.listener(move |view: &mut Self, choice: &Option<usize>, _| {
             let Some(text) = pending.take() else { return };
             if *choice != Some(0) {
-                target.refuse("Paste cancelled.");
+                target.refuse("Paste canceled.");
                 return;
             }
             if target.current(view) {
@@ -904,7 +904,7 @@ mod tests {
         // The synthetic terminal has bracketed paste off. Click the actual
         // alert in this test's headless display. Even Paste must refuse the
         // text if the terminal changed modes while the question was open.
-        for (button, change_mode, refusal) in [("Cancel", false, Some("Paste cancelled.")), ("Paste", false, None), ("Paste", true, Some("The terminal or its input mode changed."))] {
+        for (button, change_mode, refusal) in [("Cancel", false, Some("Paste canceled.")), ("Paste", false, None), ("Paste", true, Some("The terminal or its input mode changed."))] {
             let (run, _submission) = paste_text("first\nsecond");
             if change_mode {
                 block.lock().unwrap().terminal.vt_write(b"\x1b[?2004h");

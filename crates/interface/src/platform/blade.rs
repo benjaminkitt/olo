@@ -1,4 +1,4 @@
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, target_os = "linux", not(gles)))]
 mod alone;
 mod blade_atlas;
 mod blade_context;

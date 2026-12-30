@@ -51,11 +51,9 @@ pub fn more(accounts: &[Account], provider: Provider, family: &str, serving: Opt
         // EVERY exhausted window blocking `family` (e.g. a 5-hour credit does
         // not unlock an exhausted weekly bucket).
         let out: Vec<_> = a.windows.iter().filter(|w| w.applies_to(family) && w.exhausted(now)).collect();
-        if out.is_empty() {
-            a.credits.iter().any(|c| c.usable_at_limit(now) && c.applies_to_family(a.provider, family))
-        } else {
-            a.credits.iter().any(|c| c.usable_at_limit(now) && out.iter().all(|w| c.clears(a.provider, w)))
-        }
+        a.login_credits().iter().any(|c| {
+            c.usable_at_limit(now) && a.grant_lifts_holds(c, family, now) && if out.is_empty() { c.applies_to_family(a.provider, family) } else { out.iter().all(|w| c.clears(a.provider, w)) }
+        })
     })
 }
 
@@ -459,6 +457,42 @@ mod tests {
         assert!(report(Provider::Antigravity, &mut avail));
         assert_eq!(avail["models"]["gemini-4-neon-high"]["quotaInfo"]["remainingFraction"].as_f64(), Some(1.0));
         assert_eq!(avail["models"]["gemini-3-flash"]["quotaInfo"]["remainingFraction"].as_f64(), Some(1.0));
+    }
+
+    #[test]
+    fn reset_scope_is_checked_before_promising_more_or_spending_a_credit() {
+        let t = crate::model::now();
+        let mut a = account("a", 100.0);
+        a.windows[0].resets_at = Some(t + 5 * 86400);
+        a.credits.push(ResetCredit { id: "week".into(), remaining: 1, usable: true, clears: vec!["seven_day".into()], ..Default::default() });
+        let eligible = |a: &Account, family: &str| (a.claim_for(family, t).is_some(), super::more(std::slice::from_ref(a), Provider::Claude, family, Some("a"), t, |_| true));
+        assert_eq!(eligible(&a, "fable"), (true, true));
+        // The 429 initially has no representative meter. The saved
+        // seven-day figure has a different deadline from this refusal.
+        let mut headers = HeaderMap::new();
+        headers.insert("anthropic-ratelimit-unified-status", "rejected".parse().unwrap());
+        headers.insert("anthropic-ratelimit-unified-reset", (t + 4 * 86400).to_string().parse().unwrap());
+        let response = |headers: &HeaderMap| {
+            let (windows, refusal) = crate::upstream::header_windows(headers, Provider::Claude, "opus", 429, t);
+            let mut row = a.clone();
+            row.merge_windows(windows);
+            row.refuse_all(refusal.unwrap().until);
+            eligible(&row, "opus")
+        };
+        assert_eq!(response(&headers), (false, false), "another deadline was treated as this week's refusal");
+        headers.insert("anthropic-ratelimit-unified-representative-claim", "seven_day".parse().unwrap());
+        assert_eq!(response(&headers), (true, true), "the grant clears the confirmed weekly refusal");
+        // A later sparse reading omits Fable's own meter, but its
+        // refusal still stands after a reset of the account's week.
+        a.refuse_model("fable", t + 86400);
+        assert_eq!(eligible(&a, "fable"), (false, false));
+        assert_eq!(eligible(&a, "opus"), (true, true));
+        a.credits[0].clears.push("seven_day_overage_included".into());
+        assert_eq!(eligible(&a, "fable"), (true, true));
+        a.now_paid("opus", false, t + 3600, "five_hour");
+        assert_eq!(eligible(&a, "opus"), (false, false), "the weekly grant leaves usage credits in use");
+        a.credits[0].clears.push("five_hour".into());
+        assert_eq!(eligible(&a, "opus"), (true, true));
     }
 
     /// Round 2 `told` accuracy (Astra #15):

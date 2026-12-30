@@ -92,6 +92,8 @@ xkbcommon = { version = "0.8.0", features = ["wayland"] }
 winit = { version = "0.31.0-beta.3", default-features = false }
 
 [dev-dependencies]
+# Only Interface tests can stall a queue or refuse an allocation.
+blade-graphics = { version = "0.7.0", features = ["test-support"] }
 rand = "0.9"
 tempfile = "3"
 tracing-subscriber = { workspace = true }

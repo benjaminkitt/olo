@@ -12,13 +12,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use olo_armada_proto::files::{self as f, FileAnswer, FileAsk, PastedFile, size_said};
+use olo_armada_proto::files::{self as f, FileAnswer, FileAsk, PastedFile};
 use olo_armada_proto::{AgentView, Request, ResponseData, RpcReply};
 use olo_kit::{Cx, Element, IntoElement as _, ParentElement as _, Styled as _, clipboard, div, px};
+use olo_kit_base::files::format_size;
 use olo_kit_base::{clipboard::FILES, metrics as m};
 
-use crate::transport::ArmadaConn;
 use crate::terminal_view::{PASTE_QUEUE_BYTES, Ticket};
+use crate::transport::ArmadaConn;
 use crate::{ArmadaApp, Msg};
 
 /// What the clipboard holds, as a paste takes it.
@@ -848,7 +849,7 @@ fn send_bytes_cancel(
         }
     }
     if sent < size {
-        return Err(olo_kit::tr!("it changed as it was read ({} of {})", size_said(sent), size_said(size)));
+        return Err(olo_kit::tr!("it changed as it was read ({} of {})", format_size(sent), format_size(size)));
     }
     Ok(true)
 }
@@ -1142,7 +1143,7 @@ impl ArmadaApp {
                     olo_kit::tr!(
                         "{}, {} in all, in {}’s folder on the host. Once they’re gone, {} can’t read them; nothing else of the agent’s is touched.",
                         olo_kit::words::count(here.files.len() as u64, "1 file", "{n} files"),
-                        size_said(bytes),
+                        format_size(bytes),
                         here.handle,
                         here.handle
                     )
@@ -1279,14 +1280,28 @@ impl ArmadaApp {
                     )
                 ),
             };
-            let said = match paths {
-                Some(paths) => format!("{said} {paths}"),
-                None => said,
-            };
-            self.say(said, true, cx);
+            match paths {
+                Some(paths) => self.untyped_paths(&target, format!("{said} {paths}"), true, cx),
+                None => self.say(said, true, cx),
+            }
         } else if let Some(paths) = paths {
-            self.say_for(paths, false, crate::FAILED_FOR, cx);
+            self.untyped_paths(&target, paths, false, cx);
         }
+    }
+
+    /// Keep a long list where the person can read every path, even if
+    /// they switched agents. Never interrupt work on another project.
+    fn untyped_paths(&mut self, target: &Target, notice: String, failed: bool, cx: &mut Cx<Self>) {
+        if !self.leaving_host()
+            && !self.helm.active
+            && self.active_tree.as_deref() == Some(target.tree_id.as_str())
+            && self.host_key() == target.host
+            && olo_kit::tip::would_clip(&notice)
+            && olo_kit::widgets::open_alert(cx, "Olo Agent Armada", "warning", &notice, &["OK"], |_, _| {}).is_some()
+        {
+            return;
+        }
+        self.say_for(notice, failed, crate::FAILED_FOR, cx);
     }
 
     fn give_paths(&mut self, ticket: Ticket, target: &Target, paths: &[String], complete: bool, cx: &mut Cx<Self>) -> Option<String> {
@@ -1319,7 +1334,7 @@ impl ArmadaApp {
         }
         let p = &upload.progress;
         let label = if upload.stopping { olo_kit::tr!("Stopping…").to_owned() } else { p.upload_label() };
-        let trailing = if p.total > 0 && !upload.stopping { olo_kit::tr!("{} of {}", size_said(p.done), size_said(p.total)) } else { String::new() };
+        let trailing = if p.total > 0 && !upload.stopping { olo_kit_base::files::format_progress(p.done, p.total) } else { String::new() };
         let fraction = if p.total > 0 { p.done as f32 / p.total as f32 } else { 0.0 };
         let bar_h = if compact { 6.0 } else { 8.0 };
         let bar = olo_kit::widgets::StatusBar::new(fraction).label(label).trailing(trailing).color(olo_kit::style::neutral_bar(&olo_kit::theme::palette())).bar_height(bar_h);

@@ -193,7 +193,7 @@ case!(ssh_protected_key, {
     assert_eq!(*ask.prompts.lock().unwrap(), ["SSH Key Passphrase"]);
     let cancelled = Ask::new(true, None);
     let err = connect(&endpoint("protected", Some(cancelled)), None).await.err().ok_or("cancelled passphrase accepted")?.to_string();
-    assert!(err.contains("cancelled"));
+    assert!(err.contains("canceled"));
     assert!(connect(&endpoint("protected", Some(Ask::new(true, Some("wrong")))), None).await.is_err());
     Ok(())
 });
@@ -238,7 +238,7 @@ case!(ssh_otalk_proxy_jump, {
     assert!(failure.to_string().contains("2223"), "{failure}");
     fs::write(path, config(2222))?;
     let cancelled = connect(&dial(false)?, None).await.err().ok_or("ignored the cancelled jump login")?;
-    assert!(cancelled.to_string().contains("cancelled"), "{cancelled}");
+    assert!(cancelled.to_string().contains("canceled"), "{cancelled}");
     version(&dial(true)?).await?;
     let known = fs::read_to_string("/fixture/home/.ssh/known_hosts")?;
     assert!(known.contains("[127.0.0.1]:2222") && known.contains("[localhost]:2222"));
@@ -361,7 +361,7 @@ async fn credentials() -> Result {
     let name = "ssh://scratch@127.0.0.1:2222";
     let cancelled = Ask::new(true, None);
     let err = connect(&endpoint(name, Some(cancelled.clone())), None).await.err().ok_or("accepted cancelled login")?.to_string();
-    assert!(err.contains("cancelled"), "{err}");
+    assert!(err.contains("canceled"), "{err}");
     assert_eq!(cancelled.prompts.lock().unwrap().len(), 1);
     let wrong = Ask::new(true, Some("wrong"));
     assert!(connect(&endpoint(name, Some(wrong.clone())), None).await.is_err());

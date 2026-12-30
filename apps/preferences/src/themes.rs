@@ -371,7 +371,7 @@ fn colors(ui: &mut Ui, st: &mut State, a: &Appearance, t: &'static Theme) {
         if mode != a.effective_theme {
             ui.add(
                 StringView::new(olo_kit::tr!(
-                    "(The desktop is {} now: these show when it's {}.)",
+                    "(The desktop is {} now: these show when it’s {}.)",
                     if a.effective_theme == ThemeMode::Dark { "dark" } else { "light" },
                     if mode == ThemeMode::Dark { "dark" } else { "light" }
                 ))
@@ -419,7 +419,7 @@ fn colors(ui: &mut Ui, st: &mut State, a: &Appearance, t: &'static Theme) {
     let control = ColorControl::new(format!("theme-colour-{}-{}-{}", id, if mode == ThemeMode::Dark { "dark" } else { "light" }, role.id), [r, g, b]).ramp_width(ramps).on_change(set).build(ui.cx);
     let back = ui.edit_click(move |s| set_colour(s, id, mode, role.id, None));
     let about = if role.about.is_empty() {
-        olo_kit::tr!("One of the colours things are told apart by: tags, graphs, a tab group's colour, Terminal's {}.", role.name.to_lowercase())
+        olo_kit::tr!("One of the colors things are told apart by: tags, graphs, a tab group’s color, Terminal’s {}.", role.name.to_lowercase())
     } else {
         role.about.to_owned()
     };

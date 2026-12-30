@@ -490,7 +490,7 @@ pub(crate) struct Stage {
     /// allocation a move).
     places: RefCell<Vec<(Point<ScaledPixels>, Bounds<ScaledPixels>)>>,
     /// Where the scrollers are, not yet taken by the looper.
-    scrolled: Latest<Vec<ScrollReport>>,
+    scrolled: RefCell<Option<Latest<Vec<ScrollReport>>>>,
     /// How app_server held the window, as the looper was last told.
     state: Cell<WindowState>,
     closed: Cell<bool>,
@@ -560,7 +560,7 @@ impl Stage {
             inside: RefCell::new(None),
             pointer,
             places: RefCell::default(),
-            scrolled: Latest::new(),
+            scrolled: RefCell::new(None),
             state: Cell::new(WindowState::default()),
             closed: Cell::new(false),
             pace,
@@ -863,6 +863,9 @@ impl Stage {
             PlatformInput::MouseDown(_) | PlatformInput::MouseUp(_) | PlatformInput::FileDrop(FileDropEvent::Submit { .. } | FileDropEvent::Contents { .. } | FileDropEvent::Dropped(_))
         );
         if action {
+            // A queued press, release or drop must see the scroll position
+            // it arrived at. Later turns go in a new slot behind it.
+            self.scrolled.borrow_mut().take();
             self.pace.last_action.store(number, Ordering::Release);
         }
         if action || matches!(input, PlatformInput::ScrollWheel(_) | PlatformInput::Pinch(_)) {
@@ -977,7 +980,7 @@ impl Stage {
     fn report(&self, scrollers: &FxHashMap<u64, Scroller>) {
         let report: Vec<ScrollReport> = scrollers.iter().map(|(id, s)| (*id, s.offset, s.shown_now(), s.epoch)).collect();
         let id = self.id;
-        self.scrolled.put(&self.link.looper, report, move |looper, report| crate::window::deliver(looper, id, WindowEvent::Scrolled(report)));
+        self.scrolled.borrow_mut().get_or_insert_with(Latest::new).put(&self.link.looper, report, move |looper, report| crate::window::deliver(looper, id, WindowEvent::Scrolled(report)));
     }
 
     /// Tells the looper how app_server holds the window, if that
@@ -1635,6 +1638,51 @@ fn damage(before: &Commit, now: &Commit, scrollers: &FxHashMap<u64, Scroller>, i
 pub(crate) mod tests {
     use super::*;
     use crate::{ContentMask, Hsla, Quad, Shadow, scene::Sector};
+
+    #[test]
+    fn a_later_scroll_cannot_change_the_rows_pressed_and_released() {
+        use std::{sync::mpsc, time::Duration};
+
+        use crate::{Cx, Element, InteractiveElement as _, MouseButton, ParentElement as _, ScrollHandle, Styled as _, View, WindowSpec, div};
+
+        const GUARD: Duration = Duration::from_secs(20);
+        struct Rows(ScrollHandle, mpsc::Sender<(bool, usize)>);
+        impl View for Rows {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let rows = (0..8).map(|row| {
+                    let (press, release) = (self.1.clone(), self.1.clone());
+                    div()
+                        .w_full()
+                        .h(px(30.))
+                        .flex_shrink_0()
+                        .on_mouse_down(MouseButton::Left, move |_, _| press.send((true, row)).unwrap())
+                        .on_mouse_up(MouseButton::Left, move |_, _| release.send((false, row)).unwrap())
+                });
+                div().size_full().flex().flex_col().overflow_y_scroll().track_scroll(&self.0).children(rows)
+            }
+        }
+
+        crate::clock_tests::program();
+        let (tx, hits) = mpsc::channel();
+        let window = crate::open_window(WindowSpec::new("Rows", 120., 90.), move |_| Rows(ScrollHandle::new(), tx));
+        window.with(move |cx| {
+            cx.flush_then(move |cx| {
+                // Hold the looper until the display thread has seen all three turns.
+                let at = point(px(15.), px(15.));
+                let turn = point(px(0.), px(30.));
+                for down in [true, false] {
+                    cx.headless_wheel(at, turn).recv_timeout(GUARD).unwrap();
+                    cx.headless_button(at, MouseButton::Left, down).recv_timeout(GUARD).unwrap();
+                }
+                cx.headless_wheel(at, turn).recv_timeout(GUARD).unwrap();
+            });
+        });
+        let rows = [hits.recv_timeout(GUARD).unwrap(), hits.recv_timeout(GUARD).unwrap()];
+        window.close();
+        assert_eq!(rows, [(true, 1), (false, 2)]);
+    }
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<ScaledPixels> {
         Bounds { origin: point(ScaledPixels(x), ScaledPixels(y)), size: size(ScaledPixels(w), ScaledPixels(h)) }

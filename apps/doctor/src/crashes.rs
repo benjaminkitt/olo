@@ -87,10 +87,14 @@ pub fn list() -> Vec<Crash> {
 
 /// What a person calls the program.
 pub fn name(program: &str) -> String {
+    known_name(program).map_or_else(|| program.to_owned(), str::to_owned)
+}
+
+fn known_name(program: &str) -> Option<&'static str> {
     if let Some((_, name, _)) = olo_xdg::apps::OUR_APPS.iter().find(|(p, _, _)| *p == program) {
-        return (*name).to_owned();
+        return Some(*name);
     }
-    match program {
+    Some(match program {
         "olo-app-server" => "Olo's window server",
         "olo-session" => "Olo's session",
         "olo-deskbar" => "Deskbar",
@@ -101,9 +105,21 @@ pub fn name(program: &str) -> String {
         "olo-termd" => "Terminal's shells",
         "olo-lock" => "the lock screen",
         "olo-rescue" => "Olo Rescue",
-        p => p,
+        _ => return None,
+    })
+}
+
+pub fn shown_name(program: &str) -> &str {
+    use olo_kit::words::tr;
+    match known_name(program) {
+        Some("Olo's window server") => tr("Olo’s window server"),
+        Some("Olo's session") => tr("Olo’s session"),
+        Some("Terminal's shells") => tr("Terminal’s shells"),
+        Some("the command palette") => tr("Command Palette"),
+        Some("the lock screen") => tr("Lock Screen"),
+        Some(name) => tr(name),
+        None => program,
     }
-    .to_owned()
 }
 
 /// The icon a crash is told with: the program's own when it has one.
@@ -113,12 +129,22 @@ pub fn icon(program: &str) -> &'static str {
 
 /// A crash in a line or two: what, and in which thread.
 pub fn summary(c: &Crash) -> String {
+    let (what, thread) = crash_line(c);
+    if let Some(thread) = thread { format!("{what} (in its {thread} thread)") } else { what }
+}
+
+pub fn shown_summary(c: &Crash) -> String {
+    let (what, thread) = crash_line(c);
+    if let Some(thread) = thread { olo_kit::tr!("{} (in its {} thread)", what, thread) } else { what }
+}
+
+fn crash_line(c: &Crash) -> (String, Option<&str>) {
     let what = c.what.lines().next().unwrap_or_default();
     let what: String = if what.chars().count() > 160 { what.chars().take(159).chain(['…']).collect() } else { what.to_owned() };
     // Its main thread: "main" in a panic's report, the program's own name
     // (as the kernel keeps it, 15 bytes at most) in a signal's.
     let main = c.thread.is_empty() || c.thread == "main" || (c.program.starts_with(&c.thread) && c.thread.len() >= c.program.len().min(15));
-    if main { what } else { format!("{what} (in its {} thread)", c.thread) }
+    (what, (!main).then_some(c.thread.as_str()))
 }
 
 /// Logs' search for a crash: the program's lines from a little before

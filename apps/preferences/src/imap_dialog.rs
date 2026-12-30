@@ -1005,7 +1005,7 @@ impl View for ImapDialog {
         // The status block: a line, and two for why, the same height whatever
         // they say.
         let line = style::line_row(style::PLAIN_SIZE);
-        let ink = if self.status.wrong { style::c(p.failure) } else { style::c(p.panel_text) };
+        let ink = if self.status.wrong { crate::form::problem_ink() } else { style::c(p.panel_text) };
         let spin = style::SPINNER_SIZE;
         let mark: Element = if busy {
             canvas(move |g, b| style::spinner(g, b.center(), spin / 2.0, style::c(theme::palette().panel_text))).w(px(spin)).h(px(spin)).flex_shrink_0().into_element()

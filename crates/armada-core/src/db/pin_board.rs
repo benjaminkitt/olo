@@ -259,12 +259,14 @@ pub(super) fn forget_pin(c: &Connection, tree_id: &str, name: &str) -> Result<bo
     Ok(thread || receipts > 0)
 }
 
-/// Comment `id`, as it was written now, says which pin it is on. What is written of one that
-/// doesn't isn't kept: it would be missing from the thread its author is answered with, and
-/// nothing would say so.
-fn says_its_pin(c: &Connection, id: i64) -> Result<(), DbError> {
-    let its = c.query_row("SELECT tree_id, pin FROM pin_comments WHERE id = ?1", params![id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)));
-    Ok(its.optional().map(drop)?)
+/// Verify the stored comment before committing. SQLite returns the
+/// updated row before any AFTER triggers can move or remove it.
+fn says_its_pin(c: &Connection, id: i64, tree_id: &str, pin: &str) -> Result<(), DbError> {
+    let mut query = c.prepare_cached("SELECT 1 FROM pin_comments WHERE id = ?1 AND tree_id = ?2 AND pin = ?3")?;
+    if !query.exists(params![id, tree_id, pin])? {
+        return Err(DbError::CommentUnread(id as u64));
+    }
+    Ok(())
 }
 
 fn bands_in(c: &Connection, tree_id: &str) -> Result<Vec<PinBand>, DbError> {
@@ -360,9 +362,10 @@ impl Db {
     /// has checked its name.
     pub fn pin_band_add(&self, tree_id: &str, band: PinBand, index: usize) -> Result<Vec<PinBand>, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let mut bands = bands_in(&c, tree_id)?;
-        bands.insert(index.min(bands.len()), band);
         let tx = super::write_tx(&c)?;
+        let mut bands = bands_in(&tx, tree_id)?;
+        let end = bands.partition_point(|b| b.name != RESOLVED_BAND);
+        bands.insert(index.min(end), band);
         put_bands(&tx, tree_id, &bands)?;
         tx.commit()?;
         Ok(bands)
@@ -456,11 +459,8 @@ impl Db {
         let agent_id = if role == "person" { None } else { Some(super::agent_id_of(&tx, tree_id, author)?.ok_or(DbError::AgentLeft)?) };
         tx.execute("INSERT INTO pin_comments(tree_id, pin, author, agent_id, role, body, at) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)", params![tree_id, pin, author, agent_id, role, body, at])?;
         let id = tx.last_insert_rowid();
-        says_its_pin(&tx, id)?;
-        tx.execute(
-            "INSERT INTO pin_threads(tree_id, pin) VALUES(?1, ?2) ON CONFLICT(tree_id, pin) DO UPDATE SET resolved_at = NULL, resolved_by = NULL",
-            params![tree_id, pin],
-        )?;
+        says_its_pin(&tx, id, tree_id, pin)?;
+        tx.execute("INSERT INTO pin_threads(tree_id, pin) VALUES(?1, ?2) ON CONFLICT(tree_id, pin) DO UPDATE SET resolved_at = NULL, resolved_by = NULL", params![tree_id, pin])?;
         // (Its author's own is never new to them. How far they have read stays as it was: one
         // written meanwhile by another, before theirs, is still new.)
         tx.commit()?;
@@ -482,22 +482,22 @@ impl Db {
     pub fn pin_comment_edit(&self, id: u64, was: Option<u64>, body: &str, at: i64) -> Result<Option<u64>, DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = super::write_tx(&c)?;
-        let set = "UPDATE pin_comments SET body = ?2, edited_at = ?3, rev = rev + 1 WHERE id = ?1 AND rev = COALESCE(?4, rev) RETURNING rev";
-        let rev = tx.query_row(set, params![id as i64, body, at, was.map(|was| was as i64)], |r| r.get::<_, i64>(0)).optional()?;
-        if rev.is_some() {
-            says_its_pin(&tx, id as i64)?;
-            tx.execute("DELETE FROM pin_comment_receipts WHERE comment = ?1", params![id as i64])?;
-        }
+        let set = "UPDATE pin_comments SET body = ?2, edited_at = ?3, rev = rev + 1 WHERE id = ?1 AND rev = COALESCE(?4, rev) RETURNING rev, tree_id, pin";
+        let row = tx.query_row(set, params![id as i64, body, at, was.map(|was| was as i64)], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).optional()?;
+        let Some((rev, tree_id, pin)) = row else { return Ok(None) };
+        says_its_pin(&tx, id as i64, &tree_id, &pin)?;
+        tx.execute("DELETE FROM pin_comment_receipts WHERE comment = ?1", params![id as i64])?;
         tx.commit()?;
-        Ok(rev.map(|rev| rev as u64))
+        Ok(Some(rev as u64))
     }
 
     /// Comment `id` deleted at `at`: its words go, and a line that it was stays.
     pub fn pin_comment_delete(&self, id: u64, at: i64) -> Result<(), DbError> {
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = super::write_tx(&c)?;
-        tx.execute("UPDATE pin_comments SET body = '', deleted_at = ?2 WHERE id = ?1", params![id as i64, at])?;
-        says_its_pin(&tx, id as i64)?;
+        let delete = "UPDATE pin_comments SET body = '', deleted_at = ?2 WHERE id = ?1 RETURNING tree_id, pin";
+        let (tree_id, pin) = tx.query_row(delete, params![id as i64, at], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        says_its_pin(&tx, id as i64, &tree_id, &pin)?;
         tx.execute("DELETE FROM pin_comment_receipts WHERE comment = ?1", params![id as i64])?;
         tx.commit()?;
         Ok(())
@@ -623,6 +623,30 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A failed write must leave the comment under its original pin. Use
+    /// SQLite triggers to lose the row or change one part of its address.
+    #[test]
+    fn a_comment_cannot_move_to_another_pin_or_disappear_during_a_write() {
+        let dir = crate::engine::tests::short_test_dir("comment-address");
+        let db = Db::open(dir.join("d.sqlite")).unwrap();
+        let sql = Connection::open(db.path()).unwrap();
+        let add = || db.pin_comment_add("t", "plan", "ana", "person", "Friday?", 1);
+        sql.execute_batch("CREATE TRIGGER move AFTER INSERT ON pin_comments BEGIN UPDATE pin_comments SET tree_id = 'other' WHERE id = NEW.id; END;").unwrap();
+        assert!(add().is_err());
+        assert_eq!(db.pin_comment_counts("other", "plan").unwrap(), (0, 0));
+        sql.execute_batch("DROP TRIGGER move").unwrap();
+        let id = add().unwrap();
+        sql.execute_batch(
+            "CREATE TRIGGER rename_pin AFTER UPDATE OF edited_at ON pin_comments BEGIN UPDATE pin_comments SET pin = 'other' WHERE id = NEW.id; END;
+             CREATE TRIGGER disappear AFTER UPDATE OF deleted_at ON pin_comments BEGIN DELETE FROM pin_comments WHERE id = NEW.id; END;",
+        )
+        .unwrap();
+        assert!(db.pin_comment_edit(id, Some(0), "Monday?", 2).is_err());
+        assert!(db.pin_comment_delete(id, 3).is_err());
+        let (_, threads) = db.pin_threads("t", Some("plan")).unwrap();
+        assert_eq!(threads[0].comments[0].text, "Friday?");
+    }
 
     #[test]
     fn pin_history_upgrades_agent_authors_and_reads_only_for_the_original_agent() {

@@ -10,7 +10,7 @@
 use std::{sync::Arc, time::Duration};
 
 use olo_kit::{
-    Cx, SharedString, metrics as m, style, theme,
+    Cx, SharedString, metrics as m, style,
     widgets::{Button, StringView, TabView},
 };
 use olo_protocol::{
@@ -191,7 +191,7 @@ const DRAGS: [(u8, &str); 3] = [(0, "Click and hold"), (3, "Three fingers"), (4,
 /// going Back and Forward.
 const SWIPES: [(u8, &str); 2] = [(4, "Go back and forward"), (3, "Switch workspaces")];
 const DRAG_LOCKS: [(&str, &str); 3] = [("off", "Drop on lift"), ("timeout", "Keep briefly"), ("sticky", "Keep until tapped")];
-const WHILE_TYPING: [(u32, &str); 5] = [(0, "libinput's default"), (300, "0.3 seconds"), (500, "0.5 seconds"), (1000, "1 second"), (2000, "2 seconds")];
+const WHILE_TYPING: [(u32, &str); 5] = [(0, "libinput’s default"), (300, "0.3 seconds"), (500, "0.5 seconds"), (1000, "1 second"), (2000, "2 seconds")];
 const MOUSE_SETTINGS: [(&str, &str); 3] = [("recommended", "Recommended for it"), ("others", "As the other mice"), ("custom", "Its own")];
 
 /// Where the panel's pop-ups' fields begin after their labels.
@@ -329,7 +329,7 @@ fn touch(ui: &mut Ui, t: &TouchpadSettings, pad: Option<&InputDeviceInfo>) {
     let pressure_pad = kind.sized();
     ui.settings_section(if pressure_pad && !uses_libinput { "Palms and Hovering Fingers" } else { "Palms" }, |ui| {
         if uses_libinput {
-            ui.note("This touchpad uses libinput's palm rejection.");
+            ui.note("This touchpad uses libinput’s palm rejection.");
             return;
         }
         if pressure_pad {
@@ -339,7 +339,7 @@ fn touch(ui: &mut Ui, t: &TouchpadSettings, pad: Option<&InputDeviceInfo>) {
             ui.note("The touchpad says which touches are palms, but lets a resting palm go back to being a finger; Olo keeps it a palm until it lifts.");
         }
         if pressure_pad && pad.is_some_and(|p| !p.pressure) {
-            ui.note("This touchpad doesn't report pressure, so it is left to libinput.");
+            ui.note("This touchpad doesn’t report pressure, so it is left to libinput.");
         }
         ui.enabled_if(f.enabled, |ui| {
             if !pressure_pad {
@@ -374,14 +374,14 @@ fn touch(ui: &mut Ui, t: &TouchpadSettings, pad: Option<&InputDeviceInfo>) {
             });
             let palm = f.palm_size as f32;
             ui.slider("palm-size", palm, 600.0..=2000.0, |s| s.step(50.0).label("Always a palm when as large as").value_text(format!("{palm:.0}")), |s, v| tuned(s, |t| t.filter.palm_size = v as u32));
-            ui.check_wrapped("A resting palm can't click (its pressure doesn't count)", f.palm_proof_click, |s, v| tuned(s, |t| t.filter.palm_proof_click = v));
+            ui.check_wrapped("A resting palm can’t click (its pressure doesn’t count)", f.palm_proof_click, |s, v| tuned(s, |t| t.filter.palm_proof_click = v));
         });
     });
     if !uses_libinput {
         ui.settings_section("Click", |ui| {
             // (A ThinkPad's click is its own button: nothing to set.)
             if !pressure_pad {
-                ui.note("Its click is its own: a resting palm can't press.");
+                ui.note("Its click is its own: a resting palm can’t press.");
                 return;
             }
             let mut names: Vec<SharedString> = CLICK_PRESSURES.iter().map(|(n, _, _)| SharedString::from(*n)).collect();
@@ -484,8 +484,7 @@ fn remapper(d: &InputDeviceInfo) -> Option<&str> {
 
 /// A problem in `failure`'s colour, and the button that fixes it.
 fn problem(ui: &mut Ui, text: String) {
-    let p = theme::palette();
-    ui.add(StringView::new(text).color(style::c(p.failure)).wrap(true));
+    ui.add(StringView::new(text).color(crate::form::problem_ink()).wrap(true));
     ui.add(Button::new("Fix in Olo Doctor…").on_click(|_, _| {
         let _ = olo_xdg::open::spawn_app(&["olo-doctor".into()], "olo.doctor");
     }));
@@ -494,7 +493,7 @@ fn problem(ui: &mut Ui, text: String) {
 fn mice_boxes(ui: &mut Ui, devices: Option<&[InputDeviceInfo]>, selected: Option<&str>) {
     let all = devices.unwrap_or(&[]);
     if let Some(r) = all.iter().find_map(remapper) {
-        problem(ui, olo_kit::tr!("{} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don't reach it.", r));
+        problem(ui, olo_kit::tr!("{} is grabbing input devices: a mouse it has grabbed moves through its virtual pointer, and settings made here don’t reach it.", r));
     }
     let found: Vec<&InputDeviceInfo> = all.iter().filter(|d| d.kind == DeviceKind::Mouse && remapper(d).is_none() && d.bus != "virtual").collect();
     // Match the selected model by the key used to save its tuning. A
@@ -689,7 +688,7 @@ fn model_status(trained: Option<&olo_protocol::touchpad::PalmModel>, on: bool, k
                 _ => kind.name().to_owned(),
             };
             olo_kit::tr!(
-                "In use: Olo's own for a {}, made from {} touches of real hands on one; it caught {}% of palms and took {}% of fingers for palms. Train for Your Palm fits it to yours.",
+                "In use: Olo’s own for a {}, made from {} touches of real hands on one; it caught {}% of palms and took {}% of fingers for palms. Train for Your Palm fits it to yours.",
                 name,
                 own.contacts,
                 format!("{:.0}", own.palms_caught * 100.0),

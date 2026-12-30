@@ -651,7 +651,7 @@ pub mod hex_color {
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<super::Rgba, D::Error> {
         let t = String::deserialize(d)?;
-        super::parse_hex(&t).ok_or_else(|| D::Error::custom(format!("not a colour: {t:?}")))
+        super::parse_hex(&t).ok_or_else(|| D::Error::custom(format!("not a color: {t:?}")))
     }
 }
 
@@ -669,8 +669,8 @@ pub mod hex_colors {
 
     pub fn deserialize<'de, D: Deserializer<'de>, const N: usize>(d: D) -> Result<[super::Rgba; N], D::Error> {
         let ts = Vec::<String>::deserialize(d)?;
-        let cs = ts.iter().map(|t| super::parse_hex(t).ok_or_else(|| D::Error::custom(format!("not a colour: {t:?}")))).collect::<Result<Vec<_>, _>>()?;
-        cs.try_into().map_err(|v: Vec<_>| D::Error::custom(format!("{} colours, not {N}", v.len())))
+        let cs = ts.iter().map(|t| super::parse_hex(t).ok_or_else(|| D::Error::custom(format!("not a color: {t:?}")))).collect::<Result<Vec<_>, _>>()?;
+        cs.try_into().map_err(|v: Vec<_>| D::Error::custom(format!("{} colors, not {N}", v.len())))
     }
 }
 

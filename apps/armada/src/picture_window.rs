@@ -245,6 +245,7 @@ struct PictureWindow {
     present: bool,
     check_id: u64,
     checking: Option<FileCheck>,
+    file_menu: Option<olo_kit::LocalWindow<menu::MenuPopup>>,
 }
 
 struct FileCheck {
@@ -282,7 +283,7 @@ impl PictureWindow {
             });
             cx.subscribe(&image, |_: &mut Self, _: &image_view::ZoomChanged, cx| cx.invalidate());
             let present = state.saved.is_some() && !state.missing;
-            let mut window = Self { image, picture, state, parent, present, check_id: 0, checking: None };
+            let mut window = Self { image, picture, state, parent, present, check_id: 0, checking: None, file_menu: None };
             window.check_file(false, cx);
             window
         })
@@ -340,6 +341,7 @@ impl View for PictureWindow {
     }
 
     fn message(&mut self, msg: PictureMsg, cx: &mut Cx<Self>) {
+        let showed_folder = self.saved_path().is_some();
         match msg {
             PictureMsg::Command(command) => {
                 self.command(command, cx);
@@ -373,6 +375,13 @@ impl View for PictureWindow {
                 olo_kit::widgets::open_alert(cx, "Olo Agent Armada", "warning", &message, &["OK"], |_, _| {});
                 cx.invalidate();
             }
+        }
+        // The picture menu keeps the file action it opened with. Another
+        // menu may have taken its place while the file check was running.
+        if showed_folder != self.saved_path().is_some()
+            && let Some(popup) = self.file_menu.take()
+        {
+            popup.update(cx, |menu, cx| menu.close(cx));
         }
     }
 
@@ -424,7 +433,7 @@ impl View for PictureWindow {
                 v.check_file(false, cx);
                 let mut menu = v.file_item(v.image.read(cx).zoom_menu().separator());
                 menu::resolve(std::slice::from_mut(&mut menu), true);
-                menu::context_menu(cx, menu, e.position, menu::on_command);
+                v.file_menu = menu::context_menu(cx, menu, e.position, menu::on_command);
             }),
         );
         div().size_full().flex().flex_col().child(image).child(buttons).into_element()
@@ -525,6 +534,68 @@ fn activating_a_saved_picture_checks_the_file_off_the_picture_looper() {
     let checked_on = probe.recv_timeout(WAIT).unwrap();
     release.send(()).unwrap();
     assert_ne!(checked_on, looper, "activation checked the saved path on the picture looper");
+    window.close();
+    app.close();
+}
+
+#[cfg(test)]
+#[test]
+fn a_removed_picture_retires_only_its_stale_show_in_folder_menu() {
+    use crate::projects::test_host::{WAIT, ask, comes_to_show};
+
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("picture-menu");
+    let path = dir.join("saved.png");
+    std::fs::write(&path, b"saved").unwrap();
+    let (picture, decoded) = pin_fixture("picture-menu");
+    let app = olo_kit::open_window(WindowOptions::new("Armada", 1060., 680.), |cx| ArmadaApp::with_config(None, Default::default(), cx));
+    let (sent, observed) = std::sync::mpsc::channel();
+    let parent = Messenger::new(app.looper().clone(), move |_, request| {
+        if let Request::Observed(_, exists) = request {
+            let _ = sent.send(exists);
+        }
+    });
+    let window = PictureWindow::open(decoded, picture, State::default(), parent);
+    let state = State { saved: Some(path.clone()), revision: 1, ..State::default() };
+    ask(&window, move |v, cx| v.message(PictureMsg::State(state), cx));
+    let at = olo_kit::point(px(48.), px(48.));
+    let menu = || ask(&window, |_, cx| menu::shown(cx));
+    let open = || {
+        let (entered, release) = saved_io_test::hold(path.clone());
+        ask(&window, move |_, cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
+        for down in [true, false] {
+            ask(&window, move |_, cx| cx.headless_button(at, MouseButton::Right, down)).recv_timeout(WAIT).unwrap();
+        }
+        entered.recv_timeout(WAIT).unwrap();
+        release
+    };
+    std::fs::remove_file(&path).unwrap();
+    let release = open();
+    assert!(menu().unwrap().find_action("show-in-folder").is_some_and(|a| a.enabled));
+    release.send(()).unwrap();
+    assert!(!observed.recv_timeout(WAIT).unwrap());
+    assert!(comes_to_show(&window, olo_kit::words::tr("Save")));
+    assert!(menu().is_none(), "Show in Folder stayed open after the saved file disappeared");
+
+    let release = open();
+    release.send(()).unwrap();
+    assert!(!observed.recv_timeout(WAIT).unwrap());
+    assert!(menu().unwrap().find_action("save").is_some_and(|a| a.enabled), "an unchanged check closed Save");
+    ask(&window, |_, cx| menu::put_away(cx));
+
+    std::fs::write(&path, b"restored").unwrap();
+    let release = open();
+    ask(&window, move |v, cx| {
+        menu::put_away(cx);
+        let zoom = v.image.read(cx).zoom_menu();
+        menu::context_menu(cx, zoom, at, menu::on_command).expect("a newer menu opens");
+    });
+    release.send(()).unwrap();
+    assert!(observed.recv_timeout(WAIT).unwrap());
+    assert!(comes_to_show(&window, olo_kit::words::tr("Show in Folder")));
+    let newer = menu().expect("the old check dismissed the newer menu");
+    assert!(newer.find_action("zoom-fit").is_some() && newer.find_action("save").is_none());
+    ask(&window, |_, cx| menu::put_away(cx));
     window.close();
     app.close();
 }

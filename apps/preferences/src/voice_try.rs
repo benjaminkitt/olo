@@ -363,7 +363,7 @@ impl TryWindow {
         let Some((settings, boost_db)) = self.shared.lock().unwrap().tried.get(chosen).map(|t| (t.settings, t.boost_db)) else { return };
         let settings = Settings { enabled: true, echo_cancellation: self.settings.echo_cancellation, ..settings };
         if let Err(e) = settings.save() {
-            self.shared.lock().unwrap().error = Some(olo_kit::tr!("couldn't save the setting: {}", e));
+            self.shared.lock().unwrap().error = Some(olo_kit::tr!("couldn’t save the setting: {}", e));
         }
         if let Some(m) = &self.microphone
             && boost_db != self.boost_db
@@ -371,7 +371,7 @@ impl TryWindow {
             let mut boosts = voice::Boosts::load();
             boosts.set(m, boost_db);
             if let Err(e) = boosts.save() {
-                self.shared.lock().unwrap().error = Some(olo_kit::tr!("couldn't save the boost: {}", e));
+                self.shared.lock().unwrap().error = Some(olo_kit::tr!("couldn’t save the boost: {}", e));
             }
         }
         (self.settings, self.boost_db) = (settings, boost_db);
@@ -594,7 +594,7 @@ impl TryWindow {
             None => String::new(),
         };
         col.child(
-            StringView::new(olo_kit::tr!("{}Run by {}. Echo cancellation isn't tried: a recording has no speakers' sound beside it to take out.", heard, olo_voice::accelerated_by()))
+            StringView::new(olo_kit::tr!("{}Run by {}. Echo cancellation isn’t tried: a recording has no speakers' sound beside it to take out.", heard, olo_voice::accelerated_by()))
                 .dim(true)
                 .wrap(true),
         )

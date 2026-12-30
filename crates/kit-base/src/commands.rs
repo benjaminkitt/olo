@@ -319,6 +319,9 @@ pub enum Ask {
     /// window's command for the first: Astra's review, 2026-11-28).
     MenusWindow(u32),
     InvokeWindow(InvokeIn),
+    /// True asks for the whole tree. False allows a program to send
+    /// only its window metadata and focused control. Older apps return
+    /// the whole tree in either case.
     Tree(bool),
     TreeAfterInput(bool),
     WindowPicture(u32),
@@ -716,6 +719,12 @@ pub struct Served {
 /// ends, or the [`Serving`] it returns is stopped; the socket is left for
 /// the next sweep.
 pub fn serve(pid: u32, served: Served) -> std::io::Result<Serving> {
+    serve_with_focus(pid, served, None)
+}
+
+/// An application can answer a focus request without constructing
+/// a whole page. Keep every window for title and size matching.
+pub fn serve_with_focus(pid: u32, served: Served, focused: Option<Box<dyn Fn() -> Vec<WindowTree> + Send>>) -> std::io::Result<Serving> {
     let path = socket_path(pid);
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path)?;
@@ -750,7 +759,8 @@ pub fn serve(pid: u32, served: Served) -> std::io::Result<Serving> {
                 Ok(Ask::Move(_)) => serde_json::to_string(&crate::moving::Moved::failed(crate::moving::NOT_KIT)),
                 Ok(Ask::Path(_)) => serde_json::to_string(&serde_json::json!({ "path": null })),
                 Ok(Ask::About(_)) => serde_json::to_string(&serde_json::json!({ "about": null })),
-                Ok(Ask::Tree(_) | Ask::Hints(_)) => serde_json::to_string(&(served.trees)()),
+                Ok(Ask::Tree(false)) => serde_json::to_string(&focused.as_ref().unwrap_or(&served.trees)()),
+                Ok(Ask::Tree(true) | Ask::Hints(_)) => serde_json::to_string(&(served.trees)()),
                 Ok(Ask::TreeAfterInput(_)) => Ok(r#"{"error":"app does not support an after-input tree"}"#.into()),
                 Ok(Ask::WindowPicture(_)) => Ok(r#"{"ready":false}"#.into()),
                 Ok(Ask::FieldLabels(_)) => Ok("null".into()),
@@ -880,6 +890,12 @@ pub fn focus_in(pid: u32, surface: u32, node: u64) -> bool {
 /// seconds: call it off the UI thread.
 pub fn tree(pid: u32) -> Option<Vec<WindowTree>> {
     serde_json::from_str(&ask(pid, &Ask::Tree(true))?).ok()
+}
+
+/// Read the same windows as [`tree`], allowing a shorter reply
+/// containing only the focused control in each window.
+pub fn focus_tree(pid: u32) -> Option<Vec<WindowTree>> {
+    serde_json::from_str(&ask(pid, &Ask::Tree(false))?).ok()
 }
 
 /// The labels and focus of one exact kit surface's editable fields.
@@ -1100,6 +1116,7 @@ mod tests {
         let pid = 4_100_000_000 + std::process::id() % 100_000;
         let served = || Served { app_id: "test".into(), trees: Box::new(Vec::new), menus: Box::new(Vec::new), invoke: Box::new(|_| false) };
         let first = serve(pid, served()).expect("served");
+        assert!(focus_tree(pid).unwrap().is_empty());
         assert!(answered(pid));
         assert_eq!(ask(pid, &Ask::Tree(true)).as_deref().map(str::trim), Some("[]"));
         first.stop();
@@ -1110,7 +1127,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         // Taken again: answered again.
-        let second = serve(pid, served()).expect("served again");
+        let focused = || vec![WindowTree { title: "Inbox".into(), active: true, ..Default::default() }];
+        let second = serve_with_focus(pid, served(), Some(Box::new(focused))).expect("served again");
+        assert_eq!(focus_tree(pid).unwrap()[0].title, "Inbox");
         assert_eq!(ask(pid, &Ask::Tree(true)).as_deref().map(str::trim), Some("[]"));
         second.stop();
         let _ = std::fs::remove_file(socket_path(pid));

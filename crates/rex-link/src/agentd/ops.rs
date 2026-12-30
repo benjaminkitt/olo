@@ -1177,6 +1177,9 @@ impl Service {
         }
 
         let (mut answer, minder_lost, leave_res) = self.start_spec_attached(req, agent_spec, caller, Some(&asker_win), chosen_minder.as_mut().map(|(m, _, _, g)| (m.id.as_str(), g))).await;
+        if self.lock().frozen {
+            return answer;
+        }
         if !answer.ok {
             if let Some((m, fresh, rules_path, mut guard)) = chosen_minder {
                 let _ = std::fs::remove_file(&rules_path);
@@ -2500,15 +2503,21 @@ impl Service {
         // startup `--trust` here too, before `session.new_window`.)
         let asked_ms = now_unix_ms();
         let asked_instant = Instant::now();
+        {
+            let st = self.lock();
+            if st.ending || st.frozen {
+                return err("the agents service is shutting down. No tab was opened.".into(), 75);
+            }
+        }
         let created = match self
             .rex
-            .call(
-                "session.new_window",
-                json!({ "session_id": sid, "window_label": title, "focus": spec.focus, "layout": { "block": { "flavor": "com.superlogical.terminal.shell", "options": opts } } }),
-            )
+            .new_window(json!({ "session_id": sid, "window_label": title, "focus": spec.focus, "layout": { "block": { "flavor": "com.superlogical.terminal.shell", "options": opts } } }))
             .await
         {
             Ok(created) => created,
+            Err(e @ (super::rex::RexErr::Timeout | super::rex::RexErr::Closed(_))) => {
+                return err(format!("Rex didn't confirm whether the tab opened ({e}). Check this session before starting another."), 1);
+            }
             Err(e) => return err(format!("failed to create Rex tab: {e}"), 1),
         };
         let (Some(window_id), Some(block_id)) = (created["window_id"].as_str(), created["block_ids"][0].as_str()) else {
@@ -2580,6 +2589,20 @@ impl Service {
             shared_minder: spec.shared_minder,
             tab: false,
         };
+        // Rex has already opened this tab. If shutdown overtakes
+        // registration, keep its identity with the original lead and
+        // no unconfirmed permissions. Ordinary saves never publish it.
+        let id = entry.id.clone();
+        let mut recovery = entry.clone();
+        recovery.desktop_policy = DesktopPolicy::None;
+        recovery.minds = None;
+        recovery.shared_minder = false;
+        if recovery.minded_by.take().is_some()
+            && let Some(lead) = fallback_parent
+        {
+            recovery.parent_window_id = lead.to_owned();
+        }
+        self.lock().opening_starts.insert(id.clone(), recovery);
         if entry.minded_by.is_some()
             && Service::test_env_allowed()
             && let Some(ms) = std::env::var("OLO_REX_AGENTS_TEST_START_HOLD_MS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|ms| *ms > 0)
@@ -2593,7 +2616,14 @@ impl Service {
         // at registration BEFORE `watch_child` starts.)
         let trust_until = (spec.trust && cli.is_agent()).then(|| asked_instant + Duration::from_secs(15));
         let expect_work = (cli.is_agent() && spec.prompt.as_deref().is_some_and(|p| !p.trim().is_empty())).then_some((start_cursor, Duration::from_secs(120)));
-        let (entry, lost, leave_res) = match self.begin_attached(entry, fallback_parent, pending, trust_until, false, expect_work, spec.approve_all_but.as_deref()).await {
+        let started = self.begin_attached(entry, fallback_parent, pending, trust_until, false, expect_work, spec.approve_all_but.as_deref()).await;
+        {
+            let mut st = self.lock();
+            if !st.frozen {
+                st.opening_starts.remove(&id);
+            }
+        }
+        let (entry, lost, leave_res) = match started {
             Ok(v) => v,
             Err(e) => return err(e, 1),
         };
@@ -2876,7 +2906,7 @@ impl Service {
         // (The screen before the processes and the conversation file: the
         // missed shell's fix, d796809c2.)
         let looked = self.look(&entry, false).await;
-        let inspected = self.inspect(std::slice::from_ref(&entry)).await;
+        let inspected = self.inspect_status(&entry).await;
         let info = inspected.get(&entry.id);
         let entry = self.entry(&entry.id).unwrap_or(entry);
         let (cls, screen) = (looked.cls, looked.screen);
@@ -3584,13 +3614,6 @@ impl Service {
                             let seq = st.log.push_beside(event.clone());
                             event.seq = seq;
                             st.reg.event_seq = seq;
-                            if let Ok(mut line) = serde_json::to_string(&event) {
-                                use std::io::Write as _;
-                                line.push('\n');
-                                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.paths.events) {
-                                    let _ = f.write_all(line.as_bytes());
-                                }
-                            }
                             let pair = (me.id.clone(), agent.id.clone());
                             let prev = st.minding_seen.insert(pair.clone(), seq);
                             let mut clears = None;
@@ -4581,13 +4604,6 @@ impl Service {
                                                     live.latest_event = Some(stored.clone());
                                                     live.latest_event_gen = live.event_gen;
                                                 }
-                                                if let Ok(mut line) = serde_json::to_string(&stored) {
-                                                    use std::io::Write as _;
-                                                    line.push('\n');
-                                                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.paths.events) {
-                                                        let _ = f.write_all(line.as_bytes());
-                                                    }
-                                                }
                                             }
                                             ev.seq = committed_seq.max(st.log.latest_seq());
                                             if let Some(prev) = super::service::record_watcher_seen_locked(&mut st, wk.clone(), entry.id.clone(), committed_seq) {
@@ -4607,6 +4623,7 @@ impl Service {
                                         }
                                     };
                                     if pushed_new {
+                                        self.saved();
                                         self.changed.notify_waiters();
                                     }
                                     if earlier_sibling {
@@ -4905,7 +4922,7 @@ impl Service {
             // Unrecognised `Activity::Blocked` dialog ("needs input (unrecognised dialog)")
             // or incomplete approval fragment is NEVER answered with `send`: escalate to the parent!
             if before.cls.state == SubagentLiveState::WaitingQuestion && !before.cls.recognized_question {
-                return err(format!("`{}` has an unrecognised dialog active: escalate it to the parent, never answer with `send`", entry.name.as_deref().unwrap_or(&entry.id)), 69);
+                return err(format!("`{}` has an unrecognized dialog active: escalate it to the parent, never answer with `send`", entry.name.as_deref().unwrap_or(&entry.id)), 69);
             }
             // Also reconcile transcript-only questions (`transcript_state == "waiting"`
             // while raw screen looks `Idle`/`Working`) so they go through the same
@@ -4922,7 +4939,7 @@ impl Service {
             };
             if eff_state == SubagentLiveState::WaitingQuestion {
                 if !before.cls.recognized_question && !spec.raw_keys.is_empty() {
-                    return err("a minder may only send chooser keys while a recognised screen question is active".into(), 69);
+                    return err("a minder may only send chooser keys while a recognized screen question is active".into(), 69);
                 }
                 // Non-approval question (screen-recognized or transcript-only):
                 // bound to the exact question and current rules generation (Astra R3 #2, Neon R3 #5).
@@ -4964,7 +4981,7 @@ impl Service {
                 // Outside a recognised non-approval question (at rest or working):
                 // never allow navigation/chooser `--key` flags (even alongside text!).
                 if !spec.raw_keys.is_empty() {
-                    return err("a minder may only send chooser keys while a recognised non-approval question is active; send text with `--enter` to steer at rest".into(), 69);
+                    return err("a minder may only send chooser keys while a recognized non-approval question is active; send text with `--enter` to steer at rest".into(), 69);
                 }
                 let st = self.lock();
                 if !Self::minder_owns(&st, me, &entry.id) {

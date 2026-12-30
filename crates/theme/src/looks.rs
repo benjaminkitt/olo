@@ -76,10 +76,10 @@ pub struct IconSet {
 /// Every icon set, in the order Customize shows them.
 pub const ICON_SETS: &[IconSet] = &[
     IconSet { id: CLASSIC, name: "Classic", about: "After BeOS: glossy, bright and friendly." },
-    IconSet { id: "platinum", name: "Platinum", about: "After Mac OS 9: black outlines, lilac greys." },
-    IconSet { id: "beos", name: "BeOS", about: "As BeOS R5 drew its icons: flat faces in its 8-bit colours, black outlines." },
-    IconSet { id: "amiga", name: "AmigaOS", about: "As Workbench drew its icons: flat faces in a screen's sixteen pens, black outlines." },
-    IconSet { id: "aqua", name: "Aqua", about: "After Mac OS X's Aqua: shinier and bluer, with soft outlines." },
+    IconSet { id: "platinum", name: "Platinum", about: "After Mac OS 9: black outlines, lilac grays." },
+    IconSet { id: "beos", name: "BeOS", about: "As BeOS R5 drew its icons: flat faces in its 8-bit colors, black outlines." },
+    IconSet { id: "amiga", name: "AmigaOS", about: "As Workbench drew its icons: flat faces in a screen’s sixteen pens, black outlines." },
+    IconSet { id: "aqua", name: "Aqua", about: "After Mac OS X’s Aqua: shinier and bluer, with soft outlines." },
     IconSet { id: "flat", name: "Flat", about: "Modern and flat: each thing seen straight on, in plain faces, no outlines." },
 ];
 
@@ -186,7 +186,7 @@ pub const THEMES: &[Theme] = &[
     Theme {
         id: CLASSIC,
         name: "Classic",
-        about: "After BeOS: glossy, bright and friendly. Sky grey by day and ocean blue by night.",
+        about: "After BeOS: glossy, bright and friendly. Sky gray by day and ocean blue by night.",
         icons: CLASSIC,
         // (Olo's own dunes: Ben, 2026-11-16, "make the default
         // wallpaper for the olo classic theme the dunes one". It was
@@ -228,7 +228,7 @@ pub const THEMES: &[Theme] = &[
     Theme {
         id: "platinum",
         name: "Platinum",
-        about: "After Mac OS 9: platinum grey, a lavender tab and lilac-blue, friendly outlines.",
+        about: "After Mac OS 9: platinum gray, a lavender tab and lilac-blue, friendly outlines.",
         icons: "platinum",
         wallpaper: "quantum-foam",
         colors: Colors::Own(&Pair {
@@ -267,7 +267,7 @@ pub const THEMES: &[Theme] = &[
     Theme {
         id: "beos",
         name: "BeOS",
-        about: "BeOS R5 as it shipped: grey panels, the yellow tab and icons in its 8-bit colours; and a dark version.",
+        about: "BeOS R5 as it shipped: gray panels, the yellow tab and icons in its 8-bit colors; and a dark version.",
         icons: "beos",
         // (Be's desktop was one blue, 51 102 152: Olo's own Be Blue.)
         wallpaper: "be-blue",
@@ -276,7 +276,7 @@ pub const THEMES: &[Theme] = &[
     Theme {
         id: "amiga",
         name: "AmigaOS",
-        about: "After Workbench 3: its grey, black, white and blue, flat and square, and icons in a screen's sixteen pens.",
+        about: "After Workbench 3: its gray, black, white and blue, flat and square, and icons in a screen's sixteen pens.",
         icons: "amiga",
         // (The Boing ball on Workbench's own blue.)
         wallpaper: "amiga-boing-blue",
@@ -753,6 +753,11 @@ fn one_customized(t: &Theme, custom: &Custom, mode: ThemeMode) -> Palette {
     let was = build(&base, mode, seed_terminal(&base, mode, "", ""));
     let now = build(&mine, mode, seed_terminal(&mine, mode, "", ""));
     let mut p = merge(p, &was, &now);
+    // A custom dark look can have dark ink on a pale list. Mixing the
+    // ink with white can then hide a selected row's text.
+    if mode == ThemeMode::Dark && crate::contrast(p.list_selected_item_text, p.list_selected_background) < 4.5 {
+        p.list_selected_item_text = readable(p.list_item_text, p.list_selected_background, 4.5);
+    }
     // The terminal reads on its ground, whatever that is now.
     let bg = p.terminal.background;
     let grounds = if mode == ThemeMode::Light { [7, 15] } else { [0, 8] };

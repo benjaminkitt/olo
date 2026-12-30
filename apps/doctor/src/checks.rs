@@ -106,7 +106,7 @@ fn foreign_program(program: &str) -> Option<&'static str> {
         "gsd-media-keys" => en!("GNOME's media keys daemon ({})"),
         "gsd-power" => en!("GNOME's power daemon ({})"),
         "gsd-xsettings" => en!("GNOME's XSettings daemon ({})"),
-        "gsd-color" => en!("GNOME's colour daemon ({})"),
+        "gsd-color" => en!("GNOME's color daemon ({})"),
         _ => return None,
     })
 }
@@ -294,18 +294,18 @@ impl Detail {
             Gigabytes(n) => {
                 let g = *n as f64 / 1e9;
                 let places = usize::from(g < 10.0);
-                let figure = if window { olo_kit::style::fixed(g, places) } else { format!("{g:.places$}") };
-                format!("{figure} GB")
+                if window { olo_kit::files::SizeUnit::Gigabyte.format(g, places) } else { format!("{g:.places$} GB") }
             }
             Swap(n) if window => {
+                use olo_kit::files::SizeUnit;
                 let b = *n as f64;
                 let (scale, places, unit) = match n {
                     0..1000 => return olo_kit::files::byte_count(*n).replace(' ', "\u{a0}"),
-                    1000..1_000_000 => (1e3, 0, "KB"),
-                    1_000_000..1_000_000_000 => (1e6, 1, "MB"),
-                    _ => (1e9, 2, "GB"),
+                    1000..1_000_000 => (1e3, 0, SizeUnit::Kilobyte),
+                    1_000_000..1_000_000_000 => (1e6, 1, SizeUnit::Megabyte),
+                    _ => (1e9, 2, SizeUnit::Gigabyte),
                 };
-                format!("{}\u{a0}{unit}", olo_kit::style::fixed(b / scale, places))
+                unit.format(b / scale, places).replace(' ', "\u{a0}")
             }
             Swap(n) => olo_system::dnf::size_words(*n).replace(' ', "\u{a0}"),
             Menu(path) if window => words::menu_path(path),
@@ -2348,13 +2348,28 @@ fn rtkit(roots: &Roots, r: &mut Report) {
         // (Not answering, busy: nothing said this look; it said "systemd
         // couldn't be asked" and was gone at the next.)
         Err(e) => tracing::info!("doctor: systemd didn't say how rtkit is: {e}"),
-        Ok(s) if !s.loaded => r.findings.push(Finding {
-            id: "rtkit".into(),
-            severity: Severity::Advice,
-            title: en!("rtkit isn't installed").into(),
-            detail: en!("The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority.").into(),
-            fix: None,
-        }),
+        Ok(s) if !s.loaded => {
+            // Arch's resolver counts an installed provider as installed.
+            let available =
+                crate::distro::of(&roots.fs) == crate::distro::System::Arch && (roots.packages)(&["rtkit"]).is_some_and(|found| found.iter().any(|(name, installed)| name == "rtkit" && !installed));
+            let detail = if available {
+                en!("Olo Doctor installs and starts rtkit so app_server, the session and Deskbar can run at higher priority.")
+            } else {
+                en!(
+                    "The Performance supervisor raises app_server, the session and Deskbar above other programs through rtkit (the package is rtkit on Fedora, rtkit on Debian and Ubuntu). Without it they run at the normal priority."
+                )
+            };
+            let fix = available.then(|| Fix {
+                label: en!("Install the Service").into(),
+                root: true,
+                steps: vec![
+                    Step::InstallPackages { names: vec!["rtkit".into()] },
+                    Step::Unit { name: unit.into(), action: UnitAction::Reload },
+                    Step::Unit { name: unit.into(), action: UnitAction::Start },
+                ],
+            });
+            r.findings.push(Finding { id: "rtkit".into(), severity: Severity::Advice, title: en!("rtkit isn't installed").into(), detail: detail.into(), fix });
+        }
         Ok(s) if !s.active => {
             let mut steps = vec![Step::Unit { name: unit.into(), action: UnitAction::Start }];
             if !s.enabled {
@@ -3064,7 +3079,7 @@ fn inotify_said(now: &[(&'static str, u64, u64)], used: u64, steps: Vec<Step>, o
         Some((_, limit)) => (
             Severity::Advice,
             Phrase(en!("Only {} files may be open at once on this computer"), vec![Number(limit)]),
-            Phrase(en!("Every program's open files count towards this computer's {}. With none left, no program can open a file."), vec![Number(limit)]),
+            Phrase(en!("Every program's open files count toward this computer's {}. With none left, no program can open a file."), vec![Number(limit)]),
         ),
         None => (
             Severity::Advice,
@@ -3893,7 +3908,7 @@ fn session_groups(roots: &Roots, r: &mut Report) {
         });
         return;
     }
-    let detail = r.describe("session-groups", Phrase(en!("Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterwards: log out and in again, or restart."), vec![Menu(&["Preferences", "Performance"]), Phrase(en!("Background programs give up their memory first"), vec![])]));
+    let detail = r.describe("session-groups", Phrase(en!("Olo's login screen can divide your session in two, the desktop and background work, so that background programs run when the desktop leaves the processors idle and are the first to give up memory when it runs short ({}, {}). systemd leaves such a division alone only where a setting for login sessions says so. This writes that setting. It applies to sessions started afterward: log out and in again, or restart."), vec![Menu(&["Preferences", "Performance"]), Phrase(en!("Background programs give up their memory first"), vec![])]));
     r.findings.push(Finding {
         id: "session-groups".into(),
         severity: Severity::Advice,
@@ -4532,9 +4547,15 @@ fn gpu_driver(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Report) {
             }
             Some((_, false)) => {
                 let install = match (arch, secure_boot) {
-                    (true, true) => en!("The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot)."),
-                    (true, false) => en!("The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done."),
-                    (false, true) => en!("The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enrol its signing key when the computer asks (Secure Boot)."),
+                    (true, true) => en!(
+                        "The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot)."
+                    ),
+                    (true, false) => {
+                        en!("The fix installs NVIDIA's driver ({}, from the system's repositories, with the kernel's headers to build it), built for this kernel; restart when it's done.")
+                    }
+                    (false, true) => en!(
+                        "The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done, and enroll its signing key when the computer asks (Secure Boot)."
+                    ),
                     (false, false) => en!("The fix installs NVIDIA's driver ({}, from the system's NVIDIA repository), built for this kernel; restart when it's done."),
                 };
                 parts.push(Phrase(install, vec![Data(driver.clone())]));
@@ -5482,7 +5503,7 @@ fn intel_video(roots: &Roots, pcis: &[Pci], r: &mut Report) {
             severity: Severity::Advice,
             title: en!("Intel graphics can't decode videos").into(),
             detail: en!(
-                "Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterwards decode on the Intel GPU, with a quarter of a core.",
+                "Intel's video driver ({}) isn't installed, so videos are decoded by the processor (a whole core for 4K at 60 frames a second) or by waking the NVIDIA card. The fix installs it from the system's repositories, and videos opened afterward decode on the Intel GPU, with a quarter of a core.",
                 INTEL_MEDIA,
             ),
             fix: Some(Fix { label: en!("Install the Video Driver").into(), root: true, steps: vec![Step::InstallPackages { names: vec![INTEL_MEDIA.into()] }] }),
@@ -5533,8 +5554,8 @@ pub(crate) fn fedora_video(r: &mut Report, install: Option<(bool, Vec<Step>)>) {
     );
     let how = match install {
         None => en!("Add RPM Fusion's free and nonfree repositories and install {}, as rpmfusion.org says."),
-        Some((true, _)) => en!("The fix installs it ({}, from RPM Fusion); videos opened afterwards use it."),
-        Some((false, _)) => en!("The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterwards use it."),
+        Some((true, _)) => en!("The fix installs it ({}, from RPM Fusion); videos opened afterward use it."),
+        Some((false, _)) => en!("The fix adds RPM Fusion's repositories (their release packages, as rpmfusion.org says to) and installs it ({}); videos opened afterward use it."),
     };
     let detail = r.describe("video:intel", List(Join::Sentences, vec![Phrase(what, vec![]), Phrase(how, vec![Data(INTEL_MEDIA.into())])]));
     let fix = install.map(|(_, steps)| Fix { label: en!("Install the Full Video Driver").into(), root: true, steps });
@@ -6104,7 +6125,7 @@ fn panel_hdr(roots: &Roots, r: &mut Report) {
     if started_with {
         r.fine.push(Fine {
             title: "The built-in display's HDR is the kernel's to switch".into(),
-            detail: format!("Started with {arg}: Preferences ▸ Display ▸ Colour offers HDR, up to {peak:.0} cd/m²."),
+            detail: format!("Started with {arg}: Preferences ▸ Display ▸ Color offers HDR, up to {peak:.0} cd/m²."),
         });
         return;
     }
@@ -6187,7 +6208,7 @@ fn thunderbolt_usb2(roots: &Roots, pcis: &[Pci], r: &mut Report) {
     let power = |value: &str| -> Vec<Step> {
         std::iter::once(sys.join("power/control")).chain(hubs.iter().map(|h| sys.join(h).join("power/control"))).map(|path| Step::WriteSysfs { path, value: value.into() }).collect()
     };
-    if rule && xhci.power_control.as_deref() == Some("on") {
+    if rule && xhci.power_control.as_deref() == Some("on") && hubs.iter().all(|hub| read(&xhci.dir.join(hub).join("power/control")).as_deref() == Some("on")) {
         let title = "The Thunderbolt 5 ports' USB is kept awake";
         r.fine.push(Fine {
             title: title.into(),
@@ -6317,8 +6338,9 @@ pub(crate) fn sound_finding(r: &mut Report, mut parts: Vec<&str>, waiting: Vec<S
 /// (A marker older than the process is another's, left by one that
 /// ended before it could take it away, whose pid this one has again.)
 fn finishing(roots: &Roots, pid: i32) -> bool {
-    let Ok(marked) = std::fs::metadata(roots.temp.runtime.join("olo-upgrade-waits").join(pid.to_string())) else { return false };
-    let marked_ago = marked.modified().ok().and_then(|t| t.elapsed().ok()).map_or(0.0, |d| d.as_secs_f64());
+    let path = roots.temp.runtime.join("olo-upgrade-waits").join(pid.to_string());
+    let Ok(Some(marked)) = olo_kit_base::restore::UpgradeMarker::modified(&path) else { return false };
+    let marked_ago = marked.elapsed().map_or(0.0, |d| d.as_secs_f64());
     age(&roots.fs, pid).is_none_or(|running| marked_ago <= running + 1.0)
 }
 
@@ -7190,7 +7212,7 @@ mod tests {
             [
                 "Installing kernel-devel-matched, gcc, make",
                 "Installing /usr/local/libexec/olo/olo-ec-storm",
-                "Labelling /usr/local/libexec/olo/olo-ec-storm for SELinux",
+                "Labeling /usr/local/libexec/olo/olo-ec-storm for SELinux",
                 "Writing /etc/systemd/system/olo-ec-storm.service",
                 "Reloading systemd for olo-ec-storm.service",
                 "Enabling olo-ec-storm.service",
@@ -7931,6 +7953,11 @@ mod tests {
         let r = look(&roots);
         let f = r.find("swap-size").unwrap();
         assert!(crate::app::shown(&r, "de").contains("8,59 GB"));
+        for (language, capacity, cost) in [("fr", "8,59\u{a0}Go", "230,4\u{a0}Mo"), ("ru", "8,59\u{a0}ГБ", "230,4\u{a0}МБ")] {
+            let shown = crate::app::shown(&r, language);
+            assert!(shown.contains(capacity) && shown.contains(cost), "{shown}");
+        }
+        olo_kit::words::set("de");
         assert_eq!((f.severity, f.title.as_str()), (Severity::Suggestion, "More swap, for what should be swapped"));
         assert!(f.detail.starts_with("Swap is 8.59\u{a0}GB in compressed memory, and the computer has 66.83\u{a0}GB of memory."), "{}", f.detail);
         assert!(f.detail.contains("Empty, it takes about 230.4\u{a0}MB for the kernel's own tables"), "{}", f.detail);
@@ -8208,6 +8235,31 @@ mod tests {
         });
     }
 
+    #[test]
+    fn arch_offers_rtkit_only_when_the_package_is_available_and_missing() {
+        let (fs, mut roots) = machine("arch-rtkit");
+        std::fs::create_dir_all(fs.join("etc")).unwrap();
+        std::fs::write(fs.join("etc/os-release"), "ID=cachyos\nID_LIKE=arch\n").unwrap();
+        roots.units = Box::new(|_| Ok(UnitState::default()));
+        assert!(scan(&roots).find("rtkit").unwrap().fix.is_none());
+        for installed in [true, false] {
+            roots.packages = Box::new(move |names| Some(names.iter().filter(|n| **n == "rtkit").map(|n| (n.to_string(), installed)).collect()));
+            let mut report = scan(&roots);
+            fixes_this_system_makes(&mut report, &fs);
+            let fix = report.action("rtkit");
+            if installed {
+                assert!(fix.is_none());
+            } else {
+                let fix = fix.expect("the repository has rtkit");
+                assert!(fix.root);
+                let unit = |action| Step::Unit { name: "rtkit-daemon.service".into(), action };
+                assert_eq!(fix.steps, [Step::InstallPackages { names: vec!["rtkit".into()] }, unit(UnitAction::Reload), unit(UnitAction::Start)]);
+            }
+        }
+        std::fs::write(fs.join("etc/os-release"), "ID=debian\n").unwrap();
+        assert!(scan(&roots).action("rtkit").is_none());
+    }
+
     /// What Olo needs to run, missing: said with the packages, the fix
     /// installs them; nothing said where Olo isn't installed or
     /// PackageKit doesn't answer.
@@ -8411,6 +8463,11 @@ mod tests {
         w("proc/951/environ", "OLO_POOL_PORT=27891\0");
         assert!(scan(&roots).find("token-pool:no-gateway").is_none());
         std::fs::remove_file(fs.join("proc/951/environ")).unwrap();
+        // A link under the service's PID does not mean an upgrade waits.
+        w("run/user/1000/other", "");
+        link("../other", "run/user/1000/olo-upgrade-waits/951");
+        assert!(scan(&roots).find("token-pool:no-gateway").is_some(), "a linked marker hid the missing gateway");
+        std::fs::remove_file(fs.join("run/user/1000/olo-upgrade-waits/951")).unwrap();
         // A marker older than the process (another's, its pid again)
         // doesn't make it one finishing.
         w("run/user/1000/olo-upgrade-waits/951", "");
@@ -8756,8 +8813,15 @@ mod tests {
         let r = scan(&roots);
         let f = r.find("usb2:thunderbolt5:0000:a9:00.0").expect("awake only until the next start");
         assert!(matches!(&f.fix.as_ref().unwrap().steps[0], Step::WriteFile { content, .. } if content == THUNDERBOLT_USB_RULE));
-        // With the rule: as it should be, and a way back.
+        // An installed rule doesn't prove that both root hubs stayed awake.
         w("etc/udev/rules.d/75-olo-thunderbolt-usb.rules", THUNDERBOLT_USB_RULE);
+        w(&format!("{dev}/usb5/power/control"), "auto\n");
+        w(&format!("{dev}/usb6/power/control"), "on\n");
+        let r = scan(&roots);
+        let f = r.find("usb2:thunderbolt5:0000:a9:00.0").expect("the USB 2 root hub can still sleep");
+        assert!(f.fix.as_ref().unwrap().steps.iter().any(|s| matches!(s, Step::WriteSysfs { path, value } if path.ends_with("usb5/power/control") && value == "on")));
+        assert!(!r.fine.iter().any(|f| f.title == "The Thunderbolt 5 ports' USB is kept awake"));
+        w(&format!("{dev}/usb5/power/control"), "on\n");
         let r = scan(&roots);
         assert!(r.find("usb2:thunderbolt5:0000:a9:00.0").is_none());
         assert!(r.fine.iter().any(|f| f.title == "The Thunderbolt 5 ports' USB is kept awake"));
@@ -10137,7 +10201,7 @@ WantedBy=multi-user.target
         let said = |roots: &Roots| scan(roots).find("tcp-bbr3").map(|f| f.fix.as_ref().unwrap().steps.iter().map(Step::describe).collect::<Vec<_>>());
         let install = [
             "Installing /usr/local/libexec/olo/olo-bbr3",
-            "Labelling /usr/local/libexec/olo/olo-bbr3 for SELinux",
+            "Labeling /usr/local/libexec/olo/olo-bbr3 for SELinux",
             "Writing /etc/systemd/system/olo-bbr3.service",
             "Reloading systemd for olo-bbr3.service",
             "Enabling olo-bbr3.service",
@@ -10198,7 +10262,7 @@ WantedBy=multi-user.target
             f.fix.as_ref().unwrap().steps.iter().map(Step::describe).collect::<Vec<_>>(),
             [
                 "Installing /usr/local/libexec/olo/olo-bbr3",
-                "Labelling /usr/local/libexec/olo/olo-bbr3 for SELinux",
+                "Labeling /usr/local/libexec/olo/olo-bbr3 for SELinux",
                 "Reloading systemd for olo-bbr3.service",
                 "Enabling olo-bbr3.service",
                 "Restarting olo-bbr3.service"
@@ -10293,7 +10357,7 @@ WantedBy=multi-user.target
         let said = |roots: &Roots| look(roots, true).find("graphics-pages").map(|f| f.fix.as_ref().unwrap().steps.iter().map(Step::describe).collect::<Vec<_>>());
         let install = [
             "Installing /usr/local/libexec/olo/olo-gpu-pages",
-            "Labelling /usr/local/libexec/olo/olo-gpu-pages for SELinux",
+            "Labeling /usr/local/libexec/olo/olo-gpu-pages for SELinux",
             "Writing /etc/systemd/system/olo-gpu-pages.service",
             "Reloading systemd for olo-gpu-pages.service",
             "Enabling olo-gpu-pages.service",
@@ -10420,7 +10484,7 @@ WantedBy=multi-user.target
         let said = |roots: &Roots| scan(roots).find("graphics-swap").map(|f| f.fix.as_ref().unwrap().steps.iter().map(Step::describe).collect::<Vec<_>>());
         let install = [
             "Installing /usr/local/libexec/olo/olo-gpu-memory",
-            "Labelling /usr/local/libexec/olo/olo-gpu-memory for SELinux",
+            "Labeling /usr/local/libexec/olo/olo-gpu-memory for SELinux",
             "Writing /etc/systemd/system/olo-gpu-memory.service",
             "Reloading systemd for olo-gpu-memory.service",
             "Enabling olo-gpu-memory.service",

@@ -552,6 +552,64 @@ fn new_windows_open_where_the_setting_says() {
 }
 
 #[test]
+#[ignore = "live: a fixed Wayland panel and a panel that resizes only across"]
+fn place_moves_a_fixed_panel_and_respects_each_size_limit() {
+    const ID: &str = "olo.test.nwp.fixed";
+    let server = Server::start("2560x1600");
+    let mut app = App::connect(&server, "fixed");
+    let n = app.begin(ID, (300, 200), None, None);
+    let top = app.windows[n].toplevel.clone();
+    top.set_min_size(300, 200);
+    top.set_max_size(300, 200);
+    app.draw(n, (300, 200));
+    let first = server.frame(ID);
+    let id = server.id(ID);
+    let place = |frame| assert!(matches!(server.request(&Request::Place { id, frame }), Reply::Ok));
+    let big = Frame { x: 39, y: 41, width: 1010, height: 741 };
+    app.client.sizes.clear();
+    place(big);
+    app.sync();
+    // Like a fixed Preferences panel, acknowledge without drawing when
+    // the content hasn't changed. No later commit will finish the move.
+    if let Some((_, serial)) = app.client.configures.pop() {
+        app.windows[n].xdg.ack_configure(serial);
+        app.sync();
+    }
+    let Reply::Windows { windows } = server.request(&Request::ListWindows) else { panic!("no windows") };
+    let panel = windows.iter().find(|w| w.id == id).unwrap();
+    assert_eq!(panel.frame, Some(Frame { x: big.x, y: big.y, ..first }));
+    assert!(!panel.settling, "the panel cannot draw the requested size: {:?}", app.client.sizes);
+
+    // The panel can now change width within a range, still at its own height.
+    top.set_max_size(420, 200);
+    app.draw(n, (300, 200));
+    for (asked, width) in [(big, 420), (Frame { width: 1, height: 1, ..big }, 300)] {
+        app.client.sizes.clear();
+        place(asked);
+        app.sync();
+        assert_eq!(app.client.sizes, [(top.id(), width, 200)]);
+        let (_, serial) = app.client.configures.pop().unwrap();
+        app.windows[n].xdg.ack_configure(serial);
+        app.draw(n, (width, 200));
+        assert_eq!(server.frame(ID).width, first.width + width - 300);
+    }
+
+    // The old size still shows while the panel prepares a wider buffer.
+    // Placing it back at the old size must cancel that pending resize.
+    app.client.sizes.clear();
+    place(big);
+    app.sync();
+    let (_, serial) = app.client.configures.pop().unwrap();
+    app.windows[n].xdg.ack_configure(serial);
+    app.sync();
+    place(first);
+    app.sync();
+    assert_eq!(app.client.sizes, [(top.id(), 420, 200), (top.id(), 300, 200)]);
+    app.draw(n, (300, 200));
+    assert_eq!(server.frame(ID), first);
+}
+
+#[test]
 #[ignore = "live: a Wayland window that sizes itself between two Place requests"]
 fn a_repeated_place_resizes_a_window_that_grew_on_its_own() {
     const ID: &str = "olo.test.nwp.grows";

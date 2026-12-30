@@ -606,7 +606,7 @@ impl Device {
             70 | 80 | 90 => "Getting an address…",
             100 => "Connected",
             110 => "Disconnecting…",
-            120 => "Couldn't connect",
+            120 => "Couldn’t connect",
             _ => "Unknown",
         }
     }
@@ -614,8 +614,8 @@ impl Device {
     /// Why the last attempt failed, when that is worth saying.
     pub fn failure(&self) -> Option<&'static str> {
         match self.reason {
-            7 | 8 => Some("The password wasn't accepted."),
-            11 | 53 => Some("The network didn't answer."),
+            7 | 8 => Some("The password wasn’t accepted."),
+            11 | 53 => Some("The network didn’t answer."),
             5 | 6 | 17 => Some("No address was given out."),
             _ => None,
         }

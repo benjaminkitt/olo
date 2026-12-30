@@ -69,7 +69,7 @@ def exercise(desk, root, package, pictures, https, gpu, engine):
         desk.key(49)
         desk.wait_title("North ridge")
         desk.wait_page_colour((37, 71, 96), gpu=gpu)
-        print("Browser opened the local page and changed its title and colour on N.")
+        print("Browser opened the local page and changed its title and color on N.")
         if gpu:
             print("Browser presented the page from DMA-BUFs at every scale and after the keypress.")
         if https:

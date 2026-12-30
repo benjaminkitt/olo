@@ -1506,6 +1506,226 @@ fn a_window_let_go_near_the_seam_stays_in_the_tiles_of_that_panel() {
     });
 }
 
+#[test]
+fn arrangement_redo_keeps_the_drop_display_before_the_new_tile_is_drawn() {
+    isolated("input_handler::press_drag_tests::arrangement_redo_keeps_the_drop_display_before_the_new_tile_is_drawn", || {
+        let mut rig = Rig::start();
+        rounds_wait(&mut rig);
+        rig.state.settings.tiling.edge_snap = Some(true);
+        let first = rig.panels[0].clone();
+        let app = Window::framed(&mut rig, 1);
+        let (mut app, window) = placed(&mut rig, app, 1, Frame { x: WIDTH + 60, y: 60, width: 180, height: 180 });
+        let own = frame(&rig, &window);
+        rig.request_ok(Request::SetTilingLayout { layout: TilingLayout::Halves, workspace: None, output: Some(first.name()) });
+        rig.ask(&Request::SetWindowingMode { mode: WindowingMode::AutoTiling, workspace: None, output: Some(first.name()) });
+
+        // At the place it was let go, the wider tile's middle would lie
+        // over the next display. Undo before the app draws that width.
+        let from = middle(&rig, &window);
+        press_with_alt(&mut rig, from);
+        to(&mut rig, from.0 - 10., from.1 + 10.);
+        to(&mut rig, f64::from(WIDTH) - 20., 0.);
+        let snap = rig.state.snap_info();
+        assert_eq!(snap.zone.as_deref(), Some("TopRight"));
+        let outline = snap.outline.unwrap();
+        let tile = Rectangle::new((outline.x, outline.y).into(), (outline.width, outline.height).into());
+        let_go(&mut rig);
+        assert_eq!(rig.state.locked_slot_of(&window), Some(Tile::TopRight));
+        let pending = rig.state.heading_frame(&window);
+        rig.state.undo_window_arrangement();
+        settle(&mut rig, &mut app, &window);
+        assert_eq!(frame(&rig, &window), own);
+        rig.state.redo_window_arrangement();
+        for _ in 0..3 {
+            settle(&mut rig, &mut app, &window);
+        }
+        assert_eq!((rig.state.window_output(&window), frame(&rig, &window), rig.state.locked_slot_of(&window)), (Some(first), tile, Some(Tile::TopRight)), "Undo with {pending:?} pending");
+    });
+}
+
+#[test]
+fn arrangement_escape_restores_zoom_after_a_move() {
+    use crate::shell::tiling::Axis;
+    use crate::state::AnvilState;
+    isolated("input_handler::press_drag_tests::arrangement_escape_restores_zoom_after_a_move", || {
+        for axis in [None, Some(Axis::Vertical), Some(Axis::Horizontal)] {
+            let mut rig = Rig::start();
+            let (mut app, window) = framed_at(&mut rig, Frame { x: 80, y: 60, width: 300, height: 200 });
+            match axis {
+                Some(axis) => rig.state.toggle_zoom_along(&window, axis),
+                None => rig.state.zoom_to_part(&window, 0.75, None),
+            }
+            settle(&mut rig, &mut app, &window);
+            let before = frame(&rig, &window);
+            let from = middle(&rig, &window);
+            press_with_alt(&mut rig, from);
+            to(&mut rig, from.0 + 70., from.1 + 30.);
+            assert_eq!(rig.state.snap_info().window, Some(window.id()));
+            input(&mut rig, Input::Key { key: ESC, pressed: true });
+            input(&mut rig, Input::Key { key: ESC, pressed: false });
+            let_go(&mut rig);
+            settle(&mut rig, &mut app, &window);
+            assert_eq!(frame(&rig, &window), before);
+            assert_eq!((AnvilState::<TestBackend>::zoomed_axis(&window), AnvilState::<TestBackend>::part_zoomed(&window)), (axis, axis.is_none().then_some(0.75)));
+        }
+    });
+}
+
+#[test]
+fn arrangement_undo_restores_zoom_after_locking_on_the_next_display() {
+    use crate::shell::tiling::Axis;
+    use crate::state::AnvilState;
+    isolated("input_handler::press_drag_tests::arrangement_undo_restores_zoom_after_locking_on_the_next_display", || {
+        let mut failures = Vec::new();
+        for (axis, drawn) in [None, Some(Axis::Vertical), Some(Axis::Horizontal)].into_iter().flat_map(|axis| [(axis, true), (axis, false)]) {
+            let mut rig = Rig::start();
+            let first = rig.panels[0].clone();
+            rig.ask(&Request::SetWindowingMode { mode: WindowingMode::Standard, workspace: None, output: Some(first.name()) });
+            rounds_wait(&mut rig);
+            rig.state.settings.tiling.edge_snap = Some(true);
+            let own = Frame { x: WIDTH + 20, y: 60, width: 300, height: 200 };
+            let app = Window::framed(&mut rig, 1);
+            let (mut app, window) = placed(&mut rig, app, 1, own);
+            rig.request_ok(Request::SetTilingLayout { layout: TilingLayout::Halves, workspace: None, output: Some(first.name()) });
+            rig.ask(&Request::SetWindowingMode { mode: WindowingMode::AutoTiling, workspace: None, output: Some(first.name()) });
+            match axis {
+                Some(axis) => rig.state.toggle_zoom_along(&window, axis),
+                None => rig.state.zoom_to_part(&window, 0.75, None),
+            }
+            settle(&mut rig, &mut app, &window);
+            let zoom = |rig: &Rig| (frame(rig, &window), AnvilState::<TestBackend>::zoomed_axis(&window), AnvilState::<TestBackend>::part_zoomed(&window));
+            let before = zoom(&rig);
+            assert_eq!((before.1, before.2), (axis, axis.is_none().then_some(0.75)));
+            let from = (f64::from(before.0.loc.x + 30), f64::from(before.0.loc.y + before.0.size.h / 2));
+            press_with_alt(&mut rig, from);
+            to(&mut rig, from.0 + 10., from.1 + 10.);
+            to(&mut rig, f64::from(WIDTH) - 20., 0.);
+            assert_eq!(rig.state.snap_info().zone.as_deref(), Some("TopRight"));
+            let_go(&mut rig);
+            if drawn {
+                for _ in 0..3 {
+                    settle(&mut rig, &mut app, &window);
+                }
+                assert_eq!(rig.state.locked_slot_of(&window), Some(Tile::TopRight), "{axis:?} at {:?} after the drop, {:?}", frame(&rig, &window), rig.state.arrangement_names());
+            }
+            rig.state.undo_window_arrangement();
+            for _ in 0..3 {
+                settle(&mut rig, &mut app, &window);
+            }
+            let back = zoom(&rig);
+            let badge = window.decoration().locked;
+            rig.state.redo_window_arrangement();
+            for _ in 0..3 {
+                settle(&mut rig, &mut app, &window);
+            }
+            let redo = (rig.state.window_output(&window), rig.state.locked_slot_of(&window));
+            if before != back || badge || redo != (Some(first.clone()), Some(Tile::TopRight)) {
+                failures.push((axis, drawn, before, back, badge, redo.0.map(|o| o.name()), redo.1));
+            }
+        }
+        assert!(failures.is_empty(), "zoom before and after Undo, lock badge, then Redo display and slot: {failures:?}");
+    });
+}
+
+#[test]
+fn arrangement_undo_keeps_the_standard_frame_of_a_minimized_window() {
+    isolated("input_handler::press_drag_tests::arrangement_undo_keeps_the_standard_frame_of_a_minimized_window", || {
+        let mut failures = Vec::new();
+        for minimized_at_start in [false, true] {
+            let mut rig = Rig::start();
+            rounds_wait(&mut rig);
+            let (mut app, window) = framed_at(&mut rig, Frame { x: 80, y: 60, width: 300, height: 200 });
+            let own = frame(&rig, &window);
+            if minimized_at_start {
+                rig.request_ok(Request::Minimize { id: window.id() });
+            }
+            let output = rig.panels[0].name();
+            rig.ask(&Request::SetWindowingMode { mode: WindowingMode::AutoTiling, workspace: None, output: Some(output) });
+            if minimized_at_start {
+                assert!(window.meta().minimized.get());
+                rig.state.restore(&window);
+            }
+            rig.state.auto_tick();
+            for _ in 0..3 {
+                settle(&mut rig, &mut app, &window);
+            }
+            assert!(rig.state.auto_tiled(&window), "window was minimized at start: {minimized_at_start}");
+            let tile = frame(&rig, &window);
+            assert_ne!(tile, own);
+            if !minimized_at_start {
+                rig.request_ok(Request::Minimize { id: window.id() });
+            }
+            rig.state.undo_window_arrangement();
+            if !minimized_at_start {
+                assert!(window.meta().minimized.get(), "Undo brought a minimized window back");
+                rig.state.restore(&window);
+            }
+            for _ in 0..3 {
+                settle(&mut rig, &mut app, &window);
+            }
+            let back = frame(&rig, &window);
+            if own != back {
+                failures.push((minimized_at_start, own, tile, back));
+            }
+        }
+        assert!(failures.is_empty(), "minimized when Auto began or ended, own frame, tile and restored frame: {failures:?}");
+    });
+}
+
+#[test]
+fn arrangement_guide_does_not_swap_with_a_window_minimized_while_dragging() {
+    isolated("input_handler::press_drag_tests::arrangement_guide_does_not_swap_with_a_window_minimized_while_dragging", || {
+        for restored in [true, false] {
+            let mut rig = Rig::start();
+            let (mut app, held) = framed_at(&mut rig, Frame { x: 20, y: 60, width: 220, height: 160 });
+            let neighbor = Window::framed(&mut rig, 2);
+            let (_neighbor, target) = placed(&mut rig, neighbor, 2, Frame { x: 340, y: 150, width: 260, height: 200 });
+            let theirs = frame(&rig, &target);
+            let from = middle(&rig, &held);
+            press_with_alt(&mut rig, from);
+            to(&mut rig, from.0 + 20., from.1 + 20.);
+            input(&mut rig, Input::Key { key: ALT, pressed: false });
+            let letter = letter_for(&rig, &format!("Window {}", target.id()));
+            rig.request_ok(Request::Minimize { id: target.id() });
+            if restored {
+                rig.state.restore(&target);
+            }
+            input(&mut rig, Input::Key { key: letter, pressed: true });
+            input(&mut rig, Input::Key { key: letter, pressed: false });
+            button(&mut rig, BTN_LEFT, false);
+            settle(&mut rig, &mut app, &held);
+            assert_eq!(target.meta().minimized.get(), !restored);
+            assert_eq!(frame(&rig, &held) == theirs, restored, "the guide can swap with the target only after it returns");
+        }
+    });
+}
+
+#[test]
+fn arrangement_guide_excludes_columns_clipped_to_the_other_display() {
+    isolated("input_handler::press_drag_tests::arrangement_guide_excludes_columns_clipped_to_the_other_display", || {
+        let mut rig = Rig::start();
+        let other = rig.panels[1].clone();
+        let app = Window::framed(&mut rig, 1);
+        let (mut app, held) = placed(&mut rig, app, 1, Frame { x: WIDTH + 60, y: 80, width: 240, height: 200 });
+        let mut columns = auto_tiles(&mut rig, 4);
+        let first = rig.panels[0].name();
+        rig.request_ok(Request::SetTilingLayout { layout: TilingLayout::Scrolling, workspace: None, output: Some(first) });
+        all_drawn(&mut rig, &mut columns);
+        let left = columns.iter().min_by_key(|(_, w)| frame(&rig, w).loc.x).unwrap().1.clone();
+        rig.state.focus_window(&left);
+        rig.state.auto_tick();
+        all_drawn(&mut rig, &mut columns);
+        rig.ask(&Request::SetWindowingMode { mode: WindowingMode::AutoTiling, workspace: None, output: Some(other.name()) });
+        settle(&mut rig, &mut app, &held);
+        let area = rig.state.tile_area(&other).unwrap();
+        assert!(columns.iter().any(|(_, w)| frame(&rig, w).overlaps(area) && w.kept_to().is_some_and(|clip| !clip.overlaps(area))), "no hidden column crosses the display seam");
+        rig.request_ok(Request::RunShortcut { id: "show-places".into(), window: Some(held.id()), output: None });
+        let guide = rig.state.snap_info();
+        assert_eq!(guide.output, Some(other.name()));
+        assert!(!guide.pads.iter().any(|pad| pad.place.starts_with("Window ")), "the guide offers a hidden column: {:?}", guide.pads);
+    });
+}
+
 /// Taken again while Escape glides it back to its slot, a tile let go at
 /// the other edge is in that slot, as large, and stays there: its way back
 /// is over.
@@ -1543,6 +1763,54 @@ fn a_tile_taken_as_it_glides_back_stays_in_the_slot_it_is_let_go_at() {
         assert_eq!(Some(Frame { x: at.loc.x, y: at.loc.y, width: at.size.w, height: at.size.h }), snap.outline, "let go: where the outline was");
         assert_eq!(rig.state.locked_slot_of(window), Some(Tile::Left));
         assert!(!app.resizing(&mut rig), "in its slot, it's still told it's being resized");
+    });
+}
+
+#[test]
+fn arrangement_guide_removes_the_padlock_when_a_tile_leaves_its_display() {
+    isolated("input_handler::press_drag_tests::arrangement_guide_removes_the_padlock_when_a_tile_leaves_its_display", || {
+        let mut rig = Rig::start();
+        rig.state.settings.tiling.edge_snap = Some(true);
+        let mut tiles = auto_tiles(&mut rig, 2);
+        let window = tiles[0].1.clone();
+        rig.request_ok(Request::LockSlot { id: window.id(), tile: Some(Tile::Left) });
+        all_drawn(&mut rig, &mut tiles);
+        assert!(window.decoration().locked);
+        let from = middle(&rig, &window);
+        press_with_alt(&mut rig, from);
+        to(&mut rig, from.0 + 20., from.1 + 20.);
+        to(&mut rig, f64::from(2 * WIDTH - 1), f64::from(HEIGHT) / 2.);
+        assert_eq!(rig.state.snap_info().zone.as_deref(), Some("Right"));
+        let_go(&mut rig);
+        all_drawn(&mut rig, &mut tiles);
+        assert!(!rig.state.auto_tiled(&window));
+        assert_eq!(rig.state.locked_slot_of(&window), None);
+        assert!(!window.decoration().locked, "the tab still shows a padlock in Standard mode");
+    });
+}
+
+#[test]
+fn arrangement_guide_clears_tab_join_when_the_display_disappears() {
+    isolated("input_handler::press_drag_tests::arrangement_guide_clears_tab_join_when_the_display_disappears", || {
+        let mut rig = Rig::start();
+        rig.state.settings.tiling.edge_snap = Some(false);
+        let (_under, under) = framed_at(&mut rig, Frame { x: 0, y: 60, width: 300, height: 360 });
+        let app = Window::framed(&mut rig, 2);
+        let (_app, window) = placed(&mut rig, app, 2, Frame { x: 320, y: 100, width: 280, height: 200 });
+        *window.meta().owner.borrow_mut() = under.meta().owner.borrow().clone();
+        let home = frame(&rig, &window);
+        let tab = window.decoration().tab_layout(&window.window_label(), window.content_size());
+        to(&mut rig, f64::from(home.loc.x + tab.x + tab.width / 2), f64::from(home.loc.y + 8));
+        button(&mut rig, BTN_LEFT, true);
+        to(&mut rig, f64::from(home.loc.x + tab.x + tab.width / 2 - 10), f64::from(home.loc.y + 13));
+        rig.step();
+        to(&mut rig, 100., 240.);
+        rig.step();
+        assert!(window.meta().ghost.get(), "the other window should offer to receive the tab");
+        rig.detach("DSI-1");
+        rig.state.snap_tick();
+        assert!(!window.meta().ghost.get(), "the tab still offers to join the window on the missing display");
+        button(&mut rig, BTN_LEFT, false);
     });
 }
 

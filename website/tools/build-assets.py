@@ -67,7 +67,7 @@ def wallpaper(src, name, widths):
     bands back (WebP at 100 and AVIF at 95 both did, measured): so each
     width is resized in floating point and dithered again to 8 bits, each
     pixel rounded up or down by chance in proportion to its fraction (one
-    chance for its three channels: no colour noise), as the restorer does.
+    chance for its three channels: no color noise), as the restorer does.
     Never wider than the source: nothing is enlarged."""
     os.makedirs(os.path.join(OUT, "img"), exist_ok=True)
     im = None
@@ -362,7 +362,7 @@ def wordmark():
     h = cap + gap + sub_cap
     # Everything in glyph space (y up), flipped once; Olo's baseline at y=0,
     # DESKTOP's at -(gap + sub_cap).
-    # The brand's colours (BRAND.md): Charcoal and Desktop Gray on light;
+    # The brand's colors (BRAND.md): Charcoal and Desktop Gray on light;
     # #F4F6FA and #A1A7B3 on dark.
     # The box is the ink's, overshoots and all (it was the cap height to
     # the baseline, and cut the O's and o's rounds flat; Ben, 2026-11-27).
@@ -414,7 +414,7 @@ def fonts():
 # The Looks window's icon well: each of Olo's icon sets
 # (olo_theme::looks::ICON_SETS), these icons, drawn by Olo's own renderer
 # as Olo draws them (crates/xdg/examples/svgicon: hinted for the size, in
-# the set's colours), at 64 points, 1x and 2x, one strip a set.
+# the set's colors), at 64 points, 1x and 2x, one strip a set.
 ICON_SETS = ["classic", "platinum", "beos", "amiga", "aqua", "flat"]
 SET_ICONS = ["folder", "home", "disk", "trash-full", "terminal", "tracker", "styled-edit", "mail",
              "music", "image", "calendar", "calculator", "preferences", "network", "printer", "rex"]
@@ -423,7 +423,7 @@ SET_ICONS = ["folder", "home", "disk", "trash-full", "terminal", "tracker", "sty
 def icon_sets():
     """assets/img/iconset-SET-{1x,2x}.webp. A set's own drawing of an icon
     (data/themes/SET/icons/svg) is drawn as it is; else Classic's, in the
-    set's colours (its recolour.txt), as Olo does. Needs the svgicon
+    set's colors (its recolour.txt), as Olo does. Needs the svgicon
     example built (`jato dev build --cargo-profile -p olo-xdg --example svgicon`; SVGICON=PATH
     for another): skipped without it."""
     import tempfile

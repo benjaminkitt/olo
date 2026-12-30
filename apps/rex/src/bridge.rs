@@ -782,8 +782,11 @@ async fn handle_get_local_file(host_label: &str, policy: &HostBridgePolicy, args
     };
     if meta.is_dir() {
         let mut resp = list_desktop_dir(&path, false, as_json).await;
-        if resp.ok && !as_json {
-            let uri = olo_kit_base::tracker::RexPath::local(&path).to_uri();
+        if resp.ok
+            && !as_json
+            && let Some(local) = olo_kit_base::tracker::RexPath::local(&path)
+        {
+            let uri = local.to_uri();
             let note = format!("\n(Directory on desktop: run `olo get {uri}/<name>` to fetch a file, or `olo ls {uri}` to list.)\n");
             resp.stdout.get_or_insert_default().push_str(&note);
         }
@@ -795,11 +798,14 @@ async fn handle_get_local_file(host_label: &str, policy: &HostBridgePolicy, args
     if meta.len() > FILE_MOST {
         return BridgeResponse::err(format!("olo get: {} is {} bytes (exceeds the {} MiB bridge limit; use `olo sync --to-host` for large files)", path.display(), meta.len(), FILE_MOST >> 20));
     }
+    let Some(abs) = path.to_str() else {
+        return BridgeResponse::err("olo get: the desktop path isn't valid UTF-8");
+    };
     let bytes = match tokio::fs::read(&path).await {
         Ok(b) => b,
         Err(e) => return BridgeResponse::err(format!("olo get: couldn't read {}: {e}", path.display())),
     };
-    let abs = path.to_string_lossy().into_owned();
+    let abs = abs.to_owned();
     let size = bytes.len();
     let stdout = if as_json { format!("{}\n", json!({ "ok": true, "kind": "file", "path": abs, "size": size })) } else { format!("{abs}\n") };
     BridgeResponse { ok: true, stdout: Some(stdout), stderr: None, data: Some(json!({ "kind": "file", "size": size })), carried: vec![Carried { path: abs, to: dest, stdout: false, bytes }] }
@@ -829,31 +835,38 @@ async fn handle_ls_local_dir(host_label: &str, policy: &HostBridgePolicy, args: 
 }
 
 async fn list_desktop_dir(path: &Path, show_all: bool, as_json: bool) -> BridgeResponse {
+    let Some(directory) = olo_kit_base::tracker::RexPath::local(path) else {
+        return BridgeResponse::err("olo ls: this desktop folder cannot be named by a rex://local URI");
+    };
     let mut rd = match tokio::fs::read_dir(path).await {
         Ok(r) => r,
         Err(e) => return BridgeResponse::err(format!("olo ls: {}: {e}", path.display())),
     };
     let mut rows: Vec<(bool, String, u64, String)> = Vec::new();
-    while let Ok(Some(ent)) = rd.next_entry().await {
-        let name = ent.file_name().to_string_lossy().into_owned();
-        if !show_all && name.starts_with('.') {
+    let mut omitted_names = 0;
+    while rows.len() + omitted_names < 500 {
+        let ent = match rd.next_entry().await {
+            Ok(Some(ent)) => ent,
+            Ok(None) => break,
+            Err(e) => return BridgeResponse::err(format!("olo ls: {}: {e}", path.display())),
+        };
+        if !show_all && ent.file_name().as_encoded_bytes().starts_with(b".") {
             continue;
         }
         let full = ent.path();
+        let Some(local) = olo_kit_base::tracker::RexPath::local(&full) else {
+            omitted_names += 1;
+            continue;
+        };
         let meta = tokio::fs::metadata(&full).await.ok();
         let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
         let size = if is_dir { 0 } else { meta.as_ref().map_or(0, |m| m.len()) };
-        let uri = olo_kit_base::tracker::RexPath::local(&full).to_uri();
-        rows.push((is_dir, name, size, uri));
-        if rows.len() >= 500 {
-            break;
-        }
+        rows.push((is_dir, local.file_name().to_owned(), size, local.to_uri()));
     }
     rows.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase())));
     if as_json {
         let items: Vec<Value> = rows.iter().map(|(is_dir, name, size, uri)| json!({ "name": name, "kind": if *is_dir { "dir" } else { "file" }, "size": size, "uri": uri })).collect();
-        let dir_uri = olo_kit_base::tracker::RexPath::local(path).to_uri();
-        let out = format!("{}\n", json!({ "ok": true, "kind": "dir", "uri": dir_uri, "entries": items }));
+        let out = format!("{}\n", json!({ "ok": true, "kind": "dir", "uri": directory.to_uri(), "entries": items, "omitted_names": omitted_names }));
         return BridgeResponse { ok: true, stdout: Some(out), stderr: None, data: Some(json!({ "kind": "dir", "count": rows.len() })), carried: Vec::new() };
     }
     let mut out = String::new();
@@ -864,7 +877,12 @@ async fn list_desktop_dir(path: &Path, show_all: bool, as_json: bool) -> BridgeR
             out.push_str(&format!("-  {:>10}  {uri}\n", size));
         }
     }
-    BridgeResponse { ok: true, stdout: Some(out), stderr: None, data: Some(json!({ "kind": "dir", "count": rows.len() })), carried: Vec::new() }
+    let stderr = match omitted_names {
+        0 => None,
+        1 => Some("Skipped one name that cannot be written as a UTF-8 rex://local URI.\n".into()),
+        n => Some(format!("Skipped {n} names that cannot be written as UTF-8 rex://local URIs.\n")),
+    };
+    BridgeResponse { ok: true, stdout: Some(out), stderr, data: Some(json!({ "kind": "dir", "count": rows.len() })), carried: Vec::new() }
 }
 
 /// An `olo-screen look NAME [PATH]` from a host: its arguments without
@@ -2204,6 +2222,29 @@ mod commands_tests {
     }
 
     #[tokio::test]
+    async fn a_desktop_listing_never_points_a_raw_name_at_another_file() {
+        use std::os::unix::ffi::OsStrExt;
+        let scratch = crate::test_dir::new("bridge-byte-names-");
+        let dir = scratch.path();
+        let literal = "note\u{fffd}.txt";
+        std::fs::write(dir.join(literal), b"the literal name").unwrap();
+        std::fs::write(dir.join(std::ffi::OsStr::from_bytes(b"note\xff.txt")), b"other").unwrap();
+        let allow = HostBridgePolicy { allow_send_files: true, ..Default::default() };
+        let uri = olo_kit_base::tracker::RexPath::local(dir).unwrap().to_uri();
+        let listing = handle_ls_local_dir("dev-box", &allow, &[uri.clone(), "--json".into()]).await;
+        let reply: Value = serde_json::from_str(listing.stdout.as_deref().unwrap()).unwrap();
+        let entries = reply["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0]["name"], literal);
+        assert_eq!(reply["omitted_names"], 1);
+        let get = handle_get_local_file("dev-box", &allow, &[entries[0]["uri"].as_str().unwrap().into()]).await;
+        assert_eq!(get.carried[0].bytes, b"the literal name");
+        let text = handle_ls_local_dir("dev-box", &allow, &[uri]).await;
+        assert_eq!(text.stdout.unwrap().matches("note%EF%BF%BD.txt").count(), 1);
+        assert!(text.stderr.unwrap().contains("UTF-8"));
+    }
+
+    #[tokio::test]
     async fn olo_get_and_ls_access_local_desktop_files_via_rex_local_uri() {
         let scratch = crate::test_dir::new("bridge-get-test-");
         let dir = scratch.path().to_owned();
@@ -2211,7 +2252,7 @@ mod commands_tests {
         let file = dir.join("my shot.txt");
         std::fs::write(&file, b"hello desktop").unwrap();
 
-        let uri = olo_kit_base::tracker::RexPath::local(&file).to_uri();
+        let uri = olo_kit_base::tracker::RexPath::local(&file).unwrap().to_uri();
         assert!(uri.starts_with("rex://local/"));
         assert!(uri.contains("my%20shot.txt"));
         assert_eq!(resolve_desktop_path(&uri).unwrap(), file);
@@ -2222,6 +2263,12 @@ mod commands_tests {
         assert!(!r_deny.ok);
 
         let allow = HostBridgePolicy { allow_send_files: true, ..Default::default() };
+        std::fs::create_dir(dir.join("sub/inbox")).unwrap();
+        std::os::unix::fs::symlink("sub/inbox", dir.join("desk")).unwrap();
+        std::fs::write(dir.join("sub/my shot.txt"), b"through the link").unwrap();
+        let parent_uri = olo_kit_base::tracker::RexPath::local(&dir).unwrap().join("desk/../my shot.txt").to_uri();
+        let through = handle_get_local_file("dev-box", &allow, &[parent_uri]).await;
+        assert_eq!(through.carried[0].bytes, b"through the link");
         let spaced = dir.join("my shot.txt ");
         std::fs::write(&spaced, b"separate file").unwrap();
         let got = handle_get_local_file("dev-box", &allow, &[spaced.display().to_string()]).await;
@@ -2236,7 +2283,7 @@ mod commands_tests {
         assert_eq!(r_get.carried[0].bytes, b"hello desktop");
         assert_eq!(r_get.carried[0].to.as_deref(), Some("/tmp/dest.txt"));
 
-        let dir_uri = olo_kit_base::tracker::RexPath::local(&dir).to_uri();
+        let dir_uri = olo_kit_base::tracker::RexPath::local(&dir).unwrap().to_uri();
         let r_ls = handle_ls_local_dir("dev-box", &allow, &[dir_uri.clone(), "--json".into()]).await;
         assert!(r_ls.ok, "{:?}", r_ls.stderr);
         let ls_out = r_ls.stdout.unwrap_or_default();

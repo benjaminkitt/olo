@@ -2999,12 +2999,43 @@ impl Db {
         Ok(seq.unwrap_or(0) as u64)
     }
 
-    pub fn set_role_cursor(&self, tree_id: &str, role: &str, seq: u64) -> Result<(), DbError> {
+    /// An explicit acknowledgment can repair a cursor saved by an older
+    /// host before it checked the number. Retention can remove a project's
+    /// last event. Only a number outside the range SQLite has ever issued
+    /// for events is known to be unusable.
+    pub(super) fn acknowledge_watch(&self, tree_id: &str, role: &str, seq: u64) -> Result<bool, DbError> {
         let c = self.conn.lock().unwrap();
+        let (old, issued, last): (i64, i64, i64) = c.query_row(
+            "SELECT COALESCE((SELECT last_seq FROM cursors WHERE tree_id=?1 AND role=?2),0),
+                    COALESCE((SELECT seq FROM sqlite_sequence WHERE name='events'),0),
+                    COALESCE((SELECT MAX(seq) FROM events WHERE tree_id=?1),0)",
+            params![tree_id, role],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        let valid = (0..=issued).contains(&old);
+        if valid && seq <= old as u64 {
+            return Ok(true);
+        }
+        if seq > last as u64 {
+            return Ok(false);
+        }
+        Self::record_cursor(&c, tree_id, role, seq, (!valid).then_some(old))?;
+        Ok(true)
+    }
+
+    pub fn set_role_cursor(&self, tree_id: &str, role: &str, seq: u64) -> Result<(), DbError> {
+        Self::record_cursor(&self.conn.lock().unwrap(), tree_id, role, seq, None)
+    }
+
+    // A replay or a watch that finishes late must not rewind another
+    // reader's acknowledgment. Only replace the broken value we read.
+    fn record_cursor(c: &Connection, tree_id: &str, role: &str, seq: u64, repair: Option<i64>) -> Result<(), DbError> {
+        let seq = i64::try_from(seq).map_err(|why| rusqlite::Error::ToSqlConversionFailure(Box::new(why)))?;
         c.execute(
             "INSERT INTO cursors(tree_id, role, last_seq, updated_at) VALUES(?1, ?2, ?3, ?4)
-             ON CONFLICT(tree_id, role) DO UPDATE SET last_seq=excluded.last_seq, updated_at=excluded.updated_at",
-            params![tree_id, role, seq as i64, now_ms()],
+             ON CONFLICT(tree_id, role) DO UPDATE SET last_seq=excluded.last_seq, updated_at=excluded.updated_at
+             WHERE (cursors.last_seq >= 0 AND cursors.last_seq < excluded.last_seq) OR cursors.last_seq = ?5",
+            params![tree_id, role, seq, now_ms(), repair],
         )?;
         Ok(())
     }

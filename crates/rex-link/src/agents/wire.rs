@@ -118,6 +118,23 @@ pub const CAP_RECEIPT: &str = "receipt";
 /// `ack TOKEN`, a line.
 pub const RECEIPT_ACK: &str = "ack";
 
+/// Only the desktop and its helper use this framing. A watch starts
+/// with this marker and a space before the JSON so that a helper
+/// expecting plain JSON cannot submit it when the connection closes.
+pub const WATCH_RELAY: &str = "watch-receipt-v1";
+pub const WATCH_RECEIVED: &[u8] = b"received\n";
+pub const WATCH_HELLO_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+pub const WATCH_REQUEST_MAX: usize = 8 << 20;
+pub const WATCH_REPLY_MAX: usize = 16 << 20;
+
+/// The receipt token stays on the host. The desktop confirms a
+/// complete answer on the same channel, only when the service held it.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WatchDelivery {
+    pub held: bool,
+    pub answer: Response,
+}
+
 /// What the service writes the moment it has read a request and is
 /// about to do what it asks, before the answer: an empty line. An asker
 /// whose connection ends before it knows nothing was done (it asks the

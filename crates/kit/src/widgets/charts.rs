@@ -215,6 +215,7 @@ pub struct Graph {
     well: bool,
     y_labels: bool,
     x_labels: Option<Rc<dyn Fn(f64) -> String>>,
+    readout_time: Option<Rc<dyn Fn(f64) -> String>>,
     on_click: Option<TimeFn>,
     on_hover: Option<TimeFn>,
     /// Its values are counts: whole numbers at every tick (`counts`).
@@ -240,6 +241,7 @@ impl Graph {
             well: true,
             y_labels: false,
             x_labels: None,
+            readout_time: None,
             on_click: None,
             on_hover: None,
             counts: false,
@@ -329,6 +331,13 @@ impl Graph {
         self
     }
 
+    /// Format the timestamp in seconds under the pointer. A graph of a
+    /// past interval can show the date and time without adding axis labels.
+    pub fn readout_time(mut self, f: impl Fn(f64) -> String + 'static) -> Self {
+        self.readout_time = Some(Rc::new(f));
+        self
+    }
+
     /// The time clicked.
     pub fn on_click(mut self, f: impl Fn(&f64, &mut WindowCx) + 'static) -> Self {
         self.on_click = Some(Rc::new(f));
@@ -345,7 +354,7 @@ impl Graph {
 
 impl IntoElement for Graph {
     fn into_element(self) -> Element {
-        let Graph { id, series, now, clock, span, max, unit, grid_seconds, smooth, well, y_labels, x_labels, on_click, on_hover, counts, places } = self;
+        let Graph { id, series, now, clock, span, max, unit, grid_seconds, smooth, well, y_labels, x_labels, readout_time, on_click, on_hover, counts, places } = self;
         let clickable = on_click.is_some();
         let now_label = crate::tr!("now");
         let mut element = canvas(move |g, b| {
@@ -551,6 +560,8 @@ impl IntoElement for Graph {
                         .collect();
                     let when = if places {
                         x_labels.as_ref().map_or_else(|| t.to_string(), |name| name(t))
+                    } else if let Some(format) = &readout_time {
+                        format(t)
                     } else {
                         let newer = series.iter().any(|line| line.samples.back().is_some_and(|(time, _)| *time > t));
                         ago(now - t, newer)
@@ -1296,7 +1307,7 @@ mod tests {
     #[test]
     fn a_legend_wraps_into_even_columns() {
         let item = |name: &str| LegendItem { color: Hsla { h: 0.3, s: 0.5, l: 0.5, a: 1.0 }, name: name.to_owned().into(), value: "19".into() };
-        let items = [item("Hits"), item("Misses"), item("Built incrementally"), item("Couldn't be cached")];
+        let items = [item("Hits"), item("Misses"), item("Built incrementally"), item("Couldn’t be cached")];
         let one_row = legend_places(10_000.0, &items);
         assert!(one_row.iter().all(|(_, row)| *row == 0) && one_row.windows(2).all(|w| w[0].0 < w[1].0));
         // As wide as the first three take, not the four.

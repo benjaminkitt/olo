@@ -283,15 +283,11 @@ pub struct NativeSubagent {
     /// True if `exited_at` was set by `sync_live_windows` (so it can heal if the window reappears in a newer view).
     #[serde(default)]
     pub exited_by_sync: bool,
-    /// How `cli_session_id` was found: the agent's own record of its
-    /// process (`record`), the lock it holds on its own conversation
-    /// (`lock`, agy) or its rollout held open (`open`, Codex), Codex's
-    /// daemon (`daemon`), its command line (`argv`), given at its start
-    /// (`known`). Once also `written` and `guess` (the newest written in
-    /// its folder, or since it started), and `open` for an agy by a
-    /// database it had open: each of those named another agent's
-    /// conversation as often as its own, and none is kept
-    /// ([`SubagentRegistry::forget_guesses`]).
+    /// The service learns `cli_session_id` from the agent's own process
+    /// record (`record`), conversation lock (`lock`), open Codex rollout
+    /// (`open`), command line (`argv`) or explicit resume ID (`known`).
+    /// [`SubagentRegistry::forget_guesses`] drops older folder and time
+    /// guesses, including a Codex thread in the same folder (`daemon`).
     #[serde(default)]
     pub session_confidence: Option<String>,
     /// Extra `--add-dir` paths explicitly passed at launch (used to bound `--trust` auto-confirm).
@@ -376,9 +372,31 @@ impl NativeSubagent {
         }
     }
 
-    /// Best known CLI session ID (`cli_session_id` if discovered, else `resume_id`).
+    fn guessed_session(&self) -> bool {
+        match self.session_confidence.as_deref() {
+            Some("written" | "guess") => true,
+            Some("open") => self.cli == AgentCli::Agy,
+            Some("daemon") => self.cli == AgentCli::Codex,
+            // An old guess sent back for inspection used to come back
+            // as "known". Only the explicit resume ID proves that.
+            Some("known") => self.cli_session_id != self.resume_id,
+            _ => false,
+        }
+    }
+
+    /// A saved registry and a live adoption can both contain an old
+    /// folder match. Leave the explicit resume choice and the file alone.
+    pub fn forget_guessed_session(&mut self) -> bool {
+        if !self.guessed_session() || (self.cli_session_id.is_none() && self.transcript_path.is_none()) {
+            return false;
+        }
+        (self.cli_session_id, self.session_confidence, self.transcript_path) = (None, None, None);
+        true
+    }
+
+    /// The child's own CLI session, falling back to the explicit resume ID.
     pub fn effective_session_id(&self) -> Option<&str> {
-        self.cli_session_id.as_deref().filter(|s| !s.is_empty()).or_else(|| self.resume_id.as_deref().filter(|s| !s.is_empty()))
+        self.cli_session_id.as_deref().filter(|s| !s.is_empty() && !self.guessed_session()).or_else(|| self.resume_id.as_deref().filter(|s| !s.is_empty()))
     }
 }
 
@@ -473,7 +491,6 @@ fn confidence_rank(c: Option<&str>) -> u8 {
         Some("record") => 7,
         // (An agy's lock on its own conversation, and a file held open.)
         Some("lock") | Some("open") => 6,
-        Some("daemon") => 5,
         Some("argv") => 4,
         Some("written") => 3,
         Some("known") => 2,
@@ -535,35 +552,10 @@ impl SubagentRegistry {
         Ok(reg)
     }
 
-    /// Forgets every conversation that was guessed for a child and
-    /// never its own for sure: the newest written in its folder
-    /// (`written`), the newest since it started (`guess`), and an agy's
-    /// by a database it had open (`open`: every agy opens the others').
-    /// A child that runs is read again at once, by what is sure; one
-    /// that has exited has none, which is the truth of what is known
-    /// (the ShiftUp lead's item 33: a launcher resumed the conversation
-    /// a new agy was said to have, and it was another agent's). How many.
+    /// Discard guessed conversation links before resolving a target or
+    /// giving a command from a shared server the child's permissions.
     pub fn forget_guesses(&mut self) -> usize {
-        let mut forgot = 0;
-        for e in &mut self.entries {
-            let guessed = match e.session_confidence.as_deref() {
-                Some("written" | "guess") => true,
-                Some("open") => e.cli == AgentCli::Agy,
-                // ("Known" is the service's own word told back to it:
-                // true of what the child was started with, and of
-                // nothing else. A guess once kept came back as known
-                // and was kept as that: one was still on a host after
-                // the guesses had been forgotten, 2026-11-26.)
-                Some("known") => e.cli_session_id != e.resume_id,
-                _ => false,
-            };
-            if guessed && e.cli_session_id.is_some() {
-                // (What it was started with, `resume_id`, is its own and stays.)
-                (e.cli_session_id, e.session_confidence, e.transcript_path) = (None, None, None);
-                forgot += 1;
-            }
-        }
-        forgot
+        self.entries.iter_mut().map(|e| usize::from(e.forget_guessed_session())).sum()
     }
 
     pub fn load_from(path: &Path) -> Self {
@@ -1151,7 +1143,7 @@ impl SubagentRegistry {
                 let id_hits: Vec<&NativeSubagent> = candidates
                     .iter()
                     .copied()
-                    .filter(|e| e.id == leaf || e.window_id == leaf || e.block_id == leaf || e.cli_session_id.as_deref() == Some(leaf) || e.resume_id.as_deref() == Some(leaf))
+                    .filter(|e| e.id == leaf || e.window_id == leaf || e.block_id == leaf || e.effective_session_id() == Some(leaf) || e.resume_id.as_deref() == Some(leaf))
                     .collect();
                 if id_hits.len() == 1 {
                     return Ok(Some(id_hits[0].clone()));
@@ -1174,7 +1166,7 @@ impl SubagentRegistry {
                 }
                 // 4. Unique prefix match.
                 let pref: Vec<&NativeSubagent> =
-                    candidates.iter().copied().filter(|e| e.id.starts_with(leaf) || e.window_id.starts_with(leaf) || e.cli_session_id.as_deref().is_some_and(|s| s.starts_with(leaf))).collect();
+                    candidates.iter().copied().filter(|e| e.id.starts_with(leaf) || e.window_id.starts_with(leaf) || e.effective_session_id().is_some_and(|s| s.starts_with(leaf))).collect();
                 if pref.len() == 1 {
                     return Ok(Some(pref[0].clone()));
                 }

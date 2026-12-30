@@ -328,6 +328,7 @@ impl ArmadaApp {
         }
         if pushed.pin_bands_since(asked) {
             listed.pin_bands.clone_from(&self.pin_bands);
+            listed.busy.pin_bands = false;
         }
         if since(pushed.vault) {
             listed.vault = self.vault.clone();
@@ -338,11 +339,6 @@ impl ArmadaApp {
             listed.jobs_kept = true;
         }
         listed.agents = self.merge_listed_agents(std::mem::take(&mut listed.agents), asked);
-        // apply_snapshot installs the bands only when it accepts the pins.
-        // A separate PinList also calls pins_loaded, but carries no bands.
-        if !listed.pins_failed {
-            self.pushed.pin_bands_loaded(asked);
-        }
         true
     }
 

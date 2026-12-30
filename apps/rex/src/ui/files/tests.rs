@@ -65,7 +65,7 @@ async fn declining_a_remote_link_differs_from_a_failed_launch() {
         if choice == Some(0) {
             assert_eq!((error.code, error.message.as_str()), ("internal", "No viewer"));
         } else {
-            assert_eq!((error.code, error.message.as_str()), ("refused", "Opening the link was cancelled."));
+            assert_eq!((error.code, error.message.as_str()), ("refused", "Opening the link was canceled."));
         }
     }
 }

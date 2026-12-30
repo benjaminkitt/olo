@@ -78,6 +78,11 @@ struct Page {
     bool file_multiple { false };
     bool shown { true };
     bool bound { false };
+    // Hub sends the current document's state just before its commit.
+    // A child can receive both while Browser is still opening its tab.
+    bool committed_before_binding { false };
+    u64 unbound_document_space { 0 };
+    u64 unbound_document_serial { 0 };
     bool redisplay { false };
     u64 player_owner { 0 };
     bool closing { false };
@@ -105,8 +110,22 @@ private:
         data.set("type"sv, kind);
         if (view != 0) {
             auto page = m_pages.get(view);
-            if (!page.has_value() || !page.value()->bound)
+            if (!page.has_value())
                 return;
+            if (!page.value()->bound) {
+                auto& child = *page.value();
+                if (kind == "state"sv) {
+                    auto space = data.get_u64("document_space"sv).value_or(0);
+                    auto serial = data.get_u64("document_serial"sv).value_or(0);
+                    if (child.unbound_document_space != space || child.unbound_document_serial != serial)
+                        child.committed_before_binding = false;
+                    child.unbound_document_space = space;
+                    child.unbound_document_serial = serial;
+                } else if (kind == "view_top_level_navigation_commit"sv) {
+                    child.committed_before_binding = true;
+                }
+                return;
+            }
             data.set("id"sv, page.value()->identity);
             data.set("view"sv, view);
         }

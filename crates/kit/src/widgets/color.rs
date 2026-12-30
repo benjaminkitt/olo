@@ -209,7 +209,7 @@ fn paint_ramps(g: &mut Painter, b: Bounds<Pixels>, rgb: [u8; 3], enabled: bool) 
     style::sunken(g, b, &p, false);
     g.agent(agent::Node {
         role: "ColorWell",
-        name: Some("Colour".into()),
+        name: Some("Color".into()),
         value: Some(format!("{} {} {}", rgb[0], rgb[1], rgb[2]).into()),
         bounds: b,
         enabled,

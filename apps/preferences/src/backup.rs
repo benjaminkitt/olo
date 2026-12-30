@@ -1068,7 +1068,7 @@ impl Overlap {
 }
 
 fn cancelled_message() -> String {
-    olo_kit::tr!("{}.", olo_kit::words::tr("Cancelled"))
+    olo_kit::tr!("{}.", olo_kit::words::tr("Canceled"))
 }
 
 fn unreadable(path: &Path, error: io::Error) -> io::Error {
@@ -3444,9 +3444,9 @@ pub fn import_selected(
             notes.push(olo_kit::words::tr("Token Manager: its accounts came in paused. Turn them on here once the other computer’s Token Manager no longer uses them: each sign-in renews itself, and two computers renewing one sign each other out.").into());
         }
         notes.push(if wifi.is_some() {
-            olo_kit::words::tr("Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enrol them again here.").into()
+            olo_kit::words::tr("Bluetooth devices and Touch ID fingerprints belong to each computer: pair and enroll them again here.").into()
         } else {
-            olo_kit::words::tr("Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enrol them again here.").into()
+            olo_kit::words::tr("Bluetooth devices, Wi-Fi networks and Touch ID fingerprints belong to each computer: pair, join and enroll them again here.").into()
         });
         if settings.as_ref().is_some_and(|s| s.keyboard.profile.platform == olo_protocol::shortcuts::Platform::Mac) {
             notes.push(
@@ -5624,7 +5624,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     let (password, again) = (st.password.read(ui.cx).text().to_owned(), st.again.read(ui.cx).text().to_owned());
     let sealed = st.sealed;
     let ready = !sealed || (!password.is_empty() && password == again);
-    let ink = |ok: bool| if ok { c(p.panel_text) } else { c(p.failure) };
+    let ink = |ok: bool| if ok { c(p.panel_text) } else { crate::form::problem_ink() };
 
     let items = ui.collect(|ui| {
         if st.tab == 0 {
@@ -5699,9 +5699,9 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
             // height).
             let status = match &st.phase {
                 Phase::Working { export: true, done, total, cancel, cancellable } => progress(*done, *total, cancel, *cancellable).into_element(),
-                _ if sealed && !again.is_empty() && password != again => line(olo_kit::words::tr("The two passwords aren’t the same.").into(), c(p.failure)).into_element(),
+                _ if sealed && !again.is_empty() && password != again => line(olo_kit::words::tr("The two passwords aren’t the same.").into(), crate::form::problem_ink()).into_element(),
                 _ => match &st.exported {
-                    Some((false, text)) => StringView::new(text.clone()).wrap(true).color(c(p.failure)).into_element(),
+                    Some((false, text)) => StringView::new(text.clone()).wrap(true).color(crate::form::problem_ink()).into_element(),
                     Some((ok, text)) => line(text.clone(), ink(*ok)).into_element(),
                     None => div().into_element(),
                 },
@@ -5830,7 +5830,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
                 // changed: its last line centred on Import.
                 _ if matches!(st.imported, Some((false, _))) => {
                     let said = st.imported.as_ref().map(|(_, said)| said.clone()).unwrap_or_default();
-                    div().pb(px((m::CONTROL_HEIGHT - style::PLAIN_SIZE * style::LINE_HEIGHT) / 2.0)).child(StringView::new(said).wrap(true).color(c(p.failure))).into_element()
+                    div().pb(px((m::CONTROL_HEIGHT - style::PLAIN_SIZE * style::LINE_HEIGHT) / 2.0)).child(StringView::new(said).wrap(true).color(crate::form::problem_ink())).into_element()
                 }
                 _ => match st.before.clone() {
                     Some(before) if st.chosen.is_none() => Button::new(olo_kit::tracker::LABEL)
@@ -7006,8 +7006,8 @@ mod tests {
                 let made = import(&ours, &backup, None, &Here { files: &files, ..me }, &|_, _| {}, &cancel);
                 if times > 1 {
                     match made {
-                        Err(ImportError::Refused(why)) if !another => assert_eq!(why, "Cancelled.", "{case}"),
-                        Err(ImportError::Left(left)) if another => assert_eq!((left.failed.as_str(), left.retry, left.written), ("Cancelled.", Retry::Now, 1), "{case}"),
+                        Err(ImportError::Refused(why)) if !another => assert_eq!(why, "Canceled.", "{case}"),
+                        Err(ImportError::Left(left)) if another => assert_eq!((left.failed.as_str(), left.retry, left.written), ("Canceled.", Retry::Now, 1), "{case}"),
                         other => panic!("{case}: {:?}", other.map(drop)),
                     }
                     assert_eq!(replaced, 3, "{case}");
@@ -11527,7 +11527,7 @@ mod tests {
                 let st = state_of(v).unwrap();
                 st.unlock.update(cx, |field, cx| field.set_text("previous password", cx));
                 if export {
-                    st.work(true, true, |send, _| send(Report::Exported("draft".into(), Err("Cancelled".into()))));
+                    st.work(true, true, |send, _| send(Report::Exported("draft".into(), Err("Canceled".into()))));
                 } else {
                     let src = first.clone();
                     st.work(false, false, move |send, _| {

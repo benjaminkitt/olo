@@ -191,7 +191,7 @@ read -r -t 20 start || exit 1
     std::fs::write(&tx, "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Start the wait.\"}}\n").unwrap();
     item.known_transcript = Some(tx.display().to_string());
     let mut shell = None;
-    let rows = inspect_items_with(&[item], tree.places(), |cli, path| {
+    let rows = inspect_items_with(std::slice::from_ref(&item), tree.places(), |cli, path| {
         writeln!(tree.root.stdin.as_mut().unwrap(), "go").unwrap();
         shell = Some(tree.ready_pid());
         let mut f = OpenOptions::new().append(true).open(&tx).unwrap();
@@ -205,4 +205,19 @@ read -r -t 20 start || exit 1
     assert_eq!(Some(r.background_shells[0].pid), shell);
     assert_eq!(r.background_shells[0].cmd, "echo $BASHPID; read -r -t 20 line");
     assert_eq!(r.waiting_on, Some("own_run"));
+
+    // Both reads of the children files missed the shell. The separate
+    // process records still name its parent, unless that PID was reused.
+    let parent = crate::procs::proc_stat_of(item.shell_pid).unwrap();
+    let child = crate::procs::proc_stat_of(shell.unwrap()).unwrap();
+    let missed = |start_ticks| {
+        inspect_processes(std::slice::from_ref(&item), tree.places(), read_transcript, |_| Some(vec![parent.clone()]), || vec![Proc { start_ticks, ..parent.clone() }, child.clone()], true)
+            .pop()
+            .unwrap()
+    };
+    let found = missed(parent.start_ticks);
+    assert_eq!(found.waiting_on, Some("own_run"), "status lost a running shell: {found:?}");
+    assert_eq!(found.background_shells[0].pid, child.pid);
+    let replaced = missed(parent.start_ticks + 1);
+    assert!(!replaced.alive && replaced.background_shells.is_empty() && replaced.waiting_on.is_none(), "{replaced:?}");
 }

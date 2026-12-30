@@ -708,7 +708,7 @@ pub(crate) fn status_said(status: JobStatus) -> (StatusMark, &'static str) {
         JobStatus::Queued => (StatusMark::Off, "Waiting"),
         JobStatus::Succeeded => (StatusMark::Healthy, "Passed"),
         JobStatus::Failed => (StatusMark::Error, "Failed"),
-        JobStatus::Cancelled => (StatusMark::Off, "Cancelled"),
+        JobStatus::Cancelled => (StatusMark::Off, "Canceled"),
     }
 }
 
@@ -769,7 +769,9 @@ fn facets(jobs: &[JobRecord], listed: JobsListed, asker: &dyn Fn(&str) -> String
     let mut status = Facet::new("status", tr("Status")).any(tr("Any Status")).multiple();
     for s in [JobStatus::Running, JobStatus::Queued, JobStatus::Failed, JobStatus::Succeeded, JobStatus::Cancelled] {
         let said = status_said(s).1;
-        status = status.value(said.to_lowercase(), tr(said), Some(jobs.iter().filter(|j| j.status == s && j.archived_at.is_none()).count()));
+        // Keep the status token saved by older windows independent of the caption.
+        let value = if s == JobStatus::Cancelled { "cancelled".to_owned() } else { said.to_lowercase() };
+        status = status.value(value, tr(said), Some(jobs.iter().filter(|j| j.status == s && j.archived_at.is_none()).count()));
         // (Those running that may be waiting for an answer, after Running: running too.)
         if s == JobStatus::Running {
             status = status.value("asking".to_owned(), tr("Asking"), Some(jobs.iter().filter(|j| job_said(j).1 == "Asking").count()));
@@ -807,6 +809,7 @@ fn matches(q: &Query, job: &JobRecord) -> bool {
     q.matches(|key, n| match key {
         None => n.in_text(&job.name) || job.command.iter().any(|w| n.in_text(w)) || job.requested_by.as_deref().is_some_and(|by| n.in_text(by)),
         Some("status") if n.is("archived") => job.archived_at.is_some(),
+        Some("status") if n.is("cancelled") => job.status == JobStatus::Cancelled,
         Some("status") => n.is(status_said(job.status).1) || n.is(job_said(job).1),
         Some("by") => job.requested_by.as_deref().is_some_and(|by| n.is(by)),
         Some("slot") => job.slot_name.as_deref().is_some_and(|s| n.is(s)),
@@ -1216,10 +1219,10 @@ impl ArmadaApp {
         }
         match (job.status, job.start_error.as_deref(), job.end_unknown.as_deref(), job.exit_code, job.signal) {
             (JobStatus::Cancelled, ..) => Some(match (job.cancelled_by.as_deref().map(|by| self.asker_said(by)), job.started_at.is_some()) {
-                (Some(by), true) => olo_kit::tr!("cancelled by {}", by),
-                (Some(by), false) => olo_kit::tr!("cancelled by {} before it started", by),
-                (None, true) => olo_kit::words::tr("cancelled").to_owned(),
-                (None, false) => olo_kit::words::tr("cancelled before it started").to_owned(),
+                (Some(by), true) => olo_kit::tr!("canceled by {}", by),
+                (Some(by), false) => olo_kit::tr!("canceled by {} before it started", by),
+                (None, true) => olo_kit::words::tr("canceled").to_owned(),
+                (None, false) => olo_kit::words::tr("canceled before it started").to_owned(),
             }),
             (_, Some(why), ..) => Some(olo_kit::tr!("couldn’t start: {}", why)),
             (_, _, Some(how), ..) => Some(how.to_owned()),
@@ -1702,8 +1705,7 @@ impl ArmadaApp {
                 if jobs.is_empty() {
                     return;
                 }
-                self.pending_confirm = Some(ConfirmAction::CancelJobs { jobs });
-                cx.invalidate();
+                self.ask_confirmation(ConfirmAction::CancelJobs { jobs }, cx);
             }
             JobsMsg::Rerun => {
                 let jobs: Vec<JobRecord> = self.picked_jobs().into_iter().filter(|j| self.rerun_refused(j).is_none()).cloned().collect();
@@ -3474,11 +3476,30 @@ mod tests {
     }
 
     #[test]
+    fn the_saved_job_filter_and_the_new_status_spelling_find_the_same_job() {
+        use super::*;
+        use crate::projects::test_host::ask;
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _asked, _dir) = asking::window("jobs-status-spelling");
+        for query in ["status:cancelled", "status:canceled"] {
+            ask(&window, move |app, cx| {
+                app.jobs = vec![asking::job("stopped-build", "cancelled", 4), asking::job("finished-build", "succeeded", 3)];
+                app.message(Msg::Jobs(JobsMsg::Filtered(query.into())), cx);
+            });
+            olo_kit::lint::settle(&window);
+            let nodes = olo_kit::lint::nodes(&window);
+            let listed = |job: &str| nodes.iter().any(|n| n.role == "Row" && !n.offscreen && n.name.as_deref().is_some_and(|name| name.contains(job)));
+            assert!(listed("stopped-build") && !listed("finished-build"), "{query}: {nodes:?}");
+        }
+        window.close();
+    }
+
+    #[test]
     fn cancelling_jobs_that_finished_in_flight_reports_only_actual_cancellations() {
         use super::*;
         use crate::projects::test_host::ask;
         let _lint = olo_kit::lint::Lint::new();
-        for (ids, expected) in [(&["build"][..], "The job had already ended."), (&["build", "lint"][..], "The selected jobs had already ended."), (&["build", "deploy"][..], "Cancelled 1 job.")] {
+        for (ids, expected) in [(&["build"][..], "The job had already ended."), (&["build", "lint"][..], "The selected jobs had already ended."), (&["build", "deploy"][..], "Canceled 1 job.")] {
             let (window, _asked, _dir) = asking::with_cancel("jobs-ended", |id| if id == "deploy" { ResponseData::Ok } else { ResponseData::Job(asking::job(id, "succeeded", 4)) });
             olo_kit::lint::settle(&window);
             ask(&window, move |app, cx| {
@@ -3519,12 +3540,11 @@ mod tests {
                 app.message(Msg::CancelConfirm, cx);
                 loaded(app, &[], "", cx);
             });
-            let asked = ask(&window, move |app, cx| {
-                select(app, about, cx);
-                app.message(Msg::Jobs(JobsMsg::Cancel), cx);
-                asked_about(app)
-            });
-            assert_eq!(asked, Some(ids(about)), "Cancel asked nothing of two jobs");
+            ask(&window, move |app, cx| select(app, about, cx));
+            crate::projects_shown::click_node(&window, "Button", olo_kit::words::tr("Cancel Jobs…"));
+            assert_eq!(ask(&window, |app, _| asked_about(app)), Some(ids(about)), "Cancel asked nothing of two jobs");
+            let focused = olo_kit::lint::nodes(&window).into_iter().find(|n| n.focused).map(|n| (n.role, n.name, n.enabled));
+            assert_eq!(focused, Some(("Button".to_owned(), Some(olo_kit::words::tr("Don’t Cancel").to_owned()), true)));
         };
         let ask_running = || ask_of(&["build", "lint"]);
         // (What the window holds once it has drawn again.)

@@ -246,7 +246,7 @@ impl FolderWin {
             } else {
                 let r = fs::list_counting(&path, hidden, &counter).map_err(|e| match e.kind() {
                     std::io::ErrorKind::NotFound => olo_kit::words::tr("This folder was moved or deleted.").to_owned(),
-                    std::io::ErrorKind::PermissionDenied => olo_kit::words::tr("You don't have permission to see inside this folder.").to_owned(),
+                    std::io::ErrorKind::PermissionDenied => olo_kit::words::tr("You don’t have permission to see inside this folder.").to_owned(),
                     _ => e.to_string(),
                 });
                 let ok = r.is_ok();
