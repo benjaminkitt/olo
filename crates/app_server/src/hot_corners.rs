@@ -171,7 +171,8 @@ mod tests {
             // This uses Show Desktop's corner at the bottom right, because
             // the Overview refuses to open during a grab on its own.
             rig.state.settings.set_corner_use(Corner::BottomRight, Some(CornerUse::Action(CornerAction::ShowDesktop)));
-            let _amber = Window::framed(&mut rig, 0);
+            // Show Desktop acts on the display we press on.
+            let _blue = Window::framed(&mut rig, 1);
             let shown = |rig: &Rig| rig.state.all_windows().iter().any(|w| !w.meta().minimized.get());
             mouse_to(&mut rig, 900.0, 200.0);
             assert!(rig.state.synthetic_input(Input::Button { button: LEFT_BUTTON, pressed: true }));
@@ -297,15 +298,26 @@ mod tests {
             let mut rig = Rig::start();
             let mut client = Window::framed(&mut rig, 0);
             rig.state.settings.set_corner_use(Corner::TopRight, Some(CornerUse::Action(CornerAction::Overview)));
-            mouse_to(&mut rig, 200.0, 200.0);
+            // Request the fence from the other display, then enter the window.
+            mouse_to(&mut rig, f64::from(WIDTH) + 100.0, 200.0);
             let fence = client.confine(&mut rig);
-            assert!(rig.state.pointer_held_and_over_fullscreen().0);
+            mouse_to(&mut rig, 200.0, 200.0);
+            assert!(rig.state.pointer_held_and_over_fullscreen().0, "absolute entry missed the pending fence");
             key(&mut rig, SHIFT, true);
             mouse_to(&mut rig, RIGHT, 0.0);
             assert!(!overview(&rig));
+            mouse_to(&mut rig, 200.0, 200.0);
+            assert!(rig.state.pointer_held_and_over_fullscreen().0, "the persistent fence did not activate again");
             fence.destroy();
             client.title(&mut rig, "Amber");
-            mouse_to(&mut rig, 200.0, 200.0);
+
+            // Already focused, but outside the requested part of the surface.
+            let fence = client.confine_in(&mut rig, Some((260, 100, 140, 200)));
+            assert!(!rig.state.pointer_held_and_over_fullscreen().0, "the fence activated outside its region");
+            mouse_to(&mut rig, 320.0, 200.0);
+            assert!(rig.state.pointer_held_and_over_fullscreen().0);
+            fence.destroy();
+            client.title(&mut rig, "Lake");
             mouse_to(&mut rig, RIGHT, 0.0);
             assert!(overview(&rig));
         });
