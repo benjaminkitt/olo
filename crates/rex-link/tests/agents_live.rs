@@ -785,6 +785,8 @@ impl LiveRexHarness {
         let bin = dir.join("bin");
         std::fs::create_dir_all(home.join(".gemini/antigravity-cli/cache")).unwrap();
         std::fs::create_dir_all(home.join(".codex")).unwrap();
+        // Codex will not install its own command aliases inside TMPDIR.
+        std::fs::create_dir(dir.join("tmp")).unwrap();
         std::fs::create_dir_all(&work).unwrap();
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(dir.join("agents")).unwrap();
@@ -805,15 +807,33 @@ impl LiveRexHarness {
             .unwrap(),
         )
         .unwrap();
-        std::fs::write(
-            home.join(".codex/config.toml"),
-            format!(
-                "model_provider = \"mock\"\n[model_providers.mock]\nname = \"Mock\"\nbase_url = \"http://127.0.0.1:{}/v1\"\nwire_api = \"responses\"\nenv_key = \"OPENAI_API_KEY\"\n[projects.\"{}\"]\ntrust_level = \"trusted\"\n",
-                mock.port,
-                work.display()
-            ),
-        )
-        .unwrap();
+        // Like tools/dev/mock-openai, keep plugin discovery and updates
+        // off the network and out of the test's background jobs.
+        let config = format!(
+            r#"model_provider = "mock"
+check_for_update_on_startup = false
+[model_providers.mock]
+name = "Mock"
+base_url = "http://127.0.0.1:{}/v1"
+wire_api = "responses"
+env_key = "OPENAI_API_KEY"
+[projects."{}"]
+trust_level = "trusted"
+[features]
+daemon_updates = false
+in_app_updates = false
+plugins = false
+remote_plugin = false
+apps = false
+[analytics]
+enabled = false
+[feedback]
+enabled = false
+"#,
+            mock.port,
+            work.display()
+        );
+        std::fs::write(home.join(".codex/config.toml"), config).unwrap();
         std::fs::write(
             home.join(".gemini/antigravity-cli/settings.json"),
             serde_json::to_string_pretty(&json!({
@@ -867,14 +887,19 @@ impl LiveRexHarness {
     fn scratch(&self, cmd: &mut Command) {
         cmd.env("HOME", &self.home)
             .env("REX_SERVER_SOCKET", &self.sock)
+            .env("REX_SERVER", format!("unix://{}", self.sock.display()))
             .env("OLO_REX_AGENTS_DIR", self.dir.join("agents"))
-            .env("TMPDIR", &self.dir)
+            .env("TMPDIR", self.dir.join("tmp"))
             .env("XDG_RUNTIME_DIR", &self.dir)
             .env("XDG_STATE_HOME", &self.dir)
             .env("XDG_CONFIG_HOME", &self.dir)
             .env_remove("SSH_AUTH_SOCK")
             .env_remove("REX_SESSION")
             .env_remove("REX_BLOCK");
+        for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
+            cmd.env(name, "http://127.0.0.1:9").env(name.to_ascii_lowercase(), "http://127.0.0.1:9");
+        }
+        cmd.env("NO_PROXY", "127.0.0.1,localhost").env("no_proxy", "127.0.0.1,localhost");
         // (Run from an agent's own shell, the test carries that agent's
         // marks (Claude Code's would have a child of it save no
         // transcript): none of them is the scratch server's or its
@@ -911,6 +936,7 @@ impl LiveRexHarness {
             cmd.env("REX_BLOCK", b);
         }
         let mut cmd = tokio::process::Command::from(cmd);
+        cmd.kill_on_drop(true);
         let out = tokio::time::timeout(Duration::from_secs(45), cmd.output()).await.expect("olo command timed out").expect("spawn olo");
         (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
     }
@@ -992,6 +1018,19 @@ fn have_program(name: &str) -> bool {
     Command::new("sh").args(["-c", &format!("command -v {name} >/dev/null 2>&1")]).status().is_ok_and(|s| s.success())
 }
 
+// Each case owns a Rex server, an agents service and up to three real
+// clients. Starting every set together can exhaust a watch's deadline
+// before the client has run its first command. Keep the clients inside
+// each case concurrent and wait for a slot before starting its clocks.
+fn live_case(test: impl std::future::Future<Output = ()>) {
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    rt.block_on(async {
+        let _slot = tokio::time::timeout(Duration::from_secs(600), SLOTS.acquire()).await.expect("waiting for a private Rex server slot").unwrap();
+        test.await;
+    });
+}
+
 /// `olo` with nothing after a command says how it is used; a file named
 /// for a prompt or a message is read here; what is printed with `--json`
 /// is one object on one line.
@@ -1000,8 +1039,7 @@ fn olo_agent_says_its_usage_reads_its_files_and_prints_one_object() {
     if !Path::new("/usr/bin/rex").exists() {
         return;
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    rt.block_on(async {
+    live_case(async {
         let rig = LiveRexHarness::start("usage").await;
         for nothing in [&["agent", "approve"][..], &["agent", "start"], &["agent", "status"], &["agent", "read"], &["agent", "watch"], &["agent", "send"], &["agent", "stop"], &["agent", "focus"]] {
             let (code, stdout, stderr) = rig.run_olo(nothing).await;
@@ -1261,8 +1299,7 @@ fn live_mock_api_e2e_claude_harness() {
     if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("claude") {
         return;
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    rt.block_on(async {
+    live_case(async {
         let rig = LiveRexHarness::start("claude").await;
         // Include variadic flags (`--disallowed-tools`, `--add-dir`) to prove they NEVER swallow `--prompt`!
         let extra_dir = rig.dir.join("extra-add-dir");
@@ -1284,8 +1321,7 @@ fn live_mock_api_e2e_codex_harness() {
     if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("codex") {
         return;
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    rt.block_on(async {
+    live_case(async {
         let rig = LiveRexHarness::start("codex").await;
         run_full_harness_lifecycle(&rig, "codex", "gpt-5.4-codex", "high", &["--approval", "on-request", "--sandbox", "read-only", "--no-alt-screen", "--no-daemon"]).await;
     });
@@ -1296,8 +1332,7 @@ fn live_mock_api_e2e_agy_harness() {
     if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("agy") {
         return;
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    rt.block_on(async {
+    live_case(async {
         let rig = LiveRexHarness::start("agy").await;
         run_full_harness_lifecycle(&rig, "agy", "gemini-3-flash-preview", "high", &["--mode", "accept-edits"]).await;
     });
@@ -1312,8 +1347,7 @@ fn live_mock_api_concurrent_3_harness_fuzz() {
     if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("claude") || !have_program("codex") || !have_program("agy") {
         return;
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    rt.block_on(async {
+    live_case(async {
         let rig = LiveRexHarness::start("fuzz3").await;
         let mut rng = Rng::new(0x2026_1126_F022);
 
@@ -1442,8 +1476,7 @@ fn live_mock_api_error_midstream_drop_and_recovery() {
     if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("claude") {
         return;
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    rt.block_on(async {
+    live_case(async {
         let rig = LiveRexHarness::start("errdrop").await;
         // Use a sticky HTTP 400 API error so every retry attempt fails deterministically until Claude
         // surfaces the error on screen; only clear sticky & enqueue the recovery text AFTER `error` is observed!
@@ -1518,8 +1551,7 @@ fn live_mock_api_a_minder_has_its_one_command_and_nothing_else() {
     if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("claude") {
         return;
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    rt.block_on(async {
+    live_case(async {
         let rig = LiveRexHarness::start("minder").await;
         rig.mock.clear_queues();
 
@@ -1935,8 +1967,7 @@ fn live_mock_api_a_new_agents_conversation_is_its_own_or_none() {
     if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("agy") {
         return;
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    rt.block_on(async {
+    live_case(async {
         let rig = LiveRexHarness::start("ownconv").await;
         rig.mock.clear_queues();
         let start = |name: &'static str, prompt: Option<&'static str>| {
@@ -2024,8 +2055,7 @@ fn live_mock_api_an_agents_own_background_shell_is_listed() {
     if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("claude") {
         return;
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    rt.block_on(async {
+    live_case(async {
         let rig = LiveRexHarness::start("ownshell").await;
         rig.mock.clear_queues();
         // (Their probe's own command; and one that says something first, for the file's last write.)
@@ -2135,8 +2165,7 @@ fn live_mock_api_no_rest_is_told_before_the_prompts_own_turn() {
     if !std::path::Path::new("/usr/bin/rex").exists() {
         return;
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    rt.block_on(async {
+    live_case(async {
         let rig = &LiveRexHarness::start("ownturn").await;
         for (cli, model, effort) in [("claude", "claude-opus-5-5", "max"), ("agy", "gemini-3-flash-preview", "high")] {
             if !have_program(cli) {
@@ -2203,8 +2232,7 @@ fn live_mock_api_one_agent_for_one_prompt() {
     if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("claude") {
         return;
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    rt.block_on(async {
+    live_case(async {
         let rig = LiveRexHarness::start("oneshot").await;
         rig.mock.clear_queues();
         let run = |name: &'static str, more: Vec<String>| {
@@ -2245,8 +2273,7 @@ fn live_codex_run_waits_past_commentary_stream_for_final_answer() {
     if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("codex") {
         return;
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    rt.block_on(async {
+    live_case(async {
         let rig = LiveRexHarness::start("codexrepro1").await;
 
         rig.mock.clear_queues();
@@ -2333,8 +2360,7 @@ fn live_codex_watch_waits_past_long_reasoning_and_commentary_stream() {
     if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("codex") {
         return;
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    rt.block_on(async {
+    live_case(async {
         let rig = LiveRexHarness::start("codexrepro2").await;
 
         rig.mock.clear_queues();
@@ -2421,8 +2447,7 @@ fn live_codex_queued_message_stays_working_and_bg_or_resumed_rests() {
     if !std::path::Path::new("/usr/bin/rex").exists() || !have_program("codex") {
         return;
     }
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
-    rt.block_on(async {
+    live_case(async {
         let rig = LiveRexHarness::start("codexrepro3").await;
         let codex_start = |name: &str, extra: &[&str]| -> Vec<String> {
             let mut args: Vec<String> =
