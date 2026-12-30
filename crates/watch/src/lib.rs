@@ -868,8 +868,12 @@ impl State {
         let mut flipped = std::mem::take(&mut self.to_tell);
         moved.append(&mut self.to_look);
         if overflow {
-            // Too much to say what: everything followed changed, and is
-            // looked at again.
+            // A lost IN_IGNORED can leave us with a watch number the
+            // kernel has retired. Check every watch again even if the
+            // replacement file got the same inode number.
+            for dir in self.dirs.values_mut() {
+                dir.ino = None;
+            }
             let all: Vec<PathBuf> = self.paths.keys().cloned().collect();
             for p in &all {
                 self.again(p);
@@ -2168,6 +2172,32 @@ mod tests {
         let mut calls = state.calls(burst);
         assert_eq!(calls.len(), 1);
         calls.pop().unwrap().1
+    }
+
+    #[test]
+    fn a_folder_still_reports_new_files_after_an_overflow_lost_its_watch() {
+        const NAME: &str = "a_folder_still_reports_new_files_after_an_overflow_lost_its_watch";
+        if alone(NAME) {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().to_path_buf();
+        let _watch = watch([dir.clone()], |_| {}).unwrap();
+        let mut state = service().unwrap().state.lock().unwrap();
+        // The directory is deleted and its inode number reused before
+        // the queue drains. Reproduce that kernel state without depending
+        // on the filesystem's choice of inode or the machine's queue size.
+        let wd = state.dirs[&dir].wd.unwrap();
+        // SAFETY: this test owns the watch and holds the queue lock.
+        assert_eq!(unsafe { libc::inotify_rm_watch(state.fd.as_raw_fd(), wd) }, 0);
+        let mut ignored = [0u8; std::mem::size_of::<libc::inotify_event>()];
+        assert_eq!(rustix::io::read(&state.fd, &mut ignored[..]).unwrap(), ignored.len());
+        let _ = state.calls(Burst { overflow: true, ..Burst::default() });
+
+        let new = dir.join("new");
+        std::fs::write(&new, "changed").unwrap();
+        assert_eq!(folder_changes(&mut state, || {}), [dir, new]);
+        println!("{NAME}: ran alone");
     }
 
     #[test]
