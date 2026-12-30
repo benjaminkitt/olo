@@ -8844,17 +8844,161 @@ Installa brush e rendilo la shell di olo-agent-armada
 Install from:
 Installa da:
 
+A welcome in Terminal
+Messaggio di benvenuto in Terminale
+
+A new shell opens with Olo's ring in color, what this computer is and how it's doing, and a haiku.
+Ogni nuova shell mostra l’anello di Olo a colori, lo stato del computer e un haiku.
+
+Remove Welcome
+Rimuovi benvenuto
+
+Show the Olo ring, system, CPU, memory, disk and battery information, and a haiku in each new shell. Only Terminal shows the welcome. Your shell files stay unchanged.
+Mostra in ogni nuova shell l’anello di Olo, le informazioni su sistema, CPU, memoria, disco e batteria e un haiku. Solo Terminale mostra il benvenuto. I file della shell restano invariati.
+
+Install Welcome
+Attiva benvenuto
+
+Remove “{}” from the login screen
+Rimuovi “{}” dalla schermata di accesso
+
+This fallback build from {} uses GPUI. Removing the build frees {} and removes its login entry ({}).
+Questa versione di riserva del {} usa GPUI. Rimuoverla libera {} ed elimina la relativa voce di accesso ({}).
+
+Remove It
+Rimuovi
+
+brush is your login shell
+brush è la tua shell di accesso
+
+New shells, Terminal's too, are brush. bash scripts run as before.
+Le nuove shell usano brush, anche in Terminale. Gli script bash funzionano come prima.
+
+Use {} Again
+Torna a usare {}
+
+Use brush as your shell
+Usa brush come shell
+
+brush (github.com/reubeno/brush) is a bash-compatible shell written in Rust. New shells use brush. Existing bash scripts still run. You can switch back in Olo Doctor.
+brush (github.com/reubeno/brush) è una shell scritta in Rust e compatibile con bash. Le nuove shell usano brush. Gli script bash continuano a funzionare. Puoi tornare indietro in Olo Doctor.
+
+The next Olo upgrade includes brush.
+Il prossimo aggiornamento di Olo include brush.
+
+Update brush
+Aggiorna brush
+
+Use brush
+Usa brush
+
+Olo can update the older copy of brush in /usr/local/bin to the installed version.
+Olo può aggiornare la vecchia copia di brush in /usr/local/bin alla versione installata.
+
 Install just
 Installa solo
 
 Install olo-armadad and the “oa” command
 Installa olo-armadad e il comando «oa»
 
+The {} fan profile starts with the computer's next start
+Il profilo ventole “{}” si attiverà al prossimo avvio
+
+The {} fan profile isn't in force
+Il profilo ventole “{}” non è attivo
+
+The thinkpad_acpi driver loaded without fan control. The setting is saved for the next start.
+Il driver thinkpad_acpi è stato caricato senza controllo delle ventole. L’impostazione è salvata per il prossimo avvio.
+
+Olo can update the fan service now.
+Olo può aggiornare subito il servizio delle ventole.
+
+For now, the firmware controls the fans. Under load, heat can slow the processor.
+Per ora il firmware controlla le ventole. Sotto carico il calore può rallentare il processore.
+
+The thinkpad_acpi driver blocks fan control. Olo enables it in /etc/modprobe.d/olo-fans.conf for the next start and later starts.
+Il driver thinkpad_acpi impedisce il controllo delle ventole. Olo lo abilita in /etc/modprobe.d/olo-fans.conf a partire dal prossimo avvio.
+
+Repair the Fan Profile
+Ripara profilo ventole
+
+The fan service (olo-fans) is stopped. Olo can start it now.
+Il servizio delle ventole (olo-fans) è fermo. Olo può avviarlo ora.
+
+Olo uses the copy that came with the installed version.
+Olo usa la copia inclusa nella versione installata.
+
+Start the Fan Service
+Avvia servizio ventole
+
+Olo's fan service runs an older version
+Il servizio delle ventole di Olo usa una versione precedente
+
+Olo's fan service isn't set up as this version sets it up
+Le impostazioni del servizio ventole sono obsolete
+
+The system runs a separate copy of olo-fans ({}). Olo updates the copy and its settings, then restarts it. The firmware controls the fans during the restart.
+Il sistema usa una copia separata di olo-fans ({}). Olo aggiorna la copia e le impostazioni, poi la riavvia. Durante il riavvio il firmware controlla le ventole.
+
+Update the Fan Service
+Aggiorna servizio ventole
+
+The fans run ahead of the heat
+Le ventole accelerano in anticipo
+
+The installed fan service is running with the {} profile.
+Il servizio installato usa il profilo “{}”.
+
 Install the Fan Service
 Installa il servizio delle ventole
 
 Install the Helper…
 Installa componente ausiliario…
+
+The presence sensor can be read
+Olo può leggere il sensore di presenza
+
+Olo's rule gives the session its buffer (73-olo-presence.rules).
+La regola 73-olo-presence.rules consente alla sessione di accedere al buffer del sensore.
+
+Olo's presence sensor rule is out of date
+La regola di Olo per il sensore di presenza è obsoleta
+
+The presence sensor can't be read
+Olo non può leggere il sensore di presenza
+
+In {}, you can have Olo lock the screen when you leave and wake it when you return. Olo installs {} so this session can read the sensor.
+In {} puoi far bloccare lo schermo da Olo quando ti allontani e riattivarlo al ritorno. Olo installa {} per consentire alla sessione di leggere il sensore.
+
+The security key plugged in can be used
+La chiave di sicurezza collegata è pronta
+
+The {} security keys plugged in can be used
+Le {} chiavi di sicurezza collegate sono pronte
+
+A touch can approve requests from sudo, {} and the lock screen ({}).
+Con un tocco puoi approvare le richieste di sudo, {} e della schermata di blocco ({}).
+
+A security key plugged in can't be used
+Una chiave di sicurezza collegata non è utilizzabile
+
+Olo cannot open the FIDO interface ({}). This prevents setup in {} and approval by touch. Olo installs {} to give the person at this computer access.
+Olo non può aprire l’interfaccia FIDO ({}). Non puoi configurare la chiave in {} né approvare con un tocco. Olo installa {} per consentire l’accesso a chi usa il computer.
+
+The built-in display's HDR is the kernel's to switch
+Il kernel controlla l’HDR sullo schermo integrato
+
+Linux started with {}. You can enable HDR in {} at up to {} cd/m².
+Linux è stato avviato con {}. Puoi attivare l’HDR in {} fino a {} cd/m².
+
+The built-in display's HDR is off
+HDR disattivato sullo schermo integrato
+
+This display supports HDR up to {} cd/m². Olo adds {} to all boot entries, including future kernels. From the next start, the Intel driver also controls brightness through HDR. If brightness stops working, remove {} from {} and the entries in {}.
+Lo schermo supporta l’HDR fino a {} cd/m². Olo aggiunge {} a tutte le voci di avvio, anche per i kernel futuri. Dal prossimo avvio il driver Intel regolerà anche la luminosità tramite HDR. Se la regolazione non funziona più, rimuovi {} da {} e dalle voci in {}.
+
+Turn On HDR at Start
+Attiva HDR all’avvio
 
 Install the Rule
 Installa la regola
@@ -10442,6 +10586,39 @@ Salvato su questo computer. Verrà creato in 1Password alla prossima sincronizza
 Kept on {}
 Conservato su {}
 
+The kernel switches to a woken program at once
+Il kernel passa subito al programma appena riattivato
+
+Full preemption, now and at every start.
+La prelazione completa è attiva ora e a ogni avvio.
+
+The kernel switches to a woken program at once from the next restart
+Dal prossimo riavvio il kernel passerà subito al programma appena riattivato
+
+The kernel was started without full preemption
+Il kernel si è avviato senza prelazione completa
+
+A program woken while the processors are busy waits for the kernel's tick
+Se i processori sono occupati, i programmi riattivati attendono il prossimo tick del kernel
+
+Preempt at Once
+Attiva la prelazione completa
+
+The running kernel is locked to {}. Full preemption takes effect at the next start.
+Il kernel in uso è bloccato su “{}”. La prelazione completa sarà attiva dal prossimo avvio.
+
+Full preemption was saved, but this boot entry lacks preempt=full. The kernel is using {}. Olo restores the option in all boot entries.
+La prelazione completa è stata salvata, ma in questa voce di avvio manca preempt=full. Il kernel usa “{}”. Olo ripristina l’opzione in tutte le voci di avvio.
+
+Linux uses {}. Under load, an app can wait up to a millisecond each time it wakes. Full preemption lets the kernel switch to it immediately. Olo adds preempt=full to the boot options.
+Linux usa “{}”. Sotto carico, un’app può attendere fino a un millisecondo ogni volta che si riattiva. Con la prelazione completa il kernel può passare subito all’app. Olo aggiunge preempt=full alle opzioni di avvio.
+
+The change takes effect now and at every start.
+La modifica è attiva ora e a ogni avvio.
+
+The running kernel is locked down. The change takes effect at the next start.
+Il kernel in uso è bloccato. La modifica sarà attiva dal prossimo avvio.
+
 Kernel
 Kernel
 
@@ -11259,6 +11436,48 @@ Termina sessione…
 
 Login
 Login
+
+No login password was supplied.
+Non è stata fornita la password di accesso.
+
+Use the notification or choose {}.
+Usa la notifica o scegli {}.
+
+Olo's keyring opens when you log in
+Olo apre il portachiavi all’accesso
+
+The Olo login screen uses your password to unlock app secrets. Other login screens may ask for it again.
+La schermata di accesso di Olo usa la password per sbloccare i segreti delle app. Altre schermate di accesso potrebbero chiedertela di nuovo.
+
+Olo's keyring isn't opened by your login yet
+Il portachiavi di Olo non si apre ancora all’accesso
+
+The keyring is open now. The next time olo-secrets starts, it will ask for your login password once so it can unlock the keyring at login.
+Il portachiavi è aperto. Al prossimo avvio olo-secrets chiederà una volta la password per poterlo sbloccare all’accesso.
+
+Olo's keyring has two login keyrings
+Ci sono due portachiavi di accesso
+
+gh reads “login” and can miss a token saved in “Login”. Olo restarts olo-secrets to merge the keyrings. Apps keep running and the newest copy of each secret is kept.
+gh legge “login” e potrebbe non trovare un token salvato in “Login”. Olo riavvia olo-secrets per unire i portachiavi. Le app restano in esecuzione e viene conservata la copia più recente di ogni segreto.
+
+Merge Them
+Unisci
+
+Programs' secrets are in one login keyring
+I segreti delle app sono in un solo portachiavi di accesso
+
+Olo merged the login keyrings at startup.
+Olo ha unito i portachiavi di accesso all’avvio.
+
+Olo kept the newest copy of each duplicate ({}).
+Olo ha conservato la copia più recente di ogni duplicato ({}).
+
+Olo applied the GNOME Keyring schema at startup.
+Olo ha applicato lo schema di GNOME Keyring all’avvio.
+
+Olo stores app secrets in a single keyring, as GNOME Keyring does.
+Come GNOME Keyring, Olo salva i segreti delle app in un solo portachiavi.
 
 Login Keyring
 Portachiavi di accesso
@@ -12247,6 +12466,21 @@ La GPU NVIDIA decodifica H.264, HEVC, VP9 e AV1, anche in 4K a 60 fotogrammi al 
 NVIDIA’s driver says it can’t on this computer ({}).
 Il driver NVIDIA dice di non poterlo fare su questo computer ({}).
 
+NVMe drives run without an I/O scheduler
+Le unità NVMe non usano uno scheduler di I/O
+
+Use Kyber
+Usa Kyber
+
+NVMe drives use the kyber I/O scheduler
+Le unità NVMe usano lo scheduler di I/O Kyber
+
+Reads stay responsive under heavy writes and discards, now and at every start.
+Le letture restano rapide anche quando si scrivono molti dati o si liberano molti blocchi, ora e a ogni avvio.
+
+Linux uses “none” for {}. Heavy writes and block discards can delay reads. Kyber limits these delays. Olo switches these drives to Kyber now and installs a udev rule to do the same at every start.
+Linux usa “none” per {}. La scrittura di molti dati e il rilascio dei blocchi possono ritardare le letture. Kyber limita questi ritardi. Olo attiva subito Kyber su queste unità e installa una regola udev per attivarlo a ogni avvio.
+
 NVMe Scheduler
 Scheduler NVMe
 
@@ -12517,6 +12751,63 @@ Apri le nuove finestre in
 
 New Windows in Standard Mode
 Nuove finestre in modalità Standard
+
+Install uv
+Installa uv
+
+Install mise
+Installa mise
+
+Install worktrunk
+Installa worktrunk
+
+just runs commands from a project’s justfile, such as “just test” and “just deploy”.
+just esegue i comandi del file justfile di un progetto, come “just test” e “just deploy”.
+
+uv installs Python and keeps each project’s packages separate.
+uv installa Python e tiene separati i pacchetti di ogni progetto.
+
+When you enter a project, mise selects the versions of tools such as Node.js, Python and Go that the project requests.
+Quando entri in un progetto, mise seleziona le versioni richieste degli strumenti, come Node.js, Python e Go.
+
+worktrunk creates, switches and cleans up Git worktrees. “wt switch -c feature” creates a worktree for the feature branch.
+worktrunk crea e ripulisce gli alberi di lavoro Git e passa dall’uno all’altro. “wt switch -c feature” ne crea uno per il ramo feature.
+
+The program is in {}.
+Il programma si trova in {}.
+
+Olo installs it from the system repositories.
+Olo lo installa dai repository di sistema.
+
+Olo checks the download from {} against the published checksum and installs it in ~/.local/bin.
+Olo verifica il download da {} con la somma di controllo pubblicata e lo installa in ~/.local/bin.
+
+Worktrunk makes worktrees where Terminal does
+Worktrunk e Terminale usano la stessa cartella per gli alberi di lavoro
+
+Put Worktrunk's Place Back
+Ripristina cartella di Worktrunk
+
+Use Worktrunk's Own Place
+Usa cartella predefinita di Worktrunk
+
+Terminal and “wt switch” both create worktrees in {} ({}).
+Terminale e “wt switch” creano gli alberi di lavoro in {} ({}).
+
+Make worktrunk's worktrees where Terminal does
+Usa la cartella di Terminale per gli alberi di lavoro di worktrunk
+
+Worktrunk currently creates worktrees in {}.
+Worktrunk crea gli alberi di lavoro in {}.
+
+Worktrunk currently creates worktrees beside each repository.
+Worktrunk crea gli alberi di lavoro accanto a ogni repository.
+
+Olo can set Worktrunk to use the folder from {} ({}). Other Worktrunk settings stay unchanged.
+Olo può impostare Worktrunk per usare la cartella di {} ({}). Le altre impostazioni non cambiano.
+
+Use Terminal's Place
+Usa cartella di Terminale
 
 New Worktree…
 Nuovo albero di lavoro…
@@ -14188,6 +14479,75 @@ La regola di input di Olo non è aggiornata
 Olo's input rule isn't installed
 La regola di input di Olo non è installata
 
+Olo's login screen can't log anyone in
+Nessuno può accedere dalla schermata di Olo
+
+PAM cannot check passwords because these rules are missing ({}). Olo restores only the missing files.
+PAM non può verificare le password perché mancano alcune regole ({}). Olo ripristina solo i file mancanti.
+
+Repair the Login Screen
+Ripara la schermata di accesso
+
+Logging in doesn't open your keyring
+L’accesso non apre il portachiavi
+
+Olo's login screen runs an older version
+La schermata di accesso di Olo usa una versione precedente
+
+The keyring module is missing or out of date. You may need to enter your password again after signing in.
+Il modulo del portachiavi è assente o obsoleto. Dopo l’accesso potresti dover inserire di nuovo la password.
+
+The login screen keeps separate copies of these files ({}). Olo updates them from the installed version for the next sign-in.
+La schermata di accesso conserva copie separate di questi file ({}). Olo le aggiorna con la versione installata per il prossimo accesso.
+
+Update the Login Screen
+Aggiorna la schermata di accesso
+
+Olo's own login screen greets you
+Olo mostra la propria schermata di accesso
+
+The installed version of Olo handles sign-in.
+La versione installata di Olo gestisce l’accesso.
+
+The installed version of Olo handles sign-in in place of {}.
+La versione installata di Olo gestisce l’accesso al posto di {}.
+
+Go Back to {}
+Torna a {}
+
+{} handles sign-in
+{} gestisce l’accesso
+
+The Olo login screen is available
+La schermata di accesso di Olo è disponibile
+
+The Olo login screen supports passwords, fingerprints and face unlock. Your password also unlocks the keyring. The change takes effect at the next start.
+La schermata di accesso di Olo supporta password, impronte e riconoscimento del volto. La password sblocca anche il portachiavi. La modifica avrà effetto al prossimo avvio.
+
+The current login screen stays installed. You can switch back in Olo Doctor.
+La schermata attuale resta installata. Puoi ripristinarla in Olo Doctor.
+
+Use Olo's Login Screen
+Usa la schermata di accesso di Olo
+
+Olo is on the login screen
+Olo è nella schermata di accesso
+
+{} runs {}.
+{} esegue {}.
+
+The login screen's Olo entry runs a program that isn't there
+La voce di Olo punta a un programma mancante
+
+Olo isn't on the login screen
+Olo non è nella schermata di accesso
+
+Olo writes {} to start {}.
+Olo scrive {} per avviare {}.
+
+Write the Entry
+Scrivi la voce
+
 Olo’s login screen
 Schermata di accesso di Olo
 
@@ -15743,6 +16103,27 @@ Processi ad albero
 
 Processor
 Processore
+
+A busy program's turn on a processor is short
+I programmi che usano molto il processore ricevono brevi intervalli di tempo
+
+A busy program's turn on a processor is short from the next restart
+Dal prossimo avvio i programmi che usano molto il processore riceveranno brevi intervalli di tempo
+
+Under load, what you're waiting for waits its turn behind busy programs
+Sotto carico, le altre app devono aspettare il proprio turno al processore
+
+Keep Turns Short
+Riduci gli intervalli
+
+Olo uses CPU time slices of {} now and at every start. The kernel default is {}.
+Olo usa intervalli di CPU di {} ora e a ogni avvio. Il valore predefinito del kernel è {}.
+
+Olo will use CPU time slices of {} from the next start. The running kernel is locked to {}.
+Dal prossimo avvio Olo userà intervalli di CPU di {}. Il kernel in uso è bloccato su {}.
+
+A busy program can keep a processor for {} before another gets a turn. Shortening the time slice to {} can reduce delays when apps redraw windows or handle keystrokes.
+Un programma può occupare un processore per {} prima di cederlo a un altro. Ridurre l’intervallo a {} può limitare i ritardi nel ridisegno delle finestre e nella gestione dei tasti premuti.
 
 Processor Turns
 Turni del processore
@@ -24346,6 +24727,45 @@ A capo automatico
 Write Disk Image…
 Scrivi immagine disco…
 
+Removable disks' writes are limited
+Il buffer di scrittura dei dischi rimovibili è limitato
+
+A removable disk's writes pile up in memory
+I dati da scrivere sui dischi rimovibili si accumulano in memoria
+
+Limit Removable Disks
+Limita i dischi rimovibili
+
+Unwritten data in memory is capped
+I dati in memoria in attesa di scrittura hanno un limite
+
+Gigabytes of unwritten data can pile up in memory
+Diversi gigabyte di dati possono accumularsi in memoria prima della scrittura
+
+Cap Writeback
+Limita la scrittura differita
+
+Each removable disk can have up to {} waiting to be written.
+Per ogni disco rimovibile possono esserci fino a {} in attesa di scrittura.
+
+A copy can appear complete while data is still waiting to reach the drive. Eject waits for those writes.
+Una copia può sembrare completa quando restano ancora dati da scrivere sul disco. L’espulsione attende la fine della scrittura.
+
+Up to {} can be waiting.
+Possono restare in attesa fino a {}.
+
+Olo installs a rule that limits the write buffer to {} per removable disk when you connect it.
+Olo installa una regola che limita il buffer di scrittura a {} per ogni disco rimovibile quando lo colleghi.
+
+Olo also applies the limit to removable disks already connected.
+Olo applica il limite anche ai dischi rimovibili già collegati.
+
+Linux starts writing at {} and limits pending data to {}. These settings persist across restarts.
+Linux inizia a scrivere a {} e limita i dati in attesa a {}. Le impostazioni restano attive dopo il riavvio.
+
+Up to {} can wait for disk writes on this computer. Writing it all at once can delay reads and Btrfs commits. Olo starts background writes at {} and limits pending data to {}, now and at every start.
+Su questo computer possono restare in attesa di scrittura fino a {}. Scrivere tutto insieme può rallentare le letture e i commit Btrfs. Olo avvia la scrittura in background a {} e limita i dati in attesa a {}, ora e a ogni avvio.
+
 Writeback
 Scrittura differita
 
@@ -32910,6 +33330,51 @@ other: Sono attivi {n} programmi di un altro desktop
 {}. They answer to keys and power events meant for Olo, and some grab devices. Olo does all of this itself; they aren't needed here and are quit.
 {}. Questi programmi rispondono a eventi di tastiera e alimentazione destinati a Olo. Alcuni occupano i dispositivi. Olo se ne occupa già e chiuderà i programmi superflui.
 
+Every Olo program runs the installed version
+Tutti i programmi di Olo usano la versione installata
+
+{} ({}), started by {}
+{} ({}), avviato da {}
+
+These commands started before the upgrade and will finish normally. New commands use the installed version.
+Questi comandi sono iniziati prima dell’aggiornamento e termineranno normalmente. I nuovi comandi useranno la versione installata.
+
+Olo programs still running an older version ({})
+Programmi Olo che usano ancora una versione precedente ({})
+
+The upgrade replaced these programs. Quit them so the session can start the installed versions.
+L’aggiornamento ha sostituito questi programmi. Chiudili per consentire alla sessione di avviare le versioni installate.
+
+Another program has Token Manager's port
+Un altro programma occupa la porta di Token Manager
+
+{} (PID {}) is using port {}. Claude Code and Codex cannot reach Token Manager. Quit the other program, then quit Token Manager in {}. The session restarts Token Manager.
+{} (PID {}) usa la porta {}. Claude Code e Codex non possono raggiungere Token Manager. Chiudi l’altro programma e poi Token Manager in {}. La sessione riavvierà Token Manager.
+
+Token Manager's gateway isn't running
+Il gateway di Token Manager non è in esecuzione
+
+Token Manager runs (PID {}) but does not listen on port {}. Restart it so Claude Code and Codex can reach it.
+Token Manager è in esecuzione (PID {}) ma non ascolta sulla porta {}. Riavvialo per consentire a Claude Code e Codex di raggiungerlo.
+
+Start It Again
+Riavvia
+
+Token Manager is running twice
+Token Manager è in esecuzione due volte
+
+Claude Code and Codex use Token Manager (PID {}). The extra copy (PID {}) cannot use the same port and shows no requests. Quit the extra copy. The session restarts it to monitor the active copy.
+Claude Code e Codex usano Token Manager (PID {}). La copia in più (PID {}) non può usare la stessa porta e non mostra richieste. Chiudila. La sessione la riavvierà per monitorare la copia attiva.
+
+Quit It
+Esci
+
+Token Manager serves Claude Code and Codex
+Token Manager risponde a Claude Code e Codex
+
+The gateway listens on port {} (PID {}).
+Il gateway ascolta sulla porta {} (PID {}).
+
 Quit Them
 Chiudi tutti
 
@@ -33230,6 +33695,36 @@ Il risparmio energetico USB lo sospende automaticamente (power/control è “{}�
 
 {} may be put to sleep
 {} può entrare in sospensione
+
+A Thunderbolt device
+Un dispositivo Thunderbolt
+
+Thunderbolt devices are let in
+I dispositivi Thunderbolt sono autorizzati
+
+All connected Thunderbolt devices are allowed ({}).
+Tutti i dispositivi Thunderbolt collegati sono autorizzati ({}).
+
+{} is plugged in but not allowed
+In attesa di autorizzazione ({})
+
+Thunderbolt docks, displays and drives need your permission to work. Allow only devices you recognize. Olo remembers your choice and allows them automatically the next time you connect them.
+Dock, schermi e unità Thunderbolt richiedono il tuo permesso. Autorizza solo i dispositivi che riconosci. Olo ricorderà la scelta e li autorizzerà automaticamente al prossimo collegamento.
+
+Allow It
+Autorizza
+
+The Thunderbolt 5 ports' USB is kept awake
+Il controller USB delle porte Thunderbolt 5 rimane attivo
+
+The rule 75-olo-thunderbolt-usb.rules applies at every start. Reconnect your USB 2 device to the Thunderbolt 5 port. If it works now, the sleeping controller may have missed the connection.
+La regola 75-olo-thunderbolt-usb.rules si applica a ogni avvio. Ricollega il dispositivo USB 2 alla porta Thunderbolt 5. Se ora funziona, il controller in sospensione potrebbe non aver rilevato il collegamento.
+
+A USB 2 device in a Thunderbolt 5 port may go unseen
+Una porta Thunderbolt 5 potrebbe non rilevare un dispositivo USB 2
+
+Try another USB-C port. The USB controller for Thunderbolt 5 may miss a connection while asleep. To test this, keep it awake now and at every start, then reconnect the device. This uses a little more power. Olo Doctor can let it sleep again.
+Prova un’altra porta USB-C. Il controller USB di Thunderbolt 5 in sospensione potrebbe non rilevare un collegamento. Per verificarlo, tienilo attivo ora e a ogni avvio, poi ricollega il dispositivo. Questo consuma un po’ più di energia. In Olo Doctor puoi ripristinare la sospensione.
 
 Keep It Awake
 Mantieni attivo
@@ -34255,6 +34750,33 @@ Proteggi i tasti
 
 Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
 Gli eventi ripetuti del controller integrato del portatile possono ritardare la risposta dei tasti della luminosità, gli aggiornamenti della carica e il rilevamento USB-C. Un ThinkPad P1 segnalava il caricabatterie 23 volte al secondo. Olo compila olo_ec_storm per questo kernel e lo carica a ogni avvio. Mentre gestisce il primo evento, il modulo conta le ripetizioni e lascia passare gli altri eventi.
+
+TCP sends with BBRv3
+TCP invia dati con BBRv3
+
+New connections use this kernel's own bbr, which is BBRv3.
+Le nuove connessioni usano il bbr incluso nel kernel, che è BBRv3.
+
+New connections use bbr3, the BBRv3 module that comes with this kernel.
+Le nuove connessioni usano bbr3, il modulo BBRv3 incluso in questo kernel.
+
+New connections use bbr3. Olo built the module for this kernel and loads it at every start.
+Le nuove connessioni usano bbr3. Olo ha compilato il modulo per questo kernel e lo carica a ogni avvio.
+
+The module has yet to pass its self-check on the {} kernel series.
+Il modulo non ha ancora superato l’autotest sulla serie {} del kernel.
+
+TCP sends with BBRv3 only until the next start
+TCP userà BBRv3 solo fino al prossimo avvio
+
+New connections use BBRv3 ({}). The startup service is missing or out of date.
+Le nuove connessioni usano BBRv3 ({}). Il servizio di avvio manca o è obsoleto.
+
+Olo can install the current service to select BBRv3 at every start.
+Olo può installare la versione aggiornata del servizio per selezionare BBRv3 a ogni avvio.
+
+Olo cannot install the service because olo-bbr3 is missing.
+Olo non può installare il servizio perché manca olo-bbr3.
 
 TCP could send with BBRv3
 TCP potrebbe inviare dati con BBRv3

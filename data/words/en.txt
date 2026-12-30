@@ -2926,10 +2926,58 @@ Install and start olo-armadad.service
 Install and start user olo-armadad.service for {}
 Install brush and make it olo-agent-armada’s shell
 Install from:
+A welcome in Terminal
+A new shell opens with Olo's ring in color, what this computer is and how it's doing, and a haiku.
+Remove Welcome
+Show the Olo ring, system, CPU, memory, disk and battery information, and a haiku in each new shell. Only Terminal shows the welcome. Your shell files stay unchanged.
+Install Welcome
+Remove “{}” from the login screen
+This fallback build from {} uses GPUI. Removing the build frees {} and removes its login entry ({}).
+Remove It
+brush is your login shell
+New shells, Terminal's too, are brush. bash scripts run as before.
+Use {} Again
+Use brush as your shell
+brush (github.com/reubeno/brush) is a bash-compatible shell written in Rust. New shells use brush. Existing bash scripts still run. You can switch back in Olo Doctor.
+The next Olo upgrade includes brush.
+Update brush
+Use brush
+Olo can update the older copy of brush in /usr/local/bin to the installed version.
 Install just
 Install olo-armadad and the “oa” command
+The {} fan profile starts with the computer's next start
+The {} fan profile isn't in force
+The thinkpad_acpi driver loaded without fan control. The setting is saved for the next start.
+Olo can update the fan service now.
+For now, the firmware controls the fans. Under load, heat can slow the processor.
+The thinkpad_acpi driver blocks fan control. Olo enables it in /etc/modprobe.d/olo-fans.conf for the next start and later starts.
+Repair the Fan Profile
+The fan service (olo-fans) is stopped. Olo can start it now.
+Olo uses the copy that came with the installed version.
+Start the Fan Service
+Olo's fan service runs an older version
+Olo's fan service isn't set up as this version sets it up
+The system runs a separate copy of olo-fans ({}). Olo updates the copy and its settings, then restarts it. The firmware controls the fans during the restart.
+Update the Fan Service
+The fans run ahead of the heat
+The installed fan service is running with the {} profile.
 Install the Fan Service
 Install the Helper…
+The presence sensor can be read
+Olo's rule gives the session its buffer (73-olo-presence.rules).
+Olo's presence sensor rule is out of date
+The presence sensor can't be read
+In {}, you can have Olo lock the screen when you leave and wake it when you return. Olo installs {} so this session can read the sensor.
+The security key plugged in can be used
+The {} security keys plugged in can be used
+A touch can approve requests from sudo, {} and the lock screen ({}).
+A security key plugged in can't be used
+Olo cannot open the FIDO interface ({}). This prevents setup in {} and approval by touch. Olo installs {} to give the person at this computer access.
+The built-in display's HDR is the kernel's to switch
+Linux started with {}. You can enable HDR in {} at up to {} cd/m².
+The built-in display's HDR is off
+This display supports HDR up to {} cd/m². Olo adds {} to all boot entries, including future kernels. From the next start, the Intel driver also controls brightness through HDR. If brightness stops working, remove {} from {} and the entries in {}.
+Turn On HDR at Start
 Install the Rule
 Install the Service
 Install the Vault service again if it doesn’t start.
@@ -3452,6 +3500,17 @@ Kept message
 Kept on this computer.
 Kept on this computer; made in 1Password once you sync an account.
 Kept on {}
+The kernel switches to a woken program at once
+Full preemption, now and at every start.
+The kernel switches to a woken program at once from the next restart
+The kernel was started without full preemption
+A program woken while the processors are busy waits for the kernel's tick
+Preempt at Once
+The running kernel is locked to {}. Full preemption takes effect at the next start.
+Full preemption was saved, but this boot entry lacks preempt=full. The kernel is using {}. Olo restores the option in all boot entries.
+Linux uses {}. Under load, an app can wait up to a millisecond each time it wakes. Full preemption lets the kernel switch to it immediately. Olo adds preempt=full to the boot options.
+The change takes effect now and at every start.
+The running kernel is locked down. The change takes effect at the next start.
 Kernel
 Kernel Threads
 Kernel limits
@@ -3723,6 +3782,20 @@ Locks after {} without use.
 Log Out
 Log Out…
 Login
+No login password was supplied.
+Use the notification or choose {}.
+Olo's keyring opens when you log in
+The Olo login screen uses your password to unlock app secrets. Other login screens may ask for it again.
+Olo's keyring isn't opened by your login yet
+The keyring is open now. The next time olo-secrets starts, it will ask for your login password once so it can unlock the keyring at login.
+Olo's keyring has two login keyrings
+gh reads “login” and can miss a token saved in “Login”. Olo restarts olo-secrets to merge the keyrings. Apps keep running and the newest copy of each secret is kept.
+Merge Them
+Programs' secrets are in one login keyring
+Olo merged the login keyrings at startup.
+Olo kept the newest copy of each duplicate ({}).
+Olo applied the GNOME Keyring schema at startup.
+Olo stores app secrets in a single keyring, as GNOME Keyring does.
 Login Keyring
 Login Window
 Log Viewer
@@ -4051,6 +4124,11 @@ NNW
 NVIDIA GPU (NVDEC)
 NVIDIA's GPU decodes H.264, HEVC, VP9 and AV1, 4K at 60 frames a second with little of the processor. {}
 NVIDIA’s driver says it can’t on this computer ({}).
+NVMe drives run without an I/O scheduler
+Use Kyber
+NVMe drives use the kyber I/O scheduler
+Reads stay responsive under heavy writes and discards, now and at every start.
+Linux uses “none” for {}. Heavy writes and block discards can delay reads. Kyber limits these delays. Olo switches these drives to Kyber now and installs a udev rule to do the same at every start.
 NVMe Scheduler
 NW
 Name
@@ -4141,6 +4219,25 @@ New Vault…
 New Window
 New Windows Open In
 New Windows in Standard Mode
+Install uv
+Install mise
+Install worktrunk
+just runs commands from a project’s justfile, such as “just test” and “just deploy”.
+uv installs Python and keeps each project’s packages separate.
+When you enter a project, mise selects the versions of tools such as Node.js, Python and Go that the project requests.
+worktrunk creates, switches and cleans up Git worktrees. “wt switch -c feature” creates a worktree for the feature branch.
+The program is in {}.
+Olo installs it from the system repositories.
+Olo checks the download from {} against the published checksum and installs it in ~/.local/bin.
+Worktrunk makes worktrees where Terminal does
+Put Worktrunk's Place Back
+Use Worktrunk's Own Place
+Terminal and “wt switch” both create worktrees in {} ({}).
+Make worktrunk's worktrees where Terminal does
+Worktrunk currently creates worktrees in {}.
+Worktrunk currently creates worktrees beside each repository.
+Olo can set Worktrunk to use the folder from {} ({}). Other Worktrunk settings stay unchanged.
+Use Terminal's Place
 New Worktree…
 New connections
 New description
@@ -4695,6 +4792,29 @@ Olo's display rule is out of date
 Olo's display rule isn't installed
 Olo's input rule is out of date
 Olo's input rule isn't installed
+Olo's login screen can't log anyone in
+PAM cannot check passwords because these rules are missing ({}). Olo restores only the missing files.
+Repair the Login Screen
+Logging in doesn't open your keyring
+Olo's login screen runs an older version
+The keyring module is missing or out of date. You may need to enter your password again after signing in.
+The login screen keeps separate copies of these files ({}). Olo updates them from the installed version for the next sign-in.
+Update the Login Screen
+Olo's own login screen greets you
+The installed version of Olo handles sign-in.
+The installed version of Olo handles sign-in in place of {}.
+Go Back to {}
+{} handles sign-in
+The Olo login screen is available
+The Olo login screen supports passwords, fingerprints and face unlock. Your password also unlocks the keyring. The change takes effect at the next start.
+The current login screen stays installed. You can switch back in Olo Doctor.
+Use Olo's Login Screen
+Olo is on the login screen
+{} runs {}.
+The login screen's Olo entry runs a program that isn't there
+Olo isn't on the login screen
+Olo writes {} to start {}.
+Write the Entry
 Olo’s login screen
 Olo’s own
 Olo’s own model is still in use.
@@ -5212,6 +5332,13 @@ Processed: the setting chosen below
 Processes
 Processes as a Tree
 Processor
+A busy program's turn on a processor is short
+A busy program's turn on a processor is short from the next restart
+Under load, what you're waiting for waits its turn behind busy programs
+Keep Turns Short
+Olo uses CPU time slices of {} now and at every start. The kernel default is {}.
+Olo will use CPU time slices of {} from the next start. The running kernel is locked to {}.
+A busy program can keep a processor for {} before another gets a turn. Shortening the time slice to {} can reduce delays when apps redraw windows or handle keystrokes.
 Processor Turns
 Processor:
 Processors:
@@ -8069,6 +8196,19 @@ Workspaces
 Worst
 Wrap Lines
 Write Disk Image…
+Removable disks' writes are limited
+A removable disk's writes pile up in memory
+Limit Removable Disks
+Unwritten data in memory is capped
+Gigabytes of unwritten data can pile up in memory
+Cap Writeback
+Each removable disk can have up to {} waiting to be written.
+A copy can appear complete while data is still waiting to reach the drive. Eject waits for those writes.
+Up to {} can be waiting.
+Olo installs a rule that limits the write buffer to {} per removable disk when you connect it.
+Olo also applies the limit to removable disks already connected.
+Linux starts writing at {} and limits pending data to {}. These settings persist across restarts.
+Up to {} can wait for disk writes on this computer. Writing it all at once can delay reads and Btrfs commits. Olo starts background writes at {} and limits pending data to {}, now and at every start.
 Writeback
 Writes
 Writes {}/.config/systemd/user/olo-armadad.service alongside (never touching) Olo Rex.
@@ -10849,6 +10989,21 @@ Nothing fights Olo for the keys or the power settings.
 A program of another desktop runs in this session
 {n} programs of another desktop run in this session
 {}. They answer to keys and power events meant for Olo, and some grab devices. Olo does all of this itself; they aren't needed here and are quit.
+Every Olo program runs the installed version
+{} ({}), started by {}
+These commands started before the upgrade and will finish normally. New commands use the installed version.
+Olo programs still running an older version ({})
+The upgrade replaced these programs. Quit them so the session can start the installed versions.
+Another program has Token Manager's port
+{} (PID {}) is using port {}. Claude Code and Codex cannot reach Token Manager. Quit the other program, then quit Token Manager in {}. The session restarts Token Manager.
+Token Manager's gateway isn't running
+Token Manager runs (PID {}) but does not listen on port {}. Restart it so Claude Code and Codex can reach it.
+Start It Again
+Token Manager is running twice
+Claude Code and Codex use Token Manager (PID {}). The extra copy (PID {}) cannot use the same port and shows no requests. Quit the extra copy. The session restarts it to monitor the active copy.
+Quit It
+Token Manager serves Claude Code and Codex
+The gateway listens on port {} (PID {}).
 Quit Them
 {}, process {}
 {}, processes {} and {}
@@ -10955,6 +11110,16 @@ The fix keeps it on.
 The fix keeps it on and installs Olo's input rule so it stays on.
 USB power management autosuspends it (power/control is “{}” at USB port {}): a receiver asleep loses the first reports when the hand moves again, and the pointer sits still for a moment.
 {} may be put to sleep
+A Thunderbolt device
+Thunderbolt devices are let in
+All connected Thunderbolt devices are allowed ({}).
+{} is plugged in but not allowed
+Thunderbolt docks, displays and drives need your permission to work. Allow only devices you recognize. Olo remembers your choice and allows them automatically the next time you connect them.
+Allow It
+The Thunderbolt 5 ports' USB is kept awake
+The rule 75-olo-thunderbolt-usb.rules applies at every start. Reconnect your USB 2 device to the Thunderbolt 5 port. If it works now, the sleeping controller may have missed the connection.
+A USB 2 device in a Thunderbolt 5 port may go unseen
+Try another USB-C port. The USB controller for Thunderbolt 5 may miss a connection while asleep. To test this, keep it awake now and at every start, then reconnect the device. This uses a little more power. Olo Doctor can let it sleep again.
 Keep It Awake
 Olo's display rule is installed
 The brightness of USB-controlled monitors can be set from the seat (70-olo-displays.rules).
@@ -11296,6 +11461,15 @@ A kernel update may restore sound.
 Guard the keys against a flood of controller events
 Guard the Keys
 Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
+TCP sends with BBRv3
+New connections use this kernel's own bbr, which is BBRv3.
+New connections use bbr3, the BBRv3 module that comes with this kernel.
+New connections use bbr3. Olo built the module for this kernel and loads it at every start.
+The module has yet to pass its self-check on the {} kernel series.
+TCP sends with BBRv3 only until the next start
+New connections use BBRv3 ({}). The startup service is missing or out of date.
+Olo can install the current service to select BBRv3 at every start.
+Olo cannot install the service because olo-bbr3 is missing.
 TCP could send with BBRv3
 Use BBRv3
 New TCP connections use {0}. BBRv3 estimates the available bandwidth and round-trip time to pace outgoing data. On a 50 Mbit/s link with a 40 ms round trip, BBRv3 sent 45.8 Mbit/s with a 43 ms round trip. CUBIC sent 47.1 Mbit/s with a 69 ms round trip. The sender controls the speed of incoming data. {1}

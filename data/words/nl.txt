@@ -8844,17 +8844,161 @@ brush installeren en de shell van olo-agent-armada maken
 Install from:
 Installeren uit:
 
+A welcome in Terminal
+Begroeting in Terminal
+
+A new shell opens with Olo's ring in color, what this computer is and how it's doing, and a haiku.
+Een nieuwe shell toont de gekleurde Olo-ring, informatie over deze computer en zijn status, en een haiku.
+
+Remove Welcome
+Begroeting verwijderen
+
+Show the Olo ring, system, CPU, memory, disk and battery information, and a haiku in each new shell. Only Terminal shows the welcome. Your shell files stay unchanged.
+Toon in elke nieuwe shell de Olo-ring, informatie over systeem, processor, geheugen, schijf en batterij en een haiku. Alleen Terminal toont de begroeting. Uw shellbestanden blijven ongewijzigd.
+
+Install Welcome
+Begroeting instellen
+
+Remove “{}” from the login screen
+‘{}’ van het aanmeldscherm verwijderen
+
+This fallback build from {} uses GPUI. Removing the build frees {} and removes its login entry ({}).
+Deze reserveversie van {} gebruikt GPUI. Verwijderen maakt {} vrij en haalt de vermelding van het aanmeldscherm ({}).
+
+Remove It
+Verwijderen
+
+brush is your login shell
+brush is uw aanmeldshell
+
+New shells, Terminal's too, are brush. bash scripts run as before.
+Nieuwe shells gebruiken brush, ook in Terminal. bash-scripts werken zoals voorheen.
+
+Use {} Again
+{} weer gebruiken
+
+Use brush as your shell
+brush als shell gebruiken
+
+brush (github.com/reubeno/brush) is a bash-compatible shell written in Rust. New shells use brush. Existing bash scripts still run. You can switch back in Olo Doctor.
+brush (github.com/reubeno/brush) is een in Rust geschreven shell die compatibel is met bash. Nieuwe shells gebruiken brush. Bestaande bash-scripts blijven werken. U kunt terugschakelen in Olo Doctor.
+
+The next Olo upgrade includes brush.
+De volgende Olo-upgrade bevat brush.
+
+Update brush
+brush bijwerken
+
+Use brush
+brush gebruiken
+
+Olo can update the older copy of brush in /usr/local/bin to the installed version.
+Olo kan de oudere kopie van brush in /usr/local/bin bijwerken naar de geïnstalleerde versie.
+
 Install just
 Alleen installeren
 
 Install olo-armadad and the “oa” command
 olo-armadad en de opdracht ‘oa’ installeren
 
+The {} fan profile starts with the computer's next start
+Het ventilatorprofiel ‘{}’ geldt vanaf de volgende start
+
+The {} fan profile isn't in force
+Het ventilatorprofiel ‘{}’ is niet actief
+
+The thinkpad_acpi driver loaded without fan control. The setting is saved for the next start.
+Het stuurprogramma thinkpad_acpi is zonder ventilatorregeling geladen. De instelling is opgeslagen voor de volgende start.
+
+Olo can update the fan service now.
+Olo kan de ventilatorservice nu bijwerken.
+
+For now, the firmware controls the fans. Under load, heat can slow the processor.
+Voorlopig regelt de firmware de ventilatoren. Bij belasting kan warmte de processor vertragen.
+
+The thinkpad_acpi driver blocks fan control. Olo enables it in /etc/modprobe.d/olo-fans.conf for the next start and later starts.
+Het stuurprogramma thinkpad_acpi blokkeert ventilatorregeling. Olo schakelt deze vanaf de volgende start in via /etc/modprobe.d/olo-fans.conf.
+
+Repair the Fan Profile
+Ventilatorprofiel herstellen
+
+The fan service (olo-fans) is stopped. Olo can start it now.
+De ventilatorservice (olo-fans) is gestopt. Olo kan deze nu starten.
+
+Olo uses the copy that came with the installed version.
+Olo gebruikt de kopie van de geïnstalleerde versie.
+
+Start the Fan Service
+Ventilatorservice starten
+
+Olo's fan service runs an older version
+De ventilatorservice van Olo gebruikt een oudere versie
+
+Olo's fan service isn't set up as this version sets it up
+De instellingen van de ventilatorservice zijn verouderd
+
+The system runs a separate copy of olo-fans ({}). Olo updates the copy and its settings, then restarts it. The firmware controls the fans during the restart.
+Het systeem gebruikt een aparte kopie van olo-fans ({}). Olo werkt de kopie en de instellingen bij en herstart de service. Tijdens de herstart regelt de firmware de ventilatoren.
+
+Update the Fan Service
+Ventilatorservice bijwerken
+
+The fans run ahead of the heat
+De ventilatoren komen vroeg op gang
+
+The installed fan service is running with the {} profile.
+De geïnstalleerde ventilatorservice gebruikt het profiel ‘{}’.
+
 Install the Fan Service
 Ventilatordienst installeren
 
 Install the Helper…
 Hulpprogramma installeren…
+
+The presence sensor can be read
+Olo kan de aanwezigheidssensor uitlezen
+
+Olo's rule gives the session its buffer (73-olo-presence.rules).
+De regel 73-olo-presence.rules geeft de sessie toegang tot de sensorbuffer.
+
+Olo's presence sensor rule is out of date
+De Olo-regel voor de aanwezigheidssensor is verouderd
+
+The presence sensor can't be read
+Olo kan de aanwezigheidssensor niet uitlezen
+
+In {}, you can have Olo lock the screen when you leave and wake it when you return. Olo installs {} so this session can read the sensor.
+In {} kunt u Olo het scherm laten vergrendelen als u wegloopt en wekken als u terugkomt. Olo installeert {} zodat deze sessie de sensor kan uitlezen.
+
+The security key plugged in can be used
+De aangesloten beveiligingssleutel is klaar voor gebruik
+
+The {} security keys plugged in can be used
+De {} aangesloten beveiligingssleutels zijn klaar voor gebruik
+
+A touch can approve requests from sudo, {} and the lock screen ({}).
+Met een aanraking kunt u verzoeken van sudo, {} en het vergrendelscherm goedkeuren ({}).
+
+A security key plugged in can't be used
+Een aangesloten beveiligingssleutel is niet beschikbaar
+
+Olo cannot open the FIDO interface ({}). This prevents setup in {} and approval by touch. Olo installs {} to give the person at this computer access.
+Olo kan de FIDO-interface niet openen ({}). Daardoor kunt u de sleutel niet instellen in {} of goedkeuren met een aanraking. Olo installeert {} om de persoon aan deze computer toegang te geven.
+
+The built-in display's HDR is the kernel's to switch
+De kernel regelt HDR op het ingebouwde scherm
+
+Linux started with {}. You can enable HDR in {} at up to {} cd/m².
+Linux is gestart met {}. In {} kunt u HDR inschakelen tot {} cd/m².
+
+The built-in display's HDR is off
+HDR van het ingebouwde scherm staat uit
+
+This display supports HDR up to {} cd/m². Olo adds {} to all boot entries, including future kernels. From the next start, the Intel driver also controls brightness through HDR. If brightness stops working, remove {} from {} and the entries in {}.
+Dit scherm ondersteunt HDR tot {} cd/m². Olo voegt {} toe aan alle opstartvermeldingen, ook voor toekomstige kernels. Vanaf de volgende start regelt het Intel-stuurprogramma ook de helderheid via HDR. Als dit niet meer werkt, verwijder dan {} uit {} en de vermeldingen in {}.
+
+Turn On HDR at Start
+HDR inschakelen bij opstarten
 
 Install the Rule
 Regel installeren
@@ -10442,6 +10586,39 @@ Op deze computer bewaard. Wordt in 1Password aangemaakt zodra u een account sync
 Kept on {}
 Bewaard op {}
 
+The kernel switches to a woken program at once
+De kernel schakelt direct over naar een programma dat ontwaakt
+
+Full preemption, now and at every start.
+Volledige preëmptie is nu en na elke start actief.
+
+The kernel switches to a woken program at once from the next restart
+Na de volgende herstart schakelt de kernel direct over naar een programma dat ontwaakt
+
+The kernel was started without full preemption
+De kernel is gestart zonder volledige preëmptie
+
+A program woken while the processors are busy waits for the kernel's tick
+Bij bezette processors wacht een ontwaakt programma op de volgende tik van de kernel
+
+Preempt at Once
+Volledige preëmptie inschakelen
+
+The running kernel is locked to {}. Full preemption takes effect at the next start.
+De actieve kernel staat vast op ‘{}’. Volledige preëmptie gaat bij de volgende start in.
+
+Full preemption was saved, but this boot entry lacks preempt=full. The kernel is using {}. Olo restores the option in all boot entries.
+Volledige preëmptie is opgeslagen, maar preempt=full ontbreekt in deze opstartoptie. De kernel gebruikt ‘{}’. Olo herstelt de instelling in alle opstartopties.
+
+Linux uses {}. Under load, an app can wait up to a millisecond each time it wakes. Full preemption lets the kernel switch to it immediately. Olo adds preempt=full to the boot options.
+Linux gebruikt ‘{}’. Bij grote belasting kan een app telkens bij het ontwaken tot een milliseconde wachten. Met volledige preëmptie kan de kernel direct naar de app overschakelen. Olo voegt preempt=full toe aan de opstartopties.
+
+The change takes effect now and at every start.
+De wijziging gaat direct in en geldt na elke start.
+
+The running kernel is locked down. The change takes effect at the next start.
+De actieve kernel is vergrendeld. De wijziging gaat bij de volgende start in.
+
 Kernel
 Kernel
 
@@ -11259,6 +11436,48 @@ Afmelden…
 
 Login
 Login
+
+No login password was supplied.
+Er is geen aanmeldwachtwoord opgegeven.
+
+Use the notification or choose {}.
+Open de melding of kies {}.
+
+Olo's keyring opens when you log in
+Olo opent de sleutelbos bij het aanmelden
+
+The Olo login screen uses your password to unlock app secrets. Other login screens may ask for it again.
+Het aanmeldscherm van Olo ontgrendelt appgeheimen met uw wachtwoord. Andere aanmeldschermen kunnen er opnieuw om vragen.
+
+Olo's keyring isn't opened by your login yet
+De sleutelbos van Olo opent nog niet bij het aanmelden
+
+The keyring is open now. The next time olo-secrets starts, it will ask for your login password once so it can unlock the keyring at login.
+De sleutelbos is nu open. Bij de volgende start vraagt olo-secrets eenmalig om uw wachtwoord om de sleutelbos voortaan bij het aanmelden te ontgrendelen.
+
+Olo's keyring has two login keyrings
+Er zijn twee aanmeldsleutelbossen
+
+gh reads “login” and can miss a token saved in “Login”. Olo restarts olo-secrets to merge the keyrings. Apps keep running and the newest copy of each secret is kept.
+gh leest ‘login’ en kan een token in ‘Login’ mislopen. Olo herstart olo-secrets om de sleutelbossen samen te voegen. Apps blijven draaien en de nieuwste kopie van elk geheim blijft bewaard.
+
+Merge Them
+Samenvoegen
+
+Programs' secrets are in one login keyring
+Appgeheimen staan in één aanmeldsleutelbos
+
+Olo merged the login keyrings at startup.
+Olo heeft de aanmeldsleutelbossen bij het opstarten samengevoegd.
+
+Olo kept the newest copy of each duplicate ({}).
+Olo heeft van elke dubbele vermelding de nieuwste kopie bewaard ({}).
+
+Olo applied the GNOME Keyring schema at startup.
+Olo heeft bij het opstarten het schema van GNOME Keyring toegepast.
+
+Olo stores app secrets in a single keyring, as GNOME Keyring does.
+Olo bewaart appgeheimen net als GNOME Keyring in één sleutelbos.
 
 Login Keyring
 Aanmeldsleutelbos
@@ -12247,6 +12466,21 @@ De NVIDIA-GPU decodeert H.264, HEVC, VP9 en AV1 in 4K met 60 beelden per seconde
 NVIDIA’s driver says it can’t on this computer ({}).
 Het NVIDIA-stuurprogramma meldt dat het dit op deze computer niet kan ({}).
 
+NVMe drives run without an I/O scheduler
+NVMe-schijven gebruiken geen I/O-planner
+
+Use Kyber
+Kyber gebruiken
+
+NVMe drives use the kyber I/O scheduler
+NVMe-schijven gebruiken de I/O-planner Kyber
+
+Reads stay responsive under heavy writes and discards, now and at every start.
+Lezen blijft snel, ook bij veel schrijfacties en het vrijgeven van blokken. Dit geldt nu en na elke herstart.
+
+Linux uses “none” for {}. Heavy writes and block discards can delay reads. Kyber limits these delays. Olo switches these drives to Kyber now and installs a udev rule to do the same at every start.
+Linux gebruikt ‘none’ voor {}. Veel schrijfacties en het vrijgeven van blokken kunnen het lezen vertragen. Kyber beperkt die vertraging. Olo schakelt deze schijven nu over op Kyber en installeert hiervoor een udev-regel die bij elke start wordt toegepast.
+
 NVMe Scheduler
 NVMe-scheduler
 
@@ -12517,6 +12751,63 @@ Nieuwe vensters openen in
 
 New Windows in Standard Mode
 Nieuwe vensters in de standaardmodus
+
+Install uv
+uv installeren
+
+Install mise
+mise installeren
+
+Install worktrunk
+worktrunk installeren
+
+just runs commands from a project’s justfile, such as “just test” and “just deploy”.
+just voert opdrachten uit het justfile-bestand van een project uit, zoals ‘just test’ en ‘just deploy’.
+
+uv installs Python and keeps each project’s packages separate.
+uv installeert Python en houdt de pakketten van elk project apart.
+
+When you enter a project, mise selects the versions of tools such as Node.js, Python and Go that the project requests.
+Wanneer u een project opent, kiest mise de versies van hulpmiddelen zoals Node.js, Python en Go die het project vraagt.
+
+worktrunk creates, switches and cleans up Git worktrees. “wt switch -c feature” creates a worktree for the feature branch.
+worktrunk maakt Git-werkbomen, wisselt ertussen en ruimt ze op. ‘wt switch -c feature’ maakt een werkboom voor de branch feature.
+
+The program is in {}.
+Het programma staat in {}.
+
+Olo installs it from the system repositories.
+Olo installeert het uit de pakketbronnen van het systeem.
+
+Olo checks the download from {} against the published checksum and installs it in ~/.local/bin.
+Olo controleert de download van {} aan de hand van de gepubliceerde controlesom en installeert het programma in ~/.local/bin.
+
+Worktrunk makes worktrees where Terminal does
+Worktrunk en Terminal gebruiken dezelfde map voor werkbomen
+
+Put Worktrunk's Place Back
+Worktrunk-map herstellen
+
+Use Worktrunk's Own Place
+Standaardmap van Worktrunk gebruiken
+
+Terminal and “wt switch” both create worktrees in {} ({}).
+Terminal en ‘wt switch’ maken werkbomen in {} ({}).
+
+Make worktrunk's worktrees where Terminal does
+Gebruik de werkboommap van Terminal voor worktrunk
+
+Worktrunk currently creates worktrees in {}.
+Worktrunk maakt nu werkbomen in {}.
+
+Worktrunk currently creates worktrees beside each repository.
+Worktrunk maakt nu werkbomen naast elke repository.
+
+Olo can set Worktrunk to use the folder from {} ({}). Other Worktrunk settings stay unchanged.
+Olo kan Worktrunk instellen op de map uit {} ({}). De overige instellingen blijven ongewijzigd.
+
+Use Terminal's Place
+Terminal-map gebruiken
 
 New Worktree…
 Nieuwe werkboom…
@@ -14188,6 +14479,75 @@ De invoerregel van Olo is verouderd
 Olo's input rule isn't installed
 De invoerregel van Olo is niet geïnstalleerd
 
+Olo's login screen can't log anyone in
+Niemand kan zich via het Olo-aanmeldscherm aanmelden
+
+PAM cannot check passwords because these rules are missing ({}). Olo restores only the missing files.
+PAM kan wachtwoorden niet controleren omdat er regels ontbreken ({}). Olo herstelt alleen de ontbrekende bestanden.
+
+Repair the Login Screen
+Aanmeldscherm herstellen
+
+Logging in doesn't open your keyring
+Aanmelden ontgrendelt de sleutelbos niet
+
+Olo's login screen runs an older version
+Het Olo-aanmeldscherm gebruikt een oudere versie
+
+The keyring module is missing or out of date. You may need to enter your password again after signing in.
+De sleutelbosmodule ontbreekt of is verouderd. Mogelijk moet u na het aanmelden uw wachtwoord opnieuw invoeren.
+
+The login screen keeps separate copies of these files ({}). Olo updates them from the installed version for the next sign-in.
+Het aanmeldscherm bewaart eigen kopieën van deze bestanden ({}). Olo werkt ze voor de volgende aanmelding bij met de geïnstalleerde versie.
+
+Update the Login Screen
+Aanmeldscherm bijwerken
+
+Olo's own login screen greets you
+Olo toont zijn eigen aanmeldscherm
+
+The installed version of Olo handles sign-in.
+De geïnstalleerde versie van Olo regelt het aanmelden.
+
+The installed version of Olo handles sign-in in place of {}.
+De geïnstalleerde versie van Olo regelt het aanmelden in plaats van {}.
+
+Go Back to {}
+Terug naar {}
+
+{} handles sign-in
+{} regelt het aanmelden
+
+The Olo login screen is available
+Het Olo-aanmeldscherm is beschikbaar
+
+The Olo login screen supports passwords, fingerprints and face unlock. Your password also unlocks the keyring. The change takes effect at the next start.
+Het Olo-aanmeldscherm ondersteunt wachtwoorden, vingerafdrukken en gezichtsherkenning. Uw wachtwoord ontgrendelt ook de sleutelbos. De wijziging geldt vanaf de volgende start.
+
+The current login screen stays installed. You can switch back in Olo Doctor.
+Het huidige aanmeldscherm blijft geïnstalleerd. U kunt terugschakelen in Olo Doctor.
+
+Use Olo's Login Screen
+Olo-aanmeldscherm gebruiken
+
+Olo is on the login screen
+Olo staat op het aanmeldscherm
+
+{} runs {}.
+{} start {}.
+
+The login screen's Olo entry runs a program that isn't there
+De Olo-vermelding verwijst naar een ontbrekend programma
+
+Olo isn't on the login screen
+Olo ontbreekt op het aanmeldscherm
+
+Olo writes {} to start {}.
+Olo schrijft {} om {} te starten.
+
+Write the Entry
+Vermelding schrijven
+
 Olo’s login screen
 Aanmeldscherm van Olo
 
@@ -15743,6 +16103,27 @@ Procesboom
 
 Processor
 Processor
+
+A busy program's turn on a processor is short
+Drukke programma’s krijgen korte tijdschijven op de processor
+
+A busy program's turn on a processor is short from the next restart
+Na de volgende start krijgen drukke programma’s korte tijdschijven op de processor
+
+Under load, what you're waiting for waits its turn behind busy programs
+Bij zware belasting moeten andere apps op hun beurt wachten
+
+Keep Turns Short
+Tijdschijven verkorten
+
+Olo uses CPU time slices of {} now and at every start. The kernel default is {}.
+Olo gebruikt nu en bij elke start tijdschijven van {}. De standaardwaarde van de kernel is {}.
+
+Olo will use CPU time slices of {} from the next start. The running kernel is locked to {}.
+Vanaf de volgende start gebruikt Olo tijdschijven van {}. De actieve kernel staat vast op {}.
+
+A busy program can keep a processor for {} before another gets a turn. Shortening the time slice to {} can reduce delays when apps redraw windows or handle keystrokes.
+Een druk programma kan een processor {} bezet houden voordat een ander programma aan de beurt komt. Tijdschijven van {} kunnen vertraging bij het tekenen van vensters en het verwerken van toetsaanslagen beperken.
 
 Processor Turns
 Processorbeurten
@@ -24346,6 +24727,45 @@ Regels afbreken
 Write Disk Image…
 Schijfkopie schrijven…
 
+Removable disks' writes are limited
+De schrijfbuffer voor verwisselbare schijven is begrensd
+
+A removable disk's writes pile up in memory
+Te schrijven gegevens voor verwisselbare schijven hopen zich op in het geheugen
+
+Limit Removable Disks
+Schrijfbuffers begrenzen
+
+Unwritten data in memory is capped
+De hoeveelheid nog te schrijven gegevens in het geheugen is begrensd
+
+Gigabytes of unwritten data can pile up in memory
+Er kunnen gigabytes aan nog te schrijven gegevens in het geheugen staan
+
+Cap Writeback
+Schrijfbuffer begrenzen
+
+Each removable disk can have up to {} waiting to be written.
+Per verwisselbare schijf kan maximaal {} op schrijven wachten.
+
+A copy can appear complete while data is still waiting to reach the drive. Eject waits for those writes.
+Een kopie kan klaar lijken terwijl de schijf nog gegevens moet opslaan. Uitwerpen wacht tot dit is gebeurd.
+
+Up to {} can be waiting.
+Er kan tot {} in de wachtrij staan.
+
+Olo installs a rule that limits the write buffer to {} per removable disk when you connect it.
+Olo installeert een regel die bij het aansluiten van een verwisselbare schijf de schrijfbuffer tot {} per schijf beperkt.
+
+Olo also applies the limit to removable disks already connected.
+Olo past de limiet ook toe op verwisselbare schijven die al aangesloten zijn.
+
+Linux starts writing at {} and limits pending data to {}. These settings persist across restarts.
+Linux begint bij {} met schrijven en beperkt de wachtrij tot {}. Deze instellingen blijven na een herstart actief.
+
+Up to {} can wait for disk writes on this computer. Writing it all at once can delay reads and Btrfs commits. Olo starts background writes at {} and limits pending data to {}, now and at every start.
+Op deze computer kan tot {} op schrijven naar de schijf wachten. Alles tegelijk schrijven kan leesacties en Btrfs-commits vertragen. Olo begint bij {} op de achtergrond te schrijven en beperkt de wachtrij tot {}. Dit geldt nu en na elke start.
+
 Writeback
 Terugschrijven
 
@@ -32910,6 +33330,51 @@ other: Er draaien {n} programma’s van een ander bureaublad
 {}. They answer to keys and power events meant for Olo, and some grab devices. Olo does all of this itself; they aren't needed here and are quit.
 {}. Deze programma’s reageren op toetsen en energiegebeurtenissen die voor Olo bestemd zijn. Sommige nemen apparaten over. Olo handelt dit zelf af en sluit de overbodige programma’s.
 
+Every Olo program runs the installed version
+Alle Olo-programma’s draaien op de geïnstalleerde versie
+
+{} ({}), started by {}
+{} ({}), gestart door {}
+
+These commands started before the upgrade and will finish normally. New commands use the installed version.
+Deze opdrachten zijn vóór de upgrade gestart en worden normaal voltooid. Nieuwe opdrachten gebruiken de geïnstalleerde versie.
+
+Olo programs still running an older version ({})
+Olo-programma’s die nog een oudere versie gebruiken ({})
+
+The upgrade replaced these programs. Quit them so the session can start the installed versions.
+De upgrade heeft deze programma’s vervangen. Sluit ze af zodat de sessie de geïnstalleerde versies kan starten.
+
+Another program has Token Manager's port
+Een ander programma gebruikt de poort van Token Manager
+
+{} (PID {}) is using port {}. Claude Code and Codex cannot reach Token Manager. Quit the other program, then quit Token Manager in {}. The session restarts Token Manager.
+{} (PID {}) gebruikt poort {}. Claude Code en Codex kunnen Token Manager niet bereiken. Sluit het andere programma af en sluit daarna Token Manager af in {}. De sessie herstart Token Manager.
+
+Token Manager's gateway isn't running
+De gateway van Token Manager draait niet
+
+Token Manager runs (PID {}) but does not listen on port {}. Restart it so Claude Code and Codex can reach it.
+Token Manager draait (PID {}) maar luistert niet op poort {}. Start het opnieuw zodat Claude Code en Codex verbinding kunnen maken.
+
+Start It Again
+Opnieuw starten
+
+Token Manager is running twice
+Token Manager draait twee keer
+
+Claude Code and Codex use Token Manager (PID {}). The extra copy (PID {}) cannot use the same port and shows no requests. Quit the extra copy. The session restarts it to monitor the active copy.
+Claude Code en Codex gebruiken Token Manager (PID {}). De extra kopie (PID {}) kan dezelfde poort niet gebruiken en toont geen aanvragen. Sluit die kopie af. De sessie start haar opnieuw om de actieve kopie te bewaken.
+
+Quit It
+Afsluiten
+
+Token Manager serves Claude Code and Codex
+Token Manager verwerkt aanvragen van Claude Code en Codex
+
+The gateway listens on port {} (PID {}).
+De gateway luistert op poort {} (PID {}).
+
 Quit Them
 Alle afsluiten
 
@@ -33230,6 +33695,36 @@ USB-energiebeheer zet het apparaat automatisch in slaapstand (power/control staa
 
 {} may be put to sleep
 {} kan in slaapstand gaan
+
+A Thunderbolt device
+Een Thunderbolt-apparaat
+
+Thunderbolt devices are let in
+Thunderbolt-apparaten zijn toegestaan
+
+All connected Thunderbolt devices are allowed ({}).
+Alle aangesloten Thunderbolt-apparaten zijn toegestaan ({}).
+
+{} is plugged in but not allowed
+Nog niet toegestaan ({})
+
+Thunderbolt docks, displays and drives need your permission to work. Allow only devices you recognize. Olo remembers your choice and allows them automatically the next time you connect them.
+Thunderbolt-docks, beeldschermen en schijven hebben uw toestemming nodig. Sta alleen apparaten toe die u herkent. Olo onthoudt uw keuze en laat ze de volgende keer dat u ze aansluit automatisch toe.
+
+Allow It
+Toestaan
+
+The Thunderbolt 5 ports' USB is kept awake
+De USB-controller van de Thunderbolt 5-poorten blijft actief
+
+The rule 75-olo-thunderbolt-usb.rules applies at every start. Reconnect your USB 2 device to the Thunderbolt 5 port. If it works now, the sleeping controller may have missed the connection.
+De regel 75-olo-thunderbolt-usb.rules geldt bij elke start. Sluit uw USB 2-apparaat opnieuw aan op de Thunderbolt 5-poort. Werkt het nu, dan heeft de slapende controller de verbinding mogelijk gemist.
+
+A USB 2 device in a Thunderbolt 5 port may go unseen
+Een Thunderbolt 5-poort herkent een USB 2-apparaat mogelijk niet
+
+Try another USB-C port. The USB controller for Thunderbolt 5 may miss a connection while asleep. To test this, keep it awake now and at every start, then reconnect the device. This uses a little more power. Olo Doctor can let it sleep again.
+Probeer een andere USB-C-poort. De USB-controller van Thunderbolt 5 kan in slaapstand een verbinding missen. Houd de controller nu en bij elke start actief om dit te testen en sluit het apparaat opnieuw aan. Dit kost iets meer stroom. U kunt de slaapstand in Olo Doctor weer toestaan.
 
 Keep It Awake
 Actief houden
@@ -34255,6 +34750,33 @@ Toetsen beschermen
 
 Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
 Herhaalde meldingen van de ingebouwde laptopcontroller kunnen de helderheidstoetsen, de laadindicator en de detectie van USB-C vertragen. Eén ThinkPad P1 meldde de oplader 23 keer per seconde. Olo bouwt olo_ec_storm voor deze kernel en laadt de module bij elke start. Tijdens de verwerking van de eerste melding telt de module herhalingen en laat hij andere meldingen door.
+
+TCP sends with BBRv3
+TCP verzendt met BBRv3
+
+New connections use this kernel's own bbr, which is BBRv3.
+Nieuwe verbindingen gebruiken de ingebouwde bbr van deze kernel. Dat is BBRv3.
+
+New connections use bbr3, the BBRv3 module that comes with this kernel.
+Nieuwe verbindingen gebruiken bbr3, de BBRv3-module van deze kernel.
+
+New connections use bbr3. Olo built the module for this kernel and loads it at every start.
+Nieuwe verbindingen gebruiken bbr3. Olo heeft de module voor deze kernel gebouwd en laadt hem bij elke start.
+
+The module has yet to pass its self-check on the {} kernel series.
+De module is voor kernelreeks {} nog niet door de zelftest gekomen.
+
+TCP sends with BBRv3 only until the next start
+TCP gebruikt BBRv3 alleen tot de volgende start
+
+New connections use BBRv3 ({}). The startup service is missing or out of date.
+Nieuwe verbindingen gebruiken BBRv3 ({}). De opstartdienst ontbreekt of is verouderd.
+
+Olo can install the current service to select BBRv3 at every start.
+Olo kan de huidige versie van de dienst installeren om bij elke start BBRv3 te kiezen.
+
+Olo cannot install the service because olo-bbr3 is missing.
+Olo kan de dienst niet installeren omdat olo-bbr3 ontbreekt.
 
 TCP could send with BBRv3
 TCP kan met BBRv3 verzenden

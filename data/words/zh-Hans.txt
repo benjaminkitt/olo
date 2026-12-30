@@ -8785,17 +8785,161 @@ Install brush and make it olo-agent-armada’s shell
 Install from:
 安装来源：
 
+A welcome in Terminal
+终端欢迎信息
+
+A new shell opens with Olo's ring in color, what this computer is and how it's doing, and a haiku.
+新打开的 shell 会显示 Olo 彩色圆环、电脑信息和状态，以及一首俳句。
+
+Remove Welcome
+移除欢迎信息
+
+Show the Olo ring, system, CPU, memory, disk and battery information, and a haiku in each new shell. Only Terminal shows the welcome. Your shell files stay unchanged.
+在每个新 shell 中显示 Olo 圆环、系统、CPU、内存、磁盘和电池信息，以及一首俳句。只有终端会显示欢迎信息，shell 文件不会更改。
+
+Install Welcome
+启用欢迎信息
+
+Remove “{}” from the login screen
+从登录界面移除“{}”
+
+This fallback build from {} uses GPUI. Removing the build frees {} and removes its login entry ({}).
+这个于 {} 创建的备用版本使用 GPUI。移除后会释放 {} 的空间，并删除相应的登录条目（{}）。
+
+Remove It
+移除
+
+brush is your login shell
+登录 shell 是 brush
+
+New shells, Terminal's too, are brush. bash scripts run as before.
+新 shell（包括终端中的 shell）均使用 brush。bash 脚本照常运行。
+
+Use {} Again
+重新使用 {}
+
+Use brush as your shell
+使用 brush 作为 shell
+
+brush (github.com/reubeno/brush) is a bash-compatible shell written in Rust. New shells use brush. Existing bash scripts still run. You can switch back in Olo Doctor.
+brush（github.com/reubeno/brush）是用 Rust 编写的 bash 兼容 shell。新 shell 将使用 brush，现有 bash 脚本照常运行。你可以在 Olo Doctor 中切换回来。
+
+The next Olo upgrade includes brush.
+下次 Olo 升级将包含 brush。
+
+Update brush
+更新 brush
+
+Use brush
+使用 brush
+
+Olo can update the older copy of brush in /usr/local/bin to the installed version.
+Olo 可以将 /usr/local/bin 中的旧版 brush 更新到已安装的版本。
+
 Install just
 仅安装
 
 Install olo-armadad and the “oa” command
 安装 olo-armadad 和“oa”命令
 
+The {} fan profile starts with the computer's next start
+风扇配置“{}”将在下次启动时生效
+
+The {} fan profile isn't in force
+风扇配置“{}”未生效
+
+The thinkpad_acpi driver loaded without fan control. The setting is saved for the next start.
+thinkpad_acpi 驱动程序加载时未启用风扇控制。设置已保存，将在下次启动时生效。
+
+Olo can update the fan service now.
+Olo 现在可以更新风扇服务。
+
+For now, the firmware controls the fans. Under load, heat can slow the processor.
+目前由固件控制风扇。高负载下，热量可能导致处理器降速。
+
+The thinkpad_acpi driver blocks fan control. Olo enables it in /etc/modprobe.d/olo-fans.conf for the next start and later starts.
+thinkpad_acpi 驱动程序禁止风扇控制。Olo 会在 /etc/modprobe.d/olo-fans.conf 中启用此功能，从下次启动起生效。
+
+Repair the Fan Profile
+修复风扇配置
+
+The fan service (olo-fans) is stopped. Olo can start it now.
+风扇服务（olo-fans）已停止。Olo 现在可以启动它。
+
+Olo uses the copy that came with the installed version.
+Olo 使用已安装版本附带的副本。
+
+Start the Fan Service
+启动风扇服务
+
+Olo's fan service runs an older version
+Olo 风扇服务正在运行旧版本
+
+Olo's fan service isn't set up as this version sets it up
+风扇服务的设置已过时
+
+The system runs a separate copy of olo-fans ({}). Olo updates the copy and its settings, then restarts it. The firmware controls the fans during the restart.
+系统运行单独的 olo-fans 副本（{}）。Olo 会更新副本及其设置，然后重启服务。重启期间由固件控制风扇。
+
+Update the Fan Service
+更新风扇服务
+
+The fans run ahead of the heat
+风扇会在升温前加速
+
+The installed fan service is running with the {} profile.
+已安装的风扇服务正在使用“{}”配置。
+
 Install the Fan Service
 安装风扇服务
 
 Install the Helper…
 安装辅助程序…
+
+The presence sensor can be read
+可以读取存在传感器
+
+Olo's rule gives the session its buffer (73-olo-presence.rules).
+73-olo-presence.rules 规则允许此会话访问传感器缓冲区。
+
+Olo's presence sensor rule is out of date
+Olo 的存在传感器规则已过时
+
+The presence sensor can't be read
+无法读取存在传感器
+
+In {}, you can have Olo lock the screen when you leave and wake it when you return. Olo installs {} so this session can read the sensor.
+在{}中，你可以让 Olo 在你离开时锁定屏幕，回来时唤醒屏幕。Olo 将安装 {}，让当前会话能读取传感器。
+
+The security key plugged in can be used
+可以使用已连接的安全密钥
+
+The {} security keys plugged in can be used
+可以使用已连接的 {} 个安全密钥
+
+A touch can approve requests from sudo, {} and the lock screen ({}).
+轻触即可批准来自 sudo、“{}”和锁定屏幕的请求（{}）。
+
+A security key plugged in can't be used
+有一个已连接的安全密钥无法使用
+
+Olo cannot open the FIDO interface ({}). This prevents setup in {} and approval by touch. Olo installs {} to give the person at this computer access.
+Olo 无法打开 FIDO 接口（{}），因此无法在{}中设置，也无法通过轻触批准请求。Olo 将安装 {}，向使用这台电脑的人授予访问权限。
+
+The built-in display's HDR is the kernel's to switch
+内核控制内置显示器的 HDR
+
+Linux started with {}. You can enable HDR in {} at up to {} cd/m².
+Linux 已用 {} 启动。可以在{}中开启 HDR，亮度最高为 {} cd/m²。
+
+The built-in display's HDR is off
+内置显示器的 HDR 已关闭
+
+This display supports HDR up to {} cd/m². Olo adds {} to all boot entries, including future kernels. From the next start, the Intel driver also controls brightness through HDR. If brightness stops working, remove {} from {} and the entries in {}.
+此显示器支持亮度最高为 {} cd/m² 的 HDR。Olo 会在所有启动项中添加 {}，包括以后安装的内核。从下次启动起，英特尔驱动程序还会通过 HDR 控制亮度。如果无法再调整亮度，请从以下位置移除 {}：{} 和 {} 中的启动项。
+
+Turn On HDR at Start
+启动时开启 HDR
 
 Install the Rule
 安装规则
@@ -10363,6 +10507,39 @@ Kept on this computer; made in 1Password once you sync an account.
 Kept on {}
 保管在 {}
 
+The kernel switches to a woken program at once
+内核会立即切换到刚唤醒的程序
+
+Full preemption, now and at every start.
+完全抢占当前已启用，每次启动时也会启用。
+
+The kernel switches to a woken program at once from the next restart
+下次启动后，内核会立即切换到刚唤醒的程序
+
+The kernel was started without full preemption
+内核启动时未启用完全抢占
+
+A program woken while the processors are busy waits for the kernel's tick
+处理器全部繁忙时，刚唤醒的程序要等到下一个内核时钟节拍
+
+Preempt at Once
+启用完全抢占
+
+The running kernel is locked to {}. Full preemption takes effect at the next start.
+当前内核锁定为“{}”。完全抢占将在下次启动时生效。
+
+Full preemption was saved, but this boot entry lacks preempt=full. The kernel is using {}. Olo restores the option in all boot entries.
+完全抢占设置已保存，但此启动项缺少 preempt=full。内核正在使用“{}”。Olo 会在所有启动项中恢复此选项。
+
+Linux uses {}. Under load, an app can wait up to a millisecond each time it wakes. Full preemption lets the kernel switch to it immediately. Olo adds preempt=full to the boot options.
+Linux 使用“{}”。负载较大时，应用每次唤醒都可能等待多达一毫秒。完全抢占能让内核立即切换到该应用。Olo 会在启动选项中添加 preempt=full。
+
+The change takes effect now and at every start.
+更改会立即生效，并在每次启动时应用。
+
+The running kernel is locked down. The change takes effect at the next start.
+当前内核已锁定。更改将在下次启动时生效。
+
 Kernel
 内核
 
@@ -11175,6 +11352,48 @@ Log Out…
 
 Login
 登录
+
+No login password was supplied.
+未提供登录密码。
+
+Use the notification or choose {}.
+打开通知或选择{}。
+
+Olo's keyring opens when you log in
+登录时 Olo 会打开密钥环
+
+The Olo login screen uses your password to unlock app secrets. Other login screens may ask for it again.
+Olo 登录界面会用密码解锁应用机密。其他登录界面可能会再次要求输入密码。
+
+Olo's keyring isn't opened by your login yet
+登录时还无法自动打开 Olo 密钥环
+
+The keyring is open now. The next time olo-secrets starts, it will ask for your login password once so it can unlock the keyring at login.
+密钥环现已打开。下次启动时，olo-secrets 会要求输入一次登录密码，以便以后在登录时自动解锁密钥环。
+
+Olo's keyring has two login keyrings
+有两个登录密钥环
+
+gh reads “login” and can miss a token saved in “Login”. Olo restarts olo-secrets to merge the keyrings. Apps keep running and the newest copy of each secret is kept.
+gh 读取的是“login”，可能找不到保存在“Login”中的令牌。Olo 会重启 olo-secrets 以合并密钥环。应用会继续运行，每项机密都将保留最新副本。
+
+Merge Them
+合并
+
+Programs' secrets are in one login keyring
+应用机密都在同一个登录密钥环中
+
+Olo merged the login keyrings at startup.
+Olo 已在启动时合并登录密钥环。
+
+Olo kept the newest copy of each duplicate ({}).
+Olo 仅保留每个重复项的最新副本（共 {} 项）。
+
+Olo applied the GNOME Keyring schema at startup.
+Olo 已在启动时应用 GNOME Keyring 架构。
+
+Olo stores app secrets in a single keyring, as GNOME Keyring does.
+Olo 和 GNOME Keyring 一样，在同一个密钥环中存储应用机密。
 
 Login Keyring
 登录密钥环
@@ -12160,6 +12379,21 @@ NVIDIA GPU 可解码 H.264、HEVC、VP9 和 AV1，播放 4K 60 帧视频时很�
 NVIDIA’s driver says it can’t on this computer ({}).
 NVIDIA 驱动程序表示在这台电脑上无法做到（{}）。
 
+NVMe drives run without an I/O scheduler
+NVMe 驱动器未使用 I/O 调度器
+
+Use Kyber
+使用 Kyber
+
+NVMe drives use the kyber I/O scheduler
+NVMe 驱动器使用 Kyber I/O 调度器
+
+Reads stay responsive under heavy writes and discards, now and at every start.
+即使大量写入数据或释放块，读取仍能快速响应。此设置立即生效，每次启动时也会生效。
+
+Linux uses “none” for {}. Heavy writes and block discards can delay reads. Kyber limits these delays. Olo switches these drives to Kyber now and installs a udev rule to do the same at every start.
+Linux 为 {} 使用“none”。大量写入或释放块可能拖慢读取。Kyber 可以减少这类延迟。Olo 会立即为这些驱动器启用 Kyber，并安装一条 udev 规则，以便在每次启动时启用 Kyber。
+
 NVMe Scheduler
 NVMe 调度器
 
@@ -12429,6 +12663,63 @@ New Windows Open In
 
 New Windows in Standard Mode
 标准模式下的新窗口
+
+Install uv
+安装 uv
+
+Install mise
+安装 mise
+
+Install worktrunk
+安装 worktrunk
+
+just runs commands from a project’s justfile, such as “just test” and “just deploy”.
+just 从项目的 justfile 运行命令，例如“just test”和“just deploy”。
+
+uv installs Python and keeps each project’s packages separate.
+uv 安装 Python，并分别管理每个项目的软件包。
+
+When you enter a project, mise selects the versions of tools such as Node.js, Python and Go that the project requests.
+进入项目时，mise 会选择项目所需的 Node.js、Python 和 Go 等工具的版本。
+
+worktrunk creates, switches and cleans up Git worktrees. “wt switch -c feature” creates a worktree for the feature branch.
+worktrunk 可以创建、切换和清理 Git 工作树。“wt switch -c feature”会为 feature 分支创建工作树。
+
+The program is in {}.
+程序位于 {}。
+
+Olo installs it from the system repositories.
+Olo 会从系统软件仓库安装此程序。
+
+Olo checks the download from {} against the published checksum and installs it in ~/.local/bin.
+Olo 会用公布的校验和验证从 {} 下载的文件，并将其安装到 ~/.local/bin。
+
+Worktrunk makes worktrees where Terminal does
+Worktrunk 和终端在同一位置创建工作树
+
+Put Worktrunk's Place Back
+恢复 Worktrunk 的文件夹
+
+Use Worktrunk's Own Place
+使用 Worktrunk 的默认文件夹
+
+Terminal and “wt switch” both create worktrees in {} ({}).
+终端和“wt switch”都会在 {} 创建工作树（{}）。
+
+Make worktrunk's worktrees where Terminal does
+在终端使用的位置创建 worktrunk 工作树
+
+Worktrunk currently creates worktrees in {}.
+Worktrunk 目前在 {} 创建工作树。
+
+Worktrunk currently creates worktrees beside each repository.
+Worktrunk 目前在每个仓库旁创建工作树。
+
+Olo can set Worktrunk to use the folder from {} ({}). Other Worktrunk settings stay unchanged.
+Olo 可以将 Worktrunk 的文件夹设置为{}中的文件夹（{}）。其他 Worktrunk 设置保持不变。
+
+Use Terminal's Place
+使用终端的文件夹
 
 New Worktree…
 新建工作树…
@@ -14092,6 +14383,75 @@ Olo 输入规则已过时
 Olo's input rule isn't installed
 未安装 Olo 输入规则
 
+Olo's login screen can't log anyone in
+任何人都无法通过 Olo 登录界面登录
+
+PAM cannot check passwords because these rules are missing ({}). Olo restores only the missing files.
+由于缺少规则（{}），PAM 无法验证密码。Olo 只会恢复缺失的文件。
+
+Repair the Login Screen
+修复登录界面
+
+Logging in doesn't open your keyring
+登录时未打开密钥环
+
+Olo's login screen runs an older version
+Olo 登录界面使用的是旧版本
+
+The keyring module is missing or out of date. You may need to enter your password again after signing in.
+密钥环模块缺失或已过时。登录后可能需要再次输入密码。
+
+The login screen keeps separate copies of these files ({}). Olo updates them from the installed version for the next sign-in.
+登录界面保留了这些文件的独立副本（{}）。Olo 会在下次登录前用已安装的版本更新它们。
+
+Update the Login Screen
+更新登录界面
+
+Olo's own login screen greets you
+已启用 Olo 登录界面
+
+The installed version of Olo handles sign-in.
+已安装的 Olo 版本负责处理登录。
+
+The installed version of Olo handles sign-in in place of {}.
+已安装的 Olo 版本已接替 {} 处理登录。
+
+Go Back to {}
+恢复使用 {}
+
+{} handles sign-in
+登录由 {} 处理
+
+The Olo login screen is available
+可以使用 Olo 登录界面
+
+The Olo login screen supports passwords, fingerprints and face unlock. Your password also unlocks the keyring. The change takes effect at the next start.
+Olo 登录界面支持密码、指纹和面容解锁。密码还会解锁密钥环。更改将在下次启动时生效。
+
+The current login screen stays installed. You can switch back in Olo Doctor.
+当前登录界面将保留。你可以在 Olo Doctor 中切换回来。
+
+Use Olo's Login Screen
+使用 Olo 登录界面
+
+Olo is on the login screen
+登录界面中有 Olo
+
+{} runs {}.
+{} 启动 {}。
+
+The login screen's Olo entry runs a program that isn't there
+登录界面中的 Olo 条目指向不存在的程序
+
+Olo isn't on the login screen
+登录界面中没有 Olo
+
+Olo writes {} to start {}.
+Olo 会写入 {} 以启动 {}。
+
+Write the Entry
+写入条目
+
 Olo’s login screen
 Olo 登录界面
 
@@ -15642,6 +16002,27 @@ Processes as a Tree
 
 Processor
 处理器
+
+A busy program's turn on a processor is short
+高负载程序使用较短的处理器时间片
+
+A busy program's turn on a processor is short from the next restart
+下次启动后，高负载程序将使用较短的处理器时间片
+
+Under load, what you're waiting for waits its turn behind busy programs
+负载较大时，其他应用需要等待处理器空闲
+
+Keep Turns Short
+缩短时间片
+
+Olo uses CPU time slices of {} now and at every start. The kernel default is {}.
+Olo 现在和每次启动时都使用 {} 的 CPU 时间片。内核默认值为 {}。
+
+Olo will use CPU time slices of {} from the next start. The running kernel is locked to {}.
+从下次启动起，Olo 将使用 {} 的 CPU 时间片。当前内核锁定为 {}。
+
+A busy program can keep a processor for {} before another gets a turn. Shortening the time slice to {} can reduce delays when apps redraw windows or handle keystrokes.
+高负载程序可以占用处理器 {}，然后才轮到其他程序。将时间片缩短到 {} 可以减少重绘窗口或处理按键时的延迟。
 
 Processor Turns
 处理器轮转
@@ -24214,6 +24595,45 @@ Wrap Lines
 Write Disk Image…
 写入磁盘映像…
 
+Removable disks' writes are limited
+可移动磁盘的写入缓冲区已设上限
+
+A removable disk's writes pile up in memory
+待写入可移动磁盘的数据会积压在内存中
+
+Limit Removable Disks
+限制可移动磁盘缓冲区
+
+Unwritten data in memory is capped
+内存中的待写入数据已设上限
+
+Gigabytes of unwritten data can pile up in memory
+内存中可能积压数 GB 待写入的数据
+
+Cap Writeback
+限制写回缓冲区
+
+Each removable disk can have up to {} waiting to be written.
+每个可移动磁盘最多可有 {} 数据等待写入。
+
+A copy can appear complete while data is still waiting to reach the drive. Eject waits for those writes.
+复制看似完成时，可能仍有数据等待写入磁盘。弹出操作会等到写入结束。
+
+Up to {} can be waiting.
+最多可能有 {} 数据在等待。
+
+Olo installs a rule that limits the write buffer to {} per removable disk when you connect it.
+Olo 会安装一条规则，在接入每个可移动磁盘时将其写入缓冲区限制为 {}。
+
+Olo also applies the limit to removable disks already connected.
+Olo 还会对已接入的可移动磁盘应用此限制。
+
+Linux starts writing at {} and limits pending data to {}. These settings persist across restarts.
+Linux 会在积压 {} 数据时开始写入，并将待写入数据限制为 {}。重新启动后这些设置仍然有效。
+
+Up to {} can wait for disk writes on this computer. Writing it all at once can delay reads and Btrfs commits. Olo starts background writes at {} and limits pending data to {}, now and at every start.
+这台计算机上最多可能有 {} 数据等待写入。集中写入可能拖慢读取和 Btrfs 提交。Olo 会在积压 {} 数据时启动后台写入，并将待写入数据限制为 {}。设置立即生效，每次启动时也会生效。
+
 Writeback
 回写
 
@@ -32554,6 +32974,51 @@ other: 此会话中有 {n} 个其他桌面的程序在运行
 {}. They answer to keys and power events meant for Olo, and some grab devices. Olo does all of this itself; they aren't needed here and are quit.
 {}。这些程序响应本应由 Olo 处理的按键和电源事件，有些还会独占设备。Olo 自行处理这些事件，将退出多余的程序。
 
+Every Olo program runs the installed version
+所有 Olo 程序均在运行已安装的版本
+
+{} ({}), started by {}
+{}（{}），由 {} 启动
+
+These commands started before the upgrade and will finish normally. New commands use the installed version.
+升级前启动的命令会正常完成。新命令将使用已安装的版本。
+
+Olo programs still running an older version ({})
+仍在运行旧版本的 Olo 程序（{} 个）
+
+The upgrade replaced these programs. Quit them so the session can start the installed versions.
+升级已替换这些程序。请退出它们，让当前会话启动已安装的版本。
+
+Another program has Token Manager's port
+其他程序占用了 Token Manager 的端口
+
+{} (PID {}) is using port {}. Claude Code and Codex cannot reach Token Manager. Quit the other program, then quit Token Manager in {}. The session restarts Token Manager.
+{}（PID {}）正在使用端口 {}。Claude Code 和 Codex 无法连接到 Token Manager。请退出其他程序，然后在“{}”中退出 Token Manager。当前会话将重启 Token Manager。
+
+Token Manager's gateway isn't running
+Token Manager 网关未运行
+
+Token Manager runs (PID {}) but does not listen on port {}. Restart it so Claude Code and Codex can reach it.
+Token Manager 正在运行（PID {}），但未监听端口 {}。请重启以便 Claude Code 和 Codex 连接。
+
+Start It Again
+重新启动
+
+Token Manager is running twice
+Token Manager 启动了两次
+
+Claude Code and Codex use Token Manager (PID {}). The extra copy (PID {}) cannot use the same port and shows no requests. Quit the extra copy. The session restarts it to monitor the active copy.
+Claude Code 和 Codex 使用 Token Manager（PID {}）。多余的副本（PID {}）无法使用同一个端口，也不显示请求。请退出多余的副本。会话将重启它以监控正在使用的副本。
+
+Quit It
+退出
+
+Token Manager serves Claude Code and Codex
+Token Manager 为 Claude Code 和 Codex 提供服务
+
+The gateway listens on port {} (PID {}).
+网关正在监听端口 {}（PID {}）。
+
 Quit Them
 全部退出
 
@@ -32871,6 +33336,36 @@ USB 电源管理会自动挂起设备（USB 端口 {1} 的 power/control 为“{
 
 {} may be put to sleep
 {} 可能会休眠
+
+A Thunderbolt device
+一台雷雳设备
+
+Thunderbolt devices are let in
+雷雳设备已获准连接
+
+All connected Thunderbolt devices are allowed ({}).
+所有已连接的雷雳设备均已获准使用（共 {} 台）。
+
+{} is plugged in but not allowed
+尚未获准连接（{}）
+
+Thunderbolt docks, displays and drives need your permission to work. Allow only devices you recognize. Olo remembers your choice and allows them automatically the next time you connect them.
+雷雳扩展坞、显示器和驱动器需要你的许可才能使用。请只允许你认识的设备。Olo 会记住你的选择，下次连接时自动允许这些设备。
+
+Allow It
+允许
+
+The Thunderbolt 5 ports' USB is kept awake
+雷雳 5 端口的 USB 控制器保持唤醒
+
+The rule 75-olo-thunderbolt-usb.rules applies at every start. Reconnect your USB 2 device to the Thunderbolt 5 port. If it works now, the sleeping controller may have missed the connection.
+每次启动时都会应用 75-olo-thunderbolt-usb.rules 规则。请将 USB 2 设备重新接到雷雳 5 端口。如果现在可以使用，可能是控制器在休眠时未检测到连接。
+
+A USB 2 device in a Thunderbolt 5 port may go unseen
+雷雳 5 端口可能无法检测到 USB 2 设备
+
+Try another USB-C port. The USB controller for Thunderbolt 5 may miss a connection while asleep. To test this, keep it awake now and at every start, then reconnect the device. This uses a little more power. Olo Doctor can let it sleep again.
+请尝试其他 USB-C 端口。雷雳 5 的 USB 控制器在休眠时可能漏掉连接。要验证这一点，请让它现在和每次启动时都保持唤醒，再重新连接设备。这样会多消耗少许电量。你可以在 Olo Doctor 中重新允许控制器休眠。
 
 Keep It Awake
 保持唤醒
@@ -33894,6 +34389,33 @@ Guard the Keys
 
 Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
 笔记本电脑的嵌入式控制器反复报告同一事件时，亮度键响应、充电状态更新和 USB-C 检测都可能延迟。一台 ThinkPad P1 曾每秒报告充电器状态 23 次。Olo 会为此内核编译 olo_ec_storm，并在每次启动时加载。模块在处理首个事件时只记录重复次数，让其他事件及时得到处理。
+
+TCP sends with BBRv3
+TCP 使用 BBRv3 发送数据
+
+New connections use this kernel's own bbr, which is BBRv3.
+新连接使用此内核自带的 bbr，即 BBRv3。
+
+New connections use bbr3, the BBRv3 module that comes with this kernel.
+新连接使用此内核自带的 BBRv3 模块 bbr3。
+
+New connections use bbr3. Olo built the module for this kernel and loads it at every start.
+新连接使用 bbr3。Olo 已为此内核编译该模块，并在每次启动时加载它。
+
+The module has yet to pass its self-check on the {} kernel series.
+该模块尚未通过 {} 系列内核的自检。
+
+TCP sends with BBRv3 only until the next start
+TCP 只会在下次启动前使用 BBRv3
+
+New connections use BBRv3 ({}). The startup service is missing or out of date.
+新连接使用 BBRv3（{}）。启动服务缺失或已过时。
+
+Olo can install the current service to select BBRv3 at every start.
+Olo 可以安装当前版本的服务，以便在每次启动时选择 BBRv3。
+
+Olo cannot install the service because olo-bbr3 is missing.
+缺少 olo-bbr3，Olo 无法安装此服务。
 
 TCP could send with BBRv3
 TCP 可以使用 BBRv3 发送数据

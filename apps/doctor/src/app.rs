@@ -1087,6 +1087,7 @@ impl View for Doctor {
                 list = list.child(self.finding_card(f, &ink, inline, cx));
             }
             let fine_ink = style::c(p.hue_text(olo_theme::Hue::Green));
+            let undo_label = |u: &checks::Undo| r.shown_detail(&u.id).unwrap_or_else(|| curled(&u.fix.label));
             // What was fixed: each thing applied that can be put back,
             // with Undo (applied.rs: kept from one day to the next), then
             // what was fixed this time that left nothing to undo.
@@ -1103,7 +1104,7 @@ impl View for Doctor {
                         let label = match outcome {
                             Some(Outcome::Fixing) => olo_kit::words::tr("Undoing…").to_owned(),
                             Some(Outcome::Failed(_)) => olo_kit::words::tr("Try Again").to_owned(),
-                            _ => curled(&u.fix.label),
+                            _ => undo_label(u),
                         };
                         let mut text = div().flex().flex_col().gap(px(2.0)).child(StringView::new(curled(&u.title)).wrap(true).color(ink.text));
                         if let Some(a) = r.applied.get(&u.id) {
@@ -1146,7 +1147,7 @@ impl View for Doctor {
                             let label = match outcome {
                                 Some(Outcome::Fixing) => olo_kit::words::tr("Undoing…").to_owned(),
                                 Some(Outcome::Failed(_)) => olo_kit::words::tr("Try Again").to_owned(),
-                                _ => curled(&u.fix.label),
+                                _ => undo_label(u),
                             };
                             let mut side = div().flex().flex_col().items_end().gap(px(m::TIGHT)).child(
                                 Button::new(label)

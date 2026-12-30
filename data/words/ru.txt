@@ -8962,17 +8962,161 @@ Install brush and make it olo-agent-armada’s shell
 Install from:
 Установить из:
 
+A welcome in Terminal
+Приветствие в Терминале
+
+A new shell opens with Olo's ring in color, what this computer is and how it's doing, and a haiku.
+При запуске оболочки видны цветное кольцо Olo, характеристики и состояние компьютера, а также хайку.
+
+Remove Welcome
+Убрать приветствие
+
+Show the Olo ring, system, CPU, memory, disk and battery information, and a haiku in each new shell. Only Terminal shows the welcome. Your shell files stay unchanged.
+Показывать в каждой новой оболочке кольцо Olo, сведения о системе, процессоре, памяти, диске и батарее, а также хайку. Приветствие появится только в Терминале. Файлы оболочки не изменятся.
+
+Install Welcome
+Добавить приветствие
+
+Remove “{}” from the login screen
+Убрать «{}» с экрана входа
+
+This fallback build from {} uses GPUI. Removing the build frees {} and removes its login entry ({}).
+Эта резервная сборка от {} использует GPUI. Её удаление освободит {} и уберёт пункт с экрана входа ({}).
+
+Remove It
+Удалить
+
+brush is your login shell
+Для входа используется brush
+
+New shells, Terminal's too, are brush. bash scripts run as before.
+Новые оболочки, в том числе в Терминале, используют brush. Скрипты bash работают как прежде.
+
+Use {} Again
+Снова использовать {}
+
+Use brush as your shell
+Использовать оболочку brush
+
+brush (github.com/reubeno/brush) is a bash-compatible shell written in Rust. New shells use brush. Existing bash scripts still run. You can switch back in Olo Doctor.
+brush (github.com/reubeno/brush) написан на Rust и совместим с bash. Новые оболочки используют brush. Скрипты bash работают как прежде. Вернуться к прежней оболочке можно в Olo Doctor.
+
+The next Olo upgrade includes brush.
+В следующем обновлении Olo будет brush.
+
+Update brush
+Обновить brush
+
+Use brush
+Использовать brush
+
+Olo can update the older copy of brush in /usr/local/bin to the installed version.
+Olo может заменить старую копию brush в /usr/local/bin установленной версией.
+
 Install just
 Установить только
 
 Install olo-armadad and the “oa” command
 Установить olo-armadad и команду «oa»
 
+The {} fan profile starts with the computer's next start
+Профиль вентиляторов «{}» включится при следующей загрузке
+
+The {} fan profile isn't in force
+Профиль вентиляторов «{}» не действует
+
+The thinkpad_acpi driver loaded without fan control. The setting is saved for the next start.
+Драйвер thinkpad_acpi загружен без управления вентиляторами. Настройка сохранена для следующей загрузки.
+
+Olo can update the fan service now.
+Olo может обновить службу вентиляторов сейчас.
+
+For now, the firmware controls the fans. Under load, heat can slow the processor.
+Пока вентиляторами управляет прошивка. Под нагрузкой процессор может замедлиться из-за нагрева.
+
+The thinkpad_acpi driver blocks fan control. Olo enables it in /etc/modprobe.d/olo-fans.conf for the next start and later starts.
+Драйвер thinkpad_acpi не разрешает управлять вентиляторами. Olo включит управление в /etc/modprobe.d/olo-fans.conf со следующей загрузки.
+
+Repair the Fan Profile
+Исправить профиль вентиляторов
+
+The fan service (olo-fans) is stopped. Olo can start it now.
+Служба вентиляторов (olo-fans) остановлена. Olo может запустить её сейчас.
+
+Olo uses the copy that came with the installed version.
+Olo использует копию из установленной версии.
+
+Start the Fan Service
+Запустить службу вентиляторов
+
+Olo's fan service runs an older version
+Работает старая версия службы вентиляторов Olo
+
+Olo's fan service isn't set up as this version sets it up
+Настройки службы вентиляторов устарели
+
+The system runs a separate copy of olo-fans ({}). Olo updates the copy and its settings, then restarts it. The firmware controls the fans during the restart.
+Система использует отдельную копию olo-fans ({}). Olo обновит её и настройки, затем перезапустит службу. На это время управление вентиляторами перейдёт к прошивке.
+
+Update the Fan Service
+Обновить службу вентиляторов
+
+The fans run ahead of the heat
+Вентиляторы ускоряются заранее
+
+The installed fan service is running with the {} profile.
+Установленная служба вентиляторов работает с профилем «{}».
+
 Install the Fan Service
 Установить службу вентиляторов
 
 Install the Helper…
 Установить помощник…
+
+The presence sensor can be read
+Датчик присутствия доступен
+
+Olo's rule gives the session its buffer (73-olo-presence.rules).
+Правило 73-olo-presence.rules даёт сеансу доступ к буферу датчика.
+
+Olo's presence sensor rule is out of date
+Правило Olo для датчика присутствия устарело
+
+The presence sensor can't be read
+Датчик присутствия недоступен
+
+In {}, you can have Olo lock the screen when you leave and wake it when you return. Olo installs {} so this session can read the sensor.
+В разделе {} можно настроить блокировку экрана при уходе и пробуждение при возвращении. Olo установит {}, чтобы сеанс мог читать показания датчика.
+
+The security key plugged in can be used
+Подключённый ключ безопасности готов к работе
+
+The {} security keys plugged in can be used
+Подключено и готово к работе ключей безопасности: {}
+
+A touch can approve requests from sudo, {} and the lock screen ({}).
+Касанием можно подтверждать запросы sudo, приложения «{}» и экрана блокировки ({}).
+
+A security key plugged in can't be used
+Подключённый ключ безопасности недоступен
+
+Olo cannot open the FIDO interface ({}). This prevents setup in {} and approval by touch. Olo installs {} to give the person at this computer access.
+Olo не может открыть интерфейс FIDO ({}). Поэтому недоступны настройка в разделе {} и подтверждение касанием. Olo установит {}, чтобы предоставить доступ пользователю за этим компьютером.
+
+The built-in display's HDR is the kernel's to switch
+Ядро управляет HDR встроенного экрана
+
+Linux started with {}. You can enable HDR in {} at up to {} cd/m².
+Linux запущен с параметром {}. В разделе {} можно включить HDR с яркостью до {} кд/м².
+
+The built-in display's HDR is off
+HDR встроенного экрана выключен
+
+This display supports HDR up to {} cd/m². Olo adds {} to all boot entries, including future kernels. From the next start, the Intel driver also controls brightness through HDR. If brightness stops working, remove {} from {} and the entries in {}.
+Экран поддерживает HDR с яркостью до {} кд/м². Olo добавит {} во все загрузочные записи, включая будущие ядра. Со следующей загрузки драйвер Intel будет также управлять яркостью через HDR. Если регулировка яркости перестанет работать, удалите {} из {} и записей в {}.
+
+Turn On HDR at Start
+Включать HDR при загрузке
 
 Install the Rule
 Установить правило
@@ -10600,6 +10744,39 @@ Kept on this computer; made in 1Password once you sync an account.
 Kept on {}
 Хранится на {}
 
+The kernel switches to a woken program at once
+Ядро сразу переключается на пробудившуюся программу
+
+Full preemption, now and at every start.
+Полное вытеснение включено сейчас и при каждом запуске.
+
+The kernel switches to a woken program at once from the next restart
+После перезагрузки ядро будет сразу переключаться на пробудившуюся программу
+
+The kernel was started without full preemption
+Ядро запущено без полного вытеснения
+
+A program woken while the processors are busy waits for the kernel's tick
+При занятых процессорах пробудившаяся программа ждёт следующего такта ядра
+
+Preempt at Once
+Включить полное вытеснение
+
+The running kernel is locked to {}. Full preemption takes effect at the next start.
+Для работающего ядра зафиксирован режим «{}». Полное вытеснение вступит в силу при следующем запуске.
+
+Full preemption was saved, but this boot entry lacks preempt=full. The kernel is using {}. Olo restores the option in all boot entries.
+Полное вытеснение сохранено, но в этой загрузочной записи нет preempt=full. Ядро использует режим «{}». Olo восстановит параметр во всех загрузочных записях.
+
+Linux uses {}. Under load, an app can wait up to a millisecond each time it wakes. Full preemption lets the kernel switch to it immediately. Olo adds preempt=full to the boot options.
+В Linux выбран режим «{}». При высокой нагрузке приложение может ждать до миллисекунды после каждого пробуждения. Полное вытеснение позволяет ядру сразу передать ему управление. Olo добавит preempt=full в параметры загрузки.
+
+The change takes effect now and at every start.
+Изменение вступит в силу сразу и сохранится после перезагрузки.
+
+The running kernel is locked down. The change takes effect at the next start.
+Работающее ядро заблокировано. Изменение вступит в силу при следующем запуске.
+
 Kernel
 Ядро
 
@@ -11427,6 +11604,48 @@ Log Out…
 
 Login
 Вход
+
+No login password was supplied.
+Пароль для входа не передан.
+
+Use the notification or choose {}.
+Откройте уведомление или выберите {}.
+
+Olo's keyring opens when you log in
+Olo открывает связку ключей при входе
+
+The Olo login screen uses your password to unlock app secrets. Other login screens may ask for it again.
+На экране входа Olo пароль открывает доступ к секретам приложений. Другие экраны входа могут запросить пароль ещё раз.
+
+Olo's keyring isn't opened by your login yet
+При входе связка ключей Olo пока не открывается
+
+The keyring is open now. The next time olo-secrets starts, it will ask for your login password once so it can unlock the keyring at login.
+Сейчас связка ключей открыта. При следующем запуске olo-secrets один раз запросит пароль, чтобы впредь открывать связку при входе.
+
+Olo's keyring has two login keyrings
+Есть две связки ключей для входа
+
+gh reads “login” and can miss a token saved in “Login”. Olo restarts olo-secrets to merge the keyrings. Apps keep running and the newest copy of each secret is kept.
+gh читает «login» и может не найти токен в «Login». Olo перезапустит olo-secrets, чтобы объединить связки. Приложения продолжат работу. Для каждого секрета останется последняя копия.
+
+Merge Them
+Объединить
+
+Programs' secrets are in one login keyring
+Секреты приложений хранятся в одной связке ключей для входа
+
+Olo merged the login keyrings at startup.
+При запуске Olo объединила связки ключей для входа.
+
+Olo kept the newest copy of each duplicate ({}).
+Для каждого повтора Olo сохранила новейшую копию (всего {}).
+
+Olo applied the GNOME Keyring schema at startup.
+При запуске Olo применила схему GNOME Keyring.
+
+Olo stores app secrets in a single keyring, as GNOME Keyring does.
+Как и GNOME Keyring, Olo хранит секреты приложений в одной связке ключей.
 
 Login Keyring
 Связка ключей для входа
@@ -12421,6 +12640,21 @@ GPU NVIDIA декодирует H.264, HEVC, VP9 и AV1 в 4K при 60 кадр
 NVIDIA’s driver says it can’t on this computer ({}).
 Драйвер NVIDIA сообщает, что не может этого на этом компьютере ({}).
 
+NVMe drives run without an I/O scheduler
+Накопители NVMe работают без планировщика ввода-вывода
+
+Use Kyber
+Использовать Kyber
+
+NVMe drives use the kyber I/O scheduler
+Накопители NVMe используют планировщик ввода-вывода Kyber
+
+Reads stay responsive under heavy writes and discards, now and at every start.
+Чтение остаётся быстрым даже при интенсивной записи и освобождении блоков. Настройка сохраняется после перезагрузки.
+
+Linux uses “none” for {}. Heavy writes and block discards can delay reads. Kyber limits these delays. Olo switches these drives to Kyber now and installs a udev rule to do the same at every start.
+Для {} в Linux выбран режим «none». Интенсивная запись и освобождение блоков могут задерживать чтение. Kyber ограничивает эти задержки. Olo сейчас переключит эти накопители на Kyber и установит правило udev для каждого запуска системы.
+
 NVMe Scheduler
 Планировщик NVMe
 
@@ -12693,6 +12927,63 @@ New Windows Open In
 
 New Windows in Standard Mode
 Новые окна в режиме «Стандарт»
+
+Install uv
+Установить uv
+
+Install mise
+Установить mise
+
+Install worktrunk
+Установить worktrunk
+
+just runs commands from a project’s justfile, such as “just test” and “just deploy”.
+just запускает команды из файла justfile проекта, например «just test» и «just deploy».
+
+uv installs Python and keeps each project’s packages separate.
+uv устанавливает Python и хранит пакеты каждого проекта отдельно.
+
+When you enter a project, mise selects the versions of tools such as Node.js, Python and Go that the project requests.
+При переходе в проект mise выбирает нужные проекту версии инструментов, например Node.js, Python и Go.
+
+worktrunk creates, switches and cleans up Git worktrees. “wt switch -c feature” creates a worktree for the feature branch.
+worktrunk создаёт рабочие деревья Git, переключается между ними и очищает их. Команда «wt switch -c feature» создаёт дерево для ветки feature.
+
+The program is in {}.
+Программа находится в {}.
+
+Olo installs it from the system repositories.
+Olo установит программу из системных репозиториев.
+
+Olo checks the download from {} against the published checksum and installs it in ~/.local/bin.
+Olo сверяет загрузку из {} с опубликованной контрольной суммой и устанавливает программу в ~/.local/bin.
+
+Worktrunk makes worktrees where Terminal does
+Worktrunk и Терминал создают рабочие деревья в одной папке
+
+Put Worktrunk's Place Back
+Восстановить папку Worktrunk
+
+Use Worktrunk's Own Place
+Использовать папку Worktrunk по умолчанию
+
+Terminal and “wt switch” both create worktrees in {} ({}).
+Терминал и «wt switch» создают рабочие деревья в {} ({}).
+
+Make worktrunk's worktrees where Terminal does
+Создавать рабочие деревья worktrunk в папке Терминала
+
+Worktrunk currently creates worktrees in {}.
+Сейчас Worktrunk создаёт рабочие деревья в {}.
+
+Worktrunk currently creates worktrees beside each repository.
+Сейчас Worktrunk создаёт рабочие деревья рядом с каждым репозиторием.
+
+Olo can set Worktrunk to use the folder from {} ({}). Other Worktrunk settings stay unchanged.
+Olo может задать для Worktrunk папку из раздела {} ({}). Остальные настройки Worktrunk не изменятся.
+
+Use Terminal's Place
+Использовать папку Терминала
 
 New Worktree…
 Новое рабочее дерево…
@@ -14380,6 +14671,75 @@ Olo's input rule is out of date
 Olo's input rule isn't installed
 Правило ввода Olo не установлено
 
+Olo's login screen can't log anyone in
+Через экран входа Olo никто не может войти
+
+PAM cannot check passwords because these rules are missing ({}). Olo restores only the missing files.
+PAM не может проверить пароль, поскольку отсутствуют правила ({}). Olo восстановит только недостающие файлы.
+
+Repair the Login Screen
+Исправить экран входа
+
+Logging in doesn't open your keyring
+При входе связка ключей не открывается
+
+Olo's login screen runs an older version
+Экран входа Olo работает в старой версии
+
+The keyring module is missing or out of date. You may need to enter your password again after signing in.
+Модуль связки ключей отсутствует или устарел. После входа может потребоваться снова ввести пароль.
+
+The login screen keeps separate copies of these files ({}). Olo updates them from the installed version for the next sign-in.
+Экран входа хранит отдельные копии файлов ({}). К следующему входу Olo обновит их до установленной версии.
+
+Update the Login Screen
+Обновить экран входа
+
+Olo's own login screen greets you
+Используется экран входа Olo
+
+The installed version of Olo handles sign-in.
+За вход отвечает установленная версия Olo.
+
+The installed version of Olo handles sign-in in place of {}.
+За вход вместо {} отвечает установленная версия Olo.
+
+Go Back to {}
+Вернуться к {}
+
+{} handles sign-in
+За вход отвечает {}
+
+The Olo login screen is available
+Доступен экран входа Olo
+
+The Olo login screen supports passwords, fingerprints and face unlock. Your password also unlocks the keyring. The change takes effect at the next start.
+Экран входа Olo поддерживает пароль, отпечаток пальца и распознавание лица. Пароль также открывает связку ключей. Изменение вступит в силу при следующей загрузке.
+
+The current login screen stays installed. You can switch back in Olo Doctor.
+Текущий экран входа останется установленным. Вернуть его можно в Olo Doctor.
+
+Use Olo's Login Screen
+Использовать экран входа Olo
+
+Olo is on the login screen
+На экране входа можно выбрать Olo
+
+{} runs {}.
+{} запускает {}.
+
+The login screen's Olo entry runs a program that isn't there
+Пункт Olo на экране входа ссылается на отсутствующую программу
+
+Olo isn't on the login screen
+На экране входа нет Olo
+
+Olo writes {} to start {}.
+Olo запишет файл {} для запуска {}.
+
+Write the Entry
+Записать пункт
+
 Olo’s login screen
 Экран входа в Olo
 
@@ -15945,6 +16305,27 @@ Processes as a Tree
 
 Processor
 Процессор
+
+A busy program's turn on a processor is short
+Программы с высокой нагрузкой получают короткие кванты времени
+
+A busy program's turn on a processor is short from the next restart
+После перезагрузки программы с высокой нагрузкой получат короткие кванты времени
+
+Under load, what you're waiting for waits its turn behind busy programs
+При высокой нагрузке другим приложениям приходится ждать своей очереди
+
+Keep Turns Short
+Сократить кванты времени
+
+Olo uses CPU time slices of {} now and at every start. The kernel default is {}.
+Olo использует квант времени {} сейчас и при каждом запуске. По умолчанию ядро выделяет {}.
+
+Olo will use CPU time slices of {} from the next start. The running kernel is locked to {}.
+Со следующего запуска Olo будет использовать квант времени {}. Для работающего ядра зафиксировано значение {}.
+
+A busy program can keep a processor for {} before another gets a turn. Shortening the time slice to {} can reduce delays when apps redraw windows or handle keystrokes.
+Программа может занимать процессор в течение {}, прежде чем уступит его другой программе. Сокращение кванта до {} может уменьшить задержки при перерисовке окон и обработке нажатий клавиш.
 
 Processor Turns
 Очередь к процессору
@@ -24609,6 +24990,45 @@ Wrap Lines
 
 Write Disk Image…
 Записать образ диска…
+
+Removable disks' writes are limited
+Буфер записи съёмных дисков ограничен
+
+A removable disk's writes pile up in memory
+Данные для записи на съёмный диск накапливаются в памяти
+
+Limit Removable Disks
+Ограничить буфер съёмных дисков
+
+Unwritten data in memory is capped
+Объём ещё не записанных данных в памяти ограничен
+
+Gigabytes of unwritten data can pile up in memory
+В памяти могут накопиться гигабайты данных в ожидании записи
+
+Cap Writeback
+Ограничить буфер записи
+
+Each removable disk can have up to {} waiting to be written.
+На каждом съёмном диске записи могут ожидать до {} данных.
+
+A copy can appear complete while data is still waiting to reach the drive. Eject waits for those writes.
+Копирование может казаться завершённым, пока часть данных ещё ждёт записи на диск. При извлечении система дожидается окончания записи.
+
+Up to {} can be waiting.
+В очереди может быть до {} данных.
+
+Olo installs a rule that limits the write buffer to {} per removable disk when you connect it.
+Olo установит правило, которое при подключении съёмного диска ограничит его буфер записи до {}.
+
+Olo also applies the limit to removable disks already connected.
+Olo также применит ограничение к уже подключённым съёмным дискам.
+
+Linux starts writing at {} and limits pending data to {}. These settings persist across restarts.
+Linux начинает запись при {} и ограничивает объём ожидающих данных до {}. Настройки сохраняются при перезагрузке.
+
+Up to {} can wait for disk writes on this computer. Writing it all at once can delay reads and Btrfs commits. Olo starts background writes at {} and limits pending data to {}, now and at every start.
+На этом компьютере до {} данных могут ждать записи на диск. Одновременная запись всего объёма может задержать чтение и фиксацию изменений Btrfs. Olo запустит фоновую запись при {} и ограничит очередь до {}. Настройка вступит в силу сейчас и сохранится после перезагрузки.
 
 Writeback
 Обратная запись
@@ -33622,6 +34042,51 @@ other: Работают {n} программы другого рабочего �
 {}. They answer to keys and power events meant for Olo, and some grab devices. Olo does all of this itself; they aren't needed here and are quit.
 {}. Эти программы реагируют на нажатия клавиш и события питания, предназначенные для Olo. Некоторые захватывают устройства. Olo справляется сам и завершит лишние программы.
 
+Every Olo program runs the installed version
+Все программы Olo работают в установленной версии
+
+{} ({}), started by {}
+{} ({}), запущено из {}
+
+These commands started before the upgrade and will finish normally. New commands use the installed version.
+Эти команды запущены до обновления и завершатся как обычно. Новые команды используют установленную версию.
+
+Olo programs still running an older version ({})
+Программы Olo, в которых ещё работает старая версия ({})
+
+The upgrade replaced these programs. Quit them so the session can start the installed versions.
+При обновлении эти программы были заменены. Закройте их, чтобы сеанс мог запустить установленные версии.
+
+Another program has Token Manager's port
+Порт Token Manager занят другой программой
+
+{} (PID {}) is using port {}. Claude Code and Codex cannot reach Token Manager. Quit the other program, then quit Token Manager in {}. The session restarts Token Manager.
+{} (PID {}) занимает порт {}. Claude Code и Codex не могут подключиться к Token Manager. Закройте другую программу, затем завершите Token Manager в приложении «{}». Сеанс перезапустит Token Manager.
+
+Token Manager's gateway isn't running
+Шлюз Token Manager не запущен
+
+Token Manager runs (PID {}) but does not listen on port {}. Restart it so Claude Code and Codex can reach it.
+Token Manager работает (PID {}), но не принимает подключения к порту {}. Перезапустите его, чтобы Claude Code и Codex могли подключиться.
+
+Start It Again
+Перезапустить
+
+Token Manager is running twice
+Token Manager запущен дважды
+
+Claude Code and Codex use Token Manager (PID {}). The extra copy (PID {}) cannot use the same port and shows no requests. Quit the extra copy. The session restarts it to monitor the active copy.
+Claude Code и Codex используют Token Manager (PID {}). Лишняя копия (PID {}) не может использовать тот же порт и не показывает запросы. Закройте её. Сеанс перезапустит её для наблюдения за активной копией.
+
+Quit It
+Завершить
+
+Token Manager serves Claude Code and Codex
+Token Manager обслуживает Claude Code и Codex
+
+The gateway listens on port {} (PID {}).
+Шлюз принимает подключения к порту {} (PID {}).
+
 Quit Them
 Завершить все
 
@@ -33948,6 +34413,36 @@ USB power management autosuspends it (power/control is “{}” at USB port {}):
 
 {} may be put to sleep
 {} может перейти в спящий режим
+
+A Thunderbolt device
+Устройство Thunderbolt
+
+Thunderbolt devices are let in
+Устройства Thunderbolt разрешены
+
+All connected Thunderbolt devices are allowed ({}).
+Все подключённые устройства Thunderbolt разрешены (всего {}).
+
+{} is plugged in but not allowed
+Ожидают разрешения ({})
+
+Thunderbolt docks, displays and drives need your permission to work. Allow only devices you recognize. Olo remembers your choice and allows them automatically the next time you connect them.
+Для работы док-станций, мониторов и накопителей Thunderbolt нужно ваше разрешение. Разрешайте только знакомые устройства. Olo запомнит выбор и при следующем подключении разрешит их автоматически.
+
+Allow It
+Разрешить
+
+The Thunderbolt 5 ports' USB is kept awake
+Контроллер USB портов Thunderbolt 5 не засыпает
+
+The rule 75-olo-thunderbolt-usb.rules applies at every start. Reconnect your USB 2 device to the Thunderbolt 5 port. If it works now, the sleeping controller may have missed the connection.
+При каждой загрузке действует правило 75-olo-thunderbolt-usb.rules. Снова подключите устройство USB 2 к порту Thunderbolt 5. Если теперь оно работает, возможно, контроллер не заметил подключение во сне.
+
+A USB 2 device in a Thunderbolt 5 port may go unseen
+Порт Thunderbolt 5 может не заметить устройство USB 2
+
+Try another USB-C port. The USB controller for Thunderbolt 5 may miss a connection while asleep. To test this, keep it awake now and at every start, then reconnect the device. This uses a little more power. Olo Doctor can let it sleep again.
+Попробуйте другой порт USB-C. Контроллер USB для Thunderbolt 5 может пропустить подключение во сне. Для проверки запретите ему засыпать сейчас и при каждой загрузке, затем подключите устройство снова. Расход энергии немного возрастёт. В Olo Doctor можно снова разрешить сон.
 
 Keep It Awake
 Не давать засыпать
@@ -34977,6 +35472,33 @@ Guard the Keys
 
 Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
 Повторяющиеся события встроенного контроллера ноутбука могут замедлять отклик клавиш яркости, обновление индикатора заряда и обнаружение USB-C. Один ThinkPad P1 сообщал о зарядном устройстве 23 раза в секунду. Olo собирает olo_ec_storm для этого ядра и загружает модуль при каждом запуске. Пока модуль обрабатывает первое событие, он подсчитывает повторы и пропускает другие события.
+
+TCP sends with BBRv3
+TCP отправляет данные с BBRv3
+
+New connections use this kernel's own bbr, which is BBRv3.
+Новые соединения используют встроенный в ядро алгоритм bbr версии BBRv3.
+
+New connections use bbr3, the BBRv3 module that comes with this kernel.
+Новые соединения используют bbr3, модуль BBRv3 из комплекта этого ядра.
+
+New connections use bbr3. Olo built the module for this kernel and loads it at every start.
+Новые соединения используют bbr3. Olo собрала модуль для этого ядра и загружает его при каждом запуске.
+
+The module has yet to pass its self-check on the {} kernel series.
+Модуль ещё не прошёл самопроверку на ядрах серии {}.
+
+TCP sends with BBRv3 only until the next start
+TCP использует BBRv3 только до следующего запуска
+
+New connections use BBRv3 ({}). The startup service is missing or out of date.
+Новые соединения используют BBRv3 ({}). Служба автозапуска отсутствует или устарела.
+
+Olo can install the current service to select BBRv3 at every start.
+Olo может установить актуальную службу, чтобы выбирать BBRv3 при каждом запуске.
+
+Olo cannot install the service because olo-bbr3 is missing.
+Olo не может установить службу, так как отсутствует olo-bbr3.
 
 TCP could send with BBRv3
 TCP может отправлять данные с помощью BBRv3
