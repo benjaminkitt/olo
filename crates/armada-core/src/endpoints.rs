@@ -15,7 +15,7 @@ use std::os::fd::{AsRawFd, FromRawFd as _, OwnedFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use olo_armada_proto::{CallerContext, Principal, RpcEnvelope, RpcReply};
@@ -81,6 +81,9 @@ pub fn make_private_dir(dir: &Path) -> Result<(), String> {
 /// The channel to a run's supervisor, the daemon's end: one request at a time.
 pub struct Supervisor {
     stream: Mutex<Option<(UnixStream, BufReader<UnixStream>)>>,
+    // Wait here for another request, so its time limit cannot replace our own.
+    busy: Mutex<bool>,
+    ready: Condvar,
     /// Two creators must not both count the same free screen in this run.
     pub(crate) screen_start: Mutex<()>,
     next: AtomicU64,
@@ -89,26 +92,37 @@ pub struct Supervisor {
     frozen: AtomicBool,
 }
 
+struct Turn<'a>(&'a Supervisor);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        *self.0.busy.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        self.0.ready.notify_all();
+    }
+}
+
 impl Supervisor {
     /// The daemon's end of a run's supervisor channel (the other is the run's init's
     /// [`olo_armada_pty::init::SUPERVISE_FD`]).
     pub fn new(stream: UnixStream) -> Option<Self> {
         let reader = BufReader::new(stream.try_clone().ok()?);
-        Some(Self { stream: Mutex::new(Some((stream, reader))), screen_start: Mutex::new(()), next: AtomicU64::new(1), frozen: AtomicBool::new(false) })
+        Some(Self { stream: Mutex::new(Some((stream, reader))), busy: Mutex::new(false), ready: Condvar::new(), screen_start: Mutex::new(()), next: AtomicU64::new(1), frozen: AtomicBool::new(false) })
     }
 
     /// Runs `argv` in the run, with `env` added and `stdin` given; what it answered.
     pub fn run(&self, argv: &[String], env: &[(String, String)], stdin: Option<&str>, timeout: Duration) -> Result<SuperviseAnswer, String> {
-        let ask = SuperviseAsk { id: 0, argv: argv.to_vec(), env: env.to_vec(), stdin: stdin.map(ToOwned::to_owned), timeout_ms: timeout.as_millis() as u64, attach: false, once: false };
-        self.ask(ask, None, timeout + Duration::from_secs(5))
+        let deadline = Instant::now() + timeout;
+        let ask = SuperviseAsk { id: 0, argv: argv.to_vec(), env: env.to_vec(), stdin: stdin.map(ToOwned::to_owned), timeout_ms: 0, attach: false, once: false };
+        self.ask(ask, None, deadline)
     }
 
     /// Starts `argv` in the run on the connection `io` (its input and output), where
     /// it runs till that connection ends; or, `once`, runs it to its end (two minutes at
     /// most) and writes how it went on `io` as one [`SuperviseAnswer`] line.
     pub fn attach(&self, argv: &[String], env: &[(String, String)], io: &impl AsRawFd, once: bool) -> Result<(), String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
         let ask = SuperviseAsk { id: 0, argv: argv.to_vec(), env: env.to_vec(), stdin: None, timeout_ms: if once { 120_000 } else { 0 }, attach: true, once };
-        let said = self.ask(ask, Some(io.as_raw_fd()), Duration::from_secs(10))?;
+        let said = self.ask(ask, Some(io.as_raw_fd()), deadline)?;
         if said.code == 0 { Ok(()) } else { Err(said.stderr) }
     }
 
@@ -122,25 +136,40 @@ impl Supervisor {
         copy
     }
 
-    fn ask(&self, mut ask: SuperviseAsk, pass: Option<RawFd>, timeout: Duration) -> Result<SuperviseAnswer, String> {
+    fn ask(&self, mut ask: SuperviseAsk, pass: Option<RawFd>, deadline: Instant) -> Result<SuperviseAnswer, String> {
+        let expired = || "the request to the agent's run timed out".to_string();
+        let busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut busy, _) = self.ready.wait_timeout_while(busy, deadline.saturating_duration_since(Instant::now()), |busy| *busy).unwrap_or_else(|e| e.into_inner());
+        if *busy || Instant::now() >= deadline {
+            return Err(expired());
+        }
+        *busy = true;
+        drop(busy);
+        let _turn = Turn(self);
         let mut guard = self.stream.lock().unwrap_or_else(|e| e.into_inner());
         if self.frozen.load(Ordering::SeqCst) {
             return Err("the daemon is being updated: ask again in a moment".into());
         }
         let Some((stream, reader)) = guard.as_mut() else { return Err("the agent's run has ended".into()) };
+        // A command gets the time left after queuing. Keep the existing five seconds
+        // for its final reply if the supervisor has to stop it. Attach replies at once.
+        let answer_by = if ask.attach {
+            deadline
+        } else {
+            ask.timeout_ms = deadline.saturating_duration_since(Instant::now()).as_millis().max(1) as u64;
+            deadline + Duration::from_secs(5)
+        };
         ask.id = self.next.fetch_add(1, Ordering::Relaxed);
         let mut line = serde_json::to_vec(&ask).map_err(|e| e.to_string())?;
         line.push(b'\n');
-        // (Asked and answered by one time, the writing too: a supervisor that read nothing,
-        // or answered a byte at a time, held its lock, and with it the daemon's reload and
-        // the run's end, for good.)
-        let deadline = Instant::now() + timeout;
-        let _ = stream.set_write_timeout(Some(timeout));
+        if Instant::now() >= deadline {
+            return Err(expired());
+        }
         let sent = match pass {
-            Some(fd) => send_with_fd(stream, &line, fd),
-            None => stream.write_all(&line),
+            Some(fd) => send_with_fd(stream, &line, fd, deadline),
+            None => write_all_by_deadline(stream, &line, deadline).is_ok(),
         };
-        let answer = sent.ok().and_then(|_| read_line_by(reader, 16 * 1024 * 1024, deadline)).and_then(|l| serde_json::from_slice::<SuperviseAnswer>(&l).ok());
+        let answer = if sent { read_line_by(reader, 16 * 1024 * 1024, answer_by).and_then(|l| serde_json::from_slice::<SuperviseAnswer>(&l).ok()) } else { None };
         match answer {
             Some(answer) if answer.id == ask.id => Ok(answer),
             _ => {
@@ -182,13 +211,65 @@ pub(crate) fn read_line_by(reader: &mut BufReader<UnixStream>, max: usize, deadl
     }
 }
 
+/// A blocking Unix socket write can get a fresh timeout each time the peer
+/// makes room, even within one call. Try one nonblocking send at a time.
+/// Only wait for space when needed, without changing the shared socket flags.
+fn send_once_by(out: &UnixStream, deadline: Instant, mut send: impl FnMut(RawFd, libc::c_int) -> isize) -> std::io::Result<usize> {
+    use std::io::{Error, ErrorKind};
+
+    let fd = out.as_raw_fd();
+    let timeout = || Error::new(ErrorKind::TimedOut, "daemon write timed out");
+    while Instant::now() < deadline {
+        let sent = send(fd, libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT);
+        if sent > 0 {
+            return Ok(sent as usize);
+        }
+        if sent == 0 {
+            return Err(Error::new(ErrorKind::WriteZero, "daemon closed connection"));
+        }
+        let err = Error::last_os_error();
+        match err.kind() {
+            ErrorKind::Interrupted => continue,
+            ErrorKind::WouldBlock => {}
+            _ => return Err(err),
+        }
+        let left = deadline.checked_duration_since(Instant::now()).ok_or_else(timeout)?;
+        let ms = left.as_millis().clamp(1, i32::MAX as u128) as i32;
+        let mut socket = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
+        // SAFETY: out holds the socket open for this one pollfd.
+        let ready = unsafe { libc::poll(&mut socket, 1, ms) };
+        if ready < 0 {
+            let err = Error::last_os_error();
+            if err.kind() != ErrorKind::Interrupted {
+                return Err(err);
+            }
+        }
+        if ready > 0 && socket.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
+            return Err(out.take_error()?.unwrap_or_else(|| Error::from_raw_os_error(libc::EPIPE)));
+        }
+    }
+    Err(timeout())
+}
+
+/// Write the entire request to the local daemon by `deadline` without
+/// changing the socket's blocking mode or timeouts. On error the peer
+/// may have received a prefix, so the caller must discard this connection.
+pub fn write_all_by_deadline(out: &mut UnixStream, mut line: &[u8], deadline: Instant) -> std::io::Result<()> {
+    while !line.is_empty() {
+        // SAFETY: line stays readable throughout send, and send_once_by holds the socket.
+        let n = send_once_by(out, deadline, |fd, flags| unsafe { libc::send(fd, line.as_ptr().cast(), line.len(), flags) })?;
+        line = &line[n..];
+    }
+    Ok(())
+}
+
 /// `bytes` written to `stream`, the descriptor `fd` passed with their first.
-fn send_with_fd(stream: &mut UnixStream, bytes: &[u8], fd: RawFd) -> std::io::Result<()> {
+fn send_with_fd(stream: &mut UnixStream, bytes: &[u8], fd: RawFd, deadline: Instant) -> bool {
     let mut control = [0u64; 4];
     let mut iov = libc::iovec { iov_base: bytes.as_ptr() as *mut libc::c_void, iov_len: bytes.len() };
     // SAFETY: a zeroed msghdr is a valid empty one; the control message is built by the
     // kernel's own macros in a buffer of ours big enough for one descriptor.
-    let sent = unsafe {
+    let sent = send_once_by(stream, deadline, |socket, flags| unsafe {
         let mut msg: libc::msghdr = std::mem::zeroed();
         msg.msg_iov = &mut iov;
         msg.msg_iovlen = 1;
@@ -199,12 +280,10 @@ fn send_with_fd(stream: &mut UnixStream, bytes: &[u8], fd: RawFd) -> std::io::Re
         (*c).cmsg_type = libc::SCM_RIGHTS;
         (*c).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<libc::c_int>() as u32) as _;
         (libc::CMSG_DATA(c) as *mut libc::c_int).write_unaligned(fd);
-        libc::sendmsg(stream.as_raw_fd(), &msg, libc::MSG_NOSIGNAL)
-    };
-    if sent < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    stream.write_all(&bytes[sent as usize..])
+        libc::sendmsg(socket, &msg, flags)
+    });
+    // The first successful send passed the descriptor. Send only data from here.
+    sent.is_ok_and(|n| write_all_by_deadline(stream, &bytes[n..], deadline).is_ok())
 }
 
 /// One run of one agent's sockets.
@@ -229,14 +308,17 @@ pub struct Endpoint {
     pub supervisor: Option<Supervisor>,
     /// The run's end of the supervisor's channel, until the run is started with it.
     supervised: Mutex<Option<Arc<OwnedFd>>>,
-    /// A copy of the daemon's end of the supervisor's channel, made from the live channel
-    /// as a hand-over is readied and kept till it is made or undone. (A bare number of it
-    /// was kept from the start: after a failed exchange closed the channel, the hand-over
-    /// gave the next build whatever had come to have that number.)
-    handed: Mutex<Option<OwnedFd>>,
+    /// Keep the listeners in the plan even if a repair replaces them.
+    handed: Mutex<Option<HandedSockets>>,
     /// Claude Code's waiting hook of this run, held: one at a time, ended with it
     /// ([`crate::engine::deliver`]).
     pub waiter: Mutex<Option<crate::engine::deliver::Waiter>>,
+}
+
+struct HandedSockets {
+    daemon: Arc<UnixListener>,
+    keys: Arc<UnixListener>,
+    supervisor: Option<OwnedFd>,
 }
 
 /// A run's two sockets as the daemon serves them: made again where they were removed
@@ -401,14 +483,13 @@ impl Endpoint {
     /// programs know them by their paths): the listening descriptors and
     /// the supervisor's, kept open across the exec.
     pub fn handoff(&self) -> EndpointHandoff {
-        let supervisor_fd = {
-            let mut handed = self.handed.lock().unwrap_or_else(|e| e.into_inner());
-            if handed.is_none() {
-                *handed = self.supervisor.as_ref().and_then(Supervisor::copy);
-            }
-            handed.as_ref().map_or(-1, AsRawFd::as_raw_fd)
-        };
-        let (daemon, keys) = self.listeners();
+        let mut handed = self.handed.lock().unwrap_or_else(|e| e.into_inner());
+        let HandedSockets { daemon, keys, supervisor } = handed.get_or_insert_with(|| {
+            let supervisor = self.supervisor.as_ref().and_then(Supervisor::copy);
+            let (daemon, keys) = self.listeners();
+            HandedSockets { daemon, keys, supervisor }
+        });
+        let supervisor_fd = supervisor.as_ref().map_or(-1, AsRawFd::as_raw_fd);
         for fd in [daemon.as_raw_fd(), keys.as_raw_fd(), supervisor_fd] {
             if fd >= 0 {
                 olo_armada_pty::set_cloexec(fd, false);
@@ -429,12 +510,11 @@ impl Endpoint {
 
     /// The hand-over didn't happen: this daemon's alone again.
     pub fn handoff_undone(&self) {
-        let (daemon, keys) = self.listeners();
-        for fd in [daemon.as_raw_fd(), keys.as_raw_fd()] {
-            olo_armada_pty::set_cloexec(fd, true);
+        if let Some(sockets) = self.handed.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            for fd in [sockets.daemon.as_raw_fd(), sockets.keys.as_raw_fd()] {
+                olo_armada_pty::set_cloexec(fd, true);
+            }
         }
-        // (The copy goes: it was made close-on-exec, and is closed.)
-        self.handed.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(sup) = &self.supervisor {
             sup.frozen.store(false, Ordering::SeqCst);
         }
@@ -617,10 +697,7 @@ fn short_enough(root: &Path) -> Result<(), String> {
     if n <= SOCKET_PATH_MAX {
         return Ok(());
     }
-    Err(format!(
-        "no agent can be started: its sockets would be in {root}, where they are {n} bytes long ({root}/e/RUN/d.sock), and a socket's path has at most {SOCKET_PATH_MAX}. Give the daemon a shorter state folder (OLO_ARMADA_STATE_DIR), or a runtime folder of its own that is no login's (XDG_RUNTIME_DIR, such as a service's RuntimeDirectory)",
-        root = root.display()
-    ))
+    Err(format!("Agent socket paths in {root} need {n} bytes. The limit is {SOCKET_PATH_MAX} bytes.", root = root.display()))
 }
 
 /// At most 4 KiB of the regular file at `path`, not through a link.
@@ -886,14 +963,19 @@ impl Endpoints {
         };
         let root = match make(&root) {
             Err(why) if root != fallback => {
-                let made = make(&fallback).map_err(|e| format!("{why}; nor in {}: {e}", fallback.display()));
+                let made = make(&fallback).map_err(|e| format!("{why} The fallback folder also failed ({e})."));
                 if made.is_ok() {
-                    tracing::warn!("{why}: agents' sockets are made in {} instead", fallback.display());
+                    tracing::warn!("The runtime folder is unavailable. Using the state folder for agent sockets.");
                 }
                 made
             }
             made => made,
-        };
+        }
+        .map_err(|why| format!("No agent can start. {why} Check the state folder (OLO_ARMADA_STATE_DIR) and the runtime folder (XDG_RUNTIME_DIR). For shorter paths, give the daemon its own runtime folder outside the login session."));
+        // Keep serving existing runs even when the next one cannot start.
+        if root.is_err() {
+            tracing::warn!("Armada cannot create sockets for new agents. Run oa status on this host for details.");
+        }
         Self {
             root,
             state: state.to_path_buf(),
@@ -1138,6 +1220,7 @@ impl Endpoints {
         if l.remade.len() >= REMADE_MOST {
             return cut(&mut l, format!("its sockets were removed again and again ({} times within a minute), and aren't made again any more", REMADE_MOST + 1));
         }
+        let _change = engine.changing_runs();
         let made = match self.remake(engine, ep, &l.files) {
             Ok(made) => made,
             Err(why) => return cut(&mut l, why),
@@ -1930,9 +2013,7 @@ fn write_notices<'a>(
     }
     let Ok(previous) = out.write_timeout() else { return false };
     let deadline = previous.map_or(until, |shorter| until.min(Instant::now() + shorter));
-    let written = crate::keys::write_by(out, bytes, deadline);
-    // A persistent connection must give later requests their usual timeout.
-    let restored = out.set_write_timeout(previous).is_ok();
+    let written = write_all_by_deadline(out, bytes, deadline).is_ok();
     if written {
         if let Some(waiting) = receipt {
             *waiting = Some((batch, deadline.min(Instant::now() + Duration::from_secs(30))));
@@ -1940,7 +2021,7 @@ fn write_notices<'a>(
             tracing::warn!(%error, "could not mark the notices delivered, the next connection may repeat them");
         }
     }
-    written && restored
+    written
 }
 
 fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Principal, people: bool, mut ask: Option<Ask>, may_bridge: bool) {
@@ -2212,6 +2293,71 @@ fn serve_counted(engine: &Arc<ArmadaEngine>, stream: UnixStream, principal: Prin
 mod tests {
     use super::*;
     use olo_armada_proto::Request;
+
+    #[test]
+    fn a_supervisor_drops_a_late_request_without_losing_the_next_one() {
+        let (our_end, mut peer) = UnixStream::pair().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut reader = BufReader::new(peer.try_clone().unwrap());
+        let mut request = || {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            serde_json::from_str::<SuperviseAsk>(&line).unwrap()
+        };
+        let mut answer = |id| writeln!(peer, "{}", serde_json::to_string(&SuperviseAnswer { id, ..Default::default() }).unwrap()).unwrap();
+        let supervisor = Supervisor::new(our_end).unwrap();
+        let run = |name: &str| supervisor.run(&[name.to_string()], &[], None, Duration::from_secs(4));
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| run("first"));
+            let ask = request();
+            assert_eq!(ask.argv, ["first"]);
+            let (done, result) = std::sync::mpsc::channel();
+            let sup = &supervisor;
+            scope.spawn(move || {
+                let _ = done.send(sup.run(&["late".into()], &[], None, Duration::from_millis(100)));
+            });
+            let late = result.recv_timeout(Duration::from_secs(2));
+            answer(ask.id);
+            first.join().unwrap().unwrap();
+            let next = scope.spawn(|| run("next"));
+            let ask = request();
+            answer(ask.id);
+            assert_eq!(ask.argv, ["next"], "an expired command still ran");
+            next.join().unwrap().unwrap();
+            assert!(late.expect("a short request waited for an earlier command").is_err());
+        });
+    }
+
+    #[test]
+    fn a_supervisor_stops_sending_when_the_command_expires() {
+        let (our_end, mut peer) = UnixStream::pair().unwrap();
+        socket2::SockRef::from(&our_end).set_send_buffer_size(4096).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let sup = Supervisor::new(our_end).unwrap();
+        let (done, result) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let _ = done.send(sup.run(&["type".into()], &[], Some(&"x".repeat(512 * 1024)), Duration::from_millis(250)));
+            });
+            let mut part = [0; 4096];
+            peer.read_exact(&mut part).unwrap();
+            // Accept another piece every 50 ms. Progress must not buy another timeout.
+            let until = Instant::now() + Duration::from_secs(2);
+            let sent = loop {
+                if let Ok(sent) = result.recv_timeout(Duration::from_millis(50)) {
+                    break Some(sent);
+                }
+                if Instant::now() >= until {
+                    break None;
+                }
+                if !matches!(peer.read(&mut part), Ok(1..)) {
+                    break result.recv_timeout(Duration::from_secs(1)).ok();
+                }
+            };
+            drop(peer);
+            assert!(sent.expect("blocked writing the rest of the request").is_err());
+        });
+    }
 
     #[test]
     fn dropping_the_engine_stops_both_agent_listeners() {

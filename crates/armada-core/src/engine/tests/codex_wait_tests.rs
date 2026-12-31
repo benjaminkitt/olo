@@ -637,6 +637,7 @@ fn codex_takes_the_effort_saved_while_busy_or_stopped_on_its_next_start() {
             &rig.eng,
             &lead,
             Request::AgentSetAdvanced {
+                agent_id: None,
                 tree_id: "site".into(),
                 handle: handle.into(),
                 keep_going_message: None,

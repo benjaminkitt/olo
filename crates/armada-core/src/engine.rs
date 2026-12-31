@@ -259,6 +259,8 @@ struct EndState {
     held: bool,
     sealed: bool,
     pending_starts: usize,
+    changing_runs: usize,
+    changed_after_seal: bool,
     retry: Option<Box<dyn FnOnce() + Send>>,
     // A saved Exited row can still be waiting for its event.
     reporting: HashSet<String>,
@@ -268,7 +270,7 @@ struct EndState {
 
 impl EndState {
     fn ready(&self) -> bool {
-        self.under_way == 0 && self.pending_starts == 0 && self.replacing.is_empty()
+        self.under_way == 0 && self.pending_starts == 0 && self.changing_runs == 0 && self.replacing.is_empty()
     }
 
     fn release_start(&mut self, pty_id: &str) {
@@ -288,6 +290,21 @@ impl Drop for PendingStart {
         if let Some(engine) = self.0.upgrade() {
             engine.end_tells.state.lock().unwrap_or_else(|e| e.into_inner()).pending_starts -= 1;
             engine.retry_update_if_ready();
+        }
+    }
+}
+
+/// A change to a run can span both the terminal and the socket tables.
+/// A Stop can still proceed while the daemon prepares an update.
+pub(crate) struct RunChange<'a>(&'a ArmadaEngine);
+
+impl Drop for RunChange<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.end_tells.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.changing_runs -= 1;
+        if state.retry.is_some() && state.ready() {
+            drop(state);
+            self.0.retry_update_if_ready();
         }
     }
 }
@@ -353,6 +370,18 @@ impl EndTellsHold<'_> {
         // terminal before the new run has a place in the PTY table.
         self.0.starting_again.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
     }
+
+    /// Keep the last check and exec together. A run can change while the
+    /// daemon takes snapshots and writes the plan, even if the change ends
+    /// before this call. The caller undoes that plan and requests a new one.
+    pub fn exec_if_current<T>(&self, exec: impl FnOnce() -> T) -> Option<T> {
+        let state = self.0.end_tells.state.lock().unwrap_or_else(|e| e.into_inner());
+        (state.sealed && !state.changed_after_seal).then(exec)
+    }
+
+    pub fn runs_changed(&self) -> bool {
+        self.0.end_tells.state.lock().unwrap_or_else(|e| e.into_inner()).changed_after_seal
+    }
 }
 
 impl Drop for EndTellsHold<'_> {
@@ -360,6 +389,7 @@ impl Drop for EndTellsHold<'_> {
         let mut state = self.0.end_tells.state.lock().unwrap_or_else(|e| e.into_inner());
         state.held = false;
         state.sealed = false;
+        state.changed_after_seal = false;
         drop(state);
         self.0.ptys.wake_watchers();
     }
@@ -2004,6 +2034,7 @@ pub(crate) struct RunHeld<'a> {
     /// this hold's own, and put back as it ends where nothing has started the agent since.
     withdrawn: std::cell::RefCell<Option<AgentState>>,
     _pending: Option<PendingStart>,
+    _change: Option<RunChange<'a>>,
 }
 
 impl RunHeld<'_> {
@@ -2122,7 +2153,7 @@ fn end_run(sess: &olo_armada_pty::PtySession, cli: CliKind, state: &AgentState) 
             // programs only. Nothing written at a person's screen: its group's SIGTERM ends
             // it, as below.)
             if !persons_screen(sess, cli, state) {
-                let _ = sess.write_input(vec![0x03]);
+                let _ = sess.interrupt_for_stop();
                 std::thread::sleep(Duration::from_millis(120));
             }
         }
@@ -6268,6 +6299,7 @@ impl ArmadaEngine {
         }
         if matches!(caller.principal, olo_armada_proto::Principal::Operator) {
             let probes = self.cached_status_probes();
+            status.agent_sockets_refused = self.endpoints.root().err();
             status.path_limits_unkept = probes.path_limits_unkept;
             status.old_ssh_folders = probes.old_ssh_folders;
             status.account_secrets = probes.account_secrets;
@@ -9753,7 +9785,19 @@ impl ArmadaEngine {
                 }
             }
 
-            Request::AgentSetAdvanced { tree_id, handle, keep_going_message, model, effort, allow_token_pool, keep_going_after_minutes, keep_going_in_a_row, auto_approve_after_secs, kept_prompt } => {
+            Request::AgentSetAdvanced {
+                tree_id,
+                handle,
+                agent_id,
+                keep_going_message,
+                model,
+                effort,
+                allow_token_pool,
+                keep_going_after_minutes,
+                keep_going_in_a_row,
+                auto_approve_after_secs,
+                kept_prompt,
+            } => {
                 if self.is_persons_terminal(&tree_id, &handle) {
                     return Err(("persons_terminal".into(), format!("`{handle}` is a person’s terminal: it has none of an agent’s settings")));
                 }
@@ -9766,6 +9810,9 @@ impl ArmadaEngine {
                 within("Keep It Going’s most in a row", keep_going_in_a_row, 1, olo_armada_proto::KEEP_GOING_MOST_IN_A_ROW, "times")?;
                 within("Auto Approve’s countdown", auto_approve_after_secs, 0, olo_armada_proto::AUTO_APPROVE_MOST_SECS, "seconds")?;
                 let mut ag = self.db.get_agent(&tree_id, &handle).map_err(dbe)?;
+                if agent_id.is_some_and(|id| id != ag.agent_id) {
+                    return Err(crate::db::DbError::AgentLeft.refusal());
+                }
                 let before = ag.manifest.clone();
                 let by = self.set_by(caller)?;
                 let mut changed = serde_json::Map::new();
@@ -9831,17 +9878,21 @@ impl ArmadaEngine {
                 if !changed.is_empty() {
                     // An agent can finish a turn while its lead edits the next start.
                     // Keep the current state, usage and conversation when saving the entry.
-                    let mut conflict = false;
-                    ag = self
+                    let (saved, changed_here) = self
                         .db
-                        .update_agent(&tree_id, &handle, |current| {
-                            conflict = current.agent_id != ag.agent_id || current.manifest != before;
-                            if !conflict {
-                                current.manifest = ag.manifest;
+                        .update_agent_if(&tree_id, &handle, |current| {
+                            if current.agent_id != ag.agent_id || current.manifest != before {
+                                return false;
                             }
+                            current.manifest = ag.manifest;
+                            true
                         })
                         .map_err(dbe)?;
-                    if conflict {
+                    if saved.agent_id != ag.agent_id {
+                        return Err(crate::db::DbError::AgentLeft.refusal());
+                    }
+                    ag = saved;
+                    if !changed_here {
                         return Err(("agent_changed".into(), format!("The settings for `{handle}` changed. Check `oa agent show {tree_id} {handle}` and try again.")));
                     }
                     // (Which, in words, said in Activity's People: "changed b-api’s model and
@@ -9955,7 +10006,7 @@ impl ArmadaEngine {
                 Ok(ResponseData::Ok)
             }
 
-            Request::ReminderAdd { tree_id, handle, text, give_now, place } => {
+            Request::ReminderAdd { tree_id, handle, agent_id, text, give_now, place } => {
                 if text.trim().is_empty() {
                     return Err(("empty".into(), "a reminder needs words".into()));
                 }
@@ -9963,6 +10014,9 @@ impl ArmadaEngine {
                 let claims_nothing = MessageEnvelope::Peer { sender_agent: String::new(), sender_tree: String::new(), sender_session_id: String::new(), msg_id: String::new(), reply_to: None };
                 let verified_env = self.verified_envelope(caller, &claims_nothing, Some(place.as_deref().unwrap_or("Olo Agent Armada")))?;
                 let ag = self.db.get_agent(&tree_id, &handle).map_err(dbe)?;
+                if agent_id.is_some_and(|id| id != ag.agent_id) {
+                    return Err(crate::db::DbError::AgentLeft.refusal());
+                }
                 self.may_message(caller, &ag)?;
                 if self.is_persons_terminal(&tree_id, &handle) {
                     return Err(("persons_terminal".into(), format!("`{handle}` is a person’s terminal: it has no reminders")));
@@ -9975,7 +10029,7 @@ impl ArmadaEngine {
                 } else {
                     // (Kept, and never handed over of itself: given again at a compaction, or
                     // by Give Now.)
-                    let of = crate::db::EntryOf { kept_only: true, ..Default::default() };
+                    let of = crate::db::EntryOf { kept_only: true, for_agent: Some(ag.agent_id.clone()), ..Default::default() };
                     (self.db.add_entry_of(&tree_id, &handle, &text, &verified_env, true, olo_armada_proto::InboxKind::Reminder, None, &of).map_err(dbe)?, None)
                 };
                 self.reminders_changed(caller, "reminder_add", &tree_id, &handle, &item);
@@ -10184,8 +10238,18 @@ impl ArmadaEngine {
         self.start_waits.lock().unwrap_or_else(|e| e.into_inner()).remove(&held.key);
     }
 
+    pub(crate) fn changing_runs(&self) -> RunChange<'_> {
+        let mut state = self.end_tells.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.changing_runs += 1;
+        if state.sealed {
+            state.changed_after_seal = true;
+        }
+        RunChange(self)
+    }
+
     /// [`Self::hold_run`], a start waiting left as it is.
     fn hold_run_queued(&self, tree_id: &str, handle: &str, work: RunWork) -> RunHeld<'_> {
+        let change = matches!(work, RunWork::Start | RunWork::Stop | RunWork::Restart | RunWork::ChangeHarness | RunWork::Remove | RunWork::Drain).then(|| self.changing_runs());
         let key = (tree_id.to_owned(), handle.to_owned());
         let mut runs = self.runs_held.lock().unwrap_or_else(|e| e.into_inner());
         let queue = runs.entry(key.clone()).or_default();
@@ -10213,7 +10277,7 @@ impl ArmadaEngine {
             }
         }
         runs.entry(key.clone()).or_default().holder = Some(work);
-        RunHeld { eng: self, key, waited, withdrawn: Default::default(), _pending: None }
+        RunHeld { eng: self, key, waited, withdrawn: Default::default(), _pending: None, _change: change }
     }
 
     /// Agent `handle` started at `caller`'s asking: said to be a person's start, where it is.
@@ -10309,6 +10373,9 @@ impl ArmadaEngine {
     fn end_taken_out(&self, sess: &Arc<olo_armada_pty::PtySession>, cli: CliKind, state: &AgentState) {
         self.clear_live_resources(&sess.tree_id, &sess.handle, &sess.pty_id);
         self.ending.lock().unwrap_or_else(|e| e.into_inner()).push(sess.clone());
+        if self.end_tells.state.lock().unwrap_or_else(|e| e.into_inner()).sealed {
+            sess.resume_for_stop();
+        }
         end_run(sess, cli, state);
         self.account_taken_out(sess);
         self.ending.lock().unwrap_or_else(|e| e.into_inner()).retain(|s| !Arc::ptr_eq(s, sess));
@@ -12284,6 +12351,7 @@ impl ArmadaEngine {
             helm_preview: olo_armada_proto::helm_preview::LIVE_VERSION,
             vault_pending: true,
             change_harness: true,
+            advanced_by_id: true,
             files: true,
             projects: true,
             project_accents: true,
@@ -12307,6 +12375,7 @@ impl ArmadaEngine {
             message_history: true,
             native_goals: true,
             waits_held: Some(self.waits.held() as u32),
+            agent_sockets_refused: None,
             sockets_in_logins,
             lingers: crate::screens::account_lingers(),
             cut_off,
@@ -19207,6 +19276,46 @@ esac
         assert!(eng.db.list_stored_agents(None).unwrap().is_empty(), "an agent was kept with no project");
     }
 
+    #[test]
+    fn a_session_import_checks_new_handles_and_keeps_older_saved_names() {
+        let (eng, dir) = test_engine();
+        let cwd = dir.to_str().unwrap();
+        let person = CallerContext::operator();
+        let old = AgentManifest::minimal("t", "Old writer", CliKind::Pi, cwd);
+        let saved = eng.db.upsert_agent(&old).unwrap();
+        let before = eng.db.get_tree("t").unwrap();
+        let source = dir.join("source");
+        let records = source.join(".pi/agent/sessions");
+        std::fs::create_dir_all(&records).unwrap();
+        let id = olo_armada_proto::new_id();
+        let record = serde_json::json!({"type": "session", "id": id, "cwd": cwd});
+        std::fs::write(records.join(format!("2026-12-23_{id}.jsonl")), format!("{record}\n")).unwrap();
+        let import = |handle: &str| {
+            let request = Request::SessionImport {
+                tree_id: "t".into(),
+                handle: handle.into(),
+                cli: CliKind::Pi,
+                source_home: source.display().to_string(),
+                conversation_id: id.clone(),
+                source_cwd: cwd.into(),
+                target_cwd: None,
+            };
+            ask(&eng, &person, request)
+        };
+        let manifest = AgentManifest::minimal("t", "New writer", CliKind::Pi, cwd);
+        let add = ask(&eng, &person, Request::AgentUpsert { manifest, start_now: false });
+        let refused = import("New writer");
+        assert_eq!(refused.error_code.as_deref(), Some("invalid_handle"));
+        assert_eq!(refused.error, add.error);
+        assert_eq!(eng.db.get_tree("t").unwrap(), before);
+
+        let accepted = import(&old.handle);
+        assert!(accepted.ok, "{:?}", accepted.error);
+        let current = eng.db.get_agent("t", &old.handle).unwrap();
+        assert_eq!(current.agent_id, saved.agent_id);
+        assert_eq!(current.lineage.conversation_id, Some(id));
+    }
+
     /// A job, and a slot of a project's own, are a project's as its agents are: asked in a
     /// name that is no project, each is refused in the same words and nothing is made. (A
     /// daemon from before ran a job in any name, a mistyped one too, and set a slot there,
@@ -20062,6 +20171,69 @@ esac
         });
         assert_eq!(projects(&eng), [("terminals".to_owned(), "Terminals".to_owned())], "a tree holding a Vault item was taken away");
         drop(eng);
+    }
+
+    /// The operator listener may have drained while the project's lead
+    /// still has its own connection. A Stop between the two snapshots must
+    /// survive the update without interrupting another worker.
+    #[test]
+    fn a_stop_between_the_terminal_and_socket_snapshots_survives_the_update() {
+        let (eng, dir) = test_engine();
+        project(&eng, "site");
+        let lead = AgentManifest::minimal("site", "lead", CliKind::Claude, dir.to_string_lossy());
+        eng.db.upsert_agent(&lead).unwrap();
+        let caller = agent_caller(&eng, "site", "lead");
+        let hold = eng.hold_end_tells();
+        for (handle, command) in [("build", "exit 7"), ("check", "exec sleep 60"), ("test", "exec sleep 60")] {
+            let mut manifest = AgentManifest::minimal("site", handle, CliKind::Command, dir.to_string_lossy());
+            manifest.parent_handle = Some("lead".into());
+            manifest.flags = vec!["/bin/sh".into(), "-c".into(), command.into()];
+            let made = ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest, start_now: true });
+            assert!(made.ok, "{:?}", made.error);
+        }
+        until("the build to exit", 20, &|| eng.ptys.get("site", "build").is_some_and(|s| s.exit_code() == Some(7)));
+        assert!(hold.finish_starts());
+        let terminals = eng.ptys.handoff_sessions(false);
+        let (entries, jobs) = terminals.prepare(&dir.join("state"));
+        assert_eq!(entries.len(), 3);
+        let stopped = ask(&eng, &caller, Request::AgentStop { tree_id: "site".into(), handle: "build".into(), tree_subtree: false });
+        assert!(stopped.ok, "{:?}", stopped.error);
+        let live = eng.ptys.get("site", "check").unwrap();
+        assert!(live.is_alive());
+        let stopped = ask(&eng, &caller, Request::AgentStop { tree_id: "site".into(), handle: "check".into(), tree_subtree: false });
+        assert!(stopped.ok, "{:?}", stopped.error);
+        assert!(live.exit_code().is_some(), "the update kept the stopped terminal’s reader asleep");
+        let sockets = eng.endpoints.handoff();
+        assert!(sockets.iter().all(|ep| !matches!(ep.handle.as_str(), "build" | "check")));
+        assert!(hold.exec_if_current(|| ()).is_none(), "the update would take a stopped worker's terminal without its sockets");
+        eng.endpoints.handoff_undone();
+        terminals.resume(&entries, &jobs);
+        let (wake, retry) = mpsc::channel();
+        hold.retry_when_ready(move || wake.send(()).unwrap());
+        drop(hold);
+        retry.recv_timeout(Duration::from_secs(5)).expect("the update never resumed");
+        assert_eq!(eng.db.get_agent("site", "build").unwrap().state, AgentState::Stopped);
+
+        let next = eng.hold_end_tells();
+        assert!(next.finish_starts());
+        let fresh = eng.ptys.handoff_sessions(false);
+        let (entries, jobs) = fresh.prepare(&dir.join("state"));
+        let sockets = eng.endpoints.handoff();
+        let handed = next.exec_if_current(|| {
+            entries
+                .iter()
+                .map(|e| {
+                    let ep = sockets.iter().find(|ep| ep.tree_id == e.tree_id && ep.handle == e.handle && ep.spawn == e.run).expect("unpaired terminal");
+                    (ep.handle.as_str(), e.ended.map(|end| end.code))
+                })
+                .collect::<Vec<_>>()
+        });
+        eng.endpoints.handoff_undone();
+        fresh.resume(&entries, &jobs);
+        drop(next);
+        let survivor = eng.ptys.get("site", "test").unwrap();
+        survivor.terminate(Duration::from_millis(300));
+        assert_eq!(handed, Some(vec![("test", None)]));
     }
 
     /// The daemon still answers starts it accepted before closing its
@@ -21444,7 +21616,13 @@ while IFS= read -r line; do echo "got<$line>"; done
         assert!(matches!(read.data, Some(ResponseData::ReadOutput { text: after, .. }) if after == text));
         until("the next watcher settled", 10, &|| next.monitor_at_rest.load(Ordering::Relaxed));
         assert_eq!(exits(&next), 1);
-        assert!(next.ptys.prepare_all_handoffs(&dir.join("state")).is_empty(), "the first exit was offered for announcement again");
+        let mut entries = next.ptys.prepare_all_handoffs(&dir.join("state"));
+        assert!(entries.is_empty(), "the first exit was offered for announcement again");
+        let id = next.db.get_agent("t", "broken").unwrap().agent_id;
+        let removed = ask(&next, &CallerContext::operator(), Request::AgentPrune { tree_id: "t".into(), handle: "broken".into(), agent_id: Some(id) });
+        assert!(removed.ok, "{removed:?}");
+        assert!(next.ptys.prepare_failed_terminals(&mut entries).is_empty(), "a removed shell was offered to the next daemon");
+        assert_eq!(exits(&next), 1);
     }
 
     /// Two people at one terminal (Ben, 2026-12-06: "when ssh needs a key, ask the Olo
@@ -24960,6 +25138,43 @@ exec cat"#;
         eng.handle(RpcEnvelope { id: 9, caller: caller.clone(), request })
     }
 
+    #[test]
+    fn advanced_drafts_cannot_follow_a_reused_handle() {
+        let (eng, dir) = test_engine();
+        lead_and_helper(&eng, &dir, CliKind::Claude);
+        let previous = eng.db.get_agent("website", "b-1").unwrap();
+        let who = person("sam");
+        let removed = ask(&eng, &who, Request::AgentPrune { tree_id: "website".into(), handle: "b-1".into(), agent_id: Some(previous.agent_id.clone()) });
+        assert!(removed.ok, "{removed:?}");
+        assert!(ask(&eng, &who, Request::AgentUpsert { manifest: previous.manifest, start_now: false }).ok);
+        let current = eng.db.get_agent("website", "b-1").unwrap();
+        assert_ne!(previous.agent_id, current.agent_id);
+
+        let save = |id: &str| {
+            let send = |value| ask(&eng, &who, serde_json::from_value(value).unwrap());
+            let words = send(serde_json::json!({
+                "method": "agent_set_advanced",
+                "params": {"tree_id":"website","handle":"b-1","agent_id":id,"keep_going_message":"Check the date."}
+            }));
+            let reminder = send(serde_json::json!({
+                "method": "reminder_add",
+                "params": {"tree_id":"website","handle":"b-1","agent_id":id,"text":"Use the revised report."}
+            }));
+            [words, reminder]
+        };
+        for reply in save(&previous.agent_id) {
+            assert_eq!(reply.error_code.as_deref(), Some("agent_left"), "{reply:?}");
+        }
+        let listed = || ask(&eng, &who, Request::InboxList { tree_id: "website".into(), handle: "b-1".into(), pinned_only: true }).data;
+        assert!(matches!(listed(), Some(ResponseData::Inbox(items)) if items.is_empty()));
+        assert_eq!(eng.db.get_agent("website", "b-1").unwrap().manifest, current.manifest);
+        for reply in save(&current.agent_id) {
+            assert!(reply.ok, "{reply:?}");
+        }
+        assert!(matches!(listed(), Some(ResponseData::Inbox(items)) if items.len() == 1 && items[0].body == "Use the revised report."));
+        assert_eq!(eng.db.get_agent("website", "b-1").unwrap().manifest.policy.keep_going_message.as_deref(), Some("Check the date."));
+    }
+
     /// A reminder is set by those who direct its agent (a person, the agent itself, an
     /// agent above it), never by a peer or one below; changed or removed by a person, or by
     /// the agent that set it, or one above the agent reminded, never a person's by an
@@ -24975,11 +25190,14 @@ exec cat"#;
         peer.parent_handle = Some("lead".into());
         assert!(ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest: peer, start_now: false }).ok);
         let (zoe, lead, helper) = (person("zoe"), agent_caller(&eng, "website", "lead"), agent_caller(&eng, "website", "b-1"));
-        let add =
-            |caller: &CallerContext, text: &str| match ask(&eng, caller, Request::ReminderAdd { tree_id: "website".into(), handle: "b-1".into(), text: text.into(), give_now: false, place: None }) {
-                RpcReply { ok: true, data: Some(ResponseData::Reminder { item, .. }), .. } => item.id,
-                other => panic!("not added: {other:?}"),
-            };
+        let add = |caller: &CallerContext, text: &str| match ask(
+            &eng,
+            caller,
+            Request::ReminderAdd { agent_id: None, tree_id: "website".into(), handle: "b-1".into(), text: text.into(), give_now: false, place: None },
+        ) {
+            RpcReply { ok: true, data: Some(ResponseData::Reminder { item, .. }), .. } => item.id,
+            other => panic!("not added: {other:?}"),
+        };
         let listed = || match ask(&eng, &zoe, Request::InboxList { tree_id: "website".into(), handle: "b-1".into(), pinned_only: true }).data {
             Some(ResponseData::Inbox(items)) => items.into_iter().map(|i| (i.id.clone(), i.body.clone(), olo_armada_proto::said_by(&i.envelope), i.edited_at.is_some())).collect::<Vec<_>>(),
             other => panic!("not listed: {other:?}"),
@@ -25015,7 +25233,7 @@ exec cat"#;
         // Set by those who direct the agent: not by a peer, nor on its lead, by a reminder
         // or a message kept as one; told to send a message instead.
         let add_on = |caller: &CallerContext, on: &str| {
-            ask(&eng, caller, Request::ReminderAdd { tree_id: "website".into(), handle: on.into(), text: "Stop and wait for me.".into(), give_now: false, place: None })
+            ask(&eng, caller, Request::ReminderAdd { agent_id: None, tree_id: "website".into(), handle: on.into(), text: "Stop and wait for me.".into(), give_now: false, place: None })
         };
         let claims = || MessageEnvelope::Peer { sender_agent: String::new(), sender_tree: String::new(), sender_session_id: String::new(), msg_id: String::new(), reply_to: None };
         for on in ["lead", "b-2"] {
@@ -25077,7 +25295,8 @@ exec cat"#;
         let mut reader = AgentManifest::minimal("website", "reader", CliKind::Command, &cwd);
         reader.flags = vec!["/bin/sh".into(), "-c".into(), "while IFS= read -r line; do echo \"got<$line>\"; done".into()];
         assert!(ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest: reader, start_now: false }).ok);
-        let added = ask(&eng, &person("zoe"), Request::ReminderAdd { tree_id: "website".into(), handle: "reader".into(), text: "remember-the-gate".into(), give_now: false, place: None });
+        let added =
+            ask(&eng, &person("zoe"), Request::ReminderAdd { agent_id: None, tree_id: "website".into(), handle: "reader".into(), text: "remember-the-gate".into(), give_now: false, place: None });
         let Some(ResponseData::Reminder { item, .. }) = added.data else { panic!("not added: {:?}", added.error) };
         let set_state = |state: AgentState| {
             let mut ag = eng.db.get_agent("website", "reader").unwrap();
@@ -25153,7 +25372,8 @@ exec cat"#;
         sh.flags = vec!["/bin/sh".into(), "-c".into(), shows(&format!("{fixtures}claude-2.1.339-after-compact.txt"))];
         assert!(ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest: sh, start_now: false }).ok);
         for handle in ["b-1", "pi", "sh"] {
-            let added = ask(&eng, &person("dana"), Request::ReminderAdd { tree_id: "site".into(), handle: handle.into(), text: format!("remember-{handle}"), give_now: false, place: None });
+            let added =
+                ask(&eng, &person("dana"), Request::ReminderAdd { agent_id: None, tree_id: "site".into(), handle: handle.into(), text: format!("remember-{handle}"), give_now: false, place: None });
             assert!(added.ok, "{:?}", added.error);
             let started = ask(&eng, &CallerContext::operator(), Request::AgentStart { tree_id: "site".into(), handle: handle.into() });
             assert!(started.ok, "{:?}", started.error);
@@ -25240,7 +25460,7 @@ exec cat"#;
         assert!(!send(&person("zoe"), "c-1", "/compact", bens()));
         // A reminder, a person's "/clear" with Give Now: never the command; kept while b-1
         // isn't running, it is given under its reminder's line.
-        let given = ask(&eng, &person("zoe"), Request::ReminderAdd { tree_id: "website".into(), handle: "b-1".into(), text: "/clear".into(), give_now: true, place: None });
+        let given = ask(&eng, &person("zoe"), Request::ReminderAdd { agent_id: None, tree_id: "website".into(), handle: "b-1".into(), text: "/clear".into(), give_now: true, place: None });
         let Some(ResponseData::Reminder { item, given: Some(receipt) }) = given.data else { panic!("not given: {:?}", given.error) };
         assert!(!receipt.as_command, "a reminder was given as the harness's command");
         let held = eng.db.list_undelivered_inbox("website", "b-1").unwrap();
@@ -25278,6 +25498,7 @@ exec cat"#;
                 &eng,
                 caller,
                 Request::AgentSetAdvanced {
+                    agent_id: None,
                     tree_id: "website".into(),
                     handle: "b-1".into(),
                     keep_going_message: Some(words.into()),
@@ -26585,6 +26806,7 @@ mv "$OLO_ARMADA_AGENT.part" "$OLO_ARMADA_AGENT.env"
                 &eng,
                 caller,
                 Request::AgentSetAdvanced {
+                    agent_id: None,
                     tree_id: "website".into(),
                     handle: handle.into(),
                     keep_going_message: None,
@@ -28625,13 +28847,24 @@ done"#;
         project(&eng, "site");
         let ask = |request| eng.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request });
         let mut command = AgentManifest::minimal("site", "delta", CliKind::Command, dir.to_string_lossy());
-        command.flags = vec!["/bin/sh".into(), "-c".into(), "exit 7".into()];
+        command.flags = vec!["/bin/sh".into(), "-c".into(), "echo previous-build-output; exit 7".into()];
         let made = ask(Request::AgentUpsert { manifest: command, start_now: true });
         assert!(made.ok, "{made:?}");
         until("the original command's exit", 20, &|| events_of(&eng, EventKind::AgentExited).iter().any(|e| e.handle.as_deref() == Some("delta") && e.payload["code"] == 7));
         let old = eng.db.get_agent("site", "delta").unwrap().agent_id;
-        let pruned = ask(Request::AgentPrune { tree_id: "site".into(), handle: "delta".into(), agent_id: Some(old.clone()) });
+        let read = || ask(Request::AgentRead { tree_id: "site".into(), handle: "delta".into(), lines: 10, raw: true });
+        let attach = || ask(Request::PtyAttach { tree_id: "site".into(), handle: "delta".into(), cols: 0, rows: 0, present: None, view_seq: None });
+        let prune = || ask(Request::AgentPrune { tree_id: "site".into(), handle: "delta".into(), agent_id: Some(old.clone()) });
+        let previous = || matches!(read().data, Some(ResponseData::ReadOutput { text, .. }) if text.contains("previous-build-output"));
+        until("the finished command's output", 20, &previous);
+        let other = rusqlite::Connection::open(eng.db.path()).unwrap();
+        other.execute_batch("CREATE TRIGGER refuse_prune BEFORE DELETE ON agents WHEN OLD.handle = 'delta' BEGIN SELECT RAISE(ABORT, 'keep this agent'); END;").unwrap();
+        assert!(!prune().ok);
+        assert!(previous() && attach().ok, "a failed prune lost the final screen");
+        other.execute_batch("DROP TRIGGER refuse_prune").unwrap();
+        let pruned = prune();
         assert!(pruned.ok, "{pruned:?}");
+        assert!(!read().ok, "the removed terminal could still be read");
 
         fake_harness(&eng, &dir, CliKind::Codex);
         let conversation = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
@@ -28639,9 +28872,16 @@ done"#;
         codex.policy.allow_token_pool = false;
         codex.conversation_id = Some(conversation.into());
         assert!(ask(Request::AgentUpsert { manifest: codex, start_now: false }).ok);
+        let list = ask(Request::AgentList { tree_id: Some("site".into()), tag: None, include_screens: false });
+        let Some(ResponseData::Agents(agents)) = list.data else { panic!("{:?}", list.error) };
+        let fresh = agents.iter().find(|a| a.handle == "delta").unwrap();
+        assert_ne!(fresh.agent_id, old);
+        assert!(!fresh.has_pty && fresh.pty_id.is_none() && fresh.pid.is_none());
+        assert!(matches!(read().data, Some(ResponseData::ReadOutput { text, .. }) if !text.contains("previous-build-output")));
+        assert_eq!(attach().error_code.as_deref(), Some("no_live_pty"));
         let started = ask(Request::AgentStart { tree_id: "site".into(), handle: "delta".into() });
         let Some(ResponseData::Agent(view)) = started.data else { panic!("{:?}", started.error) };
-        assert_ne!(view.agent_id, old);
+        assert_eq!(view.agent_id, fresh.agent_id);
         assert!(view.start_waits.is_none(), "inherited a previous agent's wait: {:?}", view.start_waits);
         assert!(!events_of(&eng, EventKind::DaemonNotice).iter().any(|e| e.payload["for"] == "codex_shared_server"));
         until("the new agent resumed its conversation", 20, &|| std::fs::read_to_string(dir.join("delta.argv")).is_ok_and(|args| args.lines().any(|arg| arg == conversation)));
@@ -31891,7 +32131,7 @@ exec cat > "$PWD/keys""#;
             assert!(!ask(&eng, caller, Request::Approve { tree_id: "site".into(), handle: "b-1".into(), approval_id: "a".into(), choice_index: 3, allow_mode_change: false, reason: None }).ok);
         }
         assert_eq!(send(&other, "b-1", "second, an agent's at its menu"), (DeliveryStatus::StoredInInbox, Some(KeptBecause::PersonsDialog)));
-        let reminder = ask(&eng, &lead, Request::ReminderAdd { tree_id: "site".into(), handle: "b-1".into(), text: "a reminder at its menu".into(), give_now: true, place: None });
+        let reminder = ask(&eng, &lead, Request::ReminderAdd { agent_id: None, tree_id: "site".into(), handle: "b-1".into(), text: "a reminder at its menu".into(), give_now: true, place: None });
         assert!(matches!(&reminder.data, Some(ResponseData::Reminder { given: Some(r), .. }) if r.kept_because == Some(KeptBecause::PersonsDialog)), "{reminder:?}");
         eng.keep_going(&eng.db.get_agent("site", "b-1").unwrap());
         // (Auto Approve's countdown, a second by the engine's clock, turned well past after a
@@ -32482,7 +32722,7 @@ exec cat > "$PWD/keys""#;
         // (An agent's message, a reminder and Keep It Going's nudge wait; Auto Approve's
         // countdown, a second, turned well past, answers nothing.)
         assert_eq!(send(&other, "first, an agent's at its line"), (DeliveryStatus::StoredInInbox, Some(KeptBecause::OutOfQuota)));
-        let reminder = ask(&eng, &lead, Request::ReminderAdd { tree_id: "site".into(), handle: "ag".into(), text: "a reminder at its line".into(), give_now: true, place: None });
+        let reminder = ask(&eng, &lead, Request::ReminderAdd { agent_id: None, tree_id: "site".into(), handle: "ag".into(), text: "a reminder at its line".into(), give_now: true, place: None });
         assert!(matches!(&reminder.data, Some(ResponseData::Reminder { given: Some(r), .. }) if r.kept_because == Some(KeptBecause::OutOfQuota)), "{reminder:?}");
         eng.keep_going(&eng.db.get_agent("site", "ag").unwrap());
         three_looks(&eng);
@@ -32744,6 +32984,7 @@ exec cat > "$PWD/keys""#;
                 &eng,
                 caller,
                 Request::AgentSetAdvanced {
+                    agent_id: None,
                     tree_id: "site".into(),
                     handle: "b-1".into(),
                     keep_going_message: None,

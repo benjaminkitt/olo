@@ -94,12 +94,28 @@ pub struct FileId {
     ctime_ns: i128,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ListRead {
+    Missing,
+    Present,
+    Legacy,
+}
+
+// Check the original keys before Serde defaults hide modern fields
+// such as a zero run number. An authenticated plan needs no second pass.
+fn legacy_fields(bytes: &[u8]) -> bool {
+    type Entry = std::collections::BTreeMap<String, serde::de::IgnoredAny>;
+    serde_json::from_slice::<Vec<Entry>>(bytes).is_ok_and(|entries| {
+        entries.iter().all(|entry| entry.keys().all(|key| matches!(key.as_str(), "pty_id" | "tree_id" | "handle" | "master_fd" | "pid" | "cols" | "rows" | "screen" | "input_seen")))
+    })
+}
+
 /// The terminals file the build before wrote at `path`, read once, from the one file opened
 /// (its identity and its entries both that file's: a file put in its place between a look
 /// at which it was and the reading of it gave entries the identity didn't vouch for), and
 /// gone: its entries; which file it was, where it was read whole (none: nothing vouches
-/// for them); and whether one was there.
-pub fn take_terminals<T: serde::de::DeserializeOwned>(path: &Path) -> (Vec<T>, Option<FileId>, bool) {
+/// for them), and whether it can be a legacy transfer.
+pub fn take_terminals<T: serde::de::DeserializeOwned>(path: &Path, check_legacy: bool) -> (Vec<T>, Option<FileId>, ListRead) {
     use std::io::Read as _;
     use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
     const MAX: u64 = 16 << 20;
@@ -107,22 +123,27 @@ pub fn take_terminals<T: serde::de::DeserializeOwned>(path: &Path) -> (Vec<T>, O
     // (Its identity before it is removed: the removal changes its inode's change time, and
     // no plan was ever taken up.)
     let met = opened.as_ref().ok().map(|f| f.metadata());
-    let there = opened.is_ok() || std::fs::symlink_metadata(path).is_ok();
-    if there {
-        let _ = std::fs::remove_file(path);
+    // Only ENOENT establishes absence. An unreadable path is evidence
+    // of an incomplete transfer, even if its metadata is unreadable too.
+    if matches!(&opened, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return (Vec::new(), None, ListRead::Missing);
     }
-    let (Ok(file), Some(Ok(m))) = (opened, met) else { return (Vec::new(), None, there) };
+    let _ = std::fs::remove_file(path);
+    let (Ok(file), Some(Ok(m))) = (opened, met) else { return (Vec::new(), None, ListRead::Present) };
     if !m.is_file() {
-        return (Vec::new(), None, true);
+        return (Vec::new(), None, ListRead::Present);
     }
     let id = FileId { dev: m.dev(), ino: m.ino(), ctime_ns: i128::from(m.ctime()) * 1_000_000_000 + i128::from(m.ctime_nsec()) };
     let mut bytes = Vec::new();
     if file.take(MAX + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > MAX {
-        return (Vec::new(), None, true);
+        return (Vec::new(), None, ListRead::Present);
     }
-    match serde_json::from_slice(&bytes) {
-        Ok(entries) => (entries, Some(id), true),
-        Err(_) => (Vec::new(), None, true),
+    match serde_json::from_slice::<Vec<T>>(&bytes) {
+        Ok(entries) => {
+            let list = if check_legacy && !entries.is_empty() && legacy_fields(&bytes) { ListRead::Legacy } else { ListRead::Present };
+            (entries, Some(id), list)
+        }
+        Err(_) => (Vec::new(), None, ListRead::Present),
     }
 }
 
@@ -202,8 +223,16 @@ pub fn token_env() -> &'static str {
     TOKEN_ENV
 }
 
-/// What a start takes up, and whether it came from a build of this kind (else the
-/// terminals are a build from before's, to be ended by the sweep).
+/// A leftover file cannot authorize the legacy sweep. Only a complete
+/// transfer from before the authenticated plan can do that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrival {
+    Cold,
+    Compatible,
+    Legacy,
+    Unverified,
+}
+
 pub struct TakenUp {
     pub account_runs: Option<serde_json::Value>,
     pub terminals: Vec<HandoffEntry>,
@@ -215,13 +244,25 @@ pub struct TakenUp {
     pub pi_turns: OpenTurns,
     pub codex_submissions: CodexSubmissions,
     pub endpoints: Vec<EndpointHandoff>,
-    pub ours: bool,
+    pub arrival: Arrival,
+}
+
+fn read_plan(path: &Path) -> (Option<Plan>, bool) {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path) {
+        Ok(file) => file,
+        Err(e) => return (None, e.kind() != std::io::ErrorKind::NotFound),
+    };
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return (None, true);
+    }
+    (serde_json::from_reader(std::io::BufReader::new(file)).ok(), true)
 }
 
 /// Only an in-place update can take the previous daemon's descriptors.
 pub(crate) fn start_plan(state: &Path, given: Option<&str>) -> Option<Plan> {
-    let given = given?;
-    let plan: Plan = serde_json::from_slice(&std::fs::read(state.join(PLAN_FILE)).ok()?).ok()?;
+    let given = given.filter(|token| !token.is_empty())?;
+    let plan = read_plan(&state.join(PLAN_FILE)).0?;
     (plan.version == 2 && plan.token == given).then_some(plan)
 }
 
@@ -443,22 +484,26 @@ fn exec_next(file: Option<&std::fs::File>, path: &Path, env: &[(&str, std::ffi::
 
 /// The token this start was given ([`token_env`]), taken out of its environment: read once.
 pub fn given_token() -> Option<String> {
-    let given = std::env::var(TOKEN_ENV).ok();
+    let given = std::env::var_os(TOKEN_ENV).map(|token| token.into_string().unwrap_or_default());
     // SAFETY: at the daemon's start, before any thread reads the environment.
     unsafe { std::env::remove_var(TOKEN_ENV) };
     given
 }
 
-/// What the build before handed over, if this start is its update: read once, and gone.
-/// `terminals`: the terminals file's entries, read from the file `terminals_file` names;
-/// `given`: the token this start was given ([`given_token`]).
-pub fn take(state_dir: &Path, terminals: Vec<HandoffEntry>, terminals_file: Option<FileId>, given: Option<String>) -> TakenUp {
+/// Read all the transfer files together. If any of them signals a
+/// modern transfer, a broken plan cannot turn it into a legacy one.
+pub fn take(state_dir: &Path, transfer: (Vec<HandoffEntry>, Option<FileId>, ListRead), given: Option<String>) -> TakenUp {
+    take_with(state_dir, transfer, given, inherited)
+}
+
+fn take_with(state_dir: &Path, transfer: (Vec<HandoffEntry>, Option<FileId>, ListRead), given: Option<String>, inherited: impl Fn(&HandoffEntry) -> bool) -> TakenUp {
+    let (terminals, terminals_file, list) = transfer;
     let path = state_dir.join(PLAN_FILE);
-    let plan: Option<Plan> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let (plan, plan_seen) = read_plan(&path);
     let _ = std::fs::remove_file(&path);
-    let (jobs, jobs_file, _) = take_terminals::<JobHandoff>(&state_dir.join(JOBS_FILE));
+    let (jobs, jobs_file, jobs_list) = take_terminals::<JobHandoff>(&state_dir.join(JOBS_FILE), false);
     match plan {
-        Some(plan) if plan.version == 2 && given.as_deref() == Some(plan.token.as_str()) && terminals_file.is_some() && plan.terminals_file == terminals_file => {
+        Some(plan) if plan.version == 2 && !plan.token.is_empty() && given.as_deref() == Some(plan.token.as_str()) && terminals_file.is_some() && plan.terminals_file == terminals_file => {
             // (Its jobs' terminals, from the very file it names: none where it names none.)
             let jobs = if plan.jobs_file.is_some() && plan.jobs_file == jobs_file { jobs } else { Vec::new() };
             let jobs = jobs.into_iter().filter(|j| j.entry.kept.is_none()).map(|j| JobHandoff { entry: confined(j.entry, state_dir), ..j }).collect();
@@ -472,27 +517,34 @@ pub fn take(state_dir: &Path, terminals: Vec<HandoffEntry>, terminals_file: Opti
                 codex_submissions: plan.codex_submissions,
                 endpoints: plan.endpoints,
                 account_runs: plan.account_runs,
-                ours: true,
+                arrival: Arrival::Compatible,
             }
         }
-        // (Anything else is a build from before's hand-over, or none: a plan this start
-        // wasn't given the token of, or of a terminals file not this one's, was left by an
-        // update that didn't happen or another build's put in between, its descriptors no
-        // one's. A terminal is taken only where it is shown to have come with this process,
-        // and its screen only from the state folder: a file left by one, read at a cold
-        // start, named descriptors and files that were no one's of this process.)
-        _ => TakenUp {
-            terminals: terminals.into_iter().filter(inherited).map(|e| confined(e, state_dir)).collect(),
-            jobs: jobs.into_iter().filter(|j| inherited(&j.entry)).map(|j| JobHandoff { entry: confined(j.entry, state_dir), ..j }).collect(),
-            agent_children: AgentChildren::new(),
-            codex_turns: OpenTurns::new(),
-            agy_turns: OpenTurns::new(),
-            pi_turns: OpenTurns::new(),
-            codex_submissions: CodexSubmissions::new(),
-            endpoints: Vec::new(),
-            account_runs: None,
-            ours: false,
-        },
+        _ => {
+            // Before v2026.12.07 the terminal list was the only file.
+            // Each master must still belong to the session in that list.
+            let count = terminals.len();
+            let mut masters = std::collections::BTreeSet::new();
+            let terminals: Vec<_> = terminals.into_iter().filter(|entry| inherited(entry) && masters.insert(entry.master_fd)).map(|e| confined(e, state_dir)).collect();
+            let arrival = match list {
+                _ if given.is_some() || plan_seen || jobs_list != ListRead::Missing => Arrival::Unverified,
+                ListRead::Missing => Arrival::Cold,
+                ListRead::Legacy if terminals_file.is_some() && count > 0 && terminals.len() == count => Arrival::Legacy,
+                _ => Arrival::Unverified,
+            };
+            TakenUp {
+                terminals,
+                jobs: jobs.into_iter().filter(|j| inherited(&j.entry) && masters.insert(j.entry.master_fd)).map(|j| JobHandoff { entry: confined(j.entry, state_dir), ..j }).collect(),
+                agent_children: AgentChildren::new(),
+                codex_turns: OpenTurns::new(),
+                agy_turns: OpenTurns::new(),
+                pi_turns: OpenTurns::new(),
+                codex_submissions: CodexSubmissions::new(),
+                endpoints: Vec::new(),
+                account_runs: None,
+                arrival,
+            }
+        }
     }
 }
 
@@ -530,139 +582,248 @@ fn confined(mut entry: HandoffEntry, state_dir: &Path) -> HandoffEntry {
     entry
 }
 
-/// What the sweep is told of this process by the machine (`/proc`, `/sys`): read once,
-/// and given to [`sweep`] (a test gives its own).
-pub(crate) struct Machine {
-    /// This process's cgroup, as `/proc/self/cgroup`'s unified line names it.
-    pub cgroup: Option<String>,
-    /// That cgroup's `cgroup.procs`, as this process reads it.
-    pub members: Option<String>,
-    /// systemd started this process as a service's (`INVOCATION_ID` is set).
-    pub invocation_id: bool,
-    /// Its parent is systemd (the system's, or an account's `systemd --user`), as the kernel
-    /// says its parent's name: a service's daemon is systemd's child, and an update in place
-    /// (an exec) keeps it so.
-    pub parent_is_systemd: bool,
-    /// This process.
-    pub me: i32,
-    /// Its children.
-    pub children: Vec<i32>,
+/// A service daemon recognizes its cgroup by its path, all its
+/// members, the systemd invocation and the daemon's own parent.
+/// A private daemon can clean up children inherited across exec.
+#[derive(Clone, Default)]
+struct Machine {
+    cgroup: Option<String>,
+    members: Option<String>,
+    invocation_id: bool,
+    parent_is_systemd: bool,
+    me: i32,
+    children: Vec<i32>,
+    sessions: Vec<i32>,
 }
 
 impl Machine {
-    fn this() -> Self {
-        // SAFETY: getpid has no preconditions.
-        let me = unsafe { libc::getpid() };
-        let cgroup = std::fs::read_to_string("/proc/self/cgroup").ok().and_then(|line| line.lines().find_map(|l| l.strip_prefix("0::")).map(|p| p.trim().to_owned()));
-        let members = cgroup.as_ref().and_then(|path| std::fs::read_to_string(PathBuf::from("/sys/fs/cgroup").join(path.trim_start_matches('/')).join("cgroup.procs")).ok());
-        let children = std::fs::read_to_string(format!("/proc/{me}/task/{me}/children")).unwrap_or_default().split_whitespace().filter_map(|c| c.parse::<i32>().ok()).collect();
-        // SAFETY: getppid has no preconditions.
-        let parent = unsafe { libc::getppid() };
-        // (Its name, not its number: in a PID namespace of its own (a container's, an older
-        // build's sandbox) the first process has the number 1 too.)
-        let parent_is_systemd = std::fs::read_to_string(format!("/proc/{parent}/comm")).is_ok_and(|name| name.trim_end() == "systemd");
-        Self { cgroup, members, invocation_id: std::env::var_os("INVOCATION_ID").is_some_and(|v| !v.is_empty()), parent_is_systemd, me, children }
-    }
-
-    /// Every process of this daemon's own service (`olo-armadad.service`), where this
-    /// process is that service's daemon: everything it ever started is in its cgroup, and
-    /// what outlived a daemon before it (`KillMode=process`) is there too, a state made
-    /// anew or not. None elsewhere: a daemon run by hand, by a shell or a test, or one
-    /// started from an agent's run, which is in the service's cgroup too (2026-12-07: a
-    /// builder's scratch daemon, for a picture, took the cgroup for its own and ended the
-    /// builder's whole run).
-    fn service_members(&self) -> Option<Vec<i32>> {
-        let path = self.cgroup.as_deref()?;
-        // (systemd's word that it started this as a service, which an agent's environment
-        // can say too; and systemd its parent, which the kernel says and nothing started by
-        // anyone else can be.)
-        if !path.ends_with("/olo-armadad.service") || !self.invocation_id || !self.parent_is_systemd {
-            return None;
+    fn this(engine: &ArmadaEngine, handed_over: bool) -> std::io::Result<Self> {
+        // SAFETY: getpid and getppid have no preconditions.
+        let (me, parent) = unsafe { (libc::getpid(), libc::getppid()) };
+        let invocation_id = std::env::var_os("INVOCATION_ID").is_some_and(|v| !v.is_empty());
+        let parent_is_systemd = invocation_id && parent > 0 && std::fs::read_to_string(format!("/proc/{parent}/comm"))?.trim_end() == "systemd";
+        let mut host = Self { invocation_id, parent_is_systemd, me, ..Self::default() };
+        if parent_is_systemd {
+            host.cgroup = unified_group(&std::fs::read_to_string("/proc/self/cgroup")?);
+            if let Some(path) = host.service() {
+                host.members = Some(std::fs::read_to_string(PathBuf::from("/sys/fs/cgroup").join(path.trim_start_matches('/')).join("cgroup.procs"))?);
+                return Ok(host);
+            }
         }
-        let members: Vec<i32> = self.members.as_deref()?.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| l.parse::<i32>().ok()).collect::<Option<_>>()?;
-        // (A member read as 0 is one this process can't see: it is in a PID namespace of its
-        // own (a container's, an older build's sandbox), and the service's own daemon sees
-        // every member. The kernel says this, not the environment: nothing in there can
-        // change it.)
-        if !members.contains(&self.me) || members.iter().any(|&p| p <= 0) {
-            return None;
-        }
-        Some(members)
-    }
-}
-
-/// What the sweep ends: a process, or a process group (a job's, all of it).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Ended {
-    Process(i32),
-    Group(i32),
-}
-
-/// Every process in session `sid` (a terminal's, by its first process).
-fn session_members(sid: i32) -> Vec<i32> {
-    let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
-    dir.flatten()
-        .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
-        .filter(|pid| {
-            std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|stat| stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().nth(3)?.parse::<i32>().ok())) == Some(sid)
-        })
-        .collect()
-}
-
-/// At the first start of a build that can't take up the runs of the builds before it
-/// ([`RUNS_VERSION`]), what they started is ended, once: their terminals say neither their
-/// run nor whether they are a person's, and their agents have no sockets of their own here
-/// (a person's terminal would be taken for an agent's, and every agent refused on the
-/// sockets it knows). Where the daemon is its service, everything else in
-/// its cgroup; elsewhere, each terminal it took up (its whole session) and, where a build
-/// executed this one, its children. `handed_over`: a build executed this one (an update in
-/// place). `from_older`: this start took over from a build of the older kind (terminals
-/// handed over with no token of this kind), which is swept whatever the database says: put
-/// back for a while, an older build started agents of its kind on a database this kind had
-/// swept once. How many processes were ended.
-pub fn sweep_legacy(engine: &ArmadaEngine, handed_over: bool, from_older: bool) -> usize {
-    sweep(engine, handed_over, from_older, &Machine::this(), &mut |what| {
-        let target = match what {
-            Ended::Process(pid) => pid,
-            Ended::Group(group) => -group,
-        };
-        // SAFETY: SIGKILL to a process (or a group) of the account's, never this one.
-        unsafe { libc::kill(target, libc::SIGKILL) == 0 }
-    })
-}
-
-/// [`sweep_legacy`], told of the machine by `machine` and ending each process with `end`
-/// (true: it was there, and is ended).
-pub(crate) fn sweep(engine: &ArmadaEngine, handed_over: bool, from_older: bool, machine: &Machine, end: &mut dyn FnMut(Ended) -> bool) -> usize {
-    let seen = engine.db.get_meta("sandbox_version").ok().flatten().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
-    if seen >= RUNS_VERSION && !from_older {
-        return 0;
-    }
-    let me = machine.me;
-    // (Never this process, nor the first of its namespace.)
-    let ours = |pid: i32| pid > 1 && pid != me;
-    let mut doomed: Vec<Ended> = Vec::new();
-    if let Some(members) = machine.service_members() {
-        doomed.extend(members.into_iter().filter(|&p| ours(p)).map(Ended::Process));
-    } else {
-        for sess in engine.ptys.all() {
-            doomed.extend(session_members(sess.pid as i32).into_iter().filter(|&p| ours(p)).map(Ended::Process));
-        }
-        // (Children from before are a build's only where it executed this one: at a cold
-        // start they are this start's own.)
         if handed_over {
-            // (A job's own process group, all of it, then the child.)
-            doomed.extend(machine.children.iter().filter(|&&c| ours(c)).flat_map(|&c| [Ended::Group(c), Ended::Process(c)]));
+            let children = std::fs::read_to_string(format!("/proc/{me}/task/{me}/children"))?;
+            host.children = numbers(&children)?;
+            host.sessions = engine.ptys.all().iter().filter(|s| s.is_alive()).map(|s| s.pid as i32).collect();
         }
+        Ok(host)
     }
-    let ended = doomed.into_iter().filter(|&what| end(what) && matches!(what, Ended::Process(_))).count();
-    engine.forget_legacy_screens();
-    let _ = engine.db.set_meta("sandbox_version", Some(&RUNS_VERSION.to_string()));
-    // (Said where something was: a daemon on a state of its own, a test's, ends nothing.)
-    if ended > 0 {
-        tracing::warn!(ended, "ended what the daemon's builds from before v2026.12.07 started: this build can't take their runs up. Start the agents again.");
+
+    // A daemon run by hand inside an agent inherits the service's
+    // cgroup and can inherit INVOCATION_ID. Its parent is not systemd.
+    fn service(&self) -> Option<&str> {
+        self.cgroup.as_deref().filter(|path| self.invocation_id && self.parent_is_systemd && path.ends_with("/olo-armadad.service"))
     }
-    ended
+}
+
+fn numbers(text: &str) -> std::io::Result<Vec<i32>> {
+    text.split_ascii_whitespace().map(|s| s.parse::<i32>().ok().filter(|p| *p > 0).ok_or_else(|| std::io::Error::other("incomplete process list"))).collect()
+}
+
+fn unified_group(text: &str) -> Option<String> {
+    text.lines().find_map(|line| line.strip_prefix("0::")).map(str::to_owned)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Process {
+    pid: i32,
+    start: u64,
+    parent: i32,
+    group: i32,
+    session: i32,
+}
+
+trait Processes {
+    type Held;
+    fn list(&self) -> std::io::Result<Vec<i32>>;
+    fn read(&self, pid: i32) -> std::io::Result<Option<Process>>;
+    fn pin(&mut self, pid: i32) -> std::io::Result<Option<Self::Held>>;
+    fn member(&self, pid: i32, service: &str) -> std::io::Result<bool>;
+    fn end(&mut self, process: Self::Held) -> std::io::Result<bool>;
+}
+
+struct Kernel;
+
+// Only a process that has gone away is safe to omit from the sweep.
+fn present<T>(read: std::io::Result<T>) -> std::io::Result<Option<T>> {
+    match read {
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ESRCH | libc::ENOENT)) => Ok(None),
+        value => value.map(Some),
+    }
+}
+
+impl Processes for Kernel {
+    type Held = OwnedFd;
+
+    fn list(&self) -> std::io::Result<Vec<i32>> {
+        let mut pids = Vec::new();
+        for entry in std::fs::read_dir("/proc")? {
+            if let Some(pid) = entry?.file_name().to_str().and_then(|name| name.parse::<i32>().ok()) {
+                pids.push(pid);
+            }
+        }
+        Ok(pids)
+    }
+
+    fn read(&self, pid: i32) -> std::io::Result<Option<Process>> {
+        let Some(bytes) = present(std::fs::read(format!("/proc/{pid}/stat")))? else { return Ok(None) };
+        // comm can contain spaces, ')' and non-UTF-8 bytes. The fields
+        // after it are ASCII. Field 22 is the start time in clock ticks.
+        let bad = || std::io::Error::other("incomplete process record");
+        let split = bytes.iter().rposition(|b| *b == b')').ok_or_else(bad)?;
+        let mut fields = std::str::from_utf8(&bytes[split + 1..]).map_err(|_| bad())?.split_ascii_whitespace();
+        let parent = fields.nth(1).and_then(|s| s.parse().ok()).ok_or_else(bad)?;
+        let group = fields.next().and_then(|s| s.parse().ok()).ok_or_else(bad)?;
+        let session = fields.next().and_then(|s| s.parse().ok()).ok_or_else(bad)?;
+        let start = fields.nth(15).and_then(|s| s.parse().ok()).ok_or_else(bad)?;
+        Ok(Some(Process { pid, parent, group, session, start }))
+    }
+
+    fn pin(&mut self, pid: i32) -> std::io::Result<Option<OwnedFd>> {
+        // SAFETY: pidfd_open creates a new descriptor or returns -1.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0u32) };
+        if fd < 0 {
+            return present(Err(std::io::Error::last_os_error()));
+        }
+        // SAFETY: we are the sole owner of the new descriptor.
+        Ok(Some(unsafe { OwnedFd::from_raw_fd(fd as RawFd) }))
+    }
+
+    fn member(&self, pid: i32, service: &str) -> std::io::Result<bool> {
+        Ok(present(std::fs::read_to_string(format!("/proc/{pid}/cgroup")))?.is_some_and(|text| unified_group(&text).as_deref() == Some(service)))
+    }
+
+    fn end(&mut self, process: OwnedFd) -> std::io::Result<bool> {
+        // SAFETY: the pidfd still names the process we checked. No
+        // numeric PID or group can be retargeted by the kernel here.
+        let rc = unsafe { libc::syscall(libc::SYS_pidfd_send_signal, process.as_raw_fd(), libc::SIGKILL, std::ptr::null::<libc::siginfo_t>(), 0u32) };
+        if rc == 0 {
+            return Ok(true);
+        }
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::ESRCH) { Ok(false) } else { Err(error) }
+    }
+}
+
+impl Machine {
+    /// Pin the candidate before checking that the same process still
+    /// belongs to this service, child group or inherited terminal.
+    fn end(&self, table: &mut impl Processes, candidate: Process, leader: Option<Process>) -> std::io::Result<usize> {
+        let Some(held) = table.pin(candidate.pid)? else { return Ok(0) };
+        let Some(now) = table.read(candidate.pid)? else { return Ok(0) };
+        if now != candidate {
+            return Err(std::io::Error::other("process changed during legacy cleanup"));
+        }
+        if let Some(path) = self.service()
+            && !table.member(now.pid, path)?
+        {
+            return Err(std::io::Error::other("service membership changed during legacy cleanup"));
+        }
+        if let Some(owner) = leader
+            && table.read(owner.pid)? != Some(owner)
+        {
+            return Err(std::io::Error::other("the inherited child changed during legacy cleanup"));
+        }
+        table.end(held).map(usize::from)
+    }
+
+    fn clean(&self, table: &mut impl Processes, handed_over: bool) -> std::io::Result<usize> {
+        use std::collections::{BTreeMap, BTreeSet};
+        let ours = |pid: i32| pid > 1 && pid != self.me;
+        let mut count = 0;
+        if self.service().is_some() {
+            // A zero is a process hidden by a PID namespace. A private
+            // daemon must never treat the visible subset as its own.
+            let members = numbers(self.members.as_deref().ok_or_else(|| std::io::Error::other("unreadable service membership"))?)?;
+            if !members.contains(&self.me) {
+                return Err(std::io::Error::other("daemon missing from service membership"));
+            }
+            for pid in members.into_iter().filter(|p| ours(*p)).collect::<BTreeSet<_>>() {
+                if let Some(process) = table.read(pid)? {
+                    count += self.end(table, process, None)?;
+                }
+            }
+        } else if handed_over {
+            // A cold start owns none of the previous daemon's children.
+            // Across exec, the child itself vouches for its group and
+            // a terminal taken up with it vouches for its session.
+            let mut children = BTreeMap::new();
+            for &pid in &self.children {
+                if ours(pid)
+                    && let Some(child) = table.read(pid)?
+                {
+                    if child.parent != self.me {
+                        return Err(std::io::Error::other("inherited child changed during legacy cleanup"));
+                    }
+                    children.insert(pid, child);
+                }
+            }
+            // The children file can be incomplete as processes exit.
+            // Never trust a bare session number without its direct child.
+            if self.sessions.iter().any(|pid| children.get(pid).is_none_or(|c| c.session != *pid)) {
+                return Err(std::io::Error::other("inherited terminal missing from child list"));
+            }
+            if children.values().any(|c| c.group == c.pid || self.sessions.contains(&c.pid)) {
+                // End group members individually before their leaders.
+                // A group number alone can refer to an unrelated group.
+                for pid in table.list()? {
+                    if !ours(pid) || children.contains_key(&pid) {
+                        continue;
+                    }
+                    let Some(member) = table.read(pid)? else { continue };
+                    let owner = children
+                        .get(&member.group)
+                        .filter(|child| child.group == child.pid)
+                        .or_else(|| children.get(&member.session).filter(|child| child.session == child.pid && self.sessions.contains(&member.session)));
+                    if let Some(owner) = owner {
+                        count += self.end(table, member, Some(*owner))?;
+                    }
+                }
+            }
+            for child in children.into_values() {
+                count += self.end(table, child, None)?;
+            }
+        }
+        Ok(count)
+    }
+}
+
+/// The first start after an incompatible build retires its old runs.
+/// A compatible exec keeps its current runs even if earlier cleanup
+/// failed. The next cold start or legacy handoff can retry the sweep.
+pub fn sweep_legacy(engine: &ArmadaEngine, arrival: Arrival) {
+    match sweep(&engine.db, arrival, || Machine::this(engine, arrival == Arrival::Legacy), &mut Kernel) {
+        Ok(0) => {}
+        Ok(ended) => tracing::warn!(ended, "Stopped runs from before v2026.12.07. Start those agents again."),
+        Err(error) => tracing::warn!(%error, "Legacy run cleanup is incomplete. Armada will retry on the next cold start or legacy handoff."),
+    }
+}
+
+fn sweep(db: &olo_armada_core::db::Db, arrival: Arrival, machine: impl FnOnce() -> std::io::Result<Machine>, table: &mut impl Processes) -> Result<usize, String> {
+    let error = |e: olo_armada_core::db::DbError| e.to_string();
+    if arrival == Arrival::Legacy {
+        // An old executable can run on an already migrated database.
+        // A crash or partial pass must not leave that marker in place.
+        db.set_meta("sandbox_version", None).map_err(error)?;
+    } else if arrival != Arrival::Cold {
+        return Ok(0);
+    } else if let Some(version) = db.get_meta("sandbox_version").map_err(error)?
+        && version.parse::<u32>().map_err(|e| e.to_string())? >= RUNS_VERSION
+    {
+        return Ok(0);
+    }
+    let ended = machine().and_then(|m| m.clean(table, arrival == Arrival::Legacy)).map_err(|e| e.to_string())?;
+    db.finish_legacy_runs(RUNS_VERSION).map_err(error)?;
+    Ok(ended)
 }
 
 /// What an older build of Armada left on the host for its keys: the link to a forwarded
@@ -670,37 +831,71 @@ pub(crate) fn sweep(engine: &ArmadaEngine, handed_over: bool, from_older: bool, 
 /// agent's own SSH agent now. Only Armada's own file is taken out of an `Include` (one may
 /// name others, which stay); a config that is a link to another file is left as it is.
 pub fn remove_old_keys_link(home: &Path) {
-    use std::io::Write as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
-    const OURS: &str = "olo-armada-keys.conf";
+    remove_old_keys_link_before_swap(home, || {});
+}
+
+fn remove_old_keys_link_before_swap(home: &Path, before_swap: impl FnOnce()) {
+    use std::fs::{Metadata, OpenOptions};
+    use std::io::{self, Read as _, Write as _};
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+
+    fn read(path: &Path) -> io::Result<(Metadata, String)> {
+        let file = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY).open(path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let text = io::read_to_string(file.take(meta.len().saturating_add(1)))?;
+        if text.len() as u64 != meta.len() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok((meta, text))
+    }
+
+    fn same(path: &Path, expected: &Metadata, text: &str) -> bool {
+        read(path)
+            .is_ok_and(|(m, actual)| m.dev() == expected.dev() && m.ino() == expected.ino() && m.mode() == expected.mode() && m.uid() == expected.uid() && m.gid() == expected.gid() && actual == text)
+    }
+
+    fn swap(a: &Path, b: &Path) -> io::Result<()> {
+        let a = std::ffi::CString::new(a.as_os_str().as_encoded_bytes())?;
+        let b = std::ffi::CString::new(b.as_os_str().as_encoded_bytes())?;
+        // SAFETY: Both paths are terminated strings held until the exchange returns.
+        if unsafe { libc::renameat2(libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_EXCHANGE) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+    }
+
+    let old = home.join(".ssh/olo-armada-keys.conf");
     let _ = std::fs::remove_dir_all(home.join(".local/state/olo-armada-keys"));
-    let _ = std::fs::remove_file(home.join(".ssh/olo-armada-keys.conf"));
+    let _ = std::fs::remove_file(&old);
     let config = home.join(".ssh/config");
-    let Ok(meta) = std::fs::symlink_metadata(&config) else { return };
-    if !meta.file_type().is_file() {
+    let Ok((meta, text)) = read(&config) else { return };
+    if !text.contains("olo-armada-keys.conf") {
         return;
     }
-    let Ok(text) = std::fs::read_to_string(&config) else { return };
-    if !text.contains(OURS) {
-        return;
-    }
-    let kept = olo_armada_core::engine::runs::without_old_keys_include(&text);
+    let kept = olo_armada_core::engine::runs::without_old_keys_include_at(&text, Some(&old));
     if kept == text {
         return;
     }
-    let kept = kept.trim_start_matches('\n');
-    // (Written beside it under a name of its own, then put in its place whole.)
     let tmp = config.with_extension(format!("olo-armada-{}.tmp", olo_armada_proto::new_id()));
-    // The daemon's umask can remove bits at creation. Give the finished
-    // file the original permissions through its open descriptor.
-    let written = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o000).open(&tmp).and_then(|mut f| {
-        f.write_all(kept.as_bytes())?;
-        f.set_permissions(std::fs::Permissions::from_mode(meta.permissions().mode() & 0o777))?;
-        f.sync_all()
-    });
-    if written.is_err() || std::fs::rename(&tmp, &config).is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    let Ok(mut file) = OpenOptions::new().write(true).create_new(true).mode(0o000).open(&tmp) else { return };
+    // The daemon's umask must not change the mode of the user's config.
+    let written =
+        file.write_all(kept.as_bytes()).and_then(|()| file.set_permissions(std::fs::Permissions::from_mode(meta.mode() & 0o777))).and_then(|()| file.sync_all()).and_then(|()| file.metadata());
+    if let Ok(new) = written
+        && same(&config, &meta, &text)
+    {
+        before_swap();
+        // An editor can save between the check and the swap. Check the
+        // file we actually displaced before discarding anything.
+        if swap(&tmp, &config).is_ok() && !same(&tmp, &meta, &text) {
+            let restored = same(&config, &new, &kept) && swap(&tmp, &config).is_ok() && same(&tmp, &new, &kept);
+            if !restored {
+                tracing::warn!(copy = %tmp.display(), "SSH config changed during cleanup. Kept both copies.");
+                return;
+            }
+        }
     }
+    let _ = std::fs::remove_file(tmp);
 }
 
 #[cfg(test)]
@@ -856,8 +1051,8 @@ mod tests {
             ended: None,
             kept: None,
         };
-        let taken = take(&dir.join("state"), vec![entry], None, None);
-        assert!(taken.terminals.is_empty() && !taken.ours, "a terminal was taken up from a file no build handed over");
+        let taken = take(&dir.join("state"), (vec![entry], None, ListRead::Present), None);
+        assert!(taken.terminals.is_empty() && taken.arrival == Arrival::Unverified, "a terminal was taken up from a file no build handed over");
         assert_eq!(std::fs::read(&elsewhere).unwrap(), b"kept");
     }
 
@@ -908,8 +1103,8 @@ mod tests {
         let previous = serde_json::to_value(&read).unwrap();
         assert!(previous.get("pi_turns").is_none());
         std::fs::write(dir.join(PLAN_FILE), serde_json::to_vec(&previous).unwrap()).unwrap();
-        let back = take(&dir, Vec::new(), file, Some("once".into()));
-        assert!(back.ours && back.pi_turns.is_empty() && back.agy_turns.len() == 1);
+        let back = take(&dir, (Vec::new(), file, ListRead::Present), Some("once".into()));
+        assert!(back.arrival == Arrival::Compatible && back.pi_turns.is_empty() && back.agy_turns.len() == 1);
         assert_eq!(serde_json::to_value(back.codex_turns).unwrap(), turns);
         assert_eq!(read.agy_turns.len(), 1);
         read.agy_turns.clear();
@@ -917,15 +1112,15 @@ mod tests {
         let codex: CodexOnly = serde_json::from_slice(&wire).unwrap();
         assert_eq!(serde_json::to_value(&codex.codex_turns).unwrap(), turns);
         std::fs::write(dir.join(PLAN_FILE), serde_json::to_vec(&codex).unwrap()).unwrap();
-        let back = take(&dir, Vec::new(), file, Some("once".into()));
-        assert!(back.ours && back.pi_turns.is_empty() && back.agy_turns.is_empty() && back.account_runs.is_none());
+        let back = take(&dir, (Vec::new(), file, ListRead::Present), Some("once".into()));
+        assert!(back.arrival == Arrival::Compatible && back.pi_turns.is_empty() && back.agy_turns.is_empty() && back.account_runs.is_none());
         assert_eq!(serde_json::to_value(back.codex_turns).unwrap(), turns);
 
         let older: BeforeTurns = serde_json::from_slice(&wire).unwrap();
         assert_eq!((older.version, older.token.as_str(), older.people_fd, older.terminals_file), (2, "once", Some(7), file));
         std::fs::write(dir.join(PLAN_FILE), serde_json::to_vec(&older).unwrap()).unwrap();
-        let back = take(&dir, Vec::new(), file, Some("once".into()));
-        assert!(back.ours && back.codex_turns.is_empty() && back.codex_submissions.is_empty() && back.pi_turns.is_empty());
+        let back = take(&dir, (Vec::new(), file, ListRead::Present), Some("once".into()));
+        assert!(back.arrival == Arrival::Compatible && back.codex_turns.is_empty() && back.codex_submissions.is_empty() && back.pi_turns.is_empty());
     }
 
     /// A plan is taken up only with the terminals file written with it and the token it
@@ -988,49 +1183,88 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         plan(mine);
-        let (_, read, there) = take_terminals::<HandoffEntry>(&terminals);
-        let taken = take(&dir, Vec::new(), read, Some("t0k".into()));
+        let (_, read, there) = take_terminals::<HandoffEntry>(&terminals, false);
+        let taken = take(&dir, (Vec::new(), read, ListRead::Present), Some("t0k".into()));
         assert_eq!(taken.account_runs.as_ref(), Some(&runs));
-        assert!(there && taken.ours, "the plan written with its terminals file wasn't taken up");
+        assert!(there == ListRead::Present && taken.arrival == Arrival::Compatible, "the plan written with its terminals file wasn't taken up");
         plan(mine);
         write_terminals();
-        let (_, read, _) = take_terminals::<HandoffEntry>(&terminals);
-        let taken = take(&dir, Vec::new(), read, Some("t0k".into()));
+        let (_, read, _) = take_terminals::<HandoffEntry>(&terminals, false);
+        let taken = take(&dir, (Vec::new(), read, ListRead::Present), Some("t0k".into()));
         assert_eq!(taken.account_runs.as_ref(), None);
-        assert!(!taken.ours, "a plan was taken up with another build's terminals file");
+        assert!(taken.arrival == Arrival::Unverified, "a plan was taken up with another build's terminals file");
         plan(mine);
-        let taken = take(&dir, Vec::new(), mine, Some("other".into()));
+        let taken = take(&dir, (Vec::new(), mine, ListRead::Present), Some("other".into()));
         assert_eq!(taken.account_runs.as_ref(), None);
-        assert!(!taken.ours, "a plan was taken up with another token");
+        assert!(taken.arrival == Arrival::Unverified, "a plan was taken up with another token");
     }
 
-    /// A daemon on a state folder of its own (`older`: one a build before made, which never
-    /// marked it swept), and its folder, removed as the test ends (a failing one's too).
-    fn daemon_on(name: &str, older: bool) -> (std::sync::Arc<ArmadaEngine>, crate::test_dir::TestDir) {
+    // No daemon, process table or signal is needed for these upgrades.
+    fn state(name: &str, older: bool) -> (olo_armada_core::Db, crate::test_dir::TestDir) {
         let dir = crate::test_dir::TestDir::new(&format!("sweep-{name}"));
-        let run = dir.join("run");
-        std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700).create(&run).unwrap();
+        let path = dir.join("armada.db");
         if older {
-            drop(olo_armada_core::db::Db::open(dir.join("state/armada.db")).unwrap());
+            drop(olo_armada_core::Db::open(&path).unwrap());
         }
-        let engine = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "olo-agent-armada".into(), run).unwrap();
-        (engine, dir)
+        (olo_armada_core::Db::open(path).unwrap(), dir)
     }
 
-    /// The service's cgroup as `me` sees it, with `members` in it, `children` its own, and
-    /// systemd its parent or not.
     fn in_the_services_cgroup(me: i32, members: &str, children: Vec<i32>, parent_is_systemd: bool) -> Machine {
-        Machine { cgroup: Some("/system.slice/olo-armadad.service".into()), members: Some(members.into()), invocation_id: true, parent_is_systemd, me, children }
+        Machine { cgroup: Some("/system.slice/olo-armadad.service".into()), members: Some(members.into()), invocation_id: true, parent_is_systemd, me, children, ..Machine::default() }
     }
 
-    /// What `sweep` ended, and how many it counted.
-    fn swept(engine: &ArmadaEngine, machine: &Machine) -> (usize, Vec<Ended>) {
-        let mut ended = Vec::new();
-        let n = sweep(engine, false, false, machine, &mut |e| {
-            ended.push(e);
-            true
-        });
-        (n, ended)
+    #[derive(Default)]
+    struct Model {
+        processes: std::collections::BTreeMap<i32, Process>,
+        ended: Vec<i32>,
+        reused: Option<i32>,
+        refused: Option<i32>,
+        moved: Option<i32>,
+    }
+
+    impl Model {
+        fn with(pids: &[i32]) -> Self {
+            let processes = pids.iter().map(|&pid| (pid, Process { pid, start: pid as u64, parent: 40, group: pid, session: pid })).collect();
+            Self { processes, ..Self::default() }
+        }
+    }
+
+    impl Processes for Model {
+        type Held = Process;
+
+        fn list(&self) -> std::io::Result<Vec<i32>> {
+            Ok(self.processes.keys().copied().collect())
+        }
+
+        fn read(&self, pid: i32) -> std::io::Result<Option<Process>> {
+            Ok(self.processes.get(&pid).copied())
+        }
+
+        fn pin(&mut self, pid: i32) -> std::io::Result<Option<Process>> {
+            if self.reused == Some(pid) {
+                self.processes.get_mut(&pid).unwrap().start += 1;
+            }
+            self.read(pid)
+        }
+
+        fn member(&self, pid: i32, _: &str) -> std::io::Result<bool> {
+            Ok(self.moved != Some(pid))
+        }
+
+        fn end(&mut self, process: Process) -> std::io::Result<bool> {
+            if self.refused == Some(process.pid) {
+                return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+            }
+            self.ended.push(process.pid);
+            self.processes.remove(&process.pid);
+            Ok(true)
+        }
+    }
+
+    fn swept(db: &olo_armada_core::Db, machine: &Machine) -> (usize, Vec<i32>) {
+        let mut model = Model::with(&[7, 9, 40, 41]);
+        let n = sweep(db, Arrival::Cold, || Ok(machine.clone()), &mut model).unwrap();
+        (n, model.ended)
     }
 
     /// A daemon started by hand (by a shell, a test, a tool) in the service's cgroup, as
@@ -1040,8 +1274,8 @@ mod tests {
     #[test]
     fn a_daemon_started_by_hand_in_the_services_cgroup_ends_nothing() {
         for older in [false, true] {
-            let (engine, _dir) = daemon_on(if older { "hand-older" } else { "hand-new" }, older);
-            let said = swept(&engine, &in_the_services_cgroup(40, "7\n9\n40\n", vec![41], false));
+            let (db, _dir) = state(if older { "hand-older" } else { "hand-new" }, older);
+            let said = swept(&db, &in_the_services_cgroup(40, "7\n9\n40\n", vec![41], false));
             assert_eq!(said, (0, Vec::new()), "a daemon started by hand (older state: {older}) ended processes");
         }
     }
@@ -1051,19 +1285,19 @@ mod tests {
     /// will take it up.
     #[test]
     fn the_service_on_a_new_state_ends_what_is_left_in_its_cgroup() {
-        let (engine, _dir) = daemon_on("service-new", false);
-        assert_eq!(swept(&engine, &in_the_services_cgroup(40, "7\n9\n40\n", Vec::new(), true)), (2, vec![Ended::Process(7), Ended::Process(9)]));
-        assert_eq!(engine.db.get_meta("sandbox_version").unwrap(), Some(RUNS_VERSION.to_string()), "its state wasn't marked swept");
+        let (db, _dir) = state("service-new", false);
+        assert_eq!(swept(&db, &in_the_services_cgroup(40, "7\n9\n40\n", Vec::new(), true)), (2, vec![7, 9]));
+        assert_eq!(db.get_meta("sandbox_version").unwrap(), Some(RUNS_VERSION.to_string()), "its state wasn't marked swept");
     }
 
     /// The service's daemon on a state an older build left ends what that build started,
     /// everything in its cgroup but itself, once.
     #[test]
     fn the_service_on_an_older_state_is_swept_once() {
-        let (engine, _dir) = daemon_on("service-older", true);
+        let (db, _dir) = state("service-older", true);
         let machine = in_the_services_cgroup(40, "7\n9\n40\n", Vec::new(), true);
-        assert_eq!(swept(&engine, &machine), (2, vec![Ended::Process(7), Ended::Process(9)]));
-        assert_eq!(swept(&engine, &machine), (0, Vec::new()), "swept a second time");
+        assert_eq!(swept(&db, &machine), (2, vec![7, 9]));
+        assert_eq!(swept(&db, &machine), (0, Vec::new()), "swept a second time");
     }
 
     /// A daemon started in a PID namespace of its own (a container's, an older build's
@@ -1073,9 +1307,127 @@ mod tests {
     /// none of them, nor, at a cold start, its own children.
     #[test]
     fn a_daemon_in_a_namespace_of_its_own_never_takes_the_service_for_its_own() {
-        let (engine, _dir) = daemon_on("namespaced", true);
-        let said = swept(&engine, &in_the_services_cgroup(3, "0\n0\n0\n3\n5\n", vec![5], true));
-        assert_eq!(said, (0, Vec::new()), "a daemon in a namespace of its own ended processes");
+        let (db, _dir) = state("namespaced", true);
+        let machine = in_the_services_cgroup(3, "0\n0\n0\n3\n5\n", vec![5], true);
+        let mut model = Model::with(&[3, 5]);
+        assert!(sweep(&db, Arrival::Cold, || Ok(machine), &mut model).is_err());
+        assert!(model.ended.is_empty());
+        assert_eq!(db.get_meta("sandbox_version").unwrap(), None);
+    }
+
+    #[test]
+    fn only_a_verified_legacy_transfer_can_repeat_a_completed_sweep() {
+        let (db, dir) = state("transfer", true);
+        db.set_meta("sandbox_version", Some(&RUNS_VERSION.to_string())).unwrap();
+        let path = dir.join("handoff.json");
+        // The old file names a terminal. The synthetic machine knows
+        // that exactly one test descriptor still belongs to its session.
+        let old = serde_json::json!({"pty_id":"term","tree_id":"site","handle":"one","master_fd":11,"pid":41,"cols":80,"rows":24});
+        let write = |entries: &[serde_json::Value]| std::fs::write(&path, serde_json::to_vec(entries).unwrap()).unwrap();
+        let arrival = |token: Option<String>| take_with(&dir, take_terminals(&path, token.is_none()), token, |e| e.master_fd == 11 && e.pid == 41).arrival;
+        let check = |token| {
+            let how = arrival(token);
+            assert_eq!(how, Arrival::Unverified);
+            let mut model = Model::with(&[7, 9, 40]);
+            sweep(&db, how, || panic!("unverified transfer enumerated the service"), &mut model).unwrap();
+            assert_eq!(db.get_meta("sandbox_version").unwrap(), Some(RUNS_VERSION.to_string()));
+            assert!(model.ended.is_empty());
+        };
+        assert_eq!(arrival(None), Arrival::Cold);
+        std::fs::write(&path, b"[").unwrap();
+        check(None);
+        std::fs::create_dir(&path).unwrap();
+        check(None);
+        std::fs::remove_dir(&path).unwrap();
+        std::os::unix::fs::symlink("missing-list", &path).unwrap();
+        check(None);
+        write(&[]);
+        check(None);
+        check(Some("unmatched".into()));
+        std::fs::write(dir.join(JOBS_FILE), b"[]").unwrap();
+        check(None);
+        std::fs::write(dir.join(PLAN_FILE), b"{").unwrap();
+        write(std::slice::from_ref(&old));
+        check(None);
+        let mut other = old.clone();
+        other["master_fd"] = 12.into();
+        write(&[old.clone(), other]);
+        check(None);
+        write(&[old.clone(), old.clone()]);
+        check(None);
+        let mut current = old.clone();
+        current["run"] = 9.into();
+        write(std::slice::from_ref(&current));
+        check(None);
+        current["run"] = 0.into();
+        current["personal"] = false.into();
+        current["started_ns"] = 0.into();
+        write(&[current]);
+        check(None);
+        write(std::slice::from_ref(&old));
+        check(Some("unmatched".into()));
+        write(&[old]);
+        let how = arrival(None);
+        assert_eq!(how, Arrival::Legacy);
+        let mut model = Model::with(&[7, 9, 40]);
+        let service = || Ok(in_the_services_cgroup(40, "7\n9\n40\n", Vec::new(), true));
+        assert_eq!(sweep(&db, how, service, &mut model).unwrap(), 2);
+        assert_eq!(model.ended, [7, 9]);
+    }
+
+    #[test]
+    fn a_changed_process_or_incomplete_service_list_leaves_legacy_cleanup_pending() {
+        let (db, _dir) = state("identity", false);
+        let service = || Ok(in_the_services_cgroup(40, "7\n9\n40\n", Vec::new(), true));
+        let mut model = Model::with(&[7, 9, 40]);
+        model.reused = Some(7);
+        assert!(sweep(&db, Arrival::Cold, service, &mut model).is_err());
+        model.reused = None;
+        model.moved = Some(7);
+        assert!(sweep(&db, Arrival::Cold, service, &mut model).is_err());
+        let partial = || Ok(in_the_services_cgroup(40, "7\nbad\n40\n", Vec::new(), true));
+        assert!(sweep(&db, Arrival::Cold, partial, &mut model).is_err());
+        assert!(model.ended.is_empty());
+        assert_eq!(db.get_meta("sandbox_version").unwrap(), None);
+    }
+
+    #[test]
+    fn a_partial_legacy_pass_is_retried_without_ending_compatible_runs() {
+        let (db, _dir) = state("retry", true);
+        // An older build ran again after this host was already upgraded.
+        db.set_meta("sandbox_version", Some(&RUNS_VERSION.to_string())).unwrap();
+        let service = || Ok(in_the_services_cgroup(40, "7\n9\n40\n", Vec::new(), true));
+        let mut model = Model::with(&[7, 9, 40]);
+        model.refused = Some(9);
+        assert!(sweep(&db, Arrival::Legacy, service, &mut model).is_err());
+        assert_eq!(model.ended, [7]);
+        assert_eq!(db.get_meta("sandbox_version").unwrap(), None);
+        model.refused = None;
+        assert_eq!(sweep(&db, Arrival::Compatible, || panic!("a compatible update enumerated current runs"), &mut model).unwrap(), 0);
+        assert_eq!(db.get_meta("sandbox_version").unwrap(), None);
+        assert_eq!(sweep(&db, Arrival::Cold, service, &mut model).unwrap(), 1);
+        assert_eq!(model.ended, [7, 9]);
+        assert_eq!(db.get_meta("sandbox_version").unwrap(), Some(RUNS_VERSION.to_string()));
+    }
+
+    #[test]
+    fn an_old_handoff_retires_only_its_children_their_groups_and_its_terminal_sessions() {
+        let (db, _dir) = state("children", true);
+        let mut model = Model::with(&[1, 40, 41, 42, 43, 44, 45]);
+        // One job group, another group on the terminal, and an unrelated shell.
+        model.processes.get_mut(&42).unwrap().parent = 41;
+        model.processes.get_mut(&42).unwrap().group = 41;
+        model.processes.get_mut(&44).unwrap().parent = 43;
+        model.processes.get_mut(&44).unwrap().session = 43;
+        model.processes.get_mut(&45).unwrap().parent = 1;
+        let partial = || Ok(Machine { me: 40, children: vec![41], sessions: vec![43], ..Machine::default() });
+        assert!(sweep(&db, Arrival::Legacy, partial, &mut model).is_err());
+        assert!(model.ended.is_empty());
+        assert_eq!(db.get_meta("sandbox_version").unwrap(), None);
+        let old = || Ok(Machine { me: 40, children: vec![41, 43], sessions: vec![43], ..Machine::default() });
+        assert_eq!(sweep(&db, Arrival::Legacy, old, &mut model).unwrap(), 4);
+        model.ended.sort_unstable();
+        assert_eq!(model.ended, [41, 42, 43, 44]);
     }
 
     #[test]
@@ -1106,6 +1458,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn migrating_a_mixed_include_keeps_the_editors_save_and_the_other_paths() {
+        use std::os::unix::fs::MetadataExt as _;
+        let home = crate::test_dir::TestDir::new("include");
+        let folder = home.join(".ssh");
+        std::fs::create_dir(&folder).unwrap();
+        let config = folder.join("config");
+        let old = folder.join("olo-armada-keys.conf");
+        let paths = r#""lab  files/first#1.conf"  'other team.conf'  work\ files.conf  ../team/olo-armada-keys.conf"#;
+        let original = format!(
+            "\n\tINCLUDE = \"~/.ssh/olo-armada-keys.conf\" {paths}\tolo-armada-keys.conf  # two  spaces\r\n  Include \"{}\" # keep this\nInclude work.conf # olo-armada-keys.conf\nHost art\n  User sam",
+            old.display()
+        );
+        let edited = original.replace("User sam", "User kim");
+        let expected = format!("\n\tINCLUDE = {paths}  # two  spaces\r\n  # keep this\nInclude work.conf # olo-armada-keys.conf\nHost art\n  User kim");
+        for replace in [false, true] {
+            std::fs::write(&config, &original).unwrap();
+            remove_old_keys_link_before_swap(&home, || {
+                if replace {
+                    let draft = folder.join("editor");
+                    std::fs::write(&draft, &edited).unwrap();
+                    std::fs::rename(draft, &config).unwrap();
+                } else {
+                    std::fs::write(&config, &edited).unwrap();
+                }
+            });
+            assert_eq!(std::fs::read_to_string(&config).unwrap(), edited);
+            remove_old_keys_link(&home);
+            assert_eq!(std::fs::read_to_string(&config).unwrap(), expected);
+            let saved = std::fs::metadata(&config).unwrap().ino();
+            remove_old_keys_link(&home);
+            assert_eq!(std::fs::metadata(&config).unwrap().ino(), saved);
+            assert_eq!(std::fs::read_to_string(&config).unwrap(), expected);
+            assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        }
+    }
+
     fn migrate_config(mode: u32) {
         let home = crate::test_dir::TestDir::new("keys");
         std::fs::create_dir_all(home.join(".ssh")).unwrap();
@@ -1119,7 +1508,7 @@ mod tests {
         // whose name ends the same, stay as they were.)
         assert_eq!(
             std::fs::read_to_string(home.join(".ssh/config")).unwrap(),
-            "Include ~/.ssh/olo-rex.conf\n\nHost build\n  User sam\n  Include ~/.ssh/work.conf\n  # not olo-armada-keys.conf\nInclude ~/.ssh/team-olo-armada-keys.conf\n"
+            "Include ~/.ssh/olo-rex.conf\n\nHost build\n  User sam\n  include ~/.ssh/work.conf\n  # not olo-armada-keys.conf\nInclude ~/.ssh/team-olo-armada-keys.conf\n"
         );
         assert_eq!(std::fs::metadata(home.join(".ssh/config")).unwrap().permissions().mode() & 0o777, mode);
     }

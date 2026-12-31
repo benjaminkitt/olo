@@ -2085,7 +2085,7 @@ mod clipboard {
         read(&w)(Clipboard::Text("visible".into()));
         let sent = writer.recv_timeout(WAIT).unwrap();
         assert_eq!(sent.bytes, b"visible");
-        assert_eq!(sent.host, ask(&w, |app, _| app.host_key()));
+        assert_eq!(sent.host, ask(&w, |app, _| app.input_host()));
         assert!(writer.try_recv().is_err());
         w.close();
     }

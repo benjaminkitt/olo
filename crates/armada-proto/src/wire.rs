@@ -325,6 +325,9 @@ pub struct DaemonStatus {
     /// The host can preview and apply a harness or model change.
     #[serde(default)]
     pub change_harness: bool,
+    /// Checks the agent ID when Advanced saves settings or adds a reminder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub advanced_by_id: bool,
     /// It takes files both ways ([`crate::files`]): a person's put in an agent's folder,
     /// and an agent's to the people of its tree. (None from a daemon older:
     /// the app asks it for neither.)
@@ -463,6 +466,9 @@ pub struct DaemonStatus {
     /// How many waits it holds now (`oa wait`); none from a daemon before them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits_held: Option<u32>,
+    /// Why this daemon cannot create sockets for new runs. Only the operator receives details.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_sockets_refused: Option<String>,
     /// Agents whose sockets are in a login's runtime folder (made there by a build from
     /// before 2026-12-08; no run since is put in one): where the account doesn't linger,
     /// they go with its last login, and those agents with them.
@@ -749,11 +755,12 @@ fn none_skipped(n: &u32) -> bool {
 }
 
 impl DaemonStatus {
-    /// What a person is to be told of the agents' sockets, in words, each a line: where they
-    /// will be lost when the account's last login ends (and the line to run), and agents cut
-    /// off. (Names no account: `$(id -un)` is the one asking.)
+    /// Warnings for the operator about new sockets, sockets lost at logout and agents cut off.
     pub fn sockets_said(&self) -> Vec<String> {
         let mut said = Vec::new();
+        if let Some(why) = &self.agent_sockets_refused {
+            said.push(why.clone());
+        }
         if self.sockets_in_logins > 0 && self.lingers == Some(false) {
             let line = LINGER_LINE;
             said.push(if self.sockets_in_logins == 1 {
@@ -1718,6 +1725,9 @@ pub enum Request {
     AgentSetAdvanced {
         tree_id: String,
         handle: String,
+        /// The agent the editor opened. Older callers omit this.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         keep_going_message: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1785,6 +1795,9 @@ pub enum Request {
     ReminderAdd {
         tree_id: String,
         handle: String,
+        /// The agent the editor opened. Older callers omit this.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_id: Option<String>,
         text: String,
         #[serde(default)]
         give_now: bool,

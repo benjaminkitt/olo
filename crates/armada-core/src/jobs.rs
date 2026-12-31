@@ -50,6 +50,8 @@ struct CoordState {
     /// lock and slot given back, `JobFinished` told): a waiter on one waits for that, not
     /// for its record, saved first.
     active: HashSet<String>,
+    /// File opened at launch, through the last read for the job's end notice.
+    logs: HashMap<String, Arc<std::fs::File>>,
     /// Register unfinished jobs before the first socket answers. Only these jobs
     /// need taking up. A job submitted through an inherited socket is already ours.
     left: Vec<JobRecord>,
@@ -190,8 +192,6 @@ struct Asking {
 
 struct Watched {
     sess: Arc<PtySession>,
-    /// Its log, whose last lines its asker is told as a spell is found asking.
-    log: PathBuf,
     /// The spell last looked at (when its program last wrote, as it was then).
     spell: Option<u64>,
     /// Said to be asking, in that spell.
@@ -977,10 +977,12 @@ impl JobRunner {
                     break (-1, true);
                 }
                 attempts += 1;
-                let log_file = match open_log(&log_path, attempts == 1) {
+                let log_file = match open_log(&coord, &db, &job, attempts == 1) {
                     Ok(f) => f,
                     Err(e) => {
-                        write_log(&log_path, &format!("cannot open job log: {e}\n"));
+                        job.start_error = Some(format!("cannot open job log: {e}"));
+                        job.output_path = None;
+                        job.output_path_bytes = None;
                         break (-1, false);
                     }
                 };
@@ -998,7 +1000,7 @@ impl JobRunner {
                         let err_file = match log_file.try_clone() {
                             Ok(f) => f,
                             Err(e) => {
-                                write_log(&log_path, &format!("clone log fd failed: {e}\n"));
+                                write_log(&coord, &job.job_id, &format!("clone log fd failed: {e}\n"));
                                 break (-1, false);
                             }
                         };
@@ -1074,7 +1076,8 @@ impl JobRunner {
                             break (exit_code, true);
                         }
                         if exit_code != 0 && job.retry_on_capacity && attempts < 3 {
-                            let tail_text = read_file_tail(&log_path, 4096);
+                            let log = read_log(&coord, &db, &job).ok().flatten();
+                            let tail_text = String::from_utf8_lossy(&log_tail(log.as_ref(), 4096)).into_owned();
                             let lower = tail_text.to_ascii_lowercase();
                             let is_capacity = lower.contains("503 service unavailable")
                                 || lower.contains("overloaded_error")
@@ -1127,7 +1130,7 @@ impl JobRunner {
                             job.pid_started = None;
                         }
                         let said = if let PtyError::Io(e) = &e { e.to_string() } else { e.to_string() };
-                        write_log(&log_path, &format!("spawn error: {said}\n"));
+                        write_log(&coord, &job.job_id, &format!("spawn error: {said}\n"));
                         job.start_error = Some(start_failed(&job, &e));
                         break (-1, false);
                     }
@@ -1136,7 +1139,7 @@ impl JobRunner {
 
             // (No exit code where it never ran.)
             let code = (job.start_error.is_none() || code != -1).then_some(code);
-            let given = finish(&coord, &db, &push_tx, &mut job, &log_path, code, signal, cancelled_flag);
+            let given = finish(&coord, &db, &push_tx, &mut job, code, signal, cancelled_flag);
             // (Its process waited for once how it ended is saved: an update's exec before then
             // leaves it to the next build, which waits for it.)
             if let StepKind::End(pid) = step.kind() {
@@ -1182,7 +1185,7 @@ impl JobRunner {
                         }
                         let at = since.saturating_add(quiet);
                         if now >= at {
-                            look.push((id.clone(), w.sess.clone(), w.log.clone(), since));
+                            look.push((id.clone(), w.sess.clone(), since));
                         } else {
                             due = Some(due.map_or(at, |d| d.min(at)));
                         }
@@ -1197,7 +1200,7 @@ impl JobRunner {
                             drop(order);
                         }
                         let mut found = Vec::new();
-                        for (id, sess, log, since) in look {
+                        for (id, sess, since) in look {
                             let Some(term) = &sess.job else { continue };
                             if !term.looked_at(since) {
                                 continue;
@@ -1205,7 +1208,7 @@ impl JobRunner {
                             // (Its last lines read now, outside every lock, as its spell has
                             // them: its asker is told those, never what it wrote after, and
                             // written meanwhile it asks no longer.)
-                            let last = sess.waits_at_its_terminal().then(|| last_lines(&log)).filter(|_| term.quiet_since().0 == since);
+                            let last = sess.waits_at_its_terminal().then(|| last_lines(&coord, &id)).filter(|_| term.quiet_since().0 == since);
                             found.push((id, since, last));
                         }
                         let mut asked = Vec::new();
@@ -1269,8 +1272,17 @@ impl JobRunner {
         for entry in entries {
             let pid = entry.entry.pid as i32;
             let job = self.db.get_job(&entry.job_id).ok().flatten().filter(|j| j.status == JobStatus::Running && j.tty && j.pid == Some(pid));
-            let log = job.as_ref().and_then(log_file_of).and_then(|path| open_log(path, false).ok());
-            let (Some(job), Some(log)) = (job, log) else {
+            // The terminal can still answer its user after its log has
+            // disappeared. Never start appending to the new file there.
+            let log = job.as_ref().and_then(|job| {
+                open_log(&self.coord, &self.db, job, false)
+                    .or_else(|e| {
+                        tracing::warn!(job = %job.job_id, "job log unavailable after update: {e}");
+                        OpenOptions::new().write(true).open("/dev/null")
+                    })
+                    .ok()
+            });
+            let Some(log) = log else {
                 // SAFETY: inherited from the build before, no one's here.
                 unsafe { libc::close(entry.entry.master_fd) };
                 continue;
@@ -1285,8 +1297,7 @@ impl JobRunner {
             // SAFETY: as this function's caller vouches.
             match unsafe { self.ptys.adopt_job(&entry, term, events.clone()) } {
                 Ok(sess) => {
-                    let log = log_file_of(&job).map(Path::to_owned).unwrap_or_default();
-                    self.asking.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(entry.job_id.clone(), Watched { sess, log, spell: None, asking: false, answered: None });
+                    self.asking.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(entry.job_id.clone(), Watched { sess, spell: None, asking: false, answered: None });
                     taken += 1;
                 }
                 Err(e) => tracing::warn!(job = %entry.job_id, "a job's terminal handed over couldn't be taken up: {e}"),
@@ -1322,6 +1333,7 @@ impl JobRunner {
                 continue;
             }
             let cutoff = now_ms().saturating_sub(i64::from(days) * 86_400_000);
+            let names = LOG_NAMES.lock().unwrap_or_else(|e| e.into_inner());
             let jobs = self.db.purge_jobs(&tree.tree_id, cutoff).unwrap_or_default();
             let mut logs = 0;
             for job in &jobs {
@@ -1333,6 +1345,7 @@ impl JobRunner {
                     logs += 1;
                 }
             }
+            drop(names);
             let (events, notices, messages) = self.db.purge_retention(&tree.tree_id, cutoff).unwrap_or_default();
             if jobs.is_empty() && events == 0 && notices == 0 && messages == 0 {
                 continue;
@@ -1653,12 +1666,19 @@ impl JobRunner {
             // (Not ours, still running: its pidfd, its start checked after it was opened, so
             // the descriptor is that process's and no later one's of its number.)
             let outlived = started.filter(|_| !child).and_then(|(pid, at)| pidfd_of(pid, at));
+            // A surviving pipe job owns its writer. Keep a reader of
+            // the same file until it ends, even if it rotates again.
+            if !job.tty
+                && (child || outlived.is_some())
+                && let Ok(Some(log)) = self.read_log(&job)
+            {
+                self.coord.0.lock().unwrap_or_else(|e| e.into_inner()).logs.insert(job.job_id.clone(), Arc::new(log));
+            }
             let mut st = self.coord.0.lock().unwrap_or_else(|e| e.into_inner());
             let theirs: Vec<(HoldKind, String, String)> = st.reserved.keys().filter(|(_, _, h)| *h == job.job_id).cloned().collect();
             for k in &theirs {
                 st.reserved.remove(k);
             }
-            let log_path = log_file_of(&job).map(Path::to_owned).unwrap_or_default();
             // (On a terminal handed over by the build before ([`Self::adopt_terminals`]), an
             // agent's as a person's: waited for by its terminal as one started here, its
             // output kept on, and typed at as before; its end read, then saved as a step, then
@@ -1687,7 +1707,7 @@ impl JobRunner {
                         st.agents_jobs.remove(&pid);
                         st.cancelled.contains(&job.job_id) || job.cancel_asked
                     };
-                    let given = finish(&coord, &db, &push_tx, &mut job, &log_path, code, signal, cancelled);
+                    let given = finish(&coord, &db, &push_tx, &mut job, code, signal, cancelled);
                     let _ = wait_pid(pid);
                     drop(step);
                     if let Some(give) = given {
@@ -1724,7 +1744,7 @@ impl JobRunner {
                         st.agents_jobs.remove(&pid);
                         st.cancelled.contains(&job.job_id) || job.cancel_asked
                     };
-                    let given = finish(&coord, &db, &push_tx, &mut job, &log_path, code, signal, cancelled);
+                    let given = finish(&coord, &db, &push_tx, &mut job, code, signal, cancelled);
                     let _ = wait_pid(pid);
                     drop(step);
                     if let Some(give) = given {
@@ -1745,7 +1765,7 @@ impl JobRunner {
                     let step = Step::begin(&coord, &job.job_id, StepKind::Watched);
                     coord.0.lock().unwrap_or_else(|e| e.into_inner()).watched.remove(&job.job_id);
                     job.end_unknown = Some("after the daemon that started it was stopped or started again: how isn't known (its process was no child of this daemon)".into());
-                    let given = finish(&coord, &db, &push_tx, &mut job, &log_path, None, None, false);
+                    let given = finish(&coord, &db, &push_tx, &mut job, None, None, false);
                     drop(step);
                     if let Some(give) = given {
                         give();
@@ -1784,7 +1804,7 @@ impl JobRunner {
                         continue;
                     }
                 }
-                given(finish(&self.coord, &self.db, &self.push_tx, &mut job, &log_path, None, None, false));
+                given(finish(&self.coord, &self.db, &self.push_tx, &mut job, None, None, false));
                 continue;
             }
             drop(st);
@@ -1813,7 +1833,7 @@ impl JobRunner {
                 job.end_unknown = Some("while the daemon was away (stopped, or started again): how isn't known".into());
             }
             let cancelled = job.cancel_asked;
-            given(finish(&self.coord, &self.db, &self.push_tx, &mut job, &log_path, None, None, cancelled));
+            given(finish(&self.coord, &self.db, &self.push_tx, &mut job, None, None, cancelled));
         }
         taken
     }
@@ -1968,8 +1988,7 @@ fn on_a_terminal<T>(
         let _ = wait_pid(pid);
         return (Err(std::io::Error::from_raw_os_error(libc::ECANCELED).into()), Some((pid, saved)));
     }
-    let log = log_file_of(job).map(Path::to_owned).unwrap_or_default();
-    asking.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(job.job_id.clone(), Watched { sess: sess.clone(), log, spell: None, asking: false, answered: None });
+    asking.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(job.job_id.clone(), Watched { sess: sess.clone(), spell: None, asking: false, answered: None });
     asking.woken.notify_all();
     (Ok(Started::Terminal(sess)), Some((pid, saved)))
 }
@@ -2374,6 +2393,14 @@ impl UpdateHold {
     /// Even a downgrade to a build that can't take up a running job
     /// then gives its agent the job's own exit code.
     pub fn last_look(&self) {
+        let logs = self.coord.0.lock().unwrap_or_else(|e| e.into_inner()).logs.clone();
+        for (id, file) in logs {
+            if let Ok(Some(mut job)) = self.db.get_job(&id)
+                && renamed_log(&mut job, &file)
+            {
+                let _ = self.db.save_log_name(&job);
+            }
+        }
         let ended: Vec<(String, libc::pid_t, (i32, Option<i32>))> = {
             let st = self.coord.0.lock().unwrap_or_else(|e| e.into_inner());
             st.running_pgids.iter().filter(|(id, _)| !st.steps.contains_key(*id)).filter_map(|(id, &pid)| olo_armada_pty::ended_unwaited(pid, false).map(|end| (id.clone(), pid, end))).collect()
@@ -2387,9 +2414,8 @@ impl UpdateHold {
                 st.cancelled.contains(&job_id)
             };
             let Ok(Some(mut job)) = self.db.get_job(&job_id) else { continue };
-            let log_path = log_file_of(&job).map(Path::to_owned).unwrap_or_default();
             let cancelled = cancelled || job.cancel_asked;
-            drop(finish(&self.coord, &self.db, &self.push_tx, &mut job, &log_path, Some(code), signal, cancelled));
+            drop(finish(&self.coord, &self.db, &self.push_tx, &mut job, Some(code), signal, cancelled));
             let _ = wait_pid(pid);
         }
     }
@@ -2608,16 +2634,7 @@ fn save_locks(db: &Db, st: &CoordState) {
 /// its slot's places and its lock given back, `JobFinished` told, and its waiters woken.
 /// `code`: its exit code, none where it never ran or how it ended isn't known.
 #[allow(clippy::too_many_arguments)]
-fn finish(
-    coord: &Arc<(StdMutex<CoordState>, Condvar)>,
-    db: &Db,
-    push_tx: &crate::engine::PushSubs,
-    job: &mut JobRecord,
-    log_path: &Path,
-    code: Option<i32>,
-    signal: Option<i32>,
-    cancelled: bool,
-) -> Option<Give> {
+fn finish(coord: &Arc<(StdMutex<CoordState>, Condvar)>, db: &Db, push_tx: &crate::engine::PushSubs, job: &mut JobRecord, code: Option<i32>, signal: Option<i32>, cancelled: bool) -> Option<Give> {
     job.exit_code = code;
     job.signal = signal;
     job.cancelled_by = coord.0.lock().unwrap_or_else(|e| e.into_inner()).cancelled_by.remove(&job.job_id).or(job.cancelled_by.take());
@@ -2631,7 +2648,14 @@ fn finish(
     job.finished_at = Some(now_ms());
     // (As its terminal showed them, for one on a terminal: no colour, a redrawn line as it
     // last stood.)
-    let tail_raw = olo_armada_proto::job_log::plain_text(&read_file_tail_bytes(log_path, 2048));
+    if cancelled || job.start_error.is_some() {
+        retire_unopened_log(db, job);
+    }
+    let log = read_log(coord, db, job).ok().flatten();
+    if let Some(file) = &log {
+        renamed_log(job, file);
+    }
+    let tail_raw = olo_armada_proto::job_log::plain_text(&log_tail(log.as_ref(), 2048));
     let tail: Vec<&str> = tail_raw.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
     job.summary = Some(tail.join(" | "));
     #[cfg(test)]
@@ -2720,8 +2744,9 @@ fn no_longer_asking(db: &Db, coord: &(StdMutex<CoordState>, Condvar), push_tx: &
 
 /// The last lines of a job's log as its terminal shows them, four at most and none blank:
 /// read as a spell is found asking, what its asker is told of it ([`asking_words`]).
-fn last_lines(log: &Path) -> Vec<String> {
-    let tail = olo_armada_proto::job_log::plain_text(&read_file_tail_bytes(log, 4096));
+fn last_lines(coord: &(StdMutex<CoordState>, Condvar), id: &str) -> Vec<String> {
+    let log = held_log(coord, id).and_then(|log| std::fs::File::open(descriptor(&log)).ok());
+    let tail = olo_armada_proto::job_log::plain_text(&log_tail(log.as_ref(), 4096));
     let last: Vec<&str> = tail.lines().filter(|l| !l.trim().is_empty()).collect();
     last[last.len().saturating_sub(4)..].iter().map(|l| (*l).to_owned()).collect()
 }
@@ -2756,7 +2781,9 @@ fn ended(coord: &(StdMutex<CoordState>, Condvar), job: &JobRecord) -> Option<Giv
         st.told.clone()
     };
     coord.1.notify_all();
-    told.and_then(|told| told(job))
+    let give = told.and_then(|told| told(job));
+    coord.0.lock().unwrap_or_else(|e| e.into_inner()).logs.remove(&job.job_id);
+    give
 }
 
 /// What was kept for whoever is told of a job's end, given.
@@ -2792,13 +2819,18 @@ pub fn job_as_seen(mut job: JobRecord, may_read: bool) -> JobRecord {
 /// it ended, its last lines (a terminal's escapes and control bytes taken out: they are
 /// given to a model, and may be typed into its terminal), and its log.
 pub fn end_words(job: &JobRecord) -> String {
+    // A record on its own has no file identity. Only the runner can
+    // supply the longer excerpt from the original file.
+    end_with_lines(job, job.summary.as_deref().unwrap_or_default())
+}
+
+fn end_with_lines(job: &JobRecord, tail: &str) -> String {
     let took = match (job.started_at, job.finished_at) {
         (Some(a), Some(b)) => format!(", after {} s", (b - a).max(0) / 1000),
         _ => String::new(),
     };
     let mut out = format!("Job `{}` ({}) {}{took}.", job.name, job.job_id, how_it_ended(job));
     let log = job.output_path.as_deref().unwrap_or_default();
-    let tail = olo_armada_proto::job_log::plain_text(&read_file_tail_bytes(log_file_of(job).unwrap_or(Path::new("")), 4096));
     let last: Vec<&str> = tail.lines().filter(|l| !l.trim().is_empty()).collect();
     let last = &last[last.len().saturating_sub(8)..];
     if !last.is_empty() {
@@ -2988,50 +3020,215 @@ fn signal_name(sig: i32) -> &'static str {
     }
 }
 
-/// A job's log, opened to write as the daemon may: a regular file, never one a link names
-/// nor a pipe. (An agent's logs are in a folder it may write: a link there named
-/// as its log had the daemon truncate and write any file of the account's, and a pipe kept
-/// the job's thread waiting for a reader.) `fresh`: emptied, for a job's first attempt.
-fn open_log(path: &Path, fresh: bool) -> std::io::Result<std::fs::File> {
+/// The log belongs to the file opened for this job. During the job keep
+/// the append descriptor, including across retries. After an update use
+/// the saved name only if it still leads to the same file.
+fn held_log(coord: &(StdMutex<CoordState>, Condvar), id: &str) -> Option<Arc<std::fs::File>> {
+    coord.0.lock().unwrap_or_else(|e| e.into_inner()).logs.get(id).cloned()
+}
+
+pub(crate) fn log_key(meta: &std::fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt as _;
+    let born = meta.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+    format!("{}:{}:{born}", meta.dev(), meta.ino())
+}
+
+pub(crate) fn descriptor(file: &std::fs::File) -> PathBuf {
+    PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
+}
+
+/// Keep a new job from taking a name between checking the expired
+/// log's identity and removing it. No database lock spans file I/O.
+pub(crate) static LOG_NAMES: StdMutex<()> = StdMutex::new(());
+
+const LOG_FLAGS: i32 = libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+
+/// Copying the mode alone cannot reproduce an access ACL. Leave
+/// custom permissions intact and ask for another name instead.
+fn plain_permissions(file: &std::fs::File) -> bool {
+    // SAFETY: check only for the presence of the ACL on our own open file.
+    let n = unsafe { libc::fgetxattr(file.as_raw_fd(), c"system.posix_acl_access".as_ptr(), std::ptr::null_mut(), 0) };
+    n < 0 && matches!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ENODATA | libc::EOPNOTSUPP))
+}
+
+fn open_log(coord: &(StdMutex<CoordState>, Condvar), db: &Db, job: &JobRecord, fresh: bool) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt as _;
-    let f = OpenOptions::new().create(true).append(true).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC).open(path)?;
-    if !f.metadata()?.is_file() {
-        return Err(std::io::Error::other("the job's log isn't a file"));
+    if let Some(log) = held_log(coord, &job.job_id) {
+        return log.try_clone();
     }
-    if fresh {
-        f.set_len(0)?;
-    }
-    Ok(f)
-}
-
-/// What went wrong, as a job's log says it (where it may: [`open_log`]).
-fn write_log(path: &Path, text: &str) {
-    if let Ok(mut f) = open_log(path, true) {
-        let _ = std::io::Write::write_all(&mut f, text.as_bytes());
-    }
-}
-
-fn read_file_tail(path: &Path, max_bytes: u64) -> String {
-    String::from_utf8_lossy(&read_file_tail_bytes(path, max_bytes)).into_owned()
-}
-
-fn read_file_tail_bytes(path: &Path, max_bytes: u64) -> Vec<u8> {
-    use std::io::{Read, Seek, SeekFrom};
-    use std::os::unix::fs::OpenOptionsExt as _;
-    // (A regular file, not one a link names: what is read is told in the job's events.)
-    let Ok(mut f) = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC).open(path) else {
-        return Vec::new();
+    let path = log_file_of(job).ok_or_else(|| std::io::Error::other("no job log name"))?;
+    let key = db.job_log_key(&job.job_id).map_err(std::io::Error::other)?;
+    let known = key.as_deref().is_some_and(|s| !s.is_empty());
+    let names = LOG_NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut options = OpenOptions::new();
+    options.append(true).mode(0o600).custom_flags(LOG_FLAGS);
+    let prepare = |log: std::fs::File| -> std::io::Result<_> {
+        let meta = log.metadata()?;
+        if !meta.is_file() {
+            return Err(std::io::Error::other("the job's log isn't a file"));
+        }
+        let writer = log.try_clone()?;
+        if !db.bind_job_log(&job.job_id, &log_key(&meta)).map_err(std::io::Error::other)? {
+            return Err(std::io::Error::other("the job's log changed"));
+        }
+        Ok((log, writer))
     };
-    if !f.metadata().is_ok_and(|m| m.is_file()) {
-        return Vec::new();
+    let (log, writer) = if fresh && !known {
+        match options.create_new(true).open(path) {
+            Ok(log) => prepare(log)?,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                // A reused --out is a new job, not a retry. Check that
+                // the previous file is writable and leave it in place
+                // until the new writer and its saved identity are ready.
+                use std::os::unix::fs::MetadataExt as _;
+                use std::os::unix::fs::PermissionsExt as _;
+                let previous = options.create_new(false).open(path)?;
+                let old = previous.metadata()?;
+                if !old.is_file() {
+                    return Err(std::io::Error::other("the job's log isn't a file"));
+                }
+                let parent = path.parent().ok_or_else(|| std::io::Error::other("no job log folder"))?.metadata()?;
+                let owner = db.owner_of_log(&log_key(&old)).map_err(std::io::Error::other)?;
+                // SAFETY: geteuid has no arguments or failure mode.
+                let uid = unsafe { libc::geteuid() };
+                if owner.is_none_or(|prior| {
+                    prior.tree_id != job.tree_id || prior.requested_by != job.requested_by || matches!(prior.status, JobStatus::Queued | JobStatus::Running) || log_file_of(&prior) != Some(path)
+                }) || parent.uid() != uid
+                    || parent.mode() & 0o022 != 0
+                    || old.uid() != uid
+                    || old.nlink() != 1
+                    || !plain_permissions(&previous)
+                {
+                    return Err(std::io::Error::other("choose another output name, this log is in use or has different access restrictions"));
+                }
+                let draft = path.with_file_name(format!(".job-{}", new_id()));
+                let file = options.create_new(true).open(&draft)?;
+                let ready = (|| {
+                    if file.metadata()?.gid() != old.gid() || !plain_permissions(&file) {
+                        return Err(std::io::Error::other("the new log would have different access restrictions"));
+                    }
+                    file.set_permissions(std::fs::Permissions::from_mode(old.permissions().mode() & 0o777))?;
+                    let pair = prepare(file)?;
+                    if log_key(&path.symlink_metadata()?) != log_key(&old) {
+                        return Err(std::io::Error::other("the previous log changed"));
+                    }
+                    std::fs::rename(&draft, path)?;
+                    db.retire_log_name(&log_key(&old)).map_err(std::io::Error::other)?;
+                    Ok::<_, std::io::Error>(pair)
+                })();
+                if ready.is_err() {
+                    let _ = std::fs::remove_file(&draft);
+                }
+                ready?
+            }
+            Err(e) => return Err(e),
+        }
+    } else {
+        prepare(options.create(!known).open(path)?)?
+    };
+    drop(names);
+    coord.0.lock().unwrap_or_else(|e| e.into_inner()).logs.insert(job.job_id.clone(), Arc::new(log));
+    Ok(writer)
+}
+
+fn write_log(coord: &(StdMutex<CoordState>, Condvar), id: &str, text: &str) {
+    if let Some(log) = held_log(coord, id)
+        && log.set_len(0).is_ok()
+    {
+        let _ = std::io::Write::write_all(&mut &*log, text.as_bytes());
     }
-    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
-    if len > max_bytes {
-        let _ = f.seek(SeekFrom::Start(len - max_bytes));
+}
+
+/// A reader gets its own file offset. The command keeps write-only stdout.
+fn read_log(coord: &(StdMutex<CoordState>, Condvar), db: &Db, job: &JobRecord) -> std::io::Result<Option<std::fs::File>> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    if let Some(log) = held_log(coord, &job.job_id) {
+        return std::fs::File::open(descriptor(&log)).map(Some);
     }
-    let mut buf = Vec::new();
-    let _ = f.read_to_end(&mut buf);
-    buf
+    let key = db.job_log_key(&job.job_id).map_err(std::io::Error::other)?;
+    if key.as_deref() == Some("unavailable") {
+        return Err(std::io::Error::other("the job's log changed"));
+    }
+    if key.as_deref() == Some("") {
+        return Ok(None);
+    }
+    let Some(path) = log_file_of(job) else { return Ok(None) };
+    let file = match OpenOptions::new().read(true).custom_flags(LOG_FLAGS).open(path) {
+        Ok(file) => file,
+        Err(e) if key.is_none() && e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() || key.is_some_and(|key| key != log_key(&meta)) {
+        return Err(std::io::Error::other("the job's log changed"));
+    }
+    Ok(Some(file))
+}
+
+/// If a rotation left this file under another name in the job's log
+/// folder, keep that name for the next reader or build. Never search
+/// other folders or infer the new name from a rotation suffix.
+fn renamed_log(job: &mut JobRecord, file: &std::fs::File) -> bool {
+    let Some(old) = log_file_of(job) else { return false };
+    let Ok(path) = std::fs::read_link(descriptor(file)) else { return false };
+    let (Some(folder), Some(name)) = (old.parent(), path.file_name()) else { return false };
+    if old.file_name() == Some(name) {
+        return false;
+    }
+    if path.parent() != Some(folder) {
+        use std::os::unix::fs::MetadataExt as _;
+        let (Ok(a), Some(b)) = (folder.metadata(), path.parent().and_then(|p| p.metadata().ok())) else { return false };
+        if (a.dev(), a.ino()) != (b.dev(), b.ino()) {
+            return false;
+        }
+    }
+    let path = folder.join(name);
+    let (Ok(named), Ok(held)) = (path.symlink_metadata(), file.metadata()) else { return false };
+    if !named.is_file() || log_key(&named) != log_key(&held) {
+        return false;
+    }
+    job.output_path = path.to_str().map(str::to_owned);
+    job.output_path_bytes = job.output_path.is_none().then(|| path.as_os_str().as_encoded_bytes().to_vec());
+    true
+}
+
+/// Read the tail of a single snapshot. A write during this read belongs
+/// to the next one. Positional reads leave the writer and other readers alone.
+pub(crate) fn read_tail(file: &std::fs::File, end: u64, limit: u64) -> std::io::Result<Vec<u8>> {
+    use std::os::unix::fs::FileExt as _;
+    let size = end.min(limit);
+    let mut bytes = vec![0; size as usize];
+    file.read_exact_at(&mut bytes, end - size)?;
+    Ok(bytes)
+}
+
+fn log_tail(log: Option<&std::fs::File>, limit: u64) -> Vec<u8> {
+    log.and_then(|f| read_tail(f, f.metadata().ok()?.len(), limit).ok()).unwrap_or_default()
+}
+
+impl JobRunner {
+    pub(crate) fn read_log(&self, job: &JobRecord) -> std::io::Result<Option<std::fs::File>> {
+        read_log(&self.coord, &self.db, job)
+    }
+
+    pub(crate) fn end_words(&self, job: &JobRecord) -> String {
+        let log = self.read_log(job).ok().flatten();
+        let tail = olo_armada_proto::job_log::plain_text(&log_tail(log.as_ref(), 4096));
+        end_with_lines(job, &tail)
+    }
+}
+
+/// Retention and pruning get the names of the logs they removed from
+/// the database. Skip any that now belong to a different file.
+pub(crate) fn keep_matching_logs(ended: &mut [JobRecord], keys: Vec<Option<String>>) {
+    for (job, key) in ended.iter_mut().zip(keys) {
+        if let Some(key) = key
+            && !log_file_of(job).and_then(|p| p.symlink_metadata().ok()).is_some_and(|m| m.is_file() && log_key(&m) == key)
+        {
+            job.output_path = None;
+            job.output_path_bytes = None;
+        }
+    }
 }
 
 /// A job's lock, taken once it is its turn: false where it was cancelled first.
@@ -3145,9 +3342,17 @@ fn free_askers_gone(st: &mut CoordState, db: &Db) -> bool {
     !gone.is_empty()
 }
 
+fn retire_unopened_log(db: &Db, job: &mut JobRecord) {
+    if db.bind_job_log(&job.job_id, "unavailable").unwrap_or(false) {
+        job.output_path = None;
+        job.output_path_bytes = None;
+    }
+}
+
 fn mark_cancelled(coord: &(StdMutex<CoordState>, Condvar), db: &Db, push_tx: &crate::engine::PushSubs, job: &mut JobRecord) {
     job.cancelled_by = coord.0.lock().unwrap_or_else(|e| e.into_inner()).cancelled_by.remove(&job.job_id);
     job.status = JobStatus::Cancelled;
+    retire_unopened_log(db, job);
     job.finished_at = Some(now_ms());
     let _ = db.save_job(job);
     emit_event(
@@ -3349,6 +3554,87 @@ mod tests {
         let said = db.list_events_since("t1", 0, &[EventKind::DaemonNotice], 10).unwrap();
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].summary.contains("removed 1 job (1 log)"), "{}", said[0].summary);
+
+        // This job ended before the rotation. By the time retention
+        // runs, a new file has taken the old log's name.
+        let job = ask(&runner, "rotated", "@olo-test", "echo original", false, None);
+        let mut ended = runner.wait_job(&job.job_id, 30).unwrap();
+        let name = log_file_of(&job).unwrap();
+        std::fs::rename(name, name.with_extension("previous")).unwrap();
+        std::fs::write(name, "keep").unwrap();
+        ended.finished_at = Some(now - 2 * day);
+        db.save_job(&ended).unwrap();
+        runner.purge_past_retention();
+        assert!(db.get_job(&job.job_id).unwrap().is_none());
+        assert_eq!(std::fs::read_to_string(name).unwrap(), "keep");
+    }
+
+    /// A release with only the four original jobs columns could leave
+    /// several records for one --out. Only the latest can own the file.
+    #[test]
+    fn reusing_a_job_log_name_keeps_the_new_output_when_older_jobs_expire() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = crate::engine::tests::short_test_dir("reuse");
+        let database = dir.join("armada.db");
+        let log = dir.join("jobs/report.log");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        std::fs::set_permissions(log.parent().unwrap(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(&log, "from before\n").unwrap();
+        std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o1640)).unwrap();
+        let old = rusqlite::Connection::open(&database).unwrap();
+        old.execute_batch("CREATE TABLE jobs(job_id TEXT PRIMARY KEY,tree_id TEXT NOT NULL,record_json TEXT NOT NULL,updated_at INTEGER NOT NULL)").unwrap();
+        for (id, started) in [("earlier", 2), ("earliest", 1)] {
+            let job = JobRecord { output_path: Some(log.display().to_string()), started_at: Some(started), finished_at: Some(3), ..a_job(id, "@olo-test", JobStatus::Succeeded) };
+            old.execute("INSERT INTO jobs VALUES (?1,'t1',?2,1)", rusqlite::params![id, serde_json::to_string(&job).unwrap()]).unwrap();
+        }
+        drop(old);
+        let db = Arc::new(Db::open(&database).unwrap());
+        let runner = runner_on(&db, &dir);
+        db.upsert_tree(&olo_armada_proto::TreeManifest { tree_id: "t1".into(), name: "T".into(), root_cwd: dir.display().to_string(), retention_days: 1, ..Default::default() }).unwrap();
+        let saved = |id: &str| db.get_job(id).unwrap().unwrap();
+        assert!(runner.end_words(&saved("earlier")).contains("from before"));
+        assert!(!runner.end_words(&saved("earliest")).contains("from before"));
+        let run = |word: &str| {
+            let job = runner
+                .submit(
+                    "t1".into(),
+                    Some("@olo-test".into()),
+                    word.into(),
+                    vec!["/bin/echo".into(), word.into()],
+                    dir.display().to_string(),
+                    None,
+                    None,
+                    Some("report.log".into()),
+                    false,
+                    None,
+                    None,
+                    false,
+                    None,
+                )
+                .unwrap();
+            runner.wait_job(&job.job_id, 30).unwrap()
+        };
+        let mut first = run("first");
+        assert_eq!(first.exit_code, Some(0), "{:?}", first.start_error);
+        first.finished_at = Some(1);
+        db.save_job(&first).unwrap();
+        let current = run("current");
+        assert_eq!(current.exit_code, Some(0), "{:?}", current.start_error);
+        for id in ["earliest", "earlier", first.job_id.as_str()] {
+            let stale = saved(id);
+            assert!(!runner.end_words(&stale).contains("current"));
+            assert!(log_file_of(&stale).is_none());
+        }
+        runner.purge_past_retention();
+        assert!(db.get_job(&first.job_id).unwrap().is_none());
+        assert_eq!(log_file_of(&saved(&current.job_id)), Some(log.as_path()));
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "current\n");
+        assert_eq!(log.metadata().unwrap().permissions().mode() & 0o7777, 0o640);
+        std::fs::rename(&log, log.with_extension("saved")).unwrap();
+        std::fs::write(&log, "other file").unwrap();
+        let refused = run("refused");
+        assert!(refused.start_error.is_some() && log_file_of(&refused).is_none());
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "other file");
     }
 
     /// A daemon started in place of one that went (an update: the same process) waits again
@@ -3606,6 +3892,9 @@ mod tests {
         let dir = crate::engine::tests::short_test_dir("log-bytes");
         let db = Arc::new(Db::open(dir.join("armada.db")).unwrap());
         let state = dir.join(std::ffi::OsStr::from_bytes(b"state-\xff"));
+        let volume = dir.join("volume");
+        std::fs::create_dir_all(&volume).unwrap();
+        std::os::unix::fs::symlink(&volume, &state).unwrap();
         let other = dir.join("state-\u{fffd}/jobs");
         std::fs::create_dir_all(&other).unwrap();
         let runner = runner_on(&db, &state);
@@ -3619,6 +3908,27 @@ mod tests {
             let shown = serde_json::to_value(job_as_seen(saved, false)).unwrap();
             assert!(shown["output_path"].is_null() && shown.get("output_path_bytes").is_none());
         }
+        let rotating = runner
+            .submit(
+                "t1".into(),
+                Some("@olo-test".into()),
+                "rotate".into(),
+                vec!["/bin/sh".into(), "-c".into(), "echo first; mv jobs/before.log jobs/after.log && echo second".into()],
+                volume.display().to_string(),
+                None,
+                None,
+                Some("before.log".into()),
+                false,
+                None,
+                None,
+                false,
+                None,
+            )
+            .unwrap();
+        let end = runner.wait_job(&rotating.job_id, 30).unwrap();
+        assert_eq!(end.exit_code, Some(0));
+        assert_eq!(log_file_of(&end), Some(state.join("jobs/after.log").as_path()));
+        assert!(runner.end_words(&end).contains("second"));
         assert_eq!(std::fs::read_dir(&other).unwrap().count(), 0);
     }
 

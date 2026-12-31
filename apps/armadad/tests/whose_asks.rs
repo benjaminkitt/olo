@@ -1333,8 +1333,13 @@ fn runtime_of(base: &Path, len: usize) -> PathBuf {
 /// to a screen's, a home of more than about 31 bytes started no agent at all.)
 #[test]
 fn a_folder_too_long_for_an_agents_sockets_starts_no_agent_in_words() {
+    let warnings = |daemon: &Daemon| match daemon.ask(Request::DaemonStatus).and_then(|r| r.data) {
+        Some(olo_armada_proto::ResponseData::DaemonStatus(status)) => status.sockets_said(),
+        _ => panic!("The daemon did not answer the status request"),
+    };
     let base = test_dir::TestDir::new("edge");
     let fits = Daemon::start_in("edge81", false, None, Some(runtime_of(&base, 81)));
+    assert!(warnings(&fits).is_empty(), "the longest usable path caused a warning");
     let d = fits.dir.clone();
     fits.run("a", &format!("echo \"$OLO_ARMADA_SOCK\" > {d}/a.sock; {}; sleep 600", oa_into(&d, "a-own", "whoami"), d = d.display()), false);
     let sock = written(&d, "a.sock");
@@ -1344,12 +1349,16 @@ fn a_folder_too_long_for_an_agents_sockets_starts_no_agent_in_words() {
 
     let state = base.join(format!("state-{}", "y".repeat(82usize.saturating_sub(base.as_os_str().len() + 11))));
     let long = Daemon::start_in("edge82", false, Some(state), Some(runtime_of(&base, 82)));
+    let before = warnings(&long);
+    assert!(
+        before.len() == 1 && before[0].contains("108") && before[0].contains("107") && before[0].contains("OLO_ARMADA_STATE_DIR") && before[0].contains("XDG_RUNTIME_DIR"),
+        "status before any agent started: {before:?}"
+    );
     long.in_project();
     let mut m = AgentManifest::minimal("t", "a", CliKind::Command, long.dir.to_str().unwrap());
     m.flags = vec!["/bin/sh".into(), "-c".into(), "sleep 600".into()];
     let made = long.ask(Request::AgentUpsert { manifest: m, start_now: true }).expect("the daemon answers");
-    let said = format!("{:?}", made.error);
-    assert!(!made.ok && said.contains("no agent can be started: its sockets would be in") && said.contains("OLO_ARMADA_STATE_DIR") && said.contains("XDG_RUNTIME_DIR"), "{said}");
+    assert!(!made.ok && made.error.as_ref().is_some_and(|error| error.contains(before[0].as_str())), "{made:?}");
     assert!(long.ask(Request::DaemonStatus).is_some_and(|r| r.ok), "the daemon stopped answering");
 }
 

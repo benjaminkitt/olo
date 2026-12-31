@@ -2149,6 +2149,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                     return Err("give --model, --effort, --token-manager, --keep-going-after, --keep-going-row, --auto-approve-after and --kept-prompt apart from --auto-approve, --keep-going, --full-permissions and --account-mcp: one `oa assist` each".into());
                 }
                 return Ok(Request::AgentSetAdvanced {
+                    agent_id: None,
                     tree_id,
                     handle,
                     keep_going_message: flag_val(args, "--message"),
@@ -2378,7 +2379,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 "list" => Ok(Request::InboxList { tree_id, handle, pinned_only: true }),
                 "add" => {
                     let (text, give_now) = words(4, true)?;
-                    Ok(Request::ReminderAdd { tree_id, handle, text, give_now, place: Some(OA_PLACE.into()) })
+                    Ok(Request::ReminderAdd { tree_id, handle, agent_id: None, text, give_now, place: Some(OA_PLACE.into()) })
                 }
                 "edit" => Ok(Request::ReminderEdit { tree_id, handle, item_id: item_id()?, text: words(5, false)?.0 }),
                 "rm" => Ok(Request::ReminderRemove { tree_id, handle, item_id: item_id()? }),

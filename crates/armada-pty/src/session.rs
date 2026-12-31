@@ -215,6 +215,9 @@ const CANCEL: &[u8] = b"\x18";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hand {
     Reading,
+    /// The terminal left the table during the update. Its Stop needs
+    /// the reader to publish the exit and the writer to send Ctrl+C.
+    Stopping,
     /// Nothing more is typed, and it reads on only until its screen is between sequences.
     ReadOn,
     /// It reads nothing: what the program writes waits in the kernel for the next build.
@@ -705,7 +708,7 @@ impl PtySession {
                 // it would wait out its bound for a sequence that can't end.)
                 let (held, let_go) = &*reader_handing_over;
                 let mut handing = held.lock().unwrap_or_else(|e| e.into_inner());
-                while *handing != Hand::Reading {
+                while matches!(*handing, Hand::ReadOn | Hand::Held) {
                     if *handing == Hand::ReadOn {
                         *handing = Hand::Held;
                         let_go.notify_all();
@@ -834,7 +837,13 @@ impl PtySession {
     /// question for its program): from now on nobody's desktop is asked for this
     /// terminal's SSH keys, till a person types here again.
     pub fn write_input(&self, bytes: Vec<u8>) -> io::Result<()> {
-        self.enqueue(bytes, Some(None), false)
+        self.enqueue(bytes, Some(None), false, false)
+    }
+
+    /// A detached worker still needs Stop's Ctrl+C. A stale reference
+    /// to its terminal must not restart the ordinary input stream.
+    pub fn interrupt_for_stop(&self) -> io::Result<()> {
+        self.enqueue(vec![0x03], Some(None), false, true)
     }
 
     /// `bytes` queued for the program, in order; `typist`, when given, becomes who last
@@ -842,9 +851,9 @@ impl PtySession {
     /// asks the right desktop). Refused (`WouldBlock`) while the terminal is handed to the
     /// daemon's next build: taken then, they would be written by nobody, or written and
     /// never answered for, so whoever asks is to ask again.
-    fn enqueue(&self, bytes: Vec<u8>, typist: Option<Option<&str>>, human: bool) -> io::Result<()> {
+    fn enqueue(&self, bytes: Vec<u8>, typist: Option<Option<&str>>, human: bool, stopping: bool) -> io::Result<()> {
         let handing = self.handing_over.0.lock().unwrap_or_else(|e| e.into_inner());
-        if *handing != Hand::Reading {
+        if *handing != Hand::Reading && !(stopping && *handing == Hand::Stopping) {
             return Err(io::Error::new(io::ErrorKind::WouldBlock, "the terminal is being handed to the daemon's next build"));
         }
         if human && !bytes.is_empty() {
@@ -863,7 +872,7 @@ impl PtySession {
 
     /// A person's unnumbered input, without a viewer ID to remember.
     pub fn write_human_input(&self, bytes: Vec<u8>) -> io::Result<()> {
-        self.enqueue(bytes, Some(None), true)
+        self.enqueue(bytes, Some(None), true, false)
     }
 
     /// A screen, its width and cursor read together with the revisions that can invalidate input.
@@ -972,7 +981,7 @@ impl PtySession {
             return Ok((flags, false));
         }
         let wrote = !bytes.is_empty();
-        self.enqueue(bytes, typed.then_some(Some(writer)), typed)?;
+        self.enqueue(bytes, typed.then_some(Some(writer)), typed, false)?;
         if let Some(at) = at {
             seen.remove(at);
         }
@@ -1400,7 +1409,7 @@ impl PtySession {
             // end is claimed under: told here or by the next build, never by both or neither.
             // The next build needs the code of an exit the watcher hasn't reported.)
             let mut hand = self.handing_over.0.lock().unwrap_or_else(|e| e.into_inner());
-            if !self.is_alive() && self.end_claimed.load(Ordering::SeqCst) {
+            if *hand == Hand::Stopping || (!self.is_alive() && self.end_claimed.load(Ordering::SeqCst)) {
                 return None;
             }
             *hand = Hand::Held;
@@ -1420,6 +1429,9 @@ impl PtySession {
     fn read_on_for_handoff(&self) -> bool {
         let (held, let_go) = &*self.handing_over;
         let mut hand = held.lock().unwrap_or_else(|e| e.into_inner());
+        if *hand == Hand::Stopping {
+            return false;
+        }
         let between = self.term.lock().map(|t| t.encode_snapshot().is_ok()).unwrap_or(true);
         if between || !self.is_alive() {
             return false;
@@ -1526,12 +1538,22 @@ impl PtySession {
         self.end_claimed.store(false, Ordering::SeqCst);
     }
 
+    /// This terminal now belongs to Stop. A snapshot that already
+    /// captured it must leave the reader running until the program ends.
+    pub fn resume_for_stop(&self) {
+        *self.handing_over.0.lock().unwrap_or_else(|e| e.into_inner()) = Hand::Stopping;
+        self.handing_over.1.notify_all();
+    }
+
     /// The hand-over didn't happen (the next build couldn't be run): reading goes on here,
     /// and the terminal is this daemon's alone again (not passed to what it starts next).
     pub fn resume_after_handoff(&self) {
         crate::pty::set_cloexec(self.pty.master.as_raw_fd(), true);
-        *self.handing_over.0.lock().unwrap_or_else(|e| e.into_inner()) = Hand::Reading;
-        self.handing_over.1.notify_all();
+        let mut hand = self.handing_over.0.lock().unwrap_or_else(|e| e.into_inner());
+        if *hand != Hand::Stopping {
+            *hand = Hand::Reading;
+            self.handing_over.1.notify_all();
+        }
     }
 }
 
@@ -2391,6 +2413,20 @@ impl PtyManager {
     /// agent's (its held output written first), all of them within the one bound. (Each
     /// job's prepared after the agents', on its own, held an update the bound again for each.)
     pub fn prepare_handoffs_with_jobs(&self, dir: &std::path::Path, jobs: bool) -> (Vec<HandoffEntry>, Vec<JobHandoff>) {
+        self.handoff_sessions(jobs).prepare(dir)
+    }
+
+    /// Add only the personal shells the watcher kept after reporting
+    /// their failed starts. Keep up to 64 recent screens within 64 MiB
+    /// in all. Their snapshots have no path on disk. Keep the returned
+    /// descriptors open through exec or drop them on failure.
+    #[must_use]
+    pub fn prepare_failed_terminals(&self, entries: &mut Vec<HandoffEntry>) -> Vec<std::fs::File> {
+        self.handoff_sessions(false).prepare_failed_terminals(entries)
+    }
+
+    /// Hold the exact terminals that supplied the plan until exec or undo.
+    pub fn handoff_sessions(&self, jobs: bool) -> HandoffSessions {
         // (Every agent's terminal: one whose program has ended and whose end isn't told
         // here is handed over with its code, for the next build to tell.)
         let agents: Vec<Arc<PtySession>> = self.sessions.lock().unwrap().values().cloned().collect();
@@ -2398,6 +2434,20 @@ impl PtyManager {
             true => self.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, s)| s.is_alive()).map(|(id, s)| (id.clone(), s.clone())).collect(),
             false => Vec::new(),
         };
+        HandoffSessions { agents, jobs: held }
+    }
+}
+
+/// A Stop can remove an entry from the live table during the update.
+/// Retain its master and resume that same reader if the plan is canceled.
+pub struct HandoffSessions {
+    agents: Vec<Arc<PtySession>>,
+    jobs: Vec<(String, Arc<PtySession>)>,
+}
+
+impl HandoffSessions {
+    pub fn prepare(&self, dir: &std::path::Path) -> (Vec<HandoffEntry>, Vec<JobHandoff>) {
+        let (agents, held) = (&self.agents, &self.jobs);
         let all: Vec<&PtySession> = agents.iter().chain(held.iter().map(|(_, s)| s)).map(|s| &**s).collect();
         // (Each entry its terminal's by its id: a terminal whose end is told here gives none,
         // so the entries are not one a terminal, in order.)
@@ -2412,16 +2462,12 @@ impl PtyManager {
         (entries, handed)
     }
 
-    /// Add only the personal shells the watcher kept after reporting
-    /// their failed starts. Keep up to 64 recent screens within 64 MiB
-    /// in all. Their snapshots have no path on disk. Keep the returned
-    /// descriptors open through exec or drop them on failure.
     #[must_use]
     pub fn prepare_failed_terminals(&self, entries: &mut Vec<HandoffEntry>) -> Vec<std::fs::File> {
         use crate::pty::{HandedEnd, KeptScreen};
         let mut room = KeptScreen::MAX;
         let mut files = Vec::new();
-        let mut sessions: Vec<_> = self.all().into_iter().filter(|s| s.kept_failure.get().is_some()).collect();
+        let mut sessions: Vec<_> = self.agents.iter().filter(|s| s.kept_failure.get().is_some()).collect();
         sessions.sort_unstable_by_key(|s| std::cmp::Reverse(s.pty.started_ns));
         for s in sessions.into_iter().take(64) {
             let Some(agent_id) = s.kept_failure.get() else { continue };
@@ -2460,6 +2506,19 @@ impl PtyManager {
         files
     }
 
+    pub fn resume(&self, entries: &[HandoffEntry], jobs: &[JobHandoff]) {
+        for entry in entries.iter().chain(jobs.iter().map(|job| &job.entry)) {
+            if let Some(path) = &entry.screen {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        for session in self.agents.iter().chain(self.jobs.iter().map(|(_, session)| session)) {
+            session.resume_after_handoff();
+        }
+    }
+}
+
+impl PtyManager {
     /// The hand-over prepared didn't happen: every terminal reads on here, and the screens
     /// saved for the next build are removed.
     pub fn resume_after_handoff(&self, entries: &[HandoffEntry]) {

@@ -500,6 +500,7 @@ enum Msg {
     OpenDeprovisionWizard,
     OpenDeprovisionPreview(host_setup::VaultWarning),
     HostsUpdated(Vec<HostEntry>, Option<String>, LocalUserConfig, host_dialog::Change),
+    HostAdded(HostEntry, LocalUserConfig),
     HostSaved(HostEntry, LocalUserConfig),
     HostDeprovisioned(String),
     /// Start Fresh… on the notice that the settings file didn't read: its question.
@@ -1331,7 +1332,7 @@ struct ArmadaApp {
     /// handle): the one terminal view shows each agent in turn, locked unless it is here.
     unlocked_terminals: HashSet<String>,
     /// Each agent's Advanced… window while it is open, by the same key.
-    advanced_windows: HashMap<String, olo_kit::WindowHandle<advanced::AdvancedWindow>>,
+    advanced_windows: HashMap<(String, String), olo_kit::WindowHandle<advanced::AdvancedWindow>>,
     request_focus: bool,
     standing: Option<Arc<agent_request::Standing>>,
     review: Option<olo_kit::WindowHandle<agent_request::Review>>,
@@ -1937,8 +1938,7 @@ impl ArmadaApp {
             .unwrap_or_else(|| olo_kit::words::tr("this host").into())
     }
 
-    /// Which host the app is connected to, as what is typed is kept to it: its entry and
-    /// address (empty with none).
+    /// The saved entry and address for this visit, empty when disconnected.
     fn host_key(&self) -> String {
         self.connected_host.as_ref().map(Self::key_of_host).unwrap_or_default()
     }
@@ -2060,30 +2060,35 @@ impl ArmadaApp {
         self.notices = Some((first, more, urgent, line));
     }
 
+    fn input_host(&self) -> InputHost {
+        self.connected_host.as_ref().map(InputHost::of).unwrap_or_default()
+    }
+
     /// Keep terminal input and requests for SSH keys on the foreground connection.
     fn typing_through_conn(&mut self) {
-        self.typing_conn.set(self.conn.clone().map(|conn| (conn, self.host_key())));
+        self.typing_conn.set(self.conn.clone().map(|conn| (conn, self.input_host())));
         self.keys_conn += 1;
         self.keys_tries = 0;
         self.open_keys_channel();
     }
 
-    /// The connection's keys channel opened (again), where the entry connected to, as it
-    /// still is, allows it: an address changed since, or keys turned off, has none, though
-    /// the connection lasts till the next.
+    /// A connection can outlast an edit to the saved host. Only the
+    /// original destination can use the channel, while still allowed.
+    fn host_for_keys(&self) -> Option<&HostEntry> {
+        let connected = self.input_host();
+        self.config.hosts.iter().find(|h| h.ssh_keys && connected.matches(h))
+    }
+
     fn open_keys_channel(&mut self) {
         self.keys_channel = None;
-        let connected = self.connected_host.as_ref();
-        let host = connected.and_then(|was| self.config.hosts.iter().find(|h| h.id == was.id && h.address == was.address));
-        let (Some(conn), Some(host)) = (&self.conn, host) else { return };
-        if !host.ssh_keys {
-            return;
-        }
+        let (Some(conn), Some(host)) = (&self.conn, self.host_for_keys()) else { return };
         let (number, messenger) = (self.keys_conn, self.messenger.clone());
         let ended = move |again| {
             messenger.send(Msg::KeysChannelEnded(number, again));
         };
-        match crate::keys_channel::KeysChannel::open(conn.clone(), crate::keys_channel::writer_id(), crate::keys_channel::desktop_answerer(host.label.clone(), host.address.clone()), ended) {
+        let answer = crate::keys_channel::desktop_answerer(host.label.clone(), host.address.clone());
+        let answer = crate::keys_channel::for_host(host, answer);
+        match crate::keys_channel::KeysChannel::open(conn.clone(), crate::keys_channel::writer_id(), answer, ended) {
             Ok(channel) => {
                 self.keys_channel = Some(channel);
                 self.keys_opened = Some(std::time::Instant::now());
@@ -2092,12 +2097,9 @@ impl ArmadaApp {
         }
     }
 
-    /// Whether a change to the hosts' entries ends the keys channel at once (not at the
-    /// reconnection it may start): the entry connected to gone, its address changed, or
-    /// its keys turned off.
+    /// Close the channel as soon as the entry changes, before reconnecting.
     fn keys_channel_still_allowed(&mut self) {
-        let changed = self.connected_host.as_ref().is_some_and(|was| self.config.hosts.iter().find(|h| h.id == was.id).is_none_or(|h| h.address != was.address || !h.ssh_keys));
-        if changed {
+        if self.connected_host.is_some() && self.host_for_keys().is_none() {
             self.keys_channel = None;
             // (And what may yet end it: none is opened again for this connection.)
             self.keys_conn += 1;
@@ -2574,6 +2576,7 @@ impl ArmadaApp {
         self.sidebar_search.update(cx, |s, cx| s.set_text("", cx));
         self.screens_pane.project_changed(cx);
         self.agents = back.agents;
+        self.close_gone_advanced();
         self.selected_agent = back.selected_agent.or(asked_agent);
         self.board = back.board;
         self.selected_board_entries.clear();
@@ -3097,6 +3100,7 @@ impl ArmadaApp {
         // one name for both, until the tree was read again.)
         self.agents.retain(|a| a.tree_id == view.tree_id && a.handle != view.handle);
         self.agents.insert(0, view);
+        self.close_gone_advanced();
     }
 
     /// `snap` shown: as it is where it is a connection's first (`baseline`), else with each
@@ -3110,6 +3114,7 @@ impl ArmadaApp {
         let same = self.activity.tree_id == snap.active_tree && self.activity.host == self.host_key();
         let before = self.status.as_ref().and_then(|status| status.host_pieces.clone());
         let read_status = snap.status.is_some();
+        let guard_changed = snap.status.as_ref().is_some_and(|s| s.advanced_by_id != self.status.as_ref().is_some_and(|old| old.advanced_by_id));
         if read_status {
             self.status = snap.status;
         }
@@ -3223,6 +3228,9 @@ impl ArmadaApp {
         }
         self.last_updated = Some(now);
         self.close_gone_advanced();
+        if baseline || guard_changed {
+            self.advanced_host();
+        }
         self.keep_board_selection();
         if host_too && (baseline || snap.screen_completeness.has_listing()) {
             let inventory_revision = if baseline { Some(snap.screens_inventory_revision.unwrap_or(0)) } else { snap.screens_inventory_revision };
@@ -3881,10 +3889,19 @@ impl ArmadaApp {
         if self.shown_over() {
             return false;
         }
-        self.pty_tx.send(PtyWrite {
-            tree_id: tree.to_owned(), handle: handle.to_owned(), pty_id: Some(pty.to_owned()),
-            bytes, typed, prediction, keys, host: self.host_key(), revoked: Some(self.term_sync.input()),
-        }).is_ok()
+        self.pty_tx
+            .send(PtyWrite {
+                tree_id: tree.to_owned(),
+                handle: handle.to_owned(),
+                pty_id: Some(pty.to_owned()),
+                bytes,
+                typed,
+                prediction,
+                keys,
+                host: self.input_host(),
+                revoked: Some(self.term_sync.input()),
+            })
+            .is_ok()
     }
 
     /// The size the terminal shown wants asked of its host, one at a time.
@@ -3941,11 +3958,12 @@ impl ArmadaApp {
         if !agent_head::settings(&agent) {
             return;
         }
-        let key = self.agent_key(&agent.tree_id, &agent.handle);
+        let key = (self.agent_key(&agent.tree_id, &agent.handle), agent.agent_id.clone());
         if olo_kit::raise(self.advanced_windows.get(&key)) {
             return;
         }
-        let window = advanced::AdvancedWindow::open(conn, self.connection_name(), agent, self.pool.clone(), self.providers.clone());
+        let by_id = self.status.as_ref().is_some_and(|s| s.advanced_by_id);
+        let window = advanced::AdvancedWindow::open(conn, self.connection_name(), agent, self.pool.clone(), self.providers.clone(), by_id);
         self.advanced_windows.insert(key, window);
     }
 
@@ -3960,28 +3978,48 @@ impl ArmadaApp {
 
     /// Tells agent `handle`'s Advanced… window, where it is open, what the daemon said.
     fn tell_advanced(&mut self, tree_id: &str, handle: &str, message: advanced::AdvancedMsg) {
+        if self.advanced_windows.is_empty() {
+            return;
+        }
         let key = self.agent_key(tree_id, handle);
-        match self.advanced_windows.get(&key) {
-            Some(window) if window.is_open() => {
-                let _ = window.messenger().send(message);
+        self.advanced_windows.retain(|(name, id), window| {
+            if !window.is_open() {
+                return false;
             }
-            Some(_) => {
-                self.advanced_windows.remove(&key);
+            if name == &key {
+                if matches!(&message, advanced::AdvancedMsg::Agent(view) if &view.agent_id != id) {
+                    let _ = window.messenger().send(advanced::AdvancedMsg::AgentLeft);
+                    return false;
+                }
+                let _ = window.messenger().send(message.clone());
             }
-            None => {}
+            true
+        });
+    }
+
+    fn advanced_host(&self) {
+        let Some(conn) = &self.conn else { return };
+        let by_id = self.status.as_ref().is_some_and(|s| s.advanced_by_id);
+        for window in self.advanced_windows.values() {
+            let _ = window.messenger().send(advanced::AdvancedMsg::Host(conn.clone(), by_id));
         }
     }
 
-    /// Closes the Advanced… windows of agents that are gone: pruned, or of another host
-    /// than the one the window is on now (each keyed by its host).
+    /// A missing agent's editor can keep unsaved text, but never follows its name.
     fn close_gone_advanced(&mut self) {
-        let here: std::collections::HashSet<String> = self.agents.iter().map(|a| self.agent_key(&a.tree_id, &a.handle)).collect();
+        if self.advanced_windows.is_empty() {
+            return;
+        }
+        let here: std::collections::HashSet<_> = self.agents.iter().map(|a| (self.agent_key(&a.tree_id, &a.handle), a.agent_id.clone())).collect();
         self.advanced_windows.retain(|key, window| {
-            let keep = window.is_open() && here.contains(key);
-            if !keep {
-                window.close();
+            if !window.is_open() {
+                return false;
             }
-            keep
+            if here.contains(key) {
+                return true;
+            }
+            let _ = window.messenger().send(advanced::AdvancedMsg::AgentLeft);
+            false
         });
     }
 
@@ -4836,6 +4874,9 @@ impl ArmadaApp {
             if let Some(line) = sudo {
                 said.push(olo_kit::words::tr(line).to_owned());
             }
+            if st.agent_sockets_refused.is_some() {
+                said.push(olo_kit::words::tr("Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.").to_owned());
+            }
             if st.sockets_in_logins > 0 && st.lingers == Some(false) {
                 let n = st.sockets_in_logins as u64;
                 said.push(olo_kit::words::fill(
@@ -4876,13 +4917,17 @@ impl ArmadaApp {
                 }
                 if !said.is_empty() {
                     let mut captions = Vec::new();
+                    if st.agent_sockets_refused.is_some() {
+                        captions.push(olo_kit::tr!("Can’t start agents").to_owned());
+                    }
                     if st.sockets_in_logins > 0 && st.lingers == Some(false) {
                         captions.push(olo_kit::tr!("{} cut off at logout", st.sockets_in_logins));
                     }
                     if st.cut_off > 0 {
                         captions.push(olo_kit::tr!("{} disconnected", st.cut_off));
                     }
-                    let across = tight_v && (filter_in_use || stopped_in_filter) && captions.len() == 2;
+                    let pair = captions.len() == 2;
+                    let across = if pair { tight_v && (filter_in_use || stopped_in_filter) } else { captions.len() > 2 && others + captions.len() as f32 * (m::LABEL_ROW + gap) > height };
                     warned_h += (if across { 1. } else { captions.len() as f32 }) * (m::LABEL_ROW + gap);
                     let mut group = div().flex().gap(px(gap)).w_full().flex_shrink_0();
                     if !across {
@@ -4896,8 +4941,16 @@ impl ArmadaApp {
                             style::label(g, b.left(), b.center().y, style::Align::Left, shown, style::SMALL_SIZE, font, ink);
                             g.note_cut(text.clone().into(), b);
                             g.agent(olo_kit::agent::Node { role: "Label", name: Some(text.clone().into()), bounds: b, enabled: true, ..Default::default() });
-                        }).paint_key(key).h(px(m::LABEL_ROW));
-                        group = group.child(if across && i == 0 { line.w(px((wide - gap) * 0.56)) } else if across { line.flex_1() } else { line.w_full() });
+                        })
+                        .paint_key(key)
+                        .h(px(m::LABEL_ROW));
+                        group = group.child(if across && pair && i == 0 {
+                            line.w(px((wide - gap) * 0.56))
+                        } else if across {
+                            line.flex_1()
+                        } else {
+                            line.w_full()
+                        });
                     }
                     notices.push(group.into_element());
                 }
@@ -7458,7 +7511,7 @@ impl ArmadaApp {
                     default_local,
                     self.settings_unread.is_some(),
                     Arc::new(move |h, u| {
-                        messenger.send(Msg::HostSaved(h, u));
+                        messenger.send(Msg::HostAdded(h, u));
                     }),
                 );
             }
@@ -7470,7 +7523,7 @@ impl ArmadaApp {
                     older_daemon,
                     self.settings_unread.is_some(),
                     Arc::new(move |h, u| {
-                        messenger.send(Msg::HostSaved(h, u));
+                        messenger.send(Msg::HostAdded(h, u));
                     }),
                 );
             }
@@ -7548,10 +7601,12 @@ impl ArmadaApp {
                 self.keep_settings(cx);
                 cx.invalidate();
             }
+            Msg::HostAdded(host, user) => self.handle(Msg::HostSaved(host.for_add(&self.config.hosts), user), cx),
             Msg::HostSaved(host, user) => {
+                let host = host.after_setup(&self.config.hosts);
                 self.select_host(&host.id, cx);
                 self.config.user = user;
-                if let Some(existing) = self.config.hosts.iter_mut().find(|h| h.id == host.id || (host.is_local() && h.is_local())) {
+                if let Some(existing) = self.config.hosts.iter_mut().find(|h| h.id == host.id) {
                     *existing = host.clone();
                 } else {
                     self.config.hosts.push(host.clone());
@@ -8308,9 +8363,9 @@ impl ArmadaApp {
                     self.open_keys_channel();
                 }
             }
-            Msg::Typing(TypingTold::Gone(host, ..) | TypingTold::Went(host, ..) | TypingTold::Answered(host, ..)) if host != self.host_key() => {}
+            Msg::Typing(TypingTold::Gone(host, ..) | TypingTold::Went(host, ..) | TypingTold::Answered(host, ..)) if host != self.input_host() => {}
             Msg::Typing(TypingTold::Lost(host)) => {
-                let entry = self.config.hosts.iter().find(|entry| host.split_once('\n') == Some((entry.id.as_str(), entry.address.as_str())));
+                let entry = self.config.hosts.iter().find(|entry| host.matches(entry));
                 let why = match HostName::of(entry) {
                     HostName::Here => olo_kit::tr!("What you typed didn’t reach the agent on this computer.").to_owned(),
                     HostName::Named(name) => olo_kit::tr!("What you typed didn’t reach {}.", name),
@@ -8398,7 +8453,11 @@ impl ArmadaApp {
                     self.scrollback_as_pushed(&mut status, asked);
                     let before = self.status.as_ref().and_then(|status| status.host_pieces.clone());
                     self.keep_newer_host_status(&mut status, asked);
+                    let guard_changed = status.advanced_by_id != self.status.as_ref().is_some_and(|s| s.advanced_by_id);
                     self.status = Some(status);
+                    if guard_changed {
+                        self.advanced_host();
+                    }
                     // (The status line shows the new live count whether or not its list is taken.)
                     cx.invalidate();
                     if self.account_capable() != capable { self.list_accounts(cx); }
@@ -8478,6 +8537,7 @@ impl ArmadaApp {
                     ActionRefresh::Agents { tree_id, project_gen, asked, agents } => {
                         if project_gen == self.project_generation && self.active_tree.as_deref() == Some(tree_id.as_str()) {
                             self.agents = self.merge_listed_agents(agents, asked);
+                            self.close_gone_advanced();
                             self.messages_follow_agents(cx);
                             self.keep_agent_row();
                             if !self.helm.active {
@@ -8584,12 +8644,14 @@ impl ArmadaApp {
                     }
                 }
                 ServerPush::AgentUpdated(view) => {
-                    self.tell_advanced(&view.tree_id, &view.handle, advanced::AdvancedMsg::Agent(Box::new(view.clone())));
                     // (Older than what is shown of it, it is news already passed: a push
                     // that waited behind a list read after it, or one the daemon sent late,
                     // put a working terminal back to "Starting".)
                     if self.shown_newer(&view) {
                         return;
+                    }
+                    if !self.advanced_windows.is_empty() {
+                        self.tell_advanced(&view.tree_id, &view.handle, advanced::AdvancedMsg::Agent(Box::new(view.clone())));
                     }
                     let elevation_changed = if let Some(status) = self.status.as_mut() {
                         let before = status.elevation_holder.clone();
@@ -9893,6 +9955,37 @@ enum TerminalLook {
     Colors(Option<String>),
 }
 
+/// A saved local entry can move to another socket without changing
+/// its ID or label. Keep queued input and outstanding desktop requests
+/// with the same destination across reconnects.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+enum InputHost {
+    #[default]
+    None,
+    Local {
+        id: String,
+        socket: Option<String>,
+    },
+    Remote {
+        id: String,
+        address: String,
+    },
+}
+
+impl InputHost {
+    fn of(host: &HostEntry) -> Self {
+        if host.is_local() { Self::Local { id: host.id.clone(), socket: host.socket_path.clone() } } else { Self::Remote { id: host.id.clone(), address: host.address.clone() } }
+    }
+
+    fn matches(&self, entry: &HostEntry) -> bool {
+        match self {
+            Self::None => false,
+            Self::Local { id, socket } => entry.id == *id && entry.is_local() && entry.socket_path == *socket,
+            Self::Remote { id, address } => entry.id == *id && entry.address == *address,
+        }
+    }
+}
+
 /// Bytes typed into an agent's or a terminal's PTY.
 struct PtyWrite {
     tree_id: String,
@@ -9905,10 +9998,10 @@ struct PtyWrite {
     /// is written there or nowhere (it went to whatever terminal had the name then: another
     /// started in its place, or another host's, chosen meanwhile).
     pty_id: Option<String>,
-    /// The host it was typed for ([`ArmadaApp::host_key`]): sent to that one or none. (Typed
+    /// The host it was typed for ([`ArmadaApp::input_host`]): sent to that one or none. (Typed
     /// as another host was chosen, it waited for a connection, and went in plain to the new
     /// host's terminal of the same name.)
-    host: String,
+    host: InputHost,
     /// The keys pressed among `bytes` (their spans in them), for the host's terminal to put
     /// as its program asked to be told them.
     keys: Vec<olo_armada_proto::PtyKey>,
@@ -9921,21 +10014,21 @@ struct PtyWrite {
 #[derive(Clone)]
 enum TypingTold {
     /// What was typed in a terminal up to this number leaves for the host now.
-    Went(String, String, String, u64),
+    Went(InputHost, String, String, u64),
     /// The host has taken it.
-    Answered(String, String, String, u64),
+    Answered(InputHost, String, String, u64),
     /// It reached no host, and was given up.
-    Lost(String),
+    Lost(InputHost),
     /// The terminal it was typed in had ended (another of its name may be there): nothing
     /// was written.
-    Gone(String, String, String),
+    Gone(InputHost, String, String),
 }
 
 /// The connection the app's one writer of terminal input types through: whichever the app
-/// has now, with the host it is to ([`ArmadaApp::host_key`]), none between two. Updating it
+/// has now, with the host it is to ([`ArmadaApp::input_host`]), none between two. Updating it
 /// wakes the writer thread immediately so pending keys flush onto the new connection.
 struct TypingSlot {
-    conn: olo_sync::Mutex<Option<(Arc<ArmadaConn>, String)>>,
+    conn: olo_sync::Mutex<Option<(Arc<ArmadaConn>, InputHost)>>,
     wake: olo_sync::Mutex<Option<std::sync::mpsc::Sender<WriterEvent>>>,
 }
 
@@ -9944,14 +10037,14 @@ impl TypingSlot {
         Arc::new(Self { conn: olo_sync::Mutex::new(None), wake: olo_sync::Mutex::new(None) })
     }
 
-    fn set(&self, next: Option<(Arc<ArmadaConn>, String)>) {
+    fn set(&self, next: Option<(Arc<ArmadaConn>, InputHost)>) {
         *self.conn.lock().unwrap_or_else(|e| e.into_inner()) = next;
         if let Some(tx) = self.wake.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             let _ = tx.send(WriterEvent::ConnChanged);
         }
     }
 
-    fn get(&self) -> Option<(Arc<ArmadaConn>, String)> {
+    fn get(&self) -> Option<(Arc<ArmadaConn>, InputHost)> {
         self.conn.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
@@ -10006,7 +10099,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
         tree_id: String,
         handle: String,
         prediction: u64,
-        host: String,
+        host: InputHost,
         request: Request,
         revoked: Option<Arc<std::sync::atomic::AtomicBool>>,
         started: Instant,
@@ -10018,7 +10111,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
         tree_id: String,
         handle: String,
         prediction: u64,
-        host: String,
+        host: InputHost,
         request: Request,
         revoked: Option<Arc<std::sync::atomic::AtomicBool>>,
         started: Instant,
@@ -13415,7 +13508,7 @@ mod tree_rows {
             })
         });
         let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
-        let advanced = advanced::AdvancedWindow::open(conn, HostName::Named("build-box".into()), agent("a", AgentState::Idle), PoolStatus::default(), Vec::new());
+        let advanced = advanced::AdvancedWindow::open(conn, HostName::Named("build-box".into()), agent("a", AgentState::Idle), PoolStatus::default(), Vec::new(), true);
         drawn_until(&advanced, |nodes| nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|said| said.starts_with("Run the gate before each commit."))).then_some(()))
             .expect("the reminder isn't listed");
         let title = "Remove this reminder?";
@@ -14262,7 +14355,9 @@ mod tree_rows {
         let _lint = olo_kit::lint::Lint::new();
         let linger = "2 agents’ sockets are in a login’s runtime folder, and this account doesn’t linger: they will be lost when its last login ends, and those agents cut off. On the host, as this account: loginctl enable-linger \"$(id -un)\" (or start them again: a new run’s sockets are in the daemon’s own folder).";
         let cut = "1 agent is cut off from the daemon: its sockets were removed and couldn’t be made again. Start it again.";
-        for (height, least_rows) in [(MIN_HEIGHT, 2.0), (223.0, 2.0), (225.0, 2.0), (226.0, 2.0), (227.0, 2.0), (230.0, 2.0), (340.0, 3.0), (680.0, 3.0)] {
+        let blocked = "Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.";
+        for (height, least_rows) in [(MIN_HEIGHT, 2.0), (223.0, 2.0), (225.0, 2.0), (226.0, 2.0), (227.0, 2.0), (230.0, 2.0), (340.0, 3.0), (680.0, 3.0), (700.0, 3.0)] {
+            let no_sockets = height == 223.0 || height == 700.0;
             let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
             let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, height), move |cx| ArmadaApp::with_config(None, config, cx));
             // (A connection the app has: never called here.)
@@ -14273,6 +14368,7 @@ mod tree_rows {
                 app.connecting = false;
                 app.conn = Some(conn);
                 let mut status = ordered_status();
+                status.agent_sockets_refused = no_sockets.then(|| "Details for oa status in example-folder".into());
                 status.sockets_in_logins = 2;
                 status.lingers = Some(false);
                 status.cut_off = 1;
@@ -14283,6 +14379,8 @@ mod tree_rows {
             ask(&window, |_, _| ());
             let nodes = olo_kit::lint::nodes(&window);
             let at = |name: &str| nodes.iter().find(|n| n.name.as_deref() == Some(name));
+            assert_eq!(at(blocked).is_some(), no_sockets);
+            assert!(!nodes.iter().any(|n| n.name.as_deref().is_some_and(|name| name.contains("example-folder"))));
             for said in [linger, cut] {
                 let node = at(said).unwrap_or_else(|| panic!("{height} tall: not told whole to agents: {said}"));
                 let in_full = node.height > 2.0 * m::LABEL_ROW;
@@ -15961,6 +16059,16 @@ mod tree_rows {
         pool: PoolStatus,
         providers: Vec<ProviderConfigInfo>,
     ) -> (WindowHandle<ArmadaApp>, WindowHandle<advanced::AdvancedWindow>, crate::test_dir::TestDir, mpsc::Receiver<Request>) {
+        advanced_host(shown, pool, providers, true)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn advanced_host(
+        shown: AgentView,
+        pool: PoolStatus,
+        providers: Vec<ProviderConfigInfo>,
+        by_id: bool,
+    ) -> (WindowHandle<ArmadaApp>, WindowHandle<advanced::AdvancedWindow>, crate::test_dir::TestDir, mpsc::Receiver<Request>) {
         let dir = crate::test_dir::TestDir::new("advanced-test");
         let sock = dir.join("d.sock");
         // (Its requests are answered whether or not they are read.)
@@ -15971,6 +16079,8 @@ mod tree_rows {
         let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, 680.0), move |cx| ArmadaApp::with_config(None, config, cx));
         let advanced = ask_with_guard(&window, ADVANCED_HANG_GUARD, move |app, cx| {
             app.conn = Some(conn);
+            app.status = Some(olo_armada_proto::DaemonStatus { advanced_by_id: by_id, ..ordered_status() });
+            app.active_tree = Some(shown.tree_id.clone());
             app.selected_agent = Some(shown.handle.clone());
             app.agents = vec![shown];
             app.pool = pool;
@@ -16001,6 +16111,88 @@ mod tree_rows {
     fn named_node<V: View>(window: &WindowHandle<V>, role: &str, name: &str) -> Option<olo_kit_base::commands::UiNode> {
         ask(window, |_, _| ());
         olo_kit::lint::nodes(window).into_iter().find(|n| n.role == role && n.name.as_deref() == Some(name))
+    }
+
+    #[test]
+    fn advanced_keeps_unsaved_text_out_of_a_replacement_agent() {
+        use advanced::{AdvancedMsg, Asked};
+        let _lint = olo_kit::lint::Lint::new();
+        for case in ["removed", "updated", "listed", "reply"] {
+            let (window, editor, _dir, _asked) = advanced_of(b3_agent("a"), PoolStatus::default(), Vec::new());
+            ask(&editor, |w, cx| {
+                w.message(AdvancedMsg::Choose(1), cx);
+                w.nudge.update(cx, |f, cx| f.set_text("Draft for the original", cx));
+            });
+            assert!(named_node(&editor, "Button", "Save").unwrap().enabled);
+            let replacement = AgentView { agent_id: "next".into(), ..b3_agent("a") };
+            if case == "reply" {
+                ask(&editor, move |w, cx| w.message(AdvancedMsg::Answered(Asked::Nudge, Ok(Box::new(ResponseData::Agent(replacement)))), cx));
+            } else {
+                ask(&window, move |app, cx| {
+                    if case == "listed" {
+                        let from = Arc::downgrade(app.conn.as_ref().unwrap());
+                        let listed = ActionRefresh::Agents { tree_id: "t".into(), project_gen: app.project_generation, asked: app.pushed.count(), agents: vec![replacement] };
+                        app.message(Msg::ActionRefreshed(from, Box::new(listed)), cx);
+                    } else {
+                        if case == "removed" {
+                            let gone = ServerPush::AgentRemoved { tree_id: "t".into(), handle: "a".into(), agent_id: "a".into() };
+                            app.message(Msg::Push(Box::new(gone)), cx);
+                        }
+                        app.message(Msg::Push(Box::new(ServerPush::AgentUpdated(replacement))), cx);
+                    }
+                });
+            }
+            let draft = ask(&editor, |w, cx| {
+                // A reply already in flight cannot undo the removal or clear the field.
+                w.message(AdvancedMsg::Answered(Asked::Nudge, Ok(Box::new(ResponseData::Agent(b3_agent("a"))))), cx);
+                w.nudge.read(cx).text().to_owned()
+            });
+            assert_eq!(draft, "Draft for the original", "{case}");
+            assert!(!named_node(&editor, "Button", "Save").unwrap().enabled, "{case}");
+            assert!(olo_kit::lint::nodes(&editor).iter().any(|n| n.name.as_deref() == Some("This agent is no longer available. Copy your edits before closing.")), "{case}");
+            editor.close();
+            window.close();
+        }
+    }
+
+    #[test]
+    fn advanced_sends_drafts_only_when_the_host_checks_the_agent_id() {
+        use advanced::AdvancedMsg;
+        let _lint = olo_kit::lint::Lint::new();
+        for supported in [true, false] {
+            for words in [true, false] {
+                let (window, editor, _dir, asked) = advanced_host(b3_agent("a"), PoolStatus::default(), Vec::new(), supported);
+                ask(&editor, move |w, cx| {
+                    if words {
+                        w.message(AdvancedMsg::Choose(1), cx);
+                        w.nudge.update(cx, |f, cx| f.set_text("Original words", cx));
+                    } else {
+                        w.message(AdvancedMsg::Add, cx);
+                        w.editor.update(cx, |f, cx| f.set_text("Original reminder", cx));
+                    }
+                });
+                let label = if words { "Save" } else { "Save Reminder" };
+                assert_eq!(named_node(&editor, "Button", label).unwrap().enabled, supported);
+                if !supported {
+                    ask(&window, |app, cx| {
+                        let from = Arc::downgrade(app.conn.as_ref().unwrap());
+                        let status = olo_armada_proto::DaemonStatus { advanced_by_id: true, ..ordered_status() };
+                        let trees = vec![crate::projects::test_host::project("t", "t", 1)];
+                        app.message(Msg::StatusLoaded(from, app.pushed.count(), Some(Box::new((status, trees)))), cx);
+                    });
+                    assert!(named_node(&editor, "Button", label).unwrap().enabled);
+                } else {
+                    ask(&editor, move |w, cx| w.message(if words { AdvancedMsg::SaveNudge } else { AdvancedMsg::SaveReminder }, cx));
+                    match asked.recv_timeout(ADVANCED_HANG_GUARD).unwrap() {
+                        Request::AgentSetAdvanced { agent_id: Some(id), keep_going_message: Some(body), .. } if words => assert_eq!((id.as_str(), body.as_str()), ("a", "Original words")),
+                        Request::ReminderAdd { agent_id: Some(id), text, .. } if !words => assert_eq!((id.as_str(), text.as_str()), ("a", "Original reminder")),
+                        other => panic!("unexpected request from {label}: {other:?}"),
+                    }
+                }
+                editor.close();
+                window.close();
+            }
+        }
     }
 
     /// Auto Approve answers nothing of Pi's, whose own hook reports no box (the daemon
@@ -24840,6 +25032,10 @@ mod terminal_typing_and_status_tests {
         }
     }
 
+    fn test_host() -> InputHost {
+        InputHost::Local { id: "test-host".into(), socket: None }
+    }
+
     fn key_write(byte: u8, typed: u64) -> PtyWrite {
         PtyWrite {
             tree_id: "site".into(),
@@ -24848,10 +25044,35 @@ mod terminal_typing_and_status_tests {
             typed: typed != 0,
             prediction: typed,
             pty_id: Some("pty-1".into()),
-            host: "test-host".into(),
+            host: test_host(),
             revoked: None,
             keys: Vec::new(),
         }
+    }
+
+    /// The saved entry, project, agent and PTY have the same names on
+    /// both hosts. Only the second socket's queued input belongs there.
+    #[test]
+    fn changing_a_saved_local_socket_keeps_only_the_new_typing() {
+        use crate::transport::test_rpc::{MockRpcController, local_conn};
+
+        let dir = crate::test_dir::TestDir::new("typing-local");
+        let old = crate::heard_while_listed::local("studio", &dir.join("previous.sock"));
+        let new = crate::heard_while_listed::local("studio", &dir.join("mock-rpc.sock"));
+        let slot = TypingSlot::new();
+        let (events, heard) = mpsc::channel();
+        let tx = pty_writer_with(slot.clone(), "writer".into(), TEST_HANG_GUARD, move |ev| {
+            let _ = events.send(ev);
+        });
+        for (host, byte, n) in [(&old, b'a', 1), (&new, b'b', 2)] {
+            tx.send(PtyWrite { host: InputHost::of(host), ..key_write(byte, n) }).unwrap();
+            assert!(matches!(heard.recv_timeout(TEST_HANG_GUARD), Ok(TypingTold::Went(_, _, _, sent)) if sent == n));
+        }
+        let next = MockRpcController::new();
+        slot.set(Some((local_conn(&dir, next.clone()), InputHost::of(&new))));
+        assert!(matches!(heard.recv_timeout(TEST_HANG_GUARD), Ok(TypingTold::Lost(host)) if host.matches(&old)));
+        wait_acked(&heard, 2);
+        assert_eq!(next.bytes_on_stream(1), b"b");
     }
 
     /// The first key reached the old connection but has no reply.
@@ -24864,7 +25085,7 @@ mod terminal_typing_and_status_tests {
         let before = MockRpcController::new();
         before.set_hold_replies(true);
         let slot = TypingSlot::new();
-        slot.set(Some((local_conn(&dir, before.clone()), "test-host".into())));
+        slot.set(Some((local_conn(&dir, before.clone()), test_host())));
         let (events, heard) = mpsc::channel();
         let tx = pty_writer_with(slot.clone(), "writer".into(), TEST_HANG_GUARD, move |ev| {
             let _ = events.send(ev);
@@ -24881,7 +25102,7 @@ mod terminal_typing_and_status_tests {
 
         let next = crate::test_dir::TestDir::new("keys-after");
         let after = MockRpcController::new();
-        slot.set(Some((local_conn(&next, after.clone()), "test-host".into())));
+        slot.set(Some((local_conn(&next, after.clone()), test_host())));
         let ask = copy.ask().unwrap();
         copy.answered(ask, term_sync::Answer::Snapshot { pty_id: "pty-1".into(), seq: Some(4), bytes: Vec::new() }, false);
         tx.send(PtyWrite { revoked: Some(copy.input()), ..key_write(b'c', 3) }).unwrap();
@@ -24899,7 +25120,7 @@ mod terminal_typing_and_status_tests {
         ctrl.set_break_after_answers(2);
 
         let slot = TypingSlot::new();
-        slot.set(Some((conn, "test-host".into())));
+        slot.set(Some((conn, test_host())));
         let (told_tx, told_rx) = mpsc::channel();
         let tx = pty_writer_with(slot, "test-writer-146".into(), TEST_HANG_GUARD, move |ev| {
             let _ = told_tx.send(ev);
@@ -24966,7 +25187,7 @@ mod terminal_typing_and_status_tests {
         ctrl2.set_blackhole_after_answers(1);
         let conn2 = crate::transport::test_rpc::local_conn(&dir2, ctrl2.clone());
         let slot = TypingSlot::new();
-        slot.set(Some((conn2, "test-host".into())));
+        slot.set(Some((conn2, test_host())));
         let (told_tx, told_rx) = mpsc::channel();
         let tx = pty_writer_with(slot, "test-writer-overdue".into(), TEST_HANG_GUARD, move |ev| {
             let _ = told_tx.send(ev);

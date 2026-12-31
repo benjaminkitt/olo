@@ -369,7 +369,7 @@ impl AdvancedWindow {
         let foreign = self.conversation_selected().and_then(|c| c.cli).filter(|cli| *cli != self.agent.cli);
         let chosen = self.conversation_selected().is_some_and(|c| can_resume(c, &self.agent));
         let recorded = self.agent.lineage.conversation_id.is_some() || self.agent.lineage.unsure.is_some();
-        let can = !running && !self.busy && !self.older;
+        let can = !running && !self.busy && !self.older && !self.detached;
         let mut buttons = div()
             .flex()
             .flex_row()

@@ -3311,7 +3311,7 @@ impl ArmadaEngine {
             return Err(("not_found".into(), format!("no activity item `{seq}` in `{tree}`")));
         };
         let act_info = olo_armada_proto::activity::activity_of(ev.kind, ev.handle.as_deref(), &ev.payload);
-        if act_info.is_none() {
+        if act_info.is_none() || ev.kind == EventKind::AgentExited && self.db.was_terminal_exit(tree, seq).map_err(dbe)? {
             return Err(("not_found".into(), format!("event `{seq}` is not an activity item of `{tree}`")));
         }
         let is_people = matches!(act_info, Some((act::PEOPLE, _)));
@@ -10290,6 +10290,54 @@ mod tests {
         assert_eq!((page.total, page.items.len(), page.unseen), (3, 3, 0));
     }
 
+    /// An intermediate release has already indexed old exits. An old
+    /// terminal and a worker that shared a name must keep distinct
+    /// histories, even after the terminal record has gone.
+    #[test]
+    fn older_terminal_exits_keep_their_watch_text_and_leave_worker_failures_in_activity() {
+        let (eng, dir) = test_engine();
+        site(&eng);
+        let mut term = AgentManifest::minimal("site", "shell", CliKind::Command, "/srv/site");
+        term.role = Some(olo_armada_proto::TERMINAL_ROLE.into());
+        let terminal = eng.db.upsert_agent_made(&term, true).unwrap();
+        let exit = |id: Option<&str>, label: &str, payload| eng.db.append_event("site", id, Some("shell"), EventKind::AgentExited, label, payload, Some(label.to_owned())).unwrap().seq;
+        let old = exit(Some(&terminal.agent_id), "terminal marker", serde_json::json!({"code":1}));
+        let worker = exit(Some("worker-before-shell"), "worker marker", serde_json::json!({"code":2}));
+        let plain = exit(None, "older marker", serde_json::json!({"code":3}));
+        let explicit = exit(Some(&terminal.agent_id), "normal marker", serde_json::json!({"code":4,"terminal":false}));
+        let modern = exit(Some(&terminal.agent_id), "modern marker", serde_json::json!({"code":5,"terminal":true}));
+        let watch = |engine: &ArmadaEngine| engine.db.list_events_since("site", 0, &[EventKind::AgentExited], 20).unwrap();
+        let saved = watch(&eng);
+        eng.db.mark_activity("site", "ana", &[worker], Some(true), None, None).unwrap();
+        eng.db.with_conn(|c| {
+            c.execute_batch(
+                "DROP TRIGGER activity_late;
+                 ALTER TABLE events DROP COLUMN act_checked;
+                 UPDATE agents SET pruned = 1 WHERE tree_id = 'site' AND handle = 'shell';",
+            )
+            .unwrap();
+        });
+        super::super::tests::ended(eng);
+        for _ in 0..2 {
+            let eng = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "olo-agent-armada".into(), dir.join("run")).unwrap();
+            let mut fill = crate::db::FillState::default();
+            while eng.db.fill_activity_step(&mut fill, 2).unwrap() {}
+            while eng.db.fill_activity_text_step(2).unwrap() {}
+            assert_eq!(watch(&eng), saved);
+            let ana = person("ana");
+            let page = list(&eng, &ana, &[ActivityKind::Agent], false);
+            assert_eq!((page.total, page.unseen), (3, 2));
+            assert_eq!(page.items.iter().map(|item| item.seq).collect::<Vec<_>>(), [explicit, plain, worker]);
+            assert!(search(&eng, &ana, "terminal marker", None).unwrap().items.is_empty());
+            assert_eq!(search(&eng, &ana, "worker marker", None).unwrap().items[0].seq, worker);
+            let detail = |seq| ask(&eng, &ana, Request::ActivityDetail { tree_id: "site".into(), seq });
+            assert!(detail(old).is_err() && detail(modern).is_err());
+            let Ok(ResponseData::ActivityDetail(body)) = detail(worker) else { panic!("the worker's failure disappeared") };
+            assert_eq!(body.body, "worker marker");
+            super::super::tests::ended(eng);
+        }
+    }
+
     /// A host from before Activity can still write files after an upgrade. The list
     /// and search need those files too, with each reader's marks on the original rows.
     #[test]
@@ -10424,7 +10472,7 @@ mod tests {
         event(&eng, "b-1", EventKind::FileSent, "sent", serde_json::json!({ "item_id": "f-1", "name": "a.txt", "size": 3 }));
         event(&eng, "b-2", EventKind::AgentExited, "exited", serde_json::json!({ "code": 1 }));
         // (As an older daemon wrote a terminal's end: no word of it on the event.)
-        event(&eng, "shell", EventKind::AgentExited, "exited", serde_json::json!({ "code": 1 }));
+        let shell = event(&eng, "shell", EventKind::AgentExited, "exited", serde_json::json!({ "code": 1 }));
         ask(&eng, &person("ana"), Request::BoardAdd { tree_id: "site".into(), section: BoardSection::DecisionsForOwner, text: "Ship it?".into(), owner: None }).unwrap();
         pin(&eng, "build");
         pin_written(&eng, "build", 3);
@@ -10445,7 +10493,8 @@ mod tests {
         assert_eq!(live, listed);
         eng.db.with_conn(|c| {
             c.execute_batch(
-                "DROP INDEX idx_events_listed; DROP INDEX idx_events_act_key;
+                "UPDATE agents SET pruned = 1, lineage_json = json_remove(lineage_json, '$.opened_by_person') WHERE tree_id = 'site' AND handle = 'shell';
+                 DROP INDEX idx_events_listed; DROP INDEX idx_events_act_key;
                  ALTER TABLE events DROP COLUMN act; ALTER TABLE events DROP COLUMN act_key; ALTER TABLE events DROP COLUMN act_n; ALTER TABLE events DROP COLUMN act_from;
                  ALTER TABLE events DROP COLUMN act_by; ALTER TABLE events DROP COLUMN act_by_from;
                  DELETE FROM activity_marks;",
@@ -10492,6 +10541,7 @@ mod tests {
         assert_eq!(now[1..], listed[1..]);
         let last = start();
         assert_eq!(last.db.activity_filling(), None);
+        assert!(ask(&last, &person("ana"), Request::ActivityDetail { tree_id: "site".into(), seq: shell }).is_err());
         for eng in [last, again, eng] {
             super::super::tests::ended(eng);
         }
@@ -10563,7 +10613,7 @@ mod tests {
         // (The lead's, a harness's: a command shows no box to answer, and is refused it.)
         let assist = Request::AgentSetAssist { tree_id: "site".into(), handle: "lead".into(), auto_approve: Some(true), keep_going: None, full_permissions: None, keep_going_message: None, account_mcp: None };
         ask(&eng, &sam, assist).unwrap();
-        ask(&eng, &sam, Request::ReminderAdd { tree_id: "site".into(), handle: "b-1".into(), text: "Run the tests before you commit.".into(), give_now: false, place: None }).unwrap();
+        ask(&eng, &sam, Request::ReminderAdd { agent_id: None, tree_id: "site".into(), handle: "b-1".into(), text: "Run the tests before you commit.".into(), give_now: false, place: None }).unwrap();
         ask(&eng, &sam, Request::AnswerQuestion { tree_id: "site".into(), handle: "c-1".into(), question_id: "q-1".into(), answer: "eu-west".into() }).unwrap();
         ask(&eng, &sam, Request::BoardMove { tree_id: "site".into(), entry_id: decision.clone(), section: BoardSection::Next, owner: None }).unwrap();
         // (b-1's own message, its envelope naming sam: b-1's, never sam's.)
@@ -10654,7 +10704,7 @@ mod tests {
         site(&eng);
         let sam = person_now("sam");
         let ana = person_now("ana");
-        let add = Request::ReminderAdd { tree_id: "site".into(), handle: "b-1".into(), text: format!("{}keep private", "a".repeat(120)), give_now: false, place: None };
+        let add = Request::ReminderAdd { agent_id: None, tree_id: "site".into(), handle: "b-1".into(), text: format!("{}keep private", "a".repeat(120)), give_now: false, place: None };
         let Ok(ResponseData::Reminder { item, .. }) = ask(&eng, &sam, add) else { panic!("no reminder") };
         ask(&eng, &sam, Request::ReminderEdit { tree_id: "site".into(), handle: "b-1".into(), item_id: item.id, text: "kim started\nstudio".into() }).unwrap();
         // A host from before wording stored the two model choices but only
@@ -11180,7 +11230,7 @@ mod tests {
         send(&eng, &sam, "b-1", &long_msg, claims_sam);
         let long_rem = format!("Check migration checksums after rebase: {}", "Compare both SQLite schemas and WAL checkpoints carefully. ".repeat(6));
         assert!(long_rem.len() > 300);
-        ask(&eng, &sam, Request::ReminderAdd { tree_id: "site".into(), handle: "b-1".into(), text: long_rem.clone(), give_now: false, place: None }).unwrap();
+        ask(&eng, &sam, Request::ReminderAdd { agent_id: None, tree_id: "site".into(), handle: "b-1".into(), text: long_rem.clone(), give_now: false, place: None }).unwrap();
 
         let people = list(&eng, &ana, &[ActivityKind::People], false).items;
         let msg_item = people.iter().find(|i| i.line.starts_with("sam wrote to b-1:")).unwrap();
