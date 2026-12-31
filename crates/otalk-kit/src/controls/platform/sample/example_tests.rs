@@ -223,6 +223,61 @@ fn the_rex_preview_keeps_the_vault_link_at_the_requested_edge() -> anyhow::Resul
 }
 
 #[test]
+fn the_rex_comparison_follows_the_chosen_pane_header_without_activating_it() -> anyhow::Result<()> {
+    use crate::{Desktop, Hub};
+    use olo_kit::{Proxy, lint, px, size, words::tr};
+    use otalk_check::Fixture;
+    use otalk_package::{Layer, Package};
+    use otalk_tools::PreviewSide;
+    use std::{path::Path, sync::Arc};
+
+    let _lint = lint::Lint::new();
+    let package = Package::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/otalk/apps/rex"))?;
+    let change = Layer::parse(
+        r#"// @layer {"id":"short-header","name":"Short header","app":"rex","origin":"local","version":1,"host":[1,1],"base":[5,5]}
+// @replace pane-header-actions
+view paneButtons() for line rex.panes {
+    PaneHeaderAction("pane.close")
+    PaneHeaderAction("pane.copy_ref")
+}
+"#,
+    )?;
+    for (side, layers) in [(PreviewSide::Before, vec![]), (PreviewSide::After, vec![change])] {
+        let program = Arc::new(package.effective(&layers)?.compile(&[])?);
+        let fixture = Fixture { width: 980., height: 420., ..Default::default() };
+        let mut desktop = Desktop::comparison("olo.otalk.preview", "Rex", move |stop| {
+            let (app, _, drafts) = otalk_check::interactive_example_with_effects(program.clone(), &fixture, &[], &[], stop)?;
+            Ok((app, drafts))
+        })
+        .comparison_side(side)
+        .size(980., 420.)
+        .access(|| panic!("The example requested access"), |_| panic!("The example opened the permission panel"));
+        desktop.isolate_preview();
+        let mut hub = Hub::new(Arc::new(desktop.options), Proxy::new(|_| {}));
+        hub.open(None);
+        let window = &hub.windows[&1];
+        lint::until_drawn(window, "the terminal example", |w, _| w.component_node("pane-grid").is_some());
+        let stock = ["Zoom", "Float", "Copy Reference", "Split Right", "Split Down", "Close Pane"].map(tr);
+        let check = |expected: &[&str]| {
+            let nodes = lint::nodes(window);
+            let buttons = nodes.iter().filter(|n| !n.offscreen && n.role == "Button" && n.name.as_deref().is_some_and(|s| stock.contains(&s))).collect::<Vec<_>>();
+            assert_eq!(buttons.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>(), expected);
+            assert!(buttons.iter().all(|n| !n.enabled && !n.clickable));
+            assert!(buttons.windows(2).all(|pair| pair[0].x + pair[0].width <= pair[1].x && pair[0].y == pair[1].y));
+        };
+        match side {
+            PreviewSide::Before => check(&stock),
+            PreviewSide::After => check(&[tr("Close Pane"), tr("Copy Reference")]),
+        }
+        lint::drawn(window, |cx| cx.resize_window(size(px(360.), px(220.))));
+        lint::until_drawn(window, "the compact terminal", |_, cx| !cx.resize_pending() && cx.viewport_size().width == px(360.));
+        check(&[tr("Close Pane")]);
+        window.close();
+    }
+    Ok(())
+}
+
+#[test]
 fn the_vault_comparison_wraps_its_duration_choices_without_opening_the_service() -> anyhow::Result<()> {
     use crate::{Desktop, Hub};
     use olo_kit::{Proxy, agent, lint, metrics as m, px, size, words::tr};

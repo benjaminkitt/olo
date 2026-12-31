@@ -65,7 +65,7 @@ fn navigator(n: &Node) -> Result<Navigator, String> {
     Navigator::new(mode, items).ok_or_else(|| "Check the navigator mode and its list names.".into())
 }
 
-fn area(n: &Node) -> Result<WorkspaceArea, String> {
+pub(super) fn area(n: &Node) -> Result<WorkspaceArea, String> {
     let mut parts = vec![];
     let grid = one(n, "PaneGrid")?;
     let actions = |kind: &str, key: &str, old: &str| -> Result<Vec<String>, String> {

@@ -58,49 +58,6 @@ pub(super) fn navigation(key: &str, pages: Vec<Page>, selected: usize, content: 
     }))
 }
 
-pub(super) fn workspace(n: &Node) -> Piece {
-    let direct = |kind: &str| n.children.iter().take(32).find(|child| child.kind == kind && visible(child));
-    let Some(nav) = direct("Navigator") else { return Piece::Art(Scene::Console) };
-    let body = Piece::Art(Scene::Console);
-    if n.string("navigation") == "focus" {
-        return body;
-    }
-    let mut rows = vec![];
-    let link = direct("RexVault").and_then(|v| v.children.iter().find(|c| c.kind == "VaultLink" && visible(c)));
-    let vault_button = || Mark::NavigationAction(tr("Secrets Vault").into());
-    if link.is_some_and(|c| c.string("position") == "top") {
-        rows.push(Detail::Row(vec![vault_button()]));
-    }
-    for item in nav.children.iter().filter(|c| c.kind == "NavigationItem" && visible(c)).take(2) {
-        let caption = item.string("label");
-        if otalk_lang::library::valid_context_label(caption) {
-            rows.push(Detail::Caption(caption.to_owned()));
-        }
-    }
-    let mut footer = Vec::new();
-    if n.string("navigation") != "activity"
-        && let Some(sessions) = nav.children.iter().find(|item| item.kind == "NavigationItem" && visible(item) && item.string("key") == "sessions")
-        && let Some(action) = sessions.children.iter().find(|c| c.kind == "NavigationAction" && visible(c) && c.string("command") == "app.add_host")
-    {
-        let label = action.string("label");
-        if otalk_lang::library::valid_context_label(label) {
-            let label = if label == "Add Host…" { tr("Add Host…").into() } else { olo_kit::SharedString::new(label) };
-            footer.push(Mark::NavigationAction(label));
-        }
-    }
-    if link.is_some_and(|c| c.string("position") != "top") {
-        footer.push(vault_button());
-    }
-    if !footer.is_empty() {
-        rows.push(Detail::Footer(footer));
-    }
-    if rows.is_empty() {
-        return body;
-    }
-    let sidebar = if link.is_some() { Piece::RexNavigator(rows) } else { Piece::Panel(rows, 416) };
-    Piece::Stack(true, vec![sidebar, body])
-}
-
 fn action(n: &Node) -> Option<&'static str> {
     if n.kind != "VaultAction" || !visible(n) {
         return None;

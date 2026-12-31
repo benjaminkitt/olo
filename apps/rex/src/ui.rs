@@ -66,7 +66,7 @@ mod pane_map;
 mod quick_terminal;
 pub mod status_parts;
 pub use embedded::{TerminalLayout, TerminalSheet, TerminalSurface};
-pub use pane_controls::{PaneControl, WorkspaceArea};
+pub use pane_controls::{PaneControl, PaneHeader, WorkspaceArea};
 pub(crate) use quick_terminal::load_quick_terminal;
 pub use quick_terminal::{PinnedWorkspace, toggle_quick_terminal};
 mod copy_history;
@@ -8618,7 +8618,7 @@ impl View for PanesView {
                 let (fl_title, fl_folder, fl_activity, fl_runs) = float_said(&bk, &b.label, is_local);
                 let fl_help = crate::hub::help_of(&bk);
                 let bk_menu = bk.clone();
-                let copy = (width >= pane_controls::WITH_COPY).then(|| pane_controls::copy_button(win_id, &bk, &fl_title, focused, "float"));
+                let copy = cx.window_state::<pane_controls::PaneHeader>().shows_copy(width).then(|| pane_controls::copy_button(win_id, &bk, &fl_title, focused, "float"));
                 let bars = crate::alternate::profile().map(|_| preferences::appearance::Bars::new(&crate::settings::otalk::current(), &active_theme)).unwrap_or_default();
                 let init_bounds = fl.bounds;
                 // Brought to the front and typed into: by a press anywhere on it.
@@ -9124,9 +9124,9 @@ fn render_single_pane(
         headers.revealed.as_ref() == Some(&bk) || (hover && headers.hovered.as_ref() == Some(&bk))
     };
     let header_el: Option<Element> = if show_header || temporary {
-        let buttons = *cx.window_state::<pane_controls::PaneButtons>();
+        let buttons = *cx.window_state::<pane_controls::PaneHeader>();
         let width = pane_w - (pad.0 - crate::settings::PADDING.0).max(0.);
-        let mut space = buttons.header(win_id, &bk, &title, focused, width);
+        let mut space = buttons.header(width);
         let zoom_pill = zoomed.then(|| olo_kit::words::tr("Zoomed")).filter(|label| space.link(label));
         let git_pill = git_info.and_then(|gi| {
             let b = gi.branch?;
@@ -9191,7 +9191,7 @@ fn render_single_pane(
             }));
         }
         let target = cx.window_state::<Option<Rc<pane_controls::TabTarget>>>().as_ref();
-        let bar = buttons.append(bar, &bk, space, focused, win_id, target);
+        let bar = buttons.append(bar, &bk, &title, space, focused, win_id, target);
         Some(bar)
     } else {
         None

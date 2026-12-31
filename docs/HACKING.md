@@ -51329,7 +51329,9 @@ names and a two-figure count are still whole (it was 160, where
 "Activity" was cut once an agent waited); narrower than 224 the marks
 give way. The + beside a host and the pane header's Copy Reference,
 Split Right, Split Down and Close Pane buttons use the kit's
-`GlyphButton`. A narrow header drops the copy button first. Right-click
+`GlyphButton`. A narrow header hides Copy Reference before it hides
+the split buttons. In OTalk Rex, `PaneHeaderAction("pane.copy_ref")`
+adds the button independently of the split actions. Right-click
 the title or empty space in the header to copy the pane's reference
 without moving keyboard focus. A session's and a pane's icon is drawn at the
 16 points it is made for (it was that one made 12: nothing is

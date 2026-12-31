@@ -242,10 +242,16 @@ stays beside that row.
 
 ## Share a pane reference
 
-In the pane header, click **Copy Reference** beside the split buttons.
-You can also right-click the header or tab and choose **Copy Reference**.
-A split tab lists each terminal pane by title, even when you’ve zoomed
-in on one pane.
+In the default pane header, click **Copy Reference** beside the split
+buttons. You can also right-click the header or tab and choose
+**Copy Reference**. A split tab lists each terminal pane by title,
+even when you’ve zoomed in on one pane.
+
+In version 5 of the OTalk Rex app, the `pane-header-actions` block
+in `panes.otalk` puts `PaneHeaderAction("pane.copy_ref")` before
+`pane.split.right`.
+A layer can move the button, show it alone or omit it while keeping
+both split buttons. The menus still offer **Copy Reference**.
 
 To copy from another session, right-click it in **Sessions**. Choose
 **Copy Reference**, then the tab and pane if asked. Your current session

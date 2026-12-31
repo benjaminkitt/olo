@@ -32,6 +32,7 @@ view paneButtons() for line rex.panes {
     PaneHeaderAction("pane.zoom")
     PaneHeaderAction("pane.float")
     PaneHeaderAction("pane.minimize_floating")
+    PaneHeaderAction("pane.copy_ref")
     PaneHeaderAction("pane.split.right")
     PaneHeaderAction("pane.split.down")
     PaneHeaderAction("pane.close")

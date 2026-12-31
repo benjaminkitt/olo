@@ -14,6 +14,7 @@ mod paint;
 mod recorder;
 mod strips;
 mod tables;
+mod terminal;
 mod vault;
 
 use self::{inspectors::Detail, strips::Mark};
@@ -64,7 +65,7 @@ enum Scene {
     Usage,
     Desktop,
     Login(login::Preview),
-    Console,
+    Console(Option<olo_rex::PaneHeader>),
     Vault { source: bool, rex: bool },
 }
 
@@ -289,7 +290,7 @@ impl Layout<'_> {
             "FolderView" | "FolderItems" => Scene::Folder(self.mode == "icons"),
             "RemoteScreen" | "RemoteDisplay" | "CapturePreview" => Scene::Desktop,
             "DisplayLogin" => Scene::Login(login::Preview::new(n, self.root)),
-            "TerminalLayout" => return Some(vault::workspace(n)),
+            "TerminalLayout" => return Some(terminal::workspace(n)),
             "VaultModel" | "RexVault" => return Some(vault::example(n)),
             "VolumePicker" | "UsageRings" | "UsageMap" => Scene::Disk,
             "UsageList" => Scene::Usage,
@@ -905,16 +906,7 @@ impl Scene {
             Self::Usage => grid(g, b, p, &[&[tr("Folders"), tr("Size")], &[tr("Pictures"), "42 GB"], &[tr("Music"), "30 GB"], &[tr("Documents"), "18 GB"], &[tr("Other"), "10 GB"]], false),
             Self::Comparison(ref preview) => preview.paint(g, b, p),
             Self::Vault { source, rex } => vault::entries(g, b, p, source, rex),
-            Self::Console => {
-                let height = f32::from(b.size.height);
-                let inset = (height - row).clamp(0., m::TEXT_INSET);
-                let rows = ((height - inset) / row) as usize;
-                let font = style::mono_font(FontWeight::NORMAL);
-                for (i, s) in ["$ printf 'Olo'", "Olo", "$ ▌"].iter().take(rows).enumerate() {
-                    let band = slice(b, false, inset + i as f32 * row, row);
-                    style::label_fit(g, band.left() + px(4.), band.center().y, left, *s, style::SMALL_SIZE, font.clone(), ink, band.size.width - px(8.));
-                }
-            }
+            Self::Console(header) => terminal::paint(g, b, p, header),
             Self::Wave(ruler, markers, stereo, scale) => {
                 // Sound Recorder labels markers above the tracks and time below them.
                 olo_kit::review::own_grid(g, b);
@@ -1116,7 +1108,12 @@ pub(super) fn model(n: &Node, mode: Sample, shorten: bool, cx: &mut Cx<Window>) 
         // counting the space a panel already gave it and the 4 pt in text().
         let inset = |outside: f32| (m::WINDOW_INSET - outside.max(0.) - 4.).max(2.);
         // Match the terminal prompt inside its snapped border at each scale.
-        let left = if matches!(body, Some(Piece::Art(Scene::Console))) { f32::from(well(g, b).left() - b.left()) } else { inset(f32::from(b.left())) };
+        let left = if matches!(body, Some(Piece::Art(Scene::Console(_)))) {
+            let pane = well(g, b);
+            f32::from(pane.left() - b.left()) + terminal::padding(pane.size.width) - 4.
+        } else {
+            inset(f32::from(b.left()))
+        };
         let right = inset(width - f32::from(b.right()));
         let heading = slice(slice(b, false, 0., bar), true, left, (w - left - right).max(0.));
         let reserve = f32::from(style::text_width(example, style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL))) + m::SPACING;

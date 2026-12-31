@@ -132,7 +132,7 @@ pub use ui::navigation_rail;
 pub use ui::preferences::bridge as preferences;
 pub use ui::status_parts::StatusParts;
 pub use ui::vault_controls;
-pub use ui::{PaneControl, PinnedWorkspace, TerminalLayout, TerminalSheet, TerminalSurface, WorkspaceArea, toggle_quick_terminal};
+pub use ui::{PaneControl, PaneHeader, PinnedWorkspace, TerminalLayout, TerminalSheet, TerminalSurface, WorkspaceArea, toggle_quick_terminal};
 
 fn restore_connections(restored: Option<&SavedAppState>) {
     // (Not connected to as Rex starts: what the person let go of before an

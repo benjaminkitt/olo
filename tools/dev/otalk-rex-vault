@@ -184,6 +184,7 @@ class Exercise:
         self.children = []
         self.expected = secrets.token_hex(20)
         self.driver = runpy.run_path(str(UI))
+        self.checking_clipboard = False
 
     def start(self, command, **extra):
         process = subprocess.Popen(command, env=dict(self.env, **extra), stdin=subprocess.DEVNULL,
@@ -378,6 +379,68 @@ class Exercise:
         with (OUT / "observations.jsonl").open("a") as evidence:
             print(json.dumps(dict(step=label, studio=len(studio), private=len(private))), file=evidence)
 
+    def copy_inactive_reference(self):
+        """Copy Private's only pane while Studio alone has a session grant."""
+        title = self.driver["REX"]
+        owner = self.s.front(title)
+        check(owner["pid"] == self.client.pid, "Expected the private Rex workspace.")
+        [private] = [row for row in self.tools["sessions"]() if row["label"] == "Private"]
+        [tab] = self.tools["view"](private["session_id"])["windows"]
+        [block] = [pane["block_id"] for layer in tab["layers"] for pane in layer["blocks"]]
+        expected = "rex-agent://local/block:" + block.removeprefix("block:")
+
+        def studio():
+            return self.s.locate(lambda n: n.get("name") == "Studio" and n.get("selected"), title, role="ListItem")
+
+        if not studio():
+            self.s.click("Studio", title, "ListItem")
+        wait("Studio to be selected", studio)
+        window, row = self.s.find("Private", title, role="ListItem", enabled=True)
+        check(window["id"] == owner["id"] and not row.get("selected"), "Private must be inactive.")
+        self.s.kit("click", *(round(window["content"][axis] + row[axis] + row[size] / 2)
+                              for axis, size in (("x", "width"), ("y", "height"))), "right")
+
+        def menu():
+            trees = self.s.menu(tree_after_input=True)["trees"]
+            self.driver["redacted"](trees)
+            for tree in trees:
+                rows = [n for n in tree["nodes"] if n["role"] == "MenuItem" and n["enabled"]]
+                if {"Rename Session…", "Copy Reference", "End Session"} <= {n.get("name") for n in rows}:
+                    return rows
+
+        rows = wait("Copy Reference in Private's session menu", menu)
+        for _ in range(len(rows) + 1):
+            if [n["name"] for n in rows if n.get("selected")] == ["Copy Reference"]:
+                self.s.kit("key", 57)  # Space chooses only the highlighted item.
+                break
+            self.s.kit("key", 108)
+            rows = wait("the session menu selection", menu)
+        else:
+            raise RuntimeError("Could not select Copy Reference.")
+        wait("the session menu to close", lambda: any(w["id"] == owner["id"] and w["focused"] and not w.get("popups")
+                                                     for w in self.s.windows()))
+        check(studio(), "Copy Reference selected the other session.")
+        check(self.read("Private") == {}, "Private must be online and empty after Copy Reference.")
+
+        # Keep the paste in Find. Never send it to a terminal, save its text
+        # or take a failure picture while an unexpected value might be shown.
+        self.checking_clipboard = True
+        check(self.s.menu(invoke_window=dict(surface=owner["surface"], command="terminal.find"))["ok"], "Find did not open.")
+        self.s.find("Find", title, role="TextInput", focused=True)
+        self.s.kit("key", 29, 47)  # Ctrl+V
+        _, field = self.s.find(lambda n: n.get("name") == "Find" and n.get("value"), title, role="TextInput", focused=True)
+        self.driver["redacted"](field)
+        check(field["value"].partition("?")[0] == expected, "The reference did not identify Private's local pane.")
+        self.s.kit("key", 29, 30)  # Ctrl+A
+        self.s.kit("key", 14)  # Backspace
+        self.s.find(lambda n: n.get("name") == "Find" and not n.get("value"), title, role="TextInput", focused=True)
+        self.s.kit("key", 1)  # Escape closes Find.
+        wait("Find to close", lambda: not self.s.locate("Find", title, role="TextInput"))
+        self.checking_clipboard = False
+        check(studio(), "The selected session changed after copying Private's reference.")
+        self.s.front(self.driver["VAULT"])
+        self.ui.window()
+
     def restore_older_copy(self, entries):
         """Restore both encrypted files while the host still has the newer grants."""
         self.client.terminate()
@@ -409,6 +472,8 @@ class Exercise:
         self.lock_during_review()
         self.ui.share()
         self.expect("custom entries in Studio alone", entries, {})
+        self.copy_inactive_reference()
+        self.expect("Studio alone after copying Private's pane reference", entries, {})
         # A renamed session keeps its existing grants. A review still on
         # screen must close, so the person can see the current label.
         self.ui.stale()
@@ -486,8 +551,9 @@ def main():
     try:
         exercise.exercise()
     except Exception:
-        with contextlib.suppress(Exception):
-            exercise.s.kit("shot", OUT / "failure.png")
+        if not exercise.checking_clipboard:
+            with contextlib.suppress(Exception):
+                exercise.s.kit("shot", OUT / "failure.png")
         raise
     finally:
         exercise.close()
