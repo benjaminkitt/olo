@@ -78,6 +78,12 @@ const SERVICE_WITHIN: Duration = Duration::from_secs(RUNS_WITHIN as u64 + HANDS_
 
 /// How a host's account is reached: commands run there as that account.
 pub trait Reach: Clone + Send + Sync + 'static {
+    /// A saved host can change address under the same key. Reconnects
+    /// to the same profile keep its window and any edits in progress.
+    fn window_instance(&self) -> u64 {
+        0
+    }
+
     /// `command` run by the account's shell there, with `input` on its standard input:
     /// whether it ended well, and what it wrote (both of its outputs, in order).
     fn command(&self, command: &str, input: Option<&[u8]>) -> impl Future<Output = Result<(bool, String), String>> + Send;
@@ -196,8 +202,15 @@ async fn run<R: Reach>(reach: &R, script: &str, input: Option<&[u8]>) -> Result<
     reach.command(&format!("sh -c {}", shell_word(script)), input).await
 }
 
+// The same command can fail in Armada or in Rex, which has no Providers tab.
+const CHANGED: &str = "Token Manager changed on the host. Check its status before trying again.";
+
 fn last(said: &str) -> String {
     let line = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("the host said nothing").trim().trim_start_matches("olo-pool-host: ");
+    // Keep the shell's existing response independent of the window that shows it.
+    if line == "Token Manager changed. Check Providers." {
+        return CHANGED.to_owned();
+    }
     if line == olo_token_pool::replacement::INCOMPATIBLE { olo_kit::words::tr(olo_token_pool::replacement::INCOMPATIBLE).to_owned() } else { line.to_owned() }
 }
 
@@ -684,7 +697,7 @@ pub async fn install<R: Reach>(reach: &R) -> Result<(), String> {
 /// [`install`] to replace an existing installation deliberately.
 pub async fn install_missing<R: Reach>(reach: &R) -> Result<(), String> {
     if probe(reach).await?.installed {
-        return Err(olo_kit::words::tr("Token Manager changed. Check Providers.").to_string());
+        return Err(olo_kit::words::tr(CHANGED).to_string());
     }
     put_program(reach, Placement::Missing).await
 }
@@ -694,7 +707,7 @@ pub async fn install_missing<R: Reach>(reach: &R) -> Result<(), String> {
 pub async fn start_existing<R: Reach>(reach: &R, app_release: Option<&str>) -> Result<(), String> {
     let stood = probe(reach).await?;
     let Some(link) = stood.link.as_deref().filter(|_| stood.installed && !stood.running && !stood.newer_than(app_release)) else {
-        return Err(olo_kit::words::tr("Token Manager changed. Check Providers.").to_string());
+        return Err(olo_kit::words::tr(CHANGED).to_string());
     };
     let (ok, said) = run_service(reach, &start_script(link)).await?;
     if !ok {
@@ -758,7 +771,7 @@ pub async fn update_existing<R: Reach>(reach: &R, app_release: Option<&str>) -> 
         return Ok(());
     }
     let stood = probe_answer(ok, &said)?;
-    let changed = || olo_kit::words::tr("Token Manager changed. Check Providers.").to_string();
+    let changed = || olo_kit::words::tr(CHANGED).to_string();
     let Some(link) = stood.link.as_deref().filter(|_| stood.installed && stood.running) else { return Err(changed()) };
     if stood.disk_release.is_some() && stood.disk_release != stood.release {
         return Err(changed());
@@ -774,8 +787,8 @@ pub async fn update_existing<R: Reach>(reach: &R, app_release: Option<&str>) -> 
 
 fn put_error(said: &str) -> String {
     let why = last(said);
-    if why == "Token Manager changed. Check Providers." {
-        return olo_kit::words::tr("Token Manager changed. Check Providers.").to_string();
+    if why == CHANGED {
+        return olo_kit::words::tr(CHANGED).to_string();
     }
     olo_kit::tr!("Token Manager couldn’t be put there: {}", why).to_string()
 }
@@ -967,9 +980,10 @@ pub async fn move_accounts<R: Reach>(from: &R, from_name: &str, to: &R, to_key: 
 
 // ---- The window --------------------------------------------------------
 
-/// The pool windows open, by their host's key: one a host, brought
-/// forward when asked for again.
-static WINDOWS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, WindowHandle<PoolWindow>>>> = std::sync::LazyLock::new(Default::default);
+/// One window per saved profile. Keep a previous profile's window
+/// with its original connection if the saved key changes hands.
+type PoolWindows = HashMap<(String, u64), WindowHandle<PoolWindow>>;
+static WINDOWS: std::sync::LazyLock<std::sync::Mutex<PoolWindows>> = std::sync::LazyLock::new(Default::default);
 
 /// What a window's own thread tells the task that acts for it.
 enum Tell {
@@ -984,11 +998,18 @@ enum Tell {
 /// `reach`: how it is reached; `name`: what the host is called; `stood`: told how its
 /// pool stands; `spawn`: runs the task that acts for the window, on the caller's runtime.
 pub fn open<R: Reach>(reach: R, key: &str, name: String, stood: OnStood, spawn: impl FnOnce(Pin<Box<dyn Future<Output = ()> + Send>>)) {
+    open_for_host(reach, key, name, stood, |task, rx| spawn(Box::pin(task.run(rx))));
+}
+
+fn open_for_host<R: Reach>(reach: R, key: &str, name: String, stood: OnStood, started: impl FnOnce(Task<R>, mpsc::UnboundedReceiver<Tell>)) -> WindowHandle<PoolWindow> {
+    let profile = (key.to_owned(), reach.window_instance());
     {
         let mut open = WINDOWS.lock().unwrap_or_else(|e| e.into_inner());
         open.retain(|_, win| win.is_open());
-        if open.get(key).is_some_and(|win| olo_kit::raise(Some(win))) {
-            return;
+        if let Some(win) = open.get(&profile)
+            && olo_kit::raise(Some(win))
+        {
+            return win.clone();
         }
     }
     // (A pool of this window's own that holds what the host's says, and
@@ -1013,9 +1034,10 @@ pub fn open<R: Reach>(reach: R, key: &str, name: String, stood: OnStood, spawn: 
         };
         PoolWindow::new(shown, Of { host: Some(host), act: std::rc::Rc::new(act) }, first, Tab::Accounts, cx)
     });
-    WINDOWS.lock().unwrap_or_else(|e| e.into_inner()).insert(key.to_owned(), win.clone());
-    let task = Task { stood, key: key.to_owned(), name, reach, shared, win, told, sheet: None, running: false, probed: None, signing: None };
-    spawn(Box::pin(task.run(rx)));
+    WINDOWS.lock().unwrap_or_else(|e| e.into_inner()).insert(profile, win.clone());
+    let task = Task { stood, key: key.to_owned(), name, reach, shared, win: win.clone(), told, sheet: None, running: false, probed: None, signing: None };
+    started(task, rx);
+    win
 }
 
 /// What became of something asked of the host, for the task's loop.
@@ -1087,10 +1109,15 @@ impl<R: Reach> Task<R> {
     fn stands(&mut self, probed: &Result<PoolStands, String>, logout: Option<String>) {
         let service = &mut self.told.service;
         service.doing = None;
+        service.install = false;
         service.update = false;
         match probed {
             Err(why) => (service.stands, service.detail) = (ServiceStands::Unreachable, Some(why.clone())),
-            Ok(p) if !p.installed => (service.stands, service.detail) = (ServiceStands::NotInstalled, None),
+            Ok(p) if !p.installed => {
+                service.stands = ServiceStands::NotInstalled;
+                service.install = carried();
+                service.detail = None;
+            }
             Ok(p) if (!p.speaks || !p.running) && p.newer_than(app_release().as_deref()) => {
                 service.stands = ServiceStands::Incompatible;
                 service.detail = Some(olo_kit::words::tr("Token Manager on this host is newer. Update Olo on this computer.").to_string());
@@ -1652,6 +1679,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn replacing_a_host_opens_its_own_pool_and_keeps_the_previous_rename() {
+        use olo_kit::lint;
+        use olo_token_pool::model::Account;
+
+        #[derive(Clone)]
+        struct Host(u64);
+        impl Reach for Host {
+            fn window_instance(&self) -> u64 {
+                self.0
+            }
+            async fn command(&self, _: &str, _: Option<&[u8]>) -> Result<(bool, String), String> {
+                unreachable!()
+            }
+            async fn follow(&self, _: &str, _: &mut (dyn FnMut(&[u8]) -> bool + Send)) -> Followed {
+                unreachable!()
+            }
+        }
+        let _lint = lint::Lint::new();
+        let show = |instance, name: &str| {
+            let win = open_for_host(Host(instance), "build", "Studio".into(), Arc::new(|_| {}), |mut task, _| {
+                let account = Account::new("same-id".into(), name.to_owned(), Provider::Codex);
+                task.told.service.stands = ServiceStands::Running;
+                task.shown(&View { version: host::VERSION, hosted: true, loaded: true, accounts: vec![account], ..View::default() });
+            });
+            lint::until_drawn(&win, "the host pool window", |_, cx| !cx.commit_held() && !cx.resize_pending());
+            win
+        };
+        let rename = |window: &WindowHandle<PoolWindow>| window.messenger().send(WinMsg::Account("same-id".into(), "rename".into()));
+        let editing = |window: &WindowHandle<PoolWindow>| lint::drawn(window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().find(|n| n.role == "TextInput" && !n.offscreen).and_then(|n| n.value));
+        let first = show(1, "Atlas");
+        rename(&first);
+        lint::drawn(&first, |cx| cx.headless_key("x->x")).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        let draft = editing(&first);
+
+        let second = show(2, "Birch");
+        let fresh = editing(&second);
+        rename(&second);
+        let current = show(2, "Birch");
+        let old_edit = editing(&first);
+        let new_edit = editing(&current);
+        first.close();
+        second.close();
+        assert_eq!(draft.as_deref(), Some("Atlasx"));
+        assert_eq!(fresh, None);
+        assert_eq!(old_edit, draft);
+        assert_eq!(new_edit.as_deref(), Some("Birch"));
+    }
+
+    #[test]
     fn a_running_pool_reports_when_the_last_logout_can_stop_it() {
         use std::os::unix::fs::PermissionsExt as _;
         let root = crate::test_dir::new("pool-logout-");
@@ -2025,7 +2101,24 @@ esac"#,
             assert!(start_existing(&host, Some("v2026.12.10.3")).await.is_err());
         }
         let appeared = Host(Ok((true, "link other\nversion olo-pool-host 3\nstopped\n")), Default::default());
-        assert!(install_missing(&appeared).await.is_err());
+        let changed = olo_kit::words::tr("Token Manager changed on the host. Check its status before trying again.");
+        assert_eq!(install_missing(&appeared).await.unwrap_err(), changed);
+        let stayed = Host(Ok((true, "link previous\nversion olo-pool-host 3\nstopped\n")), Default::default());
+        assert_eq!(update_existing(&stayed, None).await.unwrap_err(), changed);
+
+        // A change between the probe and Start comes back from the host's shell.
+        #[derive(Clone)]
+        struct Replaced;
+        impl Reach for Replaced {
+            async fn command(&self, _: &str, _: Option<&[u8]>) -> Result<(bool, String), String> {
+                Ok((true, "link previous\nversion olo-pool-host 3\nstopped\n".into()))
+            }
+            async fn follow(&self, _: &str, chunk: &mut (dyn FnMut(&[u8]) -> bool + Send)) -> Followed {
+                chunk(b"Token Manager changed. Check Providers.\n\nolo-pool-service:7\n");
+                Followed::Ended
+            }
+        }
+        assert_eq!(start_existing(&Replaced, None).await.unwrap_err(), changed);
         let lost = Host(Err("connection closed"), Default::default());
         assert_eq!(update_existing(&lost, Some("v2026.12.10.3")).await, Err("connection closed".into()));
     }

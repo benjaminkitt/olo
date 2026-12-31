@@ -3379,6 +3379,9 @@ pub struct HostRuntime {
     pub commands_there: Option<bool>,
     pub commands_current: Option<bool>,
     pub commands_sync_err: Option<String>,
+    /// The last answer from this host's Token Manager. A replacement with
+    /// the same key starts with no answer of its own.
+    pub pool: Option<Result<crate::pool::PoolStands, String>>,
     /// Agent Screens of its own (`host_screens`): what it has, and how
     /// far putting Olo there is.
     pub screens: Option<crate::host_screens::ScreensThere>,
@@ -3670,10 +3673,6 @@ pub struct HubState {
     pub kept: Vec<Kept>,
     pub settings: Settings,
     active_theme: tokio::sync::watch::Sender<Arc<TerminalTheme>>,
-    /// How each far host's Token Manager stands, by the host's key, as the
-    /// host said when it was last asked (`pool::probe`), or why it
-    /// couldn't be asked; not there: not asked yet.
-    pub pools: HashMap<String, Result<crate::pool::PoolStands, String>>,
     /// How each far host's direct-to-cloud backup service stands (`backup::probe`).
     pub backups: HashMap<String, Result<olo_rex_panels::records::BackupStands, String>>,
     /// The person's repositories (the desktop's settings: Preferences'
@@ -3841,6 +3840,7 @@ impl HostRuntime {
             commands_there: None,
             commands_current: None,
             commands_sync_err: None,
+            pool: None,
             screens: None,
             screens_doing: None,
             agent_keys: None,
@@ -3909,6 +3909,7 @@ impl HostRuntime {
             commands_there: None,
             commands_current: None,
             commands_sync_err: None,
+            pool: None,
             screens: None,
             screens_doing: None,
             agent_keys: None,
@@ -4179,7 +4180,6 @@ impl HubState {
             kept_forwards_starting: HashSet::new(),
             settings: Settings::default(),
             active_theme: tokio::sync::watch::channel(Arc::new(TerminalTheme::default())).0,
-            pools: HashMap::new(),
             backups: HashMap::new(),
             repos: Vec::new(),
             carry_choices: Vec::new(),
@@ -4234,7 +4234,7 @@ impl HubState {
         let (helper_is, helper_current, skill_there, skill_current, pool_stands, backup_stands) = match &stood {
             Some(_) if none => (HostHelper::None, None, Some(false), None, Some(Ok(crate::pool::PoolStands::default())), Some(Ok(olo_rex_panels::records::BackupStands::default()))),
             Some(s) => (s.helper.clone(), s.helper_current, s.skill, s.skill_current, s.pool.clone(), s.backup.clone()),
-            None => (host.helper.clone(), host.helper_current, host.skill_there, host.skill_current, self.pools.get(host_key).cloned(), self.backups.get(host_key).cloned()),
+            None => (host.helper.clone(), host.helper_current, host.skill_there, host.skill_current, host.pool.clone(), self.backups.get(host_key).cloned()),
         };
         let name = &host.label;
         let helper = match &helper_is {
@@ -4466,7 +4466,7 @@ impl HubState {
             screens: host.screens.clone(),
             screens_doing: host.screens_doing.clone(),
             this_olo: crate::host_screens::this_olo(),
-            pool: self.pools.get(host_key).cloned(),
+            pool: host.pool.clone(),
             backup: self.backups.get(host_key).cloned(),
             version: host.server_version.as_ref().map(|v| v.version.clone()).filter(|v| !v.is_empty()),
             server_newer: host.server_newer.clone(),
@@ -5850,6 +5850,7 @@ impl RexHub {
                 commands_there: None,
                 commands_current: None,
                 commands_sync_err: None,
+                pool: None,
                 screens: None,
                 screens_doing: None,
                 agent_keys: None,
@@ -5921,6 +5922,7 @@ impl RexHub {
                         commands_there: None,
                         commands_current: None,
                         commands_sync_err: None,
+                        pool: None,
                         screens: None,
                         screens_doing: None,
                         agent_keys: None,
@@ -5972,7 +5974,6 @@ impl RexHub {
             kept_forwards_starting: std::collections::HashSet::new(),
             settings,
             active_theme: tokio::sync::watch::channel(Arc::new(active_theme)).0,
-            pools: HashMap::new(),
             backups: HashMap::new(),
             repos: Vec::new(),
             carry_choices: Vec::new(),
@@ -6776,6 +6777,7 @@ impl RexHub {
             commands_there: None,
             commands_current: None,
             commands_sync_err: None,
+            pool: None,
             screens: None,
             screens_doing: None,
             agent_keys: None,
@@ -7193,6 +7195,7 @@ impl RexHub {
                     commands_there: None,
                     commands_current: None,
                     commands_sync_err: None,
+                    pool: None,
                     screens: None,
                     screens_doing: None,
                     agent_keys: None,
@@ -9299,9 +9302,9 @@ impl RexHub {
         self.rt.spawn(async move {
             for wait in [3, 12] {
                 tokio::time::sleep(Duration::from_secs(wait)).await;
-                let endpoint = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(&host_key).and_then(|h| h.endpoint.clone());
-                let Some(endpoint) = endpoint else { return };
-                inner.look_at_what_the_host_has(&host_key, &endpoint);
+                let sampled = inner.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(&host_key).and_then(|h| Some((h.endpoint.clone()?, h.host_instance_id)));
+                let Some((endpoint, instance)) = sampled else { return };
+                inner.look_at_what_the_host_has(&host_key, instance, &endpoint);
             }
         });
     }
@@ -9435,7 +9438,7 @@ impl RexHub {
                 // or taken away, its accounts' sign-ins with it: `pool`.
                 // How it stands then is asked of the host.)
                 (HostThing::Pool, op) => {
-                    let reach = crate::pool::Reach { ssh: pool.clone(), target: target.clone(), askpass: askpass.clone() };
+                    let reach = crate::pool::Reach { host_instance_id: inst_id, ssh: pool.clone(), target: target.clone(), askpass: askpass.clone() };
                     let done = crate::pool::change(&reach, op).await;
                     inner.ask_the_pool(&host_key, &reach).await;
                     done
@@ -9591,8 +9594,8 @@ impl RexHub {
 
     /// How host `host_key`'s Token Manager stands, as something that asked
     /// it found (its own window, `pool`): kept, and the windows told.
-    pub fn set_pool(&self, host_key: &str, stands: Result<crate::pool::PoolStands, String>) {
-        self.inner.set_pool(host_key, stands);
+    pub fn set_pool(&self, host_key: &str, instance: u64, stands: Result<crate::pool::PoolStands, String>) {
+        self.inner.set_pool(host_key, instance, stands);
     }
 
     /// Probe a far host's direct-to-cloud backup service once over SSH.
@@ -9624,7 +9627,7 @@ impl RexHub {
         self.rt.spawn(async move {
             use olo_rex_client::helper::{Asked, ask};
             inner.ask_what_the_host_has(&host_key, &pool, &target, askpass.clone(), false).await;
-            let reach = crate::pool::Reach { ssh: pool.clone(), target: target.clone(), askpass: askpass.clone() };
+            let reach = crate::pool::Reach { host_instance_id: inst_id, ssh: pool.clone(), target: target.clone(), askpass: askpass.clone() };
             inner.ask_the_pool(&host_key, &reach).await;
             inner.ask_the_backup(&host_key, &reach).await;
             let wake_kind = if crate::link::carried()
@@ -10303,19 +10306,19 @@ impl RexHubInner {
     /// How host `host_key`'s Token Manager stands is asked of the host,
     /// and kept; the windows are told where it differs.
     async fn ask_the_pool(&self, host_key: &str, reach: &crate::pool::Reach) {
-        self.set_pool(host_key, crate::pool::probe(reach).await);
+        self.set_pool(host_key, reach.host_instance_id, crate::pool::probe(reach).await);
     }
 
-    fn set_pool(&self, host_key: &str, stands: Result<crate::pool::PoolStands, String>) {
-        let changed = {
+    fn set_pool(&self, host_key: &str, instance: u64, stands: Result<crate::pool::PoolStands, String>) {
+        {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let changed = st.pools.get(host_key) != Some(&stands);
-            st.pools.insert(host_key.to_owned(), stands);
-            changed
-        };
-        if changed {
-            (self.notify)(HubNotice::StateChanged);
+            let Some(host) = st.hosts.get_mut(host_key).filter(|h| h.host_instance_id == instance) else { return };
+            if host.pool.as_ref() == Some(&stands) {
+                return;
+            }
+            host.pool = Some(stands);
         }
+        (self.notify)(HubNotice::StateChanged);
     }
 
     async fn ask_the_backup(&self, host_key: &str, reach: &crate::pool::Reach) {
@@ -10770,7 +10773,7 @@ impl RexHubInner {
     /// A host reached over SSH is asked whether Olo's bridge and the
     /// skill for agents are on it (one command, off the connection's
     /// path), for the status bar's marks.
-    fn look_at_what_the_host_has(self: &Arc<Self>, host_key: &str, endpoint: &RexEndpoint) {
+    fn look_at_what_the_host_has(self: &Arc<Self>, host_key: &str, host_instance_id: u64, endpoint: &RexEndpoint) {
         let RexEndpoint::Ssh { target, pool, askpass } = endpoint else { return };
         let (target, pool, askpass) = (target.clone(), pool.clone(), askpass.clone());
         let (hub, host_key) = (self.clone(), host_key.to_owned());
@@ -10778,7 +10781,7 @@ impl RexHubInner {
             hub.ask_what_the_host_has(&host_key, &pool, &target, askpass.clone(), true).await;
             // (And how its Token Manager and backup service stand: the status
             // bar's marks, said without Preferences opened.)
-            let reach = crate::pool::Reach { ssh: pool, target, askpass };
+            let reach = crate::pool::Reach { host_instance_id, ssh: pool, target, askpass };
             hub.ask_the_pool(&host_key, &reach).await;
             hub.ask_the_backup(&host_key, &reach).await;
         });
@@ -13398,7 +13401,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
                     if !helper_seen {
                         self.look_after_helper(&host_key, &endpoint);
                     }
-                    self.look_at_what_the_host_has(&host_key, &endpoint);
+                    self.look_at_what_the_host_has(&host_key, host_inst_id, &endpoint);
                     // (And what its panes had on, kept there.)
                     self.read_kept_panes(&host_key, &endpoint);
                     self.give_the_agent_for(&host_key, Some(&endpoint), Some((host_inst_id, &ctrl)));

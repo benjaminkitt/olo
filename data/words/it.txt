@@ -49011,8 +49011,8 @@ Consente alle app di richiedere dati di accesso e chiavi SSH a Olo Passwords.
 Olo couldn’t confirm whether {} received your typing.
 Olo non ha potuto confermare se {} ha ricevuto ciò che hai digitato.
 
-Token Manager changed. Check Providers.
-Token Manager è cambiato. Controlla “Fornitori”.
+Token Manager changed on the host. Check its status before trying again.
+Token Manager è cambiato sull’host. Controllane lo stato prima di riprovare.
 
 Token Manager on this host is newer. Update Olo on this computer.
 La versione di Token Manager su questo host è più recente. Aggiorna Olo su questo computer.

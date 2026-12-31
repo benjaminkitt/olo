@@ -20,12 +20,18 @@ pub use olo_pool_ui::remote::carried;
 /// How a host is reached: its SSH connection, as the hub has it.
 #[derive(Clone)]
 pub struct Reach {
+    /// The host record from which this endpoint was read.
+    pub host_instance_id: u64,
     pub ssh: Arc<SshSessionPool>,
     pub target: SshTarget,
     pub askpass: Option<Arc<dyn SshAskpass>>,
 }
 
 impl remote::Reach for Reach {
+    fn window_instance(&self) -> u64 {
+        self.host_instance_id
+    }
+
     async fn command(&self, command: &str, input: Option<&[u8]>) -> Result<(bool, String), String> {
         let ran = match input {
             Some(input) => self.ssh.put(&self.target, self.askpass.clone(), command, input).await,
@@ -63,19 +69,21 @@ pub fn reach(hub: &RexHub, key: &str) -> Option<(Reach, String)> {
     if crate::server::demo_mode() {
         return None;
     }
-    let (name, target) = {
+    let (name, target, host_instance_id) = {
         let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
         let h = st.hosts.get(key).filter(|h| !h.is_local)?;
         match &h.endpoint {
-            Some(RexEndpoint::Ssh { target, pool, askpass }) => return Some((Reach { ssh: pool.clone(), target: target.clone(), askpass: askpass.clone() }, h.label.clone())),
+            Some(RexEndpoint::Ssh { target, pool, askpass }) => {
+                return Some((Reach { host_instance_id: h.host_instance_id, ssh: pool.clone(), target: target.clone(), askpass: askpass.clone() }, h.label.clone()));
+            }
             _ => match crate::setup::address(&h.endpoint_raw) {
-                crate::setup::Address::Ssh(target) => (h.label.clone(), target),
+                crate::setup::Address::Ssh(target) => (h.label.clone(), target, h.host_instance_id),
                 _ => return None,
             },
         }
     };
     let over = hub.over_ssh(hub.with_agent(target), None, olo_rex_client::provision::RootBy::Sudo);
-    Some((Reach { ssh: over.pool, target: over.target, askpass: over.askpass }, name))
+    Some((Reach { host_instance_id, ssh: over.pool, target: over.target, askpass: over.askpass }, name))
 }
 
 /// How a host's pool stands, as the Host page keeps it.
@@ -119,8 +127,8 @@ pub async fn move_accounts(from: &Reach, from_name: &str, to: &Reach, to_key: &s
 /// Host `key`'s Token Manager window opened (or brought forward).
 pub fn open(hub: &Arc<RexHub>, key: &str) {
     let Some((reach, name)) = reach(hub, key) else { return };
-    let (told, host) = (hub.clone(), key.to_owned());
-    remote::open(reach, key, name, Arc::new(move |stood| told.set_pool(&host, stood.map(stands))), |task| {
+    let (told, host, instance) = (hub.clone(), key.to_owned(), reach.host_instance_id);
+    remote::open(reach, key, name, Arc::new(move |stood| told.set_pool(&host, instance, stood.map(stands))), |task| {
         hub.spawn(task);
     });
 }
@@ -128,6 +136,31 @@ pub fn open(hub: &Arc<RexHub>, key: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_replacement_host_does_not_inherit_the_previous_token_manager() {
+        let hub = RexHub::test_offline(|_| {});
+        let replace = || {
+            let mut host = crate::hub::HostRuntime::test_connected("box", Default::default());
+            host.endpoint_raw.clear();
+            let instance = host.host_instance_id;
+            hub.state.lock().unwrap().hosts.insert("box".into(), host);
+            instance
+        };
+        let shown = || hub.state.lock().unwrap().host_stands("box").unwrap().pool;
+        let first = replace();
+        let running = Ok(PoolStands { installed: true, running: true, accounts: Some(2), ..Default::default() });
+        hub.set_pool("box", first, running.clone());
+        assert_eq!(shown(), Some(running.clone()));
+        let next = replace();
+        assert_eq!(shown(), None, "the new host showed the previous account count");
+        hub.set_pool("box", first, Err("connection closed".into()));
+        assert_eq!(shown(), None, "a late failure replaced the new host’s pending status");
+        let missing = Ok(PoolStands::default());
+        hub.set_pool("box", next, missing.clone());
+        hub.set_pool("box", first, running);
+        assert_eq!(shown(), Some(missing));
+    }
 
     #[tokio::test]
     async fn the_host_page_rechecks_the_requested_pool_operation() {

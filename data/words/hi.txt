@@ -49011,8 +49011,8 @@ Lets apps ask Olo Passwords for logins and SSH keys.
 Olo couldn’t confirm whether {} received your typing.
 Olo इसकी पुष्टि नहीं कर सका कि {} को आपका टाइप किया हुआ पाठ मिला या नहीं।
 
-Token Manager changed. Check Providers.
-Token Manager बदल गया है। “प्रदाता” देखें।
+Token Manager changed on the host. Check its status before trying again.
+होस्ट पर Token Manager बदल गया है। फिर से कोशिश करने से पहले उसकी स्थिति जाँचें।
 
 Token Manager on this host is newer. Update Olo on this computer.
 इस होस्ट पर Token Manager का नया संस्करण है। इस कंप्यूटर पर Olo अपडेट करें।

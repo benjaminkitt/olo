@@ -1064,7 +1064,13 @@ pub fn host_do(hub: &Arc<RexHub>, what: crate::host_panel::HostDo) {
         HostDo::Change(crate::hub::HostThing::Pool, _) | HostDo::UpdateAll(_) => host_changed(),
         HostDo::Change(thing, op) => crate::host::change(&hub, thing, op),
         HostDo::ChangePool { host_key, host_instance_id, op } => {
-            let current = hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(&host_key).is_some_and(|h| h.host_instance_id == host_instance_id);
+            let current = hub
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .hosts
+                .get(&host_key)
+                .is_some_and(|h| h.host_instance_id == host_instance_id && h.conn_state == crate::hub::HostConnState::Connected);
             if current && crate::host::current().is_some_and(|shown| shown.key == host_key && shown.host_instance_id == host_instance_id) {
                 crate::host::change(&hub, crate::hub::HostThing::Pool, op);
             }
@@ -12582,6 +12588,11 @@ mod activity_tests {
         send();
         assert!(crate::host::current().unwrap().failed(HostThing::Pool).is_none());
         crate::host::open("build", "Build", id);
+        let set_connection = |state| hub.state.lock().unwrap().hosts.get_mut("build").unwrap().conn_state = state;
+        set_connection(crate::hub::HostConnState::Disconnected);
+        send();
+        assert!(crate::host::current().unwrap().failed(HostThing::Pool).is_none(), "the disconnected host received Start");
+        set_connection(crate::hub::HostConnState::Connected);
         send();
         // The offline host has no endpoint. Only the matching click reaches that check.
         assert_eq!(crate::host::current().unwrap().failed(HostThing::Pool).unwrap().0, HostOp::Start);

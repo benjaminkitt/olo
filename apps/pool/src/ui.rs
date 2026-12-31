@@ -268,6 +268,8 @@ pub struct Service {
     pub since: Option<i64>,
     /// Where its clients reach it (their proxy's port on loopback).
     pub port: u16,
+    /// This Olo carries a program for a host without Token Manager.
+    pub install: bool,
     /// A host's, running, with a newer program carried by this Olo than
     /// the one there: Update is offered.
     pub update: bool,
@@ -1475,6 +1477,7 @@ impl Hub {
                 detail: None,
                 since: Some(olo_token_pool::host::started()),
                 port: self.port(),
+                install: false,
                 update: false,
             }),
             restarting_codex: self.restarting_codex,
@@ -2350,7 +2353,7 @@ fn demo_service() -> Option<Service> {
     let running = Service { stands: Stands::Running, since: Some(olo_token_pool::host::started()), port: 17892, ..Service::default() };
     Some(match std::env::var("OLO_POOL_DEMO_SERVICE").ok()?.as_str() {
         "stopped" => Service { stands: Stands::Stopped, detail: Some("olo-pool.service: Main process exited, code=exited, status=1/FAILURE".into()), ..Service::default() },
-        "none" => Service { stands: Stands::NotInstalled, ..Service::default() },
+        "none" => Service { stands: Stands::NotInstalled, install: true, ..Service::default() },
         "outdated" => Service { stands: Stands::Outdated, ..running },
         "unreachable" => Service { stands: Stands::Unreachable, detail: Some("ssh: connect to host build port 22: Connection timed out".into()), ..Service::default() },
         "update" => Service { update: true, ..running },
@@ -5387,7 +5390,12 @@ impl PoolWindow {
             Stands::Running => return None,
             Stands::Checking => (olo_kit::words::tr("Checking…").to_string(), None),
             Stands::NotInstalled => {
-                (olo_kit::words::tr("Not installed").to_string(), Some(olo_kit::tr!("{} has no Token Manager of its own yet. Install puts one there; its accounts are its own.", place).to_string()))
+                let detail = if service.install {
+                    olo_kit::tr!("{} has no Token Manager of its own yet. Install puts one there; its accounts are its own.", place).to_string()
+                } else {
+                    olo_kit::words::tr("Olo has no Token Manager for that host.").to_string()
+                };
+                (olo_kit::words::tr("Not installed").to_string(), Some(detail))
             }
             Stands::Incompatible => (olo_kit::words::tr("Unsupported").to_string(), service.detail.clone()),
             Stands::Outdated => (
@@ -5409,12 +5417,12 @@ impl PoolWindow {
         let service = &self.told.service;
         match service.stands {
             _ if service.doing.is_some() => None,
-            Stands::NotInstalled => Some(Button::new("Install").id("pool-install").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Install)))),
+            Stands::NotInstalled if service.install => Some(Button::new("Install").id("pool-install").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Install)))),
             Stands::Stopped => Some(Button::new("Start").id("pool-start").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Start)))),
             Stands::Unreachable => Some(Button::new("Try Again").id("pool-start").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::CheckService)))),
             Stands::Outdated => Some(Button::new("Update").id("pool-update").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Update)))),
             Stands::Running if service.update => Some(Button::new("Update").id("pool-update").on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Update)))),
-            Stands::Running | Stands::Checking | Stands::Incompatible => None,
+            Stands::Running | Stands::Checking | Stands::NotInstalled | Stands::Incompatible => None,
         }
     }
 
@@ -7487,6 +7495,25 @@ mod tests {
         assert_eq!(Note::signed_in("Pat", true, false).text, "Pat is signed in again.");
         let plain: Note = ("Syncing 1 remote host…".to_owned(), false).into();
         assert_eq!(plain.name_len, 0);
+    }
+
+    #[test]
+    fn a_missing_host_program_only_offers_install_when_olo_carries_it() {
+        let mut lint = olo_kit::lint::Lint::new();
+        for tab in [Tab::Accounts, Tab::Service] {
+            for install in [false, true] {
+                let trees = lint.trees(&WindowOptions::new("Token Manager", 780., 720.), move |cx| {
+                    let shared = Shared::new(olo_token_pool::store::Saved::default(), None, olo_token_pool::upstream::Upstreams::fake("http://127.0.0.1:9"), || {});
+                    let of = Of { host: Some("Studio".into()), act: Rc::new(|_| {}) };
+                    let service = Service { stands: Stands::NotInstalled, install, ..Default::default() };
+                    PoolWindow::new(shared, of, Told { service, ..Default::default() }, tab, cx)
+                });
+                let nodes = &trees[0].1;
+                let button = nodes.iter().any(|node| node.role == "Button" && node.name.as_deref() == Some(olo_kit::words::tr("Install")));
+                let unavailable = nodes.iter().any(|node| node.name.as_deref() == Some(olo_kit::words::tr("Olo has no Token Manager for that host.")));
+                assert_eq!((button, unavailable), (install, !install), "{tab:?}");
+            }
+        }
     }
 
     #[test]
