@@ -6753,34 +6753,28 @@ it.
   whole `detail` its value: Preferences' IMAP tab's Remove Account,
   Browser's download prompt), and `widgets::alert_card_plain(tone,
   title, detail)`, the same with nothing to press (no button row, its
-  words ending `SPACING` above its edge: an outcome to read in place),
-  `widgets::countdown_box(lead, text, id, on_stop)` (something about
-  to be done by itself, with Stop: a small panel of one line, edged as
-  a button is, 6 points of padding all round, `lead` (a mark) before
-  its words and a small Stop button after them, set by its app over
-  the top right of what it is about; a Status to agents, its Stop a
-  button, redrawn by the app as it counts;
+  words ending `SPACING` above its edge).
+  `widgets::countdown_box(lead, text, id, on_stop)` shows a mark,
+  the countdown and Stop in a raised panel with 6 points of padding.
+  Stop shares the countdown's baseline when both fit and moves below
+  the words in a narrow pane. Agents read a Status and a button.
+  The app redraws the panel as it counts.
   `widgets::countdown_box_about(lead, text, about, row, id, on_stop)`
-  the same with what it will answer on a small dim line under its
-  words, as wide as they are to a most it is given and cut where a word
-  ends past it, for a countdown whose question nothing on the screen
-  shows, both in its Status's name; set over a terminal's screen,
-  `row` is a row's height (`TerminalView::row_grid` gives it with the
-  first row's top): the box is the fewest whole rows that leave its
-  parts 4 points above and below, set by its app on a row's top, so it
-  covers whole rows and no letter shows cut at its edges), and
-  `widgets::agent_marks::auto_approve_countdown(left, short, id,
-  on_stop)`, Auto Approve's over a Terminal tab's screen and a Rex
-  pane's: the tab's check, "Auto Approve answers Yes in N s" (the count
-  two figures wide, so it doesn't move), "Yes in N s" over a screen
-  under 480 points wide; `auto_answer_countdown(left, yes, short,
-  about, row, id, on_stop)` the same with No where the answer is No ("Auto
-  Approve answers No in N s", Olo Agent Armada's for a command Claude
-  Code keeps for a person; its mark a cross on neutral slate,
-  `style::neutral_bar`'s, never the check beside a No nor a failure's
-  red) and, where no box shows what it answers,
-  that in `about`'s line ("Bash: cargo test"), and `auto_answer_said`
-  its words alone, for a line that says the same elsewhere,
+  adds a dim line for a request that the terminal doesn't show. Pass
+  its words and the available text width in `about`. Reserve space for
+  the translated Stop button, the gap and the padding. The line ends
+  at a word boundary. The Status includes the full request.
+  `TerminalView::row_grid` gives the top of the first row and the row
+  height. Set the panel on a row boundary and pass the height in `row`
+  to cover whole rows with at least 4 points above and below the text.
+  In Terminal and Rex, `widgets::agent_marks::auto_approve_in_pane(left,
+  width, id, on_stop)` places `auto_approve_countdown(left, short, id,
+  on_stop)` at the top right of the pane. Below 480 points, "Auto
+  Approve answers Yes in N s" becomes "Yes in N s". Both forms reserve
+  two digits for the count. Armada uses `auto_answer_countdown(left,
+  yes, short, about, row, id, on_stop)` for either answer. No has a
+  cross on neutral slate (`style::neutral_bar`). Use `auto_answer_said`
+  for the same words without the panel.
   `widgets::agent_marks::{icon, paint}(name, Marks { agent, keep_going,
   auto_approve })` (a terminal's icon with its marks, all inside its
   16-point box and drawn in whole device pixels, no smoothing: what
@@ -19477,7 +19471,11 @@ Chrome, GTK 4.16 text), and how Olo does it:
   begins at pixel 18 and its label at pixel 40. Adding the rounded
   18 pt inset to the mark would put it at pixel 41. The window redraws
   a canvas that used this padding when the inset changes, even if both
-  outer edges stay put. The earlier timings cover the change to
+  outer edges stay put. A labeled menu field gives its divider to
+  layout as left padding too. Its face starts on the same pixel as the
+  text field above it. For clicks, `WindowCx::listener_left_padding()`
+  gives the menu the same edge that the painter used.
+  The earlier timings cover the change to
   cumulative rounding
   (1,801 nodes, one changed, release: 124 to 131 µs before and after,
   five runs each; `rounding_cost`). The 4-point grid above still holds
@@ -33649,7 +33647,7 @@ shown when it times out pokes the watcher too, as any output does. When it's
 due the screen is read again (a coding agent in the foreground, the same
 question, Yes chosen; a few looks 200 ms apart) before the Return goes.
 Terminal shows the countdown at the top right of the screen
-(`agent_marks::auto_approve_countdown`, "Auto Approve answers Yes
+(`agent_marks::auto_approve_in_pane`, "Auto Approve answers Yes
 in N s"). Agents can read the status. It updates once a second
 while an answer is pending. Stop, a change in the selected answer
 or input sent to the tab leaves the question for the person.
@@ -44208,15 +44206,19 @@ if the new program fails to start, the old one carries on locked. While
 the screen is locked, Passwords answers requests with `Locked` at once,
 even before setup or with an unsaved edit.
 
-While Passwords runs it serves other Olo programs (Chrome's extension
-host, the palette, `op`) on
-`$XDG_RUNTIME_DIR/olo-keychain-$WAYLAND_DISPLAY.sock`
-(`OLO_KEYCHAIN_SOCKET` overrides): one JSON request, one JSON reply per
-connection, and only for our own uid running an `olo-*` program
-(SO_PEERCRED + `/proc/PID/exe`); what's shared with agent screens
-(`Shares`, `SetShares`) never to a program on one ("Passwords for agent
-screens"). `olo_keychain::call` blocks, so call
-it from a thread. One Passwords serves a display: `serve` refuses ("already
+Passwords serves Olo programs such as Chrome's extension host, the
+palette and `op` on `$XDG_RUNTIME_DIR/olo-keychain-$WAYLAND_DISPLAY.sock`.
+`OLO_KEYCHAIN_SOCKET` overrides the path. Each connection carries one
+JSON request and one reply. Passwords checks that the caller runs an
+`olo-*` program under the same user ID (`SO_PEERCRED` and
+`/proc/PID/exe`). Before listening, it asks the kernel to identify
+the sender of each part of the request. Every read must identify
+the same process and user as the connection. Apps on an Agent Screen
+cannot list or change shares (`Shares` and `SetShares`). See
+"Passwords for agent screens". Run the blocking `olo_keychain::call`
+on a worker thread.
+
+One Passwords serves a display: `serve` refuses ("already
 served") where another answers, and takes a socket nothing answers. So
 before the process exits, Passwords releases both sockets, the keychain's and
 the SSH agent's (`Served` in main.rs: removed if still the files it
