@@ -24041,8 +24041,9 @@ spaces when another filter changes. Four tests, each failing on main
   reservation all day. Kache can remove a build folder after one
   unused day and individual units after three on this machine,
   but only when the reservation is free. Olo's `tools/dev/prune-graphs`
-  checks the same lock before opening a profile. A private test
-  confirmed it skips a busy reservation.
+  checks the same lock before opening a profile for cleanup. In a
+  private test it left the graph alone after the unit lock was
+  replaced and removed the idle graph once the reservation cleared.
   Keep that exclusion. The earlier workspace and unit lock experiments
   lost a test binary between build and launch and removed a new graph
   after `cargo clean` replaced its lock. See AGENT-NOTES, “Old builds.”
@@ -31780,6 +31781,20 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Build files shared by two Cargo layouts.**~~ If either layout
+  has used a build recently, `tools/dev/sweep` leaves both copies
+  of its fingerprint and the shared output in place. A private test
+  verified that both copies become eligible when the last use ages
+  out. The separate Kache registry request remains open.
+- ~~**Remote Desktop could keep sending pictures faster than the
+  client could read them (`eee696ee1`, #323).**~~ While the client
+  pauses frame acknowledgments, Olo finishes each write before
+  sending the next picture. Disconnect can end a stalled write or
+  cancel startup while the client has stopped replying. A second
+  device can take over. Private tests checked the queue, a fresh
+  picture after a channel reset and sound recovery. Retest the
+  original dragging report with Thincast and TailRemote.
 
 - ~~**Activity Monitor process selection and graphs (`336a8d13c`).**~~
   A folded row includes only the descendants kept by the search.

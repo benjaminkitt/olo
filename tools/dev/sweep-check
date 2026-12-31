@@ -68,6 +68,16 @@ def main():
             f.write("Signature: 8a477f597d28d172789f06886806bc55\n")
         now = time.time()
         live = unit(target, "release", "serde", "2c2a059026367121", now - 5 * DAY, now - 3600)
+        # A profile can contain both Cargo layouts after an upgrade.
+        # The old fingerprint looks stale, but the same unit is in use.
+        h = os.path.basename(live)
+        legacy = os.path.join(target, "release", ".fingerprint", f"serde-{h}")
+        os.makedirs(legacy)
+        os.utime(legacy, (now - 5 * DAY, now - 5 * DAY))
+        output = os.path.join(target, "release", "deps", f"libserde-{h}.rlib")
+        os.makedirs(os.path.dirname(output))
+        with open(output, "w") as f:
+            f.write("shared")
         unused = unit(target, "release", "oldcrate", "1111111111111111", now - 5 * DAY, now - 5 * DAY)
         under_build = unit(target, "debug", "oldcrate", "2222222222222222", now - 5 * DAY, now - 5 * DAY)
         # A build: debug's lock held.
@@ -75,11 +85,15 @@ def main():
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
         said = run(target)
         check("a unit a build read an hour ago stays, compiled five days ago", os.path.isdir(live))
+        check("both layouts keep a hash the build used", os.path.isdir(legacy) and os.path.isfile(output))
         check("a unit no build has used for five days goes", not os.path.isdir(unused))
         check("nothing goes from a profile a build holds", os.path.isdir(under_build))
         check("it says the held profile is left for the next sweep", "left for the next sweep" in said)
         held.close()
+        for entry in os.scandir(os.path.join(live, "fingerprint")):
+            os.utime(entry.path, (now - 5 * DAY, now - 5 * DAY))
         run(target)
+        check("both layouts release the hash once it is idle", not any(os.path.exists(p) for p in (live, legacy, output)))
         check("once the build's over, its unused unit goes", not os.path.isdir(under_build))
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
