@@ -31,6 +31,13 @@ while True:
             continue
         if request == b'x':
             raise SystemExit(0)
+        if request == b'q':
+            # Hold this proxy inside a client request during handoff.
+            peer.sendall(b'q')
+            peer.settimeout(8)
+            peer.recv(1)
+            peer.settimeout(None)
+            continue
         if request:
             peer.sendall(os.getpid().to_bytes(4, "little"))
         else:
@@ -248,13 +255,191 @@ fn a_screen_recovers_a_listing_lost_while_upgrading_and_leaves_a_replacement_alo
     });
 }
 
+#[test]
+fn a_screen_recovers_a_missing_wayland_name_and_listing_but_leaves_a_replacement_alone() {
+    with_recovered_screen(Loss::Wayland, |s, path, _, _| {
+        // Lose only the display this time. The original listing stays.
+        let listing = fs::read(path).unwrap();
+        fs::remove_file(s.wayland_path()).unwrap();
+        let until = Instant::now() + Duration::from_secs(12);
+        while !s.wayland_path().exists() {
+            s.check_server();
+            assert!(Instant::now() < until, "the running screen lost its public display");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(answer(&connect(s)), s.server.pid);
+        assert_eq!(fs::read(path).unwrap(), listing);
+
+        fs::rename(s.wayland_path(), "old-wayland").unwrap();
+        let other = UnixListener::bind(s.wayland_path()).unwrap();
+        other.set_nonblocking(true).unwrap();
+        fs::remove_file(path).unwrap();
+
+        let until = Instant::now() + Duration::from_secs(12);
+        while s.check_server_at(Instant::now()).is_ok() {
+            assert!(Instant::now() < until, "the old screen kept running without its listing");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!path.exists());
+        let _client = connect(s);
+        other.accept().expect("a new client must reach the replacement");
+    });
+}
+
+#[test]
+fn a_replacement_ipc_reply_cannot_keep_an_unlisted_screen_running() {
+    with_recovered_screen(Loss::Listing, |s, path, _, _| {
+        let other = UnixListener::bind("other-ipc").unwrap();
+        other.set_nonblocking(true).unwrap();
+        fs::rename("other-ipc", &s.ipc_path).unwrap();
+        fs::remove_file(path).unwrap();
+        let until = Instant::now() + Duration::from_secs(8);
+        let mut answered = false;
+        loop {
+            if let Ok((mut client, _)) = other.accept() {
+                client.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+                let mut ping = [0; b"{\"type\":\"ping\"}\n".len()];
+                client.read_exact(&mut ping).unwrap();
+                assert_eq!(&ping, b"{\"type\":\"ping\"}\n");
+                client.write_all(b"{\"type\":\"pong\"}\n").unwrap();
+                answered = true;
+            }
+            if s.check_server_at(Instant::now()).is_err() {
+                break;
+            }
+            assert!(Instant::now() < until, "another listener kept the old screen running");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(answered && !path.exists());
+        let _client = UnixStream::connect(&s.ipc_path).unwrap();
+        other.accept().expect("the old screen displaced the new IPC listener");
+    });
+}
+
+#[test]
+fn an_exited_server_is_not_listed_on_its_last_reply() {
+    exit_during_recovery(false);
+}
+
+#[test]
+fn a_missing_display_does_not_restart_a_server_that_quit() {
+    exit_during_recovery(true);
+}
+
+fn exit_during_recovery(lose_display: bool) {
+    with_recovered_screen(Loss::Listing, |s, path, _, rt| {
+        let lock = fs::File::open(rt.join("private.lifecycle.lock")).unwrap();
+        lock.try_lock().unwrap();
+        let mut client = connect(s);
+        let server = answer(&client);
+        fs::remove_file(path).unwrap();
+        if lose_display {
+            fs::remove_file(s.wayland_path()).unwrap();
+        }
+        let mark = Instant::now();
+        while !s.watchdog.answered_after(mark + Duration::from_millis(150)) {
+            assert!(mark.elapsed() < Duration::from_secs(12));
+            s.check_server();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        // Leave the clean exit for the next reap, as if it happened
+        // between collecting the other children and checking the listing.
+        client.write_all(b"x").unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            // SAFETY: observe this fixture's server without collecting it.
+            unsafe {
+                let mut info = std::mem::zeroed();
+                assert_eq!(libc::waitid(libc::P_PID, server as _, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT), 0);
+                if info.si_pid() == server {
+                    break;
+                }
+            }
+            assert!(Instant::now() < until, "server did not quit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        lock.unlock().unwrap();
+        s.check_server();
+        assert!(!path.exists(), "published a dead screen");
+        assert_eq!(s.server.pid, server);
+        assert_eq!(s.wayland_path().exists(), !lose_display);
+    });
+}
+
+#[test]
+fn an_agent_screen_proxy_upgrade_keeps_queued_and_connected_clients() {
+    private_session(Some("private"), |s| {
+        s.backend = vec!["--headless".into(), "1280x800".into()];
+        fs::rename("lock", "wayland.lock").unwrap();
+        s.own_files();
+        program("olo-wlproxy");
+        s.start_server();
+        let mut existing = connect(s);
+        let old = answer(&existing);
+        existing.write_all(b"q").unwrap();
+        let mut ready = [0];
+        existing.read_exact(&mut ready).unwrap();
+        assert_eq!(&ready, b"q");
+
+        let queued = connect(s);
+        fs::rename("olo-wlproxy", "previous").unwrap();
+        program("olo-wlproxy");
+        s.renew_proxy_if_upgraded();
+        assert_ne!(answer(&queued), old, "the new proxy left a client queued on the old listener");
+        existing.write_all(b".").unwrap();
+        assert_eq!(answer(&existing), old);
+    });
+}
+
+#[test]
+fn upgrading_the_proxy_leaves_another_screens_public_listener_alone() {
+    private_session(Some("private"), |s| {
+        s.backend = vec!["--headless".into(), "1280x800".into()];
+        fs::rename("lock", "wayland.lock").unwrap();
+        s.own_files();
+        program("olo-wlproxy");
+        s.start_server();
+        let existing = connect(s);
+        let old = answer(&existing);
+        let other = UnixListener::bind("other").unwrap();
+        fs::rename("other", s.wayland_path()).unwrap();
+        fs::rename("olo-wlproxy", "previous").unwrap();
+        program("olo-wlproxy");
+        s.renew_proxy_if_upgraded();
+        assert_eq!(answer(&existing), old);
+        other.set_nonblocking(true).unwrap();
+        let _client = connect(s);
+        other.accept().expect("the upgrade displaced another screen's listener");
+    });
+}
+
 enum Loss {
     Listing,
     Rebind,
     Upgrade,
+    Wayland,
 }
 
 fn lost_screen_record(loss: Loss, invalidate: impl FnOnce(&Path, &Path)) {
+    with_recovered_screen(loss, |s, path, kept, rt| {
+        let server = s.server.pid;
+        invalidate(kept, rt);
+        fs::remove_file(path).unwrap();
+        let mark = Instant::now();
+        let until = mark + Duration::from_secs(20);
+        while !s.watchdog.answered_after(mark + Duration::from_millis(150)) {
+            assert!(Instant::now() < until, "the test server stopped answering");
+            s.check_server();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        s.check_server();
+        assert!(!path.exists(), "the supervisor listed the screen again after its ownership changed");
+        assert_eq!(answer(&connect(s)), server, "ambiguous ownership stopped the server");
+    });
+}
+
+fn with_recovered_screen(loss: Loss, check: impl FnOnce(&mut Session, &Path, &Path, &Path)) {
     private_session(Some("private"), |s| {
         let rt = olo_xdg::screens_runtime_dir(&runtime_dir());
         let kept = olo_xdg::screens_state_dir().join("private");
@@ -306,12 +491,17 @@ fn lost_screen_record(loss: Loss, invalidate: impl FnOnce(&Path, &Path)) {
 
         // Lose the record before the supervisor has seen its first reply.
         fs::remove_file(&path).unwrap();
-        if matches!(loss, Loss::Upgrade) {
-            // As at exec, the new supervisor has only what the old one
-            // handed over. The original launch lock is still busy.
+        if matches!(loss, Loss::Wayland) {
+            fs::remove_file(s.wayland_path()).unwrap();
+        }
+        let resume_listing = |s: &mut Session| {
+            // At exec the new supervisor has only what the old one handed over.
             let handoff = s.record.as_ref().and_then(|record| record.handoff(s)).map(|(proof, file)| (proof, file.try_clone().unwrap()));
             s.record = None;
             s.record = handoff.and_then(|(proof, file)| screen_record::Record::resume(s, proof, Some(file)));
+        };
+        if matches!(loss, Loss::Upgrade | Loss::Wayland) {
+            resume_listing(s);
         }
         let until = Instant::now() + Duration::from_secs(20);
         let removed = Instant::now();
@@ -328,10 +518,21 @@ fn lost_screen_record(loss: Loss, invalidate: impl FnOnce(&Path, &Path)) {
             fs::remove_file(&s.ipc_path).unwrap();
             s.check_server();
             assert!(!path.exists(), "restored a screen with no IPC listener");
+            // The installed supervisor changes before the watchdog
+            // can rebind its missing IPC name.
+            resume_listing(s);
             s.server_timeout(Duration::from_secs(13));
             assert_ne!(s.server.pid, original_server);
             s.check_server();
             assert!(!path.exists(), "restored the listing on the old server's reply");
+        }
+        if matches!(loss, Loss::Wayland) {
+            while !s.wayland_path().exists() {
+                s.check_server();
+                assert!(!path.exists(), "published before a fresh reply");
+                assert!(Instant::now() < until, "the display stayed unreachable while IPC answered");
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
         let server = s.server.pid;
         while !path.exists() {
@@ -342,17 +543,7 @@ fn lost_screen_record(loss: Loss, invalidate: impl FnOnce(&Path, &Path)) {
         assert_eq!(fs::read(&path).unwrap(), record);
         assert_eq!(fs::read(rt.join("private.owner.json")).unwrap(), owner);
         assert_eq!(answer(&connect(s)), server);
-        invalidate(&kept, &rt);
-        fs::remove_file(&path).unwrap();
-        let mark = Instant::now();
-        while !s.watchdog.answered_after(mark + Duration::from_millis(150)) {
-            assert!(Instant::now() < until, "the test server stopped answering");
-            s.check_server();
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        s.check_server();
-        assert!(!path.exists(), "the supervisor listed the screen again after its ownership changed");
-        assert_eq!(answer(&connect(s)), server, "ambiguous ownership stopped the server");
+        check(s, &path, &kept, &rt);
         // SAFETY: restore the parent's pipe before the test runner reports its result.
         assert_eq!(unsafe { libc::dup2(original.as_raw_fd(), 1) }, 1);
     });
@@ -458,14 +649,17 @@ fn resume_with_idle_proxy(s: &mut Session, mut record: serde_json::Value) -> Uni
     record["proxied_fd"] = json!(proxied.into_raw_fd());
     record["child"] = json!({"argv":["olo-wlproxy"],"pid":0});
     let files = record.get_mut("files").map(serde_json::Value::take);
-    let state = json!({
-        "display": s.display, "backend": ["--headless"], "files": files,
+    let mut state = json!({
+        "display": s.display, "backend": ["--headless"],
         "wayland_fd": s.wayland.try_clone().unwrap().into_raw_fd(),
         "ipc_fd": s.ipc.try_clone().unwrap().into_raw_fd(),
         "lock_fd": s.lock.try_clone().unwrap().into_raw_fd(),
         "server": {"argv":["olo-app-server"],"pid": s.server.pid}, "shell": [],
         "reloading": false, "nudge": false, "proxy": record
     });
+    if let Some(files) = files {
+        state["files"] = files;
+    }
     *s = Session::resume(serde_json::from_value(state).unwrap(), Ok(None));
     pending
 }
@@ -486,6 +680,15 @@ fn missing_proxy_restored_by_a_skipped_upgrade_keeps_native_clients_connected() 
 
 #[test]
 fn a_resumed_session_leaves_a_replacement_direct_listener_alone() {
+    replacement_direct_listener(true);
+}
+
+#[test]
+fn a_legacy_resume_leaves_a_replacement_direct_listener_alone() {
+    replacement_direct_listener(false);
+}
+
+fn replacement_direct_listener(with_files: bool) {
     private(|s| {
         program("olo-wlproxy");
         s.start_server();
@@ -493,11 +696,22 @@ fn a_resumed_session_leaves_a_replacement_direct_listener_alone() {
         let other = UnixListener::bind("other").unwrap();
         fs::rename("other", s.direct_path()).unwrap();
         fs::remove_file("olo-wlproxy").unwrap();
-        let pending = resume_with_idle_proxy(s, json!({"files":{"direct":held}}));
+        let state = if with_files { json!({"files":{"direct":held}}) } else { json!({}) };
+        let pending = resume_with_idle_proxy(s, state);
         assert_eq!(answer(&pending), s.server.pid);
         other.set_nonblocking(true).unwrap();
-        let _client = UnixStream::connect(s.direct_path()).expect("resume removed another listener");
-        other.accept().expect("the replacement no longer receives clients");
+        let mut client = UnixStream::connect(s.direct_path()).expect("resume removed another listener");
+        client.write_all(b"!").unwrap();
+        // An older upgrade can leave one empty ownership check queued.
+        let mut marker = [0];
+        for _ in 0..=usize::from(!with_files) {
+            let (mut connection, _) = other.accept().expect("the replacement no longer receives clients");
+            connection.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+            if connection.read(&mut marker).unwrap() != 0 {
+                break;
+            }
+        }
+        assert_eq!(&marker, b"!");
     });
 }
 
@@ -509,5 +723,6 @@ fn missing_proxy_inherited_on_upgrade_still_serves_queued_clients() {
         fs::remove_file("olo-wlproxy").unwrap();
         let pending = resume_with_idle_proxy(s, json!({"binary":null,"retired":[]}));
         assert_eq!(answer(&pending), s.server.pid);
+        assert!(!s.direct_path().exists(), "left the old private listener behind");
     });
 }

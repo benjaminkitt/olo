@@ -1255,14 +1255,30 @@ impl Session {
         }
     }
 
-    /// Give new programs a new proxy, without taking any from the old
-    /// one: a new listening socket goes in the old one's place (renamed
-    /// over it, so a program connecting meanwhile finds one or the other),
-    /// the new proxy takes it, and the old one serves the programs it has
-    /// until they close (one this version started then exits: SIGWINCH;
-    /// an older one never notices, and stays until the session ends).
+    /// Give new programs a new proxy. The old one serves the programs
+    /// it already has until they close.
     fn renew_proxy(&mut self, why: &str) {
         let path = self.wayland_path();
+        // An upgrade can arrive before the listing check. A new proxy
+        // must never take another screen's public name.
+        let ours = |s: &Self| !s.agent_screen() || (s.holds_display() && s.owns_listener(&path) && s.owns_listener(&s.proxied_path()) && s.screen_server_live());
+        if !ours(self) {
+            return;
+        }
+        // Agent Screens whose supervisor recorded the proxy binary
+        // understand SIGWINCH. Pass the open listener to the new proxy
+        // so queued clients survive and no pathname can be overwritten.
+        if self.agent_screen() && self.proxy_binary.is_some() {
+            let Some(pid) = self.spawn_proxy_on(&self.wayland) else {
+                log(format!("{why}, but the new proxy couldn't start; keeping the old proxy"));
+                return;
+            };
+            self.hand_over_proxy(why, pid);
+            self.proxy_binary = proxy_binary();
+            return;
+        }
+        // Earlier proxies ignore SIGWINCH and keep accepting clients.
+        // They and ordinary desktops still get a separate listener.
         let fresh = path.with_extension("new");
         let _ = std::fs::remove_file(&fresh);
         let listener = match UnixListener::bind(&fresh) {
@@ -1280,6 +1296,11 @@ impl Session {
             let _ = std::fs::remove_file(&fresh);
             return;
         };
+        if !ours(self) {
+            let _ = end_children(&[pid], Duration::ZERO, KILLED_WAIT);
+            let _ = std::fs::remove_file(&fresh);
+            return;
+        }
         if let Err(e) = std::fs::rename(&fresh, &path) {
             log(format!("{why}, but its new socket couldn't be installed ({e}); keeping the old proxy"));
             let _ = end_children(&[pid], Duration::ZERO, KILLED_WAIT);
@@ -1781,17 +1802,22 @@ impl Session {
     }
 
     fn own_files(&mut self) {
-        let mut paths = vec![self.wayland_path(), self.display_lock_path(), self.ipc_path.clone()];
-        if self.proxy.is_some() {
-            paths.extend([self.direct_path(), self.proxied_path()]);
-        }
-        self.files = paths
+        self.files = [self.wayland_path(), self.display_lock_path(), self.ipc_path.clone()]
             .into_iter()
             .map(|p| {
                 let id = identity(&p);
                 (p, id)
             })
             .collect();
+        // Only older upgrades reach here with private listeners.
+        // Its descriptors survive exec, but another process could have
+        // replaced either private name. Never wait for a full queue.
+        if let Some((direct, proxied, _)) = &self.proxy {
+            for (path, listener) in [(self.direct_path(), direct), (self.proxied_path(), proxied)] {
+                let id = inherited_listener(&path, listener);
+                self.files.push((path, id));
+            }
+        }
     }
 
     // Record only the name we bound. Another listener may have taken
@@ -1858,7 +1884,33 @@ impl Session {
     }
 
     fn owns_listener(&self, path: &Path) -> bool {
-        self.files.iter().any(|(p, id)| p == path && id.is_some() && *id == identity(path))
+        matches!(self.listener_identity(path), Ok(Some(_)))
+    }
+
+    // An error inspecting a name does not prove that a new owner took it.
+    fn listener_identity(&self, path: &Path) -> std::io::Result<Option<(u64, u64)>> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::symlink_metadata(path)?;
+        let id = (meta.dev(), meta.ino());
+        Ok(self.files.iter().any(|(p, held)| p == path && *held == Some(id)).then_some(id))
+    }
+
+    fn screen_server_live(&self) -> bool {
+        if self.stopping || self.server.pid <= 0 {
+            return false;
+        }
+        // Stop or a clean exit can arrive after the last Pong. Leave
+        // both the signal and the child's exit status for the main loop.
+        // SAFETY: local output buffers and the supervisor's own child.
+        unsafe {
+            let mut pending = std::mem::zeroed::<libc::sigset_t>();
+            let mut info = std::mem::zeroed::<libc::siginfo_t>();
+            libc::sigpending(&mut pending) == 0
+                && libc::sigismember(&pending, libc::SIGTERM) == 0
+                && libc::sigismember(&pending, libc::SIGINT) == 0
+                && libc::waitid(libc::P_PID, self.server.pid as _, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) == 0
+                && info.si_pid() == 0
+        }
     }
 
     fn passwords_agent(&self) -> Option<i32> {
@@ -2089,9 +2141,26 @@ impl Session {
             self.prepare_server_restart();
             self.start_server();
         } else if let Some(mut record) = self.record.take()
-            && record.check(self).is_some()
+            && let Some(action) = record.check(self)
         {
             self.record = Some(record);
+            if matches!(action, screen_record::Action::DisplacedIpc) && self.screen_server_live() && matches!(self.listener_identity(&self.ipc_path), Ok(None)) {
+                return Err("another listener took the Agent Screen's IPC name");
+            }
+            if matches!(action, screen_record::Action::RestoreWayland) && self.screen_server_live() {
+                // The lifecycle lock has been released. Recheck the name
+                // before reload binds it exclusively.
+                match self.listener_identity(&self.wayland_path()) {
+                    Ok(None) => return Err("the Agent Screen lost its display"),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound && self.holds_display() && self.owns_listener(&self.ipc_path) => {
+                        if self.automatic_restart(now) == ServerExit::GiveUp {
+                            return Err("the Agent Screen lost its Wayland socket too often");
+                        }
+                        self.reload();
+                    }
+                    _ => {}
+                }
+            }
         }
         Ok(())
     }
@@ -2654,6 +2723,19 @@ fn set_cloexec(fd: RawFd, on: bool) {
             libc::fcntl(fd, libc::F_SETFD, flags);
         }
     }
+}
+
+// An old supervisor bound both private sockets itself and kept its PID
+// across exec. A renamed socket can have the same owner but another
+// bound address. The nonblocking connection sends no request.
+fn inherited_listener(path: &Path, listener: &UnixListener) -> Option<(u64, u64)> {
+    let before = identity(path)?;
+    let bound = listener.local_addr().ok()?;
+    let peer = olo_protocol::services::connect_to_service(path, std::process::id() as i32).ok()?;
+    if peer.peer_addr().ok()?.as_pathname() != Some(bound.as_pathname()?) {
+        return None;
+    }
+    identity(path).filter(|after| *after == before)
 }
 
 /// Claim the first free `wayland-N` (with its lock file, as libwayland does).
