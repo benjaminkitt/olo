@@ -198,6 +198,10 @@ pub(crate) fn test_device(id: u64, name: &str, capability: backend::DeviceCapabi
 }
 
 impl crate::touch_screens::TouchDevice for Dev {
+    fn can_tap(&self) -> bool {
+        self.tap_fingers > 0
+    }
+
     fn touch_id(&self) -> &str {
         &self.sysname
     }

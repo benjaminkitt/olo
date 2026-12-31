@@ -2154,6 +2154,37 @@ fn click_with(rig: &mut Rig, mouse: &Dev, code: u32, pressed: bool) {
     rig.state.on_pointer_button::<Threaded>(Ev { time: 1000, device: mouse.clone(), data: Button { code, pressed } });
 }
 
+/// A click's delivery, the client's commit and the display it reached.
+/// The pad can date the click from first contact. A mouse dates the press.
+#[test]
+fn a_fingers_rest_is_not_a_delay_delivering_the_click() {
+    use crate::state::{felt_framed, felt_shown};
+    use olo_protocol::Reply;
+    use wayland_client::protocol::wl_pointer::ButtonState;
+
+    isolated("input_handler::press_drag_tests::a_fingers_rest_is_not_a_delay_delivering_the_click", || {
+        let mut rig = Rig::start();
+        let mut app = Window::framed(&mut rig, 0);
+        to(&mut rig, f64::from(WIDTH / 2), f64::from(HEIGHT / 2));
+        let mut pad = mouse(2, "Tap pad");
+        std::sync::Arc::get_mut(&mut pad.0).unwrap().tap_fingers = 1;
+        for device in [test_device(1, "Gesture pad", DeviceCapability::Gesture), pad, mouse(3, "Mouse")] {
+            let now = crate::contacts::now_us();
+            for (time, pressed) in [(now - 96_000, true), (now, false)] {
+                rig.state.on_pointer_button::<Threaded>(Ev { time, device: device.clone(), data: Button { code: BTN_LEFT, pressed } });
+            }
+            assert_eq!(app.take_buttons(&mut rig), [ButtonState::Pressed, ButtonState::Released]);
+            app.title(&mut rig, &device.sysname);
+            rig.state.space.refresh();
+            felt_framed(&mut rig.state.felt, &rig.state.space, &rig.panels[0]);
+            felt_shown(&mut rig.state.felt, &rig.panels[0]);
+        }
+        let (Reply::Timings { timings }, _) = rig.ask(&Request::Timings { quiet: true }) else { panic!("missing timings") };
+        let clicks: Vec<_> = timings.felt.iter().filter(|t| t.what == "click").map(|t| t.to_here_us).collect();
+        assert!(matches!(clicks.as_slice(), [None, None, Some(96_000..)]), "{clicks:?}");
+    });
+}
+
 /// An Alt drag from `from` by `mouse`'s left button, ended by Escape:
 /// the press is held till it's let go (`HeldPress`).
 fn held_by(rig: &mut Rig, mouse: &Dev, from: (f64, f64)) {

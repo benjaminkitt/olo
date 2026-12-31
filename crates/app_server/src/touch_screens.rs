@@ -18,6 +18,7 @@ pub(crate) enum Source {
 pub(crate) trait TouchDevice: smithay::backend::input::Device {
     fn touch_id(&self) -> &str;
     fn touch_info(&self) -> (Option<String>, usize);
+    fn can_tap(&self) -> bool;
 }
 
 #[cfg(feature = "udev")]
@@ -38,6 +39,10 @@ impl TouchDevice for input::Device {
 
     fn touch_info(&self) -> (Option<String>, usize) {
         device_info(self)
+    }
+
+    fn can_tap(&self) -> bool {
+        self.config_tap_finger_count() > 0
     }
 }
 
