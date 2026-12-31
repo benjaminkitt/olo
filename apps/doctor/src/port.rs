@@ -267,6 +267,16 @@ fn rule_ready(root: &Path, path: &Path, step: &Step) -> bool {
     let expected = match path.to_str() {
         Some(INPUT) => crate::checks::INPUT_RULE,
         Some(THUNDERBOLT) => crate::checks::THUNDERBOLT_USB_RULE,
+        Some(name) if name.strip_prefix('/') == Some(crate::checks::NVIDIA_CONSOLE_PATH) => {
+            if let Step::WriteFile { content, mode, .. } = step
+                && content == crate::checks::NVIDIA_CONSOLE
+            {
+                return *mode == 0o644 && crate::checks::can_set_nvidia_console(root);
+            }
+            // Older Undo records can restore a file or remove the option.
+            // Both require the exact file Doctor installed.
+            crate::checks::NVIDIA_CONSOLE
+        }
         Some(OLD_INPUT) => {
             let old = root.join(&OLD_INPUT[1..]);
             // Doctor removed this file during migration. A later file at

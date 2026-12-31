@@ -1047,13 +1047,8 @@ pub fn scan(roots: &Roots) -> Report {
     let rule_current = input_rule(roots, &mut r);
     autosuspend(roots, rule_current, &mut r);
     display_rule(roots, &mut r);
-    let pcis = pci_devices(&roots.fs);
-    let boot = olo_boot_gpu::started_on(&roots.fs.join("sys"));
-    let boot_pci = boot.as_ref().and_then(|choice| {
-        let marker = choice.boot?;
-        let pci = pcis.iter().find(|p| p.display() && choice.gpu.is(&p.dir))?;
-        Some((pci, marker))
-    });
+    let (pcis, complete) = pci_inventory(&roots.fs);
+    let boot_pci = boot_display(&roots.fs, &pcis);
     wifi(roots, &pcis, &mut r);
     bluetooth(roots, &pcis, &mut r);
     rtkit(roots, &mut r);
@@ -1070,7 +1065,7 @@ pub fn scan(roots: &Roots) -> Report {
     compositor_first(roots, &procs, &mut r);
     idle_gpu(roots, &pcis, boot_pci, &mut r);
     gpu_stuck(roots, &pcis, &mut r);
-    nvidia_console(roots, &pcis, boot_pci.map(|(p, _)| p), &mut r);
+    nvidia_console(roots, &pcis, boot_pci.filter(|_| complete).map(|(p, _)| p), &mut r);
     gpu_driver(roots, &pcis, boot_pci.map(|(p, _)| p), &mut r);
     graphics_swap(roots, &pcis, &mut r);
     graphics_pages(roots, &pcis, &mut r);
@@ -4224,16 +4219,34 @@ impl SecondaryGpuMatch {
     }
 }
 
+fn boot_display<'a>(fs: &Path, pcis: &'a [Pci]) -> Option<(&'a Pci, olo_boot_gpu::BootMarker)> {
+    let choice = olo_boot_gpu::started_on(&fs.join("sys"))?;
+    let pci = pcis.iter().find(|p| p.display() && choice.gpu.is(&p.dir))?;
+    Some((pci, choice.boot?))
+}
+
+#[cfg(test)]
 fn pci_devices(fs: &Path) -> Vec<Pci> {
+    pci_inventory(fs).0
+}
+
+/// Keep readable devices for individual checks. A driver option affecting
+/// every card also needs to know whether the list was complete.
+fn pci_inventory(fs: &Path) -> (Vec<Pci>, bool) {
     let hex = |p: &Path| read(p).and_then(|s| u32::from_str_radix(s.trim().trim_start_matches("0x"), 16).ok());
-    let mut out: Vec<Pci> = std::fs::read_dir(fs.join("sys/bus/pci/devices"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
+    let Ok(entries) = std::fs::read_dir(fs.join("sys/bus/pci/devices")) else { return (Vec::new(), false) };
+    let mut complete = true;
+    let mut out: Vec<Pci> = entries
+        .filter_map(|entry| {
+            let Ok(e) = entry else {
+                complete = false;
+                return None;
+            };
             let dir = e.path();
-            let class = hex(&dir.join("class"))?;
-            let vendor = hex(&dir.join("vendor"))? as u16;
+            let (Some(class), Some(vendor)) = (hex(&dir.join("class")), hex(&dir.join("vendor")).and_then(|v| u16::try_from(v).ok())) else {
+                complete = false;
+                return None;
+            };
             let display = class >> 16 == 0x03;
             Some(Pci {
                 address: e.file_name().to_string_lossy().into_owned(),
@@ -4248,7 +4261,7 @@ fn pci_devices(fs: &Path) -> Vec<Pci> {
         })
         .collect();
     out.sort_by(|a, b| a.address.cmp(&b.address));
-    out
+    (out, complete)
 }
 
 /// A PCI slot name from sysfs used in an installed rule.
@@ -4431,8 +4444,8 @@ pub(crate) fn stuck_detail(module: &str) -> String {
 
 /// The option that keeps NVIDIA's display module from taking a console:
 /// read as the module loads, so in force from the next start.
-const NVIDIA_CONSOLE_PATH: &str = "etc/modprobe.d/olo-nvidia-console.conf";
-const NVIDIA_CONSOLE: &str = "# Olo Doctor: NVIDIA's display module takes no framebuffer console on a card that has no display.\n# (Giving that console up as the module unloads is where it can wait for ever on a card that\n# stopped answering; nothing shows on a card with no display anyway.)\noptions nvidia_drm fbdev=0\n";
+pub(crate) const NVIDIA_CONSOLE_PATH: &str = "etc/modprobe.d/olo-nvidia-console.conf";
+pub(crate) const NVIDIA_CONSOLE: &str = "# Olo Doctor: NVIDIA's display module takes no framebuffer console on a card that has no display.\n# (Giving that console up as the module unloads is where it can wait for ever on a card that\n# stopped answering; nothing shows on a card with no display anyway.)\noptions nvidia_drm fbdev=0\n";
 
 /// NVIDIA's display module holding a framebuffer console on cards that
 /// have no display (`nvidia_drm`'s `fbdev`, on as it comes): a laptop's
@@ -4457,25 +4470,17 @@ const NVIDIA_CONSOLE: &str = "# Olo Doctor: NVIDIA's display module takes no fra
 /// option kept since this start, fine, from the next; kept from before
 /// this start and still not in force, said, with where to look.
 fn nvidia_console(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Report) {
-    let module = roots.fs.join("sys/module/nvidia_drm");
-    let says = |name: &str| read(&module.join(name)).map(|s| s.trim().to_owned());
-    if says("initstate").as_deref() != Some("live") || says("parameters/modeset").as_deref() != Some("Y") {
-        return;
-    }
+    let Some(active) = nvidia_console_active(&roots.fs) else { return };
     let file = roots.fs.join(NVIDIA_CONSOLE_PATH);
     let kept = std::fs::read_to_string(&file).is_ok_and(|kept| kept == NVIDIA_CONSOLE);
-    match says("parameters/fbdev").as_deref() {
-        Some("N") => {
-            if kept {
-                r.fine.push(Fine {
-                    title: en!("NVIDIA's driver takes no console").into(),
-                    detail: en!("The running driver says so (fbdev is off), and the option is kept (olo-nvidia-console.conf).").into(),
-                });
-            }
-            return;
+    if !active {
+        if kept {
+            r.fine.push(Fine {
+                title: en!("NVIDIA's driver takes no console").into(),
+                detail: en!("The running driver says so (fbdev is off), and the option is kept (olo-nvidia-console.conf).").into(),
+            });
         }
-        Some("Y") => {}
-        _ => return,
+        return;
     }
     if kept {
         // (Written since the computer started: the running module read
@@ -4499,6 +4504,44 @@ fn nvidia_console(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Repor
         }
         return;
     }
+    let Some(card) = nvidia_console_card(&roots.fs, pcis, boot) else { return };
+    let (title, detail, label) = console_kept();
+    r.findings.push(Finding {
+        id: format!("gpu:console:{}", card.address),
+        severity: Severity::Advice,
+        title: title.into(),
+        detail: detail.into(),
+        fix: Some(Fix { label: label.into(), root: true, steps: vec![Step::WriteFile { path: PathBuf::from("/").join(NVIDIA_CONSOLE_PATH), content: NVIDIA_CONSOLE.into(), mode: 0o644 }] }),
+    });
+}
+
+fn nvidia_console_active(fs: &Path) -> Option<bool> {
+    let module = fs.join("sys/module/nvidia_drm");
+    if read(&module.join("initstate"))? != "live" || read(&module.join("parameters/modeset"))? != "Y" {
+        return None;
+    }
+    match read(&module.join("parameters/fbdev"))?.as_str() {
+        "Y" => Some(true),
+        "N" => Some(false),
+        _ => None,
+    }
+}
+
+/// A root helper may have waited for authorization or another repair.
+/// Check the same evidence as the finding, including newly attached cards.
+pub(crate) fn can_set_nvidia_console(fs: &Path) -> bool {
+    if nvidia_console_active(fs) != Some(true) {
+        return false;
+    }
+    let (cards, complete) = pci_inventory(fs);
+    complete && nvidia_console_card(fs, &cards, boot_display(fs, &cards).map(|(card, _)| card)).is_some()
+}
+
+fn nvidia_console_card<'a>(fs: &Path, pcis: &'a [Pci], boot: Option<&Pci>) -> Option<&'a Pci> {
+    // An administrator may have added a different policy while Doctor was waiting.
+    if !fs.join(NVIDIA_CONSOLE_PATH).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return None;
+    }
     // A DRM card of its own with no connector ("card1-DP-3" in "card1"):
     // Err where that can't be read, Ok(false) with no card or with a
     // connector.
@@ -4519,20 +4562,12 @@ fn nvidia_console(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Repor
         }
         Ok(card)
     }
-    let nvidias: Vec<&Pci> = pcis.iter().filter(|p| p.display() && p.vendor == 0x10de).collect();
     if boot.is_none_or(|p| p.vendor == 0x10de) {
-        return;
+        return None;
     }
+    let nvidias: Vec<&Pci> = pcis.iter().filter(|p| p.display() && p.vendor == 0x10de).collect();
     let all_without_display = nvidias.iter().all(|p| p.secondary_match.is_some() && p.driver.as_deref() == Some("nvidia") && no_connectors(p).unwrap_or(false));
-    let Some(card) = nvidias.first().filter(|_| all_without_display) else { return };
-    let (title, detail, label) = console_kept();
-    r.findings.push(Finding {
-        id: format!("gpu:console:{}", card.address),
-        severity: Severity::Advice,
-        title: title.into(),
-        detail: detail.into(),
-        fix: Some(Fix { label: label.into(), root: true, steps: vec![Step::WriteFile { path: PathBuf::from("/").join(NVIDIA_CONSOLE_PATH), content: NVIDIA_CONSOLE.into(), mode: 0o644 }] }),
-    });
+    nvidias.first().copied().filter(|_| all_without_display)
 }
 
 /// What is said of it: its title, its words and its fix's name (the
@@ -11713,11 +11748,16 @@ WantedBy=multi-user.target
         assert_eq!((fix.label.as_str(), fix.root), ("Turn Off the Console", true));
         assert_eq!(fix.steps, vec![Step::WriteFile { path: "/etc/modprobe.d/olo-nvidia-console.conf".into(), content: NVIDIA_CONSOLE.into(), mode: 0o644 }]);
         assert!(NVIDIA_CONSOLE.lines().any(|l| l == "options nvidia_drm fbdev=0"));
+        // Keep the request the helper received before the hardware changed.
+        let queued = &fix.steps[0];
+        assert!(crate::port::ready(&fs, queued));
         // Protect a card that declares its own boot marker, even when
         // its DRM class link has not appeared in the inventory yet.
         std::fs::write(&boot_marker, "1").unwrap();
         assert!(scan(&roots).find(id).is_none());
+        assert!(!crate::port::ready(&fs, queued), "a queued repair still accepted a boot GPU");
         std::fs::remove_file(&boot_marker).unwrap();
+        assert!(crate::port::ready(&fs, queued));
         // Not on what isn't known for certain. The module on its way
         // out (its cards' DRM devices go first: as on 2026-11-20):
         w("sys/module/nvidia_drm/initstate", "going\n");
@@ -11744,6 +11784,10 @@ WantedBy=multi-user.target
         card("0000:02:00.0", "0x10de", "0", "nvidia", "card2");
         std::fs::create_dir_all(fs.join(format!("{pci}/0000:02:00.0/drm/card2/card2-HDMI-A-1"))).unwrap();
         assert!(scan(&roots).find(id).is_none());
+        assert!(crate::port::check_write(&fs, queued).is_err(), "a second card acquired a connector while the helper waited");
+        std::fs::remove_file(fs.join(format!("{pci}/0000:02:00.0/vendor"))).unwrap();
+        assert!(!crate::port::ready(&fs, queued), "an incomplete inventory hid a card");
+        assert!(scan(&roots).find(id).is_none());
         std::fs::remove_dir_all(fs.join(format!("{pci}/0000:02:00.0"))).unwrap();
         // The computer started on NVIDIA's own card: its console is the
         // person's.
@@ -11755,7 +11799,15 @@ WantedBy=multi-user.target
         // running module still says Y).
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         w("proc/stat", &format!("cpu  1 2 3\nbtime {}\n", now - 3600));
-        w("etc/modprobe.d/olo-nvidia-console.conf", NVIDIA_CONSOLE);
+        assert!(crate::port::ready(&fs, queued));
+        let undo = Step::RemoveFile { path: PathBuf::from("/").join(NVIDIA_CONSOLE_PATH) };
+        w(NVIDIA_CONSOLE_PATH, "# local console policy\n");
+        assert!(!crate::port::ready(&fs, queued));
+        assert!(!crate::port::ready(&fs, &undo));
+        assert!(scan(&roots).find(id).is_none());
+        w(NVIDIA_CONSOLE_PATH, NVIDIA_CONSOLE);
+        std::fs::set_permissions(fs.join(NVIDIA_CONSOLE_PATH), std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+        assert!(crate::port::ready(&fs, &undo));
         let r = scan(&roots);
         assert!(r.find(id).is_none() && r.find("gpu:console:kept").is_none());
         assert!(r.fine.iter().any(|f| f.title == "NVIDIA's driver takes no console from the next start"));
