@@ -6,6 +6,78 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Deskbar checks the dock’s current route
+
+*18:03*
+
+Ethernet still has an IP address, but its default route is gone. The menu offers Open Doctor… and the Wi-Fi icon stays at full contrast.
+
+![Deskbar checks the dock’s current route](2026-12-30/180344-deskbar-checks-the-dock-s-current-route.png)
+
+### Deskbar incorrectly marked Ethernet in use
+
+*18:03*
+
+The dock had lost its route. The Ethernet menu still said “In Use for Internet Traffic” directly above “No default route”.
+
+![Deskbar incorrectly marked Ethernet in use](2026-12-30/180344-deskbar-incorrectly-marked-ethernet-in-use.png)
+
+### Tracker groups the workbook dimensions and sheet count
+
+*18:03*
+
+In Columns, the title “Ferry terminal stock by week 18” fits on its own line. The preview keeps “4 × 2” and “2 sheets” together below it.
+
+![Tracker groups the workbook dimensions and sheet count](2026-12-30/180344-tracker-groups-the-workbook-dimensions-and-sheet.png)
+
+### Network and disk rates line up in Activity
+
+*18:03*
+
+The legend below the second graph wraps into two rows. Disk read lines up with Network receive, and Disk write with Network send.
+
+![Network and disk rates line up in Activity](2026-12-30/180344-network-and-disk-rates-line-up-in-activity.png)
+
+### Activity keeps the colors when five readings change order
+
+*18:03*
+
+In this German comparison, GPU moves from first to last and keeps its purple line. The heading follows the first reading in each graph.
+
+![Activity keeps the colors when five readings change order](2026-12-30/180344-activity-keeps-the-colors-when-five-readings-cha.png)
+
+### Activity’s four CPU readings return
+
+*18:03*
+
+Disabling CPU breakdown in Manage Layers brings back the User line and the original Busy label. The change needed no new permissions.
+
+![Activity’s four CPU readings return](2026-12-30/180344-activity-s-four-cpu-readings-return.png)
+
+### Hide the individual core charts
+
+*18:03*
+
+Turning off Layout ▸ Show CPU Cores brings Load up beneath the new graph. Its three lines stay in view.
+
+![Hide the individual core charts](2026-12-30/180344-hide-the-individual-core-charts.png)
+
+### An agent changes one of Activity’s 14 pages
+
+*18:03*
+
+The CPU breakdown layer put CPU, System and I/O wait on the top graph. The other 13 pages, including Overview and Processes, stayed the same.
+
+![An agent changes one of Activity’s 14 pages](2026-12-30/180343-an-agent-changes-one-of-activity-s-14-pages.png)
+
+### Compare the agent’s CPU graph before accepting
+
+*18:03*
+
+Both previews use the same sample readings. The proposal leaves User out of the graph and legend. The four core charts and load figures stay the same.
+
+![Compare the agent’s CPU graph before accepting](2026-12-30/180343-compare-the-agent-s-cpu-graph-before-accepting.png)
+
 ### Why an Agent Screen stopped
 
 *17:43*
