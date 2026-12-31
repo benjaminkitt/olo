@@ -6084,6 +6084,9 @@ Disk Usage
 Disk:
 Disco:
 
+Backup Key
+Chiave
+
 DiskBackup needs this key to read the backups.
 Questa chiave serve a DiskBackup per leggere i backup.
 
@@ -43501,6 +43504,9 @@ Non salvato
 
 “{}” isn’t a folder.
 “{}” non è una cartella.
+
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
+Il disco non ha confermato il salvataggio. Esporta un’altra copia prima di scollegarlo.
 
 There isn’t enough room on the disk for “{}”.
 Spazio insufficiente sul disco per “{}”.

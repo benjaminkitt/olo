@@ -6084,6 +6084,9 @@ Disk Usage
 Disk:
 Laufwerk:
 
+Backup Key
+Schlüssel
+
 DiskBackup needs this key to read the backups.
 DiskBackup braucht diesen Schlüssel, um die Sicherungen zu lesen.
 
@@ -43501,6 +43504,9 @@ Nicht gesichert
 
 “{}” isn’t a folder.
 „{}“ ist kein Ordner.
+
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
+Der Datenträger hat das Speichern nicht bestätigt. Exportieren Sie eine weitere Kopie, bevor Sie ihn trennen.
 
 There isn’t enough room on the disk for “{}”.
 Auf dem Laufwerk ist nicht genug Platz für „{}“.

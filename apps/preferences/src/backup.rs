@@ -245,7 +245,7 @@ pub struct Manifest {
     /// Whether the login keyring's files or key were left out when reading the manifest.
     #[serde(skip)]
     pub omitted_login: bool,
-    /// Local read failures reported to the exporter. Never include the
+    /// Local warnings reported to the exporter. Never include the
     /// names of files that stayed here in the archive.
     #[serde(skip)]
     pub skipped: Vec<String>,
@@ -955,6 +955,10 @@ fn open_directory_at(parent: &File, name: &OsStr, create: bool) -> io::Result<Fi
 /// The files an import writes, removes and reads back, and Token Manager's
 /// store lock (tests fail chosen calls; this computer's disk otherwise).
 pub trait Files: Sync {
+    /// Wait for the disk to record a newly published file name.
+    fn sync_parent(&self, dir: &Path) -> io::Result<()> {
+        sync_directory(dir)
+    }
     /// (Into the folder that is `held`, if there is one, and no other.
     /// `Interrupted`: another is in its place now, and nothing was written.)
     fn write(&self, root: &Path, dest: &Path, held: Option<&Destination>, bytes: &[u8], mode: u32) -> io::Result<()> {
@@ -1840,7 +1844,7 @@ fn write_backup(
         }
     }
     let total = manifest.bytes();
-    let write = || -> Result<(), String> {
+    let write = || -> Result<bool, String> {
         let failed = |e: io::Error| if undo { e.to_string() } else { write_error(shown, &here.origin.home, &e, false) };
         let private = undo || manifest.sealed.is_none();
         let mut draft = partial(dest, if private { 0o600 } else { 0o666 }).map_err(failed)?;
@@ -1885,10 +1889,15 @@ fn write_backup(
         if cancel.load(Ordering::Relaxed) {
             return Err(cancelled_message());
         }
-        publish(draft, dest, shown).map_err(failed)
+        publish_to(draft, dest, shown, here.files).map_err(failed)
     };
     match write() {
-        Ok(()) => Ok((manifest, saved)),
+        Ok(confirmed) => {
+            if !confirmed && !undo {
+                manifest.skipped.insert(0, olo_kit::words::tr("The disk didn’t confirm the save. Export another copy before disconnecting the disk.").into());
+            }
+            Ok((manifest, saved))
+        }
         Err(e) => {
             if let Some(key) = &saved.undo_key {
                 key.discard_draft(roots, keyring);
@@ -4178,11 +4187,25 @@ fn partial(dest: &Path, mode: u32) -> io::Result<tempfile::NamedTempFile> {
 }
 
 fn sync_folder(dest: &Path, shown: &Path) {
+    sync_published(dest, shown, &Disk);
+}
+
+fn sync_published(dest: &Path, shown: &Path, files: &dyn Files) -> bool {
     // The rename has published the file. A folder sync failure must not
     // discard its key or start a rollback.
     let dir = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    if let Err(e) = sync_directory(dir) {
-        tracing::warn!("backup: saved {}, but its folder couldn't be synced: {e}", shown.display());
+    loop {
+        match files.sync_parent(dir) {
+            Ok(()) => return true,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            // Some file systems cannot sync folders. A write-only folder
+            // may also prevent us from opening it for sync.
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::EACCES)) => return true,
+            Err(e) => {
+                tracing::warn!("backup: saved {}, but its folder couldn't be synced: {e}", shown.display());
+                return false;
+            }
+        }
     }
 }
 
@@ -4199,9 +4222,14 @@ fn sync_directory(dir: &Path) -> io::Result<()> {
 }
 
 fn publish(draft: tempfile::NamedTempFile, dest: &Path, shown: &Path) -> io::Result<()> {
+    publish_to(draft, dest, shown, &Disk).map(drop)
+}
+
+/// A published file stays in place even if the disk then reports an
+/// error. Only a failure before publication allows discarding its key.
+fn publish_to(draft: tempfile::NamedTempFile, dest: &Path, shown: &Path, files: &dyn Files) -> io::Result<bool> {
     draft.persist(dest).map_err(|e| e.error)?;
-    sync_folder(dest, shown);
-    Ok(())
+    Ok(sync_published(dest, shown, files))
 }
 
 fn write_atomic(dest: &Path, shown: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
@@ -8397,6 +8425,32 @@ mod tests {
         assert!(occupied.is_dir());
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
         assert!(keys.items.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_late_disk_error_warns_the_exporter_and_keeps_the_published_copy_usable() {
+        struct LateError;
+        impl Files for LateError {
+            fn sync_parent(&self, _: &Path) -> io::Result<()> {
+                Err(io::Error::from_raw_os_error(libc::EIO))
+            }
+        }
+
+        let (base, roots) = dirs("late-write");
+        let current = roots[0].1.join("terminal.json");
+        let keys = Memory::default();
+        let local = on(&keys, &here("/home/sam", "local"));
+        let disk = Here { files: &LateError, ..on(&keys, &local.origin) };
+        let no = AtomicBool::new(false);
+        let path = base.path().join("Settings.olo-backup");
+        write_atomic(&current, b"before", 0o600).unwrap();
+        let result = export(&roots, &path, &Seal::Keyring, &disk, &|_, _| {}, &no).unwrap();
+        assert_eq!(result.skipped.len(), 1, "the disk reported a failure after the rename");
+        let copy = base.path().join("external.olo-backup");
+        std::fs::copy(&path, &copy).unwrap();
+        write_atomic(&current, b"after", 0o600).unwrap();
+        import(&roots, &copy, None, &local, &|_, _| {}, &no).unwrap();
+        assert_eq!(std::fs::read(current).unwrap(), b"before");
     }
 
     #[test]

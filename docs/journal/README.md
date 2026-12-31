@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### DiskBackup lines up the status and Restore button
+
+*17:38*
+
+The Russian heading and the text on both buttons keep the same baseline as the display scale changes.
+
+![DiskBackup lines up the status and Restore button](2026-12-30/173846-diskbackup-lines-up-the-status-and-restore-butto.png)
+
+### DiskBackup names the encryption key in French
+
+*17:38*
+
+The Destination tab uses the word for an encryption key. It had used the name of a keyboard key.
+
+![DiskBackup names the encryption key in French](2026-12-30/173846-diskbackup-names-the-encryption-key-in-french.png)
+
 ### Deskbar labels incoming and outgoing traffic in German
 
 *17:38*

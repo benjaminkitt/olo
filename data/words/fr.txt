@@ -6084,6 +6084,9 @@ Disk Usage
 Disk:
 Disque :
 
+Backup Key
+Clé
+
 DiskBackup needs this key to read the backups.
 DiskBackup a besoin de cette clé pour lire les sauvegardes.
 
@@ -43501,6 +43504,9 @@ Non enregistré
 
 “{}” isn’t a folder.
 « {} » n’est pas un dossier.
+
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
+Le disque n’a pas confirmé l’enregistrement. Exportez une autre copie avant de le débrancher.
 
 There isn’t enough room on the disk for “{}”.
 L’espace disque est insuffisant pour « {} ».

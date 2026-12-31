@@ -6084,6 +6084,9 @@ Disk Usage
 Disk:
 डिस्क:
 
+Backup Key
+कुंजी
+
 DiskBackup needs this key to read the backups.
 बैकअप पढ़ने के लिए DiskBackup को इस कुंजी की ज़रूरत है।
 
@@ -43501,6 +43504,9 @@ Not saved
 
 “{}” isn’t a folder.
 “{}” कोई फ़ोल्डर नहीं है।
+
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
+डिस्क ने सहेजने की पुष्टि नहीं की। डिस्क को हटाने से पहले एक और प्रति निर्यात करें।
 
 There isn’t enough room on the disk for “{}”.
 डिस्क पर “{}” के लिए पर्याप्त जगह नहीं है।

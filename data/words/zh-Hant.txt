@@ -6031,6 +6031,9 @@ Disk Usage
 Disk:
 磁碟：
 
+Backup Key
+金鑰
+
 DiskBackup needs this key to read the backups.
 DiskBackup 需要此金鑰才能讀取備份。
 
@@ -43047,6 +43050,9 @@ Not saved
 
 “{}” isn’t a folder.
 「{}」不是資料夾。
+
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
+無法確認是否已儲存至磁碟。請在中斷磁碟連線前再匯出一份副本。
 
 There isn’t enough room on the disk for “{}”.
 磁碟空間不足，無法儲存「{}」。

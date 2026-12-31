@@ -6190,6 +6190,9 @@ Disk Usage
 Disk:
 Диск:
 
+Backup Key
+Ключ
+
 DiskBackup needs this key to read the backups.
 Ключ нужен DiskBackup для чтения резервных копий.
 
@@ -44409,6 +44412,9 @@ Not saved
 
 “{}” isn’t a folder.
 «{}» не является папкой.
+
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
+Диск не подтвердил сохранение. Перед отключением диска экспортируйте ещё одну копию.
 
 There isn’t enough room on the disk for “{}”.
 На диске недостаточно места для «{}».

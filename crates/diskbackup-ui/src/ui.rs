@@ -231,15 +231,14 @@ pub fn header(s: &Settings, st: &State, mode: &BackupMode, compact: bool, on_act
 
     let title_size = if compact { style::PLAIN_SIZE + 3.0 } else { style::TITLE_SIZE };
     let title_h = if compact { m::CONTROL_HEIGHT } else { style::line_row(title_size) };
-    let mut t = StringView::new(title).bold(true).size(title_size).height(title_h).cut(true);
-    if compact {
-        t = t.beside(style::PLAIN_SIZE);
-    }
+    // Let the row make room for the larger title. Center the text and
+    // buttons in equal heights so their edges round to the same pixels.
+    let mut t = StringView::new(title).bold(true).size(title_size).height(m::CONTROL_HEIGHT).cut(true).beside(style::PLAIN_SIZE);
     if bad {
         t = t.color(style::c(p.failure));
     }
     let detail_el = if running { StringView::new(detail).cut(true).height(style::line_row(style::PLAIN_SIZE)) } else { StringView::new(detail).wrap(true) };
-    let head = div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(t)).child(buttons);
+    let head = div().h(px(title_h)).flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(t)).child(buttons);
     let mut words = div().flex_1().min_w_0().flex().flex_col().gap(px(m::TIGHT)).child(head).child(detail_el);
 
     let prog = if running && let Some(pr) = &st.progress { Some(progress(s, st, pr, mode.home())) } else { None };
@@ -859,7 +858,7 @@ pub fn destination(s: &Settings, st: &State, looked: Option<&Result<Where, Strin
             olo_kit::words::tr("Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.").to_owned()
         }
     };
-    let mut key = BBox::new("Key");
+    let mut key = BBox::new(SharedString::new(olo_kit::words::tr_keyed("Backup Key", "Key")));
     let text = StringView::new(description).wrap(true);
     if s.key_in_passwords {
         key = key.child(text.dim(true));
@@ -916,7 +915,7 @@ mod tests {
     }
 
     #[test]
-    fn destination_describes_the_drive_and_the_desktop_in_german() {
+    fn destination_translates_the_drive_status_folder_error_and_key_heading() {
         crate::test_language::in_language("de", || {
             struct Destination {
                 settings: Settings,
@@ -946,6 +945,42 @@ mod tests {
             assert!(labels.iter().any(|line| line.contains("diesem Computer") && line.contains("Passwords")), "{labels:?}");
             let missing = show(Target::Folder { path: "/mnt/O'Neil".into() }, Err("/mnt/O'Neil isn't there (a disk not plugged in?)".into()));
             assert!(missing.iter().any(|line| line.starts_with("/mnt/O'Neil ist nicht da")), "{missing:?}");
+            for (language, heading) in [("es", "Clave"), ("fr", "Clé"), ("ja", "鍵")] {
+                olo_kit::words::set(language);
+                let names = show(Target::Folder { path: "/mnt/Archive".into() }, Ok(Where::Disk { free: 5000, total: 10_000 }));
+                assert!(names.iter().any(|name| name == heading), "{names:?}");
+            }
+        });
+    }
+
+    #[test]
+    fn the_stopped_backup_heading_and_restore_button_share_a_baseline() {
+        crate::test_language::in_language("ru", || {
+            use olo_kit::lint;
+            struct Header;
+            impl olo_kit::View for Header {
+                type Message = ();
+                fn message(&mut self, _: (), _: &mut Cx<Self>) {}
+                fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                    let mode = BackupMode::Desktop { home: "/sample".into() };
+                    let on_act: OnAct = Rc::new(|_, _| panic!("no backup action was requested"));
+                    div().size_full().p(px(m::WINDOW_INSET)).child(header(&Settings::default(), &State::default(), &mode, false, &on_act))
+                }
+            }
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("DiskBackup", 760., 180.), |_| Header);
+            for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+                lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+                lint::until_drawn(&window, "the header to take the display scale", move |_, cx| cx.scale_factor() == scale && !cx.resize_pending() && !cx.commit_held());
+                let lines = lint::drawn(&window, olo_kit::review::drawn_lines);
+                let baseline = |label: &'static str| {
+                    let text = olo_kit::words::tr(label);
+                    let (_, y, _) = lines.iter().find(|(s, ..)| s == text).unwrap_or_else(|| panic!("missing {text} in {lines:?}"));
+                    (y * scale).round() as i32
+                };
+                assert_eq!(baseline("DiskBackup isn’t running"), baseline("Restore…"), "at {scale}×");
+            }
+            window.close();
         });
     }
 
