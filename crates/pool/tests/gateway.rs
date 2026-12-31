@@ -1392,6 +1392,56 @@ fn claims_state() -> Arc<Claims> {
     Arc::new(Claims { reset: Default::default(), made: Default::default(), hosts: Default::default() })
 }
 
+/// The reply was lost. A usage refresh may already include the debit.
+/// If the next refresh fails, the account must still show the right count.
+#[ignore = "live: Token Manager, real processes and sockets"]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retried_claim_counts_a_reported_debit_only_once_after_restart() {
+    for (left, reply, legacy, expected) in [(1, "already_used", false, Some(1)), (2, "already_used", false, Some(1)), (1, "reset", false, None), (2, "already_used", true, Some(1))] {
+        let state = claims_state();
+        let reads = state.clone();
+        let answer: Answer = Arc::new(move |_, _, n| if n == 1 { (503, json!({"error": "lost reply"})) } else { (200, json!({"result": reply})) });
+        let fake = Router::new()
+            .route(
+                "/api/oauth/usage",
+                get(move || {
+                    let unavailable = reads.made.lock().unwrap().len() > 1;
+                    async move {
+                        if unavailable {
+                            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                        }
+                        axum::Json(json!({
+                            "five_hour": {"utilization": 100.0, "resets_at": now() + 3600},
+                            "cedar_ember": {"eligible": true, "grants": [
+                                {"id": "ga", "resets_left": left, "usable_now": true, "clears": ["five_hour"]},
+                                {"id": "new", "resets_left": 1, "usable_now": true, "clears": ["five_hour"]}
+                            ]}
+                        }))
+                        .into_response()
+                    }
+                }),
+            )
+            .fallback_service(claims_fake(state.clone(), Vec::new(), Duration::ZERO, answer));
+        let (s, _, host) = out_of_quota(&["a"], &[("a", "ga")], fake).await;
+        s.pool.lock().unwrap().account_mut("a").unwrap().credits[0].remaining = 2;
+        assert!(s.redeem("a").await.is_err());
+        let mut saved = serde_json::to_value(&s.pool.lock().unwrap().saved).unwrap();
+        if legacy {
+            // Earlier copies kept the request and scope without the balance.
+            saved["accounts"][0]["pending_grant"].as_object_mut().unwrap().remove("remaining_at_start");
+        }
+        let next = Shared::new(serde_json::from_value(saved).unwrap(), None, Upstreams::fake(&format!("http://{host}")), || {});
+        let balance = |id: &str| next.snapshot().account("a").unwrap().credits.iter().find(|c| c.id == id).map(|c| c.remaining);
+        assert_eq!(balance("ga"), Some(left));
+        next.redeem("a").await.unwrap();
+        assert_eq!(balance("ga"), expected, "refreshed to {left}, then got {reply}");
+        assert_eq!(balance("new"), Some(1));
+        let made = state.made.lock().unwrap();
+        assert_eq!(made.len(), 2);
+        assert_eq!(made[0], made[1]);
+    }
+}
+
 /// The provider used the grant. Its next report shows the refill, but
 /// the claim itself got no usable answer before Token Manager restarted.
 #[ignore = "live: Token Manager, real processes and sockets"]
