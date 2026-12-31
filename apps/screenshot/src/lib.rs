@@ -777,17 +777,7 @@ impl Screenshot {
         let proposed = name == self.proposed;
         let format = self.settings.format;
         self.busy = Some(Busy::Saving);
-        cx.work(
-            move || {
-                if proposed {
-                    // Another save can take a proposed name before we get here.
-                    capture::save_new(&shot, &folder, format)
-                } else {
-                    capture::save(&shot, &folder.join(capture::file_name(&name, format)), format)
-                }
-            },
-            Msg::Saved,
-        );
+        cx.work(move || capture::save_from_window(&shot, &folder, (!proposed).then_some(name.as_str()), format), Msg::Saved);
         cx.invalidate();
     }
 
@@ -1454,6 +1444,58 @@ mod tests {
         window.close();
         assert!(fields.iter().any(|(name, _)| name.as_deref() == Some("保存先")), "{fields:?}");
         assert!(fields.iter().any(|(name, value)| name.as_deref() == Some("形式") && value.as_deref() == Some("JPEG画像")), "{fields:?}");
+    }
+
+    #[test]
+    fn rejected_screenshot_names_are_localized_only_in_the_window() {
+        if !private_window("de") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let home = capture::home();
+        let folder = home.join("Crane.png");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(home.join("Album"), b"Notes").unwrap();
+        let shot = Shot { png: home.join("preview.png"), image: Arc::new(image::RgbaImage::new(4, 3)) };
+        let refusal = |name: &str| capture::save_from_window(&shot, &home, Some(name), Format::Png).unwrap_err();
+        assert!(refusal("Crane").starts_with("„Crane.png“ ist ein Ordner."));
+        assert_eq!(refusal("Album/Crane"), "„Album“ ist kein Ordner.");
+        assert_eq!(refusal("Absent/Crane"), "Der Ordner „Absent“ wurde nicht gefunden.");
+        assert_eq!(capture::save(&shot, &folder, Format::Png).unwrap_err(), format!("{} is a folder", folder.display()));
+        // With an accessible destination, it is the missing preview that prevents the save.
+        assert!(refusal("Heron").starts_with("Bildschirmfoto findet die Originaldatei nicht."));
+        assert_eq!(std::fs::read(home.join("Album")).unwrap(), b"Notes");
+        assert!(folder.is_dir() && !home.join("Heron.png").exists());
+    }
+
+    #[test]
+    fn a_failed_save_names_the_unwritable_folder_in_the_windows_language() {
+        use olo_kit::lint::{DRAWN_GUARD, Lint, until_drawn};
+        use std::os::unix::fs::PermissionsExt as _;
+
+        if !private_window("de") {
+            return;
+        }
+        let _lint = Lint::new();
+        let folder = capture::home().join("Shots");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let shot = Shot { png: capture::home().join("preview.png"), image: Arc::new(image::RgbaImage::new(4, 3)) };
+        shot.image.save(&shot.png).unwrap();
+        let settings = Settings { folder: Some(folder.clone()), ..Settings::default() };
+        let first = First::new(settings, Ok(shot), None);
+        let window = olo_kit::open_window(WindowOptions::new("Screenshot", WIDTH, 400.0), move |cx| Screenshot::new(first, std::sync::mpsc::channel().0, cx));
+        until_drawn(&window, "the suggested name", |s, cx| s.can_save(cx));
+        window.update(Screenshot::save);
+        until_drawn(&window, "the rejected save", |s, cx| s.can_save(cx));
+        let labels = olo_kit::ask_windows_with(DRAWN_GUARD, |cx, reply| {
+            cx.flush_then(move |cx| {
+                let _ = reply.send(olo_kit::agent::tree(cx));
+            });
+        });
+        assert!(labels.iter().flat_map(|w| &w.nodes).any(|n| n.name.as_deref() == Some("Sie dürfen in „Shots“ nicht sichern.")));
+        assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0);
+        window.close();
     }
 
     #[test]

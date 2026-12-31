@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### StyledEdit explains why it couldn’t open a document
+
+*16:19*
+
+The folder for embedded pictures couldn’t be written to. StyledEdit explains the problem in German and leaves the original document intact.
+
+![StyledEdit explains why it couldn’t open a document](2026-12-30/161919-stylededit-explains-why-it-couldn-t-open-a-docum.png)
+
+### Screenshot explains why a save failed
+
+*16:19*
+
+Here a folder already has the name Crane.png. Screenshot explains how to choose another name in German and keeps the preview ready to save.
+
+![Screenshot explains why a save failed](2026-12-30/161919-screenshot-explains-why-a-save-failed.png)
+
+### Tracker gives Trash its local name
+
+*16:19*
+
+In German, Tracker calls the system Trash “Papierkorb” in the tab and the location field. A folder you named Trash keeps its name.
+
+![Tracker gives Trash its local name](2026-12-30/161919-tracker-gives-trash-its-local-name.png)
+
 ### A photo changes during a rename
 
 *16:03*

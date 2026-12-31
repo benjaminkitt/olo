@@ -877,7 +877,7 @@ pub fn display_name(path: &Path) -> String {
         return volume_label();
     }
     if path == trash_files() {
-        return "Trash".into();
+        return olo_kit::words::tr("Trash").to_owned();
     }
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
 }
@@ -1323,6 +1323,17 @@ pub fn permissions_string(mode: u32, is_dir: bool) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_system_trash_gets_a_translated_folder_title() {
+        let dir = crate::test_dir::new("tracker-trash-title-");
+        let root = dir.path().to_str().unwrap();
+        crate::test_language::in_locale("de", "UTC", &[("HOME", root), ("XDG_DATA_HOME", root)], || {
+            assert_eq!(display_name(&trash_files()), "Papierkorb");
+            assert_eq!(display_name(&home().join("Projects/Trash")), "Trash");
+            assert_eq!(display_name(&trash_files().join("Trash")), "Trash");
+        });
+    }
 
     fn picture_home(screen: bool, person: bool) -> Option<String> {
         let mut scratch = None;
