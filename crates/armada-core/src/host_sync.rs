@@ -27,8 +27,9 @@
 //!    - On success, refresh skills (`olo-screens`) and emit ONE quiet Activity item naming
 //!      every piece that moved (`from → to`).
 //! 3. **Token Manager** (`~/.local/share/olo/pool`) & **Helper** (`~/.local/share/olo/rex-link`):
-//!    inspected and reported in `HostPiecesStatus` and `pending_updates` (carried by the desktop
-//!    app, brought along by Set Up Again…).
+//!    inspected and reported in `HostPiecesStatus` and `pending_updates`. The desktop app carries
+//!    both: it puts its helper there as it connects and asks for a retry where this said it was
+//!    missing, and updates Token Manager from its Update bar, Providers or Set Up Again….
 //! 4. **Dev builds** (`is_release == false`): follow nothing and report nothing pending for a
 //!    release mismatch so dev and test daemons never download release archives or fail.
 

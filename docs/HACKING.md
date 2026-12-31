@@ -64695,9 +64695,21 @@ in it is a fixture, a demo or a painted stand-in):
     whenever any installed piece lags this app's release `X`, naming
     each behind piece `from → to` with human release names
     (`v2026.12.10.3`), never raw hashes, and routing to Set Up Again…
-    (when Daemon, Helper, or Token Manager need updating) or directly to
-    Agent Screens (when only Agent Screens lag the host's daemon, or
-    **View Screens** when held by running screens).
+    (when Daemon or Helper need updating) or directly to Agent Screens
+    (when only Agent Screens lag the host's daemon, or **View Screens**
+    when held by running screens). **Update** on a Token Manager behind a
+    current daemon installs it over the host's shell as Providers does
+    (`update_pool`), with its progress and failure in the bar;
+    Set Up Again… is offered for it only where this app carries none, the
+    pool is the desktop's, or it is still behind after an install. The
+    install asks the pool first (`already`): it puts none where there is
+    none now, and leaves alone one that is this app's or newer, or that
+    can't be asked. (Another app that updates the same pool meanwhile
+    isn't noticed.) A missing helper needs no button: the app puts its
+    own on the host in front as it connects, then, where it is of the
+    daemon's release, sends one `Request::HostSyncRetry` to a daemon that
+    reports `NeedsHelper` (`tell_daemon_of_helper`). The bar offers Set
+    Up Again… where that didn't help.
     On a short tile the bar reserves the dot and the whole action
     button first. In every language it shows the full summary if it
     fits, then the component names alone without versions, then the

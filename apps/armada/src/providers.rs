@@ -16,6 +16,8 @@ use olo_pool_ui::remote::{self, PoolStands};
 
 use super::*;
 use crate::program_dialog::{Page, ProgramDialog};
+use crate::update_bar::PoolUpdate;
+use olo_armada_proto::HostPiecesStatus;
 use olo_armada_proto::programs::{Action as ProgramAction, Status as ProgramStatus, Step};
 
 fn action_label(s: &ProgramStatus) -> &'static str {
@@ -88,9 +90,31 @@ pub(crate) struct PoolPane {
     pub doing: Option<String>,
     /// What the last install said, when it failed.
     pub failed: Option<String>,
+    /// The number of the install under way: one asked for over an earlier connection says
+    /// nothing of this pane.
+    pub install: Option<u64>,
+    /// The last install was the Update bar's, only for a pool that is behind (`already`):
+    /// trying it again is no more than that.
+    pub if_behind: bool,
+    /// What an install that ended well left there, until the daemon has looked since.
+    pub left: Option<PoolLeft>,
+    /// How it stood before the last install, until it says how it stands since.
+    pub before: Option<PoolStands>,
     /// The number of the pool's program's latest asking: an answer to an earlier one is
     /// passed over (`Asked`).
     pub probe: Option<u64>,
+}
+
+/// What an install that ended well left on the host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PoolLeft {
+    /// The pool there is being asked how it stands. `told`: the daemon has said another thing
+    /// of it meanwhile, which may be newer than the answer.
+    Asking { told: bool },
+    /// It is this app's.
+    Current,
+    /// It is still behind, or couldn't be asked.
+    Behind,
 }
 
 /// Olo's skills being put in for a program, or what stopped that: of the host connected to,
@@ -162,7 +186,80 @@ pub(crate) enum Asked {
     Told,
 }
 
+/// How an update of what is behind ends before it starts, by what the pool there says; `None`
+/// where it goes on. One that is this app's or newer is left as it is, as is one that couldn't
+/// be asked, and none is put where there is none now.
+fn already(there: Result<PoolStands, String>, app_release: Option<&str>) -> Option<Result<(), String>> {
+    match there {
+        Ok(s) if s.behind_for(true, app_release) => None,
+        Ok(_) => Some(Ok(())),
+        Err(why) => Some(Err(why)),
+    }
+}
+
 impl PoolPane {
+    /// An install asked for here, as the Update bar tells of it.
+    pub(crate) fn update(&self) -> PoolUpdate<'_> {
+        match (&self.failed, self.left) {
+            _ if self.doing.is_some() => PoolUpdate::Running,
+            (Some(why), _) => PoolUpdate::Failed(why),
+            (None, None) => PoolUpdate::NotAsked,
+            (None, Some(PoolLeft::Asking { .. })) => PoolUpdate::Running,
+            (None, Some(PoolLeft::Current)) => PoolUpdate::Done,
+            (None, Some(PoolLeft::Behind)) => PoolUpdate::StillBehind,
+        }
+    }
+
+    /// How it stands, as last known: while an install runs and until the pool answers after
+    /// it, as before. (Fault: where the pool's own word was all that said it was behind, the
+    /// Update bar went away with the install's progress, and with what stopped it.)
+    pub(crate) fn known(&self) -> Option<&PoolStands> {
+        self.stands.as_ref().and_then(|stood| stood.as_ref().ok()).or(self.before.as_ref())
+    }
+
+    /// The `number`th install starts, over what was known of the pool.
+    pub(crate) fn begin(&mut self, number: u64, doing: String) {
+        self.before = self.known().cloned();
+        (self.doing, self.install, self.failed, self.left) = (Some(doing), Some(number), None, None);
+    }
+
+    /// The install ended, and how the pool stands isn't known until it is asked again.
+    pub(crate) fn ended(&mut self, done: Result<(), String>) {
+        self.before = self.known().cloned();
+        (self.doing, self.install, self.stands, self.probe) = (None, None, None, None);
+        self.left = done.is_ok().then_some(PoolLeft::Asking { told: false });
+        self.failed = done.err();
+    }
+
+    /// The pool's program answered how it stands, to its latest asking.
+    pub(crate) fn answered(&mut self, stood: Result<PoolStands, String>) {
+        self.left = match (self.left, stood.as_ref().map(|s| s.behind(true))) {
+            (Some(PoolLeft::Asking { told: true }), Ok(false)) => None,
+            (Some(_), Ok(false)) => Some(PoolLeft::Current),
+            (Some(PoolLeft::Asking { .. }), _) => Some(PoolLeft::Behind),
+            // (An older one put back since, by something else.)
+            (Some(PoolLeft::Current), Ok(true)) => None,
+            (left, _) => left,
+        };
+        if stood.is_ok() && self.doing.is_none() {
+            self.before = None;
+        }
+        self.stands = Some(stood);
+    }
+
+    /// The daemon told how its host's pieces stand: where it says another thing of the pool
+    /// than before, its word is newer than an install that ended well. (One that left the pool
+    /// behind stays said until the pool itself answers otherwise.)
+    pub(crate) fn daemon_told(&mut self, before: Option<&HostPiecesStatus>, now: &HostPiecesStatus) {
+        if before.is_none_or(|before| before.pool != now.pool) {
+            self.left = match self.left {
+                Some(PoolLeft::Asking { .. }) => Some(PoolLeft::Asking { told: true }),
+                Some(PoolLeft::Current) => None,
+                left => left,
+            };
+        }
+    }
+
     pub(super) fn probe_host(&mut self, host: &HostEntry, conn: &Arc<ArmadaConn>, asked: fn(u64) -> Asked, cx: &mut Cx<ArmadaApp>) {
         let host_id = host.id.clone();
         if host.is_local() && desktop_pool(host) {
@@ -179,7 +276,7 @@ impl PoolPane {
     }
 }
 
-/// The askings of the pool's program, numbered (`Asked`).
+/// The askings of the pool's program (`Asked`) and its installs, numbered.
 static PROBES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl ArmadaApp {
@@ -195,6 +292,12 @@ impl ArmadaApp {
 
     fn pool_is_the_desktops(&self) -> bool {
         self.active_host().is_some_and(|host| host.is_local() && desktop_pool(host))
+    }
+
+    /// This app can put its own Token Manager on the host, over the one there: it carries one,
+    /// and the host's isn't the desktop app's.
+    pub(crate) fn pool_updates_here(&self) -> bool {
+        remote::carried() && !self.pool_is_the_desktops()
     }
 
     /// The pool's program on the host asked how it stands (nothing where the pool is the
@@ -316,16 +419,9 @@ impl ArmadaApp {
                 cx.invalidate();
             }
             ProvidersMsg::Install => {
-                let (Some(conn), Some(host_id)) = (self.conn.clone(), self.connected_host_id.clone()) else { return };
                 let installed = self.pool_pane.stands.as_ref().and_then(|s| s.as_ref().ok()).is_some_and(|s| s.installed);
-                self.pool_pane.doing = Some(if installed { "Updating…".into() } else { "Installing…".into() });
-                self.pool_pane.failed = None;
-                let (shell, messenger) = (conn.shell(), cx.messenger());
-                crate::transport::shell_runtime().spawn(async move {
-                    let done = remote::install(&shell).await;
-                    messenger.send(Msg::PoolInstalled(host_id, done));
-                });
-                cx.invalidate();
+                let if_behind = self.pool_pane.failed.is_some() && self.pool_pane.if_behind;
+                self.install_pool(installed || if_behind, if_behind, cx);
             }
             ProvidersMsg::InstallSkills(cli) => {
                 // (As its button: the program on the host, its skills missing or older, none
@@ -384,6 +480,34 @@ impl ArmadaApp {
         }
     }
 
+    /// The host's Token Manager updated from the Update bar, by what the daemon said of it.
+    /// The daemon can say it late, so the pool is asked first (`already`).
+    pub(crate) fn update_pool(&mut self, cx: &mut Cx<Self>) {
+        self.install_pool(true, true, cx);
+    }
+
+    /// The pool this app carries put on the host connected to, unless one is being put there.
+    /// `update`: over one that is there. `if_behind`: only where one is there, and behind.
+    fn install_pool(&mut self, update: bool, if_behind: bool, cx: &mut Cx<Self>) {
+        let (Some(conn), Some(host_id)) = (self.conn.clone(), self.connected_host_id.clone()) else { return };
+        if self.pool_pane.doing.is_some() {
+            return;
+        }
+        let number = PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        self.pool_pane.begin(number, if update { "Updating…".into() } else { "Installing…".into() });
+        self.pool_pane.if_behind = if_behind;
+        let (shell, messenger) = (conn.shell(), cx.messenger());
+        crate::transport::shell_runtime().spawn(async move {
+            let already = if if_behind { already(remote::probe(&shell).await, remote::app_release().as_deref()) } else { None };
+            let done = match already {
+                Some(done) => done,
+                None => remote::install(&shell).await,
+            };
+            messenger.send(Msg::PoolInstalled(host_id, number, done));
+        });
+        cx.invalidate();
+    }
+
     /// The pool's program said how it stands (`host_id`: of which host; another's, asked
     /// before the host was changed, is nothing), to what was `asked`.
     pub(crate) fn pool_stood(&mut self, host_id: String, stood: Result<PoolStands, String>, asked: Asked, cx: &mut Cx<Self>) {
@@ -392,7 +516,12 @@ impl ArmadaApp {
                 && let Asked::WithListing(n) | Asked::Alone(n) = asked
                 && pool.probe == Some(n)
             {
-                pool.stands = Some(stood);
+                // (Asked alone, its host is listed again by the answer: asked anew once in front.)
+                if matches!(asked, Asked::Alone(_)) {
+                    (pool.probe, pool.stands) = (None, None);
+                } else {
+                    pool.answered(stood);
+                }
             }
             return;
         }
@@ -403,7 +532,11 @@ impl ArmadaApp {
             return;
         }
         let changed = self.pool_pane.stands.as_ref() != Some(&stood);
-        self.pool_pane.stands = Some(stood);
+        if asked == Asked::Told {
+            self.pool_pane.stands = Some(stood);
+        } else {
+            self.pool_pane.answered(stood);
+        }
         // (What the daemon says of the pool is asked again where it changed: accounts
         // added in the pool's own window, the pool installed or turned off. Not where it
         // was asked with a listing, which read that already.)
@@ -413,15 +546,15 @@ impl ArmadaApp {
         cx.invalidate();
     }
 
-    pub(crate) fn pool_installed(&mut self, host_id: String, done: Result<(), String>, cx: &mut Cx<Self>) {
-        if self.connected_host_id.as_deref() != Some(host_id.as_str()) {
-            return;
+    pub(crate) fn pool_installed(&mut self, host_id: String, number: u64, done: Result<(), String>, cx: &mut Cx<Self>) {
+        let shown = self.connected_host_id.as_deref() == Some(host_id.as_str());
+        let Some(pool) = (if shown { Some(&mut self.pool_pane) } else { self.connections.parked_pool(&host_id) }).filter(|pool| pool.install == Some(number)) else { return };
+        // (Another host in front: this one's pool is asked how it stands once it is back.)
+        pool.ended(done);
+        if shown {
+            self.probe_pool(Asked::Alone, cx);
+            cx.invalidate();
         }
-        self.pool_pane.doing = None;
-        self.pool_pane.failed = done.err();
-        self.pool_pane.stands = None;
-        self.probe_pool(Asked::Alone, cx);
-        cx.invalidate();
     }
 
     /// Install Skills answered by host `host_id`: its button free again where that host asked
@@ -1782,5 +1915,23 @@ mod tests {
         }
         olo_kit::lint::assert_clean("the Providers tab", &found);
         assert!(under.is_empty(), "the Providers tab: {} found in its page (above)", under.len());
+    }
+}
+
+#[cfg(test)]
+mod install_tests {
+    use super::{PoolStands, already};
+
+    /// The Update bar asks the pool before it replaces it: what the daemon said of it can be
+    /// old by the time Update is pressed.
+    #[test]
+    fn an_update_leaves_a_pool_that_changed_since_as_it_is() {
+        let app = Some("v2026.12.10");
+        let there = |release: &str| Ok(PoolStands { installed: true, current: release == "v2026.12.10", speaks: true, release: Some(release.into()), ..Default::default() });
+        assert_eq!(already(there("v2026.12.07"), app), None, "one behind left there");
+        assert_eq!(already(there("v2026.12.10"), app), Some(Ok(())));
+        assert_eq!(already(there("v2026.12.11"), app), Some(Ok(())), "a newer one replaced");
+        assert_eq!(already(Ok(PoolStands::default()), app), Some(Ok(())), "one taken away was put back");
+        assert_eq!(already(Err("no answer".into()), app), Some(Err("no answer".into())), "replaced unseen");
     }
 }

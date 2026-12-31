@@ -115,6 +115,8 @@ pub(super) struct Feed {
     probe_number: u64,
     follower_ended: bool,
     helper: Helper,
+    /// The daemon was asked to look for the helper put there (`tell_daemon_of_helper`).
+    daemon_told: bool,
     opener: Option<Arc<ArmadaScreens>>,
     /// What the host says of its Olo for screens; none until it has said.
     status: Option<HostScreenStatus>,
@@ -1455,6 +1457,27 @@ impl ArmadaApp {
         }
     }
 
+    /// The daemon asked to look at its host again where it said it lacks its release's helper
+    /// and this app has put that one there, as it does for the host in front: nothing else
+    /// tells the daemon. Once for each time it is put. (Fault: “Needs Olo Agent Armada to
+    /// connect once” stood on a host the app had connected to, its helper there, until the
+    /// daemon was started again.)
+    pub(crate) fn tell_daemon_of_helper(&mut self, cx: &mut Cx<Self>) {
+        use olo_armada_proto::PieceSyncState::NeedsHelper;
+        let Some((status, pieces)) = self.status.as_ref().and_then(|s| s.host_pieces.as_ref().map(|pieces| (s, pieces))) else { return };
+        let feed = &mut self.screens_pane.feed;
+        let Helper::Ready(helper) = &feed.helper else { return };
+        // (Another release's changes nothing, and the daemon would say again what it needs. Its
+        // tag can be only the name shown, the same for two builds of a day: their versions too.)
+        let (version, daemons) = (helper.release_version.as_deref(), status.release_version.as_deref());
+        let the_daemons = version.zip(daemons).is_none_or(|(helper, daemon)| helper == daemon)
+            && olo_armada_proto::release::release_matches(helper.release.as_deref(), version, status.release_tag.as_deref(), daemons);
+        if the_daemons && !feed.daemon_told && (matches!(pieces.helper.sync, NeedsHelper) || matches!(pieces.screens.sync, NeedsHelper)) {
+            feed.daemon_told = true;
+            self.retry_host_sync(cx);
+        }
+    }
+
     /// What the host's helper can do, asked again (on a worker): its answer comes back as
     /// `HelperPut`, into the host's one answer and the screen shown. Where the helper isn't
     /// there to ask (it couldn't be put, or the host was connected to again), it is put
@@ -2459,6 +2482,7 @@ impl ArmadaApp {
                             source.set_probed_caps(says.host.clone());
                         }
                         self.screens_listed(cx);
+                        self.tell_daemon_of_helper(cx);
                         if let Some((action, targets)) = self.screens_pane.after_helper.take() {
                             self.screen_action(action, targets, cx);
                         }
@@ -3820,6 +3844,9 @@ impl ArmadaApp {
         if current == previous {
             return;
         }
+        if let Some(current) = current {
+            self.pool_pane.daemon_told(previous, current);
+        }
         let previous = previous.and_then(|pieces| pieces.screens_update.as_ref());
         let receipt = current.and_then(|pieces| pieces.screens_update.as_ref());
         if receipt.is_some_and(|update| previous != Some(update) && (previous.is_none_or(|old| old.id != update.id) || !matches!(update.phase, Updating { .. }))) {
@@ -4823,6 +4850,8 @@ mod tests {
         HelperSays {
             proto: 1,
             commands: Vec::new(),
+            release: None,
+            release_version: None,
             capabilities: vec!["screens-state".into(), "control-lock".into(), "stop-expected".into(), "delete-expected".into(), "clear-expected".into(), "history-purge".into()],
             host: olo_screen_pane::HostCapabilities {
                 proto: 1,
@@ -8303,6 +8332,68 @@ mod tests {
         let refreshed = std::iter::from_fn(|| heard.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()).any(|seen| seen == Seen::HostSyncRetry);
         window.close();
         assert!(refreshed, "the successful setup never refreshed the host");
+    }
+
+    /// A daemon that says it lacks its release's helper is asked to look again once this app
+    /// has put that one there, and only once for it: one that still says so isn't asked
+    /// without end, nor for another release's helper. (Fault: nothing told it of the helper
+    /// this app put there as it connected, and the Update bar asked for Set Up Again….)
+    #[test]
+    fn a_daemon_lacking_its_helper_is_told_once_of_the_one_put_there() {
+        use crate::heard_while_listed::{Seen, local, observed_host, window_of};
+        use crate::projects::test_host::WAIT;
+        use olo_armada_proto::{HostPieceInfo, HostPiecesStatus, PieceSyncState};
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("helper-told-test");
+        let sock = dir.join("d.sock");
+        let (events, heard) = std::sync::mpsc::channel();
+        let _host = observed_host(&sock, true, Vec::new(), Vec::new(), Vec::new(), Some(events));
+        let window = window_of(vec![local("box", &sock)]);
+        let deadline = Instant::now() + WAIT;
+        while !screen_tree_ask(&window, |app, _| app.status.is_some() && app.connected_host_id.as_deref() == Some("box")) {
+            assert!(Instant::now() < deadline, "the host did not connect");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let retried = |within: Duration| {
+            let deadline = Instant::now() + within;
+            std::iter::from_fn(|| heard.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()).any(|seen| seen == Seen::HostSyncRetry)
+        };
+        let lacks_helper = |app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>| {
+            let helper = HostPieceInfo { name: "Helper".into(), sync: PieceSyncState::NeedsHelper, ..Default::default() };
+            let status = app.status.as_mut().unwrap();
+            (status.release_tag, status.release_version) = (Some("v2026.12.25".into()), Some("2026.12.25-11111111".into()));
+            let pieces = HostPiecesStatus { is_release: true, helper, ..Default::default() };
+            app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(pieces))), cx);
+        };
+        let of = |release: Option<&str>, version: Option<&str>| HelperSays { release: release.map(str::to_owned), release_version: version.map(str::to_owned), ..current_helper_says() };
+        let put_before = move |release: Option<&'static str>, version: Option<&'static str>| {
+            move |app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>| {
+                app.screens_pane.feed = Feed::default();
+                app.screens_pane.feed.helper = Helper::Ready(of(release, version));
+                lacks_helper(app, cx);
+            }
+        };
+        let shell = crate::transport::test_roads::ShellAnswers::command_only(|_| (true, String::new()));
+        let opener = Arc::new(ArmadaScreens::new(crate::transport::HostShell::Test(shell)));
+        let from = Arc::downgrade(&opener);
+        screen_tree_ask(&window, move |app, cx| {
+            app.screens_pane.feed = Feed::default();
+            let feed = &mut app.screens_pane.feed;
+            (feed.helper, feed.probe_number, feed.opener) = (Helper::Putting, 1, Some(opener));
+            lacks_helper(app, cx);
+        });
+        assert!(!retried(Duration::from_millis(200)), "asked to look before the helper was there");
+        screen_tree_ask(&window, move |app, cx| app.screens_message(ScreensMsg::HelperPut(from, 1, Ok(of(Some("v2026.12.25"), Some("2026.12.25-11111111")))), cx));
+        assert!(retried(WAIT), "the daemon wasn't told of the helper");
+        screen_tree_ask(&window, lacks_helper);
+        assert!(!retried(Duration::from_millis(200)), "asked again for the same helper");
+        for (release, version) in [(Some("v2026.12.24"), None), (None, None), (Some("v2026.12.25"), Some("2026.12.25-22222222"))] {
+            screen_tree_ask(&window, put_before(release, version));
+            assert!(!retried(Duration::from_millis(200)), "asked to look for {release:?} {version:?}");
+        }
+        screen_tree_ask(&window, put_before(Some("v2026.12.25"), Some("2026.12.25-11111111")));
+        assert!(retried(WAIT), "the daemon wasn't told of a helper put before it said it lacked one");
+        window.close();
     }
 
     #[test]

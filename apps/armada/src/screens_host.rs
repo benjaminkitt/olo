@@ -478,6 +478,9 @@ pub struct HelperSays {
     pub proto: u32,
     pub commands: Vec<String>,
     pub capabilities: Vec<String>,
+    /// The Olo release it was built with, by its tag and its version; neither in a dev build.
+    pub release: Option<String>,
+    pub release_version: Option<String>,
     pub host: olo_screen_pane::HostCapabilities,
 }
 
@@ -488,7 +491,10 @@ pub fn protocol(opener: &ArmadaScreens) -> Result<HelperSays, String> {
     }
     let said: serde_json::Value = serde_json::from_str(out.stdout.trim()).map_err(|e| format!("the helper’s answer isn’t JSON: {e}"))?;
     let names = |key: &str| said.get(key).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+    let text = |key: &str| said.get(key).and_then(|v| v.as_str()).map(str::to_owned);
     Ok(HelperSays {
+        release: text("release"),
+        release_version: text("release_version"),
         proto: said.get("proto").and_then(|p| p.as_u64()).unwrap_or(0) as u32,
         commands: names("commands"),
         capabilities: names("capabilities"),

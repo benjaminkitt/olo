@@ -473,6 +473,7 @@ impl Live {
             ServerPush::PresenceUpdated(people) => snap.presence = people,
             ServerPush::HostPiecesUpdated(hp) => {
                 let current = snap.status.as_ref().unwrap_or(&self.payload.status);
+                self.pool.daemon_told(current.host_pieces.as_ref(), &hp);
                 let merged = crate::pushed::merge_host_pieces(current.host_pieces.as_ref(), hp, false);
                 self.payload.status.host_pieces = Some(merged.clone());
                 if let Some(status) = &mut snap.status {
@@ -1183,8 +1184,11 @@ impl ArmadaApp {
                 self.screens_begin(cx);
             }
         }
+        self.tell_daemon_of_helper(cx);
         if self.pool_pane.stands.is_none() && self.pool_pane.probe.is_none() {
-            self.probe_pool(crate::providers::Asked::WithListing, cx);
+            // (After an install that ended behind another host, what was listed is from before it.)
+            let installed = self.pool_pane.left.is_some() || self.pool_pane.failed.is_some();
+            self.probe_pool(if installed { crate::providers::Asked::Alone } else { crate::providers::Asked::WithListing }, cx);
         }
         self.sync_screens_visibility(cx);
         // A push can supply the pins while the agents are still missing.
@@ -1239,6 +1243,13 @@ impl ArmadaApp {
                     live.screens = self.screens_pane.park(cx);
                     live.pool.stands = self.pool_pane.stands.take();
                     live.pool.probe = self.pool_pane.probe.take();
+                    // (An install goes on with another host in front.)
+                    live.pool.doing = self.pool_pane.doing.take();
+                    live.pool.failed = self.pool_pane.failed.take();
+                    live.pool.install = self.pool_pane.install.take();
+                    live.pool.if_behind = self.pool_pane.if_behind;
+                    live.pool.left = self.pool_pane.left.take();
+                    live.pool.before = self.pool_pane.before.take();
                     if let Some(status) = &self.status {
                         live.payload.status = status.clone();
                     }

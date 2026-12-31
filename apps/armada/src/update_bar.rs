@@ -34,10 +34,30 @@ pub enum UpdateAction {
     UpdateAgentScreens,
     /// Switches to the Agent Screens tab to view running screens holding the update (never reloads them).
     ShowScreensTab,
+    /// Updates the host's Token Manager in place, as Providers does. `rest`: the bar named
+    /// pieces the daemon updates by itself (Agent Screens, Skills) too, and nothing is
+    /// updating or holding them, so it is asked to try those again.
+    UpdateTokenManager { rest: bool },
     /// Retries daemon-side host sync (for example Skills).
     RetryHostSync,
     /// Opens About Olo's Software Update (`olo-preferences about`) on an Olo desktop.
     OpenAboutOlo,
+}
+
+/// What became of a Token Manager update asked for over this connection, in the Update bar
+/// or in Providers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PoolUpdate<'a> {
+    #[default]
+    NotAsked,
+    /// Being put there, or put there and being asked how it stands.
+    Running,
+    /// Why it couldn't be, in words.
+    Failed(&'a str),
+    /// The program there says it is this app's, whatever the daemon last said of it.
+    Done,
+    /// It ended well, and the program there is still behind, or couldn't be asked.
+    StillBehind,
 }
 
 /// Visual tone of the Update bar (neutral BeOS chrome + single semantic accent).
@@ -80,6 +100,9 @@ pub struct UpdateCheck<'a> {
     pub person_on_command_line: bool,
     pub pool_stands: Option<&'a PoolStands>,
     pub pool_carried: bool,
+    /// This app can update the host's Token Manager without Set Up Again….
+    pub pool_updates_here: bool,
+    pub pool_update: PoolUpdate<'a>,
     /// `(installed_version_or_tag, supports_screens_state)` from the Agent Screens tab helper.
     pub screens_helper: Option<(Option<&'a str>, bool)>,
     /// Olo Desktop updates these tools independently of the host daemon.
@@ -145,7 +168,6 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
         pieces.push(format_piece(label, from, to));
     };
     let mut needs_wizard = false;
-    let mut screens_only_behind = false;
     let mut skills_only_behind = false;
     let mut held_by: Vec<String> = Vec::new();
     let mut screens_updating = false;
@@ -234,7 +256,6 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
         warn = true;
     }
     if screens_behind {
-        screens_only_behind = true;
         add_piece("Agent Screens", screens_from.as_deref(), screens_target.or(target_for_host));
     }
 
@@ -262,8 +283,10 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
         pool_behind = true;
         pool_from = ps.release.clone();
     }
+    // (The daemon looks at a new program a moment after it runs.)
+    pool_behind &= check.pool_update != PoolUpdate::Done;
     if pool_behind {
-        needs_wizard = true;
+        needs_wizard |= !check.pool_updates_here || check.pool_update == PoolUpdate::StillBehind;
         add_piece("Token Manager", pool_from.as_deref(), target_for_host);
     }
 
@@ -293,9 +316,34 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
 
     if !pieces.is_empty() {
         let joined = pieces.join(", ");
+        // Token Manager being updated here, or not updated and why.
+        let update_pool = |rest| UpdateAction::UpdateTokenManager { rest };
+        if !needs_wizard && pool_behind {
+            let piece = format_piece(olo_kit::words::tr("Token Manager"), pool_from.as_deref(), target_for_host);
+            match check.pool_update {
+                PoolUpdate::Running => {
+                    let summary = olo_kit::tr!("Updating {}…", piece);
+                    return Some(HostUpdateBanner { components: None, detail: summary.clone(), summary, button_label: None, action: None, tone: UpdateTone::Info, held_by: Vec::new() });
+                }
+                PoolUpdate::Failed(why) => {
+                    let why = why.trim_end_matches('.');
+                    return Some(HostUpdateBanner {
+                        components: None,
+                        summary: olo_kit::tr!("Update failed: {} ({})", piece, why),
+                        detail: olo_kit::tr!("{} failed: {}. Press Update to try again.", piece, why),
+                        button_label: Some(olo_kit::words::tr("Update").to_owned()),
+                        action: Some(update_pool(false)),
+                        tone: UpdateTone::Warning,
+                        held_by,
+                    });
+                }
+                PoolUpdate::NotAsked | PoolUpdate::Done | PoolUpdate::StillBehind => {}
+            }
+        }
+        let only_screens = !needs_wizard && !pool_behind && screens_behind && !skills_only_behind;
         // Only Agent Screens behind and held by running screens: offer View Screens, never reload.
         let auto_held = host_pieces.is_none_or(|hp| matches!(hp.screens.sync, PieceSyncState::Held { .. }));
-        if !needs_wizard && screens_only_behind && !skills_only_behind && !held_by.is_empty() && auto_held {
+        if only_screens && !held_by.is_empty() && auto_held {
             let names = crate::screens_tab::held_screens_summary(&held_by, check.screen_details, check.project, |_| None);
             let summary = olo_kit::tr!("Update waiting for running screens to stop ({}): {}", names, joined);
             let detail = if host_pieces.is_some_and(|pieces| pieces.can_update_running_screens) {
@@ -314,7 +362,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
             });
         }
         // Only Agent Screens updating in background.
-        if !needs_wizard && screens_only_behind && !skills_only_behind && screens_updating {
+        if only_screens && screens_updating {
             let summary = olo_kit::tr!("Updating {}…", joined);
             return Some(HostUpdateBanner {
                 components: None,
@@ -327,9 +375,7 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
             });
         }
         // Only Agent Screens failed.
-        if !needs_wizard && screens_only_behind && !skills_only_behind
-            && let Some(why) = failed_reason.as_deref()
-        {
+        if only_screens && let Some(why) = failed_reason.as_deref() {
             let summary = olo_kit::tr!("Update failed: {} ({})", joined, why);
             let can_confirm = !held_by.is_empty() && host_pieces.is_some_and(|pieces| pieces.can_update_running_screens);
             let (detail, label, action) = if can_confirm {
@@ -340,11 +386,16 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
             return Some(HostUpdateBanner { components: None, summary, detail, button_label: Some(olo_kit::words::tr(label).to_owned()), action: Some(action), tone: UpdateTone::Warning, held_by });
         }
 
+        // (Not screens being updated now, which would be tried again as soon as they failed.)
+        let rest = !screens_updating && (skills_only_behind || screens_behind && held_by.is_empty());
         let mut detail = olo_kit::tr!("Update this host: {}", joined);
         let mut summary = detail.clone();
         if let Some(why) = failed_reason {
-            let piece = format_piece(olo_kit::words::tr("Agent Screens"), screens_from.as_deref(), screens_target.or(target_for_host));
-            summary = olo_kit::tr!("Update failed: {} ({})", piece, why);
+            // (Said first where the button tries it again.)
+            if needs_wizard || !pool_behind || rest {
+                let piece = format_piece(olo_kit::words::tr("Agent Screens"), screens_from.as_deref(), screens_target.or(target_for_host));
+                summary = olo_kit::tr!("Update failed: {} ({})", piece, why);
+            }
             detail.push(' ');
             detail.push_str(&olo_kit::tr!("Last update failed: {}.", why.trim_end_matches('.')));
         } else if !held_by.is_empty() {
@@ -354,7 +405,9 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
         }
         let (action, button_label) = if needs_wizard {
             (UpdateAction::OpenSetupWizard, olo_kit::words::tr("Update…").to_owned())
-        } else if screens_only_behind {
+        } else if pool_behind {
+            (update_pool(rest), olo_kit::words::tr("Update").to_owned())
+        } else if screens_behind {
             (UpdateAction::UpdateAgentScreens, olo_kit::words::tr("Update").to_owned())
         } else {
             (UpdateAction::RetryHostSync, olo_kit::words::tr("Update").to_owned())
@@ -493,7 +546,7 @@ impl ArmadaApp {
     pub(crate) fn host_update_banner(&self) -> Option<HostUpdateBanner> {
         static APPIMAGE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some_and(|file| !file.is_empty()));
         let app_release = self.app_release_display();
-        let pool_stands = self.pool_pane.stands.as_ref().and_then(|r| r.as_ref().ok());
+        let pool_stands = self.pool_pane.known();
         let screens_helper = self.screens_update_helper_state();
         let screen_details = self.screens_for_hold();
         let mut live_held = self.running_screen_names_for_hold();
@@ -508,6 +561,8 @@ impl ArmadaApp {
             person_on_command_line: self.person_on_command_line,
             pool_stands,
             pool_carried: olo_pool_ui::remote::carried(),
+            pool_updates_here: self.pool_updates_here(),
+            pool_update: self.pool_pane.update(),
             screens_helper,
             screens_desktop_managed: self.desktop_manages_screens(),
             screens_held_live: &live_held,
@@ -926,7 +981,8 @@ mod tests {
         assert_eq!(b.button_label.as_deref(), Some("View Screens"));
         assert!(!b.summary.contains("qa@r1"), "{}", b.summary);
 
-        // 6. Token Manager + Agent Screens both behind: lists both from → to, opens Set Up Again….
+        // 6. Token Manager + Agent Screens both behind, with no Token Manager to put there:
+        //    lists both from → to, opens Set Up Again….
         let mut hp_both = current_pieces("v2026.12.10.3");
         hp_both.screens.release = Some("v2026.12.07".into());
         hp_both.screens.sync = PieceSyncState::Pending { reason: "behind".into() };
@@ -965,6 +1021,135 @@ mod tests {
         assert_eq!(b.action, Some(UpdateAction::UpdateAgentScreens));
         assert!(b.summary.contains("Agent Screens v2026.12.07 → v2026.12.10.3"), "{}", b.summary);
         assert!(!b.summary.contains("9951366e"), "must never show raw commit hashes: {}", b.summary);
+    }
+
+    /// Token Manager behind on a host whose daemon is current is updated from the bar, with
+    /// its progress and what stopped it said there. Set Up Again… is left for what needs it:
+    /// the daemon, the helper, a Token Manager this app can't put there, or one still behind
+    /// after an update. (Fault: every one of them opened Set Up Again…, which asks for an
+    /// administrator on a host with its own account for agents.)
+    #[test]
+    fn token_manager_updates_from_the_bar_where_only_it_needs_this_app() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (old, new) = ("v2026.12.07", "v2026.12.10.3");
+        let behind = || {
+            let mut pieces = current_pieces(new);
+            pieces.pool.release = Some(old.into());
+            pieces.pool.sync = PieceSyncState::Pending { reason: "behind".into() };
+            pieces
+        };
+        let offered = |pieces: HostPiecesStatus, daemon: &str, here: bool, update: PoolUpdate<'_>| {
+            let status = status_with(Some(daemon), Some(pieces));
+            compute_host_update(&UpdateCheck { connected: true, status: Some(&status), app_release: Some(new), pool_carried: true, pool_updates_here: here, pool_update: update, ..Default::default() })
+        };
+        let alone = Some(UpdateAction::UpdateTokenManager { rest: false });
+        let piece = format!("{} {old} → {new}", olo_kit::words::tr("Token Manager"));
+
+        let bar = offered(behind(), new, true, PoolUpdate::NotAsked).unwrap();
+        assert_eq!((bar.action, bar.button_label.as_deref(), bar.tone), (alone, Some(olo_kit::words::tr("Update")), UpdateTone::Ready));
+        assert_eq!(bar.summary, olo_kit::tr!("Update this host: {}", piece));
+
+        let bar = offered(behind(), new, true, PoolUpdate::Running).unwrap();
+        assert_eq!((bar.action, bar.button_label, bar.summary), (None, None, olo_kit::tr!("Updating {}…", piece)), "pressed again while it runs");
+
+        let bar = offered(behind(), new, true, PoolUpdate::Failed("The disk is full.")).unwrap();
+        assert_eq!((bar.action, bar.tone, bar.summary), (alone, UpdateTone::Warning, olo_kit::tr!("Update failed: {} ({})", piece, "The disk is full")));
+        assert!(!bar.detail.contains(".."), "{}", bar.detail);
+
+        assert_eq!(offered(behind(), new, true, PoolUpdate::Done), None, "offered again until the daemon looks");
+
+        for (why, bar) in [
+            ("this app carries none", offered(behind(), new, false, PoolUpdate::NotAsked)),
+            ("still behind after an update", offered(behind(), new, true, PoolUpdate::StillBehind)),
+            ("the daemon is behind too", offered(behind(), old, true, PoolUpdate::NotAsked)),
+            ("the daemon is behind and the pool is being updated", offered(behind(), old, true, PoolUpdate::Running)),
+            ("the helper is missing too", offered(HostPiecesStatus { helper: HostPieceInfo { sync: PieceSyncState::NeedsHelper, ..Default::default() }, ..behind() }, new, true, PoolUpdate::NotAsked)),
+        ] {
+            assert_eq!(bar.unwrap().action, Some(UpdateAction::OpenSetupWizard), "{why}");
+        }
+
+        // (What the daemon updates by itself and the bar names is tried again with it, but not
+        // screens it is updating or waiting for, which don't hold Token Manager's update.)
+        let screens = |sync| {
+            let mut pieces = behind();
+            (pieces.screens.release, pieces.screens.sync) = (Some(old.into()), sync);
+            pieces
+        };
+        let skills = HostPiecesStatus { skills: HostPieceInfo { sync: PieceSyncState::Pending { reason: "behind".into() }, ..Default::default() }, ..behind() };
+        let both = HostPiecesStatus { skills: skills.skills.clone(), ..screens(PieceSyncState::Updating) };
+        for (pieces, rest) in [
+            (skills, true),
+            (both, false),
+            (screens(PieceSyncState::Failed { reason: "no network".into() }), true),
+            (screens(PieceSyncState::Updating), false),
+            (screens(PieceSyncState::Held { screens: vec!["qa@r1".into()] }), false),
+        ] {
+            let bar = offered(pieces.clone(), new, true, PoolUpdate::NotAsked).unwrap();
+            assert_eq!(bar.action, Some(UpdateAction::UpdateTokenManager { rest }), "{}", bar.summary);
+            let bar = offered(pieces, new, true, PoolUpdate::Failed("The disk is full.")).unwrap();
+            assert_eq!(bar.action, alone, "names Token Manager alone, and tries more again");
+        }
+
+        // (Screens that failed and run now aren't tried again, so the bar names what is updated.)
+        let status = status_with(Some(new), Some(screens(PieceSyncState::Failed { reason: "no network".into() })));
+        let held = ["qa@r1".to_owned()];
+        let bar = compute_host_update(&UpdateCheck {
+            connected: true,
+            status: Some(&status),
+            app_release: Some(new),
+            pool_carried: true,
+            pool_updates_here: true,
+            screens_held_live: &held,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(bar.action, alone);
+        assert!(bar.summary.contains(&piece) && bar.detail.contains("no network"), "{} / {}", bar.summary, bar.detail);
+    }
+
+    /// Where only the pool's own word says it is behind (a dev build, a daemon that tells of
+    /// no pieces), the Update bar still says an install's progress, what stopped it, and to
+    /// set the host up where it couldn't be asked since. (Fault: the install took that word
+    /// away as it ended, and the bar with it.)
+    #[test]
+    fn the_update_bar_stays_after_an_install_where_only_the_pool_says_it_is_behind() {
+        use crate::providers::PoolPane;
+        let _lint = olo_kit::lint::Lint::new();
+        let status = status_with(None, None);
+        let bar = |pane: &PoolPane| {
+            compute_host_update(&UpdateCheck {
+                connected: true,
+                status: Some(&status),
+                pool_stands: pane.known(),
+                pool_carried: true,
+                pool_updates_here: true,
+                pool_update: pane.update(),
+                ..Default::default()
+            })
+            .map(|bar| bar.action)
+        };
+        let stands = |current| Ok(PoolStands { installed: true, current, speaks: true, ..Default::default() });
+        let update = Some(Some(UpdateAction::UpdateTokenManager { rest: false }));
+        let mut pane = PoolPane::default();
+        pane.answered(stands(false));
+        assert_eq!(bar(&pane), update);
+        pane.begin(1, "Updating…".into());
+        pane.answered(stands(false));
+        pane.stands = None;
+        assert_eq!(bar(&pane), Some(None), "its progress, the pool being asked again and again by Refresh");
+        pane.ended(Err("The disk is full.".into()));
+        assert_eq!(bar(&pane), update, "what stopped it");
+        pane.answered(Err("no answer".into()));
+        assert_eq!(bar(&pane), update, "what stopped it, the pool not answering since");
+        pane.begin(2, "Updating…".into());
+        pane.ended(Ok(()));
+        assert_eq!(bar(&pane), Some(None), "until the pool says how it stands");
+        pane.answered(Err("no answer".into()));
+        assert_eq!(bar(&pane), Some(Some(UpdateAction::OpenSetupWizard)));
+        pane.answered(stands(true));
+        assert_eq!(bar(&pane), None);
+        pane.answered(stands(false));
+        assert_eq!(bar(&pane), update, "an older one put back later stays hidden");
     }
 
     #[test]

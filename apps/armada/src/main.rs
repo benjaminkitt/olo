@@ -757,7 +757,7 @@ enum Msg {
     Providers(ProvidersMsg),
     Accounts(Box<provider_accounts::Event>),
     PoolStood(String, Result<olo_pool_ui::remote::PoolStands, String>, crate::providers::Asked),
-    PoolInstalled(String, Result<(), String>),
+    PoolInstalled(String, u64, Result<(), String>),
     /// Install Skills answered for host and program: the programs as they now stand, or why not.
     SkillsInstalled(String, CliKind, Result<Vec<ProviderConfigInfo>, String>),
     Screens(crate::screens_tab::ScreensMsg),
@@ -8918,6 +8918,7 @@ impl ArmadaApp {
                 ServerPush::SlotsChanged => self.mark_slots_dirty(cx),
                 ServerPush::HostPiecesUpdated(hp) => {
                     let mut unchanged = false;
+                    self.pool_pane.daemon_told(self.status.as_ref().and_then(|st| st.host_pieces.as_ref()), &hp);
                     let previous = self
                         .status
                         .as_mut()
@@ -8928,6 +8929,7 @@ impl ArmadaApp {
                         })
                         .and_then(|pieces| pieces.screens_update);
                     self.screens_update_changed(previous.as_ref(), cx);
+                    self.tell_daemon_of_helper(cx);
                     if !unchanged {
                         cx.invalidate();
                     }
@@ -9346,7 +9348,7 @@ impl ArmadaApp {
             Msg::Providers(msg) => self.providers_message(msg, cx),
             Msg::Accounts(e) => self.account_event(*e, cx),
             Msg::PoolStood(host_id, stood, asked) => self.pool_stood(host_id, stood, asked, cx),
-            Msg::PoolInstalled(host_id, done) => self.pool_installed(host_id, done, cx),
+            Msg::PoolInstalled(host_id, number, done) => self.pool_installed(host_id, number, done, cx),
             Msg::SkillsInstalled(host_id, cli, done) => self.skills_installed(host_id, cli, done, cx),
             Msg::Screens(msg) => self.screens_message(msg, cx),
             Msg::Files(msg) => self.files_message(msg, cx),
@@ -9472,16 +9474,13 @@ impl ArmadaApp {
                         cx.invalidate();
                     }
                 }
-                crate::update_bar::UpdateAction::RetryHostSync => {
-                    if let Some(conn) = self.conn.clone() {
-                        cx.work(
-                            move || {
-                                let _ = conn.call(Request::HostSyncRetry);
-                            },
-                            |()| Msg::HostSyncRetried,
-                        );
+                crate::update_bar::UpdateAction::UpdateTokenManager { rest } => {
+                    self.update_pool(cx);
+                    if rest {
+                        self.retry_host_sync(cx);
                     }
                 }
+                crate::update_bar::UpdateAction::RetryHostSync => self.retry_host_sync(cx),
                 crate::update_bar::UpdateAction::OpenAboutOlo => {
                     if let Err(why) = crate::update_bar::open_software_update() {
                         self.say(why, true, cx);
@@ -9490,6 +9489,18 @@ impl ArmadaApp {
             },
             Msg::HostSyncRetried => {}
         }
+    }
+
+    /// The daemon asked to look at every piece of its host again, and to try again those it
+    /// updates by itself. What it finds comes as a push.
+    pub(crate) fn retry_host_sync(&self, cx: &mut Cx<Self>) {
+        let Some(conn) = self.conn.clone() else { return };
+        cx.work(
+            move || {
+                let _ = conn.call(Request::HostSyncRetry);
+            },
+            |()| Msg::HostSyncRetried,
+        );
     }
 }
 
@@ -14414,6 +14425,62 @@ mod tree_rows {
             }
             window.close();
         }
+    }
+
+    /// A Token Manager install runs until the pool put there has said how it stands: only then
+    /// is it done, or known to have changed nothing.
+    #[test]
+    fn a_token_manager_install_runs_until_the_pool_says_how_it_stands() {
+        use crate::update_bar::PoolUpdate;
+        use olo_pool_ui::remote::PoolStands;
+        let mut pane = PoolPane::default();
+        let told = |pane: &PoolPane| match pane.update() {
+            PoolUpdate::Failed(why) => format!("Failed: {why}"),
+            other => format!("{other:?}"),
+        };
+        let stands = |speaks| Ok(PoolStands { installed: true, current: speaks, speaks, ..Default::default() });
+        pane.answered(stands(true));
+        assert_eq!(told(&pane), "NotAsked");
+        pane.begin(1, "Updating…".into());
+        assert_eq!(told(&pane), "Running");
+        pane.ended(Err("The disk is full.".into()));
+        assert_eq!(told(&pane), "Failed: The disk is full.");
+        pane.answered(stands(true));
+        assert_eq!(told(&pane), "Failed: The disk is full.");
+        pane.ended(Ok(()));
+        assert_eq!(told(&pane), "Running", "ended, and not asked yet how it stands");
+        // (Its own window tells of it too, perhaps from before.)
+        pane.stands = Some(Err("no answer".into()));
+        assert_eq!(told(&pane), "Running");
+        pane.answered(Err("no answer".into()));
+        assert_eq!(told(&pane), "StillBehind");
+        pane.ended(Ok(()));
+        pane.answered(stands(true));
+        pane.stands = None;
+        assert_eq!(told(&pane), "Done", "asked again by Refresh, it isn't being updated");
+
+        // (The daemon's word on it is the newer one once it changes: an older pool put back
+        // later isn't hidden by what this app did before.)
+        let pieces = |release: &str| {
+            let pool = olo_armada_proto::HostPieceInfo { release: Some(release.into()), ..Default::default() };
+            olo_armada_proto::HostPiecesStatus { pool, ..Default::default() }
+        };
+        pane.daemon_told(Some(&pieces("v2026.12.10")), &pieces("v2026.12.10"));
+        assert_eq!(told(&pane), "Done", "the daemon told of another piece");
+        pane.daemon_told(Some(&pieces("v2026.12.10")), &pieces("v2026.12.07"));
+        assert_eq!(told(&pane), "NotAsked");
+        pane.begin(3, "Updating…".into());
+        pane.ended(Ok(()));
+        pane.daemon_told(Some(&pieces("v2026.12.10")), &pieces("v2026.12.07"));
+        assert_eq!(told(&pane), "Running");
+        pane.answered(stands(true));
+        assert_eq!(told(&pane), "NotAsked", "an answer from before hid what the daemon said since");
+        // (But one the install left behind is behind, whatever the daemon finds there.)
+        pane.begin(2, "Updating…".into());
+        pane.ended(Ok(()));
+        pane.answered(stands(false));
+        pane.daemon_told(Some(&pieces("v2026.12.07")), &pieces("v2026.12.08"));
+        assert_eq!(told(&pane), "StillBehind");
     }
 
     /// Install Skills is the host's it was asked of: a host changed while it is answered
@@ -23996,6 +24063,70 @@ mod heard_while_listed {
         }
         window.close();
         panic!("the new connection never asked for HostSyncRetry");
+    }
+
+    /// A Token Manager install goes on with another host in front, and is only its own host's:
+    /// that one says it still runs once back, and why it failed where it ended meanwhile.
+    /// (Fault: a host left and come back to offered Update again while the first one ran.)
+    #[test]
+    fn a_token_manager_install_goes_on_with_another_host_in_front() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("pool-install-left-test");
+        let (a, b) = (dir.join("a.sock"), dir.join("b.sock"));
+        let _a = host(&a, true, Vec::new(), Vec::new(), Vec::new());
+        let _b = host(&b, true, Vec::new(), Vec::new(), Vec::new());
+        for sock in [&a, &b] {
+            crate::transport::test_roads::shell_answers(sock, |_| (true, "none\n".into()));
+        }
+        let window = window_of(vec![local("box", &a), local("next", &b)]);
+        let to = |id: &'static str| {
+            ask(&window, move |app, cx| app.connect_host(id, cx));
+            let by = std::time::Instant::now() + WAIT;
+            while !ask(&window, move |app, _| !app.connecting && app.connected_host_id.as_deref() == Some(id)) {
+                assert!(std::time::Instant::now() < by, "{id} never came to the front");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            ask(&window, |app, _| (app.pool_pane.doing.clone(), app.pool_pane.failed.clone()))
+        };
+        assert_eq!(to("box"), (None, None));
+        ask(&window, |app, _| app.pool_pane.begin(7, "Updating…".into()));
+        // (One asked for over an earlier connection to the same host ends meanwhile.)
+        ask(&window, |app, cx| app.message(Msg::PoolInstalled("box".into(), 6, Err("The connection closed.".into())), cx));
+        assert_eq!(ask(&window, |app, _| (app.pool_pane.doing.is_some(), app.pool_pane.failed.clone())), (true, None), "an earlier install ended this one");
+        assert_eq!(to("next"), (None, None), "box's install is said of next");
+        assert_eq!(to("box"), (Some("Updating…".into()), None), "box forgot its install");
+        to("next");
+        ask(&window, |app, cx| app.message(Msg::PoolInstalled("box".into(), 7, Err("The disk is full.".into())), cx));
+        assert_eq!(ask(&window, |app, _| app.pool_pane.failed.clone()), None, "box's failure is said of next");
+        assert_eq!(to("box"), (None, Some("The disk is full.".into())), "box's install ended unsaid");
+        // (Tried again from Providers, the bar's update is still only for a pool that is behind:
+        // there is none here now, and none is put.)
+        ask(&window, |app, cx| {
+            app.pool_pane.if_behind = true;
+            app.providers_message(crate::providers::ProvidersMsg::Install, cx);
+        });
+        let by = std::time::Instant::now() + WAIT;
+        while ask(&window, |app, _| app.pool_pane.doing.is_some()) {
+            assert!(std::time::Instant::now() < by, "the update never ended");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(ask(&window, |app, _| app.pool_pane.failed.clone()), None, "a pool was put where there was none");
+        // (How it stands since is answered while another host is in front: asked again on return,
+        // even where its own window had told of it meanwhile.)
+        let stands = || Ok(olo_pool_ui::remote::PoolStands { installed: true, current: true, speaks: true, ..Default::default() });
+        ask(&window, move |app, _| {
+            app.pool_pane.ended(Ok(()));
+            (app.pool_pane.probe, app.pool_pane.stands) = (Some(u64::MAX), Some(stands()));
+        });
+        to("next");
+        ask(&window, move |app, cx| app.message(Msg::PoolStood("box".into(), stands(), crate::providers::Asked::Alone(u64::MAX)), cx));
+        to("box");
+        let by = std::time::Instant::now() + WAIT;
+        while ask(&window, |app, _| app.pool_pane.update() == crate::update_bar::PoolUpdate::Running) {
+            assert!(std::time::Instant::now() < by, "the bar says Updating… for ever");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        window.close();
     }
 
     #[test]
