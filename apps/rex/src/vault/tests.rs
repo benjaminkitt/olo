@@ -196,3 +196,23 @@ fn another_window_revoking_picker_access_stops_pending_links() {
     assert_eq!(result, Err(Failure::Vault(olo_secret_vault::Error::Conflict)));
     assert!(vault.snapshot().unwrap().items.is_empty());
 }
+
+impl Host {
+    pub(crate) fn offline_for_test() -> Self {
+        Self {
+            id: "studio".into(),
+            name: HostName::Named("Studio".into()),
+            sessions: Vec::new(),
+            state: Delivery::Offline,
+            pending: true,
+            expires: None,
+            protected: None,
+            paused: false,
+            recovering: false,
+            can_pause: true,
+            can_resume: false,
+            slots: Vec::new(),
+            tracked: true,
+        }
+    }
+}

@@ -277,3 +277,75 @@ fn access_distinguishes_session_end_and_history_records_requests_before_delivery
     });
     window.close();
 }
+
+#[test]
+fn host_sync_distinguishes_pending_changes_from_a_confirmed_pause() {
+    if !crate::ui::client_tests::isolated_in(std::thread::current().name().unwrap(), true, Some("en")) {
+        return;
+    }
+    let _lint = Lint::new();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
+    let mut host = vault::Host::offline_for_test();
+    let window = test_vault_with_status(&rt, Status { ready: true, hosts: vec![host.clone()], ..Default::default() });
+    settled(&window);
+    window.update(|desk, cx| {
+        let mut layout = desk.0.pane.read(cx).layout.clone();
+        layout.tools.push(Tool::Hosts);
+        layout.pages.push(Page::Hosts);
+        desk.0.configure(&layout, cx);
+        assert!(desk.0.command("vault-tool-Hosts", cx));
+    });
+    settled(&window);
+    window.update(|desk, cx| assert!(desk.0.command("vault-tool-SelectAll", cx)));
+
+    let check = |expected: &'static str, resume| {
+        settled(&window);
+        drawn(&window, move |cx| {
+            // Only the synthetic host is shown. Private rows deliberately
+            // omit their text from both agent trees and layout reviews.
+            assert!(agent::tree(cx).nodes.is_empty());
+            let nodes = cx.agent_nodes();
+            assert!(nodes.iter().any(|n| n.role == "Row" && n.selected == Some(true)));
+            let label = words::ellipsis(words::of("Resume Access…"));
+            let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_ref() == Some(&label)).expect("Resume Access");
+            assert_eq!(button.enabled, resume);
+            cx.update_main_view(|desk: &mut Desk, cx| {
+                let pane = desk.0.pane.read(cx);
+                assert_eq!(pane.rows.len(), 1);
+                assert_eq!(pane.rows[0].cells[1], expected);
+            })
+            .unwrap();
+        });
+    };
+    let deliver = |host: &vault::Host| {
+        let status = Arc::new(Status { ready: true, hosts: vec![host.clone()], ..Default::default() });
+        window.update(move |desk, cx| desk.0.pane.update(cx, |v, cx| v.message(Event::Changed(status), cx)));
+    };
+    check("Offline · Changes pending", false);
+    host.paused = true;
+    host.can_pause = false;
+    deliver(&host);
+    check("Pause pending · Offline", false);
+    host.state = Delivery::Sending;
+    deliver(&host);
+    check("Pause pending", false);
+    host.state = Delivery::Failed;
+    deliver(&host);
+    check("Pause pending · Sync failed", false);
+    host.state = Delivery::Synced;
+    host.pending = false;
+    host.can_resume = true;
+    deliver(&host);
+    check("Access paused", true);
+    host.recovering = true;
+    deliver(&host);
+    check("Paused after restore", true);
+    host.paused = false;
+    host.recovering = false;
+    host.can_resume = false;
+    host.can_pause = true;
+    host.protected = Some(false);
+    deliver(&host);
+    check("Synced · In memory", false);
+    window.close();
+}

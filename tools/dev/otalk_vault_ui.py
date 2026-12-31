@@ -154,6 +154,13 @@ class VaultUi:
 
     def confirm(self, title, accept, *, share=None):
         before = self.stamp()
+        if not accept and not share:
+            titles = {
+                "Pause Access?": "Zugriff aussetzen?",
+                "Resume Access?": "Zugriff fortsetzen?",
+                "Revoke Access?": "Zugriff widerrufen?",
+            }
+            self.switch_language(title, titles[title], self.vault)
         review = self.button(title, 145 if accept else 55, parent=share or self.vault)
         self.closed(review)
         if share:
