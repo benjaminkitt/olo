@@ -1525,10 +1525,14 @@ impl PdfView {
             self.current_page = i;
         }
         let near = Rect { x0: self.offset.x, y0: self.offset.y - self.view.height, x1: self.offset.x + self.view.width, y1: self.offset.y + 2.0 * self.view.height };
+        // The scroller still reports the old offset until layout. Keep
+        // the destination's image while it moves, including a pending
+        // resize when leaving Presentation.
+        let keep = self.goto.or_else(|| self.returning_page.map(|(page, _)| page));
         let far = Rect { x0: f32::MIN, y0: self.offset.y - 4.0 * self.view.height, x1: f32::MAX, y1: self.offset.y + 5.0 * self.view.height };
         let want = self.zoom * s;
         for (i, pr) in layout.iter().enumerate() {
-            if !pr.intersects(&far) {
+            if keep != Some(i) && !pr.intersects(&far) {
                 self.pages.remove(&i);
                 self.asked.remove(&i);
                 continue;
@@ -1860,12 +1864,13 @@ impl View for PdfView {
             self.offset = off;
         }
         let layout = self.layout();
-        if let Some(page) = self.goto.take()
+        if let Some(page) = self.goto
             && let Some(r) = layout.get(page)
         {
             self.scroll.set_offset_once_laid_out(cx, point(px(-self.offset.x), px(-(r.y0 - GAP).max(0.0))));
         }
         if let Some((top, bottom)) = self.reveal.take() {
+            self.goto = None;
             self.returning_page = None;
             let (y0, h) = (self.offset.y, self.view.height);
             let y = if top < y0 {
@@ -1878,7 +1883,9 @@ impl View for PdfView {
             self.scroll.set_offset_once_laid_out(cx, point(px(-self.offset.x), px(-y.max(0.0))));
         }
         let content = self.content_size(&layout);
-        if self.settle(cx.scale_factor()) {
+        let changed = self.settle(cx.scale_factor());
+        self.goto = None;
+        if changed {
             cx.emit(Changed);
         }
         self.sharpen_soon(cx);
@@ -2431,6 +2438,48 @@ mod tests {
             }
             window.close();
         }
+    }
+
+    #[test]
+    fn leaving_full_screen_reuses_the_rendered_page_while_the_scroll_moves() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (tx, worker) = std::sync::mpsc::channel();
+        // The third page fits the window at actual size. The first two
+        // put it well outside the original scroll position's cache.
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("PDF", 400.0, 300.0), move |cx| {
+            let mut v = PdfView::new(tx);
+            let page = |height| PageGeom { size: (400.0, height), transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] };
+            v.event(Event::Opened { geoms: vec![page(900.0), page(900.0), page(300.0)], model: Model::default(), editable: false, source: None }, cx);
+            v.set_zoom(1.0, None, cx);
+            v
+        });
+        olo_kit::lint::settle(&window);
+        window.update(|v, cx| {
+            v.set_show(true, cx);
+            v.go_to_page(2, cx);
+        });
+        olo_kit::lint::settle(&window);
+        let scale = worker
+            .try_iter()
+            .filter_map(|r| match r {
+                Request::Render { page: 2, scale } => Some(scale),
+                _ => None,
+            })
+            .last()
+            .expect("request for page three");
+        window.update(move |v, cx| {
+            let (w, h) = ((400.0 * scale).round() as u32, (300.0 * scale).round() as u32);
+            let pixels = image::RgbaImage::from_pixel(w, h, image::Rgba([44, 80, 140, 255]));
+            let image = Arc::new(olo_kit::RenderImage::new([image::Frame::new(pixels)]));
+            v.event(Event::Page { page: 2, scale, size: (w, h), tiles: vec![Tile { x: 0, y: 0, w, h, image }] }, cx);
+        });
+        olo_kit::lint::settle(&window);
+        window.update(|v, cx| v.set_show(false, cx));
+        olo_kit::lint::settle(&window);
+        let center = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Page" && !n.offscreen && n.y <= 150.0 && n.y + n.height > 150.0).unwrap();
+        assert_eq!(center.name.as_deref(), Some("Page 3"));
+        assert!(!worker.try_iter().any(|r| matches!(r, Request::Render { page: 2, .. })), "the worker had already supplied page three at this zoom");
+        window.close();
     }
 
     #[test]
