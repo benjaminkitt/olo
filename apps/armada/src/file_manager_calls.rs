@@ -214,7 +214,6 @@ pub(crate) fn details(scope: &Scope, path: &Path) -> Result<olo_folder_view::inf
     let from = link.item(&rex_of(&scope.host, path)?)?.path;
     let session = session_of(&link)?;
     let asked = session.ask(|id| Ask::Stat { id, path: from, details: true })?;
-    let when = |ms: Option<i64>| ms.and_then(|ms| u64::try_from(ms).ok()).map(|ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms));
     loop {
         match asked.next(None, None)? {
             Said::Info { item, details, .. } => {
@@ -224,10 +223,10 @@ pub(crate) fn details(scope: &Scope, path: &Path) -> Result<olo_folder_view::inf
                     (user, group) => user.or(group),
                 };
                 return Ok(olo_folder_view::info::Details {
-                    created: when(d.created_ms),
+                    created: file_time(d.created_ms),
                     owner,
                     items: d.items.map(|n| (n, d.more)),
-                    trashed: d.trashed_from.map(|from| (from, when(d.deleted_ms))),
+                    trashed: d.trashed_from.map(|from| (from, file_time(d.deleted_ms))),
                     link: item.and_then(|i| i.link),
                 });
             }

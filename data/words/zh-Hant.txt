@@ -31873,6 +31873,27 @@ Event
 New Event
 新增行程
 
+It ends before it starts.
+行程的結束時間早於開始時間。
+
+It stops repeating before it starts.
+重複的結束日期早於行程開始日期。
+
+Start Day
+開始日期
+
+Start Time
+開始時間
+
+End Day
+結束日期
+
+End Time
+結束時間
+
+Repeats Until
+重複截止日期
+
 Change
 更改
 
@@ -55164,3 +55185,9 @@ Tab completes a name. ↑↓ choose one.
 
 Enter a host name after “rex://”.
 在「rex://」後輸入主機名稱。
+
+Tracker couldn’t verify that “{}” is the same item.
+Tracker 無法確認「{}」是否仍是原來的項目。
+
+A different item now has the name “{}”.
+「{}」現在是另一個項目的名稱。

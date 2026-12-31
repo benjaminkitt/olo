@@ -28,6 +28,11 @@ const INFO_ICON: f32 = 64.0;
 /// Width of the right-aligned key column.
 const INFO_KEY_WIDTH: f32 = 84.0;
 
+/// The value next to a date label in the column preview or Get Info.
+pub(crate) fn date_value(when: Option<SystemTime>) -> String {
+    if when.is_some() { fs::format_time(when) } else { "—".to_owned() }
+}
+
 /// Height of a Get Info window's content for `rows` rows.
 fn info_height(rows: usize) -> f32 {
     2.0 * m::WINDOW_INSET + INFO_ICON + 2.0 * m::SPACING + 2.0 + rows as f32 * (m::LABEL_ROW + m::TIGHT) - m::TIGHT
@@ -159,13 +164,13 @@ impl InfoWin {
             Some((from, when)) => {
                 rows.push(("Where:", olo_kit::words::tr("Trash").to_string()));
                 rows.push(("Came from:", from.rsplit_once('/').map_or(from.as_str(), |(folder, _)| folder).to_owned()));
-                rows.push(("Deleted:", fs::format_time(*when)));
+                rows.push(("Deleted:", date_value(*when)));
             }
             None => rows.push(("Where:", fs::parent_of(&e.path).and_then(|p| fs::rex_path(&p)).map_or_else(none, |r| r.path))),
         }
-        let created = details.and_then(|d| d.created).map_or_else(none, |c| fs::format_time(Some(c)));
+        let created = date_value(details.and_then(|d| d.created));
         let owner = details.and_then(|d| d.owner.clone()).unwrap_or_else(none);
-        rows.extend([("Created:", created), ("Modified:", fs::format_time(e.modified)), ("Owner:", owner), ("Permissions:", fs::permissions_string(e.mode, e.is_dir))]);
+        rows.extend([("Created:", created), ("Modified:", date_value(e.modified)), ("Owner:", owner), ("Permissions:", fs::permissions_string(e.mode, e.is_dir))]);
         if e.is_link {
             rows.push(("Link to:", details.and_then(|d| d.link.clone()).or_else(|| e.leads_out.clone()).unwrap_or_else(none)));
         }
@@ -203,12 +208,12 @@ impl InfoWin {
             Some((from, when)) => {
                 rows.push(("Where:", olo_kit::words::tr("Trash").to_string()));
                 rows.push(("Came from:", fs::parent_of(from).map(|p| fs::display_path(&p)).unwrap_or_default()));
-                rows.push(("Deleted:", fs::format_time(*when)));
+                rows.push(("Deleted:", date_value(*when)));
             }
             None => rows.push(("Where:", location)),
         }
-        rows.extend([("Created:", fs::format_time(e.shown.created)), ("Modified:", fs::format_time(e.modified)), ("Permissions:", fs::permissions_string(e.mode, e.is_dir))]);
-        if let Some(t) = &e.shown.link {
+        rows.extend([("Created:", date_value(e.shown.created)), ("Modified:", date_value(e.modified)), ("Permissions:", fs::permissions_string(e.mode, e.is_dir))]);
+        if let Some(t) = e.shown.link() {
             rows.push(("Link to:", t.display().to_string()));
         }
         rows
@@ -411,6 +416,41 @@ mod tests {
                 }
             }
             window.close();
+        });
+    }
+
+    #[test]
+    fn get_info_marks_missing_dates_without_hiding_the_known_one() {
+        crate::test_language::in_language("en", || {
+            let scratch = crate::test_dir::new("info-dates-");
+            let path = scratch.path().join("Notes.txt");
+            std::fs::write(&path, "Notes").unwrap();
+            let mut lint = olo_kit::lint::Lint::new();
+            for hosted in [false, true] {
+                let mut entry = fs::entry(&path).unwrap();
+                let stamp = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_798_672_500));
+                entry.shown.created = None;
+                entry.modified = if hosted { None } else { stamp };
+                let tree = lint.tree_after(
+                    &olo_kit::WindowOptions::new("Info", 420., 380.),
+                    move |cx| {
+                        let win = InfoWin::new(1, entry.clone(), cx);
+                        if hosted { win.on_host("Studio".into()) } else { win }
+                    },
+                    move |win, cx| {
+                        if hosted {
+                            win.message(InfoMsg::Details(Details { created: stamp, trashed: Some(("/Work/Notes.txt".into(), None)), ..Default::default() }), cx);
+                        } else {
+                            win.message(InfoMsg::Trashed(PathBuf::from("/Work/Notes.txt"), None), cx);
+                        }
+                    },
+                );
+                let date = fs::format_time(stamp);
+                let (created, modified) = if hosted { (date.as_str(), "—") } else { ("—", date.as_str()) };
+                for label in [format!("Created: {created}"), format!("Modified: {modified}"), "Deleted: —".to_owned()] {
+                    assert!(tree.iter().any(|n| n.name.as_deref() == Some(label.as_str()) && n.width > 0.), "missing {label:?}, hosted={hosted}");
+                }
+            }
         });
     }
 }

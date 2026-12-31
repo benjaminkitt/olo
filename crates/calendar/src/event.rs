@@ -725,11 +725,21 @@ pub fn new_uid() -> String {
 /// if it has none): what servers and other programs go by to tell the
 /// newer of two.
 pub fn stamp(vevent: &mut Component, now: jiff::Timestamp) {
+    stamp_times(vevent, now, true);
+}
+
+/// Update the revision times of an existing component. Its creation
+/// date can be unknown, even when it has a previous revision.
+pub fn stamp_edit(component: &mut Component, now: jiff::Timestamp) {
+    stamp_times(component, now, false);
+}
+
+fn stamp_times(component: &mut Component, now: jiff::Timestamp, add_created: bool) {
     let text = format!("{}Z", civil_text(now.to_zoned(TimeZone::UTC).datetime(), false));
-    vevent.set(Line::new("DTSTAMP", text.clone()));
-    vevent.set(Line::new("LAST-MODIFIED", text.clone()));
-    if vevent.get("CREATED").is_none() {
-        vevent.set(Line::new("CREATED", text));
+    component.set(Line::new("DTSTAMP", text.clone()));
+    component.set(Line::new("LAST-MODIFIED", text.clone()));
+    if add_created && component.get("CREATED").is_none() {
+        component.set(Line::new("CREATED", text));
     }
 }
 

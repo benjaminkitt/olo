@@ -1394,6 +1394,17 @@ fn boxed_choice(row: &str) -> bool {
     said.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.len() <= 2 && n.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// A multiline draft can quote a prompt at the text column. Only the
+/// first prompt owns the field when both rules enclose the quotation.
+fn claude_quoting_field(lines: &[&str], mark: usize) -> Option<usize> {
+    if !lines[mark].starts_with("  ") {
+        return None;
+    }
+    let (top, bottom) = ruled_input_box_spans(lines).into_iter().last()?;
+    let field = top + 1;
+    (field < mark && mark < bottom && lines[field].starts_with('❯')).then_some(field)
+}
+
 /// Claude Code's own input field on `lines`: the row of its "❯", or of its older boxed
 /// field's "│ >". The field is the last "❯" line under a rule whose rows run down to the
 /// field's lower rule, with nothing under that rule but its footer: no other rule, no
@@ -1406,13 +1417,16 @@ fn claude_field_row(lines: &[&str]) -> Option<usize> {
         let t = l.trim();
         t.contains("────") && (t.starts_with('─') || t.ends_with('─'))
     };
-    if let Some(boxed) = lines.iter().rposition(|l| {
+    let boxed = lines.iter().rposition(|l| {
         let t = l.trim_start();
         t.starts_with("│ >") || t.starts_with("│ ❯")
-    }) {
-        return Some(boxed);
-    }
-    let mark = lines.iter().rposition(|l| l.trim_start().starts_with('❯'))?;
+    });
+    let mark = boxed.or_else(|| lines.iter().rposition(|l| l.trim_start().starts_with('❯')))?;
+    let mark = match claude_quoting_field(lines, mark) {
+        Some(field) => field,
+        None if boxed.is_some() => return Some(mark),
+        None => mark,
+    };
     let ruled_above = lines[..mark].iter().rev().find(|l| !l.trim().is_empty()).is_some_and(|l| rule(l));
     let lower = mark + 1 + lines[mark + 1..].iter().position(|l| rule(l))?;
     let footer_only = lines[lower + 1..].iter().all(|l| !rule(l) && !l.trim_start().starts_with('❯'));
@@ -2425,7 +2439,7 @@ pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
         return None;
     }
     let lines = foreground_rows(agent, screen);
-    if let Some((trust, menu)) = folder_trust_choices(&lines) {
+    if let Some((trust, menu)) = folder_trust_choices(&lines, true) {
         if menu.drawing {
             return Some(Countdown::DrawingChoice(trust.selected_index));
         }
@@ -2784,7 +2798,7 @@ fn feedback_draft_rows(lines: &[&str]) -> Option<(usize, String)> {
         let t = l.trim_start();
         t.starts_with('❯') || t.starts_with("│ >") || t.starts_with("│ ❯")
     })?;
-    feedback_keys_above(lines, mark)
+    feedback_keys_above(lines, mark).or_else(|| feedback_keys_above(lines, claude_quoting_field(lines, mark)?))
 }
 
 /// Claude Code can briefly show only the keys while it redraws the
@@ -3479,7 +3493,7 @@ pub fn parse_folder_trust_for(agent: Agent, screen: &str) -> Option<FolderTrustP
 }
 
 fn parse_folder_trust_rows(lines: &[&str]) -> Option<FolderTrustPrompt> {
-    folder_trust_choices(lines).map(|(trust, _)| trust)
+    folder_trust_choices(lines, false).map(|(trust, _)| trust)
 }
 
 // A bare "3." under "2. No" is a choice waiting for its label. Numbers
@@ -3507,7 +3521,24 @@ struct TrustMenu {
     inserted: Vec<(usize, String)>,
 }
 
-fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, TrustMenu)> {
+/// Join only rows aligned with the text of this answer. A footer can
+/// have the same indent. Leave it and the next number for the caller.
+fn trust_answer(line: &str, label: &str, following: &[&str]) -> (String, usize) {
+    let column = line.trim_end().chars().count() - label.chars().count();
+    let mut answer = label.to_owned();
+    let mut used = 0;
+    for continuation in following {
+        if continuation.trim().is_empty() || indent_of(continuation) != column || trust_footer(continuation) {
+            break;
+        }
+        answer.push(' ');
+        answer.push_str(continuation.trim());
+        used += 1;
+    }
+    (answer, used)
+}
+
+fn folder_trust_choices(lines: &[&str], countdown: bool) -> Option<(FolderTrustPrompt, TrustMenu)> {
     let input_spans = ruled_input_box_spans(lines);
     let in_draft_box = |i: usize, trimmed: &str| trimmed.starts_with("│ >") || trimmed.starts_with("│ ❯") || line_in_spans(i, &input_spans);
 
@@ -3734,15 +3765,7 @@ fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, TrustMenu)
                 menu.drawing = true;
                 break;
             }
-            let column = line.trim_end().chars().count() - label.chars().count();
-            let mut answer = label.to_owned();
-            for continuation in &lines[i + 1..right] {
-                if continuation.trim().is_empty() || indent_of(continuation) != column || trust_footer(continuation) {
-                    break;
-                }
-                answer.push(' ');
-                answer.push_str(continuation.trim());
-            }
+            let (answer, _) = trust_answer(line, label, &lines[i + 1..right]);
             menu.inserted.push((slot, answer));
             last = line;
         }
@@ -3764,14 +3787,25 @@ fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, TrustMenu)
     // A new answer can have wording outside the known trust phrases.
     // Keep it for comparing the list without treating it as a trust choice.
     let mut last = lines[last_choice_idx];
-    for line in lines[last_choice_idx + 1..].iter().filter(|line| !line.trim().is_empty()) {
-        match next_choice_label(last, line) {
-            Some("") => {
-                menu.drawing = true;
-                break;
-            }
-            Some(label) => trust.choices.push(label.to_owned()),
-            None => break,
+    let mut i = last_choice_idx + 1;
+    while let Some(&line) = lines.get(i) {
+        i += 1;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some(label) = next_choice_label(last, line) else { break };
+        if label.is_empty() {
+            menu.drawing = true;
+            break;
+        }
+        // Only the countdown compares wrapped extra answers. Other
+        // readers keep the same selectable labels and indices.
+        if countdown {
+            let (answer, used) = trust_answer(line, label, &lines[i..]);
+            trust.choices.push(answer);
+            i += used;
+        } else {
+            trust.choices.push(label.to_owned());
         }
         last = line;
     }
@@ -6826,6 +6860,22 @@ mod tests {
     }
 
     #[test]
+    fn a_wrapped_last_answer_does_not_hide_another_choice() {
+        let pair = " Accessing workspace:\n /var/tmp/new\n Quick safety check: Is this a project you created or one you trust?\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n";
+        let read = |tail: &str| approvable_for(Agent::Claude, &format!("{pair}{tail}")).expect("the same marked Yes");
+        let wrapped = "   3. Ask me\n      later\n";
+        let first = read(wrapped);
+        assert_eq!(first, read("   3. Ask me later\n"));
+        let changed = read("   3. Ask me\n      tomorrow\n");
+        assert_eq!((first.request_key, first.down, first.selected), (changed.request_key, 0, 0));
+        assert_ne!(first.choices_key, changed.choices_key);
+        assert_ne!(first.key, changed.key);
+        assert!(matches!(countdown_reading(Agent::Claude, &format!("{pair}{wrapped}   4.\n")), Some(Countdown::DrawingChoice(0))));
+        assert_ne!(first.choices_key, read(&format!("{wrapped}   4. No, cancel\n")).choices_key);
+        assert_eq!(first, read(&format!("{wrapped}      Enter to confirm · Esc to cancel\n   4.\n")));
+    }
+
+    #[test]
     fn auto_approve_waits_for_the_last_numbered_choice() {
         let tool = "● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n";
         let trust = " Accessing workspace:\n /var/tmp/new\n Quick safety check: Is this a project you created or one you trust?\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n";
@@ -7167,6 +7217,21 @@ mod tests {
         let typed = format!("● Done.\n\n  1 to review · 2 to send · 0 to dismiss\n{rule}\n❯ a first line\n  a second\n  a third\n{rule}\n  ? for shortcuts\n");
         assert!(feedback_draft(Agent::Claude, &typed).is_some());
         assert!(feedback_draft(Agent::Claude, &typed.replace("a first line", "1. Review my notes")).is_some());
+        // A quoted prompt is part of the message. Only the offer above
+        // the field can own the keyboard.
+        let quoted = typed.replace("a second", "❯ No, exit");
+        assert_eq!(feedback_draft(Agent::Claude, &quoted), feedback_draft(Agent::Claude, &boxed));
+        assert!(approvable_for(Agent::Claude, &format!("● Bash(ls)\n{asked}{quoted}")).is_none());
+        let ordinary = quoted.replace("1 to review · 2 to send · 0 to dismiss", "0 warnings");
+        assert!(feedback_draft(Agent::Claude, &ordinary).is_none());
+        // A quoted mark cannot give an earlier menu the keyboard back.
+        let behind = format!("● Bash(ls)\n{asked}{ordinary}");
+        assert!(parse_approval(Agent::Claude, &behind).is_none());
+        assert!(approvable_for(Agent::Claude, &behind).is_none());
+        assert_eq!(field_text(Agent::Claude, &behind).as_deref(), Some("a first line\n❯ No, exit\na third"));
+        assert!(approvable_for(Agent::Claude, &format!("{ordinary}{asked}")).is_some());
+        assert!(feedback_draft(Agent::Claude, &format!("{quoted}{ordinary}")).is_none());
+        assert!(feedback_draft(Agent::Claude, &quoted.replace("❯ a first line", "An example")).is_none());
         let tall = typed.replace("  a third\n", &"  more text\n".repeat(50));
         assert!(!at_prompt(Agent::Claude, &tall));
         let wrapped = boxed.replace(" · 2 to send", " ·\n  2 to send");

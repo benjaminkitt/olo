@@ -56,6 +56,11 @@ pub fn open(target: &Target) -> io::Result<()> {
     open::open_activated(target, token)
 }
 
+/// Like `open`, but keep track of scope requests for a command about to exit.
+pub fn open_for_command(target: &Target, scopes: &mut olo_xdg::scope::Pending) -> io::Result<()> {
+    open::open_activated_in(target, token, Some(scopes))
+}
+
 pub fn open_with(handler: &Handler, paths: &[PathBuf]) -> io::Result<()> {
     open::open_with_activated(handler, paths, token)
 }

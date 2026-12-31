@@ -41,12 +41,16 @@ unsafe extern "C" {
 
 /// `secs` since the epoch, local.
 pub fn local(secs: i64) -> Local {
+    checked_local(secs).unwrap_or_default()
+}
+
+fn checked_local(secs: i64) -> Option<Local> {
     let mut c = CTm { tm_sec: 0, tm_min: 0, tm_hour: 0, tm_mday: 1, tm_mon: 0, tm_year: 70, tm_wday: 4, tm_yday: 0, tm_isdst: 0, tm_gmtoff: 0, tm_zone: std::ptr::null() };
     // SAFETY: both pointers valid for the call; localtime_r is reentrant.
     if unsafe { localtime_r(&secs, &mut c) }.is_null() {
-        return Local::default();
+        return None;
     }
-    Local { year: c.tm_year + 1900, month: c.tm_mon, day: c.tm_mday, weekday: c.tm_wday, hour: c.tm_hour, minute: c.tm_min, second: c.tm_sec }
+    Some(Local { year: c.tm_year.checked_add(1900)?, month: c.tm_mon, day: c.tm_mday, weekday: c.tm_wday, hour: c.tm_hour, minute: c.tm_min, second: c.tm_sec })
 }
 
 /// Now, local.
@@ -226,9 +230,14 @@ pub fn compact_time(hour: u32, minute: u32, h24: bool) -> String {
 
 /// A local date with year, hour and minutes for a saved file or record.
 pub fn full(unix: i64, h24: bool) -> String {
-    let t = local(unix);
+    let Some((date, time)) = full_parts(unix, h24) else { return "—".to_owned() };
+    with_time(&date, &time)
+}
+
+pub(crate) fn full_parts(unix: i64, h24: bool) -> Option<(String, String)> {
+    let t = checked_local(unix)?;
     let date = written_date(t.year, (t.month + 1) as u8, t.day as u8, true, true);
-    with_time(&date, &time(t.hour as u32, t.minute as u32, None, h24))
+    Some((date, time(t.hour as u32, t.minute as u32, None, h24)))
 }
 
 /// A tick on an hourly chart. Keep the minutes for a half-hour slot
@@ -440,6 +449,17 @@ mod tests {
             let named = region(all, clock, lang);
             assert_eq!((DateOrder::of(named), week_start_of(named)), (order, first));
         }
+    }
+
+    #[test]
+    fn unrepresentable_file_dates_have_no_calendar_label() {
+        crate::test_language::in_language("en", || {
+            // January 1 of the first year above i32::MAX still fits in
+            // libc's count of years since 1900.
+            for secs in [67_767_976_233_532_800, i64::MAX] {
+                assert_eq!(full(secs, false), "—");
+            }
+        });
     }
 
     #[test]

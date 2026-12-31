@@ -408,9 +408,9 @@ impl TabStrip {
         if self.menu_owner == Some(index) { style::c(theme::palette().keyboard_navigation) } else { usual }
     }
 
-    /// The colours of what the tabs show (Terminal's ground and text):
-    /// the chosen tab is a folder tab of them, open onto it. (Else a
-    /// document's.)
+    /// The chosen tab uses the content's fill and text color. If the
+    /// title or Close is hard to see on that fill, the strip lightens
+    /// or darkens it. The default is the document palette.
     pub fn content(mut self, fill: Hsla, ink: Hsla) -> Self {
         self.content = Some((fill, ink));
         self
@@ -986,6 +986,7 @@ fn tree_mark(g: &mut Painter, r: Bounds<Pixels>, hovered: bool, pressed: bool, c
     } else {
         lerp(ink, back, 0.3)
     };
+    let color = tab_ink(color, fill_under, 3.0);
 
     // Pixel-exact 8×8 pt flush-left hierarchy glyph (├ over └, zero leftward overhang,
     // identical physical stroke width across 1×, 1.5×, and 2×).
@@ -1029,6 +1030,7 @@ fn tab_face(
     let badge = tab.badge.clone().filter(|_| icon);
     if pointed || selected && badge.is_none() {
         let color = if on_close { style::c(theme::palette().failure) } else { lerp(ink, back, 0.3) };
+        let color = if selected { tab_ink(color, back, 3.0) } else { color };
         style::close_mark(g, close.center(), CROSS, color);
     }
     let mut end = close.left() - px(m::TIGHT);
@@ -1119,13 +1121,33 @@ fn contrast(a: Hsla, b: Hsla) -> f32 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
+fn opaque(color: Hsla) -> olo_theme::Rgba {
+    let c = Rgba::from(color);
+    let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+    [byte(c.r), byte(c.g), byte(c.b), 255]
+}
+
+// A terminal can change its background alone. Check the colors that
+// reach the screen, including a mark's dimming or hover color.
+fn tab_ink(ink: Hsla, fill: Hsla, minimum: f32) -> Hsla {
+    if ink.a != 1.0 || fill.a != 1.0 {
+        return ink;
+    }
+    let original = opaque(ink);
+    let background = opaque(fill);
+    if olo_theme::contrast(original, background) >= minimum {
+        return ink;
+    }
+    // Night Light at 3,600 K takes about a sixth of the contrast out
+    // of light text on dark blue. Aim 20% higher for replacements only.
+    style::c(olo_theme::readable(original, background, minimum * 1.2))
+}
+
 /// A label's name (bold capitals) on its colour: the look's ink for it
 /// (`Palette::label_ink`: white by day, near-black at night, where it
 /// reads).
 fn label_ink(fill: Hsla) -> Hsla {
-    let c = Rgba::from(fill);
-    let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
-    style::c(theme::palette().label_ink([byte(c.r), byte(c.g), byte(c.b), 255]))
+    style::c(theme::palette().label_ink(opaque(fill)))
 }
 
 /// A group's colour as text on `back`: itself if it reads (4:1), else
@@ -1572,8 +1594,13 @@ impl TabStrip {
     /// colours, or with [`TabStrip::tint_chosen`] and a group, those
     /// mixed with its colour (the ink kept where it reads on that, else
     /// moved toward white or black until it does).
-    fn chosen_folder(&self, f: Folder, i: usize) -> Folder {
-        let Some(color) = self.tint_of(i) else { return f };
+    fn chosen_folder(&self, mut f: Folder, i: usize) -> Folder {
+        let Some(color) = self.tint_of(i) else {
+            if self.content.is_some() {
+                f.front_ink = tab_ink(f.front_ink, f.front, 4.5);
+            }
+            return f;
+        };
         // (More of a pale colour on a light ground, yellow's on white,
         // until it stands off the ground.)
         let base = if luminance(f.front) < 0.2 { TINT_DARK } else { TINT_LIGHT };
@@ -1582,7 +1609,7 @@ impl TabStrip {
         // until it does.)
         let toward = if contrast(fill, white()) >= contrast(fill, black()) { white() } else { black() };
         let ink = (0..=10).map(|k| lerp(f.front_ink, toward, k as f32 * 0.1)).find(|c| contrast(*c, fill) >= 4.5).unwrap_or(toward);
-        Folder::of(Some((fill, ink)))
+        Folder::of(Some((fill, tab_ink(ink, fill, 4.5))))
     }
 }
 
@@ -1878,7 +1905,7 @@ fn paint_top(g: &mut Painter, s: &TabStrip, full: Bounds<Pixels>, l: &Layout, un
         let close = Bounds { origin: point(l.closes[i].left() + d, l.closes[i].top()), ..l.closes[i] };
         let tree = l.trees[i].map(|tr| (Bounds { origin: point(tr.left() + d, tr.top()), ..tr }, false, false));
         folder(g, r, f.front, f.front_light, f.front_shadow, f.outline, sh);
-        tab_face(g, &s.tabs[i], s.extra_icons.get(i), true, (false, false), (r.left() + px(sh.pad), l.cy, close, tree), icons(r), f.front_ink, f.front);
+        tab_face(g, &s.tabs[i], s.extra_icons.get(i), true, (false, false), (r.left() + px(sh.pad), l.cy, close, tree), icons(r), tab_ink(f.front_ink, f.front, 4.5), f.front);
     }
 }
 
@@ -1978,7 +2005,7 @@ fn paint_side(g: &mut Painter, s: &TabStrip, full: Bounds<Pixels>, l: &Layout, u
         let tree = l.trees[i].map(|tr| (Bounds { origin: point(tr.left(), tr.top() + d), ..tr }, false, false));
         let row = Bounds::from_corners(point(lx, r.top()), point(px(dev(g, rx) / sc), r.bottom()));
         side_folder(g, row, f.front, f.front_light, f.front_shadow, f.outline, false, sh);
-        tab_face(g, &s.tabs[i], s.extra_icons.get(i), true, (false, false), (lx + px(SIDE_FACE), mid(g, r), close, tree), icons(r), f.front_ink, f.front);
+        tab_face(g, &s.tabs[i], s.extra_icons.get(i), true, (false, false), (lx + px(SIDE_FACE), mid(g, r), close, tree), icons(r), tab_ink(f.front_ink, f.front, 4.5), f.front);
     }
 }
 

@@ -1265,8 +1265,10 @@ impl Desktop {
 
     fn end_rename(&mut self, commit: bool, cx: &mut Cx<Self>) {
         let Some(r) = self.editing.take() else { return };
-        if commit && !r.target_changed() {
-            let name = r.text(cx);
+        if commit
+            && !r.target_changed()
+            && let Some(name) = r.changed_text(cx)
+        {
             crate::Hub::rename(None, r.path, name, None, self.name_edit.clone());
         } else {
             self.name_edit = None;
@@ -1342,9 +1344,9 @@ impl Desktop {
             "new-folder" => {
                 let dir = desktop_dir();
                 let _ = std::fs::create_dir_all(&dir);
-                match fs::new_folder(&dir) {
-                    Ok(p) => {
-                        to_hub(ToHub::Done(olo_kit::words::tr("New Folder").into(), undo::Change::Made(vec![p.clone()])));
+                match fs::new_folder_recorded(&dir) {
+                    Ok((p, metadata)) => {
+                        to_hub(FolderAsk::Made(olo_kit::words::tr("New Folder").into(), vec![(p.clone(), metadata)]));
                         self.reload();
                         self.edit_name(&p, cx);
                     }
@@ -2610,6 +2612,45 @@ mod tests {
     }
 
     #[test]
+    fn undo_new_folder_leaves_a_replacement_on_the_desktop() {
+        desktop_test("undo_new_folder_leaves_a_replacement_on_the_desktop", &["Existing"], |window, heard| {
+            olo_kit::proxy().send(window.clone());
+            let create = || {
+                on_desktop(window, |d, cx| {
+                    d.command("new-folder", cx);
+                    d.end_rename(false, cx);
+                });
+            };
+            let undo = || {
+                on_desktop(window, |d, cx| d.command("undo", cx));
+                assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::JobFinished);
+            };
+            let path = desktop_dir().join("New Folder");
+            create();
+            assert!(path.is_dir());
+            undo();
+            assert!(!path.exists(), "the desktop's own folder can be undone");
+
+            create();
+            let saved = desktop_dir().join("Saved");
+            std::fs::rename(&path, &saved).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            std::fs::write(path.join("Notes"), "replacement").unwrap();
+            undo();
+            assert!(saved.is_dir());
+            assert_eq!(std::fs::read(path.join("Notes")).unwrap(), b"replacement");
+            let warnings = olo_kit::ask_windows_with(GUARD, |cx, found| {
+                if cx.update_main_view(|_: &mut olo_kit::widgets::Alert, _| ()).is_some() {
+                    let _ = found.send(());
+                    cx.request_close();
+                }
+            });
+            assert_eq!(warnings.len(), 1, "Tracker explains why it left the second folder alone");
+            assert!(crate::shared().undo.lock().unwrap_or_else(|e| e.into_inner()).iter().all(|(_, enabled)| !enabled));
+        });
+    }
+
+    #[test]
     fn a_new_folder_between_clicks_does_not_take_the_double_click() {
         desktop_test("a_new_folder_between_clicks_does_not_take_the_double_click", &["Photos"], |window, heard| {
             let change = new_folder("Albums");
@@ -2850,13 +2891,46 @@ mod tests {
     }
 
     #[test]
+    fn accepting_an_unchanged_desktop_name_keeps_a_newer_launcher_label() {
+        desktop_test("accepting_an_unchanged_desktop_name_keeps_a_newer_launcher_label", &["  First\nSecond  "], |window, heard| {
+            let entry = |label: &str| format!("[Desktop Entry]\nType=Application\nName={label}\nExec=/bin/true notes\n");
+            let apps = olo_xdg::user_data_home().unwrap().join("applications");
+            std::fs::create_dir_all(&apps).unwrap();
+            std::fs::write(apps.join("notes.desktop"), entry("Notes")).unwrap();
+            let launcher = desktop_dir().join("shortcut.desktop");
+            std::fs::write(&launcher, entry("Notes")).unwrap();
+            let item = fs::entry_on_worker(&launcher).unwrap();
+            let held = crate::hosted_tests::hold_disk();
+            olo_kit::proxy().send(window.clone());
+            on_desktop(window, move |d, cx| {
+                d.edit_name(&desktop_dir().join("  First\nSecond  "), cx);
+                assert_eq!(d.editing.as_ref().unwrap().field.read(cx).text(), "  First Second  ");
+                d.leave_name(cx);
+                assert!(!crate::HostedFolders::busy());
+                d.message(arrived(item), cx);
+                d.edit_name(&desktop_dir().join("shortcut.desktop"), cx);
+                assert_eq!(d.editing.as_ref().unwrap().text(cx), "Notes");
+            });
+            // Another program changed the label while the field was open.
+            std::fs::write(&launcher, entry("Updated")).unwrap();
+            on_desktop(window, |d, cx| d.end_rename(true, cx));
+            if crate::HostedFolders::busy() {
+                held.recv_timeout(GUARD).unwrap().send(()).unwrap();
+                assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::JobFinished);
+            }
+            assert_eq!(std::fs::read_to_string(launcher).unwrap(), entry("Updated"));
+            assert!(desktop_dir().join("  First\nSecond  ").is_dir());
+        });
+    }
+
+    #[test]
     fn a_refused_desktop_name_waits_for_a_change_or_return() {
         desktop_test("a_refused_desktop_name_waits_for_a_change_or_return", &["Draft", "Taken"], |window, heard| {
             let held = crate::hosted_tests::hold_disk();
             let submit = || {
                 on_desktop(window, |d, cx| {
                     d.edit_name(&desktop_dir().join("Draft"), cx);
-                    d.editing.as_ref().unwrap().field.update(cx, |f, cx| f.set_text("Taken", cx));
+                    d.editing.as_ref().unwrap().field.update(cx, |f, cx| f.set_text("  Taken  ", cx));
                     d.end_rename(true, cx);
                 });
             };
@@ -2868,7 +2942,7 @@ mod tests {
             submit();
             refused();
             on_desktop(window, |d, cx| {
-                assert_eq!(d.editing.as_ref().unwrap().text(cx), "Taken");
+                assert_eq!(d.editing.as_ref().unwrap().text(cx), "  Taken  ");
                 click(d, cx, point(px(640.), px(400.)), 1);
                 assert!(d.editing.is_none() && d.selected.is_empty());
                 // A second request would be held on the worker.

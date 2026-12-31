@@ -32225,6 +32225,27 @@ Afspraak
 New Event
 Nieuwe afspraak
 
+It ends before it starts.
+De afspraak eindigt voordat deze begint.
+
+It stops repeating before it starts.
+De herhaling eindigt voordat de afspraak begint.
+
+Start Day
+Begindatum
+
+Start Time
+Begintijd
+
+End Day
+Einddatum
+
+End Time
+Eindtijd
+
+Repeats Until
+Herhalen tot
+
 Change
 Wijzigen
 
@@ -55648,3 +55669,9 @@ Tab vult de naam aan. Kies met ↑↓.
 
 Enter a host name after “rex://”.
 Voer na ‘rex://’ een hostnaam in.
+
+Tracker couldn’t verify that “{}” is the same item.
+Tracker kon niet vaststellen of ‘{}’ nog hetzelfde item is.
+
+A different item now has the name “{}”.
+Een ander item heet nu ‘{}’.

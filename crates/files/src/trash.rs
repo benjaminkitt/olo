@@ -565,7 +565,69 @@ pub struct Receipt {
     linked: Option<Box<LinkedFile>>,
 }
 
+/// The exact item and record held for one move into or out of an
+/// Empty Trash stage. These descriptors never go into Undo history.
+pub struct ReceiptMove {
+    previous: Receipt,
+    item: (File, LinkedFile),
+    record: (File, LinkedFile),
+}
+
+impl ReceiptMove {
+    /// While one name moves, the other must still have its original stamp.
+    pub fn item_unchanged(&self) -> bool {
+        self.item.0.metadata().is_ok_and(|m| Identity::of(&m) == self.previous.item)
+    }
+
+    pub fn record_unchanged(&self) -> bool {
+        self.record.0.metadata().is_ok_and(|m| Identity::of(&m) == self.previous.record)
+    }
+
+    /// Only the move's change times and slot names may differ. Both
+    /// names must still identify the held files after publication.
+    pub fn arrived(self, at: &Path) -> Option<Receipt> {
+        let stamp = |(file, before): &(File, LinkedFile), previous: &Identity| {
+            let m = file.metadata().ok()?;
+            let current = Identity::of(&m);
+            (previous.dev == current.dev && previous.ino == current.ino && previous.created == current.created && LinkedFile::of(&m) == *before).then_some(current)
+        };
+        let item = stamp(&self.item, &self.previous.item)?;
+        let record = stamp(&self.record, &self.previous.record)?;
+        if !item.at(at, None).ok()? {
+            return None;
+        }
+        // Keep the record open while reading it. Release the item first
+        // so a move needs at most two extra descriptors.
+        drop(self.item);
+        let (origin, info) = trash_origin(at).ok()?;
+        if origin.as_os_str() != self.previous.origin.as_os_str() || !item.at(at, None).ok()? || !record.at(&info, None).ok()? {
+            return None;
+        }
+        Some(Receipt { at: at.to_owned(), info, item, record, ..self.previous })
+    }
+}
+
 impl Receipt {
+    /// A folder swap changes the parent path but leaves the two entries
+    /// alone. Check both stamps, including change time, before moving either.
+    pub fn hold_for_move(&self, at: &Path) -> Option<ReceiptMove> {
+        let hold = |path: &Path, expected: &Identity| {
+            let file = OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(path).ok()?;
+            let m = file.metadata().ok()?;
+            (Identity::of(&m) == *expected).then(|| (file, LinkedFile::of(&m)))
+        };
+        if at.file_name()? != self.at.file_name()? {
+            return None;
+        }
+        let item = hold(at, &self.item)?;
+        let info = at.parent()?.parent()?.join("info").join(self.info.file_name()?);
+        let record = hold(&info, &self.record)?;
+        if record.1.links != 1 || record.1.mode & libc::S_IFMT != libc::S_IFREG {
+            return None;
+        }
+        Some(ReceiptMove { previous: self.clone(), item, record })
+    }
+
     /// Claim only the pair we moved. A missing or replaced entry ends
     /// this Undo step. A busy lock or an I/O error can be tried again.
     pub fn claim(&self) -> io::Result<Option<Claim>> {
@@ -770,6 +832,12 @@ thread_local! {
 /// Finish the file privately on the destination volume. No failed
 /// writer ever unlinks the final name, which another file can take.
 pub(crate) fn save_new(dir: &Path, name: &OsStr, collision: Collision, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<PathBuf> {
+    save_new_recorded(dir, name, collision, write).map(|(path, _)| path)
+}
+
+/// Keep the metadata from the final check while the output file is still open.
+/// A later lookup by name could identify a replacement instead.
+pub(crate) fn save_new_recorded(dir: &Path, name: &OsStr, collision: Collision, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<(PathBuf, fs::Metadata)> {
     let name = check_name(name)?;
     let parent = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
     let destination = File::options().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY).open(parent)?;
@@ -804,10 +872,8 @@ pub(crate) fn save_new(dir: &Path, name: &OsStr, collision: Collision, write: im
             }
         };
         let saved = dir.join(leaf(&to));
-        if !owns_file(file, &saved) {
-            return Err(io::Error::other("the new file was moved or replaced"));
-        }
-        Ok(saved)
+        let metadata = owned_metadata(file, &saved).ok_or_else(|| io::Error::other("the new file was moved or replaced"))?;
+        Ok((saved, metadata))
     };
     let unnamed = File::options().write(true).custom_flags(libc::O_TMPFILE).mode(0o666).open(&base);
     #[cfg(test)]
@@ -823,17 +889,25 @@ fn held_path(file: &File) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()))
 }
 
+fn checked_metadata(file: &File, m: &fs::Metadata) -> Option<fs::Metadata> {
+    file.metadata().ok().filter(|ours| (ours.dev(), ours.ino()) == (m.dev(), m.ino()))
+}
+
 fn same_file(file: &File, m: &fs::Metadata) -> bool {
-    file.metadata().is_ok_and(|ours| (ours.dev(), ours.ino()) == (m.dev(), m.ino()))
+    checked_metadata(file, m).is_some()
+}
+
+fn owned_metadata(file: &File, path: &Path) -> Option<fs::Metadata> {
+    checked_metadata(file, &fs::symlink_metadata(path).ok()?)
 }
 
 fn owns_file(file: &File, path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|m| same_file(file, &m))
+    owned_metadata(file, path).is_some()
 }
 
 /// On a volume without unnamed files, keep the file in a directory
 /// only this user can open. Use the held folder for cleanup too.
-fn in_private_folder(base: &Path, finish: impl FnOnce(&mut File, &Path) -> io::Result<PathBuf>) -> io::Result<PathBuf> {
+fn in_private_folder<T>(base: &Path, finish: impl FnOnce(&mut File, &Path) -> io::Result<T>) -> io::Result<T> {
     use std::{
         os::unix::fs::DirBuilderExt as _,
         sync::atomic::{AtomicU64, Ordering},
@@ -878,6 +952,11 @@ fn in_private_folder(base: &Path, finish: impl FnOnce(&mut File, &Path) -> io::R
 /// Write the bytes to a new file, numbering its name if taken.
 pub fn write_new(dir: &Path, name: impl AsRef<OsStr>, bytes: &[u8]) -> io::Result<PathBuf> {
     save_new(dir, name.as_ref(), Collision::Number, |file| file.write_all(bytes))
+}
+
+/// Like [`write_new`], with the metadata of the file actually written for Undo.
+pub fn write_new_recorded(dir: &Path, name: impl AsRef<OsStr>, bytes: &[u8]) -> io::Result<(PathBuf, fs::Metadata)> {
+    save_new_recorded(dir, name.as_ref(), Collision::Number, |file| file.write_all(bytes))
 }
 
 /// A copy of the file `from` as a new file called `name` in `dir`, or the
@@ -1743,7 +1822,7 @@ mod tests {
     /// copy keeps its permissions. (BUG-16.)
     #[test]
     fn writers_of_one_name_at_once_each_keep_their_file() {
-        use std::os::unix::fs::PermissionsExt as _;
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
         let scratch = crate::test_dir::new("new-");
         let dir = scratch.path();
         let source = dir.join("source.bin");
@@ -1757,8 +1836,23 @@ mod tests {
                 .map(|w| {
                     let (into, source) = (&into, &source);
                     s.spawn(move || {
+                        // Exercise both publication paths while other writers take names.
+                        NAMED.set(w % 2 == 0);
                         (0..each)
-                            .map(|i| if i % 2 == 0 { write_new(into, "notes.txt", format!("{w}:{i}").as_bytes()).unwrap() } else { copy_new(source, into, "notes.txt").unwrap() })
+                            .map(|i| {
+                                if i % 2 == 1 {
+                                    return copy_new(source, into, "notes.txt").unwrap();
+                                }
+                                let bytes = format!("{w}:{i}");
+                                if i % 4 == 2 {
+                                    return write_new(into, "notes.txt", bytes.as_bytes()).unwrap();
+                                }
+                                let (path, saved) = write_new_recorded(into, "notes.txt", bytes.as_bytes()).unwrap();
+                                let found = fs::symlink_metadata(&path).unwrap();
+                                assert_eq!((saved.dev(), saved.ino()), (found.dev(), found.ino()), "Undo must identify this writer's numbered file");
+                                assert_eq!(fs::read(&path).unwrap(), bytes.as_bytes());
+                                path
+                            })
                             .collect::<Vec<_>>()
                     })
                 })

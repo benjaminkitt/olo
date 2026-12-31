@@ -59,17 +59,23 @@ pub fn copy_data(src: &File, dst: &File, len: u64, progress: &Progress, cancel: 
 /// ([`copy_data`]), its permission bits and its times. Stopped or failed
 /// part way, nothing is left at `to`.
 pub fn copy_file(from: &Path, to: &Path, md: &std::fs::Metadata, progress: &Progress, cancel: &AtomicBool) -> io::Result<()> {
+    copy_file_recorded(from, to, md, progress, cancel).map(drop)
+}
+
+/// The same copy, returning the metadata of the file that was published.
+/// Undo needs that file even if the name changes hands before the job ends.
+pub fn copy_file_recorded(from: &Path, to: &Path, md: &std::fs::Metadata, progress: &Progress, cancel: &AtomicBool) -> io::Result<std::fs::Metadata> {
     let src = File::open(from)?;
     let parent = to.parent().ok_or(io::ErrorKind::InvalidInput)?;
     let name = to.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-    crate::trash::save_new(parent, name, crate::trash::Collision::Refuse, |dst| {
+    let (_, published) = crate::trash::save_new_recorded(parent, name, crate::trash::Collision::Refuse, |dst| {
         copy_data(&src, dst, md.len(), progress, cancel)?;
         dst.set_permissions(md.permissions())?;
         let times = std::fs::FileTimes::new().set_modified(md.modified()?).set_accessed(md.accessed()?);
         let _ = dst.set_times(times);
         if cancel.load(Ordering::Acquire) { Err(cancelled()) } else { Ok(()) }
     })?;
-    Ok(())
+    Ok(published)
 }
 
 #[cfg(test)]

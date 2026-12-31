@@ -31873,6 +31873,27 @@ Event
 New Event
 새 일정
 
+It ends before it starts.
+일정 종료 시간이 시작 시간보다 빠릅니다.
+
+It stops repeating before it starts.
+반복 종료일이 일정 시작일보다 빠릅니다.
+
+Start Day
+시작일
+
+Start Time
+시작 시간
+
+End Day
+종료일
+
+End Time
+종료 시간
+
+Repeats Until
+반복 종료일
+
 Change
 변경
 
@@ -55164,3 +55185,9 @@ Tab으로 이름을 완성하고 ↑↓로 선택하세요.
 
 Enter a host name after “rex://”.
 “rex://” 뒤에 호스트 이름을 입력하세요.
+
+Tracker couldn’t verify that “{}” is the same item.
+Tracker에서 ‘{}’ 항목이 원래 항목과 같은지 확인하지 못했습니다.
+
+A different item now has the name “{}”.
+지금은 다른 항목의 이름이 ‘{}’입니다.

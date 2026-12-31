@@ -206,6 +206,84 @@ fn a_rex_reveal_keeps_the_source_through_the_listing_and_saves_the_normal_name()
 }
 
 #[test]
+fn a_rex_listing_and_stat_preserve_fractional_times_before_1970() {
+    use serde_json::json;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let Some(listener) = private_rex() else { return };
+    let _lint = lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Docs", 720., 480.), |cx| FolderWin::new(1, fs::RexPath::new("Build", "/docs").to_path_buf(), ViewMode::List, false, cx));
+    let earlier = json!({"name":"a.txt","mtime_secs":-1,"mtime_nanos":250_000_000});
+    let later = json!({"name":"z.txt","mtime_secs":-1,"mtime_nanos":750_000_000});
+    let coarse = json!({"name":"old.txt","mtime_secs":-60});
+    let invalid = json!({"name":"invalid.txt","mtime_secs":5,"mtime_nanos":1_000_000_000});
+    assert!(pending(&listener, 10000));
+    assert_eq!(answer(&listener, json!({"ok":true,"entries":[earlier, later, coarse, invalid]}))["op"], "list");
+    lint::until_drawn(&window, "the remote dates", |v, _| !v.loading);
+    let rows = lint::drawn(&window, |cx| cx.update_main_view(|view: &mut FolderWin, _| view.entries.iter().map(|e| (e.name.clone(), e.modified)).collect::<Vec<_>>()).unwrap());
+    window.close();
+    // The newer file sorts first even though its name sorts last.
+    let before = |ms| Some(UNIX_EPOCH - Duration::from_millis(ms));
+    assert_eq!(rows, [("z.txt".to_owned(), before(250)), ("a.txt".to_owned(), before(750)), ("old.txt".to_owned(), before(60_000)), ("invalid.txt".to_owned(), None)]);
+
+    let check_info = |entry, value: &str| {
+        let win = olo_kit::open_window(WindowOptions::new("Info", 420., 380.), move |cx| InfoWin::new(2, entry, cx));
+        let label = format!("{} {value}", olo_kit::words::tr("Modified:"));
+        // Get Info records the labels when its canvas draws. A new
+        // window can still be waiting for its first frame.
+        lint::settle(&win);
+        let nodes = lint::nodes(&win);
+        win.close();
+        assert!(
+            nodes.iter().any(|n| n.name.as_deref() == Some(label.as_str()) && n.width > 0.),
+            "missing {label:?} among {:?}",
+            nodes.iter().filter_map(|node| node.name.as_deref()).collect::<Vec<_>>()
+        );
+    };
+    let date = olo_kit_base::clock::full(-1, olo_kit_base::clock::twenty_four_hour());
+    let local = fs::home().join("Local.txt");
+    std::fs::File::create(&local).unwrap().set_modified(UNIX_EPOCH - Duration::from_millis(250)).unwrap();
+    check_info(fs::entry(&local).unwrap(), &date);
+
+    for (item, expected) in [(later, before(250)), (invalid, None), (json!({"name":"large.txt","mtime_secs":1,"mtime_nanos":4_294_967_297_u64}), None)] {
+        let path = fs::RexPath::new("Build", "/docs").join(item["name"].as_str().unwrap());
+        let read = std::thread::spawn(move || rex::stat(&path).unwrap());
+        assert!(pending(&listener, 10000));
+        assert_eq!(answer(&listener, json!({"ok":true,"exists":true,"entry":item}))["op"], "stat");
+        let found = read.join().unwrap();
+        let entry = found.entry.unwrap();
+        assert_eq!(entry.modified, expected);
+        assert_eq!(found.mtime_nanos, expected.map(|_| 750_000_000));
+        check_info(entry, if expected.is_some() { &date } else { "—" });
+    }
+}
+
+#[test]
+fn a_rex_move_requires_valid_timestamps_for_the_link_itself() {
+    use serde_json::json;
+
+    let Some(listener) = private_rex() else { return };
+    let _lint = lint::Lint::new();
+    for bad in [None, Some("ctime_nanos"), Some("lstat_mtime_nanos"), Some("lstat_ctime_nanos")] {
+        let mut entry = json!({
+            "name":"link", "is_link":true, "ctime_secs":8, "ctime_nanos":1,
+            "lstat_dev":5, "lstat_ino":9, "lstat_size":12,
+            "lstat_mtime_secs":-1, "lstat_mtime_nanos":1, "lstat_ctime_secs":7, "lstat_ctime_nanos":1
+        });
+        if let Some(field) = bad {
+            // Narrowing this to u32 would make it look like the valid 1 ns.
+            entry[field] = 4_294_967_297_u64.into();
+        }
+        let read = std::thread::spawn(|| rex::stat(&fs::RexPath::new("Build", "/docs/link")).unwrap());
+        assert!(pending(&listener, 10000));
+        assert_eq!(answer(&listener, json!({"ok":true, "exists":true, "endpoint_id":"work", "entry":entry}))["op"], "stat");
+        let found = read.join().unwrap();
+        assert_eq!(found.ctime_nanos, (bad != Some("ctime_nanos")).then_some(1));
+        assert_eq!(rex::RemoveExpect::from_stat(&found).is_ok(), matches!(bad, None | Some("ctime_nanos")), "{bad:?}");
+    }
+}
+
+#[test]
 fn a_rex_listing_keeps_the_real_replacement_character_and_counts_unreadable_names() {
     use serde_json::json;
     let Some(listener) = private_rex() else { return };
@@ -225,18 +303,66 @@ fn a_rex_listing_keeps_the_real_replacement_character_and_counts_unreadable_name
                 assert!(old && check["op"] == "stat", "{check}");
                 assert_eq!(check["path"], "/docs/note\u{fffd}.txt");
             }
-            if let Some(rows) =
-                lint::drawn(&window, |cx| cx.update_main_view(|view: &mut FolderWin, _| (!view.loading).then(|| view.entries.iter().map(|e| (e.name.clone(), e.size)).collect::<Vec<_>>())).unwrap())
-            {
+            if let Some(rows) = lint::drawn(&window, |cx| {
+                cx.update_main_view(|view: &mut FolderWin, _| (!view.loading).then(|| view.entries.iter().map(|e| (e.name.clone(), e.size, e.ident)).collect::<Vec<_>>())).unwrap()
+            }) {
                 break rows;
             }
             assert!(std::time::Instant::now() < until, "waiting for the remote folder");
         };
         rows.sort();
-        assert_eq!(rows, [("note\u{fffd}.txt".to_owned(), 13), ("plain.txt".to_owned(), 4)]);
+        assert_eq!(rows, [("note\u{fffd}.txt".to_owned(), 13, Some((1, 10))), ("plain.txt".to_owned(), 4, None)]);
         assert!(lint::nodes(&window).iter().any(|node| node.name.as_ref().is_some_and(|s| s.contains("1 file couldn’t be read."))));
         window.close();
     }
+}
+
+#[test]
+fn a_rex_rename_preserves_confirmed_refusals_but_never_retries_an_uncertain_outcome() {
+    use rex::NameError::{Refused, Unconfirmed};
+    use serde_json::json;
+    let Some(listener) = private_rex() else { return };
+    let rename = |reply| {
+        let result = std::thread::spawn(|| rex::edit_name(Path::new("rex://Build/docs/Report%20A"), "Report B"));
+        assert!(pending(&listener, 10000), "checking the source");
+        let stat = answer(&listener, json!({"ok":true,"host":"Build","resolved":"/docs/Report A","exists":true,"entry":{"name":"Report A"}}));
+        assert_eq!(stat, json!({"op":"stat","host":"Build","path":"/docs/Report A"}));
+        assert!(pending(&listener, 10000), "waiting for the rename");
+        let request = answer(&listener, reply);
+        assert_eq!(request, json!({"op":"rename","host":"Build","from":"/docs/Report A","to":"/docs/Report B","unique":false}));
+        result.join().unwrap()
+    };
+    let clash = "a file with that name already exists";
+    assert!(matches!(rename(json!({"ok":false,"error":clash})), Err(Refused("That name is already in the destination folder."))));
+    for refusal in [
+        "the file system can’t move the file without risking an overwrite",
+        "atomic no-replace rename is not supported on this filesystem",
+        "atomic no-replace rename is not supported for directories on this filesystem",
+    ] {
+        assert!(matches!(rename(json!({"ok":false,"error":refusal})), Err(Refused("Renaming on this drive could replace another file."))));
+    }
+    let partial = "destination published at /docs/Report B, but removing source failed: Permission denied (os error 13)";
+    for why in [partial, "Invalid argument (os error 22)", "Operation not supported (os error 95)"] {
+        assert!(matches!(rename(json!({"ok":false,"error":why})), Err(Unconfirmed(detail)) if detail == why));
+    }
+    for reply in [
+        json!({"error":clash}),
+        json!({"ok":false,"cancelled":true,"error":clash}),
+        json!({"ok":false,"host":"build","error":clash}),
+        json!({"ok":true}),
+        json!({"ok":true,"host":"Build","path":"/docs/Another"}),
+    ] {
+        assert!(matches!(rename(reply), Err(Unconfirmed(_))));
+    }
+    // A legacy host without identity fields can still rename a file.
+    let (moved, change) = rename(json!({"ok":true,"host":"Build","path":"/docs/Report B"})).unwrap();
+    assert_eq!(moved, Path::new("rex://Build/docs/Report%20B"));
+    let (kind, sources, targets) = change.inverse().unwrap();
+    let (send, done) = std::sync::mpsc::channel();
+    let _job = ops::start(1, kind, sources, None, targets, move |o| send.send(o).unwrap());
+    let refused = done.recv_timeout(Duration::from_secs(10)).expect("an unverified inverse must not contact the host");
+    assert!(refused.error.is_some() && refused.stale_source && refused.moved.is_empty());
+    assert!(!pending(&listener, 0));
 }
 
 #[test]
@@ -791,4 +917,224 @@ fn a_hosted_folder_has_tracker_menus_and_keeps_paths_out_of_script_events() {
     let events = lint::drawn(&window, |cx| cx.update_main_view(|h: &mut Host, _| h.changes.clone()).unwrap());
     assert!(events.iter().all(|s| matches!(s.as_str(), "navigated" | "mini" | "list" | "navigator-off" | "navigator-on")));
     window.close();
+}
+
+#[test]
+fn a_rex_rename_undo_allows_edits_but_leaves_a_reused_file_number_alone() {
+    use serde_json::{Value, json};
+    let Some(listener) = private_rex() else { return };
+    let stat = |name: &str, changed: u32, born: u32| {
+        json!({"ok":true,"host":"Build","endpoint_id":"private","resolved":format!("/docs/{name}"),"exists":true,
+            "entry":{"name":name,"lstat_dev":8,"lstat_ino":41,"lstat_ctime_secs":10,"lstat_ctime_nanos":changed,
+                "lstat_btime_secs":-1,"lstat_btime_nanos":born}})
+    };
+    let respond = |expected: Value, reply: Value| {
+        assert!(pending(&listener, 10000), "waiting for {expected}");
+        assert_eq!(answer(&listener, reply), expected);
+    };
+    let check = |name: &str| json!({"op":"stat","host":"Build","path":format!("/docs/{name}")});
+    let moved = |from: &str, to: &str| {
+        respond(
+            json!({"op":"rename","host":"Build","from":format!("/docs/{from}"),"to":format!("/docs/{to}"),"unique":false}),
+            json!({"ok":true,"host":"Build","path":format!("/docs/{to}"),"endpoint_id":"private"}),
+        );
+    };
+    let start = |reply| {
+        let (send, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || send.send(rex::edit_name(Path::new("rex://Build/docs/old"), "new")).unwrap());
+        respond(check("old"), reply);
+        result
+    };
+    let mut incomplete = stat("old", 1, 0);
+    incomplete["entry"].as_object_mut().unwrap().remove("lstat_btime_nanos");
+    let absent = json!({"ok":true,"host":"Build","endpoint_id":"private","resolved":"/docs/old","exists":false});
+    for reply in [incomplete, stat("old", 1, 1_000_000_000), absent.clone()] {
+        assert!(start(reply).recv_timeout(Duration::from_secs(10)).unwrap().is_err());
+        assert!(!pending(&listener, 0), "a missing or malformed stat caused a write");
+    }
+    for replaced in [true, false] {
+        let result = start(stat("old", 1, 0));
+        moved("old", "new");
+        respond(check("new"), stat("new", 2, 0));
+        let (_, change) = result.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+        let (kind, sources, targets) = change.inverse().unwrap();
+        let (send, done) = std::sync::mpsc::channel();
+        let _job = ops::start(1, kind, sources, None, targets, move |o| send.send(o).unwrap());
+        respond(check("old"), absent.clone());
+        respond(check("new"), stat("new", 3, u32::from(replaced)));
+        if !replaced {
+            moved("new", "old");
+            respond(check("old"), stat("old", 4, 0));
+        }
+        let outcome = done.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(outcome.stale_source, replaced);
+        assert_eq!(outcome.error.is_some(), replaced);
+        assert_eq!(outcome.moved.is_empty(), replaced);
+        assert!(!pending(&listener, 0));
+    }
+}
+
+#[test]
+fn rex_undo_and_redo_follow_the_moved_link_only_on_the_original_host() {
+    use ops::{Kind, Targets};
+    use serde_json::{Value, json};
+    use std::io::{BufRead, BufReader, Write};
+
+    let Some(listener) = private_rex() else { return };
+    let at = |path: &str| fs::RexPath::new("Build", path).to_path_buf();
+    let mut files = HashMap::from([("/in/one".to_owned(), (7_u64, 11_u64)), ("/in/two".to_owned(), (7, 12)), ("/in/three".to_owned(), (7, 13)), ("/in/four".to_owned(), (7, 14))]);
+    // All four links point to the same file. Only lstat tells them apart.
+    let run = |(kind, sources, targets): (Kind, Vec<PathBuf>, Targets), files: &mut HashMap<String, (u64, u64)>, fault: &str| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dest = (kind == Kind::Move).then(|| at("/out"));
+        let _job = ops::start(1, kind, sources, dest, targets, move |o| tx.send(o).unwrap());
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Ok(out) = rx.try_recv() {
+                return out;
+            }
+            assert!(Instant::now() < end, "waiting for {kind:?} on the private Rex socket");
+            if !pending(&listener, 10) {
+                continue;
+            }
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["host"], "Build");
+            let host = if fault == "other host" { "other" } else { "build" };
+            let endpoint = format!("v2|au=sam|u=sam|h=Build|p=22|s=|vh={host}|vp=22|k=fixture");
+            // The account's home moved after the original operation.
+            let resolve = |key: &str| {
+                let raw = request[key].as_str().unwrap();
+                if raw == "~/one" { if kind == Kind::Move { "/in/one" } else { "/later/one" } } else { raw }
+            };
+            let mut reply = json!({"ok":true, "host":"Build", "endpoint_id":endpoint});
+            match request["op"].as_str().unwrap() {
+                "stat" => {
+                    let path = resolve("path");
+                    reply["resolved"] = json!(path);
+                    reply["exists"] = json!(files.contains_key(path));
+                    if let Some(&(dev, ino)) = files.get(path) {
+                        let changed = if fault == "new change time" {
+                            4
+                        } else if path.starts_with("/out/") {
+                            2
+                        } else {
+                            3
+                        };
+                        let name = path.rsplit('/').next().unwrap();
+                        reply["entry"] = json!({"name":name, "is_link":true, "is_dir":false, "dev":1, "ino":9, "size":4, "mode":33188,
+                            "link_target":"/same", "lstat_dev":dev, "lstat_ino":ino, "lstat_size":5, "lstat_mtime_secs":1,
+                            "lstat_mtime_nanos":0, "lstat_ctime_secs":changed, "lstat_ctime_nanos":0});
+                        if fault == "partial stat" {
+                            reply["entry"].as_object_mut().unwrap().remove("lstat_ino");
+                        }
+                    }
+                }
+                "rename" => {
+                    assert!(fault.is_empty(), "a failed identity check must not send a rename");
+                    let from = resolve("from");
+                    let to = resolve("to");
+                    assert!(!files.contains_key(to));
+                    let moved = files.remove(from).unwrap();
+                    files.insert(to.to_owned(), moved);
+                    reply["path"] = json!(to);
+                }
+                op => panic!("unexpected Rex operation {op}"),
+            }
+            writeln!(stream, "{reply}").unwrap();
+        }
+    };
+    let names = ["~/one", "/in/two", "/in/three", "/in/four"].map(at).to_vec();
+    let moved = run((Kind::Move, names, Targets::Paths(Vec::new())), &mut files, "");
+    assert!(moved.error.is_none(), "{:?}", moved.error);
+    let mut history = undo::History::default();
+    undo::finish(&mut history, None, undo::Purpose::Do, "Move".into(), Kind::Move, &moved);
+    let turn = |history: &mut undo::History<undo::Change>, files: &mut HashMap<String, (u64, u64)>, redo: bool, fault: &str| {
+        let step = if redo { history.take_redo() } else { history.take_undo() }.unwrap();
+        let purpose = if redo { undo::Purpose::Redo } else { undo::Purpose::Undo };
+        let outcome = run(step.change.inverse().unwrap(), files, fault);
+        undo::finish(history, Some(step.change), purpose, step.name, Kind::PutBack, &outcome);
+        outcome
+    };
+    for reason in ["other host", "partial stat", "occupied"] {
+        if reason == "occupied" {
+            files.insert("/in/one".into(), (7, 91));
+        }
+        let refused = turn(&mut history, &mut files, false, reason);
+        assert!(refused.error.is_some() && refused.moved.is_empty());
+        assert_eq!(history.next_undo().unwrap().change.inverse().unwrap().1.len(), 4);
+    }
+    files.remove("/in/one");
+    files.insert("/out/two".into(), (7, 99));
+    let partly = turn(&mut history, &mut files, false, "");
+    assert!(partly.error.is_some());
+    assert_eq!(partly.moved, [(at("/out/one"), at("/in/one"))]);
+    assert_eq!(files["/out/two"], (7, 99));
+    assert_eq!(history.next_undo().unwrap().change.inverse().unwrap().1, [at("/out/three"), at("/out/four")]);
+    let uncertain = turn(&mut history, &mut files, false, "new change time");
+    assert!(uncertain.error.is_some() && uncertain.moved.is_empty());
+    assert_eq!(history.next_undo().unwrap().change.inverse().unwrap().1, [at("/out/four")]);
+    files.remove("/out/four");
+    let missing = turn(&mut history, &mut files, false, "");
+    assert!(missing.error.is_some() && history.next_undo().is_none());
+    assert_eq!(history.next_redo().unwrap().change.inverse().unwrap().1, [at("/in/one")]);
+    files.insert("/in/one".into(), (8, 11));
+    let refused = turn(&mut history, &mut files, true, "");
+    assert!(refused.error.is_some() && history.next_redo().is_none());
+    assert_eq!(files["/in/one"], (8, 11));
+    assert!(!files.contains_key("/out/one"));
+}
+
+#[test]
+fn stopping_a_rex_move_interrupts_checks_but_keeps_a_confirmed_move() {
+    use serde_json::{Value, json};
+    use std::io::{BufRead, BufReader, Write};
+
+    let Some(listener) = private_rex() else { return };
+    let next = |expected: Value| {
+        assert!(pending(&listener, 10000), "waiting for {expected}");
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut line = String::new();
+        BufReader::new(&mut stream).read_line(&mut line).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), expected);
+        stream
+    };
+    let original = PathBuf::from("rex://Build/in/draft");
+    let moved = PathBuf::from("rex://Build/out/draft");
+    let source = json!({"ok":true,"host":"Build","endpoint_id":"private","resolved":"/in/draft","exists":true,
+        "entry":{"name":"draft","lstat_dev":8,"lstat_ino":41,"lstat_ctime_secs":10,"lstat_ctime_nanos":0}});
+    let published = json!({"ok":true,"host":"Build","endpoint_id":"private","path":"/out/draft"});
+    for stop in ["source", "rename", "destination"] {
+        let (send, done) = std::sync::mpsc::channel();
+        let job = ops::start(1, ops::Kind::Move, vec![original.clone()], Some("rex://Build/out".into()), vec![], move |o| send.send(o).unwrap());
+        let mut peer = next(json!({"op":"stat","host":"Build","path":"/in/draft"}));
+        if stop != "source" {
+            writeln!(peer, "{source}").unwrap();
+            peer = next(json!({"op":"rename","host":"Build","from":"/in/draft","to":"/out/draft","unique":true}));
+            if stop == "destination" {
+                writeln!(peer, "{published}").unwrap();
+                peer = next(json!({"op":"stat","host":"Build","path":"/out/draft"}));
+            }
+        }
+        job.request_cancel();
+        if stop == "rename" {
+            writeln!(peer, "{published}").unwrap();
+        }
+        // Leave the requested stat unanswered until the worker stops.
+        let out = done.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| panic!("Stop waited for the {stop} reply"));
+        assert!(out.cancelled && out.error.is_none(), "{stop}: {out:?}");
+        if stop == "source" {
+            assert!(out.moved.is_empty() && out.created.is_empty());
+        } else {
+            assert_eq!(out.moved, [(original.clone(), moved.clone())]);
+            assert_eq!(out.created, [moved.clone()]);
+            assert_eq!(out.identities, [undo::Identity::Unverified]);
+        }
+        assert!(!pending(&listener, 0), "Stop started another request");
+        drop(peer);
+    }
 }

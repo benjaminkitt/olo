@@ -32225,6 +32225,27 @@ Evento
 New Event
 Nuevo evento
 
+It ends before it starts.
+El evento termina antes de empezar.
+
+It stops repeating before it starts.
+El evento deja de repetirse antes de empezar.
+
+Start Day
+Fecha de inicio
+
+Start Time
+Hora de inicio
+
+End Day
+Fecha de fin
+
+End Time
+Hora de fin
+
+Repeats Until
+Se repite hasta
+
 Change
 Cambiar
 
@@ -55648,3 +55669,9 @@ Tab completa el nombre. Elige con ↑↓.
 
 Enter a host name after “rex://”.
 Escribe un nombre de host después de «rex://».
+
+Tracker couldn’t verify that “{}” is the same item.
+Tracker no pudo comprobar si «{}» sigue siendo el mismo elemento.
+
+A different item now has the name “{}”.
+Ahora otro elemento se llama «{}».

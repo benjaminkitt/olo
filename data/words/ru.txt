@@ -32929,6 +32929,27 @@ Event
 New Event
 Новое событие
 
+It ends before it starts.
+Событие заканчивается раньше, чем начинается.
+
+It stops repeating before it starts.
+Повторение заканчивается до начала события.
+
+Start Day
+Дата начала
+
+Start Time
+Время начала
+
+End Day
+Дата окончания
+
+End Time
+Время окончания
+
+Repeats Until
+Повторять до
+
 Change
 Изменить
 
@@ -56616,3 +56637,9 @@ Tab дополняет имя. Выберите его клавишами ↑↓
 
 Enter a host name after “rex://”.
 Введите имя хоста после «rex://».
+
+Tracker couldn’t verify that “{}” is the same item.
+Tracker не смог проверить, тот ли объект сейчас называется «{}».
+
+A different item now has the name “{}”.
+Теперь имя «{}» принадлежит другому объекту.

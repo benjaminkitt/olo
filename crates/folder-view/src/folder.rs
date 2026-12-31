@@ -39,7 +39,7 @@ use crate::{
     FolderAsk, JobKind, SavedFolder, ViewMode, WinInfo, ask, columns,
     fs::{self, Entry},
     items::{self, DropTarget, Look, Rename, Spring},
-    model::{Loader, Order, Pane, PendingSelection, SortKey},
+    model::{Loader, Order, Pane, PendingSelection, RexListing, SortKey},
     watch,
 };
 
@@ -380,6 +380,11 @@ pub enum FolderMsg {
     Reload(bool),
     /// These, selected (as their listing brings them in).
     Select(Vec<PathBuf>),
+    /// Files returned by a completed Rex Undo or Redo.
+    ReloadPutBack {
+        hidden: bool,
+        items: Vec<(PathBuf, PutBackIdentity)>,
+    },
     /// Follow the renamed item if the window still shows that selection.
     Renamed {
         attempt: u64,
@@ -388,7 +393,7 @@ pub enum FolderMsg {
     },
     /// Tracker is opening a rename warning or has closed it.
     RenameWarning(bool),
-    /// The user dismissed Tracker’s alert for this local rename.
+    /// The user dismissed Tracker’s alert for this rename.
     RetryRename {
         attempt: u64,
         path: PathBuf,
@@ -494,18 +499,41 @@ const PANE_NEVER: &[&str] = &[
 type ContextCommand = Rc<dyn Fn(&mut FolderWin, &str, &mut Cx<FolderWin>)>;
 
 /// A file and a folder can have the same path in successive listings.
-/// Some hosts also supply a device and file number.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// A device and file number from Rex belong to one connection.
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct EntryIdentity {
     directory: bool,
     link: bool,
     kind: fs::Kind,
     ident: Option<(u64, u64)>,
+    endpoint: Option<Arc<str>>,
 }
 
 impl From<&Entry> for EntryIdentity {
     fn from(e: &Entry) -> Self {
-        Self { directory: e.is_dir, link: e.is_link, kind: e.kind, ident: e.ident }
+        Self { directory: e.is_dir, link: e.is_link, kind: e.kind, ident: e.ident, endpoint: e.shown.rex_endpoint().cloned() }
+    }
+}
+
+/// Rex supplied these fields when Tracker verified the move.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PutBackIdentity {
+    pub endpoint: Arc<str>,
+    pub file: (u64, u64),
+    pub changed: Option<(i64, u32)>,
+}
+
+impl std::fmt::Debug for PutBackIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("PutBackIdentity")
+    }
+}
+
+impl PutBackIdentity {
+    pub(super) fn matches(&self, entry: &Entry) -> bool {
+        // Older listings can lack the change time. Only a time recorded
+        // after the move is comparable because rename changes it.
+        entry.shown.rex_endpoint() == Some(&self.endpoint) && entry.ident == Some(self.file) && self.changed.zip(entry.shown.rex_changed()).is_none_or(|(a, b)| a == b)
     }
 }
 
@@ -521,7 +549,11 @@ pub struct SavedIdentity {
 
 impl SavedIdentity {
     fn of(entry: &Entry) -> Option<Self> {
-        let EntryIdentity { directory, link, kind, ident } = EntryIdentity::from(entry);
+        // Rex file numbers belong to one host connection.
+        if fs::RexPath::is_rex(&entry.path) {
+            return None;
+        }
+        let EntryIdentity { directory, link, kind, ident, .. } = EntryIdentity::from(entry);
         Some(Self { directory, link, kind: kind.name().to_owned(), ident: ident? })
     }
 
@@ -1475,25 +1507,38 @@ impl FolderWin {
     pub fn end_rename(&mut self, commit: bool, cx: &mut Cx<Self>) {
         let Some(r) = self.editing.take() else { return };
         if commit && !r.target_changed() {
-            let name = r.text(cx);
-            if fs::is_remote(&r.path) {
+            let rex = fs::RexPath::is_rex(&r.path);
+            if !rex && fs::is_remote(&r.path) {
+                let name = r.text(cx);
                 ask(FolderAsk::Rename { win: Some(self.id), path: r.path, name });
-            } else {
+            } else if let Some(name) = r.changed_text(cx) {
                 let attempt = NEXT_RENAME.fetch_add(1, Ordering::Relaxed);
                 let typed = name.trim();
                 let (entries, list) = self.current();
-                if !typed.is_empty()
-                    && (crate::launchers::may_be(&r.path) || typed != fs::leaf_name(&r.path))
-                    && list.selected.len() == 1
-                    && let Some(entry) = list.selected.first().and_then(|&i| entries.get(i))
+                if let Some(entry) = list.single().and_then(|row| entries.get(row))
                     && entry.path == r.path
-                    && let Some(ident) = entry.ident
+                    && (entry.ident.is_some() || rex)
                 {
                     let dir = self.current_dir();
+                    let ident = entry.ident;
+                    let rex = rex.then(|| {
+                        Box::new(RexListing {
+                            generation: self.active_pane().map_or(self.root_generation, |p| p.generation),
+                            endpoint: entry.shown.rex_endpoint().cloned(),
+                            changed: entry.shown.rex_changed(),
+                            link: entry.is_link,
+                            directory: entry.is_dir,
+                            checking: false,
+                        })
+                    });
                     self.pending_select.retain(|(d, _)| *d != dir);
-                    self.pending_select.push((dir, PendingSelection::Rename { attempt, old: r.path.clone(), typed: typed.to_owned(), ident, new: None }));
+                    self.pending_select.push((dir, PendingSelection::Rename { attempt, old: r.path.clone(), typed: typed.to_owned(), ident, rex, new: None }));
                 }
-                crate::holder().rename_local(self.id, r.path, name, attempt);
+                if rex {
+                    crate::holder().rename_remote(self.id, r.path, name, attempt);
+                } else {
+                    crate::holder().rename_local(self.id, r.path, name, attempt);
+                }
             }
         }
         // The keyboard back to the view.
@@ -1503,27 +1548,73 @@ impl FolderWin {
 
     // A watch can remove the old row before the worker answers.
     // Only a matching, still pending edit may select or reopen a name.
-    fn rename_reply(&mut self, attempt: u64, old: &Path, new: Option<PathBuf>) -> bool {
+    fn rename_reply(&mut self, attempt: u64, old: &Path, new: Option<PathBuf>, retry: Option<&str>) -> bool {
         let Some(i) = self.pending_select.iter().position(|(_, request)| matches!(request, PendingSelection::Rename { attempt: sent, old: path, new: None, .. } if *sent == attempt && path == old))
         else {
             return false;
         };
-        let (dir, PendingSelection::Rename { old, typed, ident, .. }) = self.pending_select.remove(i) else { unreachable!() };
+        let (dir, PendingSelection::Rename { old, typed, ident, mut rex, .. }) = self.pending_select.remove(i) else { unreachable!() };
         if self.editing.is_some() || self.pending_edit.is_some() || self.path_edit.is_some() || dir != self.current_dir() {
             return false;
         }
         let (entries, list) = self.current();
-        let still_selected = list.selected.len() == 1 && list.selected.first().and_then(|&i| entries.get(i)).is_some_and(|e| e.path == old && e.ident == Some(ident));
+        let still_selected = list.selected.len() == 1 && list.selected.first().and_then(|&i| entries.get(i)).is_some_and(|e| e.path == old && e.ident == ident);
+        if let Some(source) = rex.as_mut() {
+            let (generation, loading) = self.active_pane().map_or((self.root_generation, self.loading), |p| (p.generation, p.loading));
+            let Some(entry) = list.single().and_then(|row| entries.get(row)) else { return false };
+            if !still_selected
+                || loading
+                || source.generation != generation
+                || self.remote_state != Some(crate::remote::HostState::Connected)
+                || entry.shown.rex_endpoint() != source.endpoint.as_ref()
+                || entry.is_link != source.link
+                || entry.is_dir != source.directory
+            {
+                return false;
+            }
+            if let Some(new) = &new {
+                if source.checking || fs::parent_of(new).as_ref() != Some(&dir) {
+                    return false;
+                }
+            } else if ident.is_none()
+                || source.endpoint.as_ref().is_none_or(|id| id.is_empty() || id.contains("|unverified"))
+                || source.changed.is_none()
+                || source.changed != entry.shown.rex_changed()
+            {
+                // A refused rename leaves ctime alone. A different file
+                // can reuse the same name and inode before the reply.
+                return false;
+            } else if let Some(retry) = retry {
+                // The host could have replaced the file while the warning
+                // was open. Check the same column once after dismissal.
+                if source.checking {
+                    return false;
+                }
+                let Some(column) = self.column_of(&dir) else { return false };
+                self.request(column.checked_sub(1));
+                source.generation = self.generation;
+                source.checking = true;
+                self.pending_select.push((dir, PendingSelection::Rename { attempt, old, typed: retry.to_owned(), ident, rex, new: None }));
+                return false;
+            }
+        }
         let removed = new.is_some() && list.selected.is_empty() && (new.as_ref() == Some(&old) || !entries.iter().any(|e| e.path == old));
         if !still_selected && !removed {
             return false;
         }
         if new.is_some() {
             let Some(k) = self.column_of(&dir) else { return false };
-            self.pending_select.push((dir, PendingSelection::Rename { attempt, old, typed, ident, new }));
+            self.pending_select.push((dir, PendingSelection::Rename { attempt, old, typed, ident, rex, new }));
             self.select_pending(k, false);
         }
         true
+    }
+
+    fn retry_name(&mut self, path: &Path, typed: String, cx: &mut Cx<Self>) {
+        self.edit_name(path, cx);
+        if let Some(r) = self.editing.as_mut().filter(|r| r.path == path) {
+            r.retry(typed, cx);
+        }
     }
 
     // A delayed click and an open name field belong to the item in the
@@ -3637,9 +3728,9 @@ impl FolderWin {
                         to.send(FolderMsg::Created { dir: dir_clone, result });
                     });
                 } else {
-                    match fs::new_folder(&dir) {
-                        Ok(p) => {
-                            ask(FolderAsk::Made(olo_kit::words::tr("New Folder").into(), vec![p.clone()]));
+                    match fs::new_folder_recorded(&dir) {
+                        Ok((p, metadata)) => {
+                            ask(FolderAsk::Made(olo_kit::words::tr("New Folder").into(), vec![(p.clone(), metadata)]));
                             self.add_entry(&p);
                             self.edit_name(&p, cx);
                         }
@@ -3714,7 +3805,7 @@ impl FolderWin {
             }
             "link" => {
                 if !fs::is_remote(&dir) {
-                    let made: Vec<PathBuf> = selected.iter().filter_map(|p| fs::make_link(p).ok()).collect();
+                    let made: Vec<_> = selected.iter().filter_map(|p| fs::make_link(p).ok()).map(fs::recorded_link).collect();
                     ask(FolderAsk::Made(if made.len() == 1 { "Create Link" } else { "Create Links" }.into(), made));
                     ask(FolderAsk::ReloadAll);
                 }
@@ -3943,18 +4034,18 @@ impl FolderWin {
             return Ok(());
         }
         let saved = if let Some(kind) = mime.strip_prefix("image/") {
-            fs::pasted_picture(dir, kind, &data)
+            fs::pasted_picture_recorded(dir, kind, &data)
         } else if mime.starts_with("text/") || mime == "UTF8_STRING" {
             let text = String::from_utf8_lossy(&data);
             if text.trim().is_empty() {
                 return Ok(());
             }
-            fs::clipping(dir, &text)
+            fs::clipping_recorded(dir, &text)
         } else {
             return Ok(());
         };
-        let path = saved.map_err(|e| olo_kit::tr!("Couldn’t paste: {}", e))?;
-        ask(FolderAsk::Made("Paste".into(), vec![path]));
+        let item = saved.map_err(|e| olo_kit::tr!("Couldn’t paste: {}", e))?;
+        ask(FolderAsk::Made("Paste".into(), vec![item]));
         ask(FolderAsk::ReloadAll);
         Ok(())
     }
@@ -4108,6 +4199,17 @@ impl View for FolderWin {
         match message {
             FolderMsg::Listed { path, generation, result, free_bytes, host_state, resolved } => {
                 self.listed(&path, generation, result, free_bytes, host_state, resolved);
+                if fs::RexPath::is_rex(&path)
+                    && let Some((attempt, old, typed)) = self.pending_select.iter().find_map(|(_, pending)| match pending {
+                        PendingSelection::Rename { attempt, old, typed, rex: Some(source), new: None, .. } if source.checking && source.generation == generation => {
+                            Some((*attempt, old.clone(), typed.clone()))
+                        }
+                        _ => None,
+                    })
+                    && self.rename_reply(attempt, &old, None, None)
+                {
+                    self.retry_name(&old, typed, cx);
+                }
             }
             FolderMsg::FreeSpace { path, generation, seq, free_bytes } => {
                 if let Some(s) = seq {
@@ -4133,7 +4235,7 @@ impl View for FolderWin {
                 Ok((p, entry)) => {
                     // (In a pane, a step its app's Undo takes back.)
                     if self.pane.is_some() {
-                        ask(FolderAsk::Made(olo_kit::words::tr("New Folder").into(), vec![p.clone()]));
+                        ask(FolderAsk::Made(olo_kit::words::tr("New Folder").into(), vec![(p.clone(), None)]));
                     }
                     if self.current_dir() == dir {
                         if let Some(e) = entry {
@@ -4199,9 +4301,12 @@ impl View for FolderWin {
                 }
                 self.apply(&changes, cx);
             }
-            FolderMsg::Reload(hidden) => {
+            FolderMsg::Reload(hidden) | FolderMsg::ReloadPutBack { hidden, .. } => {
                 let hidden_changed = hidden != self.hidden;
                 self.reload(hidden);
+                if let FolderMsg::ReloadPutBack { items, .. } = message {
+                    self.select_put_back(items);
+                }
                 if hidden_changed && self.path_edit.as_ref().is_some_and(|pe| pe.pending) {
                     self.commit_path_edit(cx);
                 }
@@ -4212,21 +4317,16 @@ impl View for FolderWin {
                 return;
             }
             FolderMsg::Renamed { attempt, old, new } => {
-                self.rename_reply(attempt, &old, Some(new));
+                self.rename_reply(attempt, &old, Some(new), None);
             }
             FolderMsg::RevealFrom { folder, host, files } => {
                 if self.path == folder {
                     self.request_from(None, Some((host, files)));
                 }
             }
-            FolderMsg::RetryRename { attempt, path, .. } if !self.rename_reply(attempt, &path, None) => return,
-            FolderMsg::EditNameAgain(path, _) if !fs::is_remote(&path) => return,
-            FolderMsg::RetryRename { path, typed, .. } | FolderMsg::EditNameAgain(path, typed) => {
-                self.edit_name(&path, cx);
-                if let Some(r) = self.editing.as_mut().filter(|r| r.path == path) {
-                    r.retry(typed, cx);
-                }
-            }
+            FolderMsg::RetryRename { attempt, path, ref typed } if !self.rename_reply(attempt, &path, None, Some(typed)) => return,
+            FolderMsg::EditNameAgain(path, _) if !fs::is_remote(&path) || fs::RexPath::is_rex(&path) => return,
+            FolderMsg::RetryRename { path, typed, .. } | FolderMsg::EditNameAgain(path, typed) => self.retry_name(&path, typed, cx),
             FolderMsg::Leftovers(left) => crate::say_leftovers(cx, left),
             FolderMsg::CameFrom(from) => self.came_from(from),
             FolderMsg::GoTo(path) => self.go_to(path, None, cx),
@@ -5521,6 +5621,14 @@ mod tests {
                     let success = |attempt| FolderMsg::Renamed { attempt, old: old.clone(), new: new.clone() };
                     let refused = |attempt| FolderMsg::RetryRename { attempt, path: old.clone(), typed: "Summary.txt".into() };
 
+                    let mut spaced = original.clone();
+                    spaced.name = " Report ".into();
+                    spaced.path = root.join(&spaced.name);
+                    listing(view, &spaced);
+                    view.edit_name(&spaced.path, cx);
+                    view.end_rename(true, cx);
+                    assert!(crate::holder::asked::take_rename(&spaced.path).is_none());
+
                     // The watch and the reply can arrive in either order.
                     let sent = submit(view, cx);
                     listing(view, &renamed);
@@ -5614,6 +5722,12 @@ mod tests {
                     };
                     let refuse = |attempt| FolderMsg::RetryRename { attempt, path: path.clone(), typed: "Plans".into() };
 
+                    // This launcher shows its trusted label. Leaving
+                    // that label alone must not submit a file rename.
+                    view.edit_name(&path, cx);
+                    view.end_rename(true, cx);
+                    assert!(asked::take_rename(&path).is_none());
+
                     let first = submit(view, cx);
                     edit(view, cx, "Frid");
                     view.message(FolderMsg::RenameWarning(true), cx);
@@ -5663,16 +5777,17 @@ mod tests {
             let root = dir.path().to_owned();
             let window = olo_kit::open_window(olo_kit::WindowOptions::new("Files", 620., 380.), move |cx| FolderWin::new(1, root, ViewMode::List, false, cx));
             lint::until_drawn(&window, "both files", |view, _| !view.loading && view.entries.len() == 2);
+            const ATTEMPT: &str = "  Taken.txt  ";
             let refused = || {
                 let path = old.clone();
                 window.update(move |view, cx| {
                     view.edit_name(&path, cx);
-                    view.editing.as_ref().unwrap().field.update(cx, |f, cx| f.set_text("Taken.txt", cx));
+                    view.editing.as_ref().unwrap().field.update(cx, |f, cx| f.set_text(ATTEMPT, cx));
                     view.end_rename(true, cx);
                     let (typed, attempt) = asked::take_rename(&path).unwrap();
                     view.message(FolderMsg::RetryRename { path, typed, attempt }, cx);
                 });
-                lint::until_drawn(&window, "the rejected name", |view, cx| view.editing.as_ref().is_some_and(|edit| edit.field.is_focused(cx) && edit.text(cx) == "Taken.txt"));
+                lint::until_drawn(&window, "the rejected name", |view, cx| view.editing.as_ref().is_some_and(|edit| edit.field.is_focused(cx) && edit.text(cx) == ATTEMPT));
             };
             let key = |key: &'static str| {
                 lint::drawn(&window, move |cx| cx.headless_key(key)).recv_timeout(lint::DRAWN_GUARD).unwrap();
@@ -5699,7 +5814,7 @@ mod tests {
             assert_eq!(blur(), None);
             refused();
             key("enter");
-            assert_eq!(asked::take_rename(&old).unwrap().0, "Taken.txt");
+            assert_eq!(asked::take_rename(&old).unwrap().0, ATTEMPT);
             refused();
             key("p->p");
 

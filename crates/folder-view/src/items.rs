@@ -928,8 +928,9 @@ impl Spring {
 pub struct Rename {
     pub path: PathBuf,
     pub field: Child<TextField>,
-    /// An unchanged single-line field must preserve the file's line breaks.
-    original: Option<String>,
+    /// The file name or trusted application name the field started with,
+    /// including its original spaces and line breaks.
+    original: String,
     refused: Option<String>,
     link: bool,
     launcher_generation: Option<u64>,
@@ -945,10 +946,7 @@ impl Rename {
         let may_switch = crate::launchers::may_be(&path) && entry.and_then(|e| e.launcher.as_ref()).is_none_or(|l| l.entry.is_otalk());
         let launcher_generation = may_switch.then(olo_xdg::experimental::generation);
         let original = shown.map_or_else(|| fs::leaf_name(&path), str::to_owned);
-        let (name, original) = match style::one_line(&original) {
-            std::borrow::Cow::Borrowed(_) => (original, None),
-            std::borrow::Cow::Owned(name) => (name, Some(original)),
-        };
+        let name = style::one_line(&original);
         let stem = match name.rfind('.') {
             Some(i) if i > 0 && shown.is_none() => i,
             _ => name.len(),
@@ -983,14 +981,16 @@ impl Rename {
     }
 
     pub fn text(&self, cx: &WindowCx) -> String {
-        let field = self.field.read(cx);
-        let text = field.text();
-        if let Some(original) = &self.original
-            && style::one_line(original) == text
-        {
-            return original.clone();
-        }
-        text.to_owned()
+        let text = self.field.read(cx).text();
+        if style::one_line(&self.original) == text { self.original.clone() } else { text.to_owned() }
+    }
+
+    /// Return only an edit that changes the name. Compare the exact text
+    /// first so accepting a name with spaces at either end leaves it alone.
+    pub fn changed_text(&self, cx: &WindowCx) -> Option<String> {
+        let text = self.text(cx);
+        let typed = text.trim();
+        (text != self.original && !typed.is_empty() && typed != self.original).then_some(text)
     }
 
     /// The field, over `l`'s label, its text on the label's baseline:
@@ -1004,7 +1004,8 @@ impl Rename {
     /// room on both sides. A longer name scrolls inside the field.
     pub fn element_within(&self, cx: &WindowCx, l: &ItemLayout, origin: Point<Pixels>, right: Option<Pixels>) -> Element {
         use olo_kit::{IntoElement as _, ParentElement as _, Styled as _};
-        let text = self.text(cx);
+        // The field shows spaces where the file name has line breaks.
+        let text = self.field.read(cx).text().to_owned();
         let measure = if text.is_empty() { "M".to_owned() } else { text };
         let w = style::text_width(measure, style::PLAIN_SIZE, name_font(self.link));
         let f = l.field(w);

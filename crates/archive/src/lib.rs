@@ -38,7 +38,7 @@ mod zipfmt;
 
 use std::{
     ffi::OsStr,
-    fs::{File, Permissions},
+    fs::{File, Metadata, Permissions},
     io::{self, Read, Seek},
     os::fd::AsRawFd,
     os::unix::{
@@ -310,8 +310,11 @@ pub struct Control<'a> {
     report_each_read: bool,
 }
 
+type Published<'a> = &'a mut dyn FnMut(&Path, Metadata);
+
 struct Inner<'a> {
     progress: &'a mut dyn FnMut(&Progress),
+    published: Option<Published<'a>>,
     at: Progress,
     last: std::time::Instant,
 }
@@ -320,9 +323,34 @@ impl<'a> Control<'a> {
     pub fn new(cancel: &'a AtomicBool, progress: &'a mut dyn FnMut(&Progress)) -> Control<'a> {
         Control {
             cancel,
-            inner: std::cell::RefCell::new(Inner { progress, at: Progress::default(), last: std::time::Instant::now() - std::time::Duration::from_secs(1) }),
+            inner: std::cell::RefCell::new(Inner { progress, published: None, at: Progress::default(), last: std::time::Instant::now() - std::time::Duration::from_secs(1) }),
             #[cfg(test)]
             report_each_read: false,
+        }
+    }
+
+    /// Report each top-level item for Undo once it is in place. Keep
+    /// only the records for names the operation returns, including those
+    /// in [`Error::Partial`]. An item without a verified identity gets no record.
+    pub fn on_published(mut self, record: &'a mut dyn FnMut(&Path, Metadata)) -> Self {
+        self.inner.get_mut().published = Some(record);
+        self
+    }
+
+    fn hold_output(&self, open: impl FnOnce() -> io::Result<File>) -> Option<File> {
+        self.inner.borrow().published.as_ref()?;
+        open().ok()
+    }
+
+    // The rename can change ctime. Read it afterward from the staged
+    // item held open across the move. Its new name may already be taken.
+    fn published(&self, name: &Path, placed: &Path, held: Option<File>) {
+        let Some(file) = held else { return };
+        let (Ok(item), Ok(now)) = (file.metadata(), placed.symlink_metadata()) else { return };
+        if (item.dev(), item.ino()) == (now.dev(), now.ino())
+            && let Some(record) = self.inner.borrow_mut().published.as_mut()
+        {
+            record(name, item);
         }
     }
 
@@ -571,7 +599,7 @@ fn extract_with(path: &Path, into: &Path, password: Option<&str>, ctl: &Control,
     sink.finish_with(ctl)?;
     ctl.done();
     ctl.check()?;
-    if some { sink::settle_each(&stage, into) } else { sink::settle(&stage, into, &base_name(path, kind)) }
+    if some { sink::settle_each(&stage, into, ctl) } else { sink::settle(&stage, into, &base_name(path, kind), ctl) }
 }
 
 /// What an archive is made as.
@@ -659,6 +687,7 @@ pub fn compress(sources: &[PathBuf], format: Format, dest: &Path, password: Opti
     let stage_dir = File::options().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW).open(stage.path())?;
     let partial = tempfile::TempPath::try_from_path(descriptor_path(&stage_dir).join("archive"))?;
     let file = File::create_new(&partial)?;
+    let output = ctl.hold_output(|| file.try_clone());
     let made = match format {
         Format::Zip => zipfmt::compress(&walked, file, password, ctl),
         Format::SevenZip => sevenz::compress(&walked, file, password, ctl),
@@ -676,7 +705,9 @@ pub fn compress(sources: &[PathBuf], format: Format, dest: &Path, password: Opti
     if (current.dev(), current.ino()) != (pinned.dev(), pinned.ino()) {
         return Err(io::Error::other(format!("{} changed during compression", parent.display())).into());
     }
-    partial.persist_noclobber(pinned_parent.join(leaf)).map_err(|e| if e.error.kind() == io::ErrorKind::AlreadyExists { exists() } else { e.error })?;
+    let placed = pinned_parent.join(leaf);
+    partial.persist_noclobber(&placed).map_err(|e| if e.error.kind() == io::ErrorKind::AlreadyExists { exists() } else { e.error })?;
+    ctl.published(dest, &placed, output);
     Ok(())
 }
 

@@ -379,6 +379,13 @@ enum Save {
     Checked(std::sync::mpsc::Sender<()>),
 }
 
+// A barrier with no snapshot waits for the initial read and any
+// periodic write. The same worker publishes the handover snapshot.
+struct ActivityWrite {
+    snapshot: Option<Activity>,
+    done: std::sync::mpsc::Sender<()>,
+}
+
 // The saver runs one batch at a time. A renewal or a direct write can
 // run beside it. Count them from before the provider spends a token, or
 // the writer takes the file lock, until the new state is saved or queued.
@@ -388,9 +395,27 @@ struct Writes {
     active: usize,
     finishing: bool,
     closed: bool,
+    // Only a handover needs the activity from its last vault snapshot.
+    activity: Option<Activity>,
     resume_sign_ins: Vec<Box<dyn FnOnce() + Send>>,
     // The pipe can close before the reader finishes its last record.
     predecessor: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Writes {
+    fn snapshot(&mut self, pool: &mut Pool) {
+        if self.finishing {
+            // A second snapshot already includes the earlier responses.
+            // Only later turns travel to the successor by pipe.
+            pool.after_save = Some(String::new());
+            if let Some(activity) = &mut self.activity
+                && pool.activity.dirty
+            {
+                pool.activity.prune(now());
+                *activity = pool.activity.clone();
+            }
+        }
+    }
 }
 
 struct Writer<'a>(&'a Shared);
@@ -422,6 +447,7 @@ impl Drop for LastSave {
         let late = pool.after_save.take().unwrap_or_default();
         let mut writes = self.shared.writes.lock().unwrap();
         writes.finishing = false;
+        writes.activity = None;
         if writes.closed && !self.stopped {
             // After handover, a request already in flight can still
             // renew its own sign-in under the shared file lock.
@@ -488,6 +514,7 @@ pub struct Shared {
     /// (`false` for in-memory test pools so they never touch `~/.local/state`).
     capture_disk: bool,
     save: std::sync::mpsc::Sender<Save>,
+    activity_writer: std::sync::OnceLock<std::sync::mpsc::Sender<ActivityWrite>>,
     writes: Mutex<Writes>,
     idle: olo_sync::Condvar,
     changed: Box<dyn Fn() + Send + Sync>,
@@ -657,10 +684,22 @@ impl Shared {
             shared.set_paused(p, crate::clients::paused(p));
         }
         shared.off.store(crate::clients::off(), std::sync::atomic::Ordering::SeqCst);
-        // The day's activity, kept a minute at a time.
-        let weak = Arc::downgrade(&shared);
-        let _ = std::thread::Builder::new().name("pool-activity".into()).spawn(move || {
-            let loaded = Activity::load();
+        shared.start_activity(crate::activity::path());
+        Shared::open_vault(&shared);
+        if let Err(e) = start(shared.clone(), port) {
+            tracing::warn!("pool: {e}");
+        }
+        shared
+    }
+
+    fn start_activity(self: &Arc<Self>, path: std::path::PathBuf) {
+        let (send, writes) = std::sync::mpsc::channel::<ActivityWrite>();
+        if self.activity_writer.set(send).is_err() {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        if let Err(e) = std::thread::Builder::new().name("pool-activity".into()).spawn(move || {
+            let loaded = Activity::load_from(&path);
             match weak.upgrade() {
                 Some(s) => {
                     let mut p = s.pool.lock().unwrap();
@@ -670,40 +709,57 @@ impl Shared {
                     for notice in since.direct {
                         p.activity.note_direct(notice);
                     }
-                    for m in since.minutes {
-                        let at = p.activity.minutes.partition_point(|k| k.minute <= m.minute);
-                        p.activity.minutes.insert(at, m);
-                    }
+                    p.activity.merge_minutes(since.minutes);
                 }
                 None => return,
             }
+            let minute = Duration::from_secs(60);
+            let mut next = std::time::Instant::now() + minute;
             loop {
-                std::thread::sleep(Duration::from_secs(60));
-                let Some(s) = weak.upgrade() else { break };
-                // (Handed over: the new copy keeps the day's activity.)
-                if s.drain.retired() {
-                    continue;
+                match writes.recv_timeout(next.saturating_duration_since(std::time::Instant::now())) {
+                    Ok(ActivityWrite { snapshot, done }) => {
+                        if let Some(mut activity) = snapshot
+                            && let Err(e) = activity.save_to(&path)
+                        {
+                            tracing::warn!("pool: couldn’t keep its activity: {e}");
+                        }
+                        let _ = done.send(());
+                        continue;
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => next = std::time::Instant::now() + minute,
                 }
+                let Some(s) = weak.upgrade() else { return };
                 let mut activity = {
                     let mut p = s.pool.lock().unwrap();
+                    if s.drain.retired() || s.writes.lock().unwrap().finishing {
+                        continue;
+                    }
                     p.activity.prune(now());
                     if !p.activity.dirty {
                         continue;
                     }
+                    let snapshot = p.activity.clone();
                     p.activity.dirty = false;
-                    p.activity.clone()
+                    snapshot
                 };
-                activity.dirty = true;
-                if let Err(e) = activity.save() {
+                if let Err(e) = activity.save_to(&path) {
+                    s.pool.lock().unwrap().activity.dirty = true;
                     tracing::warn!("pool: couldn’t keep its activity: {e}");
                 }
             }
-        });
-        Shared::open_vault(&shared);
-        if let Err(e) = start(shared.clone(), port) {
-            tracing::warn!("pool: {e}");
+        }) {
+            tracing::warn!("pool: couldn’t start the activity writer: {e}");
         }
-        shared
+    }
+
+    fn activity_settled(&self, snapshot: Option<Activity>, within: Duration) -> bool {
+        let Some(writer) = self.activity_writer.get() else { return true };
+        let (done, wait) = std::sync::mpsc::channel();
+        if writer.send(ActivityWrite { snapshot, done }).is_err() {
+            return true;
+        }
+        !matches!(wait.recv_timeout(within), Err(std::sync::mpsc::RecvTimeoutError::Timeout))
     }
 
     /// The vault opened on a thread of its own (blocks on the keyring),
@@ -906,6 +962,7 @@ impl Shared {
             profile_locks: Mutex::new(HashMap::new()),
             capture_disk,
             save: tx,
+            activity_writer: Default::default(),
             writes: Mutex::new(Writes::default()),
             idle: olo_sync::Condvar::new(),
             changed: Box::new(changed),
@@ -1041,10 +1098,10 @@ impl Shared {
         if self.drain.overlapping() || self.writes.lock().unwrap().predecessor.as_ref().is_some_and(|reader| !reader.is_finished()) {
             return Err(/* words */ "Wait for the last change to finish, then try again.".into());
         }
-        self.finish_saving(within)
+        self.finish_saving(within, self.activity_writer.get().is_some())
     }
 
-    fn finish_saving(&self, within: Duration) -> Result<LastSave, String> {
+    fn finish_saving(&self, within: Duration, handover: bool) -> Result<LastSave, String> {
         let end = std::time::Instant::now() + within;
         let left = || end.saturating_duration_since(std::time::Instant::now());
         let late = || "Token Manager couldn’t finish saving its accounts in time.".to_owned();
@@ -1059,8 +1116,14 @@ impl Shared {
         // The desktop keeps the guard across the kit's exec callbacks.
         let shared = self.me.get().and_then(std::sync::Weak::upgrade).ok_or("Token Manager has already stopped.")?;
         writes.finishing = true;
+        writes.activity = handover.then(Activity::default);
         drop(writes);
         let last = LastSave { shared, stopped: false };
+        // The periodic writer checks finishing before taking another copy.
+        // Wait off the locks for its initial load or last pending write.
+        if handover && !self.activity_settled(None, left()) {
+            return Err(late());
+        }
         loop {
             let writes = self.writes.lock().unwrap();
             let (writes, _) = self.idle.wait_timeout_while(writes, left(), |w| w.active != 0).unwrap();
@@ -1078,6 +1141,15 @@ impl Shared {
             }
             if writes.revision == revision {
                 writes.closed = true;
+                let activity = writes.activity.take();
+                drop(writes);
+                // Only publish the winning snapshot. Leave live counts
+                // dirty in case the launcher has to resume this copy.
+                if let Some(activity) = activity.filter(|a| a.dirty)
+                    && (!self.activity_settled(Some(activity), left()) || left().is_zero())
+                {
+                    return Err(late());
+                }
                 return Ok(last);
             }
         }
@@ -1085,7 +1157,7 @@ impl Shared {
 
     /// Stop only after the last vault write has succeeded.
     pub fn stop(&self, within: Duration) -> Result<(), String> {
-        let mut saved = self.finish_saving(within)?;
+        let mut saved = self.finish_saving(within, false)?;
         self.drain.retire();
         saved.stopped = true;
         Ok(())
@@ -1556,12 +1628,17 @@ impl Shared {
     }
 
     pub fn snapshot(&self) -> Pool {
+        self.snapshot_with_activity(false)
+    }
+
+    // Status reports the same requests in the account totals and the
+    // minute counts. Routine window snapshots read activity separately.
+    fn snapshot_with_activity(&self, include_activity: bool) -> Pool {
         let p = self.pool.lock().unwrap();
         let mut saved = p.saved.clone();
         for account in &mut saved.accounts {
             account.hide_pending_grant();
         }
-        // (Its activity read apart, with `activity`.)
         Pool {
             remote_ownership: p.remote_ownership.clone(),
             saved,
@@ -1576,7 +1653,7 @@ impl Shared {
             before_open: None,
             after_save: None,
             open_tries: p.open_tries,
-            activity: Activity::default(),
+            activity: if include_activity { p.activity.clone() } else { Activity::default() },
             resets: p.resets.clone(),
             reset_cutoff: HashMap::new(),
             recent_resets: HashMap::new(),
@@ -2309,17 +2386,13 @@ impl Shared {
             if !p.loaded {
                 return Err(/* words */ "Token Manager’s accounts aren’t open.".into());
             }
-            // If a newer edit forces another snapshot it includes
-            // earlier responses. Only send what came after that save.
-            let writes = self.writes.lock().unwrap();
+            let mut writes = self.writes.lock().unwrap();
             // A deferred usage save can wake while the launcher holds
             // the final snapshot. Those turns already travel by pipe.
             if writes.closed {
                 return Ok(());
             }
-            if writes.finishing {
-                p.after_save = Some(String::new());
-            }
+            writes.snapshot(&mut p);
             drop(writes);
             (p.saved.clone(), p.unsaved.iter().map(|(id, n)| (id.clone(), *n)).collect::<Vec<_>>(), !p.renewed_here.is_empty())
         };
@@ -2345,6 +2418,7 @@ impl Shared {
             if !found.accounts.is_empty() || !found.credentials.is_empty() {
                 let mut p = self.pool.lock().unwrap();
                 taken_found(&mut p.saved, found);
+                self.writes.lock().unwrap().snapshot(&mut p);
                 snapshot = p.saved.clone();
             } else if found.never_credits {
                 // A backup can restore the preference without any rows.
@@ -3831,9 +3905,7 @@ async fn status(State(ctx): State<Ctx>, headers: HeaderMap) -> Response {
     if let Err(r) = local_only(&headers, ctx.port) {
         return *r;
     }
-    let mut snapshot = ctx.shared.snapshot();
-    snapshot.activity.direct = ctx.shared.activity(|a| a.direct.clone());
-    let mut v = status_json(&snapshot);
+    let mut v = status_json(&ctx.shared.snapshot_with_activity(true));
     v["drain"] = ctx.shared.drain.status();
     v["capturing"] = json!(ctx.shared.capturing());
     // (The person's "Never use usage credits".)
@@ -3896,7 +3968,10 @@ pub fn status_json(p: &Pool) -> Value {
             })
         })
         .collect();
-    let mut status = json!({"accounts": accounts, "error": p.error, "loaded": p.loaded, "served": p.served, "open": p.open, "activity": p.activity.minutes, "direct": p.activity.direct});
+    let minute = t.div_euclid(60);
+    let last_day = minute + 1 - crate::activity::KEEP_MINUTES..=minute;
+    let activity: Vec<_> = p.activity.minutes.iter().filter(|m| last_day.contains(&m.minute) && !crate::activity::hidden(&m.client)).collect();
+    let mut status = json!({"accounts": accounts, "error": p.error, "loaded": p.loaded, "served": p.served, "open": p.open, "activity": activity, "direct": p.activity.direct});
     if let Some(ownership) = crate::ownership::status() {
         status["account_pool"] = json!(ownership);
     }
@@ -6857,6 +6932,40 @@ fn save_once(s: &Shared) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn status_reports_the_last_day_of_visible_activity() {
+        use crate::activity::{KEEP_MINUTES, Minute};
+
+        let account = Account::new("a".into(), "A".into(), Provider::Codex);
+        let s = Shared::new(Saved { accounts: vec![account], ..Saved::default() }, None, Upstreams::fake("http://127.0.0.1:0"), || {});
+        let turn = previous_turn();
+        let minute = turn["request"]["at"].as_i64().unwrap().div_euclid(60);
+        s.book_late(serde_json::from_value(turn).unwrap());
+        s.note_direct(Provider::Claude, Direct::Empty);
+        {
+            // A quiet pool can still have expired minutes between saves.
+            let mut p = s.pool.lock().unwrap();
+            let m = p.activity.minutes[0].clone();
+            p.activity.minutes.push_front(Minute { minute: minute - KEEP_MINUTES, ..m.clone() });
+            for client in ["Antigravity", "AGY"] {
+                p.activity.minutes.push_back(Minute { client: client.into(), ..m.clone() });
+            }
+            p.activity.minutes.push_back(Minute { minute: minute + KEEP_MINUTES, ..m });
+        }
+
+        let mut headers = HeaderMap::new();
+        headers.insert("host", "localhost:1234".parse().unwrap());
+        let response = status(State(Ctx { shared: s.clone(), port: 1234 }), headers).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 65_536).await.unwrap();
+        let desktop: Value = serde_json::from_slice(&body).unwrap();
+        for report in [desktop, s.hosted_status()] {
+            assert_eq!(report["activity"], json!([{"minute":minute, "client":"codex", "requests":1, "failed":0, "input_tokens":11, "output_tokens":4}]));
+            assert_eq!(report["direct"][0]["reason"], "empty");
+        }
+        assert_eq!(s.activity(|a| a.minutes.len()), 5, "reading status must leave the stored history alone");
+    }
+
     #[test]
     fn activity_omits_an_unknown_keeper_until_it_can_name_one() {
         let mut a = Account::new("sam".into(), "Work".into(), Provider::Claude);
@@ -7582,6 +7691,7 @@ mod tests {
         let fake = || Upstreams::fake("http://127.0.0.1:0");
         let mut saved = Saved::default();
         saved.accounts.push(Account::new("a".into(), "A".into(), Provider::Codex));
+        saved.accounts[0].total = Usage { requests: 1, input_tokens: 3, output_tokens: 1 };
         store().save(&saved).unwrap();
 
         // Finish a real turn between the final snapshot and its receipt.
@@ -7593,14 +7703,38 @@ mod tests {
             drop(turn);
         });
         let socket = Turns { id: "a".into(), name: "A".into(), client: "Codex".into(), revision: 0, identity: 0, dispatched_at: now_ms(), jar: Default::default(), family: "gpt-5".into() };
-        let mut turn = old.begin_turn(&socket, "gpt-5");
-        turn.status = 200;
-        turn.ended = true;
-        *pending.lock().unwrap() = Some(turn);
+        let activity = dir.path().join("pool-activity.json");
+        let mut existing = Activity::default();
+        existing.note_direct(DirectUse { at: now(), provider: Provider::Claude, reason: Direct::Off, keepers: Vec::new() });
+        let turn = |input, output| {
+            let mut turn = old.begin_turn(&socket, "gpt-5");
+            turn.status = 200;
+            turn.ended = true;
+            turn.scan.event(&json!({"usage":{"input_tokens":input,"output_tokens":output}}));
+            turn
+        };
+        drop(turn(7, 3));
+        // The first turn finished before the initial activity read.
+        // Use its minute so a clock boundary cannot separate the two.
+        let minute = old.activity(|a| a.minutes[0].minute);
+        existing.minutes.push_back(crate::activity::Minute { minute, client: "Codex".into(), requests: 1, failed: 0, input_tokens: 3, output_tokens: 1 });
+        existing.save_to(&activity).unwrap();
+        old.start_activity(activity.clone());
+
+        // Failure to write the optional history does not stop an upgrade.
+        // If launch fails too, the next attempt still has the first turn.
+        let blocked = activity.with_extension("json.tmp");
+        std::fs::create_dir(&blocked).unwrap();
+        drop(old.last_save(HANG_GUARD).unwrap());
+        std::fs::remove_dir(&blocked).unwrap();
+        old.keep(HANG_GUARD).unwrap();
+
+        let late = turn(11, 4);
+        *pending.lock().unwrap() = Some(late);
         old.pool.lock().unwrap().save_error = Some("vault full".into());
         let hold = old.last_save(HANG_GUARD).unwrap();
-        assert_eq!(old.snapshot().account("a").unwrap().total.requests, 1);
-        assert_eq!(store().read().unwrap().accounts[0].total.requests, 0);
+        assert_eq!(old.snapshot().account("a").unwrap().total.requests, 3);
+        assert_eq!(store().read().unwrap().accounts[0].total, Usage { requests: 2, input_tokens: 10, output_tokens: 4 });
 
         // A slow launch can outlast USAGE_EVERY. Wake the same saver
         // that received the turn's deferred write and wait for its reply.
@@ -7608,10 +7742,17 @@ mod tests {
         old.save.send(Save::Kept(saved)).unwrap();
         ack.recv_timeout(HANG_GUARD).unwrap().unwrap();
 
+        let totals = |a: &Activity| a.totals("Codex", 0);
+        let disk = Activity::load_from(&activity);
+        assert_eq!(disk.direct.len(), 1);
+        assert_eq!(disk.minutes.len(), 1, "one client was listed twice in the same minute");
+        assert_eq!(totals(&disk), crate::activity::Totals { requests: 2, failed: 0, input_tokens: 10, output_tokens: 4 });
+
         let (changed, received) = std::sync::mpsc::channel();
         let next = Shared::new(store().read().unwrap(), Some(store()), fake(), move || {
             let _ = changed.send(());
         });
+        next.start_activity(activity);
         next.drain.took_over_from(old.drain.finishing().unwrap());
         next.follow_predecessor();
         old.drain.retire();
@@ -7619,7 +7760,9 @@ mod tests {
         old.drain.finished();
         received.recv_timeout(HANG_GUARD).expect("the successor never received the turn");
         next.keep(HANG_GUARD).unwrap();
-        assert_eq!(store().read().unwrap().accounts[0].total.requests, 1, "the vault and pipe counted the same turn");
+        assert!(next.activity_settled(None, HANG_GUARD));
+        assert_eq!(store().read().unwrap().accounts[0].total, Usage { requests: 3, input_tokens: 21, output_tokens: 8 });
+        assert_eq!(next.activity(totals), crate::activity::Totals { requests: 3, failed: 0, input_tokens: 21, output_tokens: 8 });
     }
 
     #[test]

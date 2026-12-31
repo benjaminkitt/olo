@@ -31873,6 +31873,27 @@ Event
 New Event
 新建日程
 
+It ends before it starts.
+日程的结束时间早于开始时间。
+
+It stops repeating before it starts.
+重复结束日期早于日程开始日期。
+
+Start Day
+开始日期
+
+Start Time
+开始时间
+
+End Day
+结束日期
+
+End Time
+结束时间
+
+Repeats Until
+重复截止日期
+
 Change
 更改
 
@@ -55164,3 +55185,9 @@ Tab completes a name. ↑↓ choose one.
 
 Enter a host name after “rex://”.
 在“rex://”后输入主机名。
+
+Tracker couldn’t verify that “{}” is the same item.
+Tracker 无法确认“{}”是否仍是原来的项目。
+
+A different item now has the name “{}”.
+“{}”现在是另一个项目的名称。

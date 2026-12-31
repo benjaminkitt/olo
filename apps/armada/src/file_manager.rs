@@ -1146,6 +1146,12 @@ fn changes(host: &str, dir: &str, items: Vec<FolderItem>, gone: Vec<String>, rel
     came.chain(went).collect()
 }
 
+fn file_time(ms: Option<i64>) -> Option<SystemTime> {
+    let ms = ms?;
+    let span = Duration::from_millis(ms.unsigned_abs());
+    if ms < 0 { SystemTime::UNIX_EPOCH.checked_sub(span) } else { SystemTime::UNIX_EPOCH.checked_add(span) }
+}
+
 /// Item `item` of folder `place` (`~/…`) on `host`, as a view shows it.
 fn entry(host: &str, place: &str, item: FolderItem) -> Entry {
     let is_dir = item.kind == ItemKind::Folder;
@@ -1159,7 +1165,7 @@ fn entry(host: &str, place: &str, item: FolderItem) -> Entry {
         is_link: item.link.is_some(),
         broken: unfollowed,
         size: if is_dir { 0 } else { item.size },
-        modified: item.modified_ms.and_then(|ms| u64::try_from(ms).ok()).map(|ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms)),
+        modified: file_time(item.modified_ms),
         mode: item.mode,
         name: item.name,
         app_icon: None,
@@ -1516,6 +1522,59 @@ mod tests {
 
     /// A file the host says is an exabyte, more than any computer has room for.
     const HUGE: &str = "films/huge.iso";
+
+    #[test]
+    fn file_manager_keeps_signed_dates_and_missing_times_distinct() {
+        use olo_folder_view::model::{SortKey, sort_entries};
+        use serde_json::json;
+        use std::time::UNIX_EPOCH;
+
+        let dir = TestDir::new("file-times");
+        let sock = dir.join("d.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let host = std::thread::spawn(move || {
+            let (mut out, _) = listener.accept().unwrap();
+            out.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let mut lines = BufReader::new(out.try_clone().unwrap()).lines();
+            assert!(lines.next().unwrap().unwrap().starts_with("FOLDERS "));
+            writeln!(out, "{}", json!({"said":"hello","home":"/home/sam","host":"dates"})).unwrap();
+            for line in lines {
+                match serde_json::from_str::<Ask>(&line.unwrap()).unwrap() {
+                    Ask::Follow { .. } => {}
+                    Ask::List { id, dir, .. } => {
+                        // Older replies can omit the time entirely.
+                        let items = json!([
+                            {"name":"epoch", "kind":"file", "modified_ms":0},
+                            {"name":"late", "kind":"file", "modified_ms":1},
+                            {"name":"b", "kind":"file", "modified_ms":-2},
+                            {"name":"a", "kind":"file", "modified_ms":-1},
+                            {"name":"unknown", "kind":"file"}
+                        ]);
+                        writeln!(out, "{}", json!({"said":"items","id":id,"items":items})).unwrap();
+                        writeln!(out, "{}", json!({"said":"listed","id":id,"dir":dir,"count":5})).unwrap();
+                    }
+                    Ask::Stat { id, path, details: true } => {
+                        let details = json!({"created_ms":-2001,"trashed_from":"~/b","deleted_ms":-1});
+                        writeln!(out, "{}", json!({"said":"info","id":id,"path":path,"details":details})).unwrap();
+                    }
+                    _ => panic!("unexpected folder request"),
+                }
+            }
+        });
+        let user = UserIdentity { handle: "sam".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
+        let id = "folder-dates";
+        connected(id, Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }), "/home/sam");
+        let mut entries = Armada.list(&at(id, "~"), true).unwrap().entries;
+        sort_entries(&mut entries, Some((SortKey::Modified, true)));
+        let times: Vec<_> = entries.iter().map(|e| (e.name.as_str(), e.modified)).collect();
+        let ms = Duration::from_millis(1);
+        let info = calls::details(&scope(id).unwrap(), &at(id, "~/b").to_path_buf()).unwrap();
+        disconnected(id);
+        host.join().unwrap();
+        assert_eq!(times, [("unknown", None), ("b", Some(UNIX_EPOCH - ms * 2)), ("a", Some(UNIX_EPOCH - ms)), ("epoch", Some(UNIX_EPOCH)), ("late", Some(UNIX_EPOCH + ms))]);
+        assert_eq!(info.created, Some(UNIX_EPOCH - ms * 2_001));
+        assert_eq!(info.trashed, Some(("~/b".into(), Some(UNIX_EPOCH - ms))));
+    }
 
     #[test]
     fn a_failed_folders_write_releases_every_pending_request() {

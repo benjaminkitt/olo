@@ -492,8 +492,18 @@ pub fn time_format() -> (&'static str, bool) {
 
 pub fn format_time(t: Option<SystemTime>) -> String {
     let Some(t) = t else { return String::new() };
-    let secs = t.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-    crate::clock::full(secs, crate::clock::twenty_four_hour())
+    let Some((date, time)) = format_time_parts(t) else { return "—".to_owned() };
+    crate::clock::with_time(&date, &time)
+}
+
+/// The date and clock of a file timestamp, for a view that needs two lines.
+pub fn format_time_parts(t: SystemTime) -> Option<(String, String)> {
+    let seconds = match t.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(after) => after.as_secs() as i64,
+        // One nanosecond before the epoch belongs to the last second of 1969.
+        Err(before) => (-(before.duration().as_nanos() as i128)).div_euclid(1_000_000_000) as i64,
+    };
+    crate::clock::full_parts(seconds, crate::clock::twenty_four_hour())
 }
 
 #[cfg(test)]
@@ -509,6 +519,23 @@ mod tests {
         let letters = ["Ö", "Z", "Ä", "Å"];
         assert_eq!([sorted("de", letters), sorted("sv", letters), sorted("ja", ["い", "ア", "う", "え"])], [["Å", "Ä", "Ö", "Z"], ["Z", "Å", "Ä", "Ö"], ["ア", "い", "う", "え"]]);
         assert_eq!(sorted("de", ["A10", "A2", "A02", "A1"]), ["A1", "A2", "A02", "A10"]);
+    }
+
+    #[test]
+    fn files_before_1970_keep_the_right_day_and_minute() {
+        use std::time::{Duration, UNIX_EPOCH};
+        crate::test_language::in_language("de", || {
+            let tick = Duration::from_nanos(1);
+            let minute = Duration::from_secs(60);
+            crate::clock::set_twenty_four_hour(false);
+            for ago in [tick, minute] {
+                assert_eq!(super::format_time(Some(UNIX_EPOCH - ago)), "31. Dez. 1969, 11:59 PM");
+            }
+            crate::clock::set_twenty_four_hour(true);
+            assert_eq!(super::format_time(Some(UNIX_EPOCH - minute - tick)), "31. Dez. 1969, 23:58");
+            assert_eq!(super::format_time(Some(UNIX_EPOCH - Duration::from_secs(315_619_200))), "1. Jan. 1960, 00:00");
+            assert_eq!(super::format_time(Some(UNIX_EPOCH)), "1. Jan. 1970, 00:00");
+        });
     }
 
     #[test]

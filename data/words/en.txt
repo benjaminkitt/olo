@@ -10622,6 +10622,13 @@ Sun
 {1} {0}
 Event
 New Event
+It ends before it starts.
+It stops repeating before it starts.
+Start Day
+Start Time
+End Day
+End Time
+Repeats Until
 Change
 Change “{}”
 Delete “{}”
@@ -18386,3 +18393,5 @@ Album cover
 This archive can’t be read ({}).
 Tab completes a name. ↑↓ choose one.
 Enter a host name after “rex://”.
+Tracker couldn’t verify that “{}” is the same item.
+A different item now has the name “{}”.

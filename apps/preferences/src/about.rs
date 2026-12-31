@@ -97,13 +97,7 @@ impl State {
             *facts.lock().unwrap() = Some(found);
             proxy.send(Msg::Redraw);
         });
-        let names = [heard_path(), available_path(), source_path()].map(|p| p.file_name().unwrap().to_owned());
-        st._watch = olo_kit::watch::watch([olo_xdg::state_runtime_dir()], move |changed| {
-            if changed.iter().any(|c| names.iter().any(|n| c.file_name() == Some(n.as_os_str()))) {
-                read_update(update.clone());
-            }
-        });
-        st.refresh();
+        st._watch = olo_kit::watch::follow_files([heard_path(), available_path(), source_path()], move |_| read_update(update.clone()));
         st
     }
 

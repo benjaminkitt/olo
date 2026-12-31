@@ -1388,11 +1388,15 @@ mod tests {
         assert_eq!(language("").map(|l| l.code), None);
     }
 
-    /// In a language: its word, its form for a number, and English for
-    /// what it hasn't; back in English, the words as written. (One test
-    /// sets the language: it's the program's.)
+    /// Switching languages changes translated words and plurals. Missing
+    /// entries keep their English text.
     #[test]
     fn words_in_a_language_and_back() {
+        // Layout tests in this process also read the current language.
+        crate::test_language::in_language("en", check_the_language_switch);
+    }
+
+    fn check_the_language_switch() {
         assert_eq!(tr_keyed("Mail Archive", "Archive"), "Archive");
         assert_eq!(count_keyed("{n} board items", 2, "1 item", "{n} items"), "2 items");
         assert_eq!((tr("Cancel"), count(1, "{n} item", "{n} items"), count(3, "{n} item", "{n} items")), ("Cancel", "1 item".to_owned(), "3 items".to_owned()));

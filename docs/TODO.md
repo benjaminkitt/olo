@@ -26,20 +26,21 @@ release candidate's layouts before publication.
 
 ## Working on now
 
-- **Unfinished renames on Rex hosts.** A name collision throws away
-  the attempted name and shows an English explanation in a German
-  window. A delayed warning sent a half-typed name without Return.
-  Restore an edit only when the same file, host and selection are
-  still current. A lost reply doesn’t establish whether the move ran.
-- **Edit Name can change a filename without typing.** Return or a
-  click elsewhere removed leading or trailing spaces. F2 on a name
-  containing a line break hit the single-line drawing assertion in
-  a debug build. Both failures affected folders and the desktop.
-- **Tracker Undo can act on a replacement.** In local and Rex folders,
-  Undo Rename moved another file that had taken the new name. On a
-  local drive, Undo Duplicate and Redo Move to Trash put replacement
-  files in the Trash. Keep edited originals, occupied destinations
-  and genuine replacements separate, including in a partial job.
+- **The clock in Tracker’s column preview.** At 420 points wide
+  in German, the end of the time can disappear from a file’s dates.
+  The accessibility label still gives the whole date and time.
+  The full time now fits at 420 points. At 320 points, separate
+  each label from the value above it and leave space to the right
+  of a short 24-hour time.
+- **DeskCalc’s keypad and keyboard.** Clicking a button can take
+  focus away from the display. Entering 7 after 14 × 3 = can show
+  427. The π button can leave an opening parenthesis behind.
+  Switching keypads at fractional scales widened the window from
+  266 to 268 points without a request to change its width.
+- **Activity in a short Token Manager window.** When the gateway
+  stops, its warning can push the graph and table headings below
+  the window. Check the top third of a 1,280 × 800 desktop.
+
 
 - **Draft for the next release notes.** If you use Olo’s BBRv3
   module, open Olo Doctor and choose “Update It” under “Update the
@@ -18140,8 +18141,12 @@ spaces when another filter changes. Four tests, each failing on main
      slow even though my desktop display itself uses intel and cpu is
      fine. root cause and fix"). app_server spent 200 to 700 ms in
      `look (whole)` even though each timed part finished quickly.
-     Time both paths that can submit a DRM frame, `queue_frame`
-     and `frame_submitted`, alongside the input thread. Running
+     Both DRM calls that can submit a frame now have their own
+     timings (`0775e966b`). In a Fedora guest with a software
+     renderer, two repaints recorded nine calls each to
+     `queue_frame` and `frame_submitted`. Earlier results omitted
+     both. These are counts from the guest. The physical stall
+     remains unexplained. Running
      the NVIDIA card at 100% for 90 seconds by itself did not
      reproduce the stall.
      The optional input thread used to replay the whole pointer
@@ -21795,7 +21800,8 @@ spaces when another filter changes. Four tests, each failing on main
     for an unfinished numbered choice to finish drawing. Leave the
     question to the person if the selection or the answer list
     changes, or if the pane accepts input from a person. Connecting
-    or reading leaves the timer alone.
+    or reading leaves the timer alone. A change to a wrapped last
+    answer also stops the countdown (`2d92dffbd`).
   - Should an edit showing only a filename or a trust prompt
     with no folder path count down? Both do today.
   - The agents service also needs the input signal described in
@@ -21836,6 +21842,11 @@ spaces when another filter changes. Four tests, each failing on main
     on one account while an older reply is still in flight
     (Astra R3 1 and 10). The test with nine grants rearranges
     four limits and exercises one scope.
+  - **Activity at handover.** A request recorded since the last
+    minute save could disappear from Activity when the next copy
+    took over. The worker now finishes earlier writes and saves
+    through the final snapshot. Tests for `02de40be9` count each
+    request once across a handover or a failed start.
   - **Delivery limits.** A slow reader can receive the rest of a
     partial record and the following records in order. After the
     final save, a full 512 KiB queue on Linux, a broken pipe or
@@ -21968,13 +21979,16 @@ spaces when another filter changes. Four tests, each failing on main
 - **Agents service follow-ups from the Update 11 reviews.**
   - **Rex launch receipts.** A command too large for Rex never
     enters its send queue. That refusal no longer blocks recovery
-    of the next launch (`8708b4541`). When both replies were lost in the
-    private check, the service recovered one start from the creating
+    of the next launch (`8708b4541`). If a retry expires before
+    it leaves the local queue, the original refusal still counts
+    (`2d92dffbd`). When both replies were lost in the private
+    check, the service recovered one start from the creating
     client’s ID, the new window and the matching session revision.
     A disconnect, missing ownership evidence or overlapping starts
     can still leave a tab unclaimed. Ask Rex for a way to look up
-    the result by the original request ID. A matching title cannot
-    identify that request.
+    the result by the original creation key. The two attempts
+    have separate request IDs. A matching title cannot identify
+    that start.
   - **Approval arrows.** A visible reversal stops approval. Decide
     whether to wait for each move to appear when a program redraws
     only once for several arrows. That program can hide a backward
@@ -21997,7 +22011,9 @@ spaces when another filter changes. Four tests, each failing on main
   checks the visible draft again before Return (`710fd4c39`).
   During a partial redraw, new and cached status replies keep
   the same confirmed draft while the key hints remain visible.
-  Compare those cases with a real report after removing private text.
+  A quoted prompt inside a draft no longer hides the offer above
+  it (`2d92dffbd`). Compare these cases with a real report after
+  removing private text.
 
 - **Rex server limits in Host settings.** The described Apply and
   Put Back problems have fixes (`7e8e71d46`, `10f7c586c`,
@@ -22466,11 +22482,13 @@ spaces when another filter changes. Four tests, each failing on main
      In a private DRM guest, app_server reported an unusable EGL
      renderer at startup and exited with status 1 without panicking.
      In a test with two simulated display controllers, removing
-     one left their shared renderer available. Check an adapter
-     that borrows the primary GPU if that GPU leaves. Try a wake, a
-     pending screenshot and input on a remaining display.
-     (f) Prepare the driver report for Ben to send. A low-priority
-     queue can wait for seconds even when the firmware is working.
+     one left their shared renderer available. When a simulated
+     primary GPU disappeared, a USB display’s pending screenshot
+     ended and another display still accepted input. Check wake
+     and removal with physical adapters too.
+     (f) The [Intel xe report](reports/xe-queue-timeouts.md) is
+     ready for Ben to review. It covers the November 20 resets and
+     the separate queue delay measurement. Nothing has been sent.
      (g) If another program's low-priority queue can still cause a
      reset, review a kernel patch with Astra at maximum effort, as
      Ben requested.
@@ -22661,13 +22679,10 @@ spaces when another filter changes. Four tests, each failing on main
     real bursts; and Doctor and Preferences saying which of the two a
     session has, and a kernel too old for any (TUNING.md has the
     list).
-    Left besides: a shell's output that changes
-    nothing to see (a title alone) still wakes its window's threads
-    (0.1% of a processor for a spinner: small); programs on other
-    desktops (agent screens, test sessions) wake for writes in the
-    runtime folder's `olo-state` while their own file there isn't
-    yet (a watch of a path that isn't follows its folder: 56 wake-ups
-    a second each during the storm, none at rest);
+    Repeated shell titles and update reports on other desktops
+    have separate checks below. Atomic saves can still wake the
+    shared watch thread. It filters unrelated filenames before it
+    tells the window.
   - from the looks: a "Check for Updates" button in the box's "not
     checked yet" state; Olo Doctor's cards with nothing to press
     start their label where a mark would be (a gap at their left)
@@ -22814,9 +22829,16 @@ spaces when another filter changes. Four tests, each failing on main
   In Preferences ▸ Performance, “Background programs give up
   their memory first” applies to eligible background programs in
   the desktop group, including compilers and linkers.
-  **Remaining checks.** On Ben’s computer, verify that external
-  apps start in their own scopes and that logout leaves no processes
-  behind. Compare matched builds with the option off and on,
+  **Launches from Terminal.** On a private bus the final target
+  in a batch and the only target in a one-file launch both missed
+  their scope requests. The launcher could exit before its worker
+  started. In a Fedora 44 login, both earlier launches stayed
+  in the session’s group. With `4bfc0990d`, the handler entered
+  its own scope, which disappeared after a normal exit and
+  again at logout. Without a user bus the handler still ran.
+  **Remaining checks.** Verify the other launch paths and logout
+  with a real workload on the affected computer. Compare matched
+  builds with the option off and on,
   including key-to-frame latency in app_server's `Request::Timings`.
   Log the proposed allowance beside memory use for a day without
   applying changes. The earlier run measured 15 GB resident in rustc
@@ -31806,6 +31828,75 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Launching an app from Terminal (`4bfc0990d`).**~~
+  `olo-open` gives systemd time to accept the last request in
+  a batch. A single request has the same protection. The command
+  returns while the app is open. Two slow requests shared one
+  two-second wait. The desktop continues to open files without
+  waiting for systemd.
+- ~~**Calendar and To-Do dates (`56ed95dad`).**~~ Correcting
+  an end date clears the warning without a second Save. Both
+  date warnings, five field names and the hint for an open-ended
+  series follow the desktop language. Editing an imported event or
+  task keeps an unknown creation date blank. Undo restored all
+  five original task files byte for byte.
+- ~~**Token Manager’s Activity totals (`02de40be9`).**~~
+  The last minute survives a handover. The legend and graph
+  count the same minutes. `--status --json` includes up to a day
+  of activity. In the demo the last hour included 17 Claude Code
+  requests and five Codex requests, one of which failed.
+- ~~**File dates before 1970 (`3a25123fb`).**~~ Tracker, Rex,
+  Armada and archive windows keep early dates. A file changed
+  one nanosecond before 1970 showed December 31, 1969 in UTC.
+  Moving a Rex link stops if its timestamps are invalid.
+- ~~**Terminal selections and custom tabs (`0d44fbfe5`).**~~
+  Dragging back into the second cell of 東 highlights the whole
+  character. All 29 clipboard checks matched. At 3,600 K, the
+  title and Close mark on the blue test tab reached contrast
+  ratios of 4.86:1 and 3.16:1.
+- ~~**Layout tests in another language (`92f2da135`).**~~
+  The Kit language test can no longer switch the catalog while
+  another test measures its text.
+
+- ~~**Tracker renames and Undo (`db997425b`).**~~ A refused rename
+  leaves the attempted name selected. Leaving Edit Name alone keeps
+  spaces and line breaks. Undo and Redo check which file is there,
+  keep earlier steps while a job runs and follow a move between
+  drives. Private checks included a replacement with the same name,
+  a partially emptied Trash and two nested moves between drives.
+  All 46 Rex cases passed. Get Info uses the desktop language and
+  marks a missing date with a dash.
+- ~~**Rex replies and questions (`2d92dffbd`).**~~ A retry that
+  expires in the local queue keeps the first refusal. A quoted
+  prompt no longer hides a feedback question. Changing the last
+  line of a wrapped answer stops Auto Approve.
+- ~~**Terminal tabs (`998e6a33f`, `470d231f3`).**~~ The window title
+  follows the active tab even when neither shell prints anything.
+  Repeating a title 108 times no longer redraws the pane. Custom
+  backgrounds get a legible title and Close mark. The display
+  filter still needs the separate check above.
+- ~~**Update reports and Kache settings (`1fb441f4e`,
+  `a30eec751`).**~~ About and Armada follow the update report for
+  their installation. Doctor points to Clean when idle on Kache’s
+  Store tab. Saving the settings shows one restart reminder.
+- ~~**Display diagnostics (`0775e966b`, `5eb21a22f`).**~~ Both
+  ways of submitting a DRM frame now have timings in the compositor.
+  The private Fedora checks passed all six pixel comparisons.
+  The hardware stall still needs a trace on the affected computer.
+
+- ~~**Copy, extraction and Rex file details for Tracker Undo
+  (`75c4c9784`, `bebcd7e1b`).**~~ Files and Archive can now tell
+  Tracker which items they put in place, even when another program
+  takes a name before the worker finishes. A test moved the first
+  folder aside during extraction and filled both names. The worker
+  identified the original folder and the second file under its
+  numbered name. Both replacements kept their contents.
+  Rex now returns a creation time with a file’s details when the
+  drive supplies one. Ten private calls checked a file, a folder,
+  a working link and a dangling link. Each link reported its own
+  time. Directory listings kept the previous fields. The Tracker
+  checks above still need both the history and the window changes.
 
 - ~~**Renaming on a mounted drive (#350, `b95aecbc7`, `bceae787f`).**~~
   Tracker explains why it stopped when the drive can’t prevent an

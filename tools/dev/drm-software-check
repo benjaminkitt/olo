@@ -111,6 +111,7 @@ try:
     mode = output["current_mode"]
     settings = ask("get_settings")["settings"]
     settings["wallpaper"] = None
+    ask("timings", quiet=True)
     # Reading two different frames also catches a stale screenshot.
     with tempfile.TemporaryDirectory() as folder:
         for index, rgb in enumerate(([123, 52, 17], [18, 114, 38])):
@@ -131,6 +132,21 @@ try:
                     if any(abs(x-y) > 1 for x, y in zip(rgba, [*rgb, 255], strict=True)):
                         sys.exit(f"Expected background {rgb}, got {rgba}")
             print(output["name"], width, height, rgb)
+    # A screenshot can finish before the flip. Read the normal counters
+    # until both calls have run. A fast call may take less than 1 µs.
+    missing = {"drm queue_frame", "drm frame_submitted"}
+    end = time.monotonic() + 10
+    while missing:
+        for phase in ask("timings", quiet=True)["timings"]["phases"]:
+            if phase["name"] in missing:
+                if phase["count"] < 1 or not 0 <= phase["slowest_us"] <= phase["total_us"]:
+                    sys.exit(f"Invalid DRM timing: {phase}")
+                print("DRM timing", phase)
+                missing.remove(phase["name"])
+        if missing:
+            if time.monotonic() >= end:
+                sys.exit(f"Missing DRM timings after two repaints: {sorted(missing)}")
+            time.sleep(.1)
 except BaseException:
     root("journalctl", "-b", "-t", "olo-app-server", "--no-pager", "-n", "40")
     raise

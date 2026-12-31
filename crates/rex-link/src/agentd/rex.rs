@@ -45,6 +45,9 @@ pub enum RexErr {
     Timeout,
     /// This request exceeded the advertised limit before it entered the send queue.
     RequestTooLarge(String),
+    /// Only the repeat expired in the local queue. The first request
+    /// still has its own outcome on the same connection.
+    RepeatExpired,
     Protocol(String),
 }
 
@@ -55,6 +58,7 @@ impl std::fmt::Display for RexErr {
             Self::Closed(why) => write!(f, "the Rex server's connection ended: {why}"),
             Self::Timeout => f.write_str("the Rex server didn't answer in time"),
             Self::RequestTooLarge(what) => f.write_str(what),
+            Self::RepeatExpired => f.write_str("the retry expired before it could be sent"),
             Self::Protocol(what) => write!(f, "the Rex server said something unexpected: {what}"),
         }
     }
@@ -215,6 +219,28 @@ impl Rex {
         (peer.dev(), peer.ino()) == (ours.dev(), ours.ino())
     }
 
+    /// Let one queued retry miss its sending deadline without delaying
+    /// the rest of the private connection or sleeping through the timeout.
+    #[cfg(test)]
+    pub(super) fn expire_next_repeat(&mut self, queued: Arc<tokio::sync::Notify>) {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let control = std::mem::replace(&mut self.tx, tx);
+        tokio::spawn(async move {
+            let mut queued = Some(queued);
+            while let Some(mut message) = rx.recv().await {
+                if let Out::Call { send_by: Some(deadline), .. } = &mut message
+                    && let Some(ready) = queued.take()
+                {
+                    *deadline = tokio::time::Instant::now();
+                    ready.notify_one();
+                }
+                if control.send(message).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
     /// One request and its answer's payload.
     pub async fn call(&self, method: &str, payload: Value) -> Result<Value, RexErr> {
         self.call_within(method, payload, self.answer_within).await
@@ -262,7 +288,9 @@ impl Rex {
         };
         match answer {
             Ok(created) => Ok(created),
+            Err(RexErr::RepeatExpired) => pending.await,
             Err(error) => match pending.await {
+                Err(RexErr::RepeatExpired) => Err(error),
                 Err(other) if other.rules_out_creation() => Err(error),
                 other => other,
             },
@@ -464,7 +492,11 @@ async fn run(mut ws: WebSocketStream<UnixStream>, mut rx: mpsc::UnboundedReceive
         tokio::select! {
             out = rx.recv() => match out {
                 Some(Out::Call { id, body, reply, send_by }) => {
-                    if reply.is_closed() || send_by.is_some_and(|by| tokio::time::Instant::now() >= by) {
+                    if reply.is_closed() {
+                        continue;
+                    }
+                    if send_by.is_some_and(|by| tokio::time::Instant::now() >= by) {
+                        let _ = reply.send(Err(RexErr::RepeatExpired));
                         continue;
                     }
                     pending.insert(id, reply);

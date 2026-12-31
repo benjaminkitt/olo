@@ -12,7 +12,7 @@
 //! Olo's own programs aren't put in one: they belong to the session.
 
 #[cfg(target_os = "linux")]
-use std::time::Duration;
+use std::{convert::Infallible, sync::mpsc, time::Duration};
 
 #[cfg(target_os = "linux")]
 use zbus::zvariant::Value;
@@ -45,6 +45,26 @@ pub fn ours(program: &std::ffi::OsStr) -> bool {
     std::path::Path::new(program).file_name().is_some_and(|n| n.as_encoded_bytes().starts_with(b"olo-"))
 }
 
+/// Scope requests that a command should let finish before it exits.
+/// Opening a target starts its request immediately, even in a batch.
+#[derive(Default)]
+pub struct Pending {
+    #[cfg(target_os = "linux")]
+    active: Option<(mpsc::Sender<Infallible>, mpsc::Receiver<Infallible>)>,
+}
+
+impl Pending {
+    /// Wait only on the command thread. Closing the last sender ends the
+    /// wait. One deadline covers every target and connection setup.
+    pub fn finish(self) {
+        #[cfg(target_os = "linux")]
+        if let Some((sender, finished)) = self.active {
+            drop(sender);
+            let _ = finished.recv_timeout(PATIENCE);
+        }
+    }
+}
+
 /// Put process `pid`, just started for desktop entry `app_id`, in a
 /// scope of its own (in the background: systemd's answer isn't waited
 /// for).
@@ -55,7 +75,7 @@ pub fn place(pid: u32, app_id: &str) {
     }
     let name = unit_name(app_id, pid);
     let _ = std::thread::Builder::new().name("app-scope".into()).spawn(move || {
-        let started = session_builder().and_then(|b| b.method_timeout(PATIENCE).build()).and_then(|bus| start(&bus, &name, pid));
+        let started = session().and_then(|bus| start(&bus, &name, pid));
         match started {
             Ok(()) => tracing::debug!("started {name}"),
             Err(e) => tracing::debug!("{name}: {e}"),
@@ -66,6 +86,54 @@ pub fn place(pid: u32, app_id: &str) {
 #[cfg(not(target_os = "linux"))]
 pub fn place(_pid: u32, _app_id: &str) {}
 
+#[cfg(target_os = "linux")]
+fn session() -> zbus::Result<zbus::blocking::Connection> {
+    session_builder()?.method_timeout(PATIENCE).build()
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn place_child(child: std::process::Child, app_id: &str, pending: Option<&mut Pending>) {
+    submit(child, app_id, pending, session);
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn place_child(child: std::process::Child, _app_id: &str, _pending: Option<&mut Pending>) {
+    crate::reap_child(child);
+}
+
+#[cfg(target_os = "linux")]
+fn submit(child: std::process::Child, app_id: &str, pending: Option<&mut Pending>, connect: impl FnOnce() -> zbus::Result<zbus::blocking::Connection> + Send + 'static) {
+    let pid = child.id();
+    let name = unit_name(app_id, pid);
+    let active = pending.map(|p| p.active.get_or_insert_with(mpsc::channel).0.clone());
+    // Keep ownership here until a worker can accept the child.
+    let (send, take) = mpsc::channel::<std::process::Child>();
+    let worker = std::thread::Builder::new().name("app-scope".into()).spawn(move || {
+        let Ok(mut child) = take.recv() else { return };
+        let result = connect().and_then(|bus| {
+            // A handler can exit while connecting. Leave a live child
+            // unreaped through the request so its PID cannot be reused.
+            if !matches!(child.try_wait(), Ok(None)) {
+                return Ok(());
+            }
+            start(&bus, &name, pid)?;
+            tracing::debug!("started {name}");
+            Ok(())
+        });
+        drop(active);
+        if let Err(e) = result {
+            tracing::debug!("{name}: {e}");
+        }
+        let _ = child.wait();
+    });
+    if let Err(e) = worker {
+        tracing::debug!("could not start a scope worker: {e}");
+        crate::reap_child(child);
+    } else if let Err(mpsc::SendError(child)) = send.send(child) {
+        crate::reap_child(child);
+    }
+}
+
 /// Move `pids` into a transient systemd user scope named `name` (must
 /// end in `.scope`), waiting up to [`PATIENCE`] for systemd's answer.
 /// With `oom_continue`, sets `OOMPolicy=continue` so an OOM kill of one
@@ -75,7 +143,7 @@ pub fn move_pids(name: &str, pids: &[u32], description: &str, oom_continue: bool
     if pids.is_empty() {
         return Ok(());
     }
-    let bus = session_builder()?.method_timeout(PATIENCE).build()?;
+    let bus = session()?;
     start_with(&bus, name, pids, description, oom_continue)
 }
 
@@ -188,8 +256,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn asks_systemd_for_the_scope() {
+    fn private_manager() -> (zbus::blocking::Connection, zbus::blocking::Connection, mpsc::Receiver<Started>) {
         // A stand-in for systemd at the other end of a private connection.
         let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -198,7 +265,53 @@ mod tests {
             zbus::blocking::connection::Builder::async_io_unix_stream(a).server(guid).unwrap().p2p().serve_at("/org/freedesktop/systemd1", Manager(tx)).unwrap().build().unwrap()
         });
         let bus = zbus::blocking::connection::Builder::async_io_unix_stream(b).p2p().method_timeout(PATIENCE).build().unwrap();
-        let _server = server.join().unwrap();
+        (bus, server.join().unwrap(), rx)
+    }
+
+    #[test]
+    fn a_command_waits_for_the_last_scope_but_never_for_the_open_app() {
+        use std::io::Write as _;
+        use std::process::{Command, Stdio};
+        let (bus, _server, requests) = private_manager();
+        let mut batch = Pending::default();
+        let (mut exited, mut live) = {
+            let _guard = crate::TEST_CHILD_SPAWN.lock().unwrap();
+            let exited = Command::new("/bin/true").env_clear().spawn().unwrap();
+            let live = Command::new("/bin/cat").env_clear().stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+            (exited, live)
+        };
+        let mut input = live.stdin.take().unwrap();
+        let pid = live.id();
+        assert!(exited.wait().unwrap().success());
+        let other = bus.clone();
+        submit(exited, "org.example.Gone", Some(&mut batch), move || Ok(other));
+
+        // Hold the private connection open while the launcher is ready to exit.
+        let (release, blocked) = mpsc::channel();
+        let (waiting, ready) = mpsc::channel();
+        let (done, returned) = mpsc::channel();
+        submit(live, "org.example.Reader", Some(&mut batch), move || {
+            blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+            Ok(bus)
+        });
+        std::thread::spawn(move || {
+            waiting.send(()).unwrap();
+            batch.finish();
+            done.send(()).unwrap();
+        });
+        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(returned.recv_timeout(Duration::from_millis(100)), Err(mpsc::RecvTimeoutError::Timeout));
+        release.send(()).unwrap();
+        returned.recv_timeout(Duration::from_secs(1)).expect("the launcher waited for the app to quit");
+        let got = requests.try_recv().expect("the launcher left before its last scope reached the manager");
+        assert_eq!((got.name, got.pids), (unit_name("org.example.Reader", pid), vec![pid]));
+        assert!(requests.try_recv().is_err(), "a scope was requested for the exited process");
+        input.write_all(b"still running").unwrap();
+    }
+
+    #[test]
+    fn asks_systemd_for_the_scope() {
+        let (bus, _server, rx) = private_manager();
         start(&bus, &unit_name("dev.zed.Zed", 4321), 4321).unwrap();
         let got = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!((got.name.as_str(), got.mode.as_str(), got.pids, got.collect.as_str(), got.oom_policy), ("app-olo-dev.zed.Zed-4321.scope", "fail", vec![4321], "inactive-or-failed", None));

@@ -146,6 +146,14 @@ impl Work {
     }
 }
 
+const RESTART_HINT: &str = "Saved settings take effect when kache restarts.";
+const DEMO_SAVED: &str = "Saved (demo). Restart kache to use these settings.";
+
+enum Note {
+    Saved(&'static str),
+    Message(String, bool),
+}
+
 struct Kache {
     section: Section,
     snap: Rc<data::Snapshot>,
@@ -156,7 +164,7 @@ struct Kache {
     again: bool,
     /// What's being done (a restart, a clean-up), and the last word.
     doing: Option<Work>,
-    note: Option<(String, bool)>,
+    note: Option<Note>,
     /// Each stepped setting's steps (`data::steps`) and the one chosen;
     /// each switch's state.
     steps: Vec<Vec<(Option<String>, String)>>,
@@ -235,7 +243,7 @@ impl Kache {
     }
 
     fn say(&mut self, text: impl Into<String>, failed: bool) {
-        self.note = Some((text.into(), failed));
+        self.note = Some(Note::Message(text.into(), failed));
     }
 
     fn service(&mut self, method: &'static str, cx: &mut Cx<Self>) {
@@ -289,13 +297,13 @@ impl Kache {
         let values = self.values();
         if data::demo() {
             self.saved_values = values;
-            self.say(olo_kit::words::tr("Saved (demo). Restart kache to use these settings."), false);
+            self.note = Some(Note::Saved(DEMO_SAVED));
             return cx.invalidate();
         }
         match data::save_settings(&values) {
             Ok(()) => {
                 self.saved_values = values;
-                self.say(olo_kit::words::tr("Saved settings take effect when kache restarts."), false);
+                self.note = Some(Note::Saved(RESTART_HINT));
             }
             Err(e) => self.say(e, true),
         }
@@ -418,7 +426,8 @@ impl Kache {
     fn status_line(&self) -> Option<Element> {
         let (text, failed) = match (&self.doing, &self.note) {
             (Some(d), _) => (d.label().to_owned(), false),
-            (None, Some((t, f))) => (t.clone(), *f),
+            (None, Some(Note::Saved(key))) => (olo_kit::words::tr(key).to_owned(), false),
+            (None, Some(Note::Message(t, f))) => (t.clone(), *f),
             (None, None) => return None,
         };
         let p = theme::palette();
@@ -795,7 +804,10 @@ impl Kache {
                 .child(note("Olo restarts kache if it’s running."));
             div().flex().justify_end().child(action)
         } else {
-            col = col.child(note("Saved settings take effect when kache restarts."));
+            // The save confirmation already explains when the settings take effect.
+            if self.doing.is_some() || !matches!(self.note, Some(Note::Saved(_))) {
+                col = col.child(note(RESTART_HINT));
+            }
             buttons
         };
         if let Some(line) = self.status_line() {
@@ -1169,16 +1181,55 @@ fn main() -> std::process::ExitCode {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_demo_index_keeps_the_selected_mode_after_refresh() {
-        use olo_kit::lint;
+    use olo_kit::lint;
 
+    fn in_demo() -> bool {
         let home = crate::test_dir::new("kache-demo-");
-        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        lint::own_program_with(std::thread::current().name().unwrap(), |child| {
             child.env_clear().env("HOME", home.path()).env("TMPDIR", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_LANGUAGE", "en").env("OLO_KACHE_DEMO", "1");
         })
-        .is_some()
-        {
+        .is_none()
+    }
+
+    #[test]
+    fn saving_settings_shows_the_restart_advice_once() {
+        if !in_demo() {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("Kache", 980.0, 734.0), |cx| {
+            let mut kache = Kache::new(cx);
+            kache.section = Section::Settings;
+            kache
+        });
+        lint::until_drawn(&window, "the Store tab", |v, _| !v.looking);
+        let press = |name: &'static str| {
+            lint::drawn(&window, move |cx| {
+                let control = cx.agent_nodes().into_iter().find(|n| n.enabled && n.clickable && n.name.as_ref().is_some_and(|s| s.as_str() == name)).unwrap();
+                cx.headless_click(control.bounds.center())
+            })
+            .recv_timeout(lint::DRAWN_GUARD)
+            .unwrap();
+            lint::settle(&window);
+        };
+        let advice = || lint::nodes(&window).into_iter().filter_map(|n| n.name).filter(|name| matches!(name.as_str(), RESTART_HINT | DEMO_SAVED)).collect::<Vec<_>>();
+        let toggle = "Clean target folders whose project is gone";
+        assert_eq!(advice(), [RESTART_HINT]);
+        press(toggle);
+        press("Save");
+        assert_eq!(advice(), [DEMO_SAVED]);
+        press("Pool");
+        assert_eq!(advice(), [DEMO_SAVED]);
+        press("Store");
+        press(toggle);
+        press("Revert");
+        assert_eq!(advice(), [RESTART_HINT]);
+        window.close();
+    }
+
+    #[test]
+    fn the_demo_index_keeps_the_selected_mode_after_refresh() {
+        if !in_demo() {
             return;
         }
         let _lint = lint::Lint::new();

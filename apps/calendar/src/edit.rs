@@ -246,10 +246,10 @@ impl Draft {
     /// What can't be saved as it is, in words.
     pub fn wrong(&self) -> Option<&'static str> {
         if self.end < self.start {
-            return Some("It ends before it starts.");
+            return Some(olo_kit::en!("It ends before it starts."));
         }
         if self.until.is_some_and(|u| u < self.start.date()) {
-            return Some("It stops repeating before it starts.");
+            return Some(olo_kit::en!("It stops repeating before it starts."));
         }
         None
     }
@@ -362,7 +362,7 @@ pub fn change_all(cal: &mut Component, draft: &Draft, from: DateTime, id: Option
     for child in cal.children.iter_mut().filter(|c| c.name.eq_ignore_ascii_case("VEVENT")) {
         draft.invited(child);
     }
-    event::stamp(&mut cal.children[at], jiff::Timestamp::now());
+    event::stamp_edit(&mut cal.children[at], jiff::Timestamp::now());
     if !moved.is_zero() {
         for (i, child) in cal.children.iter_mut().enumerate() {
             if i != at
@@ -381,7 +381,7 @@ pub fn change_all(cal: &mut Component, draft: &Draft, from: DateTime, id: Option
         draft.apply(&mut event, draft.start, draft.end, zone);
         event.recurrence_id = Some(id);
         event.write_into(&mut cal.children[own]);
-        event::stamp(&mut cal.children[own], jiff::Timestamp::now());
+        event::stamp_edit(&mut cal.children[own], jiff::Timestamp::now());
     }
     Ok(())
 }
@@ -410,7 +410,7 @@ pub fn change_one(cal: &mut Component, id: &When, draft: &Draft, zone: &TimeZone
     event.recurrence_id = Some(id.clone());
     event.write_into(&mut cal.children[at]);
     draft.invited(&mut cal.children[at]);
-    event::stamp(&mut cal.children[at], jiff::Timestamp::now());
+    event::stamp_edit(&mut cal.children[at], jiff::Timestamp::now());
     Ok(())
 }
 
@@ -432,7 +432,7 @@ pub fn remove_one(cal: &mut Component, id: &When, zone: &TimeZone, guest: bool) 
             event.exdates.push(id.clone());
         }
         event.write_into(master);
-        event::stamp(master, jiff::Timestamp::now());
+        event::stamp_edit(master, jiff::Timestamp::now());
     }
     Ok(())
 }
@@ -814,7 +814,9 @@ END:VCALENDAR
         draft.title = "Standup, later".into();
         // All of them: from the first, at ten, an hour.
         let mut all = ical::parse(STANDUP).remove(0);
+        all.children[0].set(ical::Line::new("CREATED", "20261009T113000Z"));
         change_all(&mut all, &draft, from, Some(&id), &zone()).unwrap();
+        assert!(all.write().contains("CREATED:20261009T113000Z"));
         assert_eq!(starts(&all, 15, 31), ["16 10:00 Standup, later", "23 10:00 Standup, later", "30 10:00 Standup, later"]);
         assert_eq!(read(&all).0.end.local(), day(2026, 11, 16).at(11, 0, 0, 0));
         // Only that one.
@@ -855,6 +857,11 @@ END:VCALENDAR
         assert_eq!(all.repeat, Repeat::Weekly);
         change_all(&mut both, &all, from, Some(&id), &zone()).unwrap();
         assert_eq!(starts(&both, 15, 38), ["16 10:00 Daily", "23 10:00 Daily", "07 10:00 Daily"]);
+        // Neither the series nor its individual occurrence had a creation date.
+        for item in both.children_named("VEVENT") {
+            assert!(item.get("CREATED").is_none());
+            assert!(item.get("DTSTAMP").is_some() && item.get("LAST-MODIFIED").is_some());
+        }
         let text = both.write();
         assert!(text.contains("RECURRENCE-ID;TZID=Europe/Amsterdam:20261123T100000") && text.contains("EXDATE;TZID=Europe/Amsterdam:20261130T100000"), "{text}");
     }

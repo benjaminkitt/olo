@@ -33,8 +33,7 @@ pub enum TermEvent {
     /// New output to draw (at most one in flight per shell), of a shell
     /// whose window isn't known to be drawing it.
     Wakeup,
-    /// A shell being drawn printed: the tabs' titles are looked at
-    /// again soon (its window was told to draw it, `Session::drawn_in`).
+    /// Check titles and folders soon, even if the pane needs no redraw.
     Printed,
     Title(Option<String>),
     Bell,
@@ -408,21 +407,22 @@ impl Session {
         let drawn_in = Arc::new(AtomicU64::new(0));
         let wake = {
             let (pending, proxy, drawn_in) = (pending.clone(), proxy.clone(), drawn_in.clone());
-            move || {
-                if pending.swap(true, Ordering::AcqRel) {
-                    return;
-                }
-                match drawn_in.load(Ordering::Acquire) {
-                    // Its window draws it again (from here: going through
-                    // Terminal's thread was a wake of that thread an
-                    // update, a twelfth of an agent's spinner's cost)...
-                    w @ 1.. if crate::ui::screens_changed(crate::ui::WindowId(w - 1)) => {
-                        // ...and the titles are looked at again soon.
-                        if !TITLES_DUE.load(Ordering::Acquire) {
-                            proxy.send(Message(id, TermEvent::Printed));
-                        }
+            move |draw| {
+                if draw {
+                    if pending.swap(true, Ordering::AcqRel) {
+                        return;
                     }
-                    _ => proxy.send(Message(id, TermEvent::Wakeup)),
+                    // Tell the window directly when we know which one draws this shell.
+                    let w = drawn_in.load(Ordering::Acquire);
+                    if w == 0 || !crate::ui::screens_changed(crate::ui::WindowId(w - 1)) {
+                        proxy.send(Message(id, TermEvent::Wakeup));
+                        return;
+                    }
+                }
+                // A folder report can affect the saved layout. Leave the
+                // pending flag free for the next change to the screen.
+                if !TITLES_DUE.load(Ordering::Acquire) {
+                    proxy.send(Message(id, TermEvent::Printed));
                 }
             }
         };
@@ -794,7 +794,7 @@ impl Drop for Session {
 
 /// Feed what olo-termd sends for one shell into its emulator, until
 /// the shell has gone.
-fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Send + 'static, reply: Writer, exited: impl FnOnce(Option<i32>) + Send + 'static, mut pinned: Option<Arc<OwnedFd>>) {
+fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn(bool) + Send + 'static, reply: Writer, exited: impl FnOnce(Option<i32>) + Send + 'static, mut pinned: Option<Arc<OwnedFd>>) {
     std::thread::Builder::new()
         .name("shell output".into())
         .spawn(move || {
@@ -821,7 +821,7 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
                             // what reads it looks again.)
                             brush.finish(shared);
                             printed();
-                            wake();
+                            wake(true);
                             continue;
                         }
                         Err(mpsc::RecvTimeoutError::Disconnected) => break None,
@@ -854,25 +854,28 @@ fn spawn_feeder(rx: mpsc::Receiver<Chunk>, source: Source, wake: impl Fn() + Sen
                         }
                         brush.finish(shared);
                         printed();
-                        wake();
+                        wake(true);
                     }
                     Chunk::Output(bytes) => {
                         let mut out = Vec::new();
-                        let draw = {
+                        let update = {
                             let mut term = term.lock();
                             source.drain_grid_edits(&mut term);
-                            let draw = feeder.feed(&mut term, shared, &bytes, &mut out);
+                            let update = feeder.feed(&mut term, shared, &bytes, &mut out);
                             shared.publish_mode(*term.mode());
                             shared.link_generation.fetch_add(1, Ordering::Relaxed);
-                            draw
+                            match update {
+                                io::Update::Metadata if source.reflowing() || shared.link_underlined.load(Ordering::Relaxed) => io::Update::Screen,
+                                _ => update,
+                            }
                         };
                         if !out.is_empty() {
                             reply.send(out);
                         }
                         brush.finish(shared);
                         printed();
-                        if draw {
-                            wake();
+                        if update != io::Update::Buffered {
+                            wake(update == io::Update::Screen);
                         }
                     }
                     Chunk::Exited(code) => break code,
@@ -1029,6 +1032,52 @@ mod tests {
         on_wakeup(&session, &drawn, || {});
         assert_eq!(session.term.lock().grid().history_size(), 1);
         (session, link, drawn)
+    }
+
+    #[test]
+    fn title_and_folder_reports_leave_the_next_pane_wakeup_for_visible_output() {
+        use alacritty_terminal::index::{Column, Line};
+
+        let (send, events) = mpsc::channel();
+        let proxy = Proxy::new(move |message| {
+            if let Ok(message) = message.downcast::<Message>() {
+                let _ = send.send(message.1);
+            }
+        });
+        let (link, replies) = Link::test_recording();
+        let session = Session::start(proxy, &link, Size { cols: 80, rows: 2 }, (8, 16), crate::colors::Scheme::light(), Start::Spawn { command: None, cwd: None });
+        let output = |text| link.test_output(session.id, text);
+        let next = || loop {
+            match events.recv_timeout(WAKE_GUARD).expect("missing terminal event") {
+                TermEvent::Printed => continue,
+                event => break event,
+            }
+        };
+        // Each title arrives after all notifications for earlier chunks.
+        let title = |expected: &str| assert!(matches!(next(), TermEvent::Title(Some(t)) if t == expected), "expected title {expected} before the next pane wakeup");
+        output(">\x1b]2;Build\x07");
+        title("Build");
+        assert!(matches!(next(), TermEvent::Wakeup));
+        session.woke();
+
+        output("\x1b]2;Build\x07");
+        output("\x1b]0;⠋ Build\x1b\\");
+        for part in ["\x1b", "]", "2", ";⠙", " Build", "\x1b", "\\", "\x1b]7;file://", "/work\x07"] {
+            output(part);
+        }
+        output("\x1b]2;Done\x07");
+        title("Build");
+        title("⠋ Build");
+        title("⠙ Build");
+        title("Done");
+
+        output("\x1b]2;Tests\x07X\x1b[?996n");
+        output("\x1b]2;Finished\x07");
+        title("Tests");
+        assert!(matches!(next(), TermEvent::Wakeup));
+        title("Finished");
+        assert_eq!(session.term.lock().grid()[Line(0)][Column(1)].c, 'X');
+        assert_eq!(replies.drain(), io::light_or_dark(false));
     }
 
     #[test]

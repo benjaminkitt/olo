@@ -105,7 +105,7 @@ pub enum FolderAsk {
     },
     /// Made there and then (a new folder, a paste, links), under this name
     /// for Undo.
-    Made(String, Vec<PathBuf>),
+    Made(String, Vec<crate::fs::Created>),
     /// Edit ▸ Undo (false) or Redo, asked in a window.
     UndoRedo(bool, Option<u64>),
     /// Show Hidden Files, on or off (every window).
@@ -151,6 +151,11 @@ pub trait Holder: Send + Sync + 'static {
     fn rename_local(&self, win: u64, path: PathBuf, name: String, _attempt: u64) {
         self.ask(FolderAsk::Rename { win: Some(win), path, name });
     }
+    /// A Rex reply belongs to the edit that sent it.
+    fn rename_remote(&self, win: u64, path: PathBuf, name: String, _attempt: u64) {
+        self.ask(FolderAsk::Rename { win: Some(win), path, name });
+    }
+
     /// Opening a second folder can finish after the user has switched projects or windows.
     /// A holder that groups views can put the new one beside its source.
     fn open_from(&self, _win: u64, path: PathBuf, from: Option<PathBuf>) {
@@ -272,12 +277,16 @@ pub(crate) mod asked {
             RENAMES.lock().unwrap_or_else(|e| e.into_inner()).push((path, name, attempt));
         }
 
+        fn rename_remote(&self, win: u64, path: PathBuf, name: String, attempt: u64) {
+            self.rename_local(win, path, name, attempt);
+        }
+
         fn ask(&self, ask: FolderAsk) {
             let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
             match ask {
                 FolderAsk::Job { dest: Some(dest), .. } => asked.push(("job", dest)),
                 FolderAsk::RemoteSave { dir, .. } => asked.push(("remote save", dir)),
-                FolderAsk::Made(_, paths) => asked.extend(paths.into_iter().map(|p| ("made", p))),
+                FolderAsk::Made(_, items) => asked.extend(items.into_iter().map(|(path, _)| ("made", path))),
                 FolderAsk::Reread(paths) => asked.extend(paths.into_iter().map(|p| ("reread", p))),
                 _ => {}
             }

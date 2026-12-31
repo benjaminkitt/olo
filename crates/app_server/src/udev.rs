@@ -4059,12 +4059,15 @@ impl AnvilState<UdevData> {
             );
         }
 
-        let submit_result = surface.drm_output.frame_submitted().map_err(Into::<SwapBuffersError>::into);
+        // A flip can release a waiting frame for submission here.
+        let submitted = Instant::now();
+        let submit_result = surface.drm_output.frame_submitted();
+        self.timings.phase("drm frame_submitted", submitted);
 
         // What the frame showed of watched windows, told once the rest is
         // done with this display.
         let mut sight = None;
-        let error = match submit_result {
+        let error = match submit_result.map_err(Into::<SwapBuffersError>::into) {
             Ok(user_data) => {
                 if let Some((mut feedback, drawn)) = user_data.flatten() {
                     feedback.presented(clock, Refresh::fixed(frame_duration), seq as u64, flags);
@@ -4556,9 +4559,15 @@ impl AnvilState<UdevData> {
         let elements: Vec<crate::render::FrameElements<_, WindowRenderElement<_>>> =
             self.remote_desktop.curtain_elements(&mut renderer, output, &words).into_iter().map(|e| crate::render::FrameElements::Normal(OutputRenderElements::Custom(e))).collect();
         surface.follow_scene(None);
-        match surface.drm_output.render_frame(&mut renderer, &elements, smithay::backend::renderer::Color32F::BLACK, FrameFlags::DEFAULT) {
+        let draw = Instant::now();
+        let result = surface.drm_output.render_frame(&mut renderer, &elements, smithay::backend::renderer::Color32F::BLACK, FrameFlags::DEFAULT);
+        crate::render::part("drm render_frame", draw);
+        match result {
             Ok(r) if !r.is_empty => {
-                if let Err(e) = surface.drm_output.queue_frame(None) {
+                let queued = Instant::now();
+                let result = surface.drm_output.queue_frame(None);
+                crate::render::part("drm queue_frame", queued);
+                if let Err(e) = result {
                     warn!(output = output.name(), ?e, "remote desktop: the curtain couldn't be shown");
                 }
             }
@@ -4567,6 +4576,10 @@ impl AnvilState<UdevData> {
                 warn!(output = output.name(), ?e, "remote desktop: the curtain couldn't be drawn");
                 surface.drm_output.reset_buffers();
             }
+        }
+        // The curtain returns before the normal frame collects these parts.
+        for (name, took) in crate::render::take_parts() {
+            self.timings.add(name, took);
         }
     }
 }
@@ -4668,10 +4681,13 @@ fn render_surface<'a>(
     let t = Instant::now();
 
     let frame_mode = if surface.disable_direct_scanout || surface.planes_refused { FrameFlags::empty() } else { drm_frame_flags(fit, &elements) };
-    let failed = |err| match err {
-        smithay::backend::drm::compositor::RenderFrameError::PrepareFrame(err) => SwapBuffersError::from(err),
-        smithay::backend::drm::compositor::RenderFrameError::RenderFrame(OutputDamageTrackerError::Rendering(err)) => SwapBuffersError::from(err),
-        _ => unreachable!(),
+    let failed = |err| {
+        crate::render::part("drm render_frame", t);
+        match err {
+            smithay::backend::drm::compositor::RenderFrameError::PrepareFrame(err) => SwapBuffersError::from(err),
+            smithay::backend::drm::compositor::RenderFrameError::RenderFrame(OutputDamageTrackerError::Rendering(err)) => SwapBuffersError::from(err),
+            _ => unreachable!(),
+        }
     };
     // How its colours are drawn (`color`): plain; converted into a wide
     // display's gamut (clients' buffers not straight to a plane then, as
@@ -4787,7 +4803,10 @@ fn render_surface<'a>(
         // (A watched window counts as seen only where this frame drew it:
         // the states of the path taken, HDR's composition's with them.)
         sight.confirm(&states);
-        surface.drm_output.queue_frame(Some((output_presentation_feedback, sight))).map_err(Into::<SwapBuffersError>::into)?;
+        let queued = Instant::now();
+        let result = surface.drm_output.queue_frame(Some((output_presentation_feedback, sight)));
+        crate::render::part("drm queue_frame", queued);
+        result.map_err(Into::<SwapBuffersError>::into)?;
     }
 
     Ok((rendered, states, cursor_on_plane))

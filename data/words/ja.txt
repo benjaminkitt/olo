@@ -31873,6 +31873,27 @@ Event
 New Event
 新規予定
 
+It ends before it starts.
+予定の終了日時が開始日時より前です。
+
+It stops repeating before it starts.
+繰り返しの終了日が予定の開始日より前です。
+
+Start Day
+開始日
+
+Start Time
+開始時刻
+
+End Day
+終了日
+
+End Time
+終了時刻
+
+Repeats Until
+繰り返しの終了日
+
 Change
 変更
 
@@ -55164,3 +55185,9 @@ Tabで名前を補完。↑↓で選択。
 
 Enter a host name after “rex://”.
 「rex://」の後にホスト名を入力してください。
+
+Tracker couldn’t verify that “{}” is the same item.
+Tracker では「{}」が元の項目かどうか確認できませんでした。
+
+A different item now has the name “{}”.
+現在は別の項目に「{}」という名前が付いています。

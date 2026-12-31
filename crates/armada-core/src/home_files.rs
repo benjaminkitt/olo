@@ -460,8 +460,14 @@ fn group_name(gid: libc::gid_t) -> String {
     gid.to_string()
 }
 
+// Unix file times round seconds down, so the fraction is always positive or zero.
+// Keep zero and negative dates as signed milliseconds.
+fn file_millis(seconds: i64, nanos: i64) -> Option<i64> {
+    i64::try_from(i128::from(seconds) * 1_000 + i128::from(nanos / 1_000_000)).ok()
+}
+
 fn modified_ms(st: &libc::stat) -> Option<i64> {
-    (st.st_mtime > 0).then(|| st.st_mtime * 1000 + st.st_mtime_nsec / 1_000_000)
+    file_millis(st.st_mtime, st.st_mtime_nsec)
 }
 
 impl Home {
@@ -715,7 +721,7 @@ impl Home {
         // SAFETY: a statx of a descriptor held, written into a struct of ours.
         let mut stx: libc::statx = unsafe { std::mem::zeroed() };
         if unsafe { libc::statx(fd, c"".as_ptr(), libc::AT_EMPTY_PATH, libc::STATX_BTIME, &mut stx) } == 0 && stx.stx_mask & libc::STATX_BTIME != 0 {
-            details.created_ms = Some(stx.stx_btime.tv_sec * 1000 + i64::from(stx.stx_btime.tv_nsec) / 1_000_000);
+            details.created_ms = file_millis(stx.stx_btime.tv_sec, i64::from(stx.stx_btime.tv_nsec));
         }
         details.owner = Some(user_name(found.st.st_uid));
         details.group = Some(group_name(found.st.st_gid));
@@ -1778,6 +1784,36 @@ mod tests {
         assert!(matches!(end, FolderSaid::Listed { count: 10_000, ref dir, .. } if dir == "big"), "{end:?}");
         let (items, _, _) = s.list(2, "big", true);
         assert_eq!(items.len(), 10_001, "hidden files shown when asked");
+    }
+
+    #[test]
+    fn listing_and_stat_keep_dates_on_both_sides_of_the_epoch() {
+        use std::time::UNIX_EPOCH;
+
+        let (eng, dir) = test_engine();
+        let folder = dir.join("home/notes");
+        std::fs::create_dir(&folder).unwrap();
+        let dates = [
+            ("before", UNIX_EPOCH - Duration::from_micros(1_501), -2),
+            ("last", UNIX_EPOCH - Duration::from_nanos(1), -1),
+            ("epoch", UNIX_EPOCH, 0),
+            ("first", UNIX_EPOCH + Duration::from_millis(987), 987),
+            ("after", UNIX_EPOCH + Duration::from_millis(1_234), 1_234),
+        ];
+        for (name, time, _) in dates {
+            std::fs::File::create(folder.join(name)).unwrap().set_modified(time).unwrap();
+        }
+        link("before", folder.join("link"));
+        let mut stream = Stream::person(&eng);
+        let (items, end, _) = stream.list(1, "notes", false);
+        assert!(matches!(end, FolderSaid::Listed { count: 6, .. }), "{end:?}");
+        for (name, _, expected) in dates {
+            let item = items.iter().find(|item| item.name == name).unwrap();
+            assert_eq!(item.modified_ms, Some(expected), "{name}");
+        }
+        assert_eq!(items.iter().find(|item| item.name == "link").unwrap().modified_ms, Some(-2));
+        let FolderSaid::Info { item: Some(item), .. } = stream.stat(2, "notes/before") else { panic!("missing file") };
+        assert_eq!(item.modified_ms, Some(-2));
     }
 
     #[test]

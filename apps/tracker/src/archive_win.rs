@@ -127,7 +127,7 @@ pub enum Msg {
     Password,
     ExtractAll,
     ExtractTo(PathBuf),
-    Extracted(Result<Vec<PathBuf>, (String, Vec<PathBuf>)>, bool),
+    Extracted(Result<Vec<PathBuf>, (String, Vec<PathBuf>)>, bool, Vec<undo::Identity>),
     Progress(f32, String),
     Keep(bool),
     UseSaved,
@@ -232,20 +232,38 @@ impl ArchiveWin {
                     let f = if p.total > 0 { p.done as f32 / p.total as f32 } else { 0.0 };
                     progress.send(Msg::Progress(f, p.item.rsplit('/').next().unwrap_or_default().to_owned()));
                 };
-                let ctl = olo_archive::Control::new(&cancel, &mut said);
-                let extract = |dir: &Path| olo_archive::extract_some(&path, &names, &strip, dir, pw.as_deref(), &ctl);
-                let result = match into {
-                    Some(folder) => extract(&folder),
-                    None => cached_member(&path, &nodes[0].rel, extract),
+                let mut published = BTreeMap::new();
+                let result = {
+                    let mut record = |item: &Path, metadata: std::fs::Metadata| {
+                        published.insert(item.to_owned(), undo::Identity::local(&metadata));
+                    };
+                    let ctl = olo_archive::Control::new(&cancel, &mut said);
+                    let ctl = if to_open { ctl } else { ctl.on_published(&mut record) };
+                    let extract = |dir: &Path| olo_archive::extract_some(&path, &names, &strip, dir, pw.as_deref(), &ctl);
+                    match into {
+                        Some(folder) => extract(&folder),
+                        None => cached_member(&path, &nodes[0].rel, extract),
+                    }
                 };
-                match result {
+                let (result, wrong) = match result {
                     Ok(made) => (Ok(made), false),
                     Err(olo_archive::Error::Password(wrong)) => (Err((String::new(), Vec::new())), wrong || pw.is_some()),
                     Err(olo_archive::Error::Partial { made, error }) if !to_open => (Err((archive_message(&error), made)), false),
                     Err(e) => (Err((archive_message(&e), Vec::new())), false),
-                }
+                };
+                // Keep only the items that extraction actually returned, in
+                // order. A missing receipt cannot be replaced by a later stat.
+                let identities = if to_open {
+                    Vec::new()
+                } else {
+                    let made = match &result {
+                        Ok(made) | Err((_, made)) => made,
+                    };
+                    made.iter().map(|p| published.remove(p).unwrap_or(undo::Identity::Unverified)).collect()
+                };
+                (result, wrong, identities)
             },
-            move |(r, wrong)| match (to_open, r) {
+            move |(r, wrong, identities)| match (to_open, r) {
                 (true, Ok(made)) => {
                     if !closing.load(Ordering::Relaxed)
                         && let Some(p) = made.into_iter().next()
@@ -254,8 +272,8 @@ impl ArchiveWin {
                     }
                     Msg::Opened
                 }
-                (true, Err(e)) => Msg::Extracted(Err(e), wrong),
-                (false, r) => Msg::Extracted(r, wrong),
+                (true, Err(e)) => Msg::Extracted(Err(e), wrong, identities),
+                (false, r) => Msg::Extracted(r, wrong, identities),
             },
         );
     }
@@ -358,7 +376,7 @@ impl View for ArchiveWin {
             Msg::ExtractTo(into) => {
                 self.extract(self.selected(), Some(into), cx);
             }
-            Msg::Extracted(r, wrong) => {
+            Msg::Extracted(r, wrong, identities) => {
                 self.busy = None;
                 let (made, failure) = match r {
                     Ok(made) => {
@@ -373,7 +391,7 @@ impl View for ArchiveWin {
                         Some(error) => (format!("{count} {error}"), true),
                         None => (count, false),
                     });
-                    to_hub(ToHub::Done("Extract".into(), undo::Change::Made(made)));
+                    to_hub(ToHub::Done("Extract".into(), undo::Change::made(made, identities)));
                     to_hub(FolderAsk::ReloadAll);
                 } else if failure.as_deref() == Some("") {
                     self.wants = Some(wrong);
@@ -557,8 +575,7 @@ impl View for ArchiveWin {
 
 /// "15 Nov 2026, 14:05" (the computer's time).
 fn date(t: i64) -> String {
-    let st = std::time::UNIX_EPOCH + std::time::Duration::from_secs(t.max(0) as u64);
-    olo_kit_base::files::format_time(Some(st))
+    olo_kit_base::clock::full(t, olo_kit_base::clock::twenty_four_hour())
 }
 
 #[cfg(test)]
@@ -568,6 +585,33 @@ mod tests {
     use std::sync::{OnceLock, mpsc};
 
     pub(super) static OPENED: OnceLock<mpsc::Sender<PathBuf>> = OnceLock::new();
+
+    #[test]
+    fn a_seven_zip_member_keeps_its_date_before_1970() {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let dir = crate::test_dir::new("tracker-archive-date-");
+        if own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env_clear().env("HOME", dir.path()).env("XDG_RUNTIME_DIR", dir.path()).env("TMPDIR", dir.path()).env("OLO_LANGUAGE", "en").env("TZ", "UTC");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = Lint::new();
+        let file = dir.path().join("Letter.txt");
+        let archive = dir.path().join("Letters.7z");
+        std::fs::write(&file, "December").unwrap();
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(UNIX_EPOCH - Duration::from_millis(250)).unwrap();
+        let cancel = AtomicBool::new(false);
+        olo_archive::compress(&[file], olo_archive::Format::SevenZip, &archive, None, &olo_archive::Control::new(&cancel, &mut |_| {})).unwrap();
+        let win = olo_kit::open_window(options(&archive), move |cx| ArchiveWin::new(archive, cx));
+        until_drawn(&win, "the dated archive member", |view, _| view.busy.is_none() && view.rows.len() == 1);
+        let text = olo_kit::lint::drawn(&win, olo_kit::review::drawn_text);
+        win.close();
+        let expected = olo_kit_base::clock::full(-1, olo_kit_base::clock::twenty_four_hour());
+        assert!(text.iter().any(|run| run.label == expected), "missing {expected}");
+    }
 
     #[test]
     fn a_protected_archive_fits_each_third_of_the_screen() {
