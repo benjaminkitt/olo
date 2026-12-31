@@ -26,6 +26,31 @@ release candidate's layouts before publication.
 
 ## Working on now
 
+- **Tracker history while a job runs.** A second Undo can take
+  the previous step before the first move finishes. Empty Trash can
+  also put a file out of reach until Stop returns it. Check a stopped
+  job that had already staged more than eight items, including a
+  return under a numbered name.
+- **A folder and its child can both change drives.** Rename a file,
+  move its folder to a second drive, then move the file back by
+  itself. Undoing both moves returns the file to the right place,
+  but Tracker can then refuse to undo the rename.
+- **Selection after a delayed Undo in a Rex folder.** If a file at
+  the original name blocks Undo, freeing that name lets the move
+  finish. The new listing can lose the selection and preview.
+- **Missing information in Tracker.** Without a creation time the
+  preview can show an empty Created row. Get Info also keeps
+  “info” in English in its title when the window is translated.
+- **Terminal titles and colors.** Repeating an unchanged title
+  still makes Terminal redraw the pane. A dark background set by
+  the running program can also leave the active tab’s name and
+  Close button hard to see.
+- **An expired retry can hide a Rex refusal.** When a retry is
+  still in the local queue at its deadline, the service can lose
+  the first reply and fail to recover the next tab.
+- **Kache’s restart hint and Doctor’s advice.** Save can show two
+  reminders to restart Kache. Doctor still points to a setting
+  named “Idle target folders” that moved to the Store tab.
 - **Unfinished renames on Rex hosts.** A name collision throws away
   the attempted name and shows an English explanation in a German
   window. A delayed warning sent a half-typed name without Return.
@@ -31806,6 +31831,19 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Copy, extraction and Rex file details for Tracker Undo
+  (`75c4c9784`, `bebcd7e1b`).**~~ Files and Archive can now tell
+  Tracker which items they put in place, even when another program
+  takes a name before the worker finishes. A test moved the first
+  folder aside during extraction and filled both names. The worker
+  identified the original folder and the second file under its
+  numbered name. Both replacements kept their contents.
+  Rex now returns a creation time with a file’s details when the
+  drive supplies one. Ten private calls checked a file, a folder,
+  a working link and a dangling link. Each link reported its own
+  time. Directory listings kept the previous fields. The Tracker
+  checks above still need both the history and the window changes.
 
 - ~~**Renaming on a mounted drive (#350, `b95aecbc7`, `bceae787f`).**~~
   Tracker explains why it stopped when the drive can’t prevent an
