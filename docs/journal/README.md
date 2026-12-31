@@ -6,6 +6,46 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### Screenshot over a full-screen PDF
+
+*10:48*
+
+Dragging across the mountain selects a 480 × 350 area. The drag used to reach Viewer even though the picker was open.
+
+![Screenshot over a full-screen PDF](2026-12-31/104822-screenshot-over-a-full-screen-pdf.png)
+
+### Emoji over a full-screen window
+
+*10:48*
+
+With Viewer filling the display, the emoji picker opens above the document. Dismissing the picker returns keyboard focus to Viewer.
+
+![Emoji over a full-screen window](2026-12-31/104822-emoji-over-a-full-screen-window.png)
+
+### The palette over a full-screen document
+
+*10:48*
+
+A scale change leaves the palette on top of Viewer. Search keeps the keyboard until the palette closes.
+
+![The palette over a full-screen document](2026-12-31/104822-the-palette-over-a-full-screen-document.png)
+
+### The other display keeps its own background
+
+*10:48*
+
+Both monitors are running Lens. The first uses the plain screen saver background. The picture in Viewer stays on the second display.
+
+![The other display keeps its own background](2026-12-31/104822-the-other-display-keeps-its-own-background.png)
+
+### Lens stays on the display it captured
+
+*10:48*
+
+The pointer was on the second display when the screen saver started. Lens moves across the green picture in Viewer on that display.
+
+![Lens stays on the display it captured](2026-12-31/104822-lens-stays-on-the-display-it-captured.png)
+
 ### When Kept Core is off
 
 *09:27*
