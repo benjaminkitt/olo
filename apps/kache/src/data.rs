@@ -663,7 +663,8 @@ pub fn day_of(events: &[Event], now: u64) -> Day {
         }
     }
     let mut projects: Vec<Tally> = projects.into_values().collect();
-    projects.sort_by(|a, b| (b.hits + b.misses + b.others).cmp(&(a.hits + a.misses + a.others)).then_with(|| a.name.cmp(&b.name)));
+    let builds = |t: &Tally| t.hits + t.misses + t.incremental + t.others;
+    projects.sort_by(|a, b| builds(b).cmp(&builds(a)).then_with(|| a.name.cmp(&b.name)));
     projects.truncate(TOP);
     d.projects = projects;
     let mut slowest: Vec<(String, u64)> = slowest.into_iter().map(|(c, ms)| (c.to_owned(), ms)).collect();
@@ -1232,6 +1233,23 @@ mod tests {
         assert_eq!(d.hours[23], [0, 0, 3, 4]);
         let line = r#"{"ts":"2026-11-19T23:29:02.445Z","crate_name":"x","result":"passthrough","passthrough_reason":"adaptive seed"}"#;
         assert!(parse_events(line).first().is_some_and(Event::incremental), "the log's reason read");
+    }
+
+    #[test]
+    fn the_busiest_projects_include_incremental_builds() {
+        let at = "2026-11-19T23:29:02.445Z";
+        let mut lines = (0..TOP).map(|i| serde_json::json!({"ts":at, "root": format!("/demo/p{i}/target"), "result":"local_hit"}).to_string()).collect::<Vec<_>>();
+        for why in ["automatic worktree seed", "adaptive active"] {
+            lines.push(serde_json::json!({"ts":at, "root":"/demo/garden/target", "result":"passthrough", "passthrough_reason":why}).to_string());
+        }
+        let builds = parse_events(&lines.join("\n"));
+        let day = day_of(&builds, builds[0].at_ms);
+        assert_eq!(day.projects.len(), TOP);
+        assert_eq!((day.projects[0].name.as_str(), day.projects[0].incremental), ("garden", 2));
+        let printed = crate::report(&Snapshot { day, ..Default::default() }, &[]);
+        let totals = &printed["last_24_hours"];
+        assert_eq!(totals["incremental"], 2);
+        assert_eq!(totals["projects"][0], serde_json::json!({"name":"garden", "hits":0, "misses":0, "incremental":2, "not_cacheable":0}));
     }
 
     /// The slowest compiles are the crates whose misses took longest

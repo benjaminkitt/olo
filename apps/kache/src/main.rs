@@ -117,7 +117,6 @@ struct Saved {
 pub enum Msg {
     /// Kache's records changed: look again (soon, if a look is going on).
     Changed,
-    Look,
     Read(Box<data::Snapshot>),
     /// The service after a restart, start or stop (or why not).
     Service(Result<olo_system::systemd::UserUnit, String>),
@@ -162,6 +161,7 @@ struct Kache {
     /// A look going on, and another wanted after it.
     looking: bool,
     again: bool,
+    next_look: Option<olo_kit::TimerId>,
     /// What's being done (a restart, a clean-up), and the last word.
     doing: Option<Work>,
     note: Option<Note>,
@@ -212,6 +212,7 @@ impl Kache {
             demo_index: None,
             looking: false,
             again: false,
+            next_look: None,
             doing: None,
             note: None,
             steps,
@@ -238,8 +239,22 @@ impl Kache {
             self.again = true;
             return;
         }
+        if let Some(timer) = self.next_look.take() {
+            cx.cancel(timer);
+        }
         self.looking = true;
         cx.work(|| Box::new(data::read()), Msg::Read);
+    }
+
+    fn look_soon(&mut self, cx: &mut Cx<Self>) {
+        if self.looking {
+            self.again = true;
+        } else if self.next_look.is_none() {
+            self.next_look = Some(cx.after_do(LOOK_EVERY, |v, cx| {
+                v.next_look = None;
+                v.look(cx);
+            }));
+        }
     }
 
     fn say(&mut self, text: impl Into<String>, failed: bool) {
@@ -943,24 +958,15 @@ impl View for Kache {
             // (A burst of builds: one look, then the next at most every two
             // seconds.)
             Msg::Changed => {
-                if !self.looking && !self.again {
-                    self.again = true;
-                    cx.after(LOOK_EVERY, Msg::Look);
-                }
-                return;
-            }
-            Msg::Look => {
-                self.again = false;
-                self.look(cx);
+                self.look_soon(cx);
                 return;
             }
             Msg::Read(snap) => {
                 self.looking = false;
                 self.row_clock = None;
                 self.snap = Rc::new(*snap);
-                if self.again {
-                    self.again = false;
-                    cx.after(LOOK_EVERY, Msg::Look);
+                if std::mem::take(&mut self.again) {
+                    self.look_soon(cx);
                 }
             }
             Msg::Service(r) => {
@@ -1058,21 +1064,24 @@ fn well(cx: &olo_kit::WindowCx, background: olo_theme::Rgba, content: impl olo_k
 }
 
 /// `olo-kache --print`: what Kache shows, as JSON, with no window.
-fn print() -> std::process::ExitCode {
-    let s = data::read();
-    let out = serde_json::json!({
+fn report(s: &data::Snapshot, settings: &[Option<String>]) -> serde_json::Value {
+    serde_json::json!({
         "service": s.unit.as_ref().map(|u| serde_json::json!({"running": u.running(), "state": u.active, "since_ms": u.since_us / 1000, "pid": u.pid, "memory": u.memory})),
         "daemon": s.daemon.as_ref().map(|d| serde_json::json!({"version": d.version, "store_bytes": d.size, "disk_bytes": d.disk, "limit_bytes": d.limit, "entries": d.entries, "in_flight": d.in_flight})),
         "last_cleanup": s.cleanup.as_ref().map(|c| serde_json::json!({"at_ms": c.at_ms, "freed_bytes": c.freed, "held_bytes": c.held, "held_entries": c.unreclaimable})),
         "pool": s.pool.as_ref().map(|p| serde_json::json!({"slots": p.size, "compiles": p.compiles, "tests": p.tests, "waiting": p.waiting})),
-        "last_24_hours": {"hits": s.day.hits, "misses": s.day.misses, "not_cacheable": s.day.others, "hit_rate": s.day.rate(), "saved_ms": s.day.saved_ms, "by_hour": s.day.hours,
-            "projects": s.day.projects.iter().map(|t| serde_json::json!({"name": t.name, "hits": t.hits, "misses": t.misses, "not_cacheable": t.others})).collect::<Vec<_>>(),
+        "last_24_hours": {"hits": s.day.hits, "misses": s.day.misses, "incremental": s.day.incremental, "not_cacheable": s.day.others, "hit_rate": s.day.rate(), "saved_ms": s.day.saved_ms, "by_hour": s.day.hours,
+            "projects": s.day.projects.iter().map(|t| serde_json::json!({"name": t.name, "hits": t.hits, "misses": t.misses, "incremental": t.incremental, "not_cacheable": t.others})).collect::<Vec<_>>(),
             "slowest_compiles": s.day.slowest.iter().map(|(c, ms)| serde_json::json!({"crate": c, "ms": ms})).collect::<Vec<_>>(),
             "miss_causes": s.day.causes.iter().map(|(c, n)| serde_json::json!({"cause": c, "misses": n})).collect::<Vec<_>>()},
         "tests_holding_slots": s.held.iter().map(|h| serde_json::json!({"pid": h.pid, "test": h.name, "project": h.project, "slots": h.slots, "since_ms": h.since_ms})).collect::<Vec<_>>(),
         "index_file": s.index_file.as_ref().map(|f| serde_json::json!({"btrfs": f.btrfs, "nocow": f.nocow, "size_bytes": f.size, "extents": f.extents})),
-        "settings": data::SETTINGS.iter().zip(data::settings()).map(|(k, v)| (k.key.to_owned(), serde_json::json!(v))).collect::<serde_json::Map<_, _>>(),
-    });
+        "settings": data::SETTINGS.iter().zip(settings).map(|(k, v)| (k.key.to_owned(), serde_json::json!(v))).collect::<serde_json::Map<_, _>>(),
+    })
+}
+
+fn print() -> std::process::ExitCode {
+    let out = report(&data::read(), &data::settings());
     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     std::process::ExitCode::SUCCESS
 }
@@ -1224,6 +1233,26 @@ mod tests {
         press(toggle);
         press("Revert");
         assert_eq!(advice(), [RESTART_HINT]);
+        window.close();
+    }
+
+    #[test]
+    fn a_build_change_during_a_read_reaches_the_list() {
+        if !in_demo() {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("Kache", 980.0, 734.0), |cx| {
+            let mut kache = Kache::new(cx);
+            kache.section = Section::Builds;
+            // The first read has started. Its answer cannot arrive on
+            // this looper until we return from opening the window.
+            kache.message(Msg::Changed, cx);
+            kache
+        });
+        // Each demo read puts a new compile at the top of the list.
+        let first = std::sync::OnceLock::new();
+        lint::until_drawn(&window, "the next build after the change", move |v, _| v.rows.first().is_some_and(|row| first.get_or_init(|| row[0].clone()) != &row[0]));
         window.close();
     }
 
