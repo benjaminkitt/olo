@@ -1073,6 +1073,7 @@ mod tests {
             });
             page
         });
+        lint::until_drawn(&pages[2], "Inbox to become active", |_, cx| cx.is_window_active());
         // Finish real requests for embedded document nodes in opposite
         // orders, then ask again with the front window's menu open.
         let read = |order: [usize; 3]| {
