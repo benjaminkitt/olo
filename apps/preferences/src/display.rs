@@ -400,7 +400,7 @@ fn popup_width(label: &str, divider: f32, field: f32) -> f32 {
 fn panel(ui: &mut Ui, outputs: &[OutputInfo], power: Option<&PowerStatus>, server: &Server, st: &mut State) {
     forget_gone(ui, outputs, st);
     if outputs.is_empty() {
-        ui.add(EmptyState::new("No displays reported by app_server.").icon("display"));
+        ui.add(EmptyState::new("Olo couldn’t find any displays.").icon("display"));
         return;
     }
     if st.selected.as_ref().is_none_or(|n| !outputs.iter().any(|o| &o.name == n)) {
