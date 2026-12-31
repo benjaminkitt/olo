@@ -30215,7 +30215,8 @@ normalization) choose the chain; build a `Voice` off the real-time thread
    (`Settings::model`, Preferences ▸ Sound ▸ Noise model): DeepFilterNet3
    itself, two frames of look-ahead (the voice 30 ms behind), or its
    low-delay version DeepFilterNet3-LL, none (10 ms; both tarballs
-   built in from LFS, the second's pages read only when it's chosen).
+   built in from LFS, the second's pages read only when it's chosen;
+   `build.rs` stops a build that has only their LFS pointers).
    Measured against each other (tests/least_delay.rs, chain.rs): as much
    room noise out between words, a voice in a noisy room 1-2 dB less
    clean with the low-delay one, and it keeps more of a quieter voice
