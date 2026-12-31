@@ -31768,6 +31768,22 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Browser startup on Intel graphics (#241, `62088dd1b`).**~~
+  If a launch script sets NVIDIA offload or software rendering to 0,
+  Browser keeps the Intel driver filter. An explicit device choice
+  still takes precedence. A child process tested both settings with
+  simulated render nodes. The dual-GPU laptop check remains open.
+- ~~**Token Manager limits after an upgrade (`6921d3f38`).**~~
+  Signing in again on the same account keeps the provider’s retry
+  deadline, even when the upgrade imports a sign-in twice without
+  an email. If the workspace changed, Token Manager keeps the new
+  workspace’s pending reset and ignores late refusals from the old one.
+- ~~**Cleanup after a build folder moves (`189eaf577`).**~~
+  When a target moves during a lock wait, `tools/dev/sweep` leaves
+  its replacement alone. Each target keeps its own compiler history
+  and build locks. The seven new checks reproduced the old mistakes
+  and passed on disposable folders after the change.
+
 - ~~**Sound, Phone and Bluetooth controls (`e59b279b1`).**~~
   If the default output or microphone disappears, Sound leaves its
   controls unavailable. It can get the music profile from the matching
