@@ -1582,7 +1582,9 @@ impl Shared {
             keepers.sort();
             keepers.dedup();
         }
-        if p.activity.note_direct(DirectUse { at: now(), provider, reason, keepers }) {
+        let notice = DirectUse { at: now(), provider, reason, keepers };
+        if p.activity.note_direct(notice.clone()) {
+            self.tell_late(&mut p, || Late::Direct { notice });
             drop(p);
             self.nudge();
         }
@@ -5731,6 +5733,8 @@ impl Shared {
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(tag = "late", rename_all = "snake_case")]
 pub(crate) enum Late {
+    /// The first direct request of the day adds a notice to Activity only.
+    Direct { notice: DirectUse },
     Turn {
         id: String,
         name: String,
@@ -5806,17 +5810,21 @@ impl Shared {
     /// Book the previous copy's observations against the same sign-in,
     /// leaving any limits that have reset since the request alone.
     pub(crate) fn book_late(&self, late: Late) {
+        let direct = matches!(late, Late::Direct { .. });
         let booked = Self::apply_late(&mut self.pool.lock().unwrap(), late);
         if booked {
-            self.noted();
+            if direct {
+                self.nudge();
+            } else {
+                self.noted();
+            }
         }
     }
 
     fn apply_late(p: &mut Pool, late: Late) -> bool {
-        if !p.loaded {
-            return false;
-        }
         match late {
+            Late::Direct { notice } => return p.activity.note_direct(notice),
+            _ if !p.loaded => return false,
             Late::Turn { id, name, provider, usage, passed, request, dispatched_at } => {
                 // Older copies sent the end time and duration.
                 let at = dispatched_at.unwrap_or_else(|| request.at.saturating_mul(1000).saturating_sub(i64::try_from(request.ms).unwrap_or(i64::MAX)));
@@ -5928,7 +5936,9 @@ impl Shared {
                 let Some(s) = weak.upgrade() else { break };
                 match serde_json::from_str::<Late>(&line) {
                     Ok(late) => {
-                        if let Some(wait) = &opening {
+                        if let Some(wait) = &opening
+                            && !matches!(late, Late::Direct { .. })
+                        {
                             let mut p = s.pool.lock().unwrap();
                             if let Some(early) = p.before_open.as_mut() {
                                 if line.len() <= crate::drain::HANDOVER_BYTES - queued_bytes {
@@ -7763,6 +7773,45 @@ mod tests {
         assert!(next.activity_settled(None, HANG_GUARD));
         assert_eq!(store().read().unwrap().accounts[0].total, Usage { requests: 3, input_tokens: 21, output_tokens: 8 });
         assert_eq!(next.activity(totals), crate::activity::Totals { requests: 3, failed: 0, input_tokens: 21, output_tokens: 8 });
+    }
+
+    #[test]
+    fn direct_requests_during_handover_reach_activity_before_the_vault_opens() {
+        let dir = crate::test_dir::new("pool-");
+        let activity = dir.path().join("pool-activity.json");
+        let fake = || Upstreams::fake("http://127.0.0.1:0");
+        let mut a = Account::new("a".into(), "Work".into(), Provider::Claude);
+        a.kept_on = Some("build".into());
+        let old = Shared::new(Saved { accounts: vec![a], ..Saved::default() }, None, fake(), || {});
+        old.start_activity(activity.clone());
+        let saved = old.last_save(HANG_GUARD).unwrap();
+        let Route::Direct(claude) = old.route(Provider::Claude) else { panic!("expected a direct request") };
+        let Route::Direct(codex) = old.route(Provider::Codex) else { panic!("expected a direct request") };
+        old.note_direct(Provider::Claude, claude);
+
+        let (changed, received) = std::sync::mpsc::channel();
+        let store = Store::with_key(dir.path().join("pool.vault"), [7; 32]);
+        let next = Shared::make(Saved::default(), Some(store), fake(), true, move || {
+            let _ = changed.send(());
+        });
+        next.drain.took_over_from(old.drain.finishing().unwrap());
+        next.follow_predecessor();
+        old.drain.retire();
+        drop(saved);
+        old.note_direct(Provider::Codex, codex);
+        assert!(old.drain.finished());
+
+        // The pipe reader can run before the activity file is read.
+        for _ in 0..2 {
+            received.recv_timeout(Duration::from_secs(5)).expect("the next copy never saw both direct requests");
+        }
+        next.start_activity(activity);
+        assert!(next.activity_settled(None, HANG_GUARD));
+        let status = next.hosted_status();
+        assert_eq!(status["loaded"], false);
+        assert_eq!(status["direct"], old.hosted_status()["direct"]);
+        assert_eq!(status["direct"][0]["keepers"], json!(["build"]));
+        assert_eq!(status["activity"], json!([]));
     }
 
     #[test]
