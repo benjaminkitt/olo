@@ -1,5 +1,5 @@
 //! `nm-fake [--address ADDRESS] [--network SSID:PASSWORD]… [--enterprise
-//! SSID]… [--ap SSID:STRENGTH]… [--wired] [--wifi SSID | --wifi-adapter]
+//! SSID]… [--ap SSID:STRENGTH]… [--wired] [--wifi SSID | --wifi-adapter]…
 //! [--external IFACE]… [--dump FILE]`: a stand-in NetworkManager for
 //! tests, so nothing touches the real one (its saved networks and their
 //! passwords, this computer's links). It takes the name
@@ -12,8 +12,8 @@
 //!   (`AddConnection`). Each `--network` is a saved WPA one (an empty
 //!   password: an open one), each `--enterprise` a WPA-Enterprise one;
 //! - the links: `--wired` an Ethernet adapter (enp3s0) connected with
-//!   "Wired connection 1", `--wifi SSID` a Wi-Fi adapter (wlan0) joined to
-//!   that saved network, `--wifi-adapter` one joined to none. The saved
+//!   "Wired connection 1". Each `--wifi SSID` adds a Wi-Fi adapter (wlan0,
+//!   wlan1, …) joined to that network. `--wifi-adapter` adds an idle one. The saved
 //!   Wi-Fi networks are in range (strongest first), and each `--ap` too.
 //!   Each has its addresses, router and DNS (from "DHCP", or its
 //!   connection's own), Activate, Deactivate, Disconnect, Reapply and
@@ -1631,13 +1631,13 @@ fn main() {
         device_error: None,
         applied_reads: 0,
     };
-    let (mut wired, mut wifi, mut adapter, mut tell, mut in_range) = (false, None::<String>, false, None::<String>, Vec::new());
+    let (mut wired, mut radios, mut tell, mut in_range) = (false, Vec::new(), None::<String>, Vec::new());
     let mut external = Vec::new();
     let (mut docked, mut extra, mut unsupported, mut explicit) = (false, None, false, false);
     let mut args = std::env::args().skip(1);
     let usage = || -> ! {
         eprintln!(
-            "usage: nm-fake [--address ADDRESS] [--network SSID:PASSWORD]… [--enterprise SSID]… [--ap SSID:STRENGTH]… [--wired] [--wifi SSID | --wifi-adapter] [--dock [--extra-wired IFACE] | --unsupported] [--external IFACE]… [--check-uri URI] [--dump FILE] | --tell WHAT"
+            "usage: nm-fake [--address ADDRESS] [--network SSID:PASSWORD]… [--enterprise SSID]… [--ap SSID:STRENGTH]… [--wired] [--wifi SSID | --wifi-adapter]… [--dock [--extra-wired IFACE] | --unsupported] [--external IFACE]… [--check-uri URI] [--dump FILE] | --tell WHAT"
         );
         std::process::exit(2)
     };
@@ -1670,8 +1670,8 @@ fn main() {
                 in_range.push((ssid.to_owned(), Some(strength.parse::<u8>().unwrap_or_else(|_| usage())), true));
             }
             "--wired" => wired = true,
-            "--wifi" => wifi = Some(args.next().unwrap_or_else(|| usage())),
-            "--wifi-adapter" => adapter = true,
+            "--wifi" => radios.push(Some(args.next().unwrap_or_else(|| usage()))),
+            "--wifi-adapter" => radios.push(None),
             "--external" => external.push(args.next().unwrap_or_else(|| usage())),
             "--dump" => model.dump = Some(PathBuf::from(args.next().unwrap_or_else(|| usage()))),
             "--check-uri" => model.check_uri = args.next().unwrap_or_else(|| usage()),
@@ -1700,11 +1700,11 @@ fn main() {
         usage();
     }
     if docked {
-        if model.dump.is_some() || !model.saved.is_empty() || wired || adapter || wifi.is_some() || !external.is_empty() || unsupported {
+        if model.dump.is_some() || !model.saved.is_empty() || wired || !radios.is_empty() || !external.is_empty() || unsupported {
             usage();
         }
         wired = true;
-        wifi = Some("Workshop".into());
+        radios.push(Some("Workshop".into()));
         model.check_uri = "http://connectivity.example.test/check".into();
     } else if !unsupported {
         model.defaults = conf_defaults();
@@ -1735,26 +1735,32 @@ fn main() {
         let i = model.devices.len() - 1;
         model.activate(n, i).expect("the wired connection");
     }
-    if wifi.is_some() || adapter {
+    for ssid in radios.iter().flatten() {
+        if !model.aps.iter().any(|a| a.ssid == *ssid) {
+            model.aps.insert(0, Ap { ssid: ssid.clone(), strength: 80, secure: false });
+        }
+    }
+    for (index, wifi) in radios.iter().enumerate() {
+        // The simulated leases start at 10.0.0.42 on a /24.
+        if 42 + index >= 255 {
+            usage();
+        }
         model.devices.push(Dev {
-            iface: "wlan0".into(),
+            iface: format!("wlan{index}"),
             kind: TYPE_WIFI,
-            hw: "02:00:00:00:02:01".into(),
+            hw: format!("02:00:00:00:02:{:02X}", index + 1),
             state: DISCONNECTED,
             reason: 0,
             active: None,
             applied: Settings::new(),
             ap: None,
-            lease: Lease { address: "10.0.0.42".into(), gateway: "10.0.0.1".into(), dns: vec!["10.0.0.1".into()] },
+            lease: Lease { address: format!("10.0.0.{}", 42 + index), gateway: "10.0.0.1".into(), dns: vec!["10.0.0.1".into()] },
             default_metric: 600,
             external: false,
             reapplied: 0,
             details: Details::default(),
         });
-        if let Some(ssid) = &wifi {
-            if !model.aps.iter().any(|a| a.ssid == *ssid) {
-                model.aps.insert(0, Ap { ssid: ssid.clone(), strength: 80, secure: false });
-            }
+        if let Some(ssid) = wifi {
             let n = match model.saved.iter().find(|s| s.ssid().as_deref() == Some(ssid.as_str())) {
                 Some(s) => s.n,
                 None => {

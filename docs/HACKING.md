@@ -13269,12 +13269,19 @@ lint at a time).
   guide and the key for dragging inside a window.
 * Network (`network/`) reads NetworkManager through
   `olo_system::network` on a worker thread (devices, addresses,
-  networks in range merged by SSID, saved connections; a scan every 30 s)
-  and joins (saved connection, or a new WPA-PSK one), disconnects and
-  forgets. Under the networks, **Hotspot**: a name (the computer's) and
-  a password, Start (`nm::start_hotspot`: WPA2, `ipv4.method shared`,
-  kept as the "Olo Hotspot" connection), and while it's on, what it's
-  called and Stop. The eight sidebar sections share one panel,
+  networks in range merged by SSID and saved connections). The Wi-Fi
+  page asks enabled radios for a scan every 30 seconds. **Rescan**
+  starts a scan or waits for one already in progress. The button
+  shows “Scanning…” until each adapter reports a newer `LastScan`.
+  If a signal is lost, the worker checks once after 15 seconds.
+  Each refresh reads the saved profiles from the same NetworkManager
+  instance that listed the adapters, with one deadline for the batch.
+  The list keeps the selected network and the password being typed
+  as the rows move. The same page joins, disconnects and forgets
+  networks. Under **Hotspot**, enter a name and password and choose
+  **Start**. Olo saves the WPA2 connection as “Olo Hotspot” with
+  `ipv4.method shared`. While the hotspot is on, the panel shows
+  its name and **Stop**. The eight sidebar sections share one panel,
   including its pending edits and approval. The same `--tab` names
   work from Deskbar, Palette and the command line. For example,
   `olo-preferences network --tab Ethernet` opens Ethernet.

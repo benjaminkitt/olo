@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### A Wi-Fi scan with a network selected
+
+*20:37*
+
+The selected network and password stay in place when the list updates.
+
+![A Wi-Fi scan with a network selected](2026-12-30/203705-a-wi-fi-scan-with-a-network-selected.png)
+
+### Rescan nearby Wi-Fi networks
+
+*20:37*
+
+Use Rescan in Network preferences to update the list without turning Wi-Fi off.
+
+![Rescan nearby Wi-Fi networks](2026-12-30/203705-rescan-nearby-wi-fi-networks.png)
+
 ### StyledEdit at 1.5×
 
 *19:47*

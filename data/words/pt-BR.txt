@@ -18571,6 +18571,12 @@ Solicitações por minuto
 Rescan
 Analisar novamente
 
+Rescan Wi-Fi networks
+Buscar de novo
+
+Scanning for Wi-Fi networks…
+Buscando…
+
 Reset
 Redefinir
 
@@ -26418,6 +26424,9 @@ Motivos das falhas de cache
 
 Wi-Fi
 Wi-Fi
+
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
+Não foi possível atualizar a lista de redes Wi-Fi. Tente de novo em instantes.
 
 Wi-Fi couldn’t be turned on or off.
 Não foi possível ativar ou desativar o Wi-Fi.

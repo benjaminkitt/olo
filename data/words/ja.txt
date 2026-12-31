@@ -18439,6 +18439,12 @@ Requests per Minute
 Rescan
 再スキャン
 
+Rescan Wi-Fi networks
+再検索
+
+Scanning for Wi-Fi networks…
+検索中…
+
 Reset
 リセット
 
@@ -26253,6 +26259,9 @@ Why misses missed
 
 Wi-Fi
 Wi-Fi
+
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
+Wi-Fiネットワークの一覧を更新できませんでした。しばらくしてからもう一度お試しください。
 
 Wi-Fi couldn’t be turned on or off.
 Wi-Fiをオンまたはオフにできませんでした。

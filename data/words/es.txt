@@ -18571,6 +18571,12 @@ Solicitudes por minuto
 Rescan
 Volver a analizar
 
+Rescan Wi-Fi networks
+Volver a buscar
+
+Scanning for Wi-Fi networks…
+Buscando…
+
 Reset
 Restablecer
 
@@ -26418,6 +26424,9 @@ Por qué fallaron los fallos
 
 Wi-Fi
 Wi-Fi
+
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
+No se pudo actualizar la lista de redes Wi-Fi. Vuelve a intentarlo en un momento.
 
 Wi-Fi couldn’t be turned on or off.
 No se pudo activar o desactivar el Wi-Fi.

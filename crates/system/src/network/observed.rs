@@ -52,6 +52,9 @@ pub struct ObservedDevice {
     pub ssid: Option<String>,
     pub ap: Option<String>,
     pub strength: Option<u32>,
+    /// NetworkManager's last completed Wi-Fi scan, in boot milliseconds.
+    /// A radio that has never scanned reports -1.
+    pub last_scan: Option<i64>,
 }
 
 /// NetworkManager may assign the old device and profile paths to a different
@@ -172,6 +175,73 @@ fn snapshot(c: &Connection, scan: bool) -> Result<(Observation, Vec<Network>)> {
     }
     o.owner = Some(wire.owner);
     Ok((o, networks))
+}
+
+/// Target the service that reported the adapter. A replacement can
+/// reuse its object path. The acknowledgment has its own time limit.
+pub fn request_scan(owner: &str, device: &str) -> Result<()> {
+    let wire = Wire { c: conn()?, owner: owner.to_owned(), end: Instant::now() + bus::ANSWER };
+    wire.call(device, WIRELESS, "RequestScan", &(Props::new(),))
+}
+
+/// All profile reads for one Network Preferences refresh share a deadline
+/// and stay with the NetworkManager instance that reported the devices.
+pub struct Profiles(ProfileSource);
+
+enum ProfileSource {
+    Direct(&'static Connection),
+    Snapshot(Wire<'static>),
+}
+
+impl Profiles {
+    pub fn for_status(status: &Status) -> Result<Self> {
+        let owner = status.owner.clone().ok_or_else(|| zbus::Error::Failure(MANAGER_CHANGED.into()))?;
+        Ok(Self(ProfileSource::Snapshot(Wire { c: conn()?, owner, end: Instant::now() + bus::ANSWER })))
+    }
+
+    // Direct lookups outside a panel refresh keep their existing behavior.
+    pub(super) fn direct() -> Result<Self> {
+        Ok(Self(ProfileSource::Direct(conn()?)))
+    }
+
+    pub(super) fn call<B, R>(&self, path: &str, interface: &str, method: &str, args: &B) -> Result<R>
+    where
+        B: serde::Serialize + zvariant::DynamicType,
+        R: for<'d> serde::Deserialize<'d> + zvariant::Type,
+    {
+        match &self.0 {
+            ProfileSource::Snapshot(wire) => wire.call(path, interface, method, args),
+            ProfileSource::Direct(c) => bus::call(c, DEST, path, interface, method, args),
+        }
+    }
+
+    pub(super) fn property<T: TryFrom<OwnedValue>>(&self, path: &str, interface: &str, name: &str) -> Result<T>
+    where
+        T::Error: Into<zbus::Error>,
+    {
+        let v: OwnedValue = self.call(path, PROPERTIES, "Get", &(interface, name))?;
+        T::try_from(v).map_err(Into::into)
+    }
+
+    pub(super) fn settings(&self, profile: &str) -> Result<Settings> {
+        self.call(profile, CONNECTION, "GetSettings", &())
+    }
+
+    pub fn profile_of(&self, device: &str) -> Result<Option<String>> {
+        super::read_profile(self, device)
+    }
+
+    pub fn addressing(&self, profile: &str) -> Result<Addressing> {
+        Ok(addressing_of(&self.settings(profile)?))
+    }
+
+    pub fn vpns(&self) -> Result<Vec<Vpn>> {
+        super::read_vpns(self)
+    }
+
+    pub fn hotspot(&self) -> Result<Option<Hotspot>> {
+        super::read_hotspot(self)
+    }
 }
 
 struct Wire<'a> {
@@ -350,7 +420,26 @@ impl Wire<'_> {
             dns: v4.dns.clone(),
             speed,
         };
-        ObservedDevice { device, active, profile, uuid, current_mac, permanent_mac, udi, driver, physical, managed: field(props, "Managed"), flags, v4, v6, complex, ssid, ap, strength }
+        ObservedDevice {
+            device,
+            active,
+            profile,
+            uuid,
+            current_mac,
+            permanent_mac,
+            udi,
+            driver,
+            physical,
+            managed: field(props, "Managed"),
+            flags,
+            v4,
+            v6,
+            complex,
+            ssid,
+            ap,
+            strength,
+            last_scan: field(&layer, "LastScan"),
+        }
     }
 
     fn family(&self, device: &Props, settings: Option<&Settings>, v6: bool, paths: &mut Vec<String>) -> Family {
@@ -443,6 +532,10 @@ impl Wire<'_> {
                 saved.insert(ssid);
             }
         }
+        // If two radios have joined the same network, Disconnect must target
+        // the one shown in the header, even when the other signal is stronger.
+        let preferred = snapshot.links.wifi_device.as_ref().map(|d| d.path.as_str());
+        let rank = |active: bool, device: &str, strength: u8| (active, active && preferred == Some(device), strength);
         let mut found = HashMap::<String, Network>::new();
         for wifi in snapshot.devices.iter().filter(|d| d.device.kind == Kind::Wifi) {
             let points: Vec<OwnedObjectPath> = self.call(&wifi.device.path, WIRELESS, "GetAllAccessPoints", &())?;
@@ -452,7 +545,7 @@ impl Wire<'_> {
                 let Some(ssid) = ssid(props, "Ssid") else { continue };
                 let strength = field::<u8>(props, "Strength").unwrap_or_default().min(100);
                 let active = wifi.ap.as_deref() == Some(p);
-                if !active && found.get(&ssid).is_some_and(|n| n.active || n.strength >= strength) {
+                if found.get(&ssid).is_some_and(|n| rank(n.active, &n.device, n.strength) >= rank(active, &wifi.device.path, strength)) {
                     continue;
                 }
                 let (Some(flags), Some(wpa), Some(rsn)) = (field::<u32>(props, "Flags"), field::<u32>(props, "WpaFlags"), field::<u32>(props, "RsnFlags")) else {
@@ -467,6 +560,7 @@ impl Wire<'_> {
                         ssid,
                         strength,
                         active,
+                        device: wifi.device.path.clone(),
                         ap: p.to_owned(),
                         key_mgmt,
                         secure: (flags & 1 != 0 || wpa != 0 || rsn != 0) && key_mgmt != "owe",

@@ -18571,6 +18571,12 @@ Requêtes par minute
 Rescan
 Réanalyser
 
+Rescan Wi-Fi networks
+Relancer la recherche
+
+Scanning for Wi-Fi networks…
+Recherche…
+
 Reset
 Réinitialiser
 
@@ -26418,6 +26424,9 @@ Pourquoi les échecs ont échoué
 
 Wi-Fi
 Wi-Fi
+
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
+Impossible d’actualiser la liste des réseaux Wi-Fi. Réessayez dans un instant.
 
 Wi-Fi couldn’t be turned on or off.
 Le Wi-Fi n’a pas pu être activé ou désactivé.

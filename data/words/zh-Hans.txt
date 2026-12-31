@@ -18439,6 +18439,12 @@ Requests per Minute
 Rescan
 重新扫描
 
+Rescan Wi-Fi networks
+重新搜索
+
+Scanning for Wi-Fi networks…
+正在搜索…
+
 Reset
 重置
 
@@ -26253,6 +26259,9 @@ Why misses missed
 
 Wi-Fi
 Wi-Fi
+
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
+无法刷新 Wi-Fi 网络列表。请稍后重试。
 
 Wi-Fi couldn’t be turned on or off.
 无法打开或关闭 Wi-Fi。
