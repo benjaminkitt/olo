@@ -152,14 +152,20 @@ fn a_stopped_gateway_keeps_the_first_account_and_both_client_switches_in_reach()
                     .unwrap_or_else(|| panic!("missing or clipped {label} at {width} × {height}, unread {unread}"))
             };
             for button in ["Change Port…", "Try Again"] {
-                shown("Button", button);
+                let action = shown("Button", button);
+                assert!(action.enabled && action.clickable, "{button} must remain actionable");
             }
+            let full = olo_kit::tr!("Another app is using port {}, so Claude\u{a0}Code and Codex can’t reach Token Manager.", 17892);
+            let explanation = if unread && width == 346. { format!("Gateway stopped · {full}") } else { full };
+            assert!(!shown("Label", &explanation).clickable, "the gateway explanation has no action");
             if unread {
-                shown("Button", "Set Aside…");
-                assert!(nodes.iter().any(|n| !n.offscreen && n.name.as_deref().is_some_and(|s| s.contains("client-settings.json"))));
-                if width == 346. && tab == Tab::Accounts {
+                let aside = shown("Button", "Set Aside…");
+                assert!(aside.clickable && aside.enabled);
+                let record = nodes.iter().find(|n| n.role == "Label" && !n.offscreen && n.name.as_deref().is_some_and(|s| s.contains("client-settings.json"))).unwrap();
+                assert!(!record.clickable && record.name.as_deref().unwrap().contains("is cut off at line 4 column 1"));
+                if width == 346. {
                     let painted = lint::drawn(&window, review::drawn_text);
-                    for (label, button) in [("Gateway", "Try Again"), ("Token Manager", "Set Aside…")] {
+                    for (label, button) in [("Port 17892 · In use", "Try Again"), ("Settings file can’t be read.", "Set Aside…")] {
                         let action = painted.iter().find(|t| t.label == button).unwrap();
                         assert!(painted.iter().any(|t| t.label.starts_with(label) && t.baseline == action.baseline), "{label} does not line up with {button}");
                     }
@@ -239,6 +245,7 @@ fn an_unreachable_host_keeps_its_name_and_retry_inside_the_service_tab() {
         assert!(lines.iter().any(|t| t.label == words::tr("Unreachable")), "the failure was cut off after the host name");
         for label in [olo_kit::tr!("Token Manager on {}", host), olo_kit::tr!("Can’t reach {}", host)] {
             let line = nodes.iter().find(|n| !n.offscreen && n.name.as_deref() == Some(label.as_str())).expect("agents retain the full host name");
+            assert!(!line.clickable, "{label} has no action");
             assert!(line.x + line.width <= retry.x + retry.width + 1.0, "{label} crosses the panel’s right edge");
         }
     }

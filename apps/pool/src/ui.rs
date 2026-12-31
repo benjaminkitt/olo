@@ -985,6 +985,8 @@ pub(crate) fn failed_short(why: &str) -> String {
 pub struct Open {
     open: AtomicBool,
     tab: AtomicUsize,
+    /// The focused gateway button in this computer's main window, on its current tab.
+    gateway_focus: std::sync::Mutex<Option<(Tab, &'static str)>>,
     /// The separate sign-ins in play ([`InPlay`]): handed to the next copy
     /// with the windows.
     in_play: std::sync::Mutex<InPlay>,
@@ -1115,12 +1117,20 @@ impl Open {
     }
 
     fn state_of(&self, in_play: &InPlay) -> String {
-        serde_json::json!({
-            "open": self.open.load(Ordering::Relaxed),
-            "tab": self.tab.load(Ordering::Relaxed),
+        let open = self.open.load(Ordering::Relaxed);
+        let tab = self.tab.load(Ordering::Relaxed);
+        let mut state = serde_json::json!({
+            "open": open,
+            "tab": tab,
             "signins": InPlay::handed(in_play).map(|e| e.carried.to_json()).collect::<Vec<_>>(),
-        })
-        .to_string()
+        });
+        if open
+            && let Some((on, id)) = *self.gateway_focus.lock().unwrap()
+            && on as usize == tab
+        {
+            state["main_gateway_focus"] = id.into();
+        }
+        state.to_string()
     }
 
     /// [`Open::state`] for a hand-over, the sign-ins in play held as they
@@ -1512,6 +1522,10 @@ impl Hub {
     }
 
     pub fn open_tab(&mut self, tab: Option<Tab>) {
+        self.show_tab(tab, None);
+    }
+
+    fn show_tab(&mut self, tab: Option<Tab>, restored: Option<&serde_json::Value>) {
         let initial = tab.unwrap_or_else(|| Tab::from_index(self.open.tab.load(Ordering::Relaxed)));
         if let Some(t) = tab {
             self.open.tab.store(t as usize, Ordering::Relaxed);
@@ -1519,7 +1533,8 @@ impl Hub {
         let existed = self.win.is_some();
         let (shared, told) = (self.shared.clone(), self.told());
         let options = window_options("Token Manager", "main");
-        olo_kit::open_or_raise(&mut self.win, options, move |cx| PoolWindow::new(shared, Of::here(), told, initial, cx));
+        let focus = GatewayFocus::new(self.open.clone(), initial, restored);
+        olo_kit::open_or_raise(&mut self.win, options, move |cx| PoolWindow::new(shared, Of::here(), told, initial, cx).in_main_window(focus));
         self.open.open.store(true, Ordering::Relaxed);
         if existed
             && let Some(t) = tab
@@ -3506,11 +3521,23 @@ impl Alerts {
         Self { width: if beside { (width - alert_gap(vp)) / 2.0 } else { width }, short: short || both, beside, line: short && both && !beside }
     }
 
-    fn panel(self, p: &olo_kit::palette::Palette, title: &'static str, body: String, warning: bool, buttons: Element) -> Element {
+    fn line_fits(self, actions: f32, text: &str) -> bool {
+        let room = self.width - 2.0 * (m::TIGHT + 1.0) - m::MARK_ROW - 2.0 * m::TIGHT - actions;
+        f32::from(style::text_width(text.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + 1.0 <= room
+    }
+
+    fn panel(self, p: &olo_kit::palette::Palette, title: &'static str, body: String, brief: Option<String>, warning: bool, buttons: Element) -> Element {
         let (tone, icon, edge) = if warning { (widgets::Tone::Warning, "warning", widgets::WARNING_AMBER) } else { (widgets::Tone::Failure, "stop", p.failure) };
         let panel = div().w_full().bg(style::c(tone.fill(p))).border_1().border_color(style::c(edge)).flex();
+        let explain = |full: String, shown: StringView| {
+            let label = div().w_full().agent("Label", full.clone()).agent_clickable(false).child(shown.unlabelled());
+            let key = if warning { "pool-record-explanation" } else { "pool-gateway-explanation" };
+            olo_kit::tip::on(label.into_element(), key, full)
+        };
         if self.line {
             let message = format!("{} · {body}", olo_kit::words::tr(title));
+            let line = |text: String| StringView::new(text).height(m::MARK_ROW).color(style::c(tone.title_ink(p))).cut(true);
+            let words = if let Some(brief) = brief { explain(message, line(brief)) } else { line(message).into_element() };
             // On a single line, the small buttons share the label’s baseline.
             // Their faces sit lower. Keep room for the default ring too.
             let ring = if warning { 0.0 } else { widgets::DEFAULT_RING };
@@ -3522,20 +3549,14 @@ impl Alerts {
                 .items_center()
                 .gap(px(m::TIGHT))
                 .child(icon_box(icon, m::MARK_ROW))
-                .child(div().flex_1().min_w_0().child(StringView::new(message).height(m::MARK_ROW).color(style::c(tone.title_ink(p))).cut(true)))
+                .child(div().flex_1().min_w_0().child(words))
                 .child(buttons)
                 .into_element();
         }
         let title = StringView::new(title).bold(true).height(m::LABEL_ROW).color(style::c(tone.title_ink(p)));
-        let detail = StringView::new(body).size(style::SMALL_SIZE).color(style::c(tone.words_ink(p)));
-        let words = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(if self.short { 2.0 } else { 4.0 }))
-            .child(if self.short { title.cut_words(true) } else { title.lines(2) })
-            .child(detail.lines(if self.short { 2 } else { 3 }));
+        let detail = |text: String| StringView::new(text).size(style::SMALL_SIZE).color(style::c(tone.words_ink(p))).lines(if self.short { 2 } else { 3 });
+        let detail = if let Some(brief) = brief { explain(body, detail(brief)) } else { detail(body).into_element() };
+        let words = div().flex_1().min_w_0().flex().flex_col().gap(px(if self.short { 2.0 } else { 4.0 })).child(if self.short { title.cut_words(true) } else { title.lines(2) }).child(detail);
         let message = div().flex().flex_row().items_start().gap(px(m::STACK)).child(icon_box(icon, 32.0)).child(words);
         let panel = panel.gap(px(m::STACK));
         if self.short {
@@ -3550,18 +3571,44 @@ impl Alerts {
     }
 }
 
-fn gateway_stopped_alert(p: &olo_kit::palette::Palette, port: u16, raw_error: &str, here: bool, layout: Alerts, cx: &mut Cx<PoolWindow>) -> Element {
+fn gateway_stopped_alert(p: &olo_kit::palette::Palette, port: u16, raw_error: &str, window: &mut PoolWindow, layout: Alerts, cx: &mut Cx<PoolWindow>) -> Element {
+    let here = window.of.host.is_none();
     let blamed_port = error_port(raw_error, port);
     let in_use = raw_error.to_ascii_lowercase().contains("address already in use");
     let body = if in_use { olo_kit::tr!("Another app is using port {}, so Claude\u{a0}Code and Codex can’t reach Token Manager.", blamed_port) } else { olo_kit::words::of_said(raw_error) };
+    let available = layout.width - 2.0 * (m::TIGHT + 1.0) - 32.0 - 2.0 * m::STACK;
     let stack = layout.short && here && !layout.line && {
         let title = StringView::new("Gateway stopped").bold(true);
-        let inner = layout.width - 2.0 * (m::TIGHT + 1.0);
         let actions = button_width("Change Port…", false) + m::SPACING + 2.0 + button_width("Try Again", false) + 2.0 * widgets::DEFAULT_RING;
-        let room = inner - 32.0 - 2.0 * m::STACK - actions;
+        let room = available - actions;
         // The title can fit while the port number falls past the
         // second line of the explanation. Give the words the wider column.
         title.lines_at(room) > 1 || (in_use && StringView::new(body.clone()).small(true).lines_at(room) > 2)
+    };
+    // Keep the whole explanation in the tip and the agent label.
+    let brief = if in_use && layout.line {
+        // A second warning leaves one line beside the small actions.
+        // Keep the port even where the title alone would fill the line.
+        let change = if here { button_width("Change Port…", true) + m::SPACING + 2.0 } else { 0.0 };
+        let actions = change + button_width("Try Again", true) + 2.0 * widgets::DEFAULT_RING;
+        let fits = |text: &str| layout.line_fits(actions, text);
+        let title = olo_kit::words::tr("Gateway stopped");
+        if fits(&format!("{title} · {body}")) {
+            None
+        } else {
+            let short = olo_kit::tr!("Port {} is in use by another app.", blamed_port);
+            let port = olo_kit::tr!("Port {}", blamed_port);
+            let busy = olo_kit::words::tr("In use");
+            [format!("{title} · {short}"), format!("{title} · {port}"), format!("{port} · {busy}"), port, blamed_port.to_string()].into_iter().find(|s| fits(s))
+        }
+    } else if in_use && layout.short && (stack || !here) {
+        let retry = button_width("Try Again", stack) + 2.0 * widgets::DEFAULT_RING;
+        let room = available - if stack { retry.max(button_width("Change Port…", true)) } else { retry };
+        let fits = |text: &str| StringView::new(text.to_owned()).small(true).lines_at(room) <= 2;
+        let short = olo_kit::tr!("Port {} is in use by another app.", blamed_port);
+        (!fits(&body) && fits(&short)).then_some(short)
+    } else {
+        None
     };
     let mut buttons = if stack { div().flex().flex_col().items_end().gap(px(m::TIGHT)).pb(px(widgets::DEFAULT_RING)) } else { widgets::button_row() };
     let button = |label: &'static str| {
@@ -3576,11 +3623,13 @@ fn gateway_stopped_alert(p: &olo_kit::palette::Palette, port: u16, raw_error: &s
     };
     // Only a local gateway can use this computer's port settings.
     if here {
-        buttons = buttons.child(button("Change Port…").id("pool-change-port").on_click(|_: &ClickEvent, _| olo_kit::app_menu::open_settings("ai")));
+        let change = button("Change Port…").on_click(|_: &ClickEvent, _| olo_kit::app_menu::open_settings("ai"));
+        buttons = buttons.child(window.gateway_button("pool-change-port", change, cx));
     }
-    buttons = buttons.child(button("Try Again").id("pool-retry-gateway").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Refresh(None)))));
+    let retry = button("Try Again").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Refresh(None))));
+    buttons = buttons.child(window.gateway_button("pool-retry-gateway", retry, cx));
     let buttons = if layout.short { buttons.flex_shrink_0() } else { buttons.w_full().h(px(m::CONTROL_HEIGHT)) };
-    layout.panel(p, "Gateway stopped", body, false, buttons.into_element())
+    layout.panel(p, "Gateway stopped", body, brief, false, buttons.into_element())
 }
 
 /// What a switch flipped while the record of the clients' settings can't
@@ -3623,7 +3672,28 @@ fn record_alert(p: &olo_kit::palette::Palette, unread: &clients::Unread, layout:
     let button = Button::new("Set Aside…").id("pool-set-record-aside").on_click(|_: &ClickEvent, _| ask_to_set_record_aside());
     let row = widgets::button_row().child(if layout.line { button.small().beside(style::PLAIN_SIZE) } else { button });
     let row = if layout.short { row.flex_shrink_0() } else { row.w_full().h(px(m::CONTROL_HEIGHT)) };
-    layout.panel(p, "Token Manager can’t read its record of your clients’ settings", body, true, row.into_element())
+    let title = "Token Manager can’t read its record of your clients’ settings";
+    let brief = if layout.line {
+        // Keep the path and the reason together in the tip when the
+        // button leaves room for only a title or a shorter sentence.
+        let action = button_width("Set Aside…", true);
+        let fits = |text: &str| layout.line_fits(action, text);
+        let heading = olo_kit::words::tr(title);
+        if fits(&format!("{heading} · {body}")) {
+            None
+        } else {
+            let subject = olo_kit::words::tr("Settings file");
+            let settings = olo_kit::tr!("{} can’t be read.", subject);
+            let sentence = olo_kit::words::tr("This file can’t be read.").to_owned();
+            let file = olo_kit::tr!("{} can’t be read.", olo_kit::words::tr("File"));
+            // A capitalized label reads naturally at the start of the sentence.
+            let (first, second) = if settings.starts_with(subject) { (settings, sentence) } else { (sentence, settings) };
+            [heading.to_owned(), first, second, file].into_iter().find(|s| fits(s))
+        }
+    } else {
+        None
+    };
+    layout.panel(p, title, body, brief, true, row.into_element())
 }
 
 /// Set Aside…, asked first: Keep It the default and Escape's (nothing
@@ -3895,6 +3965,24 @@ fn next_reveal(reveal: Option<Reveal>, chosen: Option<&str>, gone: impl Fn(&str)
     }
 }
 
+/// The local main window alone follows the app's upgrade handover.
+/// A Rex host's window has its own lifetime and never inherits this focus.
+struct GatewayFocus {
+    main: Arc<Open>,
+    restore: Option<String>,
+    handle: Option<olo_kit::FocusHandle>,
+}
+
+impl GatewayFocus {
+    fn new(main: Arc<Open>, tab: Tab, restored: Option<&serde_json::Value>) -> Self {
+        let restore = restored
+            .filter(|r| r["open"] == true && r["hosts"] != true && r["clients"] != true && r["tab"].as_u64() == Some(tab as u64))
+            .and_then(|r| r["main_gateway_focus"].as_str())
+            .map(str::to_owned);
+        Self { main, restore, handle: None }
+    }
+}
+
 pub struct PoolWindow {
     /// The gateway's "stopped" box over the tabs, as tall as it was last
     /// laid out (0 before it is): what Activity has less of its page.
@@ -3906,6 +3994,7 @@ pub struct PoolWindow {
     of: Of,
     told: Told,
     tab: Tab,
+    gateway_focus: Option<GatewayFocus>,
     // Accounts tab
     accounts_scroll: ScrollHandle,
     selected_account: Option<String>,
@@ -3947,6 +4036,7 @@ impl PoolWindow {
             of,
             told,
             tab,
+            gateway_focus: None,
             accounts_scroll: ScrollHandle::new(),
             selected_account: joined.clone().or_else(demo_removing),
             reveal: RefCell::new(joined.or_else(demo_removing).map(Reveal::Asked)),
@@ -4033,10 +4123,51 @@ impl PoolWindow {
         self.tab == Tab::Accounts && self.told.note.is_none() && self.told.waiting.is_some()
     }
 
+    fn in_main_window(mut self, focus: GatewayFocus) -> Self {
+        if self.of.host.is_none() {
+            self.gateway_focus = Some(focus);
+        }
+        self
+    }
+
+    fn clear_gateway_focus(&mut self) {
+        if let Some(focus) = &mut self.gateway_focus {
+            focus.restore = None;
+            focus.handle = None;
+            *focus.main.gateway_focus.lock().unwrap() = None;
+        }
+    }
+
+    fn gateway_button(&mut self, id: &'static str, button: Button, cx: &mut Cx<Self>) -> Element {
+        let mut button = button.id(id).into_element();
+        let Some(focus) = &mut self.gateway_focus else { return button };
+        let main = focus.main.clone();
+        let tab = self.tab;
+        if focus.restore.as_deref() == Some(id) {
+            // Ask once. Keep the same handle through redraws without
+            // replacing the frame's fallback or changing the Tab order.
+            let handle = focus.handle.get_or_insert_with(|| {
+                let handle = olo_kit::FocusHandle::new();
+                handle.focus(cx);
+                handle
+            });
+            button = button.with_focus_handle(handle);
+        }
+        button.on_focus_changed(move |&focused, _| {
+            let mut current = main.gateway_focus.lock().unwrap();
+            if focused {
+                *current = Some((tab, id));
+            } else if *current == Some((tab, id)) {
+                *current = None;
+            }
+        })
+    }
+
     fn switch_tab(&mut self, tab: Tab, cx: &mut Cx<Self>) {
         if self.tab == tab {
             return;
         }
+        self.clear_gateway_focus();
         let was = std::mem::replace(&mut self.tab, tab);
         if (was == Tab::Service) != (tab == Tab::Service) {
             self.act(Act::Running(tab == Tab::Service));
@@ -5593,7 +5724,7 @@ impl PoolWindow {
             && f32::from(style::text_width(state.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD))).ceil() > page_width(vp) - INDENT
         {
             let short = StringView::new("Unreachable").bold(true).color(ink).height(DETAIL_ROW).unlabelled();
-            let label = div().agent("Label", state.clone()).child(short);
+            let label = div().agent("Label", state.clone()).agent_clickable(false).child(short);
             div().child(olo_kit::tip::on(label.into_element(), "pool-unreachable", state))
         } else {
             let label = StringView::new(state).bold(true).color(ink).height(DETAIL_ROW);
@@ -5916,6 +6047,7 @@ impl View for PoolWindow {
                 // (A host's pool found not there to show, as its window
                 // opened: the tab that says so, and has its way on.)
                 if self.told.service.stands == Stands::Checking && !matches!(told.service.stands, Stands::Checking | Stands::Running) && self.tab != Tab::Service {
+                    self.clear_gateway_focus();
                     self.tab = Tab::Service;
                     self.act(Act::Running(true));
                 }
@@ -6058,6 +6190,7 @@ impl View for PoolWindow {
         if let Some(sheet) = self.manual_sheet.take() {
             sheet.messenger().send(crate::manual::ManualMsg::Cancel);
         }
+        self.clear_gateway_focus();
         self.act(Act::Closed);
     }
 
@@ -6109,7 +6242,9 @@ impl View for PoolWindow {
         let mut alerts = Vec::new();
         if let Some(err) = pool.error.as_deref() {
             let port = if self.told.service.port != 0 { self.told.service.port } else { olo_token_pool::intercept::PORT };
-            alerts.push(gateway_stopped_alert(p, port, err, self.of.host.is_none(), layout, cx));
+            alerts.push(gateway_stopped_alert(p, port, err, self, layout, cx));
+        } else {
+            self.clear_gateway_focus();
         }
         if let Some(unread) = &self.told.record {
             alerts.push(record_alert(p, unread, layout));
@@ -6157,7 +6292,7 @@ pub fn start(app: &mut AppCx, hub: Hub, service: bool) {
     hub.follow_on(restored.as_ref(), took);
     let hub = Rc::new(RefCell::new(hub));
     if open {
-        hub.borrow_mut().open_tab(arg_tab.or(restored_tab));
+        hub.borrow_mut().show_tab(arg_tab.or(restored_tab), restored.as_ref());
     }
     olo_kit::message_handler(app, move |message, _| hub.borrow_mut().message(message));
     let saved = flags.clone();
@@ -7440,6 +7575,66 @@ mod tests {
     }
 
     #[test]
+    fn reload_restores_the_focused_gateway_button_only_in_the_same_main_tab() {
+        use olo_kit::lint;
+
+        crate::test_language::in_language("en", || {
+            let _lint = lint::Lint::new();
+            let error = "Could not bind 127.0.0.1:17892 (address already in use).";
+            let show = |tab: Tab, host: Option<String>, stopped: bool, saved: Option<&serde_json::Value>| {
+                let open = Arc::new(Open::default());
+                open.open.store(true, Ordering::Relaxed);
+                open.tab.store(tab as usize, Ordering::Relaxed);
+                let focus = GatewayFocus::new(open.clone(), tab, saved);
+                let shared = Shared::new(Default::default(), None, olo_token_pool::upstream::Upstreams::fake("http://127.0.0.1:9"), || {});
+                shared.pool.lock().unwrap().error = stopped.then(|| error.to_string());
+                let pool = shared.clone();
+                let window = olo_kit::open_window(WindowOptions::new("Token Manager", MIN_WIDTH, LEAST_TALL), move |cx| {
+                    let of = Of { host, act: Rc::new(|a| assert!(!matches!(a, Act::Refresh(_)), "focus must not retry the gateway")) };
+                    PoolWindow::new(pool, of, Told::default(), tab, cx).in_main_window(focus)
+                });
+                lint::settle(&window);
+                (window, open, shared)
+            };
+            let focused = |window: &WindowHandle<PoolWindow>| lint::nodes(window).into_iter().find(|n| n.role == "Button" && n.focused).and_then(|n| n.name);
+            let (window, open, _) = show(Tab::Accounts, None, true, Some(&serde_json::json!({"open":true,"tab":0,"signins":[]})));
+            assert_eq!(focused(&window), None);
+            for label in ["Change Port…", "Try Again"] {
+                lint::drawn(&window, move |cx| {
+                    let index = cx.agent_nodes().iter().position(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == label)).unwrap();
+                    assert!(cx.focus_agent_node(index));
+                });
+                let saved = serde_json::from_str(&open.state()).unwrap();
+                let (again, _, _) = show(Tab::Accounts, None, true, Some(&saved));
+                again.messenger().send(WinMsg::Changed);
+                lint::settle(&again);
+                assert_eq!(focused(&again).as_deref(), Some(label));
+                let retry = label == "Try Again";
+                lint::drawn(&again, move |cx| cx.focus_next(retry));
+                again.messenger().send(WinMsg::Changed);
+                lint::settle(&again);
+                assert_eq!(focused(&again).as_deref(), Some(if retry { "Change Port…" } else { "Try Again" }));
+                again.close();
+            }
+            let saved = serde_json::from_str(&open.state()).unwrap();
+            window.close();
+            for (tab, host, stopped) in [(Tab::Service, None, true), (Tab::Accounts, Some("other".to_owned()), true), (Tab::Accounts, None, false)] {
+                let (window, _, shared) = show(tab, host, stopped, Some(&saved));
+                if !stopped {
+                    // A later failure must not claim focus from the restored window.
+                    shared.pool.lock().unwrap().error = Some(error.into());
+                    window.messenger().send(WinMsg::Changed);
+                    lint::settle(&window);
+                }
+                let nodes = lint::nodes(&window);
+                assert!(nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Try Again") && !n.offscreen));
+                assert_eq!(focused(&window), None);
+                window.close();
+            }
+        });
+    }
+
+    #[test]
     fn stopped_activity_keeps_its_actions_and_requests_in_a_horizontal_third() {
         use olo_kit::lint;
 
@@ -7464,13 +7659,17 @@ mod tests {
                 let text = lint::drawn(&window, olo_kit::review::drawn_text);
                 window.close();
                 assert!(text.iter().any(|line| line.label == olo_kit::words::tr("Gateway stopped")), "the title is cut at {width} × {height}");
-                // The review keeps 28 characters and the whole painted
-                // width. The port may be past that prefix on the first
-                // line or at the start of the second.
-                let start = nodes.iter().find_map(|n| n.name.as_deref()?.split_once("17892").map(|(before, _)| before)).expect("missing port in the explanation");
-                let through_port = format!("{start}17892");
-                let needed = small_width(&through_port);
-                assert!(text.iter().any(|t| t.label.contains("17892") || (through_port.starts_with(&t.label) && t.rect.width() + 1.0 >= needed)), "the port is cut at {width} × {height}");
+                let full = olo_kit::tr!("Another app is using port {}, so Claude\u{a0}Code and Codex can’t reach Token Manager.", 17892);
+                assert!(nodes.iter().any(|n| n.role == "Label" && !n.offscreen && n.name.as_deref() == Some(full.as_str())), "the full explanation is missing");
+                if width <= 440.0 {
+                    assert!(text.iter().any(|t| t.label.starts_with("Port 17892")), "the port is cut at {width} × {height}");
+                    assert!(text.iter().any(|t| t.label.ends_with("verwendet.")), "the sentence is cut at {width} × {height}");
+                } else {
+                    // The review keeps 28 characters but measures the whole line.
+                    let through_port = format!("{}17892", full.split_once("17892").unwrap().0);
+                    let needed = small_width(&through_port);
+                    assert!(text.iter().any(|t| through_port.starts_with(&t.label) && t.rect.width() + 1.0 >= needed), "missing explanation at {width} × {height}");
+                }
                 let inside = |n: &olo_kit::commands::UiNode| !n.offscreen && n.width > 0.0 && n.height > 13.0 && n.x >= 0.0 && n.y >= 0.0 && n.x + n.width <= width && n.y + n.height <= height;
                 let shown = |name: &str| nodes.iter().any(|n| n.name.as_deref() == Some(name) && inside(n));
                 for label in ["Gateway stopped", "Change Port…", "Try Again", "Model", "Status"] {
