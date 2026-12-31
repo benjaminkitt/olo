@@ -1097,9 +1097,11 @@ fn draw_preview(g: &mut Painter, e: &Entry, shown: Bounds<Pixels>) {
     if rows == 0 || width < px(items::ICON) {
         return;
     }
+    // The preview fits its own column. The file rows beside it scroll independently.
+    olo_kit::review::container(g, shown);
     let p = theme::palette();
     let bold = style::ui_font(FontWeight::BOLD);
-    let name = items::wrap_lines(&e.shown().name, &bold, width, rows);
+    let name = items::wrap_lines(&style::one_line(&e.shown().name), &bold, width, rows);
     // Make room for the kind and three facts until the picture reaches
     // a normal folder icon's size. A resize reuses these thumbnail sizes.
     let room = f32::from(bottom - y) - name.len() as f32 * line - m::SPACING;
@@ -1127,13 +1129,10 @@ fn draw_preview(g: &mut Painter, e: &Entry, shown: Bounds<Pixels>) {
         // Keep all three file facts visible when adding a project summary.
         let room = bottom - y - px(3.0 * m::LABEL_ROW + m::SPACING);
         let rows = (f32::from(room) / m::LABEL_ROW).floor().clamp(0.0, 2.0) as usize;
-        if rows > 0 {
-            for line in items::wrap_lines(&note, &plain, width, rows) {
-                let at = style::label(g, x, y + px(m::LABEL_ROW / 2.0), Align::Center, line.clone(), style::PLAIN_SIZE, plain.clone(), style::c(p.document_text));
-                olo_kit::agent::record(g, olo_kit::agent::Node::label(line, at));
-                y += px(m::LABEL_ROW);
-            }
-            y += px(m::SPACING);
+        let lines = items::project_lines(e.kind, &note, width, rows);
+        if let Some(at) = items::paint_project(g, &lines, point(x, y + px(m::LABEL_ROW / 2.0)), Align::Center, width, m::LABEL_ROW, style::c(p.document_text)) {
+            olo_kit::agent::record(g, olo_kit::agent::Node::label(note, at));
+            y += px(lines.len() as f32 * m::LABEL_ROW + m::SPACING);
         }
     }
     let rows = (f32::from(bottom - y) / m::LABEL_ROW).floor() as usize;
