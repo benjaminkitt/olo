@@ -13927,6 +13927,144 @@ Uncertain
 Undo restores only ARP settings that still match Doctor’s changes.
 Команда «Отменить» восстановит только те настройки ARP, которые не менялись после исправления в Doctor.
 
+Undo restores {}.
+Команда «Отменить» восстановит {}.
+
+Undo removes {}.
+Команда «Отменить» удалит {}.
+
+Undo installs {}.
+Команда «Отменить» установит {}.
+
+Undo creates the folder {}.
+Команда «Отменить» создаст папку {}.
+
+Undo removes {} if the folder is empty.
+Команда «Отменить» удалит папку {}, если она пуста.
+
+Undo sets {} to {}.
+Команда «Отменить» задаст для {} значение {}.
+
+Undo starts {}.
+Команда «Отменить» запустит {}.
+
+Undo stops {}.
+Команда «Отменить» остановит {}.
+
+Undo enables {}.
+Команда «Отменить» включит {}.
+
+Undo disables {}.
+Команда «Отменить» отключит {}.
+
+Undo restarts {}.
+Команда «Отменить» перезапустит {}.
+
+Undo reloads the systemd settings for {}.
+Команда «Отменить» заново загрузит настройки systemd для {}.
+
+Undo makes {} the default boot target.
+Команда «Отменить» сделает {} целью загрузки по умолчанию.
+
+Undo reloads the NetworkManager settings.
+Команда «Отменить» заново загрузит настройки NetworkManager.
+
+Undo reloads the session bus settings.
+Команда «Отменить» заново загрузит настройки сеансовой шины.
+
+Undo restores {} for this session.
+Команда «Отменить» восстановит {} для этого сеанса.
+
+Undo disables copy-on-write for {}.
+Команда «Отменить» отключит copy-on-write для {}.
+
+Undo restores copy-on-write for {}.
+Команда «Отменить» восстановит copy-on-write для {}.
+
+Undo adds {} to the kernel command line.
+Команда «Отменить» добавит {} в командную строку ядра.
+
+Undo removes {} from the kernel command line.
+Команда «Отменить» уберёт {} из командной строки ядра.
+
+Undo sets the login shell for {} to {}.
+Команда «Отменить» задаст для учётной записи {} оболочку входа {}.
+
+Undo rebuilds the startup images.
+Команда «Отменить» заново создаст загрузочные образы.
+
+Undo moves running programs off CPUs {}.
+Команда «Отменить» перенесёт работающие программы с процессоров {} на другие.
+
+Undo lets programs use CPUs {} again.
+Команда «Отменить» снова разрешит программам использовать процессоры {}.
+
+Undo sets the system crypto policy to {}.
+Команда «Отменить» установит для системы криптографическую политику {}.
+
+Undo restores the OpenSSH server settings.
+Команда «Отменить» восстановит настройки сервера OpenSSH.
+
+Undo restores the OpenSSH client settings.
+Команда «Отменить» восстановит настройки клиента OpenSSH.
+
+Undo lets the window server for account {} set priorities at the next sign-in.
+После отмены при следующем входе оконный сервер учётной записи {} сможет задавать приоритеты.
+
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+После отмены при следующем входе оконный сервер учётной записи {} потеряет право задавать приоритеты.
+
+Doctor couldn’t save the previous contents of {}.
+Приложению Doctor не удалось сохранить прежнее содержимое {}.
+
+Doctor couldn’t save all the previous contents of {}.
+Приложению Doctor не удалось сохранить всё прежнее содержимое {}.
+
+Doctor couldn’t read the previous value of {}.
+Приложению Doctor не удалось прочитать прежнее значение {}.
+
+Doctor couldn’t tell whether {} used copy-on-write.
+Приложению Doctor не удалось определить, использовалось ли для {} copy-on-write.
+
+The previous boot target is unknown.
+Предыдущая цель загрузки неизвестна.
+
+A session variable stays set until you sign out.
+Переменная сеанса сохранит значение до выхода из системы.
+
+The previous login shell for {} is unknown.
+Прежняя оболочка входа для учётной записи {} неизвестна.
+
+Undo can’t roll back package updates.
+Команда «Отменить» не может откатить обновления пакетов.
+
+PackageKit and the dnf service stay installed.
+PackageKit и служба dnf останутся установленными.
+
+PackageKit stays installed.
+PackageKit останется установленным.
+
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+Команда «Отменить» сохранит репозиторий {}. Его пакет выпуска можно удалить в разделе «Обновления ОС».
+
+The Thunderbolt device stays authorized. Use {} to revoke access.
+Доступ для устройства Thunderbolt останется в силе. Чтобы отозвать доступ, выполните {}.
+
+The SELinux labels stay in place.
+Метки SELinux сохранятся.
+
+The new system accounts remain on the computer.
+Новые системные учётные записи останутся на компьютере.
+
+Undo can’t restore the saved build {}.
+Команда «Отменить» не может восстановить сохранённую сборку {}.
+
+Swap returns at startup if it’s listed in {}.
+Подкачка снова включится при загрузке, если она указана в {}.
+
+Doctor couldn’t read the previous system crypto policy.
+Приложению Doctor не удалось прочитать прежнюю криптографическую политику системы.
+
 Undo stops NetworkManager only if this is still the service Doctor started.
 Команда «Отменить» остановит NetworkManager, только если ещё работает тот же экземпляр службы, который запустил Doctor.
 
@@ -17304,6 +17442,18 @@ Phone Settings…
 
 Phone number:
 Номер телефона:
+
+Reply to this group on your phone.
+Ответьте в этой группе с телефона.
+
+Unknown sender
+Неизвестный отправитель
+
+Group: {}
+Группа: {}
+
+Group conversation
+Групповая беседа
 
 Pi
 Pi
@@ -32751,6 +32901,9 @@ Demo (made up)
 
 A made-up place
 Вымышленное место
+
+A made-up forecast, for trying Weather out without a key.
+С этим вымышленным прогнозом можно попробовать Weather без ключа API.
 
 Prepare the Upgrade to Fedora {}…
 Подготовить обновление до Fedora {}…

@@ -13582,6 +13582,144 @@ Uncertain
 Undo restores only ARP settings that still match Doctor’s changes.
 「復原」只會還原 Doctor 變更後未再修改的 ARP 設定。
 
+Undo restores {}.
+「復原」會還原 {}。
+
+Undo removes {}.
+「復原」會移除 {}。
+
+Undo installs {}.
+「復原」會安裝 {}。
+
+Undo creates the folder {}.
+「復原」會建立資料夾 {}。
+
+Undo removes {} if the folder is empty.
+「復原」只會在資料夾 {} 為空白時將其移除。
+
+Undo sets {} to {}.
+「復原」會將 {} 設為 {}。
+
+Undo starts {}.
+「復原」會啟動 {}。
+
+Undo stops {}.
+「復原」會停止 {}。
+
+Undo enables {}.
+「復原」會啟用 {}。
+
+Undo disables {}.
+「復原」會停用 {}。
+
+Undo restarts {}.
+「復原」會重新啟動 {}。
+
+Undo reloads the systemd settings for {}.
+「復原」會重新載入 {} 的 systemd 設定。
+
+Undo makes {} the default boot target.
+「復原」會將 {} 設為預設開機目標。
+
+Undo reloads the NetworkManager settings.
+「復原」會重新載入 NetworkManager 設定。
+
+Undo reloads the session bus settings.
+「復原」會重新載入工作階段匯流排的設定。
+
+Undo restores {} for this session.
+「復原」會還原這個工作階段的 {}。
+
+Undo disables copy-on-write for {}.
+「復原」會為 {} 停用寫入時複製。
+
+Undo restores copy-on-write for {}.
+「復原」會為 {} 還原寫入時複製。
+
+Undo adds {} to the kernel command line.
+「復原」會將 {} 加入核心命令列。
+
+Undo removes {} from the kernel command line.
+「復原」會從核心命令列移除 {}。
+
+Undo sets the login shell for {} to {}.
+「復原」會將 {} 的登入 shell 設為 {}。
+
+Undo rebuilds the startup images.
+「復原」會重建開機映像檔。
+
+Undo moves running programs off CPUs {}.
+「復原」會將 CPU {} 上執行的程式移到其他 CPU。
+
+Undo lets programs use CPUs {} again.
+「復原」會讓程式重新使用 CPU {}。
+
+Undo sets the system crypto policy to {}.
+「復原」會將系統加密原則設為 {}。
+
+Undo restores the OpenSSH server settings.
+「復原」會還原 OpenSSH 伺服器設定。
+
+Undo restores the OpenSSH client settings.
+「復原」會還原 OpenSSH 用戶端設定。
+
+Undo lets the window server for account {} set priorities at the next sign-in.
+選擇「復原」後，從下次登入起，帳號 {} 的視窗伺服器就能設定優先順序。
+
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+選擇「復原」後，從下次登入起，帳號 {} 的視窗伺服器將失去設定優先順序的權限。
+
+Doctor couldn’t save the previous contents of {}.
+Doctor 無法儲存 {} 變更前的內容。
+
+Doctor couldn’t save all the previous contents of {}.
+Doctor 無法完整儲存 {} 變更前的內容。
+
+Doctor couldn’t read the previous value of {}.
+Doctor 無法讀取 {} 變更前的值。
+
+Doctor couldn’t tell whether {} used copy-on-write.
+Doctor 無法判斷 {} 先前是否使用寫入時複製。
+
+The previous boot target is unknown.
+先前的開機目標不明。
+
+A session variable stays set until you sign out.
+有一個工作階段變數會一直保留到你登出。
+
+The previous login shell for {} is unknown.
+{} 先前的登入 shell 不明。
+
+Undo can’t roll back package updates.
+「復原」無法將套件還原到更新前的版本。
+
+PackageKit and the dnf service stay installed.
+PackageKit 和 dnf 服務會繼續保留在系統中。
+
+PackageKit stays installed.
+PackageKit 會繼續保留在系統中。
+
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+「復原」會保留 {} 版本庫。你可以在「系統更新」中移除該版本庫的發行套件。
+
+The Thunderbolt device stays authorized. Use {} to revoke access.
+此 Thunderbolt 裝置仍獲授權。若要撤銷存取權，請使用 {}。
+
+The SELinux labels stay in place.
+SELinux 標籤會保持不變。
+
+The new system accounts remain on the computer.
+新增的系統帳號會保留在這部電腦上。
+
+Undo can’t restore the saved build {}.
+「復原」無法還原已儲存的建置版本 {}。
+
+Swap returns at startup if it’s listed in {}.
+如果 {} 中列出了交換空間，系統會在下次開機時重新啟用它。
+
+Doctor couldn’t read the previous system crypto policy.
+Doctor 無法讀取先前的系統加密原則。
+
 Undo stops NetworkManager only if this is still the service Doctor started.
 只有當 NetworkManager 仍是 Doctor 啟動的執行個體時，「復原」才會停止該服務。
 
@@ -16917,6 +17055,18 @@ Phone Settings…
 
 Phone number:
 電話號碼：
+
+Reply to this group on your phone.
+請在手機上回覆這個群組。
+
+Unknown sender
+未知寄件者
+
+Group: {}
+群組：{}
+
+Group conversation
+群組對話
 
 Pi
 Pi
@@ -31698,6 +31848,9 @@ Demo (made up)
 
 A made-up place
 虛構地點
+
+A made-up forecast, for trying Weather out without a key.
+使用這份虛構的預報，無需 API 金鑰即可試用 Weather。
 
 Prepare the Upgrade to Fedora {}…
 準備升級至 Fedora {}…

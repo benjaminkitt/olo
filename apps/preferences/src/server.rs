@@ -6,27 +6,26 @@
 use std::{
     io::ErrorKind,
     sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
         mpsc::{Sender, channel},
     },
     time::{Duration, Instant},
 };
 
 use olo_kit::{Messenger, Proxy, undo::Purpose};
-use olo_protocol::{Client, ClientError, Event, EventKind, OutputConfig, Reply, Request, Settings};
+use olo_protocol::{Client, ClientError, Event, EventKind, ModePreview, OutputConfig, Reply, Request, Settings};
 
 use crate::{Msg, PanelMsg};
 
 pub const OTALK_IN_USE: &str = "Close all OTalk windows before turning off OTalk.";
 
-/// Several choices can share the same question. Only the writer knows
-/// whether any took effect when the panel closes before its reply.
-pub(super) type Preview = Arc<AtomicBool>;
+/// Several choices can share a question. The writer records the last
+/// one accepted, including an answer received after the panel closes.
+pub(super) type Preview = Arc<Mutex<Option<(OutputConfig, Option<ModePreview>)>>>;
 
 struct Revert {
-    monitor: crate::display::Monitor,
-    config: OutputConfig,
+    target: crate::display::Restore,
     preview: Preview,
     until: Instant,
     _pending: Sender<()>,
@@ -194,14 +193,14 @@ impl Server {
         self.queue(Out::Output(name.to_owned(), config, Some(preview)));
     }
 
-    pub(super) fn revert_output(&self, monitor: crate::display::Monitor, config: OutputConfig, preview: Preview) {
+    pub(super) fn revert_output(&self, target: crate::display::Restore, preview: Preview) {
         // Display may be the last window. Keep the app alive while the
         // writer restores the old mode, even if another change is ahead
         // of it. A stalled writer must not keep a windowless app alive.
         let until = Instant::now() + Duration::from_secs(3);
         let running = olo_kit::expect_window();
         let (pending, done) = channel();
-        self.queue(Out::Revert(Revert { monitor, config, preview, until, _pending: pending }));
+        self.queue(Out::Revert(Revert { target, preview, until, _pending: pending }));
         if let Err(e) = std::thread::Builder::new().name("display-revert".into()).spawn(move || {
             let _ = done.recv_timeout(until.saturating_duration_since(Instant::now()));
             drop(running);
@@ -351,14 +350,29 @@ fn send(client: &mut Option<Client>, out: Out, proxy: &Proxy, edit: u64) -> Opti
             Request::EditSettings { before, settings }
         }
         Out::Output(name, config, token) => {
+            let mode_preview = if let Some(question) = &token
+                && config.mode.is_some()
+            {
+                let previous = question.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|(_, mode)| *mode);
+                match previous {
+                    Some(mode) => Some(mode),
+                    None => {
+                        let mut id = [0; 16];
+                        if let Err(e) = getrandom::fill(&mut id) {
+                            return Some(Refusal { reason: format!("Starting a display preview: {e}"), purpose, output: Some(name), preview: token });
+                        }
+                        Some(ModePreview { id, revert: false })
+                    }
+                }
+            } else {
+                None
+            };
             preview = token;
-            Request::ConfigureOutput { name, config }
+            Request::ConfigureOutput { name, config, mode_preview }
         }
         Out::Revert(change) => {
-            if !change.preview.load(Ordering::Acquire) {
-                return None;
-            }
-            revert = Some(change);
+            let applied = change.preview.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+            revert = Some((change, applied));
             Request::Outputs
         }
         Out::Mode(mode) => Request::SetPowerMode { mode },
@@ -373,21 +387,21 @@ fn send(client: &mut Option<Client>, out: Out, proxy: &Proxy, edit: u64) -> Opti
     for attempt in 0..2 {
         if client.is_none() {
             let connection = match &revert {
-                Some(change) => Client::connect_until(change.until),
+                Some((change, _)) => Client::connect_until(change.until),
                 None => Client::connect(),
             };
             *client = Some(connection.inspect_err(|e| tracing::warn!("Connecting to app_server: {e}")).ok()?);
         }
-        // Read back on the writer after the preview, including after a
-        // reconnect. No other queued change can pass between these calls.
+        // The read also supports older servers. A different writer can
+        // still intervene, so app_server checks the preview on Revert.
         let connection = client.as_mut()?;
-        if let Some(change) = &revert {
+        if let Some((change, _)) = &revert {
             connection.set_deadline(change.until);
         }
         let mut answer = connection.request(&req);
         let mut restored = None;
-        if let (Some(change), Ok(Reply::Outputs { outputs })) = (&revert, &answer)
-            && let Some(request) = change.monitor.revert(outputs, change.config.clone())
+        if let (Some((change, (applied, mode_preview))), Ok(Reply::Outputs { outputs })) = (&revert, &answer)
+            && let Some(request) = change.target.revert(outputs, applied, *mode_preview)
         {
             answer = connection.request(&request);
             restored = Some(request);
@@ -401,8 +415,10 @@ fn send(client: &mut Option<Client>, out: Out, proxy: &Proxy, edit: u64) -> Opti
                 return None;
             }
             Ok(Reply::Ok) => {
-                if let Some(preview) = preview {
-                    preview.store(true, Ordering::Release);
+                if let Some(preview) = preview
+                    && let Request::ConfigureOutput { config, mode_preview, .. } = &req
+                {
+                    *preview.lock().unwrap_or_else(|e| e.into_inner()) = Some((config.clone(), *mode_preview));
                 }
                 return None;
             }

@@ -45,6 +45,7 @@ pub mod tag {
     pub const CHARSET: u8 = 0x14;
     pub const STATUS_INDICATOR: u8 = 0x17;
     pub const STATUS_VALUE: u8 = 0x18;
+    pub const DATABASE_IDENTIFIER: u8 = 0x1A;
 }
 
 /// A message as a listing has it.
@@ -52,6 +53,8 @@ pub mod tag {
 pub struct Listed {
     /// The phone's handle for it (hexadecimal digits).
     pub handle: String,
+    /// The conversation, when this message server identifies it.
+    pub conversation_id: Option<[u8; 16]>,
     /// Its first words (on an iPhone, the text itself).
     pub subject: String,
     /// When, as the phone says it: `YYYYMMDDTHHMMSS`, with `Z` or an
@@ -66,6 +69,37 @@ pub struct Listed {
     pub recipient: String,
     pub read: bool,
     pub sent: bool,
+}
+
+// MAP escapes a semicolon in an address or name with a backslash.
+// Keep blank positions until addresses have been paired with names.
+fn party_field(value: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut part = String::new();
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            ';' => {
+                parts.push(part.trim().to_owned());
+                part.clear();
+            }
+            '\\' if matches!(chars.peek(), Some(';' | '\\')) => part.push(chars.next().unwrap()),
+            _ => part.push(c),
+        }
+    }
+    parts.push(part.trim().to_owned());
+    parts
+}
+
+impl Listed {
+    /// Each recipient's address and optional name, in listing order.
+    /// A shorter list of names doesn't say whose names were omitted.
+    pub fn recipients(&self) -> Vec<(String, String)> {
+        let addresses = party_field(&self.recipient);
+        let names = party_field(&self.recipient_name);
+        let paired = addresses.len() == names.len();
+        addresses.into_iter().enumerate().filter(|(_, address)| !address.is_empty()).map(|(i, address)| (address, if paired { names[i].clone() } else { String::new() })).collect()
+    }
 }
 
 /// Whether a MAP folder path (`"TELECOM/MSG/SENT"`, `"sent"`, `"outbox"`, …)
@@ -122,6 +156,10 @@ pub fn listing(xml: &[u8]) -> Vec<Listed> {
             let get = |k: &str| a.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
             Listed {
                 handle: get("handle"),
+                conversation_id: {
+                    let id = get("conversation_id");
+                    if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) { u128::from_str_radix(&id, 16).ok().map(u128::to_be_bytes) } else { None }
+                },
                 subject: get("subject"),
                 datetime: get("datetime"),
                 sender_name: get("sender_name"),
@@ -296,6 +334,7 @@ impl BMessage {
 /// folder.
 pub struct Mas<L: Read + Write> {
     obex: Client<L>,
+    database: Option<[u8; 16]>,
 }
 
 impl<L: Read + Write> Mas<L> {
@@ -307,13 +346,39 @@ impl<L: Read + Write> Mas<L> {
         obex.set_path(None)?;
         obex.set_path(Some("telecom"))?;
         obex.set_path(Some("msg"))?;
-        Ok(Mas { obex })
+        Ok(Mas { obex, database: None })
+    }
+
+    /// The nonzero identifier the phone supplied for these handles.
+    /// MAP 1.4.3 §3.1.14 encodes it as up to 32 hexadecimal digits.
+    pub fn database(&self) -> Option<[u8; 16]> {
+        self.database
     }
 
     /// The newest `most` messages of `folder` ("inbox").
     pub fn listing(&mut self, folder: &str, most: u16) -> obex::Result<Vec<Listed>> {
         let params = Params::new().two(tag::MAX_LIST_COUNT, most).byte(tag::SUBJECT_LENGTH, 255);
-        let (body, _) = self.obex.get(kind::LISTING, Some(folder), &params)?;
+        let (body, headers) = self.obex.get(kind::LISTING, Some(folder), &params)?;
+        if let Some(bytes) = headers.get_bytes(id::APP_PARAMS) {
+            let params = Params::decode(bytes);
+            let mut ids = params.0.iter().filter(|(key, _)| *key == tag::DATABASE_IDENTIFIER);
+            if let Some((_, raw)) = ids.next()
+                && ids.next().is_none()
+                && (1..=32).contains(&raw.len())
+                && raw.iter().all(u8::is_ascii_hexdigit)
+                && let Ok(text) = std::str::from_utf8(raw)
+                && let Ok(value) = u128::from_str_radix(text, 16)
+                && value != 0
+            {
+                let id = value.to_be_bytes();
+                if self.database.is_some_and(|old| old != id) {
+                    // Reopen instead of mixing the inbox and sent folders
+                    // from either side of a change.
+                    return Err(obex::Error::Malformed("the phone changed its message database"));
+                }
+                self.database = Some(id);
+            }
+        }
         Ok(listing(&body))
     }
 
@@ -408,6 +473,21 @@ mod tests {
         assert_eq!((l[1].subject.as_str(), l[1].datetime.as_str(), l[1].read, l[1].sent), ("Your Acme code is 482913", "20261116T221500-0800", false, false));
         assert_eq!(listing(b"<MAP-msg-listing version=\"1.0\"/>"), []);
         assert_eq!(listing(b"not xml <msg"), []);
+
+        let chats = listing(
+            br#"<MAP-msg-listing version="1.1">
+            <msg handle="EA" type="IM" conversation_id="0000000000000000000000000000Ff09"
+                 recipient_addressing="im:one\;two; ;+12025550111" recipient_name="One\; Two;;Maple"/>
+            <msg handle="EB" type="MMS" conversation_id="FF09" recipient_addressing="+12025550112;+12025550111" recipient_name="Maple"/>
+            <msg handle="EC" conversation_id="0000000000000000000000000000000G" recipient_addressing="im:one\;two"/>
+        </MAP-msg-listing>"#,
+        );
+        assert_eq!(chats[0].conversation_id, Some(0xff09_u128.to_be_bytes()));
+        assert_eq!(chats[0].recipients(), [("im:one;two".to_owned(), "One; Two".to_owned()), ("+12025550111".to_owned(), "Maple".to_owned())]);
+        assert_eq!(chats[1].conversation_id, None);
+        assert!(chats[1].recipients().iter().all(|(_, name)| name.is_empty()));
+        assert_eq!(chats[2].conversation_id, None);
+        assert_eq!(chats[2].recipients(), [("im:one;two".to_owned(), String::new())]);
 
         let report = br#"<MAP-event-report version = "1.0"><event type = "NewMessage" handle = "12345678" folder = "TELECOM/MSG/INBOX" old_folder = "" msg_type = "SMS_GSM" /></MAP-event-report>"#;
         assert_eq!(event(report), [Event::New { handle: "12345678".into(), folder: "TELECOM/MSG/INBOX".into() }]);

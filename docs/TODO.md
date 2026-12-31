@@ -4814,9 +4814,9 @@ spaces when another filter changes. Four tests, each failing on main
     German lint checks visible English labels (`326d33c9e`).
   - [x] Mail reads weekday names from the calendar catalog
     (`4b33787f3`, `045f19bf3`).
-  - [ ] Weather still uses English decimal marks in German, including
-    “8.8 mm” and “4.7°C”. The Kit’s number formatter supports German
-    (`6f27f5b3e`).
+  - [x] German Weather readings now show “8,8 mm” and “4,7°C”.
+    Coordinate input and generated place names keep their decimal
+    points (`9785bbbe9`).
   - [x] In Russian Keyboard ▸ Shortcuts, Command Key now reaches the
     right edge of Delete beside Save As… (`26d9adccf`). All 36
     measurements matched across five scales. The DiskBackup heading
@@ -19442,8 +19442,9 @@ spaces when another filter changes. Four tests, each failing on main
     on the Intel desktop (#241). Check buffer sharing on each GPU
     and compare the CPU use of release builds while scrolling.
 - **Window server, Kit and sign-in follow-ups (P3).**
-  - Support `xdg_toplevel.show_window_menu` for apps that draw their
-    own frames.
+  - Add a window menu for apps that draw their own frames and
+    request one with `xdg_toplevel.show_window_menu`. Olo leaves
+    the menu to the app and advertises only the controls it handles.
   - **If the macOS client goes ahead**, connect the native window
     callbacks to the display loop. The unfinished backend discards
     input and frame callbacks and uses the old drag API. Check
@@ -21745,14 +21746,14 @@ spaces when another filter changes. Four tests, each failing on main
     buttons.
   - *The redrawn AI icon* (`data/icons/svg/ai.svg`): drawn outside the grid ("0.2,0.0 to 56.2,63.0" of 2..62, `olo-xdg`'s `every_drawing_renders`): main's drawing kept by the lead at the landing; the other seven redrawn Hub icons landed. The builder's drawing is in `00-whole-round1.diff`.
   - *What the looks of Round 2 leave, in their words* (the builder's report, § C): Display: "the Headless and Panel boxes' bottom edges still don't meet", "the rows still drift out of line after the checkbox row", with two screens "the boxes' bottoms are now about 73 pt apart", "'Looks like 1280 × 800' now reads as a note on 'Use as:'"; Touchpad & Mouse: "notes still wrap short of their column, leaving one-word second lines", "Slider readouts are still mixed"; Backup: "the file-name line leaves 'comes back:' alone on its second line", "the no-backup empty state doesn't meet the rest of the house rule"; Terminal: "Command Suggestions stretched to about twice its content", "the gap between label and field differs on the two field rows", the window about 150 points taller than most (main's 600); Date & Time and Default Apps 24 points narrower than main (the page inset gone, the content main's width); decide whether the footer should stay visible on a display too short for the panel. The frame currently scrolls the footer into view. Astra R2 9 to 11 and Opus R2 6 are listed by number in the report.
-- **Copied references in Rex Activity** (November 29,
-  `astra-405bb12f3e`, `agyrev-ea6c76cfd2`).
-  - New pane references use the full pane ID and the connected
-    desktop’s saved host key, or `local` for that desktop. With
-    older addresses, `olo agent tell` needs a unique host label
-    and the exact pane ID (`1b9b85748`). Decide how another desktop
-    should identify the original computer. Two desktops can give
-    different computers the same label.
+- **Using a copied pane reference on another desktop.** The full
+  pane ID and saved host key identify a pane through the desktop
+  that copied it (`132e0b468`). Older addresses need a unique host
+  label and the exact pane ID (`1b9b85748`). With more than one
+  desktop connected, `REX_CLIENT` selects the desktop. Decide how
+  a different desktop should identify the original computer. Its
+  saved hosts can differ and `local` means the desktop reading the
+  address (November 29, `astra-405bb12f3e`, `agyrev-ea6c76cfd2`).
 - **Rex and Agent Screens checks left from the November 29 cuts.**
   The reports and proposed patches were under
   `/var/tmp/olo-hs/wave2-patches/rex/` (`patches/`, `patches/cut3/`,
@@ -21809,8 +21810,9 @@ spaces when another filter changes. Four tests, each failing on main
     the selected background. The reviewed red measured 3.40:1 in light
     mode and 3.29:1 in dark mode.
   - *Left out of what landed, by the lead's look:* Underline's new slate mark beside Bold, Italic and Strikeout in the older embossed style (the four redrawn as one family, or none).
-- **Approval countdowns and Stop in Rex and Terminal.** The November
-  29 reviews and Claude Code captures are in
+- **When to start an approval countdown in Rex and Terminal.**
+  Both wait for the text of an incomplete numbered choice. The
+  November 29 reviewers cited the Claude Code captures under
   `/var/tmp/olo-hs/wave2-patches/box-identity/`.
   - If only Yes and No are visible, the screen looks the same
     whether a third choice will appear later or the question is
@@ -21840,15 +21842,17 @@ spaces when another filter changes. Four tests, each failing on main
   `/var/tmp/olo-hs/pool-followups/`. See `astra-eb8d851c30`,
   `agyrev-01a1b077c2`, `astra-ba3983b3b6`, `agyrev-44e9f8fd65`,
   `astra-805496ebe9` and `agyrev-302e97e085`.
-  - **Provider check.** A handover keeps eight recent resets per
-    account. Older records without a known scope use the account-wide
-    cutoff. Check a longer overlap if the provider offers that many
-    grants while the previous copy drains (Astra R3 1 and 10).
-  - **Delivery limits.** The handover queue holds 512 KiB on Linux.
-    A delayed reader can receive a partial record and the remaining
-    records in order. Decide how to recover or report records that
-    exceed the budget, encounter a broken pipe or outlast the final
-    shutdown wait (R3 8).
+  - **Provider check.** Token Manager keeps the last eight resets
+    per account. The ninth moves the cutoff to the oldest reset’s
+    time. Older grants of unknown scope also set an account-wide
+    cutoff. Check whether one account can receive nine grants while
+    the previous copy still has replies in flight (Astra R3 1 and 10).
+  - **Delivery limits.** A slow reader can receive the rest of a
+    partial record and the following records in order. After the
+    final save, a full 512 KiB queue on Linux, a broken pipe or
+    the three-second shutdown deadline can cost the new copy an
+    update. Decide whether recovery is needed beyond the warning
+    (R3 8).
   - **Proposed host logging.** The standalone host has no tracing
     subscriber. The gateway tests install a private one. Check a
     failed summary against the proposed default filter. Record a
@@ -21973,14 +21977,17 @@ spaces when another filter changes. Four tests, each failing on main
   - Opus visual #17 (before this change): "Text used as buttons, in two colours: 'Mark All Read' (grey text in the Unread band) and 'Cleared (0)' (blue text in the status bar). Olo's controls are bevelled buttons and menus; these are web links, and they don't even share a colour role. Move them to Edit ▸ Mark All Read and View ▸ Show Cleared, or make them small bevelled buttons." (With nothing cleared the link is gone now; the kit's `LinkButton` drawn disabled is still a link's blue.)
   - Opus visual #10: "Three button heights for the same actions: toast 19.5pt; Cards 19pt; History row and 'Clear All' 23.5pt. Use one height everywhere: the house 23pt." (Toast and cards keep `Button::small`, the same height in both; a toast of regular buttons doesn't fit two of Screenshot's.)
 - **Agents service follow-ups from the Update 11 reviews.**
-  - When neither reply arrives, the service can recover one start
-    from the creating client’s ID, the new window and the matching
-    session revision. A disconnect, overlapping starts or missing
-    evidence can still leave a tab unclaimed. Rex needs a receipt
-    that identifies the request. Older servers may lack one.
-  - A visible change of answer pauses automatic approval. Decide
-    how to handle a backward move between arrows when a program
-    redraws only once and never shows the intervening selection.
+  - **Rex launch receipts.** When both replies were lost in the
+    private check, the service recovered one start from the creating
+    client’s ID, the new window and the matching session revision.
+    A disconnect, missing ownership evidence or overlapping starts
+    can still leave a tab unclaimed. Ask Rex for a way to look up
+    the result by the original request ID. A matching title cannot
+    identify that request.
+  - **Approval arrows.** A visible reversal stops approval. Decide
+    whether to wait for each move to appear when a program redraws
+    only once for several arrows. That program can hide a backward
+    move between arrows.
 - **Preferences controls and text in small windows** (November 28
   Rex review, `opus-look` and `agy-look`).
   - Review the reset controls. Use Default restores the Keep It
@@ -21994,9 +22001,10 @@ spaces when another filter changes. Four tests, each failing on main
   already darkens when the pointer reaches it.
 
 - **Check Claude Code's feedback draft against a real capture.**
-  The private examples cover wrapped keys, tall panes, quoted
-  legends and redraws over an approval or survey. Compare them
-  with the actual draft when a capture is available.
+  The fixtures reconstruct the reported controls. They cover
+  wrapped keys, tall panes, quoted legends and redraws over an
+  approval or survey. Compare them with a real draft when a
+  capture without private text is available.
 
 - **Rex server limits in Host settings.** The November 27 commit
   (`771b32da0`) records findings 21, 23, 24 and 25 by number alone.
@@ -22006,16 +22014,15 @@ spaces when another filter changes. Four tests, each failing on main
   or the original descriptions. Compare each with the
   current host checks before marking it resolved.
 
-- **Auto Approve and input from another Rex client.**
-  A brief Rex command can send a key that the program never
-  echoes. Older clients can do the same, as can another desktop
-  without permission to control Rex. API revision 31 reports
-  the same events for a brief read as for a write. Ask the
-  server to report accepted input per pane without its contents,
-  and to reject an automatic Return if input arrived after the
-  last check. Connecting or reading must leave the timer alone.
+- **Auto Approve and input from another Rex client.** A private
+  Rex 1.0.1 check (API 31) recorded the same connection events for
+  a size check and an Up key that the program did not echo. The
+  desktop with the timer saw no change to the answer. API 35 added
+  a way to send keys together. That gives no notice to an observer.
+  Ask the server to report accepted input per pane without its
+  contents and reject an automatic Return if input arrived after
+  the last check. Connecting or reading must leave the timer alone.
   (Astra, 2026-11-27, `astra-e95bcee5e0`).
-
 
 - **Agent Screens on the Rex host itself: what is left** (Ben,
   2026-11-26: "there should be an option for agents on a rex host to use
@@ -22805,14 +22812,18 @@ spaces when another filter changes. Four tests, each failing on main
   exited, it returned the job and its child to `desk`, lifted the
   allowance and stopped its guard. Supervisor responds to exec
   events, falls back to scans and retries temporary read failures.
+  In Preferences ▸ Performance, “Background programs give up
+  their memory first” applies to eligible background programs in
+  the desktop group, including compilers and linkers.
   **Remaining checks.** On Ben’s computer, verify that external
   apps start in their own scopes and that logout leaves no processes
   behind. Compare matched builds with the option off and on,
   including key-to-frame latency in app_server's `Request::Timings`.
   Log the proposed allowance beside memory use for a day without
   applying changes. The earlier run measured 15 GB resident in rustc
-  and Clippy, with 7 GB charged to `bg`. Decide whether to launch
-  builds directly in `bg`.
+  and Clippy, with 7 GB charged to `bg`. See “Background builds
+  and test desktops” under Features and enhancements for the
+  direct launch proposal.
 
 - **The NVIDIA card can never again be left stuck and unrecoverable**
   (Ben, 2026-11-20: "can you also put an astra 6.2 max agent on
@@ -22903,16 +22914,20 @@ spaces when another filter changes. Four tests, each failing on main
      clock setting. A private driver recorded loads, opens and
      shutdowns. A late reply could not overwrite a newer sample.
      A replacement at the same PCI address started fresh.
+     Doctor and the Wi-Fi and Bluetooth healer share a reset lock.
+     They check the device and driver before each unbind, reset and
+     bind, including retries. In private tests a delayed request
+     left a replacement controller, driver or dock alone. Doctor
+     kept drawing while it saved Undo. Close waited for the repair.
+     The healer checks that the same supplicant is still scanning
+     when a deadline expires. It leaves a new Wi-Fi connection alone
+     instead of retrying the previous one. Older Bluetooth failures
+     count only when they match the current controller.
      **Remaining work.** Check actual device opens, wakeups and
-     sleep on the affected laptop. A worker inside a driver call
-     can only release its handle once the call returns.
-     Review the other driver calls from the same report
-     (`/var/tmp/claude-blueferry/review1/answer.md`). Before each
-     Bluetooth or Wi-Fi unbind, reset or bind, verify the device and
-     driver again. Coordinate Doctor and the healer so only one
-     reset runs at a time. Keep the window responsive if the kernel
-     never returns. Check Thunderbolt authorization and USB changes
-     to `power/control`, which can wake a device.
+     sleep on the affected laptop. Include Thunderbolt authorization
+     and USB power changes from the original report
+     (`/var/tmp/claude-blueferry/review1/answer.md`). A worker in a
+     driver call can release its handle only when the call returns.
   4. **No suspend while memory is short: in the driver, not from
      outside.** Built as a hold from the follower (the card's
      `power/control` written "on" while programs were held for
@@ -24032,17 +24047,18 @@ spaces when another filter changes. Four tests, each failing on main
   disappeared from the registry while Git still listed it. The
   earlier review found 70 GB in two untracked folders. Check both
   cases in the Kache fork. Its daemon, registry and `FORK.md` live
-  outside this checkout. Olo's `tools/dev/sweep` handles selected
-  Cargo targets. Its tests cover changes to the target path, linked
-  build folders and separate compiler histories. It cannot recover
-  missing registrations in Kache.
+  outside this checkout. Olo's `tools/dev/sweep` keeps live units
+  across Cargo layouts (`48fb8af8e`). It checks moved targets, skips
+  linked build folders and separates compiler histories
+  (`189eaf577`). The sweep does not update Kache's registry.
   Long-running `cargo watch` processes can also hold the global
-  reservation all day. Kache can remove a build folder after one
-  unused day and individual units after three on this machine,
-  but only when the reservation is free. Olo's `tools/dev/prune-graphs`
-  checks the same lock before opening a profile for cleanup. In a
-  private test it left the graph alone after the unit lock was
-  replaced and removed the idle graph once the reservation cleared.
+  reservation all day. At the time of the report, Kache was set
+  to remove a build folder after one unused day and individual
+  units after three, once the reservation was free.
+  Olo's `tools/dev/prune-graphs` checks the same lock before
+  opening a profile for cleanup. In a private test, replacing
+  the unit lock left the reservation intact. The tool removed the
+  idle graph once the reservation cleared.
   Keep that exclusion. The earlier workspace and unit lock experiments
   lost a test binary between build and launch and removed a new graph
   after `cargo clean` replaced its lock. See AGENT-NOTES, “Old builds.”
@@ -24132,7 +24148,9 @@ spaces when another filter changes. Four tests, each failing on main
 - **Terminal folder reports from external brush.** The external
   brush shell keeps its working folder in memory, so Terminal still
   needs its directory report when it differs from the process
-  directory. A PTY does not identify the writer of queued output.
+  directory. Rex now keeps a valid report when the launch folder
+  disappears (`ef6e7c359`). A PTY does not identify the writer of
+  queued output.
   Check whether the shell can identify its own reports without
   trusting a background job's output. Terminal follows the process
   directory for Olo's brush, including the copy Doctor installs.
@@ -31488,6 +31506,16 @@ need Ben".)
 
 ## Blocked
 
+- **Text in TailRemote ([#323](https://github.com/benmyles/olo/issues/323#issuecomment-8241929017)).**
+  Compare the same text in an Olo screenshot and the remote view.
+  We need the app, display scale, zoom and whether the difference
+  remains when the window stops moving. The local capture checks
+  have not identified which step changes the text.
+- **Thincast on macOS ([#323](https://github.com/benmyles/olo/issues/323)).**
+  Check copying text in both directions and moving a window on the
+  affected setup. Private RDP tests covered Unicode, plain text and
+  slow readers. The reporter confirmed the video fix in TailRemote.
+
 - **Proton VPN, natively** (Ben, 2026-11-17: "build an olo native
   proton vpn app"). An Olo app for Proton VPN: signing in, the countries
   and servers, connect and disconnect, what it's connected to and how
@@ -31501,21 +31529,16 @@ need Ben".)
   signed in (never Ben's own from here). Unblocked by Ben signing in
   once on an Agent Screen made for it (the session then kept in Olo's
   keyring), or a test account's name and password.
-- **Groups' names for the phone's text messages** (what's left of "the
-  phone's other notifications, calls and music"). A message to a group
-  comes by the Message Access Profile with its sender alone, so it
-  lands in the sender's own conversation; the notification service has
-  the group's name (its notification's title, the sender its
-  subtitle). Match the two (the same text, at the same time) and keep
-  group messages in a conversation of the group's.
-  **Blocked on** what a real iPhone says of a group's message: which
-  of its notification's title and subtitle is the group and which the
-  sender (it differs by iOS version, and the stand-in can't say). The
-  service logs the shape of each text message's notification now
-  ("phone: a text message's notification has a subtitle", never what
-  it says): after a group message has come with the phone's other
-  notifications working, the log and one look at the phone's own
-  notification settle it.
+- **iPhone group names when MAP supplies only the sender.** Phone now
+  keeps messages with multiple recipients together and shows their
+  members. When the phone supplies only a sender and no recognized
+  conversation ID, Olo still needs reliable evidence of the group.
+  On a real iPhone, compare the notification with the title and
+  subtitle fields reported by ANCS. Which field names the sender and
+  which names the group can vary by iOS version. The service logs
+  whether the notification includes a subtitle without logging its
+  contents. Neither matching text nor similar arrival times establish
+  that two records belong to the same conversation.
 - **An Android phone with Olo** (needs an Android phone at this
   computer). The same profiles as an iPhone's, and the stand-in has an
   Android's habits, but none has been paired. BlueZ connects an
@@ -31568,6 +31591,11 @@ people.
   The compositor answered a display request while it waited.
   Releasing the fence woke it once before the timeout. All 15
   samples in the three images matched.
+  In a two-panel Wayland test, removing one display ended its two
+  shares and released a pending fence. The other display still
+  delivered its frame. In a separate software test, a later
+  headless screenshot finished while the first notification was
+  held. Both pictures had the expected pixels.
 
 - **The ignored tests that need Ben** (2026-11-08: every other one has
   run to a verdict, each listed with how and its result in
@@ -31608,10 +31636,13 @@ people.
   Check a USB 2 device on that controller before and after Doctor’s
   Keep It Awake. Doctor now checks all matching controllers and
   their root hubs. The same rule covers them at startup. If a
-  controller or hub loses its power control during the scan,
-  Doctor offers neither Fix nor Undo for that rule.
-  Check whether the USB4 router still affects detection and measure
-  the power cost. Let It Sleep removes the rule.
+  power control disappears during the scan, Doctor withholds the
+  action that would change all the controllers.
+  In private tests, Undo kept existing power settings and later
+  edits to the rule. After a simulated reboot it still offered to
+  remove the rule Doctor installed without changing a new controller.
+  Check whether the USB4 router affects detection and measure the
+  power cost on the laptop.
 
 - **AirPods appear only under Input in Sound.** Ben saw this
   on November 4. Olo supplies its own microphone. The sound server
@@ -31666,7 +31697,8 @@ people.
   main thread. The optional input thread is available in Preferences
   under Performance. Compare both settings on the same workload if
   the 99th percentile exceeds 4 ms. The private timing tests cover
-  the rolling window. They cannot identify the historical stall.
+  the rolling window and exclude the time a window was hidden or
+  had no display. They cannot identify the historical stall.
 
 - **The best baseline palm model there is** (Ben, 2026-11-02): "try to
   optimize the baseline as much as you can -- and if it would be better
@@ -31776,6 +31808,88 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Phone inboxes and alerts (`9a5d476d3`).**~~ A message keeps
+  the sender and recipients supplied with its body. When the phone
+  later identifies a group, Phone moves the original message once.
+  A group from a connection with no database ID can’t claim private
+  texts on a later connection. If the inbox fails to open, Phone
+  asks for the alerts that are still current. Muting messages and
+  hiding previews work during the wait. All 20 private cases passed.
+  The 26 saved histories matched their paired phones.
+- ~~**Token Manager during an upgrade (`c7e6180f1`).**~~ A late save
+  used to count the same turn a second time. The new host saw one
+  request in the private replay. The old host warns once if it loses
+  an update before shutting down.
+- ~~**Browser login offers (`c64ca48f1`).**~~ Turning off login
+  offers closes an open Olo Passwords passkey question. Turning off
+  login saving leaves the question open. A private page received
+  the cancellation and Browser returned control to the window.
+  No credential was created. Support for the selected password
+  manager across Olo remains in #131.
+- ~~**New Tab after a folder disappears (`ef6e7c359`).**~~ An
+  external Brush shell changed folders before its launch folder
+  disappeared. Rex opened the folder the shell was using even
+  after a new directory took the old name. A local folder whose
+  name ends in “ (deleted)” opened while the shell was running.
+  The private tests covered 35 new tabs with Brush and Bash.
+
+- ~~**Saved resolutions and Display previews (#224, `ca3560442`).**~~
+  If a monitor offers the saved resolution at a different refresh
+  rate, Olo uses the closest rate. Keep, Revert and the countdown
+  worked before and after the monitor identified itself. Revert
+  preserved later choices and left replacement monitors alone.
+  The 27 private cases included a rotated second display at 175%.
+  Both 3:2 sizes appeared. The selected 3840 × 2560 mode, rotation
+  and scale survived a restart. Separate tests covered Rescue
+  and imported settings. Check the available modes on the original
+  monitor and driver.
+- ~~**Screen capture, input and window controls (`ca3560442`).**~~
+  Unplugging a display stops its shares. A late Wayland request
+  no longer disconnects the client or follows a replacement panel.
+  Two private viewers kept receiving pictures on the other monitor.
+  A new screenshot could finish while the previous one waited.
+  Hiding a window or disconnecting a display ends the old input
+  measurement. A window that draws its own frame can minimize and
+  leave the next visible window in focus.
+- ~~**Doctor and automatic repairs (`6313397c9`).**~~ An old
+  request can’t reset a replacement adapter or interrupt a new
+  Wi-Fi connection. Undo leaves later changes to USB settings and
+  rules in place. Doctor shows the available steps in the selected
+  language. The private checks covered all 13 languages and 284
+  layouts, including an older repair that identified only a port.
+- ~~**Build cleanup (`3bfdf7d2c`).**~~ A linked or invalid compiler
+  record can no longer mark a recent build for removal. The tool
+  rejects negative and nonfinite time limits. All seven failures
+  reproduced in disposable folders and passed with the fix.
+
+- ~~**Phone conversations and replies (`0f9956a5e`).**~~ A message
+  with several recipients stays with its group. Phone shows the
+  members and asks you to reply on the phone if it can’t send to
+  everyone. A pending reply waits for the right phone and an
+  unambiguous destination. Each phone keeps its own archive choices.
+  Older records without a phone ID stay intact. Those chats appear
+  again until you archive them on that phone.
+  Eight simulated inboxes matched all 16 saved snapshots. The 19
+  archive checks covered three launches. Another 32 checks covered
+  contacts, dialing, phone changes, older data and a failed save
+  before the service restarted with the same build.
+- ~~**Weather readings and dialogs (`9785bbbe9`).**~~ The readings,
+  graph labels, displayed coordinates and sample descriptions follow
+  the window language. Add Place, Rename Place and Data Provider
+  use the translated window titles. The 173 private checks included
+  105 German layouts and 48 dialog checks.
+- ~~**TailRemote video during a window drag (`7dfbd6d9e`).**~~ The
+  [reporter confirmed the fix](https://github.com/benmyles/olo/issues/323#issuecomment-8241929017).
+  The local picture and two private readers agreed across five
+  scales. The separate text report still needs a comparison from
+  the affected setup.
+- **Network repair after an upgrade (`481198f1c`).** A private Fedora
+  guest exercised six activations, unplugging and reconnecting a
+  dock, a replacement with the same interface name and a reboot.
+  After replacing Doctor and its helper, Undo restored the original
+  settings and kept later manual changes. This check replaced those
+  two programs only.
+
 - **Rex references** (`132e0b468`). Copy Reference is beside Split
   and in the pane, tab, Sessions and Activity menus. An inactive
   session can list its actual panes without taking focus. The saved
@@ -31783,14 +31897,14 @@ people.
   in replies. The checks covered 176 pane copies and six exchanges
   on private hosts, including identical IDs on different hosts.
   Closed targets left the clipboard alone. No message went to a shell.
-- **Rex input and replies.** Stop works on both desktops when each
-  allows the host to control Rex windows and panes. A changed answer
-  or input pauses approval. A connection or a read leaves it running.
-  On older servers a silent key from another client can still look
-  like a read. Rex protects partial feedback prompts and changed
-  drafts, keeps retry receipts over restart and checks each imported
-  child before acknowledging the batch. A slow start waits for a
-  real prompt. A confirmed model change appears in status.
+- **Rex input and replies.** Stop pauses the same question on both
+  desktops when each allows the host to control Rex windows and
+  panes. Observed input or a changed answer pauses approval. A read
+  leaves it running. A key from another client can go undetected if
+  the program does not echo it. Rex protects partial feedback prompts
+  and changed drafts, keeps retry receipts over restart and checks
+  each imported child before acknowledging the batch. A slow start
+  waits for a real prompt. A confirmed model change appears in status.
 - **Rex tabs and folders.** Narrow tabs keep their titles. Copy Mode
   keeps the selected character legible. The movement checks covered
   clicks, drag, release, scrolling, links and the child tab’s menu.
@@ -31813,9 +31927,11 @@ people.
   in a row showed one alert with the right file and reason, and none
   opened a document without its pictures.
 
-- **Agent Screens** (`57d81e4aa`). Click and drag use the scale of the
-  picture on screen. An invalid destination sends no input. A retired
-  viewer can no longer take the next viewer’s first picture. Stop,
+- **Agent Screens** (`07a4fba1d`, `57d81e4aa`). After a resize or scale
+  change, `click`, `move`, `down`, `drag` and `scroll --at` check the
+  current screen bounds in points. A drag checks both ends before
+  pressing the button. A retired viewer can no longer take the next
+  viewer’s first picture. Stop,
   startup and repair leave another owner’s files and display listener
   alone. Sixteen private cases covered the launch record, socket loss,
   ownership changes and upgrades, including a direct jump from an
@@ -31902,8 +32018,7 @@ people.
   sending the next picture. Disconnect can end a stalled write or
   cancel startup while the client has stopped replying. A second
   device can take over. Private tests checked the queue, a fresh
-  picture after a channel reset and sound recovery. Retest the
-  original dragging report with Thincast and TailRemote.
+  picture after a channel reset and sound recovery.
 
 - ~~**Activity Monitor process selection and graphs (`336a8d13c`).**~~
   A folded row includes only the descendants kept by the search.
@@ -31952,7 +32067,7 @@ people.
   clipboard request waits for earlier text. If the graphics channel
   closes, an open session can send a picture of a still desktop as
   a bitmap. In the private tests the two IronRDP ends exchanged
-  Unicode in both directions. Thincast and TailRemote remain open.
+  Unicode in both directions.
 - ~~**Playback and power controls.**~~ Sound follows an output’s
   card when the device address is missing (`6e707b549`). The
   startup chime skips the Dummy and Loopback drivers (`0642799c2`).
@@ -31998,8 +32113,7 @@ people.
   desktop. Stop works while the display prepares the new capture.
   Devices without H.264 can use bitmaps. If a device offers both
   text formats but fails to send Unicode, Olo asks for plain text
-  once while that copy is current. The two reported clients still
-  need a check.
+  once while that copy is current.
 
 - ~~**Typing as Find or Replace opens.**~~ StyledEdit sends the
   letters after the shortcut to the right field. Return uses the
@@ -34848,8 +34962,7 @@ people.
   ASCII from clients that only offer `CF_TEXT` and prefers Unicode.
   During a window drag, the PipeWire stream sends pictures with the
   pointer. A slow reader can still get the last picture when it
-  returns its buffers. See `f77c59df8` and `7dfbd6d9e`. Thincast on
-  macOS and TailRemote still need checks on the reported setup.
+  returns its buffers. See `f77c59df8` and `7dfbd6d9e`.
 
 - ~~**Token Manager's service replies in the window.**~~ Sign-in,
   ownership and reset errors now read in the window's language.
@@ -35433,12 +35546,13 @@ people.
   `91c75bb8b`, `de7033094`).**~~ The new copy kept the last renewal
   and booked responses arriving during the switch. A slow reader
   received 128 records in order. The queues hold 512 KiB each on
-  Linux. The old copy emits a tracing warning if a queue fills or
-  a reader stalls through the three-second wait. The standalone
-  host has no tracing subscriber. A reset with an old account ID
-  left a dormant provider alone. During handover, a weekly reset
-  preserves a late Claude refusal with a different deadline even
-  if the response omits the meter.
+  Linux. If the sender drops an update, the retiring host gives
+  one warning on standard error. It includes no account or provider
+  data. A reset with an old account ID left a dormant provider
+  alone. A weekly reset preserves a late Claude refusal with a
+  different deadline even if the response omits the meter. A slow
+  launch no longer lets a deferred save and the handover pipe count
+  the same request twice.
 - ~~**Folder changes and drops (`2264c6826`, `0040ed49a`).**~~
   Tracker saw a file that arrived between listing a folder and
   opening it in another window. A wait for a missing path stayed

@@ -6,6 +6,78 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### The rule that Undo will remove
+
+*18:58*
+
+The Fixed list names the file to be removed. The details show the saved repair and when Doctor applied it.
+
+![The rule that Undo will remove](2026-12-30/185836-the-rule-that-undo-will-remove.png)
+
+### Doctor describes Undo in German
+
+*18:58*
+
+The USB controller changed after a simulated restart. Undo will remove the rule Doctor installed and leave the replacement controller alone.
+
+![Doctor describes Undo in German](2026-12-30/185836-doctor-describes-undo-in-german.png)
+
+### Trying a resolution in Display
+
+*18:53*
+
+Keep saves the preview. Revert and the countdown restore the previous mode unless you’ve made another choice since the preview began.
+
+![Trying a resolution in Display](2026-12-30/185329-trying-a-resolution-in-display.png)
+
+### Display lists the monitor’s available resolutions
+
+*18:53*
+
+The test display offers six choices, including its original 3840 × 2560 mode.
+
+![Display lists the monitor’s available resolutions](2026-12-30/185329-display-lists-the-monitor-s-available-resolution.png)
+
+### Coordinates in Add Place
+
+*18:50*
+
+The field and generated name keep decimal points. The German result uses commas for the displayed coordinates.
+
+![Coordinates in Add Place](2026-12-30/185011-coordinates-in-add-place.png)
+
+### Weather uses German decimal and grouping marks
+
+*18:50*
+
+Rain reads 0,8 mm/h and the cloud ceiling reads 2.200 m. The graph labels and coordinates follow the same language.
+
+![Weather uses German decimal and grouping marks](2026-12-30/185011-weather-uses-german-decimal-and-grouping-marks.png)
+
+### Two conversations with different members
+
+*18:45*
+
+The same sender appears in two groups and a direct chat. Phone keeps the groups separate even when the phone lists their recipients in a different order.
+
+![Two conversations with different members](2026-12-30/184519-two-conversations-with-different-members.png)
+
+### Who received the group message
+
+*18:45*
+
+Members shows the names and numbers the phone supplied. Conversation takes you back to the messages.
+
+![Who received the group message](2026-12-30/184518-who-received-the-group-message.png)
+
+### Group messages stay out of private chats
+
+*18:45*
+
+Maple’s private message and the group conversation have separate rows. Phone names each sender and tells you where to reply to the whole group.
+
+![Group messages stay out of private chats](2026-12-30/184518-group-messages-stay-out-of-private-chats.png)
+
 ### Copy Mode in a narrow Rex window
 
 *18:16*

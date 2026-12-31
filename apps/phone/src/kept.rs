@@ -21,6 +21,11 @@ use serde::{Deserialize, Serialize};
 pub struct Kept {
     /// Whose: the phone's Bluetooth address.
     pub phone: String,
+    /// Direct names and group participants come from the messages.
+    /// Older files could store a contact match in their place.
+    pub message_names: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub database: Option<[u8; 16]>,
     pub threads: Vec<Conversation>,
     /// The handles of the messages seen (one not among them is new).
     pub seen: Vec<String>,
@@ -72,7 +77,7 @@ pub fn forget() {
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 
-    use olo_protocol::phone::Message;
+    use olo_protocol::phone::{GroupMessage, Message, Participant};
 
     use super::*;
 
@@ -89,14 +94,18 @@ mod tests {
         let dir = olo_kit::lint::own_state_dir();
         assert_eq!(path(), dir.join("phone/kept.json"));
         assert_eq!(load("02:00:00:00:F0:01"), None);
-        let kept = Kept {
+        // An older file has no database ID or message envelopes.
+        // Give it an existing history before saving the new fields.
+        let mut kept = Kept {
             phone: "02:00:00:00:F0:01".into(),
+            message_names: true,
+            database: Some([1; 16]),
             threads: vec![Conversation {
                 key: "+14155550134".into(),
                 name: "Mira Kovač".into(),
                 address: "+1 (415) 555-0134".into(),
                 messages: vec![
-                    Message { handle: "20".into(), text: "Order me a flat white?".into(), at: 1_794_700_000, outgoing: false, read: false },
+                    Message { handle: "20".into(), text: "Order me a flat white?".into(), at: 1_794_700_000, outgoing: false, read: false, ..Default::default() },
                     Message { text: "On it".into(), at: 1_794_700_060, outgoing: true, read: true, ..Default::default() },
                 ],
             }],
@@ -105,8 +114,32 @@ mod tests {
             replies_checked: true,
             contacts: vec![Person { name: "Mira Kovač".into(), phones: vec!["+1 (415) 555-0134".into()], emails: Vec::new() }],
         };
+        let old = r#"{"phone":"02:00:00:00:F0:01","threads":[{"key":"+14155550134","name":"Mira Kovač","address":"+1 (415) 555-0134","messages":[
+            {"handle":"20","text":"Order me a flat white?","at":1794700000,"outgoing":false,"read":false},
+            {"handle":"","text":"On it","at":1794700060,"outgoing":true,"read":true}]}],"seen":["20"],"whole":["20"]}"#;
+        save(&Kept::default()).unwrap();
+        std::fs::write(path(), old).unwrap();
+        let previous = load(&kept.phone).unwrap();
+        assert_eq!(previous.threads, kept.threads);
+        assert_eq!(previous.database, None);
+        let group = GroupMessage {
+            sender: Some(Participant { name: "Mira".into(), address: "+14155550134".into() }),
+            recipients: vec![Participant { address: "+12025550111".into(), name: "Rowan".into() }, Participant { address: "+12025550112".into(), ..Default::default() }],
+            conversation_id: Some([3; 16]),
+            ..Default::default()
+        };
+        kept.threads.push(Conversation {
+            key: "group:11".into(),
+            name: "Rowan, +12025550112, Mira".into(),
+            messages: vec![Message { handle: "21".into(), text: "Lunch?".into(), group: Some(group), ..Default::default() }],
+            ..Default::default()
+        });
+        kept.seen.push("21".into());
         save(&kept).unwrap();
-        assert_eq!(load("02:00:00:00:F0:01"), Some(kept.clone()));
+        let restored = load("02:00:00:00:F0:01").unwrap();
+        assert_eq!(restored, kept);
+        assert!(restored.threads[1].is_group());
+        assert_eq!(restored.threads[1].members().len(), 3);
         assert_eq!(load("02:00:00:00:F0:02"), None, "another phone's");
         assert_eq!(load(""), None);
         assert_eq!(std::fs::metadata(path()).unwrap().permissions().mode() & 0o777, 0o600);

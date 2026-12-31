@@ -13697,6 +13697,144 @@ Incertain
 Undo restores only ARP settings that still match Doctor’s changes.
 « Annuler » ne rétablit que les réglages ARP restés tels que Doctor les a définis.
 
+Undo restores {}.
+« Annuler » rétablit {}.
+
+Undo removes {}.
+« Annuler » supprime {}.
+
+Undo installs {}.
+« Annuler » installe {}.
+
+Undo creates the folder {}.
+« Annuler » crée le dossier {}.
+
+Undo removes {} if the folder is empty.
+« Annuler » supprime le dossier {} s’il est vide.
+
+Undo sets {} to {}.
+« Annuler » règle {} sur {}.
+
+Undo starts {}.
+« Annuler » démarre {}.
+
+Undo stops {}.
+« Annuler » arrête {}.
+
+Undo enables {}.
+« Annuler » active {}.
+
+Undo disables {}.
+« Annuler » désactive {}.
+
+Undo restarts {}.
+« Annuler » redémarre {}.
+
+Undo reloads the systemd settings for {}.
+« Annuler » recharge les réglages de systemd pour {}.
+
+Undo makes {} the default boot target.
+« Annuler » définit {} comme cible de démarrage par défaut.
+
+Undo reloads the NetworkManager settings.
+« Annuler » recharge les réglages de NetworkManager.
+
+Undo reloads the session bus settings.
+« Annuler » recharge les réglages du bus de session.
+
+Undo restores {} for this session.
+« Annuler » rétablit {} pour cette session.
+
+Undo disables copy-on-write for {}.
+« Annuler » désactive la copie sur écriture pour {}.
+
+Undo restores copy-on-write for {}.
+« Annuler » rétablit la copie sur écriture pour {}.
+
+Undo adds {} to the kernel command line.
+« Annuler » ajoute {} à la ligne de commande du noyau.
+
+Undo removes {} from the kernel command line.
+« Annuler » retire {} de la ligne de commande du noyau.
+
+Undo sets the login shell for {} to {}.
+« Annuler » remplace le shell de connexion de {} par {}.
+
+Undo rebuilds the startup images.
+« Annuler » recrée les images de démarrage.
+
+Undo moves running programs off CPUs {}.
+« Annuler » déplace les programmes en cours d’exécution des CPU {} vers d’autres CPU.
+
+Undo lets programs use CPUs {} again.
+« Annuler » permet aux programmes de réutiliser les CPU {}.
+
+Undo sets the system crypto policy to {}.
+« Annuler » règle la politique cryptographique du système sur {}.
+
+Undo restores the OpenSSH server settings.
+« Annuler » rétablit les réglages du serveur OpenSSH.
+
+Undo restores the OpenSSH client settings.
+« Annuler » rétablit les réglages du client OpenSSH.
+
+Undo lets the window server for account {} set priorities at the next sign-in.
+Avec « Annuler », le serveur de fenêtres du compte {} pourra fixer les priorités dès la prochaine connexion.
+
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+Avec « Annuler », le serveur de fenêtres du compte {} ne pourra plus fixer les priorités à partir de la prochaine connexion.
+
+Doctor couldn’t save the previous contents of {}.
+Doctor n’a pas pu sauvegarder le contenu précédent de {}.
+
+Doctor couldn’t save all the previous contents of {}.
+Doctor n’a pas pu sauvegarder tout le contenu précédent de {}.
+
+Doctor couldn’t read the previous value of {}.
+Doctor n’a pas pu lire la valeur précédente de {}.
+
+Doctor couldn’t tell whether {} used copy-on-write.
+Doctor n’a pas pu déterminer si {} utilisait la copie sur écriture.
+
+The previous boot target is unknown.
+La cible de démarrage précédente est inconnue.
+
+A session variable stays set until you sign out.
+Une variable de session reste définie jusqu’à votre déconnexion.
+
+The previous login shell for {} is unknown.
+Le shell de connexion précédent de {} est inconnu.
+
+Undo can’t roll back package updates.
+« Annuler » ne rétablit pas les versions précédentes des paquets mis à jour.
+
+PackageKit and the dnf service stay installed.
+PackageKit et le service dnf restent installés.
+
+PackageKit stays installed.
+PackageKit reste installé.
+
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+« Annuler » conserve le dépôt {}. Vous pouvez supprimer son paquet de version dans « Mises à jour du système ».
+
+The Thunderbolt device stays authorized. Use {} to revoke access.
+Le périphérique Thunderbolt reste autorisé. Utilisez {} pour lui retirer l’accès.
+
+The SELinux labels stay in place.
+Les étiquettes SELinux restent en place.
+
+The new system accounts remain on the computer.
+Les nouveaux comptes système restent sur l’ordinateur.
+
+Undo can’t restore the saved build {}.
+« Annuler » ne peut pas restaurer la version enregistrée {}.
+
+Swap returns at startup if it’s listed in {}.
+L’espace d’échange est réactivé au démarrage s’il figure dans {}.
+
+Doctor couldn’t read the previous system crypto policy.
+Doctor n’a pas pu lire la politique cryptographique précédente du système.
+
 Undo stops NetworkManager only if this is still the service Doctor started.
 « Annuler » n’arrête NetworkManager que s’il s’agit toujours de l’instance démarrée par Doctor.
 
@@ -17046,6 +17184,18 @@ Réglages du téléphone…
 
 Phone number:
 Numéro de téléphone :
+
+Reply to this group on your phone.
+Répondez à ce groupe depuis votre téléphone.
+
+Unknown sender
+Expéditeur inconnu
+
+Group: {}
+Groupe : {}
+
+Group conversation
+Conversation de groupe
 
 Pi
 Pi
@@ -32049,6 +32199,9 @@ Démo (fictive)
 
 A made-up place
 Un lieu fictif
+
+A made-up forecast, for trying Weather out without a key.
+Ces prévisions fictives vous permettent d’essayer Weather sans clé d’API.
 
 Prepare the Upgrade to Fedora {}…
 Préparer la mise à niveau vers Fedora {}…

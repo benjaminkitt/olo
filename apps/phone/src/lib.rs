@@ -14,8 +14,19 @@ pub mod service;
 #[allow(dead_code)]
 mod test_language;
 
-use olo_protocol::phone::{Conversation, PhoneState};
+use olo_protocol::phone::Conversation;
 use olo_system::phone::pbap;
+
+/// Reject group targets before interpreting a name as a number or an
+/// email address. The phone service enforces this for older clients too.
+pub fn group_target(threads: &[Conversation], target: &str) -> bool {
+    let target = target.trim();
+    Conversation::is_group_key(target)
+        || (!target.is_empty()
+            && threads
+                .iter()
+                .any(|t| t.is_group() && (t.key == target || (t.name.trim().eq_ignore_ascii_case(target) || (!target.is_ascii() && t.name.trim().to_lowercase() == target.to_lowercase())))))
+}
 
 /// An old conversation key can be the last ten digits of a longer
 /// number. Do not interpret a local address as that foreign number.
@@ -24,7 +35,8 @@ pub fn needs_country_code<'a>(threads: &'a [Conversation], who: &str, contacts: 
     if number.starts_with('+') {
         return false;
     }
-    threads.iter().any(|t| t.key == number && pbap::key(&t.address) != number) || pbap::ambiguous_local(&number, threads.iter().map(|t| t.address.as_str()).chain(contacts))
+    threads.iter().any(|t| !t.is_group() && t.key == number && pbap::key(&t.address) != number)
+        || pbap::ambiguous_local(&number, threads.iter().filter(|t| !t.is_group()).map(|t| t.address.as_str()).chain(contacts))
 }
 
 /// Keep old keys as opaque references. It is the stored address that
@@ -35,7 +47,7 @@ pub fn conversation_key<'a>(threads: &'a [Conversation], address: &'a str, conta
     let mut similar = None;
     let mut several = false;
     for thread in threads {
-        if pbap::key(&thread.address) != key {
+        if thread.is_group() || pbap::key(&thread.address) != key {
             continue;
         }
         if pbap::number(&thread.address) == literal {
@@ -46,7 +58,7 @@ pub fn conversation_key<'a>(threads: &'a [Conversation], address: &'a str, conta
     if let Some(thread) = similar
         && !several
         && !needs_country_code(threads, address, contacts.clone())
-        && !pbap::ambiguous_local(&thread.address, threads.iter().map(|t| t.address.as_str()).chain(contacts).chain([address]))
+        && !pbap::ambiguous_local(&thread.address, threads.iter().filter(|t| !t.is_group()).map(|t| t.address.as_str()).chain(contacts).chain([address]))
     {
         return thread.key.clone();
     }
@@ -61,10 +73,11 @@ pub fn conversation_key<'a>(threads: &'a [Conversation], address: &'a str, conta
     next
 }
 
-/// After an upgrade olo-session sends SIGURG to the programs it replaced:
-/// the service starts again as the new version (the browsers' hosts
-/// connect again; a code waiting is let go).
-pub fn upgrade_on_signal() {
+type Upgrade = Box<dyn FnOnce() + Send>;
+
+/// Olo sends SIGURG after replacing the executable. Let the service
+/// finish the handover on its own event loop.
+fn upgrade_on_signal(queue: impl Fn(Upgrade) + Send + 'static) {
     static FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
     extern "C" fn on_signal(_: libc::c_int) {
         let fd = FD.load(std::sync::atomic::Ordering::Relaxed);
@@ -94,10 +107,14 @@ pub fn upgrade_on_signal() {
                 }
                 let exe = std::fs::read_link("/proc/self/exe").unwrap_or_default();
                 let Some(path) = exe.to_str().and_then(|p| p.strip_suffix(" (deleted)")) else { continue };
-                tracing::info!("phone: upgraded: starting again as the new version");
-                let _ = std::fs::remove_file(PhoneState::socket());
-                let e = olo_xdg::exec_self(std::process::Command::new(path).args(std::env::args_os().skip(1)));
-                tracing::warn!("phone: couldn't start the new version: {e}");
+                let path = path.to_owned();
+                queue(Box::new(move || {
+                    tracing::info!("phone: upgraded: starting again as the new version");
+                    // The listener closes on exec. Leave its name in place
+                    // so an exec failure cannot strand the running service.
+                    let e = olo_xdg::exec_self(std::process::Command::new(path).args(std::env::args_os().skip(1)));
+                    tracing::warn!("phone: couldn't start the new version: {e}");
+                }));
             }
         })
         .expect("thread");

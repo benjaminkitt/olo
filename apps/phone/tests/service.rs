@@ -133,21 +133,19 @@ fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
     }
 }
 
-#[test]
-fn commands_never_guess_between_people_or_turn_an_email_into_a_number() {
+/// Run the real CLI against a private phone socket. A contact lookup
+/// always has a match, even if a group has the same name.
+fn phone_commands(threads: Value) -> impl Fn(&[&str]) -> (bool, Option<String>, String, String) {
+    with_contacts(threads, |query| json!([{"name":query,"phones":["+12025550111"]}]))
+}
+
+fn with_contacts(threads: Value, contacts: impl Fn(&str) -> Value) -> impl Fn(&[&str]) -> (bool, Option<String>, String, String) {
     use std::os::unix::net::UnixListener;
     let folder = home();
     let runtime = folder.path().join("run");
     let server = UnixListener::bind(runtime.join("olo-phone.sock")).unwrap();
     server.set_nonblocking(true).unwrap();
-    let threads = json!([
-        {"key":"2025550111","name":"Mira","address":"+12025550111"},
-        {"key":"3035550111","name":"Mira","address":"+13035550111"},
-        {"key":"2045550132","name":"Jun","address":"+44 20 4555 0132"},
-        {"key":"address:2045550132","name":"Pat","address":"2045550132"},
-        {"key":"alex@example.invalid","name":"Alex","address":"alex@example.invalid"}
-    ]);
-    let command = |args: &[&str]| {
+    move |args: &[&str]| {
         let mut child = Ended(
             Command::new(env!("CARGO_BIN_EXE_olo-phone"))
                 .env_clear()
@@ -158,8 +156,8 @@ fn commands_never_guess_between_people_or_turn_an_email_into_a_number() {
                 .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
                 .args(args)
                 .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
                 .spawn()
                 .unwrap(),
         );
@@ -173,8 +171,9 @@ fn commands_never_guess_between_people_or_turn_an_email_into_a_number() {
                     let request: Value = serde_json::from_str(&line).unwrap();
                     let reply = match request["do"].as_str().unwrap() {
                         "conversations" => json!({"ok":true,"conversations":threads}),
-                        "send" | "mark-read" => {
-                            target = Some(request["to"].as_str().or_else(|| request["key"].as_str()).unwrap().to_owned());
+                        "contacts" => json!({"ok":true,"contacts":contacts(request["query"].as_str().unwrap())}),
+                        "send" | "mark-read" | "call" => {
+                            target = Some(request["to"].as_str().or_else(|| request["key"].as_str()).or_else(|| request["number"].as_str()).unwrap().to_owned());
                             json!({"ok":true})
                         }
                         other => panic!("unexpected request {other}"),
@@ -186,7 +185,26 @@ fn commands_never_guess_between_people_or_turn_an_email_into_a_number() {
             }
             child.0.try_wait().unwrap().is_some()
         });
-        (child.0.wait().unwrap().success(), target)
+        let ok = child.0.wait().unwrap().success();
+        let out = std::io::read_to_string(child.0.stdout.take().unwrap()).unwrap();
+        let err = std::io::read_to_string(child.0.stderr.take().unwrap()).unwrap();
+        (ok, target, out, err)
+    }
+}
+
+#[test]
+fn commands_never_guess_between_people_or_turn_an_email_into_a_number() {
+    let threads = json!([
+        {"key":"2025550111","name":"Mira","address":"+12025550111"},
+        {"key":"3035550111","name":"Mira","address":"+13035550111"},
+        {"key":"2045550132","name":"Jun","address":"+44 20 4555 0132"},
+        {"key":"address:2045550132","name":"Pat","address":"2045550132"},
+        {"key":"alex@example.invalid","name":"Alex","address":"alex@example.invalid"}
+    ]);
+    let run = phone_commands(threads);
+    let command = |args: &[&str]| {
+        let (ok, target, _, _) = run(args);
+        (ok, target)
     };
     for address in ["alias2025550111@example.invalid", "50111", "+442025550111"] {
         assert_eq!(command(&["--send", address, "Hello"]), (true, Some(address.to_owned())));
@@ -208,6 +226,87 @@ fn commands_never_guess_between_people_or_turn_an_email_into_a_number() {
     }
     assert_eq!(command(&["--mark-read", "3035550111"]), (true, Some("3035550111".into())));
     assert_eq!(command(&["--read", "+1 (303) 555-0111", "--json"]), (true, None));
+}
+
+#[test]
+fn a_named_call_requires_one_number_and_prefers_the_exact_contact() {
+    let dial = |who: &str, book: Value| {
+        let command = with_contacts(json!([]), move |_| book.clone());
+        let (ok, target, _, _) = command(&["--call", who]);
+        (ok, target)
+    };
+    let mira = json!({"name":"Mira", "phones":["+12025550111"]});
+    let same = json!({"name":"MIRA", "phones":["+1 (202) 555-0111"]});
+    let other = json!({"name":"Mira", "phones":["+442025550111"]});
+    let business = json!({"name":"Mira Services", "phones":["+13035550111"]});
+    let reached = (true, Some("+12025550111".to_owned()));
+    assert_eq!(dial("Mira", json!([business, mira])), reached);
+    assert_eq!(dial("mira", json!([same, mira])), reached);
+    assert_eq!(dial("Mir", json!([mira])), reached);
+    assert_eq!(dial("Mira", json!([mira, other])), (false, None));
+    assert_eq!(dial("Mir", json!([business, mira])), (false, None));
+    assert_eq!(dial("Mira", json!([{"name":"Mira","phones":["+12025550111","+13035550111"]}])), (false, None));
+    assert_eq!(dial("+442025550111", json!([mira, other])), (true, Some("+442025550111".to_owned())));
+}
+
+fn group_commands() -> impl Fn(&[&str]) -> (bool, Option<String>, String, String) {
+    phone_commands(json!([
+        {"key":"2025550111","name":"Mira","address":"+12025550111"},
+        {"key":"group:37","name":"Mira, Jun","messages":[
+            {"text":"Lunch?","group":{"sender":{"name":"Mira","address":"+12025550111"},"recipients":[{"name":"Jun","address":"+13035550111"}]}},
+            {"text":"At noon","outgoing":true,"group":{"recipients":[{"name":"Mira","address":"+12025550111"},{"name":"Jun","address":"+13035550111"}]}},
+            {"text":"Where?","group":{}},
+            {"text":"The park","group":{"sender":{"name":"Jun","address":"+13035550111"}}}
+        ]},
+        {"key":"group:84","name":"Mira, lee@example.invalid","messages":[{"text":"Hello","group":{"sender":{"address":"lee@example.invalid"}}}]},
+        {"key":"group:96","name":"Méi, Jun"},
+        {"key":"old","name":"Unknown","address":" "}
+    ]))
+}
+
+#[test]
+fn group_history_shows_who_said_what_and_marks_only_the_selected_thread_read() {
+    let command = group_commands();
+    let (ok, _, list, _) = command(&["--conversations"]);
+    assert!(ok && list.contains("Mira, Jun") && list.contains("[group:37]") && list.contains("Jun: The park") && list.contains("lee@example.invalid: Hello"), "{list}");
+    let (ok, _, lines, _) = command(&["--read", "group:37"]);
+    assert!(ok && lines.contains("Mira, Jun") && !lines.contains("()") && lines.contains("on your phone"), "{lines}");
+    for text in ["Mira: Lunch?", "you: At noon", "Unknown sender: Where?", "Jun: The park"] {
+        assert!(lines.contains(text), "{lines}");
+    }
+    let (ok, _, json, _) = command(&["--read", "group:37", "--json"]);
+    assert!(ok);
+    let thread: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(thread["key"], "group:37");
+    assert_eq!(thread["messages"][0]["group"]["sender"]["name"], "Mira");
+    assert_eq!(thread["messages"][0]["group"]["recipients"][0]["name"], "Jun");
+    for verb in ["--read", "--mark-read"] {
+        let (ok, target, _, _) = command(&[verb, "Mira, Jun"]);
+        assert!(!ok && target.is_none(), "{verb}");
+    }
+    let (ok, target, _, _) = command(&["--mark-read", "group:37"]);
+    assert!(ok && target.as_deref() == Some("group:37"));
+}
+
+#[test]
+fn a_group_reply_cannot_go_to_a_member_a_contact_or_an_empty_address() {
+    let command = group_commands();
+    for verb in ["--send", "--reply"] {
+        for who in ["group:37", " Mira, Jun ", "mira, LEE@example.invalid", "MÉI, JUN", "group:gone"] {
+            let (ok, target, _, err) = command(&[verb, who, "Liked “Lunch?”"]);
+            assert!(!ok && target.is_none() && err.contains("on your phone"), "{verb} {who} sent to {target:?} or said {err}");
+        }
+    }
+    for who in ["group:37", "Mira, Jun", "MÉI, JUN", " "] {
+        let (ok, target, _, _) = command(&["--call", who]);
+        assert!(!ok && target.is_none(), "{who} called {target:?}");
+    }
+    let (ok, target, _, _) = command(&["--reply", "Unknown", "Hello"]);
+    assert!(!ok && target.is_none());
+    for args in [&["--reply", "Mira", "Hello"][..], &["--call", "Mira"]] {
+        let (ok, target, _, _) = command(args);
+        assert!(ok && target.as_deref() == Some("+12025550111"), "{args:?}");
+    }
 }
 
 /// Codes sent by mail (Ben, 2026-11-17): a page's code field comes up,

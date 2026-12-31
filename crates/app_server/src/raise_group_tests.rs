@@ -1914,7 +1914,7 @@ fn an_alert_follows_its_tiled_parent_but_a_repositioned_panel_stays_put() {
         let right = inspect(&mut rig, "right");
         assert!(right.loc.x > first.loc.x && right.loc.x > left.loc.x);
         // Before the refit the old dialog would be off the right side of the screen.
-        rig.request_ok(Request::ConfigureOutput { name: "DSI-1".into(), config: olo_protocol::OutputConfig { scale: Some(1.5), ..Default::default() } });
+        rig.request_ok(Request::ConfigureOutput { mode_preview: None, name: "DSI-1".into(), config: olo_protocol::OutputConfig { scale: Some(1.5), ..Default::default() } });
         let scaled = inspect(&mut rig, "scale");
         assert!(scaled.size.w < right.size.w, "scale refit {right:?} to {scaled:?}, dialog moves {seen:?}, expected {expected:?}");
         assert_eq!(seen, expected);

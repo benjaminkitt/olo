@@ -136,7 +136,7 @@ impl Server {
 
     /// A display configured as Preferences configures one.
     fn configure(&self, name: &str, config: OutputConfig) {
-        let reply = self.request(&Request::ConfigureOutput { name: name.into(), config });
+        let reply = self.request(&Request::ConfigureOutput { mode_preview: None, name: name.into(), config });
         assert!(matches!(reply, Reply::Ok), "{reply:?}");
     }
 

@@ -88,6 +88,7 @@ struct Followed<C> {
     what: What,
     app: String,
     client: C,
+    window: Option<olo_protocol::WindowId>,
     to_here: Option<Duration>,
     at: Instant,
     drew: Option<Instant>,
@@ -117,10 +118,38 @@ impl<C: PartialEq> Felt<C> {
     /// still on its way to the display (one at a time: a sample of a
     /// burst of typing, not every key of it).
     pub fn pressed(&mut self, what: What, client: C, app: impl FnOnce() -> String, to_here: Option<Duration>, now: Instant) {
+        self.pressed_in(what, client, None, app, to_here, now);
+    }
+
+    pub(crate) fn pressed_in(&mut self, what: What, client: C, window: Option<olo_protocol::WindowId>, app: impl FnOnce() -> String, to_here: Option<Duration>, now: Instant) {
         if !self.would_follow(now) {
             return;
         }
-        self.followed = Some(Followed { what, app: app(), client, to_here, at: now, drew: None, on: None });
+        self.followed = Some(Followed { what, app: app(), client, window, to_here, at: now, drew: None, on: None });
+    }
+
+    /// A hidden window may not appear in another frame until the user
+    /// restores it. Only a frame already on its way can answer this press.
+    pub(crate) fn parked(&mut self, window: olo_protocol::WindowId) {
+        if self.followed.as_ref().is_some_and(|f| f.window == Some(window) && f.on.is_none()) {
+            self.followed = None;
+        }
+    }
+
+    /// Without a desktop, the next frame may be minutes away. Only
+    /// a frame already submitted for presentation can still answer.
+    pub(crate) fn no_display(&mut self) {
+        if !self.awaits_show() {
+            self.followed = None;
+        }
+    }
+
+    /// A disconnected display cannot finish its submitted frame. Its
+    /// connector name can be reused by a different display.
+    pub(crate) fn display_gone(&mut self, output: &str) {
+        if self.followed.as_ref().and_then(|f| f.on.as_deref()) == Some(output) {
+            self.followed = None;
+        }
     }
 
     /// Whether a press now would be followed (asked before its program
@@ -152,6 +181,11 @@ impl<C: PartialEq> Felt<C> {
     /// drawn (asked as a display's frame is drawn).
     pub fn awaits_frame(&self) -> bool {
         self.followed.as_ref().is_some_and(|f| f.drew.is_some() && f.on.is_none())
+    }
+
+    /// The window that received this press, if it belonged to a window.
+    pub(crate) fn window(&self) -> Option<olo_protocol::WindowId> {
+        self.followed.as_ref()?.window
     }
 
     /// The program whose drawing is followed.
@@ -266,6 +300,103 @@ mod tests {
         at += ms(5000);
         assert_eq!(late(&mut felt, at).1, Some(3));
         assert_eq!(felt.kept().count(), 6);
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn a_click_hidden_before_its_frame_does_not_charge_the_display_for_time_minimized() {
+        use crate::{
+            input_handler::touch_input_tests::Window,
+            state::{felt_framed, felt_shown},
+            test_panels::{HEIGHT, Rig, WIDTH, isolated},
+        };
+        use olo_protocol::{Reply, Request, SyntheticEvent};
+
+        isolated("felt::tests::a_click_hidden_before_its_frame_does_not_charge_the_display_for_time_minimized", || {
+            let mut rig = Rig::start();
+            let mut app = Window::framed(&mut rig, 0);
+            let window = rig.state.all_windows()[0].clone();
+            let (conn, _peer) = crate::ipc::Conn::test_pair();
+            for in_flight in [false, true] {
+                assert!(rig.state.synthetic_input(SyntheticEvent::Move { x: f64::from(WIDTH / 2), y: f64::from(HEIGHT / 2) }));
+                for pressed in [true, false] {
+                    assert!(rig.state.synthetic_input(SyntheticEvent::Button { button: 0x110, pressed }));
+                }
+                if !in_flight {
+                    rig.state.minimize(&window);
+                    app.title(&mut rig, "Updated while hidden");
+                    rig.state.restore(&window);
+                } else {
+                    app.title(&mut rig, "Updated while visible");
+                }
+                rig.state.space.refresh();
+                felt_framed(&mut rig.state.felt, &rig.state.space, &rig.panels[0]);
+                if in_flight {
+                    // The display already has this frame. Its presentation still counts.
+                    rig.state.minimize(&window);
+                }
+                felt_shown(&mut rig.state.felt, &rig.panels[0]);
+                let Some(Reply::Timings { timings }) = rig.state.handle_ipc(Request::Timings { quiet: true }, &conn) else { panic!("missing timings") };
+                assert_eq!(timings.felt.len(), usize::from(in_flight));
+            }
+        });
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn input_latency_excludes_the_time_without_a_display() {
+        use crate::{
+            input_handler::touch_input_tests::Window,
+            state::{felt_framed, felt_shown},
+            test_panels::{HEIGHT, Rig, WIDTH, isolated},
+        };
+        use olo_protocol::{Reply, Request, SyntheticEvent as S};
+
+        isolated("felt::tests::input_latency_excludes_the_time_without_a_display", || {
+            let mut rig = Rig::start();
+            let mut app = Window::framed(&mut rig, 0);
+            let (conn, _peer) = crate::ipc::Conn::test_pair();
+            let click = |rig: &mut Rig| {
+                assert!(rig.state.synthetic_input(S::Move { x: f64::from(WIDTH / 2), y: f64::from(HEIGHT / 2) }));
+                for pressed in [true, false] {
+                    assert!(rig.state.synthetic_input(S::Button { button: 0x110, pressed }));
+                }
+            };
+            let tab = |rig: &mut Rig| {
+                for pressed in [true, false] {
+                    assert!(rig.state.synthetic_input(S::Key { key: 15, pressed }));
+                }
+            };
+            let show = |rig: &mut Rig| {
+                rig.state.space.refresh();
+                felt_framed(&mut rig.state.felt, &rig.state.space, &rig.panels[0]);
+                felt_shown(&mut rig.state.felt, &rig.panels[0]);
+                let Some(Reply::Timings { timings }) = rig.state.handle_ipc(Request::Timings { quiet: true }, &conn) else { panic!("missing timings") };
+                timings.felt.len()
+            };
+
+            click(&mut rig);
+            rig.state.plug_display("DSI-2", false).unwrap();
+            app.title(&mut rig, "Still visible");
+            assert_eq!(show(&mut rig), 1);
+
+            click(&mut rig);
+            rig.state.plug_display("DSI-1", false).unwrap();
+            assert!(rig.state.space.outputs().next().is_none());
+            app.title(&mut rig, "No display for the click");
+            rig.state.plug_display("DSI-1", true).unwrap();
+            assert_eq!(show(&mut rig), 1);
+
+            rig.state.plug_display("DSI-1", false).unwrap();
+            tab(&mut rig);
+            app.title(&mut rig, "No display for the key");
+            rig.state.plug_display("DSI-1", true).unwrap();
+            assert_eq!(show(&mut rig), 1);
+
+            tab(&mut rig);
+            app.title(&mut rig, "Visible again");
+            assert_eq!(show(&mut rig), 2);
+        });
     }
 
     /// What isn't an answer isn't counted: a drawing over a second after

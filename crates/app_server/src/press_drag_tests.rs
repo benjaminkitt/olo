@@ -123,7 +123,7 @@ fn a_drag_from_inside_keeps_the_window_top_on_the_display() {
         // stays on the panel. (Set above the first panel as Displays sets
         // it, the arrangement moves down, the window with its panel.)
         let above = rig.attach_sized("DP-1", 640, 480);
-        rig.request_ok(Request::ConfigureOutput { name: "DP-1".into(), config: OutputConfig { position: Some((0, -480)), ..OutputConfig::default() } });
+        rig.request_ok(Request::ConfigureOutput { mode_preview: None, name: "DP-1".into(), config: OutputConfig { position: Some((0, -480)), ..OutputConfig::default() } });
         let geometry = |rig: &Rig, o: &smithay::output::Output| rig.state.space.output_geometry(o).unwrap();
         let (first, second, over) = (geometry(&rig, &rig.panels[0]), geometry(&rig, &rig.panels[1]), geometry(&rig, &above));
         assert!(over.loc.y + over.size.h == first.loc.y && over.loc.x == first.loc.x && second.loc.y == first.loc.y, "DP-1 is above the first panel: {over:?} {first:?} {second:?}");

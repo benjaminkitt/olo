@@ -184,17 +184,21 @@ impl Units {
         // Heights to tens of feet or metres: what a forecast can tell.
         let shown = if q == Quantity::Height { (shown / 10.0).round() * 10.0 } else { shown };
         let d = self.decimals(q, shown);
-        let text = format!("{shown:.d$}");
-        let text = if q == Quantity::Height && shown.abs() >= 1000.0 { thousands(shown.round() as i64) } else { text };
-        // (No "-0".)
-        if text.trim_start_matches('-').chars().all(|c| c == '0' || c == '.') { text.trim_start_matches('-').to_owned() } else { text }
+        let mut text = olo_kit_base::numbers::fixed(shown, d);
+        // A reading can round to zero with either decimal mark.
+        if text.starts_with('-') && text[1..].bytes().all(|b| matches!(b, b'0' | b'.' | b',')) {
+            text.remove(0);
+        }
+        text
     }
 
     /// A value with its unit ("12 °C", "1,200 ft", "40%").
     pub fn say(&self, q: Quantity, v: f64) -> String {
+        if q == Quantity::Percent {
+            return olo_kit_base::numbers::percent(v, 0);
+        }
         let n = self.number(q, v);
         match q {
-            Quantity::Percent => format!("{n}%"),
             Quantity::Temperature | Quantity::TemperatureSpread => format!("{n}{}", self.unit(q)),
             Quantity::Direction => format!("{n}°"),
             _ if self.unit(q).is_empty() => n,
@@ -208,22 +212,24 @@ impl Units {
     }
 }
 
-/// 12,345.
-fn thousands(n: i64) -> String {
-    let s = n.unsigned_abs().to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    if n < 0 { format!("-{out}") } else { out }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readings_follow_the_window_language_and_keep_the_chosen_units() {
+        crate::test_language::in_language("de", || {
+            let units = Units::METRIC;
+            assert_eq!(units.say(Quantity::Amount, 8.8), "8,8 mm");
+            assert_eq!(units.say(Quantity::TemperatureSpread, 4.7), "4,7°C");
+            assert_eq!(units.say(Quantity::Height, 1.234), "1.230 m");
+            assert_eq!(units.say(Quantity::Rate, -0.01), "0,0 mm/h");
+            assert_eq!(units.say(Quantity::Percent, 40.0), "40\u{a0}%");
+            assert_eq!(Units::IMPERIAL.say(Quantity::Pressure, 1013.25), "29,92 inHg");
+            olo_kit::words::set("en");
+            assert_eq!(units.say(Quantity::Amount, 8.8), "8.8 mm");
+        });
+    }
 
     #[test]
     fn values_read_in_the_persons_units() {

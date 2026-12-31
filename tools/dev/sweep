@@ -47,7 +47,7 @@ left for the next sweep, and said so.
 --install puts a timer in the person's systemd (user) that runs this
 sweep every day; tools/setup.sh does the same. --dry-run only reports.
 """
-import argparse, fcntl, json, os, re, shutil, stat, subprocess, sys, time
+import argparse, fcntl, json, math, os, re, shutil, stat, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HASHED = re.compile(r"^(?:lib)?(.+?)-([0-9a-f]{16})(?:[.-].*)?$")
@@ -135,8 +135,13 @@ def fingerprint_of(fp_dir, fallback):
     it has none) and when cargo last read its fingerprint's own files
     (lib-NAME, dep-lib-NAME, output-lib-NAME: read by every build that
     considers it). Not the .json's reading: this sweep reads that."""
+    # A linked fingerprint could lend this target another compiler's
+    # history. Keep the unit and anything sharing its hash.
+    unknown = (None, None, 0.0)
+    if os.path.islink(fp_dir):
+        return unknown
     try:
-        stamp = os.stat(os.path.join(fp_dir, "invoked.timestamp")).st_mtime
+        stamp = os.stat(os.path.join(fp_dir, "invoked.timestamp"), follow_symlinks=False).st_mtime
     except OSError:
         try:
             stamp = os.stat(fallback).st_mtime
@@ -144,6 +149,8 @@ def fingerprint_of(fp_dir, fallback):
             stamp = 0.0
     try:
         for e in os.scandir(fp_dir):
+            if e.is_symlink():
+                return unknown
             if e.name != "invoked.timestamp" and not e.name.endswith(".json"):
                 try:
                     stamp = max(stamp, e.stat(follow_symlinks=False).st_atime)
@@ -154,12 +161,14 @@ def fingerprint_of(fp_dir, fallback):
     rustc, made = None, 0.0
     try:
         for e in os.scandir(fp_dir):
-            if e.name.endswith(".json"):
+            if e.name.endswith(".json") and e.is_file(follow_symlinks=False):
                 try:
                     with open(e.path) as f:
-                        rustc = json.load(f).get("rustc")
-                    made = e.stat().st_mtime
-                except (OSError, ValueError):
+                        data = json.load(f)
+                    if isinstance(data, dict) and type(data.get("rustc")) is int:
+                        made = e.stat(follow_symlinks=False).st_mtime
+                        rustc = data["rustc"]
+                except (OSError, ValueError, RecursionError):
                     pass
                 break
     except OSError:
@@ -182,7 +191,7 @@ def units_of(profile):
             stamp, rustc, made = fingerprint_of(entry.path, entry.path)
             u = units.get(h)
             # (A hash with several fingerprints: the one used last speaks.)
-            if u is None or stamp > u.stamp:
+            if u is None or stamp is None or (u.stamp is not None and stamp > u.stamp):
                 units[h] = Unit(h, stamp, rustc, made, u.paths if u else [])
             units[h].paths.append(entry.path)
         for sub in HASHED_DIRS:
@@ -224,7 +233,8 @@ def stale_units(units, cutoff, rustc, since):
     A hash any live unit has stays."""
     stale, live = [], set()
     for u in units.values():
-        if u.stamp < cutoff or (rustc is not None and u.rustc is not None and u.rustc != rustc and u.stamp < since):
+        older_compiler = rustc is not None and u.rustc is not None and u.rustc != rustc
+        if u.stamp is not None and (u.stamp < cutoff or (older_compiler and u.stamp < since)):
             stale.append(u)
         else:
             live.add(u.hash)
@@ -359,10 +369,17 @@ WantedBy=timers.target
     print("olo-sweep.timer: a daily sweep of", os.path.join(ROOT, "target"))
 
 
+def nonnegative(value):
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise argparse.ArgumentTypeError("must be finite and nonnegative")
+    return number
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--days", type=float, default=2, help="keep units a build used within this many days (2)")
-    ap.add_argument("--wait", type=float, default=1800, help="seconds to wait for a build holding a profile's locks (1800)")
+    ap.add_argument("--days", type=nonnegative, default=2, help="keep units a build used within this many days (2)")
+    ap.add_argument("--wait", type=nonnegative, default=1800, help="seconds to wait for a build holding a profile's locks (1800)")
     ap.add_argument("--dry-run", "-n", action="store_true", help="report, remove nothing")
     ap.add_argument("--install", action="store_true", help="put a daily sweep in systemd (user)")
     ap.add_argument("dirs", nargs="*", help="target directories (default: this workspace's)")

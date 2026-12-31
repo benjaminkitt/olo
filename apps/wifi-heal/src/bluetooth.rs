@@ -31,17 +31,15 @@
 //! kernel's messages from before start count only if they're from the
 //! last ten minutes.
 
-use std::{
-    collections::HashMap,
-    io::Read as _,
-    path::{Path, PathBuf},
-    sync::mpsc,
-    time::Duration,
-};
+use std::{collections::HashMap, io::Read as _, path::Path, sync::mpsc, time::Duration};
 
 use zbus::blocking::Connection;
 
-use crate::{Ev, memory};
+use crate::{
+    Ev,
+    driver::{Adapter, Target},
+    memory,
+};
 
 /// Failures within this window, this many, and it has stopped answering.
 /// (A minute once: a controller asked something every forty seconds
@@ -62,7 +60,7 @@ const ADAPTER: &str = "org.bluez.Adapter1";
 pub fn failure(message: &str) -> Option<(String, &'static str)> {
     let rest = message.strip_prefix("Bluetooth: ")?;
     let (hci, what) = rest.split_once(": ")?;
-    if !hci.starts_with("hci") {
+    if !hci.strip_prefix("hci").is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())) {
         return None;
     }
     let how = if what.contains("(-19)") || what.contains("failed: -19") {
@@ -184,6 +182,61 @@ fn stopped(times: &mut Vec<u64>, at: u64) -> bool {
     stopped
 }
 
+/// A line naming hci0 from before startup could belong to an earlier
+/// controller. The udev database records initialization in boot-relative
+/// microseconds. Without that evidence the old line is diagnostic only.
+fn observed(sys: &Path, udev: &Path, adapter: Adapter, at: u64, started: u64) -> Option<Target> {
+    let target = Target::observe(sys, adapter).ok()?;
+    let key = match target.adapter() {
+        Adapter::Bluetooth(name) => format!("+bluetooth:{name}"),
+        Adapter::UnboundPci(addr) => format!("+pci:{addr}"),
+        Adapter::Wifi(_) => return None,
+    };
+    let initialized = std::fs::read_to_string(udev.join(key)).ok().and_then(|s| s.lines().find_map(|l| l.strip_prefix("I:")?.parse::<u64>().ok())).filter(|v| *v != 0);
+    if initialized.map_or(at < started, |t| at < t) {
+        return None;
+    }
+    Some(target)
+}
+
+#[derive(Default)]
+struct Failures(HashMap<String, (Option<Target>, Vec<u64>)>);
+
+impl Failures {
+    fn event(&mut self, sys: &Path, udev: &Path, message: &str, at: u64, started: u64) -> Option<Ev> {
+        if at.saturating_add(RECENT_US) < started {
+            return None;
+        }
+        if let Some((address, driver)) = probe_oom(message) {
+            let Some(target) = observed(sys, udev, Adapter::UnboundPci(address.clone()), at, started) else {
+                if at < started {
+                    crate::log(format!("Bluetooth: earlier probe failure does not establish a current unbound controller: {message}"));
+                }
+                return None;
+            };
+            if target.driver() != driver {
+                return None;
+            }
+            return Some(Ev::BluetoothUnbound { address, driver, target, why: format!("driver probe ran out of contiguous memory: \"{message}\"") });
+        }
+        let (hci, how) = failure(message)?;
+        let target = observed(sys, udev, Adapter::Bluetooth(hci.clone()), at, started);
+        let (previous, times) = self.0.entry(hci.clone()).or_default();
+        if *previous != target {
+            times.clear();
+            previous.clone_from(&target);
+        }
+        if !stopped(times, at) {
+            return None;
+        }
+        let Some(target) = target else {
+            crate::log(format!("Bluetooth: {hci} failures could not be matched to the current controller: {message}"));
+            return None;
+        };
+        Some(Ev::Bluetooth { hci, target, why: format!("{how}: \"{message}\"") })
+    }
+}
+
 /// Follow the kernel's messages for controllers failing (on a thread of
 /// its own): `Ev::Bluetooth` for one that failed often enough.
 pub fn watch(tx: mpsc::Sender<Ev>) {
@@ -198,7 +251,7 @@ pub fn watch(tx: mpsc::Sender<Ev>) {
                 }
             };
             let started = monotonic_us();
-            let mut seen: HashMap<String, Vec<u64>> = HashMap::new();
+            let mut seen = Failures::default();
             let mut buf = vec![0u8; 8192];
             loop {
                 // (One record a read; EPIPE: some were overwritten, read on.)
@@ -213,18 +266,9 @@ pub fn watch(tx: mpsc::Sender<Ev>) {
                 };
                 let text = String::from_utf8_lossy(&buf[..n]);
                 let Some((at, message)) = record(&text) else { continue };
-                if at + RECENT_US < started {
-                    continue;
-                }
-                if let Some((address, driver)) = probe_oom(message) {
-                    let dev = PathBuf::from("/sys/bus/pci/devices").join(&address);
-                    if is_pci_bluetooth(&dev) && tx.send(Ev::BluetoothUnbound { address, driver, why: format!("driver probe ran out of contiguous memory: \"{message}\"") }).is_err() {
-                        return;
-                    }
-                    continue;
-                }
-                let Some((hci, how)) = failure(message) else { continue };
-                if stopped(seen.entry(hci.clone()).or_default(), at) && tx.send(Ev::Bluetooth { hci, why: format!("{how}: \"{message}\"") }).is_err() {
+                if let Some(event) = seen.event(Path::new("/sys"), Path::new("/run/udev/data"), message, at, started)
+                    && tx.send(event).is_err()
+                {
                     return;
                 }
             }
@@ -258,15 +302,18 @@ pub fn disagreeing(conn: &Connection) -> Vec<String> {
 pub fn check_at_start(conn: Connection, tx: mpsc::Sender<Ev>) {
     std::thread::spawn(move || {
         for (address, driver) in unbound_pci_controllers_in(Path::new("/sys")) {
-            let _ = tx.send(Ev::BluetoothUnbound { address, driver, why: "PCI Bluetooth controller has no bound driver".into() });
+            if let Ok(target) = Target::observe(Path::new("/sys"), Adapter::UnboundPci(address.clone())) {
+                let _ = tx.send(Ev::BluetoothUnbound { address, driver, target, why: "PCI Bluetooth controller has no bound driver".into() });
+            }
         }
-        let first = disagreeing(&conn);
+        let first: HashMap<_, _> = disagreeing(&conn).into_iter().filter_map(|hci| Target::observe(Path::new("/sys"), Adapter::Bluetooth(hci.clone())).ok().map(|target| (hci, target))).collect();
         if first.is_empty() {
             return;
         }
         std::thread::sleep(Duration::from_secs(5));
-        for hci in disagreeing(&conn).into_iter().filter(|h| first.contains(h)) {
-            let _ = tx.send(Ev::Bluetooth { hci, why: "BlueZ has it powered and its power off (or the other way round): it doesn't answer".into() });
+        for hci in disagreeing(&conn) {
+            let Some(target) = first.get(&hci).cloned() else { continue };
+            let _ = tx.send(Ev::Bluetooth { hci, target, why: "BlueZ has it powered and its power off (or the other way round): it doesn't answer".into() });
         }
     });
 }
@@ -279,70 +326,40 @@ pub fn check_unbound_after(tx: mpsc::Sender<Ev>, delay: Duration) {
             std::thread::sleep(delay);
         }
         for (address, driver) in unbound_pci_controllers_in(Path::new("/sys")) {
-            let _ = tx.send(Ev::BluetoothUnbound { address, driver, why: "PCI Bluetooth controller was left unbound after wake".into() });
+            if let Ok(target) = Target::observe(Path::new("/sys"), Adapter::UnboundPci(address.clone())) {
+                let _ = tx.send(Ev::BluetoothUnbound { address, driver, target, why: "PCI Bluetooth controller was left unbound after wake".into() });
+            }
         }
     });
 }
 
-/// Controller `hci`'s device and driver (as sysfs has them).
-pub fn device_of(hci: &str) -> Result<(PathBuf, PathBuf), String> {
-    let device = std::fs::canonicalize(format!("/sys/class/bluetooth/{hci}/device")).map_err(|e| format!("its device: {e}"))?;
-    let driver = std::fs::canonicalize(device.join("driver")).map_err(|e| format!("its driver: {e}"))?;
-    Ok((device, driver))
-}
-
-/// The driver's name ("btintel_pcie").
-pub fn driver_name(hci: &str) -> String {
-    device_of(hci).ok().and_then(|(_, d)| d.file_name().map(|f| f.to_string_lossy().into_owned())).unwrap_or_default()
-}
-
-fn rebind_device(device: &Path, driver: &Path, unbind: bool) -> Result<memory::ReclaimLevel, String> {
-    let id = device.file_name().ok_or("no device name")?.to_string_lossy().into_owned();
-    if unbind && device.join("driver").exists() {
-        std::fs::write(driver.join("unbind"), &id).map_err(|e| format!("unbinding {id}: {e}"))?;
+/// Start only the controller that produced the failures.
+pub fn reset(target: &Target) -> Result<memory::ReclaimLevel, String> {
+    let id = target.id();
+    let reset = target.begin(Path::new("/sys")).map_err(|e| format!("starting {id}: {e}"))?;
+    if target.was_bound() {
         std::thread::sleep(Duration::from_millis(500));
     }
-    if device.join("reset").exists()
-        && let Err(e) = std::fs::write(device.join("reset"), "1")
-    {
-        crate::log(format!("Bluetooth: {id}'s reset: {e} (bound again as it is)"));
-    }
+    reset.reset_if_available(|e| crate::log(format!("Bluetooth: {id}'s reset: {e} (bound again as it is)"))).map_err(|e| format!("resetting {id}: {e}"))?;
     std::thread::sleep(Duration::from_millis(500));
-    memory::bind_with_reclaim(&driver.join("bind"), &id).map_err(|e| format!("binding {id}: {e}"))
+    memory::bind_with_reclaim(&reset).map_err(|e| format!("binding {id}: {e}"))
 }
 
-/// Reset controller `hci`: its driver unbound, the device reset if it can
-/// be (PCI's function reset), and bound again (reclaiming contiguous memory if
-/// `bind` returns `ENOMEM`).
-pub fn reset(hci: &str) -> Result<memory::ReclaimLevel, String> {
-    let (device, driver) = device_of(hci)?;
-    rebind_device(&device, &driver, true)
-}
-
-/// Bind an unbound PCI Bluetooth controller (`address`, e.g. `0000:00:14.7`)
-/// to `driver_name` (`btintel_pcie`), reclaiming contiguous memory on `ENOMEM`.
-/// Returns `Ok(None)` if the device is already bound when checked.
-pub fn rebind_pci(address: &str, driver_name: &str) -> Result<Option<(Option<String>, memory::ReclaimLevel)>, String> {
-    let device = PathBuf::from("/sys/bus/pci/devices").join(address);
-    if !device.exists() {
-        return Err(format!("PCI device {address} not found"));
-    }
-    if device.join("driver").exists() {
+/// A recovered controller no longer needs its queued repair.
+pub fn rebind_pci(target: &Target) -> Result<Option<(Option<String>, memory::ReclaimLevel)>, String> {
+    let device = target.device();
+    if device.join("driver").try_exists().map_err(|e| e.to_string())? {
         return Ok(None);
     }
-    let driver = PathBuf::from("/sys/bus/pci/drivers").join(driver_name);
-    if !driver.is_dir() {
-        return Err(format!("PCI driver {driver_name} not loaded"));
-    }
-    let level = rebind_device(&device, &driver, false)?;
+    let level = reset(target)?;
     // Give the kernel a short moment to register the hci* device under sysfs.
-    let mut hci = hci_of_pci(&device);
+    let mut hci = hci_of_pci(device);
     for _ in 0..20 {
         if hci.is_some() {
             break;
         }
         std::thread::sleep(Duration::from_millis(100));
-        hci = hci_of_pci(&device);
+        hci = hci_of_pci(device);
     }
     Ok(Some((hci, level)))
 }
@@ -401,6 +418,51 @@ mod tests {
         for at in [0, 200, 400, 600] {
             assert!(!stopped(&mut times, s(at)), "at {at} s");
         }
+    }
+
+    #[test]
+    fn replay_and_live_failures_must_belong_to_the_same_controller() {
+        use std::{fs, os::unix::fs::symlink};
+
+        let root = crate::test_dir::new("bluetooth-replay-");
+        let sys = root.path().join("sys");
+        let hci = sys.join("class/bluetooth/hci0");
+        let device = sys.join("devices/1-4");
+        let driver = sys.join("bus/usb/drivers/btusb");
+        let udev = root.path().join("udev");
+        for path in [&hci, &device, &driver, &udev] {
+            fs::create_dir_all(path).unwrap();
+        }
+        symlink(&device, hci.join("device")).unwrap();
+        symlink(&driver, device.join("driver")).unwrap();
+        fs::write(driver.join("unbind"), "").unwrap();
+        let mut failures = Failures::default();
+        let mut event = |at| failures.event(&sys, &udev, "Bluetooth: hci0: sending frame failed (-19)", at, 100);
+        let record = udev.join("+bluetooth:hci0");
+        // No record, then a previously used controller name.
+        for t in 1..=3 {
+            assert!(event(t).is_none());
+        }
+        fs::write(&record, "I:20\n").unwrap();
+        for t in 4..=6 {
+            assert!(event(t).is_none());
+        }
+        // Three pre-start failures since initialization are actionable.
+        assert!(event(21).is_none());
+        assert!(event(22).is_none());
+        let Some(Ev::Bluetooth { target, .. }) = event(23) else { panic!("lost verified history") };
+
+        assert!(event(101).is_none());
+        assert!(event(102).is_none());
+        fs::rename(&device, sys.join("old")).unwrap();
+        fs::create_dir(&device).unwrap();
+        symlink(&driver, device.join("driver")).unwrap();
+        fs::write(record, "I:103\n").unwrap();
+        assert!(target.begin(&sys).is_err());
+        assert!(fs::read(driver.join("unbind")).unwrap().is_empty());
+        assert!(event(104).is_none());
+        assert!(event(105).is_none());
+        assert!(matches!(event(106), Some(Ev::Bluetooth { .. })));
     }
 
     /// Failed Bluetooth PCI driver probe (`-ENOMEM`, 2026-12-02) is recognized

@@ -332,7 +332,7 @@ fn with_the_guide_off_an_edge_still_places_the_window() {
 fn at_a_fractional_scale_the_last_pixel_is_the_edge() {
     let server = TestServer::start_with_settings("2048x1536", Some(ON));
     let scale = OutputConfig { scale: Some(1.5), ..Default::default() };
-    assert_eq!(server.request(&Request::ConfigureOutput { name: "HEADLESS-1".into(), config: scale }), Reply::Ok);
+    assert_eq!(server.request(&Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-1".into(), config: scale }), Reply::Ok);
     let (mut a, mut b, id_a, _, _) = open_pair(&server);
     let wins = &mut [&mut a, &mut b];
     let (right, bottom) = (2047.0 / 1.5, 1535.0 / 1.5);
@@ -448,7 +448,7 @@ fn in_auto_tiling_an_edge_of_another_display_places_the_window_there() {
     // The second display to the left of the first, tops level.
     let second = display(&server, "HEADLESS-2");
     let beside = OutputConfig { position: Some((-second.width, 0)), ..Default::default() };
-    assert_eq!(server.request(&Request::ConfigureOutput { name: "HEADLESS-2".into(), config: beside }), Reply::Ok);
+    assert_eq!(server.request(&Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-2".into(), config: beside }), Reply::Ok);
     let (first, second) = (display(&server, "HEADLESS-1"), display(&server, "HEADLESS-2"));
     assert_eq!((second.x + second.width, second.y), (first.x, first.y), "the second display to the left of the first: {first:?} {second:?}");
     // (Both windows open on the first display, the pointer's.)
@@ -589,7 +589,7 @@ fn locked_on(server: &TestServer, wins: &mut [&mut DragWindow], id: u64, tile: T
 #[test]
 fn in_auto_tiling_a_wide_tile_is_locked_on_the_display_whose_edge_it_was_let_go_at() {
     let server = TestServer::start_with_settings("2560x1600,2560x1600", Some(ON));
-    let set = |name: &str, config: OutputConfig| assert_eq!(server.request(&Request::ConfigureOutput { name: name.into(), config }), Reply::Ok);
+    let set = |name: &str, config: OutputConfig| assert_eq!(server.request(&Request::ConfigureOutput { mode_preview: None, name: name.into(), config }), Reply::Ok);
     // The first display at 100 %, twice as wide as the second, to its left.
     set("HEADLESS-1", OutputConfig { scale: Some(1.0), ..Default::default() });
     set("HEADLESS-2", OutputConfig { position: Some((-1280, 0)), ..Default::default() });
@@ -673,7 +673,7 @@ fn scrolling_beside(server: &TestServer, on_the_left: bool) -> (Frame, Frame) {
     if on_the_left {
         let second = display(server, "HEADLESS-2");
         let config = OutputConfig { position: Some((-second.width, 0)), ..Default::default() };
-        assert_eq!(server.request(&Request::ConfigureOutput { name: "HEADLESS-2".into(), config }), Reply::Ok);
+        assert_eq!(server.request(&Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-2".into(), config }), Reply::Ok);
     }
     auto_tile(server, &["HEADLESS-1", "HEADLESS-2"]);
     lay_out(server, "HEADLESS-1", TilingLayout::Scrolling);
@@ -770,7 +770,7 @@ fn a_scrolling_column_let_go_at_a_standard_displays_edge_leaves_its_tiles() {
 fn a_tile_too_small_for_the_next_displays_tiles_is_placed_there_floating() {
     let server = TestServer::start_with_settings("2560x1600,2560x1600", Some(ON));
     let full = OutputConfig { scale: Some(1.0), ..Default::default() };
-    assert_eq!(server.request(&Request::ConfigureOutput { name: "HEADLESS-2".into(), config: full }), Reply::Ok);
+    assert_eq!(server.request(&Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-2".into(), config: full }), Reply::Ok);
     let (first, second) = scrolling_beside(&server, false);
     assert_eq!((first.width, second.width), (1280, 2560));
     lay_out(&server, "HEADLESS-2", TilingLayout::Halves);
@@ -1071,7 +1071,7 @@ fn a_letter_trades_a_window_from_a_standard_display_for_a_locked_tile() {
 fn escape_from_another_display_costs_no_lock_whatever_the_displays_sizes() {
     let server = TestServer::start("2560x1600,2560x1600");
     let full = OutputConfig { scale: Some(1.0), ..Default::default() };
-    assert_eq!(server.request(&Request::ConfigureOutput { name: "HEADLESS-2".into(), config: full }), Reply::Ok);
+    assert_eq!(server.request(&Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-2".into(), config: full }), Reply::Ok);
     let (small, big) = (display(&server, "HEADLESS-1"), display(&server, "HEADLESS-2"));
     assert_eq!((small.width, big.width), (1280, 2560));
     auto_tile(&server, &["HEADLESS-1", "HEADLESS-2"]);

@@ -46,6 +46,11 @@ where
         );
 
         let mut inner = self.output.inner.0.lock().unwrap();
+        if self.output.publication_generation().load(Ordering::Acquire) != *self.publication {
+            // This bind crossed global_remove. Accept release, but do
+            // not attach the instance to a republished panel.
+            return;
+        }
 
         let span = warn_span!("output_bind", name = inner.name);
         let _enter = span.enter();
@@ -167,13 +172,15 @@ where
                 id,
                 output: wl_output,
             } => {
-                let output = Output::from_resource(&wl_output).unwrap();
-                let mut inner = output.inner.0.lock().unwrap();
-
-                if inner.xdg_output.is_none() {
-                    inner.xdg_output = Some(XdgOutput::new(&inner));
-                }
-                let xdg_output = inner.xdg_output.as_ref().unwrap();
+                // A client can request the extension in the same batch
+                // as an output bind that crossed global_remove.
+                let xdg_output = Output::from_resource(&wl_output).and_then(|output| {
+                    let mut inner = output.inner.0.lock().unwrap();
+                    if inner.xdg_output.is_none() {
+                        inner.xdg_output = Some(XdgOutput::new(&inner));
+                    }
+                    inner.xdg_output.clone()
+                });
 
                 let client_scale = state.client_compositor_state(client).clone_client_scale();
                 let id = data_init.init(
@@ -185,7 +192,9 @@ where
                     },
                 );
 
-                xdg_output.add_instance(&id, &wl_output);
+                if let Some(xdg_output) = xdg_output {
+                    xdg_output.add_instance(&id, &wl_output);
+                }
             }
             zxdg_output_manager_v1::Request::Destroy => {}
             _ => {}
@@ -196,7 +205,7 @@ where
 /// User data of Xdg Output
 #[derive(Debug)]
 pub struct XdgOutputUserData {
-    xdg_output: XdgOutput,
+    xdg_output: Option<XdgOutput>,
     pub(super) last_client_scale: AtomicF64,
     pub(super) client_scale: Arc<AtomicF64>,
 }
@@ -219,7 +228,8 @@ impl<D> Dispatch2<ZxdgOutputV1, D> for XdgOutputUserData {
         _client_id: wayland_server::backend::ClientId,
         xdg_output: &ZxdgOutputV1,
     ) {
-        self.xdg_output
+        let Some(output) = &self.xdg_output else { return };
+        output
             .inner
             .lock()
             .unwrap()

@@ -47,7 +47,7 @@ use fitted::olo_image_capture_source_manager_v1::OloImageCaptureSourceManagerV1 
 
 impl Server {
     fn configure(&self, name: &str, config: OutputConfig) {
-        self.ask(Request::ConfigureOutput { name: name.into(), config });
+        self.ask(Request::ConfigureOutput { mode_preview: None, name: name.into(), config });
     }
 
     fn screenshot(&self, name: &str, pointer: bool) -> Vec<u8> {

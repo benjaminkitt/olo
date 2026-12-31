@@ -1977,6 +1977,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         // (A display plugged in or a lid opened while a remote device has
         // the session stays out of the layout, dark.)
         self.remote_hide_others();
+        if self.space.outputs().next().is_none() {
+            self.felt.no_display();
+        }
         self.sync_lid_panel();
         self.sync_lid_inhibit();
         // A display sliding under a swipe that is gone, hidden by the lid

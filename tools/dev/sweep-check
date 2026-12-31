@@ -96,6 +96,36 @@ def target_boundaries(scratch, now, check):
     check("a custom target leaves the checkout's old analyzer alone", os.path.isdir(keep))
 
 
+def compiler_evidence(scratch, now, check):
+    old = now - 5 * DAY
+    foreign = tagged_target(scratch / "other-compiler")
+    source = Path(unit(foreign, "debug", "other", "c" * 16, now - 10, now - 10, compiler=2)) / "fingerprint"
+    for what in ("linked folder", "linked JSON", "non-object JSON", "invalid compiler"):
+        target = tagged_target(scratch / what)
+        live = Path(unit(target, "release", "recent", "a" * 16, old, now - 3600))
+        idle = Path(unit(target, "release", "unused", "b" * 16, old, old))
+        fp = target / "debug/build/other" / ("d" * 16) / "fingerprint"
+        fp.parent.mkdir(parents=True)
+        if what == "linked folder":
+            fp.symlink_to(source, target_is_directory=True)
+        else:
+            fp.mkdir()
+            metadata = fp / "lib-other.json"
+            if what == "linked JSON":
+                metadata.symlink_to(source / metadata.name)
+            else:
+                metadata.write_text("null" if what == "non-object JSON" else '{"rustc": {}}')
+        run(target)
+        check(f"{what} cannot retire a recent unit or block an idle one", live.is_dir() and not idle.exists())
+
+
+def invalid_limits(target, check):
+    for option in ("--days=-1", "--wait=nan", "--wait=inf"):
+        trial = subprocess.run([sys.executable, SWEEP, "--dry-run", option, target],
+                               capture_output=True, timeout=10)
+        check(f"reject {option} before selecting units", trial.returncode == 2)
+
+
 def moved_during_wait(scratch, now, check):
     repo = scratch / "waiting"
     script = repo / "tools/dev/sweep"
@@ -165,6 +195,8 @@ def main():
         run(target)
         check("both layouts release the hash once it is idle", not any(os.path.exists(p) for p in (live, legacy, output)))
         check("once the build's over, its unused unit goes", not os.path.isdir(under_build))
+        invalid_limits(target, check)
+        compiler_evidence(Path(scratch), now, check)
         target_boundaries(Path(scratch), now, check)
         moved_during_wait(Path(scratch), now, check)
     finally:

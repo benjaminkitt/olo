@@ -95,32 +95,71 @@ pub(super) fn browser_folder(ctrl: &ControlClient, creator: &str) -> bool {
     creator == "com.superlogical.fs" && ctrl.api_revision() >= 61 && crate::alternate::profile().is_some() && ctrl.supports("session.describe_block") && ctrl.supports("block.method")
 }
 
+// A real name ending in " (deleted)" and an unlinked directory can
+// produce the same procfs text. Only compare inodes on the local host.
+fn local_creation_folders(process: TerminalProcessSnapshot) -> Vec<String> {
+    use std::os::unix::fs::MetadataExt;
+    let mut folders = Vec::new();
+    for info in process.foreground.iter().chain(&process.child) {
+        let Some(dir) = info.cwd.as_deref() else { continue };
+        if !dir.starts_with('/') || dir.contains('\0') || folders.iter().any(|d| d == dir) {
+            continue;
+        }
+        if dir.ends_with(" (deleted)") {
+            let link = format!("/proc/{}/cwd", info.pid);
+            if std::fs::read_link(&link).as_deref().ok() != Some(Path::new(dir)) {
+                continue;
+            }
+            let Ok(cwd) = std::fs::metadata(&link) else { continue };
+            if cwd.nlink() == 0 || !std::fs::metadata(dir).is_ok_and(|named| named.dev() == cwd.dev() && named.ino() == cwd.ino()) {
+                continue;
+            }
+        }
+        folders.push(dir.to_owned());
+    }
+    folders
+}
+
 impl RexHubInner {
-    /// New Tab and Split already ask the host for the process directory.
-    /// After conflicting reports, keep that newer answer for the next tab
-    /// if the original program exits before we can ask again.
-    pub(super) async fn creation_folders(&self, host: &str, ctrl: &ControlClient, sid: &str, bid: &str) -> Vec<String> {
+    /// A missing reply allows a cached folder. An empty list after an
+    /// unlink means the server must choose its default folder.
+    pub(super) async fn creation_folders(&self, host: &str, ctrl: &ControlClient, sid: &str, bid: &str) -> Option<Vec<String>> {
         let key = BlockKey { host_key: host.into(), session_id: sid.into(), block_id: bid.into() };
-        let pending = {
+        let (local, pending) = {
             let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            state.blocks.get(&key).and_then(|pane| {
+            let local = state.hosts.get(host).is_some_and(|h| h.is_local && h.control.as_ref().is_some_and(|c| c.same_connection(ctrl)));
+            let pending = state.blocks.get(&key).map(|pane| {
                 let block = pane.lock().unwrap_or_else(|e| e.into_inner());
-                matches!(block.metadata.folder_evidence, FolderEvidence::Conflicting | FolderEvidence::Rechecked(_)).then(|| (pane.clone(), block.frame.owner, block.metadata.pwd_seq))
-            })
+                (pane.clone(), block.frame.owner, block.metadata.pwd_seq)
+            });
+            (local, pending)
         };
-        let Ok(reply) = ctrl.terminal_process(sid, bid).await else { return Vec::new() };
+        let reply = ctrl.terminal_process(sid, bid).await.ok()?;
+        let process = &reply.payload;
+        let marked = process.foreground.iter().chain(&process.child).any(|p| p.cwd.as_deref().is_some_and(|d| d.ends_with(" (deleted)")));
+        let mut folders = if local && marked {
+            let snapshot = process.clone();
+            tokio::task::spawn_blocking(move || local_creation_folders(snapshot)).await.unwrap_or_default()
+        } else {
+            cwds_from_process(Some(process))
+        };
         if let Some((pane, owner, seq)) = pending
-            && let Some(dir) = process_cwd(&reply.payload)
             && !ctrl.is_closed()
             && self.attach_still_wanted(ctrl, &key, &pane)
         {
             let mut block = pane.lock().unwrap_or_else(|e| e.into_inner());
             if block.shell_provider() && !block.has_ended() && block.frame.owner == owner && block.metadata.pwd_seq == seq && reply.seq >= seq.max(block.process_seq) {
-                block.metadata.pwd_seq = reply.seq;
-                block.metadata.folder_evidence = FolderEvidence::Rechecked(dir.into());
+                if marked && folders.is_empty() {
+                    folders.extend(block.logical_folder(process).map(str::to_owned));
+                } else if matches!(block.metadata.folder_evidence, FolderEvidence::Conflicting | FolderEvidence::Rechecked(_))
+                    && let Some(dir) = process_cwd(process)
+                {
+                    block.metadata.pwd_seq = reply.seq;
+                    block.metadata.folder_evidence = FolderEvidence::Rechecked(dir.into());
+                }
             }
         }
-        cwds_from_process(Some(&reply.payload))
+        (marked || !folders.is_empty()).then_some(folders)
     }
 
     /// A file browser may present a terminal grid while the shell's
@@ -303,7 +342,12 @@ impl BlockRuntime {
                 self.metadata.folder_evidence = FolderEvidence::ReportOnly;
             } else if self.process.as_ref().and_then(process_cwd) == Some(self.folder_label()) {
                 self.metadata.folder_evidence = FolderEvidence::Matched;
-            } else if !same && !matches!(self.metadata.folder_evidence, FolderEvidence::ReportOnly) {
+            } else if (!same && !matches!(self.metadata.folder_evidence, FolderEvidence::ReportOnly))
+                || self.process.as_ref().is_some_and(|p| {
+                    let dir = p.foreground.as_ref().or(p.child.as_ref()).and_then(|info| info.cwd.as_deref());
+                    dir.is_some_and(|d| d.ends_with(" (deleted)")) && self.logical_folder(p).is_none()
+                })
+            {
                 // A report that contradicts a previously confirmed location
                 // must not become the launch path when child_exited clears
                 // the process. This applies to plain paths and URIs alike.
@@ -342,9 +386,35 @@ impl BlockRuntime {
         self.recompute_activity();
     }
 
+    // An external shell can keep a logical working folder after its
+    // launch directory disappears. Preserve only its own existing plain
+    // fallback. Never follow a replacement at the unlinked path.
+    fn logical_folder(&self, process: &TerminalProcessSnapshot) -> Option<&str> {
+        let owner = self.metadata.pwd_owner.as_ref()?;
+        let shell = process.child.as_ref()?;
+        let active = process.foreground.as_ref()?;
+        let gone = active.cwd.as_deref()?.strip_suffix(" (deleted)")?;
+        (self.shell_provider()
+            && matches!(self.metadata.folder_evidence, FolderEvidence::ReportOnly)
+            && owner.pid != 0
+            && owner.pid == shell.pid
+            && owner.name == shell.name
+            && active.pid == shell.pid
+            && active.user_id == shell.user_id
+            && active.name == shell.name
+            && self.pwd.starts_with('/')
+            && Path::new(&self.pwd) != Path::new(gone)
+            && is_usable_cwd(&self.pwd)
+            && !self.pwd.contains('\0'))
+        .then_some(self.pwd.as_str())
+    }
+
     pub(super) fn process_folder(&mut self, seq: u64, cwd: String) {
         if seq > self.metadata.pwd_seq || self.pwd.is_empty() && seq == self.metadata.pwd_seq {
             self.metadata.pwd_seq = seq;
+            if cwd.ends_with(" (deleted)") && self.process.as_ref().and_then(|p| self.logical_folder(p)).is_some() {
+                return;
+            }
             self.metadata.pwd_owner = None;
             self.pwd = cwd;
             self.metadata.folder_label = None;

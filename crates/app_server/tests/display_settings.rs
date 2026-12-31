@@ -44,8 +44,8 @@ fn a_displays_scale_reaches_every_copy_of_the_settings() {
     let mut told = server.ipc().into_events_of(&[EventKind::Settings]).expect("settings events");
 
     // (Headless screens start at 2×.)
-    server.ask(Request::ConfigureOutput { name: "HEADLESS-1".into(), config: OutputConfig { scale: Some(1.5), ..Default::default() } });
-    server.ask(Request::ConfigureOutput { name: "HEADLESS-1".into(), config: OutputConfig { sdr_nits: Some(300.0), ..Default::default() } });
+    server.ask(Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-1".into(), config: OutputConfig { scale: Some(1.5), ..Default::default() } });
+    server.ask(Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-1".into(), config: OutputConfig { sdr_nits: Some(300.0), ..Default::default() } });
     // Another client's change, from a copy it has just read: what it tells
     // marks the end of what the two changes before it told.
     let mut marker = settings(&server);
@@ -80,7 +80,7 @@ fn a_displays_scale_reaches_every_copy_of_the_settings() {
 fn only_the_current_viewer_size_joins_the_headless_modes() {
     use olo_protocol::{ClientError, ImageFormat, Mode};
 
-    let change = |mode: Mode| Request::ConfigureOutput { name: "HEADLESS-2".into(), config: OutputConfig { mode: Some(mode), ..Default::default() } };
+    let change = |mode: Mode| Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-2".into(), config: OutputConfig { mode: Some(mode), ..Default::default() } };
     let screen = |server: &Server, name: &str| {
         let Reply::Outputs { outputs } = server.request(&Request::Outputs) else { panic!("no outputs") };
         outputs.into_iter().find(|o| o.name == name).expect("a display")
@@ -132,7 +132,7 @@ fn only_the_current_viewer_size_joins_the_headless_modes() {
 
 fn resize(width: i32, height: i32, refresh: i32) -> Request {
     let mode = Some(Mode { width, height, refresh });
-    Request::ConfigureOutput { name: "HEADLESS-1".into(), config: OutputConfig { mode, ..Default::default() } }
+    Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-1".into(), config: OutputConfig { mode, ..Default::default() } }
 }
 
 fn screen(server: &Server) -> OutputInfo {
@@ -267,7 +267,7 @@ fn a_mirror_draws_its_source_after_changing_size() {
     let server = Server::with_screens("1280x800,1600x900", &[("OLO_HEADLESS_RESIZE", "1")]);
     let source = picture(&server);
     let mode = Some(Mode { width: 1280, height: 800, refresh: 60_000 });
-    server.ask(Request::ConfigureOutput { name: "HEADLESS-2".into(), config: OutputConfig { mode, mirror: Some("HEADLESS-1".into()), ..Default::default() } });
+    server.ask(Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-2".into(), config: OutputConfig { mode, mirror: Some("HEADLESS-1".into()), ..Default::default() } });
     assert!(server.display_picture("HEADLESS-2") == source, "the mirror and its source differ");
 }
 
@@ -281,12 +281,12 @@ fn a_mirror_encodes_the_scene_in_its_own_colours() {
     };
     let check = |hdr| {
         let config = OutputConfig { hdr: Some(hdr), mirror: Some(String::new()), ..Default::default() };
-        server.ask(Request::ConfigureOutput { name: "HEADLESS-2".into(), config });
-        server.ask(Request::ConfigureOutput { name: "HEADLESS-1".into(), config: OutputConfig { hdr: Some(!hdr), ..Default::default() } });
+        server.ask(Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-2".into(), config });
+        server.ask(Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-1".into(), config: OutputConfig { hdr: Some(!hdr), ..Default::default() } });
         let expected = signal("HEADLESS-2");
         assert_ne!(expected, signal("HEADLESS-1"));
         let config = OutputConfig { mirror: Some("HEADLESS-1".into()), ..Default::default() };
-        server.ask(Request::ConfigureOutput { name: "HEADLESS-2".into(), config });
+        server.ask(Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-2".into(), config });
         (expected, signal("HEADLESS-2"))
     };
     let [(hdr, mirrored_hdr), (sdr, mirrored_sdr)] = [check(true), check(false)];
@@ -297,12 +297,12 @@ fn a_mirror_encodes_the_scene_in_its_own_colours() {
 #[ignore = "live: memory for a headless SDR mirror of an HDR source"]
 fn an_sdr_mirror_needs_no_float_buffer() {
     let server = Server::with_screens("1280x800,3072x2048", &[("OLO_HEADLESS_COLOR", "p3-hdr"), ("MALLOC_ARENA_MAX", "1"), ("MALLOC_MMAP_THRESHOLD_", "131072")]);
-    server.ask(Request::ConfigureOutput { name: "HEADLESS-1".into(), config: OutputConfig { hdr: Some(true), ..Default::default() } });
+    server.ask(Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-1".into(), config: OutputConfig { hdr: Some(true), ..Default::default() } });
     picture(&server);
     let expected = server.display_picture("HEADLESS-2");
     let before = server.address_space("VmSize");
     let config = OutputConfig { mirror: Some("HEADLESS-1".into()), ..Default::default() };
-    server.ask(Request::ConfigureOutput { name: "HEADLESS-2".into(), config });
+    server.ask(Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-2".into(), config });
     let actual = server.display_picture("HEADLESS-2");
     // The mirror's float texture alone would take 48 MiB.
     let grown = server.address_space("VmSize").saturating_sub(before) >> 20;
@@ -317,7 +317,7 @@ fn only_the_source_runs_its_repaint_hooks() {
     server.ask(resize(1280, 800, 60_000));
     let mode = Some(Mode { width: 1280, height: 800, refresh: 120_000 });
     let config = OutputConfig { mode, mirror: Some("HEADLESS-1".into()), ..Default::default() };
-    server.ask(Request::ConfigureOutput { name: "HEADLESS-2".into(), config });
+    server.ask(Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-2".into(), config });
     let watch = Request::Timings { quiet: true };
     server.request(&watch);
     picture(&server);
@@ -335,7 +335,7 @@ fn only_the_source_runs_its_repaint_hooks() {
 #[ignore = "live: simulated HDR and headless memory limits"]
 fn hdr_recovers_when_there_is_room_for_the_blending_buffer_again() {
     let server = Server::start_with(&[("OLO_HEADLESS_RESIZE", "1"), ("OLO_HEADLESS_COLOR", "p3-hdr"), ("MALLOC_ARENA_MAX", "1")]);
-    server.ask(Request::ConfigureOutput { name: "HEADLESS-1".into(), config: OutputConfig { hdr: Some(true), ..Default::default() } });
+    server.ask(Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-1".into(), config: OutputConfig { hdr: Some(true), ..Default::default() } });
     assert_eq!(screen(&server).hdr, Some(true));
     // Count a frame attempt without reading the picture under the limit.
     let frame = || {

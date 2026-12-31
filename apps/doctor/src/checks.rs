@@ -20,6 +20,7 @@ use olo_kit::{en, words};
 use olo_system::process::Id;
 use serde::{Deserialize, Serialize};
 
+use crate::driver::{Adapter, Target};
 use crate::fix::{Step, UnitAction, UnitState};
 
 /// Olo's udev rules, as the repository has them (installed by
@@ -476,8 +477,8 @@ pub struct Roots {
     /// adapter, or BlueZ not answering).
     pub bluetooth_class: Option<u32>,
     /// Bluetooth controllers that don't answer (BlueZ's adapter powered
-    /// and its power off, or the other way round), by name ("hci0").
-    pub bluetooth_stuck: Vec<String>,
+    /// and its power off, or the other way round), as seen at that check.
+    pub bluetooth_stuck: Vec<Target>,
     /// The system's packages: which of these names
     /// there are, newest, and whether installed. None if the list is unavailable.
     pub packages: Box<dyn Fn(&[&str]) -> Option<Vec<(String, bool)>> + Send + Sync>,
@@ -606,7 +607,8 @@ impl Roots {
         let iphone = phones.clone().any(|d| d.modalias.as_deref().is_some_and(|m| m.to_ascii_lowercase().starts_with("bluetooth:v004c")));
         let phone_connected = phones.any(|d| d.connected);
         let bluetooth_class = bluetooth.adapter.as_ref().map(|a| a.class);
-        let bluetooth_stuck = bluetooth.adapter.filter(|a| a.not_answering()).map(|a| a.path.rsplit('/').next().unwrap_or_default().to_owned()).into_iter().collect();
+        let bluetooth_stuck =
+            bluetooth.adapter.filter(|a| a.not_answering()).and_then(|a| Target::observe(Path::new("/sys"), Adapter::Bluetooth(a.path.rsplit('/').next()?.to_owned())).ok()).into_iter().collect();
         Roots {
             fs: PathBuf::from("/"),
             bin,
@@ -836,7 +838,7 @@ fn read(path: &Path) -> Option<String> {
 struct UsbInput {
     /// The bus path ("3-1.3").
     port: String,
-    dir: PathBuf,
+    awake: Step,
     manufacturer: String,
     product: String,
     /// What the kernel made of it ("Logitech G309").
@@ -863,14 +865,16 @@ fn usb_inputs(fs: &Path) -> Vec<UsbInput> {
         if inputs.is_empty() {
             continue;
         }
+        let path = PathBuf::from("/sys/bus/usb/devices").join(port).join("power/control");
+        let Ok(power) = crate::port::Power::read(fs, &path) else { continue };
         let dir = devices.join(port);
         let entry = by_port.entry(port.to_owned()).or_insert_with(|| UsbInput {
             port: port.to_owned(),
             manufacturer: read(&dir.join("manufacturer")).unwrap_or_default(),
             product: read(&dir.join("product")).unwrap_or_default(),
             inputs: Vec::new(),
-            control: read(&dir.join("power/control")).unwrap_or_default(),
-            dir,
+            control: power.setting().to_owned(),
+            awake: power.step(path, "on"),
         });
         for n in inputs {
             if !entry.inputs.contains(&n) {
@@ -2120,7 +2124,7 @@ fn input_rule(roots: &Roots, r: &mut Report) -> bool {
     // what comes later).
     for d in usb_inputs(&roots.fs) {
         if d.control != "on" {
-            steps.push(Step::WriteSysfs { path: PathBuf::from("/sys/bus/usb/devices").join(&d.port).join("power/control"), value: "on".into() });
+            steps.push(d.awake.clone());
         }
     }
     let title = if installed.is_some() || old { en!("Olo's input rule is out of date") } else { en!("Olo's input rule isn't installed") };
@@ -2159,8 +2163,7 @@ fn autosuspend(roots: &Roots, rule_current: bool, r: &mut Report) {
         // (The rule is what keeps it so from its next plugging in and
         // the computer's next start; the value is for now.)
         let mut steps = if rule_current { Vec::new() } else { input_rule_steps(roots) };
-        steps.push(Step::WriteSysfs { path: PathBuf::from("/sys/bus/usb/devices").join(&d.port).join("power/control"), value: "on".into() });
-        let _ = &d.dir;
+        steps.push(d.awake.clone());
         let id = format!("autosuspend:{}", d.port);
         let change = if rule_current { en!("The fix keeps it on.") } else { en!("The fix keeps it on and installs Olo's input rule so it stays on.") };
         let detail = r.describe(&id, List(Join::Sentences, vec![
@@ -2276,10 +2279,10 @@ fn bluetooth(roots: &Roots, pcis: &[Pci], r: &mut Report) {
         };
         Phrase(text, vec![])
     };
-    for hci in &roots.bluetooth_stuck {
-        let base = roots.fs.join("sys/class/bluetooth").join(hci).join("device");
-        let (Ok(device), Ok(driver)) = (std::fs::canonicalize(&base), std::fs::canonicalize(base.join("driver"))) else { continue };
-        let name = driver.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    let sys = roots.fs.join("sys");
+    for target in &roots.bluetooth_stuck {
+        let Adapter::Bluetooth(hci) = target.adapter() else { continue };
+        let name = target.driver().to_owned();
         let id = format!("bluetooth-stuck-{hci}");
         let detail = r.describe(&id, List(Join::Sentences, vec![
             Phrase(en!("Its controller ({}, {}) fails everything it's asked, so nothing connects: AirPods and other devices stay at Connecting…. Turning Bluetooth off and on doesn't reach it; starting its hardware again does (its driver lets go of it and takes it up again, the device reset where it can be)."), vec![Data(hci.clone()), Data(name)]),
@@ -2290,22 +2293,17 @@ fn bluetooth(roots: &Roots, pcis: &[Pci], r: &mut Report) {
             severity: Severity::Problem,
             title: en!("Bluetooth's hardware isn't answering").into(),
             detail,
-            fix: Some(Fix { label: en!("Restart Bluetooth").into(), root: true, steps: vec![Step::RestartBluetooth { device, driver }] }),
+            fix: Some(Fix { label: en!("Restart Bluetooth").into(), root: true, steps: vec![Step::RestartBluetooth { target: target.clone() }] }),
         });
     }
     for pci in pcis.iter().filter(|p| p.bluetooth() && p.driver.is_none()) {
-        let driver_name = match pci.vendor {
-            0x8086 => Some("btintel_pcie"),
-            _ => None,
-        };
-        let driver = driver_name.map(|n| roots.fs.join("sys/bus/pci/drivers").join(n)).filter(|d| d.is_dir()).and_then(|d| std::fs::canonicalize(d).ok());
-        let device = std::fs::canonicalize(&pci.dir).ok();
+        let target = Target::observe(&sys, Adapter::UnboundPci(pci.address.clone()));
         let id = format!("bluetooth-unbound-{}", pci.address);
-        let (fix, what) = match (device, driver, driver_name) {
-            (Some(device), Some(driver), Some(name)) => (
-                Some(Fix { label: en!("Restart Bluetooth").into(), root: true, steps: vec![Step::RestartBluetooth { device, driver }] }),
+        let (fix, what) = match target {
+            Ok(target) => (
+                Some(Fix { label: en!("Restart Bluetooth").into(), root: true, steps: vec![Step::RestartBluetooth { target: target.clone() }] }),
                 r.describe(&id, List(Join::Sentences, vec![
-                    Phrase(en!("Its controller ({}, {}) isn't attached to its driver, so Bluetooth is unavailable, commonly after a hardware reset couldn't allocate contiguous memory. Starting it again compacts memory if needed and attaches its driver."), vec![Data(pci.address.clone()), Data(name.into())]),
+                    Phrase(en!("Its controller ({}, {}) isn't attached to its driver, so Bluetooth is unavailable, commonly after a hardware reset couldn't allocate contiguous memory. Starting it again compacts memory if needed and attaches its driver."), vec![Data(pci.address.clone()), Data(target.driver().into())]),
                     recovery(healer(), true),
                 ])),
             ),
@@ -6307,10 +6305,17 @@ fn thunderbolt(roots: &Roots, r: &mut Report) {
         if name.starts_with("domain") || name.ends_with("-0") || name.contains(':') || !d.join("authorized").exists() {
             continue;
         }
-        let what = [read(&d.join("vendor_name")), read(&d.join("device_name"))].into_iter().flatten().map(|s| s.trim().to_owned()).collect::<Vec<_>>().join(" ");
-        match read(&d.join("authorized")).as_deref().map(str::trim) {
-            Some("0") => waiting.push((name, if what.is_empty() { Phrase(en!("A Thunderbolt device"), vec![]) } else { Data(what) })),
-            _ => allowed += 1,
+        match read(&d.join("authorized")).as_deref() {
+            Some("0") => {
+                let Ok(step) = crate::port::waiting(&roots.fs, name.clone()) else { return };
+                let what = [read(&d.join("vendor_name")), read(&d.join("device_name"))].into_iter().flatten().collect::<Vec<_>>().join(" ");
+                if !crate::port::ready(&roots.fs, &step) {
+                    return;
+                }
+                waiting.push((name, if what.is_empty() { Phrase(en!("A Thunderbolt device"), vec![]) } else { Data(what) }, step));
+            }
+            Some("1" | "2") => allowed += 1,
+            _ => return,
         }
     }
     if waiting.is_empty() {
@@ -6321,13 +6326,13 @@ fn thunderbolt(roots: &Roots, r: &mut Report) {
         }
         return;
     }
-    let names = List(Join::Names, waiting.iter().map(|(_, w)| w.clone()).collect());
+    let names = List(Join::Names, waiting.iter().map(|(_, w, _)| w.clone()).collect());
     let title = r.describe_title(Phrase(en!("{} is plugged in but not allowed"), vec![names]));
     // (Remembered, so it's let in whenever it comes: allowed by the
     // kernel's `authorized` alone it waited again at its next plugging
     // in and at every start.)
-    let steps = waiting.iter().map(|(n, _)| Step::AllowThunderbolt { device: n.clone(), uid: read(&dir.join(n).join("unique_id")).map(|u| u.trim().to_owned()).unwrap_or_default() }).collect();
-    let id = format!("thunderbolt:{}", waiting.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(","));
+    let id = format!("thunderbolt:{}", waiting.iter().map(|(n, _, _)| n.as_str()).collect::<Vec<_>>().join(","));
+    let steps = waiting.into_iter().map(|(_, _, step)| step).collect();
     r.keep_detail(&id, Phrase(en!("Thunderbolt docks, displays and drives need your permission to work. Allow only devices you recognize. Olo remembers your choice and allows them automatically the next time you connect them."), vec![]));
     r.findings.push(Finding {
         id,
@@ -6376,16 +6381,14 @@ fn thunderbolt_usb2(roots: &Roots, pcis: &[Pci], r: &mut Report) {
         // cannot be written or restored, even if the PCI scan saw it.
         let hubs = hubs.into_iter().map(|hub| PathBuf::from(hub).join("power/control"));
         for relative in std::iter::once(PathBuf::from("power/control")).chain(hubs) {
-            match read(&controller.dir.join(&relative)).as_deref() {
-                Some("on") => {}
-                Some("auto") => awake = false,
-                _ => return,
-            }
-            controls.push(sys.join(relative));
+            let path = sys.join(relative);
+            let Ok(power) = crate::port::Power::read(&roots.fs, &path) else { return };
+            awake &= power.setting() == "on";
+            controls.push((path, power));
         }
     }
     let rule = std::fs::read_to_string(roots.fs.join(THUNDERBOLT_USB_RULE_PATH)).ok().as_deref() == Some(THUNDERBOLT_USB_RULE);
-    let power = |value: &str| controls.iter().map(|path| Step::WriteSysfs { path: path.clone(), value: value.into() }).collect::<Vec<_>>();
+    let power = |value: &str| controls.iter().map(|(path, power)| power.step(path.clone(), value)).collect::<Vec<_>>();
     if rule && awake {
         let title = en!("The Thunderbolt 5 ports' USB is kept awake");
         r.keep_detail(title, Phrase(en!("The rule 75-olo-thunderbolt-usb.rules applies at every start. Reconnect your USB 2 device to the Thunderbolt 5 port. If it works now, the sleeping controller may have missed the connection."), vec![]));
@@ -7065,14 +7068,17 @@ mod tests {
         std::fs::create_dir_all(fs.join("sys/class/bluetooth/hci0")).unwrap();
         std::os::unix::fs::symlink(&device, fs.join("sys/class/bluetooth/hci0/device")).unwrap();
         assert!(scan(&roots).findings.iter().all(|f| !f.id.starts_with("bluetooth-stuck")));
-        roots.bluetooth_stuck = vec!["hci0".into()];
+        roots.bluetooth_stuck = vec![Target::observe(&fs.join("sys"), Adapter::Bluetooth("hci0".into())).unwrap()];
         let r = scan(&roots);
         let f = r.findings.iter().find(|f| f.id == "bluetooth-stuck-hci0").expect("found");
         assert_eq!(f.title, "Bluetooth's hardware isn't answering");
         assert!(f.detail.contains("btintel_pcie"), "{}", f.detail);
         let fix = f.fix.as_ref().unwrap();
         assert!(fix.root);
-        assert_eq!(fix.steps, [Step::RestartBluetooth { device: device.canonicalize().unwrap(), driver: driver.canonicalize().unwrap() }]);
+        let [Step::RestartBluetooth { target }] = &fix.steps[..] else { panic!("expected a controller reset") };
+        assert_eq!(target.device(), device.canonicalize().unwrap());
+        assert_eq!(target.driver(), "btintel_pcie");
+        assert!(target.was_bound());
         // (Bluetooth here: the healer is for it too, Wi-Fi chip or not.)
         assert!(r.findings.iter().any(|f| f.id == "wifi-heal") || r.fine.iter().any(|f| f.title.starts_with("Olo's healer watches")), "{:?}", r.findings.iter().map(|f| &f.title).collect::<Vec<_>>());
     }
@@ -7099,7 +7105,10 @@ mod tests {
         assert_eq!(f.title, "Bluetooth's hardware has no driver");
         let fix = f.fix.as_ref().unwrap();
         assert!(fix.root);
-        assert_eq!(fix.steps, [Step::RestartBluetooth { device: device.canonicalize().unwrap(), driver: driver.canonicalize().unwrap() }]);
+        let [Step::RestartBluetooth { target }] = &fix.steps[..] else { panic!("expected a controller reset") };
+        assert_eq!(target.device(), device.canonicalize().unwrap());
+        assert_eq!(target.driver(), "btintel_pcie");
+        assert!(!target.was_bound());
         assert!(r.findings.iter().any(|f| f.id == "wifi-heal") || r.fine.iter().any(|f| f.title.starts_with("Olo's healer watches")));
 
         // Once bound, no longer flagged.
@@ -9192,7 +9201,7 @@ mod tests {
             fix.steps
                 .iter()
                 .filter_map(|step| match step {
-                    Step::WriteSysfs { path, value: v } if v == value => Some(path.clone()),
+                    Step::UsbPower { path, value: v, .. } if v == value => Some(path.clone()),
                     _ => None,
                 })
                 .collect::<Vec<_>>()
@@ -9263,7 +9272,7 @@ mod tests {
             .steps
             .iter()
             .map(|s| match s {
-                Step::WriteSysfs { path, value } => format!("{}={value}", path.display()),
+                Step::UsbPower { path, value, .. } => format!("{}={value}", path.display()),
                 other => format!("{other:?}"),
             })
             .collect();
@@ -9285,7 +9294,7 @@ mod tests {
         w(&format!("{dev}/usb6/power/control"), "on\n");
         let r = scan(&roots);
         let f = r.find("usb2:thunderbolt5:0000:a9:00.0").expect("the USB 2 root hub can still sleep");
-        assert!(f.fix.as_ref().unwrap().steps.iter().any(|s| matches!(s, Step::WriteSysfs { path, value } if path.ends_with("usb5/power/control") && value == "on")));
+        assert!(f.fix.as_ref().unwrap().steps.iter().any(|s| matches!(s, Step::UsbPower { path, value, .. } if path.ends_with("usb5/power/control") && value == "on")));
         assert!(!r.fine.iter().any(|f| f.title == "The Thunderbolt 5 ports' USB is kept awake"));
         w(&format!("{dev}/usb5/power/control"), "on\n");
         let r = scan(&roots);
@@ -9293,7 +9302,7 @@ mod tests {
         assert!(r.fine.iter().any(|f| f.title == "The Thunderbolt 5 ports' USB is kept awake"));
         let back = r.undo.iter().find(|u| u.id == "usb2:thunderbolt5:0000:a9:00.0:undo").expect("a way back");
         assert!(matches!(&back.fix.steps[0], Step::RemoveFile { path } if path == Path::new("/etc/udev/rules.d/75-olo-thunderbolt-usb.rules")));
-        assert!(matches!(&back.fix.steps[1], Step::WriteSysfs { value, .. } if value == "auto"));
+        assert!(matches!(&back.fix.steps[1], Step::UsbPower { value, .. } if value == "auto"));
     }
 
     /// What's ignored is out of the counts and what's checked, still found
@@ -9869,7 +9878,7 @@ WantedBy=multi-user.target
         assert_eq!(mouse.title, "Logitech G309 (Logitech USB Receiver) may be put to sleep");
         let steps = &mouse.fix.as_ref().unwrap().steps;
         assert!(matches!(&steps[0], Step::WriteFile { path, content, .. } if path == Path::new("/etc/udev/rules.d/95-olo-input.rules") && content == INPUT_RULE));
-        assert_eq!(steps[1], Step::WriteSysfs { path: "/sys/bus/usb/devices/3-1.3/power/control".into(), value: "on".into() });
+        assert!(matches!(&steps[1], Step::UsbPower { path, value, .. } if path == Path::new("/sys/bus/usb/devices/3-1.3/power/control") && value == "on"));
         // The display is a HID device without input nodes: not a finding
         // of its own, but the display rule applies to it.
         let displays = r.find("rule:displays").unwrap();
@@ -10568,7 +10577,7 @@ WantedBy=multi-user.target
         let fix = f.fix.as_ref().unwrap();
         assert!(fix.root);
         // (Remembered by boltd, by its unique id: let in from now on.)
-        assert_eq!(fix.steps, vec![Step::AllowThunderbolt { device: "0-1".into(), uid: "c4010000-0080-7e18-23c0-5a0c2c111122".into() }]);
+        assert!(matches!(&fix.steps[..], [Step::AllowThunderbolt { device, uid, .. }] if device == "0-1" && uid == "c4010000-0080-7e18-23c0-5a0c2c111122"));
         // Allowed: fine.
         w(&format!("{tb}/0-1/authorized"), "1\n");
         let mut r = Report::default();

@@ -13697,6 +13697,144 @@ Uncertain
 Undo restores only ARP settings that still match Doctor’s changes.
 “पूर्ववत करें” सिर्फ़ वही ARP सेटिंग बहाल करता है जो Doctor के बदलाव के बाद नहीं बदली हैं।
 
+Undo restores {}.
+“पूर्ववत करें” चुनने पर {} बहाल हो जाएगा।
+
+Undo removes {}.
+“पूर्ववत करें” चुनने पर {} हट जाएगा।
+
+Undo installs {}.
+“पूर्ववत करें” चुनने पर {} इंस्टॉल हो जाएगा।
+
+Undo creates the folder {}.
+“पूर्ववत करें” चुनने पर {} फ़ोल्डर बन जाएगा।
+
+Undo removes {} if the folder is empty.
+“पूर्ववत करें” से {} फ़ोल्डर तभी हटेगा जब वह खाली हो।
+
+Undo sets {} to {}.
+“पूर्ववत करें” चुनने पर {} का मान {} हो जाएगा।
+
+Undo starts {}.
+“पूर्ववत करें” चुनने पर {} शुरू हो जाएगा।
+
+Undo stops {}.
+“पूर्ववत करें” चुनने पर {} रुक जाएगा।
+
+Undo enables {}.
+“पूर्ववत करें” चुनने पर {} चालू हो जाएगा।
+
+Undo disables {}.
+“पूर्ववत करें” चुनने पर {} बंद हो जाएगा।
+
+Undo restarts {}.
+“पूर्ववत करें” चुनने पर {} रीस्टार्ट हो जाएगा।
+
+Undo reloads the systemd settings for {}.
+“पूर्ववत करें” चुनने पर {} की systemd सेटिंग फिर से लोड होंगी।
+
+Undo makes {} the default boot target.
+“पूर्ववत करें” चुनने पर {} डिफ़ॉल्ट बूट लक्ष्य बन जाएगा।
+
+Undo reloads the NetworkManager settings.
+“पूर्ववत करें” चुनने पर NetworkManager की सेटिंग फिर से लोड होंगी।
+
+Undo reloads the session bus settings.
+“पूर्ववत करें” चुनने पर सत्र बस की सेटिंग फिर से लोड होंगी।
+
+Undo restores {} for this session.
+“पूर्ववत करें” चुनने पर इस सत्र के लिए {} बहाल हो जाएगा।
+
+Undo disables copy-on-write for {}.
+“पूर्ववत करें” चुनने पर {} के लिए कॉपी-ऑन-राइट बंद हो जाएगा।
+
+Undo restores copy-on-write for {}.
+“पूर्ववत करें” चुनने पर {} के लिए कॉपी-ऑन-राइट फिर से चालू हो जाएगा।
+
+Undo adds {} to the kernel command line.
+“पूर्ववत करें” चुनने पर कर्नेल की कमांड लाइन में {} जुड़ जाएगा।
+
+Undo removes {} from the kernel command line.
+“पूर्ववत करें” चुनने पर कर्नेल की कमांड लाइन से {} हट जाएगा।
+
+Undo sets the login shell for {} to {}.
+“पूर्ववत करें” चुनने पर {} का लॉगिन शेल {} हो जाएगा।
+
+Undo rebuilds the startup images.
+“पूर्ववत करें” चुनने पर बूट इमेज फिर से बनेंगी।
+
+Undo moves running programs off CPUs {}.
+“पूर्ववत करें” चुनने पर CPU {} पर चल रहे प्रोग्राम दूसरे CPU पर चले जाएँगे।
+
+Undo lets programs use CPUs {} again.
+“पूर्ववत करें” चुनने पर प्रोग्राम फिर से CPU {} का इस्तेमाल कर सकेंगे।
+
+Undo sets the system crypto policy to {}.
+“पूर्ववत करें” चुनने पर सिस्टम की क्रिप्टो नीति {} हो जाएगी।
+
+Undo restores the OpenSSH server settings.
+“पूर्ववत करें” चुनने पर OpenSSH सर्वर की सेटिंग बहाल हो जाएँगी।
+
+Undo restores the OpenSSH client settings.
+“पूर्ववत करें” चुनने पर OpenSSH क्लाइंट की सेटिंग बहाल हो जाएँगी।
+
+Undo lets the window server for account {} set priorities at the next sign-in.
+“पूर्ववत करें” चुनने पर अगले लॉगिन से खाता {} का विंडो सर्वर प्राथमिकता तय कर सकेगा।
+
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+“पूर्ववत करें” चुनने पर अगले लॉगिन से खाता {} के विंडो सर्वर को प्राथमिकता तय करने की अनुमति नहीं रहेगी।
+
+Doctor couldn’t save the previous contents of {}.
+Doctor {} की पिछली सामग्री सहेज नहीं सका।
+
+Doctor couldn’t save all the previous contents of {}.
+Doctor {} की पूरी पिछली सामग्री सहेज नहीं सका।
+
+Doctor couldn’t read the previous value of {}.
+Doctor {} का पिछला मान पढ़ नहीं सका।
+
+Doctor couldn’t tell whether {} used copy-on-write.
+Doctor पता नहीं लगा सका कि {} के लिए कॉपी-ऑन-राइट चालू था या नहीं।
+
+The previous boot target is unknown.
+पिछला बूट लक्ष्य पता नहीं है।
+
+A session variable stays set until you sign out.
+लॉगआउट करने तक एक सत्र चर का मान सेट रहेगा।
+
+The previous login shell for {} is unknown.
+{} का पिछला लॉगिन शेल पता नहीं है।
+
+Undo can’t roll back package updates.
+“पूर्ववत करें” से पैकेज अपडेट वापस नहीं लिए जा सकते।
+
+PackageKit and the dnf service stay installed.
+PackageKit और dnf सेवा इंस्टॉल रहेंगे।
+
+PackageKit stays installed.
+PackageKit इंस्टॉल रहेगा।
+
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+“पूर्ववत करें” चुनने के बाद भी {} सॉफ़्टवेयर स्रोत बना रहेगा। इसका रिलीज़ पैकेज आप “सिस्टम अपडेट” में हटा सकते हैं।
+
+The Thunderbolt device stays authorized. Use {} to revoke access.
+Thunderbolt डिवाइस को मिली अनुमति बनी रहेगी। अनुमति वापस लेने के लिए {} का इस्तेमाल करें।
+
+The SELinux labels stay in place.
+SELinux लेबल बने रहेंगे।
+
+The new system accounts remain on the computer.
+नए सिस्टम खाते इस कंप्यूटर पर बने रहेंगे।
+
+Undo can’t restore the saved build {}.
+“पूर्ववत करें” से सहेजा गया बिल्ड {} बहाल नहीं किया जा सकता।
+
+Swap returns at startup if it’s listed in {}.
+अगर {} में स्वैप दर्ज है, तो अगली बार कंप्यूटर शुरू होने पर यह फिर से चालू हो जाएगा।
+
+Doctor couldn’t read the previous system crypto policy.
+Doctor सिस्टम की पिछली क्रिप्टो नीति पढ़ नहीं सका।
+
 Undo stops NetworkManager only if this is still the service Doctor started.
 “पूर्ववत करें” NetworkManager को तभी रोकता है जब Doctor का शुरू किया हुआ प्रोग्राम अब भी चल रहा हो।
 
@@ -17046,6 +17184,18 @@ Phone Settings…
 
 Phone number:
 फ़ोन नंबर:
+
+Reply to this group on your phone.
+इस समूह को अपने फ़ोन से जवाब दें।
+
+Unknown sender
+अनजान प्रेषक
+
+Group: {}
+समूह: {}
+
+Group conversation
+समूह में बातचीत
 
 Pi
 Pi
@@ -32049,6 +32199,9 @@ Demo (made up)
 
 A made-up place
 एक काल्पनिक जगह
+
+A made-up forecast, for trying Weather out without a key.
+इस काल्पनिक पूर्वानुमान से आप API कुंजी के बिना Weather आज़मा सकते हैं।
 
 Prepare the Upgrade to Fedora {}…
 Fedora {} का अपग्रेड तैयार करें…

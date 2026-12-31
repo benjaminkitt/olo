@@ -14539,6 +14539,21 @@ lint at a time).
   else the connector; `OutputInfo::key`), so they follow a monitor to
   another port; always go through `DisplaySettings::config` /
   `config_mut`, which also read and migrate older connector entries.
+  When Preferences previews a resolution or refresh rate, it gives
+  the question an ID in `ConfigureOutput.mode_preview`. Revert and
+  the timeout send that ID back. The window server checks it on the
+  same display and restores the previous mode only if no later choice
+  took its place. That includes another choice of the same resolution.
+  Rescue tracks the mode to use on exit separately from its safe mode.
+  The ID stays out of saved settings. Older clients omit the field
+  and older servers use the fallback mode sent with the request.
+
+  A dock can report a monitor's identity after supplying its modes.
+  While Olo has only a guess based on the last monitor on that port,
+  it holds a new choice on the connected display. Only the monitor
+  that confirms its identity can save that choice. Revert preserves
+  the profile that was there before the preview.
+
   In Preferences ▸ Display, “Use as” offers “Off” when another screen
   can stay on. Send `ConfigureOutput` with `enabled: false` and an empty
   mirror name to switch a screen off. Use `enabled: true` to bring it
@@ -23087,17 +23102,16 @@ loop 5.3–5.5 ms either way, 3.5 of them waiting on the GPU in
 `map_texture` and 1.5 copying 33 MB to the heap, so the round trip is
 the same 32 ms (the file written on a thread). The 18–21 ms this was
 about was the M2's Mesa freeing such buffers inside the renderer's next
-bind (gone since `dmabuf_check`, 2026-11-02). So the headless backend
-(agent screens' looks, tsession's shots) doesn't wait for the GPU: a shot
-is drawn and its read-back queued in the frame (`screenshot::start`,
-`render::offscreen_start`), an EGL native fence after it, and the fence's
-fd in the event loop finishes it when it signals (`headless::read_back`,
-`screenshot::finish`: mapped without waiting, copied, saved on a thread;
-with no fence to make, at once as before). DRM batches a display's screenshots
-behind one EGL fence. A native file descriptor wakes the event loop.
-For a fence without one, the loop checks at most every 8 ms. A missing
-or replaced renderer or a 10 s timeout returns an error. Drivers
-without EGL sync support still map the pixels immediately.
+bind (gone since `dmabuf_check`, 2026-11-02). For offscreen screenshots,
+`screenshot::start` queues the readback as it draws the picture.
+DRM batches one display's shots behind an EGL fence. Headless
+desktops give each turn's shots their own fence (`headless::Readbacks`).
+A later batch can finish while an earlier one waits. A native file
+descriptor wakes the loop. For a fence without one, the loop checks
+at most every 8 ms. Once the fence signals, `screenshot::finish` maps
+and copies the pixels and a worker saves the file. A missing or
+replaced renderer or a 10 s timeout returns an error. Drivers without
+EGL sync support still map the pixels immediately.
 The measurements above were on the headless backend. The frame's part 5.3–5.5
 → 0.35 ms (slowest 0.4), the read-back's 1.6 ms when the fence signals
 (the copy; slowest 1.95), so a shot holds the loop about 2 ms rather than
@@ -24639,7 +24653,13 @@ olo-portal doesn't wait for it then.
   once and reports the whole picture as damage. A session stays until
   the client has destroyed it and its last frame has come or gone
   (`forget_ended_captures`), so a client may end a share as soon as it
-  has asked for the last frame.
+  has asked for the last frame. Removing a display stops its screen
+  and workspace shares, including fitted copies. app_server fails
+  their pending frames and releases any fence watches. A shared
+  window can follow a move to another display. After unplugging
+  a display, the client needs a fresh screen or workspace source
+  even if the same headless screen returns. Sleeping or closing
+  the lid keeps those sources.
   A headless software display can lend its texture instead for an
   unscaled, cursorless screen share. The share still builds its own picture.
   Its visible elements and their commits, placement, scale and background
@@ -28980,6 +29000,20 @@ What it looks for:
   Thunderbolt 5 ports' USB (below) and a Thunderbolt device let in
   (boltd is told to remember it, `Step::AllowThunderbolt`, where the
   kernel's `authorized` was written for the once).
+  Doctor checks the dock's sysfs identity and unique ID before
+  enrollment. If boltd fails, Doctor checks again before it allows
+  the current attachment once. A device without a unique ID can
+  only get that one-time permission.
+- **USB power and Undo.** `Step::UsbPower` records the attachment
+  and its setting. Check every controller and hub before changing
+  the rule, then check each open control again before writing.
+  A replacement at the same port cannot inherit the old setting.
+  A receiver with a matching vendor, product and serial number can
+  be recognized again. Keep the recorded values when a device goes
+  missing. A computed Let It Sleep action would set every hub to
+  `auto`, including ones that were already awake. When an older
+  receipt records only the port, restore the verified rule and
+  leave the unidentified device alone.
 - **rtkit** not running (the supervisor's priority tiers need it).
 - **Your own services get five times the desktop's share of the
   processor** (a problem, where the login session's scope weighs less
@@ -30381,8 +30415,8 @@ failed (-19)", ENODEV): AirPods sat at Connecting…, and rfkill's off and
 on didn't reach it (its driver couldn't send even the reset). What says
 so: the kernel's messages (`/dev/kmsg`, read as they come; root only, as
 `dmesg_restrict` is 1), a send failing with ENODEV, a command timing out
-or a hardware error, three within a minute (from before start only the
-last ten minutes'); and at start, BlueZ's adapter powered with its power
+or a hardware error, three within three minutes. At startup it also
+checks for a BlueZ adapter marked as powered with its power
 off or the other way round (`Adapter::not_answering`), twice five
 seconds apart. **And a transport that times out** (2026-12-01, the same
 controller): "Bluetooth: hci0: Failed to get mac access: (-62)", then
@@ -30405,6 +30439,22 @@ doesn't answer (`bluetooth-stuck-hci0`, from BlueZ: the person can't
 read the kernel's messages) and fixes it with `Step::RestartBluetooth`
 (as root, asking for the password), and Preferences ▸ Bluetooth says so
 over its list, with Open Olo Doctor.
+
+**Which device gets reset.** Doctor and the healer share
+`apps/wifi-heal/src/driver.rs`. They record the sysfs device, driver
+and binding with the failure. Both programs take the same nonblocking
+lock on `/sys/bus` before a reset and keep it through the last bind
+attempt. A second repair cannot mistake this temporary unbind for a
+failed probe. Before each write Olo checks that the device and driver
+still match. It also checks that no driver has taken the device before
+resetting or binding it. If a port, interface or controller name now
+refers to another device, the old request stops.
+
+The healer reads up to ten minutes of earlier kernel messages. It
+counts a failure from before startup only if the current device's
+udev initialization record predates the failure. Messages that
+cannot be matched stay in the log. Current BlueZ and PCI checks
+work independently of that history.
 
 **Contiguous DMA memory & unbound PCI Bluetooth recovery** (`memory.rs`,
 2026-12-03): on 2026-12-02 `btintel_pcie` (`0000:00:14.7`) timed out
@@ -30456,9 +30506,15 @@ after the firmware starts, and a regulatory change, were measured not to.
 /usr/local/libexec, never the person's own file, which anything running
 as them could replace) that follows NetworkManager's device states and
 wpa_supplicant's interface states as D-Bus signals, nothing polled.
-When a join fails after two or more tries to associate with none getting
-further, or a scan runs two minutes, it resets the chip and joins the
-same network again. On this chip a wrong password fails the same way
+The healer considers a reset if a join fails after two or more
+attempts and none established an association. It also checks scans
+that last two minutes. It asks the original supplicant whether
+the same interface is still scanning, then checks that the process
+still owns the D-Bus name. After a reset it gives the supplicant three
+seconds to take the interface back. Before retrying the earlier
+profile it checks that NetworkManager still reports the same device
+as disconnected with no active connection. A new join takes priority.
+On this chip a wrong password fails the same way
 (the firmware does the handshake), so the reset is the test: if the
 join after it fails alike, the chip wasn't at fault, which is recorded
 ("its password is most likely wrong"), and that network isn't reset for
@@ -31161,7 +31217,8 @@ specifications):
 - `pbap`: the phone's contacts in one pull (`contacts`: names, numbers
   and addresses only, by the filter; the owner's own card, entry 0,
   passed over), vCards 2.1 and 3.0 read (`parse`), and whose a number is
-  however it's written (`key`: its last ten digits; `name_of`). **A
+  however it's written. `key` retains country codes outside North America.
+  `name_of` checks for ambiguous local numbers. **A
   phone's book has the same person more than once** (a card from each
   account it syncs; of Ben's 428 numbers, 68 were in several cards, 63
   of them under one name), so cards with one name (its letters and
@@ -31275,8 +31332,8 @@ specifications):
   and `Bearer.LE1`). An Android phone has not been tried: BlueZ would
   connect its messages over L2CAP (packets), in basic mode where OBEX
   over L2CAP means ERTM, which may want Olo to open the channel itself.
-  Groups' names (ANCS), and a store of conversations that outlives the
-  service, are also to come.
+  An iPhone's notification title and subtitle alone still don't
+  identify the group and its sender reliably across iOS versions.
 
 **`olo-phoned`** is the service (service.rs, in the crate's library;
 a real session's, `REAL_SHELL`): a program of its own, with nothing of
@@ -31299,9 +31356,11 @@ is fetched whole and told of, as one that comes), and its contacts are
 asked for, and again every 15 s for five minutes and then every five
 minutes until they come (`ask_contacts`). A message that comes
 (`FromSession::Came`: its listing's row for when, itself whole for its
-text) goes in its conversation (`thread_for`: one for each number or
-address, named by the contacts, else as the phone names the sender,
-else the number). **A message read from a listing whose text may be
+text) goes in its conversation. For a direct message, `thread_for`
+uses the address and shows the contact's name, the sender's name from
+the phone or the address. If the inbox omits the sender, the service
+asks for the originator's vCard even when the message is short and
+already read. **A message read from a listing whose text may be
 only its beginning** (`may_be_cut`: none, or 125 bytes and more: an
 iPhone's 128 cut where a character ends, an Android's 255) **is asked
 for whole**, once (`Cmd::Whole`; the ones kept from before too, the
@@ -31366,6 +31425,27 @@ phone that does each: `--tell set asleep`, `classic-gatt`, `deaf`,
   stand-in plays all three modes: `--tell set stuck yes`,
   `--tell set stuck-failed yes`, and `--tell set stuck-cycles N`
   (`--tell unstuck` counts).
+- **Group messages.** The service checks both the listing's recipients
+  and the full message's envelope. Two distinct recipient addresses in
+  either establish a group. Within that phone's message server, a valid
+  `conversation_id` can associate a shorter record with a known group.
+  Without an ID, known addresses must match as a set. The service keeps
+  contradictory evidence separate. It never guesses the owner's number
+  or matches texts by notification title, contents or time.
+  A changed nonzero MAP database identifier retires the old handles.
+  Old messages stay readable. Marking one read cannot mark a new
+  message that reused its handle.
+  Use the opaque `group:` key from `olo-phone --conversations` with
+  `--open`, `--read` or `--mark-read`. Groups have no direct reply address.
+  Read, copy and archive them in Phone. Reply on the phone. Both the
+  service and the command line reject requests to send to a group.
+  The service keeps message names separate from contact matches. When
+  a name becomes ambiguous, it can show the original sender again.
+  A queued reply checks its address against the latest listing.
+  `--call NAME` prefers an exact contact and requires a single number.
+  Before an upgrade the service saves any outstanding changes. If the
+  disk refuses the write, the service keeps answering and retries
+  with the latest history. Unpairing clears that phone’s pending save.
 - **Outgoing replies sent from the phone sync via MAP `sent` and MNS**
   (Ben, 2026-11-25): `map::Listed` parses `recipient_addressing` and
   `recipient_name`, `BMessage` parses `BENV` recipient vCards (`to_names`),
@@ -31484,20 +31564,29 @@ What his phone showed, and what's kept true since:
   (`phone-messages`, with why; its fix ends the service for the session
   to start afresh) is a problem it says; all well, it says so among
   what's fine.
-Conversations are kept in memory only: **nothing a message says is
-logged or written to disk**. It publishes
+
+**Private history.** The service stores one paired phone's messages,
+contacts, read state and handle information in
+`$XDG_STATE_HOME/olo/phone/kept.json` (normally
+`~/.local/state/olo/phone/kept.json`, mode 0600 in a 0700 directory).
+Group messages also keep the sender and recipient addresses and names
+supplied by the phone. Files from older releases remain readable.
+History survives a disconnect, restart or upgrade and has no age limit.
+A different phone cannot load it and replaces it on save. Unpairing
+removes the file when the adapter is still present. The service
+doesn't log message bodies.
+
+The service publishes
 `$XDG_RUNTIME_DIR/olo-phone.json` (`PhoneState`: the phone's name and
 kind, the link, whether its contacts came, its battery, how many
 conversations and unread, a count of codes; never a sender, a number, a
 text or a code) before it answers a request that changed it, and
 answers on `olo-phone.sock` (0600): `Status`, `Conversations`,
-`Contacts`, `Send` (to a number, an address or a conversation's key;
+`Contacts`, `Send` (to a number, an address or a direct conversation's key;
 answered when the phone has taken it), `MarkRead` (on the phone too),
 `Reconnect`, `Code`. Everything but `Status` is refused to a program on
-an agent's screen. Each message is told of in a notification of Olo's
-own, in the Message style, answered in place (the answer sent through
-the session; a failure said in the notification), with Mark as Read
-and, for one with a code, Copy Code. Settings are
+an agent's screen. Notifications offer Mark as Read and, for a code,
+Copy Code. Only direct messages offer an inline reply. Settings are
 `~/.config/olo/phone.json` (`PhoneSettings`, followed by inotify). At
 rest it is asleep on its channel: 0 wakeups a second.
 
@@ -31800,13 +31889,19 @@ ability to archive messages. if this can't be done for real on the
 phone due to protocol limitations then at least let me archive them in
 the phone app and have it remember. show the archived ones like we do
 in telegram. and i also need to be able to multi-select the threads
-from the messages list and bulk archive / unarchive"). The phone can't
-be told: MAP reads and sends, and an iPhone's has no archive (nor
-deletes). So Phone keeps its own (`~/.local/state/olo/phone/
-archived.json`: each conversation's key and when it was archived,
-written off the looper), and a conversation is archived until a
-message comes after that (`archived_in`): it's back among the rest, as
-Telegram's are, and leaves the file. As in Telegram: the archive's row
+from the messages list and bulk archive / unarchive"). Phone keeps its own
+archive because iPhone messages have no archive action over MAP. Each
+entry in `~/.local/state/olo/phone/archive-owners.json` records the
+phone, conversation key and time. A direct conversation also needs the
+same full address. The service identifies the phone in the reply that
+contains the list. If an older service omits the phone, new choices
+last only for the open list. The Kit writes private changes in order
+and finishes them before exit or upgrade.
+
+The old `archived.json` has no phone identities. Phone leaves it alone
+and shows those conversations until you archive them again. A newer
+message returns the conversation to the main list (`archived_in`).
+The archive has a row
 at the top of the conversations ("Archived", a few names, the unread
 among them), clicked for the archive with a band back over it
 ("‹ Archived Conversations"), View ▸ Archived Conversations; ⌘-click

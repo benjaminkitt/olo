@@ -171,6 +171,7 @@ impl Browser {
             Question::Permission { name, .. } => blocked(name),
             Question::Display(..) => settings.blocks.display,
             Question::Clipboard(..) => settings.blocks.clipboard,
+            Question::Passkey(sheet) => !sheet.live(self),
             _ => false,
         }) {
             self.dismiss_prompt(cx);

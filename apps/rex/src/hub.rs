@@ -511,6 +511,15 @@ fn merge_process(current: &mut Option<TerminalProcessSnapshot>, payload: &Value)
         if !same {
             stored.ancestors = None;
         }
+        // While the shell is in front both entries name the same process.
+        // Its launch folder is no longer a second candidate after cd.
+        if let (Some(shell), Some(fg)) = (&mut stored.child, &change.foreground)
+            && shell.pid == fg.pid
+            && shell.user_id == fg.user_id
+            && fg.cwd.is_some()
+        {
+            shell.cwd.clone_from(&fg.cwd);
+        }
         stored.foreground = change.foreground;
     }
     if payload.get("ancestors").is_some() {
@@ -1148,10 +1157,11 @@ impl BlockRuntime {
         } else {
             self.process_seq = result.seq;
         }
-        if let Some(cwd) = snapshot.foreground.as_ref().and_then(|p| p.cwd.clone()).or_else(|| snapshot.child.as_ref().and_then(|p| p.cwd.clone())) {
+        let cwd = snapshot.foreground.as_ref().and_then(|p| p.cwd.clone()).or_else(|| snapshot.child.as_ref().and_then(|p| p.cwd.clone()));
+        self.process = Some(snapshot);
+        if let Some(cwd) = cwd {
             self.process_folder(result.seq, cwd);
         }
-        self.process = Some(snapshot);
         self.program_panels.process(self.process.as_ref());
         self.recompute_activity();
     }
@@ -2497,18 +2507,17 @@ const CREATE_WINDOW_EVENT_DEFER: Duration = Duration::from_millis(250);
 /// - If an explicit `cwd` was passed, use ONLY that explicit directory without
 ///   consulting the active pane.
 /// - Otherwise query live process CWDs (`[foreground, shell]`) from the host
-///   that owns the PTY first under `timeout`, falling back to cached
-///   `known_cwds` only when live lookup returns empty or times out.
+///   that owns the PTY first under `timeout`. A missing reply or folder
+///   allows cached locations. An explicitly unlinked directory does not.
 async fn resolve_new_window_cwd_candidates<F, Fut>(explicit_cwd: Option<String>, cached_cwds: Vec<String>, timeout: Duration, live_lookup: F) -> Vec<String>
 where
     F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = Vec<String>>,
+    Fut: std::future::Future<Output = Option<Vec<String>>>,
 {
     if let Some(dir) = explicit_cwd.filter(|d| !d.is_empty()) {
         return vec![dir];
     }
-    let live: Vec<String> = tokio::time::timeout(timeout, live_lookup()).await.ok().unwrap_or_default().into_iter().filter(|d| is_usable_cwd(d)).collect();
-    if !live.is_empty() { live } else { cached_cwds.into_iter().filter(|d| is_usable_cwd(d)).collect() }
+    tokio::time::timeout(timeout, live_lookup()).await.ok().flatten().unwrap_or_else(|| cached_cwds.into_iter().filter(|d| is_usable_cwd(d)).collect())
 }
 
 /// Whether a failed `session.new_window` that passed a `cwd` may safely retry
@@ -9101,11 +9110,8 @@ impl RexHub {
         async move {
             let (pin, control, pane) = chosen?;
             let mut live = resolve_new_window_cwd_candidates(None, Vec::new(), CREATE_WINDOW_CWD_TIMEOUT, || async {
-                let Some(ctrl) = &control else { return Vec::new() };
-                match ctrl.terminal_process(&bk.session_id, &bk.block_id).await {
-                    Ok(reply) => cwds_from_process(Some(&reply.payload)),
-                    Err(_) => Vec::new(),
-                }
+                let reply = control.as_ref()?.terminal_process(&bk.session_id, &bk.block_id).await.ok()?;
+                Some(cwds_from_process(Some(&reply.payload)))
             })
             .await;
 
@@ -14102,12 +14108,10 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
 
         // Resolve live process CWDs (`[foreground, shell]`) from the host that
         // owns the PTY first (under a bounded deadline), falling back to cached
-        // `known_cwds` only when live lookup returns empty or times out.
-        let cwd_candidates = resolve_new_window_cwd_candidates(explicit_cwd, known_cwds, CREATE_WINDOW_CWD_TIMEOUT, || async {
-            let Some(bid) = active_block_id.as_deref() else { return Vec::new() };
-            self.creation_folders(host_key, ctrl, session_id, bid).await
-        })
-        .await;
+        // `known_cwds` only if the host cannot say where the program is.
+        let cwd_candidates =
+            resolve_new_window_cwd_candidates(explicit_cwd, known_cwds, CREATE_WINDOW_CWD_TIMEOUT, || async { self.creation_folders(host_key, ctrl, session_id, active_block_id.as_deref()?).await })
+                .await;
 
         // Rapid New Tab commands can change focus before this lookup
         // finishes. The original pane must still belong to its tab.

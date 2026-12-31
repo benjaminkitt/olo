@@ -63,12 +63,15 @@ pub(crate) fn colour_tab(st: &mut State) {
     st.side_tab = 1;
 }
 
+type SavedModes = Vec<(String, Mode)>;
+
 /// A change waiting to be kept: the screen, how to undo it, when it's
 /// undone by itself, and the alert asking.
 struct Confirm {
     preview: Preview,
     changes: usize,
     monitor: Monitor,
+    saved_modes: SavedModes,
     undo: Undo,
     server: Server,
     keep: Rc<Cell<bool>>,
@@ -95,7 +98,8 @@ impl Drop for Confirm {
                 Undo::Mode(previous, _) => OutputConfig { mode: Some(previous.clone()), ..Default::default() },
                 Undo::Hdr => OutputConfig { hdr: Some(false), ..Default::default() },
             };
-            self.server.revert_output(self.monitor.clone(), config, self.preview.clone());
+            let target = Restore { monitor: self.monitor.clone(), config, saved_modes: std::mem::take(&mut self.saved_modes) };
+            self.server.revert_output(target, self.preview.clone());
         }
     }
 }
@@ -103,7 +107,7 @@ impl Drop for Confirm {
 /// A connector can have another monitor on it by the time Revert runs.
 /// The key alone can be the connector name when the EDID lacks a serial.
 #[derive(Clone, PartialEq)]
-pub(super) struct Monitor {
+struct Monitor {
     name: String,
     key: String,
     make: String,
@@ -122,17 +126,45 @@ impl Monitor {
         self.name == output.name && (self.key == output.key || self.key.is_empty() || self.key == self.name) && agrees(&self.make, &output.make) && agrees(&self.model, &output.model)
     }
 
-    pub(super) fn revert(&self, outputs: &[OutputInfo], mut config: OutputConfig) -> Option<Request> {
-        let output = outputs.iter().find(|o| self.matches(o))?;
+    // An older app_server needs the fallback mode in ConfigureOutput.
+    // Current servers keep the profile they actually changed.
+    fn saved_modes(&self) -> SavedModes {
+        if !self.key.is_empty() && self.key != self.name {
+            return SavedModes::default();
+        }
+        let prefs = crate::prefs();
+        let Some(settings) = &prefs.settings else { return SavedModes::default() };
+        let outputs = &settings.display.outputs;
+        outputs.iter().filter(|(key, _)| !olo_protocol::is_connector_key(key)).filter_map(|(key, c)| c.mode.clone().map(|m| (key.clone(), m))).collect()
+    }
+}
+
+pub(super) struct Restore {
+    monitor: Monitor,
+    config: OutputConfig,
+    saved_modes: SavedModes,
+}
+
+impl Restore {
+    pub(super) fn revert(&self, outputs: &[OutputInfo], applied: &OutputConfig, mode_preview: Option<olo_protocol::ModePreview>) -> Option<Request> {
+        let output = outputs.iter().find(|o| self.monitor.matches(o))?;
+        // A newer choice made elsewhere owns this display now.
+        if applied.mode.is_some() && output.current_mode != applied.mode {
+            return None;
+        }
+        let mut config = self.config.clone();
         if let Some(mode) = &mut config.mode {
             // A late mode list can drop the old timing. Keep the resolution
             // and apply the menu's rate choice. If even the size is gone,
             // let app_server report that it cannot restore the old mode.
-            if let Some(found) = nearest(&output.modes, mode.width, mode.height, mode.refresh) {
+            let available = |m: &Mode| nearest(&output.modes, m.width, m.height, m.refresh);
+            let original = self.saved_modes.iter().find(|(key, _)| key == &output.key).and_then(|(_, saved)| available(saved));
+            if let Some(found) = original.or_else(|| available(mode)) {
                 *mode = found;
             }
         }
-        Some(Request::ConfigureOutput { name: self.name.clone(), config })
+        let mode_preview = mode_preview.map(|m| olo_protocol::ModePreview { revert: true, ..m });
+        Some(Request::ConfigureOutput { name: self.monitor.name.clone(), config, mode_preview })
     }
 }
 
@@ -1084,6 +1116,7 @@ fn ask_to_keep(v: &mut PanelView, cx: &mut Cx<PanelView>, monitor: &Monitor, sho
         c.dismiss(cx);
     }
     let until = Rc::new(Cell::new(until));
+    let saved_modes = if matches!(undo, Undo::Mode(..)) { monitor.saved_modes() } else { SavedModes::default() };
     let question = question(&undo);
     let says = Rc::new(|left: u64| if left == 1 { olo_kit::words::tr("Reverting in 1 second.").to_owned() } else { olo_kit::tr!("Reverting in {} seconds.", left) });
     let view = cx.view_ref();
@@ -1107,7 +1140,7 @@ fn ask_to_keep(v: &mut PanelView, cx: &mut Cx<PanelView>, monitor: &Monitor, sho
     let alert = open_timed_alert(cx, "Display", "display", &question, &["Revert", "Keep"], Timeout { at: until.clone(), choice: 0, says }, answered);
     let preview = Preview::default();
     if let Some(st) = state_of(v) {
-        st.confirm = Some(Confirm { preview: preview.clone(), changes: 1, monitor: monitor.clone(), undo, server: server.clone(), keep, until, alert });
+        st.confirm = Some(Confirm { preview: preview.clone(), changes: 1, monitor: monitor.clone(), saved_modes, undo, server: server.clone(), keep, until, alert });
     }
     preview
 }
@@ -1257,6 +1290,7 @@ mod tests {
         let previous = Mode { width: 1920, height: 1200, refresh: 74_999 };
         let native = Mode { width: 3840, height: 2560, refresh: 75_001 };
         let nearby = Mode { refresh: 59_885, ..previous.clone() };
+        let prior = Mode { width: 1920, height: 1080, refresh: 60_000 };
         let latest = Arc::new(Mutex::new(crate::lint::fresh_prefs().outputs.remove(0)));
         let (sent, writes) = std::sync::mpsc::channel();
         let connected = latest.clone();
@@ -1265,14 +1299,21 @@ mod tests {
         std::thread::spawn(move || {
             let (socket, _) = listener.accept().unwrap();
             let mut changes = Vec::new();
+            let mut preview = None;
             for line in BufReader::new(&socket).lines() {
                 let reply = match serde_json::from_str(&line.unwrap()).unwrap() {
                     Request::Outputs => Reply::Outputs { outputs: vec![connected.lock().unwrap().clone()] },
-                    Request::ConfigureOutput { name, config } => {
+                    Request::ConfigureOutput { name, config, mode_preview } => {
                         let display = connected.lock().unwrap();
                         assert_eq!(name, display.name);
                         let mode = config.mode.unwrap();
                         let valid = display.modes.contains(&mode);
+                        let question = mode_preview.expect("a resolution preview");
+                        if question.revert {
+                            assert_eq!(preview.take(), Some(question.id));
+                        } else {
+                            assert_ne!(preview.replace(question.id), Some(question.id), "two questions shared one preview");
+                        }
                         changes.push(mode);
                         if after_close.try_recv().is_ok() {
                             released.recv_timeout(lint::HANG_GUARD).unwrap();
@@ -1294,8 +1335,28 @@ mod tests {
         });
 
         let mut failures = Vec::new();
-        for case in ["exact", "late", "timeout", "replacement", "size gone", "keep", "closed", "identified", "gone", "refused", "refused late", "menu timing", "menu replacement", "menu resize"] {
-            let expire = case == "timeout";
+        for case in [
+            "exact",
+            "late",
+            "timeout",
+            "replacement",
+            "size gone",
+            "keep",
+            "closed",
+            "identified",
+            "gone",
+            "refused",
+            "refused late",
+            "menu timing",
+            "menu replacement",
+            "menu resize",
+            "identified saved",
+            "identified timeout",
+            "unidentified",
+            "unidentified saved",
+            "later choice",
+        ] {
+            let expire = matches!(case, "timeout" | "identified timeout");
             let mut prefs = crate::lint::fresh_prefs();
             prefs.server = writer.clone();
             prefs.outputs.truncate(1);
@@ -1320,10 +1381,28 @@ mod tests {
             if case == "replacement" {
                 now.key.push('2');
             }
-            if case == "identified" {
+            if matches!(case, "identified saved" | "identified timeout" | "later choice") {
+                prefs.settings.as_mut().unwrap().display.outputs.entry(now.key.clone()).or_default().mode = Some(prior.clone());
+                now.modes.push(prior.clone());
+            }
+            if case == "later choice" {
+                now.current_mode = Some(nearby.clone());
+            }
+            if case.starts_with("identified") || case == "later choice" {
                 display.key = display.name.clone();
                 display.make = "Unknown".into();
                 display.model = "Unknown".into();
+            }
+            if case.starts_with("unidentified") {
+                display.key = display.name.clone();
+                display.make = "Unknown".into();
+                display.model = "Unknown".into();
+                now.key = display.key.clone();
+                now.make = display.make.clone();
+                now.model = display.model.clone();
+                if case == "unidentified saved" {
+                    prefs.settings.as_mut().unwrap().display.outputs.entry(display.key.clone()).or_default().mode = Some(previous.clone());
+                }
             }
             *latest.lock().unwrap() = now.clone();
             if case == "refused late" {
@@ -1333,8 +1412,8 @@ mod tests {
             let panel = panel::Panel::Display;
             let (w, h) = panel.design();
             let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, olo_protocol::Settings::default(), cx));
-            let (field, item) = if case == "menu resize" { ("Refresh rate", "1") } else { ("Resolution", "0") };
-            crate::lint::click(&window, "ComboBox", field);
+            let (field, item) = if case == "menu resize" { ("Refresh rate:", "1") } else { ("Resolution:", "0") };
+            crate::lint::click(&window, "ComboBox", olo_kit::words::label_name(olo_kit::words::tr(field)));
             // Update the open panel before choosing from the original popup.
             match case {
                 "menu timing" => crate::prefs().outputs[0].modes[1] = native.clone(),
@@ -1375,7 +1454,7 @@ mod tests {
                     reply.send(()).unwrap();
                 }
             } else {
-                if case == "identified" || case == "gone" {
+                if matches!(case, "identified" | "identified saved" | "gone") {
                     crate::prefs().outputs = if case == "gone" { vec![] } else { vec![now] };
                     lint::drawn(&window, |cx| cx.refresh());
                 }
@@ -1397,8 +1476,9 @@ mod tests {
             writer.identify_outputs();
             let mut expected = vec![native.clone()];
             match case {
-                "replacement" | "keep" | "gone" | "refused" | "refused late" => {}
-                "late" | "timeout" | "closed" | "identified" | "menu timing" => expected.push(nearby.clone()),
+                "replacement" | "keep" | "gone" | "refused" | "refused late" | "later choice" => {}
+                "identified saved" | "identified timeout" => expected.push(prior.clone()),
+                "late" | "timeout" | "closed" | "identified" | "menu timing" | "unidentified saved" | "unidentified" => expected.push(nearby.clone()),
                 _ => expected.push(previous.clone()),
             }
             let actual = writes.recv_timeout(lint::HANG_GUARD).unwrap();
@@ -1415,22 +1495,24 @@ mod tests {
         use olo_kit::{WindowOptions, lint, menu};
 
         let _lint = lint::Lint::new();
-        for (field, prompt) in [("Resolution", "Keep the new resolution of "), ("Refresh rate", "Keep the new refresh rate of ")] {
+        for rate in [false, true] {
             let mut prefs = crate::lint::fresh_prefs();
+            let name = shown_name(&prefs.outputs[0], &prefs.outputs);
+            let (field, prompt) = if rate { ("Refresh rate:", olo_kit::tr!("Keep the new refresh rate of {}?", name)) } else { ("Resolution:", olo_kit::tr!("Keep the new resolution of {}?", name)) };
             let display = &mut prefs.outputs[0];
             display.modes.push(Mode { refresh: 60_000, ..display.current_mode.clone().unwrap() });
             crate::set_for_tests(prefs);
             let panel = panel::Panel::Display;
             let (w, h) = panel.design();
             let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, olo_protocol::Settings::default(), cx));
-            crate::lint::click(&window, "ComboBox", field);
+            crate::lint::click(&window, "ComboBox", olo_kit::words::label_name(olo_kit::words::tr(field)));
             assert!(lint::drawn(&window, |cx| menu::choose_shown(cx, "1")), "{field}");
             let alert =
                 lint::drawn(&window, |cx| cx.update_main_view(|v: &mut PanelView, cx| Some(state_of(v)?.confirm.as_ref()?.alert.as_ref()?.handle(cx))).flatten()).expect("the confirmation window");
             let shown = lint::drawn(&alert, |cx| olo_kit::agent::tree(cx).nodes);
             alert.close();
             window.close();
-            assert!(shown.iter().any(|n| n.name.as_deref().is_some_and(|s| s.starts_with(prompt))), "{field}: {shown:?}");
+            assert!(shown.iter().any(|n| n.name.as_deref() == Some(prompt.as_str())), "{field}: {shown:?}");
         }
     }
 

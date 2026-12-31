@@ -13697,6 +13697,144 @@ unsicher
 Undo restores only ARP settings that still match Doctor’s changes.
 „Widerrufen“ stellt nur ARP-Einstellungen wieder her, die seit der Änderung durch Doctor unverändert sind.
 
+Undo restores {}.
+„Widerrufen“ stellt {} wieder her.
+
+Undo removes {}.
+„Widerrufen“ entfernt {}.
+
+Undo installs {}.
+„Widerrufen“ installiert {}.
+
+Undo creates the folder {}.
+„Widerrufen“ legt den Ordner {} an.
+
+Undo removes {} if the folder is empty.
+„Widerrufen“ entfernt den Ordner {}, wenn er leer ist.
+
+Undo sets {} to {}.
+„Widerrufen“ setzt {} auf {}.
+
+Undo starts {}.
+„Widerrufen“ startet {}.
+
+Undo stops {}.
+„Widerrufen“ stoppt {}.
+
+Undo enables {}.
+„Widerrufen“ aktiviert {}.
+
+Undo disables {}.
+„Widerrufen“ deaktiviert {}.
+
+Undo restarts {}.
+„Widerrufen“ startet {} neu.
+
+Undo reloads the systemd settings for {}.
+„Widerrufen“ lädt die systemd-Einstellungen für {} neu.
+
+Undo makes {} the default boot target.
+„Widerrufen“ legt {} als Standardziel für den Systemstart fest.
+
+Undo reloads the NetworkManager settings.
+„Widerrufen“ lädt die Einstellungen von NetworkManager neu.
+
+Undo reloads the session bus settings.
+„Widerrufen“ lädt die Einstellungen des Sitzungsbusses neu.
+
+Undo restores {} for this session.
+„Widerrufen“ stellt {} für diese Sitzung wieder her.
+
+Undo disables copy-on-write for {}.
+„Widerrufen“ deaktiviert Copy-on-Write für {}.
+
+Undo restores copy-on-write for {}.
+„Widerrufen“ stellt Copy-on-Write für {} wieder her.
+
+Undo adds {} to the kernel command line.
+„Widerrufen“ fügt {} zur Kernel-Befehlszeile hinzu.
+
+Undo removes {} from the kernel command line.
+„Widerrufen“ entfernt {} aus der Kernel-Befehlszeile.
+
+Undo sets the login shell for {} to {}.
+„Widerrufen“ setzt die Anmeldeshell für {} auf {}.
+
+Undo rebuilds the startup images.
+„Widerrufen“ erstellt die Startabbilder neu.
+
+Undo moves running programs off CPUs {}.
+„Widerrufen“ verlagert laufende Programme von den CPUs {} auf andere CPUs.
+
+Undo lets programs use CPUs {} again.
+„Widerrufen“ erlaubt Programmen wieder, die CPUs {} zu nutzen.
+
+Undo sets the system crypto policy to {}.
+„Widerrufen“ setzt die Kryptorichtlinie des Systems auf {}.
+
+Undo restores the OpenSSH server settings.
+„Widerrufen“ stellt die Einstellungen des OpenSSH-Servers wieder her.
+
+Undo restores the OpenSSH client settings.
+„Widerrufen“ stellt die Einstellungen des OpenSSH-Clients wieder her.
+
+Undo lets the window server for account {} set priorities at the next sign-in.
+Mit „Widerrufen“ darf der Fensterserver für das Konto {} ab der nächsten Anmeldung Prioritäten setzen.
+
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+Mit „Widerrufen“ darf der Fensterserver für das Konto {} ab der nächsten Anmeldung keine Prioritäten mehr setzen.
+
+Doctor couldn’t save the previous contents of {}.
+Doctor konnte den bisherigen Inhalt von {} nicht sichern.
+
+Doctor couldn’t save all the previous contents of {}.
+Doctor konnte den bisherigen Inhalt von {} nicht vollständig sichern.
+
+Doctor couldn’t read the previous value of {}.
+Doctor konnte den bisherigen Wert von {} nicht lesen.
+
+Doctor couldn’t tell whether {} used copy-on-write.
+Doctor konnte nicht feststellen, ob {} Copy-on-Write nutzte.
+
+The previous boot target is unknown.
+Das bisherige Startziel ist unbekannt.
+
+A session variable stays set until you sign out.
+Eine Sitzungsvariable bleibt bis zur Abmeldung gesetzt.
+
+The previous login shell for {} is unknown.
+Die bisherige Anmeldeshell für {} ist unbekannt.
+
+Undo can’t roll back package updates.
+„Widerrufen“ kann Paketaktualisierungen nicht rückgängig machen.
+
+PackageKit and the dnf service stay installed.
+PackageKit und der Dienst dnf bleiben installiert.
+
+PackageKit stays installed.
+PackageKit bleibt installiert.
+
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+„Widerrufen“ behält das Repository {} bei. Sie können das zugehörige Release-Paket unter „Betriebssystem-Updates“ entfernen.
+
+The Thunderbolt device stays authorized. Use {} to revoke access.
+Das Thunderbolt-Gerät bleibt zugelassen. Mit {} können Sie ihm den Zugriff entziehen.
+
+The SELinux labels stay in place.
+Die SELinux-Labels bleiben erhalten.
+
+The new system accounts remain on the computer.
+Die neuen Systemkonten bleiben auf dem Computer.
+
+Undo can’t restore the saved build {}.
+„Widerrufen“ kann die gespeicherte Version {} nicht wiederherstellen.
+
+Swap returns at startup if it’s listed in {}.
+Die Auslagerung wird beim Systemstart wieder aktiviert, wenn sie in {} eingetragen ist.
+
+Doctor couldn’t read the previous system crypto policy.
+Doctor konnte die bisherige Kryptorichtlinie des Systems nicht lesen.
+
 Undo stops NetworkManager only if this is still the service Doctor started.
 „Widerrufen“ stoppt NetworkManager nur, wenn noch die von Doctor gestartete Instanz läuft.
 
@@ -17046,6 +17184,18 @@ Telefon-Einstellungen …
 
 Phone number:
 Telefonnummer:
+
+Reply to this group on your phone.
+Antworten Sie dieser Gruppe auf Ihrem Telefon.
+
+Unknown sender
+Unbekannter Absender
+
+Group: {}
+Gruppe: {}
+
+Group conversation
+Gruppenchat
 
 Pi
 Pi
@@ -32049,6 +32199,9 @@ Demo (fiktiv)
 
 A made-up place
 Ein fiktiver Ort
+
+A made-up forecast, for trying Weather out without a key.
+Mit dieser fiktiven Vorhersage können Sie Weather ohne API-Schlüssel testen.
 
 Prepare the Upgrade to Fedora {}…
 Upgrade auf Fedora {} vorbereiten …

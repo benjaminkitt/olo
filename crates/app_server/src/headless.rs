@@ -172,12 +172,6 @@ pub struct HeadlessData {
     frame_timer: Option<(RegistrationToken, std::time::Instant)>,
     /// In `frames_due`: a wake there only moves screens' times up.
     in_frames: bool,
-    /// Shots drawn, their pixels on their way back from the GPU: saved as
-    /// the fence after them signals (`read_back`), so a shot doesn't hold
-    /// the loop waiting for the GPU.
-    readbacks: Vec<crate::screenshot::Pending<GlesMapping>>,
-    /// A fence's source is in the loop for them.
-    readbacks_waiting: bool,
 }
 
 impl DmabufHandler for AnvilState<HeadlessData> {
@@ -709,17 +703,7 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
     let capture_dma =
         node.as_ref().and_then(|node| smithay::backend::drm::DrmNode::from_path(node).ok()).and_then(|n| crate::capture::dma_constraints(n, renderer.egl_context().dmabuf_render_formats()));
     let outputs: Vec<Output> = screens.iter().map(|s| s.output.clone()).collect();
-    let data = HeadlessData {
-        renderer,
-        screens,
-        dmabuf_state: (dmabuf_state, dmabuf_global),
-        dmabuf_checks,
-        handle: event_loop.handle(),
-        frame_timer: None,
-        in_frames: false,
-        readbacks: Vec::new(),
-        readbacks_waiting: false,
-    };
+    let data = HeadlessData { renderer, screens, dmabuf_state: (dmabuf_state, dmabuf_global), dmabuf_checks, handle: event_loop.handle(), frame_timer: None, in_frames: false };
     let mut state = match AnvilState::init(display, event_loop.handle(), data, true, running) {
         Ok(state) => state,
         Err(why) => {
@@ -796,9 +780,11 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
 
     info!("Initialization completed, starting the main loop.");
     let mut status = ExitCode::SUCCESS;
+    let mut readbacks = Readbacks::default();
+    let mut fences = crate::udev::CaptureFences::default();
     while state.running.load(Ordering::SeqCst) {
-        // (As udev's: the timeout only for what looks now and then.)
-        if let Err(err) = event_loop.dispatch(Some(state.loop_timeout()), &mut state) {
+        let timeout = readbacks.timeout(fences.timeout(state.loop_timeout()));
+        if let Err(err) = event_loop.dispatch(Some(timeout), &mut state) {
             if state.running.swap(false, Ordering::SeqCst) {
                 error!(%err, "the headless event loop failed");
                 status = ExitCode::FAILURE;
@@ -809,10 +795,17 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
         state.space.refresh();
         state.popups.cleanup();
         state.timings.phase("space refresh", start);
+        if !readbacks.0.is_empty() {
+            let t = std::time::Instant::now();
+            if readbacks.finish(&state.handle, &mut state.backend_data.renderer, &mut state.ipc) {
+                state.timings.phase("screenshot read back", t);
+            }
+        }
         let t = std::time::Instant::now();
         state.tick();
         state.timings.phase("tick", t);
         state.timings.handled(|| "tick".into(), start);
+        let mut shots = Vec::new();
         // Remote Desktop can add a screen after startup. Only look for
         // it while there are pictures to take.
         for i in 0..state.backend_data.screens.len() {
@@ -850,13 +843,12 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
                     locked,
                     (pointer, crate::cursor::pictured(&crate::saver::shown_cursor(&state.saver, &state.cursor_status))),
                 );
-                state.backend_data.readbacks.push(pending);
+                shots.push(pending);
                 state.timings.phase("screenshot", t);
             }
         }
-        read_back(&mut state);
+        readbacks.submit(&state.handle, &mut state.backend_data.renderer, &mut state.ipc, shots, crate::udev::shot_fence);
         crate::render::let_go_of_kept_target();
-        state.captures.finish();
         for i in 0..state.backend_data.screens.len() {
             if !state.captures.pending() && !state.captures.has_cursors() {
                 break;
@@ -905,6 +897,8 @@ pub fn run_headless(size_arg: Option<&str>, running: std::sync::Arc<std::sync::a
                 state.captures.cursors(&mut state.backend_data.renderer, &output, area.to_f64(), now, at, &status);
             }
         }
+        // Include captures submitted this turn before the loop can sleep.
+        fences.after_dispatch(&mut state);
         // Recording (finding flicker): what this turn left on screen.
         if let Some(name) = state.ipc.recording.as_ref().and_then(|r| r.output.as_ref()) {
             let output = state.backend_data.screens.iter().map(|s| &s.output).find(|o| *name == o.name()).cloned();
@@ -1005,7 +999,9 @@ fn add_output(state: &mut AnvilState<HeadlessData>, output: &Output) {
     }
     let saved = state.settings.display.config(&crate::desktop::display_key(output), &output.name()).and_then(|c| c.mode.clone());
     if let Some(m) = saved {
-        let mode = Mode { size: (m.width, m.height).into(), refresh: m.refresh };
+        let requested = Mode { size: (m.width, m.height).into(), refresh: m.refresh };
+        // A resizable screen can also accept a size outside its presets.
+        let mode = if state.backend_data.supports_mode(output, requested) { requested } else { crate::desktop::saved_resolution(&m, output.modes()).unwrap_or(requested) };
         if output.current_mode() != Some(mode)
             && let Err(e) = state.backend_data.set_mode(output, mode)
         {
@@ -1169,46 +1165,47 @@ thread_local! {
     static RESTING_DAMAGE: std::cell::RefCell<Vec<smithay::utils::Rectangle<i32, smithay::utils::Physical>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Shots drawn this turn: saved once the GPU has their pixels, as a fence
-/// after them signals (its fd readable in the loop); with no fence to wait
-/// on, at once (waiting for the GPU here, as shots did before).
-fn read_back(state: &mut AnvilState<HeadlessData>) {
-    if state.backend_data.readbacks.is_empty() || state.backend_data.readbacks_waiting {
-        return;
-    }
-    let count = state.backend_data.readbacks.len();
-    let fd = {
-        let renderer = &mut state.backend_data.renderer;
-        let display = renderer.egl_context().display().clone();
-        smithay::backend::egl::fence::EGLFence::create(&display).ok().and_then(|fence| {
-            // (A native fence's fd is there once it's flushed.)
-            let _ = renderer.with_context(|gl| unsafe { gl.Flush() });
-            fence.export().ok()
-        })
-    };
-    let Some(fd) = fd else {
-        finish_readbacks(state, count);
-        return;
-    };
-    let source = smithay::reexports::calloop::generic::Generic::new(fd, smithay::reexports::calloop::Interest::READ, smithay::reexports::calloop::Mode::OneShot);
-    let inserted = state.handle.insert_source(source, move |_, _, state| {
-        state.backend_data.readbacks_waiting = false;
-        let t = std::time::Instant::now();
-        finish_readbacks(state, count);
-        state.timings.phase("screenshot read back", t);
-        // More drawn meanwhile: their own fence.
-        read_back(state);
-        Ok(smithay::reexports::calloop::PostAction::Remove)
-    });
-    match inserted {
-        Ok(_) => state.backend_data.readbacks_waiting = true,
-        Err(_) => finish_readbacks(state, count),
-    }
-}
+/// A fence covers only the screenshots submitted in its own turn.
+/// A stalled notification cannot delay another client's later batch.
+#[derive(Default)]
+pub(crate) struct Readbacks(Vec<crate::udev::ShotBatch<GlesMapping>>);
 
-fn finish_readbacks(state: &mut AnvilState<HeadlessData>, count: usize) {
-    for pending in state.backend_data.readbacks.drain(..count) {
-        crate::screenshot::finish(&mut state.ipc, &mut state.backend_data.renderer, pending);
+impl Readbacks {
+    pub(crate) fn timeout(&self, idle: Duration) -> Duration {
+        self.0.iter().fold(idle, |left, batch| batch.timeout(left))
+    }
+
+    pub(crate) fn submit<S: 'static>(
+        &mut self,
+        handle: &LoopHandle<'static, S>,
+        renderer: &mut GlesRenderer,
+        ipc: &mut crate::ipc::IpcState,
+        shots: Vec<crate::screenshot::Pending<GlesMapping>>,
+        fence: impl FnOnce(&mut GlesRenderer) -> Option<smithay::backend::renderer::sync::SyncPoint>,
+    ) {
+        if shots.is_empty() {
+            return;
+        }
+        if let Some(sync) = fence(renderer) {
+            let batch = crate::udev::ShotBatch::new(handle, renderer, shots, sync);
+            if batch.ready() {
+                batch.finish(handle, ipc, Some(renderer));
+            } else {
+                self.0.push(batch);
+            }
+        } else {
+            for shot in shots {
+                crate::screenshot::finish(ipc, renderer, shot);
+            }
+        }
+    }
+
+    pub(crate) fn finish<S: 'static>(&mut self, handle: &LoopHandle<'static, S>, renderer: &mut GlesRenderer, ipc: &mut crate::ipc::IpcState) -> bool {
+        let before = self.0.len();
+        for batch in self.0.extract_if(.., |batch| batch.ready()) {
+            batch.finish(handle, ipc, Some(&mut *renderer));
+        }
+        self.0.len() != before
     }
 }
 

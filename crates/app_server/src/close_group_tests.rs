@@ -43,6 +43,7 @@ struct Heard {
     compositor: Option<wl_compositor::WlCompositor>,
     shm: Option<wl_shm::WlShm>,
     shell: Option<xdg_wm_base::XdgWmBase>,
+    window_controls: Vec<u32>,
     manager: Option<OloCloseGroupManagerV1>,
     synced: usize,
     /// Each window's surface, by the window's number.
@@ -60,7 +61,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Heard {
             match interface.as_str() {
                 "wl_compositor" => c.compositor = Some(registry.bind(name, version.min(4), qh, ())),
                 "wl_shm" => c.shm = Some(registry.bind(name, 1, qh, ())),
-                "xdg_wm_base" => c.shell = Some(registry.bind(name, 1, qh, ())),
+                "xdg_wm_base" => c.shell = Some(registry.bind(name, version.min(5), qh, ())),
                 "olo_close_group_manager_v1" if c.takes_groups => c.manager = Some(registry.bind(name, 1, qh, ())),
                 _ => {}
             }
@@ -111,8 +112,12 @@ impl Dispatch<xdg_surface::XdgSurface, wl_surface::WlSurface> for Heard {
 
 impl Dispatch<xdg_toplevel::XdgToplevel, usize> for Heard {
     fn event(c: &mut Self, _: &xdg_toplevel::XdgToplevel, event: xdg_toplevel::Event, n: &usize, _: &Connection, _: &QueueHandle<Self>) {
-        if let xdg_toplevel::Event::Close = event {
-            c.closes[*n] += 1;
+        match event {
+            xdg_toplevel::Event::Close => c.closes[*n] += 1,
+            xdg_toplevel::Event::WmCapabilities { capabilities } => {
+                c.window_controls = capabilities.as_chunks::<4>().0.iter().map(|b| u32::from_ne_bytes(*b)).collect();
+            }
+            _ => {}
         }
     }
 }
@@ -199,6 +204,29 @@ impl Program {
     }
 }
 
+#[test]
+fn a_client_drawing_its_own_frame_is_not_promised_a_window_menu() {
+    isolated("input_handler::touch_input_tests::close_group_tests::a_client_drawing_its_own_frame_is_not_promised_a_window_menu", || {
+        use xdg_toplevel::WmCapabilities;
+        let mut rig = Rig::start();
+        let mut app = Program::connect(&mut rig, "olo.test.own-frame", false);
+        let back = app.open(&mut rig);
+        let front = app.open(&mut rig);
+        rig.request_ok(Request::Activate { id: front });
+        let offered = &app.heard.window_controls;
+        assert!(offered.contains(&(WmCapabilities::Fullscreen as u32)));
+        assert!(offered.contains(&(WmCapabilities::Maximize as u32)));
+        assert!(offered.contains(&(WmCapabilities::Minimize as u32)));
+        assert_eq!(rig.state.focused_window().map(|w| w.id()), Some(front));
+        app.windows[1].1.set_minimized();
+        app.sync(&mut rig);
+        let (Reply::Windows { windows }, _) = rig.ask(&Request::ListWindows) else { panic!("no window list") };
+        assert!(windows.iter().any(|w| w.id == front && w.minimized && !w.focused), "set_minimized left the window showing");
+        assert!(windows.iter().any(|w| w.id == back && !w.minimized && w.focused), "the other window did not get the keyboard");
+        assert!(!app.heard.window_controls.contains(&(WmCapabilities::WindowMenu as u32)), "the compositor ignores show_window_menu");
+    });
+}
+
 /// A workspace's Close All names windows of several programs, mixed. Each
 /// program that takes the request gets its own windows of the act as one
 /// request, in the act's order, and no close of its own for any of them:
@@ -267,5 +295,74 @@ fn a_close_of_one_window_stays_its_own() {
         edit.sync(&mut rig);
         rig.request_ok(Request::CloseAll { ids: vec![e0, e1] });
         assert_eq!(edit.heard(&mut rig), (vec![], vec![2, 2]), "Close All went to a manager the program had let go of");
+    });
+}
+
+#[test]
+fn a_second_window_cannot_finish_a_hidden_or_closed_windows_click() {
+    use crate::state::{felt_framed, felt_shown};
+    use olo_protocol::SyntheticEvent as S;
+
+    isolated("input_handler::touch_input_tests::close_group_tests::a_second_window_cannot_finish_a_hidden_or_closed_windows_click", || {
+        let mut rig = Rig::start();
+        let mut app = Program::connect(&mut rig, "olo.test.activity", false);
+        let main = app.open(&mut rig);
+        let inspector = app.open(&mut rig);
+        let place = |rig: &mut Rig, id, x| {
+            let w = rig.state.window_by_id(id).unwrap();
+            rig.state.space.map_element(w, (x, 0), false);
+        };
+        place(&mut rig, main, WIDTH + 24);
+        place(&mut rig, inspector, -24);
+        rig.state.space.refresh();
+        rig.request_ok(Request::Activate { id: inspector });
+        app.sync(&mut rig);
+        app.sync(&mut rig);
+        let click = |rig: &mut Rig| {
+            let button = |pressed| S::ButtonOn { window: inspector, button: 0x110, pressed };
+            rig.request_ok(Request::Synthetic { events: vec![S::MoveOn { window: inspector, x: 120., y: 120. }, button(true), button(false)] });
+        };
+        let frame = |rig: &mut Rig, panel: usize| {
+            rig.state.space.refresh();
+            felt_framed(&mut rig.state.felt, &rig.state.space, &rig.panels[panel]);
+            felt_shown(&mut rig.state.felt, &rig.panels[panel]);
+        };
+        let count = |rig: &mut Rig| {
+            let Reply::Timings { timings } = rig.ask(&Request::Timings { quiet: true }).0 else { panic!("missing timings") };
+            timings.felt.len()
+        };
+
+        click(&mut rig);
+        rig.request_ok(Request::Minimize { id: inspector });
+        app.heard.surfaces[0].commit();
+        app.sync(&mut rig);
+        frame(&mut rig, 1);
+        assert_eq!(count(&mut rig), 0, "the main window drew while the inspector was hidden");
+        rig.request_ok(Request::Activate { id: inspector });
+        app.sync(&mut rig);
+        app.sync(&mut rig);
+        frame(&mut rig, 0);
+        assert_eq!(count(&mut rig), 0, "restoring the inspector finished its old click");
+
+        click(&mut rig);
+        app.heard.surfaces[0].commit();
+        app.sync(&mut rig);
+        frame(&mut rig, 0);
+        assert_eq!(count(&mut rig), 0, "only the main window committed");
+        app.heard.surfaces[1].commit();
+        app.sync(&mut rig);
+        frame(&mut rig, 1);
+        assert_eq!(count(&mut rig), 0, "only the main window reached the display");
+        frame(&mut rig, 0);
+        assert_eq!(count(&mut rig), 1, "the clicked inspector reached the display");
+
+        click(&mut rig);
+        let (xdg, toplevel) = app.windows.pop().unwrap();
+        toplevel.destroy();
+        xdg.destroy();
+        app.heard.surfaces[0].commit();
+        app.sync(&mut rig);
+        frame(&mut rig, 1);
+        assert_eq!(count(&mut rig), 1, "the inspector closed before its answer");
     });
 }

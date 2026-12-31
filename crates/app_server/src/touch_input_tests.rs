@@ -1680,7 +1680,7 @@ fn a_window_shrunk_by_the_scale_gets_its_own_frame_back() {
         let window = rig.state.all_windows().pop().unwrap();
         let id = window.id();
         let place = |x, y, width, height| Request::Place { id, frame: olo_protocol::Frame { x, y, width, height } };
-        let scale = |value| Request::ConfigureOutput { name: "DSI-1".into(), config: olo_protocol::OutputConfig { scale: Some(value), ..Default::default() } };
+        let scale = |value| Request::ConfigureOutput { mode_preview: None, name: "DSI-1".into(), config: olo_protocol::OutputConfig { scale: Some(value), ..Default::default() } };
         let drawn = |rig: &mut Rig, app: &mut Window| {
             rig.state.glide_finish(&window);
             app.follow_sizes(rig);
@@ -1754,7 +1754,7 @@ fn a_window_sent_to_another_display_stays_there_when_the_scale_returns() {
         let mut app = Window::on_panel(&mut rig, 0, false);
         let window = rig.state.all_windows().pop().unwrap();
         let id = window.id();
-        let scale = |value| Request::ConfigureOutput { name: "DSI-1".into(), config: olo_protocol::OutputConfig { scale: Some(value), ..Default::default() } };
+        let scale = |value| Request::ConfigureOutput { mode_preview: None, name: "DSI-1".into(), config: olo_protocol::OutputConfig { scale: Some(value), ..Default::default() } };
         rig.request_ok(Request::Place { id, frame: olo_protocol::Frame { x: 30, y: 30, width: 500, height: 350 } });
         app.follow_sizes(&mut rig);
         rig.request_ok(scale(2.0));
@@ -1780,10 +1780,8 @@ fn shrinking_an_enabled_display_keeps_its_neighbour_window_and_pointer_in_reach(
         let frame = olo_protocol::Frame { x: 520, y: 360, width: 80, height: 70 };
         rig.request_ok(Request::Place { id: window.id(), frame });
         app.follow_sizes(&mut rig);
-        let shrink = |name: &str| Request::ConfigureOutput {
-            name: name.into(),
-            config: olo_protocol::OutputConfig { enabled: Some(true), scale: Some(2.0), ..Default::default() },
-        };
+        let shrink =
+            |name: &str| Request::ConfigureOutput { mode_preview: None, name: name.into(), config: olo_protocol::OutputConfig { enabled: Some(true), scale: Some(2.0), ..Default::default() } };
         rig.request_ok(shrink("DSI-2"));
         rig.state.warp_pointer((570.0, 420.0).into());
         rig.request_ok(shrink("DSI-1"));
@@ -1819,7 +1817,7 @@ fn the_locker_gets_the_display_size_after_a_resize_and_after_rescue() {
         };
         assert_eq!(size(&mut rig), (640, 480));
         let mode = Some(olo_protocol::Mode { width: 512, height: 320, refresh: 60_000 });
-        rig.request_ok(Request::ConfigureOutput { name: "DSI-1".into(), config: olo_protocol::OutputConfig { enabled: Some(true), mode, scale: Some(1.0), ..Default::default() } });
+        rig.request_ok(Request::ConfigureOutput { mode_preview: None, name: "DSI-1".into(), config: olo_protocol::OutputConfig { enabled: Some(true), mode, scale: Some(1.0), ..Default::default() } });
         let resized = size(&mut rig);
         rig.request_ok(Request::Rescue { on: true });
         assert_eq!(size(&mut rig), (640, 480));
@@ -2461,6 +2459,64 @@ fn screen_lock_shortcut_works_in_overview() {
                 |r| assert!(r.state.overview.is_none()),
             );
         }
+    });
+}
+
+/// Deskbar can send bind before it reads global_remove. The returned
+/// panel uses the same Output, with a new registry name.
+#[test]
+fn a_late_output_bind_survives_without_claiming_the_returned_panel() {
+    isolated("input_handler::touch_input_tests::a_late_output_bind_survives_without_claiming_the_returned_panel", || {
+        let mut rig = Rig::start();
+        let panel = rig.panels[1].clone();
+        let publication = || panel.user_data().get::<crate::desktop::OutputGlobal>().unwrap().0.borrow().clone().unwrap();
+        let first = publication();
+        let backend = rig.state.display_handle.backend_handle();
+        let (server, peer) = UnixStream::pair().unwrap();
+        rig.state.display_handle.insert_client(server, std::sync::Arc::new(ClientState::default())).unwrap();
+        let connection = Connection::from_socket(peer).unwrap();
+        let mut queue = connection.new_event_queue();
+        let qh = queue.handle();
+        let mut client = Client::default();
+        let registry = connection.display().get_registry(&qh, ());
+        let mut sync = |rig: &mut Rig, client: &mut Client| Window::roundtrip(rig, &connection, &mut queue, client);
+        sync(&mut rig, &mut client);
+        sync(&mut rig, &mut client);
+        let (&name, seen) = client.outputs.iter().find(|(_, o)| o.name == panel.name()).unwrap();
+        let old = seen.wl.clone();
+        let late = registry.bind(name, 4, &qh, name);
+        // Neither the bind nor the client's follow-up requests have
+        // reached the server. Disconnect and republish this same panel.
+        rig.state.plug_display(&panel.name(), false).unwrap();
+        rig.state.plug_display(&panel.name(), true).unwrap();
+        let current = publication();
+        for output in [old, late] {
+            let xdg = client.xdg_outputs.as_ref().unwrap().get_xdg_output(&output, &qh, name);
+            let surface = client.compositor.as_ref().unwrap().create_surface(&qh, ());
+            let layer = client.layers.as_ref().unwrap().get_layer_surface(&surface, Some(&output), zwlr_layer_shell_v1::Layer::Top, "deskbar".into(), &qh, surface.clone());
+            layer.set_size(172, 200);
+            surface.commit();
+            sync(&mut rig, &mut client);
+            assert!(!layer_shows(&rig, "deskbar"));
+            layer.destroy();
+            surface.destroy();
+            xdg.destroy();
+            output.release();
+        }
+        sync(&mut rig, &mut client);
+        assert_eq!(client.layer_closes, 2);
+        assert!(!client.outputs.contains_key(&name));
+        assert_eq!(client.outputs.values().filter(|o| o.name == panel.name()).count(), 1);
+        assert!(backend.global_info(first.clone()).unwrap().disabled);
+        rig.until("the withdrawn output stayed registered", |_| backend.global_info(first.clone()).is_err());
+        assert!(!backend.global_info(current).unwrap().disabled);
+        let returned = client.outputs.values().find(|o| o.name == panel.name()).unwrap();
+        let surface = client.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let layer = client.layers.as_ref().unwrap().get_layer_surface(&surface, Some(&returned.wl), zwlr_layer_shell_v1::Layer::Top, "deskbar".into(), &qh, surface.clone());
+        layer.set_size(172, 200);
+        surface.commit();
+        sync(&mut rig, &mut client);
+        assert!(layer_map_for_output(&panel).layers().any(|l| l.namespace() == "deskbar"));
     });
 }
 

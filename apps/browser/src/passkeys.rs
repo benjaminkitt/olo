@@ -116,7 +116,7 @@ impl Sheet {
             return false;
         }
         match &self.kind {
-            Kind::Passwords { ceremony, field, .. } => ceremony.eligible(&self.origin) && (!ceremony.conditional || field == &v.tab().login.field),
+            Kind::Passwords { ceremony, field, .. } => crate::preferences::options().accounts && ceremony.eligible(&self.origin) && (!ceremony.conditional || field == &v.tab().login.field),
             _ => true,
         }
     }
@@ -558,4 +558,48 @@ impl Browser {
         };
         self.answer_passkey(Action::Passwords { payload: Zeroizing::new(payload) }, cx);
     }
+}
+
+#[test]
+fn turning_off_login_offers_closes_only_the_password_manager_question() {
+    let Some(opened) = crate::window_test::open("passkeys::turning_off_login_offers_closes_only_the_password_manager_question") else { return };
+    let mut settings = olo_protocol::Settings::default();
+    settings.browser.engine = Some(olo_protocol::browser::Engine::Ladybird);
+    crate::preferences::received(Some(settings.clone()));
+    opened.commit("https://example.org/", "Example");
+    opened.with(|browser, cx| {
+        let origin = browser.tab().origin();
+        let request = Ceremony {
+            url: origin.clone(),
+            top: origin,
+            rp_id: "example.org".into(),
+            ids: vec![],
+            external: true,
+            conditional: false,
+            space: 1,
+            document: 2,
+            operation: Operation::Registration { rp_name: "Example".into(), user_id: "AQ".into(), user_name: "Example".into(), display_name: "Example".into() },
+        };
+        browser.ask(Question::Passkey(Box::new(Sheet::native(1, request, None))), cx);
+    });
+    let question_open = || {
+        opened.with(|browser, cx| {
+            browser.preferences_changed(cx);
+            matches!(browser.prompt.as_ref().map(|p| &p.question), Some(Question::Passkey(_)))
+        })
+    };
+    settings.browser.save_logins = false;
+    crate::preferences::received(Some(settings.clone()));
+    assert!(question_open(), "the save preference is independent");
+    settings.browser.accounts = false;
+    crate::preferences::received(Some(settings));
+    assert!(!question_open(), "the open Olo Passwords question should close");
+
+    opened.with(|browser, cx| {
+        let key = Kind::Key { create: false, modules: Zeroizing::default(), phone: 0 };
+        let sheet = Sheet::request(2, "example.org".into(), key, browser.tab().origin());
+        browser.ask(Question::Passkey(Box::new(sheet)), cx);
+    });
+    assert!(question_open(), "a hardware key is independent of Olo Passwords");
+    opened.close();
 }
