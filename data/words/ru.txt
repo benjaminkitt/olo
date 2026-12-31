@@ -56679,3 +56679,9 @@ These settings changed elsewhere. Choose Revert to load them.
 
 Olo can’t change the address or router without losing other saved addresses.
 Olo не может изменить IP-адрес или маршрутизатор без потери других сохранённых адресов.
+
+“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
+Если выбрать «{}», ваша версия сохранится, а запрос останется открытым. Чтобы больше не получать ответы, выберите «{}», затем «{}».
+
+To request a change to this layer, choose “{}”, then “{}”.
+Чтобы запросить изменение этого слоя, выберите «{}», затем «{}».

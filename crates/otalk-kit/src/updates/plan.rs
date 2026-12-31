@@ -305,7 +305,7 @@ impl Releases {
                 review.layers.push(Personal { id: info.id.clone(), name: info.name.clone(), range: info.base, disabled, paused, needs_check, source: excerpt(layer.source()) });
             }
             let unresolved = review.layers.iter().any(|l| l.needs_check);
-            if unresolved {
+            if unresolved && !review.pending() {
                 notes.push(tr!("Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.").to_owned());
             }
             if !comparison.blocked_callers.is_empty() {

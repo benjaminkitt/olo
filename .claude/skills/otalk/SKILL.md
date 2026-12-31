@@ -10,7 +10,8 @@ description: Build or change native Olo apps and games in OTalk, compose documen
 
 * **App Update** uses an ID beginning with `update-<version>-`.
   Follow **Resolve an app update** below and `otalk guide update`.
-  Ask what to keep or drop. Wait for the person's answer.
+  Ask what to keep or drop in the update, or whether to stay on
+  the current version. Wait for the person's answer.
 * **Ask for a Change** uses the named profile's client. Confirm the
   pending ID and revision with `requests` first. Use `outline` with a
   short query to find a layer target, then `definition` or `rule` for
@@ -135,11 +136,16 @@ An opening size or another setting might need to stay.
 
 Explain each conflict in the person's language. Name the feature,
 what would change and which other choices you can keep. Ask whether
-to adapt their feature for the update or drop the conflicting part.
-Show code, files or differences only if they ask. **Wait for their
-answer before resolving anything.** If they defer, stop. When they
-reopen the same question, keep their answers. A revision request has
-a new ID and includes the earlier proposal and the person's directions.
+to adapt the feature, leave out the conflicting part or stay on the
+current version. Show code, files or differences only if they ask.
+If “keep mine” is unclear, ask whether to keep the feature in the
+update or keep using the current version. **Wait for their answer
+before resolving anything.**
+
+If they defer, tell them to choose **Later** in App Update. Stop
+without submitting a plan or canceling the request. When they reopen
+the same question, keep their answers. A revision request has a new
+ID and includes the earlier proposal and the person's directions.
 The proposal provides context. Only the person's words settle a choice.
 Ask about anything still open and wait for their answer.
 

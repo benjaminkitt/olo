@@ -55711,3 +55711,9 @@ Queste impostazioni sono state modificate altrove. Scegli “Ripristina” per c
 
 Olo can’t change the address or router without losing other saved addresses.
 Olo non può modificare l’indirizzo IP o il router senza perdere altri indirizzi salvati.
+
+“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
+Con “{}” mantieni la tua versione e la richiesta resta aperta. Per non ricevere altre risposte, scegli “{}” e poi “{}”.
+
+To request a change to this layer, choose “{}”, then “{}”.
+Per chiedere una modifica a questo livello, scegli “{}” e poi “{}”.

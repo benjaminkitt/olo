@@ -66,13 +66,21 @@ feature that depends on the choice. Avoid code, file names, patches,
 diffs, IDs and technical terms unless specifically requested.
 
 For example, “You added Travel Size to Session. The update moves the
-display controls to View. Should I move Travel Size there too, or leave
-it out and use the separate size and scale controls? Either way, I’ll
-keep your other Session choices.”
+display controls to View. I’ll keep your other Session choices. Would
+you like to move Travel Size to View, use the separate size and scale
+controls instead, or stay on the current version for now?”
 
-**Wait for an explicit answer before resolving any conflict.** Stop here
-if the person wants to decide later. A reopened window or the standard
-request text is never consent. Keep the two ways of continuing distinct.
+**Wait for an explicit answer before resolving any conflict.**
+If “keep mine” is unclear, ask “Should I keep Travel Size in the
+update or leave the app as it is for now?”
+
+If the person defers, tell them to choose **Later** in App Update.
+Stop without submitting a plan or canceling the request.
+**Change App ▸ Review Update…** brings back the same request or
+proposal while the installed revision and update are unchanged.
+**Cancel Request** ends a pending request.
+
+A reopened window or the standard request text is never consent.
 
 * If the person reopens a pending question, confirm the same ID and
   target. Keep their answers for that question.
@@ -95,8 +103,9 @@ layers and checks. Use only the conflict keys the client returned.
 * For a file key such as `app.otalk`, `{"merge":"$merged"}` supplies the
   entire adapted UTF-8 text. For a block key such as `frost:page-order`,
   it supplies just the replacement block body. Encode text as JSON.
-* `"mine"` retains the current side of that conflict. `"update"` takes
-  the incoming side. Use either only when the whole consequence matches
+* `"mine"` works like **Keep Mine** in a manual review. It keeps the
+  current side of that conflict in the update. `"update"` takes the
+  incoming side. Use either only when the whole consequence matches
   the person's answer. If taking a whole file would discard an unrelated
   change, supply the combined text instead.
 * For each enabled older layer, use `"test/ID":"update"` to try it

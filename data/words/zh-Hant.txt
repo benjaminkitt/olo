@@ -55227,3 +55227,9 @@ These settings changed elsewhere. Choose Revert to load them.
 
 Olo can’t change the address or router without losing other saved addresses.
 變更 IP 位址或路由器會導致其他已儲存的位址遺失，因此 Olo 無法進行這項變更。
+
+“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
+選擇「{}」會保留目前的版本，代理程式仍可回覆這項要求。若要停止接收回覆，請先選擇「{}」，再選擇「{}」。
+
+To request a change to this layer, choose “{}”, then “{}”.
+若要請代理程式修改這個圖層，請先選擇「{}」，再選擇「{}」。

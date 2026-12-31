@@ -55711,3 +55711,9 @@ Estas configurações foram alteradas em outro lugar. Escolha “Reverter” par
 
 Olo can’t change the address or router without losing other saved addresses.
 O Olo não pode alterar o endereço IP ou o roteador sem perder outros endereços salvos.
+
+“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
+Com “{}”, você mantém sua versão e a solicitação continua aberta. Para parar de receber respostas, escolha “{}” e depois “{}”.
+
+To request a change to this layer, choose “{}”, then “{}”.
+Para pedir uma alteração nesta camada, escolha “{}” e depois “{}”.

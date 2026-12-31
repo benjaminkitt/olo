@@ -199,7 +199,8 @@ impl Updater {
         let selected = self.pages.get(self.selected).map(|(_, s)| s.clone());
         self.pages = vec![(Page::Summary, olo_kit::words::of("Overview"))];
         for (index, conflict) in review.conflicts.iter().enumerate() {
-            self.pages.push((Page::Conflict(index), tr!("Choose a version of {}", conflict.key).into()));
+            let title = if review.question.is_some() { format!("{} · {}", tr!("Conflict"), conflict.key) } else { tr!("Choose a version of {}", conflict.key) };
+            self.pages.push((Page::Conflict(index), title.into()));
         }
         for (index, layer) in review.layers.iter().enumerate() {
             self.pages.push((Page::Layer(index), tr!("Layer · {}", layer.name).into()));
@@ -222,6 +223,8 @@ impl Updater {
         self.error = review.problem.is_some();
         self.status = if self.error {
             tr!("The app stayed on its current version. Check the details in Overview.").to_owned()
+        } else if review.pending() {
+            tr!("Waiting for your agent").to_owned()
         } else if !review.conflicts.is_empty() {
             tr!("Both you and Olo changed this item. Choose which version to keep.").to_owned()
         } else if unresolved.is_some() {
@@ -326,6 +329,16 @@ impl Updater {
                     let layer = &review.layers[i];
                     let text = if layer.disabled {
                         tr!("You already turned this layer off. It will stay off.").to_owned()
+                    } else if review.pending() {
+                        if let Some(problem) = &review.problem {
+                            problem.clone()
+                        } else {
+                            tr!("“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.", tr!("Later"), tr!("Hide Code"), tr!("Cancel Request"))
+                        }
+                    } else if review.proposal.is_some() {
+                        let state = if layer.paused { tr!("Off") } else { tr!("On") };
+                        let change = tr!("To request a change to this layer, choose “{}”, then “{}”.", tr!("Hide Code"), tr!("Ask for a Revision…"));
+                        format!("{} · {state}\n{change}", tr!("Agent’s proposal"))
                     } else if layer.paused {
                         tr!("This layer will be off. Its source and settings stay in your profile.").to_owned()
                     } else if layer.range[1] < review.to && !self.choices.contains_key(&format!("test/{}", layer.id)) {

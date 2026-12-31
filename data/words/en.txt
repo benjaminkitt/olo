@@ -18407,3 +18407,5 @@ No later than {}
 NetworkManager couldn’t read this connection’s settings.
 These settings changed elsewhere. Choose Revert to load them.
 Olo can’t change the address or router without losing other saved addresses.
+“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
+To request a change to this layer, choose “{}”, then “{}”.

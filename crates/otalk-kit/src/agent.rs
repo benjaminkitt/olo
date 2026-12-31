@@ -178,7 +178,8 @@ impl Workspace {
             }),
         )
         .ml(px((GUTTER - olo_kit::widgets::side_pane::GRIP) * 0.5));
-        let column = |width| div().flex().flex_col().min_h_0().min_w_0().w(px(width)).overflow_hidden();
+        // The terminal and its companion lay out their rows independently.
+        let column = |width| olo_kit::canvas(olo_kit::review::own_grid).paint_key(0).flex().flex_col().min_h_0().min_w_0().w(px(width)).overflow_hidden();
         row.flex_row().gap(px(GUTTER)).child(column(left).child(&self.session)).child(column(right).child(companion)).child(divider)
     }
 }

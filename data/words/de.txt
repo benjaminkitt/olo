@@ -55711,3 +55711,9 @@ Diese Einstellungen wurden an anderer Stelle geändert. Wählen Sie „Verwerfen
 
 Olo can’t change the address or router without losing other saved addresses.
 Olo kann die IP-Adresse oder den Router nicht ändern, ohne andere gespeicherte Adressen zu verlieren.
+
+“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
+Mit „{}“ behalten Sie Ihre Version und die Anfrage bleibt offen. Um weitere Antworten zu verhindern, wählen Sie „{}“ und dann „{}“.
+
+To request a change to this layer, choose “{}”, then “{}”.
+Um eine Änderung an dieser Ebene anzufordern, wählen Sie „{}“ und dann „{}“.
