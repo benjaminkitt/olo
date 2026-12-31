@@ -26,11 +26,17 @@ release candidate's layouts before publication.
 
 ## Working on now
 
-- **Tracker rename on rclone drives (#350).** A rename can fail
-  with “Invalid argument” when the drive cannot protect another
-  file with the new name. In a private test, the same error
-  appeared for a free name, an existing file and a dangling link.
-  Keep the typed name and explain the failure.
+- **Tracker rename on rclone drives (#350).** On Fedora 44,
+  rclone 1.76.1 refused to protect a free name. The test build
+  explains the risk of replacing another file. The private
+  rclone test preserved the existing file and dangling link.
+  Before landing the change, keep an earlier warning from
+  submitting a second edit and return the keyboard to the
+  desktop after OK. Clicking away from a rejected name should
+  dismiss the field without repeating the warning.
+- **New Folder at 150%.** The editor in Save As puts the name
+  one pixel below the Kind column. Check the same field in
+  Armada’s project folder picker.
 
 - **Draft for the next release notes.** If you use Olo’s BBRv3
   module, open Olo Doctor and choose “Update It” under “Update the
@@ -20079,28 +20085,15 @@ spaces when another filter changes. Four tests, each failing on main
 - **Activity Monitor (request 240).** Give Programs Using the Network
   a fixed height and a scrollbar so Connections stays put. Allow
   multiple selections and the existing Kill action in both tables.
-- **Armada tests.** Check whether the automatic answer counts and
-  German Host Wizard coverage reports recur after the Antigravity
-  and socket fixes. Keep the live layout checks in both languages.
+- **German Host Wizard coverage.** Verify that the layout check
+  reaches the Agent Screens tab when the wizard covers its selector.
+  The automatic answer counts passed twice after the Antigravity
+  and socket fixes. Keep both languages in the checks.
 - **Pull request #55, one frame per display (WS1, P3).** Reviewed the
   revised tab groups on December 16. A shared stack number can hide
   the front window on another display. Asked the contributor to keep
   each display's selection independent. Check two displays when the
   revision arrives.
-- **Two tiles cut at 3024 × 1890 (UI-LINT-3024, P3)**: an outside
-  contributor's pre-push lint found, in apps their change didn't touch,
-  Armada's Screens window with its scroll bar 4 points past the window's
-  foot in a quarter tile, and Weather's Next 7 Days with two lines 2
-  points apart in a vertical half and third. Confirm with
-  `tools/dev/ui-lint --dev --tiles --screen 3024x1890` and fix both.
-  Reproduced at 3024 × 1890 at 2×: in a quarter, Armada's Screens view
-  leaves its History, Stats and Vault Passwords tabs 12 points tall and
-  blank; in German in a vertical third at 1.5×, its footer's last button
-  ends 2.7 points past the list. Weather's half wasn't reproduced (its
-  demo has no fixed clock). Both fixes went to main in `fdc58ac24`.
-  Sweep of 2026-12-17: Armada's blank quarter and German footer are
-  fixed (`8c704144f`). Left: Weather's tile, which did not reproduce;
-  check it with the same forecast time.
 - **Check for Ghostty's ARM library in a clean release candidate
   (PREPUSH-AARCH64, P3).** The former push hook's checkout lacked
   `vendor/ghostty-vt/lib/aarch64-linux-gnu/libghostty-vt.a`. Git ignored
@@ -31820,6 +31813,36 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Undo after a partial repair (`43b763950`).**~~ Doctor shows
+  the failed step beside the change it made. Check Again keeps
+  the error with the matching entry in Fixed. If Undo fails,
+  Try Again retries Undo. The German panel now leaves 6 points
+  between a wrapped result and its explanation in a narrow tile.
+  When a replacement power mode service fails to start, Doctor
+  checks the files before restoring the previous working copy.
+- ~~**Kache settings and restart errors (`25433032d`, `3c83e3b97`,
+  `43b763950`).**~~ Changing the index mode preserves the other
+  settings. Kache refuses to overwrite unreadable settings.
+  Doctor checks the file again before Fix and Undo. A Btrfs index
+  rewrite waits for Kache to stop and only restarts a service
+  that was running. Undo stays available if the restart fails.
+  The demo keeps the selected mode after Refresh. Private checks
+  covered 36 command-line cases and 130 window states.
+- ~~**Menus at fractional scales (`8005d71ee`).**~~ The open menu
+  covers the whole field. Its selected label and checkmark stayed
+  aligned in all 30 keyboard and pointer openings we checked.
+- ~~**Scrolling past clipped text (`5b8fe5de6`).**~~ In Viewer
+  and Quick Look, scrolling clears the old tip. Moving the pointer
+  or pressing Command shows the text under it. The line numbers
+  stayed fixed through 60 pairs of pictures at five scales.
+- ~~**Two tiles at 3024 × 1890 (UI-LINT-3024, `8c704144f`).**~~
+  Armada’s Screens tabs and German footer fit. The reported
+  2-point gap in Weather’s Next 7 Days did not recur in 60 checks
+  at the original screen size. We tested vertical halves and
+  thirds at two forecast hours, in all three looks at five scales.
+  Reopen the Weather report with the forecast time and the two
+  line positions if it returns.
 
 - ~~**Resizing a Rex pane during Auto Approve (`cb3c40c2f`).**~~
   When the same file path wraps differently, the countdown keeps
