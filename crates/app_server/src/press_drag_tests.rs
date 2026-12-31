@@ -1701,6 +1701,73 @@ fn arrangement_guide_does_not_swap_with_a_window_minimized_while_dragging() {
 }
 
 #[test]
+fn scrolling_columns_stay_off_the_full_screen_next_door() {
+    use smithay::{
+        backend::{
+            allocator::Fourcc,
+            renderer::{Bind, Color32F, ExportMem, Offscreen, damage::OutputDamageTracker, pixman::PixmanRenderer},
+        },
+        utils::Transform,
+    };
+    use wayland_client::protocol::wl_pointer::ButtonState::{Pressed, Released};
+
+    // Screenshot's Screen choice captures the display under the pointer.
+    fn screen(rig: &Rig) -> Vec<u8> {
+        let name = rig.state.display_to_capture().unwrap();
+        let output = rig.panels.iter().find(|o| o.name() == name).unwrap();
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let (elements, background, scale) = crate::render::capture_elements(&mut renderer, output, &rig.state.space, Vec::new(), None, Color32F::BLACK, false, None, false);
+        let size = (WIDTH, HEIGHT);
+        let mut image = renderer.create_buffer(Fourcc::Abgr8888, size.into()).unwrap();
+        let mut fb = renderer.bind(&mut image).unwrap();
+        let mut tracker = OutputDamageTracker::new(size, scale, Transform::Normal);
+        tracker.render_output(&mut renderer, &mut fb, 0, &elements, background).unwrap();
+        let copy = renderer.copy_framebuffer(&fb, Rectangle::from_size(size.into()), Fourcc::Abgr8888).unwrap();
+        renderer.map_texture(&copy).unwrap().to_vec()
+    }
+
+    isolated("input_handler::press_drag_tests::scrolling_columns_stay_off_the_full_screen_next_door", || {
+        let mut rig = Rig::start();
+        let mut film = Window::on_panel(&mut rig, 1, false);
+        film.go_fullscreen(&mut rig);
+        film.follow_sizes(&mut rig);
+        rig.state.space.refresh();
+        let other = rig.panels[1].clone();
+        assert!(crate::shell::shown_fullscreen(&rig.state.space, &other).is_some());
+        to(&mut rig, f64::from(WIDTH + WIDTH / 2), f64::from(HEIGHT / 2));
+        let before = screen(&rig);
+
+        let mut columns = auto_tiles(&mut rig, 4);
+        let first = rig.panels[0].name();
+        rig.request_ok(Request::SetTilingLayout { layout: TilingLayout::Scrolling, workspace: None, output: Some(first) });
+        all_drawn(&mut rig, &mut columns);
+        let left = columns.iter().min_by_key(|(_, w)| frame(&rig, w).loc.x).unwrap().1.clone();
+        rig.state.focus_window(&left);
+        rig.state.auto_tick();
+        all_drawn(&mut rig, &mut columns);
+
+        let (x, y) = middle(&rig, &left);
+        to(&mut rig, x, y);
+        assert!(screen(&rig) != before, "the first display should show the columns");
+        button(&mut rig, BTN_LEFT, true);
+        button(&mut rig, BTN_LEFT, false);
+        let (app, _) = columns.iter_mut().find(|(_, w)| *w == left).unwrap();
+        assert_eq!(app.take_buttons(&mut rig), [Pressed, Released]);
+
+        // Click through the middle of the largest hidden column on the second display.
+        let area = rig.state.space.output_geometry(&other).unwrap();
+        let overlap = columns.iter().filter_map(|(_, w)| frame(&rig, w).intersection(area)).max_by_key(|r| r.size.w).expect("no column crossed the display seam");
+        let at = overlap.loc + overlap.size.downscale(2).to_point();
+        to(&mut rig, f64::from(at.x), f64::from(at.y));
+        let after = screen(&rig);
+        button(&mut rig, BTN_LEFT, true);
+        button(&mut rig, BTN_LEFT, false);
+        let changed = before.chunks_exact(4).zip(after.chunks_exact(4)).filter(|(a, b)| a != b).count();
+        assert_eq!((changed, film.take_buttons(&mut rig)), (0, vec![Pressed, Released]), "changed pixels and buttons received by the full-screen window");
+    });
+}
+
+#[test]
 fn arrangement_guide_excludes_columns_clipped_to_the_other_display() {
     isolated("input_handler::press_drag_tests::arrangement_guide_excludes_columns_clipped_to_the_other_display", || {
         let mut rig = Rig::start();

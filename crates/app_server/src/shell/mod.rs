@@ -221,13 +221,13 @@ fn end_fullscreen_on_unmap(window: &WindowElement) -> bool {
 /// keyboard but was never seen, and Setup waited for it.
 pub fn in_front_of_fullscreen(space: &Space<WindowElement>, output: &Output, full: &WindowElement) -> Vec<WindowElement> {
     let Some(region) = space.output_geometry(output) else { return Vec::new() };
-    above_fullscreen(space, full).filter(|w| space.element_bbox(w).is_some_and(|b| region.overlaps(b))).cloned().collect()
+    above_fullscreen(space, full, region).filter(|w| space.element_bbox(w).is_some_and(|b| region.overlaps(b))).cloned().collect()
 }
 
-/// Input and drawing use the same stacking order. Only drawing has to
-/// include the shadow of a menu just beyond the display's edge.
-pub(crate) fn above_fullscreen<'a>(space: &'a Space<WindowElement>, full: &'a WindowElement) -> impl Iterator<Item = &'a WindowElement> {
-    space.elements().rev().take_while(move |w| *w != full).filter(|w| !w.meta().fullscreen.get())
+/// Input and drawing both exclude Scrolling columns kept on another display.
+/// Only drawing includes the shadow of a menu beyond the display's edge.
+pub(crate) fn above_fullscreen<'a>(space: &'a Space<WindowElement>, full: &'a WindowElement, region: Rectangle<i32, Logical>) -> impl Iterator<Item = &'a WindowElement> {
+    space.elements().rev().take_while(move |w| *w != full).filter(move |w| !w.meta().fullscreen.get() && w.kept_to().is_none_or(|clip| clip.overlaps(region)))
 }
 
 impl<BackendData: Backend> BufferHandler for AnvilState<BackendData> {
