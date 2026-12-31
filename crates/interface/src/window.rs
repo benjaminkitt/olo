@@ -4006,6 +4006,14 @@ impl<'a> WindowCx<'a> {
         self.core.current.map(|id| self.core.window_bounds(id)).unwrap_or_default()
     }
 
+    /// The left padding of the element handling the event, rounded by
+    /// layout as in [`crate::Painter::left_padding`]. A menu can open on
+    /// the same edge where its field was drawn.
+    pub fn listener_left_padding(&self) -> Pixels {
+        let Some(node) = self.core.current.and_then(|id| self.core.nodes.get(id)) else { return px(0.) };
+        px(self.core.layout.left_padding(node.layout) / self.scale_factor())
+    }
+
     /// Exactly what shows now of the element whose handler is running,
     /// in the coordinates it's drawn in (within its parents' clips and
     /// scrolled as they are): for what follows the pointer over it kept

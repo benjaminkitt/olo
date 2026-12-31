@@ -193,25 +193,39 @@ mod tests {
         window.close();
     }
 
-    struct Save(Child<TextField>);
+    struct Save(Child<TextField>, Option<f32>);
     impl View for Save {
         type Message = ();
 
         fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-            div().flex().flex_col().pl(px(70.)).gap(px(m::SPACING)).child(TextControl::new(cx, &self.0)).child(MenuField::new("type", vec!["PNG image".into()], 0).width(200.))
+            let mut name = TextControl::new(cx, &self.0);
+            let mut kind = MenuField::new("type", vec!["PNG image".into()], 0).width(240.);
+            if let Some(divider) = self.1 {
+                name = name.label("Name:").divider(divider);
+                kind = kind.label("Type:").divider(divider);
+            }
+            div().flex().flex_col().pl(px(if self.1.is_some() { 30. } else { 70. })).gap(px(m::SPACING)).child(name).child(kind)
         }
     }
 
     #[test]
     fn editable_and_menu_values_begin_on_the_same_device_pixel() {
         let _lint = lint::Lint::new();
-        let w = open_window(WindowOptions::new("Save", 320., 144.), |cx| Save(cx.new_view(|_| TextField::new().with_text("screenshot2"))));
-        for s in [1., 1.25, 1.5, 1.75, 2.] {
-            lint::drawn(&w, move |cx| cx.set_headless_scale(s));
-            lint::until_drawn(&w, "the scaled fields", move |_, cx| cx.scale_factor() == s);
-            let ink = lint::drawn(&w, review::drawn_text);
-            let start = |name: &str| (ink.iter().find(|t| t.label == name).unwrap().left * s).round();
-            assert_eq!(start("screenshot2"), start("PNG image"), "{s}×");
+        let w = open_window(WindowOptions::new("Save", 320., 144.), |cx| Save(cx.new_view(|_| TextField::new().with_text("screenshot2")), None));
+        // In Edit Host the row starts 30 points in. At 1.75× the
+        // divider and the text inset can each cost a pixel.
+        for divider in [None, Some(92.), Some(93.)] {
+            w.update(move |form, cx| {
+                form.1 = divider;
+                cx.invalidate();
+            });
+            for s in [1., 1.25, 1.5, 1.75, 2.] {
+                lint::drawn(&w, move |cx| cx.set_headless_scale(s));
+                lint::until_drawn(&w, "the scaled fields", move |_, cx| cx.scale_factor() == s);
+                let ink = lint::drawn(&w, review::drawn_text);
+                let start = |name: &str| (ink.iter().find(|t| t.label == name).unwrap().left * s).round();
+                assert_eq!(start("screenshot2"), start("PNG image"), "{s}× at {divider:?}");
+            }
         }
         w.close();
     }
