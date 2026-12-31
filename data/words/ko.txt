@@ -18454,6 +18454,12 @@ Requests per Minute
 Rescan
 다시 검사
 
+Rescan Wi-Fi networks
+다시 검색
+
+Scanning for Wi-Fi networks…
+검색 중…
+
 Reset
 초기화
 
@@ -26289,6 +26295,9 @@ Why misses missed
 
 Wi-Fi
 Wi-Fi
+
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
+Wi-Fi 네트워크 목록을 새로 고칠 수 없습니다. 잠시 후 다시 시도하세요.
 
 Wi-Fi couldn’t be turned on or off.
 Wi-Fi를 켜거나 끌 수 없습니다.

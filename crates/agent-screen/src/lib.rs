@@ -550,9 +550,8 @@ pub fn field_span(agent: Agent, screen: &str) -> Option<(usize, usize)> {
         Agent::Claude => claude_field_row(&lines).map(|row| (edge_over(row), edge_under(row))),
         Agent::Codex => codex_ruled_field(&lines).or_else(|| {
             // (Its field unruled, before 0.174: from its prompt down to its status line.)
-            let row = prompt_line_indices(agent, &lines).last().copied()?;
-            let status = codex_field_len(&lines[row + 1..]).map_or(lines.len(), |at| row + 1 + at);
-            Some((edge_over(row), status - 1))
+            let (row, end) = codex_unruled_field(&lines)?;
+            Some((edge_over(row), end.unwrap_or(lines.len()) - 1))
         }),
         Agent::Antigravity => agy_input_box(&lines).map(|(top, bottom, _)| (top, bottom)),
     }
@@ -1998,6 +1997,19 @@ fn codex_field_len(rows: &[&str]) -> Option<usize> {
     end
 }
 
+/// The prompt and the first row after the draft, if the footer is visible.
+/// Codex indents continuation rows. A quoted prompt on one of them belongs
+/// to the draft. The entire pane can have a left margin too.
+fn codex_unruled_field(lines: &[&str]) -> Option<(usize, Option<usize>)> {
+    let row = prompt_line_indices(Agent::Codex, lines).into_iter().rev().min_by_key(|&i| lines[i].len() - lines[i].trim_start().len())?;
+    let end = codex_field_len(&lines[row + 1..]).map(|n| row + 1 + n);
+    Some((row, end))
+}
+
+fn codex_input(lines: &[&str]) -> Option<(usize, Option<usize>)> {
+    codex_ruled_field(lines).map(|(top, bottom)| (top + 1, Some(bottom))).or_else(|| codex_unruled_field(lines))
+}
+
 /// `agent`'s own field at its prompt ([`at_prompt`]) with nothing of
 /// anybody's typed in it: what types by itself (Keep It Going, a refusal's
 /// reason, a notice) types into, and nothing else. A field holding a draft
@@ -2031,12 +2043,12 @@ pub fn field_empty(agent: Agent, screen: &str) -> bool {
             let suggestion = typed.starts_with("Try \"") && typed.ends_with('"') && typed.find('<').is_some_and(|a| typed[a..].contains('>'));
             below && (typed.is_empty() || suggestion)
         }),
-        Agent::Codex => prompt_line_indices(agent, &lines).last().is_some_and(|&i| {
+        Agent::Codex => codex_input(&lines).is_some_and(|(i, end)| {
             // (And every row under its mark blank down to the field's end: a
             // draft begun with line breaks has its words further down; with no
             // end in sight, nobody can say: a draft. Rounds 1 and 2.)
-            let Some(to) = codex_field_len(&lines[i + 1..]) else { return false };
-            if lines[i + 1..i + 1 + to].iter().any(|l| !l.trim().is_empty()) {
+            let Some(to) = end else { return false };
+            if lines[i + 1..to].iter().any(|l| !l.trim().is_empty()) {
                 return false;
             }
             let typed = lines[i].trim_start().strip_prefix(['›', '»']).unwrap_or_default().trim();
@@ -2075,9 +2087,9 @@ pub fn field_text(agent: Agent, screen: &str) -> Option<String> {
                 .collect()
         }
         Agent::Codex => {
-            let &i = prompt_line_indices(agent, &lines).last()?;
+            let (i, end) = codex_input(&lines)?;
             let first = lines[i].trim_start().strip_prefix(['›', '»']).unwrap_or_default().trim();
-            std::iter::once(first.to_owned()).chain(lines[i + 1..].iter().take(codex_field_len(&lines[i + 1..]).unwrap_or(usize::MAX)).map(|l| l.trim().to_owned())).collect()
+            std::iter::once(first.to_owned()).chain(lines[i + 1..end.unwrap_or(lines.len())].iter().map(|l| l.trim().to_owned())).collect()
         }
         Agent::Antigravity => {
             let (top, bottom, true) = agy_input_box(&lines)? else { return None };
@@ -7559,6 +7571,26 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
             assert_ne!(field_text(agent, &taken).as_deref(), Some(words), "{agent:?}");
             assert!(!field_empty(agent, &held), "{agent:?}: words left in its field read as taken:\n{held}");
             assert_eq!(field_text(agent, &held).as_deref(), Some(words), "{agent:?}");
+        }
+    }
+
+    #[test]
+    fn a_quoted_codex_hint_belongs_to_the_draft() {
+        let agent = Agent::Codex;
+        let hint = "Ask Codex to do anything";
+        for screen in [include_str!("../tests/fixtures/codex-0.177.1-astra.txt"), include_str!("../tests/fixtures/codex-0.177.1-idle.txt")] {
+            for margin in ["", "   "] {
+                let empty = screen.lines().map(|line| format!("{margin}{line}")).collect::<Vec<_>>().join("\n");
+                assert!(field_empty(agent, &empty));
+                let (first, last) = field_span(agent, &empty).unwrap();
+                for mark in ['›', '»'] {
+                    let message = format!("Keep my edits\n{mark} {hint}");
+                    let draft = empty.replace(hint, &format!("Keep my edits\n{margin}  {mark} {hint}"));
+                    assert!(!field_empty(agent, &draft), "{draft}");
+                    assert_eq!(field_text(agent, &draft).as_deref(), Some(message.as_str()));
+                    assert_eq!(field_span(agent, &draft), Some((first, last + 1)));
+                }
+            }
         }
     }
 

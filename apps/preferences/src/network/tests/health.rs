@@ -48,6 +48,7 @@ fn adapter(name: &str, kind: Kind, octet: u8) -> ObservedDevice {
         ssid: None,
         ap: None,
         strength: None,
+        last_scan: None,
     }
 }
 
@@ -217,8 +218,8 @@ fn ethernet_keeps_edits_only_for_the_same_dock_and_connection() {
         update(&window, snapshot(vec![a], None));
         assert!(has_edit());
         check_fields(&window, "Apply", None);
-        crate::lint::click(&window, "Button", "Revert");
-        assert!(!has_edit());
+        let reverted = crate::lint::click(&window, "Button", "Revert");
+        assert!(!reverted.iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some("192.0.2.8")));
         window.close();
     });
 }
@@ -287,6 +288,33 @@ fn details_show_the_live_wifi_address_and_each_familys_route() {
         assert!(!labels.iter().any(|s| s == "Permanent MAC address:"));
         let access: Vec<_> = labels.windows(2).filter(|v| v[0] == "Internet access:").map(|v| v[1].as_str()).collect();
         assert_eq!(access, ["Last check passed", "Full"]);
+        window.close();
+    });
+}
+
+#[test]
+fn wifi_join_and_disconnect_follow_the_access_point_when_another_radio_appears_first() {
+    crate::test_language::in_locale("en", "UTC", &[("OLO_NM_BUS", "")], || {
+        let _lint = Lint::new();
+        let home = adapter("wlan0", Kind::Wifi, 42);
+        let (window, requests) = show("Wi-Fi", snapshot(vec![home.clone()], Some("wlan0")));
+        crate::lint::click(&window, "Row", "Olo Guest");
+
+        // Both networks still belong to wlan0 after the USB radio appears.
+        let mut usb = adapter("wlan1", Kind::Wifi, 43);
+        usb.device.connection = None;
+        usb.device.state = 30;
+        usb.active = None;
+        let mut refreshed = snapshot(vec![usb, home], Some("wlan0"));
+        refreshed.status.as_mut().unwrap().as_mut().unwrap().networks[1].active = true;
+        update(&window, refreshed);
+        assert!(names(&window, "Label").iter().any(|s| s.contains("Olo Home")));
+
+        crate::lint::click(&window, "Button", "Join");
+        assert!(requests.try_iter().any(|r| matches!(r, Request::Join(device, net, None) if device == "/fake/wlan0" && net.ssid == "Olo Guest")));
+        crate::lint::click(&window, "Row", "Olo Home");
+        crate::lint::click(&window, "Button", "Disconnect");
+        assert!(requests.try_iter().any(|r| matches!(r, Request::Disconnect(device) if device == "/fake/wlan0")));
         window.close();
     });
 }
@@ -389,6 +417,7 @@ fn service_order_recovers_from_a_missed_read_without_another_notification() {
                 || {
                     let _ = paint.send(());
                 },
+                |_, _| panic!("Service Order should not scan for Wi-Fi networks"),
                 read,
             );
         });
@@ -408,6 +437,103 @@ fn service_order_recovers_from_a_missed_read_without_another_notification() {
         let rows = refresh(Request::Refresh);
         assert!(rows.first().is_some_and(|r| r.contains("Wi-Fi") && r.contains("In use")), "handoff: {rows:?}");
         check_fields(&window, "Apply", None);
+        window.close();
+        drop(requests);
+        driver.join().unwrap();
+    });
+}
+
+#[test]
+fn rescan_waits_for_fresh_results_and_keeps_the_selected_network() {
+    crate::test_language::in_locale("en", "UTC", &[("OLO_NM_BUS", "unix:path=/nonexistent/olo-test-bus"), ("OLO_FAKE_NETWORKS", "1")], || {
+        let _lint = Lint::new();
+        let (tx, actions) = channel();
+        static LINK: OnceLock<Link> = OnceLock::new();
+        let link = LINK.get_or_init(|| Link { tx, shared: Arc::default() });
+        let window = network_window("Wi-Fi", link);
+        let (requests, rx) = channel();
+        let (paint, changes) = channel();
+        let (send, results) = channel();
+        let (called, scans) = channel();
+        let driver = std::thread::spawn(move || {
+            let mut count = 0;
+            work(
+                rx,
+                &AtomicBool::new(false),
+                &link.shared,
+                || paint.send(()).unwrap(),
+                |owner, path| {
+                    assert_eq!(owner, ":1.42");
+                    count += 1;
+                    called.send(path.to_owned()).unwrap();
+                    if count == 3 { Err(olo_system::Error::Failure("scan refused".into())) } else { Ok(()) }
+                },
+                || Ok(results.recv_timeout(HANG_GUARD).expect("unexpected network read")),
+            );
+        });
+        let paint = || {
+            changes.recv_timeout(HANG_GUARD).expect("the Wi-Fi page did not refresh");
+            window.update(|_, cx| cx.invalidate());
+            settle(&window);
+        };
+        let publish = |stamp, enabled| {
+            let mut wifi = adapter("wlan0", Kind::Wifi, 42);
+            wifi.last_scan = stamp;
+            let state = snapshot(vec![wifi], None);
+            let mut status = state.status.unwrap().unwrap();
+            status.wireless_hardware = enabled;
+            if stamp >= Some(3) {
+                status.networks.reverse();
+                status.networks.rotate_left(1);
+                status.networks[1].ssid = "East".into();
+            }
+            send.send((status, state.extra)).unwrap();
+            requests.send(Request::Refresh).unwrap();
+            paint();
+        };
+        let queue_click = || {
+            // Read the first frame after the click while the worker still
+            // has no way to see the request or supply a status update.
+            let shown = crate::lint::click(&window, "Button", "Rescan");
+            assert!(shown.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Scanning…") && !n.enabled), "feedback must not wait for the worker");
+            actions.recv_timeout(HANG_GUARD).expect("Rescan did not send a request")
+        };
+        let enabled = |label: &str| nodes(&window).iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(label) && n.enabled);
+        requests.send(actions.recv_timeout(HANG_GUARD).unwrap()).unwrap();
+        publish(Some(1), false);
+        assert!(!enabled("Rescan"));
+        assert!(names(&window, "Row").is_empty());
+        assert!(!names(&window, "Button").iter().any(|s| s == "Start"));
+        publish(Some(1), true);
+        assert_eq!(scans.recv_timeout(HANG_GUARD).unwrap(), "/fake/wlan0");
+        // The first click can use the scan already in flight on opening.
+        let queued = queue_click();
+        for reading in [None, Some(-1), Some(0)] {
+            publish(reading, true);
+            assert!(!enabled("Rescan"));
+        }
+        publish(Some(2), true);
+        // The completion was already queued ahead of the click. A second
+        // scan now would be redundant and could hit the service's rate limit.
+        requests.send(queued).unwrap();
+        publish(Some(2), false);
+        publish(Some(2), true);
+        assert!(enabled("Rescan") && scans.try_recv().is_err());
+        crate::lint::click(&window, "Row", "Olo Home");
+        crate::lint::click(&window, "PasswordInput", "Password");
+        olo_kit::lint::drawn(&window, |cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert("test password".into())));
+        settle(&window);
+        assert!(enabled("Join"));
+        requests.send(queue_click()).unwrap();
+        assert_eq!(scans.recv_timeout(HANG_GUARD).unwrap(), "/fake/wlan0");
+        publish(Some(3), true);
+        assert!(enabled("Join") && enabled("Rescan"));
+        assert!(names(&window, "Row").iter().any(|s| s.contains("East")));
+        // Failure keeps the last good results and makes retry available.
+        requests.send(queue_click()).unwrap();
+        paint();
+        assert!(enabled("Rescan") && enabled("Join"));
+        assert!(names(&window, "Label").iter().any(|line| line.contains("Couldn’t refresh")));
         window.close();
         drop(requests);
         driver.join().unwrap();

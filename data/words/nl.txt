@@ -18586,6 +18586,12 @@ Verzoeken per minuut
 Rescan
 Opnieuw scannen
 
+Rescan Wi-Fi networks
+Opnieuw zoeken
+
+Scanning for Wi-Fi networks…
+Zoeken…
+
 Reset
 Terugzetten
 
@@ -26454,6 +26460,9 @@ Oorzaken van cachemissers
 
 Wi-Fi
 Wifi
+
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
+De lijst met wifinetwerken kon niet worden ververst. Probeer het zo nog eens.
 
 Wi-Fi couldn’t be turned on or off.
 Wifi in- of uitschakelen is mislukt.

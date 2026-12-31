@@ -2019,13 +2019,11 @@ impl TextField {
                     if let Some(shown) = shown {
                         style::label(g, x, bounds.center().y, align, shown.clone(), size_px, font, ink);
                     }
-                } else if hint_gap == px(0.) {
-                    style::label(g, x, bounds.center().y, align, hint.clone(), size_px, font, ink);
                 } else if private {
-                    let shown = style::fit(g, hint.clone(), size_px, &font, room);
+                    let shown = style::fit(g, hint, size_px, &font, room);
                     style::label(g, x, bounds.center().y, align, shown, size_px, font, ink);
                 } else {
-                    style::label_fit(g, x, bounds.center().y, align, hint.clone(), size_px, font, ink, room);
+                    style::label_fit(g, x, bounds.center().y, align, hint, size_px, font, ink, room);
                 }
             }
             if field.show_focus && selected.is_empty() && caret_on {

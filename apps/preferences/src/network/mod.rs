@@ -48,6 +48,11 @@ use crate::{Msg, PanelView, form::Ui, panel};
 enum Request {
     Showing(Page),
     Refresh,
+    Scan {
+        // A click belongs to the service shown on screen. Automatic
+        // scans use the worker's latest list.
+        owner: Option<String>,
+    },
     Doctor {
         id: String,
         incident: String,
@@ -177,7 +182,7 @@ fn read_traffic(interfaces: &[String], next: &mut Option<Instant>) -> Vec<(Strin
     traffic
 }
 
-fn read_extra(status: &Status) -> Extra {
+fn read_extra(status: &Status, profiles: &nm::observed::Profiles) -> Extra {
     let devices = &status.devices;
     // A simulated adapter can have the same name as a host interface.
     let local = if private_bus() { &[] } else { devices.as_slice() };
@@ -189,16 +194,18 @@ fn read_extra(status: &Status) -> Extra {
             .iter()
             .filter(|d| d.kind == Kind::Ethernet)
             .map(|d| {
-                let profile = status.health.device(&d.path).and_then(|d| d.profile.clone()).or_else(|| nm::profile_of(&d.path).ok().flatten());
-                let ipv4 = profile.as_deref().and_then(|p| nm::profile_addressing(p).ok()).unwrap_or_default();
+                let profile = status.health.device(&d.path).and_then(|d| d.profile.clone()).or_else(|| profiles.profile_of(&d.path).ok().flatten());
+                let ipv4 = profile.as_deref().and_then(|p| profiles.addressing(p).ok()).unwrap_or_default();
                 (d.path.clone(), profile, ipv4)
             })
             .collect(),
         traffic: Vec::new(),
+        vpns: profiles.vpns().unwrap_or_default(),
+        hotspot: profiles.hotspot().ok().flatten(),
+        // Finish the profile reads on their shared deadline before
+        // checking whether a wired lease can be repaired.
         repairs: read_repairs(status),
         last_repair: None,
-        vpns: nm::vpns().unwrap_or_default(),
-        hotspot: nm::hotspot().ok().flatten(),
     }
 }
 
@@ -208,6 +215,7 @@ struct Shared {
     status: Option<Result<Status, String>>,
     unavailable: Option<Problem>,
     extra: Extra,
+    scan: ScanState,
     busy: bool,
     error: Option<String>,
     /// What the last change did, when there's something to say.
@@ -222,6 +230,30 @@ struct Link {
 /// How often to ask the Wi-Fi adapter for a fresh look around.
 const SCAN_EVERY: Duration = Duration::from_secs(30);
 const TRAFFIC_EVERY: Duration = Duration::from_secs(2);
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum ScanState {
+    #[default]
+    Ready,
+    Scanning,
+    Failed,
+}
+
+struct Scan {
+    // RequestScan acknowledges the request. LastScan tells us when
+    // each adapter's results are ready, even if the list is unchanged.
+    waiting: Vec<(String, Option<i64>)>,
+    deadline: Instant,
+    refused: bool,
+}
+
+fn radios(status: &Status) -> impl Iterator<Item = (String, Option<i64>)> + '_ {
+    status
+        .devices
+        .iter()
+        .filter(|d| status.wireless_enabled && status.wireless_hardware && d.kind == Kind::Wifi)
+        .map(|d| (d.path.clone(), status.health.device(&d.path).and_then(|link| link.last_scan)))
+}
 
 /// NetworkManager's worker (one for the app), telling the windows
 /// through `proxy` when anything changes.
@@ -261,9 +293,9 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                     })
                     .expect("network settings thread");
 
-                work(rx, &pending, &sh, wake, || {
+                work(rx, &pending, &sh, wake, nm::observed::request_scan, || {
                     let status = nm::status()?;
-                    let extra = read_extra(&status);
+                    let extra = read_extra(&status, &nm::observed::Profiles::for_status(&status)?);
                     Ok((status, extra))
                 });
             })
@@ -272,10 +304,19 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
     })
 }
 
-fn work(rx: std::sync::mpsc::Receiver<Request>, pending: &AtomicBool, sh: &Mutex<Shared>, wake: impl Fn(), mut read: impl FnMut() -> olo_system::Result<(Status, Extra)>) {
+fn work(
+    rx: std::sync::mpsc::Receiver<Request>,
+    pending: &AtomicBool,
+    sh: &Mutex<Shared>,
+    wake: impl Fn(),
+    mut start_scan: impl FnMut(&str, &str) -> olo_system::Result<()>,
+    mut read: impl FnMut() -> olo_system::Result<(Status, Extra)>,
+) {
     let mut admin = admin::Admin::default();
     let mut showing = None;
-    let mut radios: Vec<String> = Vec::new();
+    let mut manager: Option<String> = None;
+    let mut targets: Vec<(String, Option<i64>)> = Vec::new();
+    let mut scan: Option<Scan> = None;
     let mut scan_at = Instant::now();
     let mut wired = Vec::new();
     let mut traffic_at = None;
@@ -285,17 +326,19 @@ fn work(rx: std::sync::mpsc::Receiver<Request>, pending: &AtomicBool, sh: &Mutex
     let mut retry: Option<(Instant, usize)> = None;
     let mut result = None;
     loop {
-        // A pending read takes precedence over sampling the previous devices.
-        // Closing the panel or receiving a signal interrupts the wait.
-        let next = retry.map(|(at, _)| at).or_else(|| match showing {
-            Some(Page::Wifi) if !radios.is_empty() => Some(scan_at),
-            Some(Page::Ethernet) => traffic_at,
-            _ => None,
-        });
+        // A retry takes precedence over sampling the previous devices.
+        // If the person switched to Ethernet during a scan, keep updating
+        // its counters while waiting for the final Wi-Fi status read.
+        let refresh_at = retry.map(|(at, _)| at).or_else(|| scan.as_ref().map(|s| s.deadline));
+        let next = match showing {
+            Some(Page::Ethernet) if retry.is_none() => refresh_at.into_iter().chain(traffic_at).min(),
+            Some(Page::Wifi) if manager.is_some() && !targets.is_empty() => refresh_at.or(Some(scan_at)),
+            _ => refresh_at,
+        };
         let request = if let Some(next) = next {
             match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
                 Ok(req) => Some(req),
-                Err(RecvTimeoutError::Timeout) if retry.is_some() => None,
+                Err(RecvTimeoutError::Timeout) if refresh_at == Some(next) => None,
                 Err(RecvTimeoutError::Timeout) if showing == Some(Page::Ethernet) => {
                     // Counters change without a NetworkManager signal. Read
                     // only those counters, with no panel lock held.
@@ -308,13 +351,7 @@ fn work(rx: std::sync::mpsc::Receiver<Request>, pending: &AtomicBool, sh: &Mutex
                     }
                     continue;
                 }
-                Err(RecvTimeoutError::Timeout) => {
-                    for path in &radios {
-                        let _ = nm::scan(path);
-                    }
-                    scan_at = Instant::now() + SCAN_EVERY;
-                    continue;
-                }
+                Err(RecvTimeoutError::Timeout) => Some(Request::Scan { owner: None }),
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         } else {
@@ -322,9 +359,53 @@ fn work(rx: std::sync::mpsc::Receiver<Request>, pending: &AtomicBool, sh: &Mutex
             Some(req)
         };
         match request {
-            None => {} // Retry a missed status read.
+            None => {} // Retry a missed status read or finish a scan.
+            Some(Request::Scan { owner: requested }) => {
+                let Some(owner) = manager.as_deref() else { continue };
+                if showing != Some(Page::Wifi) || targets.is_empty() {
+                    continue;
+                }
+                // A refresh ahead of the click can finish the automatic
+                // scan or replace the service before we reach this request.
+                if let Some(selected) = requested
+                    && (selected != owner || sh.lock().unwrap().scan != ScanState::Scanning)
+                {
+                    continue;
+                }
+                // A click during an automatic scan follows that scan.
+                if scan.is_some() {
+                    continue;
+                }
+                let mut waiting = Vec::new();
+                let mut refused = false;
+                for (path, stamp) in &targets {
+                    if start_scan(owner, path).is_err() {
+                        refused = true;
+                    } else {
+                        waiting.push((path.clone(), *stamp));
+                    }
+                }
+                let now = Instant::now();
+                scan_at = now + SCAN_EVERY;
+                if !waiting.is_empty() {
+                    scan = Some(Scan { waiting, deadline: now + Duration::from_secs(15), refused });
+                    continue;
+                }
+                let mut s = sh.lock().unwrap();
+                if s.scan == ScanState::Scanning {
+                    s.scan = ScanState::Failed;
+                    drop(s);
+                    wake();
+                }
+                continue;
+            }
             Some(Request::EndAdmin) => {
                 showing = None;
+                scan = None;
+                manager = None;
+                targets.clear();
+                wired.clear();
+                traffic_at = None;
                 retry = None;
                 result = None;
                 *sh.lock().unwrap() = Shared::default();
@@ -386,19 +467,40 @@ fn work(rx: std::sync::mpsc::Receiver<Request>, pending: &AtomicBool, sh: &Mutex
             }
         };
         retry = None;
-        radios.clear();
+        let old_manager = manager.take();
+        targets.clear();
         wired.clear();
         traffic_at = None;
         if let Ok(status) = &status {
-            if status.wireless_enabled {
-                radios.extend(status.devices.iter().filter(|d| d.kind == Kind::Wifi).map(|d| d.path.clone()));
-            }
+            manager.clone_from(&status.owner);
+            targets.extend(radios(status));
             wired.extend(status.devices.iter().filter(|d| d.kind == Kind::Ethernet).map(|d| d.interface.clone()));
             if showing == Some(Page::Ethernet) {
                 extra.traffic = read_traffic(&wired, &mut traffic_at);
             }
         }
         let mut s = sh.lock().unwrap();
+        let before = s.scan;
+        if targets.is_empty() || manager != old_manager {
+            s.scan = ScanState::Ready;
+            scan = None;
+        } else if let Some(active) = &mut scan {
+            active.waiting.retain(|(path, before)| {
+                let Some((_, stamp)) = targets.iter().find(|(device, _)| device == path) else {
+                    active.refused = true;
+                    return false;
+                };
+                // A missing or older reading is no evidence of a new scan.
+                !stamp.is_some_and(|now| now >= 0 && before.is_none_or(|old| now > old))
+            });
+            if active.waiting.is_empty() || Instant::now() >= active.deadline {
+                let failed = active.refused || !active.waiting.is_empty();
+                if !failed || s.scan == ScanState::Scanning {
+                    s.scan = if failed { ScanState::Failed } else { ScanState::Ready };
+                }
+                scan = None;
+            }
+        }
         // Reapply only submits the repair. Keep its result across signals
         // while this exact activation and lease still lack the route.
         let notice = match &mut result {
@@ -410,7 +512,7 @@ fn work(rx: std::sync::mpsc::Receiver<Request>, pending: &AtomicBool, sh: &Mutex
             s.busy = false;
             s.error = change.error;
             s.done = change.done;
-        } else if s.status.as_ref() == Some(&status) && s.extra == extra && s.unavailable == unavailable {
+        } else if before == s.scan && s.status.as_ref() == Some(&status) && s.extra == extra && s.unavailable == unavailable {
             continue;
         }
         s.status = Some(status);
@@ -445,7 +547,7 @@ fn change(req: Request, admin: &mut admin::Admin) -> Change {
         })
     };
     let r = match req {
-        Request::EndAdmin | Request::Showing(_) | Request::Refresh | Request::Doctor { .. } => unreachable!(),
+        Request::EndAdmin | Request::Showing(_) | Request::Refresh | Request::Scan { .. } | Request::Doctor { .. } => unreachable!(),
         Request::Repair(candidate) => {
             let result = match repair::attempt(&candidate, false) {
                 Ok(Outcome::Submitted) => Some(RepairNotice::Submitted),
@@ -554,8 +656,19 @@ fn private_bus() -> bool {
 }
 
 fn fake_status() -> Status {
-    let net = |ssid: &str, strength, secure, enterprise| Network { ssid: ssid.into(), strength, secure, enterprise, key_mgmt: "wpa-psk", ap: format!("/ap/{ssid}"), active: false, known: false };
+    let net = |ssid: &str, strength, secure, enterprise| Network {
+        ssid: ssid.into(),
+        strength,
+        secure,
+        enterprise,
+        key_mgmt: "wpa-psk",
+        device: "/fake/wlan0".into(),
+        ap: format!("/ap/{ssid}"),
+        active: false,
+        known: false,
+    };
     Status {
+        owner: Some(":1.42".into()),
         primary: None,
         primary_device: None,
         primary_ipv6: false,
@@ -606,6 +719,10 @@ fn fake_worker(sh: &Arc<Mutex<Shared>>, wake: &dyn Fn(), rx: &std::sync::mpsc::R
             }
             Request::Wireless(on) => {
                 status.wireless_enabled = on;
+                None
+            }
+            Request::Scan { .. } => {
+                sh.lock().unwrap().scan = ScanState::Ready;
                 None
             }
             _ => None,
@@ -832,9 +949,9 @@ impl State {
             (sh.status.clone(), sh.busy)
         };
         let Some(Ok(status)) = status else { return };
-        let Some(dev) = status.devices.iter().find(|d| d.kind == Kind::Wifi) else { return };
         let Some(net) = self.selected.as_ref().and_then(|s| status.networks.iter().find(|n| n.ssid == *s)).cloned() else { return };
-        if busy || net.active {
+        let Some(dev) = status.devices.iter().find(|d| d.kind == Kind::Wifi && d.path == net.device) else { return };
+        if busy || net.active || !status.wireless_enabled || !status.wireless_hardware {
             return;
         }
         let needs_password = net.secure && !net.known && !net.enterprise;
@@ -866,9 +983,9 @@ pub fn ui(ui: &mut Ui, st: &mut State, section: Page) {
         st.showing = Some(section);
         let _ = st.link.tx.send(Request::Showing(section));
     }
-    let (status, extra, busy, error, done, unavailable) = {
+    let (status, extra, busy, error, done, unavailable, scan) = {
         let sh = st.link.shared.lock().unwrap();
-        (sh.status.clone(), sh.extra.clone(), sh.busy, sh.error.clone(), sh.done.clone(), sh.unavailable.clone())
+        (sh.status.clone(), sh.extra.clone(), sh.busy, sh.error.clone(), sh.done.clone(), sh.unavailable.clone(), sh.scan)
     };
     let status = match status {
         None => return ui.add(EmptyState::new("Looking for network devices…").icon("network-prefs")),
@@ -889,7 +1006,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, section: Page) {
     };
     match section {
         Page::Wifi => {
-            wifi(ui, st, &status, busy);
+            wifi(ui, st, &status, busy, scan);
             hotspot(ui, st, &status, &extra, busy);
         }
         Page::Ethernet => ethernet::ui(ui, st, &status, &extra, busy),
@@ -911,9 +1028,11 @@ pub fn ui(ui: &mut Ui, st: &mut State, section: Page) {
 
 // ---- Wi-Fi ---------------------------------------------------------------------
 
-fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool) {
+fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool, scan: ScanState) {
     let link = st.link;
-    let Some(dev) = status.devices.iter().find(|d| d.kind == Kind::Wifi).cloned() else {
+    // A newly attached adapter can precede the one we’re using.
+    let current = status.devices.iter().filter(|d| d.kind == Kind::Wifi).min_by_key(|d| (status.health.primary.as_ref() != Some(&d.path), !d.connected()));
+    let Some(dev) = current else {
         ui.note("There’s no Wi-Fi adapter.");
         return;
     };
@@ -938,6 +1057,7 @@ fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool) {
     } else {
         olo_kit::words::tr(dev.state_text()).to_owned()
     };
+    let owner = status.owner.clone();
     ui.add(
         div()
             .flex()
@@ -949,8 +1069,30 @@ fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool) {
             .child(CheckBox::new("Wi-Fi", status.wireless_enabled).height(m::CONTROL_HEIGHT).enabled(status.wireless_hardware && !busy).on_toggle(move |on, _| {
                 let _ = link.tx.send(Request::Wireless(*on));
             }))
-            .child(div().min_w(px(0.0)).flex_1().child(StringView::new(text).dim(true).wrap(true))),
+            .child(div().min_w(px(0.0)).flex_1().child(StringView::new(text).dim(true).wrap(true)))
+            .child(
+                Button::new(
+                    if scan == ScanState::Scanning { olo_kit::words::tr_keyed("Scanning for Wi-Fi networks…", "Scanning…") } else { olo_kit::words::tr_keyed("Rescan Wi-Fi networks", "Rescan") }
+                        .to_owned(),
+                )
+                .enabled(status.wireless_hardware && status.wireless_enabled && status.owner.is_some() && !busy && scan != ScanState::Scanning)
+                .on_click(move |_, cx| {
+                    // Give immediate feedback even if the worker is still
+                    // reading saved connections or waiting for a scan reply.
+                    let mut s = link.shared.lock().unwrap();
+                    let Some(Ok(current)) = &s.status else { return };
+                    if s.busy || s.scan == ScanState::Scanning || current.owner != owner || radios(current).next().is_none() {
+                        return;
+                    }
+                    s.scan = if link.tx.send(Request::Scan { owner: owner.clone() }).is_ok() { ScanState::Scanning } else { ScanState::Failed };
+                    drop(s);
+                    cx.invalidate_owner();
+                }),
+            ),
     );
+    if scan == ScanState::Failed {
+        ui.problem_note("Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.");
+    }
     if let Some(p) = status.portal.as_ref().filter(|p| p.device == dev.path) {
         ui.add(portal_line(p));
     } else if status.wireless_enabled
@@ -959,7 +1101,7 @@ fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool) {
     {
         problem_row(ui, link, problem);
     }
-    if !status.wireless_enabled {
+    if !status.wireless_enabled || !status.wireless_hardware {
         return;
     }
 
@@ -1025,7 +1167,7 @@ fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool) {
     }
     let mut row: Vec<Element> = Vec::new();
     if net.active {
-        let path = dev.path.clone();
+        let path = net.device.clone();
         row.push(
             Button::new("Disconnect")
                 .enabled(!busy)
@@ -1075,7 +1217,7 @@ fn host_name() -> String {
 /// network of its own (WPA2), or, while it is, what it's called and Stop.
 fn hotspot(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: bool) {
     let Some(dev) = status.devices.iter().find(|d| d.kind == Kind::Wifi).cloned() else { return };
-    if !status.wireless_enabled {
+    if !status.wireless_enabled || !status.wireless_hardware {
         return;
     }
     let link = st.link;
@@ -1692,7 +1834,7 @@ mod tests {
             let _ = tx.send(());
         }));
         let path = || "/org/freedesktop/NetworkManager/Devices/1".to_owned();
-        let net = || Network { ssid: "Studio".into(), strength: 80, secure: true, enterprise: false, key_mgmt: "wpa-psk", ap: "/ap/1".into(), active: false, known: false };
+        let net = || Network { ssid: "Studio".into(), strength: 80, secure: true, enterprise: false, key_mgmt: "wpa-psk", device: path(), ap: "/ap/1".into(), active: false, known: false };
         for (request, said) in [
             (Request::Wireless(true), "Das WLAN konnte nicht ein- oder ausgeschaltet werden."),
             (Request::Join(path(), net(), None), "Dem Netzwerk konnte nicht beigetreten werden."),

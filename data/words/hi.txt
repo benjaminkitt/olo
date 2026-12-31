@@ -18586,6 +18586,12 @@ Requests per Minute
 Rescan
 फिर स्कैन करें
 
+Rescan Wi-Fi networks
+फिर खोजें
+
+Scanning for Wi-Fi networks…
+खोजा जा रहा है…
+
 Reset
 रीसेट करें
 
@@ -26454,6 +26460,9 @@ Why misses missed
 
 Wi-Fi
 Wi-Fi
+
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
+Wi-Fi नेटवर्क की सूची ताज़ा नहीं की जा सकी। थोड़ी देर में फिर कोशिश करें।
 
 Wi-Fi couldn’t be turned on or off.
 Wi-Fi चालू या बंद नहीं हो सका।

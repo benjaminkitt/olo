@@ -312,7 +312,9 @@ fn bluetooth(props: &protocol::Props, card: Option<&protocol::CardInfo>) -> Opti
     // A sink can leave its address on the card. Its own address takes
     // precedence if the card changed between the two server replies.
     let card_address = card.and_then(|card| prop(&card.props, "api.bluez5.address"));
-    let address = prop(props, "api.bluez5.address").or_else(|| card_address.clone())?;
+    // A blank address still identifies a private Bluetooth output.
+    // Use the linked card's address when it has one.
+    let address = prop(props, "api.bluez5.address").filter(|a| card_address.is_none() || !a.trim().is_empty()).or_else(|| card_address.clone())?;
     // A sink may carry its own address but leave the profile on
     // the card. Ignore a card whose address no longer matches.
     let matched = card.filter(|_| card_address.is_some_and(|a| a.eq_ignore_ascii_case(&address)));
@@ -457,11 +459,30 @@ pub fn cards() -> Result<Vec<Card>> {
 /// Switch card `card` to `profile` ("a2dp-sink", "headset-head-unit").
 pub fn set_card_profile(card: &str, profile: &str) -> Result<()> {
     let bad = |e: std::ffi::NulError| ProtocolError::Invalid(e.to_string());
-    Conn::connect()?.ack(&Command::SetCardProfile(protocol::SetCardProfileParams {
-        card_index: None,
-        card_name: Some(CString::new(card).map_err(bad)?),
-        profile_name: CString::new(profile).map_err(bad)?,
-    }))
+    Conn::connect()?.set_profile(CString::new(card).map_err(bad)?, CString::new(profile).map_err(bad)?)
+}
+
+/// Switch a Bluetooth headset to music quality or calls.
+pub fn set_headset_quality(address: &str, high: bool) -> std::result::Result<(), String> {
+    Conn::connect().map_err(|e| e.to_string())?.set_headset_quality(address, high)
+}
+
+impl Conn {
+    fn set_profile(&mut self, card: CString, profile: CString) -> Result<()> {
+        self.ack(&Command::SetCardProfile(protocol::SetCardProfileParams { card_index: None, card_name: Some(card), profile_name: profile }))
+    }
+
+    fn set_headset_quality(&mut self, address: &str, high: bool) -> std::result::Result<(), String> {
+        let cards: protocol::CardInfoList = self.request(&Command::GetCardInfoList).map_err(|e| e.to_string())?;
+        let card = cards.into_iter().find(|c| prop(&c.props, "api.bluez5.address").is_some_and(|a| a.eq_ignore_ascii_case(address))).ok_or("Their sound isn't connected.")?;
+        let requested = if high { Playback::Music } else { Playback::Calls };
+        let profile = card.profiles.into_iter().find(|p| p.available != 0 && playback_kind(p) == Some(requested) && (high || p.num_sources > 0)).ok_or(if high {
+            "They can't play at music quality now."
+        } else {
+            "Their microphone isn't available."
+        })?;
+        self.set_profile(card.name, profile.name).map_err(|e| e.to_string())
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -513,6 +534,27 @@ impl Silence {
     }
 }
 
+/// Prefer music when either profile can restart playback.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Playback {
+    Music,
+    Calls,
+}
+
+fn playback_kind(profile: &protocol::CardProfileInfo) -> Option<Playback> {
+    if profile.num_sinks == 0 {
+        return None;
+    }
+    let name = profile.name.as_bytes();
+    if name.starts_with(b"a2dp-sink") || name.starts_with(b"a2dp_sink") {
+        Some(Playback::Music)
+    } else if name.starts_with(b"headset-head-unit") || name.starts_with(b"headset_head_unit") {
+        Some(Playback::Calls)
+    } else {
+        None
+    }
+}
+
 /// Explain Bluetooth playback cards that have no output. A phone
 /// sending audio to this computer needs no output of its own.
 fn unplayable(outputs: &[Device], cards: &[protocol::CardInfo]) -> Vec<Unplayable> {
@@ -525,24 +567,7 @@ fn unplayable(outputs: &[Device], cards: &[protocol::CardInfo]) -> Vec<Unplayabl
             }
             // Prefer music over calls. Keep the server's spelling for
             // SetCardProfile, including any codec suffix.
-            let mut playback = card
-                .profiles
-                .iter()
-                .filter_map(|p| {
-                    if p.num_sinks == 0 {
-                        return None;
-                    }
-                    let name = p.name.as_bytes();
-                    let rank = if name.starts_with(b"a2dp-sink") || name.starts_with(b"a2dp_sink") {
-                        0
-                    } else if name.starts_with(b"headset-head-unit") || name.starts_with(b"headset_head_unit") {
-                        1
-                    } else {
-                        return None;
-                    };
-                    Some((rank, p))
-                })
-                .peekable();
+            let mut playback = card.profiles.iter().filter_map(|p| Some((playback_kind(p)?, p))).peekable();
             playback.peek()?;
             let profile = playback.filter(|(_, p)| p.available != 0).min_by_key(|(rank, _)| *rank).map(|(_, p)| p.name.to_string_lossy().into_owned());
             let active = card.active_profile.as_ref().map(|p| p.to_string_lossy()).unwrap_or_default();
@@ -949,25 +974,73 @@ mod tests {
         result.unwrap();
     }
 
+    fn card(index: u32, active: &str, profiles: &[(&str, u32, u32)]) -> protocol::CardInfo {
+        let mut props = protocol::Props::new();
+        props.set_bytes(c"api.bluez5.address", format!("02:00:00:00:A1:{index:02}\0"));
+        protocol::CardInfo {
+            index,
+            name: CString::new(format!("bluez_card.{index}")).unwrap(),
+            props,
+            active_profile: Some(CString::new(active).unwrap()),
+            profiles: profiles
+                .iter()
+                .map(|&(name, num_sinks, available)| protocol::CardProfileInfo { name: CString::new(name).unwrap(), num_sinks, available, description: None, priority: 0, num_sources: 0 })
+                .collect(),
+            owner_module_index: None,
+            driver: None,
+            ports: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn changing_headset_quality_keeps_playback_and_requires_a_microphone_for_calls() {
+        use std::io::BufRead as _;
+
+        for (high, available, expected) in [(true, 1, Some("a2dp-sink-aac")), (false, 1, Some("headset-head-unit-msbc")), (true, 0, None), (false, 0, None)] {
+            let mut pair = card(
+                2,
+                if high { "headset-head-unit-msbc" } else { "a2dp-sink-aac" },
+                &[
+                    ("a2dp-source", 0, 1),
+                    ("a2dp_sink", 0, 1),
+                    ("headset-audio-gateway", 1, 1),
+                    ("headset_head_unit", 1, 1),
+                    ("a2dp-sink-aac", 1, if high { available } else { 1 }),
+                    ("headset-head-unit-msbc", 1, if high { 1 } else { available }),
+                ],
+            );
+            for p in &mut pair.profiles {
+                p.num_sources = u32::from(matches!(p.name.as_bytes(), b"a2dp-source" | b"headset-audio-gateway" | b"headset-head-unit-msbc"));
+            }
+            let cards = vec![card(1, "off", &[("a2dp-sink", 1, 1)]), pair];
+            let (query, mut peer) = UnixStream::pair().unwrap();
+            for socket in [&query, &peer] {
+                socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+            }
+            let version = protocol::MAX_VERSION;
+            protocol::write_reply_message(&mut peer, 1, &cards, version).unwrap();
+            if expected.is_some() {
+                protocol::write_ack_message(&mut peer, 2).unwrap();
+            }
+            peer.shutdown(std::net::Shutdown::Write).unwrap();
+            let result = Conn { sock: BufReader::new(query), version, seq: 0 }.set_headset_quality("02:00:00:00:a1:02", high);
+            let mut peer = BufReader::new(peer);
+            assert!(matches!(protocol::read_command_message(&mut peer, version).unwrap().1, Command::GetCardInfoList));
+            if let Some(expected) = expected {
+                result.unwrap();
+                let Command::SetCardProfile(change) = protocol::read_command_message(&mut peer, version).unwrap().1 else { panic!("expected a profile switch") };
+                assert_eq!(change.card_name.as_deref(), Some(c"bluez_card.2"));
+                assert_eq!(change.profile_name.as_bytes(), expected.as_bytes());
+            } else {
+                assert!(result.is_err());
+                assert!(peer.fill_buf().unwrap().is_empty(), "no usable profile, so the working one must stay selected");
+            }
+        }
+    }
+
     #[test]
     fn bluetooth_cards_with_no_output() {
-        let card = |index: u32, active: &str, profiles: &[(&str, u32, u32)]| {
-            let mut props = protocol::Props::new();
-            props.set_bytes(c"api.bluez5.address", format!("02:00:00:00:A1:{index:02}\0"));
-            protocol::CardInfo {
-                index,
-                name: CString::new(format!("bluez_card.{index}")).unwrap(),
-                props,
-                active_profile: Some(CString::new(active).unwrap()),
-                profiles: profiles
-                    .iter()
-                    .map(|&(name, num_sinks, available)| protocol::CardProfileInfo { name: CString::new(name).unwrap(), num_sinks, available, description: None, priority: 0, num_sources: 0 })
-                    .collect(),
-                owner_module_index: None,
-                driver: None,
-                ports: Vec::new(),
-            }
-        };
         let music = [("a2dp-sink", 1, 1)];
         let cards = vec![
             card(1, "a2dp-sink", &music),
@@ -979,6 +1052,7 @@ mod tests {
             card(7, "off", &[("headset_head_unit", 1, 1), ("a2dp_sink", 1, 1)]),
             card(8, "a2dp-sink", &music),
             card(9, "a2dp-sink", &music),
+            card(10, "a2dp-sink", &music),
         ];
         // The first sink has only a card index. The second has an
         // explicit address that disagrees with its card index.
@@ -995,7 +1069,11 @@ mod tests {
         mic.props.set_bytes(c"api.bluez5.address", "02:00:00:00:a1:01\0");
         let mut matching = output(5, 9);
         matching.props.set_bytes(c"api.bluez5.address", "02:00:00:00:a1:09\0");
-        let devices = device_list(33, vec![output(2, 1), explicit, matching], vec![mic], cards, false);
+        let mut blank = output(6, 10);
+        blank.props.set_bytes(c"api.bluez5.address", "   \0");
+        let mut unlinked = output(7, 99);
+        unlinked.props.set_bytes(c"api.bluez5.address", "\0");
+        let devices = device_list(33, vec![output(2, 1), explicit, matching, blank, unlinked], vec![mic], cards, false);
         let said: Vec<_> = devices.unplayable.iter().map(|u| (u.card.as_str(), u.why, u.profile.as_deref())).collect();
         assert_eq!(
             said,
@@ -1014,6 +1092,8 @@ mod tests {
         assert!(bt.high_quality());
         assert!(devices.outputs[1].bluetooth.as_ref().unwrap().profile.is_empty(), "a different card uses this index");
         assert!(devices.outputs[2].bluetooth.as_ref().unwrap().high_quality(), "the matching card supplies the music profile");
+        assert_eq!(devices.outputs[3].bluetooth.as_ref().unwrap().address, "02:00:00:00:A1:10");
+        assert!(devices.outputs[4].private, "a missing card does not make the Bluetooth output public");
     }
 
     use super::*;

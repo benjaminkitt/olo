@@ -18586,6 +18586,12 @@ Richieste al minuto
 Rescan
 Analizza di nuovo
 
+Rescan Wi-Fi networks
+Cerca ancora
+
+Scanning for Wi-Fi networks…
+Ricerca…
+
 Reset
 Reimposta
 
@@ -26454,6 +26460,9 @@ Cause dei mancati riscontri
 
 Wi-Fi
 Wi-Fi
+
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
+Impossibile aggiornare l’elenco delle reti Wi-Fi. Riprova tra poco.
 
 Wi-Fi couldn’t be turned on or off.
 Impossibile attivare o disattivare il Wi-Fi.

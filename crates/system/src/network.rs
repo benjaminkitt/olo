@@ -753,7 +753,10 @@ pub struct Network {
     /// How a password joins it (`key_mgmt`): WPA3 alone ("sae"), WPA2
     /// or both ("wpa-psk"), Enhanced Open ("owe", no password).
     pub key_mgmt: &'static str,
-    /// The access point to join (the strongest).
+    /// The adapter that reported this access point. Another adapter
+    /// can see the same SSID through a different access point.
+    pub device: String,
+    /// The active access point, otherwise the strongest one in range.
     pub ap: String,
     pub active: bool,
     /// There's a saved connection for it.
@@ -762,6 +765,8 @@ pub struct Network {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Status {
+    /// The NetworkManager instance that owns the device paths.
+    pub owner: Option<String>,
     /// One worker snapshot for the connection, its route and its diagnosis.
     pub health: std::sync::Arc<health::Health>,
     pub wireless_enabled: bool,
@@ -851,12 +856,13 @@ pub fn status() -> Result<Status> {
     let wireless_enabled = snapshot.wireless_enabled.ok_or_else(|| zbus::Error::Failure("NetworkManager did not report the Wi-Fi setting".into()))?;
     let wireless_hardware = snapshot.wireless_hardware.ok_or_else(|| zbus::Error::Failure("NetworkManager did not report the Wi-Fi switch".into()))?;
     let devices = snapshot.devices.iter().filter(|d| d.device.kind != Kind::Other).map(|d| d.device.clone()).collect();
+    let owner = snapshot.owner.clone();
     let health = std::sync::Arc::new(health::inspect(&mut snapshot));
     let portal = snapshot.links.portal;
     let primary = snapshot.links.primary;
     let primary_device = primary.and_then(|_| health.primary.clone());
     let primary_ipv6 = primary_device.as_deref().and_then(|path| health.device(path)).is_some_and(|d| d.v6.default == Some(true) && d.v6.gateway.is_some());
-    Ok(Status { wireless_enabled, wireless_hardware, devices, networks, portal, health, primary, primary_device, primary_ipv6 })
+    Ok(Status { owner, wireless_enabled, wireless_hardware, devices, networks, portal, health, primary, primary_device, primary_ipv6 })
 }
 
 /// Have NetworkManager read its configuration files again (after one
@@ -871,8 +877,7 @@ pub fn set_wireless_enabled(on: bool) -> Result<()> {
 
 /// Ask a Wi-Fi device to look for networks (NM limits how often).
 pub fn scan(device: &str) -> Result<()> {
-    let opts: HashMap<&str, Value> = HashMap::new();
-    bus::call::<_, ()>(conn()?, DEST, device, WIRELESS, "RequestScan", &(opts,))
+    observed::request_scan(DEST, device)
 }
 
 /// How a password joins an access point with these WPA and RSN flags
@@ -1068,15 +1073,18 @@ fn owned(v: Value<'_>) -> Result<OwnedValue> {
 /// The saved connection a link uses: the one it's connected with, else
 /// the first it could use.
 pub fn profile_of(device: &str) -> Result<Option<String>> {
-    let c = conn()?;
-    let active: OwnedObjectPath = bus::property(c, DEST, device, DEVICE, "ActiveConnection")?;
+    read_profile(&observed::Profiles::direct()?, device)
+}
+
+fn read_profile(c: &observed::Profiles, device: &str) -> Result<Option<String>> {
+    let active: OwnedObjectPath = c.property(device, DEVICE, "ActiveConnection")?;
     if active.as_str() != "/" {
-        let p: OwnedObjectPath = bus::property(c, DEST, active.as_str(), ACTIVE, "Connection")?;
+        let p: OwnedObjectPath = c.property(active.as_str(), ACTIVE, "Connection")?;
         if p.as_str() != "/" {
             return Ok(Some(p.as_str().to_owned()));
         }
     }
-    let available: Vec<OwnedObjectPath> = bus::property(c, DEST, device, DEVICE, "AvailableConnections").unwrap_or_default();
+    let available: Vec<OwnedObjectPath> = c.property(device, DEVICE, "AvailableConnections").unwrap_or_default();
     Ok(available.first().map(|p| p.as_str().to_owned()))
 }
 
@@ -1518,20 +1526,23 @@ fn vpn_kind(service: &str) -> String {
 
 /// Every VPN saved, and whether each is up.
 pub fn vpns() -> Result<Vec<Vpn>> {
-    let c = conn()?;
-    let actives: Vec<OwnedObjectPath> = bus::property(c, DEST, NM_PATH, NM, "ActiveConnections").unwrap_or_default();
+    read_vpns(&observed::Profiles::direct()?)
+}
+
+fn read_vpns(c: &observed::Profiles) -> Result<Vec<Vpn>> {
+    let actives: Vec<OwnedObjectPath> = c.property(NM_PATH, NM, "ActiveConnections").unwrap_or_default();
     let up: Vec<(String, String, u32)> = actives
         .iter()
         .filter_map(|a| {
-            let profile: OwnedObjectPath = bus::property(c, DEST, a.as_str(), ACTIVE, "Connection").ok()?;
-            let state: u32 = bus::property(c, DEST, a.as_str(), ACTIVE, "State").unwrap_or(0);
+            let profile: OwnedObjectPath = c.property(a.as_str(), ACTIVE, "Connection").ok()?;
+            let state: u32 = c.property(a.as_str(), ACTIVE, "State").unwrap_or(0);
             Some((profile.as_str().to_owned(), a.as_str().to_owned(), state))
         })
         .collect();
-    let paths: Vec<OwnedObjectPath> = bus::call(c, DEST, SETTINGS_PATH, SETTINGS, "ListConnections", &())?;
+    let paths: Vec<OwnedObjectPath> = c.call(SETTINGS_PATH, SETTINGS, "ListConnections", &())?;
     let mut out = Vec::new();
     for p in paths {
-        let Ok(s) = profile_settings(p.as_str()) else { continue };
+        let Ok(s) = c.settings(p.as_str()) else { continue };
         let text = |g: &str, k: &str| get(&s, g, k).and_then(|v| String::try_from(v.clone()).ok()).unwrap_or_default();
         let kind = match text("connection", "type").as_str() {
             "wireguard" => "WireGuard".to_owned(),
@@ -1731,16 +1742,19 @@ pub struct Hotspot {
 
 /// The hotspot on, if one is: a Wi-Fi connection up in access point mode.
 pub fn hotspot() -> Result<Option<Hotspot>> {
-    let c = conn()?;
-    let actives: Vec<OwnedObjectPath> = bus::property(c, DEST, NM_PATH, NM, "ActiveConnections").unwrap_or_default();
+    read_hotspot(&observed::Profiles::direct()?)
+}
+
+fn read_hotspot(c: &observed::Profiles) -> Result<Option<Hotspot>> {
+    let actives: Vec<OwnedObjectPath> = c.property(NM_PATH, NM, "ActiveConnections").unwrap_or_default();
     for a in actives {
-        let Ok(profile) = bus::property::<OwnedObjectPath>(c, DEST, a.as_str(), ACTIVE, "Connection") else { continue };
-        let Ok(s) = profile_settings(profile.as_str()) else { continue };
+        let Ok(profile) = c.property::<OwnedObjectPath>(a.as_str(), ACTIVE, "Connection") else { continue };
+        let Ok(s) = c.settings(profile.as_str()) else { continue };
         if get(&s, "802-11-wireless", "mode").and_then(|v| String::try_from(v.clone()).ok()).as_deref() != Some("ap") {
             continue;
         }
         let ssid = get(&s, "802-11-wireless", "ssid").and_then(|v| Vec::<u8>::try_from(v.clone()).ok()).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-        let devices: Vec<OwnedObjectPath> = bus::property(c, DEST, a.as_str(), ACTIVE, "Devices").unwrap_or_default();
+        let devices: Vec<OwnedObjectPath> = c.property(a.as_str(), ACTIVE, "Devices").unwrap_or_default();
         return Ok(Some(Hotspot { device: devices.first().map(|d| d.as_str().to_owned()).unwrap_or_default(), ssid, active: a.as_str().to_owned() }));
     }
     Ok(None)

@@ -77,6 +77,13 @@ describe the incidents in which they were used.
   across the dependency tree. The next run with the original mask
   reused those dependencies without clearing the cache.
 
+  Restore the usual mask before applying a patch to the checkout,
+  too. A patch applied with `0077` replaced Phone’s source and 13
+  word catalogs with mode `0600` copies. Git showed no mode change,
+  but Jato reported a permissions change in `data/words/de.txt`.
+  Use `stat` to compare the affected files with their original modes.
+  Keep the private mask for disposable homes and test data.
+
 - **Keep the screenshot tools' Python paths local to the test.**
   On ben-pc, exporting `PYTHONPATH` and `LD_LIBRARY_PATH` for Pillow
   before `jato dev test` changed the inputs of the compiler and the

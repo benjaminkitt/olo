@@ -1929,7 +1929,10 @@ profile's build locks, `.cargo-lock`, `.cargo-build-lock` and
 `.cargo-artifact-lock`, while it sweeps it: that night it ran under a
 build, which failed to link. A build holding them is waited for, at
 most `--wait` seconds, 1800, else the profile is left for the next
-sweep. `tools/dev/sweep-check` tries both on a stand-in target folder.) Cargo 1.100 keeps each unit in a folder
+sweep. The sweep creates any missing lock and checks all three
+file identities again before each removal. A linked or replaced lock
+stops cleanup of that profile. `tools/dev/sweep-check` uses real
+locks in a disposable target folder.) Cargo 1.100 keeps each unit in a folder
 of its own (`build/<package>/<hash>/`: its `fingerprint/`, `out/`, a
 build script's `run/`), which the sweep didn't see until 2026-11-15
 (`target/` had reached 564 GB); it sweeps both layouts. A unit built by
@@ -1943,10 +1946,12 @@ clean-up then took the 301 GB of its store those files had held.
 `--dry-run` reports and `--days N` changes the window. With no directory
 argument, the sweep checks `CARGO_TARGET_DIR` or the checkout's `target`,
 plus the `rust-analyzer` target inside it. With directory arguments it
-checks only the named targets. Each needs its own `CACHEDIR.TAG` and
-has its own compiler history. The sweep skips linked build folders and
-leaves a target or profile replaced during a lock wait for the next
-pass. Remove your own scratch targets under `/var/tmp`.
+checks only the named targets. Each needs its own regular
+`CACHEDIR.TAG` file and has its own compiler history. A marker at
+either profile depth identifies a separate target. The sweep skips
+linked build folders. If a lock wait outlasts a target or profile,
+the sweep leaves its replacement for the next pass. Remove your own
+scratch targets under `/var/tmp`.
 
 ## Trying an otalk app
 
@@ -13720,12 +13725,19 @@ lint at a time).
   guide and the key for dragging inside a window.
 * Network (`network/`) reads NetworkManager through
   `olo_system::network` on a worker thread (devices, addresses,
-  networks in range merged by SSID, saved connections; a scan every 30 s)
-  and joins (saved connection, or a new WPA-PSK one), disconnects and
-  forgets. Under the networks, **Hotspot**: a name (the computer's) and
-  a password, Start (`nm::start_hotspot`: WPA2, `ipv4.method shared`,
-  kept as the "Olo Hotspot" connection), and while it's on, what it's
-  called and Stop. The eight sidebar sections share one panel,
+  networks in range merged by SSID and saved connections). The Wi-Fi
+  page asks enabled radios for a scan every 30 seconds. **Rescan**
+  starts a scan or waits for one already in progress. The button
+  shows “Scanning…” until each adapter reports a newer `LastScan`.
+  If a signal is lost, the worker checks once after 15 seconds.
+  Each refresh reads the saved profiles from the same NetworkManager
+  instance that listed the adapters, with one deadline for the batch.
+  The list keeps the selected network and the password being typed
+  as the rows move. The same page joins, disconnects and forgets
+  networks. Under **Hotspot**, enter a name and password and choose
+  **Start**. Olo saves the WPA2 connection as “Olo Hotspot” with
+  `ipv4.method shared`. While the hotspot is on, the panel shows
+  its name and **Stop**. The eight sidebar sections share one panel,
   including its pending edits and approval. The same `--tab` names
   work from Deskbar, Palette and the command line. For example,
   `olo-preferences network --tab Ethernet` opens Ethernet.

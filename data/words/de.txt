@@ -18586,6 +18586,12 @@ Anfragen pro Minute
 Rescan
 Neu untersuchen
 
+Rescan Wi-Fi networks
+Erneut suchen
+
+Scanning for Wi-Fi networks…
+Suche läuft …
+
 Reset
 Zurücksetzen
 
@@ -26454,6 +26460,9 @@ Gründe für Fehltreffer
 
 Wi-Fi
 WLAN
+
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
+Die Liste der WLAN-Netzwerke konnte nicht aktualisiert werden. Versuchen Sie es gleich noch einmal.
 
 Wi-Fi couldn’t be turned on or off.
 Das WLAN konnte nicht ein- oder ausgeschaltet werden.

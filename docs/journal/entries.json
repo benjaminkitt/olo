@@ -2135,4 +2135,6 @@
 ,{"time": "2026-12-30T19:36:08", "title": "Rex Copy Mode covers both cells of 界", "caption": "With the terminal cursor hidden, the yellow highlight spans the whole character. Copy picks up 界 alone and leaves out A and Z.", "image": "2026-12-30/193608-rex-copy-mode-covers-both-cells-of.png"}
 ,{"time": "2026-12-30T19:47:00", "title": "Workspaces at 1.5×", "caption": "When a display reports no physical size, Olo uses the window’s fractional scale to decide how to hint the text. At 1.5× it aligns the letters to the pixel grid.", "image": "2026-12-30/194700-workspaces-at-1-5.png"}
 ,{"time": "2026-12-30T19:47:00", "title": "StyledEdit at 1.5×", "caption": "The bundled fonts now use light hinting when their glyphs lack instructions of their own. The columns, accents and line numbers stay aligned.", "image": "2026-12-30/194700-stylededit-at-1-5.png"}
+,{"time": "2026-12-30T20:37:05", "title": "Rescan nearby Wi-Fi networks", "caption": "Use Rescan in Network preferences to update the list without turning Wi-Fi off.", "image": "2026-12-30/203705-rescan-nearby-wi-fi-networks.png"}
+,{"time": "2026-12-30T20:37:05", "title": "A Wi-Fi scan with a network selected", "caption": "The selected network and password stay in place when the list updates.", "image": "2026-12-30/203705-a-wi-fi-scan-with-a-network-selected.png"}
 ]

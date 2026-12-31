@@ -198,9 +198,46 @@ fn the_selected_route_wins_over_enumeration_order_and_pending_preferences() {
         assert_ne!(device(&rotated, "wlan0").current_mac, wifi.current_mac);
         assert_eq!(device(&rotated, "wlan0").permanent_mac, wifi.permanent_mac);
         let panel = network::status().unwrap();
+        assert!(panel.owner.is_some());
+        assert_eq!(panel.owner, rotated.owner);
         assert_eq!(panel.health.primary.as_ref(), Some(&wifi.device.path));
         assert_eq!(panel.health.device(&wifi.device.path).unwrap().current_mac, device(&rotated, "wlan0").current_mac);
         assert_eq!(tell("state")["checks"], 0, "reading details must not ask for a network probe");
+    });
+}
+
+#[test]
+fn the_shared_wifi_row_disconnects_the_adapter_in_use() {
+    isolated(&["--wired", "--wifi", "Workshop", "--wifi", "Workshop"], || {
+        let links = observed::current().unwrap();
+        let first = device(&links, "wlan0");
+        let second = device(&links, "wlan1");
+        let selected = || {
+            let mut rows = network::status().unwrap().networks;
+            assert_eq!(rows.len(), 1);
+            let row = rows.pop().unwrap();
+            assert!(row.active && row.ssid == "Workshop");
+            row.device
+        };
+
+        // While Ethernet is primary, the panel shows the first connected radio.
+        assert_eq!(selected(), first.device.path);
+        tell("wired down");
+        assert_eq!(selected(), first.device.path);
+
+        // Move the route to the second radio without dropping either link.
+        network::update_profile(second.profile.as_deref().unwrap(), |settings| {
+            settings.get_mut("ipv4").unwrap().insert("route-metric".into(), 10i64.into());
+            Ok(())
+        })
+        .unwrap();
+        network::reapply(&second.device.path).unwrap();
+        assert_eq!(tell("state")["primary"], "wlan1");
+        network::disconnect(&selected()).unwrap();
+        let after = tell("state");
+        assert_eq!(state(&after, "wlan0")["deactivations"], 0);
+        assert_eq!(state(&after, "wlan1")["deactivations"], 1);
+        assert_eq!(selected(), first.device.path);
     });
 }
 
@@ -787,11 +824,22 @@ fn the_watch_reports_initial_absence_and_follows_a_replacement_without_polling()
         let [problem] = next.health.problems.as_slice() else { panic!("failover must retain the one incident") };
         assert_eq!(problem.incident, first.incident);
 
+        // The panel can still be filling in the saved profile when the
+        // service restarts and gives the same paths to a new set of links.
+        let status = network::status().unwrap();
+        let profiles = observed::Profiles::for_status(&status).unwrap();
+        let path = status.devices.iter().find(|d| d.kind == Kind::Ethernet).unwrap().path.as_str();
+        let profile = profiles.profile_of(path).unwrap().unwrap();
+        profiles.addressing(&profile).unwrap();
+
         request("stop");
         seen(&rx, "loss of NetworkManager and its old links", down);
         request("restart");
         let back = seen(&rx, "the replacement service", |l| l.health.available && l.primary == Some(Kind::Ethernet));
         assert!(back.health.problems.is_empty());
+        assert!(profiles.addressing(&profile).is_err(), "the old panel read reached the replacement");
+        let current = observed::Profiles::for_status(&network::status().unwrap()).unwrap();
+        current.addressing(&profile).unwrap();
         tell("dock prefer-wifi");
         seen(&rx, "the replacement's own primary change", |l| l.primary == Some(Kind::Wifi));
         assert_eq!(tell("state")["checks"], 0);

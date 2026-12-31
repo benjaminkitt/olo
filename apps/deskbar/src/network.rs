@@ -343,6 +343,7 @@ mod tests {
                 ssid: None,
                 ap: None,
                 strength: None,
+                last_scan: None,
             };
             links.health = Arc::new(Health {
                 primary: Some(wifi.path.clone()),

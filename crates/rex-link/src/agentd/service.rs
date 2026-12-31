@@ -11581,6 +11581,71 @@ mod box_tests {
     }
 
     #[tokio::test]
+    async fn verified_send_checks_every_visible_line_in_a_short_antigravity_pane() {
+        const IDLE: &str = "────────────────────────\n> Accept-edits mode: file edits auto-approved (shift+tab to cycle)\n────────────────────────\n? for shortcuts\n";
+        const WORKING: &str = "⣽  Generating...\n────────────────────────\n> \n────────────────────────\nesc to cancel\n";
+        // Pasting a second line pushed the upper rule off the screen.
+        let frame = "> Please check the logs.\n  Keep my comments.\n────────────────────────\n? for shortcuts\n";
+        let whole = "Please check the logs.\nKeep my comments.";
+        for body in ["Please check the logs.", whole] {
+            let target = MessageTarget::redrawing(olo_rex_link::agents::AgentCli::Agy, Some(WORKING), vec![frame.to_owned()]).await;
+            *target.screen.lock().unwrap() = json!({ "content": IDLE });
+            let result = target.ask("send", &["worker", body, "--paste", "--enter", "--json"]).await;
+            let typed = target.writes.lock().unwrap();
+            if body == whole {
+                assert_eq!(typed.as_slice(), [body, "\r"], "{result:?}");
+                assert!(result.ok && result.data["delivered"] == true, "{result:?}");
+            } else {
+                assert_eq!(typed.as_slice(), [body], "{result:?}");
+                assert!(!result.ok, "{result:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn send_never_submits_a_replacement_draft() {
+        let body = "Check the report before sharing the final copy";
+        let edited = "Check the report before adding the summary";
+        let field = |text: &str| format!("● Done.\n────────────────────────\n❯ {text}\n────────────────────────\n");
+        const WORKING: &str = "✻ Thinking… (3s)\n────────────────────────\n❯ \n────────────────────────\n  ⏸ manual mode on · esc to interrupt\n";
+        // Editing the draft before either Return must stop the send. Wrapping it must allow the retry.
+        let wrapped = field("Check the report before shar\n  ing the final copy");
+        for (frames, returns) in [(vec![field(body), field(edited)], 1), (vec![field(edited)], 0), (vec![field(body), wrapped], 2)] {
+            let target = MessageTarget::redrawing(olo_rex_link::agents::AgentCli::Claude, Some(WORKING), frames).await;
+            let result = target.ask("send", &["worker", body, "--paste", "--enter", "--json"]).await;
+            let typed = target.writes.lock().unwrap();
+            assert_eq!(typed.len(), 1 + returns, "{result:?} {typed:?}");
+            assert_eq!(typed.iter().filter(|s| s.as_str() == "\r").count(), returns);
+            if returns == 0 {
+                assert!(!result.ok, "{result:?}");
+            } else {
+                assert_eq!(result.data["delivered"], returns == 2, "{result:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn send_checks_the_whole_codex_draft_when_a_line_starts_with_a_prompt_mark() {
+        const IDLE: &str = "• Done.\n────────────────────────\n› \n────────────────────────\n  GPT-5.5 default · ~/work\n";
+        const WORKING: &str = "• Working (2s • esc to interrupt)\n────────────────────────\n› Implement {feature}\n────────────────────────\n  GPT-5.5 default · ~/work\n";
+        let frame = IDLE.replace("› ", "› Wait for my changes\n  › Please check the logs.");
+        let whole = "Wait for my changes\n› Please check the logs.";
+        for body in ["Please check the logs.", whole] {
+            let target = MessageTarget::redrawing(olo_rex_link::agents::AgentCli::Codex, Some(WORKING), vec![frame.clone()]).await;
+            *target.screen.lock().unwrap() = json!({ "content": IDLE });
+            let result = target.ask("send", &["worker", body, "--paste", "--enter", "--json"]).await;
+            let typed = target.writes.lock().unwrap();
+            if body == whole {
+                assert_eq!(typed.as_slice(), [body, "\r"], "{result:?}");
+                assert!(result.ok && result.data["delivered"] == true, "{result:?}");
+            } else {
+                assert_eq!(typed.as_slice(), [body], "{result:?}");
+                assert!(!result.ok, "{result:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn a_message_by_reference_never_submits_a_different_draft() {
         const IDLE: &str = "● Done.\n────────────────────────\n❯ \n────────────────────────\n";
         let field = |text: &str| IDLE.replace("❯ ", &format!("❯ {text}"));

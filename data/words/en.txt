@@ -6149,6 +6149,8 @@ Requesting {} sign-in URL from host {}…
 Requesting {} sign-in URL from this host…
 Requests per Minute
 Rescan
+Rescan Wi-Fi networks
+Scanning for Wi-Fi networks…
 Reset
 Reset Crop
 Reset Display Settings
@@ -8761,6 +8763,7 @@ Who’s Here: {}
 Why
 Why misses missed
 Wi-Fi
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
 Wi-Fi couldn’t be turned on or off.
 Wi-Fi networks
 Wi-Fi: there’s no NetworkManager here to save the networks in.

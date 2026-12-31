@@ -1,7 +1,7 @@
 // Allow in this module because of existing usage
 #![allow(clippy::uninlined_format_args)]
 use std::{
-    collections::hash_map::HashMap,
+    collections::{HashMap, HashSet},
     ops::Not,
     path::Path,
     process::ExitCode,
@@ -726,6 +726,9 @@ impl Backend for UdevData {
         let now = Instant::now();
         let mut due = Vec::new();
         for (node, gpu) in &mut self.backends {
+            if !gpu.drm_output_manager.device().is_active() {
+                continue;
+            }
             for (crtc, s) in &mut gpu.surfaces {
                 if !s.asleep {
                     continue;
@@ -1145,7 +1148,11 @@ fn set_connector_color(backend: &mut BackendData, crtc: crtc::Handle) -> Result<
 
 /// Load a CRTC's gamma ramps scaled by `gains` (night light).
 fn set_gamma(backend: &BackendData, crtc: crtc::Handle, gains: [f64; 3]) {
-    let fd = backend.drm_output_manager.device().device_fd();
+    let device = backend.drm_output_manager.device();
+    if !device.is_active() {
+        return;
+    }
+    let fd = device.device_fd();
     let len = match fd.get_crtc(crtc) {
         Ok(info) => info.gamma_length() as usize,
         Err(e) => return warn!(?e, "no CRTC for night light"),
@@ -1169,7 +1176,7 @@ fn set_gamma(backend: &BackendData, crtc: crtc::Handle, gains: [f64; 3]) {
 fn set_ctm(backend: &BackendData, crtc: crtc::Handle, gains: [f64; 3], flags: AtomicCommitFlags) {
     use smithay::reexports::drm::control::{atomic::AtomicModeReq, property};
     let device = backend.drm_output_manager.device();
-    if !device.is_atomic() {
+    if !device.is_active() || !device.is_atomic() {
         return;
     }
     let fd = device.device_fd();
@@ -1554,6 +1561,16 @@ where
     Ok(state)
 }
 
+fn resumed_cards<'a, N: std::fmt::Debug, C: 'a>(cards: impl Iterator<Item = (N, &'a mut C)>, mut activate: impl FnMut(&mut C) -> Result<(), DrmError>) -> impl Iterator<Item = (N, &'a mut C)> {
+    cards.filter_map(move |(node, card)| match activate(card) {
+        Ok(()) => Some((node, card)),
+        Err(err) => {
+            warn!(?node, ?err, "Could not resume this display controller");
+            None
+        }
+    })
+}
+
 /// A screenshot keeps the mapping from the GPU that copied its pixels.
 /// The renderer is borrowed only while starting or finishing a batch.
 pub(crate) struct ShotBatch<M> {
@@ -1893,7 +1910,9 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitC
                 data.headphones_settings();
 
                 for backend in data.backend_data.backends.values_mut() {
-                    backend.drm_output_manager.pause();
+                    if backend.drm_output_manager.device().is_active() {
+                        backend.drm_output_manager.pause();
+                    }
                     backend.active_leases.clear();
                     if let Some(lease_global) = backend.leasing_global.as_mut() {
                         lease_global.suspend();
@@ -1915,18 +1934,13 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitC
                 if data.backend_data.libinput.is_none() && data.backend_data.input_thread.is_none() {
                     data.backend_data.start_libinput();
                 }
-                for (node, backend) in data.backend_data.backends.iter_mut().map(|(handle, backend)| (*handle, backend)) {
-                    // if we do not care about flicking (caused by modesetting) we could just
-                    // pass true for disable connectors here. this would make sure our drm
-                    // device is in a known state (all connectors and planes disabled).
-                    // but for demonstration we choose a more optimistic path by leaving the
-                    // state as is and assume it will just work. If this assumption fails
-                    // we will try to reset the state when trying to queue a frame.
-                    backend.drm_output_manager.lock().activate(false).expect("failed to activate drm backend");
+                // Keep the existing modes. A card may have left while the
+                // session was paused, before its udev event reaches us.
+                for (&node, backend) in resumed_cards(data.backend_data.backends.iter_mut(), |card| card.drm_output_manager.lock().activate(false)) {
                     if let Some(lease_global) = backend.leasing_global.as_mut() {
                         lease_global.resume::<AnvilState<UdevData>>();
                     }
-                    data.handle.insert_idle(move |data| data.render(node, None, data.clock.now()));
+                    data.handle.insert_idle(move |data| data.wake_outputs(node));
                 }
                 // Whoever had the screens may have changed their ramps.
                 let gains = data.backend_data.white_point;
@@ -1952,33 +1966,22 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitC
             let primary_device =
                 udev_backend.device_list().find(|(device_id, _)| primary_node.map(|primary_node| *device_id == primary_node.dev_id()).unwrap_or(false) || *device_id == primary_gpu.dev_id());
 
-            if let Some((device_id, path)) = primary_device {
-                // A GPU without displays (Apple silicon's asahi) has no modesetting:
-                // nothing to add, and the display devices render on it through
-                // their own EGL (Mesa's kmsro), whose render node is this one.
-                match DrmNode::from_dev_id(device_id).map_err(DeviceAddError::DrmNode).and_then(|node| state.device_added(node, path)) {
-                    Ok(()) => {}
-                    Err(err) => warn!("Couldn't initialize {}: {err}", path.display()),
-                }
-            }
-
-            let primary_device_id = primary_device.map(|(device_id, _)| device_id);
-            for (device_id, path) in udev_backend.device_list() {
-                if Some(device_id) == primary_device_id {
-                    continue;
-                }
-                if left_asleep(path)
-                    && let Ok(node) = DrmNode::from_dev_id(device_id)
-                {
+            // On a GPU without modesetting (Apple silicon's asahi), a
+            // display controller may provide the primary renderer through
+            // Mesa's kmsro. It can come after a display-only adapter.
+            let mut waiting_for_primary = HashSet::new();
+            let primary_device_id = primary_device.map(|(id, _)| id);
+            let others = udev_backend.device_list().filter(|&(id, _)| Some(id) != primary_device_id);
+            let first = primary_device.into_iter().chain(others);
+            scan_cards(&mut waiting_for_primary, first, udev_backend.device_list(), false, |id, path| {
+                let node = DrmNode::from_dev_id(id).map_err(DeviceAddError::DrmNode)?;
+                if Some(id) != primary_device_id && left_asleep(path) {
                     info!("{} left asleep: nothing is plugged into it", path.display());
                     state.backend_data.dormant.insert(node, path.to_owned());
-                    continue;
+                    return Ok(false);
                 }
-
-                if let Err(err) = DrmNode::from_dev_id(device_id).map_err(DeviceAddError::DrmNode).and_then(|node| state.device_added(node, path)) {
-                    error!("Skipping device {device_id}: {err}");
-                }
-            }
+                state.device_added(node, path)
+            });
             #[cfg_attr(not(feature = "egl"), allow(unused_mut))]
             let mut renderer = match state.backend_data.gpus.single_renderer(&primary_gpu) {
                 Ok(renderer) => renderer,
@@ -2075,35 +2078,34 @@ pub fn run_udev(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> ExitC
 
             state
                 .handle
-                .insert_source(udev_backend, move |event, _, data| match event {
-                    UdevEvent::Added { device_id, path } => {
-                        if let Err(err) = DrmNode::from_dev_id(device_id).map_err(DeviceAddError::DrmNode).and_then(|node| data.device_added(node, &path)) {
-                            error!("Skipping device {device_id}: {err}");
-                        }
-                    }
-                    UdevEvent::Changed { device_id } => {
-                        if let Ok(node) = DrmNode::from_dev_id(device_id) {
-                            // A GPU left asleep with a display plugged in now:
-                            // opened, and the display lit.
-                            if let Some(path) = data.backend_data.dormant.get(&node).cloned() {
-                                if !left_asleep(&path) {
-                                    data.backend_data.dormant.remove(&node);
-                                    info!("{}: a display plugged in, opening it", path.display());
-                                    if let Err(err) = data.device_added(node, &path) {
-                                        error!("Skipping device {device_id}: {err}");
-                                    }
-                                }
+                .insert_source(udev_backend, move |event, devices, data| {
+                    let arriving = match event {
+                        UdevEvent::Added { device_id, path } => Some((device_id, path)),
+                        UdevEvent::Changed { device_id } => {
+                            let Ok(node) = DrmNode::from_dev_id(device_id) else { return };
+                            let Some(path) = data.backend_data.dormant.get(&node).cloned() else {
+                                data.device_changed(node);
+                                return;
+                            };
+                            if left_asleep(&path) {
                                 return;
                             }
-                            data.device_changed(node)
-                        }
-                    }
-                    UdevEvent::Removed { device_id } => {
-                        if let Ok(node) = DrmNode::from_dev_id(device_id) {
                             data.backend_data.dormant.remove(&node);
-                            data.device_removed(node)
+                            info!("{}: a display plugged in, opening it", path.display());
+                            Some((device_id, path))
                         }
-                    }
+                        UdevEvent::Removed { device_id } => {
+                            waiting_for_primary.remove(&device_id);
+                            data.device_removed(device_id, &mut waiting_for_primary);
+                            None
+                        }
+                    };
+                    let incoming = arriving.as_ref().map(|(id, path)| (*id, path.as_path()));
+                    let ready = !waiting_for_primary.is_empty() && data.backend_data.backends.values().any(|b| b.owns_renderer && b.render_node == Some(data.backend_data.primary_gpu));
+                    scan_cards(&mut waiting_for_primary, incoming, devices.device_list(), ready, |id, path| {
+                        let node = DrmNode::from_dev_id(id).map_err(DeviceAddError::DrmNode)?;
+                        data.device_added(node, path)
+                    });
                 })
                 .unwrap();
 
@@ -2367,7 +2369,13 @@ fn schedule_look(
 fn cancel_look(handle: &smithay::reexports::calloop::LoopHandle<'static, AnvilState<UdevData>>, (token, due): (RegistrationToken, Instant), now: Instant) {
     if due > now {
         handle.remove(token);
-    } else if handle.disable(&token).is_ok() {
+    } else {
+        cancel_timer(handle, token);
+    }
+}
+
+fn cancel_timer(handle: &smithay::reexports::calloop::LoopHandle<'static, AnvilState<UdevData>>, token: RegistrationToken) {
+    if handle.disable(&token).is_ok() {
         // Poll may already have collected this timeout. Disarm it now and
         // release its slot after dispatch has consumed the ready events.
         handle.insert_idle(move |state| state.handle.remove(token));
@@ -2493,13 +2501,55 @@ fn monitor_identity(drm: Option<MonitorFields>, sysfs: impl FnOnce() -> Option<o
     Some((make.unwrap_or_else(unknown), model.unwrap_or_else(unknown), serial.unwrap_or_else(unknown)))
 }
 
-// Several display controllers can use one GPU. Smithay registers that
-// render node once, so the last controller to leave releases it.
+// Smithay keeps the EGL display of the first card to register a render
+// node. If that card leaves, give a sibling a chance to take over. A
+// display-only adapter must reopen with the new provider's allocator.
+fn take_departing_cards<N: Copy + Eq + std::hash::Hash, D>(
+    cards: &mut HashMap<N, D>,
+    node: N,
+    primary: N,
+    source: impl Fn(&D) -> (Option<N>, bool),
+    mut take_over: impl FnMut(N, &mut D) -> bool,
+) -> Vec<(N, D)> {
+    let Some(owner) = cards.remove_entry(&node) else { return Vec::new() };
+    let mut departing = Vec::new();
+    if let (Some(render), true) = source(&owner.1) {
+        if render == primary {
+            departing.extend(cards.extract_if(|_, card| source(card).0.is_none()));
+        }
+        if !cards.values_mut().any(|card| source(card).0 == Some(render) && take_over(render, card)) {
+            // No controller can draw on this renderer now.
+            departing.extend(cards.extract_if(|_, card| source(card).0 == Some(render)));
+        }
+    }
+    departing.push(owner);
+    departing
+}
+
+// A failed setup must not unregister a sibling's working GPU.
 fn release_renderer<N: Eq>(removed: Option<N>, remaining: impl Iterator<Item = Option<N>>, unregister: impl FnOnce(&N)) {
     if let Some(node) = removed
         && !remaining.flatten().any(|other| other == node)
     {
         unregister(&node);
+    }
+}
+
+// Libseat tracks the original descriptor until Session::close. DRM
+// shares a duplicate, so even a partial setup can return the original
+// before an adapter that stayed plugged in needs to open again.
+struct SeatCard {
+    session: LibSeatSession,
+    fd: Option<std::os::fd::OwnedFd>,
+}
+
+impl Drop for SeatCard {
+    fn drop(&mut self) {
+        if let Some(fd) = self.fd.take()
+            && let Err(err) = self.session.close(fd)
+        {
+            warn!(?err, "Couldn't release the display device from the seat");
+        }
     }
 }
 
@@ -2512,6 +2562,8 @@ struct BackendData {
     drm_output_manager: DrmOutputManager<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, Presented, DrmDeviceFd>,
     drm_scanner: DrmScanner,
     render_node: Option<DrmNode>,
+    /// This card supplied the GBM device registered with Smithay.
+    owns_renderer: bool,
     /// It renders in software (a virtual display or vkms). Its displays aren't
     /// screens a person sees (`Backend::output_local`).
     software: bool,
@@ -2532,6 +2584,8 @@ struct BackendData {
     /// left it (`look_again`): which of `LOOKS_AFTER_LEAVING` is next,
     /// and its timer.
     looking_again: Option<(usize, RegistrationToken)>,
+    // Release it after the outputs and the DRM manager.
+    _seat_card: SeatCard,
 }
 
 /// After a display leaves a card, the card is looked at again, this long
@@ -2561,6 +2615,8 @@ fn next_identity_probe(elapsed: Duration) -> Option<Duration> {
 enum DeviceAddError {
     #[error("Failed to open device using libseat: {0}")]
     DeviceOpen(libseat::Error),
+    #[error("Failed to duplicate the display device descriptor: {0}")]
+    DeviceDuplicate(std::io::Error),
     #[error("Failed to initialize drm device: {0}")]
     DrmDevice(DrmError),
     #[error("Failed to initialize gbm device: {0}")]
@@ -3023,12 +3079,48 @@ fn initialize_and_publish<B: Backend + 'static, T, E>(
     Ok(initialized)
 }
 
+// Opening one controller can make the primary GPU available to
+// adapters we saw earlier. Give those still on this seat one more try.
+fn scan_cards<'a>(
+    waiting: &mut HashSet<libc::dev_t>,
+    incoming: impl IntoIterator<Item = (libc::dev_t, &'a Path)>,
+    devices: impl IntoIterator<Item = (libc::dev_t, &'a Path)>,
+    mut ready: bool,
+    mut open: impl FnMut(libc::dev_t, &Path) -> Result<bool, DeviceAddError>,
+) {
+    let mut try_card = |id, path: &Path, waiting: &mut HashSet<_>| match open(id, path) {
+        Ok(provides_primary) => provides_primary,
+        Err(DeviceAddError::PrimaryGpuMissing) => {
+            waiting.insert(id);
+            false
+        }
+        Err(err) => {
+            error!("Skipping device {id}: {err}");
+            false
+        }
+    };
+    for (id, path) in incoming {
+        ready |= try_card(id, path, waiting);
+    }
+    if ready && !waiting.is_empty() {
+        let pending = std::mem::take(waiting);
+        for (id, path) in devices {
+            if pending.contains(&id) {
+                try_card(id, path, waiting);
+            }
+        }
+    }
+}
+
 impl AnvilState<UdevData> {
-    fn device_added(&mut self, node: DrmNode, path: &Path) -> Result<(), DeviceAddError> {
+    /// Whether the card provides the primary render node.
+    fn device_added(&mut self, node: DrmNode, path: &Path) -> Result<bool, DeviceAddError> {
         // Try to open the device
         let fd = self.backend_data.session.open(path, OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK).map_err(DeviceAddError::DeviceOpen)?;
 
-        let fd = DrmDeviceFd::new(DeviceFd::from(fd));
+        let drm_fd = fd.try_clone();
+        let seat_card = SeatCard { session: self.backend_data.session.clone(), fd: Some(fd) };
+        let fd = DrmDeviceFd::new(DeviceFd::from(drm_fd.map_err(DeviceAddError::DeviceDuplicate)?));
 
         // What Intel's driver gives this compositor's work on the GPU, in
         // the driver's own words, asked here on the thread that makes its
@@ -3061,7 +3153,9 @@ impl AnvilState<UdevData> {
                 .insert_source(notifier, move |event, metadata, data: &mut AnvilState<_>| match event {
                     DrmEvent::VBlank(crtc) => {
                         profiling::scope!("vblank", &format!("{crtc:?}"));
-                        if let Some(backend) = data.backend_data.backends.get_mut(&node) {
+                        if let Some(backend) = data.backend_data.backends.get_mut(&node)
+                            && backend.drm_output_manager.device().is_active()
+                        {
                             retry_ctm(backend, crtc);
                             if backend.surfaces.get(&crtc).is_some_and(|s| s.color_pending)
                                 && let Err(e) = set_connector_color(backend, crtc)
@@ -3114,21 +3208,17 @@ impl AnvilState<UdevData> {
             })
             .ok();
 
-        let allocator = render_node
-            .is_some()
-            .then(|| GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT))
-            .or_else(|| {
-                self.backend_data
-                    .backends
-                    .get(&self.backend_data.primary_gpu)
-                    .or_else(|| self.backend_data.backends.values().find(|backend| backend.render_node == Some(self.backend_data.primary_gpu)))
-                    .map(|backend| backend.drm_output_manager.allocator().clone())
-            })
-            .ok_or(DeviceAddError::PrimaryGpuMissing)?;
+        let render = render_node.unwrap_or(self.backend_data.primary_gpu);
+        let owner = self.backend_data.backends.values().find(|b| b.owns_renderer && b.render_node == Some(render));
+        let owns_renderer = render_node.is_some() && owner.is_none();
+        let allocator = if render_node.is_some() {
+            GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT)
+        } else {
+            owner.ok_or(DeviceAddError::PrimaryGpuMissing)?.drm_output_manager.allocator().clone()
+        };
 
         // Smithay creates the GLES renderer on first use. It can reject a
         // registered EGL display if the driver lacks a required extension.
-        let render = render_node.unwrap_or(self.backend_data.primary_gpu);
         let ready = self.backend_data.gpus.single_renderer(&render).map_err(|err| DeviceAddError::Renderer(render, err.to_string())).and_then(|mut renderer| {
             let formats = renderer.as_mut().egl_context().dmabuf_render_formats().iter().filter(|format| render_node.is_some() || format.modifier == Modifier::Linear).copied().collect::<FormatSet>();
             Ok((formats, watch()?))
@@ -3172,6 +3262,7 @@ impl AnvilState<UdevData> {
                 covered: CoveredTiles::default(),
                 looking_again: None,
                 render_node,
+                owns_renderer,
                 software,
                 queue_priority,
                 surfaces: HashMap::new(),
@@ -3185,12 +3276,13 @@ impl AnvilState<UdevData> {
                 identifying: HashMap::new(),
                 output_setup: Default::default(),
                 unidentified: Unidentified::default(),
+                _seat_card: seat_card,
             },
         );
 
         self.device_changed(node);
 
-        Ok(())
+        Ok(render_node == Some(self.backend_data.primary_gpu))
     }
 
     /// Displays set up without knowing who they are: any whose EDID has
@@ -3296,7 +3388,7 @@ impl AnvilState<UdevData> {
             })
             .unwrap_or(false);
 
-        if !non_desktop && !device.pending_outputs.setup_now(handle, self.backend_data.displays_off) {
+        if !device.pending_outputs.setup_now(handle, !drm_device.is_active() || (!non_desktop && self.backend_data.displays_off)) {
             return None;
         }
         let output_name = if non_desktop { port.name.clone() } else { self.backend_data.seen_monitors.output_name(&port.name, port.card) };
@@ -3555,7 +3647,7 @@ impl AnvilState<UdevData> {
 
             // kick-off rendering, then warm it if night light is on
             self.handle.insert_idle(move |state| {
-                state.render_surface(node, crtc, state.clock.now());
+                state.render(node, Some(crtc), state.clock.now());
                 if let Some(backend) = state.backend_data.backends.get(&node) {
                     set_gamma(backend, crtc, state.backend_data.white_point);
                 }
@@ -3668,7 +3760,7 @@ impl AnvilState<UdevData> {
         device.unidentified.gone(connector.handle());
         device.output_setup.forget(connector.handle());
         device.covered.forget(connector.handle());
-        let restore = device.pending_outputs.restore_now(connector.handle(), self.backend_data.displays_off);
+        let restore = device.pending_outputs.restore_now(connector.handle(), self.backend_data.displays_off || !device.drm_output_manager.device().is_active());
         let removed = if let Some(pos) = device.non_desktop_connectors.iter().position(|(handle, _)| *handle == connector.handle()) {
             let _ = device.non_desktop_connectors.remove(pos);
             if let Some(leasing_state) = device.leasing_global.as_mut() {
@@ -3693,6 +3785,9 @@ impl AnvilState<UdevData> {
             return;
         }
         let Some(device) = self.backend_data.backends.get_mut(&node) else { return };
+        if !device.drm_output_manager.device().is_active() {
+            return;
+        }
         std::mem::take(&mut device.pending_outputs).wake(|step| match step {
             WakeStep::Restore => self.restore_modifiers(node),
             WakeStep::Connect(handle) => {
@@ -3804,42 +3899,72 @@ impl AnvilState<UdevData> {
         }
     }
 
-    fn device_removed(&mut self, node: DrmNode) {
-        let device = if let Some(device) = self.backend_data.backends.get_mut(&node) {
-            device
-        } else {
-            return;
-        };
-
-        let crtcs: Vec<_> = device.drm_scanner.crtcs().map(|(info, crtc)| (info.clone(), crtc)).collect();
-
-        for (connector, crtc) in crtcs {
-            self.connector_disconnected(node, connector, crtc);
+    fn device_removed(&mut self, device_id: libc::dev_t, waiting_for_primary: &mut HashSet<libc::dev_t>) {
+        // The kernel may already have removed the sysfs entry DrmNode
+        // needs. Match the event against the cards we opened.
+        self.backend_data.dormant.retain(|node, _| node.dev_id() != device_id);
+        let Some(node) = self.backend_data.backends.keys().copied().find(|node| node.dev_id() == device_id) else { return };
+        let primary = self.backend_data.primary_gpu;
+        let UdevData { backends, gpus, readbacks, .. } = &mut self.backend_data;
+        let removed = &backends[&node];
+        if let Some(render) = removed.render_node.filter(|_| removed.owns_renderer) {
+            for (_, batch) in readbacks.extract_if(.., |(node, _)| *node == render) {
+                batch.failed(&self.handle, &mut self.ipc, "the display's GPU went away");
+            }
+            gpus.as_mut().remove_node(&render);
+            // Smithay otherwise keeps the old context for the same render ID.
+            let _ = gpus.devices();
         }
 
-        debug!("Surfaces dropped");
-
-        // drop the backends on this side
-        if let Some(mut backend_data) = self.backend_data.backends.remove(&node) {
-            // The scanner may already have lost a connector's CRTC.
-            for surface in backend_data.surfaces.values() {
+        let departing = take_departing_cards(
+            backends,
+            node,
+            primary,
+            |b| (b.render_node, b.owns_renderer),
+            |render, card| {
+                let gbm = card.drm_output_manager.allocator().as_ref().clone();
+                if let Err(err) = gpus.as_mut().add_node(render, gbm) {
+                    warn!(%render, ?err, "Couldn't register the other controller");
+                    return false;
+                }
+                if let Err(err) = gpus.single_renderer(&render).map(|_| ()) {
+                    warn!(%render, ?err, "Couldn't render with the other controller");
+                    gpus.as_mut().remove_node(&render);
+                    let _ = gpus.devices();
+                    return false;
+                }
+                card.owns_renderer = true;
+                true
+            },
+        );
+        for (card, mut backend_data) in departing {
+            if card != node {
+                waiting_for_primary.insert(card.dev_id());
+            }
+            // The entire card is going away. Retire even displays whose
+            // CRTC the scanner lost, without modesetting the other ports.
+            for surface in backend_data.surfaces.values_mut() {
+                if let Some(timer) = surface.retest.take() {
+                    cancel_look(&self.handle, timer, Instant::now());
+                }
+                if let Some(timer) = surface.vblank_throttle_timer.take() {
+                    cancel_timer(&self.handle, timer);
+                }
                 retire_display(self, &surface.output, |data| &mut data.outputs_off);
             }
             if let Some(mut leasing_global) = backend_data.leasing_global.take() {
-                leasing_global.disable_global::<AnvilState<UdevData>>();
+                for &(connector, _) in &backend_data.non_desktop_connectors {
+                    leasing_global.withdraw_connector(connector);
+                }
+                leasing_global.retire_global(&self.handle);
             }
 
-            let UdevData { backends, gpus, readbacks, .. } = &mut self.backend_data;
-            release_renderer(backend_data.render_node, backends.values().map(|device| device.render_node), |render| {
-                for (_, batch) in readbacks.extract_if(.., |(node, _)| *node == *render) {
-                    batch.failed(&self.handle, &mut self.ipc, "the display's GPU went away");
-                }
-                gpus.as_mut().remove_node(render);
-            });
-
             self.handle.remove(backend_data.registration_token);
+            if let Some((_, timer)) = backend_data.looking_again.take() {
+                cancel_timer(&self.handle, timer);
+            }
             if let Some(timer) = backend_data.unidentified.timer.take() {
-                self.handle.remove(timer);
+                cancel_timer(&self.handle, timer);
             }
 
             debug!("Dropping device");
@@ -4047,6 +4172,11 @@ impl AnvilState<UdevData> {
             }
         };
 
+        // A queued timer can outlive a pause. Wait for activation
+        // instead of retrying an inactive card every frame.
+        if !device_backend.drm_output_manager.device().is_active() {
+            return;
+        }
         if let Some(crtc) = crtc {
             self.render_surface(node, crtc, frame_target);
         } else {
@@ -6790,17 +6920,160 @@ mod tests {
     }
 
     #[test]
+    fn a_display_only_adapter_can_precede_its_renderer_at_startup() {
+        use crate::test_panels::{Rig, isolated};
+        use std::path::Path;
+
+        isolated("udev::tests::a_display_only_adapter_can_precede_its_renderer_at_startup", || {
+            let mut rig = Rig::start();
+            let adapter = libc::makedev(226, 2);
+            let provider = libc::makedev(226, 3);
+            let devices = [(adapter, Path::new("card2")), (provider, Path::new("card3"))];
+            let mut ready = false;
+            super::scan_cards(&mut super::HashSet::new(), devices, devices, false, |id, _| {
+                if id == provider {
+                    ready = true;
+                    return Ok(true);
+                }
+                if !ready {
+                    return Err(super::DeviceAddError::PrimaryGpuMissing);
+                }
+                rig.attach("DP-1");
+                Ok(false)
+            });
+
+            // Both cards were already present. No hotplug event is due.
+            let mut shot = crate::screenshot::Shot::screen(std::env::temp_dir().join("adapter"));
+            shot.output = Some("DP-1".into());
+            rig.state.request_screenshot(shot).expect("the USB display should be available at startup");
+        });
+    }
+
+    #[test]
+    fn losing_the_primary_gpu_ends_the_usb_displays_shot_and_keeps_input_elsewhere() {
+        use crate::input_handler::touch_input_tests::Window;
+        use crate::test_panels::{HEIGHT, Rig, WIDTH, isolated, ready};
+        use olo_protocol::{Reply, SyntheticEvent as S};
+        use std::{io::BufRead, os::fd::AsRawFd};
+
+        isolated("udev::tests::losing_the_primary_gpu_ends_the_usb_displays_shot_and_keeps_input_elsewhere", || {
+            let mut rig = Rig::start();
+            let mut app = Window::framed(&mut rig, 0);
+            let [independent, primary] = rig.panels.clone();
+            let adapter = rig.attach("DP-1");
+            let card = libc::makedev(226, 0);
+            let dock = libc::makedev(226, 2);
+            let mut cards = super::HashMap::from([(card, (Some(INTEL), primary)), (NVIDIA_CARD, (Some(NVIDIA), independent.clone())), (dock, (None, adapter.clone()))]);
+            let (conn, peer) = crate::ipc::Conn::test_pair();
+            for output in [&adapter, &independent] {
+                let mut shot = crate::screenshot::Shot::screen(std::env::temp_dir().join(output.name()));
+                shot.output = Some(output.name());
+                shot.conn = Some(conn.clone());
+                rig.state.request_screenshot(shot).unwrap();
+            }
+            // The adapter has no renderer. Its next wake would try the
+            // primary GPU, while the other display can still draw.
+            for (_, (_, output)) in super::take_departing_cards(&mut cards, card, INTEL, |card| (card.0, card.0.is_some()), |_, _| unreachable!()) {
+                super::retire_display(&mut rig.state, &output, |data| &mut data.off);
+            }
+            rig.state.displays_settled();
+            assert!(ready(peer.as_raw_fd(), 0), "the adapter's screenshot is still waiting for the missing GPU");
+            let line = std::io::BufReader::new(peer).lines().next().unwrap().unwrap();
+            assert!(matches!(serde_json::from_str(&line).unwrap(), Reply::Error { message } if message.contains("DP-1")));
+            assert_eq!(rig.state.ipc.shots_for(&independent).len(), 1);
+            assert!(rig.state.space.output_geometry(&adapter).is_none());
+            assert!(rig.state.synthetic_input(S::Move { x: f64::from(WIDTH / 2), y: f64::from(HEIGHT / 2) }));
+            for pressed in [true, false] {
+                assert!(rig.state.synthetic_input(S::Button { button: 0x110, pressed }));
+            }
+            app.title(&mut rig, "After removal");
+            rig.state.space.refresh();
+            crate::state::felt_framed(&mut rig.state.felt, &rig.state.space, &independent);
+            crate::state::felt_shown(&mut rig.state.felt, &independent);
+            assert_eq!(rig.state.felt.kept().count(), 1, "the independent display missed its click");
+        });
+    }
+
+    #[test]
+    fn losing_the_renderer_owner_reopens_its_adapter_on_the_sibling() {
+        check_renderer_transfer("udev::tests::losing_the_renderer_owner_reopens_its_adapter_on_the_sibling", true);
+    }
+
+    #[test]
+    fn a_failed_renderer_transfer_ends_the_siblings_pending_shot() {
+        check_renderer_transfer("udev::tests::a_failed_renderer_transfer_ends_the_siblings_pending_shot", false);
+    }
+
+    fn check_renderer_transfer(case: &str, succeeds: bool) {
+        use crate::test_panels::{Rig, isolated, ready};
+        use std::{io::BufRead, os::fd::AsRawFd, path::Path};
+
+        isolated(case, || {
+            let mut rig = Rig::start();
+            let [sibling, primary] = rig.panels.clone();
+            let old = rig.attach("DP-1");
+            let owner = libc::makedev(226, 0);
+            let other = libc::makedev(226, 1);
+            let adapter = libc::makedev(226, 2);
+            let mut cards = super::HashMap::from([(owner, (Some(INTEL), true, primary)), (other, (Some(INTEL), false, sibling.clone())), (adapter, (None, false, old.clone()))]);
+            let (conn, peer) = crate::ipc::Conn::test_pair();
+            let mut shot = crate::screenshot::Shot::screen(std::env::temp_dir().join("sibling"));
+            shot.output = Some(sibling.name());
+            shot.conn = Some(conn);
+            rig.state.request_screenshot(shot).unwrap();
+
+            let mut waiting = super::HashSet::new();
+            let removed = super::take_departing_cards(
+                &mut cards,
+                owner,
+                INTEL,
+                |card| (card.0, card.1),
+                |_, card| {
+                    card.1 = succeeds;
+                    succeeds
+                },
+            );
+            for (id, (_, _, output)) in removed {
+                super::retire_display(&mut rig.state, &output, |data| &mut data.off);
+                if id != owner {
+                    waiting.insert(id);
+                }
+            }
+            rig.state.displays_settled();
+            assert!(rig.state.space.output_geometry(&old).is_none(), "the old allocator left with the controller");
+            rig.detach("DP-1");
+            let provided = cards.values().any(|card| card.1);
+            super::scan_cards(&mut waiting, [], [(adapter, Path::new("card2"))], provided, |_, _| {
+                rig.attach("DP-1");
+                Ok(false)
+            });
+            assert_eq!(rig.state.space.outputs().any(|output| output.name() == "DP-1"), succeeds);
+            if succeeds {
+                assert_eq!(rig.state.ipc.shots_for(&sibling).len(), 1);
+            } else {
+                assert!(ready(peer.as_raw_fd(), 0), "the sibling has no renderer left to finish its shot");
+                let line = std::io::BufReader::new(peer).lines().next().unwrap().unwrap();
+                assert!(matches!(serde_json::from_str(&line).unwrap(), olo_protocol::Reply::Error { message } if message.contains(&sibling.name())));
+            }
+        });
+    }
+
+    #[test]
     fn unplugging_a_card_keeps_its_siblings_render_node_available() {
         use super::{FormatSet, HashMap, Planes};
         let dock = libc::makedev(226, 2);
-        let mut cards = HashMap::from([(dock, NVIDIA), (NVIDIA_CARD, NVIDIA)]);
+        let adapter = libc::makedev(226, 3);
+        let mut cards = HashMap::from([(dock, (Some(NVIDIA), false)), (NVIDIA_CARD, (Some(NVIDIA), true)), (adapter, (None, false))]);
         let mut registered = HashMap::from([(INTEL, intel_formats()), (NVIDIA, nvidia_formats())]);
         for card in [dock, NVIDIA_CARD] {
-            let removed = cards.remove(&card);
-            super::release_renderer(removed, cards.values().copied().map(Some), |render| {
-                registered.remove(render);
-            });
-            if let Some(&render) = cards.get(&NVIDIA_CARD) {
+            for (_, (removed, _)) in super::take_departing_cards(&mut cards, card, NVIDIA, |source| *source, |_, _| unreachable!()) {
+                super::release_renderer(removed, cards.values().map(|source| source.0), |render| {
+                    registered.remove(render);
+                });
+            }
+            if card == dock {
+                let render = cards[&NVIDIA_CARD].0.unwrap();
+                assert!(cards.contains_key(&adapter), "the other controller can still render for this adapter");
                 let layouts = registered.get(&render).expect("the remaining controller needs this GPU for its next frame");
                 let composer = super::Composer { device: render, formats: layouts.clone(), linear_rows: 1 };
                 let planes = Planes { device: NVIDIA_CARD, formats: FormatSet::default() };
@@ -7017,6 +7290,46 @@ mod tests {
             server.display_handle.flush_clients().unwrap();
         }
         assert!(conn.protocol_error().is_none(), "binding zwp_linux_dmabuf_v1 produced a protocol error");
+    }
+
+    #[test]
+    fn one_card_can_wait_for_the_next_activation_while_the_other_wakes() {
+        use crate::state::Backend;
+        use crate::test_panels::{Rig, isolated};
+        use std::io::Write;
+
+        isolated("udev::tests::one_card_can_wait_for_the_next_activation_while_the_other_wakes", || {
+            let mut rig = Rig::start();
+            let [blocked, other] = rig.panels.clone();
+            let mut cards = rig.panels.clone();
+            let bad = blocked.clone();
+            let (notifier, mut seat, active) = FakeSeatNotifier::inactive();
+            let mut first = true;
+            rig.state
+                .handle
+                .insert_source(notifier, move |event, _, state| {
+                    if matches!(event, super::SessionEvent::ActivateSession) {
+                        let reject = std::mem::take(&mut first);
+                        for (_, panel) in super::resumed_cards(cards.iter_mut().enumerate(), |panel| if reject && *panel == bad { Err(super::DrmError::DrmMasterFailed) } else { Ok(()) }) {
+                            state.backend_data.wake(Some(std::slice::from_ref(panel)));
+                        }
+                    }
+                })
+                .unwrap();
+
+            rig.state.backend_data.woken.clear();
+            seat.write_all(b"A").unwrap();
+            rig.until("the second display did not resume", |rig| active.load(std::sync::atomic::Ordering::SeqCst) && rig.state.backend_data.woken.contains(&other.name()));
+            assert!(!rig.state.backend_data.woken.contains(&blocked.name()));
+            assert!(rig.state.space.output_geometry(&blocked).is_some());
+
+            seat.write_all(b"P").unwrap();
+            rig.until("the seat did not pause", |_| !active.load(std::sync::atomic::Ordering::SeqCst));
+            rig.state.backend_data.woken.clear();
+            seat.write_all(b"A").unwrap();
+            rig.until("the first display never resumed", |rig| rig.state.backend_data.woken.contains(&blocked.name()));
+            assert!(rig.state.backend_data.woken.contains(&other.name()));
+        });
     }
 
     /// An inactive seat that never activates before its deadline gives up

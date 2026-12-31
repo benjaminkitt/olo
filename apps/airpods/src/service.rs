@@ -900,18 +900,6 @@ pub fn microphone_wanted(addr: &str, on: bool) -> bool {
     true
 }
 
-/// Switch a pair between music quality and the headset profile.
-fn set_quality(addr: &str, high: bool) -> Result<(), String> {
-    let card = audio::cards().map_err(|e| e.to_string())?.into_iter().find(|c| c.address.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(addr))).ok_or("Their sound isn't connected.")?;
-    let want = |p: &str| if high { p.starts_with("a2dp") } else { p.starts_with("headset") };
-    let profile = card.profiles.iter().filter(|(n, _, available)| *available && want(n)).map(|(n, ..)| n.clone()).next().ok_or(if high {
-        "They can't play at music quality now."
-    } else {
-        "Their microphone isn't available."
-    })?;
-    audio::set_card_profile(&card.name, &profile).map_err(|e| e.to_string())
-}
-
 // ---- settings and requests ------------------------------------------------------
 
 /// The input to make the default so that recording is where `choice`
@@ -1134,7 +1122,7 @@ fn answer(request: Request) -> Reply {
                 return ok(None);
             }
             drop(inner);
-            set_quality(&addr, high).map(|_| ok(None)).unwrap_or_else(fail)
+            audio::set_headset_quality(&addr, high).map(|_| ok(None)).unwrap_or_else(fail)
         }
     }
 }

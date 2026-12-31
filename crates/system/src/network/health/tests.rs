@@ -73,6 +73,7 @@ impl Dock {
                 ssid: None,
                 ap: None,
                 strength: None,
+                last_scan: None,
             });
         }
         let mut d = Self { snapshot, history: History { coverage: Coverage::Recent, events: Vec::new() }, now: 310_000 };

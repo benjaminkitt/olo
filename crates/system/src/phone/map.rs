@@ -223,9 +223,14 @@ fn vcard_who(lines: &[&str]) -> (String, String) {
     let (mut name, mut full, mut tel, mut email) = (String::new(), String::new(), String::new(), String::new());
     for line in lines {
         let Some((key, value)) = line.split_once(':') else { continue };
-        let key = key.split(';').next().unwrap_or_default().to_ascii_uppercase();
+        // A vCard can group a number with its label, as in item1.TEL.
+        let key = key.split(';').next().unwrap_or_default();
+        let field = match key.split_once('.') {
+            Some((group, field)) if !group.is_empty() && group.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') => field,
+            _ => key,
+        };
         let value = value.trim();
-        match key.as_str() {
+        match field.to_ascii_uppercase().as_str() {
             "FN" => full = value.to_owned(),
             // (Family;Given;…: as it reads.)
             "N" => name = value.split(';').filter(|p| !p.is_empty()).rev().collect::<Vec<_>>().join(" "),
@@ -496,6 +501,22 @@ mod tests {
         assert_eq!(event(br#"<MAP-event-report><event type="NewMessage" handle="x y"/></MAP-event-report>"#), []);
         assert!(folder_is_sent("TELECOM/MSG/SENT") && folder_is_sent("telecom/msg/outbox") && folder_is_sent("sent"));
         assert!(!folder_is_sent("TELECOM/MSG/INBOX") && !folder_is_sent(""));
+    }
+
+    #[test]
+    fn grouped_vcard_properties_keep_the_sender_and_each_recipient() {
+        let message = concat!(
+            "BEGIN:BMSG\r\nVERSION:1.0\r\nSTATUS:UNREAD\r\nTYPE:MMS\r\nFOLDER:telecom/msg/inbox\r\n",
+            "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Maple\r\nitem1.tel;TYPE=CELL:+12025550111\r\nEND:VCARD\r\n",
+            "BEGIN:BENV\r\nBEGIN:VCARD\r\nVERSION:3.0\r\nFN:Aster\r\nTEL:+12025550113\r\nEND:VCARD\r\n",
+            "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Cedar\r\nitem1.TEL;TYPE=CELL:+12025550112\r\nitem1.X-ABLabel:Mobile\r\nEND:VCARD\r\n",
+            "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Elm\r\nitem2.EMAIL;TYPE=INTERNET:elm@example.org\r\nEND:VCARD\r\n",
+            "BEGIN:BBODY\r\nCHARSET:UTF-8\r\nLENGTH:34\r\nBEGIN:MSG\r\nAt the river\r\nEND:MSG\r\nEND:BBODY\r\nEND:BENV\r\nEND:BMSG\r\n",
+        );
+        let parsed = BMessage::parse(message.as_bytes()).unwrap();
+        assert_eq!((parsed.from_name.as_str(), parsed.from.as_str()), ("Maple", "+12025550111"));
+        assert_eq!(parsed.to, ["+12025550113", "+12025550112", "elm@example.org"]);
+        assert_eq!(parsed.to_names, ["Aster", "Cedar", "Elm"]);
     }
 
     #[test]

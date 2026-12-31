@@ -1148,9 +1148,9 @@ mod tests {
         assert!(previous.stopping());
     }
 
-    fn advertise(gfx: &mut GraphicsPipelineServer, caps: CapabilitySet) -> bool {
+    fn advertise(gfx: &mut GraphicsPipelineServer, caps: CapabilitySet) -> Vec<ironrdp_dvc::DvcMessage> {
         let pdu = GfxPdu::CapabilitiesAdvertise(CapabilitiesAdvertisePdu::from_typed(&[caps]));
-        !gfx.process(1, &ironrdp_core::encode_vec(&pdu).unwrap()).unwrap().is_empty()
+        gfx.process(1, &ironrdp_core::encode_vec(&pdu).unwrap()).unwrap()
     }
 
     #[tokio::test]
@@ -1165,14 +1165,14 @@ mod tests {
             CapabilitySet::V12_1 { global_context: Guid([1; 16]), local_context: Guid([2; 16]) },
             CapabilitySet::V12_2 { global_context: Guid([3; 16]), local_context: Guid([4; 16]) },
         ] {
-            assert!(!advertise(&mut server, caps), "confirmed a graphics pipeline without an encoder");
+            assert!(advertise(&mut server, caps).is_empty(), "confirmed a graphics pipeline without an encoder");
         }
 
         let gfx = Arc::new(Mutex::new(server));
         expect_bitmap(&session, &gfx).await;
 
         let mut server = gfx.lock().unwrap();
-        assert!(advertise(&mut server, CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED }));
+        assert!(!advertise(&mut server, CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED }).is_empty());
         assert!(server.supports_avc420() && !server.supports_avc444());
         // Windows App also supplies uncounted v12 extensions. The
         // counted v10 capability still permits H.264.
@@ -1238,7 +1238,7 @@ mod tests {
         let check = async {
             draw(30);
             assert!(matches!(updates.next_update().await.unwrap(), Some(DisplayUpdate::Bitmap(_))));
-            assert!(advertise(&mut gfx.lock().unwrap(), CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED }));
+            assert!(!advertise(&mut gfx.lock().unwrap(), CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED }).is_empty());
             draw(90);
             // Keep the receiver busy until the channel closes. No Reset
             // Graphics or Deactivate All can now precede the changed bitmap.
@@ -1370,7 +1370,7 @@ mod tests {
                 {
                     let mut server = gfx.lock().unwrap();
                     server.start(1).unwrap();
-                    assert!(advertise(&mut server, CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED }));
+                    assert!(!advertise(&mut server, CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED }).is_empty());
                 }
                 draw(value).await;
                 assert!(picture(&mut peer, Some(&reset)).await.is_empty(), "the graphics frame went over the bitmap path");
@@ -1499,7 +1499,7 @@ mod tests {
             None
         })
         .await;
-        let offered = advertise(&mut gfx.lock().unwrap(), CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED });
+        let confirm = advertise(&mut gfx.lock().unwrap(), CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED });
         let late = tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 tokio::select! {
@@ -1557,7 +1557,7 @@ mod tests {
             } else {
                 // Keep the stale write pending. A new announcement
                 // invalidates it and must redraw a quiet screen.
-                assert!(advertise(&mut gfx.lock().unwrap(), CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED }));
+                assert!(!advertise(&mut gfx.lock().unwrap(), CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED }).is_empty());
                 assert!(!is_current());
             }
             let event = tokio::time::timeout(Duration::from_secs(5), events.recv()).await.unwrap();
@@ -1591,12 +1591,74 @@ mod tests {
             workers.recv_timeout(Duration::from_secs(5)).expect("a display worker missed Stop or Close").unwrap();
         }
         assert_eq!(redraw.expect("no response to Refresh Rect"), Some(true));
-        assert!(offered);
+        assert!(!confirm.is_empty());
         assert!(blocked, "the writer got a second batch before it finished the first");
         if let Some(ServerEvent::DynamicChannelWithCompletion { completion, batch, .. }) = waiting {
             assert!(completion.is_closed() && !batch.messages().is_empty(), "old graphics write survived Stop or Close");
         } else {
             assert!(matches!(ending, Ending::Discard | Ending::Resume | Ending::Reannounce), "no new picture after the slow write");
+        }
+        if matches!(ending, Ending::Close) {
+            check_client_picture(home, confirm, &messages, first.as_deref().unwrap());
+        }
+    }
+
+    // A valid EndFrame can still leave the device looking at a blank
+    // desktop. Have IronRDP reassemble and display the actual packets.
+    fn check_client_picture(home: &Path, confirm: Vec<ironrdp_dvc::DvcMessage>, messages: &[ironrdp_svc::SvcMessage], bitmap: &[u8]) {
+        use ironrdp_egfx::{
+            client::{GraphicsPipelineClient, GraphicsPipelineHandler},
+            decode::{DecodedFrame, DecoderResult, H264Decoder},
+        };
+        use ironrdp_svc::SvcProcessor;
+
+        struct Client;
+        impl GraphicsPipelineHandler for Client {
+            fn capabilities(&self) -> Vec<CapabilitySet> {
+                vec![CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED }]
+            }
+        }
+
+        // Give Olo's video reader the first key frame, without recoding it.
+        struct Decode(PathBuf);
+        impl H264Decoder for Decode {
+            fn decode(&mut self, data: &[u8]) -> DecoderResult<DecodedFrame> {
+                let mut mp4 = olo_video::Mp4::create(&self.0, 1280, 800, 1000).unwrap();
+                mp4.add(data, true, 1000).unwrap();
+                mp4.finish().unwrap();
+                let video = olo_video::read::Video::open(&self.0).unwrap();
+                let mut rgba = Vec::with_capacity(1280 * 800 * 4);
+                video
+                    .each_picture(&std::sync::atomic::AtomicBool::new(false), &mut |_, _, rgb| {
+                        rgba.extend(rgb.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]));
+                        Ok(())
+                    })
+                    .unwrap();
+                assert_eq!(rgba.len(), 1280 * 800 * 4);
+                Ok(DecodedFrame::new(rgba, video.width, video.height))
+            }
+        }
+
+        let mut peer = ironrdp_dvc::DrdynvcClient::new();
+        let client = GraphicsPipelineClient::new(Box::new(Client), Some(Box::new(Decode(home.join("first.mp4")))));
+        peer.attach_established_dynamic_channel(1, client).unwrap();
+        let confirmed = ironrdp_dvc::encode_dvc_messages(1, confirm, ironrdp_svc::ChannelFlags::SHOW_PROTOCOL).unwrap();
+        for msg in confirmed.iter().chain(messages) {
+            peer.process(&msg.encode_unframed_pdu().unwrap()).unwrap();
+        }
+        let mut channel = peer.get_dvc_by_channel_id_mut::<GraphicsPipelineClient>(1).unwrap();
+        let client = channel.processor_mut();
+        assert_eq!(client.total_frames_decoded(), 1);
+        let picture = client.drain_output().pop().expect("no desktop on the client");
+        let r = picture.region;
+        assert_eq!((r.left, r.top, r.right, r.bottom), (0, 0, 1280, 800));
+        // Compare the client's RGBA picture to the earlier BGRX desktop,
+        // allowing for H.264's lossy color conversion.
+        for (x, y) in [(24, 24), (640, 400), (1255, 775)] {
+            let i = y * 1280 + x;
+            let pixel = &picture.data[4 * i..][..3];
+            let bgr = &bitmap[4 * i..][..3];
+            assert!(pixel.iter().zip(bgr.iter().rev()).all(|(&a, &b)| a.abs_diff(b) <= 10), "at ({x}, {y}), client RGB {pixel:?}, bitmap BGR {bgr:?}");
         }
     }
 }

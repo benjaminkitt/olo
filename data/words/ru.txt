@@ -18850,6 +18850,12 @@ Requests per Minute
 Rescan
 Сканировать снова
 
+Rescan Wi-Fi networks
+Искать снова
+
+Scanning for Wi-Fi networks…
+Поиск…
+
 Reset
 Сбросить
 
@@ -26784,6 +26790,9 @@ Why misses missed
 
 Wi-Fi
 Wi-Fi
+
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
+Не удалось обновить список сетей Wi-Fi. Повторите попытку чуть позже.
 
 Wi-Fi couldn’t be turned on or off.
 Не удалось включить или выключить Wi-Fi.
