@@ -31834,6 +31834,27 @@ Event
 New Event
 新增行程
 
+It ends before it starts.
+行程的結束時間早於開始時間。
+
+It stops repeating before it starts.
+重複的結束日期早於行程開始日期。
+
+Start Day
+開始日期
+
+Start Time
+開始時間
+
+End Day
+結束日期
+
+End Time
+結束時間
+
+Repeats Until
+重複截止日期
+
 Change
 更改
 

@@ -32186,6 +32186,27 @@ Afspraak
 New Event
 Nieuwe afspraak
 
+It ends before it starts.
+De afspraak eindigt voordat deze begint.
+
+It stops repeating before it starts.
+De herhaling eindigt voordat de afspraak begint.
+
+Start Day
+Begindatum
+
+Start Time
+Begintijd
+
+End Day
+Einddatum
+
+End Time
+Eindtijd
+
+Repeats Until
+Herhalen tot
+
 Change
 Wijzigen
 

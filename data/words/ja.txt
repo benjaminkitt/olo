@@ -31834,6 +31834,27 @@ Event
 New Event
 新規予定
 
+It ends before it starts.
+予定の終了日時が開始日時より前です。
+
+It stops repeating before it starts.
+繰り返しの終了日が予定の開始日より前です。
+
+Start Day
+開始日
+
+Start Time
+開始時刻
+
+End Day
+終了日
+
+End Time
+終了時刻
+
+Repeats Until
+繰り返しの終了日
+
 Change
 変更
 

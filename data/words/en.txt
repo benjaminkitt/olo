@@ -10609,6 +10609,13 @@ Sun
 {1} {0}
 Event
 New Event
+It ends before it starts.
+It stops repeating before it starts.
+Start Day
+Start Time
+End Day
+End Time
+Repeats Until
 Change
 Change “{}”
 Delete “{}”

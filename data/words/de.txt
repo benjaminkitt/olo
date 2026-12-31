@@ -32186,6 +32186,27 @@ Termin
 New Event
 Neuer Termin
 
+It ends before it starts.
+Der Termin endet, bevor er beginnt.
+
+It stops repeating before it starts.
+Die Wiederholung endet vor Beginn des Termins.
+
+Start Day
+Startdatum
+
+Start Time
+Startzeit
+
+End Day
+Enddatum
+
+End Time
+Endzeit
+
+Repeats Until
+Wiederholen bis
+
 Change
 Ändern
 

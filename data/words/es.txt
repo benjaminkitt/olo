@@ -32186,6 +32186,27 @@ Evento
 New Event
 Nuevo evento
 
+It ends before it starts.
+El evento termina antes de empezar.
+
+It stops repeating before it starts.
+El evento deja de repetirse antes de empezar.
+
+Start Day
+Fecha de inicio
+
+Start Time
+Hora de inicio
+
+End Day
+Fecha de fin
+
+End Time
+Hora de fin
+
+Repeats Until
+Se repite hasta
+
 Change
 Cambiar
 

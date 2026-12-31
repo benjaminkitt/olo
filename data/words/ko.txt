@@ -31834,6 +31834,27 @@ Event
 New Event
 새 일정
 
+It ends before it starts.
+일정 종료 시간이 시작 시간보다 빠릅니다.
+
+It stops repeating before it starts.
+반복 종료일이 일정 시작일보다 빠릅니다.
+
+Start Day
+시작일
+
+Start Time
+시작 시간
+
+End Day
+종료일
+
+End Time
+종료 시간
+
+Repeats Until
+반복 종료일
+
 Change
 변경
 

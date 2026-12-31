@@ -32186,6 +32186,27 @@ Event
 New Event
 नया इवेंट
 
+It ends before it starts.
+इवेंट शुरू होने से पहले ही समाप्त हो रहा है।
+
+It stops repeating before it starts.
+इवेंट के दोहराव की अंतिम तारीख इसकी शुरुआत से पहले है।
+
+Start Day
+शुरू होने की तारीख
+
+Start Time
+शुरू होने का समय
+
+End Day
+समाप्ति की तारीख
+
+End Time
+समाप्ति का समय
+
+Repeats Until
+दोहराव की अंतिम तारीख
+
 Change
 बदलें
 

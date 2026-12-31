@@ -31834,6 +31834,27 @@ Event
 New Event
 新建日程
 
+It ends before it starts.
+日程的结束时间早于开始时间。
+
+It stops repeating before it starts.
+重复结束日期早于日程开始日期。
+
+Start Day
+开始日期
+
+Start Time
+开始时间
+
+End Day
+结束日期
+
+End Time
+结束时间
+
+Repeats Until
+重复截止日期
+
 Change
 更改
 
