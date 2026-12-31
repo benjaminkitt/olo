@@ -55702,3 +55702,12 @@ Until this session ends
 
 No later than {}
 अधिकतम {} तक
+
+NetworkManager couldn’t read this connection’s settings.
+NetworkManager इस कनेक्शन की सेटिंग नहीं पढ़ सका।
+
+These settings changed elsewhere. Choose Revert to load them.
+ये सेटिंग कहीं और बदली गई हैं। नई सेटिंग लोड करने के लिए “बदलाव लौटाएँ” चुनें।
+
+Olo can’t change the address or router without losing other saved addresses.
+Olo दूसरे सहेजे गए पते खोए बिना IP पता या राउटर नहीं बदल सकता।

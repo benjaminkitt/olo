@@ -55702,3 +55702,12 @@ Até o fim desta sessão
 
 No later than {}
 No máximo até {}
+
+NetworkManager couldn’t read this connection’s settings.
+O NetworkManager não conseguiu ler as configurações desta conexão.
+
+These settings changed elsewhere. Choose Revert to load them.
+Estas configurações foram alteradas em outro lugar. Escolha “Reverter” para carregar as novas configurações.
+
+Olo can’t change the address or router without losing other saved addresses.
+O Olo não pode alterar o endereço IP ou o roteador sem perder outros endereços salvos.

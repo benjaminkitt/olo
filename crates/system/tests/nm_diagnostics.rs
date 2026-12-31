@@ -846,28 +846,29 @@ fn the_watch_reports_initial_absence_and_follows_a_replacement_without_polling()
     });
 }
 
+fn submit(request: &Value) -> Value {
+    use std::io::{Read, Write};
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_olo-net-admin"));
+    // The test child has only its private bus and disposable settings.
+    let mut helper = Process(command.arg("serve").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
+    writeln!(helper.0.stdin.take().unwrap(), "{request}").unwrap();
+    let output = helper.0.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        output.take(16 * 1024).read_to_end(&mut bytes).unwrap();
+        let _ = tx.send(bytes);
+    });
+    let bytes = rx.recv_timeout(GUARD / 4).expect("private network helper never replied");
+    serde_json::from_slice(&bytes).unwrap()
+}
+
 /// The helper can receive a profile request after the administrator prompt.
 /// A replacement can have both the original device path and the same profile.
 #[test]
 fn a_delayed_profile_change_cannot_reach_a_replacement_dock() {
     use serde_json::json;
-    use std::io::{Read, Write};
-
-    fn submit(request: &Value) -> Value {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_olo-net-admin"));
-        // The test child has only its private bus and disposable settings.
-        let mut helper = Process(command.arg("serve").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap());
-        writeln!(helper.0.stdin.take().unwrap(), "{request}").unwrap();
-        let output = helper.0.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            output.take(16 * 1024).read_to_end(&mut bytes).unwrap();
-            let _ = tx.send(bytes);
-        });
-        let bytes = rx.recv_timeout(GUARD / 4).expect("private network helper never replied");
-        serde_json::from_slice(&bytes).unwrap()
-    }
 
     isolated(&["--dock"], || {
         let start = observed::current().unwrap();
@@ -902,6 +903,134 @@ fn a_delayed_profile_change_cannot_reach_a_replacement_dock() {
         // The pre-upgrade client can still edit its saved connection.
         assert_eq!(submit(&json!({"profile": {"device": path, "profile": profile, "ipv4": saved}})), json!({"ok": true}));
         assert_eq!(network::profile_addressing(profile).unwrap(), saved);
+    });
+}
+
+/// DNS and MTU edits must preserve the rest of the saved connection, even
+/// when the panel cannot represent every address or IPv6 method.
+#[test]
+fn ethernet_rechecks_saved_settings_before_writing_only_the_edited_fields() {
+    use serde_json::json;
+    use std::collections::HashMap;
+    use zvariant::Value as Z;
+
+    isolated(&["--dock"], || {
+        let start = observed::current().unwrap();
+        let dock = device(&start, "enp3s0");
+        let path = &dock.device.path;
+        let profile = dock.profile.as_deref().unwrap();
+        let identity = observed::WiredProfile::find(&start.devices, path, profile).unwrap();
+        let request = |before: &network::Addressing, edit: &network::Addressing| json!({"edited_profile": {"device": path, "profile": profile, "identity": identity, "owner": start.owner, "before": before, "ipv4": edit}});
+        let initial = network::Addressing { manual: true, address: "10.64.8.20/23".into(), gateway: "10.64.8.1".into(), dns: vec!["192.0.2.2".into()], ipv6: network::Ipv6::Off, mtu: 1412 };
+        network::update_profile(profile, |settings| {
+            network::set_addressing_in(settings, &initial)?;
+            let address =
+                |ip: &str, label: &str| HashMap::from([("address".to_owned(), Z::from(ip.to_owned())), ("prefix".to_owned(), Z::from(23u32)), ("label".to_owned(), Z::from(label.to_owned()))]);
+            let ip = settings.get_mut("ipv4").unwrap();
+            let addresses = vec![address("10.64.8.20", "enp3s0:1"), address("10.64.8.21", "enp3s0:2")];
+            ip.insert("address-data".into(), Z::from(addresses).try_to_owned().unwrap());
+            ip.insert("dns-options".into(), Z::from(vec!["rotate"]).try_to_owned().unwrap());
+            settings.get_mut("ipv6").unwrap().insert("method".into(), Z::from("ignore").try_to_owned().unwrap());
+            Ok(())
+        })
+        .unwrap();
+
+        let saved = network::profile_settings(profile).unwrap();
+        assert_eq!(network::addressing_of(&saved), initial);
+        let dns_edit = network::Addressing { dns: vec!["192.0.2.53".into()], ..initial.clone() };
+        let old = request(&initial, &dns_edit);
+        let mut missing = old.clone();
+        missing["edited_profile"].as_object_mut().unwrap().remove("before");
+        let mut stale = old.clone();
+        stale["edited_profile"]["owner"] = json!(":1.999999");
+        for refused in [missing, stale] {
+            assert!(submit(&refused)["error"].is_string());
+            assert_eq!(network::profile_settings(profile).unwrap(), saved);
+        }
+        let profiles = observed::Profiles::for_status(&network::status().unwrap()).unwrap();
+        tell("wired settings-timeout");
+        assert!(profiles.addressing(profile).is_err());
+        assert!(submit(&old)["error"].is_string());
+        tell("wired settings-ready");
+        assert_eq!(network::profile_settings(profile).unwrap(), saved);
+
+        // A different editor saves a new MTU while approval is pending.
+        network::update_profile(profile, |settings| {
+            settings.get_mut("802-3-ethernet").unwrap().insert("mtu".into(), 1432u32.into());
+            Ok(())
+        })
+        .unwrap();
+        let mut current = network::profile_settings(profile).unwrap();
+        assert!(submit(&old)["error"].is_string());
+        assert_eq!(network::profile_settings(profile).unwrap(), current);
+        assert_eq!(state(&tell("state"), "enp3s0")["reapplied"], 0);
+
+        let before = network::addressing_of(&current);
+        let dns_only = network::Addressing { mtu: 1432, ..dns_edit };
+        assert_eq!(submit(&request(&before, &dns_only)), json!({"ok": true}));
+        let mut after = network::profile_settings(profile).unwrap();
+        assert_eq!(network::addressing_of(&after), dns_only);
+        for settings in [&mut current, &mut after] {
+            settings.get_mut("ipv4").unwrap().remove("dns");
+        }
+        assert_eq!(after, current, "The DNS edit also changed other settings");
+
+        // NetworkManager can return both formats. Sending the old one back
+        // would override the new router, even with a separate gateway key.
+        network::update_profile(profile, |settings| {
+            let ip = |last| u32::from_ne_bytes([10, 64, 8, last]);
+            let legacy = vec![vec![ip(20), 23, ip(1)], vec![ip(21), 23, 0]];
+            settings.get_mut("ipv4").unwrap().insert("addresses".into(), Z::from(legacy).try_to_owned().unwrap());
+            Ok(())
+        })
+        .unwrap();
+        let mut expected = network::profile_settings(profile).unwrap();
+        let before = network::addressing_of(&expected);
+        let router_only = network::Addressing { gateway: "10.64.8.254".into(), ..before.clone() };
+        assert_eq!(submit(&request(&before, &router_only)), json!({"ok": true}));
+        let ip = expected.get_mut("ipv4").unwrap();
+        let legacy = ip.remove("addresses").unwrap();
+        ip.insert("gateway".into(), Z::from("10.64.8.254").try_to_owned().unwrap());
+        assert_eq!(network::profile_settings(profile).unwrap(), expected, "The router edit lost address metadata or kept the old router");
+
+        // Without the detailed rows the panel can still display the first
+        // address and router. Editing either would risk losing the rest.
+        network::update_profile(profile, |settings| {
+            let ip = settings.get_mut("ipv4").unwrap();
+            ip.remove("address-data");
+            ip.remove("gateway");
+            ip.insert("addresses".into(), legacy);
+            Ok(())
+        })
+        .unwrap();
+        let old_format = network::profile_settings(profile).unwrap();
+        let shown = network::addressing_of(&old_format);
+        assert_eq!(shown.address, "10.64.8.20/23");
+        assert_eq!(shown.gateway, "10.64.8.1");
+        let calls = tell("state")["update2_calls"].as_u64().unwrap();
+        for edit in [network::Addressing { gateway: "10.64.8.254".into(), ..shown.clone() }, network::Addressing { address: "10.64.8.22/23".into(), ..shown.clone() }] {
+            assert_eq!(submit(&request(&shown, &edit)), json!({"error": network::LEGACY_ADDRESSES}));
+            assert_eq!(network::profile_settings(profile).unwrap(), old_format);
+            let counts = tell("state");
+            assert_eq!(counts["update2_calls"], calls);
+            assert_eq!(state(&counts, "enp3s0")["reapplied"], 2);
+        }
+
+        // A DHCP profile can have extra addresses and a router of its own.
+        network::update_profile(profile, |settings| {
+            *settings = expected;
+            settings.get_mut("ipv4").unwrap().insert("method".into(), Z::from("auto").try_to_owned().unwrap());
+            Ok(())
+        })
+        .unwrap();
+        let mut expected = network::profile_settings(profile).unwrap();
+        let dhcp = network::addressing_of(&expected);
+        assert!(!dhcp.manual);
+        let mtu_only = network::Addressing { mtu: 1460, ..dhcp.clone() };
+        assert_eq!(submit(&request(&dhcp, &mtu_only)), json!({"ok": true}));
+        expected.get_mut("802-3-ethernet").unwrap().insert("mtu".into(), 1460u32.into());
+        assert_eq!(network::profile_settings(profile).unwrap(), expected);
+        assert_eq!(state(&tell("state"), "enp3s0")["reapplied"], 3);
     });
 }
 

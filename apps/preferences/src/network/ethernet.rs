@@ -21,13 +21,33 @@ const ROUTER_EXAMPLE: &str = "192.168.1.1";
 
 #[derive(Clone, PartialEq, Eq)]
 struct Target {
+    owner: Option<String>,
     path: String,
     profile: Option<String>,
     identity: Option<nm::observed::WiredProfile>,
 }
 
+impl Target {
+    // A key press or click can arrive after the next snapshot was
+    // published and before the panel has drawn the new controls.
+    fn current<'a>(&self, st: &State, shared: &'a super::Shared) -> Option<&'a nm::Addressing> {
+        let status = shared.status.as_ref()?.as_ref().ok()?;
+        let profile = self.profile.as_deref()?;
+        if shared.busy
+            || st.eth.device.as_ref() != Some(&self.path)
+            || st.eth.loaded.as_ref().is_none_or(|(current, _)| current != self)
+            || status.owner != self.owner
+            || nm::observed::WiredProfile::find(&status.health.devices, &self.path, profile) != self.identity
+        {
+            return None;
+        }
+        shared.extra.ipv4.iter().find(|(device, path, _)| *device == self.path && path == &self.profile)?.2.as_ref()
+    }
+}
+
 /// Preserve unfinished entries too, including a partially typed address or MTU.
 struct Draft {
+    before: nm::Addressing,
     manual: bool,
     address: String,
     gateway: String,
@@ -94,6 +114,7 @@ impl Edit {
             self.drafts.insert(
                 identity,
                 Draft {
+                    before: saved,
                     manual: self.manual,
                     address: self.address.read(cx).text().to_owned(),
                     gateway: self.gateway.read(cx).text().to_owned(),
@@ -111,6 +132,7 @@ impl Edit {
         }
         if self.loaded.as_ref().is_none_or(|(_, was)| was != saved && self.edited(cx).as_ref().ok() == Some(was)) {
             let draft = target.identity.as_ref().and_then(|id| self.drafts.remove(id)).unwrap_or_else(|| Draft {
+                before: saved.clone(),
                 manual: saved.manual,
                 address: saved.address.clone(),
                 gateway: saved.gateway.clone(),
@@ -123,8 +145,13 @@ impl Edit {
             for (f, text) in [(&self.address, draft.address), (&self.gateway, draft.gateway), (&self.dns, draft.dns), (&self.mtu, draft.mtu)] {
                 f.update(cx, |f, cx| f.set_text(text, cx));
             }
+            self.loaded = Some((target, draft.before));
         }
-        self.loaded = Some((target, saved.clone()));
+        // A successful Apply can arrive as a signal. Keep a dirty draft's
+        // original settings until the saved values actually match it.
+        if self.loaded.as_ref().is_some_and(|(_, was)| was != saved) && self.edited(cx).as_ref().ok() == Some(saved) {
+            self.loaded.as_mut().unwrap().1.clone_from(saved);
+        }
         // The disabled fields follow the lease, even if the saved profile did not change.
         if !self.manual {
             for (field, value) in [(&self.address, d.addresses.first().map(String::as_str)), (&self.gateway, router)] {
@@ -291,17 +318,27 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
     let router = repair.map(|c| c.router().to_string()).or_else(|| d.gateway.clone());
 
     // The connection's IPv4 settings.
-    let (profile, saved) = extra.ipv4.iter().find(|(p, ..)| *p == d.path).map(|(_, p, v)| (p.clone(), v.clone())).unwrap_or((None, nm::Addressing::default()));
+    let (profile, saved) = extra.ipv4.iter().find(|(p, ..)| *p == d.path).map(|(_, p, v)| (p.clone(), v.as_ref())).unwrap_or((None, None));
     let identity = profile.as_deref().and_then(|p| nm::observed::WiredProfile::find(&status.health.devices, &d.path, p));
-    let target = Target { path: d.path.clone(), profile: profile.clone(), identity };
-    e.show(target.clone(), &saved, &d, router.as_deref(), ui.cx);
+    let target = Target { owner: status.owner.clone(), path: d.path.clone(), profile, identity };
+    if let Some(saved) = saved {
+        e.show(target.clone(), saved, &d, router.as_deref(), ui.cx);
+    } else if e.loaded.as_ref().is_some_and(|(was, _)| was.path != target.path || was.owner != target.owner || target.profile.is_some() && *was != target) {
+        e.leave(ui.cx);
+    }
+    let loaded = e.loaded.as_ref().filter(|(current, _)| *current == target).map(|(_, value)| value);
+    let conflict = saved.zip(loaded).is_some_and(|(now, was)| now != was);
+    let editable = saved.is_some() && target.profile.is_some() && target.owner.is_some() && !conflict;
     let manual = e.manual;
     for (f, example) in [(&e.address, ADDRESS_EXAMPLE), (&e.gateway, ROUTER_EXAMPLE)] {
-        if f.read(ui.cx).enabled() != manual {
-            f.update(ui.cx, |f, cx| {
-                f.set_hint(if manual { example } else { "" }, cx);
-                f.set_enabled(manual, cx);
-            });
+        f.update(ui.cx, |f, cx| {
+            f.set_hint(if manual { example } else { "" }, cx);
+            f.set_enabled(manual && editable, cx);
+        });
+    }
+    for f in [&e.dns, &e.mtu] {
+        if f.read(ui.cx).enabled() != editable {
+            f.update(ui.cx, |f, cx| f.set_enabled(editable, cx));
         }
     }
     let edited = e.edited(ui.cx);
@@ -319,7 +356,8 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
             AddressingError::Dns(server) => olo_kit::tr!("“{}” isn’t an IPv4 address.", server),
         })
     });
-    let changed = !edited.as_ref().is_ok_and(|a| *a == saved);
+    let changed = loaded.is_some_and(|was| edited.as_ref().ok() != Some(was));
+    let visible = loaded.is_some();
     let problem = status.health.problem(&d.path);
     if let Some(p) = portal {
         ui.add(super::labelled(DIVIDER, "", super::portal_line(p)));
@@ -333,6 +371,16 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
     let e = &st.eth;
     let (address, gateway, dns, mtu, ipv6) = (&e.address, &e.gateway, &e.dns, &e.mtu, e.ipv6);
     ui.bbox("TCP/IP", |ui| {
+        let retry = saved.is_none().then(|| {
+            Button::new("Try Again").enabled(!busy).on_click(move |_, _| {
+                let _ = link.tx.send(Request::Refresh);
+            })
+        });
+        if !visible {
+            ui.problem_note("NetworkManager couldn’t read this connection’s settings.");
+            ui.add(div().flex().flex_row().justify_end().children(retry));
+            return;
+        }
         let how: Vec<SharedString> = ["Using DHCP", "Manually"].into_iter().map(SharedString::from).collect();
         let choose = ui.on_view(|v, i: &usize, cx| {
             if let Some(st) = state_of(v) {
@@ -340,7 +388,7 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
             }
             cx.notify();
         });
-        ui.add(MenuField::new("ethernet-ipv4", how, usize::from(manual)).label("Configure IPv4:").divider(DIVIDER).enabled(profile.is_some()).on_change(choose));
+        ui.add(MenuField::new("ethernet-ipv4", how, usize::from(manual)).label("Configure IPv4:").divider(DIVIDER).enabled(editable).on_change(choose));
         ui.add(TextControl::new(ui.cx, address).label("IP address:").divider(DIVIDER));
         let router_label = if repair.is_some() && !manual { "DHCP router:" } else { "Router:" };
         ui.add(TextControl::new(ui.cx, gateway).label(router_label).divider(DIVIDER));
@@ -354,33 +402,46 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
             }
             cx.notify();
         });
-        ui.add(MenuField::new("ethernet-ipv6", names, at).label("Configure IPv6:").divider(DIVIDER).enabled(profile.is_some()).on_change(pick6));
+        ui.add(MenuField::new("ethernet-ipv6", names, at).label("Configure IPv6:").divider(DIVIDER).enabled(editable).on_change(pick6));
         ui.add(TextControl::new(ui.cx, mtu).label("MTU:").divider(DIVIDER));
-        ui.note(if profile.is_none() {
-            "Connect it once to have settings of its own."
+        if saved.is_none() {
+            ui.problem_note("NetworkManager couldn’t read this connection’s settings.");
+        } else if conflict {
+            ui.problem_note("These settings changed elsewhere. Choose Revert to load them.");
+        } else if target.profile.is_none() {
+            ui.note("Connect it once to have settings of its own.");
         } else {
-            "Leave the DNS servers empty to use the network’s. DNS servers set for every link (the DNS tab) take the place of these."
-        });
-        if let (true, Err(why)) = (changed, &valid) {
-            ui.problem_note(why.clone());
-        }
-        let revert = ui.on_click_view(|v, cx| {
-            if let Some(st) = state_of(v) {
-                st.eth.loaded = None;
+            ui.note("Leave the DNS servers empty to use the network’s. DNS servers set for every link (the DNS tab) take the place of these.");
+            if let (true, Err(why)) = (changed, &valid) {
+                ui.problem_note(why.clone());
             }
-            cx.notify();
+        }
+        let revert_target = target.clone();
+        let revert = ui.on_click_view(move |v, cx| {
+            if let Some(st) = state_of(v)
+                && revert_target.current(st, &st.link.shared.lock().unwrap()).is_some()
+            {
+                st.eth.loaded = None;
+                cx.notify();
+            }
         });
-        let can_apply = profile.is_some() && changed && valid.is_ok() && !busy;
-        let (profile, device) = (profile.clone(), d.path.clone());
+        let can_apply = editable && changed && valid.is_ok() && !busy;
+        let before = saved.cloned();
         let apply = ui.on_click_view(move |v, cx| {
             let Some(st) = state_of(v) else { return };
-            if st.eth.loaded.as_ref().is_some_and(|(current, _)| *current == target)
-                && let (Some(profile), Ok(ipv4)) = (profile.clone(), st.eth.edited(cx))
-                && ipv4.check().is_ok()
-            {
-                let _ = st.link.tx.send(Request::Addressing { device: device.clone(), profile, identity: target.identity.clone(), ipv4 });
+            let (Some(profile), Some(owner), Some(before)) = (&target.profile, &target.owner, &before) else { return };
+            let mut shared = st.link.shared.lock().unwrap();
+            if !can_apply || target.current(st, &shared) != Some(before) || st.eth.loaded.as_ref().is_none_or(|(_, was)| was != before) {
+                return;
             }
-            cx.notify();
+            let Ok(ipv4) = st.eth.edited(cx) else { return };
+            if ipv4.check().is_ok() && &ipv4 != before {
+                let request =
+                    Request::Addressing { device: target.path.clone(), profile: profile.clone(), owner: owner.clone(), identity: target.identity.clone(), before: Box::new(before.clone()), ipv4 };
+                shared.busy = st.link.tx.send(request).is_ok();
+                drop(shared);
+                cx.notify();
+            }
         });
         ui.add(
             div()
@@ -388,7 +449,8 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
                 .flex_row()
                 .gap(px(m::SPACING))
                 .child(div().flex_1())
-                .child(Button::new("Revert").enabled(changed && !busy).on_click(revert))
+                .children(retry)
+                .child(Button::new("Revert").enabled(saved.is_some() && changed && !busy).on_click(revert))
                 .child(Button::new("Apply").default(can_apply).enabled(can_apply).on_click(apply))
                 .into_element(),
         );

@@ -1084,7 +1084,7 @@ fn read_profile(c: &observed::Profiles, device: &str) -> Result<Option<String>> 
             return Ok(Some(p.as_str().to_owned()));
         }
     }
-    let available: Vec<OwnedObjectPath> = c.property(device, DEVICE, "AvailableConnections").unwrap_or_default();
+    let available: Vec<OwnedObjectPath> = c.property(device, DEVICE, "AvailableConnections")?;
     Ok(available.first().map(|p| p.as_str().to_owned()))
 }
 
@@ -1271,15 +1271,33 @@ pub fn profile_addressing(profile: &str) -> Result<Addressing> {
     Ok(addressing_of(&profile_settings(profile)?))
 }
 
+pub const LEGACY_ADDRESSES: &str = "Olo can’t change the address or router without losing other saved addresses.";
+
 pub fn addressing_of(s: &Settings) -> Addressing {
     let text = |k: &str| get(s, "ipv4", k).and_then(|v| String::try_from(v.clone()).ok()).unwrap_or_default();
-    let address = get(s, "ipv4", "address-data")
-        .and_then(|v| Vec::<HashMap<String, OwnedValue>>::try_from(v.clone()).ok())
-        .and_then(|l| l.into_iter().next())
-        .and_then(|a| Some(format!("{}/{}", String::try_from(a.get("address")?.clone()).ok()?, u32::try_from(a.get("prefix")?).ok()?)))
-        .unwrap_or_default();
-    let dns = get(s, "ipv4", "dns").and_then(|v| Vec::<u32>::try_from(v.clone()).ok()).unwrap_or_default();
-    let dns = dns.into_iter().map(|a| std::net::Ipv4Addr::from(a.to_ne_bytes()).to_string()).collect();
+    let (address, gateway) = match get(s, "ipv4", "address-data") {
+        Some(rows) => {
+            let address = Vec::<HashMap<String, OwnedValue>>::try_from(rows.clone())
+                .ok()
+                .and_then(|l| l.into_iter().next())
+                .and_then(|a| Some(format!("{}/{}", String::try_from(a.get("address")?.clone()).ok()?, u32::try_from(a.get("prefix")?).ok()?)))
+                .unwrap_or_default();
+            (address, text("gateway"))
+        }
+        None => {
+            // Older profiles put the gateway in the first address row.
+            let rows = get(s, "ipv4", "addresses").and_then(|v| Vec::<Vec<u32>>::try_from(v.clone()).ok());
+            let ip = |word: u32| std::net::Ipv4Addr::from(word.to_ne_bytes()).to_string();
+            match rows.as_ref().and_then(|rows| rows.first()).map(Vec::as_slice) {
+                Some(&[a, prefix, router]) => (format!("{}/{prefix}", ip(a)), if router == 0 { String::new() } else { ip(router) }),
+                _ => (String::new(), text("gateway")),
+            }
+        }
+    };
+    let dns = get(s, "ipv4", "dns-data").and_then(|v| Vec::<String>::try_from(v.clone()).ok()).filter(|servers| servers.iter().all(|s| s.parse::<std::net::Ipv4Addr>().is_ok())).unwrap_or_else(|| {
+        let rows = get(s, "ipv4", "dns").and_then(|v| Vec::<u32>::try_from(v.clone()).ok()).unwrap_or_default();
+        rows.into_iter().map(|a| std::net::Ipv4Addr::from(a.to_ne_bytes()).to_string()).collect()
+    });
     let ipv6 = match get(s, "ipv6", "method").and_then(|v| String::try_from(v.clone()).ok()).as_deref() {
         Some("link-local") => Ipv6::LinkLocal,
         Some("disabled" | "ignore") => Ipv6::Off,
@@ -1290,44 +1308,114 @@ pub fn addressing_of(s: &Settings) -> Addressing {
     // (From DHCP, an address or router of its own besides isn't what's
     // edited here.)
     match text("method") == "manual" {
-        true => Addressing { manual: true, address, gateway: text("gateway"), dns, ipv6, mtu },
+        true => Addressing { manual: true, address, gateway, dns, ipv6, mtu },
         false => Addressing { manual: false, dns, ipv6, mtu, ..Addressing::default() },
     }
 }
 
 /// `v` written into `s`'s IPv4 settings.
 pub fn set_addressing_in(s: &mut Settings, v: &Addressing) -> Result<()> {
-    v.check().map_err(zbus::Error::Failure)?;
-    let ip = s.entry("ipv4".into()).or_default();
-    // (The old forms of the addresses go: the new win only alone.)
-    for k in ["addresses", "address-data", "gateway", "dns", "dns-data", "ignore-auto-dns"] {
-        ip.remove(k);
+    write_addressing(s, None, v)
+}
+
+// GetSettings can return two representations. When both are sent,
+// NetworkManager reads the older one, losing attributes and ignoring
+// a separate gateway. Keep the detailed forms even on an MTU-only edit.
+fn detailed_ip_settings(ip: &mut HashMap<String, OwnedValue>) -> Result<()> {
+    if ip.contains_key("address-data") {
+        ip.remove("addresses");
+        if let Some(labels) = ip.remove("address-labels") {
+            let labels = Vec::<String>::try_from(labels)?;
+            let mut rows = Vec::<HashMap<String, OwnedValue>>::try_from(ip.remove("address-data").unwrap())?;
+            for (index, label) in labels.into_iter().enumerate().filter(|(_, s)| !s.is_empty()) {
+                let row = rows.get_mut(index).ok_or_else(|| zbus::Error::Failure(observed::WIRED_CHANGED.into()))?;
+                row.entry("label".to_owned()).or_insert(owned(Value::from(label))?);
+            }
+            ip.insert("address-data".into(), owned(Value::from(rows))?);
+        }
     }
-    ip.insert("method".into(), owned(Value::from(if v.manual { "manual" } else { "auto" }))?);
-    if v.manual {
-        let (a, prefix) = v.address.split_once('/').unwrap_or((v.address.as_str(), "24"));
-        let entry: HashMap<String, Value> = HashMap::from([("address".to_owned(), Value::from(a.to_owned())), ("prefix".to_owned(), Value::from(prefix.parse::<u32>().unwrap_or(24)))]);
-        ip.insert("address-data".into(), owned(Value::from(vec![entry]))?);
-        if !v.gateway.is_empty() {
+    for (legacy, detailed) in [("routes", "route-data"), ("dns", "dns-data")] {
+        if ip.contains_key(detailed) {
+            ip.remove(legacy);
+        }
+    }
+    Ok(())
+}
+
+/// The Ethernet panel edits one address and a few other fields. Keep the
+/// original NetworkManager values wherever the person made no change.
+fn write_addressing(s: &mut Settings, before: Option<&Addressing>, v: &Addressing) -> Result<()> {
+    v.check().map_err(zbus::Error::Failure)?;
+    if let Some(old) = before {
+        for name in ["ipv4", "ipv6"] {
+            if let Some(ip) = s.get_mut(name) {
+                detailed_ip_settings(ip)?;
+            }
+        }
+        // A legacy-only list has no editable row in the panel. Refuse
+        // to discard it or submit a gateway the daemon would ignore.
+        if (old.manual != v.manual || old.address != v.address || old.gateway != v.gateway)
+            && let Some(ip) = s.get_mut("ipv4")
+            && let Some(legacy) = ip.remove("addresses")
+            && !Vec::<Vec<u32>>::try_from(legacy)?.is_empty()
+        {
+            return Err(zbus::Error::Failure(LEGACY_ADDRESSES.into()));
+        }
+    }
+    if before.is_none_or(|b| b.manual != v.manual || b.address != v.address) {
+        let ip = s.entry("ipv4".into()).or_default();
+        ip.insert("method".into(), owned(Value::from(if v.manual { "manual" } else { "auto" }))?);
+        // Prefer address-data. NetworkManager ignores it if addresses is present.
+        ip.remove("addresses");
+        let mut rows = match (before, ip.remove("address-data")) {
+            (Some(_), Some(value)) => Vec::<HashMap<String, OwnedValue>>::try_from(value)?,
+            _ => Vec::new(),
+        };
+        let had_first = before.is_some_and(|b| b.manual) && !rows.is_empty();
+        if v.manual {
+            if !had_first {
+                rows.insert(0, HashMap::new());
+            }
+            let (address, prefix) = v.address.split_once('/').unwrap_or((v.address.as_str(), "24"));
+            rows[0].insert("address".into(), owned(Value::from(address))?);
+            rows[0].insert("prefix".into(), owned(Value::from(prefix.parse::<u32>().unwrap_or(24)))?);
+        } else if had_first {
+            rows.remove(0);
+        }
+        if !rows.is_empty() {
+            ip.insert("address-data".into(), owned(Value::from(rows))?);
+        }
+    }
+    if before.is_none_or(|b| b.manual != v.manual || b.gateway != v.gateway) {
+        let ip = s.entry("ipv4".into()).or_default();
+        ip.remove("gateway");
+        if v.manual && !v.gateway.is_empty() {
             ip.insert("gateway".into(), owned(Value::from(v.gateway.as_str()))?);
         }
     }
-    let dns: Vec<u32> = v.dns.iter().filter_map(|d| d.parse::<std::net::Ipv4Addr>().ok()).map(|a| u32::from_ne_bytes(a.octets())).collect();
-    if !dns.is_empty() {
-        ip.insert("dns".into(), owned(Value::from(dns))?);
-        ip.insert("ignore-auto-dns".into(), owned(Value::from(true))?);
+    if before.is_none_or(|b| b.dns != v.dns) {
+        let ip = s.entry("ipv4".into()).or_default();
+        for k in ["dns", "dns-data", "ignore-auto-dns"] {
+            ip.remove(k);
+        }
+        let dns: Vec<u32> = v.dns.iter().filter_map(|d| d.parse::<std::net::Ipv4Addr>().ok()).map(|a| u32::from_ne_bytes(a.octets())).collect();
+        if !dns.is_empty() {
+            ip.insert("dns".into(), owned(Value::from(dns))?);
+            ip.insert("ignore-auto-dns".into(), owned(Value::from(true))?);
+        }
     }
-    // IPv6, unless its own addresses were set elsewhere.
-    if v.ipv6 != Ipv6::Manual {
+    if v.ipv6 != Ipv6::Manual && before.is_none_or(|b| b.ipv6 != v.ipv6) {
         let ip6 = s.entry("ipv6".into()).or_default();
         for k in ["addresses", "address-data", "gateway"] {
             ip6.remove(k);
         }
         ip6.insert("method".into(), owned(Value::from(v.ipv6.method()))?);
     }
-    let kind = get(s, "connection", "type").and_then(|v| String::try_from(v.clone()).ok()).unwrap_or_default();
-    if matches!(kind.as_str(), "802-3-ethernet" | "802-11-wireless") {
-        s.entry(kind).or_default().insert("mtu".into(), owned(Value::from(v.mtu))?);
+    if before.is_none_or(|b| b.mtu != v.mtu) {
+        let kind = get(s, "connection", "type").and_then(|v| String::try_from(v.clone()).ok()).unwrap_or_default();
+        if matches!(kind.as_str(), "802-3-ethernet" | "802-11-wireless") {
+            s.entry(kind).or_default().insert("mtu".into(), owned(Value::from(v.mtu))?);
+        }
     }
     Ok(())
 }

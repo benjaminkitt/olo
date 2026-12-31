@@ -58,7 +58,8 @@ fn adapter(name: &str, kind: Kind, octet: u8) -> ObservedDevice {
 fn snapshot(devices: Vec<ObservedDevice>, primary: Option<&str>) -> Shared {
     let mut status = fake_status();
     status.devices = devices.iter().map(|d| d.device.clone()).collect();
-    let extra = Extra { ipv4: devices.iter().filter(|d| d.device.kind == Kind::Ethernet).map(|d| (d.device.path.clone(), d.profile.clone(), nm::Addressing::default())).collect(), ..Extra::default() };
+    let extra =
+        Extra { ipv4: devices.iter().filter(|d| d.device.kind == Kind::Ethernet).map(|d| (d.device.path.clone(), d.profile.clone(), Some(nm::Addressing::default()))).collect(), ..Extra::default() };
     status.health = Arc::new(Health { primary: primary.map(|name| format!("/fake/{name}")), order: extra.conf.order.clone(), devices, available: true, ..Health::default() });
     Shared { status: Some(Ok(status)), extra, ..Shared::default() }
 }
@@ -227,6 +228,80 @@ fn ethernet_keeps_edits_only_for_the_same_dock_and_connection() {
     });
 }
 
+/// A missing GetSettings reply used to offer a DNS edit against DHCP
+/// defaults even when the connection had a manual address and MTU.
+#[test]
+fn ethernet_waits_for_saved_settings_and_keeps_the_dns_edit_on_retry() {
+    crate::test_language::in_locale("en", "UTC", &[("OLO_NM_BUS", "")], || {
+        let _lint = Lint::new();
+        let mut link = adapter("enp3s0", Kind::Ethernet, 20);
+        link.v4.method = Some("manual".into());
+        link.v4.dhcp = Some(false);
+        let saved = nm::Addressing { manual: true, address: "10.64.8.20/23".into(), gateway: "10.64.8.1".into(), dns: Vec::new(), ipv6: nm::Ipv6::LinkLocal, mtu: 1412 };
+        let read = |settings| {
+            let mut state = snapshot(vec![link.clone()], Some("enp3s0"));
+            state.extra.ipv4[0].2 = settings;
+            state
+        };
+        let (tx, actions) = channel();
+        static PANEL: OnceLock<Link> = OnceLock::new();
+        let panel = PANEL.get_or_init(|| Link { tx, shared: Arc::new(Mutex::new(read(None))) });
+        let window = network_window("Ethernet", panel);
+        let enabled = |button: &str| nodes(&window).iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(button) && n.enabled);
+        let has = |value: &str| nodes(&window).iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some(value));
+        let retry = || {
+            assert!(!enabled("Apply") && enabled("Try Again"));
+            crate::lint::click(&window, "Button", "Try Again");
+            assert!(actions.try_iter().any(|r| matches!(r, Request::Refresh)));
+        };
+        assert!(!nodes(&window).iter().any(|n| n.role == "TextInput" && matches!(n.name.as_deref(), Some("DNS servers" | "MTU"))), "The panel guessed settings for an unread connection");
+        retry();
+        update(&window, read(Some(saved.clone())));
+        assert!(has("10.64.8.20/23") && has("10.64.8.1") && has("1412"));
+        enter(&window, "DNS", "192.0.2.53");
+        assert!(enabled("Apply"));
+
+        // The worker publishes a failed read while Apply is still on screen.
+        // Even a click on that old frame must not submit an edit.
+        let lost = read(None);
+        let clicks = olo_kit::lint::drawn(&window, move |cx| {
+            let at = cx.agent_nodes().iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.starts_with("Apply"))).unwrap().bounds.center();
+            *panel.shared.lock().unwrap() = lost;
+            [true, false].map(|down| cx.headless_button(at, olo_kit::MouseButton::Left, down))
+        });
+        for click in clicks {
+            click.recv_timeout(HANG_GUARD).unwrap();
+        }
+        window.update(|_, cx| cx.invalidate());
+        settle(&window);
+        assert!(!actions.try_iter().any(|r| matches!(r, Request::Addressing { .. })));
+        assert!(has("192.0.2.53") && has("1412"));
+        retry();
+        update(&window, read(Some(saved.clone())));
+        assert!(enabled("Apply") && has("192.0.2.53"));
+        crate::lint::click(&window, "Button", "Apply");
+        let writes: Vec<_> = actions.try_iter().filter(|r| matches!(r, Request::Addressing { .. })).collect();
+        let [Request::Addressing { device, profile, identity: Some(_), owner, before, ipv4 }] = writes.as_slice() else {
+            panic!("Expected a single edit of the original Ethernet connection");
+        };
+        assert_eq!(device, &link.device.path);
+        assert_eq!(Some(profile), link.profile.as_ref());
+        assert_eq!(owner, ":1.42");
+        assert_eq!(**before, saved);
+        assert_eq!(*ipv4, nm::Addressing { dns: vec!["192.0.2.53".into()], ..saved.clone() });
+
+        // Another program changed the MTU before a write could succeed.
+        // A retry must neither drop the draft nor overwrite that change.
+        update(&window, read(None));
+        retry();
+        update(&window, read(Some(nm::Addressing { mtu: 1440, ..saved })));
+        assert!(has("192.0.2.53") && !enabled("Apply") && enabled("Revert"));
+        crate::lint::click(&window, "Button", "Revert");
+        assert!(has("1440") && !has("192.0.2.53") && !enabled("Apply"));
+        window.close();
+    });
+}
+
 #[test]
 fn dns_keeps_the_applied_addresses_beside_their_connections_while_editing() {
     crate::test_language::in_locale("en", "UTC", &[("OLO_NM_BUS", "")], || {
@@ -360,7 +435,7 @@ fn empty_dhcp_fields_never_present_manual_examples_as_addresses() {
         wired.v4.gateway = None;
         let here = |d: &ObservedDevice, manual| {
             let mut state = snapshot(vec![d.clone()], Some("enp3s0"));
-            state.extra.ipv4[0].2.manual = manual;
+            state.extra.ipv4[0].2.as_mut().unwrap().manual = manual;
             state
         };
         let (window, _) = show("Ethernet", here(&wired, false));

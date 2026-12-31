@@ -55702,3 +55702,12 @@ Tot het einde van deze sessie
 
 No later than {}
 Uiterlijk {}
+
+NetworkManager couldn’t read this connection’s settings.
+NetworkManager kon de instellingen van deze verbinding niet lezen.
+
+These settings changed elsewhere. Choose Revert to load them.
+Deze instellingen zijn elders gewijzigd. Kies ‘Terugdraaien’ om de nieuwe instellingen te laden.
+
+Olo can’t change the address or router without losing other saved addresses.
+Olo kan het IP-adres of de router niet wijzigen zonder andere opgeslagen adressen te verliezen.

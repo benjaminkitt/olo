@@ -70,8 +70,10 @@ enum Request {
     Addressing {
         device: String,
         profile: String,
-        ipv4: nm::Addressing,
+        owner: String,
         identity: Option<nm::observed::WiredProfile>,
+        before: Box<nm::Addressing>,
+        ipv4: nm::Addressing,
     },
     /// The services' order and DNS of one's own (root).
     Conf(NetConf),
@@ -113,9 +115,10 @@ pub(crate) struct Extra {
     pub hosts: Option<Result<(Vec<Host>, String), String>>,
     /// Each link's shaping (its interface).
     pub shaping: Vec<(String, Shaping)>,
-    /// Each wired link's connection (its path, its saved connection) and
-    /// that one's IPv4 settings.
-    pub ipv4: Vec<(String, Option<String>, nm::Addressing)>,
+    /// Device and profile paths, then the settings. None in the last
+    /// column means a failed read. A new link has no profile and starts
+    /// with the ordinary defaults.
+    pub ipv4: Vec<(String, Option<String>, Option<nm::Addressing>)>,
     /// Received and sent bytes, sampled on the worker while Ethernet is open.
     pub traffic: Vec<(String, (u64, u64))>,
     /// The VPNs saved, and whether each is up.
@@ -194,9 +197,18 @@ fn read_extra(status: &Status, profiles: &nm::observed::Profiles) -> Extra {
             .iter()
             .filter(|d| d.kind == Kind::Ethernet)
             .map(|d| {
-                let profile = status.health.device(&d.path).and_then(|d| d.profile.clone()).or_else(|| profiles.profile_of(&d.path).ok().flatten());
-                let ipv4 = profile.as_deref().and_then(|p| profiles.addressing(p).ok()).unwrap_or_default();
-                (d.path.clone(), profile, ipv4)
+                let profile = match status.health.device(&d.path).and_then(|d| d.profile.clone()) {
+                    Some(path) => Ok(Some(path)),
+                    None => profiles.profile_of(&d.path),
+                };
+                match profile {
+                    Ok(Some(path)) => {
+                        let saved = profiles.addressing(&path).ok();
+                        (d.path.clone(), Some(path), saved)
+                    }
+                    Ok(None) => (d.path.clone(), None, Some(nm::Addressing::default())),
+                    Err(_) => (d.path.clone(), None, None),
+                }
             })
             .collect(),
         traffic: Vec::new(),
@@ -538,9 +550,10 @@ fn change(req: Request, admin: &mut admin::Admin) -> Change {
     #[allow(clippy::result_large_err)]
     let mut ask = |request: serde_json::Value| {
         admin.ask(&request).map_err(|e| {
-            said = Some(match (request.get("checked_profile"), e.as_str()) {
+            said = Some(match (request.get("edited_profile"), e.as_str()) {
                 (Some(_), nm::observed::WIRED_CHANGED) => tr(nm::observed::WIRED_CHANGED).to_owned(),
-                (Some(_), nm::observed::MANAGER_CHANGED) => tr("The connection couldn’t be changed.").to_owned(),
+                (Some(_), nm::LEGACY_ADDRESSES) => tr(nm::LEGACY_ADDRESSES).to_owned(),
+                (Some(_), _) => tr("The connection couldn’t be changed.").to_owned(),
                 _ => e.clone(),
             });
             (olo_system::Error::Failure(e), "")
@@ -579,24 +592,19 @@ fn change(req: Request, admin: &mut admin::Admin) -> Change {
         }
         Request::StartHotspot { device, ssid, password } => nm::start_hotspot(&device, &ssid, &password).map_err(|e| (e, tr("The hotspot couldn’t be started."))),
         Request::Connect(dev) => nm::connect(&dev).map_err(|e| (e, tr("The link couldn’t be connected."))),
-        Request::Addressing { device, profile, ipv4, identity } => {
-            // NetworkManager decides whether the account can make this change.
-            let own = match &identity {
-                Some(target) => target.apply(&device, &profile, &ipv4),
-                None => nm::update_profile(&profile, |s| nm::set_addressing_in(s, &ipv4)).and_then(|_| nm::reapply(&device)),
-            };
-            match own {
+        Request::Addressing { device, profile, owner, identity, before, ipv4 } => {
+            let edit = nm::observed::WiredEdit { device, profile, owner, identity, before: *before, ipv4 };
+            match edit.apply() {
                 Err(olo_system::Error::MethodError(name, ..)) if name.as_str().ends_with("PermissionDenied") => {
-                    // A distinct request keeps an older helper from ignoring the identity.
-                    if let Some(identity) = identity {
-                        ask(serde_json::json!({ "checked_profile": { "profile": profile, "ipv4": ipv4, "device": device, "identity": identity } }))
-                    } else {
-                        ask(serde_json::json!({ "profile": { "profile": profile, "ipv4": ipv4, "device": device } }))
-                    }
+                    // An older helper must refuse the edit if it cannot check the original settings.
+                    ask(serde_json::json!({ "edited_profile": edit }))
                 }
                 r => r.map_err(|e| {
-                    let detail =
-                        if matches!(&e, olo_system::Error::Failure(msg) if msg == nm::observed::WIRED_CHANGED) { nm::observed::WIRED_CHANGED } else { "The connection couldn’t be changed." };
+                    let detail = match &e {
+                        olo_system::Error::Failure(msg) if msg == nm::observed::WIRED_CHANGED => nm::observed::WIRED_CHANGED,
+                        olo_system::Error::Failure(msg) if msg == nm::LEGACY_ADDRESSES => nm::LEGACY_ADDRESSES,
+                        _ => "The connection couldn’t be changed.",
+                    };
                     (e, tr(detail))
                 }),
             }
@@ -1644,7 +1652,7 @@ mod tests {
             wired.kind = Kind::Ethernet;
             wired.interface = "olo-test-no-adapter".into();
             let mut extra = Extra { hosts: Some(Ok((Vec::new(), String::new()))), ..Extra::default() };
-            extra.ipv4.push((wired.path.clone(), Some("/fake/profile".into()), nm::Addressing::default()));
+            extra.ipv4.push((wired.path.clone(), Some("/fake/profile".into()), Some(nm::Addressing::default())));
             Link { shared: Arc::new(Mutex::new(Shared { status: Some(Ok(status)), extra, ..Shared::default() })), tx: channel().0 }
         });
         network_window(section, link)
@@ -1847,7 +1855,10 @@ mod tests {
             (Request::ImportWireguard("/nonexistent/office.conf".into()), "Die Datei konnte nicht gelesen werden."),
             (Request::StartHotspot { device: path(), ssid: "Studio".into(), password: "correct horse".into() }, "Der Hotspot konnte nicht gestartet werden."),
             (Request::Connect(path()), "Die Leitung konnte nicht verbunden werden."),
-            (Request::Addressing { device: path(), profile: path(), identity: None, ipv4: Default::default() }, "Die Verbindung konnte nicht geändert werden."),
+            (
+                Request::Addressing { device: path(), profile: path(), owner: ":1.42".into(), identity: None, before: Default::default(), ipv4: Default::default() },
+                "Die Verbindung konnte nicht geändert werden.",
+            ),
         ] {
             link.shared.lock().unwrap().error = None;
             link.tx.send(request).unwrap();

@@ -18404,3 +18404,6 @@ Sharing requested
 Session end
 Until this session ends
 No later than {}
+NetworkManager couldn’t read this connection’s settings.
+These settings changed elsewhere. Choose Revert to load them.
+Olo can’t change the address or router without losing other saved addresses.

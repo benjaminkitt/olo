@@ -55218,3 +55218,12 @@ Until this session ends
 
 No later than {}
 最晚到 {}
+
+NetworkManager couldn’t read this connection’s settings.
+NetworkManager 無法讀取這個連線的設定。
+
+These settings changed elsewhere. Choose Revert to load them.
+這些設定已在其他地方變更。選擇「還原」即可載入新設定。
+
+Olo can’t change the address or router without losing other saved addresses.
+變更 IP 位址或路由器會導致其他已儲存的位址遺失，因此 Olo 無法進行這項變更。

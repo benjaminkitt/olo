@@ -55702,3 +55702,12 @@ Fino al termine di questa sessione
 
 No later than {}
 Non oltre {}
+
+NetworkManager couldn’t read this connection’s settings.
+NetworkManager non ha potuto leggere le impostazioni di questa connessione.
+
+These settings changed elsewhere. Choose Revert to load them.
+Queste impostazioni sono state modificate altrove. Scegli “Ripristina” per caricare le nuove impostazioni.
+
+Olo can’t change the address or router without losing other saved addresses.
+Olo non può modificare l’indirizzo IP o il router senza perdere altri indirizzi salvati.

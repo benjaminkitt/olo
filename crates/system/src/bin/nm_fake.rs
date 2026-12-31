@@ -64,6 +64,9 @@
 //! `permission no` and `permission absent` set network-control.
 //! `wired ipv6` keeps Ethernet primary through IPv6 alone. `wired stale`
 //! leaves it primary after the loss of its IPv4 routes.
+//! `wired settings-timeout` sends Updated for the first active wired
+//! profile and returns NoReply to its GetSettings calls until
+//! `wired settings-ready` restores reads without a second signal.
 
 use std::{
     collections::HashMap,
@@ -313,6 +316,8 @@ struct Model {
     checks: u32,
     dock_speed: u32,
     device_error: Option<zbus::fdo::Error>,
+    settings_timeout: Option<usize>,
+    update2_calls: u64,
     applied_reads: u64,
     dock: Option<Dock>,
 }
@@ -580,7 +585,7 @@ impl Model {
             .collect();
         serde_json::json!({
             "devices": devices, "primary": self.primary().map(|i| self.devices[i].iface.clone()), "wireless": self.wireless,
-            "device_error": self.device_error.is_some(),
+            "device_error": self.device_error.is_some(), "update2_calls": self.update2_calls,
             "connectivity": self.connectivity(), "checks": self.checks, "applied_reads": self.applied_reads,
         })
         .to_string()
@@ -1477,6 +1482,9 @@ impl Connection {
 impl Connection {
     fn get_settings(&self) -> zbus::fdo::Result<Settings> {
         let m = self.model.lock().unwrap();
+        if m.settings_timeout == Some(self.n) {
+            return Err(zbus::fdo::Error::NoReply("GetSettings timed out".into()));
+        }
         m.saved(self.n).map(|s| s.settings.clone()).ok_or_else(|| zbus::fdo::Error::UnknownObject(conn_path(self.n)))
     }
 
@@ -1495,6 +1503,7 @@ impl Connection {
     }
 
     fn update2(&self, settings: Settings, _flags: u32, _args: HashMap<String, OwnedValue>) -> zbus::fdo::Result<HashMap<String, OwnedValue>> {
+        self.model.lock().unwrap().update2_calls += 1;
         if !settings.is_empty() {
             self.replace(settings)?;
         }
@@ -1576,6 +1585,21 @@ impl Control {
             let stats = "org.freedesktop.NetworkManager.Device.Statistics";
             let counters = HashMap::from([("TxBytes", Value::from(4096u64)), ("RxBytes", Value::from(8192u64))]);
             conn.emit_signal(None::<zbus::names::BusName>, dev_path(0).as_str(), "org.freedesktop.DBus.Properties", "PropertiesChanged", &(stats, counters, Vec::<&str>::new())).await.map_err(fail)?;
+            return Ok(self.model.lock().unwrap().state_json());
+        }
+        if what == "wired settings-ready" {
+            let mut m = self.model.lock().unwrap();
+            m.settings_timeout = None;
+            return Ok(m.state_json());
+        }
+        if what == "wired settings-timeout" {
+            let path = {
+                let mut m = self.model.lock().unwrap();
+                let n = m.devices.iter().filter(|d| d.kind == TYPE_ETHERNET).find_map(|d| d.active).ok_or_else(|| fail("no active wired profile"))?;
+                m.settings_timeout = Some(n);
+                conn_path(n)
+            };
+            conn.emit_signal(None::<zbus::names::BusName>, path.as_str(), "org.freedesktop.NetworkManager.Settings.Connection", "Updated", &()).await.map_err(fail)?;
             return Ok(self.model.lock().unwrap().state_json());
         }
         let words: Vec<&str> = what.split_whitespace().collect();
@@ -1813,6 +1837,8 @@ fn main() {
         checks: 0,
         dock_speed: 1000,
         device_error: None,
+        settings_timeout: None,
+        update2_calls: 0,
         applied_reads: 0,
     };
     let (mut wired, mut radios, mut tell, mut in_range) = (0u8, Vec::new(), None::<String>, Vec::new());

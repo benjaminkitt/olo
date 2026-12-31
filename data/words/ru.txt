@@ -56670,3 +56670,12 @@ Until this session ends
 
 No later than {}
 Не позднее {}
+
+NetworkManager couldn’t read this connection’s settings.
+NetworkManager не смог прочитать настройки этого подключения.
+
+These settings changed elsewhere. Choose Revert to load them.
+Эти настройки изменились в другом месте. Чтобы загрузить новые настройки, нажмите «Восстановить».
+
+Olo can’t change the address or router without losing other saved addresses.
+Olo не может изменить IP-адрес или маршрутизатор без потери других сохранённых адресов.

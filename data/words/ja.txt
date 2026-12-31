@@ -55218,3 +55218,12 @@ Until this session ends
 
 No later than {}
 遅くとも{}まで
+
+NetworkManager couldn’t read this connection’s settings.
+NetworkManager はこの接続の設定を読み取れませんでした。
+
+These settings changed elsewhere. Choose Revert to load them.
+この設定は別の場所で変更されました。新しい設定を読み込むには「元に戻す」を選んでください。
+
+Olo can’t change the address or router without losing other saved addresses.
+IP アドレスやルーターを変更すると、保存済みのほかのアドレスが失われるため、Olo は変更できません。
