@@ -11,6 +11,7 @@
 //! nothing else could be chosen, and nothing here reaches the session
 //! (no display, a runtime directory and ports of its own).
 
+#[allow(dead_code)]
 #[path = "../../../tools/dev/test_dir.rs"]
 mod test_dir;
 
@@ -39,7 +40,7 @@ struct Fixture {
 }
 
 fn fixture(name: &str) -> Fixture {
-    let scratch = test_dir::new(name);
+    let scratch = test_dir::with_limit(name, 107 - "/person-bus".len());
     let root = scratch.path().to_owned();
     let person = root.join("person");
     let apps = person.join(".local/share/applications");
@@ -89,6 +90,10 @@ impl Fixture {
 
     /// [`Self::open`], its arguments as bytes (one needn't be text).
     fn open_os(&self, carrier: Option<&str>, args: &[std::ffi::OsString]) -> (ExitStatus, String) {
+        self.finish(self.start(carrier, args))
+    }
+
+    fn start(&self, carrier: Option<&str>, args: &[std::ffi::OsString]) -> std::process::Child {
         let d = &self.signin;
         let mut c = Command::new(d.join("bin/xdg-open"));
         // (As `import::sign_in_command` gives it: the sign-in's home and
@@ -116,11 +121,14 @@ impl Fixture {
         }
         let said = self.root.join("said");
         c.stdout(std::process::Stdio::null()).stderr(std::fs::File::create(&said).unwrap());
-        let mut child = c.spawn().unwrap();
+        c.spawn().unwrap()
+    }
+
+    fn finish(&self, mut child: std::process::Child) -> (ExitStatus, String) {
         let end = Instant::now() + Duration::from_secs(20);
         loop {
             if let Some(status) = child.try_wait().unwrap() {
-                return (status, std::fs::read_to_string(&said).unwrap());
+                return (status, std::fs::read_to_string(self.root.join("said")).unwrap());
             }
             if Instant::now() > end {
                 let _ = child.kill();
@@ -162,6 +170,40 @@ fn the_page_opens_in_the_persons_browser_with_their_environment() {
         assert!(!env.contains_key(gone), "{gone} reached the browser");
     }
     assert!(!env.values().any(|v| v.contains("olo-pool-signin-test")), "the sign-in's directory reached the browser: {env:?}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_opener_keeps_the_browser_scope_request_alive_until_the_bus_answers() {
+    use std::{io::Read as _, os::unix::net::UnixListener};
+
+    let f = fixture("scope");
+    let page = "https://scope.invalid/page";
+    let bus = UnixListener::bind(f.root.join("person-bus")).unwrap();
+    bus.set_nonblocking(true).unwrap();
+    let mut opening = f.start(Some(&f.carrier), &[page.into()]);
+    // Hold the private bus handshake until the browser has the page.
+    assert_eq!(f.browser_opened().0, page);
+    let end = Instant::now() + Duration::from_secs(5);
+    let mut peer = loop {
+        match bus.accept() {
+            Ok((peer, _)) => break peer,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(opening.try_wait().unwrap().is_none() && Instant::now() < end, "the opener never contacted the person's bus");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => panic!("{e}"),
+        }
+    };
+    peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut hello = [0; 5];
+    peer.read_exact(&mut hello).unwrap();
+    assert_eq!(&hello, b"\0AUTH");
+    assert!(opening.try_wait().unwrap().is_none(), "the opener exited during the bus handshake");
+    // A failed bus connection must leave the successful open intact.
+    drop(peer);
+    let (status, said) = f.finish(opening);
+    assert!(status.success(), "{said}");
 }
 
 /// Refused, and said so, before anything is opened: the refusal is the

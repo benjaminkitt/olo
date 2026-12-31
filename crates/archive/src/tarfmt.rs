@@ -7,7 +7,7 @@ use std::{
     ffi::OsStr,
     fs::File,
     io::{self, Read, Seek, Write},
-    os::unix::ffi::OsStrExt,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -70,6 +70,29 @@ fn entries<R: Read>(reader: R, cancel: &AtomicBool, mut visit: impl FnMut(&mut t
     Ok(())
 }
 
+/// A PAX mtime supersedes the fixed header, which often holds zero
+/// for a date before 1970. Keep the second containing the instant,
+/// even for a fraction just before the epoch.
+fn pax_seconds(text: &str) -> Option<i64> {
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, "0"));
+    let seconds = whole.parse::<i64>().ok()?;
+    if fraction.is_empty() || !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if whole.starts_with('-') && fraction.bytes().any(|b| b != b'0') { seconds.checked_sub(1) } else { Some(seconds) }
+}
+
+fn mtime<R: Read>(entry: &mut tar::Entry<'_, R>) -> Option<i64> {
+    // The low 64 bits also recover negative times from older Olo archives.
+    let mut time = entry.header().mtime().ok().map(|t| t as i64);
+    if let Ok(Some(fields)) = entry.pax_extensions() {
+        for field in fields.flatten().filter(|f| f.key_bytes() == b"mtime") {
+            time = field.value().ok().and_then(pax_seconds);
+        }
+    }
+    time
+}
+
 pub fn list(file: File, codec: Codec, cancel: &AtomicBool) -> Result<Vec<Entry>> {
     let mut out = Vec::new();
     entries(codec.reader(file)?, cancel, |e| {
@@ -83,7 +106,7 @@ pub fn list(file: File, codec: Codec, cancel: &AtomicBool) -> Result<Vec<Entry>>
             EntryType::Regular | EntryType::Continuous | EntryType::GNUSparse => EntryKind::File,
             _ => return Ok(true),
         };
-        out.push(Entry { path: safe_path(&name), name, kind, size: e.size(), mode: h.mode().ok(), mtime: h.mtime().ok().map(|t| t as i64), encrypted: false });
+        out.push(Entry { path: safe_path(&name), name, kind, size: e.size(), mode: h.mode().ok(), mtime: mtime(e), encrypted: false });
         Ok(true)
     })?;
     Ok(out)
@@ -115,7 +138,7 @@ pub fn extract(mut file: File, codec: Codec, sink: &mut Sink, ctl: &Control) -> 
         let name = String::from_utf8_lossy(&e.path_bytes()).into_owned();
         let Some(path) = safe_path(&name) else { return Ok(true) };
         let h = e.header();
-        let (kind, mode, mtime) = (h.entry_type(), h.mode().ok(), h.mtime().ok().map(|t| t as i64));
+        let (kind, mode) = (h.entry_type(), h.mode().ok());
         if kind == EntryType::Link {
             if let Some(target) = e.link_name_bytes().and_then(|t| safe_path(&String::from_utf8_lossy(&t))) {
                 links.insert(path.clone(), target.clone());
@@ -129,13 +152,16 @@ pub fn extract(mut file: File, codec: Codec, sink: &mut Sink, ctl: &Control) -> 
         let Some(rel) = sink.map(path) else { return Ok(true) };
         ctl.item(&name)?;
         match kind {
-            EntryType::Directory => sink.dir(&rel, mode, mtime)?,
+            EntryType::Directory => sink.dir(&rel, mode, mtime(e))?,
             EntryType::Symlink => {
                 if let Some(link) = e.link_name_bytes() {
                     sink.symlink(&rel, OsStr::from_bytes(&link));
                 }
             }
-            EntryType::Regular | EntryType::Continuous | EntryType::GNUSparse => sink.file(&rel, e, mode, mtime).map_err(|err| stopped_or(err, ctl))?,
+            EntryType::Regular | EntryType::Continuous | EntryType::GNUSparse => {
+                let time = mtime(e);
+                sink.file(&rel, e, mode, time).map_err(|err| stopped_or(err, ctl))?;
+            }
             _ => {}
         }
         Ok(true)
@@ -164,7 +190,7 @@ pub fn extract(mut file: File, codec: Codec, sink: &mut Sink, ctl: &Control) -> 
             if matches!(e.header().entry_type(), EntryType::Regular | EntryType::Continuous | EntryType::GNUSparse)
                 && let Some(rel) = safe_path(&String::from_utf8_lossy(&e.path_bytes())).and_then(|path| needed.remove(&path))
             {
-                let (mode, mtime) = (e.header().mode().ok(), e.header().mtime().ok().map(|t| t as i64));
+                let (mode, mtime) = (e.header().mode().ok(), mtime(e));
                 sink.file(&rel, e, mode, mtime).map_err(|err| stopped_or(err, ctl))?;
             }
             Ok(!needed.is_empty())
@@ -239,6 +265,12 @@ pub fn compress(walked: &[Walked], file: File, codec: Codec, ctl: &Control) -> R
         ctl.item(&w.name)?;
         let mut h = Header::new_gnu();
         h.set_metadata_in_mode(&w.metadata, HeaderMode::Complete);
+        // tar writes the low eight bytes as an unsigned number. GNU tar
+        // needs the sign extended through the entire 12-byte binary field.
+        let seconds = w.metadata.mtime();
+        if seconds < 0 {
+            h.as_old_mut().mtime.copy_from_slice(&i128::from(seconds).to_be_bytes()[4..]);
+        }
         match &w.kind {
             WalkKind::Dir => {
                 h.set_size(0);

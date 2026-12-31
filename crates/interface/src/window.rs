@@ -3630,6 +3630,19 @@ impl<'a> WindowCx<'a> {
         self.core.size
     }
 
+    /// The window's size rounded to whole points. Use it to keep one
+    /// dimension while changing the other, or to restore a window after
+    /// a temporary resize. At 1.25×, a 266-point window spans 333 device
+    /// pixels. Carrying all 266.4 points into the next resize can widen
+    /// the window as the scale changes.
+    ///
+    /// Use [`Self::viewport_size`] for layout and painting. For a
+    /// deliberately fractional size, keep the original dimensions and
+    /// pass them directly to [`Self::resize_window`].
+    pub fn whole_point_window_size(&self) -> Size<Pixels> {
+        self.viewport_size().map(|n| n.round())
+    }
+
     /// Device pixels to a point on the window's display.
     pub fn scale_factor(&self) -> f32 {
         self.core.gfx.scale_factor

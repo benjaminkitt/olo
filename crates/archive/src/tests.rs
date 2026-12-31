@@ -542,6 +542,68 @@ fn raw_tar(entries: &[(&str, u8, &str, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
+fn tar_pax_dates_survive_listing_and_extraction() {
+    let scratch = crate::test_dir::new("pax-dates-");
+    let root = scratch.path();
+    let archive = root.join("notes.tar");
+    let bytes = raw_tar(&[
+        ("PaxHeaders/notes", b'x', "", b"20 mtime=-315619200\n"),
+        ("notes/", b'5', "", b""),
+        ("PaxHeaders/old", b'x', "", b"22 mtime=-0.250000000\n"),
+        ("notes/old", b'0', "", b"letter"),
+        ("notes/epoch", b'0', "", b""),
+        ("PaxHeaders/early", b'x', "", b"23 mtime=-60.000000001\n"),
+        ("notes/early", b'0', "", b""),
+        ("notes/alias", b'1', "notes/old", b""),
+        ("PaxHeaders/overflow", b'x', "", b"32 mtime=-9223372036854775808.1\n"),
+        ("notes/overflow", b'0', "", b""),
+    ]);
+    fs::write(&archive, bytes).unwrap();
+    let (stop, mut said) = quiet();
+    let ctl = Control::new(&stop, &mut said);
+    let items = list(&archive, None, &stop).unwrap();
+    let listed = |path: &str| items.iter().find(|e| e.path.as_deref() == Some(Path::new(path))).unwrap().mtime;
+    extract(&archive, root, None, &ctl).unwrap();
+    for (name, time) in [("notes", -315_619_200), ("notes/old", -1), ("notes/epoch", 0), ("notes/early", -61)] {
+        assert_eq!(listed(name), Some(time), "{name}");
+        assert_eq!(root.join(name).metadata().unwrap().mtime(), time, "{name}");
+    }
+    assert_eq!(listed("notes/overflow"), None);
+
+    // Extract Selected rereads the original member for this link.
+    let made = extract_some(&archive, &["notes/alias".into()], "notes", root, None, &ctl).unwrap();
+    assert_eq!(made, [root.join("alias")]);
+    assert_eq!(fs::read(&made[0]).unwrap(), b"letter");
+    assert_eq!(made[0].metadata().unwrap().mtime(), -1);
+}
+
+#[test]
+fn tar_keeps_negative_dates_from_older_archives_and_writes_signed_gnu_times() {
+    let scratch = crate::test_dir::new("gnu-dates-");
+    let root = scratch.path();
+    let archive = root.join("old.tar");
+    // Earlier Olo archives encoded the last second of 1969 as u64::MAX.
+    let mut old = tar::Header::new_gnu();
+    old.set_mode(0o600);
+    old.set_size(3);
+    old.set_mtime(u64::MAX);
+    let mut writer = tar::Builder::new(File::create(&archive).unwrap());
+    writer.append_data(&mut old, "note", &b"old"[..]).unwrap();
+    writer.into_inner().unwrap();
+
+    let (stop, mut said) = quiet();
+    let ctl = Control::new(&stop, &mut said);
+    let files = extract(&archive, root, None, &ctl).unwrap();
+    assert_eq!(files[0].metadata().unwrap().mtime(), -1);
+    let new = root.join("new.tar");
+    compress(&files, Format::Tar, &new, None, &ctl).unwrap();
+    // Other tar readers use all twelve bytes of the signed field.
+    let bytes = fs::read(&new).unwrap();
+    assert_eq!(tar::Header::from_byte_slice(&bytes[..512]).as_old().mtime, [0xff; 12]);
+    assert_eq!(list(&new, None, &stop).unwrap()[0].mtime, Some(-1));
+}
+
+#[test]
 fn nothing_is_written_outside() {
     let scratch = crate::test_dir::new("evil-");
     let d = scratch.path();
