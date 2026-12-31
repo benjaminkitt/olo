@@ -67,9 +67,6 @@ const HEADER: f32 = 60.0;
 /// The archive's band back to the conversations.
 const ARCHIVE_BACK: f32 = 28.0;
 
-/// The reactions a balloon's menu offers: an iPhone's (its Tapbacks),
-/// each with what it's called when sent by text.
-const REACTIONS: [(&str, &str); 6] = [("❤️", "Love"), ("👍", "Like"), ("👎", "Dislike"), ("😂", "Laugh"), ("‼️", "Emphasize"), ("❓", "Question")];
 /// A message's text, and the small print (its time).
 const TEXT: f32 = 13.0;
 const META: f32 = 10.5;
@@ -951,7 +948,7 @@ impl Phone {
                 .checked(self.in_archive && self.tab == Tab::Messages)
                 .enabled(self.in_archive || self.threads.iter().any(|t| archived_in(&self.archived, t)))
                 .separator()
-                .item(if self.side.showing() { "Hide List" } else { "Show List" }, "sidebar")
+                .item(if self.side.showing() { "Hide List" } else { olo_kit::words::en("Show List") }, "sidebar")
                 .key("s"),
             self.archive_items(Menu::new("Conversation"), &self.acted_on())
                 .separator()
@@ -1023,13 +1020,18 @@ impl View for Phone {
                 if n != self.asked {
                     return;
                 }
+                // This request may have reached the service after
+                // it had already selected the next phone.
+                if let Ok(reply) = &threads
+                    && reply.owner.as_ref().is_some_and(|owner| owner.path != self.state.path || owner.path.is_empty() || owner.address.trim().is_empty())
+                {
+                    return;
+                }
+                // The new contacts can make a local number ambiguous.
+                // Use them before matching an open draft to a conversation.
+                self.contacts = contacts;
                 match threads {
                     Ok(reply) => {
-                        // This request may have reached the service after
-                        // it had already selected the next phone.
-                        if reply.owner.as_ref().is_some_and(|owner| owner.path != self.state.path || owner.path.is_empty() || owner.address.trim().is_empty()) {
-                            return;
-                        }
                         let mut threads = reply.conversations.unwrap_or_default();
                         threads.sort_by_key(|t| std::cmp::Reverse(t.latest()));
                         self.archive_book.show(reply.owner.as_ref(), &threads, &mut self.archived);
@@ -1065,7 +1067,6 @@ impl View for Phone {
                     }
                     Err(why) => self.failed = Some(why),
                 }
-                self.contacts = contacts;
                 self.select_draft(cx);
                 self.data += 1;
                 // A number shown before the contacts came (a `tel:` link
@@ -1568,15 +1569,15 @@ impl Phone {
         let rows_now = self.list_rows(cx);
         if rows_now.is_empty() {
             let words = if self.in_archive {
-                "Nothing is archived."
+                StringView::new("No archived conversations.")
             } else if !self.threads.is_empty() {
-                "No conversation has that."
+                StringView::new("No conversations match your search.")
             } else if self.state.link == Link::Ready || self.demo {
-                "No messages yet."
+                StringView::new("No messages here yet.")
             } else {
-                "The phone’s messages show here once it’s connected."
+                StringView::new("Your messages appear here when your phone connects.")
             };
-            return div().p(px(m::SPACING)).child(StringView::new(words).dim(true).wrap(true)).into_element();
+            return div().p(px(m::SPACING)).child(words.dim(true).wrap(true)).into_element();
         }
         let (paint_list, pick_list, menu_list) = (rows_now.clone(), rows_now.clone(), rows_now.clone());
         let scroll = self.list_scroll.clone();
@@ -1839,15 +1840,15 @@ impl Phone {
         let direct = (writable(&typed) && !olo_phone::group_target(&self.threads, &typed) && self.name_of(&typed).is_none()).then_some(typed);
         if listed.is_empty() && direct.is_none() {
             let words = if !self.contacts.is_empty() {
-                "No contact has that. A number or an address typed here can be written to."
+                StringView::new("No contacts match your search. To send a message, enter a phone number or email address.")
             } else if self.state.contacts || self.demo {
-                "The phone has no contacts."
-            } else if self.state.kind == Kind::IPhone {
-                "The phone’s contacts show here once it shares them (Sync Contacts, in its Bluetooth settings for this computer). A number typed above can be written to meanwhile."
+                StringView::new("Your phone has no contacts.")
+            } else if self.state.paired() && self.state.kind == Kind::IPhone {
+                StringView::new("On your iPhone, turn on “Sync Contacts” for this computer in Bluetooth settings. You can also enter a number above.")
             } else {
-                "The phone’s contacts show here once it shares them. A number typed above can be written to meanwhile."
+                StringView::new("Your contacts appear here when your phone shares them. You can also enter a number above.")
             };
-            return div().p(px(m::SPACING)).child(StringView::new(words).dim(true).wrap(true)).into_element();
+            return div().p(px(m::SPACING)).child(words.dim(true).wrap(true)).into_element();
         }
         let lead = usize::from(direct.is_some());
         let selected_contact = self.shown_contact().cloned();
@@ -1861,7 +1862,7 @@ impl Phone {
             listed.len() + lead,
             PERSON_ROW,
             move |v, g, r, i, hot| match (&paint_direct, i) {
-                (Some(address), 0) => v.person_row(g, r, &format!("Message {address}"), "A number that’s nobody’s yet", address, false, hot),
+                (Some(address), 0) => v.person_row(g, r, &olo_kit::tr!("Message {}", address), olo_kit::words::tr("Not in Contacts"), address, false, hot),
                 _ => {
                     if let Some(person) = paint_list.get(i - lead).and_then(|&k| v.contacts.get(k)) {
                         let first = person.phones.first().or(person.emails.first()).cloned().unwrap_or_default();
@@ -1917,12 +1918,12 @@ impl Phone {
         let settings = |_: &ClickEvent, _: &mut olo_kit::WindowCx| olo_kit::app_menu::open_settings("phone");
         // No phone yet, or no service to ask: what to do.
         if !self.demo && !self.state.paired() {
-            let (text, detail) = if self.state.pid == 0 {
-                ("The phone service isn’t running", "Olo’s phone service starts with your session; Olo Doctor says why it isn’t running.")
+            let empty = if self.state.pid == 0 {
+                EmptyState::new("The phone service isn’t running").detail("The phone service usually starts when you sign in. Open Olo Doctor to check what happened.")
             } else {
-                ("No phone connected", "Connect an iPhone or an Android phone to read and answer its messages here, and to have the one-time codes texted to you offered where you sign in.")
+                EmptyState::new("No phone connected").detail("Connect an iPhone or Android phone to read and reply to messages. Olo can also offer texted codes when you sign in.")
             };
-            return div().size_full().bg(ground).child(EmptyState::new(text).icon("phone").detail(detail).action("Connect a Phone…", settings)).into_element();
+            return div().size_full().bg(ground).child(empty.icon("phone").action("Connect a Phone…", settings)).into_element();
         }
         let content = match self.shown.clone() {
             Shown::Person(_) | Shown::Contact { .. } => match self.shown_contact().cloned() {
@@ -1934,7 +1935,7 @@ impl Phone {
                 .size_full()
                 .relative()
                 .child(EmptyState::new("No conversation chosen").icon(self.state.picture()).detail("Choose a conversation from the list, or start one with New."))
-                .children(self.back(cx).map(|b| div().absolute().left(px(8.0)).top(px(8.0)).child(b)))
+                .children(self.back(cx).map(|b| div().absolute().left(px(m::WINDOW_INSET)).top(px(m::SPACING)).child(b)))
                 .into_element(),
             Shown::Thread(_) | Shown::New(_) => self.talk(width, cx),
         };
@@ -2443,8 +2444,17 @@ impl Phone {
                         menu = menu.item("Copy Code", "copy-code");
                     }
                     if !t.is_group() {
+                        use olo_kit::words::tr_keyed;
                         let mut react = Menu::new("React");
-                        for (emoji, what) in REACTIONS {
+                        // Only the menu labels change language. The phone sends the text in Phone::react.
+                        for (emoji, what) in [
+                            ("❤️", tr_keyed("Love reaction", "Love")),
+                            ("👍", tr_keyed("Like reaction", "Like")),
+                            ("👎", tr_keyed("Dislike reaction", "Dislike")),
+                            ("😂", tr_keyed("Laugh reaction", "Laugh")),
+                            ("‼️", tr_keyed("Emphasize reaction", "Emphasize")),
+                            ("❓", tr_keyed("Question reaction", "Question")),
+                        ] {
                             react = react.item(format!("{emoji}  {what}"), format!("react:{emoji}"));
                         }
                         menu = menu.separator().submenu(react.separator().item("Other…", "react-other")).enabled(v.state.paired() || v.demo);
@@ -2687,6 +2697,54 @@ mod look_tests {
     }
 
     #[test]
+    fn the_empty_conversation_names_the_new_button_in_german() {
+        use olo_kit::lint;
+        crate::test_language::in_language("de", || {
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("Phone", 400., 220.), |cx| {
+                let phone = Phone::for_lint(cx, LintState::Nothing);
+                phone.side.show_rest();
+                phone
+            });
+            let nodes = lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+            let labels = nodes.iter().filter(|n| n.role == "Label" && !n.offscreen).filter_map(|n| n.name.as_deref()).collect::<Vec<_>>();
+            assert!(labels.contains(&"Keine Unterhaltung ausgewählt") && labels.iter().any(|s| s.contains("„Neu“")), "{labels:#?}");
+            let back = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Zurück zu den Unterhaltungen")).unwrap();
+            assert!(back.x >= m::WINDOW_INSET, "{back:?}");
+            let at = point(px(back.x + back.width / 2.), px(back.y + back.height / 2.));
+            lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::HANG_GUARD).unwrap();
+            let list = lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+            window.close();
+            assert!(list.iter().any(|n| n.role == "Button" && !n.offscreen && n.name.as_deref() == Some("Neu")), "{list:#?}");
+        });
+    }
+
+    #[test]
+    fn the_unpaired_phone_explains_both_lists_without_assuming_an_iphone() {
+        use olo_kit::lint;
+        crate::test_language::in_language("de", || {
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("Phone", 790., 360.), |cx| {
+                let mut phone = Phone::for_lint(cx, LintState::Nothing);
+                phone.demo = false;
+                phone.state = PhoneState { pid: 1, ..Default::default() };
+                phone.threads.clear();
+                phone.contacts.clear();
+                phone
+            });
+            let labels = || lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().filter(|n| n.role == "Label" && !n.offscreen).filter_map(|n| n.name).collect::<Vec<_>>());
+            let messages = labels();
+            window.update(|v, cx| {
+                assert!(v.command("tab:contacts", cx));
+            });
+            let contacts = labels();
+            window.close();
+            assert!(messages.iter().any(|s| s == "Hier sehen Sie Ihre Nachrichten, sobald Ihr Telefon verbunden ist."), "{messages:?}");
+            assert!(contacts.iter().any(|s| s.starts_with("Ihre Kontakte erscheinen hier, sobald Ihr Telefon sie freigibt")), "{contacts:?}");
+        });
+    }
+
+    #[test]
     fn a_group_shows_members_and_senders_but_offers_only_copy_on_a_message() {
         use olo_kit::lint;
         crate::test_language::in_language("de", || {
@@ -2726,6 +2784,26 @@ mod look_tests {
             window.close();
             assert!(menu.entries.iter().any(|e| e.command == "copy"));
             assert!(!menu.entries.iter().any(|e| e.command.starts_with("react")));
+        });
+    }
+
+    #[test]
+    fn the_german_reaction_menu_keeps_the_emoji_commands() {
+        use olo_kit::lint;
+        crate::test_language::in_language("de", || {
+            let _lint = lint::Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("Phone", 440., 480.), |cx| Phone::for_lint(cx, LintState::Conversation));
+            lint::settle(&window);
+            let message = lint::nodes(&window).into_iter().rfind(|n| n.role == "ListItem" && !n.offscreen).expect("a visible demo message");
+            let at = point(px(message.x + message.width / 2.), px(message.y + message.height / 2.));
+            lint::drawn(&window, move |cx| cx.headless_button(at, MouseButton::Right, true)).recv_timeout(lint::HANG_GUARD).unwrap();
+            let menu = lint::drawn(&window, |cx| olo_kit::menu::shown(cx).unwrap().entries(APP_ID));
+            window.close();
+            for (emoji, label) in [("❤️", "Gefällt mir sehr"), ("👍", "Gefällt mir"), ("👎", "Gefällt mir nicht"), ("😂", "Lachen"), ("‼️", "Betonen"), ("❓", "Nachfragen")] {
+                let command = format!("react:{emoji}");
+                let item = menu.entries.iter().find(|e| e.command == command && e.enabled).unwrap();
+                assert_eq!(item.label.strip_prefix(emoji).map(str::trim), Some(label));
+            }
         });
     }
 
@@ -2952,6 +3030,32 @@ mod look_tests {
                 assert!(v.thread().unwrap().messages.is_empty());
                 assert!(v.command("to:+44-20-2555-0111", cx));
                 assert_eq!(v.thread().unwrap().messages.len(), 1);
+            },
+        );
+    }
+
+    #[test]
+    fn a_contact_arriving_with_a_conversation_cannot_redirect_an_open_local_draft() {
+        let mut lint = olo_kit::lint::Lint::new();
+        lint.tree_after(
+            &options(),
+            |cx| Phone::for_lint(cx, LintState::Nothing),
+            |v, cx| {
+                let owner = phone::ConversationOwner { path: "/test/one".into(), address: "02:00:00:00:F0:01".into() };
+                v.message(Msg::State(PhoneState { path: owner.path.clone(), link: Link::Ready, ..Default::default() }), cx);
+                v.threads.clear();
+                v.contacts.clear();
+                assert!(v.command("to:2025550111", cx));
+                v.draft.update(cx, |f, cx| f.set_text("Meet at six", cx));
+                let thread = Conversation { key: "2025550111".into(), name: "Maple".into(), address: "+12025550111".into(), ..Default::default() };
+                let reply = phone::Reply { ok: true, owner: Some(owner), conversations: Some(vec![thread]), ..Default::default() };
+                let contact = Person { name: "Cedar".into(), phones: vec!["+442025550111".into()], ..Default::default() };
+                v.message(Msg::Loaded(v.asked, Ok(Box::new(reply)), vec![contact]), cx);
+                assert_eq!(v.writing_to().unwrap().0, "2025550111");
+                assert!(v.command("send", cx));
+                assert!(v.threads[0].messages.is_empty());
+                assert!(v.trouble.is_some());
+                assert_eq!(v.draft.read(cx).text(), "Meet at six");
             },
         );
     }
