@@ -37,7 +37,9 @@ fn members(g: &GroupMessage) -> Vec<&str> {
 #[derive(Default)]
 pub(super) struct Scope {
     pub(super) same_database: bool,
-    pub(super) checking_replies: bool,
+    pub(super) pending_reviews: usize,
+    pub(super) requested_mms: HashSet<String>,
+    listed_numbers: HashSet<String>,
     identified: bool,
     // Without a persistent database ID, only this live channel may
     // interpret a conversation ID. Keep it out of the saved envelope.
@@ -48,6 +50,18 @@ pub(super) struct Scope {
 }
 
 impl Scope {
+    fn remember_number(&mut self, address: &str) {
+        if let Some(number) = pbap::number(address)
+            && number.trim_start_matches('+').len() > 10
+        {
+            self.listed_numbers.insert(number);
+        }
+    }
+
+    pub(super) fn numbers<'a>(&'a self, contacts: &'a [pbap::Contact]) -> impl Iterator<Item = &'a str> + Clone {
+        self.listed_numbers.iter().map(String::as_str).chain(contact_numbers(contacts))
+    }
+
     fn conversation_id(&self, message: &Message) -> Option<Id> {
         message.group.as_ref()?.conversation_id.or_else(|| self.temporary_ids.get(&message.handle).copied())
     }
@@ -89,13 +103,29 @@ impl Service {
 
     /// Read the whole listing before filing the first message. An
     /// abbreviated row can precede the row that establishes the group.
-    pub(super) fn discover(&mut self, rows: &[Listed]) {
-        for row in rows {
+    pub(super) fn discover(&mut self, inbox: &[Listed], sent: &[Listed]) {
+        for row in inbox.iter().chain(sent) {
             if let Some(id) = row.conversation_id
                 && !self.scope.groups.contains(&id)
                 && recipients(row.recipients().into_iter()).len() > 1
             {
                 self.confirm(id);
+            }
+        }
+        // A local conversation can precede both +1 and +44 numbers.
+        // A later sent-folder update can omit either one. Keep distinct
+        // full numbers for this channel until it or its database changes.
+        for (rows, outgoing) in [(inbox, false), (sent, true)] {
+            for row in rows {
+                if outgoing || row.sent {
+                    // Addresses in one group can rule out a local
+                    // shortcut. They never supply a direct destination.
+                    for (address, _) in row.recipients() {
+                        self.scope.remember_number(&address);
+                    }
+                } else {
+                    self.scope.remember_number(&row.sender);
+                }
             }
         }
     }
@@ -129,7 +159,7 @@ impl Service {
     /// both the action in the notification center and any pending send.
     fn withdraw(&mut self, handle: Option<&str>) {
         self.about.retain(|(id, about)| {
-            if let About::Message(_, _, h) = about
+            if let About::Message(_, _, h, _) = about
                 && handle.is_none_or(|handle| h == handle)
             {
                 self.notes.close(*id);
@@ -156,6 +186,13 @@ impl Service {
                 }
             }
             let cards = recipients(body.to.iter().enumerate().map(|(i, a)| (a.clone(), body.to_names.get(i).cloned().unwrap_or_default())));
+            if outgoing {
+                for number in cards.keys() {
+                    self.scope.remember_number(number);
+                }
+            } else {
+                self.scope.remember_number(&body.from);
+            }
             // Two unrelated single addresses are not a group.
             if !cards.is_empty() {
                 let agrees = cards.keys().all(|a| to.contains_key(a)) || to.keys().all(|a| cards.contains_key(a));

@@ -57,6 +57,8 @@ pub struct Listed {
     pub conversation_id: Option<[u8; 16]>,
     /// Its first words (on an iPhone, the text itself).
     pub subject: String,
+    /// An MMS subject can be separate from the body and its recipients.
+    pub mms: bool,
     /// When, as the phone says it: `YYYYMMDDTHHMMSS`, with `Z` or an
     /// offset when it knows the zone (an iPhone often doesn't say).
     pub datetime: String,
@@ -161,6 +163,7 @@ pub fn listing(xml: &[u8]) -> Vec<Listed> {
                     if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) { u128::from_str_radix(&id, 16).ok().map(u128::to_be_bytes) } else { None }
                 },
                 subject: get("subject"),
+                mms: get("type").eq_ignore_ascii_case("MMS"),
                 datetime: get("datetime"),
                 sender_name: get("sender_name"),
                 sender: get("sender_addressing"),
@@ -389,12 +392,25 @@ impl<L: Read + Write> Mas<L> {
 
     /// One message, whole.
     pub fn message(&mut self, handle: &str) -> obex::Result<BMessage> {
+        self.read_message(handle, false)
+    }
+
+    /// An empty MMS response leaves the subject and addressing from
+    /// the listing available. It supplies no new reply address.
+    pub fn listed_message(&mut self, row: &Listed) -> obex::Result<BMessage> {
+        self.read_message(&row.handle, row.mms)
+    }
+
+    fn read_message(&mut self, handle: &str, mms: bool) -> obex::Result<BMessage> {
         if !is_handle(handle) {
             return Err(obex::Error::Malformed("a handle that isn't one"));
         }
         // (No attachments; its text as UTF-8.)
         let params = Params::new().byte(tag::ATTACHMENT, 0).byte(tag::CHARSET, 1);
         let (body, _) = self.obex.get(kind::MESSAGE, Some(handle), &params)?;
+        if mms && body.is_empty() {
+            return Ok(BMessage::default());
+        }
         BMessage::parse(&body).ok_or(obex::Error::Malformed("a message that isn't a bMessage"))
     }
 
