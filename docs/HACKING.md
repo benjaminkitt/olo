@@ -23939,7 +23939,17 @@ backend to show a picker and hand back PipeWire streams. Olo's backend is
 session): it owns `org.freedesktop.impl.portal.desktop.olo`; olo-session
 describes it to the portal (`~/.local/share/xdg-desktop-portal/portals/
 olo.portal`) and routes ScreenCast (and the others below) to it in `olo-portals.conf`
-(`graphical.rs`), restarting xdg-desktop-portal when those change. It
+(`graphical.rs`), restarting xdg-desktop-portal when those change.
+xdg-desktop-portal asks each backend what it can do once, as it starts,
+and an app can have it started before olo-portal is on the bus. It then
+offered nothing to share (`AvailableSourceTypes` 0) until the next login.
+So olo-session names `olo-portal --activated` for that name in the
+runtime folder's D-Bus services (`graphical::PORTAL`), as it does for the
+keyring's prompts: it waits for the session's olo-portal
+(`olo_system::activated::wait_for`), and xdg-desktop-portal with it. If
+olo-portal was stopped or ended too often, the wait fails at once and
+xdg-desktop-portal goes on without Olo's backend, so olo-session restarts
+it when olo-portal is started again (`Session::portal_is_back`). It
 runs out of app_server on purpose: a share outlives an app_server reload
 (the stream's capture reconnects, `stream::reconnect`; the app sees a
 pause of a fraction of a second), libpipewire stays out of the
@@ -34062,7 +34072,7 @@ until it ends, and was the first window of a first login. So olo-session
 names `olo-polkit-agent --activated NAME` for both in the runtime
 folder's D-Bus services, with olo-secrets' (`graphical::PROMPTERS`).
 It shows nothing and waits for the session's agent to take the name
-(`keyring_prompt::wait_for_agent`: asleep on the bus and on the
+(`activated::wait_for`: asleep on the bus and on the
 session's list of services, with no time limit), and the bus then gives
 the agent what was asked. When the session says that its agent isn't
 running, or the session ends, the stand-in exits 1 and the bus fails the

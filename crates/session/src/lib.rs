@@ -1526,7 +1526,19 @@ impl Session {
             }
             return Err(format!("{program} couldn't be started"));
         }
+        self.portal_is_back(i);
         Ok(())
+    }
+
+    /// xdg-desktop-portal started while olo-portal was left stopped has
+    /// none of what Olo's does, and doesn't ask again: started again too,
+    /// once shell service `i` is olo-portal, running again.
+    fn portal_is_back(&self, i: usize) {
+        let c = &self.shell[i];
+        if self.real && c.pid > 0 && c.argv.first().is_some_and(|p| p == "olo-portal") {
+            // (A D-Bus call can stall.)
+            std::thread::spawn(graphical::restart_portals);
+        }
     }
 
     /// Install what's newer in the build tree and switch to it. Only a new
@@ -2334,6 +2346,7 @@ impl Session {
                 self.launch(i, false, Instant::now());
             } else {
                 c.pid = spawn_child(&c.argv, &[], false, self.real.then_some(&mut self.links)).unwrap_or(0);
+                self.portal_is_back(i);
             }
         }
     }

@@ -7,6 +7,8 @@
 //!
 //! ```text
 //! olo-portal --service            the session's backend (started by olo-session)
+//! olo-portal --activated          what D-Bus starts while the session's
+//!                                 backend isn't there yet: waits for it
 //! olo-portal --bus ADDRESS        serve on another D-Bus (a test's own)
 //! olo-portal capture-test OUT.png [OUTPUT]   write a frame of an output
 //! olo-portal stream-test [OUTPUT|-] [SECONDS] share one as a PipeWire
@@ -385,7 +387,7 @@ impl Portal {
 
 fn usage() -> std::process::ExitCode {
     eprintln!(
-        "usage: olo-portal --service | --bus ADDRESS | capture-test OUT.png [OUTPUT] | stream-test [OUTPUT|-] [SECONDS] | share-test OUT.png [--once|--restore] [--bus ADDRESS] [--hold SECS] [--types 1|2|3] [--dmabuf|--linear] | read-test NODE OUT.png [--hold SECS] [--dmabuf|--linear] | --stop SESSION"
+        "usage: olo-portal --service | --activated | --bus ADDRESS | capture-test OUT.png [OUTPUT] | stream-test [OUTPUT|-] [SECONDS] | share-test OUT.png [--once|--restore] [--bus ADDRESS] [--hold SECS] [--types 1|2|3] [--dmabuf|--linear] | read-test NODE OUT.png [--hold SECS] [--dmabuf|--linear] | --stop SESSION"
     );
     std::process::ExitCode::FAILURE
 }
@@ -473,6 +475,11 @@ fn main() -> std::process::ExitCode {
             return client::read_test(node, out, modifiers, hold).map_or_else(fail, |()| std::process::ExitCode::SUCCESS);
         }
         Some("--service") => None,
+        // What D-Bus starts while the session's backend doesn't have its
+        // name. (It may be started before there is a display.)
+        Some("--activated") if args.len() == 1 => {
+            return if olo_system::activated::wait_for(portal::NAME, "olo-portal") { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE };
+        }
         // Deskbar's Stop Sharing, to the running service.
         Some("--stop") if args.len() == 2 => {
             return if instance::forward(APP_ID, &args) {

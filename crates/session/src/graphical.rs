@@ -378,10 +378,8 @@ pub fn start() {
         log(format!("could not start {TARGET}: {e}"));
     }
     // A portal started before (by an app) still has the old backends.
-    if written.portals
-        && let Err(e) = olo_system::env::try_restart_unit("xdg-desktop-portal.service")
-    {
-        log(format!("could not restart xdg-desktop-portal: {e}"));
+    if written.portals {
+        restart_portals();
     }
     if let Some(bin) = crate::exe().parent() {
         take_dconf(bin, &crate::runtime_dir());
@@ -389,6 +387,13 @@ pub fn start() {
     }
     if !ending() {
         stop_gvfs();
+    }
+}
+
+/// Has xdg-desktop-portal, where it runs, ask for its backends again.
+pub fn restart_portals() {
+    if let Err(e) = olo_system::env::try_restart_unit("xdg-desktop-portal.service") {
+        log(format!("could not restart xdg-desktop-portal: {e}"));
     }
 }
 
@@ -470,6 +475,13 @@ const fn prompter(args: &'static [&'static str; 2]) -> Service {
     Service { name: args[1], program: "olo-polkit-agent", args }
 }
 
+/// Olo's portal backend. xdg-desktop-portal asks each backend what it can
+/// do once, as it starts, so one that started before olo-portal had this
+/// name (an app asked for a portal early in the login) offered no screens,
+/// windows or pointer to share for the whole session. `olo-portal
+/// --activated` waits for the session's, and xdg-desktop-portal with it.
+const PORTAL: Service = Service { name: "org.freedesktop.impl.portal.desktop.olo", program: "olo-portal", args: &["--activated"] };
+
 /// Name `service`'s program for the bus, where Olo has it. Whether that
 /// changed anything (none: it isn't named).
 fn name(service: &Service, bin: &Path, runtime: &Path) -> Option<bool> {
@@ -513,7 +525,7 @@ pub fn take_over(display: &str) {
 /// anything. Whether that changed anything.
 fn name_first(bin: &Path, runtime: &Path) -> bool {
     let mut changed = false;
-    for service in [&DCONF, &KEYRING].into_iter().chain(&PROMPTERS) {
+    for service in [&DCONF, &KEYRING, &PORTAL].into_iter().chain(&PROMPTERS) {
         changed |= name(service, bin, runtime) == Some(true);
     }
     changed
@@ -567,7 +579,7 @@ fn step_down() -> bool {
         return false;
     }
     let runtime = crate::runtime_dir();
-    let services = || [&DCONF, &FILE_MANAGER, &KEYRING].into_iter().chain(&PROMPTERS);
+    let services = || [&DCONF, &FILE_MANAGER, &KEYRING, &PORTAL].into_iter().chain(&PROMPTERS);
     // (Before the look at the other's mark. Where that one ends now too, it
     // empties its mark before it looks at these files: one of the two sees
     // that the other has ended.)
@@ -772,10 +784,28 @@ mod tests {
 
     #[test]
     fn what_the_bus_starts_while_olo_runs() {
-        for (service, exec) in [(DCONF, "olo-dconf"), (FILE_MANAGER, "olo-tracker --file-manager"), (KEYRING, "olo-secrets --activated")] {
+        for (service, exec) in [(DCONF, "olo-dconf"), (FILE_MANAGER, "olo-tracker --file-manager"), (KEYRING, "olo-secrets --activated"), (PORTAL, "olo-portal --activated")] {
             assert_eq!(service.text(Path::new("/home/me/.local/bin")).unwrap(), format!("[D-BUS Service]\nName={}\nExec=/home/me/.local/bin/{exec}\n", service.name));
         }
         assert_eq!(DCONF.path(Path::new("/run/user/1000")), Path::new("/run/user/1000/dbus-1/services/ca.desrt.dconf.service"));
+        // The name xdg-desktop-portal is told to ask.
+        assert!(OLO_PORTAL.contains(&format!("\nDBusName={}\n", PORTAL.name)));
+    }
+
+    /// An app that asked for a portal before olo-portal was on the bus had
+    /// xdg-desktop-portal offer no screens to share until the next login.
+    #[test]
+    fn the_portal_waits_for_olo_s_while_it_runs() {
+        crate::children_tests::in_children(&["portal"], alone, |_, root| {
+            let programs = programs_in(root);
+            let (bin, run) = (programs.path(), root.join("run"));
+            std::fs::write(bin.join("olo-portal"), "").unwrap();
+            let named = || olo_xdg::dbus_service::program(&std::fs::read_to_string(PORTAL.path(&run)).unwrap_or_default());
+            assert!(name_first(bin, &run));
+            assert_eq!(named().as_deref(), Some("olo-portal"));
+            stop();
+            assert_eq!(named(), None, "another desktop's session has its own again");
+        });
     }
 
     /// A runtime folder of its own, and a session bus that isn't there, so
@@ -1127,6 +1157,75 @@ mod tests {
             .env_clear()
             .envs([("HOME", root), ("XDG_RUNTIME_DIR", root), ("TMPDIR", root)])
             .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=absent")
+            .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=absent")
+            .env("OLO_REALTIME", "0")
+            .env("OLO_NO_WAYLAND_PROXY", "1")
+            .env(CHILD, std::process::id().to_string())
+            .args(["--exact", TEST, "--nocapture"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        crate::children_tests::passed(crate::spawn_just_copied(&mut child)).unwrap();
+    }
+
+    /// Asked while olo-portal was left stopped, xdg-desktop-portal had
+    /// none of what it does, also once it ran again.
+    #[test]
+    fn the_portals_start_again_with_olo_portal() {
+        use std::os::{fd::IntoRawFd as _, unix::net::UnixListener};
+        const TEST: &str = "graphical::tests::the_portals_start_again_with_olo_portal";
+        const CHILD: &str = "OLO_TEST_PORTAL_AGAIN";
+        struct Systemd(std::sync::mpsc::Sender<String>);
+        #[zbus::interface(name = "org.freedesktop.systemd1.Manager")]
+        impl Systemd {
+            fn try_restart_unit(&self, name: String, _mode: &str) -> zbus::zvariant::OwnedObjectPath {
+                self.0.send(name).unwrap();
+                zbus::zvariant::ObjectPath::from_static_str_unchecked("/job").into()
+            }
+        }
+        if started_as_olo_session(CHILD, TEST) {
+            let address = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap();
+            let mut bus = zbus::block_on(olo_bus::bus::Bus::for_address(Some(&address))).unwrap();
+            std::thread::spawn(move || zbus::block_on(bus.run()));
+            let (tx, restarted) = std::sync::mpsc::channel();
+            let builder = zbus::blocking::connection::Builder::address(address.as_str()).unwrap().name("org.freedesktop.systemd1").unwrap();
+            let _systemd = builder.serve_at("/org/freedesktop/systemd1", Systemd(tx)).unwrap().build().unwrap();
+            let socket = |name: &str| UnixListener::bind(name).unwrap().into_raw_fd();
+            let left = |program: &str| {
+                let mut c = crate::Child::started(vec![program.into()], 0);
+                c.held = Some(crate::Held::Stopped);
+                c
+            };
+            let state = serde_json::json!({
+                "display": "sample",
+                "wayland_fd": socket("sample"),
+                "ipc_fd": socket("olo-sample.sock"),
+                "lock_fd": std::fs::File::create("sample.lock").unwrap().into_raw_fd(),
+                "server": crate::Child::started(vec!["olo-app-server".into()], 0),
+                "shell": [],
+                "backend": ["--tty-udev"],
+            });
+            let mut session = crate::Session::resume(serde_json::from_value(state).unwrap(), Ok(None));
+            session.shell = vec![left("olo-pool"), left("olo-portal")];
+            session.start_service("olo-pool").unwrap();
+            session.start_service("olo-portal").unwrap();
+            assert_eq!(restarted.recv_timeout(crate::children_tests::HANG_GUARD).as_deref(), Ok("xdg-desktop-portal.service"));
+            assert!(restarted.try_recv().is_err(), "once, for olo-portal alone");
+            return;
+        }
+        // (A bus address says this path as it is.)
+        let dir = crate::test_dir::create(Path::new("/var/tmp"), "session-portal-", 6);
+        let root = dir.path();
+        std::fs::copy(std::env::current_exe().unwrap(), root.join("olo-session")).unwrap();
+        for program in ["olo-pool", "olo-portal"] {
+            std::fs::write(root.join(program), "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(root.join(program), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        }
+        let mut child = std::process::Command::new(root.join("olo-session"));
+        child
+            .current_dir(root)
+            .env_clear()
+            .envs([("HOME", root), ("XDG_RUNTIME_DIR", root), ("TMPDIR", root)])
+            .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", root.join("bus").display()))
             .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=absent")
             .env("OLO_REALTIME", "0")
             .env("OLO_NO_WAYLAND_PROXY", "1")
