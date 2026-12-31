@@ -80,6 +80,15 @@ fn change(edit: Edit) -> ProviderRun {
     ProviderRun::pending(async move { receive.await.map_err(|_| "The preferences writer stopped.".to_owned())? })
 }
 
+/// Toggle the saved header preference in order with edits from Preferences.
+pub(super) fn toggle_headers() -> ProviderRun {
+    change(Box::new(|model| {
+        let id = "client.setting.interface.panes.headers";
+        let value = if model.text(id) == "always_show" { "hidden" } else { "always_show" };
+        Ok((model.apply(id, &json!({"value": value}))?, Value::Null))
+    }))
+}
+
 pub(crate) fn sidebar_changed() {
     panel::refresh();
     broadcast_msg(WinMsg::Redraw);

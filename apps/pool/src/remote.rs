@@ -225,8 +225,17 @@ pub fn read_probe(said: &str) -> PoolStands {
 const PROBE: &str = r#"d="$HOME"/.local/share/olo/pool; if [ ! -x "$d/olo-pool-host" ]; then echo none; exit 0; fi; echo "link $(readlink "$d/olo-pool-host" 2> /dev/null)"; echo "version $("$d/olo-pool-host" --version 2> /dev/null)"; if rel=$("$d/olo-pool-host" --release 2> /dev/null) && [ -n "$rel" ]; then echo "release $rel"; fi; if out=$(echo '{"do":"status"}' | "$d/olo-pool-host" ctl 2> /dev/null); then printf 'status %s\n' "$out"; else echo stopped; exit 0; fi"#;
 
 pub async fn probe<R: Reach>(reach: &R) -> Result<PoolStands, String> {
-    let (_, said) = run(reach, PROBE, None).await?;
-    Ok(read_probe(&said))
+    let (ok, said) = run(reach, PROBE, None).await?;
+    probe_answer(ok, &said)
+}
+
+// A move can install Token Manager on a host that reports it missing.
+// A failed command or an incomplete reply cannot authorize that step.
+fn probe_answer(ok: bool, said: &str) -> Result<PoolStands, String> {
+    let stands = read_probe(said);
+    let complete =
+        if stands.installed { if stands.running { stands.accounts.is_some() } else { said.lines().any(|line| line.trim() == "stopped") } } else { said.lines().any(|line| line.trim() == "none") };
+    if ok && complete { Ok(stands) } else { Err(olo_kit::words::tr("Token Manager there didn’t answer.").to_string()) }
 }
 
 /// Only the service window needs the host's logout policy. Give all
@@ -900,7 +909,7 @@ impl<R: Reach> Task<R> {
             tokio::spawn(async move {
                 tokio::time::sleep(wait).await;
                 let result = match run(&reach, &service_probe(), None).await {
-                    Ok((_, said)) => Came::Probed(Ok(read_probe(&said)), logout_warning(&said)),
+                    Ok((ok, said)) => Came::Probed(probe_answer(ok, &said), logout_warning(&said)),
                     Err(why) => Came::Probed(Err(why), None),
                 };
                 drop(tx.send(result));
@@ -1872,6 +1881,25 @@ esac"#,
         let sync = hand_over(Giver::Host(&from), "sam", vec!["a".into()], &to, "kim", "kim", Some((&sheet, &shared)));
         assert!(tokio::time::timeout(olo_kit::lint::DRAWN_GUARD, sync).await.unwrap().unwrap().is_empty());
         assert!(from.returned.load(Ordering::Relaxed));
+    }
+
+    #[tokio::test]
+    async fn a_failed_probe_is_not_an_absent_token_manager() {
+        #[derive(Clone)]
+        struct Host(bool, &'static str);
+        impl Reach for Host {
+            async fn command(&self, _: &str, _: Option<&[u8]>) -> Result<(bool, String), String> {
+                Ok((self.0, self.1.to_owned()))
+            }
+            async fn follow(&self, _: &str, _: &mut (dyn FnMut(&[u8]) -> bool + Send)) -> Followed {
+                unreachable!()
+            }
+        }
+        assert!(probe(&Host(false, "command refused\n")).await.is_err());
+        assert!(probe(&Host(true, "Welcome back\n")).await.is_err());
+        assert!(probe(&Host(true, "link previous\nversion olo-pool-host 2\n")).await.is_err());
+        assert!(probe(&Host(true, "link previous\nversion olo-pool-host 2\nstatus {\n")).await.is_err());
+        assert!(!probe(&Host(true, "Welcome back\nnone\n")).await.unwrap().installed);
     }
 
     /// What a host answers the probe, read: no pool; one from before this

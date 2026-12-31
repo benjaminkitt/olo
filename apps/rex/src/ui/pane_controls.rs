@@ -80,7 +80,57 @@ impl Default for PaneButtons {
     }
 }
 
+const WITH_SPLITS: f32 = 230.;
+pub(super) const WITH_COPY: f32 = WITH_SPLITS + widgets::GLYPH_BUTTON.0 + m::TIGHT;
+
+pub(super) fn copy_button(window: WinId, bk: &BlockKey, title: &str, focused: bool, location: &str) -> Element {
+    let chosen = the_hub().pane_reference(bk, title);
+    GlyphButton::new("Copy Reference", Glyph::Copy)
+        .id(format!("rex-{location}-copy-reference-{}", style::key(bk)))
+        .quiet(!focused)
+        .enabled(chosen.is_some())
+        .on_click(move |_, _| copy_pane_reference(window, chosen.as_ref()))
+        .into_element()
+        // A press here must never start a drag or give the pane focus.
+        .on_mouse_down(MouseButton::Left, |_, cx| cx.stop_propagation())
+}
+
+/// Keep a readable title and room for the buttons. A long host name
+/// or Git branch must never push a control out of its pane.
+pub(super) struct HeaderSpace {
+    available: f32,
+    copy: Option<Element>,
+}
+
+impl HeaderSpace {
+    fn reserve(&mut self, width: f32) -> bool {
+        let left = self.available - width - m::TIGHT;
+        if left < WITH_SPLITS {
+            return false;
+        }
+        self.available = left;
+        true
+    }
+
+    pub(super) fn link(&mut self, text: &str) -> bool {
+        self.available >= 260. && self.reserve(widgets::link_button_width(text))
+    }
+
+    pub(super) fn label(&mut self, text: &str, weight: FontWeight) -> bool {
+        self.available >= 260. && self.reserve(f32::from(style::text_width(text.to_owned(), style::PLAIN_SIZE, style::ui_font(weight))).ceil() + 1.)
+    }
+}
+
 impl PaneButtons {
+    // Both native and OTalk headers request Split. Leave a customized
+    // header with no split controls alone.
+    pub(super) fn header(self, window: WinId, bk: &BlockKey, title: &str, focused: bool, width: f32) -> HeaderSpace {
+        let split = width >= WITH_COPY && self.visible(width).any(|action| matches!(action, HeaderAction::Right | HeaderAction::Down));
+        let copy = split.then(|| copy_button(window, bk, title, focused, "pane"));
+        let available = width - if split { widgets::GLYPH_BUTTON.0 + m::TIGHT } else { 0. };
+        HeaderSpace { available, copy }
+    }
+
     fn parse(actions: &[String]) -> Result<Self, String> {
         let mut buttons = [None; 6];
         for (i, name) in actions.iter().enumerate() {
@@ -104,14 +154,17 @@ impl PaneButtons {
     fn visible(self, width: f32) -> impl Iterator<Item = HeaderAction> {
         self.0.into_iter().flatten().filter(move |a| match a {
             HeaderAction::Zoom | HeaderAction::Float | HeaderAction::Minimize => width >= 260.,
-            HeaderAction::Right | HeaderAction::Down => width >= 230.,
+            HeaderAction::Right | HeaderAction::Down => width >= WITH_SPLITS,
             HeaderAction::Close => width >= split_fit::WITH_CLOSE,
         })
     }
 
-    pub(super) fn append(self, mut bar: Element, bk: &BlockKey, width: f32, focused: bool, window: WinId, current: Option<&Rc<TabTarget>>) -> Element {
-        let mut spare = width - 260.;
-        for action in self.visible(width) {
+    pub(super) fn append(self, mut bar: Element, bk: &BlockKey, mut space: HeaderSpace, focused: bool, window: WinId, current: Option<&Rc<TabTarget>>) -> Element {
+        let mut spare = space.available - 260.;
+        for action in self.visible(space.available) {
+            if matches!(action, HeaderAction::Right | HeaderAction::Down) {
+                bar = bar.children(space.copy.take());
+            }
             let (title, glyph, key) = match action {
                 HeaderAction::Zoom | HeaderAction::Float | HeaderAction::Minimize => {
                     let Some(current) = current.filter(|c| focused && c.matches(bk)) else { continue };
@@ -624,7 +677,7 @@ impl RexWindow {
         for (index, icons, hidden) in extra_icons {
             strip = strip.extra_icons(index, icons, hidden);
         }
-        let strip = if preferences.is_some() { strip.with_overflow() } else { strip };
+        let strip = strip.with_overflow();
         Some(if tabs.new_tab { strip } else { strip.no_new_tab() })
     }
 

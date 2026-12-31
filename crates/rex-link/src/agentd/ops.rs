@@ -116,16 +116,46 @@ pub struct Caller {
 
 /// What the parent saw when it asked to retry a failed turn.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Failure {
+struct Failure {
     began: Option<u64>,
+    codex_turn: Option<String>,
     why: Option<String>,
 }
 
 impl Failure {
+    // The registry survives compiler and architecture changes. Use
+    // FNV-1a as in agents::wire, with little-endian 64-bit lengths and
+    // times. A missing field has length u64::MAX, an empty one zero.
+    fn retry_key(&self, entry: &NativeSubagent) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        let mut field = |bytes: Option<&[u8]>| {
+            let len = bytes.map_or(u64::MAX, |b| b.len() as u64);
+            for &b in len.to_le_bytes().iter().chain(bytes.unwrap_or_default()) {
+                h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+            }
+        };
+        field(Some(entry.session_id.as_bytes()));
+        field(Some(entry.block_id.as_bytes()));
+        field(Some(&entry.started_at.to_le_bytes()));
+        // Codex can explain a failure after it reports task_failed.
+        // The same turn can acquire new words while a retry is in flight.
+        if let Some(turn) = &self.codex_turn {
+            field(Some(b"codex-turn"));
+            field(Some(turn.as_bytes()));
+        } else {
+            field(self.began.map(u64::to_le_bytes).as_ref().map(|time| time.as_slice()));
+            field(self.why.as_deref().map(str::as_bytes));
+        }
+        h
+    }
+
     fn current(entry: &NativeSubagent, looked: &super::service::Looked, info: Option<&Value>) -> Option<Self> {
         let (state, error, _) = super::service::standing(entry, &looked.cls, info, true, (looked.reports, looked.expects));
-        (state == SubagentLiveState::Error)
-            .then(|| Self { began: info.and_then(|v| v["turn_started_ms"].as_u64()), why: error_words(state, error, &looked.screen).or_else(|| looked.cls.summary.clone()) })
+        (state == SubagentLiveState::Error).then(|| Self {
+            began: info.and_then(|v| v["turn_started_ms"].as_u64()),
+            codex_turn: info.filter(|v| v["transcript_state"] == "error").and_then(|v| v["codex_turn"].as_str()).map(str::to_owned),
+            why: error_words(state, error, &looked.screen).or_else(|| looked.cls.summary.clone()),
+        })
     }
 }
 
@@ -349,6 +379,54 @@ fn classify_input_field(screen: &str, body: &str) -> FieldState {
             let prefix: String = first_line_norm.chars().take(24).collect();
             if field.starts_with(&prefix) {
                 return FieldState::VisibleHasDraft;
+            }
+        }
+    }
+    FieldState::VisibleDifferentDraft
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TellStep {
+    BeforePaste,
+    BeforeReturn,
+    AfterReturn,
+}
+
+/// A reference message always starts with the sender's address. That
+/// line alone cannot identify the draft when deciding whether to send
+/// Return. A collapsed paste cannot justify a second Return either.
+fn tell_field(agent: olo_agent_screen::Agent, screen: &str, message: &str, paste: bool, step: TellStep) -> FieldState {
+    // A hint can mean the prompt is ready. After a paste, words that
+    // look like a hint may be a new draft. Never submit them for the user.
+    let allow_hint = step != TellStep::BeforeReturn;
+    let field = if let Some(field) = olo_agent_screen::field_text(agent, screen) {
+        if field.is_empty() || (allow_hint && olo_agent_screen::field_empty(agent, screen)) {
+            return FieldState::VisibleCleared;
+        }
+        field
+    } else {
+        let Some((field, marker)) = extract_input_field(screen) else { return FieldState::Undrawn };
+        if allow_hint && is_exact_cli_placeholder(&field, marker) && !field.starts_with("Try \"") {
+            return FieldState::VisibleCleared;
+        }
+        field
+    };
+    if !message.is_empty() {
+        // A hard wrap may divide a long reference in the middle of a word.
+        let mut rest = message.trim();
+        if field.lines().all(|line| {
+            let Some(tail) = rest.strip_prefix(line.trim()) else { return false };
+            rest = tail.trim_start();
+            true
+        }) && rest.is_empty()
+            || field.split_whitespace().eq(message.split_whitespace())
+        {
+            return FieldState::VisibleHasDraft;
+        }
+        if paste && let Some(marker) = field.strip_prefix("[Pasted text #").and_then(|text| text.strip_suffix(']')) {
+            let (number, extra) = marker.split_once(" +").unwrap_or((marker, "0 lines"));
+            if number.parse::<u32>().is_ok() && extra.strip_suffix(" lines").or_else(|| extra.strip_suffix(" line")).is_some_and(|n| n.parse::<u32>().is_ok()) {
+                return FieldState::Undrawn;
             }
         }
     }
@@ -2069,7 +2147,7 @@ impl Service {
         if !routed && to.host.is_some() {
             return err("this reference needs the connected Olo desktop. Use block:ID only for a pane on this server".into(), 69);
         }
-        let stale = || err("the receiving pane or its agent changed. Copy its reference again in Rex Activity".into(), 69);
+        let stale = || err("the receiving pane or its agent changed. Copy the pane’s reference again in Olo Rex Client.".into(), 69);
         let child = {
             let st = self.lock();
             let mut entries = st.reg.entries.iter().filter(|e| e.exited_at.is_none() && same_block(&e.block_id, &to.block));
@@ -2168,8 +2246,14 @@ impl Service {
             .terminal(&session, &block, "modes", json!({}))
             .await
             .is_ok_and(|m| m["modes"].as_array().into_iter().flatten().any(|mode| mode["name"] == "bracketed_paste" && mode["set"].as_bool().unwrap_or(false)));
-        let blocked = |screen: &str| {
-            if olo_agent_screen::feedback_draft(agent.unwrap_or(olo_agent_screen::Agent::Claude), screen).is_some() {
+        // A shell-launched agent may have no registry entry. Keep an
+        // offer seen by this request while its keys remain at the foot.
+        let mut offered = false;
+        let mut blocked = |screen: &str| {
+            offered = olo_agent_screen::feedback_draft(program.1, screen).is_some()
+                || offered && olo_agent_screen::trailing_feedback_keys(screen).is_some()
+                || child.as_ref().is_some_and(|e| self.redrawing_feedback(&e.id, screen).is_some());
+            if offered {
                 Some("shows a feedback draft")
             } else if agent.is_some_and(|a| olo_agent_screen::classify(a, screen) == olo_agent_screen::State::Blocked) {
                 Some("is asking a question")
@@ -2183,7 +2267,8 @@ impl Service {
                 Ok(screen) => screen,
                 Err(e) => return err(format!("couldn't read `{name}`'s pane: {e}"), 1),
             };
-            let busy = blocked(&screen).or_else(|| (agent.is_some() && classify_input_field(&screen, "") == FieldState::VisibleDifferentDraft).then_some("has words in its input field already"));
+            let busy =
+                blocked(&screen).or_else(|| (tell_field(program.1, &screen, "", false, TellStep::BeforePaste) == FieldState::VisibleDifferentDraft).then_some("has words in its input field already"));
             match busy {
                 None => break,
                 Some(why) if tokio::time::Instant::now() >= until => {
@@ -2210,6 +2295,9 @@ impl Service {
         if let Some(why) = blocked(&screen) {
             return err(format!("`{name}` {why}. The message was typed but Return wasn't pressed."), 1);
         }
+        if tell_field(program.1, &screen, &message, paste, TellStep::BeforeReturn) == FieldState::VisibleDifferentDraft {
+            return err(format!("The draft in `{name}` changed after the paste. Return wasn't pressed."), 1);
+        }
         if !still_here().await {
             return err("the pane or program changed after the paste. Return wasn't pressed".into(), 1);
         }
@@ -2228,7 +2316,7 @@ impl Service {
                 if blocked(&screen).is_some() {
                     break;
                 }
-                match classify_input_field(&screen, &message) {
+                match tell_field(program.1, &screen, &message, paste, TellStep::AfterReturn) {
                     FieldState::VisibleCleared => {
                         delivered = Some(true);
                         break;
@@ -2245,7 +2333,8 @@ impl Service {
                             }
                         }
                     }
-                    FieldState::VisibleDifferentDraft | FieldState::Undrawn => {}
+                    FieldState::VisibleDifferentDraft => break,
+                    FieldState::Undrawn => {}
                 }
             }
         }
@@ -2498,7 +2587,8 @@ impl Service {
         }
         let path_prepend = inherited_path_prepend(&spec.desktop, &req.inherit, explicit_path);
         let argv = launch.wrap_with_env_isolation(raw_argv.clone());
-        let mut opts = json!({ "command": argv, "interactive": true, "exit": { "on_completion": spec.close_on_exit } });
+        let interactive = tokio::task::spawn_blocking(interactive_startup).await.unwrap_or(true);
+        let mut opts = json!({ "command": argv, "interactive": interactive, "exit": { "on_completion": spec.close_on_exit } });
         if let Some(dir) = &cwd {
             opts["cwd"] = json!(dir);
         }
@@ -2518,6 +2608,14 @@ impl Service {
                 opts["size"]["cell_height_px"] = json!(h);
             }
         }
+        // attach_all announces new tabs but doesn't say who made
+        // them. Follow this session before opening the child's tab so
+        // Rex reports its creating client even if the reply is lost.
+        if self.rex.creation_owner.is_some()
+            && let Err(e) = self.attach(&sid).await
+        {
+            return err(format!("Rex couldn't follow the session ({e}). No tab was opened."), 1);
+        }
         // (When its tab was asked for: its program is up, and can have
         // begun its turn, before the server has answered; and nothing
         // of its is from before this. Capture the monotonic instant for
@@ -2531,8 +2629,7 @@ impl Service {
             }
         }
         let created = match self
-            .rex
-            .new_window(json!({ "session_id": sid, "window_label": title, "focus": spec.focus, "layout": { "block": { "flavor": "com.superlogical.terminal.shell", "options": opts } } }))
+            .create_window(&sid, json!({ "session_id": sid, "window_label": title, "focus": spec.focus, "layout": { "block": { "flavor": "com.superlogical.terminal.shell", "options": opts } } }))
             .await
         {
             Ok(created) => created,
@@ -2949,10 +3046,11 @@ impl Service {
         let mut payload = summary_json(&entry, state, said.as_deref(), 1, 0);
         payload["minder"] = json!(self.lock().reg.minder_of(&entry.id).map(|m| m.id.clone()));
         // (The turn it is in, or last ended: the cursor of what it answers.)
-        let (answers, live_pid) = {
+        let (answers, live_pid, current_screen) = {
             let st = self.lock();
             let live = st.live.get(&entry.id);
-            (live.and_then(|l| l.answers), live.and_then(|l| l.pid))
+            let current = live.is_some_and(|l| l.exit_code.is_none() && l.accepted_seq == looked.seq && l.out_seq == looked.pre_read_out_seq);
+            (live.and_then(|l| l.answers), live.and_then(|l| l.pid), current && !looked.rpc_failed)
         };
         payload["answers"] = json!(answers);
         if let Some(p) = live_pid.or(entry.last_pid).or(looked.pid) {
@@ -3048,6 +3146,14 @@ impl Service {
             payload["model_now"] = json!(model);
             payload["effort_now"] = json!(effort);
             payload["model_changed"] = json!(super::service::model_differs(&entry, &screen).is_some());
+        } else if entry.cli == AgentCli::Claude
+            && alive
+            && current_screen
+            && let Some(name) = olo_agent_screen::claude_model_now(&screen)
+        {
+            // The banner shows a display name. It supplies neither a model ID
+            // to compare with a launch alias nor the current effort.
+            payload["model_now"] = json!(name);
         }
         payload["cursor"] = json!(self.cursor());
         payload["tail"] = json!(tail);
@@ -3055,7 +3161,9 @@ impl Service {
         let stdout = if as_json {
             format!("{payload}\n")
         } else {
-            let what = if entry.cli.is_agent() {
+            let what = if entry.cli == AgentCli::Claude {
+                payload["model_now"].as_str().map_or_else(|| entry.cli.binary().to_owned(), |name| format!("{} ({name})", entry.cli.binary()))
+            } else if entry.cli.is_agent() {
                 let model = payload["model_now"].as_str().unwrap_or(&entry.model);
                 let effort = payload["effort_now"].as_str().unwrap_or(&entry.effort);
                 if effort.is_empty() { format!("{} ({model})", entry.cli.binary()) } else { format!("{} ({model}, effort={effort})", entry.cli.binary()) }
@@ -3063,7 +3171,7 @@ impl Service {
                 "command".to_owned()
             };
             let mut s = format!("{}  {}  {}  state={}\n", entry.id, entry.display_title(), what, state.as_str());
-            if payload["model_changed"] == true {
+            if entry.cli == AgentCli::Claude || payload["model_changed"] == true {
                 s.push_str(&format!("started with {} (effort={})\n", entry.model, entry.effort));
             }
             if let Some(sid) = entry.effective_session_id() {
@@ -4763,6 +4871,7 @@ impl Service {
         let inspected = self.inspect(&targets).await;
         let mut sent = Vec::new();
         let mut all_went = true;
+        let mut save_retries = false;
         for target in &targets {
             let id = &target.id;
             let name = target.name.as_deref().unwrap_or_default();
@@ -4780,15 +4889,28 @@ impl Service {
             }
             let (kind, status) = olo_rex_link::agents::state::error_cause(failed.why.as_deref().unwrap_or_default());
             let went = answer.ok && (!enter || answer.data["delivered"] == true);
+            // Even a failed Return can leave the paste in the field.
+            save_retries |= answer.ok || self.lock().reg.bulk_retries.get(id) == Some(&failed.retry_key(target));
             all_went &= went;
             sent.push(json!({
                 "id": id, "name": name, "was": failed.why, "error_kind": kind, "error_status": status,
-                "ok": went, "delivered": answer.data["delivered"], "submitted": enter, "cursor": answer.data["cursor"],
+                "ok": went, "delivered": answer.data["delivered"], "submitted": enter && answer.ok, "cursor": answer.data["cursor"],
                 "error": (!went).then(|| if answer.ok { "sent, but delivery could not be confirmed".to_owned() } else { answer.stderr.trim().to_owned() }),
             }));
         }
         let count = sent.iter().filter(|one| one["skipped"].is_null() && one["ok"] == true).count();
-        let data = json!({ "ok": all_went, "count": count, "sent": sent });
+        // Confirm the batch on disk before reporting success. The next
+        // service needs to know which failures already received input.
+        let mut stderr = String::new();
+        if save_retries && let Err(e) = self.write_now().await {
+            self.saved();
+            all_went = false;
+            stderr = format!("The agents service couldn't save the retry record. Check the tabs before retrying. {e}\n");
+        }
+        let mut data = json!({ "ok": all_went, "count": count, "sent": sent });
+        if !stderr.is_empty() {
+            data["error"] = json!(stderr.trim());
+        }
         let mut stdout = String::new();
         if as_json {
             stdout = format!("{data}\n");
@@ -4801,7 +4923,7 @@ impl Service {
                 stdout.push_str(&format!("{who}: {result}\n"));
             }
         }
-        Response { ok: all_went, stdout, stderr: String::new(), data, code: i32::from(!all_went) }
+        Response { ok: all_went, stdout, stderr, data, code: i32::from(!all_went) }
     }
 
     async fn send(self: &Arc<Self>, req: &Request, raw: &Value, caller: &Caller, recovery: Option<(&NativeSubagent, &Failure)>) -> Response {
@@ -4925,6 +5047,9 @@ impl Service {
         }
         if before.cls.state == SubagentLiveState::Exited {
             return err(format!("subagent `{}` has already exited", entry.id), 1);
+        }
+        if self.redrawing_feedback(&entry.id, &before.screen).is_some() {
+            return err(format!("Claude Code is redrawing the feedback draft in `{}`. Nothing was sent.", entry.id), 1);
         }
         let mut minder_send_gen: Option<u64> = None;
         if let Some(me) = as_minder {
@@ -5050,7 +5175,7 @@ impl Service {
             if recheck.cls.state == SubagentLiveState::Exited {
                 return Err(format!("refusing to send to `{}`: child exited {phase}; nothing more was sent", entry.id));
             }
-            if entry.cli.feedback_draft(&recheck.screen).is_some() {
+            if entry.cli.feedback_draft(&recheck.screen).is_some() || self.redrawing_feedback(&entry.id, &recheck.screen).is_some() {
                 return Err(format!("refusing to send to `{}`: Claude Code's feedback draft appeared {phase}; nothing more was sent", entry.id));
             }
             if as_minder.is_some() {
@@ -5076,7 +5201,7 @@ impl Service {
             if !recheck.is_fresh_ordered() {
                 return Err(format!("refusing to send to `{}`: screen unreadable {phase}; nothing more was sent", entry.id));
             }
-            if entry.cli.feedback_draft(&recheck.screen).is_some() {
+            if entry.cli.feedback_draft(&recheck.screen).is_some() || self.redrawing_feedback(&entry.id, &recheck.screen).is_some() {
                 return Err(format!("refusing to send to `{}`: Claude Code's feedback draft appeared {phase}; nothing more was sent", entry.id));
             }
             Ok(())
@@ -5113,7 +5238,7 @@ impl Service {
                 }
             }
         }
-        if let Some((_, failed)) = recovery {
+        let retry_key = if let Some((_, failed)) = recovery {
             // The first failure may already have cleared while other
             // children were being told. Check both sources again, then
             // reserve this turn before yielding to a concurrent request.
@@ -5126,22 +5251,42 @@ impl Service {
             if Failure::current(&entry, &now, inspected.get(&entry.id)).as_ref() != Some(failed) {
                 return skip("no longer at the same error");
             }
-            if !input_field_is_empty_or_placeholder(&now.screen) {
+            if !entry.cli.screen_agent().is_some_and(|agent| olo_agent_screen::field_empty(agent, &now.screen)) {
                 return err(format!("`{}` has no empty input field", entry.id), 1);
             }
             let mut st = self.lock();
             if !Self::can_recover(&st, caller, &entry) {
                 return skip("no longer a child of this tab");
             }
+            let key = failed.retry_key(&entry);
+            if st.reg.bulk_retries.get(&entry.id) == Some(&key) {
+                return skip("already tried to send a message for this error");
+            }
             let Some(live) = st.live.get_mut(&entry.id) else { return skip("exited") };
             if live.read_seq != now.seq || live.out_seq != now.pre_read_out_seq {
                 return err(format!("`{}` changed while checking its error", entry.id), TRY_AGAIN);
             }
-            if live.recovered.as_ref() == Some(failed) {
-                return skip("already sent a message for this error");
+            if live.retrying.is_some() {
+                return skip("a retry is in progress");
             }
-            live.recovered = Some(failed.clone());
-        }
+            live.retrying = Some(key);
+            Some(key)
+        } else {
+            None
+        };
+        let finish_retry = |attempted: bool| {
+            let Some(key) = retry_key else { return };
+            let mut st = self.lock();
+            if let Some(live) = st.live.get_mut(&entry.id).filter(|l| l.retrying == Some(key)) {
+                live.retrying = None;
+                if attempted {
+                    st.reg.bulk_retries.insert(entry.id.clone(), key);
+                }
+            }
+        };
+        // A person may edit the field while the paste settles. A shared
+        // prefix or a collapsed paste cannot identify the whole draft.
+        let retry_text = |screen: &str| entry.cli.screen_agent().and_then(|a| olo_agent_screen::field_text(a, screen)).is_some_and(|field| field.split_whitespace().eq(body.split_whitespace()));
         // (From before the typing: a watch from this cursor has what follows it.)
         let pre_cursor = self.cursor();
         self.reset_edge(&entry, !spec.body.is_empty());
@@ -5156,10 +5301,15 @@ impl Service {
 
         let (rex, to) = (&self.rex, &entry);
         let write = |data: String| async move {
-            let pending = self.pending_key(&to.id)?;
-            rex.write(&to.session_id, &to.block_id, &data).await.map_err(|e| e.to_string())?;
+            let pending = self.pending_key(&to.id).map_err(|why| (why, false))?;
+            rex.write(&to.session_id, &to.block_id, &data).await.map_err(|e| {
+                // A lost reply can mean the paste arrived. An explicit
+                // refusal leaves the failure available for another try.
+                let uncertain = !matches!(&e, super::rex::RexErr::Api { code, .. } if code != "timeout");
+                (e.to_string(), uncertain)
+            })?;
             self.accepted_key(&to.id, pending);
-            Ok::<(), String>(())
+            Ok::<(), (String, bool)>(())
         };
         let mut total = 0usize;
         let mut slept_before_enter = false;
@@ -5167,15 +5317,18 @@ impl Service {
         let mut wrote_before_post = false;
         if !body.is_empty() {
             if !minder_still_ok() || survey_blocks_write() {
+                finish_retry(false);
                 return err("rules, minder assignment, or survey state changed before sending; nothing was sent".into(), 1);
             }
             // As a paste where the program takes pastes (its keys are
             // then not keys); what would end a paste early is taken out.
             let chunk = if use_paste { format!("\x1b[200~{body}\x1b[201~") } else { body.clone() };
             total += chunk.len();
-            if let Err(e) = write(chunk).await {
+            if let Err((e, uncertain)) = write(chunk).await {
+                finish_retry(uncertain);
                 return err(e, 1);
             }
+            finish_retry(true);
             wrote_before_post = true;
             if spec.enter {
                 // (Apart from the paste, scaled slightly for longer pastes so it isn't taken into it.)
@@ -5199,12 +5352,16 @@ impl Service {
                 } else if let Err(msg) = check_feedback_draft_only(&recheck, "before Enter") {
                     return err(msg, 1);
                 }
+                if retry_key.is_some() && !retry_text(&recheck.screen) && !entry.cli.screen_agent().and_then(|a| olo_agent_screen::field_text(a, &recheck.screen)).is_some_and(|field| field.is_empty())
+                {
+                    return err(format!("The draft in `{}` changed or couldn't be read. Return wasn't pressed.", entry.id), 1);
+                }
                 if !minder_still_ok() || survey_blocks_write() {
                     return err("rules, minder assignment, or survey state changed before Enter; stopped without submitting".into(), 1);
                 }
             }
             total += 1;
-            if let Err(e) = write("\r".into()).await {
+            if let Err((e, _)) = write("\r".into()).await {
                 return err(e, 1);
             }
             wrote_before_post = true;
@@ -5248,7 +5405,7 @@ impl Service {
                 }
             }
             total += key.len();
-            if let Err(e) = write(key.clone()).await {
+            if let Err((e, _)) = write(key.clone()).await {
                 return err(e, 1);
             }
         }
@@ -5311,6 +5468,7 @@ impl Service {
                         && minder_still_ok()
                         && !survey_blocks_write()
                         && check_foreground(&check, "before retry Enter").is_ok()
+                        && (retry_key.is_none() || retry_text(&check.screen))
                         && classify_input_field(&check.screen, &body) == FieldState::VisibleHasDraft
                     {
                         last_out = self.out_seq(&entry.id);
@@ -6776,6 +6934,15 @@ impl Service {
         }
         Response::ok(format!("Focused {} ({}).\n", entry.id, entry.display_title()), json!({ "ok": true, "id": entry.id, "name": entry.name, "window_id": entry.window_id }))
     }
+}
+
+/// Rex runs a command through the account's login shell. Its interactive
+/// startup passes `+m`, which brush 0.5 rejects before starting the program.
+/// Keep the login profile and the caller's PATH in either case.
+fn interactive_startup() -> bool {
+    // SAFETY: geteuid takes no arguments and cannot fail.
+    let (_, _, shell) = crate::procs::account(unsafe { libc::geteuid() });
+    Path::new(&shell).file_name().is_none_or(|name| name != "brush")
 }
 
 /// Computes `opts["path_prepend"]` for `session.new_window`:

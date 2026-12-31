@@ -3054,6 +3054,21 @@ fn cross_runs(n: i32, band: i32) -> Vec<(i32, i32, i32)> {
     runs
 }
 
+/// Two sheets of paper. Paint the exposed edges of the back sheet once
+/// so a translucent mark has the same weight at the corners.
+pub fn copy_mark(g: &mut Painter, center: Point<Pixels>, color: Hsla) {
+    let s = g.scale_factor();
+    let line = px(line_pixels(s.round()) / s);
+    let offset = px((3.0 * s).round() / s);
+    let b = snap_centred(g, center, 10.0, 11.0);
+    let (left, top, right, bottom) = (b.left(), b.top(), b.right() - offset, b.bottom() - offset);
+    rect(g, b.origin, point(right, top + line), color);
+    rect(g, point(left, top + line), point(left + line, bottom - line), color);
+    rect(g, point(right - line, top + line), point(right, top + offset), color);
+    rect(g, point(left, bottom - line), point(left + offset, bottom), color);
+    frame_on_pixels(g, Bounds::from_corners(point(left + offset, top + offset), b.bottom_right()), line, color);
+}
+
 /// A pane and the line a split would draw across it, centred on
 /// `center`: a frame eleven points by nine, one device line thick, with
 /// a line down its middle (`down`: across it), every edge on a whole

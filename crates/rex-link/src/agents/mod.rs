@@ -507,65 +507,51 @@ mod tests {
     /// When a child read at rest is told to be so (`state::rest_now`).
     #[test]
     fn a_rest_is_told_when_it_can_be_a_turns_end() {
-        use crate::agents::state::{Expected, Rest, UNDRAWN_MS, Written, rest_now};
+        use crate::agents::state::{Expected, Rest, Written, rest_now};
         let (started, now) = (1_000_000, 1_002_000);
-        // Started with nothing to do: at its own prompt it is at rest, at once, worked or not.
-        assert_eq!(rest_now(now, started, false, true, None, None), Rest::Told { answered: None });
-        // What is on its screen isn't its own yet (the tab's shell): not for its first fifteen seconds; then as it stands.
-        assert_eq!(rest_now(now, started, false, false, None, None), Rest::Kept { until_ms: started + UNDRAWN_MS });
-        assert_eq!(rest_now(started + UNDRAWN_MS, started, false, false, None, None), Rest::Told { answered: None });
-        // (One that has worked rests wherever it stands.)
-        assert_eq!(rest_now(now, started, true, false, None, None), Rest::Told { answered: None });
+        assert_eq!(rest_now(now, None, None), Rest::Told { answered: None });
 
         // Given work it hasn't been seen at: the rest before that turn, at its prompt or not, worked before or not.
         let given = Expected { cursor: 41, given_ms: now, until_ms: now + 30_000, transcript_len: Some(900), turn_from_ms: now, seq: 1 };
-        for (seen, at_prompt) in [(false, true), (true, true), (true, false)] {
-            assert_eq!(rest_now(now, started, seen, at_prompt, Some(given), None), Rest::Kept { until_ms: now + 30_000 });
-        }
+        assert_eq!(rest_now(now, Some(given), None), Rest::Kept { until_ms: now + 30_000 });
         let file = |len, over| Some(Written { len, over, at_ms: now + 500, said: true, turn_ms: None });
         // Its conversation's file the same, or longer with the turn not over (its message written, no reply yet): still before it.
-        assert_eq!(rest_now(now, started, true, true, Some(given), file(900, true)), Rest::Kept { until_ms: now + 30_000 });
-        assert_eq!(rest_now(now, started, true, true, Some(given), file(1400, false)), Rest::Kept { until_ms: now + 30_000 });
+        assert_eq!(rest_now(now, Some(given), file(900, true)), Rest::Kept { until_ms: now + 30_000 });
+        assert_eq!(rest_now(now, Some(given), file(1400, false)), Rest::Kept { until_ms: now + 30_000 });
         // Longer, and its turn over: the turn came and went unseen. This rest is its end, and answers what was given.
-        assert_eq!(rest_now(now, started, true, true, Some(given), file(1400, true)), Rest::Told { answered: Some(41) });
+        assert_eq!(rest_now(now, Some(given), file(1400, true)), Rest::Told { answered: Some(41) });
         // Its time up and nothing taken: told as it stands, answering nothing.
-        assert_eq!(rest_now(now + 30_000, started, true, true, Some(given), file(900, true)), Rest::Told { answered: None });
+        assert_eq!(rest_now(now + 30_000, Some(given), file(900, true)), Rest::Told { answered: None });
 
         // Given a prompt at its start, its file's length then not known (a new child has none yet). At its own
         // prompt a moment later, nothing written: the rest before its turn, for as long as it is given to come to it.
         let at_start = Expected { cursor: 7, given_ms: started, until_ms: started + 120_000, transcript_len: None, turn_from_ms: started, seq: 1 };
-        assert_eq!(rest_now(now, started, true, true, Some(at_start), None), Rest::Kept { until_ms: started + 120_000 });
+        assert_eq!(rest_now(now, Some(at_start), None), Rest::Kept { until_ms: started + 120_000 });
         // A file last written before it was given (a conversation resumed: the old one's), with a message and its
         // turn over: says nothing of this turn.
-        assert_eq!(
-            rest_now(now, started, true, true, Some(at_start), Some(Written { len: 5000, over: true, at_ms: started - 60_000, said: true, turn_ms: None })),
-            Rest::Kept { until_ms: started + 120_000 }
-        );
+        assert_eq!(rest_now(now, Some(at_start), Some(Written { len: 5000, over: true, at_ms: started - 60_000, said: true, turn_ms: None })), Rest::Kept { until_ms: started + 120_000 });
         // Written since, its turn over, and nothing of the agent's in it (its own message alone): not yet.
-        assert_eq!(rest_now(now, started, true, true, Some(at_start), Some(Written { len: 300, over: true, at_ms: now, said: false, turn_ms: None })), Rest::Kept { until_ms: started + 120_000 });
+        assert_eq!(rest_now(now, Some(at_start), Some(Written { len: 300, over: true, at_ms: now, said: false, turn_ms: None })), Rest::Kept { until_ms: started + 120_000 });
         // Written since, and not over: not yet.
-        assert_eq!(rest_now(now, started, true, true, Some(at_start), Some(Written { len: 900, over: false, at_ms: now, said: true, turn_ms: None })), Rest::Kept { until_ms: started + 120_000 });
+        assert_eq!(rest_now(now, Some(at_start), Some(Written { len: 900, over: false, at_ms: now, said: true, turn_ms: None })), Rest::Kept { until_ms: started + 120_000 });
         // Written since, its turn over, a message of the agent's there: the prompt's turn, come and gone unseen.
-        assert_eq!(rest_now(now, started, true, true, Some(at_start), Some(Written { len: 900, over: true, at_ms: now, said: true, turn_ms: None })), Rest::Told { answered: Some(7) });
+        assert_eq!(rest_now(now, Some(at_start), Some(Written { len: 900, over: true, at_ms: now, said: true, turn_ms: None })), Rest::Told { answered: Some(7) });
 
         // Where the file says when its last turn began, that is what tells this turn from the one before
         // (both met under load, 2026-11-27).
         // A conversation taken up again with a prompt: its program wrote to the file as it started, and the
         // last turn in it is still the old one, over, with the old closing words. Not this turn.
         let old_turn = Written { len: 6000, over: true, at_ms: now, said: true, turn_ms: Some(started - 600_000) };
-        assert_eq!(rest_now(now, started, true, true, Some(at_start), Some(old_turn)), Rest::Kept { until_ms: started + 120_000 });
+        assert_eq!(rest_now(now, Some(at_start), Some(old_turn)), Rest::Kept { until_ms: started + 120_000 });
         // A turn so quick that it was over before the service had noted its prompt (`given_ms` later than
         // the file's last writing): it began after the child was made, and is this turn.
         let late_noted = Expected { given_ms: started + 900, ..at_start };
         let quick = Written { len: 900, over: true, at_ms: started + 700, said: true, turn_ms: Some(started + 300) };
-        assert_eq!(rest_now(now, started, true, true, Some(late_noted), Some(quick)), Rest::Told { answered: Some(7) });
+        assert_eq!(rest_now(now, Some(late_noted), Some(quick)), Rest::Told { answered: Some(7) });
         // A message sent at rest: the turn before it (begun before the message was typed, however little)
         // is not its turn, though the file has grown since; one begun after is.
-        assert_eq!(
-            rest_now(now, started, true, true, Some(given), Some(Written { len: 1400, over: true, at_ms: now + 500, said: true, turn_ms: Some(now - 1) })),
-            Rest::Kept { until_ms: now + 30_000 }
-        );
-        assert_eq!(rest_now(now, started, true, true, Some(given), Some(Written { len: 1400, over: true, at_ms: now + 500, said: true, turn_ms: Some(now + 40) })), Rest::Told { answered: Some(41) });
+        assert_eq!(rest_now(now, Some(given), Some(Written { len: 1400, over: true, at_ms: now + 500, said: true, turn_ms: Some(now - 1) })), Rest::Kept { until_ms: now + 30_000 });
+        assert_eq!(rest_now(now, Some(given), Some(Written { len: 1400, over: true, at_ms: now + 500, said: true, turn_ms: Some(now + 40) })), Rest::Told { answered: Some(41) });
     }
 
     /// A child is started in its agent's own automatic mode unless its parent says otherwise: by `--no-auto`, or

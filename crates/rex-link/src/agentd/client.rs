@@ -17,7 +17,7 @@ use olo_rex_link::agents::AgentTell;
 use olo_rex_link::agents::wire::{PROTO, Paths, Request, Response, WATCH_HELLO_WITHIN, WATCH_RECEIVED, WATCH_RELAY, WATCH_REPLY_MAX, WATCH_REQUEST_MAX, WatchDelivery, server_socket};
 use serde_json::{Value, json};
 
-const USAGE: &str = "usage: olo agent <start|run|list|status|read|watch|send|tell|targets|approve|mind|escalate|stop|prune|focus> [ARGS…]\n\nList connected hosts, sessions and agent references with olo agent targets [--json].\nSend a message by a reference from Rex Activity or by block:ID on this server:\n  olo agent tell 'rex-agent://HOST/block:ID?name=NAME' \"TEXT\"   (or --file PATH; --wait SECS; --json)";
+const USAGE: &str = "usage: olo agent <start|run|list|status|read|watch|send|tell|targets|approve|mind|escalate|stop|prune|focus> [ARGS…]\n\nList connected hosts, sessions and agent references with olo agent targets [--json].\nUse Copy Reference on the agent’s pane in Olo Rex Client, or use block:ID on this server.\n  olo agent tell 'rex-agent://HOST/block:ID?name=NAME' \"TEXT\"   (or --file PATH; --wait SECS; --json)";
 
 /// 69: what can't be done from here (no Rex server, no service); 75:
 /// try again (the service ended while it answered).

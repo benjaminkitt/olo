@@ -290,12 +290,8 @@ fn a_quiet_stream_refreshes_its_pane_only_when_input_readiness_changes() {
     assert!(!block.lock().unwrap().input_ready && rx.try_recv().is_err());
 }
 
-/// A reference's host is this computer (`local`) for its own panes,
-/// a host's label where that names it alone, its key where the label
-/// is another's too, empty, or the reserved name; none for a host
-/// Rex no longer has.
 #[test]
-fn a_references_host_is_named_as_a_file_address_names_it() {
+fn screen_references_keep_readable_tracker_names() {
     let over_ssh = |key: &str, label: &str| {
         let mut h = HostRuntime::test_connected(key, HashMap::new());
         h.label = label.into();
@@ -320,40 +316,90 @@ fn a_references_host_is_named_as_a_file_address_names_it() {
     assert_eq!(named("k4").as_deref(), Some("id:k4"), "a host labelled as this computer is");
     assert_eq!(named("k5").as_deref(), Some("id:k5"), "no label");
     assert_eq!(named("gone"), None);
-    assert_eq!(agent_reference(&named("k2").unwrap(), "block:1", "x"), "rex-agent://id%3Ak2/block:1?name=x");
+    assert_eq!(screen_reference(&named("k1").unwrap(), "scratch", "scratch"), "rex-screen://dev-box/scratch");
+    assert_eq!(screen_reference(&named("k2").unwrap(), "qa", ""), "rex-screen://id%3Ak2/qa");
+    assert_eq!(screen_reference("local", "qa-local", "Checkout QA"), "rex-screen://local/qa-local?title=Checkout%20QA");
 }
 
-/// A reference is one word wherever it is pasted, names the pane by
-/// the handle Rex agents already have for one (`block:ID`), the host
-/// as a `rex://` file address names it, and carries the row's name;
-/// a screen's names the screen; neither can be read as a file's.
+fn reference_session(session: &str, block: &str) -> SessionView {
+    serde_json::from_value(json!({
+        "revision": 1, "session_id": session, "label": "Work",
+        "windows": [{"window_id": "tab", "label": "Same title", "layers": [{"kind": "tiled", "layer_id": "split",
+            "blocks": [{"creator_name": "com.superlogical.terminal", "block_id": block}]}]}]
+    }))
+    .unwrap()
+}
+
 #[test]
-fn a_reference_is_one_word_that_names_its_agent_or_screen() {
-    let a = agent_reference("dev-box", "block:01a21e9f-7628-7e12-bed7-d7d88603aa70", "minder-todo");
-    assert_eq!(a, "rex-agent://dev-box/block:01a21e9f-7628-7e12-bed7-d7d88603aa70?name=minder-todo");
-    // (A pane's id given bare; this computer; a host named by its key.)
-    assert_eq!(agent_reference("local", "01a2", "olo"), "rex-agent://local/block:01a2?name=olo");
-    assert_eq!(agent_reference("id:k2", "block:01a2", "olo"), "rex-agent://id%3Ak2/block:01a2?name=olo");
-    assert_eq!(screen_reference("id:7", "qa", ""), "rex-screen://id%3A7/qa", "a key of digits is no port");
-    // Names with spaces, quotes, slashes, the marks of an address, letters beyond ASCII: one word, read back whole.
-    for name in ["Refund button on an order", "say \"hi\" & go", "a/b?c#d", "résumé — 日本語", "  padded  "] {
-        let r = agent_reference("lab west", "block:01a2", name);
-        assert!(!r.contains(char::is_whitespace) && !r.contains('"') && r.is_ascii(), "{r}");
-        assert!(r.starts_with("rex-agent://lab%20west/block:01a2?name="), "{r}");
-        let said = r.split_once("?name=").unwrap().1;
-        assert!(!said.contains(['/', '?', '#', '&']), "{said}");
-        let mut bytes = Vec::new();
-        let mut it = said.bytes();
-        while let Some(b) = it.next() {
-            bytes.push(if b == b'%' { u8::from_str_radix(std::str::from_utf8(&[it.next().unwrap(), it.next().unwrap()]).unwrap(), 16).unwrap() } else { b });
-        }
-        assert_eq!(String::from_utf8(bytes).unwrap(), name.trim(), "{r}");
+fn pane_references_use_the_saved_key_and_full_id_across_renames() {
+    use olo_rex_link::agents::AgentReference;
+    let hub = RexHub::test_offline(|_| {});
+    let block = "01a21e9f-7628-7e12-bed7-d7d88603aa70";
+    let key = |host: &str| BlockKey { host_key: host.into(), session_id: "work".into(), block_id: block.into() };
+    for (id, label) in [("local", "Here"), ("lab west", "Office"), ("other", "Home")] {
+        let (ctrl, _requests) = hub.rt.block_on(hub.test_requests());
+        let mut host = HostRuntime::test_connected(id, [("work".into(), reference_session("work", block))].into());
+        host.label = label.into();
+        host.is_local = id == "local";
+        host.control = Some(ctrl);
+        hub.state.lock().unwrap().hosts.insert(id.into(), host);
     }
-    assert_eq!(screen_reference("local", "qa-local", "Checkout QA"), "rex-screen://local/qa-local?title=Checkout%20QA");
-    assert_eq!(screen_reference("dev-box", "scratch", "scratch"), "rex-screen://dev-box/scratch");
-    assert_eq!(screen_reference("dev-box", "scratch", ""), "rex-screen://dev-box/scratch");
-    // Never a file's address (`rex://HOST/PATH`), whatever the host is called.
-    assert!(!agent_reference("agent", "block:1", "x").starts_with("rex://") && !screen_reference("screen", "x", "").starts_with("rex://"));
+    let title = "  résumé / 'a' & b? #1  ";
+    let west = hub.pane_reference(&key("lab west"), title).unwrap();
+    let expected = "rex-agent://id%3Alab%20west/block:01a21e9f-7628-7e12-bed7-d7d88603aa70?name=r%C3%A9sum%C3%A9%20%2F%20%27a%27%20%26%20b%3F%20%231";
+    assert_eq!(hub.resolve_reference(&west).as_deref(), Some(expected));
+    {
+        let mut st = hub.state.lock().unwrap();
+        let host = st.hosts.get_mut("lab west").unwrap();
+        host.label = "Home".into();
+        host.sessions.get_mut("work").unwrap().windows[0].label = "New title".into();
+    }
+    assert_eq!(hub.resolve_reference(&west).as_deref(), Some(expected));
+    for (host, authority) in [("local", "local"), ("lab west", "id:lab west"), ("other", "id:other")] {
+        let chosen = hub.pane_reference(&key(host), title).unwrap();
+        let reference = AgentReference::parse(&hub.resolve_reference(&chosen).unwrap()).unwrap();
+        assert_eq!(reference.host.as_deref(), Some(authority));
+        assert_eq!(reference.block, format!("block:{block}"));
+        assert_eq!(reference.name.as_deref(), Some(title.trim()));
+    }
+}
+
+#[test]
+fn a_pane_reference_cannot_follow_a_closed_ambiguous_or_replaced_terminal() {
+    let hub = RexHub::test_offline(|_| {});
+    let (ctrl, _requests) = hub.rt.block_on(hub.test_requests());
+    let (next, _other) = hub.rt.block_on(hub.test_requests());
+    let key = BlockKey { host_key: "box".into(), session_id: "work".into(), block_id: "block:one".into() };
+    let mut host = HostRuntime::test_connected("box", [("work".into(), reference_session("work", "block:one"))].into());
+    // A plain HTTP connection can display a shell without Agent Screens.
+    host.endpoint_raw = "http://127.0.0.1:8123".into();
+    host.screens_conn_id = 0;
+    host.control = Some(ctrl);
+    let mut st = hub.state.lock().unwrap();
+    st.hosts.insert("box".into(), host);
+    let choice = st.pane_reference(&key, "Shell").unwrap();
+    assert_eq!(st.resolve_reference(&choice).as_deref(), Some("rex-agent://id%3Abox/block:one?name=Shell"));
+    st.hosts.get_mut("box").unwrap().sessions.insert("other".into(), reference_session("other", "one"));
+    assert!(st.resolve_reference(&choice).is_none(), "the address must identify one pane on this host");
+    st.hosts.get_mut("box").unwrap().sessions.remove("other");
+    st.hosts.get_mut("box").unwrap().sessions.insert("work".into(), reference_session("work", "block:two"));
+    assert!(st.resolve_reference(&choice).is_none(), "a new pane has the same title");
+    st.hosts.get_mut("box").unwrap().sessions.insert("work".into(), reference_session("work", "block:one"));
+    let runtime = || Arc::new(Mutex::new(BlockRuntime::new(80, 24, &TerminalTheme::default())));
+    st.blocks.insert(key.clone(), runtime());
+    let choice = st.pane_reference(&key, "Shell").unwrap();
+    st.blocks.insert(key.clone(), runtime());
+    assert!(st.resolve_reference(&choice).is_none(), "a different terminal has the same block ID");
+    let choice = st.pane_reference(&key, "Shell").unwrap();
+    st.hosts.get_mut("box").unwrap().conn_state = HostConnState::Disconnected;
+    assert!(st.resolve_reference(&choice).is_none() && st.pane_reference(&key, "Shell").is_none());
+    let host = st.hosts.get_mut("box").unwrap();
+    host.conn_state = HostConnState::Connected;
+    host.control = Some(next);
+    assert!(st.resolve_reference(&choice).is_none(), "a reconnect can reuse all IDs");
+    let choice = st.pane_reference(&key, "Shell").unwrap();
+    st.hosts.get_mut("box").unwrap().host_instance_id = crate::screens_sock::next_host_instance_id();
+    assert!(st.resolve_reference(&choice).is_none(), "a saved host was replaced");
 }
 
 /// The wheel over a pane goes where a local terminal sends it.
@@ -3617,7 +3663,7 @@ fn only_a_permitted_peer_can_pause_the_same_live_question() {
 
     let hub = RexHub::test_offline(|_| {});
     hub.rt.block_on(async {
-        for case in ["disabled", "child", "wrong-account", "false-identity", "unattached", "lost", "wrong-pane", "old-question", "old-process", "replaced", "revoked", "expired", "connected"] {
+        for case in ["disabled", "child", "wrong-account", "false-identity", "unattached", "lost", "wrong-pane", "old-question", "old-process", "replaced", "revoked", "expired", "connected", "stop"] {
             let (ctrl, mut wire) = hub.test_requests_at(Some(31)).await;
             let key = approval_pane(&hub, &format!("approval-{case}"), ctrl.clone());
             let block = {
@@ -3647,6 +3693,34 @@ fn only_a_permitted_peer_can_pause_the_same_live_question() {
             };
             let ours = client("fixture", 12, 800);
             let mut theirs = client("second", if case == "wrong-account" { 13 } else { 12 }, 801);
+            if case == "stop" {
+                // A terminal with mouse reporting off gets no input on Stop.
+                // The peer with the same countdown still needs the notice.
+                hub.stop_auto_approve(&key);
+                assert_eq!(hub.help(&key).theirs, Some(question));
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    let (request, reply) = wire.recv().await.unwrap();
+                    assert_eq!(request["method"], "client.list");
+                    reply.send(json!({"clients":[ours, theirs]})).unwrap();
+                    let (request, reply) = wire.recv().await.unwrap();
+                    assert_eq!(request["method"], "client.inspect");
+                    assert_eq!(request["payload"]["client_id"], "second");
+                    reply.send(json!({"client":theirs,"actions":[{"name":"olo.approval.input"}]})).unwrap();
+                    let (request, reply) = wire.recv().await.unwrap();
+                    assert_eq!(request["method"], "client.perform");
+                    let payload = &request["payload"];
+                    assert_eq!(payload["client_id"], "second");
+                    assert_eq!(payload["action"], "olo.approval.input");
+                    assert_eq!(payload["session_id"], "s");
+                    assert_eq!(payload["block_id"], "b");
+                    assert_eq!(payload["args"], json!({"question":format!("{question:016x}"), "pid":pid}));
+                    reply.send(json!({})).unwrap();
+                })
+                .await
+                .expect("Stop did not reach the other desktop");
+                HELP.lock().unwrap().remove(&key);
+                continue;
+            }
             let mut request = json!({
                 "call_id":case,"action":"olo.approval.input","session_id":"s","block_id":"b",
                 "requester":theirs, "args":{"question":format!("{question:016x}"),"pid":pid}
@@ -3868,6 +3942,45 @@ fn a_key_on_a_new_question_stops_approval_before_the_first_timer() {
         assert!(hub.help(&key).theirs.is_some());
         HELP.lock().unwrap().remove(&key);
     });
+}
+
+#[test]
+fn a_terminal_over_http_keeps_key_repeats_and_releases_on_the_original_connection() {
+    let hub = RexHub::test_offline(|_| {});
+    let (first, _first_wire) = hub.rt.block_on(hub.test_requests());
+    let (second, _second_wire) = hub.rt.block_on(hub.test_requests());
+    let key = BlockKey { host_key: "http".into(), session_id: "s".into(), block_id: "b".into() };
+    let mut host = HostRuntime::test_connected("http", HashMap::new());
+    host.endpoint_raw = "http://127.0.0.1:8123".into();
+    host.screens_conn_id = 0;
+    host.publish_control(&first, false);
+    let mut pane = BlockRuntime::new(80, 24, &TerminalTheme::default());
+    pane.input_ready = true;
+    pane.data_connected = true;
+    pane.terminal.vt_write(b"\x1b[>11u");
+    {
+        let mut state = hub.state.lock().unwrap();
+        state.hosts.insert(key.host_key.clone(), host);
+        state.blocks.insert(key.clone(), Arc::new(Mutex::new(pane)));
+    }
+    let mut writes = hub.test_terminal_writes(&key.host_key);
+    let press = || hub.send_rex_key(&key, crate::keymap::parse_send_key("ctrl+r").unwrap(), None);
+    let mut repeat = crate::keymap::parse_send_key("ctrl+r").unwrap();
+    repeat.action = "repeat".into();
+    let held = press().expect("the terminal requested release events");
+    held.repeat(&hub, repeat.clone());
+    held.finish(&hub);
+    let sent = writes();
+    assert_eq!(sent.iter().map(|op| op[2]["action"].as_str().unwrap()).collect::<Vec<_>>(), ["press", "repeat", "release"]);
+
+    // Keep the pane and queue. A new connection alone ends the press.
+    let held = press().unwrap();
+    hub.state.lock().unwrap().hosts.get_mut(&key.host_key).unwrap().publish_control(&second, false);
+    held.repeat(&hub, repeat);
+    held.finish(&hub);
+    let sent = writes();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0][2]["action"], "press");
 }
 
 #[test]

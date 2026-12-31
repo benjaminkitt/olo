@@ -1272,7 +1272,7 @@ impl BlockRuntime {
         let process = self.process.as_ref();
         let program = self.program_title();
         let home = process.and_then(|p| p.home.as_deref()).or(local_home);
-        pane_heading(&self.title, &self.label, program.as_deref(), &folder_said(&self.pwd, home))
+        pane_heading(&self.title, &self.label, program.as_deref(), &folder_said(self.folder_label(), home))
     }
 
     /// The screen changed: what an agent is doing there, guessed from
@@ -1627,12 +1627,36 @@ impl FocusTarget {
     }
 }
 
+// A terminal can be on HTTP without an SSH helper or Agent Screens.
+// Pin the control socket itself, even when the generation stays zero.
+struct PaneConnection {
+    generation: (u64, u64),
+    control: ControlClient,
+}
+
+impl PaneConnection {
+    fn capture(host: &HostRuntime) -> Option<Self> {
+        let control = host.control.as_ref()?;
+        if host.host_instance_id == 0 || host.conn_state != HostConnState::Connected || control.is_closed() {
+            return None;
+        }
+        Some(Self { generation: (host.host_instance_id, host.control_generation()), control: control.clone() })
+    }
+
+    fn current(&self, host: &HostRuntime) -> bool {
+        self.generation == (host.host_instance_id, host.control_generation())
+            && host.conn_state == HostConnState::Connected
+            && !self.control.is_closed()
+            && host.control.as_ref().is_some_and(|control| control.same_connection(&self.control))
+    }
+}
+
 // Only a program asking for kitty event reports needs the other
 // half of a press. An ID can outlive both the pane and its writer.
 pub(crate) struct KeyRelease {
     pub(crate) key: BlockKey,
     owner: u64,
-    source: client::Source,
+    connection: PaneConnection,
     queue: tokio::sync::mpsc::WeakUnboundedSender<HostInputOp>,
     event: RexKeyEvent,
 }
@@ -1643,8 +1667,10 @@ impl KeyRelease {
             && pane.input_ready
             && pane.data_connected
             && pane.terminal.kitty_keyboard_flags() & 2 != 0
-            && self.source.current(state)
-            && self.queue.upgrade().is_some_and(|old| state.hosts.get(&self.key.host_key).and_then(|h| h.input_tx.as_ref()).is_some_and(|tx| tx.same_channel(&old)))
+            && state
+                .hosts
+                .get(&self.key.host_key)
+                .is_some_and(|host| self.connection.current(host) && self.queue.upgrade().is_some_and(|old| host.input_tx.as_ref().is_some_and(|tx| tx.same_channel(&old))))
     }
 
     fn valid(&self, state: &HubState) -> bool {
@@ -2214,46 +2240,144 @@ pub(crate) fn tracker_authority(hosts: &HashMap<String, HostRuntime>, host: &Hos
     if reserved || shared { format!("{KEY_AUTHORITY}{}", host.key) } else { host.label.clone() }
 }
 
-/// How the host `host_key` is named in a reference ([`agent_reference`],
-/// [`screen_reference`]): as in a `rex://` file address, so one name
-/// serves both: `local` for this computer; a host's label where that
-/// names it alone, else `id:KEY` ([`tracker_authority`]). It is this
-/// desktop's name for the host: another computer may know it by another,
-/// or not at all. The desktop resolves the host before looking up the
-/// pane, so a block with the same ID elsewhere cannot receive a message.
+/// Screen links and program panel labels use the readable Tracker name.
+/// Pane references use the saved host key even when the label is unique.
 pub(crate) fn reference_authority_in(hosts: &HashMap<String, HostRuntime>, host_key: &str) -> Option<String> {
     let host = hosts.get(host_key)?;
     Some(if host.is_local { olo_kit_base::tracker::LOCAL_HOST.to_owned() } else { tracker_authority(hosts, host) })
 }
 
-/// A reference to the agent (or the command) in a pane, to paste into what
-/// is written to another agent ("tell REF about …": Ben, 2026-11-29, "a
-/// reference to the agent or agent screen that any other rex agent will
-/// understand and know which agent i'm referencing"). One word, no spaces:
-///
-/// `rex-agent://HOST/block:ID?name=NAME`
-///
-/// - `HOST` as in a `rex://HOST/PATH` file address
-///   ([`RexHub::reference_authority`]): `local` is the person's own
-///   computer.
-/// - `block:ID` is the pane's own id in Rex, the handle every Rex agent
-///   has for a pane already (`REX_BLOCK` is its own): `rex capture -b
-///   block:ID` finds and reads it. It identifies; writing to the agent in
-///   it is the agents service's to do, where the asker may (its own
-///   child, its parent), never keys typed into another agent's pane.
-/// - `name` is what the row was called when it was copied, for the
-///   person's eye alone: a tab's title changes with its agent's task, and
-///   the pane's id, never reused, is what says which pane is meant.
-///
-/// A scheme of its own, so it is never taken for a file's address (a host
-/// can be labelled "agent"). The `olo-rex-bridge` skill tells agents how
-/// to read one.
-pub(crate) fn agent_reference(authority: &str, block_id: &str, name: &str) -> String {
-    let block = if block_id.starts_with("block:") { block_id.to_owned() } else { format!("block:{block_id}") };
-    format!("rex-agent://{}/{}?name={}", reference_host(authority), reference_part(&block), reference_part(name.trim()))
+fn bare_block(id: &str) -> &str {
+    id.strip_prefix("block:").unwrap_or(id)
 }
 
-/// A reference to an agent screen, as [`agent_reference`] is to an agent:
+impl HostRuntime {
+    /// Saved host keys belong to this desktop. Server host IDs describe
+    /// where a block runs and can differ even within one session.
+    fn pane_authority(&self) -> String {
+        if self.is_local { olo_kit_base::tracker::LOCAL_HOST.to_owned() } else { format!("{KEY_AUTHORITY}{}", self.key) }
+    }
+
+    /// Copy Reference, `olo agent targets` and replies use the same wire
+    /// format. Only the host and full block ID select the destination.
+    fn agent_reference(&self, block: &str, name: &str) -> Option<String> {
+        use olo_rex_link::agents::AgentReference;
+        let host = self.pane_authority();
+        if host == KEY_AUTHORITY || host.contains(char::is_control) || block.trim() != block {
+            return None;
+        }
+        let mut address = AgentReference::parse(&format!("block:{}", bare_block(block)))?;
+        address.host = Some(host);
+        address.name = Some(name.trim().replace(char::is_control, " "));
+        Some(address.to_string())
+    }
+
+    /// A pane URI has no session or tab field. Count all matches, even
+    /// unavailable panes and other kinds of blocks, before choosing one.
+    fn reference_block(&self, block: &str) -> Option<(&str, &str, &BlockInfo)> {
+        let id = bare_block(block);
+        let mut found = None;
+        for (sid, session) in &self.sessions {
+            for window in &session.windows {
+                for info in window.all_blocks().filter(|b| bare_block(&b.block_id) == id) {
+                    if found.is_some() || sid != &session.session_id || !files::terminal(info) || !files::ready(info) {
+                        return None;
+                    }
+                    found = Some((sid.as_str(), window.window_id.as_str(), info));
+                }
+            }
+        }
+        found
+    }
+}
+
+/// A choice stays bound to the connection and pane that supplied its
+/// title. An inactive session can have a view before its stream opens.
+#[derive(Clone)]
+pub(crate) struct PaneReference(Arc<ReferenceChoice>);
+
+struct ReferenceChoice {
+    key: BlockKey,
+    window: String,
+    name: String,
+    connection: PaneConnection,
+    runtime: Option<std::sync::Weak<Mutex<BlockRuntime>>>,
+    host_id: String,
+    host: Option<String>,
+}
+
+impl std::fmt::Debug for PaneReference {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("PaneReference").field(&self.0.key).finish()
+    }
+}
+
+impl HubState {
+    /// Older references can name a host by label. Count disconnected
+    /// hosts too, so losing a connection never gives its name to another.
+    fn pane_host(&self, authority: &str) -> Result<&HostRuntime, &'static str> {
+        let mut found = self.hosts.values().filter(|h| {
+            if authority == olo_kit_base::tracker::LOCAL_HOST {
+                h.is_local
+            } else if let Some(id) = authority.strip_prefix(KEY_AUTHORITY) {
+                !h.is_local && h.key == id
+            } else {
+                !h.is_local && h.label == authority && !authority.eq_ignore_ascii_case(olo_kit_base::tracker::LOCAL_HOST)
+            }
+        });
+        let host = found.next().ok_or("unknown Rex host")?;
+        if found.next().is_some() {
+            return Err("more than one Rex host has that name. Copy the pane’s reference again in Olo Rex Client.");
+        }
+        Ok(host)
+    }
+
+    pub(crate) fn pane_reference(&self, key: &BlockKey, name: &str) -> Option<PaneReference> {
+        let host = self.hosts.get(&key.host_key).filter(|h| h.key == key.host_key)?;
+        let connection = PaneConnection::capture(host)?;
+        let session = host.sessions.get(&key.session_id)?;
+        let (window, _, info) = session.find_block(&key.block_id)?;
+        if session.session_id != key.session_id || bare_block(&key.block_id).is_empty() || !files::terminal(info) || !files::ready(info) {
+            return None;
+        }
+        Some(PaneReference(Arc::new(ReferenceChoice {
+            key: key.clone(),
+            window: window.window_id.clone(),
+            name: name.to_owned(),
+            connection,
+            runtime: self.blocks.get(key).map(Arc::downgrade),
+            host_id: info.host_id.clone(),
+            host: info.host.clone(),
+        })))
+    }
+
+    /// Only the chosen item needs a host-wide check. Rendering a header
+    /// never scans other sessions or asks the server for a process list.
+    pub(crate) fn resolve_reference(&self, chosen: &PaneReference) -> Option<String> {
+        let choice = &chosen.0;
+        let key = &choice.key;
+        let host = self.hosts.get(&key.host_key)?;
+        if !choice.connection.current(host) || self.pane_host(&host.pane_authority()).ok()?.key != key.host_key {
+            return None;
+        }
+        let (session, window, info) = host.reference_block(&key.block_id)?;
+        if session != key.session_id || window != choice.window || info.block_id != key.block_id || info.host_id != choice.host_id || info.host != choice.host {
+            return None;
+        }
+        let runtime = self.blocks.get(key);
+        if let Some(original) = &choice.runtime
+            && !original.ptr_eq(&Arc::downgrade(runtime?))
+        {
+            return None;
+        }
+        if runtime.is_some_and(|block| block.lock().unwrap_or_else(|e| e.into_inner()).has_ended()) {
+            return None;
+        }
+        host.agent_reference(&key.block_id, &choice.name)
+    }
+}
+
+/// A reference to an agent screen, separate from [`HostRuntime::agent_reference`].
 ///
 /// `rex-screen://HOST/NAME?title=TITLE`
 ///
@@ -2323,6 +2447,12 @@ fn push_unique_cwd(out: &mut Vec<String>, dir: &str) {
     if is_usable_cwd(dir) && !out.iter().any(|existing| existing == dir) {
         out.push(dir.to_owned());
     }
+}
+
+/// A foreground program can lose its folder while the parent shell still
+/// has a usable one. Check each folder before choosing the next source.
+pub(crate) fn process_cwd(process: &TerminalProcessSnapshot) -> Option<&str> {
+    process.foreground.iter().chain(&process.child).filter_map(|p| p.cwd.as_deref()).find(|dir| dir.starts_with('/') && is_usable_cwd(dir) && !dir.contains('\0'))
 }
 
 /// Ordered deduplicated CWD candidates from a `TerminalProcessSnapshot`:
@@ -2642,9 +2772,9 @@ pub fn session_tab_names(st: &HubState, host_key: &str, sess: &olo_rex_client::S
                         name.to_owned()
                     } else {
                         let source = if generated && !g.pwd.is_empty() { "" } else { &g.title };
-                        tab_title(source, &g.label, program.as_deref(), &g.pwd, home)
+                        tab_title(source, &g.label, program.as_deref(), g.folder_label(), home)
                     };
-                    pwd = g.pwd.clone();
+                    pwd = g.folder_label().to_owned();
                     break;
                 }
             }
@@ -3018,6 +3148,58 @@ pub enum ForwardState {
     Active,
     Waiting,
     Failed(String),
+}
+
+/// A session in the sidebar may belong to a host other than the one in
+/// front. A reconnect can reuse both names and IDs.
+#[derive(Clone)]
+pub(crate) struct SessionRow {
+    pub(crate) host: String,
+    pub(crate) session: String,
+    instance: u64,
+    control: Option<ControlClient>,
+}
+
+impl SessionRow {
+    pub(crate) fn capture(state: &HubState, host: &str, instance: u64, session: &str) -> Option<Self> {
+        let row = Self { host: host.into(), session: session.into(), instance, control: state.hosts.get(host)?.control.clone() };
+        row.current(state)?;
+        Some(row)
+    }
+
+    pub(crate) fn current<'a>(&self, state: &'a HubState) -> Option<&'a HostRuntime> {
+        state.hosts.get(&self.host).filter(|host| {
+            host.host_instance_id == self.instance
+                && host.session_summaries.iter().any(|s| s.session_id == self.session)
+                && match (&self.control, &host.control) {
+                    (Some(before), Some(now)) => host.conn_state == HostConnState::Connected && !before.is_closed() && before.same_connection(now),
+                    (None, None) => true,
+                    _ => false,
+                }
+        })
+    }
+
+    pub(crate) fn can_load(&self) -> bool {
+        self.control.is_some()
+    }
+
+    /// Read one view through the connection that supplied the row. If the
+    /// normal session subscription has caught up, keep its view. No select,
+    /// focus or window command is sent.
+    pub(crate) async fn load(&self, hub: &RexHub) {
+        let Some(ctrl) = &self.control else { return };
+        let Ok(Ok(view)) = tokio::time::timeout(Duration::from_secs(5), ctrl.session_view(&self.session)).await else { return };
+        if view.payload.session_id != self.session {
+            return;
+        }
+        let endpoint = {
+            let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+            self.current(&state).filter(|h| !h.sessions.contains_key(&self.session)).and_then(HostRuntime::stream_endpoint)
+        };
+        if let Some(endpoint) = endpoint {
+            hub.inner.ingest_session(&self.host, ctrl, &endpoint, view.payload, view.seq, &[]).await;
+        }
+    }
 }
 
 /// Authoritative membership and the views attached on this connection. Some servers
@@ -4190,7 +4372,7 @@ impl HubState {
                     let how = std::env::var("OLO_REX_DEMO_POOL").unwrap_or_default();
                     let installed = there && how != "none";
                     let running = installed && how != "stopped";
-                    Some(Ok(crate::pool::PoolStands { installed, running, current: !behind, speaks: true, accounts: running.then_some(3), off: how == "off" }))
+                    Some(Ok(crate::pool::PoolStands { installed, running, current: !behind, speaks: true, accounts: running.then_some(3), off: how == "off", update_available: None }))
                 },
                 backup: {
                     use olo_diskbackup::host::{ProbeStatus, VERSION};
@@ -4401,6 +4583,13 @@ pub struct RexHub {
     pub(crate) rt: HubRuntime,
     notify: Arc<dyn Fn(HubNotice) + Send + Sync>,
     inner: Arc<RexHubInner>,
+}
+
+/// The exact countdown stopped by this desktop.
+struct StoppedQuestion<'a> {
+    block: &'a Arc<Mutex<BlockRuntime>>,
+    key: u64,
+    pid: u32,
 }
 
 struct RexHubInner {
@@ -7624,7 +7813,7 @@ impl RexHub {
                     .get(&bk)
                     .map(|br| {
                         let g = br.lock().unwrap_or_else(|e| e.into_inner());
-                        block_cwd_candidates(&g.pwd, g.process.as_ref())
+                        block_cwd_candidates(g.cached_cwd(), g.process.as_ref())
                     })
                     .unwrap_or_default()
             } else {
@@ -8437,11 +8626,17 @@ impl RexHub {
     pub fn stop_auto_approve(&self, key: &BlockKey) {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(br) = state.blocks.get(key).cloned() else { return };
-        if let Some(theirs) = br.lock().unwrap_or_else(|e| e.into_inner()).watch.stop() {
-            leave_question(key, theirs);
-        }
+        let stopped = {
+            let mut pane = br.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(question) = pane.watch.stop() else { return };
+            leave_question(key, question);
+            pane.agent_pid().map(|pid| StoppedQuestion { block: &br, key: question, pid })
+        };
         drop(state);
         let _in = self.rt.enter();
+        if stopped.is_some() {
+            self.inner.tell_peers(key, stopped);
+        }
         self.inner.agent_schedule(key, &br, &help_of(key));
         (self.notify)(HubNotice::StateChanged);
     }
@@ -8462,7 +8657,6 @@ impl RexHub {
     pub(crate) fn typed(&self, key: &BlockKey) {
         let _in = self.rt.enter();
         self.inner.agent_typed(key);
-        self.inner.tell_input(key);
     }
 
     fn queue_input(&self, key: &BlockKey, tx: tokio::sync::mpsc::UnboundedSender<HostInputOp>, op: HostInputOp, typed: bool) -> bool {
@@ -8542,13 +8736,13 @@ impl RexHub {
         let sent = self.queue_typed(key, &tx, |state, pane| {
             if event.action == "press"
                 && pane.terminal.kitty_keyboard_flags() & 2 != 0
-                && let Some(source) = client::Source::capture(state, &key.host_key)
+                && let Some(connection) = state.hosts.get(&key.host_key).and_then(PaneConnection::capture)
             {
                 let mut up = event.clone();
                 up.action = "release".into();
                 up.text.clear();
                 up.consumed_mods.clear();
-                release = Some(KeyRelease { key: key.clone(), owner: pane.frame.owner, source, queue: tx.downgrade(), event: up });
+                release = Some(KeyRelease { key: key.clone(), owner: pane.frame.owner, connection, queue: tx.downgrade(), event: up });
             }
             Some(HostInputOp::Key { session_id: key.session_id.clone(), block_id: key.block_id.clone(), event, seq })
         });
@@ -8700,7 +8894,7 @@ impl RexHub {
                 }
                 if live.is_empty() {
                     let b = now.lock().unwrap_or_else(|e| e.into_inner());
-                    live = block_cwd_candidates(&b.pwd, b.process.as_ref());
+                    live = block_cwd_candidates(b.cached_cwd(), b.process.as_ref());
                 }
             }
             let started_in = st.subagents.by_block_any(&bk.host_key, Some(&bk.session_id), &bk.block_id).and_then(|e| e.cwd.as_deref());
@@ -8709,8 +8903,15 @@ impl RexHub {
         }
     }
 
-    /// How a host is named in a reference to one of its agents or screens
-    /// ([`reference_authority_in`]). None for a host Rex no longer has.
+    pub(crate) fn pane_reference(&self, key: &BlockKey, name: &str) -> Option<PaneReference> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).pane_reference(key, name)
+    }
+
+    pub(crate) fn resolve_reference(&self, chosen: &PaneReference) -> Option<String> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).resolve_reference(chosen)
+    }
+
+    /// The host name in a screen reference. A removed host has no name.
     pub(crate) fn reference_authority(&self, host_key: &str) -> Option<String> {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         reference_authority_in(&st.hosts, host_key)
@@ -8776,74 +8977,6 @@ impl RexHub {
         {
             feedback.problem("Couldn’t reload the server configuration.", "The Rex server is disconnected.");
         }
-    }
-
-    /// Resolve a path typed or clicked in a terminal pane against its `pwd`.
-    /// Keeps absolute paths and `~` / `~/…` intact, and joins relative paths
-    /// against `pwd` when available.
-    pub fn resolve_pane_path(path: &str, pwd: &str) -> String {
-        let p = path.trim();
-        if p.starts_with('/') || p == "~" || p.starts_with("~/") || p.starts_with(olo_kit_base::tracker::REX_SCHEME) || pwd.trim().is_empty() {
-            return p.to_owned();
-        }
-        let base = pwd.trim().trim_end_matches('/');
-        let rel = p.trim_start_matches("./");
-        if base.is_empty() { format!("/{rel}") } else { format!("{base}/{rel}") }
-    }
-
-    /// Reveal any file or open any folder in Olo Tracker — locally or on a
-    /// remote Rex host (`rex://HOST/PATH`) — from a terminal pane (Cmd+click).
-    /// Works for any remote path the user has permissions to access (e.g.
-    /// `/var/tmp/…`, `/etc/…`, `~/…`), never invoking Quick Look directly.
-    pub fn reveal_path_in_tracker(&self, key: &BlockKey, path: String, feedback: Feedback) {
-        if self.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(&key.host_key).is_none_or(|h| !files::on_server(h, key)) {
-            feedback.problem("Couldn’t open in Tracker.", "Tracker can’t reach this pane’s host. Use Quick Look to copy the file here.");
-            return;
-        }
-        if path.starts_with(olo_kit_base::tracker::REX_SCHEME) {
-            let uri = path;
-            self.rt.spawn_blocking(move || {
-                if let Err(e) = olo_kit_base::tracker::open_uri(&uri) {
-                    feedback.problem("Couldn’t open in Tracker.", e);
-                }
-            });
-            return;
-        }
-        let (is_local, pwd) = {
-            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let pwd = st.blocks.get(key).map(|b| b.lock().unwrap_or_else(|e| e.into_inner()).pwd.clone()).unwrap_or_default();
-            let is_local = st.hosts.get(&key.host_key).is_some_and(|h| h.is_local);
-            (is_local, pwd)
-        };
-        let resolved = Self::resolve_pane_path(&path, &pwd);
-        let target = if is_local {
-            let expanded = if resolved == "~" {
-                local_home().unwrap_or_else(|| "/".into())
-            } else if let Some(rest) = resolved.strip_prefix("~/") {
-                match local_home() {
-                    Some(h) => format!("{}/{rest}", h.trim_end_matches('/')),
-                    None => resolved,
-                }
-            } else {
-                resolved
-            };
-            expanded
-        } else {
-            let reason = {
-                let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                (!crate::files_sock::tracker_reaches(&st, &key.host_key)).then(|| tracker_unreachable_reason(&st, &key.host_key))
-            };
-            if let Some(why) = reason {
-                feedback.problem("Couldn’t open in Tracker.", why);
-                return;
-            }
-            olo_kit_base::tracker::RexPath::new(format!("{KEY_AUTHORITY}{}", key.host_key), &resolved).to_uri()
-        };
-        self.rt.spawn_blocking(move || {
-            if let Err(e) = olo_kit_base::tracker::open_uri(&target) {
-                feedback.problem("Couldn’t open in Tracker.", e);
-            }
-        });
     }
 
     /// Keep the source connection until Tracker has listed the folder.
@@ -11376,7 +11509,9 @@ impl RexHubInner {
     /// quiet begins again.
     fn agent_typed(self: &Arc<Self>, bk: &BlockKey) {
         // A file transfer can insert paths through its own control link.
-        self.accept_input(bk, |_, _| true);
+        if self.accept_input(bk, |_, _| true) {
+            self.tell_input(bk);
+        }
     }
 
     // Queue the key while holding the same pane lock as the final
@@ -13525,10 +13660,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         // `known_cwds` only when live lookup returns empty or times out.
         let cwd_candidates = resolve_new_window_cwd_candidates(explicit_cwd, known_cwds, CREATE_WINDOW_CWD_TIMEOUT, || async {
             let Some(bid) = active_block_id.as_deref() else { return Vec::new() };
-            match ctrl.terminal_process(session_id, bid).await {
-                Ok(proc_res) => cwds_from_process(Some(&proc_res.payload)),
-                Err(_) => Vec::new(),
-            }
+            self.creation_folders(host_key, ctrl, session_id, bid).await
         })
         .await;
 

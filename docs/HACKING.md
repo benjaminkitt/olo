@@ -3455,6 +3455,14 @@ anchor, corner, on_choose)` (`MenuField`'s is one). `on_choose` gets the
 chosen item's command: an app's own context menus use its menu bar's
 command names and send them where the bar's go.
 
+If a command needs a list from a worker, open the menu with a disabled
+item and put the progress text in its detail. Keep the popup's own
+window handle. Call `MenuPopup::complete_item` through that handle to
+replace the disabled command with an action or a submenu. Keep the new
+row within the width of the old one. The kit keeps the keyboard
+selection, and a reply to a closed popup cannot open another one.
+Cancel the work when the popup closes.
+
 A long menu scrolls within a fixed height. The kit budgets 24 pt at
 each edge of the display, one arrow and as many rows as fit.
 `olo_kit::display_height` uses the window's display, the shortest known
@@ -7899,7 +7907,7 @@ it.
   the current state as its accessible value. Tab reaches the button and
   Space presses it. The caller handles confirmation and owns the lock.
   (It was 22 by 20 points, which matched neither kind of button.)
-- `widgets::GlyphButton::new(name, Glyph::Plus | Close | Minimize |
+- `widgets::GlyphButton::new(name, Glyph::Plus | Close | Minimize | Copy |
   SplitRight | SplitDown)` (`.id`, `.enabled`, `.on_click`): a small button that is
   only its mark, 18 points square (`GLYPH_BUTTON`), for an action set
   right against what it acts on in a dense row (a pane's head: split
@@ -7924,7 +7932,8 @@ it.
   `plus_mark(g, center, across, thick, color)`, `minimize_mark(g,
   center, across, color)` (one line along the foot of that square, a
   split mark's line thick: put out of the way, kept), `close_mark(g, center,
-  across, color)`, `split_mark(g, center, down, color)` (a pane and
+  across, color)`, `copy_mark(g, center, color)` (two overlapping sheets),
+  `split_mark(g, center, down, color)` (a pane and
   the line a split would draw, its halves equal; every edge counted in
   device pixels from its corner and no part drawn twice, so a
   see-through color is even), and `dot(g, center,
@@ -47881,11 +47890,16 @@ the program 1.5 s to redraw (`agent::SETTLE`). Pointer motion and
 wheel reports to a program that tracks the mouse are passive. Rex
 still checks the choice after the program redraws.
 
-When both desktops allow “Control Rex windows and panes” for this
-host, `olo.approval.input` lets one stop the other's countdown on
-the same pane. Both verify the Unix account and session membership.
-The receiver checks its child policy. The notice carries only the
-question key and process ID. A key sent by an older client or a brief
+The kit's countdown box (`widgets::countdown_box_about`) blocks
+pointer events to the terminal beneath it. Clicking Stop sends no
+mouse press to the program. When both desktops allow “Control Rex
+windows and panes” for this host, Stop and deliberate terminal input
+use `olo.approval.input` to pause the same question in the same pane
+on the other desktop. Both verify the Unix account and session
+membership. The receiver checks its child policy. The notice carries
+only the question key and process ID.
+
+A key sent by an older client or a brief
 command may have no visible effect. Rex API revision 31 gives other
 clients no reliable way to distinguish that case from a read.
 
@@ -49210,12 +49224,13 @@ to set them up").
   like a key or a token, nor what this computer's Token Manager put
   there, nor its hooks (each runs a program of this computer's: Olo
   Terminal's own were copied and named a program the host hasn't, Ben,
-  2026-11-23, "maybe we should skip hooks"); in Codex's, not the
-  folders trusted here, the pool's old provider, nor the MCP servers
-  that are this computer's (`olo-terminal`'s, one at a loopback
-  address). Hooks a copy of before put on the host are taken off
-  there (`File::taken_back`: this computer's, compared as they were
-  carried), the host's own kept. A path under this computer's home in a settings file is
+  2026-11-23, "maybe we should skip hooks"). For Codex this includes
+  hooks in `config.toml`. Rex also skips the folders trusted here,
+  the old Token Manager provider and this computer's MCP servers
+  (`olo-terminal` and servers at a loopback address). For Claude Code,
+  `File::taken_back` removes exact copies of hooks that earlier
+  versions carried and keeps the host's own hooks.
+  A path under this computer's home in a settings file is
   written as the host's home (`for_host`). The host is asked what it
   has (`carry::look`: a SHA-256 of each, by a script given on a
   shell's input, a line a file; `Stands::read`), the row says how many
@@ -50766,10 +50781,11 @@ which is what the marks, the names and a count need with room (it was
 192), and can't be dragged under the kit's side width, 204, where both
 names and a two-figure count are still whole (it was 160, where
 "Activity" was cut once an agent waited); narrower than 224 the marks
-give way. The + beside a host and split
-right, split down and close in a pane's head are `GlyphButton`s (the
-kit, above): quiet marks, the same on every pane with the room, the
-keyboard in it or not. A session's and a pane's icon is drawn at the
+give way. The + beside a host and the pane header's Copy Reference,
+Split Right, Split Down and Close Pane buttons use the kit's
+`GlyphButton`. A narrow header drops the copy button first. Right-click
+the title or empty space in the header to copy the pane's reference
+without moving keyboard focus. A session's and a pane's icon is drawn at the
 16 points it is made for (it was that one made 12: nothing is
 resampled), the pane's over the first column of its text, as
 Terminal's. What an agent is doing there is the kit's mark on the
@@ -50839,29 +50855,33 @@ down after two up sent nothing). Tried headless with a program that
 writes down what it's sent (a click, a drag, a notch each way, the
 right button), as vim and as a pager.
 
-**A row's menu in Activity: Copy Reference and Archive Screen** (Ben,
-2026-11-29). Every row (a tab's own agent, a child, a command, a screen)
-has **Copy Reference**, with what looks at the row: one word on the
-clipboard that says which agent or screen is meant, to paste into what is
-written to another agent ("tell REF about …"). `hub::agent_reference`:
-`rex-agent://HOST/block:ID?name=NAME`: the pane's own id, never reused,
-which every agent knows the kind of as its own `REX_BLOCK` and `rex
-capture -b` finds on the computer the pane is on; the host as this
-desktop names it, as a `rex://` file address does
-(`hub::reference_authority_in`: `local`, a label, or `id:KEY`, its colon
-encoded); the row's name, percent-encoded, for the person's eye alone (a
-tab's title changes with its agent's task). `hub::screen_reference`:
-`rex-screen://HOST/NAME?title=TITLE`: the screen that has that name
-there now. Schemes of their own, never read as a file's address. A
-reference grants no permissions. `olo agent targets` lists the agents
-known to the connected desktop. `olo agent tell` checks a copied
-reference with that desktop before asking the receiving host to
-deliver the message. For a screen, use `olo screen --on` and check
-the title and contents before acting. See the
-[bridge guide](../apps/rex/src/bridge_skill.md).
+**Copy Reference** identifies one terminal pane. The header button
+and its menu use that pane. A tab’s menu lists its terminal panes in
+visual order, including panes hidden by zoom. Sessions groups panes by
+tab and loads missing session details without changing focus. Activity
+copies an individual agent’s reference directly. A row with several
+panes offers a choice. Recheck the connection and block when the user
+chooses. If either changed or the block is ambiguous, report the error
+and leave the clipboard alone.
 
-**Show Screen** passes `watch KEY:NAME` to Agent Screens so older
-viewers still accept it. Rex sets `OLO_REX_WATCH_KEY` for that launch.
+`HostRuntime::agent_reference` builds `rex-agent://HOST/block:ID?name=NAME`
+for the clipboard, `olo agent targets` and reply addresses. Use the full
+block ID and the desktop’s saved host key (`id%3AKEY`) or `local` for the
+desktop itself. The key belongs to this desktop’s host list. Keep the
+server’s `host_id` separate from this key. The encoded name is for display only.
+A new pane needs its own reference even if the title stays the same.
+A shell or command can have a reference. Only a coding agent can receive
+a message through `olo agent tell`.
+
+**Copy Reference** on an Agent Screen still uses `hub::screen_reference`
+to produce `rex-screen://HOST/NAME?title=TITLE`. Both screen references
+and `rex://` file links keep their existing host names. A reference
+grants no permissions. See the [bridge guide](../apps/rex/src/bridge_skill.md).
+
+**Show Screen** opens Live in Rex. **Open in Agent Screens** launches
+the separate viewer with `watch NAME` for a local screen or
+`watch KEY:NAME` for a host screen. Older viewers understand both
+forms. For a host screen Rex also sets `OLO_REX_WATCH_KEY`.
 The viewer keeps the key when forwarding the request or restoring a
 pending launch. If the host disappears, a matching label cannot take
 its place. This check needs both apps updated. A user typing
@@ -51225,6 +51245,18 @@ agents through the night, could not move to it.
   service over a socket of the account's. **The app** follows each
   connected host's service and shows what it says. No path from a
   command on a host to its answer goes through a desktop.
+- *When Rex loses both tab replies.* On API 26 the agents service
+  attaches to the session before opening the first child. Subscribing
+  to all sessions alone omits the creating client's ID. The service
+  repeats a slow `session.new_window` once with the same key. If both
+  replies time out, it can still identify a single start. Rex must
+  report this client as the new block's first owner, announce the new
+  window and advance the session by one revision. One bounded
+  `session.view` must confirm that revision, window, sole pane and
+  owner. Another pending start in the session makes the events
+  ambiguous. After an unanswered or abandoned start the service needs
+  direct replies in that session until it reconnects. It never uses a
+  tab label to recover a child.
 - *One reading of a screen: the server's.* What a child shows is asked of
   the Rex server (`com.superlogical.terminal.format`, `Rex::screen`):
   the same engine's reading the desktop draws, read by
@@ -51733,13 +51765,13 @@ agents through the night, could not move to it.
     views and process reports without opening terminals or reading
     their contents. Each listed agent has a name and a `reference`.
     Names can repeat. Use the whole reference.
-  - `olo agent tell 'REFERENCE' 'TEXT'` accepts Activity’s Copy
-    Reference address (`rex-agent://HOST/block:ID?name=NAME`).
+  - `olo agent tell 'REFERENCE' 'TEXT'` accepts a copied pane
+    reference (`rex-agent://HOST/block:ID?name=NAME`).
     `--file PATH` reads up to 128 KiB on the sending host. A bare
     `block:ID` stays on this Rex server and works across its sessions
     without a desktop. A qualified address needs the desktop to
-    verify its host. Remote references in the list and in replies use
-    `id%3AKEY`. The desktop can also resolve a unique host label.
+    verify its host. For older references, the label must identify
+    exactly one saved host, including disconnected hosts.
     If several Olo desktops are attached, set `REX_CLIENT` to the
     client ID from `rex client ls --json`.
     A bare block ID must identify one pane across this server's
@@ -52124,7 +52156,7 @@ agents through the night, could not move to it.
   moment later, so a second hand-over would have run it twice.
 - *Why a turn failed, and all that failed told at once*
   (`state::error_cause`, `olo_agent_screen::error_line`;
-  `client::send_to_all_errored`; the ShiftUp lead's item 49,
+  `Service::send_to_all_errored`; the ShiftUp lead's item 49,
   2026-11-27: "After the token pool's outage … every Claude child's
   turn ended as `error` with its last working sentence as the error's
   text. Two things would have helped the lead tell it from an agent's
@@ -52149,7 +52181,13 @@ agents through the night, could not move to it.
   the asking tab's own** (its direct ones and those minded for it;
   not a child's children) that stands at an error, each checked again
   just before it is told, each as `send` would, and says which, what
-  each had failed with and whether each took it. From a tab's own
+  each had failed with and whether each took it. The service checks
+  for an empty prompt before pasting and for edits before Return.
+  It saves a key for each failed turn it retries, so restarting the
+  service cannot repeat a confirmed retry. A refusal from Rex leaves
+  the failure available. A lost reply can mean the paste arrived, so
+  the service keeps the key until it sees new work or a different
+  failure. From a tab's own
   pane only, and only a message (`--enter`, `--paste`, `--json`; no
   file is opened for it). **The pane must be one the service knows**
   (`list`'s `parent_certain`): for a pane closed since, in a session
@@ -52418,12 +52456,15 @@ agents through the night, could not move to it.
     (`state::Written`), saying its turn is over and longer than when the
     message was sent (or, for a child started with a prompt, whose file
     wasn't there then: written since, with a message of the agent's in
-    it), makes the rest that turn's end. A
-    child started with **nothing to do** is at rest once it is at its
-    own prompt (`at prompt`), told at once (it is up: who waits to send
-    to it waits on that); what stands in its tab before its own screen
-    is drawn is not that, for fifteen seconds. A message sent into a
-    turn already going is that turn's.
+    it), makes the rest that turn's end. A child started with **nothing
+    to do** reports `idle` at its first prompt. Until Rex sees that
+    prompt or a turn, the shell's login messages still mean `starting`,
+    even on a busy host. The same reading feeds status, watch and
+    desktop followers. A message sent during a turn belongs to that turn.
+  - Claude Code can report `done` before it finishes writing its
+    answer. If the current turn still has a tool call in progress,
+    Rex waits for the final record. A change to the transcript wakes
+    the watcher even when the terminal stays still.
   - *Tried*: `agents.rs` (stand-ins): the tab's shell on the screen is
     not told; the agent at its prompt is, at once; the rest after a
     send isn't; the turn's end is, with the send's cursor; a question

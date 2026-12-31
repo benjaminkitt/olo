@@ -667,6 +667,52 @@ fn second_tab(desk: &Desk, data: &[u8]) -> (BlockKey, BlockKey) {
 }
 
 #[test]
+fn a_narrow_workspace_paints_the_active_title_and_reaches_hidden_tabs() {
+    let Some(desk) = Desk::open_sized("terminal_controls::a_narrow_workspace_paints_the_active_title_and_reaches_hidden_tabs", 407., 740.) else { return };
+    select_copy_test_pane(&desk);
+    let (first, last) = second_tab(&desk, b"logs");
+    {
+        let mut state = desk.hub.state.lock().unwrap();
+        let session = state.hosts.get_mut(&first.host_key).unwrap().sessions.get_mut(&first.session_id).unwrap();
+        session.windows[0].label = "Docs".into();
+        session.windows[1].label = "Logs".into();
+        for title in ["Run", "Edit", "Build"] {
+            let mut tab = session.windows[0].clone();
+            tab.window_id = title.into();
+            tab.label = title.into();
+            tab.focused_block_id = Some(title.into());
+            tab.layers[0].blocks[0].block_id = title.into();
+            session.windows.insert(1, tab);
+        }
+    }
+    desk.window.update(|v, cx| {
+        v.side_pane.set_collapsed(true);
+        v.message(WinMsg::Redraw, cx);
+    });
+    // A blank tab still has its name in the agent tree.
+    let painted = |cx: &mut WindowCx| {
+        let tab = cx.agent_nodes().into_iter().find(|n| n.role == "Tab" && n.selected == Some(true)).unwrap();
+        olo_kit::review::drawn_text(cx).into_iter().find(|t| tab.bounds.contains(&point(px(t.left), px(t.middle)))).map(|t| t.label)
+    };
+    assert_eq!(drawn(&desk.window, painted).as_deref(), Some("Docs"));
+    desk.click(olo_kit::words::tr("All Tabs"));
+    drawn(&desk.window, |cx| {
+        let menu = menu::shown(cx).unwrap();
+        let logs = menu
+            .items
+            .iter()
+            .find_map(|item| match item {
+                menu::MenuItem::Action(a) if a.label == "Logs" => Some(a),
+                _ => None,
+            })
+            .unwrap();
+        assert!(menu::choose_shown(cx, &logs.command));
+    });
+    assert_eq!(drawn(&desk.window, painted).as_deref(), Some("Logs"));
+    assert_eq!(drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.focused_block_key()).unwrap()), Some(last));
+}
+
+#[test]
 fn a_hidden_terminal_keeps_its_replica_until_the_tab_draws_again() {
     let Some((desk, block)) = shell("a_hidden_terminal_keeps_its_replica_until_the_tab_draws_again") else { return };
     let (original, other) = second_tab(&desk, b"visible");
@@ -1063,6 +1109,77 @@ fn input_split(desk: &Desk) -> (BlockKey, BlockKey) {
 }
 
 #[test]
+fn pane_headers_copy_the_clicked_shell_without_taking_focus() {
+    let Some((desk, _)) = shell("pane_headers_copy_the_clicked_shell_without_taking_focus") else { return };
+    let (first, second) = input_split(&desk);
+    drawn(&desk.window, |cx| cx.headless_active(true));
+    let mut writes = desk.hub.test_terminal_writes(&first.host_key);
+    {
+        let mut state = desk.hub.state.lock().unwrap();
+        state.hosts.get_mut(&second.host_key).unwrap().label = "Long host name ".repeat(50);
+        for key in [&first, &second] {
+            state.blocks[key].lock().unwrap().title = "a & b".into();
+        }
+    }
+    let verify = || {
+        assert_eq!(clipboard_text(), "rex-agent://id%3Awork/block:second?name=a%20%26%20b");
+        assert_eq!(drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.focused_block_key().unwrap()).unwrap()), first);
+    };
+    let key = second.clone();
+    let header = move |cx: &mut WindowCx| {
+        let pane = cx.window_state::<PaneVisuals>().0[&key].bounds.get();
+        let nodes = cx.agent_nodes();
+        let find = |role: &str, label: &str| {
+            nodes.iter().find(|n| n.role == role && n.name.as_ref().is_some_and(|s| s.as_str() == label) && n.bounds.center().x > pane.left() && n.bounds.center().x < pane.right()).map(|n| n.bounds)
+        };
+        let title = find("Label", "a & b").unwrap();
+        let copy = find("Button", olo_kit::words::tr("Copy Reference"));
+        (title, copy, point(pane.right() - px(m::TIGHT), title.center().y))
+    };
+
+    // The button sits over the terminal when the header follows the pointer.
+    edit(&desk, "client.setting.interface.panes.headers", json!({"value":"on_hover"}));
+    redraw(&desk);
+    let key = second.clone();
+    let at = drawn(&desk.window, move |cx| cx.window_state::<PaneVisuals>().0[&key].bounds.get().center());
+    drawn(&desk.window, move |cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
+    let (_, copy, _) = drawn(&desk.window, header.clone());
+    let at = copy.expect("Copy Reference on the hovered pane").center();
+    olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string("before".into()));
+    drawn(&desk.window, move |cx| cx.headless_move(at, None, Default::default())).recv_timeout(WAIT).unwrap();
+    let on_button = move |cx: &mut WindowCx| {
+        let label = olo_kit::words::tr("Copy Reference");
+        cx.agent_nodes().iter().any(|n| n.role == "Button" && n.enabled && n.name.as_ref().is_some_and(|s| s.as_str() == label) && n.bounds.contains(&at))
+    };
+    assert!(drawn(&desk.window, on_button), "entering the header removed the button");
+    left(&desk, at, true, 1);
+    assert!(drawn(&desk.window, on_button), "the button disappeared during the press");
+    left(&desk, at, false, 1);
+    verify();
+
+    // Make the right pane too narrow for the icon. Its title and empty
+    // header space still open the same menu.
+    edit(&desk, "client.setting.interface.panes.headers", json!({"value":"always_show"}));
+    {
+        let mut state = desk.hub.state.lock().unwrap();
+        let session = state.hosts.get_mut(&second.host_key).unwrap().sessions.get_mut(&second.session_id).unwrap();
+        session.windows[0].layers[0].layout.as_mut().unwrap().split.as_mut().unwrap().ratio = 0.77;
+    }
+    redraw(&desk);
+    let (title, copy, margin) = drawn(&desk.window, header);
+    assert!(copy.is_none());
+    for at in [title.center(), margin] {
+        olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string("before".into()));
+        for pressed in [true, false] {
+            drawn(&desk.window, move |cx| cx.headless_button(at, MouseButton::Right, pressed)).recv_timeout(WAIT).unwrap();
+        }
+        assert!(drawn(&desk.window, |cx| menu::choose_shown(cx, "pane.copy_ref")));
+        verify();
+    }
+    assert!(writes().is_empty());
+}
+
+#[test]
 fn a_short_split_shows_its_notice_in_the_status_line_without_resizing() {
     let Some((desk, _)) = shell("a_short_split_shows_its_notice_in_the_status_line_without_resizing") else { return };
     input_split(&desk);
@@ -1104,6 +1221,26 @@ fn a_short_split_shows_its_notice_in_the_status_line_without_resizing() {
         });
         desk.run("client.notice.dismiss");
         assert_eq!(grids(), before);
+    }
+}
+
+#[test]
+fn show_pane_headers_redraws_a_quiet_split_immediately() {
+    let Some(desk) = Desk::open("terminal_controls::show_pane_headers_redraws_a_quiet_split_immediately") else { return };
+    select_copy_test_pane(&desk);
+    input_split(&desk);
+    desk.hub.state.lock().unwrap().settings.pane_header_behavior = BarBehavior::Hidden;
+    redraw(&desk);
+    let count = || {
+        drawn(&desk.window, |cx| {
+            let label = olo_kit::words::tr("Split Right");
+            cx.agent_nodes().iter().filter(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == label)).count()
+        })
+    };
+    assert_eq!(count(), 0);
+    for expected in [2, 0] {
+        drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, cx| v.execute_action("panes.headers", None, cx)).unwrap());
+        assert_eq!(count(), expected);
     }
 }
 

@@ -480,7 +480,13 @@ impl OrderedCommand {
             let result = match self {
                 Self::Key(key) => ctrl.block_event(sid, bid, olo_rex_client::BlockEvent::Key(key)).await,
                 Self::Paste { text, .. } => ctrl.terminal_write(sid, bid, &text).await,
-                Self::Reset => ctrl.terminal_reset(sid, bid).await,
+                Self::Reset => {
+                    let result = ctrl.terminal_reset(sid, bid).await;
+                    if let Ok(answer) = &result {
+                        hub.refresh_reset_folder(target, ctrl, owner, answer.seq);
+                    }
+                    result
+                }
                 Self::Clear => ctrl.terminal_clear(sid, bid).await,
             };
             let _ = tx.send(result.map_err(|e| e.to_string()).and_then(|answer| {
@@ -700,6 +706,45 @@ mod tests {
             .await
             .unwrap();
         });
+    }
+
+    #[test]
+    fn reset_refreshes_the_renamed_shell_folder_without_blocking_input() {
+        let (tx, mut seen) = tokio::sync::mpsc::unbounded_channel();
+        let hub = RexHub::test_offline(move |notice| {
+            if matches!(notice, crate::hub::HubNotice::StateChanged) {
+                let _ = tx.send(());
+            }
+        });
+        let (ctrl, mut requests) = hub.rt.block_on(hub.test_requests_at(Some(75)));
+        let key = crate::hub::files::install_test_pane(&hub, ctrl.clone());
+        hub.test_action_queue_on("work", &ctrl);
+        let pane = hub.state.lock().unwrap().blocks[&key].clone();
+        let owner = {
+            let mut block = pane.lock().unwrap();
+            block.input_ready = true;
+            block.data_connected = true;
+            block.pwd = "file:///work/Old".into();
+            block.frame.owner
+        };
+        let run = OrderedCommand::Reset.queue(&hub, key, ctrl, owner, None);
+        hub.rt.block_on(async {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                let (request, reply) = requests.recv().await.unwrap();
+                assert_eq!(request["method"], "com.superlogical.terminal.reset");
+                reply.send(json!({})).unwrap();
+                run.finish().await.unwrap_or_else(|error| panic!("{}", error.message));
+                let (query, reply) = requests.recv().await.unwrap();
+                assert_eq!(query["method"], "com.superlogical.terminal.process");
+                reply.send(json!({"foreground":{"pid":42,"name":"bash","cwd":"/work/Renamed folder"}})).unwrap();
+                while pane.lock().unwrap().folder_label() != "/work/Renamed folder" {
+                    seen.recv().await.unwrap();
+                }
+            })
+            .await
+            .expect("a fresh folder after Reset Terminal");
+        });
+        assert_eq!(pane.lock().unwrap().folder_label(), "/work/Renamed folder");
     }
 
     #[test]

@@ -45,6 +45,31 @@ Rex window. To give Activity more room in the sidebar, drag the sidebar’s
 right edge. The small preview that appears when you hover over a row
 stays beside that row.
 
+## Share a pane reference
+
+In the pane header, click **Copy Reference** beside the split buttons.
+You can also right-click the header or tab and choose **Copy Reference**.
+A split tab lists each terminal pane by title, even when you’ve zoomed
+in on one pane.
+
+To copy from another session, right-click it in **Sessions**. Choose
+**Copy Reference**, then the tab and pane if asked. Your current session
+keeps the keyboard. In **Activity**, right-click an agent to copy its reference
+directly. If the row covers several panes, choose one. An Agent Screen
+has a separate `rex-screen://` reference.
+
+Paste the whole `rex-agent://` reference into a request to an agent on
+another host connected to this desktop. The reference still works if
+you rename the host or the pane title changes. Closing the pane ends
+the reference. You can also identify a shell or command this way. Only
+a coding agent can receive a message.
+
+To send the message from a Rex terminal, replace `REFERENCE` in
+`olo agent tell 'REFERENCE' "Which test failed?"`. Keep the quotes.
+The sending host needs **Control Rex windows and panes** to send
+across hosts. See [Messages between agents](../../../apps/rex/src/bridge_skill.md#messages-between-agents-olo-agent-tell)
+for delivery and reply checks.
+
 ## Open the profile settings
 
 Choose **View ▸ Command Palette**, type **Olo Rex Client Preferences**

@@ -58,6 +58,30 @@ fn a_replacement_pane_does_not_inherit_a_pending_clipboard_write() {
 }
 
 #[test]
+fn the_shell_folder_reads_the_same_before_and_after_a_file_uri_report() {
+    let hub = RexHub::test_offline(|_| {});
+    let (ctrl, _requests) = hub.rt.block_on(hub.test_requests());
+    let key = crate::hub::files::install_test_pane(&hub, ctrl);
+    let state = hub.state.lock().unwrap();
+    let session = &state.hosts["work"].sessions["S"];
+    let uri = "file:///work/home/Term%20Project";
+    let pane = &state.blocks[&key];
+    pane.lock()
+        .unwrap()
+        .process_snapshot(RpcResult { seq: 1, payload: serde_json::from_value(json!({"home":"/work/home","foreground":{"pid":42,"name":"bash","cwd":"/work/home/Term Project"}})).unwrap() });
+    for report in [false, true] {
+        if report {
+            pane.lock().unwrap().metadata_event(2, "pwd_changed", &json!({"pwd":uri}));
+        }
+        assert_eq!(session_tab_names(&state, "work", session), ["Term Project"]);
+        let block = pane.lock().unwrap();
+        assert_eq!(block.heading(None).0, "bash — ~/Term Project");
+        assert_eq!(block.folder_label(), "/work/home/Term Project");
+    }
+    assert_eq!(pane.lock().unwrap().pwd, uri);
+}
+
+#[test]
 fn browser_location_displays_the_path_and_keeps_the_original_file_uri() {
     let mut block = block();
     block.creator_name = "com.superlogical.fs".into();
@@ -69,8 +93,43 @@ fn browser_location_displays_the_path_and_keeps_the_original_file_uri() {
     block.process_folder(12, "/plain/%20".into());
     assert_eq!(block.folder_label(), "/plain/%20");
     for uri in ["file:///tmp/a%0Aline", "file://host/a%2Fb", "file:///tmp/a?x", "file:///tmp/%ff", "https://example.org/"] {
-        assert_eq!(browser_folder_label(uri), None, "{uri}");
+        assert_eq!(reported_folder_label(uri), None, "{uri}");
     }
+}
+
+#[test]
+fn a_title_set_before_connection_reaches_the_pane_without_another_osc() {
+    let hub = RexHub::test_offline(|_| {});
+    hub.rt.block_on(async {
+        let (client, mut requests) = hub.test_requests_at(Some(75)).await;
+        let mut pane = block();
+        pane.label = "shell".into();
+        pane.process_snapshot(RpcResult { seq: 0, payload: serde_json::from_value(json!({"foreground":{"pid":42,"name":"python3","cwd":"/work"}})).unwrap() });
+
+        // The process is already running. The server sends no title_changed
+        // event for its old OSC 2, only an answer to a metadata request.
+        let read = Snapshot::read(&client, "project", "runner", None, false);
+        tokio::pin!(read);
+        let snapshot = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                tokio::select! {
+                    snapshot = &mut read => break snapshot,
+                    Some((call, answer)) = requests.recv() => {
+                        assert_eq!(call["payload"], json!({"session_id":"project","block_id":"runner"}));
+                        let reply = match call["method"].as_str().unwrap() {
+                            "com.superlogical.terminal.title" => json!({"title":"Existing build","owner":{"pid":42,"name":"python3"}}),
+                            _ => json!({}),
+                        };
+                        answer.send(reply).unwrap();
+                    }
+                }
+            }
+        })
+        .await
+        .expect("the terminal metadata request to finish");
+        pane.metadata_snapshot(snapshot);
+        assert_eq!(pane.heading(None).0, "Existing build");
+    });
 }
 
 #[test]

@@ -3600,7 +3600,7 @@ fn a_rest_is_the_end_of_the_turn_it_says() {
     let Some(rig) = Rig::start("turns") else { return };
     rig.stand_in("claude");
     let started = rig.start_child("claude", "alpha", &[]);
-    let mut from = started["cursor"].as_u64().unwrap();
+    let from = started["cursor"].as_u64().unwrap();
     let watch = |since: u64, secs: &str| rig.olo(&["watch", "alpha", "--since", &since.to_string(), "--on", "idle,done,question,approval,error,exit", "--timeout", secs, "--json"]);
     let told = |since: u64| -> Value {
         let (code, out, err) = watch(since, "15");
@@ -3611,30 +3611,16 @@ fn a_rest_is_the_end_of_the_turn_it_says() {
     // What stands in its tab before its own screen is drawn (the tab's shell, here as it stood on the day)
     // is not the agent at rest, whatever was read of the tab first.
     rig.show("alpha", "[systemd]\nFailed Units: 1\n  systemd-zram-setup@zram0.service\n");
-    // (The rule holds for fifteen seconds from the child's start, `UNDRAWN_MS`. Use the
-    // `started_at` from `start_child` directly; if the host was already past 12 s, advance
-    // `from` past any valid expired-shell event before checking the real prompt.)
-    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
-    let since_start = started["started_at"].as_u64().map(|at| Duration::from_millis(now_ms.saturating_sub(at)));
-    if since_start.is_none_or(|d| d < Duration::from_secs(12)) {
-        let (code, out, _) = watch(from, "2");
-        assert_eq!(code, 124, "the tab's shell was told as the agent at rest: {out}");
-    } else {
-        eprintln!("a_rest_is_the_end_of_the_turn_it_says: {since_start:?} since the child's start: advancing past any expired-shell idle");
-        let (code, out, _) = watch(from, "1");
-        if code == 0
-            && let Ok(ev) = serde_json::from_str::<Value>(out.trim())
-            && let Some(c) = ev["cursor"].as_u64()
-        {
-            from = c;
-        }
-    }
+    let (code, out, _) = watch(from, "2");
+    assert_eq!(code, 124, "the tab's shell was told as the agent at rest: {out}");
+    let loading = rig.status("alpha");
+    assert_eq!(loading["state"], "working", "{loading}");
     // At its own prompt, with nothing to do: at rest, told at once, answering nothing.
     let at = Instant::now();
     rig.show("alpha", &idle("Ready."));
     let up = told(from);
     assert_eq!((&up["state"], &up["summary"], &up["answers"]), (&json!("idle"), &json!("at prompt"), &Value::Null), "{up}");
-    assert!(at.elapsed() < Duration::from_secs(5), "told only when the fifteen seconds were up: {:?}", at.elapsed());
+    assert!(at.elapsed() < Duration::from_secs(5), "late prompt event after {:?}", at.elapsed());
 
     // A message sent to it at rest. It still stands at its prompt for a moment: that is not the message's turn's end.
     let sent = rig.json(&["send", "alpha", "Do the first thing.", "--enter", "--json"]);

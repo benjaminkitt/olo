@@ -154,6 +154,12 @@ impl RexHubInner {
     /// Only a deliberate key, paste or press reaches this path. Connecting,
     /// reading, resizing and moving a pointer never send a notice.
     pub(in crate::hub) fn tell_input(self: &Arc<Self>, key: &BlockKey) {
+        self.tell_peers(key, None);
+    }
+
+    /// Stop names the pane, question and process the person stopped.
+    /// An input notice received from a peer never comes back through here.
+    pub(in crate::hub) fn tell_peers(self: &Arc<Self>, key: &BlockKey, stopped: Option<StoppedQuestion<'_>>) {
         let (source, block) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let Some(source) = Source::capture(&st, &key.host_key) else { return };
@@ -166,6 +172,11 @@ impl RexHubInner {
                 return;
             }
             let Some(notice) = Notice::read(&g) else { return };
+            if let Some(stop) = stopped
+                && (!Arc::ptr_eq(stop.block, &block) || notice.pid != stop.pid || notice.question != format!("{:016x}", stop.key))
+            {
+                return;
+            }
             if g.notice_sent.as_ref().is_some_and(|(question, at)| question == &notice.question && at.elapsed() < Duration::from_millis(250)) {
                 return;
             }

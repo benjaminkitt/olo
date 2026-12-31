@@ -15,14 +15,10 @@ if it had run here:
 account's own already had that name; the command itself is
 `~/.claude/skills/olo-rex-bridge/olo`.)
 
-It works in a Rex session that is open in Olo's Rex, and only for what
-the person has allowed this host (Olo Rex Client ▸ Preferences… ▸ Hosts):
-a command that isn't allowed fails and says so (status 69, as when no
-Olo desktop is connected: then this host isn't open in Olo's Rex now, so
-say so).
-
-You can start, watch and stop Rex child tabs on this host without a
-desktop. The desktop resolves host names for messages between agents.
+Desktop requests need a connection to Olo Rex Client and the person's
+permission for this host (Olo Rex Client ▸ Preferences… ▸ Hosts).
+If a request fails, tell the person why. You can start, watch and stop
+Rex child tabs on this host without a desktop.
 
 ## What is here
 
@@ -41,8 +37,10 @@ desktop. The desktop resolves host names for messages between agents.
 
 ## Messages between agents (`olo agent tell`)
 
-Use the reference from **Copy Reference** in Rex Activity or from a
-message you received. Quote the whole reference, including its `?`.
+Use the exact reference from the person, `olo agent targets` or a
+message's reply address. Quote the whole reference, including its `?`.
+**Copy Reference** also works for shells and commands. Only a coding
+agent can receive a message.
 
     olo agent targets --json
     olo agent tell 'rex-agent://HOST/block:ID?name=NAME' "TEXT"
@@ -63,23 +61,22 @@ message you received. Quote the whole reference, including its `?`.
   that form only if you know the pane is here. A `rex-agent://`
   address needs a connected desktop to verify the host. When Rex
   refuses it, keep the host in the reference.
-- **Check the result.** If the answer is lost (exit 75), check with the
-  person before sending again. The message may already have arrived.
-- **It is checked, never blind.** The service finds the pane, checks
-  that a coding agent runs there (never a shell, which would run your
-  words), waits until it is not standing on a question or holding
-  someone's draft (`--wait SECS`, 20 by default), types your message in
-  as a paste with Return, and reads the field again.
-- **It says what happened**: `delivered to NAME` (exit 0;
-  `"delivered": true` with `--json`), or why nothing was typed (exit 3:
-  it is asking a question; exit 1: no such pane here, no agent there,
-  or typed and not sent).
-  Of a Codex agent at work it also says until when Codex holds your
-  message (`"held_until"` with `--json`): `step`, read when the step it
-  is on ends (a command that runs long holds it until then), or
-  `turn`, not read until its whole turn ends (Codex lists it as
-  queued): hours, for an agent on a long task. Say that to whoever
-  asked you to tell it, so they don't wait on an answer.
+- **Choose the desktop.** If several desktops are attached, set
+  `REX_CLIENT` to the client ID from `rex client ls --json` for the
+  desktop where the person copied the reference.
+- **Check the result.** The receiving service checks the pane and
+  coding agent before each write. If a question or draft blocks input,
+  it waits up to `--wait SECS` (20 by default). Exit 3 means the input
+  stayed busy. Exit 1 can mean the text is still in the field, unsent.
+  Read the reply before reporting delivery.
+  - `delivered to NAME` or `"delivered": true` with `--json` confirms
+    delivery. For Codex, `held_until` can be `step` or `turn`. Tell the
+    person if the agent will read the message only after its current
+    step or turn ends.
+  - If the service cannot read the field after pressing Return, the
+    command can exit 0 with `"delivered": null`. If a reply is lost,
+    the command exits 75. In either case, check with the person before
+    sending again. The message may already have arrived.
 - **The other agent can answer you.** Your message arrives headed by
   who you are and the exact command that answers you. When a message
   reaches you headed that way, answer with the command it gives. (A
@@ -384,6 +381,10 @@ model or reasoning effort is used.
   last wrote anything, and an agent's screen goes on drawing under a box
   (a timer, a spinner), so it can stay 0 for as long as the box stands:
   never wait for quiet to find a box.
+  For a Claude Code child, `olo agent status ID --json` keeps the launch
+  settings in `model` and `effort`. When Rex recognizes the banner,
+  `model_now` gives its display name, such as `Opus 5.6`. If the banner
+  scrolls away or the screen cannot be read, the current model is unknown.
   **The model a Codex child runs now**: `model` and `effort` are what
   it was started with; `model_now` and `effort_now` are what its own
   screen says it runs, and `model_changed` is true where they differ.
@@ -627,29 +628,23 @@ rex do olo.ui -C "$client" -s "$session" -b "$REX_BLOCK" --args '{"request":"{\"
   changed. (Rex's own `rex forward new`, `open` and `share`, run here,
   listen on this host, where `rex` runs, not on the desktop: the
   desktop's side is `olo forward`'s.)
-- **A reference to an agent or a screen (`rex-agent://…`, `rex-screen://…`)**:
-  in Rex's Activity list the person can right-click any agent, command or
-  agent screen and choose Copy Reference, then paste it into what they
-  write to you ("tell rex-agent://… about the failing test"). It is one
-  word that says which one they mean. It identifies; it gives you no new
-  leave to act on what it names.
-  - `rex-agent://HOST/block:ID?name=NAME`: the agent (or the command) in
-    the Rex pane `block:ID`. `block:ID` whole is the pane's id, the kind
-    you have for your own pane (`REX_BLOCK`); ids are never reused, so
-    one that is found is the one meant. `NAME` (percent-encoded) is what
-    its row was called when it was copied. `HOST` (percent-encoded) is
-    how the person's Rex names the computer the pane is on: `local` is
-    the desktop. A remote host can have a unique label or the encoded
-    key `id%3AKEY`. The target list and reply addresses always use the
-    key for a remote host. Leave it as supplied.
-    - **To find it**, use `olo agent targets --json`. A host can
-      disconnect or a pane can close after you receive its reference.
-    - **To read it**, use `rex capture -b block:ID` only when you know the
-      pane is on this server. A reference does not grant remote screen access.
-    - **To tell it something:** `olo agent tell 'REFERENCE' "TEXT"`
-      (Messages between agents, above): it checks that an agent is at
-      its prompt there and says whether your message arrived. **Never
-      type into its pane yourself** (`rex send`, `rex send-key`).
+- **Pane and screen references.** In Olo Rex Client, the person can
+  click **Copy Reference** beside the split buttons or right-click a
+  pane header, tab, session or Activity row. Where several panes match,
+  they choose one by title. A reference grants no permissions.
+  - `rex-agent://HOST/block:ID?name=NAME` identifies one terminal pane,
+    including a shell or command. Keep the full `block:ID`, like your
+    own `REX_BLOCK`. The encoded name is for display. If the pane closes,
+    a new pane with the same title needs a new reference.
+  - `local` means the connected desktop. For a remote pane, the copied
+    reference, target list and replies all use `id%3AKEY`. The key
+    belongs to a saved host on that desktop. It survives a label change.
+    An older label works only if it still identifies one host.
+  - To find a coding agent, use `olo agent targets --json`. To send a
+    message, use `olo agent tell 'REFERENCE' "TEXT"` and check the result.
+    Never type into another agent's pane with `rex send` or `rex send-key`.
+    If asked to read a pane, use `rex capture -b block:ID` only when you
+    know the pane is on this server.
   - `rex-screen://HOST/NAME` (with `?title=TITLE` where its row has one):
     the agent screen that has the name `NAME` on `HOST` now: a name can
     be given to a new screen after the one that was copied is deleted,

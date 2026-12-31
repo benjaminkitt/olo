@@ -82,7 +82,10 @@ mod notice;
 mod notification;
 pub(crate) mod preferences;
 mod providers;
+mod references;
+use references::{ReferenceMenu, copy_pane_reference};
 pub(crate) mod routes;
+mod session_references;
 mod shortcuts;
 pub(crate) mod sign_in;
 mod split_fit;
@@ -217,7 +220,7 @@ fn open_block_in_tracker(hub: &Arc<RexHub>, bk: &BlockKey, pin: crate::hub::Host
 /// settings, Keep It Going and Auto Approve, checked when on. What may
 /// stop it comes after, apart. Open in Tracker is off where Tracker
 /// can't reach the host's folders (`tracker`: `RexHub::tracker_pin`).
-fn agent_row_menu(prefix: &str, viewing_transcript: bool, help: &crate::agent::Help, tracker: bool, fold: Option<&'static str>) -> Menu {
+fn agent_row_menu(prefix: &str, viewing_transcript: bool, help: &crate::agent::Help, tracker: bool, fold: Option<&'static str>, references: &ReferenceMenu) -> Menu {
     let mut menu = Menu::new("")
         .item("Show Transcript", format!("{prefix}.transcript"))
         .checked(viewing_transcript)
@@ -226,8 +229,7 @@ fn agent_row_menu(prefix: &str, viewing_transcript: bool, help: &crate::agent::H
         .separator()
         .item(olo_kit_base::tracker::LABEL, format!("{prefix}.open_in_tracker"))
         .enabled(tracker);
-    // (With what looks at the row: a reference to it, to paste to another agent.)
-    menu = menu.item("Copy Reference", format!("{prefix}.copy_ref"));
+    menu = references.add_as(menu, format!("{prefix}.copy_ref"));
     if let Some(fold) = fold {
         menu = menu.item(fold, format!("{prefix}.toggle_fold"));
     }
@@ -1564,8 +1566,6 @@ pub enum WinMsg {
     PerformAction(providers::Requested),
     /// A request to open a local file or download a remote preview.
     OpenPreview(BlockKey, String),
-    /// Cmd+click a file or folder path in a terminal: open/reveal in Olo Tracker.
-    RevealInTracker(BlockKey, String),
     /// Dismiss the current status-bar error banner (`×` button).
     DismissFeedback,
     SetClipboard(crate::hub::ClipboardWrite),
@@ -1677,6 +1677,7 @@ pub enum WinMsg {
 #[derive(Clone, Copy, Default)]
 pub struct ScreenOpenExpectation {
     host_instance_id: Option<u64>,
+    connection: Option<u64>,
     started: Option<u64>,
     pid: Option<i32>,
     local_launch: Option<olo_screen_pane::screens::LaunchIdentity>,
@@ -1684,7 +1685,13 @@ pub struct ScreenOpenExpectation {
 
 impl ScreenOpenExpectation {
     fn for_item(item: &crate::activity_screens::ActivityScreenItem) -> Self {
-        Self { host_instance_id: Some(item.host_instance_id), started: item.started, pid: item.pid, local_launch: item.local_launch }
+        Self {
+            host_instance_id: Some(item.host_instance_id),
+            connection: (item.conn_id != 0 && !item.host_disconnected).then_some(item.conn_id),
+            started: item.started,
+            pid: item.pid,
+            local_launch: item.local_launch,
+        }
     }
 }
 
@@ -2245,7 +2252,12 @@ impl RexWindow {
         }
     }
 
-    fn build_screen_source(&mut self, item: &crate::activity_screens::ActivityScreenItem, show_location: bool) -> Option<(BoundScreenSource, u64, u64, Option<olo_screen_pane::HostCapabilities>)> {
+    fn build_screen_source(
+        &mut self,
+        item: &crate::activity_screens::ActivityScreenItem,
+        show_location: bool,
+        connection: Option<u64>,
+    ) -> Option<(BoundScreenSource, u64, u64, Option<olo_screen_pane::HostCapabilities>)> {
         let info = item.to_screen_info(show_location);
         if crate::server::demo_mode() {
             return Some((BoundScreenSource::Demo(Arc::new(crate::activity_screens::DemoPaneSource::new(info))), 1, item.host_instance_id, None));
@@ -2268,6 +2280,9 @@ impl RexWindow {
                         return None;
                     }
                     let conn = host.screens_conn_id;
+                    if connection.is_some_and(|expected| expected != conn || expected != live.conn_id) {
+                        return None;
+                    }
                     let inst = live.host_instance_id;
                     let caps = crate::activity_screens::host_capabilities_for_live(live);
                     (conn, inst, caps)
@@ -2377,6 +2392,14 @@ impl RexWindow {
             let resolved = self.resolved_screens_cached(&st);
             let show_loc = st.hosts.values().any(|h| !h.is_local);
             let item = Self::lookup_verified_screen(&st, &resolved, &id);
+            // The old inventory can remain visible until the first new
+            // snapshot. Check both the row and the current connection.
+            if let Some(conn) = expected.connection
+                && let Some(row) = &item
+                && (row.conn_id != conn || st.hosts.get(&row.run_host_key).is_none_or(|host| host.screens_conn_id != conn))
+            {
+                return;
+            }
             (item, show_loc)
         };
         let Some(item) = item_opt else {
@@ -2401,7 +2424,10 @@ impl RexWindow {
 
         let chosen_tab = tab.unwrap_or(if item.is_running() { olo_screen_pane::Tab::Live } else { olo_screen_pane::Tab::History });
         self.ensure_screen_pane(chosen_tab, cx);
-        let already_same = self.active_screen.as_ref().is_some_and(|s| s.id == item.id && s.matches_generation(&item) && s.bound_host_instance_id == item.host_instance_id);
+        let already_same = self
+            .active_screen
+            .as_ref()
+            .is_some_and(|s| s.id == item.id && s.matches_generation(&item) && s.bound_host_instance_id == item.host_instance_id && expected.connection.is_none_or(|conn| s.bound_host_conn == conn));
         let eligible_for_ctrl = take_control && item.is_running() && !item.host_disconnected && chosen_tab == olo_screen_pane::Tab::Live;
         let can_try_now = eligible_for_ctrl && self.window_active;
         // Neon #7: if `Take Control` was requested while `!self.window_active`
@@ -2438,7 +2464,7 @@ impl RexWindow {
                 st.pending_take_control = arm_for_activation && !controlling_now;
             }
         } else {
-            let Some((source, bound_host_conn, bound_host_instance_id, bound_caps)) = self.build_screen_source(&item, show_location) else {
+            let Some((source, bound_host_conn, bound_host_instance_id, bound_caps)) = self.build_screen_source(&item, show_location, expected.connection) else {
                 return;
             };
             let pane_src = source.as_dyn();
@@ -2558,7 +2584,7 @@ impl RexWindow {
                 !s.matches_generation(&item) || (!cur_id.is_local() && (s.bound_host_conn != cur_host_conn || s.bound_host_instance_id != cur_host_inst || s.bound_caps != cur_host_caps))
             });
         if need_rebind {
-            let Some((source, bound_host_conn, bound_host_instance_id, bound_caps)) = self.build_screen_source(&item, show_loc) else {
+            let Some((source, bound_host_conn, bound_host_instance_id, bound_caps)) = self.build_screen_source(&item, show_loc, None) else {
                 self.close_screen(cx);
                 return;
             };
@@ -4041,13 +4067,14 @@ impl RexWindow {
                 hub.change_look(move |s| s.toolbar_layout = if side { ToolbarLayout::Side } else { ToolbarLayout::Above });
                 cx.invalidate();
             }
-            // Pane headers shown or not (the third state, "on hover", had
-            // nothing behind it: it was the same as hidden).
+            "panes.headers" if crate::alternate::profile().is_some() => preferences::toggle_headers().local(self.id),
             "panes.headers" => {
                 let mut st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
                 st.settings.pane_header_behavior = if st.settings.pane_header_behavior == BarBehavior::Always { BarBehavior::Hidden } else { BarBehavior::Always };
                 st.settings.save();
-                cx.invalidate();
+                drop(st);
+                // Each workspace caches its panes separately from its menu.
+                broadcast_to_role(WinRole::Workspace, || WinMsg::Redraw);
             }
             "app.settings" => olo_kit::app_menu::open_settings("rex"),
             // (Keep It Going's settings had a window of the app's own: they
@@ -6228,6 +6255,7 @@ impl RexWindow {
                                         })
                                 })
                                 .count();
+                            let first_row = activity_rows.len();
                             let mut attached_children = false;
                             let child_target_bid: Option<String> = (!children_items.is_empty())
                                 .then(|| {
@@ -6273,7 +6301,7 @@ impl RexWindow {
                                         } else {
                                             (g.program_statuses.first().and_then(|r| r.msg.clone().or_else(|| r.title.clone())), None)
                                         };
-                                        let raw_detail = detail.unwrap_or_else(|| folder_name(&g.pwd, home.as_deref()));
+                                        let raw_detail = detail.unwrap_or_else(|| folder_name(g.folder_label(), home.as_deref()));
                                         let raw_detail = match progress.or_else(|| g.progress().and_then(|(_, n)| n)) {
                                             Some(percent) if crate::alternate::profile().is_some() => format!("{percent}% · {raw_detail}"),
                                             _ => raw_detail,
@@ -6300,6 +6328,7 @@ impl RexWindow {
                                             host_key: h.key.clone(),
                                             host: h.label.clone(),
                                             title: label,
+                                            original_title: None,
                                             detail,
                                             act: g.display_activity(),
                                             help,
@@ -6311,6 +6340,7 @@ impl RexWindow {
                                     }
                                 }
                             }
+                            references::number_activity(w, &mut activity_rows[first_row..]);
                         }
                     }
                     if let Some(group) = &group
@@ -6359,7 +6389,7 @@ impl RexWindow {
             if !session_terms.is_empty() && hosts_snap.is_empty() {
                 list = list.child(StringView::new(olo_kit::words::tr("No matches")).dim(true).cut(true));
             }
-            for (hk, hlabel, conn, sessions, silent, _) in hosts_snap.drain(..) {
+            for (hk, hlabel, conn, sessions, silent, instance) in hosts_snap.drain(..) {
                 let connected = conn == HostConnState::Connected;
                 let tip = match &conn {
                     HostConnState::Connected if silent.is_some() => silent.clone().unwrap_or_default().into(),
@@ -6448,18 +6478,7 @@ impl RexWindow {
                         tipped(sidebar_row(slabel, badge, sact, shelp, is_active, sidebar_size, cx.msg_with(move |_: &()| WinMsg::SelectSession(hk_sel.clone(), sid_sel.clone()))).on_mouse_down(
                             MouseButton::Right,
                             move |e, cx| {
-                                let (hk, sid) = (hk_end.clone(), sid.clone());
-                                let mut menu = Menu::new("").item("Rename Session…", "session.rename").separator().item("End Session", "session.close");
-                                menu::resolve(std::slice::from_mut(&mut menu), true);
-                                menu::context_menu(cx, menu, e.position, move |cmd, _| match cmd {
-                                    "session.close" => workspace_actions::close_target(window, &hk, &sid, None, None),
-                                    "session.rename" => {
-                                        if let Some(slot) = wins().map.get(&window) {
-                                            slot.handle.messenger().send(WinMsg::RenameSession(hk.clone(), sid.clone()));
-                                        }
-                                    }
-                                    _ => {}
-                                });
+                                session_references::open(cx, e.position, window, &hk_end, instance, &sid);
                                 cx.stop_propagation();
                             },
                         ));
@@ -6711,7 +6730,7 @@ impl RexWindow {
                     let bk_jump = row.bk.clone();
                     let bk_fold = row.bk.clone();
                     let bk_menu = row.bk.clone();
-                    let row_title = row.title.clone();
+                    let row_title = row.original_title.as_ref().unwrap_or(&row.title).clone();
                     let row_help = row.help.clone();
                     let viewing_tr = matches!(&active_view, Some(crate::activity_watch::ViewTarget::PaneTranscript { bk, .. }) if bk == &row.bk);
                     let screen_in_collapsed = has_children
@@ -6730,7 +6749,7 @@ impl RexWindow {
                     let parent_menu_key = ActivityTarget::Pane { host: *instance, pane: row.bk.clone() };
                     let parent_menu_target = on_menu_row(&parent_menu_key);
                     let parent_tip_key = format!("rex-act-row-{}-{}-{}", row.bk.host_key, row.bk.session_id, row.bk.block_id);
-                    let mut parent_tip_text = if row.detail.is_empty() { row_title.clone() } else { format!("{row_title} — {}", row.detail) };
+                    let mut parent_tip_text = if row.detail.is_empty() { row.title.clone() } else { format!("{} — {}", row.title, row.detail) };
                     if row_help.keep_going {
                         parent_tip_text.push_str(&keep_going_tip(the_hub(), &row.bk));
                     }
@@ -6762,7 +6781,8 @@ impl RexWindow {
                             let running_for_menu = running_kids.clone();
                             let host_pin = host_pin.clone();
                             let fold_word = fold.map(|(menu, _)| menu);
-                            let mut menu = agent_row_menu("row", viewing_tr, &row_help, tracker_pin.is_some(), fold_word);
+                            let references = ReferenceMenu::activity(the_hub(), &bk, &title, None);
+                            let mut menu = agent_row_menu("row", viewing_tr, &row_help, tracker_pin.is_some(), fold_word, &references);
                             if has_sub_children {
                                 let stop_label = stop_children_label(&running_for_menu);
                                 menu = menu
@@ -6786,7 +6806,7 @@ impl RexWindow {
                                 "row.open_in_tracker" if tracker_pin.is_some() => {
                                     open_block_in_tracker(the_hub(), &bk, crate::hub::HostPin::MustMatch(tracker_pin));
                                 }
-                                "row.copy_ref" => copy_agent_reference(win_id, &bk, &title),
+                                _ if references.choose(win_id, cmd) => {}
                                 "row.keep_going" => {
                                     the_hub().set_help(&bk, |h| h.toggle_keep_going(crate::hub::going_every()));
                                 }
@@ -6912,10 +6932,10 @@ impl RexWindow {
                                     move |e, cx| {
                                         olo_kit::tip::pressed(cx, pressed_tip.clone());
                                         let fold_word = fold_labels(child_has_sub_kids, child_has_screens, child_expanded).map(|(menu, _)| menu);
-                                        let (mut menu, close_tab) = activity_child_menu(the_hub(), &menu_row, viewing_child_tr, tracker_pin.is_some(), fold_word, child_has_sub_kids);
+                                        let (mut menu, targets) = activity_child_menu(the_hub(), &menu_row, viewing_child_tr, tracker_pin.is_some(), fold_word, child_has_sub_kids);
                                         menu::resolve(std::slice::from_mut(&mut menu), true);
                                         let menu_at = row_menu_at(cx.listener_bounds(), e.position);
-                                        let choice = ActivityChildCommand::for_row(&menu_row, close_tab, tracker_pin, win_id);
+                                        let choice = ActivityChildCommand::for_row(&menu_row, targets, tracker_pin, win_id);
                                         ActivityPopup::open(cx, sub_menu_key.clone(), menu, menu_at, move |cmd, _| {
                                             choice.run(the_hub(), cmd);
                                         });
@@ -7377,10 +7397,6 @@ impl View for RexWindow {
                 self.open_preview(bk, path);
                 cx.invalidate();
             }
-            WinMsg::RevealInTracker(bk, path) => {
-                the_hub().reveal_path_in_tracker(&bk, path, Feedback::start(self.id));
-                cx.invalidate();
-            }
             WinMsg::DismissFeedback => {
                 self.clear_feedback();
                 cx.invalidate();
@@ -7787,7 +7803,7 @@ impl View for RexWindow {
                     return;
                 }
                 let hub_ref = the_hub().clone();
-                let (i, top_indices, running_kids, tab_host_pin, connection) = {
+                let (i, top_indices, running_kids, tab_host_pin, connection, references) = {
                     let st = hub_ref.state.lock().unwrap_or_else(|e| e.into_inner());
                     let tree = st.tab_tree(&hk, &session);
                     let (live, top_indices) = top_level_window_indices(tree, &hk, &sess);
@@ -7814,7 +7830,8 @@ impl View for RexWindow {
                         })
                         .unwrap_or_default();
                     let connection = st.hosts.get(&hk).map(|h| (h.host_instance_id, h.screens_conn_id));
-                    (i, top_indices, running_kids, st.child_tab_close_pin(&hk), connection)
+                    let references = ReferenceMenu::tab(&st, &hk, &session, &sess.windows[top_indices[i]]);
+                    (i, top_indices, running_kids, st.child_tab_close_pin(&hk), connection, references)
                 };
                 let Some(&w_idx) = top_indices.get(i) else { return };
                 let tab = sess.windows[w_idx].window_id.clone();
@@ -7835,11 +7852,8 @@ impl View for RexWindow {
                 // (Open in Tracker: only where Tracker reaches the host, as it
                 // is as the menu is made; checked again when chosen.)
                 let tab_tracker_pin = the_hub().tracker_pin(&hk);
-                let mut menu = Menu::new("")
-                    .item("Rename Tab…", "window.rename")
-                    .item(olo_kit_base::tracker::LABEL, "files.open_in_tracker")
-                    .enabled(tab_block.is_some() && tab_tracker_pin.is_some())
-                    .separator();
+                let menu = Menu::new("").item("Rename Tab…", "window.rename").item(olo_kit_base::tracker::LABEL, "files.open_in_tracker").enabled(tab_block.is_some() && tab_tracker_pin.is_some());
+                let mut menu = references.add_to(menu).separator();
                 if tab_block.is_some() {
                     menu = menu.item("Show Transcript", "pane.show_transcript").checked(viewing_transcript).item("Show Terminal", "pane.show_terminal").checked(!viewing_transcript).separator();
                 }
@@ -7867,6 +7881,7 @@ impl View for RexWindow {
                 let window = self.id;
                 let target = TabMenuOwner { host, connection, session, top, shown };
                 TabPopup::open(cx, target, menu, at, move |cmd, _| match cmd {
+                    _ if references.choose(window, cmd) => {}
                     "window.rename" => {
                         if let Some(slot) = wins().map.get(&window) {
                             slot.handle.messenger().send(WinMsg::RenameTab(hk.clone(), sess.session_id.clone(), tab.clone()));
@@ -8563,6 +8578,8 @@ impl View for PanesView {
                 // (Named as every pane is, with the icon of what runs in it.)
                 let (fl_title, fl_folder, fl_activity, fl_runs) = float_said(&bk, &b.label, is_local);
                 let fl_help = crate::hub::help_of(&bk);
+                let bk_menu = bk.clone();
+                let copy = (width >= pane_controls::WITH_COPY).then(|| pane_controls::copy_button(win_id, &bk, &fl_title, focused, "float"));
                 let bars = crate::alternate::profile().map(|_| preferences::appearance::Bars::new(&crate::settings::otalk::current(), &active_theme)).unwrap_or_default();
                 let init_bounds = fl.bounds;
                 // Brought to the front and typed into: by a press anywhere on it.
@@ -8622,7 +8639,7 @@ impl View for PanesView {
                         .child(float_under())
                         .child(
                             // Its bar, a pane's head: moved by it, and its
-                            // two buttons at the right. (What a drag began with is kept
+                            // buttons at the right. (What a drag began with is kept
                             // with the bar, by its name, across the
                             // redraws each step of the drag causes: kept
                             // in a cell made anew at each of them, a drag
@@ -8646,6 +8663,7 @@ impl View for PanesView {
                                     press_bar();
                                     cx.stop_propagation();
                                 })
+                                .on_mouse_down(MouseButton::Right, move |e, cx| pane_menu(&bk_menu, win_id, zoomed, split, PaneMenu::Header, e, cx))
                                 .on_drag_move(move |e: &MouseMoveEvent, cx| {
                                     let drag = cx.node_state::<FloatDrag>();
                                     let Some((from, was)) = drag.0 else { return };
@@ -8674,6 +8692,7 @@ impl View for PanesView {
                                         .items_center()
                                         .gap(px(m::TIGHT))
                                         .on_mouse_down(MouseButton::Left, |_, cx| cx.stop_propagation())
+                                        .children(copy)
                                         .child(GlyphButton::new("Minimize Floating Terminal", Glyph::Minimize).id(format!("rex-float-minimize-{lid}")).enabled(can_minimize).quiet(!focused).on_click(
                                             move |_, _| {
                                                 the_hub().set_layer_minimized(&hk_min, &sid_min, &lid_min, true);
@@ -9066,8 +9085,10 @@ fn render_single_pane(
         headers.revealed.as_ref() == Some(&bk) || (hover && headers.hovered.as_ref() == Some(&bk))
     };
     let header_el: Option<Element> = if show_header || temporary {
-        // (What the pane is called: `hub::pane_title`.)
-        let header_title = title.clone();
+        let buttons = *cx.window_state::<pane_controls::PaneButtons>();
+        let width = pane_w - (pad.0 - crate::settings::PADDING.0).max(0.);
+        let mut space = buttons.header(win_id, &bk, &title, focused, width);
+        let zoom_pill = zoomed.then(|| olo_kit::words::tr("Zoomed")).filter(|label| space.link(label));
         let git_pill = git_info.and_then(|gi| {
             let b = gi.branch?;
             Some(if gi.dirty_count > 0 { format!("{b} *{}", gi.dirty_count) } else { b })
@@ -9075,23 +9096,20 @@ fn render_single_pane(
         let ports_pill = match ports_list.as_slice() {
             [] => None,
             [single] => Some(format!(":{single}")),
-            many => Some(format!("{} ports", many.len())),
-        };
-        let host_pill = (!is_local).then(|| host_label.to_owned());
-        let zoom_pill = zoomed.then(|| "Zoomed".to_owned());
-
-        let show_extras = pane_w >= 260.0;
+            many => Some(olo_kit::words::count(many.len() as u64, "{n} port", "{n} ports")),
+        }
+        .filter(|label| space.link(label));
 
         let bk_click = bk.clone();
+        let bk_menu = bk.clone();
         let bk_zoom = bk.clone();
-        let title_paint = header_title.clone();
         let pane_help = crate::hub::help_of(&bk);
         let key = style::key((focused, pane_w as i32));
 
         let bars = preferences.as_deref().map(|model| preferences::appearance::Bars::new(model, active_theme)).unwrap_or_default().with_program(program);
         let head_bg = head_ground(focused, key, bars);
         let icon_el = head_icon(activity, pane_help.clone(), runs_agent || activity != AgentActivity::Idle);
-        let title_el = mode_status::beside(head_title(title_paint.clone(), has_folder, focused, bars), if focused { modes.take() } else { None });
+        let title_el = mode_status::beside(head_title(title.clone(), has_folder, focused, bars), if focused { modes.take() } else { None });
 
         let mut bar = div()
             .relative()
@@ -9108,35 +9126,33 @@ fn render_single_pane(
                 let hub = the_hub().clone();
                 hub.focus_block(&bk_click.host_key, &bk_click.session_id, &bk_click.block_id);
             })
+            .on_mouse_down(MouseButton::Right, move |e, cx| pane_menu(&bk_menu, win_id, zoomed, has_splits, PaneMenu::Header, e, cx))
             .child(head_bg)
             .child(icon_el)
             .child(div().flex_1().min_w_0().child(title_el));
 
-        if show_extras {
-            if let Some(hp) = host_pill {
-                bar = bar.child(StringView::new(hp).bold(true).height(m::LABEL_ROW));
-            }
-            if let Some(gp) = git_pill {
-                bar = bar.child(StringView::new(gp).dim(true).height(m::LABEL_ROW));
-            }
-            if let Some(pp) = ports_pill {
-                // (The ports it listens on, and Zoomed: the kit's link
-                // buttons, small actions beside what they act on. They
-                // were bevelled wells drawn here, which read as fields
-                // to type in.)
-                // The port stays clickable when another pane has the keyboard.
-                bar = bar.child(widgets::LinkButton::new(pp).beside(style::PLAIN_SIZE).id(format!("rex-ports-{}", bk.block_id)).on_click(move |_, _| olo_kit::app_menu::open_settings("rex/ports")));
-            }
-            if let Some(zp) = zoom_pill {
-                let z = bk_zoom.clone();
-                bar = bar.child(widgets::LinkButton::new(zp).beside(style::PLAIN_SIZE).id(format!("rex-zoomed-{}", bk.block_id)).on_click(move |_, _| {
-                    the_hub().toggle_zoom(&z.host_key, &z.session_id, Some(z.block_id.clone()));
-                }));
-            }
+        if !is_local && space.label(host_label, FontWeight::BOLD) {
+            bar = bar.child(StringView::new(host_label.to_owned()).bold(true).height(m::LABEL_ROW));
         }
-        let buttons = *cx.window_state::<pane_controls::PaneButtons>();
+        if let Some(gp) = git_pill.filter(|label| space.label(label, FontWeight::NORMAL)) {
+            bar = bar.child(StringView::new(gp).dim(true).height(m::LABEL_ROW));
+        }
+        if let Some(pp) = ports_pill {
+            // (The ports it listens on, and Zoomed: the kit's link
+            // buttons, small actions beside what they act on. They
+            // were bevelled wells drawn here, which read as fields
+            // to type in.)
+            // The port stays clickable when another pane has the keyboard.
+            bar = bar.child(widgets::LinkButton::new(pp).beside(style::PLAIN_SIZE).id(format!("rex-ports-{}", bk.block_id)).on_click(move |_, _| olo_kit::app_menu::open_settings("rex/ports")));
+        }
+        if let Some(zp) = zoom_pill {
+            let z = bk_zoom.clone();
+            bar = bar.child(widgets::LinkButton::new(zp.to_owned()).beside(style::PLAIN_SIZE).id(format!("rex-zoomed-{}", bk.block_id)).on_click(move |_, _| {
+                the_hub().toggle_zoom(&z.host_key, &z.session_id, Some(z.block_id.clone()));
+            }));
+        }
         let target = cx.window_state::<Option<Rc<pane_controls::TabTarget>>>().as_ref();
-        let bar = buttons.append(bar, &bk, pane_w, focused, win_id, target);
+        let bar = buttons.append(bar, &bk, space, focused, win_id, target);
         Some(bar)
     } else {
         None
@@ -9167,7 +9183,6 @@ fn render_single_pane(
     let ch_scroll = metrics.cell.1;
 
     let bk_rclick = bk.clone();
-    let br_menu = br.clone();
     let metrics_drag = metrics.clone();
     let br_drag = br.clone();
     let vis_drag = visual.clone();
@@ -9396,11 +9411,7 @@ fn render_single_pane(
                 files::cancel_press(cx);
                 match t {
                     LinkTarget::Url(u) => the_hub().open_link_from_pane(&bk_mouse, u, Feedback::start(win_id)),
-                    LinkTarget::FilePath { path, .. } => {
-                        if let Some(slot) = wins().map.get(&win_id) {
-                            slot.handle.messenger().send(WinMsg::RevealInTracker(bk_mouse.clone(), path));
-                        }
-                    }
+                    LinkTarget::FilePath { path, .. } => hub.reveal_path_in_tracker(&bk_mouse, &br_mouse, path, Feedback::start(win_id)),
                 }
                 cx.stop_propagation();
                 return;
@@ -9523,72 +9534,7 @@ fn render_single_pane(
                 return;
             }
         }
-        // The menu bar's commands for this pane, by the names and with
-        // the checks and keys they have there: the clipboard; its text;
-        // the pane itself; closing it, alone and last.
-        let help = the_hub().help(&bk_rclick);
-        let (selected, copying, agent) = {
-            let g = br_menu.lock().unwrap_or_else(|e| e.into_inner());
-            (g.terminal.has_selection(), g.copy_mode.is_some(), g.runs_agent() || g.agent_activity != AgentActivity::Idle)
-        };
-        // (The host as the menu was made: Open in Tracker opens on it
-        // only, not on a connection made since.)
-        let tracker_pin = the_hub().tracker_pin(&bk_rclick.host_key);
-        let file_pane = the_hub().file_pane(&bk_rclick).ok();
-        let mut menu = Menu::new("")
-            .item("Copy", "terminal.copy")
-            .enabled(selected)
-            .item("Paste", "terminal.paste")
-            .separator()
-            .item("Find…", "terminal.find")
-            .item("Copy Mode", "terminal.copy_mode")
-            .checked(copying)
-            .item("Quick Look", "files.quick_look")
-            .enabled(file_pane.as_ref().is_some_and(|p| p.is_terminal() && (selected || p.supports("list_dir"))))
-            .item(olo_kit_base::tracker::LABEL, "files.open_in_tracker")
-            .enabled(tracker_pin.is_some())
-            .item("Clear Scrollback", "terminal.clear_scrollback")
-            .separator()
-            .item("Split Right", "pane.split_right")
-            .item("Split Down", "pane.split_down")
-            .item("Zoom Pane", "pane.zoom_toggle")
-            .checked(zoomed)
-            .enabled(zoomed || has_splits);
-        if let Some(pane) = &file_pane {
-            menu = files::extend_menu(menu, pane);
-        }
-        // (For a pane an agent runs in, or where either is already on.)
-        if agent || help.any() {
-            menu = menu.item("Keep It Going", "agent.keep_going_toggle").checked(help.keep_going).item("Auto Approve", "agent.auto_approve_toggle").checked(help.auto_approve);
-        }
-        menu = menu.separator().item("Close Pane", "pane.close");
-        menu::resolve(std::slice::from_mut(&mut menu), true);
-        let hub = the_hub().clone();
-        hub.focus_block(&bk_rclick.host_key, &bk_rclick.session_id, &bk_rclick.block_id);
-        let target = bk_rclick.clone();
-        let w = win_id;
-        menu::context_menu(cx, menu, e.position, move |cmd: &str, _| {
-            // (The pane the menu was made for, on the host as it was then:
-            // sent as a command of the pane in front, it opened on whatever
-            // connection was the host's by then: Astra R2 #16.)
-            if cmd == "files.quick_look" && file_pane.as_ref().is_none_or(|p| p.check().is_err() || p.has_selection() != selected) {
-                Feedback::start(w).problem(olo_kit::words::tr("Couldn’t open the selection."), olo_kit::words::tr("The pane or selection changed."));
-                return;
-            }
-            if let Some(pane) = &file_pane
-                && files::file_menu_command(pane, cmd, w)
-            {
-                return;
-            }
-            if cmd == "files.open_in_tracker" {
-                open_block_in_tracker(the_hub(), &target, crate::hub::HostPin::MustMatch(tracker_pin));
-                return;
-            }
-            if let Some(slot) = wins().map.get(&w) {
-                slot.handle.messenger().send(WinMsg::PaneCommand(target.clone(), cmd.to_owned()));
-            }
-        });
-        cx.stop_propagation();
+        pane_menu(&bk_rclick, win_id, zoomed, has_splits, PaneMenu::Terminal, e, cx);
     })
     .on_scroll_wheel(move |e: &ScrollWheelEvent, cx| {
         if swipe.matches(e) {
@@ -9751,14 +9697,6 @@ fn render_single_pane(
     }
 
     let mut pane_col = div().relative().size_full().flex().flex_col();
-    if hover {
-        let key = bk.clone();
-        pane_col = pane_col.hover_key(format!("rex-header-{}", style::key(&key))).on_hover(move |over, cx| {
-            if cx.window_state::<preferences::appearance::Headers>().hover(&key, *over) {
-                cx.invalidate_owner();
-            }
-        });
-    }
     let mut header_el = header_el;
     if show_header {
         pane_col = pane_col.children(header_el.take());
@@ -9826,6 +9764,17 @@ fn render_single_pane(
     pane_col = pane_col.child(screen_box);
     if let Some(header) = header_el {
         pane_col = pane_col.child(header.absolute().top(px(0.0)).left(px(0.0)).occlude());
+    }
+    if hover {
+        // The temporary header blocks input to the terminal beneath it.
+        // Track hover above both so moving onto a button keeps it visible.
+        let key = bk.clone();
+        let id = olo_kit::SharedString::from(format!("rex-header-{}", style::key(&key)));
+        pane_col = pane_col.child(div().id(id.clone()).absolute().inset_0().hover_key(id).on_hover(move |over, cx| {
+            if cx.window_state::<preferences::appearance::Headers>().hover(&key, *over) {
+                cx.invalidate_owner();
+            }
+        }));
     }
     if has_splits
         && let Some(model) = preferences.as_deref()
@@ -10163,6 +10112,105 @@ fn sidebar_row(label: String, badge: Option<String>, act: AgentActivity, help: c
 /// ratio then.
 #[derive(Default)]
 struct SplitDrag(Option<(Point<Pixels>, f32)>);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PaneMenu {
+    Header,
+    Terminal,
+}
+
+/// A program can claim right-clicks in its terminal. The header always
+/// opens the pane's menu, even when only the title fits.
+fn pane_menu(key: &BlockKey, window: WinId, zoomed: bool, has_splits: bool, source: PaneMenu, e: &MouseDownEvent, cx: &mut WindowCx) {
+    cx.stop_propagation();
+    let hub = the_hub();
+    let (selected, copying, agent, reference, focus) = {
+        let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(block) = st.blocks.get(key) else { return };
+        let Some(host) = st.hosts.get(&key.host_key) else { return };
+        let focus = crate::hub::client::Source::capture(&st, &key.host_key).and_then(|pin| {
+            let (tab, _, _) = host.sessions.get(&key.session_id)?.find_block(&key.block_id)?;
+            Some((pin, tab.window_id.clone()))
+        });
+        // Capture the title and connection together. A replacement host
+        // may already have a terminal with the same block ID.
+        let g = block.lock().unwrap_or_else(|e| e.into_inner());
+        let name = g.heading(if host.is_local { crate::hub::local_home() } else { None }.as_deref()).0;
+        let (selected, copying, agent) = (g.terminal.has_selection(), g.copy_mode.is_some(), g.runs_agent() || g.agent_activity != AgentActivity::Idle);
+        drop(g);
+        (selected, copying, agent, st.pane_reference(key, &name), focus)
+    };
+    let help = hub.help(key);
+    let tracker_pin = hub.tracker_pin(&key.host_key);
+    let file_pane = hub.file_pane(key).ok();
+    let mut menu = Menu::new("")
+        .item("Copy", "terminal.copy")
+        .enabled(selected)
+        .item("Paste", "terminal.paste")
+        .item("Copy Reference", "pane.copy_ref")
+        .enabled(reference.is_some())
+        .separator()
+        .item("Find…", "terminal.find")
+        .item("Copy Mode", "terminal.copy_mode")
+        .checked(copying)
+        .item("Quick Look", "files.quick_look")
+        .enabled(file_pane.as_ref().is_some_and(|p| p.is_terminal() && (selected || p.supports("list_dir"))))
+        .item(olo_kit_base::tracker::LABEL, "files.open_in_tracker")
+        .enabled(tracker_pin.is_some())
+        .item("Clear Scrollback", "terminal.clear_scrollback")
+        .separator()
+        .item("Split Right", "pane.split_right")
+        .item("Split Down", "pane.split_down")
+        .item("Zoom Pane", "pane.zoom_toggle")
+        .checked(zoomed)
+        .enabled(zoomed || has_splits);
+    if let Some(pane) = &file_pane {
+        menu = files::extend_menu(menu, pane);
+    }
+    // (For a pane an agent runs in, or where either is already on.)
+    if agent || help.any() {
+        menu = menu.item("Keep It Going", "agent.keep_going_toggle").checked(help.keep_going).item("Auto Approve", "agent.auto_approve_toggle").checked(help.auto_approve);
+    }
+    menu = menu.separator().item("Close Pane", "pane.close");
+    menu::resolve(std::slice::from_mut(&mut menu), true);
+    // Keep the terminal's usual focus behavior. Opening a header menu
+    // or copying from it should leave the keyboard in the original pane.
+    if source == PaneMenu::Terminal {
+        hub.focus_block(&key.host_key, &key.session_id, &key.block_id);
+    }
+    let target = key.clone();
+    menu::context_menu(cx, menu, e.position, move |cmd: &str, _| {
+        if cmd == "pane.copy_ref" {
+            copy_pane_reference(window, reference.as_ref());
+            return;
+        }
+        // (The pane the menu was made for, on the host as it was then:
+        // sent as a command of the pane in front, it opened on whatever
+        // connection was the host's by then: Astra R2 #16.)
+        if cmd == "files.quick_look" && file_pane.as_ref().is_none_or(|p| p.check().is_err() || p.has_selection() != selected) {
+            Feedback::start(window).problem(olo_kit::words::tr("Couldn’t open the selection."), olo_kit::words::tr("The pane or selection changed."));
+            return;
+        }
+        if let Some(pane) = &file_pane
+            && files::file_menu_command(pane, cmd, window)
+        {
+            return;
+        }
+        if cmd == "files.open_in_tracker" {
+            open_block_in_tracker(the_hub(), &target, crate::hub::HostPin::MustMatch(tracker_pin));
+            return;
+        }
+        if source == PaneMenu::Header {
+            let Some((pin, tab)) = &focus else { return };
+            if !the_hub().select_if_current(&target.host_key, &target.session_id, tab, Some(&target.block_id), Some(pin)) {
+                return;
+            }
+        }
+        if let Some(slot) = wins().map.get(&window) {
+            slot.handle.messenger().send(WinMsg::PaneCommand(target.clone(), cmd.to_owned()));
+        }
+    });
+}
 
 /// A pane's head's ground: the panel's, a line along its foot, and
 /// where the keyboard is a line there in the look's colour. A tiled
@@ -10690,6 +10738,7 @@ struct RowLook {
     /// One line (a filter's ancestor) or two.
     one_line: bool,
     title: String,
+    numbered: bool,
     bold: bool,
     /// The title in the secondary grey (an ancestor shown only on the way
     /// to a row that matched, a screen of a host that has gone).
@@ -10836,7 +10885,10 @@ fn paint_activity_row(g: &mut Painter, b: Bounds<Pixels>, inset: Pixels, look: &
     // the least, a long name in a deep row was drawn over them. Astra.)
     let title_max = (b.left() + px(t.title_right) - left_x).max(px(0.0));
     let title_ink = if look.quiet { quiet } else { ink };
-    paint_query_label(g, left_x, line1_y, &look.title, look.title_size(), if look.bold { FontWeight::BOLD } else { FontWeight::NORMAL }, title_ink, title_max, &look.terms, &p);
+    let weight = if look.bold { FontWeight::BOLD } else { FontWeight::NORMAL };
+    // Keep the distinguishing number visible in a narrow sidebar.
+    let numbered = look.numbered.then(|| style::fit_middle(g, look.title.clone().into(), look.title_size(), &style::ui_font(weight), title_max));
+    paint_query_label(g, left_x, line1_y, numbered.as_ref().map_or(look.title.as_str(), |label| label.as_str()), look.title_size(), weight, title_ink, title_max, &look.terms, &p);
 
     if !look.one_line {
         let line2_y = b.top() + px(am::LINE2 + sidebar_growth(look.title_size()));
@@ -10977,12 +11029,12 @@ fn agent_row_word(act: AgentActivity, folded_urgent: Option<&(String, u8)>) -> O
 enum ActivityTarget {
     Pane { host: u64, pane: BlockKey },
     Child { host: u64, pane: BlockKey, record: String, window: String, command: bool },
-    Screen { host: u64, id: olo_screen_pane::ScreenId, started: Option<u64>, pid: Option<i32>, launch: Option<olo_screen_pane::screens::LaunchIdentity> },
+    Screen { host: u64, connection: u64, id: olo_screen_pane::ScreenId, started: Option<u64>, pid: Option<i32>, launch: Option<olo_screen_pane::screens::LaunchIdentity> },
 }
 
 impl ActivityTarget {
     fn screen(item: &crate::activity_screens::ActivityScreenItem) -> Self {
-        Self::Screen { host: item.host_instance_id, id: item.id.clone(), started: item.started, pid: item.pid, launch: item.local_launch }
+        Self::Screen { host: item.host_instance_id, connection: item.conn_id, id: item.id.clone(), started: item.started, pid: item.pid, launch: item.local_launch }
     }
 }
 
@@ -11067,7 +11119,7 @@ fn sidebar_activity_row(
 ) -> Element {
     use crate::activity_marks as am;
     let row_id = format!("row:{}:{}:{}", row.bk.host_key, row.bk.session_id, row.bk.block_id);
-    let ActivityRow { title, detail, act, help, running, parent_agent, pane_map, .. } = row;
+    let ActivityRow { title, original_title, detail, act, help, running, parent_agent, pane_map, .. } = row;
     let folded = !ancestor_only && fold_name.is_some() && !expanded;
     let sub_room = (width - am::text_x(0) - am::RIGHT_PAD).max(48.0);
     let urgent_collapsed_status: Option<(String, u8)> =
@@ -11095,6 +11147,7 @@ fn sidebar_activity_row(
         depth: 0,
         one_line: ancestor_only,
         title: title.clone(),
+        numbered: original_title.is_some(),
         bold: !ancestor_only,
         quiet: ancestor_only,
         icon: match pane_map {
@@ -11217,7 +11270,7 @@ pub(crate) struct ChildMenuRow {
     pub(crate) bk: BlockKey,
     pub(crate) window_id: String,
     pub(crate) title: String,
-    /// A shell command has no agent transcript, reference or approval settings.
+    /// A shell command has no agent transcript or approval settings.
     pub(crate) help: Option<crate::agent::Help>,
     pub(crate) minds: bool,
     /// A tab its agent made itself (`NativeSubagent::tab`): no child to
@@ -11255,15 +11308,15 @@ pub(crate) fn activity_children_for_window(
     activity_child_items(st, host_key, session_id, &descendants, screens)
 }
 
-/// The Force Close Tab item of a child row's menu: the snapshot the row
-/// was drawn from, and the name to say if nothing closes.
-#[derive(Clone)]
-pub(crate) struct ForceCloseChildTab {
+/// Targets captured when a child row's menu opens. A command can have
+/// a pane reference even when its host cannot stop child agents.
+pub(crate) struct ChildMenuTargets {
     pin: Option<Arc<ChildTabClosePin>>,
     title: String,
+    references: ReferenceMenu,
 }
 
-impl ForceCloseChildTab {
+impl ChildMenuTargets {
     const COMMAND: &str = "sub.force_stop";
 
     fn choose(&self, hub: &RexHub, command: &str, bk: &BlockKey, window_id: &str, win: WinId) -> Option<tokio::task::JoinHandle<CloseChildTab>> {
@@ -11282,17 +11335,19 @@ impl ForceCloseChildTab {
 /// A child row's menu, as its right-click makes it: what the row shows
 /// (its view, its help, its fold), what may stop it, and Force Close Tab
 /// enabled only while the row's snapshot stands (Astra, BUG-1 7).
-pub(crate) fn activity_child_menu(hub: &RexHub, child: &ChildMenuRow, viewing_transcript: bool, tracker: bool, fold: Option<&'static str>, has_sub_kids: bool) -> (Menu, ForceCloseChildTab) {
+pub(crate) fn activity_child_menu(hub: &RexHub, child: &ChildMenuRow, viewing_transcript: bool, tracker: bool, fold: Option<&'static str>, has_sub_kids: bool) -> (Menu, ChildMenuTargets) {
     let minds = child.minds;
     let child_has_agents = minds && hub.minder_and_its_agents(&child.bk.host_key, &child.bk.session_id, &child.window_id).len() > 1;
     // (A tab its agent made itself is closed, not stopped: what stands
     // under it moves to its parent, as the agents service has it.)
     let can_stop_tree = !child.tab && if minds { child_has_agents } else { has_sub_kids };
     let stands = child.close_pin.as_ref().is_some_and(|pin| hub.child_tab_close_pin_stands(&child.bk.host_key, pin));
+    let references = ReferenceMenu::activity(hub, &child.bk, &child.title, child.tab.then_some(child.window_id.as_str()));
     let menu = if let Some(help) = &child.help {
-        agent_row_menu("sub", viewing_transcript, help, tracker, fold)
+        agent_row_menu("sub", viewing_transcript, help, tracker, fold, &references)
     } else {
-        let mut menu = Menu::new("").item("Show Terminal", "sub.terminal").item(olo_kit_base::tracker::LABEL, "sub.open_in_tracker").enabled(tracker);
+        let menu = Menu::new("").item("Show Terminal", "sub.terminal").item(olo_kit_base::tracker::LABEL, "sub.open_in_tracker").enabled(tracker);
+        let mut menu = references.add_as(menu, "sub.copy_ref");
         if let Some(fold) = fold {
             menu = menu.item(fold, "sub.toggle_fold");
         }
@@ -11314,8 +11369,8 @@ pub(crate) fn activity_child_menu(hub: &RexHub, child: &ChildMenuRow, viewing_tr
     if can_stop_tree {
         menu = menu.item(if minds { "Stop Minder & Its Subagents…" } else { "Stop Subagent & Children" }, "sub.stop_tree").enabled(stands);
     }
-    let menu = menu.item("Force Close Tab", ForceCloseChildTab::COMMAND).enabled(stands);
-    (menu, ForceCloseChildTab { pin: child.close_pin.clone(), title: child.title.clone() })
+    let menu = menu.item("Force Close Tab", ChildMenuTargets::COMMAND).enabled(stands);
+    (menu, ChildMenuTargets { pin: child.close_pin.clone(), title: child.title.clone(), references })
 }
 
 /// What choosing an item in a child row's menu does: the right-click
@@ -11327,14 +11382,14 @@ pub(crate) struct ActivityChildCommand {
     pub(crate) minds: bool,
     pub(crate) tracker_pin: Option<(u64, u64)>,
     pub(crate) win_id: WinId,
-    pub(crate) close: ForceCloseChildTab,
+    pub(crate) targets: ChildMenuTargets,
 }
 
 impl ActivityChildCommand {
     /// The choices a child row's menu makes, from the row it was drawn
     /// from (the right-click handler's).
-    pub(crate) fn for_row(row: &ChildMenuRow, close: ForceCloseChildTab, tracker_pin: Option<(u64, u64)>, win_id: WinId) -> Self {
-        Self { bk: row.bk.clone(), window_id: row.window_id.clone(), title: row.title.clone(), minds: row.minds, tracker_pin, win_id, close }
+    pub(crate) fn for_row(row: &ChildMenuRow, targets: ChildMenuTargets, tracker_pin: Option<(u64, u64)>, win_id: WinId) -> Self {
+        Self { bk: row.bk.clone(), window_id: row.window_id.clone(), title: row.title.clone(), minds: row.minds, tracker_pin, win_id, targets }
     }
 
     fn send(&self, message: WinMsg) {
@@ -11349,13 +11404,13 @@ impl ActivityChildCommand {
             "sub.terminal" => self.send(WinMsg::FocusBlock(bk.clone())),
             "sub.transcript" => self.send(WinMsg::OpenPaneTranscript(bk.clone(), title.clone())),
             "sub.open_in_tracker" if self.tracker_pin.is_some() => open_block_in_tracker(hub, bk, HostPin::MustMatch(self.tracker_pin)),
-            "sub.copy_ref" => copy_agent_reference(self.win_id, bk, title),
+            _ if self.targets.references.choose(self.win_id, command) => {}
             "sub.keep_going" => hub.set_help(bk, |h| h.toggle_keep_going(crate::hub::going_every())),
             "sub.auto_approve" => toggle_auto_approve(hub, bk, title),
             "sub.toggle_fold" => self.send(WinMsg::ToggleActivityFold(bk.clone())),
             "sub.stop" if self.minds => self.send(WinMsg::ConfirmStopMinder {
                 host_key: bk.host_key.clone(),
-                host_pin: self.close.pin.clone(),
+                host_pin: self.targets.pin.clone(),
                 session_id: bk.session_id.clone(),
                 window_id: wid.clone(),
                 title: title.clone(),
@@ -11363,7 +11418,7 @@ impl ActivityChildCommand {
             }),
             "sub.stop" => self.send(WinMsg::StopSubagent {
                 host_key: bk.host_key.clone(),
-                host_pin: self.close.pin.clone(),
+                host_pin: self.targets.pin.clone(),
                 session_id: bk.session_id.clone(),
                 window_id: wid.clone(),
                 force: false,
@@ -11371,16 +11426,21 @@ impl ActivityChildCommand {
             }),
             "sub.stop_tree" if self.minds => self.send(WinMsg::ConfirmStopMinder {
                 host_key: bk.host_key.clone(),
-                host_pin: self.close.pin.clone(),
+                host_pin: self.targets.pin.clone(),
                 session_id: bk.session_id.clone(),
                 window_id: wid.clone(),
                 title: title.clone(),
                 with_agents: true,
             }),
-            "sub.stop_tree" => {
-                self.send(WinMsg::StopSubagent { host_key: bk.host_key.clone(), host_pin: self.close.pin.clone(), session_id: bk.session_id.clone(), window_id: wid.clone(), force: false, tree: true })
-            }
-            other => return self.close.choose(hub, other, bk, wid, self.win_id),
+            "sub.stop_tree" => self.send(WinMsg::StopSubagent {
+                host_key: bk.host_key.clone(),
+                host_pin: self.targets.pin.clone(),
+                session_id: bk.session_id.clone(),
+                window_id: wid.clone(),
+                force: false,
+                tree: true,
+            }),
+            other => return self.targets.choose(hub, other, bk, wid, self.win_id),
         }
         None
     }
@@ -11608,6 +11668,7 @@ fn sidebar_native_child_row(
         depth,
         one_line: ancestor_only,
         title: title.clone(),
+        numbered: false,
         // (Every level under the top regular, so the tree's depth reads
         // by the weight too: Opus #7.)
         bold: false,
@@ -11656,6 +11717,8 @@ fn activity_title(tab: Option<&str>, agents_in_tab: usize, pane: String) -> Stri
 }
 
 struct ActivityRow {
+    /// A number belongs to Activity, never to the pane or its reference.
+    original_title: Option<String>,
     search_names: String,
     pane_map: Option<pane_map::Icon>,
     bk: BlockKey,
@@ -11739,6 +11802,7 @@ fn render_activity_screen_row_with_menu(
         depth,
         one_line: false,
         title: title.clone(),
+        numbered: false,
         // (A screen at the top bold, as a top row is, in every filter's
         // state; one under an agent regular: Opus #9.)
         bold: depth == 0,
@@ -11851,18 +11915,6 @@ fn render_activity_screen_row_with_menu(
     });
 
     olo_kit::tip::on_row(div().relative().w_full().child(row), tip_key, tip_text)
-}
-
-/// Copy Reference on an agent's (or a command's) row: its reference on
-/// the clipboard (`hub::agent_reference`). A row whose host Rex no longer
-/// has copies nothing.
-fn copy_agent_reference(win_id: WinId, bk: &BlockKey, name: &str) {
-    match the_hub().reference_authority(&bk.host_key) {
-        Some(authority) => olo_kit::clipboard::write(olo_kit::ClipboardItem::new_string(crate::hub::agent_reference(&authority, &bk.block_id, name))),
-        // (Said, not passed over: the clipboard would still hold the reference copied before, and the
-        // next paste would name that one. Astra's review, 2026-11-29.)
-        None => Feedback::start(win_id).problem("Couldn’t copy a reference.", format!("Rex no longer has the host “{name}” is on.")),
-    }
 }
 
 /// Copy Reference on a screen's row (`hub::screen_reference`): by the host
@@ -12704,10 +12756,10 @@ mod activity_tests {
                     })
                     .collect::<Vec<_>>()
             });
-            for command in ["sub.terminal", "sub.open_in_tracker", "sub.stop", "sub.force_stop"] {
+            for command in ["sub.terminal", "sub.open_in_tracker", "sub.copy_ref", "sub.stop", "sub.force_stop"] {
                 assert!(choices.iter().any(|c| c == command), "{choices:?}");
             }
-            for command in ["sub.transcript", "sub.copy_ref", "sub.keep_going", "sub.auto_approve"] {
+            for command in ["sub.transcript", "sub.keep_going", "sub.auto_approve"] {
                 assert_eq!(choices.iter().any(|c| c == command), agent, "{command} in {choices:?}");
             }
         };
@@ -12916,7 +12968,7 @@ mod activity_tests {
                     state.screens_rev += 1;
                     let live = crate::screens_sock::LiveHostScreens {
                         host_instance_id: instance,
-                        conn_id: 1,
+                        conn_id: state.hosts["studio"].screens_conn_id,
                         rev: state.screens_rev,
                         conn_state: RexHostConn::Connected,
                         has_follow_snapshot: true,
@@ -12941,6 +12993,15 @@ mod activity_tests {
                 let legacy = row(None);
                 let lost_pid = open(WinMsg::open_activity_screen(&old, true));
                 let legacy_show = open(WinMsg::open_activity_screen(&legacy, false));
+
+                // A fresh connection can report the same PID and start
+                // second. Reject the old menu even before its list refreshes.
+                let previous = row(Some(703));
+                hub.state.lock().unwrap().hosts.get_mut("studio").unwrap().screens_conn_id = 2;
+                assert!(!open(WinMsg::open_activity_screen(&previous, true)));
+                let fresh = row(Some(703));
+                assert!(!open(WinMsg::open_activity_screen(&previous, false)));
+                assert!(open(WinMsg::open_activity_screen(&fresh, false)));
 
                 // A request made in an inactive window waits for activation.
                 // Replacing the screen must cancel that pending request too.
@@ -13030,7 +13091,7 @@ mod activity_tests {
             return;
         }
         olo_kit::words::set("de");
-        let menu = agent_row_menu("row", true, &crate::agent::Help::default(), true, None);
+        let menu = agent_row_menu("row", true, &crate::agent::Help::default(), true, None, &ReferenceMenu::default());
         let transcript = menu.find_action("row.transcript").unwrap();
         let terminal = menu.find_action("row.terminal").unwrap();
         assert_eq!((transcript.label.as_str(), transcript.checked), ("Protokoll anzeigen", true));
@@ -13050,22 +13111,22 @@ mod activity_tests {
                 .collect()
         };
         let help = crate::agent::Help { keep_going: true, ..Default::default() };
+        let disconnected = ReferenceMenu::default();
         for prefix in ["row", "sub"] {
-            let menu = said(&agent_row_menu(prefix, false, &help, true, Some("Collapse Subagents")));
+            let menu = said(&agent_row_menu(prefix, false, &help, true, Some("Collapse Subagents"), &disconnected));
             let labels: Vec<&str> = menu.iter().map(|(l, ..)| l.as_str()).collect();
             assert_eq!(labels, ["Show Transcript", "Show Terminal", "—", olo_kit_base::tracker::LABEL, "Copy Reference", "Collapse Subagents", "—", "Keep It Going", "Auto Approve"], "{prefix}");
             assert_eq!(menu[3], (olo_kit_base::tracker::LABEL.to_owned(), format!("{prefix}.open_in_tracker"), true, false));
-            // (A reference to the row, to paste to another agent: always there, always on.)
-            assert_eq!(menu[4], ("Copy Reference".to_owned(), format!("{prefix}.copy_ref"), true, false));
+            assert_eq!(menu[4], ("Copy Reference".to_owned(), format!("{prefix}.copy_ref"), false, false));
             assert_eq!(menu[5].1, format!("{prefix}.toggle_fold"));
             assert!(menu[1].3 && !menu[0].3, "the view shown, checked");
             assert!(menu[7].3 && !menu[8].3, "Keep It Going on: checked; Auto Approve off: not");
             // A leaf (no subagents, no screens): no fold, the rest the same.
-            let leaf = said(&agent_row_menu(prefix, true, &crate::agent::Help::default(), true, None));
+            let leaf = said(&agent_row_menu(prefix, true, &crate::agent::Help::default(), true, None, &disconnected));
             let labels: Vec<&str> = leaf.iter().map(|(l, ..)| l.as_str()).collect();
             assert_eq!(labels, ["Show Transcript", "Show Terminal", "—", olo_kit_base::tracker::LABEL, "Copy Reference", "—", "Keep It Going", "Auto Approve"], "{prefix}");
             assert!(leaf[0].3 && !leaf[6].3);
-            let off = said(&agent_row_menu(prefix, false, &help, false, None));
+            let off = said(&agent_row_menu(prefix, false, &help, false, None, &disconnected));
             assert_eq!((off[3].1.as_str(), off[3].2), (format!("{prefix}.open_in_tracker").as_str(), false), "off where Tracker can't reach the host");
         }
     }
@@ -13183,6 +13244,7 @@ mod activity_tests {
             harness: None,
         };
         let row = ActivityRow {
+            original_title: None,
             search_names: String::new(),
             pane_map: None,
             bk: BlockKey { host_key: "local".into(), session_id: "s1".into(), block_id: "b1".into() },
@@ -13373,6 +13435,7 @@ mod activity_tests {
             depth: 3,
         };
         let row = ActivityRow {
+            original_title: None,
             search_names: String::new(),
             pane_map: None,
             bk: BlockKey { host_key: "dev-box".into(), session_id: "s1".into(), block_id: "b-lead".into() },

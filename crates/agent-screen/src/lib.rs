@@ -2662,6 +2662,18 @@ fn feedback_draft_at(agent: Agent, screen: &str) -> Option<(usize, String)> {
         let t = l.trim_start();
         t.starts_with('❯') || t.starts_with("│ >") || t.starts_with("│ ❯")
     })?;
+    feedback_keys_above(&lines, mark)
+}
+
+/// Claude Code can briefly show only the keys while it redraws the
+/// field. Use this only for an offer already seen above its field.
+/// A quoted legend alone must never announce a new offer.
+pub fn trailing_feedback_keys(screen: &str) -> Option<String> {
+    let lines = screen.lines().collect::<Vec<_>>();
+    feedback_keys_above(&lines, lines.len()).map(|(_, keys)| keys)
+}
+
+fn feedback_keys_above(lines: &[&str], mark: usize) -> Option<(usize, String)> {
     let above = |row: usize| lines[..row].iter().rposition(|l| !l.trim().is_empty());
     let over = above(mark)?;
     let edge = lines[over].trim();
@@ -4095,6 +4107,26 @@ fn codex_footer_parts(line: &str, below_field: bool) -> Option<(&str, &str)> {
     }
     let meter = |part: &str| part.contains("% left") || part.contains("% used");
     (below_field && folder(first) || parts.any(|p| meter(p) || below_field && folder(p))).then_some((model, effort))
+}
+
+/// The display name in Claude Code's banner. It updates when a model
+/// switch is confirmed. Once it scrolls away, a reply or menu can still
+/// name a different model, so take the name only from the second row.
+pub fn claude_model_now(screen: &str) -> Option<&str> {
+    let version = |text: &str, count: usize| text.split('.').count() == count && text.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    // The animated logo can occupy any of the first three rows.
+    let block = |c: char| ('\u{2580}'..='\u{259f}').contains(&c);
+    let margin = |c| c == ' ' || block(c);
+    let mut rows = screen.trim_start().lines();
+    let top = rows.next()?;
+    let second = rows.next()?;
+    let release = top.trim_start_matches(margin).trim_end().strip_prefix("Claude Code v")?;
+    if !version(release, 3) || ![top, second, rows.next().unwrap_or_default()].iter().any(|row| row.trim_start().starts_with(block)) {
+        return None;
+    }
+    let (name, _) = second.trim_start_matches(margin).split_once(" · ")?;
+    let (family, number) = name.split_once(' ')?;
+    (matches!(family, "Haiku" | "Opus" | "Sonnet" | "Fable") && version(number, 2)).then_some(name)
 }
 
 /// The model and effort in Codex's footer, which may change during a run.

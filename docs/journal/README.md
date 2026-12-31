@@ -6,6 +6,38 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Copy Mode in a narrow Rex window
+
+*18:16*
+
+Both pane titles fit. The highlighted character remains legible, and the Copy Mode indicator has room below the terminal.
+
+![Copy Mode in a narrow Rex window](2026-12-30/181606-copy-mode-in-a-narrow-rex-window.png)
+
+### Copy a reference from another Rex session
+
+*18:16*
+
+The Sessions menu lists the tabs and their panes. The selected session keeps the keyboard while the list loads.
+
+![Copy a reference from another Rex session](2026-12-30/181606-copy-a-reference-from-another-rex-session.png)
+
+### Choose a pane in a split Rex tab
+
+*18:16*
+
+The tab menu lists the panes in their order on screen. It also includes panes hidden by zoom.
+
+![Choose a pane in a split Rex tab](2026-12-30/181606-choose-a-pane-in-a-split-rex-tab.png)
+
+### Copy a pane reference from its header
+
+*18:16*
+
+The button beside Split copies the address of this pane. Right-click the header for the same command in a narrow pane.
+
+![Copy a pane reference from its header](2026-12-30/181606-copy-a-pane-reference-from-its-header.png)
+
 ### The last repository fits in a short window
 
 *17:52*

@@ -1559,7 +1559,7 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
             parent_menu,
             bar_root,
             sub: None,
-            pressed_inside: false,
+            pending_release: None,
             scroll: Cell::new(scroll),
             height: h,
             scrolling: None,
@@ -1599,9 +1599,9 @@ pub struct MenuPopup {
     bar_root: Option<WindowId>,
     /// The submenu open from an item.
     sub: Option<(usize, LocalWindow<MenuPopup>)>,
-    /// A press began in it (a click, rather than the release of the
-    /// press that opened it).
-    pressed_inside: bool,
+    /// A command that became available under the pointer needs a new
+    /// press. Releasing the button that opened the menu mustn't run it.
+    pending_release: Option<usize>,
     /// The window keeps its opening height. Moving to a different
     /// scale can change how far the rows scroll within it.
     scroll: Cell<f32>,
@@ -1881,6 +1881,33 @@ impl MenuPopup {
         }
     }
 
+    /// Replace one disabled command with its action or submenu when a
+    /// worker has the choices. Give the placeholder a unique command and
+    /// enough room for the final row. The popup keeps its size.
+    pub fn complete_item(&mut self, waiting: &str, item: MenuItem, cx: &mut Cx<Self>) -> bool {
+        let Some(i) = self.menu.items.iter().position(|row| matches!(row, MenuItem::Action(a) if !a.enabled && !a.informational && a.command == waiting)) else {
+            return false;
+        };
+        if matches!(&item, MenuItem::Separator) || matches!(&item, MenuItem::Action(a) if a.informational || a.command == waiting) {
+            return false;
+        }
+        self.menu.items[i] = item;
+        // The pointer can still be over this row after keyboard navigation.
+        // In that case leave the keyboard's selection and submenu alone.
+        let under = self.pointer.and_then(|p| self.row_at(p, cx.viewport_size().width));
+        if self.selectable(i) && (self.pointer.is_none() || under == Some(i)) {
+            self.pending_release = Some(i);
+            if under == Some(i) && self.selected.is_none() {
+                self.selected = Some(i);
+                if matches!(self.menu.items[i], MenuItem::Submenu(_)) {
+                    self.open_sub(i, cx);
+                }
+            }
+        }
+        cx.invalidate();
+        true
+    }
+
     /// The menu as what it was handed to left it: its items' checks,
     /// words and whether they can be chosen. Its rows are the ones it
     /// opened with (a popup is as tall as it opened, and its lit row is
@@ -2105,13 +2132,19 @@ impl MenuPopup {
         }
     }
 
+    fn mouse_down(&mut self, e: &olo_interface::MouseDownEvent, _: &mut Cx<Self>) {
+        self.pointer = Some(e.position);
+        self.pending_release = None;
+    }
+
     fn mouse_up(&mut self, e: &MouseUpEvent, cx: &mut Cx<Self>) {
+        let pending = self.pending_release.take();
         if let Some(i) = self.row_at(e.position, cx.viewport_size().width)
+            && pending != Some(i)
             && matches!(self.menu.items[i], MenuItem::Action(_))
         {
             self.take(i, cx);
         }
-        self.pressed_inside = false;
     }
 
     fn paint(&self, g: &mut Painter, b: Bounds<Pixels>) {
@@ -2466,7 +2499,8 @@ impl View for MenuPopup {
             .size_full()
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
-            .on_mouse_down(MouseButton::Left, cx.listener(|m: &mut Self, _, _| m.pressed_inside = true))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up(MouseButton::Right, cx.listener(Self::mouse_up))
             .on_scroll_wheel(cx.listener(Self::wheel))
@@ -3545,6 +3579,58 @@ mod tests {
         assert_eq!(first_settings(&[disabled.clone(), fallback]).as_deref(), Some("display"));
         let MenuItem::Submenu(root) = &disabled.items[0] else { unreachable!() };
         assert_eq!(first_settings(std::slice::from_ref(root)), None);
+    }
+
+    #[test]
+    fn a_late_menu_choice_keeps_the_keyboard_selection_and_waits_for_a_fresh_click() {
+        let _lint = crate::lint::Lint::new();
+        let window = fields();
+        let (sent, received) = std::sync::mpsc::channel();
+        let open = || {
+            let sent = sent.clone();
+            asked(&window, move |cx| {
+                let menu = Menu::new("").item("First", "first").item("Targets", "loading").detail("Loading…").enabled(false).item("Last", "last");
+                context_menu(cx, menu, Point::default(), move |command, _| sent.send(command.to_owned()).unwrap()).unwrap();
+            });
+            let at = in_menu(&window, |menu, cx| menu.row(1, cx.viewport_size().width).center()).unwrap();
+            in_menu(&window, move |_, cx| cx.headless_move(at, None, Default::default())).unwrap().recv_timeout(HANG_GUARD).unwrap();
+            at
+        };
+        let at = open();
+        in_menu(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, true)).unwrap().recv_timeout(HANG_GUARD).unwrap();
+        in_menu(&window, |menu, cx| {
+            let item = Menu::new("").item("Targets", "one").items.pop().unwrap();
+            assert!(menu.complete_item("loading", item.clone(), cx));
+            assert!(!menu.complete_item("loading", item, cx));
+        })
+        .unwrap();
+        in_menu(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, false)).unwrap().recv_timeout(HANG_GUARD).unwrap();
+        let rows = menu_nodes(&window).expect("releasing over the new choice must keep the popup open");
+        assert!(rows.iter().any(|row| row.name.as_deref() == Some("Targets") && row.selected == Some(true) && row.enabled));
+        assert!(received.try_recv().is_err());
+        for down in [true, false] {
+            in_menu(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, down)).unwrap().recv_timeout(HANG_GUARD).unwrap();
+        }
+        assert_eq!(received.recv_timeout(HANG_GUARD).unwrap(), "one");
+        assert!(gone(&window));
+
+        open();
+        press(&window, &["down", "down"]);
+        in_menu(&window, |menu, cx| {
+            let choices = Menu::new("Targets").item("One", "one").item("Two", "two");
+            assert!(menu.complete_item("loading", MenuItem::Submenu(choices), cx));
+        })
+        .unwrap();
+        assert!(menu_nodes(&window).unwrap().iter().any(|row| row.name.as_deref() == Some("Last") && row.selected == Some(true)));
+        press(&window, &["up", "right"]);
+        assert_eq!(asked(&window, |cx| open_menus(cx).len()), 2);
+        // A context submenu opens without a selected row.
+        for key in ["down", "enter"] {
+            in_menu(&window, move |menu, cx| menu.sub.unwrap().1.with(cx, |cx| cx.headless_key(key)).unwrap()).unwrap().recv_timeout(HANG_GUARD).unwrap();
+        }
+        asked(&window, |_| ());
+        assert_eq!(received.try_recv().unwrap(), "one");
+        window.close();
     }
 
     #[test]
