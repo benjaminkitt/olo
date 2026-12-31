@@ -15,7 +15,7 @@ use olo_kit::{
 };
 use olo_protocol::airpods::AirPodsState;
 use olo_system::bluetooth as bt;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 /// How much of a device's name the menu and the tip show.
 const NAME: usize = 48;
@@ -79,17 +79,36 @@ impl Ask {
     }
 }
 
+/// BlueZ can give the same paths to a different controller before
+/// a request finishes. Each request and its reply share one Arc.
+#[derive(Debug)]
+struct Target {
+    adapter: String,
+    address: String,
+}
+
+impl Target {
+    fn new(b: &Bluetooth) -> Arc<Self> {
+        Arc::new(Self { adapter: b.adapter.clone(), address: b.adapter_address.clone() })
+    }
+
+    fn matches(&self, b: &Bluetooth) -> bool {
+        self.adapter == b.adapter && self.address.eq_ignore_ascii_case(&b.adapter_address)
+    }
+}
+
 /// How an ask came out.
 #[derive(Debug)]
 pub struct Answer {
     path: String,
+    target: Arc<Target>,
     refusal: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 struct Asked {
     ask: Ask,
-    adapter: String,
+    target: Arc<Target>,
     /// The device's name.
     device: Option<String>,
     /// Bluetooth was turned off since: how this ends is no news.
@@ -102,15 +121,15 @@ pub struct Asks(HashMap<String, Asked>);
 
 impl Asks {
     /// What's being asked for `path`.
-    pub fn about(&self, path: &str) -> Option<Ask> {
-        self.0.get(path).map(|a| a.ask)
+    pub fn about(&self, b: &Bluetooth, path: &str) -> Option<Ask> {
+        self.0.get(path).filter(|a| a.target.matches(b)).map(|a| a.ask)
     }
 
     /// Do what the menu's `command` says; `send` gets the answer.
     pub fn start(&mut self, b: &Bluetooth, command: &str, send: impl FnOnce(Msg) + Send + 'static) {
         let Some((ask, path)) = Ask::of(command, b) else { return };
         // (A menu open since before the last ask still offers it.)
-        if self.about(path).is_some() {
+        if self.about(b, path).is_some() {
             return;
         }
         let device = if matches!(ask, Ask::Connect | Ask::Disconnect) {
@@ -122,7 +141,8 @@ impl Asks {
         } else {
             None
         };
-        self.0.insert(path.to_owned(), Asked { ask, adapter: b.adapter.clone(), device, moot: false });
+        let target = Target::new(b);
+        self.0.insert(path.to_owned(), Asked { ask, target: target.clone(), device, moot: false });
         let path = path.to_owned();
         std::thread::spawn(move || {
             let refusal = match status::bluetooth_demo().as_deref() {
@@ -134,7 +154,7 @@ impl Asks {
             if let Some(e) = &refusal {
                 tracing::warn!("bluetooth: {ask:?}: {e}");
             }
-            send(Msg::BluetoothAnswer(Answer { path, refusal }));
+            send(Msg::BluetoothAnswer(Answer { path, target, refusal }));
         });
     }
 
@@ -142,20 +162,25 @@ impl Asks {
     #[cfg(test)]
     pub fn pretend(&mut self, b: &Bluetooth, command: &str) {
         let (ask, path) = Ask::of(command, b).unwrap();
-        self.0.insert(path.to_owned(), Asked { ask, adapter: b.adapter.clone(), device: None, moot: false });
+        self.0.insert(path.to_owned(), Asked { ask, target: Target::new(b), device: None, moot: false });
     }
 
     /// Take BlueZ's answer, `b` as it is now: what to tell the person, if
     /// it failed. What was done shows as BlueZ's signals say it.
     pub fn finish(&mut self, answer: Answer, b: Option<&Bluetooth>) -> Option<Note> {
-        let Asked { ask, adapter, device, moot } = self.0.remove(&answer.path)?;
+        // A later click may already have claimed this path.
+        if !Arc::ptr_eq(&self.0.get(&answer.path)?.target, &answer.target) {
+            return None;
+        }
+        let Asked { ask, target, device, moot } = self.0.remove(&answer.path)?;
+        let b = b.filter(|b| target.matches(b))?;
         if ask == Ask::Off && answer.refusal.is_none() {
-            for pending in self.0.values_mut().filter(|a| a.adapter == adapter) {
+            for pending in self.0.values_mut().filter(|a| a.target.matches(b)) {
                 pending.moot = true;
             }
         }
         let refusal = answer.refusal?;
-        let off = moot || !b.is_some_and(|b| b.powered && b.adapter == adapter);
+        let off = moot || !b.powered;
         if ask.granted(&refusal) || (off && matches!(ask, Ask::Connect | Ask::Disconnect)) {
             return None;
         }
@@ -164,11 +189,11 @@ impl Asks {
 
     /// Being turned on or off.
     fn turning(&self, b: &Bluetooth) -> Option<Ask> {
-        self.about(&b.adapter)
+        self.about(b, &b.adapter)
     }
 
     fn connecting<'a>(&self, b: &'a Bluetooth) -> impl Iterator<Item = &'a BluetoothDevice> {
-        b.devices.iter().filter(|d| self.about(&d.path) == Some(Ask::Connect))
+        b.devices.iter().filter(move |d| self.about(b, &d.path) == Some(Ask::Connect))
     }
 }
 
@@ -221,7 +246,7 @@ pub fn menu(b: &Bluetooth, asks: &Asks, pods: &AirPodsState) -> Menu {
     m = m.separator();
     if b.powered && turning.is_none() {
         for d in &b.devices {
-            let ask = asks.about(&d.path);
+            let ask = asks.about(b, &d.path);
             named_item(&mut m, &cut(&one_line(&d.name), NAME), format!("bluetooth:{} {}", if d.connected { "disconnect" } else { "connect" }, d.path), None);
             if let Some(MenuItem::Action(action)) = m.items.last_mut() {
                 action.popup_command = Some(format!("{}@{}", action.command, b.adapter_address).into());

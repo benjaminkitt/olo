@@ -6,6 +6,46 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Why an Agent Screen stopped
+
+*17:43*
+
+Armada says when the window server reached its restart limit. A screen that ended normally still says “stopped”.
+
+![Why an Agent Screen stopped](2026-12-30/174320-why-an-agent-screen-stopped.png)
+
+### DiskBackup lines up the status and Restore button
+
+*17:38*
+
+The Russian heading and the text on both buttons keep the same baseline as the display scale changes.
+
+![DiskBackup lines up the status and Restore button](2026-12-30/173846-diskbackup-lines-up-the-status-and-restore-butto.png)
+
+### DiskBackup names the encryption key in French
+
+*17:38*
+
+The Destination tab uses the word for an encryption key. It had used the name of a keyboard key.
+
+![DiskBackup names the encryption key in French](2026-12-30/173846-diskbackup-names-the-encryption-key-in-french.png)
+
+### Deskbar labels incoming and outgoing traffic in German
+
+*17:38*
+
+The network card names the measured interface, time span and both directions of traffic. A custom label keeps the spelling you chose.
+
+![Deskbar labels incoming and outgoing traffic in German](2026-12-30/173822-deskbar-labels-incoming-and-outgoing-traffic-in-.png)
+
+### Deskbar explains the CPU graph in Japanese
+
+*17:38*
+
+The card identifies the past minute and shows the current reading for each core.
+
+![Deskbar explains the CPU graph in Japanese](2026-12-30/173822-deskbar-explains-the-cpu-graph-in-japanese.png)
+
 ### Wi-Fi is available if Ethernet disconnects
 
 *17:04*

@@ -432,7 +432,6 @@ impl Shared {
                     taken.push(Taken { id, name, provider: s.provider, took: Took::Kept });
                     continue;
                 }
-                let refusal = (row.cooldown_until, row.cooldown_at);
                 taken_in(&mut p, &id);
                 let (email, plan, org, their_login) = (s.email.clone(), s.plan.clone(), s.org.clone(), s.login);
                 let replaced = discard.as_ref() == Some(&id);
@@ -448,12 +447,6 @@ impl Shared {
                     continue;
                 };
                 if let Some(a) = p.account_mut(&id) {
-                    // Moving a sign-in does not refill the same account.
-                    // Keep the deadline here, before another request can
-                    // update it while the vault is being written.
-                    if !r.another {
-                        (a.cooldown_until, a.cooldown_at) = refusal;
-                    }
                     // (The sign-in's own number, where the giver knows it:
                     // the same one given again later is known for it.)
                     a.login = a.login.max(their_login);

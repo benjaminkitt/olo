@@ -319,13 +319,13 @@ fn driver_chosen(system: &Path, var: impl Fn(&str) -> Option<OsString>) -> bool 
         "MESA_VK_DEVICE_SELECT",
         "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE",
         "NODEVICE_SELECT",
-        "__NV_PRIME_RENDER_OFFLOAD",
         "__VK_LAYER_NV_optimus",
         "ANVIL_DRM_DEVICE",
         "OLO_RENDER_NODE",
-        "OLO_VULKAN_SOFTWARE",
     ];
-    if CHOICES.iter().any(|name| var(name).is_some_and(|v| !v.is_empty())) {
+    // Match the desktop renderer. Both switches are off at zero,
+    // even though a device selector such as DRI_PRIME can name zero.
+    if CHOICES.iter().any(|name| var(name).is_some_and(|v| !v.is_empty())) || ["__NV_PRIME_RENDER_OFFLOAD", "OLO_VULKAN_SOFTWARE"].iter().any(|name| var(name).is_some_and(|v| v == "1")) {
         return true;
     }
     let home = var("HOME").map(|home| PathBuf::from(home).join(".local/share"));
@@ -596,28 +596,33 @@ mod tests {
             fs::create_dir_all(&node).unwrap();
             fs::write(node.join("vendor"), format!("{vendor}\n")).unwrap();
         }
-        let check = |backend, minor: Option<u32>, choice: &str, expected: &str| {
+        let check = |backend, minor: Option<u32>, choice: Option<(&str, &str)>, expected: &str| {
             let gpu = minor.map(|n| rustix::fs::makedev(226, n));
-            let mut command = worker_command(backend, root, gpu, root, |name| (name == choice).then(|| "chosen".into()));
+            let mut command = worker_command(backend, root, gpu, root, |name| choice.filter(|(key, _)| *key == name).map(|(_, value)| value.into()));
             let child = run.prepare(&mut command).current_dir(root).output().unwrap();
             assert!(child.status.success(), "{}{}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
             let report = root.join("disabled");
-            assert_eq!(fs::read_to_string(&report).unwrap(), expected, "{backend:?} {minor:?} {choice}");
+            assert_eq!(fs::read_to_string(&report).unwrap(), expected, "{backend:?} {minor:?} {choice:?}");
             fs::remove_file(report).unwrap();
         };
         for node in [Some(0), Some(129), Some(130), None] {
-            check(Backend::Ladybird, node, "", "");
+            check(Backend::Ladybird, node, None, "");
         }
-        check(Backend::Chromium, Some(1), "", "");
-        for choice in ["VK_DRIVER_FILES", "VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE", "__NV_PRIME_RENDER_OFFLOAD", "DRI_PRIME"] {
-            check(Backend::Ladybird, Some(1), choice, "");
+        check(Backend::Chromium, Some(1), None, "");
+        for choice in ["VK_DRIVER_FILES", "VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE"] {
+            check(Backend::Ladybird, Some(1), Some((choice, "chosen")), "");
         }
-        check(Backend::Ladybird, Some(1), "", "nvidia_icd.*");
-        check(Backend::Ladybird, Some(128), "", "nvidia_icd.*");
+        check(Backend::Ladybird, Some(1), Some(("DRI_PRIME", "0")), "");
+        for switch in ["__NV_PRIME_RENDER_OFFLOAD", "OLO_VULKAN_SOFTWARE"] {
+            check(Backend::Ladybird, Some(1), Some((switch, "0")), "nvidia_icd.*");
+            check(Backend::Ladybird, Some(1), Some((switch, "1")), "");
+        }
+        check(Backend::Ladybird, Some(1), None, "nvidia_icd.*");
+        check(Backend::Ladybird, Some(128), None, "nvidia_icd.*");
         let settings = root.join("etc/vulkan/loader_settings.d");
         fs::create_dir_all(&settings).unwrap();
         fs::write(settings.join("vk_loader_settings.json"), "{}").unwrap();
-        check(Backend::Ladybird, Some(1), "", "");
+        check(Backend::Ladybird, Some(1), None, "");
     }
 
     #[test]

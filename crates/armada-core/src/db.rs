@@ -4495,6 +4495,9 @@ impl Db {
     // ---- Remote Screens ----
 
     pub fn upsert_screen(&self, info: &RemoteScreenInfo) -> Result<(), DbError> {
+        // Only the current listing can tell us how the last launch ended.
+        let saved = info.restart_limit_reached.then(|| RemoteScreenInfo { restart_limit_reached: false, ..info.clone() });
+        let info = saved.as_ref().unwrap_or(info);
         let c = self.conn.lock().unwrap();
         c.execute(
             "INSERT INTO screens(screen_id, info_json, updated_at) VALUES(?1, ?2, ?3)

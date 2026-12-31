@@ -1373,20 +1373,24 @@ whether a driver opened a second card to list the available devices.
 
 When the desktop names an Intel DRM device, Browser sets
 `VK_LOADER_DRIVERS_DISABLE=nvidia_icd.*` for the Ladybird worker before
-its first Vulkan lookup. Ladybird also probes Vulkan on a software
-launch. If Browser knows the desktop device, it uses it for this filter
-and leaves the device out of the bitmap request. The filter skips
-NVIDIA's standard manifests. A device or driver choice in the launch
-environment, including `OLO_RENDER_NODE`, or a Vulkan loader settings
-file suppresses the filter. Browser keeps driver and layer paths out
-of the worker environment.
+its first Vulkan lookup. The filter skips NVIDIA's standard manifests.
+Older loaders can ignore it. A renamed manifest or another driver
+probing DRM render nodes can still open the second card.
 
-Older loaders can ignore the filter. A renamed manifest or another
-driver probing DRM render nodes can also open the second card.
-A compositor can identify its main GPU even if only a second GPU
-offers XR24. Browser cannot use the second GPU's layouts. If the main
-GPU lacks XR24, Browser explains the startup failure and offers Reload.
-It never retries a hardware launch in software.
+Browser skips this filter if it finds a Vulkan loader settings file
+or the launch environment specifies a device or driver. Browser treats
+`DRI_PRIME=0` and any nonempty `OLO_RENDER_NODE` as device choices.
+The switches `__NV_PRIME_RENDER_OFFLOAD` and `OLO_VULKAN_SOFTWARE`
+disable the filter only when set to `1`. Setting either to `0` leaves
+the filter in place. Browser keeps driver and layer paths out of the
+Ladybird worker's environment.
+
+These switches cannot enable bitmap pages on a hardware desktop.
+If only the second GPU offers XR24, Browser explains why it cannot
+start GPU rendering and offers Reload. It never retries a hardware
+launch in software. On a software screen, Ladybird still probes Vulkan.
+Browser uses any known desktop device for the filter and leaves it
+out of the bitmap request.
 
 ## Release a matched set
 

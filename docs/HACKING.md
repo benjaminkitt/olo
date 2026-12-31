@@ -1940,9 +1940,13 @@ of it was kache's blocks, so 44 GB came back at once), and kache's
 clean-up then took the 301 GB of its store those files had held.
 `tools/dev/sweep --install` (also done by
 `tools/setup.sh`) puts it on a daily systemd user timer, `olo-sweep.timer`;
-`--dry-run` reports, `--days N` changes the window, and a directory is only
-swept when it has cargo's `CACHEDIR.TAG`. Scratch target directories
-elsewhere (`/var/tmp/...`) are the person who made them's to remove.
+`--dry-run` reports and `--days N` changes the window. With no directory
+argument, the sweep checks `CARGO_TARGET_DIR` or the checkout's `target`,
+plus the `rust-analyzer` target inside it. With directory arguments it
+checks only the named targets. Each needs its own `CACHEDIR.TAG` and
+has its own compiler history. The sweep skips linked build folders and
+leaves a target or profile replaced during a lock wait for the next
+pass. Remove your own scratch targets under `/var/tmp`.
 
 ## Trying an otalk app
 
@@ -9878,6 +9882,21 @@ for a 3-second `sleep`.
   example.
 * The session restarts app_server or a shell component after a crash,
   up to five times a minute. `olo-session quit` ends the session.
+* A named Agent Screen gets five automatic restarts in a row. The
+  count resets after a minute without another crash. When app_server
+  reaches that limit, `oa screen list`, Armada and Agent Screens show
+  the reason for the stopped screen. They read the final status in the
+  current launch log without copying its other contents into the list.
+* The Agent Screen launcher creates its record beside `NAME.json`.
+  Before app_server starts, the supervisor opens that same temporary
+  file. If the published name disappears, the supervisor waits for a
+  fresh watchdog reply and takes `NAME.lifecycle.lock` without blocking
+  Stop. It checks the launch, display, sockets, log, saved settings
+  and any surviving owner. Only then can it restore the original
+  record under a free name. A replacement or archived screen stays
+  untouched. An upgrade carries file identities so the new supervisor
+  can check the record again. Older launches without this evidence
+  keep their existing behavior.
 * If Deskbar exits unexpectedly, even with status 0, the session starts
   it again immediately. If it cannot launch the program, it tries again
   after two seconds. Both count toward the same limit. A compositor

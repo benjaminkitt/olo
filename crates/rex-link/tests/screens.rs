@@ -1860,6 +1860,16 @@ write_fixture_owner() {
                         subscribers.lock().unwrap().push(clone);
                     }
                 }
+                Some("outputs") => {
+                    // A failed display snapshot must not stall the first
+                    // frame or break the existing event subscription.
+                    // The test sends events through a clone of this socket.
+                    // Serialize the reply with those writes, one line at a time.
+                    let _order = subscribers.lock().unwrap();
+                    if stream.write_all(b"{\"type\":\"error\",\"message\":\"unknown request\"}\n").is_err() {
+                        break;
+                    }
+                }
                 Some("screenshot") => {
                     let Some(path) = req["path"].as_str() else { break };
                     screenshots.fetch_add(1, Ordering::SeqCst);
@@ -2803,6 +2813,47 @@ write_fixture_owner() {
         let received = server.received_inputs();
         assert_eq!(received.iter().filter(|e| e["type"] == "wheel" && e["dx"] == 1).count(), 0, "a prefix of a malformed request reached the screen");
         assert_eq!(received, valid);
+    }
+
+    #[test]
+    fn a_change_of_scale_reaches_the_viewer_without_a_new_picture() {
+        use olo_rex_link::screen_wire::{MSG_STATUS, decode_server_msg};
+        use std::io::Read as _;
+
+        let (_fixture, dir) = super::scratch::new("screen-scale");
+        let rt = dir.join("run");
+        std::fs::create_dir_all(&rt).unwrap();
+        let sock = rt.join("qa.sock");
+        let mut stub = SessionStub::start("qa");
+        let server = FakeAppServer::start_in(&mut stub, sock.clone(), 128, 64, make_rgba(128, 64, 3));
+        write_screen_json(&rt, "qa", stub.pid(), &sock, 128, 64);
+        let mut child = super::Session(spawn_stream(&dir, "qa"));
+        let mut stdout = child.0.stdout.take().unwrap();
+        let (send, recv) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            assert!(matches!(read_server_msg(&mut stdout), Ok(Some(ServerMsg::Frame { .. }))));
+            send.send(None).unwrap();
+            let mut header = [0; 5];
+            stdout.read_exact(&mut header).unwrap();
+            assert_eq!(header[0], MSG_STATUS);
+            let length = u32::from_le_bytes(header[1..].try_into().unwrap()) as usize;
+            assert!(length < 1024);
+            let mut body = vec![0; length];
+            stdout.read_exact(&mut body).unwrap();
+            // A viewer that predates the scale field sees a normal status.
+            assert!(matches!(decode_server_msg(MSG_STATUS, &body), Ok(ServerMsg::Status(s)) if !s.error && !s.reconnecting));
+            let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            send.send(status["output_scale"].as_f64()).unwrap();
+        });
+        assert_eq!(recv.recv_timeout(Duration::from_secs(10)).unwrap(), None);
+        server.wait_subscriber(Duration::from_secs(5));
+        let update = serde_json::json!({"type":"event","event":{"type":"outputs_changed","outputs":[
+            {"name":"mirror","mirror_of":"HEADLESS-1","scale":2.0},{"name":"HEADLESS-1","scale":1.5}
+        ]}});
+        writeln!(&mut server.subscribers.lock().unwrap()[0], "{update}").unwrap();
+        assert_eq!(recv.recv_timeout(Duration::from_secs(5)).unwrap(), Some(1.5));
+        drop(child.0.stdin.take());
+        assert!(wait_child_timeout(&mut child.0, Duration::from_secs(10)).success());
     }
 
     #[test]

@@ -145,11 +145,12 @@ fn bluetooth_is_followed_and_asked_once() {
 
     let mut asks = Asks::default();
     let connect = format!("connect {HEADPHONES}");
-    let ask = |asks: &mut Asks, command: &str| {
+    let ask_on = |asks: &mut Asks, adapter: &status::Bluetooth, command: &str| {
         let (tx, rx) = mpsc::channel();
-        asks.start(&b, command, move |m| tx.send(m).unwrap());
+        asks.start(adapter, command, move |m| tx.send(m).unwrap());
         rx
     };
+    let ask = |asks: &mut Asks, command: &str| ask_on(asks, &b, command);
     let answered = |rx: mpsc::Receiver<Msg>| match rx.recv_timeout(HANG_GUARD).unwrap() {
         Msg::BluetoothAnswer(a) => a,
         _ => panic!("not BlueZ's answer"),
@@ -163,10 +164,10 @@ fn bluetooth_is_followed_and_asked_once() {
     asked.recv_timeout(HANG_GUARD).unwrap();
     let nobody = |rx: mpsc::Receiver<Msg>| matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected));
     assert!(nobody(ask(&mut asks, &connect)), "asked again while it connects");
-    assert_eq!(asks.about(HEADPHONES), Some(Ask::Connect));
+    assert_eq!(asks.about(&b, HEADPHONES), Some(Ask::Connect));
     answer(&state, Ok(()));
     assert_eq!(told(&mut asks, first), None);
-    assert_eq!((asks.about(HEADPHONES), state.lock().unwrap().connects), (None, 1));
+    assert_eq!((asks.about(&b, HEADPHONES), state.lock().unwrap().connects), (None, 1));
     state.lock().unwrap().connected = true;
     let changed = ("org.bluez.Device1", HashMap::from([("Connected", Value::from(true))]), Vec::<&str>::new());
     conn.emit_signal(None::<&str>, HEADPHONES, "org.freedesktop.DBus.Properties", "PropertiesChanged", &changed).unwrap();
@@ -192,6 +193,18 @@ fn bluetooth_is_followed_and_asked_once() {
     // What isn't the menu's asks for nothing.
     assert!(nobody(ask(&mut asks, "sideways")));
     assert_eq!(state.lock().unwrap().powered, [false]);
+
+    // Deskbar switches to a second controller at hci0, then back
+    // to the first. Turning off the second must not hide a failure
+    // on the first.
+    let connecting = ask(&mut asks, &connect);
+    asked.recv_timeout(HANG_GUARD).unwrap();
+    let mut replacement = b.clone();
+    replacement.adapter_address = "02:00:00:00:AA:02".into();
+    let off = answered(ask_on(&mut asks, &replacement, "off"));
+    assert!(asks.finish(off, Some(&replacement)).is_none());
+    answer(&state, Err(Refusal::Failed("br-connection-page-timeout".into())));
+    assert_eq!(told(&mut asks, connecting), Some((tr("The device didn’t connect.").to_owned(), "Studio Headphones".to_owned())));
 
     // BlueZ stopped: no icon, and no read that would start it again.
     drop(conn);
@@ -288,18 +301,57 @@ fn a_bluetooth_menu_cannot_disconnect_devices_on_a_reused_adapter_path() {
     });
 }
 
+fn refused(asks: &mut Asks, b: &status::Bluetooth, command: &str) -> crate::bluetooth::Answer {
+    let (tx, rx) = mpsc::channel();
+    asks.start(b, command, move |m| tx.send(m).unwrap());
+    let Ok(Msg::BluetoothAnswer(answer)) = rx.recv_timeout(HANG_GUARD) else { panic!("expected Bluetooth reply to {command}") };
+    answer
+}
+
+#[test]
+fn a_replacement_adapter_can_connect_before_the_old_one_answers() {
+    refusing_adapter(|b, _| {
+        let mut asks = Asks::default();
+        let connect = format!("connect {HEADPHONES}");
+        let first = refused(&mut asks, &b, &connect);
+        let mut replacement = b.clone();
+        replacement.adapter_address = "02:00:00:00:AA:02".into();
+        replacement.devices[0].name = "Office".into();
+        assert_eq!(crate::bluetooth::dots(&b, &asks), Some(false));
+        assert_eq!(crate::bluetooth::dots(&replacement, &asks), None);
+        let menu = crate::bluetooth::menu(&replacement, &asks, &Default::default());
+        assert!(menu.find_action(&format!("bluetooth:{connect}")).unwrap().enabled);
+
+        // The new controller answers first. A late answer from the
+        // original one must leave the retry on the new one alone.
+        let second = refused(&mut asks, &replacement, &connect);
+        assert_eq!(asks.finish(second, Some(&replacement)).unwrap().body, "Office");
+        let retry = refused(&mut asks, &replacement, &connect);
+        assert!(asks.finish(first, Some(&replacement)).is_none());
+        assert_eq!(crate::bluetooth::dots(&replacement, &asks), Some(false));
+        assert_eq!(asks.finish(retry, Some(&replacement)).unwrap().body, "Office");
+    });
+}
+
+#[test]
+fn an_old_power_reply_does_not_report_failure_on_the_new_adapter() {
+    refusing_adapter(|b, off| {
+        let mut asks = Asks::default();
+        let power = refused(&mut asks, &b, &off);
+        let mut replacement = b.clone();
+        replacement.adapter_address = "02:00:00:00:AA:02".into();
+        let menu = crate::bluetooth::menu(&replacement, &asks, &Default::default());
+        assert!(asks.finish(power, Some(&replacement)).is_none());
+        assert!(menu.find_action("bluetooth:off").unwrap().enabled);
+    });
+}
+
 #[test]
 fn failing_to_turn_bluetooth_off_does_not_hide_a_connection_failure() {
     refusing_adapter(|b, off| {
         let mut asks = Asks::default();
-        let mut start = |command: &str| {
-            let (tx, rx) = mpsc::channel();
-            asks.start(&b, command, move |m| tx.send(m).unwrap());
-            let Msg::BluetoothAnswer(answer) = rx.recv_timeout(HANG_GUARD).unwrap() else { panic!("expected Bluetooth reply") };
-            answer
-        };
-        let headphones = start(&format!("connect {HEADPHONES}"));
-        let power = start(&off);
+        let headphones = refused(&mut asks, &b, &format!("connect {HEADPHONES}"));
+        let power = refused(&mut asks, &b, &off);
         assert!(asks.finish(power, Some(&b)).is_some());
         assert_eq!(asks.finish(headphones, Some(&b)).unwrap().body, "Studio");
     });

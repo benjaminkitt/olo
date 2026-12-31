@@ -6096,6 +6096,9 @@ Disk Usage
 Disk:
 Disco:
 
+Backup Key
+Clave
+
 DiskBackup needs this key to read the backups.
 DiskBackup necesita esta clave para leer las copias de seguridad.
 
@@ -43582,6 +43585,9 @@ Sin guardar
 
 “{}” isn’t a folder.
 «{}» no es una carpeta.
+
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
+El disco no confirmó que se guardara la copia. Exporta otra copia antes de desconectarlo.
 
 There isn’t enough room on the disk for “{}”.
 No hay suficiente espacio en el disco para «{}».

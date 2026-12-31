@@ -36,8 +36,9 @@ the old builds too to recover the disk space"). A unit still being
 built (no stamp, no fingerprint yet) is judged by its folder's age.
 
 With no DIR it sweeps this workspace's target directory (or
-$CARGO_TARGET_DIR) and its rust-analyzer one. A directory is only swept
-when it has cargo's CACHEDIR.TAG, so nothing else can be hit by a typo.
+$CARGO_TARGET_DIR) and the rust-analyzer target inside it. Each target
+needs its own CACHEDIR.TAG. Explicit directories select only those
+targets. A nested target has its own compiler history and locks.
 A profile is only swept holding its build locks (.cargo-lock,
 .cargo-build-lock, .cargo-artifact-lock: a build holds them while it
 runs), so never under a build; one held for half an hour (--wait) is
@@ -46,7 +47,7 @@ left for the next sweep, and said so.
 --install puts a timer in the person's systemd (user) that runs this
 sweep every day; tools/setup.sh does the same. --dry-run only reports.
 """
-import argparse, fcntl, json, os, re, shutil, subprocess, sys, time
+import argparse, fcntl, json, os, re, shutil, stat, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HASHED = re.compile(r"^(?:lib)?(.+?)-([0-9a-f]{16})(?:[.-].*)?$")
@@ -82,19 +83,33 @@ def size_of(path):
     return total
 
 
+def directory_id(path, *, follow=False):
+    """Only a chosen target can be a link. A linked subfolder can belong
+    to another build whose locks we do not hold."""
+    try:
+        info = os.stat(path, follow_symlinks=follow)
+    except OSError:
+        return None
+    return (info.st_dev, info.st_ino) if stat.S_ISDIR(info.st_mode) else None
+
+
 def profile_dirs(target):
     """Every profile directory under TARGET (profiles, and triples'
     profiles): one with an old-layout .fingerprint or a build/."""
     found = []
 
     def is_profile(path):
-        return os.path.isdir(os.path.join(path, ".fingerprint")) or os.path.isdir(os.path.join(path, "build"))
+        return any(directory_id(os.path.join(path, name)) for name in (".fingerprint", "build"))
 
     for depth1 in sorted(os.scandir(target), key=lambda e: e.name):
         if not depth1.is_dir(follow_symlinks=False):
             continue
+        if os.path.lexists(os.path.join(depth1.path, "CACHEDIR.TAG")):
+            continue
         if is_profile(depth1.path):
             found.append(depth1.path)
+            continue
+        if depth1.name == "rust-analyzer":
             continue
         try:
             for depth2 in os.scandir(depth1.path):
@@ -159,7 +174,7 @@ def units_of(profile):
     (build/<package>/<hash>/, all of it in the one folder)."""
     units = {}
     fingerprints = os.path.join(profile, ".fingerprint")
-    if os.path.isdir(fingerprints):
+    if directory_id(fingerprints):
         for entry in os.scandir(fingerprints):
             h = unit_hash(entry.name)
             if h is None or not entry.is_dir(follow_symlinks=False):
@@ -172,14 +187,14 @@ def units_of(profile):
             units[h].paths.append(entry.path)
         for sub in HASHED_DIRS:
             d = os.path.join(profile, sub)
-            if not os.path.isdir(d):
+            if not directory_id(d):
                 continue
             for entry in os.scandir(d):
                 h = unit_hash(entry.name)
                 if h in units:
                     units[h].paths.append(entry.path)
     build = os.path.join(profile, "build")
-    if os.path.isdir(build):
+    if directory_id(build):
         for package in os.scandir(build):
             # (Old-layout names here are "<name>-<hash>", above.)
             if not package.is_dir(follow_symlinks=False) or unit_hash(package.name):
@@ -243,13 +258,13 @@ def sweep_profile(units, cutoff, dry_run, compiler):
 LOCKS = (".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock")
 
 
-def locked(profile, wait):
+def locked(profile, wait, unchanged):
     """PROFILE's build locks, all of them held (open files, to close when
-    done), else None once `wait` seconds have gone by with a build holding
-    one. Each taken without waiting, all or none, and tried again every
+    done). Return None if the target changes or a build holds a lock
+    longer than `wait` seconds. Try all locks without waiting every
     10 s: never stuck behind cargo, and cargo never behind half of them."""
     deadline = time.monotonic() + wait
-    while True:
+    while unchanged():
         held = []
         try:
             for name in LOCKS:
@@ -269,28 +284,41 @@ def locked(profile, wait):
 
 
 def sweep(target, days, dry_run, wait=1800):
-    if not os.path.isfile(os.path.join(target, "CACHEDIR.TAG")):
+    tag = os.path.join(target, "CACHEDIR.TAG")
+    chosen = directory_id(target, follow=True)
+    if not chosen or not os.path.isfile(tag):
         print(f"sweep: {target}: not a cargo target directory (no CACHEDIR.TAG); left alone", file=sys.stderr)
         return 0
     cutoff = time.time() - days * 86400
-    profiles = profile_dirs(target)
+    profiles = {p: directory_id(p) for p in profile_dirs(target)}
     # The compiler building here now, from every profile's units: a
     # profile not yet built by it (debug, after a release build) still has
     # what the old one built swept.
     found = {p: units_of(p) for p in profiles}
     compiler = current_compiler([u for units in found.values() for u in units.values()])
     total = 0
-    for profile in profiles:
-        # (Never under a build: its locks held while this profile is swept,
-        # what's in it read again then.)
-        held = [] if dry_run else locked(profile, wait)
-        if held is None:
-            print(f"sweep: {os.path.relpath(profile)}: a build has held it for {int(wait // 60)} minutes; left for the next sweep", file=sys.stderr)
-            continue
+    for profile, expected in profiles.items():
+        # The checkout or target may move while a build holds its locks.
+        # Leave a replacement to a pass that saw its own compiler history.
+        def unchanged():
+            return (expected is not None and directory_id(profile) == expected
+                    and directory_id(target, follow=True) == chosen and os.path.isfile(tag))
+
+        held = [] if dry_run else locked(profile, wait, unchanged)
         try:
-            units, freed = sweep_profile(units_of(profile), cutoff, dry_run, compiler)
+            if not unchanged():
+                print(f"sweep: {os.path.relpath(profile)}: target or profile changed, skipped", file=sys.stderr)
+                continue
+            if held is None:
+                print(f"sweep: {os.path.relpath(profile)}: a build has held it for {int(wait // 60)} minutes; left for the next sweep", file=sys.stderr)
+                continue
+            current = units_of(profile)
+            if not unchanged():
+                print(f"sweep: {os.path.relpath(profile)}: target or profile changed, skipped", file=sys.stderr)
+                continue
+            units, freed = sweep_profile(current, cutoff, dry_run, compiler)
         finally:
-            for f in held:
+            for f in held or ():
                 f.close()
         total += freed
         if units:
@@ -342,14 +370,23 @@ def main():
     if args.install:
         install_timer()
         return
-    dirs = args.dirs or [
-        os.environ.get("CARGO_TARGET_DIR") or os.path.join(ROOT, "target"),
-        os.path.join(ROOT, "target", "rust-analyzer"),
-    ]
+    dirs = args.dirs
+    if not dirs:
+        target = os.environ.get("CARGO_TARGET_DIR") or os.path.join(ROOT, "target")
+        dirs = [target]
+        analyzer = os.path.join(target, "rust-analyzer")
+        if not os.path.islink(analyzer):
+            dirs.append(analyzer)
     total = 0
-    for d in dirs:
-        if os.path.isdir(d):
-            total += sweep(d, args.days, args.dry_run, args.wait)
+    # A wait in one target must not redirect a later sweep to a new checkout.
+    selected = [(d, directory_id(d, follow=True)) for d in dirs]
+    for path, expected in selected:
+        if expected is None:
+            continue
+        if directory_id(path, follow=True) != expected:
+            print(f"sweep: {path}: target changed, skipped", file=sys.stderr)
+            continue
+        total += sweep(path, args.days, args.dry_run, args.wait)
     print(f"{'would free' if args.dry_run else 'freed'} {total / 1e9:.1f} GB in all")
 
 

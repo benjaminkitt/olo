@@ -6043,6 +6043,9 @@ Disk Usage
 Disk:
 디스크:
 
+Backup Key
+키
+
 DiskBackup needs this key to read the backups.
 DiskBackup에서 백업을 읽으려면 이 키가 필요합니다.
 
@@ -43128,6 +43131,9 @@ Not saved
 
 “{}” isn’t a folder.
 “{}”은(는) 폴더가 아닙니다.
+
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
+디스크에 저장되었는지 확인할 수 없습니다. 디스크를 분리하기 전에 사본을 하나 더 내보내세요.
 
 There isn’t enough room on the disk for “{}”.
 디스크에 ‘{}’을(를) 저장할 공간이 부족합니다.

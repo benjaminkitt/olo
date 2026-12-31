@@ -6043,6 +6043,9 @@ Disk Usage
 Disk:
 ディスク:
 
+Backup Key
+鍵
+
 DiskBackup needs this key to read the backups.
 DiskBackupでバックアップを読み取るために必要な鍵です。
 
@@ -43128,6 +43131,9 @@ Not saved
 
 “{}” isn’t a folder.
 「{}」はフォルダーではありません。
+
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
+ディスクへの保存を確認できませんでした。ディスクを取り外す前に、もう一度エクスポートしてください。
 
 There isn’t enough room on the disk for “{}”.
 ディスクに「{}」を保存する空き容量がありません。

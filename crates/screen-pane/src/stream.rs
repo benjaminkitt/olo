@@ -153,6 +153,8 @@ struct WireStatus {
     #[serde(default)]
     message: String,
     #[serde(default)]
+    output_scale: Option<f64>,
+    #[serde(default)]
     reconnecting: bool,
     #[serde(default)]
     error: bool,
@@ -1424,11 +1426,18 @@ impl StreamControl {
         // pane never builds a backlog of megabyte buffers.
         if matches!(ev, LiveEvent::Rgba(_)) {
             dq.events.retain(|e| !matches!(e, LiveEvent::Rgba(_)));
+        } else if matches!(ev, LiveEvent::Scale(_)) {
+            dq.events.retain(|e| !matches!(e, LiveEvent::Scale(_)));
         } else if let LiveEvent::Status(ref st) = ev {
-            // Coalesce repeated/superseded non-terminal status updates so a
-            // stalled UI never builds an unbounded status queue.
+            // Keep the break between connections. A ready message can
+            // arrive while the pane still has the old picture and scale.
             if !matches!(st, LiveStatus::Disconnected(_)) {
-                dq.events.retain(|e| !matches!(e, LiveEvent::Status(prev) if !matches!(prev, LiveStatus::Disconnected(_))));
+                dq.events.retain(|e| match e {
+                    LiveEvent::Status(LiveStatus::Disconnected(_)) => true,
+                    LiveEvent::Status(LiveStatus::Reconnecting) => !matches!(st, LiveStatus::Reconnecting),
+                    LiveEvent::Status(_) => false,
+                    _ => true,
+                });
             }
         }
         dq.events.push_back(ev);
@@ -1817,6 +1826,7 @@ fn run_session(
 
         let mut buf_reader = BufReader::with_capacity(64 << 10, reader);
         let mut canvas = Frame { width: 0, height: 0, rgba: Vec::new() };
+        let mut output_scale = None;
         // Small ring of `Arc<Shot>` buffers recycled via `Arc::get_mut` once
         // the pane and resizer drop their reference, eliminating steady-state
         // multi-megabyte heap allocations at 10-20 fps.
@@ -1855,7 +1865,7 @@ fn run_session(
                     // so remote pointer mapping always tracks screen resizes.
                     if canvas.width > 0 && canvas.height > 0 {
                         let mut inf = info.lock().unwrap_or_else(|e| e.into_inner());
-                        let scale = inf.scale.max(0.5);
+                        let scale = output_scale.unwrap_or(inf.scale).max(0.5);
                         inf.size = Some(((canvas.width as f64 / scale).round() as i32, (canvas.height as f64 / scale).round() as i32));
                     }
                     // Hand the rebuilt picture to the latest-wins delivery slot
@@ -1923,6 +1933,7 @@ fn run_session(
                             ctrl.push_event(LiveEvent::Control { held: true, reason: None });
                         }
                     } else if st.reconnecting {
+                        output_scale = None;
                         awaiting_keyframe = true;
                         let lost_ctl = {
                             let mut wq = ctrl.write_q.lock().unwrap_or_else(|e| e.into_inner());
@@ -1999,6 +2010,17 @@ fn run_session(
                             saw_error_status = Some(message.clone());
                             ctrl.push_event(LiveEvent::Failed(message.clone()));
                             ctrl.push_event(LiveEvent::Status(LiveStatus::Disconnected(message)));
+                        }
+                    } else if let Some(scale) = st.output_scale {
+                        if scale.is_finite() && (0.5..=8.0).contains(&scale) && output_scale.replace(scale) != Some(scale) {
+                            let mut inf = info.lock().unwrap_or_else(|e| e.into_inner());
+                            // Keep the listed scale as the fallback for
+                            // an older helper on the next connection.
+                            if canvas.width > 0 && canvas.height > 0 {
+                                inf.size = Some(((canvas.width as f64 / scale).round() as i32, (canvas.height as f64 / scale).round() as i32));
+                            }
+                            drop(inf);
+                            ctrl.push_event(LiveEvent::Scale(scale));
                         }
                     } else if st.message.is_empty() || st.message.eq_ignore_ascii_case("ready") {
                         ctrl.push_event(LiveEvent::Status(LiveStatus::Streaming));
@@ -4340,10 +4362,16 @@ mod tests {
         let mut host2 = hosts.remove(0);
         let src = StreamScreenSource::with_reconnect(remote_info("qa"), opener.clone(), ReconnectPolicy { delays: vec![Duration::from_millis(15), Duration::from_millis(30)] });
         let (ev_tx, ev_rx) = channel();
+        let (resume, stalled) = channel();
+        let stalled = Mutex::new(stalled);
         let handle = src.watch_live(
             Vec::new(),
             Box::new(move |ev| {
+                let hold = matches!(&ev, LiveEvent::Scale(_));
                 let _ = ev_tx.send(ev);
+                if hold {
+                    stalled.lock().unwrap().recv_timeout(crate::test_wait::HANG_GUARD).unwrap();
+                }
             }),
         );
 
@@ -4352,17 +4380,24 @@ mod tests {
         assert_eq!(read_client_msg(&mut host1).unwrap(), Some(ClientMsg::Ack { seq: 1 }));
         assert!(matches!(recv_within(&ev_rx, "frame 1"), LiveEvent::Rgba(_)));
 
+        send_scale(&mut host1);
+        assert!(matches!(recv_within(&ev_rx, "first host's scale"), LiveEvent::Scale(scale) if scale == 2.0));
+        assert_eq!(src.info().size, Some((32, 32)));
         host1.write_all(&[MSG_FRAME, 0x00, 0x04, 0x00, 0x00, 1, 2, 3]).unwrap();
         drop(host1);
 
-        assert!(matches!(recv_within(&ev_rx, "reconnecting"), LiveEvent::Status(LiveStatus::Reconnecting)));
-
+        // The next host predates scale updates. Its ready message can
+        // arrive before the pane hears that the previous host went away.
+        write_server_msg(&mut host2, &ServerMsg::Status(StreamStatus { message: "ready".into(), ..Default::default() })).unwrap();
         let mut f_partial = f1.clone();
         paint_rect(&mut f_partial, 0, 0, 16, 16, [200, 0, 0, 255]);
         let delta_only = encode_delta(&f_partial, Some(&f1), TileEncoding::PackedStream, 1).unwrap();
         assert!(!delta_only.keyframe);
         write_server_msg(&mut host2, &ServerMsg::Frame { seq: 1, delta: delta_only.encode_bytes() }).unwrap();
         assert_eq!(read_client_msg(&mut host2).unwrap(), Some(ClientMsg::Ack { seq: 1 }));
+        resume.send(()).unwrap();
+        assert!(matches!(recv_within(&ev_rx, "reconnecting"), LiveEvent::Status(LiveStatus::Reconnecting)));
+        assert!(matches!(recv_within(&ev_rx, "legacy host ready"), LiveEvent::Status(LiveStatus::Streaming)));
         expect_marker(&mut host2, &ev_rx, "after delta");
 
         let f2 = solid_frame(64, 64, [44, 55, 66, 255]);
@@ -4373,6 +4408,7 @@ mod tests {
             other => panic!("expected Rgba after keyframe, got {:?}", std::mem::discriminant(&other)),
         }
         assert_eq!(opener.open_count(), 2);
+        assert_eq!(src.info().size, Some((64, 64)), "a host without a scale update inherited the previous connection's scale");
 
         drop(handle);
     }
@@ -5404,6 +5440,13 @@ mod tests {
         }
     }
 
+    fn send_scale(host: &mut UnixStream) {
+        let status = br#"{"message":"","output_scale":2.0}"#;
+        host.write_all(&[MSG_STATUS]).unwrap();
+        host.write_all(&(status.len() as u32).to_le_bytes()).unwrap();
+        host.write_all(status).unwrap();
+    }
+
     #[test]
     fn review2_f7_f37_f38_f47_explicit_control_release_ack_reconnect_and_resize() {
         let (opener, mut hosts) = MockOpener::with_hosts(1);
@@ -5431,6 +5474,11 @@ mod tests {
         assert_eq!(read_client_msg(&mut host).unwrap(), Some(ClientMsg::Ack { seq: 2 }));
         let _ = recv_within(&ev_rx, "frame 2");
         assert_eq!(src.info().size, Some((256, 128)));
+        // Same pixels, new point size. A host sends this independently
+        // of picture deltas, including when the screen is completely idle.
+        send_scale(&mut host);
+        assert!(matches!(recv_within(&ev_rx, "scale"), LiveEvent::Scale(scale) if scale == 2.0));
+        assert_eq!(src.info().size, Some((128, 64)));
         src.note_live_frame_accepted();
 
         // Finding #37: while control is Requested (before host grants), input MUST be dropped.

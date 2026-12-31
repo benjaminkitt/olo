@@ -6096,6 +6096,9 @@ Disk Usage
 Disk:
 Disco:
 
+Backup Key
+Chave
+
 DiskBackup needs this key to read the backups.
 O DiskBackup precisa desta chave para ler os backups.
 
@@ -43582,6 +43585,9 @@ Não salvo
 
 “{}” isn’t a folder.
 “{}” não é uma pasta.
+
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
+O disco não confirmou a gravação. Exporte outra cópia antes de desconectar o disco.
 
 There isn’t enough room on the disk for “{}”.
 Não há espaço suficiente no disco para “{}”.

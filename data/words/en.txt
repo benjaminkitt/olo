@@ -2012,6 +2012,7 @@ Disk
 Disk Space
 Disk Usage
 Disk:
+Backup Key
 DiskBackup needs this key to read the backups.
 DiskBackup
 DiskBackup can’t use the “config” file here. Choose another folder.
@@ -14374,6 +14375,7 @@ Saved
 {} · Not saved
 Not saved
 “{}” isn’t a folder.
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
 There isn’t enough room on the disk for “{}”.
 You don’t have permission to change “{}”.
 You don’t have permission to save in “{}”.

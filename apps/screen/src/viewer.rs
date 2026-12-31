@@ -192,11 +192,12 @@ struct Saved {
 }
 
 /// A local screen in the list.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     name: String,
     last_used: Option<u64>,
     local_history: Option<history::ListedHistory>,
+    restart_limit_reached: bool,
     /// Its history couldn't be read. Without this, no `last_used` means
     /// that nothing has been done on it.
     unreadable: bool,
@@ -212,11 +213,15 @@ impl Row {
         let observed = history::ListedHistory::read(&history::root(), &name);
         let unreadable = observed.is_err();
         let local_history = observed.ok().flatten();
-        Self { unreadable, local_history, last_used: local_history.and_then(|h| h.last_used), title: history::title(&name), archived: history::archived(&name), name }
+        Self { restart_limit_reached: false, unreadable, local_history, last_used: local_history.and_then(|h| h.last_used), title: history::title(&name), archived: history::archived(&name), name }
     }
 
     fn shown(&self) -> &str {
         self.title.as_deref().unwrap_or(&self.name)
+    }
+
+    fn list_label(&self, stopped: bool) -> String {
+        if stopped && self.restart_limit_reached { format!("{} · {}", self.shown(), olo_kit::words::tr("Stopped after ending too often")) } else { self.shown().to_owned() }
     }
 }
 
@@ -239,6 +244,9 @@ fn rows(running: &[Screen]) -> Vec<Row> {
         }
     }
     let mut out: Vec<Row> = names.into_iter().map(Row::read).collect();
+    for row in out.iter_mut().skip(running.len()).filter(|r| !r.archived) {
+        row.restart_limit_reached = screens::restart_limit_reached(&row.name);
+    }
     out.sort_by(|a, b| b.last_used.cmp(&a.last_used).then(a.name.cmp(&b.name)));
     out
 }
@@ -511,12 +519,7 @@ fn watch_list(proxy: Proxy, list_seq: Arc<AtomicU64>) -> ListWatcher {
             let (now_screens, now_keys) = watched_listing();
             live_keys = now_keys;
             let now_rows = rows(&now_screens);
-            let rows_changed = now_rows.len() != last_rows.len()
-                || now_rows
-                    .iter()
-                    .zip(&last_rows)
-                    .any(|(a, b)| a.name != b.name || a.title != b.title || a.archived != b.archived || a.local_history != b.local_history || a.unreadable != b.unreadable);
-            if now_screens != last_screens || rows_changed {
+            if now_screens != last_screens || now_rows != last_rows {
                 last_screens = now_screens;
                 last_rows = now_rows;
                 proxy_bg.send(Msg::Refreshed(seq, last_screens.clone(), last_rows.clone()));
@@ -2211,6 +2214,7 @@ impl Viewer {
         let row = self.rows.iter().find(|r| r.name == name);
         let mut info = local::screen_info_for(name, running, row.and_then(|r| r.title.clone()), row.is_some_and(|r| r.archived), row.and_then(|r| r.last_used));
         info.capabilities.show_location = self.has_remote_hosts();
+        info.capabilities.show_restart_limit = row.is_some_and(|r| r.restart_limit_reached);
         info
     }
 
@@ -2422,12 +2426,12 @@ impl Viewer {
                 match &id.location {
                     ScreenLocation::Local => match screens::start(&id.name, &screens::kept(&id.name).unwrap_or_default()) {
                         Ok(s) => last_ok = Some(LastStarted::Local(s)),
-                        Err(e) => failed.push(format!("{}: {e}", id.name)),
+                        Err(e) => failed.push(olo_kit::tr!("{}: {}", id.name, screens::start_error_message(&e))),
                     },
                     // Finding 27: pass `keep: true` on named remote restarts.
                     ScreenLocation::Host { host_id, host_label } => match client.start_screen(host_id, Some(&id.name), true, None, None, false) {
                         Ok(sc) => last_ok = Some(LastStarted::Remote(host_id.clone(), host_label.clone(), sc)),
-                        Err(e) => failed.push(format!("{} on {host_label}: {e}", id.name)),
+                        Err(e) => failed.push(olo_kit::tr!("{}: {}", olo_kit::tr!("{} on {}", id.name, host_label), screens::start_error_message(&e))),
                     },
                 }
             }
@@ -2872,7 +2876,12 @@ impl Viewer {
                         self.pane.update(cx, |p, cx| p.set_tab(Tab::Live, cx));
                         return;
                     }
-                    Err(e) => self.alert(&format!("The screen couldn’t be started: {e}"), cx),
+                    Err(e) => {
+                        // A failed restart can replace the log without
+                        // publishing a new screen or changing its history.
+                        self.refresh_all();
+                        self.alert(&olo_kit::tr!("The screen couldn’t be started: {}", screens::start_error_message(&e)), cx);
+                    }
                 }
             }
             Msg::RemoteStarted(host_key, host_label, captured_rev, r) => {
@@ -2908,7 +2917,10 @@ impl Viewer {
                         }
                         return;
                     }
-                    Err(e) => self.alert(&format!("The screen on {host_label} couldn’t be started: {e}"), cx),
+                    Err(e) => {
+                        let detail = olo_kit::tr!("{}: {}", host_label, screens::start_error_message(&e));
+                        self.alert(&olo_kit::tr!("The screen couldn’t be started: {}", detail), cx);
+                    }
                 }
             }
             Msg::StopChecked(check, reads) => {
@@ -3527,7 +3539,7 @@ impl Viewer {
                 _ => DotKind::Stopped,
             };
             for r in rs {
-                let row = sidebar::Row::new("agent-screens", r.shown().to_owned());
+                let row = sidebar::Row::new("agent-screens", r.list_label(kind == DotKind::Stopped));
                 items.push(match local_sidebar_last_used(r, latest, kind == DotKind::Archived) {
                     Some(t) => row.value(olo_kit::ago::ago_ms(t, olo_kit::ago::short)),
                     None => row,
@@ -3627,7 +3639,7 @@ impl Viewer {
                         "Archived" => (DotKind::Archived, "archived", Some(SharedString::from("Archived"))),
                         _ => (DotKind::Stopped, "stopped", ts.map(|t| SharedString::from(olo_kit::ago::short(Duration::from_millis(now_ms.saturating_sub(t)))))),
                     };
-                    let shown = r.shown().to_owned();
+                    let shown = r.list_label(dot == DotKind::Stopped);
                     let idx = entries.len();
                     local_index.insert(r.name.clone(), idx);
                     entries.push(Entry::Screen { label: shown.clone().into(), value: val, dot, agent_name: format!("{shown} · This Computer · {state_word}").into() });
@@ -4119,7 +4131,7 @@ impl Viewer {
                         "Archived" => (DotKind::Archived, "archived", Some(SharedString::from("Archived"))),
                         _ => (DotKind::Stopped, "stopped", r.last_used.map(|t| SharedString::from(olo_kit::ago::ago_ms(t, olo_kit::ago::short)))),
                     };
-                    let shown = r.shown().to_owned();
+                    let shown = r.list_label(dot == DotKind::Stopped);
                     items.push((ScreenId::local(&r.name), SharedString::from(shown.clone()), val, dot, SharedString::from(format!("{shown} · This Computer · {state_word}"))));
                 }
             }
@@ -4452,7 +4464,7 @@ mod tests {
             a11y: None,
         };
         let launch = screen.launch_identity();
-        let row = Row { name, last_used: None, unreadable: false, local_history: None, title: None, archived: false };
+        let row = Row { restart_limit_reached: false, name, last_used: None, unreadable: false, local_history: None, title: None, archived: false };
         viewer.told(Box::new(Msg::Refreshed(100 + u64::from(token), vec![screen], vec![row])), cx);
         let Some(BoundSource::Local { source, launch: Some(bound) }) = &viewer.source else { panic!("refresh did not bind the local screen") };
         assert_eq!(*bound, launch);
@@ -4727,6 +4739,35 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_screen_loses_its_restart_warning_when_the_launch_log_changes() {
+        let own = crate::test_dir::with_limit("screen-restart-", 107 - "/olo-menus-4294967295.sock".len());
+        if !in_own_program("viewer::tests::a_stopped_screen_loses_its_restart_warning_when_the_launch_log_changes", own.path()) {
+            return;
+        }
+        let saved = history::root().join("qa");
+        let logs = screens::dir().join("logs");
+        std::fs::create_dir_all(&saved).unwrap();
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(saved.join("screen.json"), b"{}").unwrap();
+        let log = logs.join("qa.log");
+        std::fs::write(&log, b"private details\nolo-session: the window server reached its restart limit\n").unwrap();
+        let (window, ended) = watching_viewer();
+        let why = olo_kit::words::tr("Stopped after ending too often");
+        let warning = format!("qa · {why}");
+        let nodes = olo_kit::lint::nodes(&window);
+        assert!(nodes.iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some(warning.as_str())));
+        assert!(nodes.iter().any(|n| n.role == "Label" && n.name.as_deref() == Some(why)));
+        std::fs::write(&log, b"\nolo-session: screen ended\n").unwrap();
+        window.update(|v, _| v.refresh_all());
+        olo_kit::lint::until_drawn(&window, "the stopped screen without its old warning", |_, cx| {
+            let nodes = olo_kit::agent::tree(cx).nodes;
+            nodes.iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some("qa")) && nodes.iter().any(|n| n.role == "Label" && n.name.as_deref() == Some(olo_kit::words::tr("Stopped")))
+        });
+        window.close();
+        ended.recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the viewer did not close");
+    }
+
+    #[test]
     fn restoring_a_stopped_screen_named_logs_updates_the_open_viewer() {
         let own = crate::test_dir::with_limit("screen-restore-", 107 - "/olo-menus-4294967295.sock".len());
         if !in_own_program("viewer::tests::restoring_a_stopped_screen_named_logs_updates_the_open_viewer", own.path()) {
@@ -4766,7 +4807,15 @@ mod tests {
         let (tell, got) = mpsc::channel();
         window.update(move |v, cx| {
             v.show_archived = false;
-            let rows = ["qa", "other", "notes"].map(|name| Row { name: name.into(), title: None, archived: name != "notes", last_used: None, unreadable: false, local_history: None });
+            let rows = ["qa", "other", "notes"].map(|name| Row {
+                restart_limit_reached: false,
+                name: name.into(),
+                title: None,
+                archived: name != "notes",
+                last_used: None,
+                unreadable: false,
+                local_history: None,
+            });
             let seq = begin_list(v);
             v.told(Box::new(Msg::Refreshed(seq, vec![], rows.into())), cx);
             let report = |v: &Viewer, cx: &WindowCx| {
@@ -5166,7 +5215,8 @@ mod tests {
             bus: None,
             a11y: None,
         };
-        let rows = ["a", "b"].map(|name| Row { name: name.into(), last_used: None, local_history: None, unreadable: unreadable.contains(&name), title: None, archived: false });
+        let rows =
+            ["a", "b"].map(|name| Row { restart_limit_reached: false, name: name.into(), last_used: None, local_history: None, unreadable: unreadable.contains(&name), title: None, archived: false });
         viewer.told(Box::new(Msg::Refreshed(seq, ["a", "b"].map(running).into(), rows.into())), cx);
     }
 
@@ -5750,7 +5800,7 @@ mod tests {
             started_by: None,
         });
         let hosts = vec![host];
-        let rows = vec![Row { name: "qa".into(), title: None, archived: false, last_used: Some(148), unreadable: false, local_history: None }];
+        let rows = vec![Row { restart_limit_reached: false, name: "qa".into(), title: None, archived: false, last_used: Some(148), unreadable: false, local_history: None }];
         let remote = ScreenId::host("h1", "dev-box", "qa");
         let mut display = None;
         let remote_used = note_replay_activity(&rows, &hosts, &mut display, &remote, 150);
@@ -5985,7 +6035,7 @@ mod tests {
 
     #[test]
     fn action_log_local_archive_ignores_an_existing_replay_override() {
-        let mut rows = vec![Row { name: "qa".into(), title: None, archived: false, last_used: Some(148), unreadable: false, local_history: None }];
+        let mut rows = vec![Row { restart_limit_reached: false, name: "qa".into(), title: None, archived: false, last_used: Some(148), unreadable: false, local_history: None }];
         let replay = (ScreenId::local("qa"), 151);
         assert_eq!(local_sidebar_last_used(&rows[0], Some(&replay), local_screen_is_archived("qa", &[], &rows)), Some(151));
         rows[0].archived = true;
@@ -6540,8 +6590,8 @@ mod tests {
             a11y: None,
         }];
         let rows = vec![
-            Row { name: "qa".into(), title: None, archived: true, last_used: None, unreadable: false, local_history: None },
-            Row { name: "old".into(), title: None, archived: true, last_used: None, unreadable: false, local_history: None },
+            Row { restart_limit_reached: false, name: "qa".into(), title: None, archived: true, last_used: None, unreadable: false, local_history: None },
+            Row { restart_limit_reached: false, name: "old".into(), title: None, archived: true, last_used: None, unreadable: false, local_history: None },
         ];
         assert!(!local_screen_is_archived("qa", &running, &rows), "running local screen must never enable Unarchive");
         assert!(local_screen_is_archived("old", &running, &rows), "stopped archived local screen remains archived");

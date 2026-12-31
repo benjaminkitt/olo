@@ -1513,6 +1513,7 @@ impl ArmadaApp {
             history_purge: host.history_purge,
             host_disconnected: self.conn.is_none(),
             show_location: true,
+            show_restart_limit: false,
             on_this_computer: self.connection_host().is_some_and(crate::config::HostEntry::is_this_computer),
             passwords: PasswordsMode::Elsewhere { title: olo_kit::words::tr("Passwords Come from the Vault").into(), detail: crate::vault_tab::VaultReach::of(&self.vault).screens().into() },
         }
@@ -1520,6 +1521,9 @@ impl ArmadaApp {
 
     fn screen_info(&self, screen: &HostScreen) -> ScreenInfo {
         let host_id = self.screens_pane.host.clone().unwrap_or_default();
+        let listed = self.screens.iter().find(|s| s.screen_id == screen.name);
+        let mut capabilities = self.screens_caps();
+        capabilities.show_restart_limit = listed.is_some_and(|s| !s.running && s.restart_limit_reached);
         ScreenInfo {
             id: ScreenId::host(host_id, self.active_host_label(), screen.name.clone()),
             title: screen.title.clone(),
@@ -1536,8 +1540,8 @@ impl ArmadaApp {
             disconnected_at_ms: None,
             actions: screen.actions,
             controlled: screen.controlled,
-            owner: self.screens.iter().find(|s| s.screen_id == screen.name).and_then(|s| s.assigned_agent.clone()),
-            capabilities: self.screens_caps(),
+            owner: listed.and_then(|s| s.assigned_agent.clone()),
+            capabilities,
         }
     }
 
@@ -3125,7 +3129,15 @@ impl ArmadaApp {
             };
             let row_bg = if cell.selected { p.list_selected_background } else { p.document_background };
             let quiet = if cell.selected { cell.text_color } else { style::secondary_text(&p) };
-            let mark = if screen.state == HostScreenState::Running { StatusMark::Healthy } else { StatusMark::Off };
+            let listed = this.screens.iter().find(|s| s.screen_id == screen.name);
+            let limited = screen.state == HostScreenState::Stopped && listed.is_some_and(|s| !s.running && s.restart_limit_reached);
+            let mark = if limited {
+                StatusMark::Error
+            } else if screen.state == HostScreenState::Running {
+                StatusMark::Healthy
+            } else {
+                StatusMark::Off
+            };
             paint_status_mark(g, point(left + px(4.0), cell.bounds.top() + line / 2.0 + px(2.0)), 7.5, mark, row_bg);
             let width = cell.bounds.size.width - px(2.0 * m::CELL_INSET + 14.0);
             let name = screen.title.clone().unwrap_or_else(|| screen.name.clone());
@@ -3141,17 +3153,29 @@ impl ArmadaApp {
                 width,
             );
             // (Under it: whose it is, and its size while it runs.)
-            let whose = this.screens.iter().find(|s| s.screen_id == screen.name).and_then(|s| s.assigned_agent.clone());
+            let whose = listed.and_then(|s| s.assigned_agent.clone());
             let mut under: Vec<String> = Vec::new();
             if let Some(agent) = whose {
                 under.push(agent);
             }
-            under.push(if screen.state == HostScreenState::Running { format!("{} × {}", screen.width, screen.height) } else { olo_kit::words::tr("stopped").to_owned() });
+            under.push(if screen.state == HostScreenState::Running {
+                format!("{} × {}", screen.width, screen.height)
+            } else if limited {
+                olo_kit::words::tr("Stopped after ending too often").to_owned()
+            } else {
+                olo_kit::words::tr("stopped").to_owned()
+            });
             if screen.controlled {
                 under.push(if mine.as_deref() == Some(screen.name.as_str()) { olo_kit::words::tr("you control it") } else { olo_kit::words::tr("being controlled") }.into());
             }
             let under = under.join(" · ");
-            style::label_fit(g, left + px(14.0), cell.bounds.top() + line * 1.5 - px(2.0), style::Align::Left, under.clone(), style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL), quiet, width);
+            let font = style::ui_font(FontWeight::NORMAL);
+            let compact = limited && style::text_width(under.clone(), style::SMALL_SIZE, font.clone()) > width;
+            let shown = if compact { olo_kit::words::tr("Stopped after ending too often").to_owned() } else { under.clone() };
+            let label = style::label_fit(g, left + px(14.0), cell.bounds.top() + line * 1.5 - px(2.0), style::Align::Left, shown, style::SMALL_SIZE, font, quiet, width);
+            if compact {
+                g.note_cut(under.clone().into(), label);
+            }
             cell.say(format!("{name} ({under})"));
         })
         .no_header()
@@ -4107,7 +4131,7 @@ fn doing_said(doing: &str) -> &'static str {
 }
 
 fn run_failed(why: &str) -> String {
-    olo_kit::tr!("Starting the screen didn’t work: {}", why)
+    olo_kit::tr!("Starting the screen didn’t work: {}", olo_screen_pane::screens::start_error_message(why))
 }
 
 /// Stop's name on the screens selected: `n` of them, `fit` of which it stops.
@@ -4477,9 +4501,9 @@ mod tests {
         });
         assert!(says(&window, "Setup paused"), "{:?}", olo_kit::lint::nodes(&window).iter().filter_map(|node| node.name.clone()).collect::<Vec<_>>());
         assert!(!says(&window, "private@another-run"));
-        let (nodes, _) = crate::projects::test_host::drawn_sized(&window, crate::MIN_WIDTH, 230.0, |_| true);
+        let (nodes, _) = crate::projects::test_host::drawn_sized(&window, crate::MIN_WIDTH, crate::MIN_HEIGHT, |_| true);
         let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Set Up Agent Screens")).expect("a way to retry setup");
-        assert!(button.y + button.height <= 230.0 - m::WINDOW_INSET && !button.offscreen, "the whole button must fit in the tile: {button:?}");
+        assert!(button.y + button.height <= crate::MIN_HEIGHT - m::WINDOW_INSET && !button.offscreen, "the whole button must fit in the tile: {button:?}");
         assert!(nodes.iter().any(|n| !n.offscreen && n.name.as_deref().is_some_and(|s| s.contains("Setup paused"))));
     }
 
@@ -4837,7 +4861,7 @@ mod tests {
         });
         let title = olo_kit::tr!("No Agent of {} Has a Screen", "Cedar Market");
         let short = olo_kit::tr!("No screens in {}", "Cedar Market");
-        for (width, height) in [(1060., 680.), (624., 360.), (1060., 267.), (346., 230.)] {
+        for (width, height) in [(1060., 680.), (624., 360.), (1060., 267.), (crate::MIN_WIDTH, crate::MIN_HEIGHT)] {
             let (nodes, _) = drawn_sized(&window, width, height, |_| true);
             if width == 1060. {
                 let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_text);
@@ -4847,7 +4871,7 @@ mod tests {
             let visible = |role: &str, name: &str| {
                 nodes.iter().find(|n| n.role == role && n.name.as_deref() == Some(name) && !n.offscreen).unwrap_or_else(|| panic!("{language} at {width} × {height} hid {name}"))
             };
-            let heading = visible("Label", if height == 230. && language == "de" { &short } else { &title });
+            let heading = visible("Label", if width == crate::MIN_WIDTH && language == "de" { &short } else { &title });
             let field = visible("TextInput", olo_kit::words::tr("New Screen’s Name"));
             let button = visible("Button", olo_kit::words::tr("New Screen"));
             let hint = nodes.iter().find(|n| n.role == "Label" && !n.offscreen && n.x >= field.x && n.y > heading.y && n.y < field.y).expect("the instructions for starting a screen");
@@ -4859,10 +4883,10 @@ mod tests {
             app.trees[0].name = long.into();
             cx.invalidate();
         });
-        let (nodes, _) = drawn_sized(&window, 346., 230., |_| true);
+        let (nodes, _) = drawn_sized(&window, crate::MIN_WIDTH, crate::MIN_HEIGHT, |_| true);
         let full = olo_kit::tr!("No screens in {}", long);
         let heading = nodes.iter().find(|n| n.role == "Label" && n.name.as_ref() == Some(&full)).expect("the full project name in the tree");
-        assert!(!heading.offscreen && heading.height <= m::SMALL_BUTTON_HEIGHT && heading.x + heading.width <= 346., "{heading:?}");
+        assert!(!heading.offscreen && heading.height <= m::SMALL_BUTTON_HEIGHT && heading.x + heading.width <= crate::MIN_WIDTH, "{heading:?}");
         window.close();
     }
 
@@ -5467,6 +5491,25 @@ mod tests {
         assert!(tree_says(&restored, tr("Show Screens")));
         assert!(olo_kit::lint::nodes(&restored).iter().any(|n| n.role == "Heading" && n.name.as_deref() == Some("web") && !n.offscreen));
         restored.close();
+    }
+
+    #[test]
+    fn the_screen_row_says_which_screen_exhausted_its_restarts() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, _asked, _dir) = screens_on_a_host(|_| (true, String::new()));
+        screen_tree_ask(&window, |app, cx| {
+            let stopped = app.screens.iter_mut().find(|s| s.name == "api").unwrap();
+            let mut wire = serde_json::to_value(&*stopped).unwrap();
+            wire["restart_limit_reached"] = true.into();
+            *stopped = serde_json::from_value(wire).unwrap();
+            app.screens_pane.show_stopped = true;
+            app.screens_listed(cx);
+            cx.invalidate();
+        });
+        let why = olo_kit::words::tr("Stopped after ending too often");
+        assert!(tree_says(&window, &format!("api ({why})")));
+        assert!(tree_says(&window, &stopped_row("scratch")));
+        window.close();
     }
 
     /// Return on a project's screen in the regular list opens it, as in the compact list
