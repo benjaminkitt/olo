@@ -642,11 +642,8 @@ fn capture_screen(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::S
             capture.poll().map_err(|e| format!("app_server: {e}"))?;
             continue;
         }
-        if following
-            && let Some((cursor, true)) = capture.cursor()
-            && let Some(update) = pointer.update(&cursor, capture.cursor_image())
-        {
-            let _ = tx.blocking_send(update);
+        if following && let Some((cursor, true)) = capture.cursor() {
+            pointer.send(tx, &cursor, capture.cursor_image());
         }
         if !capture.waiting() {
             // Every frame taken and not yet acknowledged counts: the one
@@ -690,25 +687,29 @@ fn capture_screen(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::S
 #[derive(Default)]
 struct Pointer {
     serial: u64,
+    hotspot: (i32, i32),
     hidden: bool,
 }
 
 impl Pointer {
-    fn update(&mut self, cursor: &olo_capture::Cursor, image: Option<&[u8]>) -> Option<DisplayUpdate> {
-        if cursor.position.is_none() {
+    fn send(&mut self, tx: &mpsc::Sender<DisplayUpdate>, cursor: &olo_capture::Cursor, image: Option<&[u8]>) {
+        let update = if cursor.position.is_none() {
             if self.hidden {
-                return None;
+                return;
             }
             self.hidden = true;
-            return Some(DisplayUpdate::HidePointer);
-        }
-        if cursor.serial == self.serial && !self.hidden {
-            return None;
-        }
-        let image = image?;
-        self.serial = cursor.serial;
-        self.hidden = false;
-        Some(rgba_pointer(image, cursor.size, cursor.hotspot).unwrap_or(DisplayUpdate::DefaultPointer))
+            DisplayUpdate::HidePointer
+        } else {
+            if cursor.serial == self.serial && cursor.hotspot == self.hotspot && !self.hidden {
+                return;
+            }
+            let Some(image) = image else { return };
+            self.serial = cursor.serial;
+            self.hotspot = cursor.hotspot;
+            self.hidden = false;
+            rgba_pointer(image, cursor.size, cursor.hotspot).unwrap_or(DisplayUpdate::DefaultPointer)
+        };
+        let _ = tx.blocking_send(update);
     }
 }
 
@@ -1025,6 +1026,49 @@ mod tests {
 
     fn session() -> Arc<Session> {
         Session::new(rd::Device { name: "Display test".into(), network: "Ethernet".into() }, false, false).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_device_follows_a_new_hotspot_on_the_same_cursor_image() {
+        // A Wayland client sets the same pointer surface again. Its hotspot
+        // changes independently of the picture, whose serial stays the same.
+        let at = Some((41, 60));
+        let events = [
+            (Some((40, 60)), (1, 1)),
+            (at, (1, 1)), // Motion alone sends no picture.
+            (at, (7, 7)),
+            (at, (7, 7)),
+            (None, (7, 7)),
+            (None, (7, 7)),
+            (at, (7, 7)),
+        ];
+        let session = session();
+        session.open.send_replace(true);
+        let (tx, rx) = mpsc::channel(events.len());
+        let mut updates = Updates { rx: Arc::new(tokio::sync::Mutex::new(rx)), session };
+        let sending = tokio::task::spawn_blocking(move || {
+            let mut pointer = Pointer::default();
+            let pixels = [24, 48, 96, 255].repeat(16 * 16);
+            for (position, hotspot) in events {
+                let cursor = olo_capture::Cursor { position, hotspot, size: (16, 16), serial: 1 };
+                pointer.send(&tx, &cursor, Some(&pixels));
+            }
+        });
+
+        let mut sent = Vec::new();
+        while let Some(update) = tokio::time::timeout(Duration::from_secs(5), updates.next_update()).await.expect("cursor stream stalled").unwrap() {
+            sent.push(update);
+        }
+        sending.await.unwrap();
+        let [DisplayUpdate::RGBAPointer(first), DisplayUpdate::RGBAPointer(changed), DisplayUpdate::HidePointer, DisplayUpdate::RGBAPointer(shown)] = sent.as_slice() else {
+            panic!("expected the initial picture, the new hotspot, one hide and the same picture shown again");
+        };
+        assert_eq!((first.hot_x, first.hot_y), (1, 1));
+        assert_eq!(first.data.len(), 16 * 16 * 4);
+        for picture in [changed, shown] {
+            assert_eq!((picture.hot_x, picture.hot_y), (7, 7));
+            assert_eq!(picture.data, first.data);
+        }
     }
 
     #[tokio::test]
