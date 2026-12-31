@@ -26,20 +26,17 @@ release candidate's layouts before publication.
 
 ## Working on now
 
-- **The clock in Tracker’s column preview.** At 420 points wide
-  in German, the end of the time can disappear from a file’s dates.
-  The accessibility label still gives the whole date and time.
-  The full time now fits at 420 points. At 320 points, separate
-  each label from the value above it and leave space to the right
-  of a short 24-hour time.
-- **DeskCalc’s keypad and keyboard.** Clicking a button can take
-  focus away from the display. Entering 7 after 14 × 3 = can show
-  427. The π button can leave an opening parenthesis behind.
-  Switching keypads at fractional scales widened the window from
-  266 to 268 points without a request to change its width.
+- **Calendar and Get Info after a scale change.** The same event
+  editor can grow from 602 to 604 points high even when its fields
+  still fit. A Get Info window grew from 226 to 228.
+- **Viewer after a tile change.** Start editing a video, tile the
+  window and click Done. Restore can keep the extra 138 points
+  that the timeline needed. Check PDF Presentation too.
 - **Activity in a short Token Manager window.** When the gateway
   stops, its warning can push the graph and table headings below
   the window. Check the top third of a 1,280 × 800 desktop.
+  In the narrowest tile the focus ring can touch the border and
+  Service can shorten the running count even with room to show it.
 
 
 - **Draft for the next release notes.** If you use Olo’s BBRv3
@@ -21846,7 +21843,9 @@ spaces when another filter changes. Four tests, each failing on main
     minute save could disappear from Activity when the next copy
     took over. The worker now finishes earlier writes and saves
     through the final snapshot. Tests for `02de40be9` count each
-    request once across a handover or a failed start.
+    request once across a handover or a failed start. With
+    `8d4e5dbf7`, the first direct-use notice for the day also
+    reaches the next copy before it opens the vault.
   - **Delivery limits.** A slow reader can receive the rest of a
     partial record and the following records in order. After the
     final save, a full 512 KiB queue on Linux, a broken pipe or
@@ -22836,10 +22835,21 @@ spaces when another filter changes. Four tests, each failing on main
   in the session’s group. With `4bfc0990d`, the handler entered
   its own scope, which disappeared after a normal exit and
   again at logout. Without a user bus the handler still ran.
-  **Remaining checks.** Verify the other launch paths and logout
-  with a real workload on the affected computer. Compare matched
-  builds with the option off and on,
-  including key-to-frame latency in app_server's `Request::Timings`.
+  **Two other launch commands.** In a private test, Screenshot’s
+  Open action missed all three requests for scopes. Token Manager’s
+  browser launcher missed five. With `76d238fac`, all eight reached
+  the manager. In a Fedora guest, an app opened from Screenshot
+  left its scope after normal exit and after logout.
+  **Matched jobs.** Two Fedora trials put the same 64 MiB of work
+  through Supervisor. With grouping off, the job and its child
+  stayed in `desk`. With it on, the first 24 MiB stayed charged
+  to `desk`, the next 24 MiB went to `bg` and the child started in
+  `bg`. Supervisor returned both processes on exit and left other
+  jobs alone. Neither trial reached the memory limit.
+  **Remaining checks.** Repeat with real builds on the affected
+  computer. Compare the option off and on, check the application
+  scopes and logout, and measure key-to-frame latency with
+  app_server’s `Request::Timings`.
   Log the proposed allowance beside memory use for a day without
   applying changes. The earlier run measured 15 GB resident in rustc
   and Clippy, with 7 GB charged to `bg`. See “Background builds
@@ -31828,6 +31838,29 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Direct connections in Activity (`8d4e5dbf7`).**~~ A notice
+  about a request sent outside Token Manager can arrive during an
+  upgrade. It appears on the next copy without adding to the token
+  count or waiting for a password.
+- ~~**The Chrome window picker (`82a2cae00`).**~~ A new third
+  column could show only four points of a 164-point preview after
+  a failed pick. The dialog fits the refreshed list and keeps the
+  selected window if it is still there.
+- ~~**DeskCalc keys (`4b923eb8a`).**~~ After 14 × 3 =, typing 7
+  starts a new sum. An operator continues from 42. Clicking π
+  enters the number. The display keeps focus after a click and
+  switching keypads preserves the width.
+- ~~**Dates inside TAR and ZIP files (`cb85262fb`).**~~
+  Tracker reads early dates from PAX and NTFS records, uses the
+  same time on extraction and writes dates that other readers can
+  use. Extracting a selected hard link also keeps the source time.
+- ~~**Tracker’s column preview (`365056335`).**~~ A narrow
+  preview keeps the date and time together, including AM or PM.
+  Stacked fields leave space between one value and the next label.
+- ~~**Opening a screenshot or sign-in page (`76d238fac`).**~~
+  Both launchers now give systemd time to accept the request before
+  they exit. A missing manager still leaves the app running.
 
 - ~~**Launching an app from Terminal (`4bfc0990d`).**~~
   `olo-open` gives systemd time to accept the last request in
