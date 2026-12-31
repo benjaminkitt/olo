@@ -11,6 +11,9 @@ use olo_kit::{
     lint::{Lint, nodes, settle},
 };
 
+#[path = "../../../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
 fn adapter(name: &str, kind: Kind, octet: u8) -> ObservedDevice {
     let mut device = fake_status().devices.remove(0);
     device.kind = kind;
@@ -538,4 +541,76 @@ fn rescan_waits_for_fresh_results_and_keeps_the_selected_network() {
         drop(requests);
         driver.join().unwrap();
     });
+}
+
+#[test]
+fn ethernet_shows_traffic_during_a_wifi_scan_and_keeps_edits_when_it_finishes() {
+    let mut scratch = None;
+    if own_program_with(std::thread::current().name().unwrap(), |child| {
+        let root = scratch.insert(test_dir::new("olo-network-")).path();
+        let stats = root.join("sys/class/net/enp3s0/statistics");
+        std::fs::create_dir_all(&stats).unwrap();
+        std::fs::write(stats.join("rx_bytes"), "8192").unwrap();
+        std::fs::write(stats.join("tx_bytes"), "4096").unwrap();
+        child.env("OLO_NET_ROOT", root).env("OLO_NM_BUS", "unix:path=/nonexistent/olo-test-bus").env("OLO_FAKE_NETWORKS", "1").env("OLO_LANGUAGE", "en");
+    })
+    .is_some()
+    {
+        return;
+    }
+    let _lint = Lint::new();
+    let (tx, actions) = channel();
+    static LINK: OnceLock<Link> = OnceLock::new();
+    let link = LINK.get_or_init(|| Link { tx, shared: Arc::default() });
+    let window = network_window("Wi-Fi", link);
+    let (requests, rx) = channel();
+    let (paint, changes) = channel();
+    let (started, scanning) = channel();
+    let (send, results) = channel();
+    let driver = std::thread::spawn(move || {
+        work(
+            rx,
+            &AtomicBool::new(false),
+            &link.shared,
+            || paint.send(()).unwrap(),
+            |_, _| {
+                started.send(()).unwrap();
+                Ok(())
+            },
+            || Ok(results.try_recv().expect("reading Ethernet counters must not request another network snapshot")),
+        );
+    });
+    let forward = || requests.send(actions.recv_timeout(HANG_GUARD).unwrap()).unwrap();
+    let redraw = || {
+        changes.recv_timeout(HANG_GUARD).expect("the network page did not refresh");
+        window.update(|_, cx| cx.invalidate());
+        settle(&window);
+    };
+    let publish = |stamp| {
+        let mut wifi = adapter("wlan0", Kind::Wifi, 42);
+        wifi.last_scan = Some(stamp);
+        let state = snapshot(vec![wifi, adapter("enp3s0", Kind::Ethernet, 20)], Some("enp3s0"));
+        send.send((state.status.unwrap().unwrap(), state.extra)).unwrap();
+        requests.send(Request::Refresh).unwrap();
+        redraw();
+    };
+
+    forward();
+    publish(1);
+    scanning.recv_timeout(HANG_GUARD).unwrap();
+    crate::lint::click(&window, "Button", "Rescan");
+    forward();
+    crate::lint::click(&window, "Tab", "Ethernet");
+    forward();
+    // No new snapshot until the panel has shown both counters.
+    redraw();
+    let traffic = olo_kit::tr!("{} received, {} sent", olo_kit::files::format_size(8192), olo_kit::files::format_size(4096));
+    assert!(names(&window, "Label").contains(&traffic));
+    enter(&window, "DNS", "192.0.2.8");
+    publish(2);
+    assert!(nodes(&window).iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some("192.0.2.8")));
+    check_fields(&window, "Apply", None);
+    window.close();
+    drop(requests);
+    driver.join().unwrap();
 }
