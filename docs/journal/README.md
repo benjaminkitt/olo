@@ -6,6 +6,78 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### When Kept Core is off
+
+*09:27*
+
+Scheduler offers to let system services use the other processors again. It leaves the old file in place until you choose the action.
+
+![When Kept Core is off](2026-12-31/092703-when-kept-core-is-off.png)
+
+### Updating an older list in Scheduler
+
+*09:27*
+
+The window server already uses CPU 12. Update changes the processor list for system services separately.
+
+![Updating an older list in Scheduler](2026-12-31/092703-updating-an-older-list-in-scheduler.png)
+
+### A service file from an older setup
+
+*09:27*
+
+Doctor identifies the outdated processor list and leaves its Update action out of the other repairs.
+
+![A service file from an older setup](2026-12-31/092703-a-service-file-from-an-older-setup.png)
+
+### Doctor with an older processor list
+
+*09:27*
+
+Before the fix, Doctor said system services could run on CPU 12. The file already excluded that processor along with two others.
+
+![Doctor with an older processor list](2026-12-31/092703-doctor-with-an-older-processor-list.png)
+
+### A service setting edited by hand
+
+*09:27*
+
+The desktop keeps its own core reservation. Scheduler leaves the customized system service file alone.
+
+![A service setting edited by hand](2026-12-31/092703-a-service-setting-edited-by-hand.png)
+
+### Service in a short window
+
+*09:27*
+
+Both client switches, the running count and the Restart button fit beneath the warning. Token Manager waits for enough space to show a full session row before adding the list.
+
+![Service in a short window](2026-12-31/092702-service-in-a-short-window.png)
+
+### The port returns
+
+*09:27*
+
+At 440 points the actions now stack. Port 17892 stays visible above Accounts, and the warning keeps the full explanation in its tip.
+
+![The port returns](2026-12-31/092702-the-port-returns.png)
+
+### The missing port number
+
+*09:27*
+
+Before the fix, widening the German window from 434 to 440 points moved the buttons beside the text. The port number disappeared.
+
+![The missing port number](2026-12-31/092702-the-missing-port-number.png)
+
+### Activity in the top third
+
+*09:27*
+
+A stopped gateway leaves room for the graph and Recent Requests side by side. The time range and the warning’s two actions stay in reach.
+
+![Activity in the top third](2026-12-31/092702-activity-in-the-top-third.png)
+
 ### Back to the original PDF window
 
 *08:57*
