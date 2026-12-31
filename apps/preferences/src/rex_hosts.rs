@@ -335,8 +335,18 @@ pub fn host_page(ui: &mut Ui, st: &mut State, far: bool, settings: Vec<Element>)
         _ => {}
     }
     let (shown, instance, operation) = (page.shown.key.clone(), page.shown.host_instance_id, page.shown.screen_operation);
+    let passwords = page.visible_tweaks().and_then(|record| record.passwords_target()).cloned();
     let asked: Rc<dyn Fn(&HostDo, &mut olo_kit::WindowCx)> = Rc::new(ui.on_view(move |v: &mut PanelView, what: &HostDo, cx| {
-        if what.needs_target() {
+        if matches!(what, HostDo::Tweak(olo_rex_panels::server_panel::ServerDo::OpenPasswords)) {
+            let Some(target) = &passwords else { return };
+            if !matches!(&v.state, panel::State::Rex(st) if key_of(&st.selected) == shown && st.detail == Some(olo_rex_panels::records::TWEAKS + 2)) {
+                return;
+            }
+            let (now, current, _) = rex_live::displayed_host(&shown);
+            if now == epoch && matches!(current, Of::Said(page) if page.shown.host_instance_id == instance && page.visible_tweaks().and_then(|record| record.passwords_target()) == Some(target)) {
+                let _ = olo_xdg::spawn_detached("olo-passwords");
+            }
+        } else if what.needs_target() {
             if matches!(&v.state, panel::State::Rex(st) if key_of(&st.selected) == shown) {
                 rex_live::host_control(&shown, instance, epoch, operation, what);
                 cx.notify();
@@ -463,11 +473,6 @@ fn host_do(v: &mut PanelView, what: &HostDo, cx: &mut olo_kit::Cx<PanelView>) {
         // pane's own.)
         HostDo::Account => crate::rex_windows::open_account(Some(cx.window_id()), &key),
         HostDo::Move => crate::rex_windows::open_move(Some(cx.window_id()), Some(&key)),
-        // (Olo Passwords has the keys: opened from here, where the
-        // person is.)
-        HostDo::Tweak(olo_rex_panels::server_panel::ServerDo::OpenPasswords) => {
-            let _ = olo_xdg::spawn_detached("olo-passwords");
-        }
         HostDo::StopKept(there, true) => {
             let name = match rex_live::host(&key) {
                 Of::Said(page) => page.shown.name.clone(),

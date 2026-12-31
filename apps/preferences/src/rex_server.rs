@@ -167,6 +167,7 @@ impl ServerWindow {
             });
         }
         let (list, rows, log) = (self.list.clone(), self.rows.clone(), self.log.element());
+        let passwords = managed.passwords_target().cloned();
         server_panel::render_server_panel(
             cx,
             managed,
@@ -175,7 +176,15 @@ impl ServerWindow {
             &rows,
             chosen,
             Some(log),
-            cx.msg_with(|what: &ServerDo| Msg::Do(what.clone())),
+            cx.listener(move |view, what: &ServerDo, cx| {
+                if matches!(what, ServerDo::OpenPasswords) {
+                    if passwords.as_ref().is_some_and(|target| rex_live::server_offers_passwords(cx.window_id(), target)) {
+                        let _ = olo_xdg::spawn_detached("olo-passwords");
+                    }
+                } else {
+                    view.message(Msg::Do(what.clone()), cx);
+                }
+            }),
             cx.msg_with(|i: &usize| Msg::Key(*i)),
             cx.msg_with(|i: &usize| Msg::Page(*i)),
             cx.msg_with(|i: &usize| Msg::Person(*i)),
@@ -220,11 +229,6 @@ impl View for ServerWindow {
             // (A turn there and back in two seconds.)
             Msg::Tick => self.phase += 0.05,
             Msg::Do(ServerDo::Close) => cx.request_close(),
-            // (Olo Passwords has the keys: opened from here, where the
-            // person is; and the log copied here, whole.)
-            Msg::Do(ServerDo::OpenPasswords) => {
-                let _ = olo_xdg::spawn_detached("olo-passwords");
-            }
             Msg::Do(ServerDo::Copy) => {
                 if let Of::Said(managed) = rex_live::server()
                     && let Some(lines) = managed.log.filter(|lines| !lines.is_empty())

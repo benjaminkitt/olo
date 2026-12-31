@@ -79,6 +79,11 @@ pub struct Setup {
 }
 
 impl Setup {
+    /// Only an empty key list from Olo's own agent offers Open Passwords.
+    pub fn passwords_target(&self) -> Option<&SshTarget> {
+        matches!(&self.stage, Stage::RootKey { keys, olo_agent: true, .. } if keys.is_empty()).then_some(&self.target)
+    }
+
     /// The host, as the person typed it (no account, no port).
     pub fn host(&self) -> &str {
         &self.target.host

@@ -712,6 +712,11 @@ pub fn server() -> Of<Managed> {
     live().server.clone()
 }
 
+pub(super) fn server_offers_passwords(owner: olo_kit::WindowId, target: &olo_rex_client::SshTarget) -> bool {
+    let live = live();
+    matches!(&live.server_asked, Some((window, _, _)) if *window == owner) && matches!(&live.server, Of::Said(managed) if managed.passwords_target() == Some(target))
+}
+
 /// The host whose Rex server is looked after from now, in its window
 /// (`update`: straight to its update's question); none: the window has
 /// closed. The app is asked to say the server's page for as long, and to
@@ -2127,24 +2132,30 @@ mod tests {
         use olo_kit::lint;
 
         let Some(_lint) = window_in_demo() else { return };
-        for olo in [None, Some(false), Some(true)] {
-            // Earlier Rex replies omitted the agent. Neither window can
-            // infer it from the desktop's default password manager.
+        // Earlier Rex replies omitted the agent. When both prompts are
+        // open, the agent for one login needn't be the other's.
+        let stage = |olo: Option<bool>| {
             let mut stage = serde_json::json!({"root_key":{"keys":[], "steps":[], "chosen":0}});
             if let Some(olo) = olo {
                 stage["root_key"]["olo_agent"] = olo.into();
             }
+            stage
+        };
+        for (adding, managing) in [(None, None), (Some(false), Some(true)), (Some(true), Some(false))] {
             {
                 let mut state = live();
-                state.demo_windows.pages.setup.get_mut("nokeys").unwrap().stage = serde_json::from_value(stage.clone()).unwrap();
-                state.demo_server.as_mut().unwrap().stage = serde_json::from_value(stage).unwrap();
+                state.demo_windows.pages.setup.get_mut("nokeys").unwrap().stage = serde_json::from_value(stage(adding)).unwrap();
+                state.demo_server.as_mut().unwrap().stage = serde_json::from_value(stage(managing)).unwrap();
             }
             made_up_state(Page::Setup, "nokeys");
             let setup = olo_kit::open_window(rex_windows::add_host_options(), rex_windows::AddHostWindow::made_up);
             let server = olo_kit::open_window(rex_server::options(), |cx| rex_server::ServerWindow::of("dev-box", cx));
             lint::settle(&setup);
             lint::settle(&server);
-            for nodes in [lint::nodes(&setup), lint::nodes(&server)] {
+            let Of::Said(managed) = super::server() else { panic!("missing server page") };
+            assert_eq!(server_offers_passwords(server.id(), &managed.target), managing == Some(true));
+            assert!(!server_offers_passwords(setup.id(), &managed.target));
+            for (nodes, olo) in [(lint::nodes(&setup), adding), (lint::nodes(&server), managing)] {
                 let button = |label: &str| nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(label) && n.enabled && !n.offscreen);
                 assert!(button("Try Again"), "{nodes:?}");
                 assert_eq!(button("Open Passwords"), olo == Some(true), "{nodes:?}");

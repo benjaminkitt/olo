@@ -734,6 +734,11 @@ pub struct Managed {
 }
 
 impl Managed {
+    /// Only an empty key list from Olo's own agent offers Open Passwords.
+    pub fn passwords_target(&self) -> Option<&SshTarget> {
+        matches!(&self.stage, Stage::RootKey { keys, olo_agent: true, .. } if keys.is_empty()).then_some(&self.target)
+    }
+
     /// A change running on the host has its own SSH channel. Its progress
     /// and any failure still belong to that host after Rex disconnects.
     pub fn shows_tweak_result(&self) -> bool {

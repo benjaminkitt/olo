@@ -7678,11 +7678,10 @@ impl RexHub {
         self.inner.ssh_pool.invalidate(target).await;
     }
 
-    /// Return the source of the key list with the result. A custom agent
-    /// can differ from the manager selected in Preferences.
-    pub async fn agent_keys(&self) -> (Vec<olo_rex_client::AgentKey>, bool) {
-        let agent = routes::agent(self.state.lock().unwrap_or_else(|e| e.into_inner()).settings.ssh_agent_socket.clone().map(PathBuf::from));
-        let status = olo_rex_client::inspect_ssh_agent(agent.as_deref()).await;
+    /// Use the login's agent for both the key menu and Open Passwords.
+    /// Preferences may have selected a different agent while SSH waited.
+    pub(crate) async fn agent_keys(target: &olo_rex_client::SshTarget) -> (Vec<olo_rex_client::AgentKey>, bool) {
+        let status = olo_rex_client::inspect_ssh_agent(target.agent_socket.as_deref()).await;
         let olo_agent = status.socket_path.as_ref().is_some_and(|path| path == &olo_xdg::ssh_agent_socket());
         (status.keys, olo_agent)
     }

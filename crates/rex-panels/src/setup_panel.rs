@@ -295,7 +295,7 @@ pub fn render_setup_panel(
             .child(gap(m::SPACING))
             .child(buttons().child(button("Back", SetupDo::Back)).child(button("Try Again", SetupDo::Go).default(true)))
             .into_element(),
-        Stage::RootKey { keys, .. } if keys.is_empty() => AlertFrame::new("key")
+        Stage::RootKey { .. } if setup.passwords_target().is_some() => AlertFrame::new("key")
             .child(alert_title("Olo Passwords has no SSH keys to offer"))
             .child(gap(m::TIGHT))
             .child(body(olo_kit::tr!("{} can’t use sudo on {} without a password, so setting up needs root’s own login, or an account that can. Unlock Olo Passwords, or add a key to it that root there accepts.", setup.account(), setup.host()).into()))

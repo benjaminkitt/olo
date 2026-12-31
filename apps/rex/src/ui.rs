@@ -1022,6 +1022,7 @@ pub fn host_do(hub: &Arc<RexHub>, what: crate::host_panel::HostDo) {
         match crate::server::tweaks_for(&hub, &shown) {
             None if matches!(what, HostDo::Tweak(ServerDo::Again)) => return begin_tweaks(&hub),
             None => return,
+            Some(record) if matches!(what, HostDo::Tweak(ServerDo::OpenPasswords)) && record.passwords_target().is_none() => return,
             Some(record) if matches!(what, HostDo::ConfirmTweak(id) if id == 0 || id != record.confirm_id) => return,
             Some(record) => match record.stage {
                 crate::server::Stage::Working { .. } => return,
@@ -1195,7 +1196,9 @@ fn server_do(hub: &Arc<RexHub>, what: crate::server_panel::ServerDo) {
         ServerDo::Refresh => crate::server::read_log(hub, None, None),
         // (As DiskBackup opens it: the app that runs takes the launch, and comes to the front.)
         ServerDo::OpenPasswords => {
-            let _ = olo_xdg::spawn_detached("olo-passwords");
+            if crate::server::current().is_some_and(|managed| managed.passwords_target().is_some()) {
+                let _ = olo_xdg::spawn_detached("olo-passwords");
+            }
         }
         ServerDo::Copy => {
             if let Some(lines) = crate::server::current().and_then(|m| m.log).filter(|lines| !lines.is_empty()) {

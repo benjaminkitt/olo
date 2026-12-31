@@ -245,6 +245,9 @@ pub fn setup_ask(hub: &Arc<RexHub>, what: SetupAsk) -> Went {
         SetupAsk::Do(SetupDo::Stop) => crate::setup::stop(),
         // (As DiskBackup opens it: the app that runs takes the launch, and comes to the front.)
         SetupAsk::Do(SetupDo::OpenPasswords) => {
+            if !crate::setup::current().is_some_and(|setup| setup.passwords_target().is_some()) {
+                return Err(account_changed());
+            }
             let _ = olo_xdg::spawn_detached("olo-passwords");
         }
         SetupAsk::Key(i) => crate::setup::choose_key(i),

@@ -1002,11 +1002,6 @@ impl View for AddHostWindow {
             }
             AddHostMsg::Mode(i) => self.mode = olo_rex_client::ServerMode::ALL.get(i).copied().unwrap_or_default(),
             AddHostMsg::SetUp(on) => self.set_up = on,
-            // (Olo Passwords has the keys: opened from here, where the
-            // person is.)
-            AddHostMsg::Do(SetupDo::OpenPasswords) => {
-                let _ = olo_xdg::spawn_detached("olo-passwords");
-            }
             AddHostMsg::Do(what) => rex_live::setup_ask(&SetupAsk::Do(what)),
             AddHostMsg::Key(i) => rex_live::setup_ask(&SetupAsk::Key(i)),
         }
@@ -1023,7 +1018,20 @@ impl View for AddHostWindow {
         // height has its stripe to the window's foot, not to its own.)
         let page = match &said {
             Of::Said(setup) => {
-                setup_panel::render_setup_panel(setup, self.phase, &self.steps_scroll, cx.msg_with(|what: &SetupDo| AddHostMsg::Do(*what)), cx.msg_with(|i: &usize| AddHostMsg::Key(*i)))
+                let passwords = setup.passwords_target().cloned();
+                let ask = cx.listener(move |view, what: &SetupDo, cx| {
+                    if matches!(what, SetupDo::OpenPasswords) {
+                        if !view.disconnected(cx)
+                            && let Some(target) = &passwords
+                            && matches!(rex_live::setup(), Of::Said(current) if current.passwords_target() == Some(target))
+                        {
+                            let _ = olo_xdg::spawn_detached("olo-passwords");
+                        }
+                    } else {
+                        view.message(AddHostMsg::Do(*what), cx);
+                    }
+                });
+                setup_panel::render_setup_panel(setup, self.phase, &self.steps_scroll, ask, cx.msg_with(|i: &usize| AddHostMsg::Key(*i)))
             }
             _ => {
                 let form = setup_panel::render_add_host_panel(

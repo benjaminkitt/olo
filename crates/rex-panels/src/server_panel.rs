@@ -475,7 +475,7 @@ pub fn render_stage(
                 ],
                 button_row().child(button("Cancel", ServerDo::Close)).child(button("Try Again", ServerDo::Again).default(true)),
             ),
-            Stage::RootKey { keys, .. } if keys.is_empty() => wrap(
+            Stage::RootKey { .. } if managed.passwords_target().is_some() => wrap(
                 "key",
                 vec![
                     alert_title("Olo Passwords has no SSH keys to offer").into_element(),
