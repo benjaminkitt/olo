@@ -1382,6 +1382,36 @@ mod tests {
         Reuse,
     }
 
+    /// A capture worker can open a display as the previous renderer
+    /// releases its last handle. No window or physical GPU is needed.
+    #[cfg(feature = "udev")]
+    #[test]
+    #[ignore = "live: reopen a shared software EGL display while a handle is retiring"]
+    fn reopening_an_egl_display_survives_the_last_handles_release() {
+        use smithay::backend::egl::{EGLContext, EGLDevice, EGLDisplay};
+        use std::sync::Arc;
+
+        let software = [("LIBGL_ALWAYS_SOFTWARE", "1"), ("GALLIUM_DRIVER", "llvmpipe"), ("LP_NUM_THREADS", "2"), ("MESA_SHADER_CACHE_DISABLE", "true")];
+        crate::test_panels::isolated_with_env("capture::tests::reopening_an_egl_display_survives_the_last_handles_release", &software, || {
+            let device = EGLDevice::enumerate().unwrap().find(EGLDevice::is_software).unwrap();
+            // SAFETY: Smithay owns both displays on this software device.
+            let open = || unsafe { EGLDisplay::new(device.clone()) }.unwrap();
+            // Separate the final reference going away from the destructor
+            // running, without depending on how two threads are scheduled.
+            let handle = open().get_display_handle();
+            let previous = Arc::try_unwrap(handle).unwrap();
+            let current = open();
+            assert_eq!(previous.handle, current.get_display_handle().handle);
+            drop(previous);
+
+            let context = EGLContext::new(&current).unwrap();
+            // SAFETY: this thread owns the context and it has no surfaces.
+            unsafe { context.make_current() }.unwrap();
+            assert!(context.is_current());
+            context.unbind().unwrap();
+        });
+    }
+
     #[cfg(feature = "udev")]
     fn switch_renderer(frame: &super::Frame, file: &std::fs::File) {
         use crate::test_panels::{HEIGHT, WIDTH};
