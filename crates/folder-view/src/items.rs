@@ -671,7 +671,7 @@ where
         drag.types.insert(0, (t, data));
     }
     let n = d.paths.len();
-    let name = if n > 1 { format!("{n} items") } else { olo_kit_base::files::display_basename(OsStr::new(&d.name)) };
+    let name = if n > 1 { olo_kit::words::grouped_count(n as u64, "1 item", "{n} items") } else { olo_kit_base::files::display_basename(OsStr::new(&d.name)) };
     drag.icon = olo_kit::dnd::picture(cx, &d.icon, d.size, Some(&name), d.hotspot);
     *DRAGGING.lock().unwrap_or_else(|e| e.into_inner()) = Some((view, from));
     olo_kit::dnd::start(cx, drag, move |_| {
