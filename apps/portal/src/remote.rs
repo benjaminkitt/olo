@@ -87,7 +87,11 @@ pub fn ended(path: &str, s: &crate::portal::Session) {
         Eis::Notify if s.controls != 0 => path.to_owned(),
         Eis::Notify => return,
     };
-    std::thread::spawn(move || revoke(key));
+    let keep_alive = s.keep_alive.clone();
+    std::thread::spawn(move || {
+        revoke(key);
+        drop(keep_alive);
+    });
 }
 
 pub struct RemoteDesktop {
@@ -274,7 +278,7 @@ impl RemoteDesktop {
     /// session's, and the program gets the socket.
     #[zbus(name = "ConnectToEIS")]
     async fn connect_to_eis(&self, session_handle: OwnedObjectPath, _app_id: String, _options: HashMap<String, OwnedValue>) -> zbus::fdo::Result<OwnedFd> {
-        let (devices, lifetime) = {
+        let (devices, lifetime, keep_alive) = {
             let mut sessions = self.shared.sessions.lock().unwrap();
             let Some(s) = sessions.get_mut(&session_handle).filter(|s| s.remote && s.controls != 0) else {
                 return Err(zbus::fdo::Error::AccessDenied("The session isn't started, or controls nothing.".into()));
@@ -283,10 +287,11 @@ impl RemoteDesktop {
                 return Err(zbus::fdo::Error::Failed("The session has its connection already.".into()));
             }
             s.eis = Eis::Connecting;
-            (s.controls, s.lifetime.clone())
+            (s.controls, s.lifetime.clone(), s.keep_alive.clone())
         };
         let sessions = self.shared.sessions.clone();
         blocking::unblock(move || {
+            let _keep_alive = keep_alive;
             // A delayed RemoteControlEnd must not close a later grant
             // at the same D-Bus path. Only app_server sees this key.
             static NEXT: AtomicU64 = AtomicU64::new(1);

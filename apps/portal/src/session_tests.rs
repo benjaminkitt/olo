@@ -92,6 +92,89 @@ const REMOTE: &str = "org.freedesktop.impl.portal.RemoteDesktop";
 const KEYS: &str = "org.freedesktop.impl.portal.GlobalShortcuts";
 type Options = HashMap<String, OwnedValue>;
 
+fn next_display(display: &UnixListener) -> (std::os::unix::net::UnixStream, Request) {
+    loop {
+        let (socket, _) = display.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(&socket).read_line(&mut line).unwrap();
+        let message = serde_json::from_str::<Request>(&line).unwrap();
+        // Settings can reconnect to the display at any point.
+        if matches!(message, Request::RemoteControl { .. } | Request::RemoteControlEnd { .. } | Request::GrabKeys { .. }) {
+            break (socket, message);
+        }
+    }
+}
+
+#[test]
+#[ignore = "live: backend lifetime on a private olo-bus"]
+fn a_closed_bus_releases_the_backend_after_the_last_control_session() {
+    use std::time::Duration;
+
+    on_a_private_bus(|| {
+        let address = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap();
+        let connect = || Builder::address(address.as_str()).unwrap().build().unwrap();
+        let request = ObjectPath::try_from("/org/freedesktop/portal/desktop/request/example/pick").unwrap();
+        let path = ObjectPath::try_from("/org/freedesktop/portal/desktop/session/example/share").unwrap();
+        let display = UnixListener::bind(olo_protocol::socket_path().unwrap()).unwrap();
+        let ok = serde_json::to_string(&Reply::Ok).unwrap();
+        for (active, granting) in [(false, false), (true, false), (true, true)] {
+            let answer = |event| {
+                if let portal::ToUi::Access(ask) = event {
+                    ask.reply.try_send(Some(Vec::new())).unwrap();
+                }
+            };
+            let server = portal::start(Some(&address), answer, Grants::default()).unwrap();
+            let backend = server.connection.clone();
+            let (left, released) = mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                server.wait();
+                left.send(()).unwrap();
+            });
+            // Losing a client must leave the backend serving new calls.
+            off_the_bus(connect());
+            let remote = Proxy::new_owned(connect(), portal::NAME, portal::PATH, REMOTE).unwrap();
+            let args = (&request, &path, "example", Options::new());
+            assert_eq!(remote.call::<_, _, (u32, Options)>("CreateSession", &args).unwrap().0, 0);
+            if active {
+                assert_eq!(remote.call::<_, _, (u32, Options)>("SelectDevices", &args).unwrap().0, 0);
+                assert_eq!(remote.call::<_, _, (u32, Options)>("Start", &(&request, &path, "example", "", Options::new())).unwrap().0, 0);
+            }
+            let grant = granting.then(|| {
+                let args = (path.clone(), "example", Options::new());
+                let remote = remote.clone();
+                let call = std::thread::spawn(move || remote.call::<_, _, zbus::zvariant::OwnedFd>("ConnectToEIS", &args));
+                let (socket, Request::RemoteControl { session, .. }) = next_display(&display) else { panic!("missing grant") };
+                (call, socket, session)
+            });
+            assert!(matches!(released.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            off_the_bus(backend.clone());
+            // CreateSession alone needs no Stop. Once started, control
+            // without a screen must survive until app_server revokes it.
+            if active {
+                let still_running = || assert!(matches!(released.recv_timeout(Duration::from_millis(200)), Err(mpsc::RecvTimeoutError::Timeout)));
+                still_running();
+                portal::end(&backend, path.as_str(), None);
+                let expected = if let Some((call, mut socket, session)) = grant {
+                    // Stop won the race with a libei grant. Its worker
+                    // must still get a chance to revoke that grant.
+                    still_running();
+                    writeln!(socket, "{ok}").unwrap();
+                    assert!(call.join().unwrap().is_err());
+                    session
+                } else {
+                    path.to_string()
+                };
+                let (mut stop, Request::RemoteControlEnd { session }) = next_display(&display) else { panic!("missing revocation") };
+                assert_eq!(session, expected);
+                still_running();
+                writeln!(stop, "{ok}").unwrap();
+            }
+            released.recv_timeout(Duration::from_secs(5)).expect("the disconnected backend stayed alive");
+            worker.join().unwrap();
+        }
+    });
+}
+
 fn exercise() {
     let address = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap();
     let (send, events) = mpsc::channel();
@@ -224,16 +307,7 @@ fn exercise() {
     assert_eq!(olo_protocol::SharingState::load(), active);
     let display = UnixListener::bind(olo_protocol::socket_path().unwrap()).unwrap();
     let eis = UnixListener::bind(olo_protocol::eis_socket(&std::env::temp_dir(), &olo_xdg::display_name())).unwrap();
-    let next = || loop {
-        let (socket, _) = display.accept().unwrap();
-        let mut line = String::new();
-        BufReader::new(&socket).read_line(&mut line).unwrap();
-        let message = serde_json::from_str::<Request>(&line).unwrap();
-        // Settings can reconnect to the display at any point.
-        if matches!(message, Request::RemoteControl { .. } | Request::RemoteControlEnd { .. } | Request::GrabKeys { .. }) {
-            break (socket, message);
-        }
-    };
+    let next = || next_display(&display);
     let grant = connect_eis();
     let (mut connection, Request::RemoteControl { session: id, .. }) = next() else { panic!("missing grant") };
     portal::end(&backend, path.as_str(), None);

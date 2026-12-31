@@ -377,10 +377,7 @@ pub fn start() {
     if let Err(e) = started {
         log(format!("could not start {TARGET}: {e}"));
     }
-    // A portal started before (by an app) still has the old backends.
-    if written.portals {
-        restart_portals();
-    }
+    refresh_portals(written.portals);
     if let Some(bin) = crate::exe().parent() {
         take_dconf(bin, &crate::runtime_dir());
         name_file_manager(bin, &crate::runtime_dir());
@@ -390,9 +387,18 @@ pub fn start() {
     }
 }
 
-/// Has xdg-desktop-portal, where it runs, ask for its backends again.
+/// Registering the backend on upgrade does not refresh the capabilities
+/// a running frontend read at login. Leave a working share alone.
+fn refresh_portals(configuration_changed: bool) {
+    if configuration_changed || olo_system::env::screen_cast_unavailable() {
+        restart_portals();
+    }
+}
+
+/// Ask a running desktop portal to read its backends again. A late start
+/// belongs to this login only.
 pub fn restart_portals() {
-    if let Err(e) = olo_system::env::try_restart_unit("xdg-desktop-portal.service") {
+    if let Some(Err(e)) = during_session(|| olo_system::env::try_restart_unit("xdg-desktop-portal.service")) {
         log(format!("could not restart xdg-desktop-portal: {e}"));
     }
 }
@@ -488,10 +494,12 @@ fn name(service: &Service, bin: &Path, runtime: &Path) -> Option<bool> {
     if !bin.join(service.program).is_file() {
         return None;
     }
-    // (Another prompter is a program of the person's own choice.)
-    let named = during_session(|| if PROMPTERS.iter().any(|p| p.name == service.name) { service.add(runtime, bin) } else { service.put(runtime, bin) })?;
+    // Keep custom activation files for prompts and the portal.
+    let keep_custom = service.name == PORTAL.name || PROMPTERS.iter().any(|p| p.name == service.name);
+    let named = during_session(|| if keep_custom { service.add(runtime, bin) } else { service.put(runtime, bin) })?;
     match named {
         Ok(new) => return Some(new),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && service.name == PORTAL.name => log(format!("kept the existing portal activation file at {}", service.path(runtime).display())),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             log(format!("left {} as it is: it isn't Olo's, so what it names may ask for the keyring's password", service.path(runtime).display()))
         }
@@ -942,21 +950,26 @@ mod tests {
             let (bin, run) = (programs.path(), root.join("run"));
             installed(bin);
             std::fs::create_dir_all(run.join("dbus-1/services")).unwrap();
-            let kept = PROMPTERS.map(|service| {
-                let (path, name) = (service.path(&run), service.name);
-                let text = match theirs {
-                    "another program" => format!("[D-BUS Service]\nName={name}\nExec=/usr/libexec/gcr-prompter\n"),
-                    "Olo's, another way" => format!("[D-BUS Service]\nName={name}\nExec=/opt/site/olo-polkit-agent --site\nSystemdService=site-prompter.service\n"),
-                    _ => service.text(bin).unwrap(),
-                };
-                if theirs == "a link" {
-                    std::fs::write(root.join(name), &text).unwrap();
-                    std::os::unix::fs::symlink(root.join(name), &path).unwrap();
-                } else {
-                    std::fs::write(&path, &text).unwrap();
-                }
-                (path, text)
-            });
+            std::fs::write(bin.join(PORTAL.program), "").unwrap();
+            let kept: Vec<_> = PROMPTERS
+                .into_iter()
+                .chain([PORTAL])
+                .map(|service| {
+                    let (path, name) = (service.path(&run), service.name);
+                    let text = match theirs {
+                        "another program" => format!("[D-BUS Service]\nName={name}\nExec=/usr/libexec/gcr-prompter\n"),
+                        "Olo's, another way" => format!("[D-BUS Service]\nName={name}\nExec=/opt/site/olo-polkit-agent --site\nSystemdService=site-prompter.service\n"),
+                        _ => service.text(bin).unwrap(),
+                    };
+                    if theirs == "a link" {
+                        std::fs::write(root.join(name), &text).unwrap();
+                        std::os::unix::fs::symlink(root.join(name), &path).unwrap();
+                    } else {
+                        std::fs::write(&path, &text).unwrap();
+                    }
+                    (path, text)
+                })
+                .collect();
             name_first(bin, &run);
             let keyring = || olo_xdg::dbus_service::program(&std::fs::read_to_string(KEYRING.path(&run)).unwrap());
             assert_eq!(keyring().as_deref(), Some("olo-secrets"));
@@ -1189,6 +1202,41 @@ mod tests {
             let (tx, restarted) = std::sync::mpsc::channel();
             let builder = zbus::blocking::connection::Builder::address(address.as_str()).unwrap().name("org.freedesktop.systemd1").unwrap();
             let _systemd = builder.serve_at("/org/freedesktop/systemd1", Systemd(tx)).unwrap().build().unwrap();
+
+            // A frontend left over from a login with no activation file
+            // can report source types yet still have no cursor modes.
+            struct Frontend(std::sync::Arc<std::sync::atomic::AtomicBool>);
+            #[zbus::interface(name = "org.freedesktop.portal.ScreenCast")]
+            impl Frontend {
+                #[zbus(property, name = "version")]
+                fn version(&self) -> u32 {
+                    if self.0.load(std::sync::atomic::Ordering::Acquire) { 5 } else { 0 }
+                }
+                #[zbus(property, name = "AvailableSourceTypes")]
+                fn available_source_types(&self) -> u32 {
+                    3
+                }
+                #[zbus(property, name = "AvailableCursorModes")]
+                fn available_cursor_modes(&self) -> u32 {
+                    if self.version() == 0 { 0 } else { 7 }
+                }
+            }
+            refresh_portals(false);
+            assert!(restarted.try_recv().is_err(), "the frontend is not running");
+            let ready = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let _frontend = zbus::blocking::connection::Builder::address(address.as_str())
+                .unwrap()
+                .name("org.freedesktop.portal.Desktop")
+                .unwrap()
+                .serve_at("/org/freedesktop/portal/desktop", Frontend(ready.clone()))
+                .unwrap()
+                .build()
+                .unwrap();
+            refresh_portals(false);
+            assert_eq!(restarted.try_recv().as_deref(), Ok("xdg-desktop-portal.service"));
+            ready.store(true, std::sync::atomic::Ordering::Release);
+            refresh_portals(false);
+            assert!(restarted.try_recv().is_err(), "the frontend already offers screen sharing");
             let socket = |name: &str| UnixListener::bind(name).unwrap().into_raw_fd();
             let left = |program: &str| {
                 let mut c = crate::Child::started(vec![program.into()], 0);
@@ -1210,6 +1258,26 @@ mod tests {
             session.start_service("olo-portal").unwrap();
             assert_eq!(restarted.recv_timeout(crate::children_tests::HANG_GUARD).as_deref(), Ok("xdg-desktop-portal.service"));
             assert!(restarted.try_recv().is_err(), "once, for olo-portal alone");
+
+            // Restart requested before the old portal is reaped must
+            // refresh the frontend once the replacement starts.
+            let pid = |s: &crate::Session, name: &str| s.services().into_iter().find(|c| c.program == name).unwrap().pid;
+            let old = pid(&session, "olo-portal");
+            assert!(old > 1);
+            // SAFETY: the private script exits immediately. Keep it our
+            // unreaped child until Restart has signaled it.
+            unsafe {
+                let mut info = std::mem::zeroed();
+                assert_eq!(libc::waitid(libc::P_PID, old as _, &mut info, libc::WEXITED | libc::WNOWAIT), 0);
+            }
+            session.restart_service("olo-portal").unwrap();
+            session.reap_matching(old);
+            let new = pid(&session, "olo-portal");
+            assert!(new > 1 && new != old);
+            let wait = std::time::Duration::from_secs(20);
+            assert_eq!(crate::wait_status(new, wait), Some(0));
+            assert_eq!(crate::wait_status(pid(&session, "olo-pool"), wait), Some(0));
+            assert_eq!(restarted.recv_timeout(wait).as_deref(), Ok("xdg-desktop-portal.service"));
             return;
         }
         // (A bus address says this path as it is.)
