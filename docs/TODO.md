@@ -24024,7 +24024,10 @@ spaces when another filter changes. Four tests, each failing on main
   disappeared from the registry while Git still listed it. The
   earlier review found 70 GB in two untracked folders. Check both
   cases in the Kache fork. Its daemon, registry and `FORK.md` live
-  outside this checkout.
+  outside this checkout. Olo's `tools/dev/sweep` handles selected
+  Cargo targets. Its tests cover changes to the target path, linked
+  build folders and separate compiler histories. It cannot recover
+  missing registrations in Kache.
   Long-running `cargo watch` processes can also hold the global
   reservation all day. Kache can remove a build folder after one
   unused day and individual units after three on this machine,

@@ -1936,9 +1936,13 @@ of it was kache's blocks, so 44 GB came back at once), and kache's
 clean-up then took the 301 GB of its store those files had held.
 `tools/dev/sweep --install` (also done by
 `tools/setup.sh`) puts it on a daily systemd user timer, `olo-sweep.timer`;
-`--dry-run` reports, `--days N` changes the window, and a directory is only
-swept when it has cargo's `CACHEDIR.TAG`. Scratch target directories
-elsewhere (`/var/tmp/...`) are the person who made them's to remove.
+`--dry-run` reports and `--days N` changes the window. With no directory
+argument, the sweep checks `CARGO_TARGET_DIR` or the checkout's `target`,
+plus the `rust-analyzer` target inside it. With directory arguments it
+checks only the named targets. Each needs its own `CACHEDIR.TAG` and
+has its own compiler history. The sweep skips linked build folders and
+leaves a target or profile replaced during a lock wait for the next
+pass. Remove your own scratch targets under `/var/tmp`.
 
 ## Trying an otalk app
 
