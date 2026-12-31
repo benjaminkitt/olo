@@ -6,6 +6,78 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### One swipe in Presentation
+
+*01:11*
+
+The first swipe turns the field guide to page two. The rest of the glide leaves that page in place.
+
+![One swipe in Presentation](2026-12-31/011150-one-swipe-in-presentation.png)
+
+### Members of the group
+
+*01:11*
+
+Phone lists the participants in the selected conversation using the names and numbers the phone supplied.
+
+![Members of the group](2026-12-31/011149-members-of-the-group.png)
+
+### A group text and a private message
+
+*01:11*
+
+Maya sent the same text to the group and to you. Phone keeps the conversations separate and directs group replies to the phone.
+
+![A group text and a private message](2026-12-31/011149-a-group-text-and-a-private-message.png)
+
+### Update Token Manager from Armada
+
+*01:11*
+
+Only Token Manager is behind on Alder Studio. Update uses the regular host connection and leaves the host setup alone.
+
+![Update Token Manager from Armada](2026-12-31/011149-update-token-manager-from-armada.png)
+
+### A missing conversation record
+
+*01:11*
+
+Armada warns that ledger’s conversation might have changed. The agent named review has a different conversation ID, so its warning is definite.
+
+![A missing conversation record](2026-12-31/011149-a-missing-conversation-record.png)
+
+### Typing on two hosts
+
+*01:11*
+
+Armada is connected to Balsam. Juniper didn’t confirm the previous keystrokes, so Armada names Juniper in the warning.
+
+![Typing on two hosts](2026-12-31/011148-typing-on-two-hosts.png)
+
+### A reminder for the original agent
+
+*01:11*
+
+When another agent takes the same name, the original reminder stays available to copy. Save Reminder stays off.
+
+![A reminder for the original agent](2026-12-31/011148-a-reminder-for-the-original-agent.png)
+
+### The screen answers again
+
+*01:11*
+
+Selecting the screen again restores Take Control. The retry message disappears.
+
+![The screen answers again](2026-12-31/011148-the-screen-answers-again.png)
+
+### Retry a screen connection
+
+*01:11*
+
+When a screen stops answering, Armada shows one retry instruction and keeps Take Control unavailable.
+
+![Retry a screen connection](2026-12-31/011147-retry-a-screen-connection.png)
+
 ### Two drive temperatures in German
 
 *00:23*
