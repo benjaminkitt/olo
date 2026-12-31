@@ -4416,7 +4416,7 @@ live resize writes nothing), and the app's sizes written when one of its
 windows closes or it quits (`kept.rs`, `store`, one file an app in
 `~/.local/state/olo/windows/`); the next opens at it, held to its min
 and max. A size the compositor chose (a tile, zoomed, full screen:
-`WindowCx::window_state`) isn't the person's and isn't kept. The layout
+`WindowCx::held_state()`) isn't the person's and isn't kept. The layout
 lint ignores kept sizes. Kept: Activity Monitor (and its inspectors),
 Logs, Disk Usage, Notifications' History, Passwords, Telegram,
 StyledEdit's documents, Token Manager, DriveSetup, Doctor, Agent Screens.

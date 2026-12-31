@@ -1302,7 +1302,9 @@ impl Doc {
         }
         let Content::Pdf(v) = &self.content else { return };
         let opened = v.update(cx, |v, cx| v.event(ev, cx));
-        if opened && !self.sized {
+        // Presentation sizes the page without the toolbars. Leave that
+        // fit or a pending return to the ordinary window to full_screen_state.
+        if opened && !self.sized && !self.presenting && self.before_presenting.is_none() {
             self.sized = true;
             let s = screen_of(cx);
             let tallest = self.shared.look.then(olo_kit::screen_room);
@@ -2319,9 +2321,9 @@ impl Doc {
                 return;
             }
         }
-        // A tile can outlast Presentation, or Presentation can outlast
-        // the tile. A saved size means we already fit the floating window.
-        let needs_size = self.presenting != self.before_presenting.is_some();
+        // The return size survives Next File. Each new PDF still needs
+        // one fit when the window is free, even after an upgrade.
+        let needs_size = if self.presenting { !self.sized || self.before_presenting.is_none() } else { self.before_presenting.is_some() };
         if !full && self.full_screen_request.is_none() && (was_full || needs_size) {
             self.size_for_presentation(cx);
         }
@@ -2342,9 +2344,12 @@ impl Doc {
                 let (pw, ph) = g.size;
                 let k = (f32::from(had.width) / pw.max(1.0)).min(f32::from(had.height) / ph.max(1.0));
                 self.before_presenting = Some(had);
+                self.sized = true;
                 cx.resize_window(size(px((pw * k).round()), px((ph * k).round())));
             }
         } else if let Some(had) = self.before_presenting.take() {
+            // Escape can arrive before the new PDF opens.
+            self.sized = true;
             cx.resize_window(had);
         }
     }
@@ -6514,6 +6519,17 @@ mod key_tests {
         press(&window, "p");
         assert_eq!(settled_size(), tile);
         assert_eq!(configure(original, free), slide);
+        // The fitted page leaves a later manual resize alone. Reloading
+        // the document in a tile fits it again once Restore finishes.
+        let manual = size(px(637.), px(499.));
+        assert_eq!(configure(manual, moving), manual);
+        assert_eq!(configure(manual, free), manual);
+        assert_eq!(configure(tile, tiled), tile);
+        window.update(|d, cx| d.load(d.path.clone(), cx));
+        olo_kit::lint::until_drawn(&window, "the reloaded PDF", |d, cx| matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+        assert_eq!(settled_size(), tile);
+        assert_eq!(configure(manual, moving), manual);
+        assert_eq!(configure(manual, free), slide);
         press(&window, "escape");
         assert_eq!(settled_size(), original);
 
@@ -6539,6 +6555,8 @@ mod key_tests {
         let shown = serde_json::from_str(r#"{"presenting":true,"before":[802.4,562.4]}"#).unwrap();
         let restored = open_shown(path, false, false, shown);
         olo_kit::lint::until_drawn(&restored, "the restored PDF", |d, cx| matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+        olo_kit::lint::settle(&restored);
+        assert_eq!(olo_kit::lint::drawn(&restored, |cx| cx.viewport_size()), slide);
         press(&restored, "escape");
         olo_kit::lint::settle(&restored);
         assert_eq!(olo_kit::lint::drawn(&restored, |cx| cx.viewport_size()), original);
@@ -6553,7 +6571,7 @@ mod key_tests {
         let dir = crate::test_dir::new("viewer-next-file-");
         let first = dir.path().join("First.pdf");
         pdf_of(&first, 1);
-        pdf_of(&dir.path().join("Second.pdf"), 1);
+        pdf_with_size(&dir.path().join("Second.pdf"), 1, 400, 300);
         picture_fixture(&dir.path().join("Third.png"));
         let window = open(first, false);
         let pdf = |name: &'static str| {
@@ -6575,8 +6593,11 @@ mod key_tests {
         lint::settle(&window);
         window.update(|d, cx| d.run("next-file", cx));
         pdf("Second.pdf");
+        let landscape = size(px(749.), px(562.));
+        assert_eq!(lint::drawn(&window, |cx| cx.viewport_size()), landscape);
         window.update(|d, cx| d.load(d.path.clone(), cx));
         pdf("Second.pdf");
+        assert_eq!(lint::drawn(&window, |cx| cx.viewport_size()), landscape);
         let second = saved();
         assert!(second.presenting);
         assert_eq!(second.before, Some((802., 562.)));
@@ -6602,6 +6623,10 @@ mod key_tests {
 
     /// A PDF of `pages` blank pages, 300 × 400 points each.
     fn pdf_of(path: &Path, pages: usize) {
+        pdf_with_size(path, pages, 300, 400);
+    }
+
+    fn pdf_with_size(path: &Path, pages: usize, width: i32, height: i32) {
         use lopdf::{Dictionary, Document, Object, Stream};
         let mut doc = Document::with_version("1.7");
         let tree = doc.new_object_id();
@@ -6611,7 +6636,7 @@ mod key_tests {
                 let mut page = Dictionary::new();
                 page.set("Type", "Page");
                 page.set("Parent", tree);
-                page.set("MediaBox", vec![0.into(), 0.into(), 300.into(), 400.into()]);
+                page.set("MediaBox", vec![0.into(), 0.into(), width.into(), height.into()]);
                 page.set("Contents", content);
                 Object::Reference(doc.add_object(page))
             })
