@@ -87,6 +87,11 @@ fn idle(said: &str) -> String {
     format!("● {said}\n✻ Crunched for 2s\n{0}\n❯ \n{0}\n  ⏸ manual mode on · ? for shortcuts\n", rule())
 }
 
+/// Antigravity's empty chat field after it opens the folder.
+fn agy_prompt() -> String {
+    format!("{0}\n>\n{0}\n? for shortcuts\n", rule())
+}
+
 /// Codex's screens, as it draws them (0.172): at work (its status line
 /// over its field), and with words of its own on the screen and no
 /// status line (at its prompt; and what stands between two of its
@@ -3850,7 +3855,7 @@ fn a_childs_own_folder_is_trusted_at_its_start() {
     // Antigravity's, of its own folder.
     rig.start_child("agy", "reader", &["--trust", "--cwd", &work]);
     let before = rig.keys("reader").len();
-    let gone = rig.when_typed("reader", b"\r", idle("Ready."));
+    let gone = rig.when_typed("reader", b"\r", agy_prompt());
     rig.show("reader", &agys(&work));
     assert!(gone.join().unwrap(), "Antigravity's question was left standing\n{}", rig.said());
     rig.typed_since("reader", before, b"\r", "Return, on the yes its mark stood on");
@@ -7274,6 +7279,26 @@ fn repro_case2_trust_presses_down_twice_on_slow_redraw() {
         )
     };
 
+    // The FIFO write queues a redraw. Wait until Rex sees the agent's own prompt.
+    let wait_at_prompt = |name: &str| {
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            let status = rig.status(name);
+            if status["state"] == "idle" && status["summary"] == "at prompt" {
+                break;
+            }
+            assert!(
+                Instant::now() < until,
+                "{name} did not return to its prompt within 15 s. State {}, summary {}, tail {}, keys {:?}",
+                status["state"],
+                status["summary"],
+                status["tail"],
+                rig.keys(name)
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
     // Claude: 180 ms redraw lag after Down (> 100 ms) and 400 ms after Return (> 250 ms).
     rig.start_child("claude", "builder", &["--trust", "--cwd", &work]);
     let before = rig.keys("builder").len();
@@ -7281,17 +7306,17 @@ fn repro_case2_trust_presses_down_twice_on_slow_redraw() {
     let gone = rig.when_typed_after("builder", b"\r", Duration::from_millis(400), idle("Ready."));
     rig.show("builder", &claudes(0));
     assert!(moved.join().unwrap() && gone.join().unwrap(), "trust wasn't answered\n{}", rig.said());
-    rig.wait_state("builder", "idle");
+    wait_at_prompt("builder");
     let keys_c = rig.keys("builder");
     let typed_c = String::from_utf8_lossy(&keys_c[before..]).into_owned();
 
     // Agy: 400 ms redraw lag after Return (> 250 ms).
     rig.start_child("agy", "reader", &["--trust", "--cwd", &work]);
     let before_a = rig.keys("reader").len();
-    let gone_a = rig.when_typed_after("reader", b"\r", Duration::from_millis(400), idle("Ready."));
+    let gone_a = rig.when_typed_after("reader", b"\r", Duration::from_millis(400), agy_prompt());
     rig.show("reader", &agys(&work));
     assert!(gone_a.join().unwrap(), "agy trust wasn't answered\n{}", rig.said());
-    rig.wait_state("reader", "idle");
+    wait_at_prompt("reader");
     let keys_a = rig.keys("reader");
     let typed_a = String::from_utf8_lossy(&keys_a[before_a..]).into_owned();
 

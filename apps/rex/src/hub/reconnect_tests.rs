@@ -1240,20 +1240,29 @@ async fn nothing_left_behind(hub: &Arc<RexHub>, link: &Link, server: &Server) {
     // The agents service connects to Rex through the relay too. Its
     // follower opens pipes and a pidfd. Count them on both sides of
     // the cut, once the app has the snapshot for this connection.
-    let settled = async || {
+    let settled = async |cuts: usize| {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
         loop {
-            if panes(hub) == 2
-                && link.steer.terminals_live.load(Ordering::SeqCst) == 2
-                && link.steer.controls_live.load(Ordering::SeqCst) == 2
-                && link.held.lock().unwrap().is_empty()
-                && hub.state.lock().unwrap().agents_told.contains("local")
-            {
+            let ready = panes(hub);
+            let terminals = link.steer.terminals_live.load(Ordering::SeqCst);
+            let controls = link.steer.controls_live.load(Ordering::SeqCst);
+            let held = link.held.lock().unwrap().len();
+            let (snapshot, unavailable) = {
+                let state = hub.state.lock().unwrap();
+                (state.agents_told.contains("local"), state.agents_unavailable.contains("local"))
+            };
+            if ready == 2 && terminals == 2 && controls == 2 && held == 0 && snapshot {
                 return;
             }
-            link.steer.changed.notified().await;
+            if tokio::time::timeout_at(deadline, link.steer.changed.notified()).await.is_err() {
+                panic!(
+                    "Rex did not settle after {cuts} network changes. Ready panes {ready}/2, terminal streams {terminals}/2, control connections {controls}/2, \
+                     held connections {held}, agents snapshot received {snapshot}, agents service unavailable {unavailable}."
+                );
+            }
         }
     };
-    settled().await;
+    settled(0).await;
     let before = descriptors();
     for round in 0..5 {
         link.half_open.store(true, Ordering::SeqCst);
@@ -1275,7 +1284,7 @@ async fn nothing_left_behind(hub: &Arc<RexHub>, link: &Link, server: &Server) {
         }
         link.half_open.store(false, Ordering::SeqCst);
         link.release();
-        settled().await;
+        settled(round + 1).await;
     }
     let after = descriptors();
     eprintln!("Descriptors before five network changes: {before}, after: {after}.");
@@ -1747,9 +1756,16 @@ fn a_network_gone_asks_at_once() {
     fixture("a_network_gone_asks_at_once")
 }
 
-#[ignore = "live: rex, a real server over sockets"]
+#[ignore = "live: rex, a real server and the embedded agents helper"]
 #[test]
 fn nothing_is_left_behind_across_networks() {
+    // The fixture clears helper overrides. The second control connection
+    // belongs to the agents service started by the helper Rex carries.
+    let arch = std::env::consts::ARCH;
+    if !crate::link::BUILDS.iter().any(|b| !b.bytes.is_empty() && b.machines.contains(&arch)) {
+        eprintln!("not tried: this build lacks olo-rex-link for {arch}. Rebuild olo-rex with OLO_REX_LINK_SKIP unset.");
+        return;
+    }
     fixture("nothing_is_left_behind_across_networks")
 }
 
