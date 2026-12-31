@@ -85,6 +85,7 @@ pub struct InfoWin {
     details: Option<Details>,
     project: Option<Arc<str>>,
     reading: Option<Arc<AtomicBool>>,
+    language: u64,
 }
 
 impl InfoWin {
@@ -106,7 +107,7 @@ impl InfoWin {
                 }
             });
         }
-        let mut v = InfoWin { id, entry, size: None, trashed: None, press: None, told: false, host: None, details: None, project: None, reading: None };
+        let mut v = InfoWin { id, entry, size: None, trashed: None, press: None, told: false, host: None, details: None, project: None, reading: None, language: olo_kit::words::generation() };
         v.read_project(cx);
         v
     }
@@ -274,6 +275,13 @@ impl View for InfoWin {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        let language = olo_kit::words::generation();
+        if self.language != language {
+            self.language = language;
+            cx.set_window_title(olo_kit::tr!("{} Info", self.entry.name));
+            self.entry.shown.clear();
+            self.read_project(cx);
+        }
         fs::refresh_launchers([&mut self.entry]);
         // An item's Info follows it: its folder is watched.
         if !self.told {
@@ -390,7 +398,10 @@ mod tests {
 
             let long = format!("Sep. · East\u{2028}Dock {}", "W".repeat(46));
             for (language, title, count, group) in [("en", "Ferry terminal stock by week 20".to_owned(), 2, "2 sheets"), ("de", long, 18, "Blätter 18")] {
-                olo_kit::words::set(language);
+                if olo_kit::words::set(language) {
+                    window.update(|_, cx| cx.invalidate());
+                    lint::until_drawn(&window, "Get Info in the new language", |v, _| v.reading.is_none());
+                }
                 let summary = tr!("{} · {} × {} · {} sheets", title, 4, 2, count);
                 let full = format!("{} {summary}", tr!("Project:"));
                 window.messenger().send(InfoMsg::Project(Arc::new(AtomicBool::new(false)), Some(summary.into())));

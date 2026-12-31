@@ -46,8 +46,13 @@ const VERSION: &str = "Thumb::Olo::Version";
 
 enum Slot {
     Loading,
-    /// (When it was last asked for, by the count of askings.)
-    Ready(Option<Thumb>, u64),
+    Ready { thumb: Option<Thumb>, last: u64, language: Option<u64> },
+}
+
+/// Only projects contain translated text. Keep one result per size,
+/// even when the desktop language changes repeatedly.
+fn project_language(of: Of) -> Option<u64> {
+    matches!(of, Of::Project(_)).then(olo_kit::words::generation)
 }
 
 /// How many are kept in memory (the icons of a few screenfuls: 96 pixels
@@ -68,7 +73,8 @@ pub fn summary(entry: &crate::Entry) -> Option<Arc<str>> {
     cache.as_ref()?.iter().find_map(|((file, _, _, at), slot)| {
         if file == &entry.path
             && *at == Some(version)
-            && let Slot::Ready(Some(thumb), _) = slot
+            && let Slot::Ready { thumb: Some(thumb), language: Some(language), .. } = slot
+            && *language == olo_kit::words::generation()
         {
             thumb.summary.clone()
         } else {
@@ -132,9 +138,16 @@ fn waiting() -> &'static (Mutex<Vec<(Key, Of)>>, Condvar) {
                     }
                 };
                 busy = true;
+                let language = project_language(of);
                 let made = make(&key.0, of, key.1, key.2 as f32 / 1000.0, key.3);
                 if let Ok(mut c) = CACHE.lock() {
-                    c.get_or_insert_with(HashMap::new).insert(key, Slot::Ready(made, ASKED.load(std::sync::atomic::Ordering::Relaxed)));
+                    let map = c.get_or_insert_with(HashMap::new);
+                    if language == project_language(of) {
+                        map.insert(key, Slot::Ready { thumb: made, last: ASKED.load(std::sync::atomic::Ordering::Relaxed), language });
+                    } else {
+                        // A visible project will ask again on the redraw.
+                        map.remove(&key);
+                    }
                 }
                 wake();
             }
@@ -324,19 +337,19 @@ pub fn of(entry: &crate::Entry, of: Of, px: u32, scale: f32) -> Option<Thumb> {
     let mut c = CACHE.lock().ok()?;
     let map = c.get_or_insert_with(HashMap::new);
     match map.get_mut(&key) {
-        Some(Slot::Ready(thumb, last)) => {
+        Some(Slot::Ready { thumb, last, language }) if *language == project_language(of) => {
             *last = asked;
             return thumb.clone();
         }
         Some(Slot::Loading) => return None,
-        None => {}
+        _ => {}
     }
     // Too many kept: those asked for longest ago go (a quarter of them).
     if map.len() > KEPT {
-        let mut ages: Vec<u64> = map.values().filter_map(|s| if let Slot::Ready(_, last) = s { Some(*last) } else { None }).collect();
+        let mut ages: Vec<u64> = map.values().filter_map(|s| if let Slot::Ready { last, .. } = s { Some(*last) } else { None }).collect();
         ages.sort_unstable();
         let cut = ages.get(ages.len() / 4).copied().unwrap_or(0);
-        map.retain(|_, s| !matches!(s, Slot::Ready(_, last) if *last <= cut));
+        map.retain(|_, s| !matches!(s, Slot::Ready { last, .. } if *last <= cut));
     }
     map.insert(key.clone(), Slot::Loading);
     let (queue, more) = waiting();
@@ -433,6 +446,51 @@ mod tests {
             assert!(Instant::now() < deadline, "thumbnail did not arrive for {:?}", entry.path);
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn a_language_change_updates_the_cached_workbook_and_open_info_but_reuses_photos() {
+        use olo_folder_view::info::InfoWin;
+        use olo_kit::{WindowOptions, lint, words};
+
+        let dir = crate::test_dir::new("preview-language-");
+        if !lint::own_program_in_own_state(std::thread::current().name().unwrap(), |child| {
+            child.env("XDG_CACHE_HOME", dir.path().join("cache"));
+        }) {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        words::set("en");
+        olo_folder_view::set_holder(crate::holder::Tracker { hosted: false });
+        let path = dir.path().join("Orders.olotables");
+        std::fs::write(&path, br#"{"format":1,"active":0,"names":{},"sheets":[{"name":"Budget","csv":"Cash,32"},{"name":"Costs","csv":"23"}]}"#).unwrap();
+        let book = crate::fs::entry(&path).unwrap();
+        let photo = dir.path().join("Lake.png");
+        image::RgbaImage::from_pixel(80, 60, image::Rgba([2, 3, 5, 255])).save(&photo).unwrap();
+        let photo = crate::fs::entry(&photo).unwrap();
+        let image = displayed_thumb(&photo, 80).image;
+
+        let preview = || displayed_thumb(&book, 80).summary.unwrap();
+        let original = preview();
+        assert!(original.starts_with("Budget") && original.ends_with("2 sheets"), "{original}");
+        let entry = book.clone();
+        let window = olo_kit::open_window(WindowOptions::new("Orders.olotables Info", 520., 300.), move |cx| InfoWin::new(1, entry, cx));
+        let shown = |title: &'static str, summary: &str| {
+            let full = format!("{} {summary}", words::tr("Project:"));
+            lint::until_drawn(&window, title, move |_, cx| cx.window_title() == title && cx.agent_nodes().iter().any(|n| n.name.as_ref().is_some_and(|s| s.as_str() == full.as_str())));
+        };
+        shown("Orders.olotables Info", &original);
+        for (language, title, count) in [("de", "Info zu Orders.olotables", "Blätter 2"), ("en", "Orders.olotables Info", "2 sheets")] {
+            words::set(language);
+            // Get Info checks the cache before a replacement thumbnail exists.
+            let summary = olo_folder_view::holder().project_summary(&book, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+            assert!(summary.starts_with("Budget") && summary.ends_with(count), "{summary}");
+            window.update(|_, cx| cx.invalidate());
+            shown(title, &summary);
+            assert_eq!(preview(), summary);
+            assert!(Arc::ptr_eq(&image, &displayed_thumb(&photo, 80).image));
+        }
+        window.close();
     }
 
     #[test]

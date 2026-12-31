@@ -33,7 +33,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex, OnceLock, RwLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -419,11 +419,13 @@ impl ChosenLanguage {
         }
         self.catalog = catalog;
         TRANSLATING.store(self.catalog.is_some(), Ordering::Release);
+        GENERATION.fetch_add(1, Ordering::Release);
         true
     }
 }
 
 static NOW: RwLock<ChosenLanguage> = RwLock::new(ChosenLanguage { catalog: None, explicit: 0 });
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 /// Whether there is one: English asks nothing more than this.
 static TRANSLATING: AtomicBool = AtomicBool::new(false);
 
@@ -514,6 +516,12 @@ impl PreparedLanguage {
             now.publish(self.catalog);
         }
     }
+}
+
+/// Changes only when a new language takes effect. A worker can detect
+/// a switch away and back while it was preparing translated text.
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Acquire)
 }
 
 /// The language chosen.
@@ -1400,7 +1408,12 @@ mod tests {
         assert_eq!(tr_keyed("Mail Archive", "Archive"), "Archive");
         assert_eq!(count_keyed("{n} board items", 2, "1 item", "{n} items"), "2 items");
         assert_eq!((tr("Cancel"), count(1, "{n} item", "{n} items"), count(3, "{n} item", "{n} items")), ("Cancel", "1 item".to_owned(), "3 items".to_owned()));
-        assert!(set("de") && !set("de_DE"));
+        let original = generation();
+        assert!(set("de"));
+        let german = generation();
+        assert_ne!(original, german);
+        assert!(!set("de_DE"));
+        assert_eq!(generation(), german);
         assert_eq!(current().code, "de");
         assert_eq!(tr("Cancel"), "Abbrechen");
         assert_eq!(tr_keyed("Mail Archive", "Archive"), "Archiv");
@@ -1442,6 +1455,7 @@ mod tests {
         assert_eq!(tr("A word no catalog has"), "A word no catalog has");
         assert_eq!(crate::tr!("A word no catalog has, {} times", 3), "A word no catalog has, 3 times");
         assert!(set("") && current().code == "en");
+        assert_ne!(generation(), original, "a pending translation crossed two language changes");
         assert_eq!(tr("Cancel"), "Cancel");
     }
 }
