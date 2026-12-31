@@ -26,6 +26,12 @@ release candidate's layouts before publication.
 
 ## Working on now
 
+- **Tracker rename on rclone drives (#350).** A rename can fail
+  with “Invalid argument” when the drive cannot protect another
+  file with the new name. In a private test, the same error
+  appeared for a free name, an existing file and a dangling link.
+  Keep the typed name and explain the failure.
+
 - **Draft for the next release notes.** If you use Olo’s BBRv3
   module, open Olo Doctor and choose “Update It” under “Update the
   BBRv3 service”. Then restart the computer to load the new module.
@@ -21841,13 +21847,15 @@ spaces when another filter changes. Four tests, each failing on main
     fresh reading. Tests cover all four orders of send and reply.
     Check whether a provider can confirm nine distinct scopes
     on one account while an older reply is still in flight
-    (Astra R3 1 and 10).
+    (Astra R3 1 and 10). The test with nine grants rearranges
+    four limits and exercises one scope.
   - **Delivery limits.** A slow reader can receive the rest of a
     partial record and the following records in order. After the
     final save, a full 512 KiB queue on Linux, a broken pipe or
     the three-second shutdown deadline can cost the new copy an
-    update. Decide whether recovery is needed beyond the warning
-    (R3 8).
+    update. Both the desktop app and standalone host now warn
+    about that loss. Decide whether to recover missing updates
+    beyond the warning (R3 8).
   - **Proposed host logging.** The standalone host has no tracing
     subscriber. The gateway tests install a private one. Check a
     failed summary against the proposed default filter. Record a
@@ -22001,6 +22009,8 @@ spaces when another filter changes. Four tests, each failing on main
   The tests cover wrapped key hints, short and tall panes, quoted
   hints and a partial redraw over an approval or survey. The service
   checks the visible draft again before Return (`710fd4c39`).
+  During a partial redraw, new and cached status replies keep
+  the same confirmed draft while the key hints remain visible.
   Compare those cases with a real report after removing private text.
 
 - **Rex server limits in Host settings.** The described Apply and
@@ -22017,6 +22027,7 @@ spaces when another filter changes. Four tests, each failing on main
   In a private Rex 1.0.1 check on API 31, another client checking the
   size looked the same to an observer as sending an Up key the program
   did not echo. API 35 groups keys but gives no notice to an observer.
+  The same gap remains in the documented APIs through 75.
   Rex needs to report accepted input per pane without its contents
   and reject an automatic Return if input arrived after the last
   check. Connecting or reading must leave the timer alone.
@@ -31809,6 +31820,26 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Resizing a Rex pane during Auto Approve (`cb3c40c2f`).**~~
+  When the same file path wraps differently, the countdown keeps
+  its deadline. On Rex APIs 31 and 75, two resizes used to stretch
+  an 18-second timer to almost 26 seconds. Both now answer on time.
+  A different folder gets a fresh countdown. Stop followed by a
+  resize sent no input on either server.
+- ~~**A private text after reconnecting (`1187b02f9`).**~~ Phone
+  keeps the old group and the private message from a different
+  sender when a phone reuses the same message ID. Reading the
+  group left the private text unread in all nine private runs
+  with a simulated phone. The group kept its three members.
+- ~~**Rex status during a feedback prompt redraw (`003a224ba`).**~~
+  Both fresh and cached replies keep a confirmed draft while
+  its keys remain visible. Five private terminal cases checked
+  64 replies without sending a keystroke.
+- ~~**An incomplete Token Manager handover (`ad4788384`).**~~
+  Before exiting, the desktop app checks whether it finished
+  forwarding updates. A failed transfer adds a warning about
+  usage totals and quota limits to the log.
 
 - ~~**A changed answer in Rex (`7a995ec25`).**~~ In a private
   folder prompt, an answer appeared between Yes and No while
