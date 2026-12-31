@@ -48531,3 +48531,9 @@ SSH エージェントを起動するかロックを解除して、{} 用の鍵�
 
 Lets apps ask Olo Passwords for logins and SSH keys.
 アプリは Olo Passwords にログイン情報や SSH 鍵を要求できます。
+
+Olo couldn’t confirm whether {} received your typing.
+Olo は入力した内容が {} に届いたか確認できませんでした。
+
+Token Manager changed. Check Providers.
+Token Manager が変更されました。「プロバイダー」を確認してください。

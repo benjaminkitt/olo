@@ -90,11 +90,9 @@ pub(crate) struct PoolPane {
     pub doing: Option<String>,
     /// What the last install said, when it failed.
     pub failed: Option<String>,
-    /// The number of the install under way: one asked for over an earlier connection says
-    /// nothing of this pane.
+    /// Match the reply to the original install even after switching hosts.
     pub install: Option<u64>,
-    /// The last install was the Update bar's, only for a pool that is behind (`already`):
-    /// trying it again is no more than that.
+    /// A retry from Providers must still check for an existing installation.
     pub if_behind: bool,
     /// What an install that ended well left there, until the daemon has looked since.
     pub left: Option<PoolLeft>,
@@ -186,17 +184,6 @@ pub(crate) enum Asked {
     Told,
 }
 
-/// How an update of what is behind ends before it starts, by what the pool there says; `None`
-/// where it goes on. One that is this app's or newer is left as it is, as is one that couldn't
-/// be asked, and none is put where there is none now.
-fn already(there: Result<PoolStands, String>, app_release: Option<&str>) -> Option<Result<(), String>> {
-    match there {
-        Ok(s) if s.behind_for(true, app_release) => None,
-        Ok(_) => Some(Ok(())),
-        Err(why) => Some(Err(why)),
-    }
-}
-
 impl PoolPane {
     /// An install asked for here, as the Update bar tells of it.
     pub(crate) fn update(&self) -> PoolUpdate<'_> {
@@ -233,7 +220,7 @@ impl PoolPane {
 
     /// The pool's program answered how it stands, to its latest asking.
     pub(crate) fn answered(&mut self, stood: Result<PoolStands, String>) {
-        self.left = match (self.left, stood.as_ref().map(|s| s.behind(true))) {
+        self.left = match (self.left, stood.as_ref().map(|s| s.behind_for(true, crate::update_bar::current_app_release().as_deref()))) {
             (Some(PoolLeft::Asking { told: true }), Ok(false)) => None,
             (Some(_), Ok(false)) => Some(PoolLeft::Current),
             (Some(PoolLeft::Asking { .. }), _) => Some(PoolLeft::Behind),
@@ -480,8 +467,7 @@ impl ArmadaApp {
         }
     }
 
-    /// The host's Token Manager updated from the Update bar, by what the daemon said of it.
-    /// The daemon can say it late, so the pool is asked first (`already`).
+    /// Update the existing installation without starting a stopped service.
     pub(crate) fn update_pool(&mut self, cx: &mut Cx<Self>) {
         self.install_pool(true, true, cx);
     }
@@ -494,15 +480,12 @@ impl ArmadaApp {
             return;
         }
         let number = PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        self.pool_pane.begin(number, if update { "Updating…".into() } else { "Installing…".into() });
+        let app_release = crate::update_bar::current_app_release();
+        self.pool_pane.begin(number, if update { olo_kit::tr!("Updating…").into() } else { olo_kit::tr!("Installing…").into() });
         self.pool_pane.if_behind = if_behind;
         let (shell, messenger) = (conn.shell(), cx.messenger());
         crate::transport::shell_runtime().spawn(async move {
-            let already = if if_behind { already(remote::probe(&shell).await, remote::app_release().as_deref()) } else { None };
-            let done = match already {
-                Some(done) => done,
-                None => remote::install(&shell).await,
-            };
+            let done = if if_behind { remote::update_existing(&shell, app_release.as_deref()).await } else { remote::install(&shell).await };
             messenger.send(Msg::PoolInstalled(host_id, number, done));
         });
         cx.invalidate();
@@ -812,9 +795,13 @@ impl ArmadaApp {
             None => (olo_kit::words::tr("Asking the host…").into(), false, None),
             Some(Err(why)) => (olo_kit::tr!("The host couldn’t be asked: {}", why), true, Some("Try Again")),
             Some(Ok(s)) if !s.installed => (olo_kit::words::tr("Not installed. Agents on this host use each program’s own sign-in.").into(), false, remote::carried().then_some("Install")),
-            Some(Ok(s)) if !s.speaks => (olo_kit::words::tr("From an older Olo. Update it to manage it here: its accounts stay, and nothing it’s answering is cut.").into(), false, remote::carried().then_some("Update")),
+            Some(Ok(s)) if !s.speaks => {
+                (olo_kit::words::tr("From an older Olo. Update it to manage it here: its accounts stay, and nothing it’s answering is cut.").into(), false, remote::carried().then_some("Update"))
+            }
             Some(Ok(s)) if !s.running => (olo_kit::words::tr("Installed, but its service isn’t running.").into(), true, Some("Start")),
-            Some(Ok(s)) if s.behind(remote::carried()) => (format!("{}{serving} · {}", olo_kit::words::tr("Running"), olo_kit::words::tr("an update came with this Olo")), false, Some("Update")),
+            Some(Ok(s)) if s.behind_for(remote::carried(), crate::update_bar::current_app_release().as_deref()) => {
+                (format!("{}{serving} · {}", olo_kit::words::tr("Running"), olo_kit::words::tr("an update came with this Olo")), false, Some("Update"))
+            }
             Some(Ok(s)) if s.off => (olo_kit::words::tr("Turned off. Every program uses its own sign-in.").into(), false, None),
             Some(Ok(_)) => (format!("{}{serving}", olo_kit::words::tr("Running")), false, None),
         }
@@ -1915,23 +1902,5 @@ mod tests {
         }
         olo_kit::lint::assert_clean("the Providers tab", &found);
         assert!(under.is_empty(), "the Providers tab: {} found in its page (above)", under.len());
-    }
-}
-
-#[cfg(test)]
-mod install_tests {
-    use super::{PoolStands, already};
-
-    /// The Update bar asks the pool before it replaces it: what the daemon said of it can be
-    /// old by the time Update is pressed.
-    #[test]
-    fn an_update_leaves_a_pool_that_changed_since_as_it_is() {
-        let app = Some("v2026.12.10");
-        let there = |release: &str| Ok(PoolStands { installed: true, current: release == "v2026.12.10", speaks: true, release: Some(release.into()), ..Default::default() });
-        assert_eq!(already(there("v2026.12.07"), app), None, "one behind left there");
-        assert_eq!(already(there("v2026.12.10"), app), Some(Ok(())));
-        assert_eq!(already(there("v2026.12.11"), app), Some(Ok(())), "a newer one replaced");
-        assert_eq!(already(Ok(PoolStands::default()), app), Some(Ok(())), "one taken away was put back");
-        assert_eq!(already(Err("no answer".into()), app), Some(Err("no answer".into())), "replaced unseen");
     }
 }

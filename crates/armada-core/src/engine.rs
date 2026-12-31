@@ -7780,6 +7780,15 @@ impl ArmadaEngine {
             }
             Request::DaemonScrollback { lines, lower } => self.set_scrollback(caller, lines, lower),
 
+            Request::HostHelperReady => {
+                if self.resolve_caller_agent(caller)?.is_some() {
+                    return Err(("forbidden".into(), "Only a person can ask the host to check its helper.".into()));
+                }
+                if let Some(engine) = self.self_weak.lock().unwrap_or_else(|e| e.into_inner()).upgrade() {
+                    self.host_sync.helper_ready(&engine);
+                }
+                Ok(ResponseData::Ok)
+            }
             Request::HostSyncRetry => {
                 if let Some(agent) = self.resolve_caller_agent(caller)? {
                     return Err(("forbidden".into(), format!("agent `{}` may not retry host updates", agent.manifest.handle)));

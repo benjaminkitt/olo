@@ -49001,3 +49001,9 @@ Démarrez ou déverrouillez votre agent SSH et vérifiez qu’il dispose d’une
 
 Lets apps ask Olo Passwords for logins and SSH keys.
 Permet aux apps de demander des identifiants et des clés SSH à Olo Passwords.
+
+Olo couldn’t confirm whether {} received your typing.
+Olo n’a pas pu confirmer si {} a reçu votre saisie.
+
+Token Manager changed. Check Providers.
+Token Manager a changé. Consultez « Fournisseurs ».

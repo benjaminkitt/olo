@@ -48531,3 +48531,9 @@ Start or unlock your SSH agent and check that it has a key for {}.
 
 Lets apps ask Olo Passwords for logins and SSH keys.
 允许应用向 Olo Passwords 请求登录信息和 SSH 密钥。
+
+Olo couldn’t confirm whether {} received your typing.
+Olo 无法确认 {} 是否收到了你输入的内容。
+
+Token Manager changed. Check Providers.
+Token Manager 已更改。请检查“提供商”。

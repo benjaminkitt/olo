@@ -27,9 +27,10 @@
 //!    - On success, refresh skills (`olo-screens`) and emit ONE quiet Activity item naming
 //!      every piece that moved (`from → to`).
 //! 3. **Token Manager** (`~/.local/share/olo/pool`) & **Helper** (`~/.local/share/olo/rex-link`):
-//!    inspected and reported in `HostPiecesStatus` and `pending_updates`. The desktop app carries
-//!    both: it puts its helper there as it connects and asks for a retry where this said it was
-//!    missing, and updates Token Manager from its Update bar, Providers or Set Up Again….
+//!    inspected and reported in `HostPiecesStatus` and `pending_updates`. The app installs its
+//!    helper as it connects. `Request::HostHelperReady` asks the daemon to check a missing helper
+//!    again. A match lets Agent Screens update if it was waiting for that helper. It leaves held
+//!    and failed updates alone. The app updates Token Manager from the Update bar, Providers or Set Up Again….
 //! 4. **Dev builds** (`is_release == false`): follow nothing and report nothing pending for a
 //!    release mismatch so dev and test daemons never download release archives or fail.
 
@@ -161,6 +162,7 @@ struct SyncState {
     retry_seq: u64,
     /// Whether `HostSyncRetry` asked for a fresh pass while the worker was already running.
     retry_requested: bool,
+    helper_refresh_requested: bool,
     pool_refresh_requested: bool,
     confirmed_update: Option<ConfirmedUpdate>,
     reloading_screens: Option<ScreenReloads>,
@@ -184,6 +186,7 @@ pub struct HostSync {
 
 enum Work {
     Inspect { retry: bool },
+    RefreshHelper,
     RefreshPool,
     Confirmed(ConfirmedUpdate),
 }
@@ -210,6 +213,7 @@ impl HostSync {
             helper: HostPieceInfo { name: "Helper".into(), ..HostPieceInfo::default() },
             skills: HostPieceInfo { name: "Skills".into(), ..HostPieceInfo::default() },
             pending_updates: Vec::new(),
+            can_refresh_helper: enabled && release.is_release,
             can_update_running_screens: enabled && release.is_release,
             screens_update: None,
         };
@@ -225,6 +229,7 @@ impl HostSync {
                 screen_inventory_complete: false,
                 retry_seq: 0,
                 retry_requested: false,
+                helper_refresh_requested: false,
                 pool_refresh_requested: false,
                 confirmed_update: None,
                 reloading_screens: None,
@@ -283,6 +288,26 @@ impl HostSync {
                 })
             });
         }
+    }
+
+    /// The app can reach its helper after the daemon inspected the host. If an
+    /// inspection is still running, decide from its result before doing more work.
+    pub(crate) fn helper_ready(self: &Arc<Self>, engine: &Arc<ArmadaEngine>) {
+        {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.status.can_refresh_helper || self.stop.load(Ordering::SeqCst) {
+                return;
+            }
+            if !st.worker_running && st.status.helper.sync != PieceSyncState::NeedsHelper {
+                return;
+            }
+            st.helper_refresh_requested = true;
+            if st.worker_running {
+                self.wake.notify_all();
+                return;
+            }
+        }
+        self.spawn_worker(engine, false);
     }
 
     fn pool_changed(self: &Arc<Self>, engine: &Arc<ArmadaEngine>) {
@@ -529,6 +554,8 @@ impl HostSync {
                     Work::Confirmed(update)
                 } else if std::mem::take(&mut st.retry_requested) {
                     Work::Inspect { retry: true }
+                } else if std::mem::take(&mut st.helper_refresh_requested) && st.status.helper.sync == PieceSyncState::NeedsHelper {
+                    Work::RefreshHelper
                 } else if std::mem::take(&mut st.pool_refresh_requested) {
                     Work::RefreshPool
                 } else {
@@ -544,6 +571,19 @@ impl HostSync {
             match work {
                 Work::Inspect { retry } => self.catch_up(&weak_engine, retry, None),
                 Work::Confirmed(update) => self.catch_up(&weak_engine, false, Some(update)),
+                Work::RefreshHelper => {
+                    let Some(engine) = weak_engine.upgrade() else { return };
+                    let Some(mut status) = self.snapshot() else { continue };
+                    if !self.refresh_missing_helper(&engine, &self.release(), &mut status) {
+                        continue;
+                    }
+                    if status.screens.sync == PieceSyncState::NeedsHelper {
+                        drop(engine);
+                        self.catch_up(&weak_engine, false, None);
+                    } else {
+                        self.publish_status(&engine, status);
+                    }
+                }
                 Work::RefreshPool => {
                     let Some(engine) = weak_engine.upgrade() else { return };
                     let release = self.release();
@@ -809,12 +849,13 @@ impl HostSync {
                 return false;
             }
             let screens_changed = st.screen_stopped_seq != seen_stop && st.screen_inventory_complete;
-            if !screens_changed && !st.pool_refresh_requested {
+            let helper = std::mem::take(&mut st.helper_refresh_requested);
+            if !screens_changed && !st.pool_refresh_requested && !helper {
                 drop(self.wake.wait(st).unwrap_or_else(|e| e.into_inner()));
                 continue;
             }
             let pending_stop = st.screen_stopped_seq;
-            st.pool_refresh_requested = false;
+            let pool = std::mem::take(&mut st.pool_refresh_requested);
             let mut status = st.status.clone();
             drop(st);
 
@@ -826,9 +867,29 @@ impl HostSync {
                 }
                 status.screens.sync = PieceSyncState::Held { screens: still_running };
             }
-            self.refresh_pool_status(&engine, release, &mut status);
+            if helper {
+                self.refresh_missing_helper(&engine, release, &mut status);
+            }
+            if screens_changed || pool {
+                self.refresh_pool_status(&engine, release, &mut status);
+            }
             self.publish_status(&engine, status);
         }
+    }
+
+    /// Only a matching protocol reply can clear the warning. Keep the rest
+    /// of the last inspection, including any failed or held install.
+    fn refresh_missing_helper(&self, engine: &ArmadaEngine, release: &DaemonRelease, status: &mut HostPiecesStatus) -> bool {
+        if status.helper.sync != PieceSyncState::NeedsHelper {
+            return false;
+        }
+        let (path, piece) = self.inspect_helper(&engine.home_dir, release, status.screens.installed);
+        if path.is_none() {
+            return false;
+        }
+        status.helper = piece;
+        status.pending_updates.retain(|pending| pending.piece != "helper");
+        true
     }
 
     fn refresh_pool_status(&self, engine: &ArmadaEngine, release: &DaemonRelease, status: &mut HostPiecesStatus) {
@@ -947,24 +1008,7 @@ impl HostSync {
         };
 
         // --- Host Helper (`olo-rex-link`) ---
-        let (matching_helper, helper_installed, helper_rel) = self.find_helper(&engine.home_dir, release);
-        let helper_sync = if !helper_installed && !screens_installed {
-            PieceSyncState::NotInstalled
-        } else if release.is_release && matching_helper.is_none() {
-            PieceSyncState::NeedsHelper
-        } else if helper_installed {
-            PieceSyncState::Current
-        } else {
-            PieceSyncState::NotInstalled
-        };
-        let helper_piece = HostPieceInfo {
-            name: "Helper".into(),
-            installed: helper_installed,
-            release: if matching_helper.is_some() { target_display.clone() } else { helper_rel },
-            version: matching_helper.as_ref().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())),
-            target_release: target_display.clone(),
-            sync: helper_sync,
-        };
+        let (matching_helper, helper_piece) = self.inspect_helper(&engine.home_dir, release, screens_installed);
 
         // --- Token Manager (`olo-pool-host`) ---
         let pool_piece = self.inspect_pool(engine, release);
@@ -1009,11 +1053,35 @@ impl HostSync {
             helper: helper_piece,
             skills: skills_piece,
             pending_updates: Vec::new(),
+            can_refresh_helper: release.is_release,
             can_update_running_screens: release.is_release && !screens_desktop_managed,
             screens_update: None,
         };
         rebuild_pending(&mut status, release, engine.screens.stale_installed().as_deref());
         Inspection { status, helper: matching_helper, screens_behind, screens_from, screens: seen }
+    }
+
+    fn inspect_helper(&self, home: &Path, release: &DaemonRelease, screens_installed: bool) -> (Option<PathBuf>, HostPieceInfo) {
+        let target_display = &release.display;
+        let (matching_helper, helper_installed, helper_rel) = self.find_helper(home, release);
+        let helper_sync = if !helper_installed && !screens_installed {
+            PieceSyncState::NotInstalled
+        } else if release.is_release && matching_helper.is_none() {
+            PieceSyncState::NeedsHelper
+        } else if helper_installed {
+            PieceSyncState::Current
+        } else {
+            PieceSyncState::NotInstalled
+        };
+        let helper_piece = HostPieceInfo {
+            name: "Helper".into(),
+            installed: helper_installed,
+            release: if matching_helper.is_some() { target_display.clone() } else { helper_rel },
+            version: matching_helper.as_ref().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())),
+            target_release: target_display.clone(),
+            sync: helper_sync,
+        };
+        (matching_helper, helper_piece)
     }
 
     /// Inspect `~/.local/share/olo/rex-link` for a helper whose `screen --protocol` matches `X`

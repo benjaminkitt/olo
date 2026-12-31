@@ -49001,3 +49001,9 @@ Start of ontgrendel je SSH-agent en controleer of deze een sleutel voor {} heeft
 
 Lets apps ask Olo Passwords for logins and SSH keys.
 Laat apps inloggegevens en SSH-sleutels opvragen bij Olo Passwords.
+
+Olo couldn’t confirm whether {} received your typing.
+Olo kon niet bevestigen of {} heeft ontvangen wat je hebt getypt.
+
+Token Manager changed. Check Providers.
+Token Manager is gewijzigd. Controleer ‘Aanbieders’.

@@ -1457,25 +1457,37 @@ impl ArmadaApp {
         }
     }
 
-    /// The daemon asked to look at its host again where it said it lacks its release's helper
-    /// and this app has put that one there, as it does for the host in front: nothing else
-    /// tells the daemon. Once for each time it is put. (Fault: “Needs Olo Agent Armada to
-    /// connect once” stood on a host the app had connected to, its helper there, until the
-    /// daemon was started again.)
-    pub(crate) fn tell_daemon_of_helper(&mut self, cx: &mut Cx<Self>) {
-        use olo_armada_proto::PieceSyncState::NeedsHelper;
-        let Some((status, pieces)) = self.status.as_ref().and_then(|s| s.host_pieces.as_ref().map(|pieces| (s, pieces))) else { return };
-        let feed = &mut self.screens_pane.feed;
-        let Helper::Ready(helper) = &feed.helper else { return };
-        // (Another release's changes nothing, and the daemon would say again what it needs. Its
-        // tag can be only the name shown, the same for two builds of a day: their versions too.)
-        let (version, daemons) = (helper.release_version.as_deref(), status.release_version.as_deref());
-        let the_daemons = version.zip(daemons).is_none_or(|(helper, daemon)| helper == daemon)
-            && olo_armada_proto::release::release_matches(helper.release.as_deref(), version, status.release_tag.as_deref(), daemons);
-        if the_daemons && !feed.daemon_told && (matches!(pieces.helper.sync, NeedsHelper) || matches!(pieces.screens.sync, NeedsHelper)) {
-            feed.daemon_told = true;
-            self.retry_host_sync(cx);
+    /// Offer an operator retry to an older host when the installed helper
+    /// reports the release that the daemon needs.
+    pub(crate) fn matching_screen_helper(&self) -> bool {
+        let Some(status) = self.status.as_ref() else { return false };
+        let Helper::Ready(helper) = &self.screens_pane.feed.helper else { return false };
+        let tag = helper.release.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let version = helper.release_version.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let expected = status.release_version.as_deref();
+        if status.release_repo.is_some() && !helper.capabilities.iter().any(|s| s == "install-repo") {
+            return false;
         }
+        version.zip(expected).is_none_or(|(a, b)| a == b) && olo_armada_proto::release::release_matches(tag, version, status.release_tag.as_deref(), expected)
+    }
+
+    /// The helper can answer before or after the daemon checks its files.
+    /// Let the daemon verify the installed helper. A full retry would also
+    /// restart unrelated installs that failed.
+    pub(crate) fn tell_daemon_of_helper(&mut self, cx: &mut Cx<Self>) {
+        let Some(pieces) = self.status.as_ref().and_then(|s| s.host_pieces.as_ref()) else { return };
+        let feed = &mut self.screens_pane.feed;
+        if !pieces.can_refresh_helper || feed.daemon_told || !matches!(feed.helper, Helper::Ready(_)) {
+            return;
+        }
+        let Some(conn) = self.conn.clone() else { return };
+        feed.daemon_told = true;
+        cx.work(
+            move || {
+                let _ = conn.call(olo_armada_proto::Request::HostHelperReady);
+            },
+            |()| Msg::HostSyncRetried,
+        );
     }
 
     /// What the host's helper can do, asked again (on a worker): its answer comes back as
@@ -3853,6 +3865,7 @@ impl ArmadaApp {
             self.pushed.host_receipt_read();
         }
         self.screens_update_changed(previous, cx);
+        self.tell_daemon_of_helper(cx);
     }
 
     pub(crate) fn screens_update_changed(&mut self, previous: Option<&olo_armada_proto::HostScreensUpdate>, cx: &mut Cx<Self>) {
@@ -6842,6 +6855,7 @@ mod tests {
             skills: olo_armada_proto::HostPieceInfo::default(),
             pending_updates: Vec::new(),
             screens_desktop_managed: false,
+            can_refresh_helper: false,
             can_update_running_screens: true,
             screens_update: None,
         };
@@ -8334,10 +8348,8 @@ mod tests {
         assert!(refreshed, "the successful setup never refreshed the host");
     }
 
-    /// A daemon that says it lacks its release's helper is asked to look again once this app
-    /// has put that one there, and only once for it: one that still says so isn't asked
-    /// without end, nor for another release's helper. (Fault: nothing told it of the helper
-    /// this app put there as it connected, and the Update bar asked for Set Up Again….)
+    /// Helper discovery must not retry failed installations. A legacy
+    /// daemon only knows the full retry, so wait for an operator there.
     #[test]
     fn a_daemon_lacking_its_helper_is_told_once_of_the_one_put_there() {
         use crate::heard_while_listed::{Seen, local, observed_host, window_of};
@@ -8356,13 +8368,16 @@ mod tests {
         }
         let retried = |within: Duration| {
             let deadline = Instant::now() + within;
-            std::iter::from_fn(|| heard.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()).any(|seen| seen == Seen::HostSyncRetry)
+            std::iter::from_fn(|| heard.recv_timeout(deadline.saturating_duration_since(Instant::now())).ok()).any(|seen| {
+                assert_ne!(seen, Seen::HostSyncRetry, "connecting retried an unrelated failed install");
+                seen == Seen::HostHelperReady
+            })
         };
         let lacks_helper = |app: &mut ArmadaApp, cx: &mut Cx<ArmadaApp>| {
             let helper = HostPieceInfo { name: "Helper".into(), sync: PieceSyncState::NeedsHelper, ..Default::default() };
             let status = app.status.as_mut().unwrap();
             (status.release_tag, status.release_version) = (Some("v2026.12.25".into()), Some("2026.12.25-11111111".into()));
-            let pieces = HostPiecesStatus { is_release: true, helper, ..Default::default() };
+            let pieces = HostPiecesStatus { is_release: true, helper, can_refresh_helper: true, ..Default::default() };
             app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(pieces))), cx);
         };
         let of = |release: Option<&str>, version: Option<&str>| HelperSays { release: release.map(str::to_owned), release_version: version.map(str::to_owned), ..current_helper_says() };
@@ -8387,12 +8402,26 @@ mod tests {
         assert!(retried(WAIT), "the daemon wasn't told of the helper");
         screen_tree_ask(&window, lacks_helper);
         assert!(!retried(Duration::from_millis(200)), "asked again for the same helper");
+        // The host checks the available files itself. Neither a missing
+        // release tag nor matching tags on different builds prove identity.
         for (release, version) in [(Some("v2026.12.24"), None), (None, None), (Some("v2026.12.25"), Some("2026.12.25-22222222"))] {
             screen_tree_ask(&window, put_before(release, version));
-            assert!(!retried(Duration::from_millis(200)), "asked to look for {release:?} {version:?}");
+            assert!(retried(WAIT));
+            assert!(!screen_tree_ask(&window, |app, _| app.matching_screen_helper()));
         }
         screen_tree_ask(&window, put_before(Some("v2026.12.25"), Some("2026.12.25-11111111")));
         assert!(retried(WAIT), "the daemon wasn't told of a helper put before it said it lacked one");
+        screen_tree_ask(&window, |app, cx| {
+            app.screens_pane.feed.daemon_told = false;
+            app.status.as_mut().unwrap().host_pieces.as_mut().unwrap().can_refresh_helper = false;
+            app.host_status_read(None, cx);
+        });
+        assert!(!retried(Duration::from_millis(200)), "an older host received an automatic retry");
+        screen_tree_ask(&window, |app, cx| {
+            app.status.as_mut().unwrap().host_pieces.as_mut().unwrap().can_refresh_helper = true;
+            app.host_status_read(None, cx);
+        });
+        assert!(retried(WAIT), "a status reply missed a working helper");
         window.close();
     }
 

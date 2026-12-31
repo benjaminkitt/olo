@@ -16175,3 +16175,5 @@ No SSH key available
 Start or unlock your SSH agent and check that it has a key for {}.
 {} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
 Lets apps ask Olo Passwords for logins and SSH keys.
+Olo couldn’t confirm whether {} received your typing.
+Token Manager changed. Check Providers.

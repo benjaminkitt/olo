@@ -456,6 +456,17 @@ fi"#
 /// from then on. (Without it the second account's pool said "Can’t listen"
 /// and never started.)
 pub fn service_script(name: &str) -> String {
+    service_for(name, None)
+}
+
+fn service_for(name: &str, expected: Option<&str>) -> String {
+    // Recheck the link after locking the folder. The owner can change
+    // while the client uploads a build or checks the account settings.
+    let check_link = expected.map_or_else(String::new, |link| {
+        format!(r#"[ "$own" = 1 ] && [ -x "$d/olo-pool-host" ] && [ "$prev" = {} ] || {{ echo 'Token Manager changed. Check Providers.'; exit 7; }}; "#, shell_word(link))
+    });
+    let setup = if expected.is_none() { "true" } else { "false" };
+    let prune = if expected.is_some() { format!("{}; ", prune_while_locked(name)) } else { String::new() };
     let (gateway, proxy) = (olo_token_pool::gateway::PORT, olo_token_pool::intercept::PORT);
     let quoted_name = shell_word(name);
     let probe = shell_word(host::OWNER_PROBE);
@@ -498,7 +509,10 @@ fi"#
     let restore = format!(
         r#"restore() {{
   [ "$(readlink "$d/olo-pool-host")" = {quoted_name} ] || return 0
-  if [ -n "$prev" ]; then ln -sfn "$prev" "$d/olo-pool-host"; fi
+  if [ -n "$prev" ]; then
+    case "$prev" in /*) original="$prev" ;; *) original="$d/$prev" ;; esac
+    if [ -x "$original" ]; then ln -sfn "$prev" "$d/olo-pool-host"; fi
+  fi
   if [ -n "$stage" ] && [ ! -L "$service" ] && [ "$service" -ef "$stage/ours" ] && write_unit | cmp -s - "$service"; then
     if [ -n "$saved_unit" ]; then
       mv -fT -- "$saved_unit" "$service"
@@ -512,15 +526,17 @@ fi"#
     format!(
         "set -e; d=\"$HOME\"/{DIR}; \
              {check}; \
-             prev=$(readlink \"$d/olo-pool-host\" 2> /dev/null || true); \
              kept() {{ echo \"The running Token Manager could not hand over (left running): ${{1:-no answer}}\"; exit 7; }}; \
-             owner=$(echo {probe} | timeout -k 1 {probe_wait} \"$d\"/{quoted_name} ctl 2>/dev/null) || kept; \
+             exec 9<\"$d\"; \
+             owner=$(echo {probe} | timeout -k 1 {probe_wait} \"$d\"/{quoted_name} ctl --lock-pool-update 2>/dev/null) || kept; \
+             [ \"$d\" -ef /proc/self/fd/9 ] && [ -x \"$d\"/{quoted_name} ] || kept; \
+             prev=$(readlink \"$d/olo-pool-host\" 2> /dev/null || true); \
              case \"$owner\" in \
                '{{\"running\":true}}') [ -n \"$prev\" ] || kept; own=1 ;; \
                '{{\"running\":false}}') own=0 ;; \
                *) kept ;; \
              esac; \
-             ln -sfn {quoted_name} \"$d/olo-pool-host\"; \
+             {check_link}ln -sfn {quoted_name} \"$d/olo-pool-host\"; \
              stage=; service=; saved_unit=; {restore}; \
              taken() {{ awk -v p=\"$1\" 'BEGIN {{ h = sprintf(\"%04X\", p) }} $4 == \"0A\" && toupper(substr($2, length($2) - 3)) == h {{ f = 1 }} END {{ exit !f }}' /proc/net/tcp /proc/net/tcp6 2> /dev/null; }}; \
              gp=; pp=; new_ports=; \
@@ -539,16 +555,16 @@ fi"#
                fi; \
              fi; \
              export XDG_RUNTIME_DIR=\"${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}\"; \
-             if command -v systemctl > /dev/null 2>&1 && systemctl --user show-environment > /dev/null 2>&1; then \
+             if {setup} && command -v systemctl > /dev/null 2>&1 && systemctl --user show-environment > /dev/null 2>&1; then \
                {unit}; \
-             elif [ $up = 0 ]; then (setsid nohup \"$d/olo-pool-host\" serve > /dev/null 2>&1 &); fi; \
+             elif [ $up = 0 ]; then (setsid nohup \"$d/olo-pool-host\" serve 9<&- > /dev/null 2>&1 &); fi; \
              now() {{ IFS=' .' read -r s _ < /proc/uptime && echo $s; }}; by=$(($(now) + {START_WITHIN})); \
              while at=$(now) && left=$((by - at - 1)) && [ $left -gt 0 ]; do \
                if status=$(echo {ready} | timeout -k 1 $left \"$d\"/{quoted_name} ctl 2>/dev/null); then \
                  if [ \"$status\" = '{{\"current\":true}}' ] && [ \"$(readlink \"$d/olo-pool-host\")\" = {quoted_name} ]; then \
                    if [ -n \"$new_ports\" ] && [ ! -e \"$d/ports\" ] && [ ! -L \"$d/ports\" ]; then (set -C; printf '%s %s\\n' \"$gp\" \"$pp\" > \"$d/ports\"); fi; \
                    if [ -n \"$service\" ]; then systemctl --user enable {UNIT} > /dev/null 2>&1 || true; loginctl enable-linger \"$(id -un)\" > /dev/null 2>&1 || true; fi; \
-                   echo running; exit 0; \
+                   {prune}echo running; exit 0; \
                  fi; \
                  restore; kept 'the service did not confirm the new build'; \
                else case $? in 124|137) break ;; esac; fi; sleep 0.25; \
@@ -563,15 +579,35 @@ fi"#
 /// own name ([`program`]: 16 hex digits), put there more than ten minutes
 /// ago. Whatever else a person keeps there stays.
 pub fn remove_old_builds(name: &str) -> String {
+    // Set Up Again ends the switch in a subshell. Reacquire its lock
+    // and confirm this build still owns the service before pruning.
+    let ready = shell_word(host::READY_PROBE);
+    let wait = RUNS_WITHIN - 1;
+    let quoted = shell_word(name);
+    let prune = prune_while_locked(name);
+    format!(
+        r#"(
+  d="$HOME"/{DIR}
+  [ "$(readlink "$d/olo-pool-host")" = {quoted} ] || exit 0
+  exec 9<"$d"
+  status=$(echo {ready} | timeout -k 1 {wait} "$d"/{quoted} ctl --lock-pool-update) || exit 0
+  [ "$status" = '{{"current":true}}' ] && [ "$d" -ef /proc/self/fd/9 ] &&
+    [ -x "$d/olo-pool-host" ] && [ "$(readlink "$d/olo-pool-host")" = {quoted} ] || exit 0
+  {prune}
+) 2>/dev/null || true"#
+    )
+}
+
+fn prune_while_locked(name: &str) -> String {
     let (id, name) = ("[0-9a-f]".repeat(16), shell_word(name));
     format!("LC_ALL=C find \"$HOME\"/{DIR} -maxdepth 1 -type f -perm -100 -name 'olo-pool-host-{id}' ! -name {name} -mmin +10 -exec rm -f {{}} + 2> /dev/null || true")
 }
 
 /// A handover can outlast the short command timeout. Follow its output
 /// under one service deadline. EOF alone cannot tell us how the shell exited.
-async fn run_service(reach: &impl Reach, name: &str) -> Result<(bool, String), String> {
+async fn run_service(reach: &impl Reach, name: &str, expected: Option<&str>) -> Result<(bool, String), String> {
     const EXIT: &str = "\nolo-pool-service:";
-    let script = format!("exec 2>&1\n(\n{}\n)\nprintf '{EXIT}%s\\n' \"$?\"", service_script(name));
+    let script = format!("exec 2>&1\n(\n{}\n)\nprintf '{EXIT}%s\\n' \"$?\"", service_for(name, expected));
     let command = format!("sh -c {}", shell_word(&script));
     let mut output = Vec::new();
     let mut overflow = false;
@@ -601,6 +637,42 @@ async fn run_service(reach: &impl Reach, name: &str) -> Result<(bool, String), S
 /// started with it (or handed over to it, where one runs): an install,
 /// and an update. Its accounts are the host's own: none is sent.
 pub async fn install<R: Reach>(reach: &R) -> Result<(), String> {
+    put_program(reach, None).await
+}
+
+/// Compare the host with the release shown in the update offer.
+/// Leave a missing, current or newer pool alone. A stopped service
+/// still needs an explicit Start.
+pub async fn update_existing<R: Reach>(reach: &R, app_release: Option<&str>) -> Result<(), String> {
+    let (ok, said) = run(reach, PROBE, None).await?;
+    if ok && said.trim() == "none" {
+        return Ok(());
+    }
+    let stood = probe_answer(ok, &said)?;
+    let changed = || olo_kit::words::tr("Token Manager changed. Check Providers.").to_string();
+    let Some(link) = stood.link.as_deref().filter(|_| stood.installed && stood.running) else { return Err(changed()) };
+    let disk = said.lines().find_map(|line| line.strip_prefix("release ")).map(str::trim).filter(|s| !s.is_empty());
+    if (disk.is_some() && disk != stood.release.as_deref()) || said.lines().any(|line| matches!(line.trim(), "none" | "stopped")) {
+        return Err(changed());
+    }
+    if !stood.behind_for(true, app_release) {
+        return Ok(());
+    }
+    if !carried() {
+        return Err(olo_kit::words::tr("Olo has no Token Manager for that host.").to_string());
+    }
+    put_program(reach, Some(link)).await
+}
+
+fn put_error(said: &str) -> String {
+    let why = last(said);
+    if why == "Token Manager changed. Check Providers." {
+        return olo_kit::words::tr("Token Manager changed. Check Providers.").to_string();
+    }
+    olo_kit::tr!("Token Manager couldn’t be put there: {}", why).to_string()
+}
+
+async fn put_program(reach: &impl Reach, expected: Option<&str>) -> Result<(), String> {
     let name = program();
     let (_, said) = run(reach, &format!("uname -sm; [ -x \"$HOME\"/{DIR}/{name} ] && \"$HOME\"/{DIR}/{name} --version"), None).await?;
     let mut lines = said.lines();
@@ -614,25 +686,34 @@ pub async fn install<R: Reach>(reach: &R) -> Result<(), String> {
         };
         // (Whole, able to run there, and in its place in one move.)
         let check = check_account_program(r#""$t""#, olo_token_pool::replacement::ACCOUNT_HOST);
+        let prepare = match expected {
+            Some(link) => format!(r#"[ -x "$d/olo-pool-host" ] && [ "$(readlink "$d/olo-pool-host")" = {} ] || {{ echo 'Token Manager changed. Check Providers.'; exit 7; }}"#, shell_word(link)),
+            None => r#"mkdir -p "$d"; chmod 700 "$d""#.to_owned(),
+        };
         let takes = format!(
-            "set -e; d=\"$HOME\"/{DIR}; mkdir -p \"$d\"; chmod 700 \"$d\"; t=\"$d/.new.$$\"; trap 'rm -f \"$t\"' EXIT; cat > \"$t\"; \
+            "set -e; d=\"$HOME\"/{DIR}; {prepare}; t=\"$d/.new.$$\"; trap 'rm -f \"$t\"' EXIT; cat > \"$t\"; \
              if [ \"$(wc -c < \"$t\" | tr -d ' ')\" != {len} ]; then echo 'it came short'; exit 3; fi; chmod 755 \"$t\"; \
              if ! \"$t\" --version > /dev/null 2>&1; then echo 'it does not run here'; exit 4; fi; {check}; mv -f \"$t\" \"$d/{name}\"",
             len = bytes.len()
         );
         let (ok, said) = run(reach, &takes, Some(bytes)).await?;
         if !ok {
-            return Err(olo_kit::tr!("Token Manager couldn’t be put there: {}", last(&said)).to_string());
+            return Err(put_error(&said));
         }
     }
-    let (ok, said) = run_service(reach, &name).await?;
+    let (ok, said) = run_service(reach, &name, expected).await?;
     if !ok {
+        if expected.is_some() {
+            return Err(put_error(&said));
+        }
         return Err(olo_kit::tr!("Token Manager’s service couldn’t be started there: {}", last(&said)).to_string());
     }
     // (The programs from before, once the one in their place runs: never
     // the one a copy still finishing was started from before it has ended;
     // it is found again at the next update otherwise.)
-    let _ = run(reach, &remove_old_builds(&name), None).await;
+    if expected.is_none() {
+        let _ = run(reach, &remove_old_builds(&name), None).await;
+    }
     Ok(())
 }
 
@@ -1552,18 +1633,28 @@ case "$*" in *new*ctl*) exit {code} ;; *) echo '{{"accounts":[]}}' ;; esac"#
         // Some UTF-8 locales sort é inside the shell pattern's a-f range.
         let other = "olo-pool-host-0123456789abcdéf";
         for name in [current, old, other] {
-            let file = std::fs::File::create(pool.join(name)).unwrap();
+            let mut file = std::fs::File::create(pool.join(name)).unwrap();
+            std::io::Write::write_all(&mut file, b"#!/bin/sh\necho '{\"current\":true}'\n").unwrap();
             file.set_permissions(std::fs::Permissions::from_mode(0o700)).unwrap();
             file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
         }
-        let out = std::process::Command::new("/bin/sh")
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", home.path())
-            .env("LC_ALL", "en_US.utf8")
-            .args(["-c", &remove_old_builds(current)])
-            .output()
-            .unwrap();
+        let prune = || {
+            std::process::Command::new("/bin/sh")
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", home.path())
+                .env("LC_ALL", "en_US.utf8")
+                .args(["-c", &remove_old_builds(current)])
+                .output()
+                .unwrap()
+        };
+        let link = pool.join("olo-pool-host");
+        std::os::unix::fs::symlink(old, &link).unwrap();
+        assert!(prune().status.success());
+        assert!(link.is_file(), "a stale cleanup deleted a later installer's active build");
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(current, &link).unwrap();
+        let out = prune();
         assert!(out.status.success() && !pool.join(old).exists(), "{out:?}");
         assert!(pool.join(current).exists());
         assert!(pool.join(other).exists(), "a file outside the build naming scheme was deleted");
@@ -1760,6 +1851,40 @@ esac"#,
         assert_ne!(status, Some(0));
         assert!(calls.is_empty(), "{calls}");
         assert_eq!(link, std::path::Path::new("old"));
+    }
+
+    #[tokio::test]
+    async fn a_stale_update_cannot_install_or_start_token_manager() {
+        #[derive(Clone)]
+        struct Host(bool, &'static str, Arc<std::sync::atomic::AtomicBool>);
+        impl Reach for Host {
+            async fn command(&self, _: &str, input: Option<&[u8]>) -> Result<(bool, String), String> {
+                assert!(input.is_none() && !self.2.swap(true, std::sync::atomic::Ordering::SeqCst), "the update went on after the host changed");
+                Ok((self.0, self.1.into()))
+            }
+            async fn follow(&self, _: &str, _: &mut (dyn FnMut(&[u8]) -> bool + Send)) -> Followed {
+                panic!("a stale offer tried to switch the service")
+            }
+        }
+        // The host can change after the daemon offers an update. A newer
+        // release stays installed even when its protocol differs.
+        for (ok, answer, unchanged) in [
+            (true, "link current\nversion olo-pool-host 3\nrelease v2026.12.10.3\nstatus {\"accounts\":[],\"release\":\"v2026.12.10.3\"}\n", true),
+            (true, "link newer\nversion olo-pool-host 4\nrelease v2026.12.10.10\nstatus {\"accounts\":[],\"release\":\"v2026.12.10.10\"}\n", true),
+            (true, "none\n", true),
+            (false, "none\n", false),
+            (true, "none\nstopped\n", false),
+            (true, "none\nlink old\nversion olo-pool-host 3\nstatus {\"accounts\":[],\"release\":\"v2026.12.10.3\"}\n", false),
+            (true, "link old\nversion olo-pool-host 3\nstopped\nstatus {\"accounts\":[],\"release\":\"v2026.12.10.3\"}\n", false),
+            (true, "link old\nversion olo-pool-host 3\nstopped\n", false),
+            (true, "link old\nstatus {}\n", false),
+            (true, "link newer\nrelease v2026.12.31\nstatus {\"accounts\":[],\"release\":\"v2026.12.07\"}\n", false),
+        ] {
+            let host = Host(ok, answer, Default::default());
+            let result = update_existing(&host, Some("v2026.12.10.3")).await;
+            assert_eq!(result.is_ok(), unchanged, "{answer:?} gave {result:?}");
+            assert!(host.2.load(std::sync::atomic::Ordering::SeqCst));
+        }
     }
 
     #[tokio::test]
@@ -2016,7 +2141,7 @@ esac"#,
         make_pool_bin("olo-pool-host-new");
 
         let link = pool_dir.join("olo-pool-host");
-        let run_case = |mode: &str| {
+        let run = |mode: &str, expected: Option<&str>| {
             let _ = std::fs::remove_file(&link);
             std::os::unix::fs::symlink("olo-pool-host-old", &link).unwrap();
             std::fs::write(&ctl_log, "").unwrap();
@@ -2024,7 +2149,7 @@ esac"#,
             std::fs::write(&mode_file, mode).unwrap();
             let path = format!("{}:{}", bin_dir.display(), std::env::var("PATH").unwrap_or_default());
             std::process::Command::new("sh")
-                .args(["-c", &service_script("olo-pool-host-new")])
+                .args(["-c", &service_for("olo-pool-host-new", expected)])
                 .env("CLAUDE_CONFIG_DIR", home.join("claude"))
                 .env("CODEX_HOME", home.join("codex"))
                 .env("HOME", &home)
@@ -2034,6 +2159,35 @@ esac"#,
                 .output()
                 .unwrap()
         };
+
+        // During the owner check a different installer can have
+        // replaced the link, or the host can have removed the pool.
+        let regular_timeout = std::fs::read_to_string(&fake_timeout).unwrap();
+        make_pool_bin("olo-pool-host-newer");
+        for (change, after) in [("ln -sfn olo-pool-host-newer", Some("olo-pool-host-newer")), ("rm -f", None)] {
+            let during_probe = format!(r#"{change} "$HOME/{DIR}/olo-pool-host""#);
+            std::fs::write(&fake_timeout, regular_timeout.replacen("shift 3", &format!("{during_probe}\nshift 3"), 1)).unwrap();
+            let answer = run("upgrading", Some("olo-pool-host-old"));
+            assert!(!answer.status.success());
+            assert_eq!(std::fs::read_link(&link).ok().as_deref(), after.map(std::path::Path::new));
+            assert!(!std::fs::read_to_string(&ctl_log).unwrap().contains("upgrade"));
+            assert!(std::fs::read_to_string(&sys_log).unwrap().is_empty());
+        }
+        std::fs::write(&fake_timeout, regular_timeout).unwrap();
+        std::fs::write(&silent, "").unwrap();
+        let stopped = run("upgrading", Some("olo-pool-host-old"));
+        assert!(!stopped.status.success());
+        assert_eq!(std::fs::read_link(&link).unwrap(), std::path::Path::new("olo-pool-host-old"));
+        assert!(std::fs::read_to_string(&sys_log).unwrap().is_empty());
+        std::fs::remove_file(&silent).unwrap();
+        let deferred = run("deferred", Some("olo-pool-host-old"));
+        assert_eq!(deferred.status.code(), Some(DEFERRED as i32));
+        assert_eq!(std::fs::read_link(&link).unwrap(), std::path::Path::new("olo-pool-host-old"));
+        assert!(run("upgrading", Some("olo-pool-host-old")).status.success());
+        assert_eq!(std::fs::read_link(&link).unwrap(), std::path::Path::new("olo-pool-host-new"));
+        assert!(std::fs::read_to_string(&sys_log).unwrap().is_empty(), "an in-place update changed the unit");
+
+        let run_case = |mode: &str| run(mode, None);
 
         // 1. Handover error while running: exits 7, restores old symlink, never stops or restarts.
         let err_out = run_case("error");

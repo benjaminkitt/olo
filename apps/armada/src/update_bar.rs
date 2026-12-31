@@ -102,6 +102,8 @@ pub struct UpdateCheck<'a> {
     pub pool_carried: bool,
     /// This app can update the host's Token Manager without Set Up Again….
     pub pool_updates_here: bool,
+    /// The older host's installed helper matches its requested release.
+    pub matching_helper: bool,
     pub pool_update: PoolUpdate<'a>,
     /// `(installed_version_or_tag, supports_screens_state)` from the Agent Screens tab helper.
     pub screens_helper: Option<(Option<&'a str>, bool)>,
@@ -299,7 +301,9 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
             _ => false,
         };
         if !helper_newer {
-            needs_wizard = true;
+            // A previous daemon only knows the full operator retry. Offer
+            // that explicitly if the only stale item is a working helper.
+            needs_wizard |= hp.can_refresh_helper || !check.matching_helper || screens_behind || pool_behind;
             if !screens_behind {
                 add_piece("Helper", hp.helper.release.as_deref(), target_for_host);
             }
@@ -562,6 +566,7 @@ impl ArmadaApp {
             pool_stands,
             pool_carried: olo_pool_ui::remote::carried(),
             pool_updates_here: self.pool_updates_here(),
+            matching_helper: self.matching_screen_helper(),
             pool_update: self.pool_pane.update(),
             screens_helper,
             screens_desktop_managed: self.desktop_manages_screens(),
@@ -602,6 +607,10 @@ impl ArmadaApp {
         Some(UpdateBarSlot::Under(strip, UPDATE_BAR_HEIGHT))
     }
 
+    fn offered_update(&self, action: UpdateAction) -> Msg {
+        Msg::OfferedUpdate(self.conn.as_ref().map(std::sync::Arc::downgrade).unwrap_or_default(), action)
+    }
+
     fn render_update_bar_strip(&self, banner: &HostUpdateBanner, inset: f32, cx: &mut Cx<Self>) -> Element {
         let p = theme::palette();
         let accent = match banner.tone {
@@ -623,7 +632,7 @@ impl ArmadaApp {
             .button_label
             .as_ref()
             .zip(banner.action)
-            .map(|(label, action)| self.notice_target(Button::new(label.clone()).small().beside(style::PLAIN_SIZE).tip(banner.detail.clone()).on_click(cx.msg(Msg::RunUpdateAction(action)))));
+            .map(|(label, action)| self.notice_target(Button::new(label.clone()).small().beside(style::PLAIN_SIZE).tip(banner.detail.clone()).on_click(cx.msg(self.offered_update(action)))));
 
         div()
             .relative()
@@ -682,7 +691,7 @@ impl ArmadaApp {
         .flex_shrink_0();
 
         let btn = banner.button_label.as_ref().zip(banner.action).map(|(label, action)| {
-            div().flex_shrink_0().child(self.notice_target(Button::new(label.clone()).small().beside(style::PLAIN_SIZE).tip(banner.detail.clone()).on_click(cx.msg(Msg::RunUpdateAction(action)))))
+            div().flex_shrink_0().child(self.notice_target(Button::new(label.clone()).small().beside(style::PLAIN_SIZE).tip(banner.detail.clone()).on_click(cx.msg(self.offered_update(action)))))
         });
 
         div()
@@ -832,17 +841,24 @@ mod tests {
             cx.invalidate();
             app.host_update_banner().unwrap().summary
         });
+        let heading = [("Cedar Market", "lead"), ("lead", "Auto Approve off"), ("lead", "Agent")];
         let beside = [("Go", summary.as_str()), ("Go", "Update…"), ("Cedar Market", "lead")];
         let below = [(summary.as_str(), "Update…")];
         let mut offsets = Vec::new();
-        for (width, height, neighbors) in [(694., 403., beside.as_slice()), (346., 230., below.as_slice())] {
+        for (width, height, neighbors) in [(1060., 680., heading.as_slice()), (694., 403., beside.as_slice()), (346., 230., below.as_slice())] {
             drawn_sized(&window, width, height, |_| true);
             for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
                 window.with(move |cx| cx.set_headless_scale(scale));
                 olo_kit::lint::until_drawn(&window, "the updated scale", move |_, cx| cx.scale_factor() == scale);
                 let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
                 let baseline = |name: &str| {
-                    lines.iter().filter(|(text, ..)| text == name).map(|(_, y, _)| (*y * scale).round() as i32).min().unwrap_or_else(|| panic!("missing {name} at {width}, {scale}× in {lines:?}"))
+                    // The small Agent button shares its name with a menu in the bar.
+                    lines
+                        .iter()
+                        .filter(|(text, _, size)| text == name && (name != "Agent" || *size == style::DETAIL_SIZE))
+                        .map(|(_, y, _)| (*y * scale).round() as i32)
+                        .min()
+                        .unwrap_or_else(|| panic!("missing {name} at {width}, {scale}× in {lines:?}"))
                 };
                 for &(left, right) in neighbors {
                     if baseline(left) != baseline(right) {
@@ -993,6 +1009,16 @@ mod tests {
         assert_eq!(b.action, Some(UpdateAction::OpenSetupWizard));
         assert!(b.summary.contains("Agent Screens v2026.12.07 → v2026.12.10.3"), "{}", b.summary);
         assert!(b.summary.contains("Token Manager v2026.12.07 → v2026.12.10.3"), "{}", b.summary);
+
+        // An older daemon saw no helper during login. A matching one
+        // has since answered. Let the user recheck it without setup.
+        let mut missing = current_pieces("v2026.12.10.3");
+        missing.helper.sync = PieceSyncState::NeedsHelper;
+        let old = status_with(Some("v2026.12.10.3"), Some(missing));
+        let mut check = UpdateCheck { connected: true, status: Some(&old), app_release: Some("v2026.12.10.3"), ..Default::default() };
+        assert_eq!(compute_host_update(&check).unwrap().action, Some(UpdateAction::OpenSetupWizard));
+        check.matching_helper = true;
+        assert_eq!(compute_host_update(&check).unwrap().action, Some(UpdateAction::RetryHostSync));
 
         // 7. Host current + desktop Heard reports newer Y > X: opens Software Update, never installs.
         let b = compute_host_update(&UpdateCheck {

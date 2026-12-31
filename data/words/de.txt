@@ -49001,3 +49001,9 @@ Starten oder entsperren Sie Ihren SSH-Agenten und prüfen Sie, ob er einen Schl�
 
 Lets apps ask Olo Passwords for logins and SSH keys.
 Apps können bei Olo Passwords Anmeldedaten und SSH-Schlüssel anfordern.
+
+Olo couldn’t confirm whether {} received your typing.
+Olo konnte nicht bestätigen, ob {} Ihre Eingabe erhalten hat.
+
+Token Manager changed. Check Providers.
+Token Manager hat sich geändert. Prüfen Sie „Anbieter“.

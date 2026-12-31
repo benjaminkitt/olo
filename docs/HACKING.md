@@ -64697,19 +64697,21 @@ in it is a fixture, a demo or a painted stand-in):
     (`v2026.12.10.3`), never raw hashes, and routing to Set Up Again…
     (when Daemon or Helper need updating) or directly to Agent Screens
     (when only Agent Screens lag the host's daemon, or **View Screens**
-    when held by running screens). **Update** on a Token Manager behind a
-    current daemon installs it over the host's shell as Providers does
-    (`update_pool`), with its progress and failure in the bar;
-    Set Up Again… is offered for it only where this app carries none, the
-    pool is the desktop's, or it is still behind after an install. The
-    install asks the pool first (`already`): it puts none where there is
-    none now, and leaves alone one that is this app's or newer, or that
-    can't be asked. (Another app that updates the same pool meanwhile
-    isn't noticed.) A missing helper needs no button: the app puts its
-    own on the host in front as it connects, then, where it is of the
-    daemon's release, sends one `Request::HostSyncRetry` to a daemon that
-    reports `NeedsHelper` (`tell_daemon_of_helper`). The bar offers Set
-    Up Again… where that didn't help.
+    when held by running screens). When only Token Manager needs an
+    update, **Update** uses the host connection from Providers. Opening
+    the Activity item takes you to Providers without installing anything.
+    The app checks the running version before it uploads a program. The
+    installer locks the account’s pool folder and checks its link again
+    before switching programs. It leaves an absent, stopped, current or
+    newer service alone. A failed update stays with its original host.
+    Older installers that ignore the lock can still race a newer one.
+    The app offers Set Up Again… when the desktop manages the service,
+    the app carries no program for it or an update left it behind.
+    Once the helper answers, Armada sends `HostHelperReady` to a host
+    that supports it. The daemon checks its own files. A matching helper
+    can clear a stale warning without retrying a failed install. An older
+    daemon can only retry the full inspection. In that case the operator
+    can click **Update** if the helper alone still appears out of date.
     On a short tile the bar reserves the dot and the whole action
     button first. In every language it shows the full summary if it
     fits, then the component names alone without versions, then the

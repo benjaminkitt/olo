@@ -794,8 +794,12 @@ enum Msg {
     TrustResult(u64, Result<(), String>),
     ToggleStandaloneTheme(ThemeMode),
     /// The Olo desktop's `Heard` file presence and newer release tag `Y` (or cleared).
-    DesktopHeard { exists: bool, newer: Option<String> },
-    /// The top-level main-window Update bar's action button was pressed.
+    DesktopHeard {
+        exists: bool,
+        newer: Option<String>,
+    },
+    /// A delayed click still belongs to the host and action shown at the time.
+    OfferedUpdate(std::sync::Weak<ArmadaConn>, crate::update_bar::UpdateAction),
     RunUpdateAction(crate::update_bar::UpdateAction),
     /// Background `Request::HostSyncRetry` finished.
     HostSyncRetried,
@@ -2062,6 +2066,11 @@ impl ArmadaApp {
 
     fn input_host(&self) -> InputHost {
         self.connected_host.as_ref().map(InputHost::of).unwrap_or_default()
+    }
+
+    fn unconfirmed_typing(&self, host: &InputHost) -> String {
+        let name = self.config.hosts.iter().find(|entry| host.matches(entry)).map(HostEntry::shown_label).filter(|s| !s.trim().is_empty());
+        olo_kit::tr!("Olo couldn’t confirm whether {} received your typing.", name.as_deref().unwrap_or_else(|| olo_kit::tr!("this host")))
     }
 
     /// Keep terminal input and requests for SSH keys on the foreground connection.
@@ -8363,7 +8372,11 @@ impl ArmadaApp {
                     self.open_keys_channel();
                 }
             }
-            Msg::Typing(TypingTold::Gone(host, ..) | TypingTold::Went(host, ..) | TypingTold::Answered(host, ..)) if host != self.input_host() => {}
+            Msg::Typing(TypingTold::Gone { host, .. } | TypingTold::Went(host, ..) | TypingTold::Answered(host, ..)) if host != self.input_host() => {}
+            Msg::Typing(TypingTold::Unconfirmed(host)) => {
+                self.say(self.unconfirmed_typing(&host), true, cx);
+                cx.invalidate();
+            }
             Msg::Typing(TypingTold::Lost(host)) => {
                 let entry = self.config.hosts.iter().find(|entry| host.matches(entry));
                 let why = match HostName::of(entry) {
@@ -8375,9 +8388,10 @@ impl ArmadaApp {
                 cx.invalidate();
             }
             // (The terminal shown again as it is now: the one typed in had ended.)
-            Msg::Typing(TypingTold::Gone(_, tree, handle)) => {
+            Msg::Typing(TypingTold::Gone { host, tree, handle, unconfirmed }) => {
                 if self.current_agent().is_some_and(|a| a.tree_id == tree && a.handle == handle) {
-                    self.say(olo_kit::words::tr("The terminal you typed in had ended, so what you typed wasn’t sent to it.").into(), true, cx);
+                    let why = if unconfirmed { self.unconfirmed_typing(&host) } else { olo_kit::words::tr("The terminal you typed in had ended, so what you typed wasn’t sent to it.").to_owned() };
+                    self.say(why, true, cx);
                     self.sync_terminal_for_selected(cx);
                     cx.invalidate();
                 }
@@ -9458,6 +9472,11 @@ impl ArmadaApp {
                     cx.invalidate();
                 }
             }
+            Msg::OfferedUpdate(from, action) => {
+                if self.still_connected_by(&from) && self.host_update_banner().and_then(|banner| banner.action) == Some(action) {
+                    self.handle(Msg::RunUpdateAction(action), cx);
+                }
+            }
             Msg::RunUpdateAction(action) => match action {
                 crate::update_bar::UpdateAction::OpenSetupWizard => self.handle(Msg::UpdateHost, cx),
                 action @ (crate::update_bar::UpdateAction::UpdateAgentScreens | crate::update_bar::UpdateAction::ShowScreensTab) => {
@@ -9491,8 +9510,7 @@ impl ArmadaApp {
         }
     }
 
-    /// The daemon asked to look at every piece of its host again, and to try again those it
-    /// updates by itself. What it finds comes as a push.
+    /// Only an explicit retry may restart an installation that failed.
     pub(crate) fn retry_host_sync(&self, cx: &mut Cx<Self>) {
         let Some(conn) = self.conn.clone() else { return };
         cx.work(
@@ -10028,11 +10046,12 @@ enum TypingTold {
     Went(InputHost, String, String, u64),
     /// The host has taken it.
     Answered(InputHost, String, String, u64),
-    /// It reached no host, and was given up.
+    /// No attempt could have delivered the input.
     Lost(InputHost),
-    /// The terminal it was typed in had ended (another of its name may be there): nothing
-    /// was written.
-    Gone(InputHost, String, String),
+    /// A pipe took the input but never confirmed the outcome.
+    Unconfirmed(InputHost),
+    /// The terminal ended. A previous attempt may still have reached it.
+    Gone { host: InputHost, tree: String, handle: String, unconfirmed: bool },
 }
 
 /// The connection the app's one writer of terminal input types through: whichever the app
@@ -10096,7 +10115,7 @@ fn pipe_reply_wait(srtt: std::time::Duration, opening: bool) -> std::time::Durat
 /// resent in order on a fresh pipe if the stream breaks or an answer is overdue by
 /// [`pipe_reply_wait`]. The daemon deduplicates by `(writer, seq)` so nothing typed is lost,
 /// doubled, or out of order. `told` reports sends, acknowledgements, ended PTYs, and
-/// [`TypingTold::Lost`] when nothing takes input within [`TYPING_WAITS`].
+/// whether delivery was possible when giving up after [`TYPING_WAITS`].
 fn pty_writer(through: TypingConn, told: impl Fn(TypingTold) + Send + 'static) -> std::sync::mpsc::Sender<PtyWrite> {
     pty_writer_with(through, crate::keys_channel::writer_id().to_owned(), TYPING_WAITS, told)
 }
@@ -10106,7 +10125,8 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
     use std::time::{Duration, Instant};
 
     struct PendingWrite {
-        seq: u64,
+        /// A previous attempt might have reached the host.
+        unconfirmed: bool,
         tree_id: String,
         handle: String,
         prediction: u64,
@@ -10118,14 +10138,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
 
     struct InFlight {
         rpc_id: u64,
-        seq: u64,
-        tree_id: String,
-        handle: String,
-        prediction: u64,
-        host: InputHost,
-        request: Request,
-        revoked: Option<Arc<std::sync::atomic::AtomicBool>>,
-        started: Instant,
+        write: PendingWrite,
         sent_at: Instant,
         opening: bool,
     }
@@ -10157,18 +10170,17 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
         let mut consecutive_breaks = 0u32;
 
         let requeue_in_flight = |in_flight: &mut VecDeque<InFlight>, pending: &mut VecDeque<PendingWrite>| {
-            while let Some(item) = in_flight.pop_back() {
-                pending.push_front(PendingWrite {
-                    seq: item.seq,
-                    tree_id: item.tree_id,
-                    handle: item.handle,
-                    prediction: item.prediction,
-                    host: item.host,
-                    request: item.request,
-                    revoked: item.revoked,
-                    started: item.started,
-                });
+            while let Some(mut item) = in_flight.pop_back() {
+                item.write.unconfirmed = true;
+                pending.push_front(item.write);
             }
+        };
+
+        let give_up = |mut write: PendingWrite, pending: &mut VecDeque<PendingWrite>| {
+            while pending.front().is_some_and(|next| next.host == write.host) {
+                write.unconfirmed |= pending.pop_front().unwrap().unconfirmed;
+            }
+            told(if write.unconfirmed { TypingTold::Unconfirmed(write.host) } else { TypingTold::Lost(write.host) });
         };
 
         let drop_all = |pipe: &mut Option<crate::transport::RpcPipe>,
@@ -10180,15 +10192,13 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                         consecutive_breaks: &mut u32| {
             *pipe = None;
             *pipe_id += 1;
-            let host = in_flight.front().map(|f| &f.host).or_else(|| pending.front().map(|p| &p.host)).cloned();
-            in_flight.clear();
-            pending.clear();
+            requeue_in_flight(in_flight, pending);
+            while let Some(write) = pending.pop_front() {
+                give_up(write, pending);
+            }
             *last_progress = None;
             *retry_at = None;
             *consecutive_breaks = 0;
-            if let Some(host) = host {
-                told(TypingTold::Lost(host));
-            }
         };
 
         let flush = |pipe: &mut Option<crate::transport::RpcPipe>,
@@ -10200,7 +10210,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                      retry_at: &mut Option<Instant>,
                      consecutive_breaks: &mut u32| {
             let now = Instant::now();
-            let expired = in_flight.front().is_some_and(|f| now >= f.started + give_up_after) || pending.front().is_some_and(|p| now >= p.started + give_up_after);
+            let expired = in_flight.front().is_some_and(|f| now >= f.write.started + give_up_after) || pending.front().is_some_and(|p| now >= p.started + give_up_after);
             if expired {
                 drop_all(pipe, pipe_id, in_flight, pending, last_progress, retry_at, consecutive_breaks);
                 return;
@@ -10232,11 +10242,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                 pending.pop_front();
             }
             while pending.front().is_some_and(|item| item.host != host) {
-                let dropped = pending.pop_front().unwrap();
-                while pending.front().is_some_and(|item| item.host == dropped.host) {
-                    pending.pop_front();
-                }
-                told(TypingTold::Lost(dropped.host));
+                give_up(pending.pop_front().unwrap(), pending);
             }
 
             if pending.is_empty() {
@@ -10278,7 +10284,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                     continue;
                 }
                 if item.host != host {
-                    told(TypingTold::Lost(item.host));
+                    give_up(item, pending);
                     continue;
                 }
                 let Some(p) = pipe.as_ref() else {
@@ -10288,19 +10294,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                 let opening = last_progress.is_none() && in_flight.is_empty() && p.conn().opens_remote_bridge();
                 match p.send(item.request.clone()) {
                     Ok(rpc_id) => {
-                        in_flight.push_back(InFlight {
-                            rpc_id,
-                            seq: item.seq,
-                            tree_id: item.tree_id,
-                            handle: item.handle,
-                            prediction: item.prediction,
-                            host: item.host,
-                            request: item.request,
-                            revoked: item.revoked,
-                            started: item.started,
-                            sent_at: Instant::now(),
-                            opening,
-                        });
+                        in_flight.push_back(InFlight { rpc_id, write: item, sent_at: Instant::now(), opening });
                     }
                     Err(_) => {
                         pending.push_front(item);
@@ -10325,7 +10319,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                 if let Some(front) = in_flight.front() {
                     let base = last_progress.map_or(front.sent_at, |p| p.max(front.sent_at));
                     consider(base + pipe_reply_wait(srtt, front.opening));
-                    consider(front.started + give_up_after);
+                    consider(front.write.started + give_up_after);
                 } else if let Some(front) = pending.front() {
                     consider(front.started + give_up_after);
                 }
@@ -10389,7 +10383,7 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                     if prediction > 0 {
                         told(TypingTold::Went(host.clone(), of_tree.clone(), of_handle.clone(), prediction));
                     }
-                    pending.push_back(PendingWrite { seq, tree_id: of_tree, handle: of_handle, prediction, host, request, revoked: write.revoked, started: Instant::now() });
+                    pending.push_back(PendingWrite { unconfirmed: false, tree_id: of_tree, handle: of_handle, prediction, host, request, revoked: write.revoked, started: Instant::now() });
                     flush(&mut pipe, &mut pipe_id, &mut srtt, &mut last_progress, &mut in_flight, &mut pending, &mut retry_at, &mut consecutive_breaks);
                 }
                 Some(WriterEvent::Reply(from_pipe, reply)) => {
@@ -10422,16 +10416,20 @@ fn pty_writer_with(through: TypingConn, writer: String, give_up_after: std::time
                         let sample = now.saturating_duration_since(front.sent_at);
                         srtt = ((srtt.saturating_mul(7) + sample) / 8).clamp(Duration::from_millis(1), Duration::from_secs(2));
                     }
+                    let mut front = front.write;
                     if reply.ok || !matches!(reply.error_code.as_deref(), Some("daemon_unreachable" | "handing_over")) {
                         if front.prediction > 0 {
                             told(TypingTold::Answered(front.host.clone(), front.tree_id.clone(), front.handle.clone(), front.prediction));
                         }
                         if reply.error_code.as_deref() == Some("pty_gone") {
-                            told(TypingTold::Gone(front.host, front.tree_id, front.handle));
+                            told(TypingTold::Gone { host: front.host, tree: front.tree_id, handle: front.handle, unconfirmed: front.unconfirmed });
                         }
                     } else {
-                        in_flight.push_front(front);
+                        // During handover the daemon explicitly refused the
+                        // input. A bridge can go away after writing it.
+                        front.unconfirmed |= reply.error_code.as_deref() == Some("daemon_unreachable");
                         requeue_in_flight(&mut in_flight, &mut pending);
+                        pending.push_front(front);
                         pipe = None;
                         pipe_id += 1;
                         last_progress = None;
@@ -11857,7 +11855,12 @@ fn agent_attention(agent: &AgentView) -> Option<String> {
             }
         }
         AgentState::AuthExpired { provider, .. } => olo_kit::tr!("Signed out ({})", provider),
-        AgentState::ResumeMismatch { .. } => olo_kit::words::tr("Resumed another conversation").into(),
+        // A missing or unchanged transcript also fails verification.
+        // Only the conversation the daemon actually followed proves a switch.
+        AgentState::ResumeMismatch { expected, actual } if !expected.is_empty() && !actual.is_empty() && expected != actual && agent.lineage.conversation_id.as_ref() == Some(actual) => {
+            olo_kit::words::tr("Resumed another conversation").into()
+        }
+        AgentState::ResumeMismatch { .. } => olo_kit::words::tr("Its conversation may have changed").into(),
         // (A start waiting by the clock, for Codex to let go of its conversation: when.)
         AgentState::Starting if agent.start_waits.is_some() => agent.start_waits.as_ref().map(|wait| olo_kit::tr!("Waits for Codex until {}", start_wait_time(wait))).unwrap_or_default(),
         // (Stopped, its conversation unsure: a person's to choose before it starts again.)
@@ -16220,6 +16223,46 @@ mod tree_rows {
             editor.close();
             window.close();
         }
+    }
+
+    #[test]
+    fn advanced_waits_for_the_next_connection_to_confirm_a_draft_target() {
+        use advanced::{AdvancedMsg, Asked};
+        let _lint = olo_kit::lint::Lint::new();
+        let (window, editor, _dir, _asked) = advanced_of(b3_agent("a"), PoolStatus::default(), Vec::new());
+        ask(&editor, |w, cx| {
+            w.message(AdvancedMsg::Choose(1), cx);
+            w.nudge.update(cx, |f, cx| f.set_text("Words to keep", cx));
+        });
+        let can_save = || named_node(&editor, "Button", "Save").unwrap().enabled;
+        assert!(can_save());
+        let previous = ask(&window, |app, cx| {
+            let previous = app.conn.clone().unwrap();
+            app.connection_gone(1, None, cx);
+            previous
+        });
+        assert!(!can_save(), "a fresh socket could receive this save before its status arrived");
+        let next = Arc::new((*previous).clone());
+        ask(&window, move |app, cx| {
+            app.conn = Some(next);
+            app.apply_snapshot(FullSnapshot { active_tree: Some("t".into()), project_only: true, status: Some(ordered_status()), agents: vec![b3_agent("a")], ..Default::default() }, true, cx);
+        });
+        assert!(!can_save(), "this older host cannot check the ID");
+        let kept = ask(&editor, move |w, cx| {
+            let reply = AdvancedMsg::Answered(Asked::Nudge, Ok(Box::new(ResponseData::Agent(b3_agent("a")))));
+            w.message(AdvancedMsg::Received(Arc::downgrade(&previous), Box::new(reply)), cx);
+            w.nudge.read(cx).text().to_owned()
+        });
+        assert_eq!(kept, "Words to keep");
+        ask(&window, |app, cx| {
+            let from = Arc::downgrade(app.conn.as_ref().unwrap());
+            let status = olo_armada_proto::DaemonStatus { advanced_by_id: true, ..ordered_status() };
+            let trees = vec![crate::projects::test_host::project("t", "t", 1)];
+            app.message(Msg::StatusLoaded(from, app.pushed.count(), Some(Box::new((status, trees)))), cx);
+        });
+        assert!(can_save(), "the host now checks the same agent’s ID");
+        editor.close();
+        window.close();
     }
 
     #[test]
@@ -22052,6 +22095,7 @@ mod heard_while_listed {
     pub(super) enum Seen {
         Hello,
         HostSyncRetry,
+        HostHelperReady,
         Profile,
         Hearing,
         Viewing(bool),
@@ -22212,6 +22256,12 @@ mod heard_while_listed {
                                     std::thread::sleep(Duration::from_millis(10));
                                 }
                                 ResponseData::Hello { status: status.clone(), profile: Default::default(), trees: listed(), presence: Vec::new(), queued_notifications: Vec::new() }
+                            }
+                            Request::HostHelperReady => {
+                                if let Some(watch) = &watch {
+                                    let _ = watch.send(Seen::HostHelperReady);
+                                }
+                                ResponseData::Ok
                             }
                             Request::HostSyncRetry => {
                                 if let Some(watch) = &watch {
@@ -25156,7 +25206,7 @@ mod terminal_typing_and_status_tests {
             assert!(!left.is_zero(), "timed out waiting for typed={target} to be answered (last={max_acked})");
             match rx.recv_timeout(left) {
                 Ok(TypingTold::Answered(_, _, _, n)) => max_acked = max_acked.max(n),
-                Ok(TypingTold::Lost(_)) => panic!("unexpected TypingTold::Lost before target={target}"),
+                Ok(TypingTold::Lost(_) | TypingTold::Unconfirmed(_)) => panic!("unexpected input failure before target={target}"),
                 Ok(_) => {}
                 Err(_) => panic!("timed out waiting for typed={target} to be answered (last={max_acked})"),
             }
@@ -25203,6 +25253,35 @@ mod terminal_typing_and_status_tests {
         slot.set(Some((local_conn(&dir, next.clone()), InputHost::of(&new))));
         assert!(matches!(heard.recv_timeout(TEST_HANG_GUARD), Ok(TypingTold::Lost(host)) if host.matches(&old)));
         wait_acked(&heard, 2);
+        assert_eq!(next.bytes_on_stream(1), b"b");
+    }
+
+    /// The first host read the key. Its reply is still outstanding when
+    /// the person switches hosts. Neither resend nor claim non-delivery.
+    #[test]
+    fn switching_hosts_before_a_typing_reply_reports_uncertain_delivery() {
+        use crate::transport::test_rpc::{MockRpcController, local_conn};
+
+        let old = crate::test_dir::TestDir::new("typing-first");
+        let new = crate::test_dir::TestDir::new("typing-next");
+        let first = MockRpcController::new();
+        first.set_hold_replies(true);
+        let slot = TypingSlot::new();
+        slot.set(Some((local_conn(&old, first.clone()), test_host())));
+        let (events, heard) = mpsc::channel();
+        let tx = pty_writer_with(slot.clone(), "writer".into(), TEST_HANG_GUARD, move |ev| {
+            let _ = events.send(ev);
+        });
+        tx.send(key_write(b'a', 0)).unwrap();
+        first.wait_until("first host to receive input", TEST_HANG_GUARD, |c| c.bytes_on_stream(1) == b"a");
+        let next = MockRpcController::new();
+        let host = InputHost::of(&crate::heard_while_listed::local("test-host", &new.join("mock-rpc.sock")));
+        slot.set(Some((local_conn(&new, next.clone()), host.clone())));
+        let outcome = heard.recv_timeout(TEST_HANG_GUARD).unwrap();
+        first.set_hold_replies(false);
+        assert!(matches!(outcome, TypingTold::Unconfirmed(from) if from == test_host()));
+        tx.send(PtyWrite { host, ..key_write(b'b', 1) }).unwrap();
+        wait_acked(&heard, 1);
         assert_eq!(next.bytes_on_stream(1), b"b");
     }
 

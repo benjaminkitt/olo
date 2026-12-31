@@ -782,6 +782,7 @@ impl ArmadaEngine {
             | Request::FsMakeFolder { .. }
             | Request::PathLimitsRemove
             | Request::HostSyncRetry
+            | Request::HostHelperReady
             | Request::HostScreensUpdate { .. }
             | Request::VaultAllowSsh { .. }
             | Request::VaultSigningGrant { .. }

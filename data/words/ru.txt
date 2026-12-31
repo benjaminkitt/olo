@@ -49941,3 +49941,9 @@ Start or unlock your SSH agent and check that it has a key for {}.
 
 Lets apps ask Olo Passwords for logins and SSH keys.
 Приложения могут запрашивать у Olo Passwords данные для входа и ключи SSH.
+
+Olo couldn’t confirm whether {} received your typing.
+Olo не удалось подтвердить, получил ли {} введённый текст.
+
+Token Manager changed. Check Providers.
+Token Manager изменился. Проверьте раздел «Провайдеры».

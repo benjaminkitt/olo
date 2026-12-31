@@ -1510,6 +1510,9 @@ impl ArmadaApp {
         self.close_lower_alert(cx);
         self.abandon_pending_terminal(cx);
         if self.conn.take().is_some() {
+            for window in self.advanced_windows.values() {
+                let _ = window.messenger().send(crate::advanced::AdvancedMsg::Disconnected);
+            }
             self.connect_generation += 1;
             self.jobs_pane.disconnected(cx);
             // (A question in the page can't be answered without the host, and its card

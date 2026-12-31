@@ -49001,3 +49001,9 @@ Avvia o sblocca il tuo agente SSH e verifica che abbia una chiave per {}.
 
 Lets apps ask Olo Passwords for logins and SSH keys.
 Consente alle app di richiedere dati di accesso e chiavi SSH a Olo Passwords.
+
+Olo couldn’t confirm whether {} received your typing.
+Olo non ha potuto confermare se {} ha ricevuto ciò che hai digitato.
+
+Token Manager changed. Check Providers.
+Token Manager è cambiato. Controlla “Fornitori”.

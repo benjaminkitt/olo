@@ -13,6 +13,8 @@
 //! when the record changes, the section is shown again, or the host is heard again after it
 //! didn't answer.
 
+use std::sync::Arc;
+
 use olo_armada_proto::{CliKind, ConversationChange, ConversationInfo, Request, ResponseData};
 use olo_kit::widgets::{Button, Cell, Column, ColumnListView, ListModel, StringView};
 use olo_kit::{Cx, Element, FontWeight, IntoElement as _, Painter, ParentElement as _, Styled as _, div, metrics as m, px, style};
@@ -137,6 +139,12 @@ fn standing(c: &ConversationInfo, unsure: bool, now: i64, h24: bool) -> String {
 }
 
 impl AdvancedWindow {
+    pub(super) fn resume_conversations(&mut self, cx: &mut Cx<Self>) {
+        self.conversation.asking = None;
+        self.conversation.ask_again();
+        self.conversation_shown(cx);
+    }
+
     /// The section shown: its conversations listed, where they aren't for the agent as it
     /// is now.
     pub(super) fn conversation_shown(&mut self, cx: &mut Cx<Self>) {
@@ -161,7 +169,7 @@ impl AdvancedWindow {
                 Ok(reply) => Err(Failure::Said(reply.error.unwrap_or_else(|| olo_kit::words::tr("The daemon refused.").into()))),
                 Err(e) => Err(Failure::Unanswered(e)),
             };
-            messenger.send(AdvancedMsg::Conversation(ConversationMsg::Listed(got)));
+            messenger.send(AdvancedMsg::Received(Arc::downgrade(&conn), Box::new(AdvancedMsg::Conversation(ConversationMsg::Listed(got)))));
         })
         .detach();
     }
@@ -204,7 +212,7 @@ impl AdvancedWindow {
                 Ok(reply) => Err(Failure::Said(reply.error.unwrap_or_else(|| olo_kit::words::tr("The daemon refused.").into()))),
                 Err(e) => Err(Failure::Unanswered(e)),
             };
-            messenger.send(AdvancedMsg::Conversation(ConversationMsg::Used(got, afresh)));
+            messenger.send(AdvancedMsg::Received(Arc::downgrade(&conn), Box::new(AdvancedMsg::Conversation(ConversationMsg::Used(got, afresh)))));
         })
         .detach();
         cx.invalidate();
@@ -369,7 +377,7 @@ impl AdvancedWindow {
         let foreign = self.conversation_selected().and_then(|c| c.cli).filter(|cli| *cli != self.agent.cli);
         let chosen = self.conversation_selected().is_some_and(|c| can_resume(c, &self.agent));
         let recorded = self.agent.lineage.conversation_id.is_some() || self.agent.lineage.unsure.is_some();
-        let can = !running && !self.busy && !self.older && !self.detached;
+        let can = !running && !self.busy && !self.older && !self.read_only();
         let mut buttons = div()
             .flex()
             .flex_row()

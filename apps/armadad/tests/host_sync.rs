@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use olo_armada_proto::activity::{ActivityKind, ActivityPage, ActivityTarget};
+use olo_armada_proto::activity::{ActivityKind, ActivityPage, ActivityState, ActivityTarget};
 use olo_armada_proto::{
     AuthLevel, CallerContext, DaemonStatus, PieceSyncState, Request, ResponseData, RpcEnvelope, RpcReply, ServerPush, UserIdentity, WIRE_LEVEL,
     presence::{PRESENT_HEADER, Presenting},
@@ -510,13 +510,33 @@ printf '{{"installed":"2026.12.10-bbbbbbbb","changed":1}}\n'
         let st = host.wait_status("Agent Screens updated, failed or waiting for a helper", |s| {
             s.host_pieces.as_ref().is_some_and(|hp| hp.screens.installed && matches!(hp.screens.sync, PieceSyncState::Current | PieceSyncState::Failed { .. } | PieceSyncState::NeedsHelper))
         });
-        let hp = st.host_pieces.as_ref().unwrap();
-        assert!(!decoy_flag.exists(), "case {case}: the helper from before --repo ran: {:?}", std::fs::read_to_string(&decoy_flag));
+        let mut hp = st.host_pieces.unwrap();
         if helpers.len() == 1 {
             assert_eq!(hp.screens.sync, PieceSyncState::NeedsHelper, "case {case}");
+            assert!(hp.can_refresh_helper);
             assert!(!calls_log.exists());
-            continue;
+            let before = host.wait_activity("missing helper", |p| p.items.iter().any(|i| i.target == ActivityTarget::HostUpdate && i.state == ActivityState::Open));
+            let seq = before.items.iter().find(|i| i.target == ActivityTarget::HostUpdate && i.state == ActivityState::Open).unwrap().seq;
+
+            // The app brings the helper after the first inspection. Only the
+            // daemon knows which helper can install from its repository.
+            let mut pushes = host.subscribe("dana");
+            host.install_helper("late", &fork);
+            assert!(host.ask(Request::HostHelperReady).unwrap().ok);
+            assert!(host.ask(Request::HostHelperReady).unwrap().ok);
+            hp = loop {
+                if let ServerPush::HostPiecesUpdated(pieces) = host.next_push(&mut pushes)
+                    && pieces.screens.sync == PieceSyncState::Current
+                {
+                    break pieces;
+                }
+            };
+            assert_eq!(hp.helper.sync, PieceSyncState::Current);
+            let after = host.activity_items();
+            assert!(after.items.iter().any(|i| i.seq == seq && i.state == ActivityState::Answered));
+            assert_eq!(after.items.iter().filter(|i| i.target == ActivityTarget::HostUpdate && i.kind == ActivityKind::WantsYou).count(), 1);
         }
+        assert!(!decoy_flag.exists(), "case {case}: the helper from before --repo ran: {:?}", std::fs::read_to_string(&decoy_flag));
         assert_eq!(hp.screens.sync, PieceSyncState::Current, "case {case}: {:?}", hp.screens);
         let calls = std::fs::read_to_string(&calls_log).unwrap_or_else(|_| panic!("case {case}: the official screens of the daemon's tag were taken for the fork's"));
         assert_eq!(calls.lines().collect::<Vec<_>>(), vec!["screen install --tag v2026.12.10.3 --repo dana/olo --no-chrome --wait-for-network"], "case {case}");
@@ -755,6 +775,37 @@ exit 1
 }
 
 #[test]
+fn a_helper_that_answers_after_login_clears_only_its_own_pending_update() {
+    let mut host = ScratchHost::new("helper-after-login");
+    host.seed_desktop("2026.12.10-bbbbbbbb", Some("v2026.12.10.3"), true);
+    host.install_helper(
+        "match",
+        r#"#!/bin/sh
+set -eu
+if [ "$2" != "--protocol" ]; then touch "$HOME/reinstalled"; exit 1; fi
+test -f "$HOME/ready"
+printf '{"proto":1,"release":"v2026.12.10.3","release_version":"2026.12.10-bbbbbbbb","capabilities":["install-repo"]}\n'
+"#,
+    );
+    host.start_daemon(true, Some("v2026.12.10.3"), Some("2026.12.10-bbbbbbbb"));
+    let before = host.wait_status("waiting for the helper alone", |s| s.host_pieces.as_ref().is_some_and(|hp| hp.helper.sync == PieceSyncState::NeedsHelper));
+    let pieces = before.host_pieces.unwrap();
+    assert_eq!(pieces.screens.sync, PieceSyncState::Current);
+    assert!(pieces.pending_updates.iter().any(|p| p.piece == "helper" && p.needs_app));
+
+    // The first probe failed. The next succeeds without replacing the executable.
+    std::fs::write(host.home.join("ready"), "").unwrap();
+    assert!(host.ask(Request::HostHelperReady).unwrap().ok);
+    let after = host.wait_status("the existing helper now answers", |s| s.host_pieces.as_ref().is_some_and(|hp| hp.helper.sync == PieceSyncState::Current));
+    assert_eq!(after.pid, before.pid);
+    let refreshed = after.host_pieces.unwrap();
+    assert_eq!(refreshed.helper.release, pieces.daemon_release);
+    assert_eq!(refreshed.screens, pieces.screens);
+    assert!(refreshed.pending_updates.iter().all(|p| p.piece != "helper"));
+    assert!(!host.home.join("reinstalled").exists());
+}
+
+#[test]
 fn issue209_confirmed_screens_update_reaches_the_host_sync_guard() {
     let mut host = ScratchHost::new("screens-confirmed-update");
     host.start_daemon(false, None, None);
@@ -854,6 +905,7 @@ if [ "$1" = "screen" ] && [ "${{2:-}}" = "install" ]; then
   n=$((n + 1))
   printf '%s\n' "$n" > '{count}'
   if [ -f '{qa}' ]; then
+    mv "$0" "$HOME/helper-away"
     printf '{{"installed":"2026.12.07-9951366e","changed":0,"held":["qa"]}}\n'
     exit 4
   fi
@@ -870,7 +922,7 @@ exit 1
         count = count_file.display(),
         qa = qa_json.display(),
     );
-    host.install_helper("match", &helper_script);
+    let helper = host.install_helper("match", &helper_script);
 
     host.start_daemon(true, Some("v2026.12.10.3"), Some("2026.12.10-bbbbbbbb"));
 
@@ -883,12 +935,15 @@ exit 1
     let page_held = host.wait_activity("held", |page| page.items.iter().any(|i| i.target == ActivityTarget::HostUpdate));
     assert!(page_held.items.iter().any(|i| i.target == ActivityTarget::HostUpdate && i.kind == ActivityKind::WantsYou && !i.line.contains("qa")));
 
+    assert_eq!(hp_held.helper.sync, PieceSyncState::NeedsHelper);
+    std::fs::rename(host.home.join("helper-away"), helper).unwrap();
+    assert!(host.ask(Request::HostHelperReady).unwrap().ok);
     let installed_pool = pool.with_extension("new");
     assert!(!pool_socket.exists());
     write_exec(&installed_pool, "#!/bin/sh\nprintf 'v2026.12.10.3\\n'\n");
     std::fs::rename(installed_pool, &pool).unwrap();
     let st = host.wait_status("current Token Manager while Agent Screens stays held", |s| {
-        s.host_pieces.as_ref().is_some_and(|hp| hp.pool.sync == PieceSyncState::Current && matches!(&hp.screens.sync, PieceSyncState::Held { .. }))
+        s.host_pieces.as_ref().is_some_and(|hp| hp.pool.sync == PieceSyncState::Current && hp.helper.sync == PieceSyncState::Current && matches!(&hp.screens.sync, PieceSyncState::Held { .. }))
     });
     assert!(st.host_pieces.unwrap().pending_updates.iter().all(|piece| piece.piece != "pool"));
     assert_eq!(std::fs::read_to_string(&count_file).unwrap().trim(), "1");
@@ -1443,6 +1498,7 @@ if [ "$1" = "screen" ] && [ "${{2:-}}" = "install" ]; then
   n=$((n + 1))
   printf '%s\n' "$n" > '{count}'
   if [ "$n" -eq 1 ]; then
+    mv "$0" "$HOME/helper-away"
     printf '{{"error":"network down"}}\n'
     exit 1
   fi
@@ -1465,14 +1521,18 @@ exit 1
         allow = allow_retry.display(),
         spurious = spurious_file.display(),
     );
-    host.install_helper("match", &helper_script);
+    let helper = host.install_helper("match", &helper_script);
 
     host.start_daemon(true, Some("v2026.12.10.3"), Some("2026.12.10-bbbbbbbb"));
 
-    host.wait_status("Failed state recorded", |s| {
-        s.host_pieces.as_ref().is_some_and(|hp| matches!(&hp.screens.sync, PieceSyncState::Failed { reason } if reason == "network down"))
-    });
+    let failed = host.wait_status("Failed state recorded", |s| s.host_pieces.as_ref().is_some_and(|hp| matches!(&hp.screens.sync, PieceSyncState::Failed { reason } if reason == "network down")));
     assert_eq!(std::fs::read_to_string(&count_file).unwrap().trim(), "1");
+
+    assert_eq!(failed.host_pieces.unwrap().helper.sync, PieceSyncState::NeedsHelper);
+    std::fs::rename(host.home.join("helper-away"), helper).unwrap();
+    assert!(host.ask(Request::HostHelperReady).unwrap().ok);
+    let refreshed = host.wait_status("helper returned after failure", |s| s.host_pieces.as_ref().is_some_and(|hp| hp.helper.sync == PieceSyncState::Current));
+    assert!(matches!(refreshed.host_pieces.unwrap().screens.sync, PieceSyncState::Failed { reason } if reason == "network down"));
 
     // Start and stop real harmless sessions (`poke-1`, `poke-2`) and wait until `ScreenList`
     // observes each running and then stopped through `Request::ScreenStop` (which synchronously

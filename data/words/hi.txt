@@ -49001,3 +49001,9 @@ Start or unlock your SSH agent and check that it has a key for {}.
 
 Lets apps ask Olo Passwords for logins and SSH keys.
 ऐप्स को Olo Passwords से लॉगिन और SSH कुंजियाँ माँगने देता है।
+
+Olo couldn’t confirm whether {} received your typing.
+Olo इसकी पुष्टि नहीं कर सका कि {} को आपका टाइप किया हुआ पाठ मिला या नहीं।
+
+Token Manager changed. Check Providers.
+Token Manager बदल गया है। “प्रदाता” देखें।
