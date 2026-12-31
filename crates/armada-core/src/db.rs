@@ -4332,7 +4332,7 @@ impl Db {
     pub fn list_unfinished_jobs(&self) -> Result<Vec<JobRecord>, DbError> {
         let raw: Vec<String> = {
             let c = self.read_conn();
-            let mut stmt = c.prepare_cached("SELECT record_json FROM jobs WHERE json_valid(record_json) AND json_extract(record_json, '$.status') IN ('queued', 'running')")?;
+            let mut stmt = c.prepare_cached(include_str!("db/unfinished_jobs.sql"))?;
             stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?
         };
         Ok(raw

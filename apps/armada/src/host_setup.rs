@@ -4771,9 +4771,9 @@ fn step_limit(action: &StepAction) -> Duration {
         StepAction::InstallBinaryFromLocal { .. } | StepAction::UpdateHelper { .. } => Duration::from_secs(150),
         // (logind waited for, and a last try's own 25 s.)
         StepAction::CreateDedicatedUser { .. } | StepAction::EnableUserLinger { .. } => Duration::from_secs(LOGIND_WAIT_SECS as u64 + 60),
-        // (Its script's waits: root's copy 120 s, the new program asked twice whether it takes
-        // the account's files 10 s each, the running one asked 30 s, its hand-over 130 s, the
-        // new one's start 75 s; and systemd's.)
+        // Allow 120 s for root to copy the upload, 10 s each for two account checks, 30 s for
+        // the running service to answer, 130 s for handover, 75 s for startup and 30 s to
+        // recheck the running build before cleanup. That leaves 45 s for systemd and other work.
         StepAction::UpdateTokenPool { .. } => Duration::from_secs(450),
         // (A sign-in tried before the file is written and again after, 30 s each: the step
         // ended between them would leave the file in place, untried.)
@@ -8431,7 +8431,7 @@ if [ "$n" -lt 20 ]; then echo activating; else echo active; fi"#,
         let short: Vec<_> = read.iter().filter(|(_, waits, limit)| waits >= limit).collect();
         assert!(short.is_empty(), "ended by its limit before its own waits are over (step, waits, limit): {short:#?}");
         let waits = |kind: &str| read.iter().filter(|(name, ..)| name.starts_with(kind)).map(|(_, waits, _)| *waits).fold(0.0, f64::max);
-        assert_eq!((waits("RaiseLimits"), waits("UpdateTokenPool")), (60.0, 375.0), "docs/HACKING.md has these");
+        assert_eq!((waits("RaiseLimits"), waits("UpdateTokenPool")), (60.0, 405.0), "docs/HACKING.md has these");
     }
 
     #[test]

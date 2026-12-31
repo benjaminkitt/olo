@@ -61388,21 +61388,36 @@ in it is a fixture, a demo or a painted stand-in):
   | the daemon's binary uploaded, Olo's helper | 150 s | root's copy of the upload, 120 s |
   | the daemon's service, its switch to a new build, its check | 180 s (`DAEMON_STEP_HANG_GUARD`) | the daemon waited for |
   | the limits on open files | 180 s | a sign-in tried before the file is written and again after, 30 s each. A step ended at 30 s left the file in place, untried |
-  | Token Manager | 450 s | root's copy, 120 s; the new program asked twice whether it takes the account's files, 10 s each; the running one asked, 30 s; its hand-over, 130 s; the new one waited for, 75 s; then systemd |
+  | Token Manager | 450 s | The script's waits total up to 405 s for the dedicated account or 285 s for the login account. The rest allows time for systemd and other commands. |
   | Deprovision: a service stopped | 120 s | systemd's 90 s for a service to stop |
   | Deprovision: the state folder, or the account with its home, removed | 900 s | as long as the files take |
 
-  Token Manager has 75 s to answer once started (`START_WITHIN` in
-  `apps/pool/src/remote.rs`), by the host's `/proc/uptime`, and each asking
-  ends with them. Before that, one that doesn't say in 30 s whether it runs
-  (`RUNS_WITHIN`) is taken for running: the step ends with exit 7, the link
-  names the program it did, and nothing is restarted. Only a person can
-  restart a Token Manager that is stuck for good. `service_script` ends the shell it runs in and sets
-  variables there, so Set Up's step runs it in a subshell, once its own
-  clean-up trap is off. (The trap removes `$t`, which the script had made
-  the host's uptime: a file named `1000` in the home went.) Once the new one
-  runs, `remove_old_builds` removes the builds from before, by a build's own
-  name and right in the pool's folder: whatever else is there stays.
+  For the dedicated account, root has 120 s to copy the upload. For
+  either account, Set Up can check twice that the new build supports
+  the account files (10 s each). It allows 30 s to identify the running
+  service, 130 s for handover, 75 s for startup and 30 s for the final
+  check before cleanup. Each wait includes the grace period for `timeout`.
+
+  If Set Up can't tell within 30 s whether Token Manager is running
+  (`RUNS_WITHIN` in `apps/pool/src/remote.rs`), the step exits with
+  code 7. It leaves the link alone and restarts nothing. Only a person
+  can restart a stuck Token Manager. The 75 s startup deadline
+  (`START_WITHIN`) uses the host's `/proc/uptime` and includes each
+  status request.
+
+  Set Up clears its cleanup trap before running `service_script` in a
+  subshell. The script sets shell variables and calls `exit`. The trap
+  once removed a file named `1000` from the home folder because the
+  script had replaced the temporary path in `$t` with the host's uptime.
+
+  After the subshell exits successfully, `remove_old_builds` takes the
+  update lock again and checks that the new build still runs and the
+  link still points to it. If the check fails or times out, it leaves
+  all builds in place. Otherwise it keeps the current build and removes
+  only executables older than ten minutes (`find -mmin +10`) directly
+  in `~/.local/share/olo/pool` whose names match `olo-pool-host-`
+  followed by 16 lowercase hex digits.
+
   `host::ask_here` takes 120 s at most for the connection, the asking and
   the answer together, but for an asking larger than the socket's buffer
   that is read a little at a time. Linux makes a `connect` to a Unix socket
