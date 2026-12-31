@@ -7151,6 +7151,15 @@ mod tests {
         trees.into_iter().map(|tree| tree.nodes.into_iter().filter_map(|n| n.name).collect()).collect()
     }
 
+    /// One alert must show both the file name and the reason.
+    #[track_caller]
+    fn assert_import_error(title: &str, reason: &str) {
+        let windows = window_words();
+        let alerts = windows.iter().filter(|lines| lines.iter().any(|line| line.contains(title))).collect::<Vec<_>>();
+        assert_eq!(alerts.len(), 1, "{title}: {windows:?}");
+        assert!(alerts[0].iter().any(|line| line.contains(reason)), "{reason}: {windows:?}");
+    }
+
     fn said() -> Vec<String> {
         window_words().into_iter().flatten().collect()
     }
@@ -8872,7 +8881,7 @@ mod tests {
         for (path, why) in [(&wait, tr("StyledEdit can only open regular files.")), (&plain, tr("This isn’t an RTF document."))] {
             let name = path.file_name().unwrap().to_str().unwrap();
             read_in(ToHub::Open(path.clone()));
-            assert!(says(&olo_kit::tr!("“{}” couldn’t be opened.", name)) && says(why), "{name}: {:?}", said());
+            assert_import_error(&olo_kit::tr!("“{}” couldn’t be opened.", name), why);
         }
         // Changed after its mark, or another program's: a copy.
         let changed = dir.join("Changed.rtf");
@@ -9503,8 +9512,11 @@ mod tests {
     /// them, and its first save left them out with nothing said.
     #[test]
     fn a_document_whose_pictures_cant_be_stored_isnt_opened() {
-        // own_cache already runs this test in a process of its own.
-        if crate::pictures::tests::own_cache("tests::a_document_whose_pictures_cant_be_stored_isnt_opened").is_some() {
+        // The worker and the first window must start in the same language.
+        let ran = crate::pictures::tests::own_cache_with(std::thread::current().name().unwrap(), |child, _| {
+            child.env("OLO_LANGUAGE", "de");
+        });
+        if ran.is_some() {
             return;
         }
         let pictures = crate::pictures::holding();
@@ -9512,7 +9524,6 @@ mod tests {
         std::fs::remove_file(&held).unwrap();
         std::fs::create_dir(&held).unwrap();
         let program_ended = styled_edit();
-        olo_kit::words::set("de");
         let scratch = tempfile::tempdir().unwrap();
         let source = scratch.path().join("Report.docx");
         let d = with_pictures(PRINTER, PRINTER);
@@ -9522,9 +9533,10 @@ mod tests {
             to_hub(ToHub::Open(scratch.path().join(name)));
             imported(release, answered);
             assert!(documents().is_empty(), "opened without its pictures");
+            assert_eq!(olo_kit::words::current().code, "de");
             let title = olo_kit::tr!("“{}” couldn’t be opened.", name);
             let reason = olo_kit::tr!("Its pictures couldn’t be stored. {}", tr("The folder can’t be written to."));
-            assert_eq!(said_times(&format!("{title}\n\n{reason}")), 1, "{:?}", said());
+            assert_import_error(&title, &reason);
         };
         check("Report.docx");
         std::fs::remove_dir(&held).unwrap();
@@ -10557,8 +10569,7 @@ mod tests {
         assert_eq!(files(&documents()), [], "the closed documents are still listed");
         imported(release, answered);
         let not_imported = olo_kit::tr!("“{}” couldn’t be imported.", "Missing.md");
-        assert!(says(tr("The file is no longer in that folder.")), "{:?}", said());
-        assert_eq!(said_times(&not_imported), 1, "{:?}", said());
+        assert_import_error(&not_imported, tr("The file is no longer in that folder."));
         assert!(!olo_kit::is_quitting() && olo_kit::window_count() == 1, "StyledEdit is ending with the alert unread");
 
         // Quit closes the alert, and StyledEdit ends.

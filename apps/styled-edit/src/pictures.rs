@@ -793,7 +793,7 @@ pub(crate) mod tests {
         own_cache_with(test, |_, _| {})
     }
 
-    fn own_cache_with(test: &str, configure: impl FnOnce(&mut std::process::Command, &Path)) -> Option<tempfile::TempDir> {
+    pub(crate) fn own_cache_with(test: &str, configure: impl FnOnce(&mut std::process::Command, &Path)) -> Option<tempfile::TempDir> {
         let invocation = test_invocation::Invocation { marker: "OLO_TEST_OWN_CACHE", test, args: &["--exact", test, "--test-threads=1"] };
         if invocation.is_child() {
             return None;
