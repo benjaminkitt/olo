@@ -540,7 +540,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
 
     /// Give up the keyboard when its toplevel takes away its buffer.
     fn focus_after_unmap(&mut self, surface: &WlSurface, window: &WindowElement) {
-        if self.lock.locked() || crate::rescue::active() {
+        if self.return_desktop_keyboard(window) || self.lock.locked() || crate::rescue::active() {
             return;
         }
         let Some(keyboard) = self.seat.get_keyboard() else { return };
