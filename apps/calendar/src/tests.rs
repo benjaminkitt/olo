@@ -285,6 +285,108 @@ fn an_approved_create_rechecks_write_access_after_sync() {
 }
 
 #[test]
+fn changing_language_updates_the_calendar_tab_and_the_empty_view_together() {
+    if !own_home() {
+        return;
+    }
+    let _lint = lint::Lint::new();
+    let view = window(None);
+    assert_eq!(lint::drawn(&view, |cx| cx.window_title().to_string()), "Calendar");
+    view.update(|_, cx| {
+        olo_kit::words::set("de");
+        cx.invalidate();
+    });
+    lint::until_drawn(&view, "the German account button", |_, cx| cx.agent_nodes().iter().any(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == "Konto hinzufügen …")));
+    assert_eq!(lint::drawn(&view, |cx| cx.window_title().to_string()), "Kalender");
+    view.close();
+}
+
+#[test]
+fn the_agenda_heading_and_empty_list_use_the_start_date_in_context() {
+    if !home_in_language("ru") {
+        return;
+    }
+    let _lint = lint::Lint::new();
+    let window = window(None);
+    window.update(|v, cx| {
+        v.sources.push(ada());
+        v.settings.mode = Mode::Agenda;
+        cx.invalidate();
+    });
+    let labels = || lint::drawn(&window, |cx| cx.agent_nodes().into_iter().filter(|n| n.role == "Label").filter_map(|n| n.name).collect::<Vec<_>>());
+    for (day, name) in (1..=7).zip(["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]) {
+        window.update(move |v, cx| v.go(jiff::civil::date(2027, 2, day), cx));
+        let date = format!("{day} февраля 2027 г. ({name})");
+        let heading = format!("С {date}");
+        let ending = format!("начиная с {date}.");
+        let shown = labels();
+        assert!(shown.iter().any(|s| s.as_str() == heading), "{shown:?}");
+        assert!(shown.iter().any(|s| s.ends_with(&ending)), "{shown:?}");
+    }
+    window.update(|v, cx| {
+        olo_kit::words::set("ja");
+        v.go(jiff::civil::date(2026, 11, 18), cx);
+    });
+    let shown = labels();
+    assert!(shown.iter().any(|s| s.as_str() == "2026年11月18日 水曜日から"), "{shown:?}");
+    assert!(shown.iter().any(|s| s.as_str() == "2026年11月18日 水曜日から8週間は予定がありません。"), "{shown:?}");
+    window.close();
+}
+
+#[test]
+fn a_short_calendar_keeps_the_query_visible_beside_clear() {
+    use olo_kit::{FontWeight, style};
+
+    if !home_in_language("ru") {
+        return;
+    }
+    let _lint = lint::Lint::new();
+    let view = window_at(view::MIN_WIDTH, view::MIN_HEIGHT, None);
+    on(&view, |v, cx| {
+        v.message(Msg::Loaded(vec![ada()], v.book.cals.clone()), cx);
+        v.search.update(cx, |field, cx| field.choose("Maple", cx));
+    });
+    lint::until_drawn(&view, "the empty search result", |_, cx| cx.agent_nodes().iter().any(|n| n.role == "Label" && n.name.as_ref().is_some_and(|name| name.contains("Maple"))));
+    lint::drawn(&view, |cx| {
+        let nodes = cx.agent_nodes();
+        let input = nodes.iter().find(|n| n.role == "TextInput" && n.value.as_ref().is_some_and(|s| s.as_str() == "Maple")).expect("the search query");
+        let width = style::text_width("Maple", style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
+        assert!(input.bounds.size.width >= width, "search has {:?} for {width:?} of text", input.bounds.size.width);
+    });
+    view.close();
+}
+
+#[test]
+fn the_translated_preview_hint_fits_below_the_calendar_or_yields_at_minimum_size() {
+    use olo_kit::{metrics, px, size};
+
+    if !home_in_language("ru") {
+        return;
+    }
+    let _lint = lint::Lint::new();
+    let window = window_at(744., 720., None);
+    for (width, height) in [(744., 720.), (512., 520.), (view::MIN_WIDTH, view::MIN_HEIGHT)] {
+        lint::drawn(&window, move |cx| cx.resize_window(size(px(width), px(height))));
+        lint::settle(&window);
+        let (action, hint) = lint::drawn(&window, |cx| {
+            let nodes = cx.agent_nodes();
+            let bounds = |label| nodes.iter().find(|n| n.name.as_ref().is_some_and(|s| s.as_str() == label)).map(|n| n.bounds);
+            let action = bounds(olo_kit::words::tr("Add an Account…")).expect("the empty calendar's action");
+            (action, bounds(olo_kit::words::tr("Click an event to see it here; double-click it to change it.")))
+        });
+        let fits = |b: olo_kit::Bounds<olo_kit::Pixels>| b.left() >= px(metrics::WINDOW_INSET) && b.right() <= px(width - metrics::WINDOW_INSET) && b.bottom() <= px(height - metrics::WINDOW_INSET);
+        assert!(fits(action), "{action:?} at {width} × {height}");
+        if width == view::MIN_WIDTH {
+            assert!(hint.is_none());
+        } else {
+            let hint = hint.expect("the preview explains how to open an event");
+            assert!(fits(hint) && hint.top() > action.bottom(), "{hint:?} at {width} × {height}");
+        }
+    }
+    window.close();
+}
+
+#[test]
 fn search_and_view_tabs_follow_the_calendar_sources() {
     if !own_home() {
         return;

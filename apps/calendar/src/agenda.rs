@@ -105,16 +105,20 @@ pub fn found_span(v: &Calendar, i: usize) -> Option<(f32, f32)> {
 pub fn view(v: &mut Calendar, cx: &mut Cx<Calendar>) -> Element {
     let all = lines(v);
     if all.is_empty() {
-        return EmptyState::new("Nothing on").icon("calendar").detail(olo_kit::tr!("Nothing in the {0} weeks from {1}.", crate::view::AGENDA_DAYS / 7, words::long_day(v.cursor))).into_element();
+        return EmptyState::new("Nothing on")
+            .icon("calendar")
+            .detail(olo_kit::tr!("Nothing in the {0} weeks from {1}.", crate::view::AGENDA_DAYS / 7, words::agenda_start(v.cursor, false)))
+            .into_element();
     }
     list(v, cx, all, false)
 }
 
 /// What a search found, in the agenda's place.
-pub fn found(v: &mut Calendar, cx: &mut Cx<Calendar>) -> Element {
+pub fn found(v: &mut Calendar, compact: bool, cx: &mut Cx<Calendar>) -> Element {
     let all = found_lines(v);
     if all.is_empty() {
         return EmptyState::new("Nothing found")
+            .compact(compact)
             .icon("calendar")
             .detail(olo_kit::tr!("No event from a year back to two years on has “{}” in its title, its place or its notes.", v.finding))
             .into_element();
