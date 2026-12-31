@@ -727,6 +727,8 @@ pub struct Activity {
     pub settings: Settings,
     control: sample::Control,
     pub sources: Vec<Source>,
+    /// Keep the original labels when switching back from a translation.
+    source_names: Vec<String>,
     /// Each source's samples, (time, value), oldest first.
     pub history: Vec<Rc<VecDeque<(f64, f64)>>>,
     by_key: HashMap<String, usize>,
@@ -830,6 +832,7 @@ impl Activity {
             settings: shared.settings,
             control,
             sources: Vec::new(),
+            source_names: Vec::new(),
             history: Vec::new(),
             by_key: HashMap::new(),
             map_local: Vec::new(),
@@ -943,11 +946,14 @@ impl Activity {
 
     fn take_sources(&mut self, sources: Vec<Source>, from_helper: bool) {
         let mut map = Vec::with_capacity(sources.len());
-        for s in sources {
+        for mut s in sources {
             let i = match self.by_key.get(&s.key) {
                 Some(&i) => i,
                 None => {
                     self.by_key.insert(s.key.clone(), self.sources.len());
+                    let name = s.name.clone();
+                    s.show_name(&name);
+                    self.source_names.push(name);
                     self.sources.push(s);
                     self.history.push(Default::default());
                     self.sources.len() - 1
@@ -1555,6 +1561,9 @@ impl View for Activity {
                 cx.set_window_title(olo_kit::words::tr("Activity Monitor"));
             }
             self.sidebar_width = 0.;
+            for (source, original) in self.sources.iter_mut().zip(&self.source_names) {
+                source.show_name(original);
+            }
             self.search.update(cx, |s, cx| {
                 s.field().update(cx, |f, cx| {
                     f.set_name(PROCESS_HINT, cx);

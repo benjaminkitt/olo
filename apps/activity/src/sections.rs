@@ -2551,6 +2551,55 @@ mod tests {
         });
     }
 
+    #[test]
+    fn switching_languages_keeps_the_graphs_readings_and_device_names() {
+        use olo_kit::lint;
+
+        crate::test_language::in_language("en", || {
+            let _lint = Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("Activity Monitor", 1100., 620.), |cx| {
+                Page(cx.new_view(|cx| {
+                    let mut app = page(Section::Graphs, cx);
+                    let sources = [
+                        ("cpu-system", "System time", Group::Main, Unit::Percent),
+                        ("disk:Memory:read", "Memory · Read", Group::Disks, Unit::Rate),
+                        ("hwmon:test:hwmon0:temp1", "Memory", Group::Sensors, Unit::Celsius),
+                        ("hwmon:nvme:hwmon1:temp1", "Composite", Group::Sensors, Unit::Celsius),
+                    ];
+                    app.settings.views = vec![sources.iter().map(|(key, ..)| (*key).to_owned()).collect()];
+                    app.settings.smooth = false;
+                    app.take_sources(
+                        sources.into_iter().map(|(key, name, group, unit)| Source { key: key.into(), name: name.into(), group, unit, color: olo_theme::Hue::Blue, max: None }).collect(),
+                        true,
+                    );
+                    app.take_sample(crate::sample::Sample { at: 0., values: vec![12.5, 2048., 42., 31.], system: Box::default(), processes: None, connections: None }, true, cx);
+                    app
+                }))
+            });
+            for (language, cpu, disk, rate) in
+                [("en", "System time", "Memory · Read", "2.0 KB/s"), ("de", "Systemzeit", "Memory · Gelesen", "2,0 KB/s"), ("en", "System time", "Memory · Read", "2.0 KB/s")]
+            {
+                window.with(move |cx| {
+                    olo_kit::words::set(language);
+                    cx.refresh();
+                });
+                let text = lint::drawn(&window, olo_kit::review::drawn_text);
+                let ssd = if language == "de" { "SSD-Temperatur" } else { "SSD temperature" };
+                for word in [cpu, disk, rate, "Memory", ssd] {
+                    assert!(text.iter().any(|line| line.label == word), "missing {word} in {language}");
+                }
+                let entries = lint::drawn(&window, |cx| cx.update_main_view(|page: &mut Page<Activity>, cx| view_menu(page.0.read(cx), 0).entries("olo.activity").entries).unwrap());
+                for (key, name) in [("cpu-system", cpu), ("disk:Memory:read", disk), ("hwmon:test:hwmon0:temp1", "Memory"), ("hwmon:nvme:hwmon1:temp1", ssd)] {
+                    let command = format!("toggle:0:{key}");
+                    let entry = entries.iter().find(|item| item.command == command).unwrap();
+                    assert!(entry.checked);
+                    assert_eq!(entry.label, name);
+                }
+            }
+            window.close();
+        });
+    }
+
     fn process(id: Id, name: &str, cpu: f64) -> crate::sample::Proc {
         crate::sample::Proc {
             pid: id.pid,
