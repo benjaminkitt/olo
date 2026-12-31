@@ -26,14 +26,20 @@ release candidate's layouts before publication.
 
 ## Working on now
 
-- **Tracker rename on rclone drives (#350).** On Fedora 44,
-  rclone 1.76.1 refused to protect a free name. The test build
-  explains the risk of replacing another file. The private
-  rclone test preserved the existing file and dangling link.
-  Clicking away from a rejected name now dismisses the field.
-  Two warnings in a row can still submit an unfinished third
-  name on the desktop or in a folder. Check both orders before
-  landing the Tracker change.
+- **Unfinished renames on Rex hosts.** A name collision throws away
+  the attempted name and shows an English explanation in a German
+  window. A delayed warning sent a half-typed name without Return.
+  Restore an edit only when the same file, host and selection are
+  still current. A lost reply doesn’t establish whether the move ran.
+- **Edit Name can change a filename without typing.** Return or a
+  click elsewhere removed leading or trailing spaces. F2 on a name
+  containing a line break hit the single-line drawing assertion in
+  a debug build. Both failures affected folders and the desktop.
+- **Tracker Undo can act on a replacement.** In local and Rex folders,
+  Undo Rename moved another file that had taken the new name. On a
+  local drive, Undo Duplicate and Redo Move to Trash put replacement
+  files in the Trash. Keep edited originals, occupied destinations
+  and genuine replacements separate, including in a partial job.
 
 - **Draft for the next release notes.** If you use Olo’s BBRv3
   module, open Olo Doctor and choose “Update It” under “Update the
@@ -21872,7 +21878,6 @@ spaces when another filter changes. Four tests, each failing on main
       without quota bars or daily usage, and leave room for the name
       in a narrow tile. Offer Sign In only if that action helps.
 - ~~**Rex: Cmd+click on OSC 8 / plain `file://` links in remote panes opens local Viewer ("can't be found") instead of resolving on the remote host (Ben, 2026-11-29)**~~ — **Done (2026-11-29)**: RFC 8089 `file://` & `file:/` parsing in Rex (`apps/rex/src/{links,hub,ui,files_sock}.rs`), `olo-kit-base` (`RexPath::new` preserving exact trailing spaces/newlines), and `olo-xdg` (`parse_local_file_url` with `gethostname()` parity, `InvalidInput` before MIME/handler lookup, FIFO-safe `mime::for_path`, `Handler::Entry` non-UTF-8 Olo guard, word-level `%F`/`%U` expansion, relative `%u` resolution). Non-critical follow-ups from Round 2 (`astra-4b6d7b0f65`):
-  - Recognize minimal single-slash `file:/` scheme in `crates/kit/src/links.rs:142` and `crates/preview/src/kit/rich.rs:584` (#12; deferred while Wave 1A owns `crates/kit`).
 
 - **Tracker remote Quick Look, inline address bar & Column View Up non-critical / pre-existing follow-ups (Round 2 reviews `astra-66fdde3372`, `agy-shots-r2`, `opus-shots-r2`, 2026-11-28, and `tracker-r2-followups` R2 `astra-e6418af15b`, `agyrev-7cc2aa2cb4`, 2026-11-29; reviewers' words):**
   - ~~*Bounded single-slot inline address resolver + pending indicator (`apps/tracker/src/folder.rs:647`, Astra R2 #4)*~~ — **Done (2026-11-29)**.
@@ -31801,6 +31806,34 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Renaming on a mounted drive (#350, `b95aecbc7`, `bceae787f`).**~~
+  Tracker explains why it stopped when the drive can’t prevent an
+  overwrite. It leaves the name selected for correction. Return
+  tries again. Clicking away from the refused name keeps the file
+  as it was. A local rclone 1.76.1 mount in an offline Fedora 44
+  guest refused even a free name. The original file, an occupied
+  name and a dangling link stayed intact. A normal local rename
+  and Undo both worked. The test used no cloud account.
+- ~~**Two warnings during Edit Name (`84383afe4`, `bceae787f`).**~~
+  Slow local drives no longer hold up Tracker. A warning gives the
+  keyboard back to the desktop unless you chose another window or
+  workspace. In both completion orders, two warnings left a third
+  name editable in a folder and on the desktop. Only the later
+  deliberate switch submitted it. All 19 private cases and 120
+  layout checks passed, including German name collisions.
+- ~~**Local document links (`2b1c356dc`).**~~ Viewer and Quick Look
+  open explicit `file:/` and `file:///` links at the same absolute
+  path, including spaces written as `%20`. Relative paths still
+  start beside the document. The Kit continues to leave file
+  addresses in ordinary prose as plain text.
+- ~~**Preview descriptions (`8b308e70b`, `2b1c356dc`).**~~ Quick
+  Look gives document counts, page numbers, album covers and audio
+  rates in the window’s language. An MPEG-4 recording says “audio”
+  once. The German notice that only the beginning of a long file is
+  shown now fits when the preview opens. A later resize stays put.
+  All 114 captions matched. Across 180 workbook views, the layout
+  review used the actual sheet strip and the tabs stayed in place.
 
 - ~~**New Folder and Select (`b95aecbc7`).**~~ The editor in
   Save As and Armada’s folder picker lines up with its row at 150%.
