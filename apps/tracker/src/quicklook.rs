@@ -40,6 +40,8 @@ use crate::{
 
 /// The bar along the bottom: what the item is, pop out, and Open.
 pub const FOOTER: f32 = m::CONTROL_HEIGHT + 2.0 * m::TIGHT + 2.0;
+const FOOTER_ICON: f32 = 16.0;
+const ICON_BUTTON: f32 = m::CONTROL_HEIGHT + 4.0;
 
 /// Quick Look's window title: `"name — host"` for remote `rex://` items (matching
 /// Tracker's folder window tab) and `"name"` for local items.
@@ -682,14 +684,38 @@ impl QuickLook {
         self.pending.is_some()
     }
 
+    fn open_button(&self) -> Button {
+        let label = match &self.opener {
+            Some(app) => olo_kit::tr!("Open with {}", app),
+            None => olo_kit::words::tr("Open").into(),
+        };
+        let width = style::text_width(label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
+        Button::new(label).min_width((f32::from(width) + 28.0).max(m::BUTTON_MIN_WIDTH))
+    }
+
+    fn can_pop_out(&self) -> bool {
+        !self.entry.is_dir && !self.entry.broken && self.opener.as_deref() != Some("Viewer")
+    }
+
     /// The window size that suits what is shown, within the screen and
     /// the room a window that fits what it shows has (`screen_room`: past
     /// it, the Frame would scroll it, its picture laid out to nothing).
     pub fn ideal_size(&self, screen: Option<(u32, u32)>, cx: &WindowCx) -> (u32, u32) {
         let p = self.preview.read(cx);
         let (w, h) = p.ideal_size(screen, FOOTER, Some(olo_kit::screen_room()));
-        // Room for the note beside the rotate buttons.
-        let min = if self.picture.is_some() && p.is_image() { 460 } else { 0 };
+        let min = if self.picture.is_some() && p.is_image() {
+            460
+        } else if p.plain_text_size().is_some() {
+            // Short lines can leave too little room to say that only the start is shown.
+            // Reserve the Viewer button while the opener lookup is still pending.
+            let note = style::text_width(p.note(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
+            let viewer = if self.can_pop_out() { ICON_BUTTON + m::SPACING } else { 0.0 };
+            let footer = 3.0 * m::SPACING + FOOTER_ICON + m::MARK_GAP + f32::from(note) + viewer + self.open_button().natural_width();
+            let room = olo_kit::screen_room_across();
+            footer.ceil().min(screen.map_or(room, |(width, _)| room.min(width as f32 * 0.8))) as u32
+        } else {
+            0
+        };
         (w.max(min.min(screen.map_or(u32::MAX, |s| s.0))), h)
     }
 
@@ -952,16 +978,11 @@ impl View for QuickLook {
             cx.set_keep_awake(playing);
         }
         let p = theme::palette();
-        let label = match &self.opener {
-            Some(app) => olo_kit::tr!("Open with {}", app),
-            None => olo_kit::words::tr("Open").into(),
-        };
         // Pop out (to the Viewer) is a square button showing a window with
         // an arrow; rotate left and right are for pictures that can be
         // saved.
-        let pw = m::CONTROL_HEIGHT + 4.0;
         // (Not for a broken link or while opener resolution is still in flight.)
-        let pop = !self.entry.is_dir && !self.entry.broken && !self.opener_pending && self.opener.as_deref() != Some("Viewer");
+        let pop = !self.opener_pending && self.can_pop_out();
         let rotate = self.shown && self.picture.is_some() && self.preview.read(cx).is_image();
         let note = match &self.failed {
             Some(why) => why.clone(),
@@ -979,7 +1000,7 @@ impl View for QuickLook {
         let info = canvas(move |g, b| {
             let p = theme::palette();
             // Level with the note's capitals, on the device grid.
-            let r = style::snap_centred(g, point(b.left() + px(8.0), b.center().y), 16.0, 16.0);
+            let r = style::snap_centred(g, point(b.left() + px(FOOTER_ICON / 2.0), b.center().y), FOOTER_ICON, FOOTER_ICON);
             icons::paint(g, r, &icon);
             let x = r.right() + px(m::MARK_GAP);
             let note_ink = style::c(olo_theme::readable(mix(p.panel_text, p.panel_background, 0.38), p.panel_background, 4.8));
@@ -1024,7 +1045,7 @@ impl View for QuickLook {
                 rot = rot.child(olo_kit::tip::on(
                     div()
                         .relative()
-                        .child(Button::new("").min_width(pw).on_click(cx.listener(move |q: &mut QuickLook, _: &ClickEvent, cx| q.rotate(right, cx))))
+                        .child(Button::new("").min_width(ICON_BUTTON).on_click(cx.listener(move |q: &mut QuickLook, _: &ClickEvent, cx| q.rotate(right, cx))))
                         .child(canvas(move |g, b| rotate_glyph(g, b, right, &theme::palette())).absolute().inset_0()),
                     if right { "rotate-right" } else { "rotate-left" },
                     tip,
@@ -1036,7 +1057,7 @@ impl View for QuickLook {
             buttons = buttons.child(olo_kit::tip::on(
                 div()
                     .relative()
-                    .child(Button::new("").min_width(pw).on_click(cx.listener(|q: &mut QuickLook, _: &ClickEvent, cx| {
+                    .child(Button::new("").min_width(ICON_BUTTON).on_click(cx.listener(|q: &mut QuickLook, _: &ClickEvent, cx| {
                         // (As it is now, on a worker: a link to nothing since
                         // it was listed said so, not handed to Viewer.)
                         fs::open_in_viewer_checked(&q.entry);
@@ -1047,7 +1068,6 @@ impl View for QuickLook {
                 "Open in Viewer",
             ));
         }
-        let label_w = style::text_width(label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
         // Its secondary button: Open With ▸ the kind's apps.
         let open_button = div()
             .on_mouse_down(
@@ -1064,7 +1084,7 @@ impl View for QuickLook {
                     });
                 }),
             )
-            .child(Button::new(label).min_width((f32::from(label_w) + 28.0).max(80.0)).on_click(cx.listener(|q: &mut QuickLook, _: &ClickEvent, cx| q.open(cx))));
+            .child(self.open_button().on_click(cx.listener(|q: &mut QuickLook, _: &ClickEvent, cx| q.open(cx))));
         buttons = buttons.child(open_button);
         let edge = canvas(move |g, b| {
             style::fill_rect(g, b, style::c(p.panel_background));
@@ -1868,7 +1888,17 @@ mod tests {
             done.send(()).unwrap();
             lint::until_drawn(&window, "the opener and the saved picture", |q, _| !q.opener_pending && !q.busy());
             let ready = lint::nodes(&window);
+            drop(app);
+            let document = dir.path().join("Save.md");
+            let contents = "# Projekt\n";
+            std::fs::write(&document, contents).unwrap();
+            let next = entry(document.to_str().unwrap(), "Save.md", false, contents.len() as u64);
+            window.update(move |q, cx| q.retarget(1, next, 3, cx));
+            lint::until_drawn(&window, "the formatted document", |q, cx| q.shown && matches!(q.preview.read(cx).body(), Some(olo_preview::Body::Rich { .. })));
+            let (name, document) = lint::drawn(&window, |cx| (cx.window_title().to_string(), olo_kit::agent::tree(cx).nodes));
             window.close();
+            assert_eq!(name, "Save.md");
+            assert!(document.iter().any(|n| n.role == "Label" && n.name.as_deref() == Some("Markdown-Dokument")), "{document:?}");
             assert_eq!(title, "Open.png");
             assert_eq!(image::image_dimensions(path).unwrap(), (2, 3));
             assert!(ready.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Mit Save öffnen")));
@@ -1880,6 +1910,37 @@ mod tests {
                     assert!(names.contains(&expected), "missing {role} {expected:?} in {names:?}");
                 }
             }
+        });
+    }
+
+    #[test]
+    fn quick_look_keeps_the_text_limit_visible_when_the_opener_replies() {
+        crate::test_language::in_language("de", || {
+            use olo_kit::lint;
+            let _lint = lint::Lint::new();
+            let dir = tempfile::tempdir().unwrap();
+            let folder = entry(dir.path().to_str().unwrap(), "Notes", true, 0);
+            let path = dir.path().join("Lines.txt");
+            std::fs::write(&path, "\n".repeat(100_001)).unwrap();
+            let text = entry(path.to_str().unwrap(), "Lines.txt", false, 100_001);
+            let (app, lookup) = std::sync::mpsc::channel();
+            let window = olo_kit::open_window(window_options("Quick Look".into()), move |cx| {
+                let mut q = QuickLook::new(1, folder, 1, cx);
+                q.opener_worker = LookupWorker::opener(cx.messenger(), move |_| lookup.recv_timeout(HANG_GUARD).ok());
+                q.retarget(1, text, 2, cx);
+                q
+            });
+            lint::until_drawn(&window, "the text before the opener replies", |q, cx| q.shown && q.opener_pending && q.preview.read(cx).plain_text_size().is_some());
+            lint::settle(&window);
+            let opening = lint::drawn(&window, |cx| cx.viewport_size());
+            drop(app);
+            lint::until_drawn(&window, "the Viewer button", |q, _| !q.opener_pending);
+            lint::settle(&window);
+            let (size, nodes, cuts) = lint::drawn(&window, |cx| (cx.viewport_size(), olo_kit::agent::tree(cx).nodes, cx.cut_texts()));
+            window.close();
+            assert_eq!(size, opening);
+            let note = nodes.iter().filter(|n| n.role == "Label").filter_map(|n| n.name.as_deref()).find(|s| s.ends_with("(Anfang angezeigt)")).unwrap();
+            assert!(!cuts.iter().any(|(_, text)| text.as_str() == note), "{note}");
         });
     }
 

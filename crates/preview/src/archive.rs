@@ -10,8 +10,8 @@ use std::{
     },
 };
 
-use super::load::{Body, Update, open_regular_file};
-use olo_kit_base::files as fs;
+use super::load::{Body, Update, counted, open_regular_file};
+use olo_kit_base::{files as fs, tr, words};
 
 /// List at most this many items (the count still covers everything).
 const MAX_ITEMS: usize = 5000;
@@ -55,19 +55,40 @@ pub fn folder(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Body, String> {
 /// The footer counts every visible item, including those past the
 /// preview limit, in a local folder or on a host.
 pub fn folder_note(total: usize) -> String {
-    let count = olo_kit_base::words::grouped_count(total as u64, "1 item", "{n} items");
-    format!("{}, {count}", fs::Kind::Folder.display_name())
+    let count = words::grouped_count(total as u64, "1 item", "{n} items");
+    counted(fs::Kind::Folder.display_name(), &count)
 }
 
 fn sort(items: &mut [Item]) {
     items.sort_by_cached_key(|a| (!a.is_dir, a.name.to_lowercase()));
 }
 
+fn archive_name(kind: olo_archive::Kind) -> String {
+    use olo_archive::{Codec, Kind};
+    let (name, compression) = match kind {
+        Kind::Zip => return tr!("{} archive", "Zip"),
+        Kind::SevenZip => return tr!("{} archive", "7-Zip"),
+        Kind::Rar => return tr!("{} archive", "RAR"),
+        Kind::Iso => return tr!("Disc image").to_owned(),
+        Kind::Tar(codec) => (tr!("{} archive", "Tar"), codec),
+        Kind::Cpio(codec) => (tr!("{} archive", "cpio"), codec),
+        Kind::Single(codec) => (tr!("Compressed file").to_owned(), codec),
+    };
+    let codec = match compression {
+        Codec::None => return name,
+        Codec::Gzip => "gzip",
+        Codec::Bzip2 => "bzip2",
+        Codec::Xz => "xz",
+        Codec::Zstd => "zstd",
+    };
+    tr!("{} ({})", name, codec)
+}
+
 /// What's in an archive (`olo_archive`: zip, tar in its compressions,
 /// 7-Zip, RAR, disc images, cpio), or what a single compressed file holds.
 pub fn archive(path: &Path, name: &str, cancel: &Arc<AtomicBool>) -> Result<Update, String> {
     let _ = name;
-    let unsupported = || Ok(Update::Body(Body::Card { note: "Archive (this kind can't be looked inside)".into() }));
+    let unsupported = || Ok(Update::Body(Body::Card { note: tr!("Archive (no preview for this format)").into() }));
     let Ok((file, _)) = open_regular_file(path) else { return unsupported() };
     let Some(kind) = olo_archive::kind_of_file(&file, path) else {
         return unsupported();
@@ -76,7 +97,7 @@ pub fn archive(path: &Path, name: &str, cancel: &Arc<AtomicBool>) -> Result<Upda
         // One file: say what it unpacks to, and how big (counting as we go).
         // One that can't be unpacked to its end (cut short, damaged) can't
         // be read: its size so far isn't what it unpacks to.
-        let unreadable = |e: std::io::Error| format!("This archive can't be read ({e}).");
+        let unreadable = |e: std::io::Error| tr!("This archive can’t be read ({}).", e);
         let mut r = codec.reader(file).map_err(unreadable)?;
         let mut size = 0u64;
         let mut buf = vec![0u8; 1 << 16];
@@ -100,10 +121,10 @@ pub fn archive(path: &Path, name: &str, cancel: &Arc<AtomicBool>) -> Result<Upda
                 })
                 .filter(|i| !i.name.is_empty() && i.name != ".")
                 .collect(),
-            Err(olo_archive::Error::Password(_)) => return Ok(Update::Body(Body::Card { note: format!("{}, protected by a password", kind.name()) })),
+            Err(olo_archive::Error::Password(_)) => return Ok(Update::Body(Body::Card { note: tr!("{}, protected by a password", archive_name(kind)) })),
             Err(olo_archive::Error::Cancelled) => Vec::new(),
             Err(olo_archive::Error::Unsupported(_)) if kind == olo_archive::Kind::Rar => return unsupported(),
-            Err(e) => return Err(format!("This archive can't be read ({e}).")),
+            Err(e) => return Err(tr!("This archive can’t be read ({}).", e)),
         }
     };
     // (Every entry's size, also of those past the rows shown, added so
@@ -112,7 +133,8 @@ pub fn archive(path: &Path, name: &str, cancel: &Arc<AtomicBool>) -> Result<Upda
     let unpacked = items.iter().fold(0u64, |sum, i| sum.saturating_add(i.size));
     sort(&mut items);
     items.truncate(MAX_ITEMS);
-    let note = format!("{}, {total} item{}, {} unpacked", kind.name(), if total == 1 { "" } else { "s" }, fs::format_size(unpacked));
+    let count = words::grouped_count(total as u64, "1 item", "{n} items");
+    let note = counted(&counted(&archive_name(kind), &count), &tr!("{} unpacked", fs::format_size(unpacked)));
     Ok(Update::Body(Body::Listing { items, note }))
 }
 
@@ -231,7 +253,7 @@ pub(super) mod tests {
         let Ok(Update::Body(Body::Listing { items, note })) = archive(&path, "many.tar", &Arc::new(AtomicBool::new(false))) else { panic!("the archive wasn't listed") };
         assert_eq!(items.len(), MAX_ITEMS);
         assert!(items.iter().all(|i| i.name != "zzz-big"));
-        let all = format!("{} items, {} unpacked", MAX_ITEMS + 1, fs::format_size(MAX_ITEMS as u64 + (1 << 20)));
+        let all = format!("{} items, {} unpacked", olo_kit_base::numbers::english_integer(MAX_ITEMS as u64 + 1), fs::format_size(MAX_ITEMS as u64 + (1 << 20)));
         assert!(note.ends_with(&all), "{note}");
     }
 
@@ -253,7 +275,7 @@ pub(super) mod tests {
         assert_eq!(items.iter().map(|i| i.size).collect::<Vec<_>>(), [text.len() as u64]);
         std::fs::write(&path, &whole[..whole.len() - 16]).unwrap();
         match archive(&path, "notes.txt.gz", &cancel) {
-            Err(why) => assert!(why.starts_with("This archive can't be read ("), "{why}"),
+            Err(why) => assert!(why.starts_with("This archive can’t be read ("), "{why}"),
             Ok(Update::Body(Body::Listing { items, note })) => panic!("cut short, it was listed: {note}, {:?}", items.iter().map(|i| i.size).collect::<Vec<_>>()),
             Ok(_) => panic!("cut short, it was shown"),
         }

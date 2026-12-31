@@ -6,6 +6,12 @@
 //! them: the decoding here; `kit` (feature `kit`) draws it with
 //! olo-kit.
 
+#[cfg(all(test, not(feature = "kit")))]
+extern crate olo_kit_base as olo_kit;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
 pub mod archive;
 pub mod audio;
 pub mod bitmap;
