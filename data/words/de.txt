@@ -6084,6 +6084,9 @@ Disk Usage
 Disk:
 Laufwerk:
 
+DiskBackup needs this key to read the backups.
+DiskBackup braucht diesen Schlüssel, um die Sicherungen zu lesen.
+
 DiskBackup
 DiskBackup
 
@@ -6158,6 +6161,9 @@ Laufwerke
 
 Disks plugged in
 Angeschlossene Laufwerke
+
+Dismiss Item
+Eintrag verwerfen
 
 Dismiss {n} Items
 one: 1 Eintrag verwerfen
@@ -6520,6 +6526,12 @@ Jeder Befehl wirkt auf jeden ausgewählten Job, auf den er wirken kann. Wählen 
 
 Each command acts on every screen selected that it can. Choose one alone to watch it.
 Jeder Befehl wirkt auf jeden ausgewählten Bildschirm, für den er möglich ist. Wählen Sie einen allein aus, um ihn anzusehen.
+
+Each core
+Jeder Kern
+
+Each core now
+Aktuelle Auslastung je Kern
 
 Each core ({})
 Jeder Kern ({})
@@ -17608,6 +17620,9 @@ Verbleibendes Kontingent
 Quota unavailable
 Kontingent nicht verfügbar
 
+Quotas
+Kontingente
+
 Quotas:
 Kontingente:
 
@@ -18360,6 +18375,12 @@ Durch eine neuere ersetzt
 
 Replace…
 Ersetzen …
+
+{} wrote:
+{} schrieb:
+
+On {}, {} wrote:
+Am {0} schrieb {1}:
 
 Reply
 Antworten
@@ -25041,6 +25062,13 @@ Aktualisieren Sie Olo auf „{}“, um einen Bildschirm von hier aus zu stoppen.
 Update Olo on “{}” to take control.
 Aktualisieren Sie Olo auf „{}“, um die Steuerung zu übernehmen.
 
+Update Only {}…
+Nur {} aktualisieren …
+
+Update Only {n} Packages…
+one: Nur {n} Paket aktualisieren …
+other: Nur {n} Pakete aktualisieren …
+
 Update Only This…
 Nur dies aktualisieren …
 
@@ -26683,6 +26711,9 @@ Ihre Agenten und Repositorys:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 Ihre Backups werden verschlüsselt, bevor sie diesen Computer verlassen, mit einem Schlüssel, den nur dieser Computer hat. Bewahren Sie ihn auch in Passwords auf, sonst können sie nirgendwo anders gelesen werden.
 
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+Die Sicherungen werden vor der Übertragung von diesem Computer verschlüsselt. Speichern Sie den Schlüssel noch in Passwords, damit Sie die Sicherungen auf jedem Computer wiederherstellen können.
+
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 Ihre Backups werden verschlüsselt, bevor sie diesen Computer verlassen. Ihr Schlüssel liegt in Passwords („DiskBackup Key“): Damit lassen sie sich auf jedem Computer wiederherstellen.
 
@@ -26877,6 +26908,9 @@ Auf 50 % zoomen
 
 Zoom vertically
 Vertikal zoomen
+
+Zoomed
+Gezoomt
 
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
@@ -28381,6 +28415,12 @@ die letzten 24 Stunden
 the last backup didn’t finish ({})
 die letzte Sicherung wurde nicht abgeschlossen ({})
 
+Over {}
+Über {}
+
+{} · over {}
+{} · über {}
+
 the last {n} hours
 one: die letzte Stunde
 other: die letzten {n} Stunden
@@ -29182,6 +29222,10 @@ other: {n} Pins warten auf Sie
 {n} pins wait for your answer
 one: {n} Pin wartet auf Ihre Antwort
 other: {n} Pins warten auf Ihre Antwort
+
+{n} ports
+one: {n} Port
+other: {n} Ports
 
 {n} ports forwarded here.
 one: {n} Port hierher weitergeleitet.
@@ -47079,6 +47123,9 @@ Agent ist fertig
 Agent working
 Agent arbeitet
 
+Can’t load panes
+Bereiche können nicht geladen werden
+
 Choose a floating layer.
 Wählen Sie eine schwebende Ebene aus.
 
@@ -47135,6 +47182,9 @@ Die Programme der Sitzung konnten nicht geprüft werden. {}
 
 Couldn’t close the session.
 Die Sitzung konnte nicht geschlossen werden.
+
+Couldn’t copy a reference.
+Die Referenz konnte nicht kopiert werden.
 
 Couldn’t copy the dragged files.
 Die gezogenen Dateien konnten nicht kopiert werden.
@@ -47204,6 +47254,9 @@ In {} einfügen.
 
 Keep Session
 Sitzung behalten
+
+Loading panes…
+Bereiche werden geladen …
 
 Looking for names…
 Namen werden gesucht…
@@ -48455,3 +48508,15 @@ Dieser Tresor ist nicht mehr verfügbar. Prüfen Sie die Tresorliste und versuch
 
 Passwords couldn’t sync these changes because two items have the same ID.
 Passwords konnte diese Änderungen nicht synchronisieren, weil zwei Objekte dieselbe ID haben.
+
+No SSH key available
+Kein SSH-Schlüssel verfügbar
+
+Start or unlock your SSH agent and check that it has a key for {}.
+Starten oder entsperren Sie Ihren SSH-Agenten und prüfen Sie, ob er einen Schlüssel für {} hat.
+
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+{} kann sudo nicht ohne Passwort verwenden. Vor der ersten Änderung meldet sich Rex mit einem SSH-Schlüssel als {} an.
+
+Lets apps ask Olo Passwords for logins and SSH keys.
+Apps können bei Olo Passwords Anmeldedaten und SSH-Schlüssel anfordern.

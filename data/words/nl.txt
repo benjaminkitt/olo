@@ -6084,6 +6084,9 @@ Disk Usage
 Disk:
 Schijf:
 
+DiskBackup needs this key to read the backups.
+DiskBackup heeft deze sleutel nodig om de back-ups te lezen.
+
 DiskBackup
 DiskBackup
 
@@ -6158,6 +6161,9 @@ Schijven
 
 Disks plugged in
 Aangesloten schijven
+
+Dismiss Item
+Item afhandelen
 
 Dismiss {n} Items
 one: 1 item afhandelen
@@ -6520,6 +6526,12 @@ Elke opdracht werkt op elke geselecteerde job waarop hij kan werken. Kies er é�
 
 Each command acts on every screen selected that it can. Choose one alone to watch it.
 Elke opdracht werkt op elk geselecteerd scherm waarop ze van toepassing is. Kies er één om ernaar te kijken.
+
+Each core
+Elke kern
+
+Each core now
+Huidig gebruik per kern
 
 Each core ({})
 Elke kern ({})
@@ -17608,6 +17620,9 @@ Resterend quotum
 Quota unavailable
 Quotum niet beschikbaar
 
+Quotas
+Quota
+
 Quotas:
 Quota:
 
@@ -18360,6 +18375,12 @@ Vervangen door een nieuwere
 
 Replace…
 Vervangen…
+
+{} wrote:
+{} schreef:
+
+On {}, {} wrote:
+Op {0} schreef {1}:
 
 Reply
 Antwoorden
@@ -25041,6 +25062,13 @@ Werk Olo bij op ‘{}’ om een scherm van hieruit te stoppen.
 Update Olo on “{}” to take control.
 Werk Olo bij op ‘{}’ om de besturing over te nemen.
 
+Update Only {}…
+Alleen {} bijwerken…
+
+Update Only {n} Packages…
+one: Alleen {n} pakket bijwerken…
+other: Alleen {n} pakketten bijwerken…
+
 Update Only This…
 Alleen dit bijwerken…
 
@@ -26683,6 +26711,9 @@ Uw agents en repository’s:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 Uw back-ups worden vóór verzending versleuteld met een sleutel die alleen op deze computer staat. Bewaar de sleutel ook in Passwords om de back-ups elders te kunnen lezen.
 
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+De back-ups worden versleuteld voordat ze deze computer verlaten. De sleutel staat nog niet in Passwords. Bewaar de sleutel daar om de back-ups op elke computer te kunnen herstellen.
+
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 Uw back-ups worden versleuteld voordat ze deze computer verlaten. De sleutel staat in Passwords als ‘DiskBackup Key’. Daarmee kunt u uw back-ups op elke computer herstellen.
 
@@ -26877,6 +26908,9 @@ Zoomen naar 50%
 
 Zoom vertically
 Verticaal zoomen
+
+Zoomed
+Ingezoomd
 
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
@@ -28381,6 +28415,12 @@ de afgelopen 24 uur
 the last backup didn’t finish ({})
 de laatste back-up is niet voltooid ({})
 
+Over {}
+Over {}
+
+{} · over {}
+{} · over {}
+
 the last {n} hours
 one: de afgelopen {n} uur
 other: de afgelopen {n} uur
@@ -29182,6 +29222,10 @@ other: {n} pins wachten op u
 {n} pins wait for your answer
 one: {n} pin wacht op uw antwoord
 other: {n} pins wachten op uw antwoord
+
+{n} ports
+one: {n} poort
+other: {n} poorten
 
 {n} ports forwarded here.
 one: {n} poort hierheen doorgestuurd.
@@ -47079,6 +47123,9 @@ Agent is klaar
 Agent working
 Agent is bezig
 
+Can’t load panes
+Kan panelen niet laden
+
 Choose a floating layer.
 Kies een zwevende laag.
 
@@ -47135,6 +47182,9 @@ De programma’s van de sessie konden niet worden gecontroleerd. {}
 
 Couldn’t close the session.
 De sessie kon niet worden gesloten.
+
+Couldn’t copy a reference.
+De verwijzing kon niet worden gekopieerd.
 
 Couldn’t copy the dragged files.
 De versleepte bestanden konden niet worden gekopieerd.
@@ -47204,6 +47254,9 @@ Invoegen in {}.
 
 Keep Session
 Sessie behouden
+
+Loading panes…
+Panelen laden…
 
 Looking for names…
 Namen zoeken…
@@ -48455,3 +48508,15 @@ Deze kluis is niet meer beschikbaar. Controleer de lijst met kluizen en probeer 
 
 Passwords couldn’t sync these changes because two items have the same ID.
 Passwords kon deze wijzigingen niet synchroniseren omdat twee onderdelen dezelfde ID hebben.
+
+No SSH key available
+Geen SSH-sleutel beschikbaar
+
+Start or unlock your SSH agent and check that it has a key for {}.
+Start of ontgrendel je SSH-agent en controleer of deze een sleutel voor {} heeft.
+
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+{} heeft een wachtwoord nodig voor sudo. Voordat Rex iets wijzigt, meldt het zich met een SSH-sleutel aan als {}.
+
+Lets apps ask Olo Passwords for logins and SSH keys.
+Laat apps inloggegevens en SSH-sleutels opvragen bij Olo Passwords.

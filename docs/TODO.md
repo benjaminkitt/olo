@@ -17240,18 +17240,13 @@ spaces when another filter changes. Four tests, each failing on main
      Twice on 2026-12-03 (`b-opus-20 / sa-372dd1` at 22:07:34Z, `b-opus-24 / sa-342725` at 23:38:56Z; event journal `~/.local/state/olo/rex-agents/dc666405b09ae0fe/events.jsonl` seqs 21631 & 21880), a builder ended its turn with `READY ...`, the screen read as done while the transcript's latest visible text was still an earlier `tool_use` progress block, and Olo emitted `done` with that stale `tool_use` text as `last_message` and never emitted the final `end_turn` text once flushed (costing up to 47 min per lane; ShiftUp works around it with `olo agent escalate` meanwhile).
      Root pointers traced by ShiftUp: confirmation task in `crates/rex-link/src/agentd/service.rs:4256,4446`, transcript reader in `crates/rex-link/src/agent.rs:1019` returning `tool_use` text when no final text is yet visible, and `crates/rex-link/src/agents/state.rs:784` letting screen-level rest stand while transcript reports work.
      Requested fix + regression: add a regression with a Claude transcript whose latest text is from a `tool_use` call when the screen first reads as done, then append the turn's final `end_turn` text; the watcher must still receive the final text even if the screen stays done. (Note: `olo-armada-core` is already immune via `extract_last_assistant_message_detail` + `awaiting_final_turn`; `crates/rex-link` was left untouched by the Agent Armada session per the zero-impact-on-Rex rule.)
-  1a0567a. [ ] **WORDS-BACKLOG: the catalogs are behind the word list.**
-     161 words of `data/words/en.txt` (the account move's windows,
-     25cf4a863, 2026-11-25) have no translation in any of the twelve
-     catalogs: that window is English in every language. And about 400
-     literals the apps show aren't in `en.txt` at all (`tools/dev/words
-     gather`: 421 on 2026-12-02, 15 of them that day's). Until the
-     catalogs have every word, `words merge` refuses and each bundle's
-     new words go in by a script of its own (AGENT-NOTES, "Sizes and
-     words while a tree is uncommitted"). To do: `words gather --write`,
-     read what it adds (a command, a file's name and a log line are not
-     words), translate the missing ones for each language (`words
-     missing LANG`), `words merge`, `jato test -p olo-kit-base words`.
+  1a0567a. [x] **WORDS-BACKLOG. The account move is translated.**
+     Of the 161 English keys added by `25cf4a863`, 87 remain in
+     `data/words/en.txt`. All twelve catalogs include them and the
+     Rex host labels noted below. Each catalog passes the checks
+     for missing keys, count forms and placeholders used by
+     `tools/dev/words merge`. Review `tools/dev/words gather --no-lints`
+     by hand. It also finds worker names, fixtures and commands.
   1a0567ab. [x] **AGENT-NEST: a tab an agent makes is under it, without
      the agent saying so** (Ben, 2026-12-02: "often when an agent in rex
      launches a shell or another subagent it seems like sometimes it
@@ -17431,11 +17426,9 @@ spaces when another filter changes. Four tests, each failing on main
          overlong German lines in `data/words/de.txt` were tightened so
          `ui_lint_rex_host` and `ui_lint_rex_windows` both pass with 0
          findings under `OLO_LANGUAGE=de`.
-       - Words: this bundle's nine sentences are in every catalog. The
-         host's page shows more that never were in the word list
-         ("Desktop commands", "Always matches this Olo.", "Updates
-         automatically when you connect." and the like): they were the
-         app's window's, and are WORDS-BACKLOG's.
+       - All twelve catalogs include this bundle's nine sentences
+         and the host labels “Desktop commands”, “Always matches this
+         Olo.” and “Updates automatically when you connect.”
      - **Bundle 3 (done 2026-12-02, `59b3d5261`):** Account, Agent
        Settings, Repositories (+ Add/Edit form), Add Host (+ Setup),
        and Move Account moved into Preferences over manage protocol 3
@@ -17494,10 +17487,9 @@ spaces when another filter changes. Four tests, each failing on main
          the account and its two windows, and a move's plan.
        - *With it:* PREFS-REX-DE (the lint at a long language, and the
          host's page laid out to fit it).
-     - Seen on the way, not this item's: "Ask to run commands on this
-       computer" and its warning on Hosts are not in the word list
-       (WORDS-BACKLOG); the 1.5× review finding on Hosts ("This
-       computer" and "Name:" a pixel apart) stands as recorded.
+     - Hosts now translates “Ask to run commands on this computer”.
+       The 1.5× review finding on Hosts (“This computer” and “Name:”
+       a pixel apart) stands as recorded.
   1a0567ag. [x] **REX-POLL (done 2026-12-02, `eb9153b8b`): what asks
      this host's Rex server something many times a second, at rest.**
      Measured over 60 s from `rex.service`: Olo Rex Client sent 34.8/s
@@ -21305,8 +21297,8 @@ spaces when another filter changes. Four tests, each failing on main
     with `set -e` in bash and brush (84 cases before, 0 failed; zsh is
     not on this host, its branch untried). His file as it was is
     beside it, `00-tmpdir.sh.before-fix`.
-  - (The 161 English words no catalog has, met again by builder-2 on
-    2026-12-08, are WORDS-BACKLOG's, above: one entry, there.)
+  - The missing account move translations reported again on
+    2026-12-08 are covered by WORDS-BACKLOG above.
   - [ ] **Start `oa watch` at the newest events.** Add
     `oa watch TREE --last N` so a caller can see the latest pin
     presses without finding a cursor. Filtering by kind already works.

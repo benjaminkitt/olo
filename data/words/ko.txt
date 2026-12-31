@@ -6031,6 +6031,9 @@ Disk Usage
 Disk:
 디스크:
 
+DiskBackup needs this key to read the backups.
+DiskBackup에서 백업을 읽으려면 이 키가 필요합니다.
+
 DiskBackup
 DiskBackup
 
@@ -6105,6 +6108,9 @@ Disks
 
 Disks plugged in
 연결된 디스크
+
+Dismiss Item
+항목 버리기
 
 Dismiss {n} Items
 other: 항목 {n}개 버리기
@@ -6462,6 +6468,12 @@ Each command acts on every job selected that it can. Choose one alone to see its
 
 Each command acts on every screen selected that it can. Choose one alone to watch it.
 각 명령은 선택한 화면 중 적용할 수 있는 모든 화면에 작동합니다. 화면을 보려면 하나만 선택하세요.
+
+Each core
+코어별
+
+Each core now
+코어별 현재 사용률
 
 Each core ({})
 코어별 ({})
@@ -17479,6 +17491,9 @@ Quota Left
 Quota unavailable
 할당량을 확인할 수 없음
 
+Quotas
+사용 한도
+
 Quotas:
 사용 한도:
 
@@ -18228,6 +18243,12 @@ Replaced by a newer one
 
 Replace…
 바꾸기…
+
+{} wrote:
+{}님이 작성한 내용:
+
+On {}, {} wrote:
+{0}에 {1}님이 작성한 내용:
 
 Reply
 답장
@@ -24877,6 +24898,12 @@ Update Olo on “{}” to stop a screen from here.
 Update Olo on “{}” to take control.
 제어하려면 “{}”의 Olo를 업데이트하세요.
 
+Update Only {}…
+{}만 업데이트…
+
+Update Only {n} Packages…
+other: 패키지 {n}개만 업데이트…
+
 Update Only This…
 이 항목만 업데이트…
 
@@ -26518,6 +26545,9 @@ Your agents and repositories:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 백업은 이 컴퓨터를 떠나기 전에 여기에서만 가진 키로 암호화합니다. 다른 곳에서도 읽으려면 키를 Passwords에도 보관하세요.
 
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+백업은 이 컴퓨터에서 전송하기 전에 암호화됩니다. 키가 아직 Passwords에 저장되지 않았습니다. 어디서나 복원할 수 있도록 키를 저장하세요.
+
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 백업은 전송 전에 이 컴퓨터에서 암호화합니다. 키는 Passwords의 ‘DiskBackup Key’에 보관하며, 이 키로 어느 컴퓨터에서나 복원할 수 있습니다.
 
@@ -26712,6 +26742,9 @@ Zoom to 50%
 
 Zoom vertically
 세로로 확대
+
+Zoomed
+확대됨
 
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
@@ -28198,6 +28231,12 @@ the last 24 hours
 the last backup didn’t finish ({})
 지난 백업 미완료 ({})
 
+Over {}
+{}
+
+{} · over {}
+{} · {}
+
 the last {n} hours
 other: 지난 {n}시간
 
@@ -28887,6 +28926,9 @@ other: 핀 {n}개가 기다리고 있습니다
 
 {n} pins wait for your answer
 other: 핀 {n}개가 답변을 기다립니다
+
+{n} ports
+other: 포트 {n}개
 
 {n} ports forwarded here.
 other: 포트 {n}개가 여기에 포워딩됨.
@@ -46612,6 +46654,9 @@ Agent finished
 Agent working
 에이전트 작업 중
 
+Can’t load panes
+패널을 불러올 수 없음
+
 Choose a floating layer.
 플로팅 레이어를 선택하세요.
 
@@ -46668,6 +46713,9 @@ Couldn’t check the session’s programs. {}
 
 Couldn’t close the session.
 세션을 닫지 못했습니다.
+
+Couldn’t copy a reference.
+참조를 복사하지 못했습니다.
 
 Couldn’t copy the dragged files.
 드래그한 파일을 복사하지 못했습니다.
@@ -46737,6 +46785,9 @@ Insert in {}.
 
 Keep Session
 세션 유지
+
+Loading panes…
+패널 불러오는 중…
 
 Looking for names…
 이름 검색 중…
@@ -47988,3 +48039,15 @@ This vault is no longer available. Check the vault list and try again.
 
 Passwords couldn’t sync these changes because two items have the same ID.
 두 항목의 ID가 같아서 Passwords에서 변경 사항을 동기화할 수 없었습니다.
+
+No SSH key available
+사용 가능한 SSH 키가 없습니다
+
+Start or unlock your SSH agent and check that it has a key for {}.
+SSH 에이전트를 시작하거나 잠금을 해제한 후 {}에 사용할 키가 있는지 확인하세요.
+
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+{} 계정으로 sudo를 사용하려면 암호가 필요합니다. Rex는 변경하기 전에 SSH 키를 사용하여 {} 계정으로 로그인합니다.
+
+Lets apps ask Olo Passwords for logins and SSH keys.
+앱이 Olo Passwords에 로그인 정보와 SSH 키를 요청할 수 있습니다.

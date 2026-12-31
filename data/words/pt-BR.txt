@@ -6084,6 +6084,9 @@ Disk Usage
 Disk:
 Disco:
 
+DiskBackup needs this key to read the backups.
+O DiskBackup precisa desta chave para ler os backups.
+
 DiskBackup
 DiskBackup
 
@@ -6158,6 +6161,9 @@ Discos
 
 Disks plugged in
 Discos conectados
+
+Dismiss Item
+Descartar item
 
 Dismiss {n} Items
 one: Descartar 1 item
@@ -6520,6 +6526,12 @@ Cada comando age em cada job selecionado em que pode agir. Escolha só um para v
 
 Each command acts on every screen selected that it can. Choose one alone to watch it.
 Cada comando age em todas as telas selecionadas a que se aplica. Escolha uma só para acompanhá-la.
+
+Each core
+Cada núcleo
+
+Each core now
+Uso atual por núcleo
 
 Each core ({})
 Cada núcleo ({})
@@ -17608,6 +17620,9 @@ Cota restante
 Quota unavailable
 Cota indisponível
 
+Quotas
+Cotas
+
 Quotas:
 Cotas:
 
@@ -18360,6 +18375,12 @@ Substituída por uma mais recente
 
 Replace…
 Substituir…
+
+{} wrote:
+{} escreveu:
+
+On {}, {} wrote:
+Em {0}, {1} escreveu:
 
 Reply
 Responder
@@ -25041,6 +25062,13 @@ Atualize o Olo em “{}” para parar uma tela daqui.
 Update Olo on “{}” to take control.
 Atualize o Olo em “{}” para assumir o controle.
 
+Update Only {}…
+Atualizar apenas {}…
+
+Update Only {n} Packages…
+one: Atualizar apenas {n} pacote…
+other: Atualizar apenas {n} pacotes…
+
 Update Only This…
 Atualizar só este…
 
@@ -26683,6 +26711,9 @@ Seus agentes e repositórios:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 Os backups são criptografados antes de sair deste computador. A chave existe só aqui. Guarde uma cópia no Passwords para poder ler os backups em outro computador.
 
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+Os backups são criptografados antes de sair deste computador. A chave ainda não foi salva no Passwords. Salve-a lá para restaurar os backups em qualquer computador.
+
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 Seus backups são criptografados antes de sair deste computador. A chave fica no Passwords (“DiskBackup Key”) e permite restaurá-los em qualquer computador.
 
@@ -26877,6 +26908,9 @@ Zoom de 50%
 
 Zoom vertically
 Zoom vertical
+
+Zoomed
+Ampliado
 
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
@@ -28381,6 +28415,12 @@ as últimas 24 horas
 the last backup didn’t finish ({})
 o último backup não terminou ({})
 
+Over {}
+Durante {}
+
+{} · over {}
+{} · durante {}
+
 the last {n} hours
 one: a última {n} hora
 other: as últimas {n} horas
@@ -29182,6 +29222,10 @@ other: {n} pins esperam por você
 {n} pins wait for your answer
 one: {n} pin espera sua resposta
 other: {n} pins esperam sua resposta
+
+{n} ports
+one: {n} porta
+other: {n} portas
 
 {n} ports forwarded here.
 one: {n} porta encaminhada aqui.
@@ -47079,6 +47123,9 @@ O agente terminou
 Agent working
 Agente em atividade
 
+Can’t load panes
+Não é possível carregar os painéis
+
 Choose a floating layer.
 Escolha uma camada flutuante.
 
@@ -47135,6 +47182,9 @@ Não foi possível verificar os programas da sessão. {}
 
 Couldn’t close the session.
 Não foi possível fechar a sessão.
+
+Couldn’t copy a reference.
+Não foi possível copiar a referência.
 
 Couldn’t copy the dragged files.
 Não foi possível copiar os arquivos arrastados.
@@ -47204,6 +47254,9 @@ Inserir em {}.
 
 Keep Session
 Manter sessão
+
+Loading panes…
+Carregando painéis…
 
 Looking for names…
 Procurando nomes…
@@ -48455,3 +48508,15 @@ Este cofre não está mais disponível. Confira a lista de cofres e tente novame
 
 Passwords couldn’t sync these changes because two items have the same ID.
 O Passwords não conseguiu sincronizar estas alterações porque dois itens têm o mesmo ID.
+
+No SSH key available
+Nenhuma chave SSH disponível
+
+Start or unlock your SSH agent and check that it has a key for {}.
+Inicie ou desbloqueie o agente SSH e verifique se ele tem uma chave para {}.
+
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+{} precisa de uma senha para usar sudo. Antes de fazer alterações, o Rex entrará como {} com uma chave SSH.
+
+Lets apps ask Olo Passwords for logins and SSH keys.
+Permite que apps solicitem dados de acesso e chaves SSH ao Olo Passwords.

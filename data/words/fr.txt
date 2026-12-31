@@ -1461,7 +1461,7 @@ All Vaults
 Tous les coffres
 
 All accounts together
-Tous les comptes ensemble
+Tous les comptes réunis
 
 All agents and shells are quiet.
 Tous les agents et shells sont calmes.
@@ -6084,6 +6084,9 @@ Disk Usage
 Disk:
 Disque :
 
+DiskBackup needs this key to read the backups.
+DiskBackup a besoin de cette clé pour lire les sauvegardes.
+
 DiskBackup
 DiskBackup
 
@@ -6158,6 +6161,9 @@ Disques
 
 Disks plugged in
 Disques branchés
+
+Dismiss Item
+Écarter l’élément
 
 Dismiss {n} Items
 one: Écarter {n} élément
@@ -6520,6 +6526,12 @@ Chaque commande agit sur chaque tâche sélectionnée qu’elle peut traiter. Ch
 
 Each command acts on every screen selected that it can. Choose one alone to watch it.
 Chaque commande agit sur chaque écran sélectionné auquel elle s’applique. Choisissez-en un seul pour le regarder.
+
+Each core
+Chaque cœur
+
+Each core now
+Utilisation actuelle par cœur
 
 Each core ({})
 Chaque cœur ({})
@@ -17608,6 +17620,9 @@ Quota restant
 Quota unavailable
 Quota indisponible
 
+Quotas
+Quotas
+
 Quotas:
 Quotas :
 
@@ -18360,6 +18375,12 @@ Remplacée par une plus récente
 
 Replace…
 Remplacer…
+
+{} wrote:
+{} a écrit :
+
+On {}, {} wrote:
+Le {0}, {1} a écrit :
 
 Reply
 Répondre
@@ -25041,6 +25062,13 @@ Mettez à jour Olo sur « {} » pour arrêter un écran d’ici.
 Update Olo on “{}” to take control.
 Mettez à jour Olo sur « {} » pour en prendre le contrôle.
 
+Update Only {}…
+Mettre à jour uniquement {}…
+
+Update Only {n} Packages…
+one: Mettre à jour uniquement {n} paquet…
+other: Mettre à jour uniquement {n} paquets…
+
 Update Only This…
 Mettre à jour seulement ceci…
 
@@ -26683,6 +26711,9 @@ Vos agents et dépôts :
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 Vos sauvegardes sont chiffrées avant de quitter cet ordinateur, avec une clé que lui seul possède. Gardez-la aussi dans Passwords, sinon elles ne pourront être lues nulle part ailleurs.
 
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+Les sauvegardes sont chiffrées avant de quitter cet ordinateur. Leur clé n’est pas encore dans Passwords. Enregistrez-la pour restaurer les sauvegardes sur tout ordinateur.
+
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 Vos sauvegardes sont chiffrées avant de quitter cet ordinateur. Leur clé est gardée dans Passwords (« DiskBackup Key ») : avec elle, elles peuvent être restaurées sur n’importe quel ordinateur.
 
@@ -26877,6 +26908,9 @@ Zoom à 50 %
 
 Zoom vertically
 Zoom vertical
+
+Zoomed
+Agrandi
 
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
@@ -28381,6 +28415,12 @@ les dernières 24 heures
 the last backup didn’t finish ({})
 la dernière sauvegarde n’est pas allée au bout ({})
 
+Over {}
+Sur {}
+
+{} · over {}
+{} · sur {}
+
 the last {n} hours
 one: la dernière heure
 other: les {n} dernières heures
@@ -29182,6 +29222,10 @@ other: {n} épingles vous attendent
 {n} pins wait for your answer
 one: {n} épingle attend votre réponse
 other: {n} épingles attendent votre réponse
+
+{n} ports
+one: {n} port
+other: {n} ports
 
 {n} ports forwarded here.
 one: {n} port redirigé ici.
@@ -47079,6 +47123,9 @@ L’agent a terminé
 Agent working
 L’agent travaille
 
+Can’t load panes
+Impossible de charger les volets
+
 Choose a floating layer.
 Choisissez un calque flottant.
 
@@ -47135,6 +47182,9 @@ Impossible de vérifier les programmes de la session. {}
 
 Couldn’t close the session.
 Impossible de fermer la session.
+
+Couldn’t copy a reference.
+Impossible de copier la référence.
 
 Couldn’t copy the dragged files.
 Impossible de copier les fichiers glissés.
@@ -47204,6 +47254,9 @@ Insérer dans {}.
 
 Keep Session
 Garder la session
+
+Loading panes…
+Chargement des volets…
 
 Looking for names…
 Recherche de noms…
@@ -48455,3 +48508,15 @@ Ce coffre n’est plus disponible. Vérifiez la liste des coffres et réessayez.
 
 Passwords couldn’t sync these changes because two items have the same ID.
 Passwords n’a pas pu synchroniser ces modifications, car deux éléments ont le même identifiant.
+
+No SSH key available
+Aucune clé SSH disponible
+
+Start or unlock your SSH agent and check that it has a key for {}.
+Démarrez ou déverrouillez votre agent SSH et vérifiez qu’il dispose d’une clé pour {}.
+
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+{} a besoin d’un mot de passe pour utiliser sudo. Avant toute modification, Rex se connectera en tant que {} avec une clé SSH.
+
+Lets apps ask Olo Passwords for logins and SSH keys.
+Permet aux apps de demander des identifiants et des clés SSH à Olo Passwords.
