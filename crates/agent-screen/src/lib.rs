@@ -1172,7 +1172,7 @@ pub fn classify(agent: Agent, screen: &str) -> State {
         // sent the draft. A code review, 2026-11-27.)
         let rows = foreground_rows(agent, screen);
         let chooser = rows.iter().rev().filter(|l| !l.trim().is_empty()).take(8).any(|l| agy_chooser_foot(l));
-        if chooser || parse_folder_trust_rows(&rows).is_some() || parse_tool_approval_rows(agent, &rows).is_some() || approval_fragment_in(agent, &rows) {
+        if chooser || folder_trust_choices(&rows, true).is_some() || parse_tool_approval_rows(agent, &rows).is_some() || approval_fragment_in(agent, &rows) {
             return State::Blocked;
         }
         // Its work is read round its input field alone (`agy_input_box`):
@@ -1207,7 +1207,7 @@ pub fn classify(agent: Agent, screen: &str) -> State {
         let start = chooser_rows.len().saturating_sub(n);
         chooser_rows[start..].join("\n").to_ascii_lowercase()
     };
-    if parse_folder_trust(screen).is_some() || parse_approval(agent, screen).is_some() {
+    if folder_trust_choices(&lines, true).is_some() || parse_approval(agent, screen).is_some() {
         return State::Blocked;
     }
     // (Codex's menu over a slow response: a chooser, whatever is at work under it.)
@@ -2374,7 +2374,11 @@ pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
         return None;
     }
     let lines = foreground_rows(agent, screen);
-    if let Some((trust, menu)) = folder_trust_choices(&lines, true) {
+    if let Some(reading) = folder_trust_choices(&lines, true) {
+        let (trust, menu) = match reading {
+            TrustReading::ExtraMark(at) => return Some(Countdown::DrawingChoice(at)),
+            TrustReading::Prompt(trust, menu) => (trust, menu),
+        };
         if menu.drawing {
             return Some(Countdown::DrawingChoice(trust.selected_index));
         }
@@ -2385,7 +2389,7 @@ pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
         }
         return Some(Countdown::Ready(ask));
     }
-    let asked = parse_tool_approval_rows(agent, &lines)?;
+    let asked = tool_choices(agent, &lines, true)?;
     if asked.drawing_choice {
         return Some(Countdown::DrawingChoice(asked.selected_index?));
     }
@@ -3437,7 +3441,10 @@ pub fn parse_folder_trust_for(agent: Agent, screen: &str) -> Option<FolderTrustP
 }
 
 fn parse_folder_trust_rows(lines: &[&str]) -> Option<FolderTrustPrompt> {
-    folder_trust_choices(lines, false).map(|(trust, _)| trust)
+    match folder_trust_choices(lines, false)? {
+        TrustReading::Prompt(trust, _) => Some(trust),
+        TrustReading::ExtraMark(_) => None,
+    }
 }
 
 // A bare "3." under "2. No" is a choice waiting for its label. Numbers
@@ -3482,7 +3489,14 @@ fn trust_answer(line: &str, label: &str, following: &[&str]) -> (String, usize) 
     (answer, used)
 }
 
-fn folder_trust_choices(lines: &[&str], countdown: bool) -> Option<(FolderTrustPrompt, TrustMenu)> {
+enum TrustReading {
+    Prompt(FolderTrustPrompt, TrustMenu),
+    // Movement away from a known answer can pause a countdown. It
+    // cannot supply a trust target or authorize any navigation.
+    ExtraMark(usize),
+}
+
+fn folder_trust_choices(lines: &[&str], countdown: bool) -> Option<TrustReading> {
     let input_spans = ruled_input_box_spans(lines);
     let in_draft_box = |i: usize, trimmed: &str| trimmed.starts_with("│ >") || trimmed.starts_with("│ ❯") || line_in_spans(i, &input_spans);
 
@@ -3577,7 +3591,7 @@ fn folder_trust_choices(lines: &[&str], countdown: bool) -> Option<(FolderTrustP
     // Require strictly ONE marked choice inside this bottom dialog (zero marks
     // or ambiguous multiple marks cannot safely identify cursor position).
     let marked_count = choices.iter().filter(|(_, m, _)| *m).count();
-    if marked_count != 1 {
+    if marked_count > 1 || (marked_count == 0 && !(countdown && asked)) {
         return None;
     }
     // Bind `folder` strictly to this bottom dialog's own header (never reusing
@@ -3671,13 +3685,23 @@ fn folder_trust_choices(lines: &[&str], countdown: bool) -> Option<(FolderTrustP
     };
     let has_yes_add = choices.iter().any(|(_, _, c)| normalize_choice_text(c).starts_with("yes, add"));
     let is_add_dir = dialog_add_dir_header || has_yes_add;
-    let selected_index = choices.iter().position(|(_, m, _)| *m)?;
+    let selected_index = choices.iter().position(|(_, m, _)| *m);
     let question = match &folder {
         Some(folder) if is_add_dir => format!("Add and trust {folder}?"),
         Some(folder) => format!("Trust {folder}?"),
         None => "Trust this folder?".to_owned(),
     };
     let mut menu = TrustMenu::default();
+    // Give extra answers separate slots after the known ones. An
+    // inserted second row must never compare equal to a known Yes
+    // that was second before insertion.
+    let mut extra_mark = None;
+    let mut observe = |line: &str, slot| {
+        if countdown && line.trim_start().starts_with(marks) && extra_mark.replace(slot).is_some() {
+            return None;
+        }
+        Some(())
+    };
     for (slot, pair) in choices.windows(2).enumerate() {
         let (left, right) = (pair[0].0, pair[1].0);
         if left + 1 == right || next_choice_label(lines[left], lines[right]).is_none() {
@@ -3700,6 +3724,7 @@ fn folder_trust_choices(lines: &[&str], countdown: bool) -> Option<(FolderTrustP
             if next_choice_label(line, lines[right]).is_none() {
                 continue;
             }
+            observe(line, choices.len() + menu.inserted.len())?;
             if label.is_empty() {
                 menu.drawing = true;
                 break;
@@ -3709,8 +3734,38 @@ fn folder_trust_choices(lines: &[&str], countdown: bool) -> Option<(FolderTrustP
             last = line;
         }
     }
-    let choices = choices.into_iter().map(|(_, _, label)| label).collect();
-    let mut trust = FolderTrustPrompt {
+    let mut choices: Vec<_> = choices.into_iter().map(|(_, _, label)| label).collect();
+    // A new answer can have wording outside the known trust phrases.
+    // Keep it for comparing the list without treating it as a trust choice.
+    let mut last = lines[last_choice_idx];
+    let mut i = last_choice_idx + 1;
+    while let Some(&line) = lines.get(i) {
+        i += 1;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some(label) = next_choice_label(last, line) else { break };
+        observe(line, choices.len() + menu.inserted.len())?;
+        if label.is_empty() {
+            menu.drawing = true;
+            break;
+        }
+        // Only the countdown compares wrapped extra answers. Other
+        // readers keep the same selectable labels and indices.
+        if countdown {
+            let (answer, used) = trust_answer(line, label, &lines[i..]);
+            choices.push(answer);
+            i += used;
+        } else {
+            choices.push(label.to_owned());
+        }
+        last = line;
+    }
+    if let Some(at) = extra_mark {
+        return selected_index.is_none().then_some(TrustReading::ExtraMark(at));
+    }
+    let selected_index = selected_index?;
+    let trust = FolderTrustPrompt {
         folder,
         is_add_dir,
         selected_index,
@@ -3723,32 +3778,7 @@ fn folder_trust_choices(lines: &[&str], countdown: bool) -> Option<(FolderTrustP
         repository,
         repository_said,
     };
-    // A new answer can have wording outside the known trust phrases.
-    // Keep it for comparing the list without treating it as a trust choice.
-    let mut last = lines[last_choice_idx];
-    let mut i = last_choice_idx + 1;
-    while let Some(&line) = lines.get(i) {
-        i += 1;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let Some(label) = next_choice_label(last, line) else { break };
-        if label.is_empty() {
-            menu.drawing = true;
-            break;
-        }
-        // Only the countdown compares wrapped extra answers. Other
-        // readers keep the same selectable labels and indices.
-        if countdown {
-            let (answer, used) = trust_answer(line, label, &lines[i..]);
-            trust.choices.push(answer);
-            i += used;
-        } else {
-            trust.choices.push(label.to_owned());
-        }
-        last = line;
-    }
-    Some((trust, menu))
+    Some(TrustReading::Prompt(trust, menu))
 }
 
 /// Parses a structured tool-approval prompt across Claude Code, Codex, and Antigravity (`agy`).
@@ -3763,6 +3793,10 @@ pub fn parse_approval(agent: Agent, screen: &str) -> Option<ApprovalPrompt> {
 }
 
 fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalPrompt> {
+    tool_choices(agent, lines, false)
+}
+
+fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<ApprovalPrompt> {
     // (Its countdown, where its CLI shows one, is read and set aside
     // first: it is no part of the box, its command, its last answer or
     // its key, which would otherwise change with every second of it.)
@@ -3937,20 +3971,38 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
     // choices, its "No" never seen, and `olo agent approve --no` found
     // no "No" to choose: a minder's report, 2026-11-27.) The last
     // answer's goes on as a wrapped label does, to a blank line or a
-    // rule (three lines at most where no foot was found). One pass over the rows (each answer once:
-    // every line under an answer used to look ahead for the next).
+    // rule. Without a footer, read past three lines only while every
+    // continuation lines up with the label.
+    let mut drawing_choice = region[last_answer + 1..].iter().any(|line| starts_another_choice(region[last_answer], line));
+    let mut disputed = None;
     let is_rule_or_chrome =
         |t: &str| t.starts_with('─') || t.starts_with('╌') || t.starts_with('═') || t.starts_with('━') || t.starts_with('❯') || t.starts_with('›') || t.starts_with("> ") || t.starts_with("? for ");
     let mut choices: Vec<ApprovalChoice> = Vec::with_capacity(answers.len());
     for (index, a) in answers.iter().enumerate() {
         let mut label = a.3.clone();
-        let under = region[a.0 + 1..answers.get(index + 1).map_or(region.len(), |next| next.0)].iter().map(|l| l.trim());
+        let following = answers.get(index + 1);
+        let rows = &region[a.0 + 1..following.map_or(region.len(), |next| next.0)];
+        let under = rows.iter().map(|l| l.trim());
         let mut add = |t: &str| {
             label.push(' ');
             label.push_str(t);
         };
-        if index + 1 < answers.len() {
-            under.filter(|t| !t.is_empty()).for_each(&mut add);
+        if let Some(next) = following {
+            for &line in rows {
+                // A number in a gap belongs to the menu only if both
+                // neighbors put it in the same column and order.
+                if starts_another_choice(region[a.0], line) && next_choice_label(line, region[next.0]).is_some() {
+                    drawing_choice = true;
+                    // A timer needs to see the mark even while Yes is
+                    // incomplete. Other readers keep the original label.
+                    if countdown {
+                        continue;
+                    }
+                }
+                if !line.trim().is_empty() {
+                    add(line.trim());
+                }
+            }
         } else if foot.is_some() {
             // (To the foot, where one was found: a last answer wrapped
             // over more lines than three lost its end, and "Yes, but ask
@@ -3959,7 +4011,25 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
         } else {
             under.take_while(|t| !t.is_empty() && !is_rule_or_chrome(t)).take(3).for_each(&mut add);
         }
-        choices.push(ApprovalChoice { index, number: Some(a.2), kind: classify_choice_kind(&label), label, selected: a.1 });
+        let mut kind = classify_choice_kind(&label);
+        if following.is_none() && foot.is_none() && rows.len() > 3 {
+            let column = region[a.0].trim_end().chars().count() - a.3.chars().count();
+            let prefix = label.len();
+            for line in rows.iter().take_while(|l| !l.trim().is_empty() && !is_rule_or_chrome(l.trim()) && indent_of(l) == column).skip(3) {
+                label.push(' ');
+                label.push_str(line.trim());
+            }
+            // Only a whole one-time phrase can complete an unknown
+            // answer. A stray “cancel” or “this session” cannot.
+            if label.len() != prefix {
+                match classify_choice_kind(&label) {
+                    ChoiceKind::Once if kind == ChoiceKind::Other => kind = ChoiceKind::Once,
+                    full if kind != ChoiceKind::Other && kind != full => disputed = Some((kind, full)),
+                    _ => {}
+                }
+            }
+        }
+        choices.push(ApprovalChoice { index, number: Some(a.2), kind, label, selected: a.1 });
     }
     if choices.len() < 2 {
         return None;
@@ -3972,6 +4042,16 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
     let has_no = choices.iter().any(|c| matches!(c.kind, ChoiceKind::No | ChoiceKind::NoAlways));
     if !has_yes || !has_no {
         return None;
+    }
+    // Keep a changed menu visible to the watchers even if it reverts.
+    // Withhold every grant so a different Yes cannot become the default.
+    // A refusal stays available unless its own meaning is in doubt.
+    if let Some((prefix, full)) = disputed {
+        for choice in &mut choices {
+            if !matches!(choice.kind, ChoiceKind::No | ChoiceKind::NoAlways) || choice.kind == prefix || choice.kind == full {
+                choice.kind = ChoiceKind::Other;
+            }
+        }
     }
     // The answer the mark stands on (one, by the above).
     let selected_index = choices.iter().position(|c| c.selected)?;
@@ -4263,7 +4343,6 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
     // before the command. A complete Bash(...) call needs no heading.
     let missing_body = agent == Agent::Claude && command.is_none() && header_slice.iter().any(|l| l.trim().eq_ignore_ascii_case("Bash command"));
     let command_whole = complete_fences && !missing_body && shows_whole(command.as_deref(), folded_lines);
-    let drawing_choice = region[last_answer + 1..].iter().any(|line| starts_another_choice(region[last_answer], line));
     Some(ApprovalPrompt {
         key: h.finish(),
         key_was,
@@ -6101,6 +6180,29 @@ mod tests {
         ));
         let ap = parse_approval(Agent::Antigravity, &narrow).expect("a box of two");
         assert_eq!((ap.choices[1].label.as_str(), ap.choices[1].kind), ("Yes, but ask again next time", ChoiceKind::Once));
+
+        // The same answers can appear before the footer is drawn.
+        let (pair, _) = narrow.split_once("  ↑/↓ Navigate").unwrap();
+        let wrapped = "Yes, but\n     ask\n     again\n     next\n     time";
+        assert_eq!(classify(Agent::Antigravity, pair), State::Blocked);
+        let ask = approvable_for(Agent::Antigravity, pair).expect("the whole one-time answer");
+        assert_eq!(ask.down, 1);
+        assert_eq!(Some(ask), approvable_for(Agent::Antigravity, &pair.replace(wrapped, "Yes, but ask again next time")));
+        for other in [
+            "Yes,\n     run\n     this\n     command\n     for this session",
+            "Instructions\n     about\n     how\n     to\n     allow all",
+            "Yes, but\n     ask\n     again\n     next\n\n     time",
+            "Yes, but\n     ask\n     again\n     next\ntime",
+        ] {
+            assert!(approvable_for(Agent::Antigravity, &pair.replace(wrapped, other)).is_none(), "{other}");
+        }
+
+        // A disputed label cannot make a second Once unique for a
+        // service or leave a session grant as the countdown's fallback.
+        let menu = "Run this command?\n> 1. Yes\n  2. Yes, allow for this session\n  3. No\n  4. Yes,\n     run\n     this\n     command\n     and remember";
+        let ap = parse_approval(Agent::Antigravity, menu).expect("observe the changed menu");
+        assert_eq!(ap.choices.iter().map(|c| c.kind).collect::<Vec<_>>(), [ChoiceKind::Other, ChoiceKind::Other, ChoiceKind::No, ChoiceKind::Other]);
+        assert!(approvable_for(Agent::Antigravity, menu).is_none());
     }
 
     /// What a choice does is read from the CLI's own words, never from
@@ -6787,6 +6889,27 @@ mod tests {
     }
 
     #[test]
+    fn a_mark_on_an_extra_trust_answer_is_never_permission() {
+        let head = " Accessing workspace:\n /var/tmp/new\n Quick safety check: Is this a project you created or one you trust?\n";
+        for list in [
+            "   1. Yes, I trust this folder\n ❯ 2. Ask me later\n   3. No, exit\n",
+            "   1. No, exit\n ❯ 2. Ask me later\n   3. Yes, I trust this folder\n",
+            "   1. Yes, I trust this folder\n   2. No, exit\n ❯ 3. Ask me later\n",
+        ] {
+            let marked = format!("{head}{list}");
+            assert_eq!(classify(Agent::Claude, &marked), State::Blocked);
+            assert!(matches!(countdown_reading(Agent::Claude, &marked), Some(Countdown::DrawingChoice(_))));
+            assert!(approvable_for(Agent::Claude, &marked).is_none());
+            assert!(parse_folder_trust(&marked).is_none());
+            for blank in [list.replace('❯', " "), list.replace(" ❯", "    ❯"), list.replace(" ❯", " Enter to confirm · Esc to cancel\n ❯")] {
+                assert!(countdown_reading(Agent::Claude, &format!("{head}{blank}")).is_none());
+            }
+        }
+        let plan = " Would you like to proceed?\n   1. Yes, and auto-accept edits\n ❯ 2. Ask me later\n   3. No, keep planning\n";
+        assert!(countdown_reading(Agent::Claude, plan).is_none());
+    }
+
+    #[test]
     fn a_wrapped_last_answer_does_not_hide_another_choice() {
         let pair = " Accessing workspace:\n /var/tmp/new\n Quick safety check: Is this a project you created or one you trust?\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n";
         let read = |tail: &str| approvable_for(Agent::Claude, &format!("{pair}{tail}")).expect("the same marked Yes");
@@ -6800,6 +6923,34 @@ mod tests {
         assert!(matches!(countdown_reading(Agent::Claude, &format!("{pair}{wrapped}   4.\n")), Some(Countdown::DrawingChoice(0))));
         assert_ne!(first.choices_key, read(&format!("{wrapped}   4. No, cancel\n")).choices_key);
         assert_eq!(first, read(&format!("{wrapped}      Enter to confirm · Esc to cancel\n   4.\n")));
+    }
+
+    #[test]
+    fn auto_approve_waits_for_a_middle_tool_choice_and_tracks_a_long_last_answer() {
+        let pair = "● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n";
+        let read = |text: &str| approvable_for(Agent::Claude, text).expect("a complete marked pair");
+        for foot in ["", " Esc to cancel\n"] {
+            let partial = format!("{pair}   3.\n   4. No, cancel\n{foot}");
+            assert!(matches!(countdown_reading(Agent::Claude, &partial), Some(Countdown::DrawingChoice(0))));
+            assert_eq!(read(&partial.replace("3.", "3. Ask later")).down, 0);
+            for other in ["      3.", "   9."] {
+                assert_eq!(read(&partial.replace("   3.", other)).down, 0);
+            }
+        }
+        let after_yes = "● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2.\n   3. No\n";
+        assert!(matches!(countdown_reading(Agent::Claude, after_yes), Some(Countdown::DrawingChoice(0))));
+        assert!(parse_approval(Agent::Claude, after_yes).is_none(), "the unfinished choice must not become a new approval");
+        let long = "● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, and tell\n      the agent\n      what to\n      do instead\n";
+        let first = read(&format!("{long}      next time\n"));
+        let changed = read(&format!("{long}      this time\n"));
+        assert_eq!((first.request_key, first.selected, first.down), (changed.request_key, 0, 0));
+        assert_ne!(first.choices_key, changed.choices_key);
+        assert_ne!(first.key, changed.key);
+        assert_eq!(first, read(&format!("{long}      next time\nUnrelated status\n")));
+        assert_eq!(first, read(&format!("{long}      next time\n\n      Other text\n")));
+        assert_eq!(first, read("● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, and tell the agent what to do instead next time\n"));
+        let prose = "● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2. Instructions\n      about\n      how\n      to\n      cancel\n";
+        assert!(approvable_for(Agent::Claude, prose).is_none());
     }
 
     #[test]

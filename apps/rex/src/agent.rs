@@ -914,6 +914,33 @@ mod tests {
     }
 
     #[test]
+    fn moving_to_an_extra_trust_answer_and_back_stops_the_countdown() {
+        let t0 = Instant::now();
+        let after = Duration::from_secs(30);
+        let help = Help { auto_approve: true, ..Help::default() };
+        let head = " Accessing workspace:\n /var/tmp/new\n Quick safety check: Is this a project you created or one you trust?\n";
+        for rows in [
+            " ❯ 1. Yes, I trust this folder\n   2. Ask me later\n   3. No, exit\n",
+            "   1. No, exit\n   2. Ask me later\n ❯ 3. Yes, I trust this folder\n",
+            " ❯ 1. Yes, I trust this folder\n   2. No, exit\n   3. Ask me later\n",
+        ] {
+            let yes = format!("{head}{rows}");
+            let blank = yes.replace('❯', " ");
+            let other = blank.replace("   2. Ask", " ❯ 2. Ask").replace("   3. Ask", " ❯ 3. Ask");
+            let mut w = Watch::new(t0);
+            w.looked(Some(Agent::Claude), &yes, &help, after, t0);
+            assert!(w.counting(t0).is_some());
+            let mut redraw = w.clone();
+            for (watch, frame) in [(&mut w, &other), (&mut redraw, &blank)] {
+                watch.looked(Some(Agent::Claude), frame, &help, after, t0 + Duration::from_secs(1));
+                watch.looked(Some(Agent::Claude), &yes, &help, after, t0 + Duration::from_secs(2));
+            }
+            assert_eq!(w.due(&help, &yes, &going(""), t0 + after * 2), None);
+            assert_eq!(redraw.due(&help, &yes, &going(""), t0 + after * 2), Some(Do::Return));
+        }
+    }
+
+    #[test]
     fn a_numbered_choice_needs_its_label_before_the_countdown() {
         let t0 = Instant::now();
         let after = Duration::from_secs(30);
@@ -957,6 +984,22 @@ mod tests {
                 assert_eq!(watch.next(&help, &going("")), None, "the person selected No on {changed}");
             }
         }
+
+        // A longer last answer can contradict the one-time choice.
+        // A later redraw must not revive the previous deadline.
+        let once = "● Bash(ls)\n Do you want to proceed?\n   1. No\n ❯ 2. Yes,\n      run\n      this\n      command\n";
+        let mut w = Watch::new(t0);
+        w.looked(Some(Agent::Claude), once, &help, after, t0);
+        let mut unchanged = w.clone();
+        assert_eq!(unchanged.due(&help, once, &going(""), t0 + after), Some(Do::Return));
+        let changed = format!("{once}      for this session\n");
+        let mut fresh = Watch::new(t0);
+        fresh.looked(Some(Agent::Claude), &changed, &help, after, t0);
+        assert_eq!(fresh.due(&help, &changed, &going(""), t0 + after), None);
+        w.looked(Some(Agent::Claude), &changed, &help, after, t0 + Duration::from_secs(1));
+        w.looked(Some(Agent::Claude), once, &help, after, t0 + Duration::from_secs(2));
+        assert!(w.counting(t0 + Duration::from_secs(2)).is_none());
+        assert_eq!(w.due(&help, once, &going(""), t0 + after * 2), None);
     }
 
     #[test]
