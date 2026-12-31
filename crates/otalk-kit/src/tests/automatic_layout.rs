@@ -1340,7 +1340,7 @@ fn weekday_tracks_share_an_axis_and_larger_outputs_share_their_labels_baseline()
 }
 
 #[test]
-fn a_single_figure_and_its_one_action_stay_together_when_the_window_grows() {
+fn a_single_figure_and_its_actions_stay_together_as_the_window_changes() {
     let _lint = Lint::new();
     let hub = open_source(
         r#"app Count {
@@ -1348,23 +1348,50 @@ fn a_single_figure_and_its_one_action_stay_together_when_the_window_grows() {
         view {
             Panel {
                 Text("{count}", name: "Total", style: .figure, subject: .counter)
-                ActionBar { Button("Add one", press: () => count += 1) }
+                ActionBar {
+                    Button("Add one", press: () => count += 1)
+                    if count > 1 { Button("Reset", press: () => count = 0) }
+                }
+                if count == 1 { Button("Reset", press: () => count = 0) }
             }
         }
     }"#,
     );
     let w = &hub.windows[&1];
-    for scale in SCALES {
-        for (width, height) in [(320, 240), (330, 207), (480, 432), (840, 560), (320, 144)] {
-            let nodes = room(w, width, height, scale);
-            inspect(&nodes, &["Total", "Add one"], width, height);
-            let total = named(&nodes, "Total");
-            let add = named(&nodes, "Add one");
-            near(total.x + total.width / 2., add.x + add.width / 2., "figure and action");
-            near(width as f32 / 2., add.x + add.width / 2., "window and action");
-            assert!(bottom(total) < add.y && add.y - bottom(total) <= m::SECTION + 1., "{total:?} {add:?}");
+    for value in ["0", "1"] {
+        for scale in SCALES {
+            for (width, height) in [(320, 240), (330, 207), (480, 432), (840, 560), (320, 144)] {
+                let nodes = room(w, width, height, scale);
+                let labels: &[&str] = if value == "0" { &["Total", "Add one"] } else { &["Total", "Add one", "Reset"] };
+                inspect(&nodes, labels, width, height);
+                let total = named(&nodes, "Total");
+                let add = named(&nodes, "Add one");
+                assert_eq!(total.value.as_deref(), Some(value));
+                let ink = lint::drawn(w, review::drawn_text);
+                near(ink.iter().find(|t| t.label == value).unwrap().size, style::TITLE_SIZE, "figure size");
+                near(total.x + total.width / 2., add.x + add.width / 2., "figure and action");
+                near(width as f32 / 2., add.x + add.width / 2., "window and action");
+                assert!(bottom(total) < add.y && add.y - bottom(total) <= m::SECTION + 1., "{total:?} {add:?}");
+                if value == "1" {
+                    let reset = named(&nodes, "Reset");
+                    near(width as f32 / 2., reset.x + reset.width / 2., "added action");
+                    assert!(bottom(add) < reset.y && reset.y - bottom(add) <= m::SECTION + 1., "{add:?} {reset:?}");
+                }
+            }
         }
+        click_button(w, "Add one");
     }
+    // On the second increment both buttons occupy the same default bar.
+    let nodes = room(w, 320, 240, 1.);
+    inspect(&nodes, &["Total", "Add one", "Reset"], 320, 240);
+    let add = named(&nodes, "Add one");
+    let reset = named(&nodes, "Reset");
+    near(add.y, reset.y, "shared action row");
+    near(add.x, 320. - right(reset), "action bar margins");
+    click_button(w, "Reset");
+    let nodes = room(w, 320, 240, 1.);
+    absent(&nodes, &["Reset"]);
+    assert_eq!(named(&nodes, "Total").value.as_deref(), Some("0"));
     w.close();
 }
 

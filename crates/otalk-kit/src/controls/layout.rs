@@ -406,6 +406,33 @@ fn children(n: &Node) -> impl DoubleEndedIterator<Item = &Node> {
     n.children.iter().filter(|c| !matches!(c.kind.as_str(), "Title" | "WindowStyle" | "Commands") && !c.flag("away"))
 }
 
+fn command_button(n: &Node) -> bool {
+    matches!(n.kind.as_str(), "Button" | "TerminalTool" | "RexHostTool" | "RexSessionTool" | "RexSetupTool")
+}
+
+// Keep a figure and its actions together when a layer adds a button
+// inside the bar or on its own line. Respect explicitly arranged groups.
+fn figure_panel(n: &Node) -> bool {
+    let mut items = children(n);
+    if !items.next().is_some_and(|c| c.kind == "Text" && c.string("style") == "figure" && c.string("align").is_empty()) {
+        return false;
+    }
+    let action = |c: &Node| command_button(c) || matches!(c.kind.as_str(), "CommandMenu" | "ThemeTool");
+    let mut bar = false;
+    for item in items {
+        if item.kind == "ActionBar" && item.string("position").is_empty() {
+            let count = children(item).count();
+            if count == 0 || count > 1 && !children(item).all(action) {
+                return false;
+            }
+            bar = true;
+        } else if !action(item) {
+            return false;
+        }
+    }
+    bar
+}
+
 pub(super) fn preview_form(n: &Node) -> Option<&Node> {
     if n.kind == "Split" && children(n).count() == 2 && children(n).any(|c| matches!(c.kind.as_str(), "Preview" | "CapturePreview")) { children(n).find(|c| c.kind == "Form") } else { None }
 }
@@ -944,13 +971,11 @@ impl Controls {
                     root = root.child(div().agent("Heading", title.clone()).child(StringView::new(title).bold(true).unlabelled().lines(2)));
                 }
                 let mut previous = if kind == "Section" && !n.string("title").is_empty() { "Heading" } else { "" };
-                // A single figure and its action form one group. Keep them
-                // together even when a tile gives the window extra height.
-                let solo = kind == "Panel"
-                    && count == 2
-                    && children(n).next().is_some_and(|c| c.kind == "Text" && c.string("style") == "figure" && c.string("align").is_empty())
-                    && children(n).last().is_some_and(|c| c.kind == "ActionBar" && c.string("position").is_empty() && children(c).count() == 1);
+                let solo = kind == "Panel" && figure_panel(n);
                 if solo {
+                    if !flow.show_illustration() && n.number("pad").is_none() {
+                        root = root.py(px(m::SPACING));
+                    }
                     root = root.child(stretch(div(), 1.));
                 }
                 if pane && self.month.single {
@@ -991,7 +1016,15 @@ impl Controls {
                             && children(c).all(|text| text.kind == "Text" && text.string("style") == "heading")
                             && visible.peek().is_some_and(|next| next.kind == "ItemList");
                         cell.column_heading = heading;
+                        let single_action = solo && !matches!(c.kind.as_str(), "Text" | "ActionBar");
+                        if single_action {
+                            let (left, right) = components::margins(c, 0.);
+                            cell.limit = Some((inside.width - left - right).max(1.));
+                        }
                         let mut child = draw(c, false, cell);
+                        if single_action {
+                            child.style().align_self = Some(olo_kit::AlignSelf::Center);
+                        }
                         if kind == "Panel"
                             && let Some(space) = button_gap(c, inside.width, gap)
                         {
@@ -1342,7 +1375,7 @@ impl Controls {
                         root = root.child(components::remaining(n, commands, width, cx));
                         break;
                     }
-                    if matches!(c.kind.as_str(), "Button" | "TerminalTool" | "RexHostTool" | "RexSessionTool" | "RexSetupTool") {
+                    if command_button(c) {
                         commands += 1;
                     }
                     if folded && tab(c) {

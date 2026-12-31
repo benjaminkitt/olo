@@ -548,11 +548,26 @@ impl Controls {
                     && let Some(icon) = art::subject(n.string("subject"))
                 {
                     if flow.solo {
-                        let mut figure = div().flex().flex_col().items_center().gap(px(m::SPACING));
+                        let line = style::line_row(label_size(n, flow));
+                        let mut figure = div().flex().flex_col().items_center().min_h(px(line));
                         if flow.show_illustration() {
-                            figure = figure.child(art::picture(icon, if flow.short() { 48. } else { 64. }));
+                            // Let the picture give way first when an action
+                            // wraps or another button needs its own line.
+                            let side = if flow.short() { 48. } else { 64. };
+                            let picture = canvas(move |g, b| {
+                                let room = f32::from(b.size.width).min(f32::from(b.size.height) - m::SPACING);
+                                if let Some(size) = [64., 48., 32., m::CONTROL_HEIGHT].into_iter().find(|&size| size <= room) {
+                                    let center = point(b.center().x, b.center().y - px(m::SPACING / 2.));
+                                    icons::paint(g, style::snap_centred(g, center, size, size), icon);
+                                }
+                            })
+                            .paint_key(style::key(("figure", icon)))
+                            .w(px(side))
+                            .h(px(side + m::SPACING))
+                            .min_h_0();
+                            figure = figure.child(picture);
                         }
-                        figure.child(label.w_full())
+                        figure.child(label.w_full().flex_shrink_0())
                     } else {
                         let size = if flow.short() {
                             20.
