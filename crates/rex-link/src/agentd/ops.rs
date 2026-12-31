@@ -257,7 +257,14 @@ fn extract_input_field(screen: &str) -> Option<(String, bool)> {
             break;
         }
     }
+    // In a short Antigravity pane the upper rule can scroll away. Keep
+    // the continuation rows too. A quoted > can start an indented row.
+    let bare = prompt_at.is_none();
+    if bare {
+        prompt_at = lines.iter().enumerate().rev().take(28).filter(|(_, line)| line.trim_start().starts_with('>')).min_by_key(|(_, line)| line.len() - line.trim_start().len()).map(|(i, _)| i);
+    }
     if let Some(idx) = prompt_at {
+        let clipped = bare && lines[idx + 1..].iter().any(|line| is_rule(line));
         let mut parts = Vec::new();
         let mut pasted = false;
         for (off, raw) in lines[idx..].iter().take(80).enumerate() {
@@ -265,9 +272,12 @@ fn extract_input_field(screen: &str) -> Option<(String, bool)> {
             if t.is_empty() {
                 continue;
             }
+            if off > 0 && is_rule(t) {
+                break;
+            }
             if off > 0
-                && (is_rule(t)
-                    || t.starts_with('?')
+                && !clipped
+                && (t.starts_with('?')
                     || t.starts_with("← ")
                     || t.contains("for shortcuts")
                     || t.contains("esc to interrupt")
@@ -285,13 +295,6 @@ fn extract_input_field(screen: &str) -> Option<(String, bool)> {
             }
         }
         let joined = parts.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
-        return Some((joined, pasted));
-    }
-    // 3. Bare `> text` prompt line (without rules) as fallback for minimal stand-ins:
-    if let Some(raw) = lines.iter().rev().take(28).find(|l| l.trim().starts_with('>')) {
-        let piece = strip_prompt_prefix(raw.trim());
-        let pasted = piece.contains("[Pasted text #");
-        let joined = piece.split_whitespace().collect::<Vec<_>>().join(" ");
         return Some((joined, pasted));
     }
     None
@@ -345,60 +348,20 @@ fn is_exact_cli_placeholder(field: &str, pasted: bool) -> bool {
         || (low.starts_with("try \"") && low.ends_with('"'))
 }
 
-fn classify_input_field(screen: &str, body: &str) -> FieldState {
-    let Some((field, pasted)) = extract_input_field(screen) else {
-        return FieldState::Undrawn;
-    };
-    if is_exact_cli_placeholder(&field, pasted) {
-        return FieldState::VisibleCleared;
-    }
-    let body_norm = body.split_whitespace().collect::<Vec<_>>().join(" ");
-    let first_line_norm = body.lines().map(str::trim).find(|s| !s.is_empty()).map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
-    if body_norm.is_empty() {
-        return FieldState::VisibleDifferentDraft;
-    }
-    // Claude collapses multi-line / long pastes into `[Pasted text #N +M lines]`:
-    // match ONLY when `body` itself is multi-line or long (never treating an
-    // unrelated collapsed paste as matching a short single-line message!).
-    if pasted {
-        let is_collapsible = body.lines().count() > 1 || body.len() >= 120;
-        return if is_collapsible { FieldState::VisibleHasDraft } else { FieldState::VisibleDifferentDraft };
-    }
-    // Exact whole-field match (always valid, including short `<4`-char `"yes"`).
-    if field == body_norm {
-        return FieldState::VisibleHasDraft;
-    }
-    // Wrapped/multi-line draft whose first line starts the visible field
-    // (require >= 12 chars so a short word like `"yes"` inside someone else's
-    // `"yes please review the PR"` NEVER authorizes an automatic retry Enter!).
-    if !first_line_norm.is_empty() && body_norm.chars().count() >= 12 {
-        if field == first_line_norm || field.starts_with(&first_line_norm) {
-            return FieldState::VisibleHasDraft;
-        }
-        if first_line_norm.chars().count() > 24 {
-            let prefix: String = first_line_norm.chars().take(24).collect();
-            if field.starts_with(&prefix) {
-                return FieldState::VisibleHasDraft;
-            }
-        }
-    }
-    FieldState::VisibleDifferentDraft
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum TellStep {
+enum MessageStep {
     BeforePaste,
     BeforeReturn,
     AfterReturn,
 }
 
-/// A reference message always starts with the sender's address. That
-/// line alone cannot identify the draft when deciding whether to send
-/// Return. A collapsed paste cannot justify a second Return either.
-fn tell_field(agent: olo_agent_screen::Agent, screen: &str, message: &str, paste: bool, step: TellStep) -> FieldState {
+/// Check the whole message before pressing Return. A reference can share
+/// its sender line with another message, and an edited draft can start
+/// with the same words. A collapsed paste cannot justify a second Return.
+fn message_field(agent: olo_agent_screen::Agent, screen: &str, message: &str, paste: bool, step: MessageStep) -> FieldState {
     // A hint can mean the prompt is ready. After a paste, words that
     // look like a hint may be a new draft. Never submit them for the user.
-    let allow_hint = step != TellStep::BeforeReturn;
+    let allow_hint = step != MessageStep::BeforeReturn;
     let field = if let Some(field) = olo_agent_screen::field_text(agent, screen) {
         if field.is_empty() || (allow_hint && olo_agent_screen::field_empty(agent, screen)) {
             return FieldState::VisibleCleared;
@@ -431,12 +394,6 @@ fn tell_field(agent: olo_agent_screen::Agent, screen: &str, message: &str, paste
         }
     }
     FieldState::VisibleDifferentDraft
-}
-
-/// Whether `body` is positively sitting unsubmitted in the agent's visible input box.
-#[cfg(test)]
-fn still_typed(screen: &str, body: &str) -> bool {
-    classify_input_field(screen, body) == FieldState::VisibleHasDraft
 }
 
 /// True ONLY when the active input field is demonstrably empty or holds an
@@ -2267,8 +2224,8 @@ impl Service {
                 Ok(screen) => screen,
                 Err(e) => return err(format!("couldn't read `{name}`'s pane: {e}"), 1),
             };
-            let busy =
-                blocked(&screen).or_else(|| (tell_field(program.1, &screen, "", false, TellStep::BeforePaste) == FieldState::VisibleDifferentDraft).then_some("has words in its input field already"));
+            let busy = blocked(&screen)
+                .or_else(|| (message_field(program.1, &screen, "", false, MessageStep::BeforePaste) == FieldState::VisibleDifferentDraft).then_some("has words in its input field already"));
             match busy {
                 None => break,
                 Some(why) if tokio::time::Instant::now() >= until => {
@@ -2295,7 +2252,7 @@ impl Service {
         if let Some(why) = blocked(&screen) {
             return err(format!("`{name}` {why}. The message was typed but Return wasn't pressed."), 1);
         }
-        if tell_field(program.1, &screen, &message, paste, TellStep::BeforeReturn) == FieldState::VisibleDifferentDraft {
+        if message_field(program.1, &screen, &message, paste, MessageStep::BeforeReturn) == FieldState::VisibleDifferentDraft {
             return err(format!("The draft in `{name}` changed after the paste. Return wasn't pressed."), 1);
         }
         if !still_here().await {
@@ -2316,7 +2273,7 @@ impl Service {
                 if blocked(&screen).is_some() {
                     break;
                 }
-                match tell_field(program.1, &screen, &message, paste, TellStep::AfterReturn) {
+                match message_field(program.1, &screen, &message, paste, MessageStep::AfterReturn) {
                     FieldState::VisibleCleared => {
                         delivered = Some(true);
                         break;
@@ -5284,8 +5241,8 @@ impl Service {
                 }
             }
         };
-        // A person may edit the field while the paste settles. A shared
-        // prefix or a collapsed paste cannot identify the whole draft.
+        let draft = |screen: &str, step| entry.cli.screen_agent().map_or(FieldState::Undrawn, |agent| message_field(agent, screen, &body, use_paste, step));
+        // A bulk retry requires the agent's own field to be readable.
         let retry_text = |screen: &str| entry.cli.screen_agent().and_then(|a| olo_agent_screen::field_text(a, screen)).is_some_and(|field| field.split_whitespace().eq(body.split_whitespace()));
         // (From before the typing: a watch from this cursor has what follows it.)
         let pre_cursor = self.cursor();
@@ -5352,8 +5309,12 @@ impl Service {
                 } else if let Err(msg) = check_feedback_draft_only(&recheck, "before Enter") {
                     return err(msg, 1);
                 }
-                if retry_key.is_some() && !retry_text(&recheck.screen) && !entry.cli.screen_agent().and_then(|a| olo_agent_screen::field_text(a, &recheck.screen)).is_some_and(|field| field.is_empty())
-                {
+                let changed = if retry_key.is_some() {
+                    !retry_text(&recheck.screen) && !entry.cli.screen_agent().and_then(|a| olo_agent_screen::field_text(a, &recheck.screen)).is_some_and(|field| field.is_empty())
+                } else {
+                    spec.verify_delivery && draft(&recheck.screen, MessageStep::BeforeReturn) == FieldState::VisibleDifferentDraft
+                };
+                if changed {
                     return err(format!("The draft in `{}` changed or couldn't be read. Return wasn't pressed.", entry.id), 1);
                 }
                 if !minder_still_ok() || survey_blocks_write() {
@@ -5411,13 +5372,8 @@ impl Service {
         }
         self.poke(&entry.id);
 
-        // That a message sent whole with `--enter` was taken: fresh ordered
-        // screen evidence that a dialog is up, OR the agent is genuinely
-        // Working (NOT blank `Working("starting")`!) with no unsubmitted draft
-        // in its input box (`!still_typed`), OR non-blank screen output changed
-        // and the draft is gone. Enter once more ONLY when `spec.enter` is true
-        // and the draft still sits in the field at 800 ms (checked in the main
-        // loop body so continuous spinner output can never starve `retry_at`).
+        // Look for a new dialog or activity with a visibly cleared field.
+        // Retry Return once if the whole message is still there after 800 ms.
         let mut delivered = true;
         if spec.verify_delivery && spec.enter && !body.is_empty() && entry.cli.is_agent() {
             delivered = false;
@@ -5426,9 +5382,9 @@ impl Service {
             let mut retried = false;
             let is_delivered = |now: &super::service::Looked| -> bool {
                 let genuinely_working = now.cls.state == SubagentLiveState::Working && now.cls.in_turn && now.cls.summary.as_deref() != Some(olo_rex_link::agents::state::STARTING);
-                // Neon #4 / Astra #15: Require `FieldState::VisibleCleared`
-                // (never treat an undrawn/absent input box as cleared!).
-                let field_cleared = classify_input_field(&now.screen, &body) == FieldState::VisibleCleared;
+                // Use the same field for delivery and retry. An older
+                // prompt in the output cannot say what the new one holds.
+                let field_cleared = draft(&now.screen, MessageStep::AfterReturn) == FieldState::VisibleCleared;
                 now.is_fresh_ordered() && (dialog_up(&now.cls) || (genuinely_working && field_cleared) || (now.last_output_at > before.last_output_at && now.screen != before.screen && field_cleared))
             };
             let notifies = self.child_notifies(&entry.id);
@@ -5469,7 +5425,7 @@ impl Service {
                         && !survey_blocks_write()
                         && check_foreground(&check, "before retry Enter").is_ok()
                         && (retry_key.is_none() || retry_text(&check.screen))
-                        && classify_input_field(&check.screen, &body) == FieldState::VisibleHasDraft
+                        && draft(&check.screen, MessageStep::AfterReturn) == FieldState::VisibleHasDraft
                     {
                         last_out = self.out_seq(&entry.id);
                         last_sgen = self.stream_gen(&entry.id);
@@ -7216,56 +7172,43 @@ mod ops_tests {
     }
 
     #[test]
-    fn paste_settle_scales_and_still_typed_handles_tall_drafts_vs_echoed_submissions() {
+    fn paste_settle_scales_and_delivery_distinguishes_drafts_from_echoed_submissions() {
         assert_eq!(paste_settle_delay(50), Duration::from_millis(80));
         assert_eq!(paste_settle_delay(4096), Duration::from_millis(160));
         assert_eq!(paste_settle_delay(50_000), Duration::from_millis(350));
 
         let rule = "─".repeat(50);
-        // 1. Tall 35-line unsubmitted draft (>29 lines, Neon #4) inside ruled input box IS VisibleHasDraft!
-        let mut tall_draft = format!("● Previous output\n{rule}\n❯ First line of tall prompt\n");
+        let draft = |screen: &str, body: &str| message_field(olo_agent_screen::Agent::Claude, screen, body, true, MessageStep::AfterReturn);
+        let mut body = String::from("First line of tall prompt");
         for i in 2..=35 {
-            tall_draft.push_str(&format!("  line {i} of pasted prompt\n"));
+            body.push_str(&format!("\n  line {i} of pasted prompt"));
         }
-        tall_draft.push_str(&format!("{rule}\n  ? for shortcuts\n"));
-        assert_eq!(classify_input_field(&tall_draft, "First line of tall prompt"), FieldState::VisibleHasDraft);
-        assert!(still_typed(&tall_draft, "First line of tall prompt"));
+        let tall_draft = format!("● Previous output\n{rule}\n❯ {body}\n{rule}\n  ? for shortcuts\n");
+        assert_eq!(draft(&tall_draft, &body), FieldState::VisibleHasDraft);
+        assert_eq!(draft(&tall_draft, "First line of tall prompt"), FieldState::VisibleDifferentDraft);
+        assert_eq!(draft("✻ Thinking… (4s)\n  Working on task\n", "Fix bug"), FieldState::Undrawn);
 
-        // 1b. Neon #4 / Astra #15: Undrawn field during repaint is `Undrawn`, NEVER `VisibleCleared`!
-        let undrawn_repaint = "✻ Thinking… (4s)\n  Working on task\n";
-        assert_eq!(classify_input_field(undrawn_repaint, "Fix bug"), FieldState::Undrawn);
-
-        // 1c. Astra #15: Short `"yes"` does NOT match unrelated `"yes please review the PR"` or unrelated `[Pasted text #`!
         let other_draft = format!("{rule}\n❯ yes please review the PR\n{rule}\n");
-        assert_eq!(classify_input_field(&other_draft, "yes"), FieldState::VisibleDifferentDraft);
-        let unrelated_paste = format!("{rule}\n❯ [Pasted text #1 +5 lines]\n{rule}\n");
-        assert_eq!(classify_input_field(&unrelated_paste, "yes"), FieldState::VisibleDifferentDraft);
-
-        // 2. Same prompt AFTER submission (echoed above spinner, input box now empty `❯ `) MUST return false!
+        assert_eq!(draft(&other_draft, "yes"), FieldState::VisibleDifferentDraft);
         let submitted_working = format!("❯ First line of tall prompt\n  line 2\n✻ Thinking… (2s)\n{rule}\n❯ \n{rule}\n  ⏸ manual mode on · esc to interrupt\n");
-        assert!(!still_typed(&submitted_working, "First line of tall prompt"));
-
-        // 3. Working agent with an UNSUBMITTED draft still sitting inside the ruled input box MUST return true!
+        assert_eq!(draft(&submitted_working, "First line of tall prompt"), FieldState::VisibleCleared);
         let working_with_draft = format!("✻ Thinking… (2s)\n{rule}\n❯ Queued unsubmitted draft\n  second line\n{rule}\n  ⏸ manual mode on · esc to interrupt\n");
-        assert!(still_typed(&working_with_draft, "Queued unsubmitted draft"));
-
-        // 4. N4 / A22: Short (<4 char) message ("yes"), leading blank line, wrapped long first line,
-        //    and Claude's collapsed `[Pasted text #1 +5 lines]` MUST ALL return `still_typed == true`!
+        assert_eq!(draft(&working_with_draft, "Queued unsubmitted draft\nsecond line"), FieldState::VisibleHasDraft);
         let short_draft = format!("{rule}\n❯ yes\n{rule}\n  ? for shortcuts\n");
-        assert!(still_typed(&short_draft, "yes"));
+        assert_eq!(draft(&short_draft, "yes"), FieldState::VisibleHasDraft);
         let leading_blank_draft = format!("{rule}\n❯ Run tests now\n{rule}\n");
-        assert!(still_typed(&leading_blank_draft, "\n\nRun tests now"));
-        let wrapped_draft = format!("{rule}\n❯ Please inspect why the auth middleware rejects\n  valid refresh tokens and add a regression test.\n{rule}\n");
-        assert!(still_typed(&wrapped_draft, "Please inspect why the auth middleware rejects valid refresh tokens and add a regression test."));
+        assert_eq!(draft(&leading_blank_draft, "\n\nRun tests now"), FieldState::VisibleHasDraft);
+        let wrapped_draft = format!("{rule}\n❯ Please inspect why the auth middle\n  ware rejects valid refresh tokens.\n{rule}\n");
+        assert_eq!(draft(&wrapped_draft, "Please inspect why the auth middleware rejects valid refresh tokens."), FieldState::VisibleHasDraft);
         let collapsed_paste = format!("✻ Thinking… (2s)\n{rule}\n❯ [Pasted text #1 +5 lines]\n{rule}\n");
-        assert!(still_typed(&collapsed_paste, "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6"));
+        assert_eq!(draft(&collapsed_paste, "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6"), FieldState::Undrawn);
 
-        // 5. Unruled Codex screen: tall unsubmitted draft returns true, echoed submitted message above empty prompt returns false!
+        let codex = |screen: &str, body: &str| message_field(olo_agent_screen::Agent::Codex, screen, body, false, MessageStep::AfterReturn);
         let codex_draft = "› Fix the parser\n  line 2\n  > quoted block\n  line 4\n  line 5\n  line 6\n  line 7\n  line 8\n";
-        assert!(still_typed(codex_draft, "Fix the parser"));
+        assert_eq!(codex(codex_draft, "Fix the parser\nline 2\n> quoted block\nline 4\nline 5\nline 6\nline 7\nline 8"), FieldState::VisibleHasDraft);
         let codex_submitted =
             "› Fix the parser\n• Working (2s • esc to interrupt)\n› Ask Codex to do anything\n\n  gpt-5.4-codex high · /var/tmp/work · Fix the parser\n  ← for agents · ? for shortcuts\n";
-        assert!(!still_typed(codex_submitted, "Fix the parser"));
+        assert_ne!(codex(codex_submitted, "Fix the parser"), FieldState::VisibleHasDraft);
         assert!(input_field_is_empty_or_placeholder(codex_submitted));
         assert_eq!(extract_input_field(codex_submitted), Some(("Ask Codex to do anything".into(), false)));
 
