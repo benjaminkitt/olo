@@ -182,6 +182,21 @@ fn set_active<V: View>(window: &WindowHandle<V>, active: bool) {
 }
 
 #[test]
+fn a_narrow_search_hint_fits_even_when_the_field_is_disabled() {
+    use crate::{lint, review};
+
+    let _lint = lint::Lint::new();
+    let window = crate::open_window(crate::WindowOptions::new("Calendar", 46., 28.), |cx| Form { field: text_field(cx, |f| f.name("Search").hint("Rechercher")), changes: 0 });
+    for enabled in [false, true] {
+        on(&window, Instant::now() + lint::DRAWN_GUARD, move |form, cx| form.field.update(cx, |f, cx| f.set_enabled(enabled, cx)));
+        let drawn = lint::drawn(&window, review::drawn_parts);
+        let hint = drawn.texts.iter().find(|t| t.label.starts_with("Re")).expect("the hint stays inside the field");
+        assert!(hint.label.ends_with('…') && hint.rect.right() <= 46., "narrow hint with enabled={enabled}: {hint:?}");
+    }
+    window.close();
+}
+
+#[test]
 fn the_caret_leaves_the_first_letter_of_an_empty_fields_hint_visible() {
     use crate::{lint, review, style};
 

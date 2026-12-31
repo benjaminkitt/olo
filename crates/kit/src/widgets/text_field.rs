@@ -1901,11 +1901,8 @@ impl TextField {
                     Align::Right => (bounds.right() - gap, style::Align::Right),
                 };
                 let font = style::ui_font(olo_interface::FontWeight::NORMAL);
-                if gap > px(0.) && field.align != Align::Center {
-                    style::label_fit(g, x, bounds.center().y, align, hint.clone(), size_px, font, ink, bounds.size.width - gap);
-                } else {
-                    style::label(g, x, bounds.center().y, align, hint.clone(), size_px, font, ink);
-                }
+                let room = if field.align == Align::Center { bounds.size.width } else { bounds.size.width - gap };
+                style::label_fit(g, x, bounds.center().y, align, hint, size_px, font, ink, room);
             }
             if field.show_focus && selected.is_empty() && caret_on {
                 let x = style::snap_coord(g, (left + line.x_for_index(caret)).min(bounds.right() - caret_w));
