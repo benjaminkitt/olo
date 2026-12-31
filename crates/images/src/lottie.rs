@@ -280,7 +280,7 @@ mod tests {
         let covered = |px: &[u8]| px.as_chunks::<4>().0.iter().filter(|q| q[3] > 128).count();
         assert!(covered(&beat) > covered(&rest) * 11 / 10, "{} against {}", covered(&beat), covered(&rest));
         // The ring: none at the start, some halfway.
-        assert!(covered(&p.paint(&l, 60.0).unwrap().to_vec()) > covered(&rest));
+        assert!(covered(p.paint(&l, 60.0).unwrap()) > covered(&rest));
     }
 
     #[test]

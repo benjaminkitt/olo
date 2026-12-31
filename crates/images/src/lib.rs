@@ -153,6 +153,9 @@ pub mod av1 {
         };
     }
 
+    type YccRange = (f32, f32, f32, f32);
+    type LumaCoefficients = (f32, f32, f32);
+
     pub struct Frame {
         pub width: u32,
         pub height: u32,
@@ -528,7 +531,7 @@ pub mod av1 {
         }
 
         /// HDR or wide-gamut video for an sRGB screen (`hdr::Mapping`).
-        fn to_rgba_mapped(&self, chroma: (u32, u32), consts: (f32, f32, f32, f32), k: (f32, f32, f32), p3: bool) -> Vec<u8> {
+        fn to_rgba_mapped(&self, chroma: (u32, u32), consts: YccRange, k: LumaCoefficients, p3: bool) -> Vec<u8> {
             let mapping = super::hdr::Mapping::new(self.primaries, self.transfer, self.peak, p3);
             self.each_sample(chroma, consts, k, |r, g, b| {
                 let [r, g, b] = mapping.map(r, g, b);
@@ -554,7 +557,7 @@ pub mod av1 {
 
         /// What Y′CbCr's numbers mean here: (black, luma's range,
         /// chroma's range, chroma's middle) and (Kr, Kb, Kg).
-        fn ycc(&self) -> ((f32, f32, f32, f32), (f32, f32, f32)) {
+        fn ycc(&self) -> (YccRange, LumaCoefficients) {
             let shift = (self.bpc - 8) as i32;
             let max = ((1u32 << self.bpc) - 1) as f32;
             let half = (1u32 << (self.bpc - 1)) as f32;
@@ -570,8 +573,8 @@ pub mod av1 {
         fn each_sample<T: Copy + Send + Default>(
             &self,
             (sx, sy): (u32, u32),
-            (y0, ys, cs, half): (f32, f32, f32, f32),
-            (kr, kb, kg): (f32, f32, f32),
+            (y0, ys, cs, half): YccRange,
+            (kr, kb, kg): LumaCoefficients,
             f: impl Fn(usize, usize, usize) -> [T; 4] + Sync,
         ) -> Vec<T> {
             use super::hdr::STEPS;
@@ -594,10 +597,10 @@ pub mod av1 {
                         let ly = &p[0][y * self.stride[0]..][..w];
                         let cy = (y >> sy) * self.stride[1];
                         let (us, vs) = (&p[1][cy..], &p[2][cy..]);
-                        for (x, (px, &l)) in row.chunks_exact_mut(4).zip(ly).enumerate() {
+                        for (x, (px, &l)) in row.as_chunks_mut::<4>().0.iter_mut().zip(ly).enumerate() {
                             let (u, v) = (us[x >> sx] as usize & top, vs[x >> sx] as usize & top);
                             let l = luma[l as usize & top];
-                            px.copy_from_slice(&f(step(l + cr_r[v]), step(l + cr_g[v] + cb_g[u]), step(l + cb_b[u])));
+                            *px = f(step(l + cr_r[v]), step(l + cr_g[v] + cb_g[u]), step(l + cb_b[u]));
                         }
                     }
                 };
@@ -1208,7 +1211,7 @@ mod tests {
         let pixels = [ycc(pq(203.0), pq(203.0), pq(203.0)), ycc(pq(50.0), pq(50.0), pq(50.0)), ycc(pq(400.0), pq(5.0), pq(5.0)), ycc(pq(4000.0), pq(4000.0), pq(4000.0))];
         // Four pictures 2×2 each, side by side (4:4:4, so each its own).
         let (w, h) = (8u32, 2u32);
-        let plane = |c: usize| (0..h).flat_map(|_| (0..w).map(move |x| x)).map(|x| pixels[x as usize / 2][c]).collect::<Vec<u16>>();
+        let plane = |c: usize| (0..h).flat_map(|_| 0..w).map(|x| pixels[x as usize / 2][c]).collect::<Vec<u16>>();
         let frame = av1::Frame::synthetic(w, h, 10, (0, 0), [plane(0), plane(1), plane(2)], 9, false);
         let colour = hevc::Colour { primaries: Some(PRI_BT2020), transfer: Some(TRC_PQ), peak: Some(1000.0), ..Default::default() };
         let hdr = frame.with_colour(&colour);
@@ -1268,7 +1271,7 @@ mod tests {
         let before = frame().to_rgba();
         let mut both = image::RgbaImage::new(w, h * 2 + 8);
         for (i, rows) in [now, before].iter().enumerate() {
-            for (k, px) in rows.chunks_exact(4).enumerate() {
+            for (k, px) in rows.as_chunks::<4>().0.iter().enumerate() {
                 let (x, y) = (k as u32 % w, k as u32 / w + i as u32 * (h + 8));
                 both.put_pixel(x, y, image::Rgba([px[0], px[1], px[2], 255]));
             }
