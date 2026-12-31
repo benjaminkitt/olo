@@ -1990,7 +1990,7 @@ fn only_bundled_activity_takes_its_window_title_from_the_desktop_language() {
     let custom = || {
         Desktop::new("olo.otalk-title", "Activity (otalk)", || {
             // A personal title can be identical to the English manifest name.
-            let app = r#"app Activity { view { Title("Activity (otalk)") Text("CPU") } }"#;
+            let app = r#"app Activity { view { Title("Activity (otalk)"); Text("CPU") } }"#;
             let program = compile(Inputs { app, ..Default::default() }).map_err(|e| anyhow::anyhow!(e.show()))?;
             Ok(otalk_runtime::Runtime::new(Arc::new(program))?)
         })
