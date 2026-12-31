@@ -29,13 +29,17 @@ release candidate's layouts before publication.
 - **The clock in Tracker’s column preview.** At 420 points wide
   in German, the end of the time can disappear from a file’s dates.
   The accessibility label still gives the whole date and time.
-  In file windows, dates before 1970 can also appear as the start
-  of 1970. Preserve the actual time, including fractional seconds
-  before the Unix epoch.
-- **Custom Terminal tabs under Night Light.** When a program sets
-  a dark blue background, the corrected tab passes the contrast
-  check in the window. The default display filter can still leave
-  the title and Close mark dim. Keep readable custom colors intact.
+  The full time now fits at 420 points. At 320 points, separate
+  each label from the value above it and leave space to the right
+  of a short 24-hour time.
+- **DeskCalc’s keypad and keyboard.** Clicking a button can take
+  focus away from the display. Entering 7 after 14 × 3 = can show
+  427. The π button can leave an opening parenthesis behind.
+  Switching keypads at fractional scales widened the window from
+  266 to 268 points without a request to change its width.
+- **Activity in a short Token Manager window.** When the gateway
+  stops, its warning can push the graph and table headings below
+  the window. Check the top third of a 1,280 × 800 desktop.
 
 
 - **Draft for the next release notes.** If you use Olo’s BBRv3
@@ -21838,6 +21842,11 @@ spaces when another filter changes. Four tests, each failing on main
     on one account while an older reply is still in flight
     (Astra R3 1 and 10). The test with nine grants rearranges
     four limits and exercises one scope.
+  - **Activity at handover.** A request recorded since the last
+    minute save could disappear from Activity when the next copy
+    took over. The worker now finishes earlier writes and saves
+    through the final snapshot. Tests for `02de40be9` count each
+    request once across a handover or a failed start.
   - **Delivery limits.** A slow reader can receive the rest of a
     partial record and the following records in order. After the
     final save, a full 512 KiB queue on Linux, a broken pipe or
@@ -22820,9 +22829,16 @@ spaces when another filter changes. Four tests, each failing on main
   In Preferences ▸ Performance, “Background programs give up
   their memory first” applies to eligible background programs in
   the desktop group, including compilers and linkers.
-  **Remaining checks.** On Ben’s computer, verify that external
-  apps start in their own scopes and that logout leaves no processes
-  behind. Compare matched builds with the option off and on,
+  **Launches from Terminal.** On a private bus the final target
+  in a batch and the only target in a one-file launch both missed
+  their scope requests. The launcher could exit before its worker
+  started. In a Fedora 44 login, both earlier launches stayed
+  in the session’s group. With `4bfc0990d`, the handler entered
+  its own scope, which disappeared after a normal exit and
+  again at logout. Without a user bus the handler still ran.
+  **Remaining checks.** Verify the other launch paths and logout
+  with a real workload on the affected computer. Compare matched
+  builds with the option off and on,
   including key-to-frame latency in app_server's `Request::Timings`.
   Log the proposed allowance beside memory use for a day without
   applying changes. The earlier run measured 15 GB resident in rustc
@@ -31812,6 +31828,36 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Launching an app from Terminal (`4bfc0990d`).**~~
+  `olo-open` gives systemd time to accept the last request in
+  a batch. A single request has the same protection. The command
+  returns while the app is open. Two slow requests shared one
+  two-second wait. The desktop continues to open files without
+  waiting for systemd.
+- ~~**Calendar and To-Do dates (`56ed95dad`).**~~ Correcting
+  an end date clears the warning without a second Save. Both
+  date warnings, five field names and the hint for an open-ended
+  series follow the desktop language. Editing an imported event or
+  task keeps an unknown creation date blank. Undo restored all
+  five original task files byte for byte.
+- ~~**Token Manager’s Activity totals (`02de40be9`).**~~
+  The last minute survives a handover. The legend and graph
+  count the same minutes. `--status --json` includes up to a day
+  of activity. In the demo the last hour included 17 Claude Code
+  requests and five Codex requests, one of which failed.
+- ~~**File dates before 1970 (`3a25123fb`).**~~ Tracker, Rex,
+  Armada and archive windows keep early dates. A file changed
+  one nanosecond before 1970 showed December 31, 1969 in UTC.
+  Moving a Rex link stops if its timestamps are invalid.
+- ~~**Terminal selections and custom tabs (`0d44fbfe5`).**~~
+  Dragging back into the second cell of 東 highlights the whole
+  character. All 29 clipboard checks matched. At 3,600 K, the
+  title and Close mark on the blue test tab reached contrast
+  ratios of 4.86:1 and 3.16:1.
+- ~~**Layout tests in another language (`92f2da135`).**~~
+  The Kit language test can no longer switch the catalog while
+  another test measures its text.
 
 - ~~**Tracker renames and Undo (`db997425b`).**~~ A refused rename
   leaves the attempted name selected. Leaving Edit Name alone keeps
