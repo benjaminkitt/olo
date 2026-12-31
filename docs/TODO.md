@@ -30,13 +30,10 @@ release candidate's layouts before publication.
   rclone 1.76.1 refused to protect a free name. The test build
   explains the risk of replacing another file. The private
   rclone test preserved the existing file and dangling link.
-  Before landing the change, keep an earlier warning from
-  submitting a second edit and return the keyboard to the
-  desktop after OK. Clicking away from a rejected name should
-  dismiss the field without repeating the warning.
-- **New Folder at 150%.** The editor in Save As puts the name
-  one pixel below the Kind column. Check the same field in
-  Armada’s project folder picker.
+  Clicking away from a rejected name now dismisses the field.
+  Two warnings in a row can still submit an unfinished third
+  name on the desktop or in a folder. Check both orders before
+  landing the Tracker change.
 
 - **Draft for the next release notes.** If you use Olo’s BBRv3
   module, open Olo Doctor and choose “Update It” under “Update the
@@ -20085,10 +20082,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **Activity Monitor (request 240).** Give Programs Using the Network
   a fixed height and a scrollbar so Connections stays put. Allow
   multiple selections and the existing Kill action in both tables.
-- **German Host Wizard coverage.** Verify that the layout check
-  reaches the Agent Screens tab when the wizard covers its selector.
-  The automatic answer counts passed twice after the Antigravity
-  and socket fixes. Keep both languages in the checks.
 - **Pull request #55, one frame per display (WS1, P3).** Reviewed the
   revised tab groups on December 16. A shared stack number can hide
   the front window on another display. Asked the contributor to keep
@@ -20125,11 +20118,6 @@ spaces when another filter changes. Four tests, each failing on main
   existing row at once: Preferences offers Show widgets in rows with a
   preview, and a new list starts with it on. Ben approved the row
   design. The author of #71 has the pictures and review.
-- **German ui-lint flags the Agent Screens icon in Armada's Activity and
-  Fleet in a horizontal third (P3)**: `tools/dev/ui-lint --dev --tiles`
-  in German marks the same icon in both, 21 points high in a 94 point
-  band, with no errors. Find what it marks, and fix the icon or the
-  lint.
 - **Account Pool comparison.** Compare model, quota and reset time
   with Antigravity on the same computer when a live comparison is
   available. Retain checks for existing status settings and creating
@@ -31813,6 +31801,26 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**New Folder and Select (`b95aecbc7`).**~~ The editor in
+  Save As and Armada’s folder picker lines up with its row at 150%.
+  Five scales in English and German covered all three looks. If a
+  folder changes names while Select waits for its contents, the
+  panel keeps the selected subfolder. An empty or failed read at
+  the old name can no longer leave Select waiting or choose the
+  parent instead. When the drive can’t prevent a replacement, the
+  file panel explains the risk and keeps the name editable.
+- ~~**Go to File or Folder (`8b308e70b`).**~~ The completion hint
+  and the message for a missing Rex host use the window’s language.
+  At 360 × 200 points, Cancel and Go stay visible beside a long path.
+  Hover over the shortened message to read the whole name.
+- ~~**Agent Screens in German (`5f1c1e020`).**~~ The layout check
+  compares the alert icon with the title. Wrapping the explanation
+  caused 60 false warnings in Activity and Fleet. All 120 views
+  kept the same pixels in Agent Screens, and a deliberately shifted
+  icon still failed the check. With the Host Wizard in front, the
+  first pass reported the covered controls. After Cancel the check
+  reached Agent Screens and returned to Agent in both languages.
 
 - ~~**Undo after a partial repair (`43b763950`).**~~ Doctor shows
   the failed step beside the change it made. Check Again keeps
