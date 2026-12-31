@@ -1584,7 +1584,7 @@ impl Service {
             tracing::info!("phone: its other notifications are open");
         }
         let mut state = Others::default();
-        state.message_settings(self.session.is_some(), &self.settings);
+        state.message_settings(self.session.as_ref().map(|_| self.state.link), &self.settings);
         // What Calendar here reminds of at this moment (the small file
         // its service keeps: read when the phone's calendar reminds).
         state.reminded = crate::others::Reminded(Some(Box::new(|title| {
@@ -1649,7 +1649,7 @@ impl Service {
         let Some(o) = &mut self.others else { return };
         // (Text messages come whole another way while their session is
         // open: theirs aren't shown twice.)
-        o.state.message_settings(self.session.is_some(), &self.settings);
+        o.state.message_settings(self.session.as_ref().map(|_| self.state.link), &self.settings);
         let effects = match said {
             OthersSaid::Told(packet) => {
                 tracing::debug!("phone: told of a notification ({} bytes)", packet.len());
@@ -1920,6 +1920,11 @@ impl Service {
     }
 
     fn end_session(&mut self) {
+        // An explicit replacement ends the old channel's work.
+        if let Some(o) = &mut self.others {
+            let effects = o.state.discard_texts();
+            self.others_do(effects);
+        }
         self.scope = groups::Scope::default();
         if let Some(cmds) = self.session.take() {
             let _ = cmds.send(Cmd::Close);
@@ -2912,7 +2917,7 @@ impl Service {
             self.calls_do(effects);
         }
         if let Some(o) = &mut self.others
-            && o.state.due().is_some_and(|at| at <= t)
+            && (o.state.message_settings(self.session.as_ref().map(|_| self.state.link), &self.settings) || o.state.due().is_some_and(|at| at <= t))
         {
             let effects = o.state.tick(t);
             self.others_do(effects);
@@ -3433,6 +3438,39 @@ mod tests {
     }
 
     #[test]
+    fn an_unidentified_message_database_cannot_assign_another_databases_group() {
+        use super::*;
+        if !in_private_runtime() {
+            return;
+        }
+        let mut service = service(mpsc::channel().0, Notifier::unconnected(), PhoneSettings::default());
+        let private = r#"<msg handle="D1" sender_addressing="+12025550114" recipient_addressing="+12025550113" conversation_id="0000000000000000000000000000c0de" subject="First route" read="yes"/>"#;
+        read_mailbox(&mut service, Some("cafe"), private, "", &[]);
+        let direct_key = conversations(&mut service)[0].key.clone();
+
+        // A different connection supplies a conversation ID but no
+        // persistent database identifier. Its two messages belong together.
+        let group = r#"<msg handle="B2" sender_addressing="+12025550112" conversation_id="0000000000000000000000000000c0de" subject="Meet at six" read="yes"/>
+                       <msg handle="B1" sender_addressing="+12025550111" recipient_addressing="+12025550112;+12025550113" conversation_id="0000000000000000000000000000c0de" subject="On the way" read="yes"/>"#;
+        read_mailbox(&mut service, None, group, "", &[]);
+        let threads = conversations(&mut service);
+        let chat = threads.iter().find(|t| t.is_group()).unwrap();
+        assert_eq!(chat.messages.len(), 2);
+        read_mailbox(&mut service, Some("0"), group, "", &[]);
+        assert_eq!(conversations(&mut service), threads);
+
+        let back = format!(
+            r#"<msg handle="D2" sender_addressing="+12025550114" recipient_addressing="+12025550113" conversation_id="0000000000000000000000000000c0de" subject="Latest route" read="yes"/>{private}"#
+        );
+        read_mailbox(&mut service, Some("00CAFE"), &back, "", &[]);
+        let after = conversations(&mut service);
+        assert_eq!(after.len(), 2);
+        assert_eq!(after.iter().find(|t| t.is_group()).unwrap(), chat);
+        let direct = after.iter().find(|t| t.key == direct_key).unwrap();
+        assert_eq!(direct.messages.iter().map(|m| m.handle.as_str()).collect::<Vec<_>>(), ["D1", "D2"]);
+    }
+
+    #[test]
     fn group_envelopes_survive_late_bodies_reordered_recipients_and_a_return_to_messages() {
         use super::*;
         if !in_private_runtime() {
@@ -3485,6 +3523,71 @@ mod tests {
         let (tx, _) = mpsc::channel();
         service.ask(Request::Send { to: "+12025550111".into(), text: "Direct".into() }, false, tx);
         assert!(matches!(sent.try_recv(), Ok(Cmd::Send { to, .. }) if to == "+12025550111"));
+    }
+
+    #[test]
+    fn late_group_confirmation_keeps_the_message_envelope_and_rechecks_relisted_rows() {
+        use super::*;
+        if !in_private_runtime() {
+            return;
+        }
+        let mut service = service(mpsc::channel().0, Notifier::unconnected(), PhoneSettings::default());
+        let repeat = r#"<msg handle="A3" sender_addressing="+12025550111" recipient_addressing="+12025550113" conversation_id="00000000000000000000000000000022" subject="Same text" datetime="20261118T121003Z" read="yes"/>"#;
+        let inbox = format!(
+            r#"{repeat}
+            <msg handle="A2" sender_addressing="+12025550112" conversation_id="00000000000000000000000000000011" read="yes"/>
+            <msg handle="A1" recipient_addressing="+12025550113" conversation_id="00000000000000000000000000000011" datetime="20261118T121001Z" read="no"/>
+            <msg handle="D1" sender_addressing="+12025550111" subject="Same text" datetime="20261118T121000Z" read="yes"/>"#
+        );
+        let sent = r#"<msg handle="C2" recipient_addressing="+12025550111" conversation_id="00000000000000000000000000000033" sent="yes"/>
+                       <msg handle="C1" conversation_id="00000000000000000000000000000033" sent="yes"/>"#;
+        let body = |from: &str, to: &[&str], text: &str| {
+            let card = |p: &str| {
+                let name = match p {
+                    "111" => "Maple",
+                    "112" => "Cedar",
+                    "113" => "Aster",
+                    _ => unreachable!(),
+                };
+                format!("BEGIN:VCARD\nFN:{name}\nTEL:+12025550{p}\nEND:VCARD\n")
+            };
+            let cards: String = to.iter().map(|p| card(p)).collect();
+            format!("BEGIN:BMSG\n{}BEGIN:BENV\n{cards}BEGIN:MSG\n{text}\nEND:MSG\nEND:BENV\nEND:BMSG", card(from))
+        };
+        let incoming = body("111", &["113"], "Same text");
+        let group = body("112", &["111", "113"], "Group message");
+        let sent_one = body("113", &["111"], "Sent text");
+        let sent_group = body("113", &["111", "112"], "Sent to both");
+        read_mailbox(&mut service, Some("CAFE"), &inbox, sent, &[("A1", &incoming), ("A2", &group), ("C1", &sent_one), ("C2", &sent_group)]);
+
+        let first = conversations(&mut service);
+        let direct = first.iter().find(|t| t.address == "+12025550111").unwrap();
+        assert_eq!(direct.messages.iter().map(|m| m.handle.as_str()).collect::<Vec<_>>(), ["D1", "A3"]);
+        assert_eq!(service.state.unread, 1);
+
+        // The link drops after A3 was filed as a direct message. Only
+        // A4's full envelope establishes the group in the new session.
+        let next = format!(r#"<msg handle="A4" sender_addressing="+12025550112" conversation_id="00000000000000000000000000000022" read="yes"/>{repeat}"#);
+        read_mailbox(&mut service, Some("00cafe"), &next, "", &[("A4", &group)]);
+        let all = conversations(&mut service);
+        let private = all.iter().find(|t| t.address == "+12025550111").unwrap();
+        assert_eq!(private.messages.iter().map(|m| m.handle.as_str()).collect::<Vec<_>>(), ["D1"]);
+        assert_eq!(all.len(), 4);
+        for (first, second, text, from, to) in [("A1", "A2", "Same text", "111", "113"), ("A3", "A4", "Same text", "111", "113"), ("C1", "C2", "Sent text", "113", "111")] {
+            let thread = all.iter().find(|t| t.messages.iter().any(|m| m.handle == second)).unwrap();
+            assert!(thread.is_group());
+            assert_eq!(thread.messages.len(), 2);
+            let m = thread.messages.iter().find(|m| m.handle == first).unwrap();
+            assert_eq!(m.text, text);
+            let envelope = m.group.as_ref().unwrap();
+            assert_eq!(envelope.sender.as_ref().unwrap().address, format!("+12025550{from}"));
+            assert_eq!(envelope.recipients[0].address, format!("+12025550{to}"));
+            if first == "A1" {
+                assert_eq!(m.sender_label(), Some("Maple"));
+                assert_eq!((m.read, m.at), (false, when("20261118T121001Z").unwrap()));
+            }
+        }
+        assert_eq!(service.state.unread, 1);
     }
 
     #[test]
@@ -4062,6 +4165,72 @@ mod tests {
             if changed {
                 assert!(!reply.try_recv().unwrap().ok);
             }
+        }
+    }
+
+    #[test]
+    fn a_failed_message_handshake_recovers_only_live_text_alerts_on_the_same_notification_link() {
+        use super::*;
+        use olo_system::phone::ancs::{self, Answer, Category, Event, Notification, Told};
+        let new_link = |service: &mut Service| {
+            let (a, b) = UnixStream::pair().unwrap();
+            let (write, commands) = mpsc::channel();
+            service.others = Some(OthersLink {
+                generation: 1,
+                opened_at: Instant::now(),
+                heard: false,
+                sockets: [a, b].map(|s| Arc::new(std::fs::File::from(std::os::fd::OwnedFd::from(s)))),
+                state: Others::default(),
+                write,
+                notes: HashMap::new(),
+            });
+            commands
+        };
+        let tell = |uid, event| {
+            let t = Told { uid, event, silent: false, important: false, pre_existing: false, positive: false, negative: true, category: Category::Other };
+            OthersSaid::Told(ancs::told_bytes(&t, 1))
+        };
+        let body = |uid, text: &str| {
+            let n = Notification { uid, app: ancs::MESSAGES_APP.into(), title: "Maple".into(), message: text.into(), ..Default::default() };
+            OthersSaid::Data(ancs::answer_bytes(&Answer::Notification(n)))
+        };
+        for outcome in ["failed", "ready", "muted", "replaced", "disconnected"] {
+            let mut service = service(mpsc::channel().0, Notifier::unconnected(), PhoneSettings::default());
+            let mut commands = new_link(&mut service);
+            service.session = Some(mpsc::channel().0);
+            service.state.link = Link::Connecting;
+            for uid in [41, 42] {
+                service.others_said(tell(uid, Event::Added));
+                assert_eq!(commands.try_recv().unwrap().1, ancs::get_notification(uid));
+                service.others_said(body(uid, "Before opening"));
+                assert!(commands.try_recv().is_err());
+            }
+            service.others_said(tell(42, Event::Removed));
+            match outcome {
+                "ready" => {
+                    service.from_session(FromSession::Up { inbox: Vec::new(), sent: Vec::new() });
+                    service.tick();
+                }
+                "muted" => service.settings.notify = Notify::Nothing,
+                "replaced" => service.end_session(),
+                "disconnected" => {
+                    service.others_end();
+                    commands = new_link(&mut service);
+                }
+                _ => {}
+            }
+            service.from_session(FromSession::Down(String::new()));
+            service.tick();
+            if outcome == "failed" {
+                assert_eq!(commands.try_recv().unwrap().1, ancs::get_notification(41));
+                service.settings.show_text = false;
+                service.others_said(body(41, "Changed on the phone"));
+                assert_eq!(commands.try_recv().unwrap().1, ancs::get_app(ancs::MESSAGES_APP));
+                let answer = ancs::answer_bytes(&Answer::App(ancs::MESSAGES_APP.into(), "Messages".into()));
+                let shown = service.others.as_mut().unwrap().state.data(&answer, Instant::now());
+                assert!(matches!(&shown[..], [Effect::Show(s)] if s.title == "Maple" && s.body.is_empty()));
+            }
+            assert!(commands.try_recv().is_err(), "{outcome}");
         }
     }
 

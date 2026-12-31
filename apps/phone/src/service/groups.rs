@@ -38,9 +38,27 @@ fn members(g: &GroupMessage) -> Vec<&str> {
 pub(super) struct Scope {
     pub(super) same_database: bool,
     pub(super) checking_replies: bool,
+    identified: bool,
+    // Without a persistent database ID, only this live channel may
+    // interpret a conversation ID. Keep it out of the saved envelope.
+    temporary_ids: HashMap<String, Id>,
     handles: HashSet<String>,
     groups: HashSet<Id>,
-    pending: HashMap<Id, HashMap<String, Listed>>,
+    pending: HashMap<Id, HashMap<String, (bool, GroupMessage)>>,
+}
+
+impl Scope {
+    fn conversation_id(&self, message: &Message) -> Option<Id> {
+        message.group.as_ref()?.conversation_id.or_else(|| self.temporary_ids.get(&message.handle).copied())
+    }
+
+    fn scope_id(&mut self, handle: &str, group: &mut GroupMessage) {
+        if !self.identified
+            && let Some(id) = group.conversation_id.take()
+        {
+            self.temporary_ids.insert(handle.to_owned(), id);
+        }
+    }
 }
 
 impl Service {
@@ -66,6 +84,7 @@ impl Service {
             self.scope = Scope::default();
             self.withdraw(None);
         }
+        self.scope.identified = true;
     }
 
     /// Read the whole listing before filing the first message. An
@@ -85,9 +104,24 @@ impl Service {
         if self.scope.groups.insert(id)
             && let Some(previous) = self.scope.pending.remove(&id)
         {
-            for row in previous.into_values() {
-                self.review_message(&row, None, row.sent);
+            for (handle, (outgoing, group)) in previous {
+                // A relisted handle belongs to the old message only if
+                // the phone confirmed the same database on reconnect.
+                if group.uncertain || (!self.scope.same_database && !self.scope.handles.contains(&handle)) {
+                    continue;
+                }
+                let Some((ti, mi)) = self.current_message(&handle) else { continue };
+                let t = &self.threads[ti];
+                let peer = if outgoing { group.recipients.first() } else { group.sender.as_ref() };
+                if t.is_group() || t.messages[mi].outgoing != outgoing || peer.is_none_or(|p| p.address != t.address) {
+                    continue;
+                }
+                self.withdraw(Some(&handle));
+                let mut message = self.take_message(ti, mi);
+                message.group = Some(group);
+                self.insert_group(message);
             }
+            self.count();
         }
     }
 
@@ -144,6 +178,28 @@ impl Service {
         }
         let confirmed = row.conversation_id.is_some_and(|id| self.scope.groups.contains(&id));
         if to.len() < 2 && !confirmed {
+            // Keep the resolved addresses, including vCards missing from
+            // the listing. A matching row after a lost link can renew
+            // this evidence before another body establishes the group.
+            let has_peer = if outgoing { !to.is_empty() } else { sender.is_some() };
+            if let Some(id) = row.conversation_id
+                && has_peer
+            {
+                let (sent, saved) = self.scope.pending.entry(id).or_default().entry(row.handle.clone()).or_insert_with(|| (outgoing, GroupMessage { conversation_id: Some(id), ..Default::default() }));
+                saved.uncertain |= conflict || *sent != outgoing;
+                if let Some(p) = &sender {
+                    saved.uncertain |= saved.sender.as_ref().is_some_and(|old| old.address != p.address);
+                    if saved.sender.is_none() || !p.name.is_empty() {
+                        saved.sender.clone_from(&sender);
+                    }
+                }
+                if let Some(p) = to.values().next() {
+                    saved.uncertain |= saved.recipients.first().is_some_and(|old| old.address != p.address);
+                    if saved.recipients.is_empty() || !p.name.is_empty() {
+                        saved.recipients = vec![p.clone()];
+                    }
+                }
+            }
             return (if outgoing { to.into_values().next() } else { sender }, None);
         }
         let uncertain = conflict || (!outgoing && sender.is_none() && !confirmed);
@@ -163,7 +219,7 @@ impl Service {
                     if m.retired || g.uncertain {
                         return false;
                     }
-                    match (g.conversation_id, group.conversation_id) {
+                    match (self.scope.conversation_id(m), group.conversation_id) {
                         (Some(a), Some(b)) => a == b && (self.scope.same_database || self.scope.handles.contains(&m.handle)),
                         (None, None) => addresses == members(g),
                         _ => false,
@@ -186,13 +242,19 @@ impl Service {
         self.threads.len() - 1
     }
 
-    fn insert_group(&mut self, message: Message) -> (usize, usize) {
-        let index = self.group_thread(message.group.as_ref().unwrap());
+    fn insert_group(&mut self, mut message: Message) -> (usize, usize) {
+        let group = message.group.as_mut().unwrap();
+        let index = self.group_thread(group);
+        self.scope.scope_id(&message.handle, group);
         let thread = &mut self.threads[index];
         let at = thread.messages.partition_point(|m| m.at <= message.at);
         thread.messages.insert(at, message);
         self.labels.group_title(thread, &self.contacts);
         (index, at)
+    }
+
+    fn current_message(&self, handle: &str) -> Option<(usize, usize)> {
+        self.threads.iter().enumerate().find_map(|(i, t)| t.messages.iter().position(|m| !m.retired && m.handle == handle).map(|j| (i, j)))
     }
 
     /// A seen handle can still acquire recipient information from the
@@ -202,7 +264,7 @@ impl Service {
             return;
         }
         let (direct, group) = self.address_message(row, body, outgoing);
-        let Some((ti, mi)) = self.threads.iter().enumerate().find_map(|(i, t)| t.messages.iter().position(|m| !m.retired && m.handle == row.handle).map(|j| (i, j))) else { return };
+        let Some((ti, mi)) = self.current_message(&row.handle) else { return };
         let thread = &self.threads[ti];
         let old = &thread.messages[mi];
         let Some(mut group) = group else {
@@ -240,15 +302,19 @@ impl Service {
         if let Some(previous) = old.group.as_ref() {
             // Preserve the richer envelope when a later listing is
             // shorter. Names may arrive later than the addresses.
+            let previous_id = self.scope.conversation_id(old);
             if group.conversation_id.is_none() {
-                group.conversation_id = previous.conversation_id;
+                group.conversation_id = previous_id;
             }
             if group.sender.is_none() {
                 group.sender.clone_from(&previous.sender);
             }
-            if previous.conversation_id == group.conversation_id {
+            // The same complete envelope can be relisted without a
+            // database. Reuse its key only on an exact address match.
+            let relisted = !self.scope.identified && previous_id.is_none() && !previous.uncertain && !group.uncertain && previous.recipients.len() == group.recipients.len();
+            if previous_id == group.conversation_id || relisted {
                 let same_sender = previous.sender.as_ref().map(|p| &p.address) == group.sender.as_ref().map(|p| &p.address);
-                let same_id = previous.conversation_id.is_some() && (self.scope.same_database || self.scope.handles.contains(&row.handle));
+                let same_id = previous_id.is_some() && (self.scope.same_database || self.scope.handles.contains(&row.handle));
                 let subset = group.recipients.iter().all(|p| previous.recipients.iter().any(|r| r.address == p.address));
                 // A sent listing can omit the originator's vCard.
                 // Complete the same verified envelope in place, keeping
@@ -256,6 +322,7 @@ impl Service {
                 let verified = same_id && !group.uncertain && !previous.uncertain;
                 if old.outgoing == outgoing && ((same_sender && subset) || (verified && (same_sender || previous.sender.is_none()))) {
                     self.scope.handles.insert(row.handle.clone());
+                    self.scope.scope_id(&row.handle, &mut group);
                     if previous != &group {
                         let thread = &mut self.threads[ti];
                         let old = thread.messages[mi].group.as_mut().unwrap();
@@ -290,7 +357,7 @@ impl Service {
                 group.uncertain = true;
                 false
             } else {
-                previous.conversation_id.is_none() || previous.conversation_id == group.conversation_id
+                self.scope.conversation_id(old).is_none_or(|id| Some(id) == group.conversation_id)
             }
         } else {
             let old_address = participant(&thread.address, "");
@@ -350,13 +417,6 @@ impl Service {
         if let Some(group) = group {
             message.group = Some(group);
             return Some(self.insert_group(message));
-        }
-        if let Some(id) = row.conversation_id {
-            // Keep only routing evidence, never a second copy of the text.
-            let mut routing = row.clone();
-            routing.subject.clear();
-            routing.sent = outgoing;
-            self.scope.pending.entry(id).or_default().insert(row.handle.clone(), routing);
         }
         let address = direct?;
         let ti = self.thread_for(&address.address, &address.name);

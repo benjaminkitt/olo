@@ -23,6 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use olo_protocol::phone::{Link, Notify, PhoneSettings};
 use olo_system::phone::ancs::{self, Answer, Category, Event, Notification, Told};
 
 /// How long an answer is waited for before the question is given up on
@@ -105,6 +106,9 @@ pub struct Others {
     /// MAP already delivers texts, or the phone alone should show them.
     pub messages_elsewhere: bool,
     hide_text: bool,
+    // Until MAP answers, keep only notification IDs on this ANCS link.
+    opening_messages: bool,
+    waiting_texts: VecDeque<u32>,
     /// An event Olo's Calendar reminds of at this moment: the phone's
     /// own reminder of it isn't shown as well (the one here opens
     /// Calendar on the event).
@@ -126,10 +130,43 @@ pub struct Others {
 }
 
 impl Others {
-    /// The same choices in Preferences apply when only Bluetooth Low Energy works.
-    pub(crate) fn message_settings(&mut self, map: bool, settings: &olo_protocol::phone::PhoneSettings) {
-        self.messages_elsewhere = map || settings.notify == olo_protocol::phone::Notify::Nothing;
+    /// A channel can open and then fail before MAP supplies its inbox.
+    /// Return whether the waiting notifications can be resolved now.
+    pub(crate) fn message_settings(&mut self, map: Option<Link>, settings: &PhoneSettings) -> bool {
+        self.messages_elsewhere = map == Some(Link::Ready) || settings.notify == Notify::Nothing;
+        self.opening_messages = map.is_some() && !self.messages_elsewhere;
         self.hide_text = !settings.show_text;
+        !self.opening_messages && !self.waiting_texts.is_empty() && (self.messages_elsewhere || self.asked.is_none())
+    }
+
+    pub(crate) fn discard_texts(&mut self) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        for uid in std::mem::take(&mut self.waiting_texts) {
+            self.dismiss(uid, &mut effects);
+        }
+        effects
+    }
+
+    fn route_text(&mut self, n: &Notification, effects: &mut Vec<Effect>) -> bool {
+        if n.app != ancs::MESSAGES_APP || !(self.messages_elsewhere || self.opening_messages) {
+            return false;
+        }
+        // Only the presence of a subtitle can be logged.
+        tracing::info!("phone: a text message's notification has {} subtitle", if n.subtitle.is_empty() { "no" } else { "a" });
+        if self.opening_messages {
+            if self.shown.remove(&n.uid) {
+                effects.push(Effect::Close(n.uid));
+            }
+            if self.waiting_texts.len() >= MOST_WAITING
+                && let Some(old) = self.waiting_texts.pop_front()
+            {
+                self.dismiss(old, effects);
+            }
+            self.waiting_texts.push_back(n.uid);
+        } else {
+            self.dismiss(n.uid, effects);
+        }
+        true
     }
 
     /// The phone told of a notification (a Notification Source packet).
@@ -149,6 +186,7 @@ impl Others {
                 if self.asked.as_ref().is_some_and(|(_, q)| *q == Question::Notification(t.uid)) {
                     self.changed = true;
                 }
+                self.waiting_texts.retain(|uid| *uid != t.uid);
                 self.unnamed.retain(|n| n.uid != t.uid);
                 self.live.insert(t.uid, t);
                 self.ask(Question::Notification(t.uid));
@@ -176,14 +214,7 @@ impl Others {
             }
             match answer {
                 Answer::Notification(n) => {
-                    if !self.live.contains_key(&n.uid) || (self.messages_elsewhere && n.app == ancs::MESSAGES_APP) {
-                        // (Its shape alone, never what it says: what a
-                        // group's message looks like here isn't known
-                        // yet. TODO, "Groups' names".)
-                        if n.app == ancs::MESSAGES_APP {
-                            tracing::info!("phone: a text message's notification has {} subtitle", if n.subtitle.is_empty() { "no" } else { "a" });
-                        }
-                        self.dismiss(n.uid, &mut effects);
+                    if !self.live.contains_key(&n.uid) || self.route_text(&n, &mut effects) {
                         continue;
                     }
                     // (A calendar's reminder of what Calendar here reminds
@@ -211,9 +242,7 @@ impl Others {
                     self.unnamed = rest;
                     for n in named {
                         // Messages can reconnect while the name is on its way.
-                        if self.messages_elsewhere && n.app == ancs::MESSAGES_APP {
-                            self.dismiss(n.uid, &mut effects);
-                        } else {
+                        if !self.route_text(&n, &mut effects) {
                             self.show(n, &mut effects);
                         }
                     }
@@ -258,6 +287,9 @@ impl Others {
     /// next asked.
     pub fn tick(&mut self, now: Instant) -> Vec<Effect> {
         let mut effects = Vec::new();
+        if self.messages_elsewhere {
+            effects.extend(self.discard_texts());
+        }
         if self.due().is_some_and(|at| now >= at)
             && let Some((_, question)) = self.asked.take()
         {
@@ -298,7 +330,9 @@ impl Others {
         if self.asked.is_some() {
             return;
         }
-        while let Some(question) = self.queue.pop_front() {
+        // After a failed handshake, ask for fresh details one at a
+        // time without pushing other notifications out of the queue.
+        while let Some(question) = self.queue.pop_front().or_else(|| if self.messages_elsewhere || self.opening_messages { None } else { self.waiting_texts.pop_front().map(Question::Notification) }) {
             let command = match &question {
                 Question::Notification(uid) if self.live.contains_key(uid) => ancs::get_notification(*uid),
                 Question::App(id) if self.unnamed.iter().any(|n| &n.app == id) => ancs::get_app(id),
@@ -314,6 +348,7 @@ impl Others {
     }
 
     fn dismiss(&mut self, uid: u32, effects: &mut Vec<Effect>) {
+        self.waiting_texts.retain(|id| *id != uid);
         self.queue.retain(|q| *q != Question::Notification(uid));
         self.live.remove(&uid);
         self.unnamed.retain(|n| n.uid != uid);
