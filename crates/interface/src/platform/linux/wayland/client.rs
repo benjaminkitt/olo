@@ -1589,24 +1589,27 @@ impl LinuxClient for WaylandClient {
         } else {
             None
         };
-        // Olo: the output a layer surface asked for, by name.
-        let layer_output = params
-            .layer_shell
-            .as_ref()
-            .and_then(|l| l.output.as_ref())
-            .and_then(|name| state.outputs.iter().find(|(_, o)| o.name.as_ref() == Some(name)))
-            .and_then(|(id, _)| state.wl_outputs.get(id).cloned());
-        // Olo: a display asked for by name that this connection doesn't
-        // know yet (after app_server's restart they come one by one) is
-        // refused, not stood in for by the compositor's choice: the bar
-        // for the Dell went on the Studio Display under its own
-        // (2026-11-01). The app hears of it (`on_displays_changed`) and
-        // asks again.
-        if let Some(name) = params.layer_shell.as_ref().and_then(|l| l.output.as_ref())
-            && layer_output.is_none()
-        {
-            anyhow::bail!("display {name} isn't known to this connection yet");
-        }
+        // Choose the wl_output here. A display can return under the same
+        // name between asking for a layer and opening it on this thread.
+        // Never fall back to a different display for an explicit request.
+        let layer_output = if let Some(layer) = params.layer_shell.as_ref().filter(|l| l.output.is_some() || l.output_arrival.is_some()) {
+            let Some(output) = state
+                .outputs
+                .iter()
+                .find(|(_, o)| layer.output.as_ref().is_none_or(|name| o.name.as_ref() == Some(name)) && layer.output_arrival.is_none_or(|id| o.arrival == id))
+                .and_then(|(id, _)| state.wl_outputs.get(id))
+            else {
+                if layer.output_arrival.is_none()
+                    && let Some(name) = &layer.output
+                {
+                    anyhow::bail!("display {name} isn't known to this connection yet");
+                }
+                anyhow::bail!("the requested display is no longer available");
+            };
+            Some(output.clone())
+        } else {
+            None
+        };
 
         // Olo: the displays it may open on (a layer's or a lock surface's
         // own, a popup's window's, with its scale): it draws its first

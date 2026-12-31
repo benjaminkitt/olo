@@ -52,21 +52,31 @@ const SIZES: [(u32, u32); 2] = [(1280, 720), (1920, 1080)];
 
 /// The corner `z` moved so the rectangle from `a` keeps `ratio` (the
 /// longer way the pointer went sets the size).
-fn keep_shape(a: Point<Pixels>, z: Point<Pixels>, ratio: f32) -> Point<Pixels> {
+fn keep_shape(a: Point<Pixels>, z: Point<Pixels>, ratio: f32, scale: f32) -> Point<Pixels> {
     let (dx, dy) = (f32::from(z.x - a.x), f32::from(z.y - a.y));
     let (w, h) = (dx.abs(), dy.abs());
     let (w, h) = if h == 0.0 || w / h > ratio { (h * ratio, h) } else { (w, w / ratio) };
-    let (w, h) = if w < 1.0 && h < 1.0 { (dx.abs().max(dy.abs() * ratio), dx.abs().max(dy.abs() * ratio) / ratio) } else { (w, h) };
-    point(a.x + px(w * dx.signum()), a.y + px(h * dy.signum()))
+    // Keep the one-point tolerance for an almost straight drag.
+    let (w, h) = if w < scale && h < scale { (dx.abs().max(dy.abs() * ratio), dx.abs().max(dy.abs() * ratio) / ratio) } else { (w, h) };
+    // Round the lengths before placing the corner so a square keeps equal sides.
+    point(a.x.round() + px(w.round() * dx.signum()), a.y.round() + px(h.round() * dy.signum()))
 }
 
 /// What the app's looper is told: an output's picture (and it as it's
 /// drawn), or None if it couldn't be taken.
-struct Frozen(Option<String>, Option<(image::RgbaImage, Arc<RenderImage>)>);
+struct Frozen((Option<String>, u64), Option<(image::RgbaImage, Arc<RenderImage>)>);
 
 /// The output's picture, the selected rectangle in pixels, the name
 /// of the output and the number of pixels per point when selected.
 type Cut = (Arc<image::RgbaImage>, [u32; 4], Option<String>, f64);
+
+/// A new selection supersedes any messages still queued for the old one.
+#[derive(Default)]
+struct Selection {
+    id: u64,
+    owner: Option<Messenger<Told>>,
+    placed: bool,
+}
 
 /// What the overlays (one a screen, each on a looper of its own) share.
 struct Shared {
@@ -74,6 +84,8 @@ struct Shared {
     /// Picking a colour (`--pick-color`) rather than a region: the one
     /// picked.
     pick: Option<Arc<Mutex<Option<[u8; 3]>>>>,
+    /// A different display can have the keyboard.
+    selection: Mutex<Selection>,
     /// Every overlay, to tell what the others show too.
     overlays: Mutex<Vec<Messenger<Told>>>,
 }
@@ -92,32 +104,42 @@ impl Shared {
     }
 }
 
+impl Drop for Shared {
+    fn drop(&mut self) {
+        // Every window closed or failed to open. The background picker
+        // would otherwise keep waiting for input with no screen left.
+        self.finish(None);
+    }
+}
+
 /// What an overlay is told by another.
 #[derive(Clone, Copy)]
 enum Told {
     /// The shape drags keep (an index into `SHAPES`).
     Shape(usize),
-    /// A frame was placed, or a drag begun, on screen `index`: there's
-    /// one selection, not one a screen.
-    Chosen(usize),
+    /// A different screen has the selection now.
+    Clear(u64),
+    /// Return on another display takes this particular frame.
+    Take(u64),
 }
 
 /// One output's overlay.
 struct Overlay {
     shared: Arc<Shared>,
-    index: usize,
+    selection: u64,
     /// The output it is (None: the only one, unnamed).
     output: Option<String>,
     image: Arc<image::RgbaImage>,
     drawn: Arc<RenderImage>,
-    /// The press and where the pointer is now.
+    /// The press and current pointer in the frozen image. Keep selection
+    /// coordinates at 1× so a scale change leaves the same pixels selected.
     drag: Option<(Point<Pixels>, Point<Pixels>)>,
     /// The shape drags keep (an index into `SHAPES`).
     shape: usize,
-    /// A frame placed by a size (its bounds in the window), and where in
-    /// it a press is moving it from.
+    /// A preset frame in the frozen image.
     placed: Option<Bounds<Pixels>>,
-    moving: Option<Point<Pixels>>,
+    /// The initial press and its offset from the frame's top left.
+    moving: Option<(Point<Pixels>, Point<Pixels>)>,
     /// Where the bar was drawn (presses there aren't drags).
     bar: Rc<Cell<Bounds<Pixels>>>,
     /// The pointer is on this screen, and where (the loupe's place).
@@ -136,6 +158,26 @@ fn drawn(image: &image::RgbaImage) -> Option<Arc<RenderImage>> {
 }
 
 impl Overlay {
+    fn new(shared: Arc<Shared>, output: Option<String>, image: image::RgbaImage, drawn: Arc<RenderImage>, cx: &mut Cx<Self>) -> Self {
+        shared.overlays.lock().unwrap_or_else(|e| e.into_inner()).push(cx.messenger());
+        Self { shared, selection: 0, output, image: Arc::new(image), drawn, drag: None, shape: 0, placed: None, moving: None, bar: Rc::default(), hovered: false, pointer: cx.mouse_position() }
+    }
+
+    fn choose(&mut self, cx: &Cx<Self>) {
+        let mut previous = self.shared.selection.lock().unwrap_or_else(|e| e.into_inner());
+        if previous.id != self.selection
+            && let Some(overlay) = &previous.owner
+        {
+            overlay.send(Told::Clear(previous.id));
+        }
+        self.selection = previous.id.wrapping_add(1);
+        *previous = Selection { id: self.selection, owner: Some(cx.messenger()), placed: self.placed.is_some() };
+    }
+
+    fn chosen(&self) -> bool {
+        self.shared.selection.lock().unwrap_or_else(|e| e.into_inner()).id == self.selection
+    }
+
     /// The screen in the window, from its top left: its picture's pixels
     /// at the window's scale, one to a device pixel. (Not the window's own
     /// size: at a fractional scale that's whole points, half a device
@@ -152,64 +194,78 @@ impl Overlay {
     /// A frame `w` × `h` pixels placed in the middle of the screen, as
     /// large as fits.
     fn place(&mut self, (w, h): (u32, u32), cx: &mut Cx<Self>) {
-        let bounds = self.bounds(cx);
-        let k = self.image.width() as f32 / f32::from(bounds.size.width).max(1.0);
-        let (mut pw, mut ph) = (w as f32 / k, h as f32 / k);
+        let bounds = self.screen(1.0);
+        let (mut pw, mut ph) = (w as f32, h as f32);
         let fit = (f32::from(bounds.size.width) / pw).min(f32::from(bounds.size.height) / ph).min(1.0);
         (pw, ph) = (pw * fit, ph * fit);
         self.placed = Some(Bounds::centered_at(bounds.center(), size(px(pw), px(ph))));
         self.drag = None;
-        self.shared.tell(Told::Chosen(self.index));
+        self.moving = None;
+        self.choose(cx);
         cx.invalidate();
     }
 
     /// The frame placed, taken.
     fn take_placed(&mut self, cx: &mut Cx<Self>) {
         let Some(r) = self.placed.take() else { return };
-        let cut = self.cut(self.bounds(cx), r.origin, r.bottom_right());
+        let cut = self.cut(cx.scale_factor(), r.origin, r.bottom_right());
         self.shared.finish(cut);
     }
 
-    /// The rectangle of the screen's picture under `a`–`b` (points in the
-    /// window, `bounds`), in the picture's pixels.
-    fn cut(&self, bounds: Bounds<Pixels>, a: Point<Pixels>, b: Point<Pixels>) -> Option<Cut> {
-        let s = Bounds::from_corners(point(a.x.min(b.x), a.y.min(b.y)), point(a.x.max(b.x), a.y.max(b.y))).intersect(&bounds);
-        if f32::from(s.size.width) < MIN_DRAG || f32::from(s.size.height) < MIN_DRAG {
+    /// When the layer rounds down to whole points, app_server sends its
+    /// last Wayland coordinate for the remaining strip (LayerFrame::local).
+    /// Let a drag reach the edge of the frozen picture there.
+    fn drag_point(&self, p: Point<Pixels>, scale: f32) -> Point<Pixels> {
+        let axis = |at: Pixels, pixels: u32| {
+            let end = px(pixels as f32);
+            let edge = end / scale;
+            if edge.round() < edge && at >= edge.round() - px(1.0 / 256.0) { end } else { (at * scale).clamp(px(0.0), end) }
+        };
+        point(axis(p.x, self.image.width()), axis(p.y, self.image.height()))
+    }
+
+    /// Use the same pixel edges for the undimmed area, its caption
+    /// and the saved picture. Rounding the width can add a column.
+    fn selected_pixels(&self, a: Point<Pixels>, b: Point<Pixels>) -> Bounds<Pixels> {
+        let a = a.map(|v| v.round());
+        let b = b.map(|v| v.round());
+        Bounds::from_corners(a.min(&b), a.max(&b)).intersect(&self.screen(1.0))
+    }
+
+    fn cut(&self, scale: f32, a: Point<Pixels>, b: Point<Pixels>) -> Option<Cut> {
+        if (a.x - b.x).abs() < px(MIN_DRAG * scale) || (a.y - b.y).abs() < px(MIN_DRAG * scale) {
             return None;
         }
-        let k = self.image.width() as f32 / f32::from(bounds.size.width);
-        let (iw, ih) = (self.image.width(), self.image.height());
-        let x = ((f32::from(s.left() - bounds.left()) * k).round() as u32).min(iw - 1);
-        let y = ((f32::from(s.top() - bounds.top()) * k).round() as u32).min(ih - 1);
-        let w = ((f32::from(s.size.width) * k).round() as u32).clamp(1, iw - x);
-        let h = ((f32::from(s.size.height) * k).round() as u32).clamp(1, ih - y);
-        Some((self.image.clone(), [x, y, w, h], self.output.clone(), f64::from(k)))
+        let s = self.selected_pixels(a, b);
+        let rect = [s.left(), s.top(), s.size.width, s.size.height].map(|p| f32::from(p) as u32);
+        Some((self.image.clone(), rect, self.output.clone(), f64::from(scale)))
     }
 
     fn pressed(&mut self, e: &MouseDownEvent, cx: &mut Cx<Self>) {
-        // (The bar's own buttons take presses on it.)
-        if self.bar.get().contains(&e.position) {
+        // The color picker samples on release. The bar has its own buttons.
+        if self.shared.pick.is_some() || self.bar.get().contains(&e.position) {
             return;
         }
-        // In a frame placed: moving it (a click takes it).
+        let at = self.drag_point(e.position, cx.scale_factor());
+        // Moving the preset frame. A click takes it.
         if let Some(r) = self.placed
-            && r.contains(&e.position)
-            && self.shared.pick.is_none()
+            && r.contains(&at)
+            && self.chosen()
         {
-            self.moving = Some(e.position - r.origin);
+            self.moving = Some((at, at - r.origin));
             return;
         }
         self.placed = None;
-        self.drag = Some((e.position, e.position));
-        self.shared.tell(Told::Chosen(self.index));
+        self.drag = Some((at, at));
+        self.choose(cx);
         cx.invalidate();
     }
 
     fn moved(&mut self, e: &MouseMoveEvent, cx: &mut Cx<Self>) {
-        let b = self.bounds(cx);
+        let b = self.screen(1.0);
         self.pointer = e.position;
-        let at = point(e.position.x.clamp(b.left(), b.right()), e.position.y.clamp(b.top(), b.bottom()));
-        if let (Some(off), Some(r)) = (self.moving, self.placed.as_mut()) {
+        let at = self.drag_point(e.position, cx.scale_factor());
+        if let (Some((_, off)), Some(r)) = (self.moving, self.placed.as_mut()) {
             // Moved, kept on its screen.
             let o = at - off;
             let x = o.x.clamp(b.left(), (b.right() - r.size.width).max(b.left()));
@@ -220,7 +276,7 @@ impl Overlay {
             let ratio = SHAPES[self.shape].1.or(e.modifiers.shift.then_some(1.0));
             *end = match ratio {
                 Some(r) => {
-                    let z = keep_shape(*a, at, r);
+                    let z = keep_shape(*a, at, r, cx.scale_factor());
                     point(z.x.clamp(b.left(), b.right()), z.y.clamp(b.top(), b.bottom()))
                 }
                 None => at,
@@ -233,8 +289,8 @@ impl Overlay {
     }
 
     fn released(&mut self, e: &MouseUpEvent, cx: &mut Cx<Self>) {
-        let b = self.bounds(cx);
         if let Some(pick) = self.shared.pick.clone() {
+            let b = self.bounds(cx);
             if self.hovered && b.contains(&e.position) {
                 let k = self.image.width() as f32 / f32::from(b.size.width);
                 let (x, y) = ((f32::from(e.position.x - b.left()) * k).floor() as i64, (f32::from(e.position.y - b.top()) * k).floor() as i64);
@@ -242,19 +298,21 @@ impl Overlay {
             }
             return self.shared.finish(None);
         }
+        // A preset on another display may have replaced this drag
+        // before its Clear message arrived.
+        if !self.chosen() {
+            return;
+        }
         // A frame placed: moved, or (a click in it) taken.
-        if let Some(off) = self.moving.take() {
-            let still = self.placed.is_some_and(|r| {
-                let d = e.position - (r.origin + off);
-                f32::from(d.x).abs() < MIN_DRAG && f32::from(d.y).abs() < MIN_DRAG
-            });
-            if still {
+        if let Some((start, _)) = self.moving.take() {
+            let d = e.position - start / cx.scale_factor();
+            if f32::from(d.x).abs() < MIN_DRAG && f32::from(d.y).abs() < MIN_DRAG {
                 self.take_placed(cx);
             }
             return;
         }
         let Some((a, z)) = self.drag.take() else { return };
-        let cut = self.cut(b, a, z);
+        let cut = self.cut(cx.scale_factor(), a, z);
         self.shared.finish(cut);
     }
 
@@ -263,7 +321,20 @@ impl Overlay {
         let picking = self.shared.pick.is_some();
         match key {
             "escape" => self.shared.finish(None),
-            "enter" if self.placed.is_some() => self.take_placed(cx),
+            "enter" if !picking => {
+                // Handle a local frame before any later presets in this queue.
+                let selected = self.shared.selection.lock().unwrap_or_else(|e| e.into_inner());
+                if selected.placed
+                    && let Some(owner) = &selected.owner
+                {
+                    if self.selection == selected.id {
+                        drop(selected);
+                        self.take_placed(cx);
+                    } else {
+                        owner.send(Told::Take(selected.id));
+                    }
+                }
+            }
             "1" | "2" | "3" | "4" if !picking => self.shared.tell(Told::Shape(key.parse::<usize>().unwrap_or(1) - 1)),
             "7" | "8" if !picking => self.place(SIZES[if key == "7" { 0 } else { 1 }], cx),
             _ => {}
@@ -286,7 +357,8 @@ impl Overlay {
         // placed).
         let dim = style::c(p.scrim);
         let Some((a, z)) = self.drag.or_else(|| self.placed.map(|r| (r.origin, r.bottom_right()))) else { return style::fill_rect(g, b, dim) };
-        let s = style::snap(g, Bounds::from_corners(point(a.x.min(z.x), a.y.min(z.y)), point(a.x.max(z.x), a.y.max(z.y))));
+        let pixels = self.selected_pixels(a, z);
+        let s = pixels / g.scale_factor();
         for r in [
             Bounds::from_corners(b.origin, point(b.right(), s.top())),
             Bounds::from_corners(point(b.left(), s.bottom()), b.bottom_right()),
@@ -299,8 +371,7 @@ impl Overlay {
         let w = style::hairline(g);
         style::frame_rect(g, Bounds::from_corners(point(s.left() - w, s.top() - w), point(s.right() + w, s.bottom() + w)), style::c(p.desktop_text));
         // Its size in pixels, under the corner being dragged.
-        let k = self.image.width() as f32 / f32::from(b.size.width);
-        let text = format!("{} × {}", (f32::from(s.size.width) * k).round(), (f32::from(s.size.height) * k).round());
+        let text = format!("{} × {}", f32::from(pixels.size.width), f32::from(pixels.size.height));
         let font = style::ui_font(FontWeight::NORMAL);
         let tw = style::text_width(text.clone(), style::PLAIN_SIZE, font.clone());
         let (lw, lh) = (tw + px(8.0), px(style::PLAIN_SIZE + 6.0));
@@ -328,15 +399,24 @@ fn rgb_of([r, g, b]: [u8; 3]) -> Hsla {
 impl View for Overlay {
     type Message = Told;
 
+    fn window_closing(&mut self, _: &mut Cx<Self>) {
+        // Cancel if the output with the selection went away.
+        if self.selection != 0 && self.chosen() {
+            self.shared.finish(None);
+        }
+    }
+
     fn message(&mut self, told: Told, cx: &mut Cx<Self>) {
         match told {
             Told::Shape(shape) => self.shape = shape,
-            Told::Chosen(index) if index != self.index => {
+            // A new choice can arrive before an earlier message is handled.
+            Told::Take(id) if id == self.selection && self.chosen() => return self.take_placed(cx),
+            Told::Clear(id) if id == self.selection => {
                 self.placed = None;
                 self.drag = None;
                 self.moving = None;
             }
-            Told::Chosen(_) => return,
+            Told::Clear(_) | Told::Take(_) => return,
         }
         cx.invalidate();
     }
@@ -434,21 +514,25 @@ fn loupe(g: &mut Painter, b: Bounds<Pixels>, image: &image::RgbaImage, p: Point<
 fn freeze(pick: Option<Arc<Mutex<Option<[u8; 3]>>>>) -> Result<Option<Cut>, String> {
     let (cut, answer) = std::sync::mpsc::sync_channel(1);
     olo_kit::run(APP_ID, move |app| {
-        let mut outputs: Vec<Option<String>> = olo_kit::display_names().into_iter().flatten().map(Some).collect();
+        // A dock may return under the same name while another output's
+        // picture is still on its way. Keep the original arrival number.
+        let mut outputs = olo_kit::display_arrivals();
+        // Without a name, the server captures the display under the
+        // pointer but opens the layer on the main display.
+        outputs.retain(|(name, _)| name.as_ref().is_some_and(|n| !n.is_empty()));
         if outputs.is_empty() {
-            outputs.push(None);
+            return olo_kit::quit();
         }
         // With no window until the pictures are in.
         olo_kit::background_app();
-        let shared = Arc::new(Shared { cut, pick, overlays: Mutex::new(Vec::new()) });
         let mut waiting = outputs.len();
         let mut frozen = Vec::new();
         olo_kit::message_handler(app, move |m, _| {
             let Ok(m) = m.downcast::<Frozen>() else { return };
-            let Frozen(output, image) = *m;
+            let Frozen(display, image) = *m;
             waiting = waiting.saturating_sub(1);
             if let Some((image, drawn)) = image {
-                frozen.push((output, image, drawn));
+                frozen.push((display, image, drawn));
             }
             if waiting > 0 {
                 return;
@@ -456,33 +540,33 @@ fn freeze(pick: Option<Arc<Mutex<Option<[u8; 3]>>>>) -> Result<Option<Cut>, Stri
             if frozen.is_empty() {
                 return olo_kit::quit();
             }
+            // Only the open windows and pending opens keep the picker alive.
+            let shared = Arc::new(Shared { cut: cut.clone(), pick: pick.clone(), selection: Mutex::default(), overlays: Mutex::new(Vec::new()) });
             // Now cover each screen with its picture.
-            for (index, (output, image, drawn)) in std::mem::take(&mut frozen).into_iter().enumerate() {
+            for ((output, arrival), image, drawn) in std::mem::take(&mut frozen) {
                 let on = output.clone();
                 let options = WindowOptions::new("Screenshot", 1.0, 1.0).layer("screenshot-region", LayerShellLayer::Overlay, (true, true, true, true)).layer_options(|l| {
                     l.exclusive_zone = -1;
                     l.keyboard = LayerKeyboard::Exclusive;
                     l.output = on;
+                    l.output_arrival = (arrival != 0).then_some(arrival);
                 });
                 let shared = shared.clone();
-                olo_kit::open_window(options, move |cx| {
-                    shared.overlays.lock().unwrap_or_else(|e| e.into_inner()).push(cx.messenger());
-                    Overlay { shared, index, output, image: Arc::new(image), drawn, drag: None, shape: 0, placed: None, moving: None, bar: Rc::default(), hovered: false, pointer: cx.mouse_position() }
-                });
+                olo_kit::open_window(options, move |cx| Overlay::new(shared, output, image, drawn, cx));
             }
         });
         // The first worker hides the banners. The last one releases
         // them once every output has its picture.
         let capture = Arc::new(std::sync::OnceLock::new());
-        for output in outputs {
+        for display in outputs {
             let hold = capture.clone();
             let proxy = olo_kit::proxy();
             std::thread::spawn(move || {
                 hold.get_or_init(crate::saved::put_away);
-                let image = capture::take_output(output.clone()).map_err(crate::recording::warn).ok();
+                let image = capture::take_output(display.0.clone()).map_err(crate::recording::warn).ok();
                 drop(hold);
                 let image = image.and_then(|image| drawn(&image).map(|d| (image, d)));
-                proxy.send(Frozen(output, image));
+                proxy.send(Frozen(display, image));
             });
         }
     });
@@ -523,4 +607,161 @@ pub fn pick_color() -> Result<Option<[u8; 3]>, String> {
     freeze(Some(picked.clone()))?;
     let colour = *picked.lock().unwrap_or_else(|e| e.into_inner());
     Ok(colour)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use olo_kit::lint::{self, DRAWN_GUARD};
+    use std::sync::mpsc;
+
+    fn with_picker(test: impl FnOnce(olo_kit::WindowHandle<Overlay>, olo_kit::WindowHandle<Overlay>, mpsc::Receiver<Option<Cut>>)) {
+        with_picker_image((1440, 900), test);
+    }
+
+    fn with_picker_image((w, h): (u32, u32), test: impl FnOnce(olo_kit::WindowHandle<Overlay>, olo_kit::WindowHandle<Overlay>, mpsc::Receiver<Option<Cut>>)) {
+        // The picker quits its program after sending the selection.
+        let mut scratch = None;
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(crate::test_dir::new("screenshot-region.")).path();
+            child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home);
+        })
+        .is_some()
+        {
+            return;
+        }
+
+        let (cut, answer) = mpsc::sync_channel(1);
+        let (send, windows) = mpsc::channel();
+        let ended = lint::program_that_ends(move |_| {
+            olo_kit::background_app();
+            let shared = Arc::new(Shared { cut, pick: None, selection: Mutex::default(), overlays: Mutex::new(Vec::new()) });
+            let open = |index, name: &str| {
+                let shared = shared.clone();
+                let output = Some(name.to_owned());
+                olo_kit::open_window(WindowOptions::new("Screenshot", w as f32, h as f32), move |cx| {
+                    let image = image::RgbaImage::from_pixel(w, h, image::Rgba([index as u8, 0, 0, 255]));
+                    let frame = drawn(&image).unwrap();
+                    Overlay::new(shared, output, image, frame, cx)
+                })
+            };
+            send.send((open(0, "Left"), open(1, "Right"))).unwrap();
+        });
+        let (left, right) = windows.recv_timeout(DRAWN_GUARD).unwrap();
+        test(left, right, answer);
+        ended.recv_timeout(DRAWN_GUARD).unwrap();
+    }
+
+    // A 1442 × 902 display at 150% gives Wayland a 961 × 601 layer.
+    // A point on either outer edge arrives one 24.8 step inside it.
+    fn drag_at_edge(from: (f32, f32), to: (f32, f32), expected: [u32; 4]) {
+        let (width, height) = (1442, 902);
+        with_picker_image((width, height), |_, right, answer| {
+            // Wayland lays out the whole buffer. The headless window uses
+            // the requested size as is, so give it that same viewport.
+            let viewport = size(px(width as f32 / 1.5), px(height as f32 / 1.5));
+            lint::drawn(&right, move |cx| {
+                cx.resize_window(viewport);
+                cx.set_headless_scale(1.5);
+            });
+            lint::until_drawn(&right, "the picker at 150%", move |_, cx| cx.scale_factor() == 1.5 && cx.viewport_size() == viewport);
+            let a = point(px(from.0), px(from.1));
+            let z = point(px(to.0), px(to.1));
+            lint::drawn(&right, move |cx| cx.headless_button(a, MouseButton::Left, true)).recv_timeout(DRAWN_GUARD).unwrap();
+            lint::drawn(&right, move |cx| cx.headless_move(z, Some(MouseButton::Left), Default::default())).recv_timeout(DRAWN_GUARD).unwrap();
+            lint::drawn(&right, move |cx| cx.headless_button(z, MouseButton::Left, false)).recv_timeout(DRAWN_GUARD).unwrap();
+            let (_, rect, _, _) = answer.recv_timeout(DRAWN_GUARD).unwrap().unwrap();
+            assert_eq!(rect, expected);
+        });
+    }
+
+    #[test]
+    fn dragging_to_the_right_edge_keeps_the_last_column_but_not_an_extra_row() {
+        drag_at_edge((400., 200.375), (961. - 1. / 256., 600.75), [600, 301, 842, 600]);
+    }
+
+    #[test]
+    fn dragging_from_the_bottom_keeps_the_last_row_but_not_an_extra_column() {
+        drag_at_edge((960.75, 601. - 1. / 256.), (400.375, 200.), [601, 300, 840, 602]);
+    }
+
+    #[test]
+    fn return_on_another_display_takes_the_last_frame_after_moving_it() {
+        with_picker(|left, right, answer| {
+            lint::drawn(&left, |cx| cx.headless_key("8")).recv_timeout(DRAWN_GUARD).unwrap();
+            lint::drawn(&left, |_| ());
+            let place = lint::drawn(&right, |cx| {
+                let button = cx.agent_nodes().into_iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|label| label.as_str() == "1280 × 720")).unwrap();
+                cx.headless_click(button.bounds.center())
+            });
+            place.recv_timeout(DRAWN_GUARD).unwrap();
+            let start = point(px(720.), px(450.));
+            let end = point(px(770.), px(490.));
+            lint::drawn(&right, move |cx| cx.headless_button(start, MouseButton::Left, true)).recv_timeout(DRAWN_GUARD).unwrap();
+            lint::drawn(&right, move |cx| cx.headless_move(end, Some(MouseButton::Left), Default::default())).recv_timeout(DRAWN_GUARD).unwrap();
+            lint::drawn(&right, move |cx| cx.headless_button(end, MouseButton::Left, false)).recv_timeout(DRAWN_GUARD).unwrap();
+            lint::drawn(&right, |_| ());
+            assert!(matches!(answer.try_recv(), Err(mpsc::TryRecvError::Empty)), "moving the frame took the picture");
+            lint::drawn(&right, |cx| cx.set_headless_scale(1.5));
+            lint::until_drawn(&right, "the new display scale", |_, cx| cx.scale_factor() == 1.5);
+            lint::drawn(&left, |cx| cx.headless_key("enter")).recv_timeout(DRAWN_GUARD).unwrap();
+            let (image, rect, output, scale) = answer.recv_timeout(DRAWN_GUARD).unwrap().unwrap();
+            assert_eq!(scale, 1.5);
+            assert_eq!(output.as_deref(), Some("Right"));
+            assert_eq!(image.get_pixel(rect[0], rect[1]).0[0], 1);
+            assert_eq!(rect, [130, 130, 1280, 720]);
+        });
+    }
+
+    #[test]
+    fn closing_every_display_before_placing_a_frame_cancels_the_picker() {
+        with_picker(|left, right, answer| {
+            lint::drawn(&left, |_| ());
+            lint::drawn(&right, |_| ());
+            left.close();
+            right.close();
+            assert!(answer.recv_timeout(DRAWN_GUARD).unwrap().is_none());
+        });
+    }
+
+    #[test]
+    fn losing_the_display_with_the_selection_cancels_the_picker() {
+        with_picker(|left, right, answer| {
+            lint::drawn(&left, |_| ());
+            lint::drawn(&right, |cx| cx.headless_key("7")).recv_timeout(DRAWN_GUARD).unwrap();
+            right.close();
+            assert!(answer.recv_timeout(DRAWN_GUARD).unwrap().is_none());
+        });
+    }
+
+    #[test]
+    fn return_takes_the_preset_visible_before_the_next_key() {
+        with_picker(|left, right, answer| {
+            // Return without a preset does nothing. A new preset replaces
+            // the press on the other display before it can cancel the picker.
+            let at = point(px(720.), px(450.));
+            lint::drawn(&right, move |cx| cx.headless_button(at, MouseButton::Left, true)).recv_timeout(DRAWN_GUARD).unwrap();
+            lint::drawn(&right, |_| ());
+            for key in ["enter", "7"] {
+                lint::drawn(&left, move |cx| cx.headless_key(key)).recv_timeout(DRAWN_GUARD).unwrap();
+            }
+            lint::drawn(&left, |_| ());
+            lint::drawn(&right, move |cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(DRAWN_GUARD).unwrap();
+            lint::drawn(&right, |_| ());
+            assert!(matches!(answer.try_recv(), Err(mpsc::TryRecvError::Empty)), "a displaced press canceled the selection");
+
+            // The display that lost its selection can go away without
+            // canceling the chosen preset on the other one.
+            lint::drawn(&right, |cx| cx.close_window_seen()).recv_timeout(DRAWN_GUARD).unwrap();
+            // Return must take the frame before the next size on this turn.
+            left.update(|picker, cx| {
+                for key in ["enter", "8"] {
+                    picker.key(&KeyDownEvent { keystroke: olo_kit::Keystroke::parse(key).unwrap(), is_held: false }, cx);
+                }
+            });
+            let (_, rect, output, _) = answer.recv_timeout(DRAWN_GUARD).unwrap().unwrap();
+            assert_eq!(output.as_deref(), Some("Left"));
+            assert_eq!(rect, [80, 90, 1280, 720]);
+        });
+    }
 }

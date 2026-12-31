@@ -254,19 +254,12 @@ impl LayerMap {
             let span = debug_span!("layer_map", output = output.name());
             let _guard = span.enter();
 
-            let output_rect = Rectangle::from_size(
-                output
-                    .current_mode()
-                    .map(|mode| {
-                        let logical_size = mode
-                            .size
-                            .to_f64()
-                            .to_logical(output.current_scale().fractional_scale())
-                            .to_i32_round();
-                        output.current_transform().transform_size(logical_size)
-                    })
-                    .unwrap_or_else(|| (0, 0).into()),
-            );
+            let scale = output.current_scale().fractional_scale();
+            let pixels = output
+                .current_mode()
+                .map(|mode| output.current_transform().transform_size(mode.size))
+                .unwrap_or_default();
+            let output_rect = Rectangle::from_size(pixels.to_f64().to_logical(scale).to_i32_round());
             let zone = output_rect;
             let mut zone: Rectangle<_, Logical> = Rectangle::new(
                 Point::new(Saturating(zone.loc.x), Saturating(zone.loc.y)),
@@ -345,6 +338,27 @@ impl LayerMap {
                 }
                 if data.anchor.anchored_vertically() {
                     size.h = source.size.h;
+                }
+
+                // A full-screen layer must paint the last pixel. For example,
+                // 3436 pixels at 175% round to 1963 points, which draw only
+                // 3435 pixels. Let the output clip the excess when necessary.
+                if data.anchor == Anchor::all()
+                    && data.exclusive_zone == ExclusiveZone::DontCare
+                    && data.size == Size::default()
+                    && [
+                        data.margin.left,
+                        data.margin.top,
+                        data.margin.right,
+                        data.margin.bottom,
+                    ] == [0; 4]
+                {
+                    if (f64::from(size.w.0) * scale).round() < f64::from(pixels.w) {
+                        size.w += 1;
+                    }
+                    if (f64::from(size.h.0) * scale).round() < f64::from(pixels.h) {
+                        size.h += 1;
+                    }
                 }
 
                 let x = if data.anchor.contains(Anchor::LEFT) {

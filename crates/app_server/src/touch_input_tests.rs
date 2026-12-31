@@ -192,7 +192,7 @@ struct Client {
     layer_closes: usize,
     layer_frames: usize,
     layer_hidden: bool,
-    layer_buffer_sent: bool,
+    layer_size: Option<(u32, u32)>,
     synced: usize,
     outputs: std::collections::HashMap<u32, SeenOutput>,
     xdg_outputs: Option<ZxdgOutputManagerV1>,
@@ -494,7 +494,7 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, wl_surface::WlSurface> 
             let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, qh, ());
             surface.attach(Some(&buffer), 0, 0);
             surface.commit();
-            c.layer_buffer_sent = true;
+            c.layer_size = Some((width, height));
         }
     }
 }
@@ -1376,7 +1376,7 @@ impl KeyboardLayer {
         // The first commit registers the layer. Its configure tells
         // this client what to draw. Wait for the server to handle
         // the buffer commit before the test sends a key.
-        while !bar.client.layer_buffer_sent {
+        while bar.client.layer_size.is_none() {
             bar.sync(rig);
             assert!(Instant::now() < deadline, "waiting for the layer's first configure");
         }
@@ -2812,11 +2812,79 @@ fn clients_see_the_last_point_of_a_scaled_display() {
     });
 }
 
+fn open_picker(rig: &mut Rig) -> (Window, wl_surface::WlSurface) {
+    use zwlr_layer_surface_v1::Anchor;
+    let mut app = Window::framed(rig, 0);
+    let qh = app.queue.handle();
+    let output = &app.client.outputs.values().find(|o| o.name == "DP-1").unwrap().wl;
+    let surface = app.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let layer = app.client.layers.as_ref().unwrap().get_layer_surface(&surface, Some(output), zwlr_layer_shell_v1::Layer::Overlay, "screenshot-region".into(), &qh, surface.clone());
+    layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
+    layer.set_exclusive_zone(-1);
+    layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
+    surface.commit();
+    rig.until("the picker was never configured", |rig| {
+        app.sync(rig);
+        app.client.layer_size.is_some()
+    });
+    app.sync(rig);
+    (app, surface)
+}
+
+#[test]
+fn a_full_layer_covers_the_last_pixel_after_scaling_and_rotation() {
+    use olo_protocol::SyntheticEvent::{Button, Move};
+    use wl_pointer::ButtonState::{Pressed, Released};
+
+    isolated("input_handler::touch_input_tests::a_full_layer_covers_the_last_pixel_after_scaling_and_rotation", || {
+        let mut rig = Rig::start();
+        let panel = rig.attach_sized("DP-1", 3436, 1406);
+        let peer = rig.attach("DP-2");
+        let (mut app, _surface) = open_picker(&mut rig);
+        let click = |rig: &mut Rig, app: &mut Window| {
+            for pressed in [true, false] {
+                assert!(rig.state.synthetic_input(Button { button: 0x110, pressed }));
+            }
+            app.take_buttons(rig)
+        };
+        // At 175% the nearest whole point would leave both edges bare.
+        // At 125% the pointer can reach a fraction beyond the last pixel.
+        for (scale, rotation, pixels, points) in
+            [(1.75, 0, (3436, 1406), (1964, 804)), (1.25, 0, (3436, 1406), (2749, 1125)), (1.75, 90, (1406, 3436), (804, 1964)), (2., 0, (3436, 1406), (1718, 703))]
+        {
+            app.client.layer_size = None;
+            rig.state.configure_output("DP-1", olo_protocol::OutputConfig { scale: Some(scale), rotation: Some(rotation), ..Default::default() }).unwrap();
+            rig.until("the picker did not resize", |rig| {
+                app.sync(rig);
+                app.client.layer_size.is_some()
+            });
+            app.sync(&mut rig);
+            assert_eq!(app.client.layer_size, Some(points));
+            let screen = rig.state.space.output_geometry(&panel).unwrap();
+            let seam = screen.loc.x + screen.size.w;
+            rig.state.space.map_output(&peer, (seam, screen.loc.y));
+            let x = f64::from(seam) - 1. / 256.;
+            let y = f64::from(screen.loc.y + screen.size.h) - 1. / 256.;
+            app.client.pointer_path.clear();
+            assert!(rig.state.synthetic_input(Move { x, y }));
+            app.sync(&mut rig);
+            let &(_, u, v) = app.client.pointer_path.last().expect("the picker missed the corner");
+            assert_eq!(((u * scale).floor() as i32, (v * scale).floor() as i32), (pixels.0 - 1, pixels.1 - 1));
+            assert_eq!(click(&mut rig, &mut app), [Pressed, Released]);
+
+            let adjacent = rig.state.space.output_geometry(&peer).unwrap();
+            let y = f64::from(screen.loc.y) + f64::from(screen.size.h.min(adjacent.size.h)) / 2.;
+            assert!(rig.state.synthetic_input(Move { x: f64::from(seam), y }));
+            assert_eq!(rig.ask(&Request::PointerDisplay).0, Reply::Display { name: Some("DP-2".into()) });
+            assert!(click(&mut rig, &mut app).is_empty(), "the picker got a click on the next display");
+        }
+    });
+}
+
 #[test]
 fn a_full_layer_receives_a_drag_from_the_last_fraction_of_its_display() {
     use olo_protocol::SyntheticEvent::{Button, Move};
     use wl_pointer::ButtonState::{Pressed, Released};
-    use zwlr_layer_surface_v1::Anchor;
 
     isolated("input_handler::touch_input_tests::a_full_layer_receives_a_drag_from_the_last_fraction_of_its_display", || {
         let mut rig = Rig::start();
@@ -2829,20 +2897,8 @@ fn a_full_layer_receives_a_drag_from_the_last_fraction_of_its_display() {
         rig.state.space.map_output(&peer, (screen.loc.x + screen.size.w, screen.loc.y));
         let at = |x: f64, y: f64| (x + f64::from(screen.loc.x), y + f64::from(screen.loc.y));
 
-        let mut app = Window::framed(&mut rig, 0);
+        let (mut app, surface) = open_picker(&mut rig);
         let qh = app.queue.handle();
-        let output = &app.client.outputs.values().find(|o| o.name == "DP-1").unwrap().wl;
-        let surface = app.client.compositor.as_ref().unwrap().create_surface(&qh, ());
-        let layer = app.client.layers.as_ref().unwrap().get_layer_surface(&surface, Some(output), zwlr_layer_shell_v1::Layer::Overlay, "screenshot-region".into(), &qh, surface.clone());
-        layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
-        layer.set_exclusive_zone(-1);
-        layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
-        surface.commit();
-        rig.until("the picker was never configured", |rig| {
-            app.sync(rig);
-            app.client.layer_buffer_sent
-        });
-        app.sync(&mut rig);
         for (x, y) in [(2293.25, 400.), (200., 961.25), (2293.75, 961.75)] {
             app.client.pointer_path.clear();
             let (global_x, global_y) = at(x, y);

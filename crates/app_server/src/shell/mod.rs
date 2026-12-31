@@ -78,11 +78,14 @@ pub(crate) struct LayerFrame {
     pub rect: Rectangle<f64, Logical>,
     /// The surface's own coordinate space.
     pub size: Size<i32, Logical>,
+    /// The part of the surface visible on its output.
+    visible: Size<f64, Logical>,
 }
 
 pub(crate) fn layer_frame(output: &Output, map: &LayerMap, layer: &LayerSurface) -> Option<LayerFrame> {
     let g = map.layer_geometry(layer)?;
     let mut rect = g.to_f64();
+    let mut visible = rect.size;
     let scale = output.current_scale().fractional_scale();
     if scale != 1.0 {
         let anchor = layer.cached_state().anchor;
@@ -91,6 +94,12 @@ pub(crate) fn layer_frame(output: &Output, map: &LayerMap, layer: &LayerSurface)
         if (right || bottom)
             && let Some(screen) = crate::capture::size(output)
         {
+            // The pointer can reach the next whole point beyond a display.
+            // Keep a full layer's last hit on a pixel the display shows.
+            if anchor == Anchor::all() && g.loc == Point::default() {
+                visible.w = visible.w.min(f64::from(screen.w) / scale);
+                visible.h = visible.h.min(f64::from(screen.h) / scale);
+            }
             let place = |pixels: i32, start: i32, length: i32, both: bool| {
                 let edge = pixels as f64 / scale;
                 let gap = edge.round() - start as f64 - length as f64;
@@ -114,15 +123,14 @@ pub(crate) fn layer_frame(output: &Output, map: &LayerMap, layer: &LayerSurface)
             }
         }
     }
-    Some(LayerFrame { rect, size: g.size })
+    Some(LayerFrame { rect, size: g.size, visible })
 }
 
 impl LayerFrame {
     /// Keep the last pixel inside the surface even when its rounded
     /// edge runs past the client's last point. Wayland sends 24.8 coordinates.
     pub fn local(&self, at: Point<f64, Logical>) -> Point<f64, Logical> {
-        let axis = |p: f64, span: f64, length: i32| {
-            let end = length as f64;
+        let axis = |p: f64, span: f64, end: f64| {
             if span == end {
                 p
             } else if p < span {
@@ -132,7 +140,7 @@ impl LayerFrame {
             }
         };
         let p = at - self.rect.loc;
-        Point::from((axis(p.x, self.rect.size.w, self.size.w), axis(p.y, self.rect.size.h, self.size.h)))
+        Point::from((axis(p.x, self.rect.size.w, self.visible.w), axis(p.y, self.rect.size.h, self.visible.h)))
     }
 }
 

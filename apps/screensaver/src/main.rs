@@ -194,6 +194,7 @@ fn main() {
                     l.exclusive_zone = -1;
                     l.keyboard = LayerKeyboard::OnDemand;
                     l.output = output;
+                    l.output_arrival = (display.1 != 0).then_some(display.1);
                 });
                 let screen = olo_kit::open_window(window, move |_| Screen {
                     desktop: if waits { Desktop::Waiting(Instant::now()) } else { Desktop::None },

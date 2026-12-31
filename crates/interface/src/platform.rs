@@ -1414,8 +1414,11 @@ pub struct LayerShellOptions {
     pub keyboard: LayerKeyboard,
     /// What it is ("deskbar", "notifications"), for the compositor.
     pub namespace: String,
-    /// The output to sit on, by name; None lets the compositor choose.
+    /// The output to sit on, by name. With neither field set, the compositor chooses.
     pub output: Option<String>,
+    /// Require this connection's arrival number from [`crate::display_arrivals`].
+    /// A monitor that comes back under the same name has a different number.
+    pub output_arrival: Option<u64>,
 }
 
 /// Olo: what happens to the session lock (`lock_session`).

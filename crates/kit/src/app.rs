@@ -168,6 +168,7 @@ impl WindowOptions {
             keyboard: olo_interface::LayerKeyboard::None,
             namespace: namespace.to_owned(),
             output: None,
+            output_arrival: None,
         });
         self
     }
