@@ -3190,7 +3190,10 @@ impl ArmadaApp {
         // Update banner when the host's Agent Screens bundle is older than the daemon needs
         // (missing per-agent screen isolation, control/stop caps, or behind release X).
         let update_prompt = self.screens_update_prompt();
-        let update_card_h = update_prompt.as_ref().map_or(0.0, |p| self.screens_update_card_height(p, page_w) + m::SPACING);
+        // A second description of the releases can leave less than one screen
+        // row below the filter. Measure and draw the same prompt on every resize.
+        let update_card = update_prompt.as_ref().map(|p| (p, p.detail_at(page_w, compact)));
+        let update_card_h = update_card.map_or(0.0, |(p, detail)| self.screens_update_card_height(p, detail, page_w) + m::SPACING);
 
         // The empty page asks for a name below. Keep the field there even
         // in a short tile. A screen or an open sheet needs that space.
@@ -3640,8 +3643,8 @@ impl ArmadaApp {
             footer = footer.child(delete.enabled(enabled).on_click(cx.msg(Msg::Screens(ScreensMsg::Delete))));
         }
         let footer = footer.children(notice);
-        let body: Element = if let Some(prompt) = update_prompt {
-            let card = self.build_screens_update_card(&prompt, page_w, idle, cx);
+        let body: Element = if let Some((prompt, detail)) = update_card {
+            let card = self.build_screens_update_card(prompt, detail, page_w, idle, cx);
             div().flex().flex_col().gap(px(m::SPACING)).size_full().overflow_hidden().child(card).child(div().flex_1().min_h_0().w_full().overflow_hidden().child(body)).into_element()
         } else {
             body
@@ -3899,28 +3902,20 @@ impl ArmadaApp {
         self.say(line, false, cx);
     }
 
-    fn screens_update_card_height(&self, prompt: &ScreensUpdatePrompt, page_w: f32) -> f32 {
+    fn screens_update_card_height(&self, prompt: &ScreensUpdatePrompt, detail: &str, page_w: f32) -> f32 {
         let side_btn = page_w >= SCREENS_UPDATE_SIDE_WIDTH;
         let btn_w = olo_kit::widgets::button_width(&prompt.button_label, true);
-        let text_w = if side_btn {
-            (page_w - 2.0 * m::CARD_INSET - 32.0 - 2.0 * m::SPACING - btn_w).max(120.0)
-        } else {
-            (page_w - 2.0 * m::CARD_INSET - 32.0 - m::SPACING).max(120.0)
-        };
+        let text_w = if side_btn { (page_w - 2.0 * m::CARD_INSET - 32.0 - 2.0 * m::SPACING - btn_w).max(120.0) } else { (page_w - 2.0 * m::CARD_INSET - 32.0 - m::SPACING).max(120.0) };
         let title_lines = StringView::new(prompt.title.clone()).bold(true).small(true).lines_at(text_w) as f32;
-        let detail_lines = StringView::new(prompt.detail_at(page_w).to_owned()).small(true).lines_at(text_w) as f32;
+        let detail_lines = StringView::new(detail.to_owned()).small(true).lines_at(text_w) as f32;
         let line_h = (style::SMALL_SIZE * style::LINE_HEIGHT).ceil();
         let text_h = (title_lines + detail_lines) * line_h + m::TIGHT;
-        let body_h = if side_btn {
-            text_h.max(32.0).max(olo_kit::widgets::SMALL_BUTTON_HEIGHT)
-        } else {
-            text_h.max(32.0) + m::TIGHT + olo_kit::widgets::SMALL_BUTTON_HEIGHT
-        };
+        let body_h = if side_btn { text_h.max(32.0).max(olo_kit::widgets::SMALL_BUTTON_HEIGHT) } else { text_h.max(32.0) + m::TIGHT + olo_kit::widgets::SMALL_BUTTON_HEIGHT };
         let progress_h = if prompt.permille.is_some() { m::LABEL_ROW + m::TIGHT } else { 0.0 };
         (body_h + progress_h + 2.0 * m::TIGHT + 4.0).ceil()
     }
 
-    fn build_screens_update_card(&self, prompt: &ScreensUpdatePrompt, page_w: f32, idle: bool, cx: &mut Cx<Self>) -> Element {
+    fn build_screens_update_card(&self, prompt: &ScreensUpdatePrompt, detail: &str, page_w: f32, idle: bool, cx: &mut Cx<Self>) -> Element {
         let p = theme::palette();
         let accent = if prompt.warning { WARNING_AMBER } else { p.keyboard_navigation };
         let icon_name = if prompt.warning { "warning" } else { "info" };
@@ -3951,7 +3946,7 @@ impl ArmadaApp {
             .flex_col()
             .gap(px(m::TIGHT))
             .child(StringView::new(prompt.title.clone()).bold(true).small(true).wrap(true))
-            .child(StringView::new(prompt.detail_at(page_w).to_owned()).small(true).dim(true).wrap(true));
+            .child(StringView::new(detail.to_owned()).small(true).dim(true).wrap(true));
 
         let side_btn = page_w >= SCREENS_UPDATE_SIDE_WIDTH;
         let content: Element = if side_btn {
@@ -4024,7 +4019,7 @@ pub(crate) struct ScreensUpdateCheck<'a> {
 pub(crate) struct ScreensUpdatePrompt {
     pub title: String,
     pub detail: String,
-    stacked_detail: Option<String>,
+    short_detail: Option<String>,
     pub button_label: String,
     pub held_by: Vec<String>,
     pub needs_wizard: bool,
@@ -4098,9 +4093,9 @@ pub(crate) fn held_screens_summary(ids: &[String], screens: &[RemoteScreenInfo],
 const SCREENS_UPDATE_SIDE_WIDTH: f32 = 480.0;
 
 impl ScreensUpdatePrompt {
-    fn detail_at(&self, page_w: f32) -> &str {
-        if page_w < SCREENS_UPDATE_SIDE_WIDTH
-            && let Some(detail) = &self.stacked_detail
+    fn detail_at(&self, page_w: f32, compact: bool) -> &str {
+        if (compact || page_w < SCREENS_UPDATE_SIDE_WIDTH)
+            && let Some(detail) = &self.short_detail
         {
             return detail;
         }
@@ -4282,11 +4277,11 @@ pub(crate) fn compute_screens_update_prompt(check: &ScreensUpdateCheck<'_>) -> O
     };
     let warning = !updating && (lacks_isolation || !held_by.is_empty() || failed_reason.is_some() || needs_wizard);
 
-    let stacked_detail = (!lacks_isolation && !lacks_caps && sentences.len() > 1).then(|| sentences[1..].join(" "));
+    let short_detail = (!lacks_isolation && !lacks_caps && sentences.len() > 1).then(|| sentences[1..].join(" "));
     Some(ScreensUpdatePrompt {
         title,
         detail: sentences.join(" "),
-        stacked_detail,
+        short_detail,
         button_label,
         held_by,
         needs_wizard,
@@ -5267,6 +5262,53 @@ mod tests {
         assert!(!button.offscreen && !heading.offscreen && button.x > heading.x + heading.width);
         let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_text);
         assert!(lines.iter().any(|text| text.label == NAME && (text.left - heading.x).abs() < 1.0), "the toolbar shortened the selected screen's name");
+        window.close();
+    }
+
+    #[test]
+    fn a_late_update_keeps_the_selected_screen_visible_in_a_quarter() {
+        use crate::projects::test_host::{alone_in, drawn_sized, project};
+        use olo_armada_proto::{HostPieceInfo, HostPiecesStatus, PieceSyncState};
+        if !alone_in("de", "screens_tab::tests::a_late_update_keeps_the_selected_screen_visible_in_a_quarter") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = crate::tree_rows::sidebar_with_a_host();
+        screen_tree_ask(&window, |app, cx| {
+            app.tab = MainTab::Screens;
+            app.trees = vec![project("orchard", "Willow Valley", 0)];
+            app.active_tree = Some("orchard".into());
+            let status = app.status.as_mut().unwrap();
+            status.is_release = true;
+            status.release_tag = Some("v2026.12.29".into());
+            let mut screen = accounts_screen("willow", true);
+            screen.title = Some("Willow".into());
+            app.screens_pane.seed_ready_for_test(vec![screen]);
+            app.screens_pane.feed.helper = Helper::Ready(current_helper_says());
+            app.screens_listed(cx);
+            app.screens_select("willow", cx);
+        });
+        let selected = |n: &olo_kit_base::commands::UiNode| n.role == "Row" && n.selected == Some(true) && n.name.as_deref().is_some_and(|name| name.starts_with("Willow ("));
+        let (before, _) = drawn_sized(&window, 620.0, 321.0, |nodes| nodes.iter().any(|n| selected(n) && !n.offscreen));
+        let row_height = before.iter().find(|n| selected(n)).unwrap().height;
+
+        screen_tree_ask(&window, |app, cx| {
+            let pieces = HostPiecesStatus {
+                daemon_release: Some("v2026.12.29".into()),
+                can_update_running_screens: true,
+                screens_isolate: true,
+                screens: HostPieceInfo { installed: true, release: Some("v2026.12.23".into()), sync: PieceSyncState::Held { screens: vec!["willow".into()] }, ..Default::default() },
+                ..Default::default()
+            };
+            app.message(Msg::Push(Box::new(ServerPush::HostPiecesUpdated(pieces))), cx);
+        });
+        let warning = olo_kit::tr!("Waiting for running screens to stop: {}. Agent Screens updates by itself when they have stopped. Update Now reloads them.", "Willow");
+        for height in [321.0, 660.0, 321.0] {
+            let (nodes, _) = drawn_sized(&window, 620.0, height, |_| true);
+            let row = nodes.iter().find(|n| selected(n)).expect("Willow is still selected");
+            assert!(!row.offscreen && row.height >= row_height - 0.5, "height {height} hid the selected screen: {row:?}");
+            assert!(nodes.iter().any(|n| n.role == "Label" && !n.offscreen && n.name.as_deref().is_some_and(|s| s.contains(warning.as_str()))), "lost the reload warning");
+        }
         window.close();
     }
 
