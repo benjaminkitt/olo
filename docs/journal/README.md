@@ -6,6 +6,38 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### Room for both buttons
+
+*04:59*
+
+At the smallest window size, the German message about a missing Rex host wraps beside Cancel and Go.
+
+![Room for both buttons](2026-12-31/045953-room-for-both-buttons.png)
+
+### New Folder at 150%
+
+*04:59*
+
+The name you’re typing lines up with the folder names below it in Armada’s folder picker.
+
+![New Folder at 150%](2026-12-31/045953-new-folder-at-150.png)
+
+### A subfolder stays selected
+
+*04:59*
+
+Select follows “in” into the renamed “trip” folder, even when another folder appears above it.
+
+![A subfolder stays selected](2026-12-31/045953-a-subfolder-stays-selected.png)
+
+### A refused rename in Save As
+
+*04:59*
+
+The drive can’t protect an existing file. Save As leaves the name selected so you can change it.
+
+![A refused rename in Save As](2026-12-31/045953-a-refused-rename-in-save-as.png)
+
 ### Viewer after a sideways scroll
 
 *04:06*

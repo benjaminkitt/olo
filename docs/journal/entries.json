@@ -2099,4 +2099,8 @@
 ,{"time": "2026-12-31T04:06:44", "title": "Armada’s SSH Key menu at 175%", "caption": "The open menu covers the full field. The selected label keeps its position when you open the menu with the keyboard or pointer.", "image": "2026-12-31/040644-armada-s-ssh-key-menu-at-175.png"}
 ,{"time": "2026-12-31T04:06:44", "title": "A long line in Viewer", "caption": "The tip reveals the rest of the first line before a sideways scroll.", "image": "2026-12-31/040644-a-long-line-in-viewer.png"}
 ,{"time": "2026-12-31T04:06:44", "title": "Viewer after a sideways scroll", "caption": "The planting tip closes as the harvest notes move into view. The line numbers stay on the left.", "image": "2026-12-31/040644-viewer-after-a-sideways-scroll.png"}
+,{"time": "2026-12-31T04:59:53", "title": "A refused rename in Save As", "caption": "The drive can’t protect an existing file. Save As leaves the name selected so you can change it.", "image": "2026-12-31/045953-a-refused-rename-in-save-as.png"}
+,{"time": "2026-12-31T04:59:53", "title": "A subfolder stays selected", "caption": "Select follows “in” into the renamed “trip” folder, even when another folder appears above it.", "image": "2026-12-31/045953-a-subfolder-stays-selected.png"}
+,{"time": "2026-12-31T04:59:53", "title": "New Folder at 150%", "caption": "The name you’re typing lines up with the folder names below it in Armada’s folder picker.", "image": "2026-12-31/045953-new-folder-at-150.png"}
+,{"time": "2026-12-31T04:59:53", "title": "Room for both buttons", "caption": "At the smallest window size, the German message about a missing Rex host wraps beside Cancel and Go.", "image": "2026-12-31/045953-room-for-both-buttons.png"}
 ]
