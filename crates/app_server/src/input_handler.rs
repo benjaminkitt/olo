@@ -1604,24 +1604,6 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             let sliding = output.as_ref().is_some_and(crate::swipe::slides);
             if let Some(output) = output.as_ref() {
                 let output_geo = self.space.output_geometry(output).unwrap();
-                // (Not a window in front of it, which the windows below take.)
-                if !sliding
-                    && let Some(window) = crate::shell::shown_fullscreen(&self.space, output)
-                    && !self.in_front_of_fullscreen_under(output, &window, location)
-                    && let Some((_, _)) = window.surface_under(location - output_geo.loc.to_f64(), WindowSurfaceType::ALL)
-                {
-                    // In front again, as any window clicked: what was over
-                    // it (`shell::in_front_of_fullscreen`) goes behind,
-                    // its own dialogs staying over it.
-                    let window = self.raise_with_alert(&window).unwrap_or(window);
-                    if !self.has_keyboard(&window) {
-                        self.chose_window_or_workspace();
-                    }
-                    self.keep_children_above();
-                    keyboard.set_focus(self, Some(window.into()), serial);
-                    return;
-                }
-
                 // The front layer surface of `layer` at `location`, its
                 // menus too or (they're over it all: `layer_menu_under`) not.
                 let front = |layer, kind| {
@@ -1642,9 +1624,28 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                         keyboard.set_focus(state, Some(layer.into()), serial);
                     }
                 };
+                // (Before a window filling the display, which is under it.)
                 if let Some(layer) = front(WlrLayer::Overlay, WindowSurfaceType::ALL) {
                     return take(self, layer);
                 }
+                // (Not a window in front of it, which the windows below take.)
+                if !sliding
+                    && let Some(window) = crate::shell::shown_fullscreen(&self.space, output)
+                    && !self.in_front_of_fullscreen_under(output, &window, location)
+                    && let Some((_, _)) = window.surface_under(location - output_geo.loc.to_f64(), WindowSurfaceType::ALL)
+                {
+                    // In front again, as any window clicked: what was over
+                    // it (`shell::in_front_of_fullscreen`) goes behind,
+                    // its own dialogs staying over it.
+                    let window = self.raise_with_alert(&window).unwrap_or(window);
+                    if !self.has_keyboard(&window) {
+                        self.chose_window_or_workspace();
+                    }
+                    self.keep_children_above();
+                    keyboard.set_focus(self, Some(window.into()), serial);
+                    return;
+                }
+
                 // A layer surface's menu (Deskbar's, the desktop's), over
                 // the windows and the Top layer: not what is under it.
                 if self.layer_menu_under(output, location).is_some() {
@@ -1789,6 +1790,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if self.overview.as_ref().is_some_and(|o| !o.leaving()) || crate::swipe::slides(output) {
             return layer_under(WlrLayer::Overlay).or(menu).or_else(|| layer_under(WlrLayer::Top));
         }
+        // Over every window, one filling the display too, as it is drawn.
+        if let Some(focus) = layer_under(WlrLayer::Overlay) {
+            return Some(focus);
+        }
         let mut under = None;
         // (In Rescue a full-screen window is put away with the rest.)
         let fullscreen = crate::shell::shown_fullscreen(&self.space, output);
@@ -1803,8 +1808,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             under = Some(focus);
         } else if let Some((surface, loc)) = fullscreen.and_then(|w| w.surface_under(pos - output_geo.loc.to_f64(), WindowSurfaceType::ALL)) {
             under = Some((surface, loc + output_geo.loc));
-        } else if let Some(focus) = layer_under(WlrLayer::Overlay)
-            .or(menu)
+        } else if let Some(focus) = menu
             // A window's menus, drawn over Deskbar (`menu_elements`).
             .or_else(|| self.window_menu_under(pos).map(|(s, l)| (s, l.to_f64())))
             .or_else(|| layer_under(WlrLayer::Top))

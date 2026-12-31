@@ -3012,6 +3012,90 @@ fn a_delayed_unmap_keeps_a_newer_request_for_full_screen() {
     });
 }
 
+/// Screenshot's region picker and the palette are Overlay surfaces that
+/// take the keyboard. Under a full-screen window they still took it, but
+/// nobody saw them and the clicks went to the window.
+#[test]
+fn an_overlay_surface_shows_and_takes_clicks_over_a_full_screen_window() {
+    isolated("input_handler::touch_input_tests::an_overlay_surface_shows_and_takes_clicks_over_a_full_screen_window", || {
+        use crate::focus::{KeyboardFocusTarget, WaylandFocus};
+        use olo_protocol::SyntheticEvent::{Button, Move};
+        use smithay::{
+            backend::renderer::{
+                Color32F,
+                element::{Element, Id},
+                pixman::PixmanRenderer,
+            },
+            reexports::wayland_server::protocol::wl_surface::WlSurface,
+        };
+        use zwlr_layer_shell_v1::Layer;
+        use zwlr_layer_surface_v1::KeyboardInteractivity as Keyboard;
+
+        let mut rig = Rig::start();
+        let panel = rig.panels[0].clone();
+        let mut film = Window::on_panel(&mut rig, 0, false);
+        let full = rig.state.all_windows().pop().unwrap();
+        film.go_fullscreen(&mut rig);
+        film.follow_sizes(&mut rig);
+        rig.state.space.refresh();
+        assert_eq!(crate::shell::shown_fullscreen(&rig.state.space, &panel).as_ref(), Some(&full));
+
+        let middle = (f64::from(WIDTH / 2), f64::from(HEIGHT / 2));
+        let mut renderer = PixmanRenderer::new().unwrap();
+        // What is drawn in front in the middle of the display, and what
+        // the pointer finds there.
+        let mut front = |rig: &Rig, surface: &WlSurface| {
+            let (drawn, _) = crate::render::output_elements(&panel, &rig.state.space, [], &mut renderer, None, Color32F::BLACK, false);
+            let top = drawn.iter().find(|e| e.geometry(1.0.into()).contains((WIDTH / 2, HEIGHT / 2))).map(|e| e.id().clone());
+            let under = rig.state.surface_under(middle.into());
+            (top == Some(Id::from_wayland_resource(surface)), matches!(under, Some((PointerFocusTarget::WlSurface(s), _)) if s == *surface))
+        };
+        let layer = |rig: &Rig, namespace: &str| layer_map_for_output(&rig.panels[0]).layers().find(|l| l.namespace() == namespace).unwrap().wl_surface().clone();
+        let page = full.wl_surface().unwrap().into_owned();
+        assert_eq!(front(&rig, &page), (true, true));
+
+        // Deskbar's layer stays under a film.
+        let mut bar = KeyboardLayer::uncommitted_as(&mut rig, "test-bar", Keyboard::None, Layer::Top, ClientState::default());
+        bar._surface.commit();
+        bar.sync(&mut rig);
+        bar.sync(&mut rig);
+        assert!(layer_shows(&rig, "test-bar"));
+        assert_eq!(front(&rig, &page), (true, true), "the Top layer came over the full-screen window");
+
+        // A recording's controls show on the screen and not in the
+        // recording, over a film as over any window.
+        let mut controls = KeyboardLayer::open_with_keyboard(&mut rig, olo_protocol::recording::CONTROLS_NAMESPACE, Keyboard::None);
+        let stop = layer(&rig, olo_protocol::recording::CONTROLS_NAMESPACE);
+        assert_eq!(front(&rig, &stop), (true, true), "(drawn in front, under the pointer)");
+        let mut recorder = PixmanRenderer::new().unwrap();
+        let (recorded, _, _) = crate::render::capture_elements(&mut recorder, &rig.panels[0], &rig.state.space, Vec::new(), None, Color32F::BLACK, false, None, true);
+        let has = |surface: &WlSurface| recorded.iter().any(|e| *e.id() == Id::from_wayland_resource(surface));
+        assert!(has(&page) && !has(&stop), "the recording has the film: {}, its controls: {}", has(&page), has(&stop));
+        drop(recorded);
+        controls.layer.destroy();
+        controls._surface.destroy();
+        controls.sync(&mut rig);
+
+        let mut picking = KeyboardLayer::open(&mut rig, "test-picker");
+        let picker = layer(&rig, "test-picker");
+        assert_eq!(front(&rig, &picker), (true, true), "(drawn in front, under the pointer)");
+        film.sync(&mut rig);
+        film.client.buttons.clear();
+        for event in [Move { x: middle.0, y: middle.1 }, Button { button: 0x110, pressed: true }, Button { button: 0x110, pressed: false }] {
+            assert!(rig.state.synthetic_input(event));
+        }
+        picking.sync(&mut rig);
+        film.sync(&mut rig);
+        assert_eq!((picking.client.buttons.len(), film.client.buttons.len()), (2, 0), "a click on the picker: what the picker and the window under it heard");
+        let typing = rig.state.seat.get_keyboard().unwrap().current_focus();
+        assert!(
+            matches!(&typing, Some(KeyboardFocusTarget::LayerSurface(l)) if l.wl_surface() == &picker),
+            "a click on the picker gave the keyboard to {:?}",
+            typing.and_then(|t| t.wl_surface().map(|s| s.into_owned()))
+        );
+    });
+}
+
 #[test]
 fn a_client_shadow_keeps_the_surfaces_origin_in_the_window_listing() {
     isolated("input_handler::touch_input_tests::a_client_shadow_keeps_the_surfaces_origin_in_the_window_listing", || {

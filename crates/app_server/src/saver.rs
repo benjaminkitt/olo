@@ -215,19 +215,23 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.drop_desktop_picture();
         // (None over the lock screen, and none for a saver the password
         // lock follows at once: it would be started again without it.)
-        let picture = (DESKTOP_MODULES.contains(&ss.module.as_str()) && !self.lock.locked() && !self.locks_as_saver_starts(start)).then(|| desktop_picture(self.saver.pictures)).flatten();
-        if let Some(path) = &picture {
+        let picture = (DESKTOP_MODULES.contains(&ss.module.as_str()) && !self.lock.locked() && !self.locks_as_saver_starts(start))
+            .then(|| desktop_picture(self.saver.pictures).zip(self.display_to_capture()))
+            .flatten();
+        if let Some((path, display)) = &picture {
             self.saver.pictures += 1;
             let _ = std::fs::remove_file(path);
-            args.extend(["--desktop".to_owned(), path.display().to_string()]);
+            // (In one argument: a saver from before it, which would show the
+            // picture on every display, finds none.)
+            args.extend(["--desktop-of".to_owned(), display.clone(), path.display().to_string()]);
         }
         match self.launch_saver(&args) {
             Ok((id, gone)) => {
                 info!(module = ss.module, "screen saver started");
-                if let Some(path) = picture {
+                if let Some((path, display)) = picture {
                     // Taken with the next frame, before the saver has drawn.
                     let withdrawn = crate::screenshot::Withdrawn::default();
-                    let _ = self.request_screenshot(crate::screenshot::Shot { withdrawn: Some(withdrawn.clone()), ..crate::screenshot::Shot::screen(path.clone()) });
+                    let _ = self.request_screenshot(crate::screenshot::Shot { withdrawn: Some(withdrawn.clone()), output: Some(display), ..crate::screenshot::Shot::screen(path.clone()) });
                     self.saver.picture = Some((path, withdrawn));
                 }
                 self.lock.over = Some(id.clone());

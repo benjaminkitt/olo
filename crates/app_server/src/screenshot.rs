@@ -169,6 +169,13 @@ impl<B: Backend + 'static> AnvilState<B> {
         lit(output) || (!self.displays_off.contains(output) && self.mirrors.iter().any(|m| lit(m) && crate::render::mirror_source(m).as_ref() == Some(output)))
     }
 
+    /// The display a screenshot that names none is of: the pointer's, or
+    /// another when that one can't be captured.
+    pub(crate) fn display_to_capture(&self) -> Option<String> {
+        let at = self.pointer.current_location();
+        self.space.output_under(at).chain(self.space.outputs()).find(|o| self.can_capture_display(o)).map(Output::name)
+    }
+
     /// Queue a screenshot for the right output's next frame.
     pub fn request_screenshot(&mut self, mut shot: Shot) -> Result<(), String> {
         if let Some(id) = shot.window {
@@ -187,9 +194,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 return Err(format!("{name} is switched off"));
             }
         } else {
-            let at = self.pointer.current_location();
-            let output = self.space.output_under(at).chain(self.space.outputs()).find(|o| self.can_capture_display(o)).ok_or("no display to capture")?;
-            shot.output = Some(output.name());
+            shot.output = Some(self.display_to_capture().ok_or("no display to capture")?);
         }
         self.ipc.pending_screenshots.push(shot);
         Ok(())
@@ -603,6 +608,28 @@ mod tests {
         assert!(!path.exists());
     }
 
+    /// Lens and Flip showed the pointer's display on every display: what
+    /// was open on a laptop came up on the projector beside it.
+    #[test]
+    fn a_saver_is_told_which_display_its_picture_is_of() {
+        use crate::test_panels::{Rig, WIDTH, isolated_with_env};
+        let case = "screenshot::tests::a_saver_is_told_which_display_its_picture_is_of";
+        isolated_with_env(case, &[("WAYLAND_DISPLAY", "wayland-test")], || {
+            for (n, x) in [(0, 10), (1, WIDTH + 10)] {
+                let mut rig = Rig::start();
+                let state = &mut rig.state;
+                state.saver.use_test_launches();
+                state.settings.screen_saver.module = "Lens".into();
+                assert!(state.synthetic_input(olo_protocol::SyntheticEvent::Move { x: f64::from(x), y: 10.0 }));
+                state.start_screen_saver(crate::saver::Start::Test);
+                let args = state.saver.test_launches().last().unwrap();
+                let told = args.iter().position(|a| a == "--desktop-of").map(|at| args[at + 1].clone());
+                assert_eq!(told, Some(rig.panels[n].name()));
+                assert_eq!(state.ipc.pending_screenshots.last().unwrap().output, told, "the picture is of another display");
+            }
+        });
+    }
+
     #[test]
     fn locking_can_withdraw_a_picture_in_the_middle_of_a_write() {
         use crate::test_panels::{Rig, isolated_with_env};
@@ -638,7 +665,7 @@ mod tests {
             assert!(!part.exists() && !path.exists());
             let launches = state.saver.test_launches();
             assert_eq!(launches.len(), 2);
-            assert!(!launches[1].iter().any(|arg| arg == "--desktop"));
+            assert!(!launches[1].iter().any(|arg| arg == "--desktop-of"));
             // If the replacement exits, only the locker remains.
             state.display_handle.backend_handle().kill_client(state.lock.over.clone().unwrap(), DisconnectReason::ConnectionClosed);
             state.saver_tick();
