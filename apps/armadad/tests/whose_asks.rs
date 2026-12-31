@@ -346,6 +346,30 @@ fn wait_for_view(daemon: &Daemon, what: &str, ready: impl Fn(&olo_armada_proto::
     }
 }
 
+/// A completed failed start is still readable, even on another upgrade.
+/// No running shell can redraw its own diagnostic in the new daemon.
+#[test]
+fn a_failed_shell_keeps_its_screen_through_two_updates() {
+    use olo_armada_proto::{AgentState, ResponseData};
+
+    let mut daemon = Daemon::start("failed-shell", false);
+    daemon.run("failed", "printf '%s %s\\n' startup failed; exit 7", true);
+    let exited = |view: &olo_armada_proto::AgentView| matches!(view.state, AgentState::Exited { code: 7 });
+    let first = wait_for_view(&daemon, "failed shell", exited);
+    let check = |daemon: &Daemon| {
+        let row = wait_for_view(daemon, "retained shell", exited);
+        assert_eq!((&row.agent_id, &row.pty_id), (&first.agent_id, &first.pty_id));
+        assert!(row.has_pty && row.pid.is_none());
+        let read = daemon.ask(Request::AgentRead { tree_id: "t".into(), handle: "failed".into(), lines: 10, raw: true }).unwrap();
+        assert!(matches!(read.data, Some(ResponseData::ReadOutput { text, .. }) if text.contains("startup failed")));
+    };
+    check(&daemon);
+    daemon.hand_over();
+    check(&daemon);
+    daemon.hand_over();
+    check(&daemon);
+}
+
 /// A Codex prompt can look idle during a tool call. The new build must
 /// remember the turn it saw start, and let it end while a job still runs.
 #[test]
@@ -1219,6 +1243,58 @@ fn a_runs_sockets_made_again_answer_it_alone_and_nothing_put_in_their_place() {
     assert_eq!(said.matches("\"sockets_remade\"").count(), 3, "{said}");
     assert_eq!(said.matches("\"replaced\":true").count(), 2, "{said}");
     assert!(!said.contains("\"cut_off\""), "{said}");
+}
+
+/// Two daemons on the same database disagree about the host's settings
+/// and can save changes to an agent the other has already removed.
+#[test]
+fn a_state_folder_has_one_daemon_even_after_an_update() {
+    let state = test_dir::TestDir::new("one-owner");
+    let mut first = Daemon::start_in("owner", false, Some(state.clone()), None);
+    // A pool socket can share this folder. Its account lock is independent.
+    let accounts = std::fs::File::open(&*state).unwrap();
+    accounts.try_lock_shared().unwrap();
+    let alias = first.dir.join("same-state");
+    std::os::unix::fs::symlink(&*state, &alias).unwrap();
+    let other = first.dir.join("other.sock");
+    for (i, dir) in [state.as_path(), alias.as_path()].into_iter().enumerate() {
+        let mut second = Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
+            .args(["daemon", "--state-dir"])
+            .arg(dir)
+            .arg("--sock")
+            .arg(&other)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &first.home)
+            .env("USER", "olo-test")
+            .env("XDG_RUNTIME_DIR", first.dir.join("rt"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let by = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = second.try_wait().unwrap() {
+                assert_eq!(status.code(), Some(1));
+                break;
+            }
+            if other.exists() || Instant::now() >= by {
+                let _ = second.kill();
+                let _ = second.wait();
+                panic!("a second daemon started or waited on the same state");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!other.exists());
+        assert!(first.ask(Request::DaemonStatus).is_some_and(|r| r.ok));
+        if i == 0 {
+            first.hand_over();
+        }
+    }
+    drop(first);
+    let next = Daemon::start_in("successor", false, Some(state.clone()), None);
+    assert!(next.ask(Request::DaemonStatus).is_some_and(|r| r.ok));
 }
 
 /// A second daemon of the account's given the same runtime folder (a scratch daemon on a

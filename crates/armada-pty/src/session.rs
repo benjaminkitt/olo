@@ -264,6 +264,9 @@ pub struct PtySession {
     /// Its program's end claimed by this build to tell ([`Self::claim_end`]): an end not
     /// claimed is handed to the next build with the terminal ([`Self::hold_for_handoff`]).
     end_claimed: AtomicBool,
+    /// The record kept after a personal shell failed to start. Its exit
+    /// has already been saved and announced.
+    kept_failure: std::sync::OnceLock<String>,
     /// The number of the last change of its screen: what its program wrote, a resize, a
     /// change of the lines it keeps. Changed only under the screen's lock, where each change
     /// is made and passed on, so the numbers' order is the screen's and every listener's.
@@ -337,14 +340,24 @@ impl PtySession {
     ///
     /// # Safety
     /// `entry.master_fd` must be a valid inherited PTY master descriptor.
+    /// A kept screen's descriptor, if any, must be our own and unused.
     pub unsafe fn adopt(entry: &HandoffEntry, on_event: Option<mpsc::Sender<PtyEvent>>, job: Option<Arc<JobTerm>>, lines: usize) -> Result<Arc<Self>, PtyError> {
         let pty = Arc::new(unsafe { SpawnedPty::adopt(entry.master_fd, entry.pid as libc::pid_t, (entry.started_ns > 0).then_some(entry.started_ns)) });
-        // (Its screen as the build before left it; a blank one where that can't be read.)
-        let screen = entry.screen.as_ref().and_then(|file| {
-            let bytes = std::fs::read(file).ok();
-            let _ = std::fs::remove_file(file);
-            olo_rex_vt::snapshot::SnapshotDecoder::decode_all(bytes?, false, None).ok().map(|(term, _)| term)
-        });
+        let screen = match &entry.kept {
+            Some(kept) => {
+                // SAFETY: the caller owns both descriptors from this handoff.
+                let bytes = unsafe { kept.take()? };
+                if !entry.personal || entry.ended.is_none() || job.is_some() {
+                    return Err(io::Error::other("invalid retained terminal").into());
+                }
+                Some(olo_rex_vt::snapshot::SnapshotDecoder::decode_all(bytes, false, None).map_err(|_| io::Error::other("invalid terminal snapshot"))?.0)
+            }
+            None => entry.screen.as_ref().and_then(|file| {
+                let bytes = std::fs::read(file).ok();
+                let _ = std::fs::remove_file(file);
+                olo_rex_vt::snapshot::SnapshotDecoder::decode_all(bytes?, false, None).ok().map(|(term, _)| term)
+            }),
+        };
         let sess = Self::from_spawned(
             entry.pty_id.clone(),
             entry.run,
@@ -362,6 +375,10 @@ impl PtySession {
             Lifetime::default(),
             lines,
         )?;
+        if let Some(kept) = &entry.kept {
+            sess.end_claimed.store(true, Ordering::SeqCst);
+            sess.keep_failed_shell(&kept.agent_id);
+        }
         *sess.input_seen.lock().unwrap_or_else(|e| e.into_inner()) = entry.input_seen.clone();
         Ok(sess)
     }
@@ -410,8 +427,7 @@ impl PtySession {
         let wishing = Arc::new(AtomicBool::new(false));
         let drawn = Arc::new(AtomicU64::new(0));
         let typed_drawn = Arc::new(AtomicU64::new(0));
-        // (One handed over as it had ended, untold: ended here from the first, with its own
-        // code, and nothing read of it, its program gone and waited for.)
+        // A shell that already exited needs no reader or writer after exec.
         let alive = Arc::new(AtomicBool::new(ended.is_none()));
         let exit_code = Arc::new(Mutex::new(ended.map(|e| e.code)));
         let lived = Arc::new(Mutex::new(ended.and_then(|e| e.lived_ns).map(Duration::from_nanos)));
@@ -429,6 +445,9 @@ impl PtySession {
         std::thread::Builder::new()
             .name(format!("pty-wr-{}", &pty_id[..8.min(pty_id.len())]))
             .spawn(move || {
+                if !writer_alive.load(Ordering::Relaxed) {
+                    return;
+                }
                 while let Ok(input) = input_rx.recv() {
                     let (bytes, told) = match input {
                         Input::Bytes(bytes) => (bytes, None),
@@ -752,6 +771,7 @@ impl PtySession {
             subscribers,
             handing_over,
             end_claimed: AtomicBool::new(false),
+            kept_failure: std::sync::OnceLock::new(),
             seq,
             human_input,
             wishes,
@@ -1371,15 +1391,14 @@ impl PtySession {
     }
 
     /// A hand-over's first step: nothing more is taken to be typed, and nothing more read
-    /// (a message being typed is typed to its Enter first). None where its program has
-    /// ended and its end is told here: nothing to hand over.
+    /// (a message being typed is typed to its Enter first). A reported
+    /// failed shell travels separately via [`PtyManager::prepare_failed_terminals`].
     fn hold_for_handoff(&self) -> Option<Held> {
         let typing = self.typing.lock().unwrap_or_else(|e| e.into_inner());
         {
             // (Running, or ended, read under the lock its reader says it ended under, and an
             // end is claimed under: told here or by the next build, never by both or neither.
-            // An end told here leaves nothing to hand over; one the watch hadn't looked at yet
-            // was lost to the next build's "lost its terminal", its code -1.)
+            // The next build needs the code of an exit the watcher hasn't reported.)
             let mut hand = self.handing_over.0.lock().unwrap_or_else(|e| e.into_inner());
             if !self.is_alive() && self.end_claimed.load(Ordering::SeqCst) {
                 return None;
@@ -1464,6 +1483,15 @@ impl PtySession {
             started_ns: self.pty.started_ns.unwrap_or(0),
             seq,
             ended,
+            kept: None,
+        }
+    }
+
+    /// Called only for the failed shell the desktop keeps open so
+    /// its owner can read the error. The watcher finished telling it.
+    pub fn keep_failed_shell(&self, agent_id: &str) {
+        if self.personal && !self.is_alive() && self.end_claimed.load(Ordering::SeqCst) && self.job.is_none() {
+            let _ = self.kept_failure.set(agent_id.to_owned());
         }
     }
 
@@ -1475,7 +1503,7 @@ impl PtySession {
     /// first.
     pub fn claim_end(&self, tells: bool) -> bool {
         let handing = self.handing_over.0.lock().unwrap_or_else(|e| e.into_inner());
-        if *handing != Hand::Reading {
+        if *handing != Hand::Reading || self.kept_failure.get().is_some() {
             return false;
         }
         if tells {
@@ -2364,6 +2392,54 @@ impl PtyManager {
         (entries, handed)
     }
 
+    /// Add only the personal shells the watcher kept after reporting
+    /// their failed starts. Keep up to 64 recent screens within 64 MiB
+    /// in all. Their snapshots have no path on disk. Keep the returned
+    /// descriptors open through exec or drop them on failure.
+    #[must_use]
+    pub fn prepare_failed_terminals(&self, entries: &mut Vec<HandoffEntry>) -> Vec<std::fs::File> {
+        use crate::pty::{HandedEnd, KeptScreen};
+        let mut room = KeptScreen::MAX;
+        let mut files = Vec::new();
+        let mut sessions: Vec<_> = self.all().into_iter().filter(|s| s.kept_failure.get().is_some()).collect();
+        sessions.sort_unstable_by_key(|s| std::cmp::Reverse(s.pty.started_ns));
+        for s in sessions.into_iter().take(64) {
+            let Some(agent_id) = s.kept_failure.get() else { continue };
+            if room == 0 {
+                break;
+            }
+            if entries.iter().any(|e| e.pty_id == s.pty_id) {
+                continue;
+            }
+            let (Some(code), Some(lived)) = (s.exit_code(), s.lived()) else { continue };
+            let Ok(shot) = s.snapshot(Duration::ZERO) else { continue };
+            if shot.bytes.len() > room {
+                continue;
+            }
+            let Ok((kept, file)) = KeptScreen::save(agent_id, &shot.bytes) else { continue };
+            room -= shot.bytes.len();
+            files.push(file);
+            entries.push(HandoffEntry {
+                pty_id: s.pty_id.clone(),
+                tree_id: s.tree_id.clone(),
+                handle: s.handle.clone(),
+                master_fd: s.pty.prepare_for_exec(),
+                pid: s.pid,
+                cols: shot.cols,
+                rows: shot.rows,
+                screen: None,
+                input_seen: Vec::new(),
+                run: s.run,
+                personal: true,
+                started_ns: s.pty.started_ns.unwrap_or(0),
+                seq: shot.seq,
+                ended: Some(HandedEnd { code, lived_ns: Some(lived.as_nanos() as u64) }),
+                kept: Some(kept),
+            });
+        }
+        files
+    }
+
     /// The hand-over prepared didn't happen: every terminal reads on here, and the screens
     /// saved for the next build are removed.
     pub fn resume_after_handoff(&self, entries: &[HandoffEntry]) {
@@ -2380,11 +2456,23 @@ impl PtyManager {
     /// Adopt inherited PTYs after a `SIGURG` hot-upgrade.
     ///
     /// # Safety
-    /// Each `HandoffEntry::master_fd` must be a valid inherited PTY master descriptor.
+    /// Each entry must meet the requirements of [`PtySession::adopt`].
     pub unsafe fn adopt_all(&self, entries: &[HandoffEntry], on_event: Option<mpsc::Sender<PtyEvent>>) -> usize {
+        // SAFETY: the caller supplies the inherited descriptors.
+        unsafe { self.adopt_verified(entries, on_event, |_| false) }
+    }
+
+    /// Only restore an already announced shell to its original record.
+    ///
+    /// # Safety
+    /// Each entry must meet the requirements of [`PtySession::adopt`].
+    pub unsafe fn adopt_verified(&self, entries: &[HandoffEntry], on_event: Option<mpsc::Sender<PtyEvent>>, keep: impl Fn(&HandoffEntry) -> bool) -> usize {
         let mut count = 0;
         for e in entries {
             if let Ok(sess) = unsafe { PtySession::adopt(e, on_event.clone(), None, self.scrollback()) } {
+                if e.kept.is_some() && (!keep(e) || self.get(&e.tree_id, &e.handle).is_some()) {
+                    continue;
+                }
                 let key = (e.tree_id.clone(), e.handle.clone());
                 let old = self.replace_session(key, None, Some(&sess));
                 #[cfg(test)]

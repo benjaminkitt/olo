@@ -22,6 +22,13 @@ pub const SECTION: &str = ".olo.handover";
 /// waits to be answered instead of being refused.
 pub const TAKES_PEOPLES_SOCKET: &[u8; 38] = b"olo-armadad takes the people's socket\n";
 
+/// A daemon that can take a failed shell's final picture in memory.
+pub const TAKES_FAILED_TERMINALS: &[u8; 35] = b"olo-armadad takes failed terminals\n";
+
+pub fn takes_failed_terminals(file: &std::fs::File) -> bool {
+    file_says(file, ".olo.handover.failed", TAKES_FAILED_TERMINALS)
+}
+
 /// The section of a daemon's executable that holds its word for the jobs' terminals.
 pub const JOBS_SECTION: &str = ".olo.handover.jobs";
 
@@ -55,6 +62,13 @@ pub fn report_accounts(role: &[u8]) -> std::process::ExitCode {
     } else {
         std::process::ExitCode::FAILURE
     }
+}
+
+/// Only a build that knows how to take the directory lock may inherit its descriptor.
+pub const TAKES_STATE_LOCK: &[u8; 33] = b"olo-armadad keeps the state lock\n";
+
+pub fn takes_state_lock(file: &std::fs::File) -> bool {
+    file_says(file, ".olo.handover.state", TAKES_STATE_LOCK)
 }
 
 /// The pool needs this folder exclusively to begin an account change.

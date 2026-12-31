@@ -38,7 +38,7 @@ const PLAN_FILE: &str = "handoff-v2.json";
 pub const JOBS_FILE: &str = "handoff-jobs.json";
 
 #[derive(Serialize, Deserialize)]
-struct Plan {
+pub(crate) struct Plan {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     account_runs: Option<serde_json::Value>,
     version: u32,
@@ -55,6 +55,9 @@ struct Plan {
     /// it would find its socket answering, its own, and end, saying another daemon was.)
     #[serde(default)]
     people_fd: Option<i32>,
+    /// The lock on armadad.lock. Older versions leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    state_fd: Option<RawFd>,
     /// The file at the daemon's socket's path as it was handed over (the socket's own): taken
     /// only where the path is that file still. (Removed and bound again by another program
     /// since, a second daemon, the path leads to it: the socket handed over would be served
@@ -139,7 +142,15 @@ fn token() -> String {
 /// Writes what the next build takes up, with the terminals file written for it just before
 /// (`terminals`), the people's socket where it is handed over (`people`, its descriptor),
 /// and the jobs' terminals file where one was (`jobs`); the token it is to be given.
-pub fn write(state_dir: &Path, engine: &ArmadaEngine, terminals: &Path, people: Option<(RawFd, FileId)>, jobs: Option<&Path>, account_runs: Option<serde_json::Value>) -> std::io::Result<String> {
+pub fn write(
+    state_dir: &Path,
+    engine: &ArmadaEngine,
+    terminals: &Path,
+    people: Option<(RawFd, FileId)>,
+    state_fd: Option<RawFd>,
+    jobs: Option<&Path>,
+    account_runs: Option<serde_json::Value>,
+) -> std::io::Result<String> {
     let token = token();
     let terminals_file = Some(file_id(terminals).ok_or_else(|| std::io::Error::other("the terminals file isn't there"))?);
     let jobs_file = jobs.map(|jobs| file_id(jobs).ok_or_else(|| std::io::Error::other("the jobs' terminals file isn't there"))).transpose()?;
@@ -151,6 +162,7 @@ pub fn write(state_dir: &Path, engine: &ArmadaEngine, terminals: &Path, people: 
         endpoints: engine.endpoints.handoff(),
         terminals_file,
         people_fd: people.map(|(fd, _)| fd),
+        state_fd,
         people_file: people.map(|(_, file)| file),
         jobs_file,
         agent_children: engine.jobs.agent_children(),
@@ -206,20 +218,17 @@ pub struct TakenUp {
     pub ours: bool,
 }
 
-/// The people's socket the build before handed over, where this start is its update and
-/// its plan names one: taken, and marked close-on-exec at once, where it is what that
-/// plan says, a Unix stream socket listening, bound at `sock` itself, which is a socket on
-/// disk still; else closed (a descriptor of this process's, as only the plan whose token
-/// this start was given names it), and why said. None: none named (a cold start, an update
-/// from a build that kept its socket, a plan this start wasn't given the token of). Read
-/// before anything else of the plan is taken ([`take`], which leaves this alone), and
-/// before any thread runs.
-pub fn peoples_socket(state_dir: &Path, given: Option<&str>, sock: &Path) -> Option<Result<OwnedFd, String>> {
+/// Only an in-place update can take the previous daemon's descriptors.
+pub(crate) fn start_plan(state: &Path, given: Option<&str>) -> Option<Plan> {
     let given = given?;
-    let plan: Plan = std::fs::read(state_dir.join(PLAN_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok())?;
-    if plan.version != 2 || plan.token != given {
-        return None;
-    }
+    let plan: Plan = serde_json::from_slice(&std::fs::read(state.join(PLAN_FILE)).ok()?).ok()?;
+    (plan.version == 2 && plan.token == given).then_some(plan)
+}
+
+/// A daemon keeps the same listener through an update. Check the descriptor
+/// and the path before answering any requests on it.
+pub(crate) fn peoples_socket(plan: Option<Plan>, sock: &Path) -> Option<Result<OwnedFd, String>> {
+    let plan = plan?;
     let fd = plan.people_fd?;
     // (Standard input, output and errors are never one, nor is a number open to nothing.)
     // SAFETY: a look at a descriptor number of this process's; changes nothing.
@@ -236,6 +245,54 @@ pub fn peoples_socket(state_dir: &Path, given: Option<&str>, sock: &Path) -> Opt
         }
         fd
     }))
+}
+
+/// Lock before taking any handoff files, even when two sockets lead to
+/// the same state through different paths. Use a file of our own because
+/// Token Manager can hold a shared account lock on the directory itself.
+/// Leave the file in place so every new start locks the same inode.
+pub(crate) fn lock_state(state: &Path, plan: Option<&Plan>) -> Result<std::fs::File, String> {
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+    let problem = |e| format!("cannot lock the state folder {}: {e}", state.display());
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(state.join("armadad.lock"))
+        .map_err(problem)?;
+    let now = lock.metadata().map_err(problem)?;
+    if !now.is_file() || now.nlink() != 1 {
+        return Err(format!("invalid daemon lock in {}", state.display()));
+    }
+    let guard = if let Some(fd) = plan.and_then(|p| p.state_fd) {
+        let mut meta = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: fstat writes to a valid buffer. Both calls inspect the
+        // inherited descriptor before any threads start or take ownership.
+        let handed = fd > 2 && Some(fd) != plan.and_then(|p| p.people_fd) && unsafe { libc::fcntl(fd, libc::F_GETFD) == 0 && libc::fstat(fd, meta.as_mut_ptr()) == 0 };
+        if !handed {
+            return Err("the daemon lock was not handed over".into());
+        }
+        // SAFETY: fstat succeeded on the inherited lock.
+        let was = unsafe { meta.assume_init() };
+        if (was.st_dev, was.st_ino) != (now.dev(), now.ino()) {
+            return Err(format!("the state folder {} changed during the update", state.display()));
+        }
+        // SAFETY: The plan for this start names the open lock file just
+        // verified. Only this build takes it over from the previous build.
+        let passed = unsafe { std::fs::File::from_raw_fd(fd) };
+        olo_armada_pty::set_cloexec(fd, true);
+        passed
+    } else {
+        lock
+    };
+    guard.try_lock().map_err(|e| match e {
+        std::fs::TryLockError::WouldBlock => format!("another olo-armadad is using the state folder {}", state.display()),
+        std::fs::TryLockError::Error(e) => problem(e),
+    })?;
+    Ok(guard)
 }
 
 /// Whether `fd` is a Unix stream socket listening, bound at `path` itself, which is `file`
@@ -311,9 +368,17 @@ impl Next {
         olo_armada_proto::handover::takes_account_runs(&self.file)
     }
 
+    pub fn takes_failed_terminals(&self) -> bool {
+        olo_armada_proto::handover::takes_failed_terminals(&self.file)
+    }
+
     pub fn takes_accounts(&self) -> bool {
         use olo_armada_proto::handover;
         handover::takes_accounts(&self.file, handover::ACCOUNT_DAEMON)
+    }
+
+    pub(crate) fn takes_state_lock(&self) -> bool {
+        olo_armada_proto::handover::takes_state_lock(&self.file)
     }
 
     /// Executes it in place of this process, with this process's arguments and environment
@@ -396,7 +461,7 @@ pub fn take(state_dir: &Path, terminals: Vec<HandoffEntry>, terminals_file: Opti
         Some(plan) if plan.version == 2 && given.as_deref() == Some(plan.token.as_str()) && terminals_file.is_some() && plan.terminals_file == terminals_file => {
             // (Its jobs' terminals, from the very file it names: none where it names none.)
             let jobs = if plan.jobs_file.is_some() && plan.jobs_file == jobs_file { jobs } else { Vec::new() };
-            let jobs = jobs.into_iter().map(|j| JobHandoff { entry: confined(j.entry, state_dir), ..j }).collect();
+            let jobs = jobs.into_iter().filter(|j| j.entry.kept.is_none()).map(|j| JobHandoff { entry: confined(j.entry, state_dir), ..j }).collect();
             TakenUp {
                 terminals: terminals.into_iter().map(|e| confined(e, state_dir)).collect(),
                 jobs,
@@ -439,7 +504,10 @@ fn inherited(entry: &HandoffEntry) -> bool {
     let mut sid: libc::pid_t = 0;
     // SAFETY: two queries of a descriptor into integers of ours; on any descriptor that
     // isn't a terminal's master they fail and change nothing.
-    entry.master_fd > 2
+    // A retained shell's private snapshot belongs only to an authenticated
+    // update, even if a terminal happens to match at a later start.
+    entry.kept.is_none()
+        && entry.master_fd > 2
         && unsafe { libc::ioctl(entry.master_fd, libc::TIOCGPTN, &mut n) } == 0
         && unsafe { libc::ioctl(entry.master_fd, libc::TIOCGSID, &mut sid) } == 0
         && sid > 1
@@ -451,6 +519,10 @@ fn confined(mut entry: HandoffEntry, state_dir: &Path) -> HandoffEntry {
     // (The very file a hand-over writes for this terminal, and no other: by any name in the
     // state folder, a damaged record had the database, or the vault's key, read as a screen
     // and removed.)
+    if entry.kept.is_some() {
+        entry.screen = None;
+        return entry;
+    }
     let own = state_dir.join(format!("handoff-{}.screen", entry.pty_id));
     if entry.screen.as_deref().is_some_and(|f| f != own || entry.pty_id.contains('/') || !std::fs::symlink_metadata(f).is_ok_and(|m| m.file_type().is_file() && m.len() <= 64 * 1024 * 1024)) {
         entry.screen = None;
@@ -652,6 +724,7 @@ mod tests {
         let handed = |fd: RawFd, file: Option<FileId>| {
             olo_armada_pty::set_cloexec(fd, false);
             let plan = Plan {
+                state_fd: None,
                 account_runs: None,
                 version: 2,
                 token: "t0k".into(),
@@ -669,7 +742,7 @@ mod tests {
             std::fs::write(dir.join(PLAN_FILE), serde_json::to_vec(&plan).unwrap()).unwrap();
             fd
         };
-        let refused = |fd: RawFd, why: &str| match peoples_socket(&dir, Some("t0k"), &sock) {
+        let refused = |fd: RawFd, why: &str| match peoples_socket(start_plan(&dir, Some("t0k")), &sock) {
             Some(Err(said)) => assert!(said.contains(why), "{said}"),
             Some(Ok(_)) => panic!("descriptor {fd} taken, which {why}"),
             None => panic!("descriptor {fd}: not looked at"),
@@ -685,9 +758,9 @@ mod tests {
         };
 
         let fd = handed(UnixListener::bind(&sock).unwrap().into_raw_fd(), file_id(&sock));
-        assert!(peoples_socket(&dir, Some("another"), &sock).is_none(), "taken from a plan of another start's");
-        assert!(peoples_socket(&dir, None, &sock).is_none(), "taken at a cold start");
-        let taken = peoples_socket(&dir, Some("t0k"), &sock).expect("named in the plan").expect("taken");
+        assert!(peoples_socket(start_plan(&dir, Some("another")), &sock).is_none(), "taken from a plan of another start's");
+        assert!(peoples_socket(start_plan(&dir, None), &sock).is_none(), "taken at a cold start");
+        let taken = peoples_socket(start_plan(&dir, Some("t0k")), &sock).expect("named in the plan").expect("taken");
         assert_eq!(taken.as_raw_fd(), fd);
         // SAFETY: a look at a descriptor of ours.
         assert_ne!(unsafe { libc::fcntl(fd, libc::F_GETFD) } & libc::FD_CLOEXEC, 0, "taken, it would go to every program started");
@@ -732,6 +805,7 @@ mod tests {
         refused(handed(pipe[0], file_id(&sock)), "it isn't a Unix stream socket");
         // (Standard output is never taken, nor closed.)
         let plan = Plan {
+            state_fd: None,
             account_runs: None,
             version: 2,
             token: "t0k".into(),
@@ -780,6 +854,7 @@ mod tests {
             started_ns: 0,
             seq: 0,
             ended: None,
+            kept: None,
         };
         let taken = take(&dir.join("state"), vec![entry], None, None);
         assert!(taken.terminals.is_empty() && !taken.ours, "a terminal was taken up from a file no build handed over");
@@ -817,6 +892,7 @@ mod tests {
         let file = file_id(&dir);
         let turns = serde_json::json!({"pty": {"path": "rollout.jsonl", "turn": "one", "read_to": 128, "passing": false}});
         let plan = Plan {
+            state_fd: None,
             account_runs: None,
             version: 2, token: "once".into(), endpoints: Vec::new(), terminals_file: file, people_fd: Some(7), people_file: file,
             jobs_file: None, agent_children: AgentChildren::new(), codex_turns: serde_json::from_value(turns.clone()).unwrap(),
@@ -870,6 +946,7 @@ mod tests {
             std::fs::write(
                 dir.join(PLAN_FILE),
                 serde_json::to_vec(&Plan {
+                    state_fd: None,
                     account_runs: Some(runs.clone()),
                     version: 2,
                     token: "t0k".into(),

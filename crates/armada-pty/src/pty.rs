@@ -160,16 +160,85 @@ pub struct HandoffEntry {
     /// say (its clients attach again after the update all the same).
     #[serde(default)]
     pub seq: u64,
-    /// Its program's end, where it had ended and the build handing it over hadn't told it
-    /// (`PtySession::claim_end`): told by the build that takes it, with this code. None from
-    /// a build that didn't say, which handed over only terminals still running; a build from
-    /// before this field reads such a one as running, finds it ended and gives it no code
-    /// (as it gave none to an end it wasn't handed).
+    /// The program's exit code and how long it ran. The next build announces
+    /// this exit unless `kept` says the previous build already announced it.
+    /// Older builds handed over only running terminals.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended: Option<HandedEnd>,
+    /// A personal shell whose failed start was already announced. Only
+    /// a matching handoff plan may supply the anonymous descriptor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<KeptScreen>,
 }
 
-/// A terminal's program's end, handed to the daemon's next build untold ([`HandoffEntry::ended`]).
+/// No screen data goes into the manifest. The descriptor is private to
+/// this exec and names a sealed snapshot of the same person's terminal.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct KeptScreen {
+    pub agent_id: String,
+    fd: RawFd,
+    device: u64,
+    inode: u64,
+}
+
+impl KeptScreen {
+    const SEALS: libc::c_int = libc::F_SEAL_WRITE | libc::F_SEAL_GROW | libc::F_SEAL_SHRINK | libc::F_SEAL_SEAL;
+    pub(crate) const MAX: usize = 64 << 20;
+
+    pub(crate) fn save(agent_id: &str, snapshot: &[u8]) -> io::Result<(Self, std::fs::File)> {
+        use std::io::Write as _;
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+        // SAFETY: a constant name. On success we own the new descriptor.
+        let fd = unsafe { libc::memfd_create(c"armada-terminal".as_ptr(), libc::MFD_ALLOW_SEALING | libc::MFD_CLOEXEC) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: the unique descriptor returned above.
+        let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
+        if fd <= 2 {
+            return Err(io::Error::other("no descriptor for a terminal snapshot"));
+        }
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        file.write_all(snapshot)?;
+        // SAFETY: the file is open and this command takes an integer.
+        if unsafe { libc::fcntl(fd, libc::F_ADD_SEALS, Self::SEALS) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let m = file.metadata()?;
+        Ok((Self { agent_id: agent_id.into(), fd, device: m.dev(), inode: m.ino() }, file))
+    }
+
+    /// # Safety
+    /// The authenticated handoff passed this build the sole ownership
+    /// of this descriptor. It must be consumed exactly once.
+    pub(crate) unsafe fn take(&self) -> io::Result<Vec<u8>> {
+        use std::os::unix::fs::FileExt as _;
+        // A bad descriptor number must never close another file.
+        let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: stat is writable. fstat checks the descriptor.
+        if self.fd <= 2 || unsafe { libc::fstat(self.fd, stat.as_mut_ptr()) } != 0 {
+            return Err(io::Error::other("missing terminal snapshot"));
+        }
+        // SAFETY: fstat initialized the result. The query takes no pointer.
+        let (stat, uid, seals) = unsafe { (stat.assume_init(), libc::geteuid(), libc::fcntl(self.fd, libc::F_GET_SEALS)) };
+        if stat.st_uid != uid || stat.st_dev != self.device || stat.st_ino != self.inode || seals < 0 || seals & Self::SEALS != Self::SEALS {
+            return Err(io::Error::other("invalid terminal snapshot"));
+        }
+        // SAFETY: just checked the identity of this exec's sealed descriptor.
+        let file = unsafe { std::fs::File::from_raw_fd(self.fd) };
+        set_cloexec(self.fd, true);
+        let m = file.metadata()?;
+        if !m.is_file() || m.len() > Self::MAX as u64 {
+            return Err(io::Error::other("invalid terminal snapshot size"));
+        }
+        let mut bytes = vec![0; m.len() as usize];
+        file.read_exact_at(&mut bytes, 0)?;
+        Ok(bytes)
+    }
+}
+
+/// The end of a terminal's program across an upgrade ([`HandoffEntry::ended`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandedEnd {
     /// Its exit code: 128 and the signal, where one ended it.
