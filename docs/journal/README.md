@@ -6,6 +6,70 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### All four windows after the list changes
+
+*08:20*
+
+The Chrome picker fits the refreshed list. “Anmeldungen” stays selected, and the entire transit map in C is available to click.
+
+![All four windows after the list changes](2026-12-31/082053-all-four-windows-after-the-list-changes.png)
+
+### The missing third preview
+
+*08:20*
+
+Before the fix, a failed choice left only a sliver of window C beside “Anmeldungen”. Four private Viewer windows supplied the sample charts for the Chrome picker.
+
+![The missing third preview](2026-12-31/082053-the-missing-third-preview.png)
+
+### One click for π
+
+*08:20*
+
+The scientific keypad enters π on its own. Both keypads kept the same 266-point width through five display scales.
+
+![One click for π](2026-12-31/082053-one-click-for.png)
+
+### DeskCalc keeps keyboard focus
+
+*08:20*
+
+Click a key and keep typing in the display. After Equals, a digit starts a new calculation and an operator continues from the result.
+
+![DeskCalc keeps keyboard focus](2026-12-31/082053-deskcalc-keeps-keyboard-focus.png)
+
+### Time on a line of its own
+
+*08:20*
+
+The same preview fits a 320-point window. Tracker keeps midnight with the date above it and leaves space before the next field.
+
+![Time on a line of its own](2026-12-31/082053-time-on-a-line-of-its-own.png)
+
+### The full time beside a file
+
+*08:20*
+
+At 420 points wide, Tracker leaves enough room after “Geändert” for the date, time and PM.
+
+![The full time beside a file](2026-12-31/082053-the-full-time-beside-a-file.png)
+
+### Early dates inside a ZIP file
+
+*08:20*
+
+Tracker reads the extra timestamps in Records.zip. Minutes.txt keeps its 1960 date on disk, too.
+
+![Early dates inside a ZIP file](2026-12-31/082052-early-dates-inside-a-zip-file.png)
+
+### A TAR file from before 1970
+
+*08:20*
+
+Letter copy.txt is a hard link to Letter.txt. Extracting only the copy keeps the letter’s contents and its December 1969 date.
+
+![A TAR file from before 1970](2026-12-31/082052-a-tar-file-from-before-1970.png)
+
 ### Token Manager counts the minutes in view
 
 *07:38*
