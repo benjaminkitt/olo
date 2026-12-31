@@ -10556,6 +10556,7 @@ system randomness failed: {}
 {} {}
 Demo (made up)
 A made-up place
+A made-up forecast, for trying Weather out without a key.
 Prepare the Upgrade to Fedora {}…
 No screens
 {} (no screens)

@@ -31675,6 +31675,9 @@ Demo (made up)
 A made-up place
 架空の場所
 
+A made-up forecast, for trying Weather out without a key.
+APIキーなしでWeatherを試せる架空の予報です。
+
 Prepare the Upgrade to Fedora {}…
 Fedora {} へのアップグレードを準備…
 

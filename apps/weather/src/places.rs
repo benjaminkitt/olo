@@ -36,9 +36,17 @@ pub struct Place {
 }
 
 impl Place {
+    const DEMO_NAME: &str = "Sample Field";
+    const DEMO_REGION: &str = "A made-up place";
+
     /// The made-up place the demo forecasts.
     pub fn demo() -> Place {
-        Place { name: "Sample Field".into(), region: "A made-up place".into(), lat: 45.0, lon: 7.0, timezone: Some("Europe/Rome".into()), elevation: Some(240.0), label: None }
+        Place { name: Self::DEMO_NAME.into(), region: Self::DEMO_REGION.into(), lat: 45.0, lon: 7.0, timezone: Some("Europe/Rome".into()), elevation: Some(240.0), label: None }
+    }
+
+    /// Only the sample region is a catalog entry. Keep names and search results as given.
+    pub fn display_region(&self, demo: bool) -> &str {
+        if demo && self.name == Self::DEMO_NAME && self.region == Self::DEMO_REGION { olo_kit::words::tr(Self::DEMO_REGION) } else { &self.region }
     }
 
     /// What it's called: the person's own name for it, else the one it
@@ -75,11 +83,19 @@ impl Place {
         self.offset_at_or(t, None)
     }
 
-    /// Its coordinates as people write them ("47.61° N, 122.33° W").
+    /// Keep decimal points in copied forecasts and the assistant's prompt.
     pub fn coordinates(&self) -> String {
+        self.format_coordinates(|v| format!("{v:.2}"))
+    }
+
+    pub fn display_coordinates(&self) -> String {
+        self.format_coordinates(|v| olo_kit_base::numbers::fixed(v, 2))
+    }
+
+    fn format_coordinates(&self, number: impl Fn(f64) -> String) -> String {
         let ns = if self.lat >= 0.0 { "N" } else { "S" };
         let ew = if self.lon >= 0.0 { "E" } else { "W" };
-        format!("{:.2}° {ns}, {:.2}° {ew}", self.lat.abs(), self.lon.abs())
+        format!("{}° {ns}, {}° {ew}", number(self.lat.abs()), number(self.lon.abs()))
     }
 
     /// Whether it's the same place as `o` (within ~100 m).

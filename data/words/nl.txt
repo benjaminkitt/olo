@@ -32026,6 +32026,9 @@ Demo (fictief)
 A made-up place
 Een fictieve plaats
 
+A made-up forecast, for trying Weather out without a key.
+Met deze fictieve voorspelling kunt u Weather zonder API-sleutel uitproberen.
+
 Prepare the Upgrade to Fedora {}…
 Upgrade naar Fedora {} voorbereiden…
 

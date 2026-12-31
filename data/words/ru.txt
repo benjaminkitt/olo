@@ -32728,6 +32728,9 @@ Demo (made up)
 A made-up place
 Вымышленное место
 
+A made-up forecast, for trying Weather out without a key.
+С этим вымышленным прогнозом можно попробовать Weather без ключа API.
+
 Prepare the Upgrade to Fedora {}…
 Подготовить обновление до Fedora {}…
 

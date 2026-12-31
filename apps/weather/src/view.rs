@@ -255,7 +255,7 @@ fn main_area(w: &mut Weather, width: f32, height: f32, cx: &mut Cx<Weather>) -> 
             )
             .into_element();
     }
-    let Some(place) = w.place().cloned() else {
+    let Some(mut place) = w.place().cloned() else {
         return div()
             .size_full()
             .child(
@@ -290,7 +290,10 @@ fn main_area(w: &mut Weather, width: f32, height: f32, cx: &mut Cx<Weather>) -> 
     };
     let units = w.settings.units;
     let now = provider::now();
-    let header = header(&place, &f, &units, now, status, w.demo);
+    if w.demo {
+        place.region = place.display_region(true).to_owned();
+    }
+    let header = header(&place, &f, &units, now, status);
     let (cards, cards_height) = cards(&f, &units, now, width - 2.0 * m::WINDOW_INSET);
     // (The next hour and a spacing, the cards and a gap: rain first, as
     // below.)
@@ -389,7 +392,7 @@ fn ago(seconds: i64) -> String {
 }
 
 /// The sky now, the temperature, what it's doing; the place, its clock.
-fn header(place: &Place, f: &Forecast, units: &Units, now: i64, (status, wrong): (String, bool), demo: bool) -> Element {
+fn header(place: &Place, f: &Forecast, units: &Units, now: i64, (status, wrong): (String, bool)) -> Element {
     let step = f.now(now).cloned();
     let hour = f.hour(now).cloned();
     let night = f.is_night(now);
@@ -402,11 +405,10 @@ fn header(place: &Place, f: &Forecast, units: &Units, now: i64, (status, wrong):
     // (Its own name in the title: what it was found as beside, then.)
     match place.found_as() {
         Some(found) => about.push(found),
-        None if demo => about.push(olo_kit::words::tr("A made-up place").to_owned()),
         None if !place.region.is_empty() => about.push(place.region.clone()),
         None => {}
     }
-    about.push(place.coordinates());
+    about.push(place.display_coordinates());
     if let Some(e) = place.elevation {
         about.push(units.say(Quantity::Height, e / 1000.0));
     }
@@ -778,8 +780,8 @@ fn panels(f: &Forecast, u: &Units) -> Vec<Panel> {
     let tick = move |q: Quantity| {
         let u = *u;
         move |v: f64| {
-            let n = u.number(q, u.unconvert(q, v));
-            if q == Quantity::Percent { format!("{n}%") } else { n }
+            let value = u.unconvert(q, v);
+            if q == Quantity::Percent { u.say(q, value) } else { u.number(q, value) }
         }
     };
     let icons: Vec<(f64, olo_kit::SharedString)> = hours.iter().map(|h| (h.time as f64, model::icon(h.code(), f.is_night(h.time + 1800)).into())).collect();
@@ -1129,10 +1131,7 @@ fn forecast_text(place: &Place, f: &Forecast, u: &Units, now: i64) -> String {
                 Layer::CloudCeiling => olo_kit::words::tr("Cloud ceiling"),
                 _ => olo_kit::words::tr(info.label),
             };
-            let value = match info.quantity {
-                Quantity::Percent => olo_kit_base::numbers::percent(v, 0),
-                _ => u.say(info.quantity, v),
-            };
+            let value = u.say(info.quantity, v);
             Some(format!("{label} {value}"))
         };
         let parts: Vec<String> =
@@ -1221,7 +1220,13 @@ mod tests {
                 let units = Units::default();
                 let width = f32::from(cx.viewport_size().width);
                 if self.days {
-                    daily(&self.forecast, &units, self.now, |t| t as i64, width)
+                    let place = Place { region: String::new(), ..Place::demo() };
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(header(&place, &self.forecast, &units, self.now, (String::new(), false)))
+                        .child(daily(&self.forecast, &units, self.now, |t| t as i64, width))
+                        .into_element()
                 } else {
                     div().px(px(m::WINDOW_INSET)).child(cards(&self.forecast, &units, self.now, width - 2.0 * m::WINDOW_INSET).0).into_element()
                 }
@@ -1267,6 +1272,9 @@ mod tests {
             assert!(rows.iter().any(|row| row.name.as_ref().is_some_and(|day| day.starts_with(saturday))), "{rows:#?}");
         }
         if language == "de" {
+            crate::dialogs::check_german_dialogs();
+            let labels = trees.iter().flat_map(|(_, nodes)| nodes).filter(|node| node.role == "Label").filter_map(|node| node.name.as_ref()).collect::<Vec<_>>();
+            assert!(labels.iter().any(|name| name.contains("45,00° N, 7,00° E")), "{labels:#?}");
             assert!(rows.iter().any(|row| row.value.as_ref().is_some_and(|text| text.contains("Regen 60 %") && text.contains("Gewitter 60 %") && text.contains("Wolken 67 %"))), "{rows:#?}");
             assert!(rows.iter().any(|row| row.value.as_ref().is_some_and(|text| text.contains("Trocken"))), "{rows:#?}");
         }
@@ -1283,7 +1291,7 @@ mod tests {
             let now = 1_794_711_600;
             let f = crate::provider::Provider::parse(&crate::demo::Demo, &crate::demo::raw(&place, now), now).unwrap();
             let copy = forecast_text(&place, &f, &Units::default(), now);
-            assert!(copy.starts_with("O'Neil") && copy.contains("Maintenant (") && copy.contains("Humidité ") && copy.contains("risque de précipitations"), "{copy}");
+            assert!(copy.starts_with("O'Neil (45.00° N, 7.00° E)") && copy.contains("Maintenant (") && copy.contains("Humidité ") && copy.contains("risque de précipitations"), "{copy}");
             let rain = [(1.0, Kind::Rain), (0.0, Kind::None)];
             assert_eq!(next_hour_sentence(&rain, None), "La pluie cessera dans environ 1 minute");
             let snow = [(0.0, Kind::None), (0.0, Kind::None), (1.0, Kind::Snow)];

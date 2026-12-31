@@ -31675,6 +31675,9 @@ Demo (made up)
 A made-up place
 가상의 장소
 
+A made-up forecast, for trying Weather out without a key.
+이 가상 예보로 API 키 없이 Weather를 사용해 볼 수 있습니다.
+
 Prepare the Upgrade to Fedora {}…
 Fedora {} 업그레이드 준비…
 

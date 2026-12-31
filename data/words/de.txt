@@ -32026,6 +32026,9 @@ Demo (fiktiv)
 A made-up place
 Ein fiktiver Ort
 
+A made-up forecast, for trying Weather out without a key.
+Mit dieser fiktiven Vorhersage können Sie Weather ohne API-Schlüssel testen.
+
 Prepare the Upgrade to Fedora {}…
 Upgrade auf Fedora {} vorbereiten …
 

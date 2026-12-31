@@ -32026,6 +32026,9 @@ Demo (made up)
 A made-up place
 एक काल्पनिक जगह
 
+A made-up forecast, for trying Weather out without a key.
+इस काल्पनिक पूर्वानुमान से आप API कुंजी के बिना Weather आज़मा सकते हैं।
+
 Prepare the Upgrade to Fedora {}…
 Fedora {} का अपग्रेड तैयार करें…
 

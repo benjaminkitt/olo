@@ -32026,6 +32026,9 @@ Demostración (ficticia)
 A made-up place
 Un lugar ficticio
 
+A made-up forecast, for trying Weather out without a key.
+Con este pronóstico ficticio puedes probar Weather sin una clave de API.
+
 Prepare the Upgrade to Fedora {}…
 Preparar la actualización a Fedora {}…
 

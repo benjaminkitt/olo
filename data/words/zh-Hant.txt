@@ -31675,6 +31675,9 @@ Demo (made up)
 A made-up place
 虛構地點
 
+A made-up forecast, for trying Weather out without a key.
+使用這份虛構的預報，無需 API 金鑰即可試用 Weather。
+
 Prepare the Upgrade to Fedora {}…
 準備升級至 Fedora {}…
 

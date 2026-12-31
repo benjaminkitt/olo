@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Coordinates in Add Place
+
+*18:50*
+
+The field and generated name keep decimal points. The German result uses commas for the displayed coordinates.
+
+![Coordinates in Add Place](2026-12-30/185011-coordinates-in-add-place.png)
+
+### Weather uses German decimal and grouping marks
+
+*18:50*
+
+Rain reads 0,8 mm/h and the cloud ceiling reads 2.200 m. The graph labels and coordinates follow the same language.
+
+![Weather uses German decimal and grouping marks](2026-12-30/185011-weather-uses-german-decimal-and-grouping-marks.png)
+
 ### Two conversations with different members
 
 *18:45*
