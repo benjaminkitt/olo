@@ -1776,8 +1776,8 @@ impl JobRunner {
                 }
                 continue;
             }
-            // (Still to start: no process of it was saved, and none of it ran.)
-            let to_start = !running || job.pid.is_none();
+            // Older daemons recorded no PID even for commands they had started.
+            let to_start = !running || (job.pid.is_none() && job.end_unknown.is_none());
             if to_start && !job.cancel_asked && handed.is_none() {
                 drop(st);
                 // (Its places and lock, kept for it, given back: asked for again in turn.)
@@ -1829,7 +1829,7 @@ impl JobRunner {
             }
             if (child || handed.is_some()) && !job.cancel_asked {
                 job.end_unknown = Some("as the daemon was updated. You can run it again".into());
-            } else if running && !job.cancel_asked {
+            } else if running && !job.cancel_asked && job.end_unknown.is_none() {
                 job.end_unknown = Some("while the daemon was away (stopped, or started again): how isn't known".into());
             }
             let cancelled = job.cancel_asked;
@@ -2406,6 +2406,9 @@ impl UpdateHold {
             st.running_pgids.iter().filter(|(id, _)| !st.steps.contains_key(*id)).filter_map(|(id, &pid)| olo_armada_pty::ended_unwaited(pid, false).map(|end| (id.clone(), pid, end))).collect()
         };
         for (job_id, pid, (code, signal)) in ended {
+            // Until we have the record, the worker still owns this
+            // end. If we exec, hand_over_children must see the PID.
+            let Ok(Some(mut job)) = self.db.get_job(&job_id) else { continue };
             let cancelled = {
                 let mut st = self.coord.0.lock().unwrap_or_else(|e| e.into_inner());
                 st.swept.insert(job_id.clone());
@@ -2413,7 +2416,6 @@ impl UpdateHold {
                 st.agents_jobs.remove(&pid);
                 st.cancelled.contains(&job_id)
             };
-            let Ok(Some(mut job)) = self.db.get_job(&job_id) else { continue };
             let cancelled = cancelled || job.cancel_asked;
             drop(finish(&self.coord, &self.db, &self.push_tx, &mut job, Some(code), signal, cancelled));
             let _ = wait_pid(pid);
@@ -3637,6 +3639,94 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "other file");
     }
 
+    #[test]
+    fn upgrading_a_job_from_before_the_start_gate_never_repeats_its_command() {
+        for (gated, reopen) in [(false, false), (false, true), (true, false)] {
+            let root = crate::engine::tests::short_test_dir("jobs-upgrade");
+            let dir = job_output(&root);
+            let logs = dir.join("jobs");
+            std::fs::create_dir(&logs).unwrap();
+            let path = dir.join("armada.db");
+            let old = rusqlite::Connection::open(&path).unwrap();
+            // The December 8 release stored no PID, even after the command ran.
+            old.execute_batch(
+                "CREATE TABLE jobs (job_id TEXT PRIMARY KEY, tree_id TEXT NOT NULL, record_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
+                 CREATE TABLE events (seq INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, tree_id TEXT NOT NULL, agent_id TEXT,
+                                      handle TEXT, kind TEXT NOT NULL, summary TEXT NOT NULL, payload_json TEXT NOT NULL, last_message TEXT);",
+            )
+            .unwrap();
+            if gated {
+                // December 10 added Activity and held a command until the PID was saved.
+                old.execute_batch(
+                    "ALTER TABLE events ADD COLUMN act TEXT; ALTER TABLE events ADD COLUMN act_key TEXT;
+                     ALTER TABLE events ADD COLUMN act_n INTEGER; ALTER TABLE events ADD COLUMN act_from INTEGER;
+                     ALTER TABLE events ADD COLUMN act_by TEXT; ALTER TABLE events ADD COLUMN act_by_from INTEGER;",
+                )
+                .unwrap();
+            }
+            let save = |id: &str, status: &str| {
+                let record = serde_json::json!({
+                    "job_id":id, "tree_id":"t1", "requested_by":"@sam", "name":id, "command":["/bin/sh", "-c", "echo ran >> \"$1\"", "job", id],
+                    "cwd":dir, "lock_name":null, "slot_name":null, "status":status, "exit_code":null, "output_path":logs.join(format!("{id}.log")),
+                    "summary":null, "retry_on_capacity":false, "retries":0, "created_at":1, "started_at":(status == "running").then_some(2), "finished_at":null,
+                });
+                old.execute("INSERT INTO jobs VALUES (?1, 't1', ?2, 2)", rusqlite::params![id, record.to_string()]).unwrap();
+            };
+            save("missing", "running");
+            save("waiting", "queued");
+            if !gated {
+                std::fs::write(dir.join("missing"), "ran\n").unwrap();
+                save("kept", "running");
+                old.execute(
+                    "INSERT INTO jobs SELECT 'earlier', tree_id, json_set(record_json, '$.job_id', 'earlier', '$.status', 'succeeded',
+                     '$.started_at', 1, '$.finished_at', 1, '$.exit_code', 0), 1 FROM jobs WHERE job_id = 'kept'",
+                    [],
+                )
+                .unwrap();
+                std::fs::write(logs.join("kept.log"), "earlier output\n").unwrap();
+            }
+            if reopen {
+                old.execute("INSERT INTO jobs VALUES ('broken', 't1', '{', 1)", []).unwrap();
+            }
+            drop(old);
+            if reopen {
+                // A migration can commit before the daemon takes up the jobs.
+                drop(Db::open(&path).unwrap());
+            }
+            let db = Arc::new(Db::open(&path).unwrap());
+            let runner = runner_on(&db, &dir);
+            runner.take_up();
+            const HANG_GUARD_SECS: u64 = 75;
+            let missing = runner.wait_job("missing", HANG_GUARD_SECS).unwrap();
+            assert_eq!(missing.requested_by.as_deref(), Some("@sam"));
+            assert_eq!(runner.wait_job("waiting", HANG_GUARD_SECS).unwrap().exit_code, Some(0));
+            assert_eq!(lines(&dir.join("waiting")), 1);
+            assert_eq!(lines(&dir.join("missing")), 1, "a missing log says nothing about whether the command ran");
+            if gated {
+                assert_eq!(missing.exit_code, Some(0));
+            } else {
+                assert_eq!((missing.status, missing.exit_code), (JobStatus::Failed, None));
+                assert!(missing.end_unknown.is_some() && missing.start_error.is_none());
+                let kept = runner.wait_job("kept", HANG_GUARD_SECS).unwrap();
+                assert!(kept.end_unknown.is_some() && kept.start_error.is_none());
+                assert_eq!(kept.summary.as_deref(), Some("earlier output"));
+                let earlier = db.get_job("earlier").unwrap().unwrap();
+                assert!(runner.read_log(&earlier).ok().flatten().is_none(), "the earlier job read a later job's log");
+                assert!(!dir.join("kept").exists());
+            }
+            drop(runner);
+            drop(db);
+            let db = Arc::new(Db::open(&path).unwrap());
+            runner_on(&db, &dir).take_up();
+            let ends = db.list_events_since("t1", 0, &[EventKind::JobFinished], 10).unwrap();
+            assert_eq!(ends.iter().filter(|e| e.payload["job_id"] == "missing").count(), 1);
+            if reopen {
+                assert_eq!(db.list_jobs("t1", olo_armada_proto::JobsListed::Both).unwrap().len(), 4);
+            }
+            assert_eq!(lines(&dir.join("missing")), 1);
+        }
+    }
+
     /// A daemon started in place of one that went (an update: the same process) waits again
     /// for a person's job still running, and gives its own end; an agent's from a build
     /// that didn't hand it over is ended, nothing of it left running, and said to have ended
@@ -4158,6 +4248,54 @@ mod tests {
         let kept = db.get_job(&job.job_id).unwrap().unwrap();
         assert_eq!((kept.status, kept.exit_code, kept.finished_at.is_some()), (JobStatus::Succeeded, Some(0), true), "{kept:?}");
         assert_eq!(runner.wait_job(&job.job_id, 10).map(|j| j.status), Ok(JobStatus::Succeeded));
+    }
+
+    /// An unreadable record at the last look must leave a waiter for
+    /// the child, whether the update goes ahead or the old runner resumes.
+    #[test]
+    fn a_job_missing_at_the_last_look_still_has_a_waiter() {
+        for takeover in [false, true] {
+            let dir = crate::engine::tests::short_test_dir("job-wait");
+            let db = Arc::new(Db::open(dir.join("armada.db")).unwrap());
+            let old = runner_on(&db, &dir);
+            old.hold_at("ending", Point::Ended);
+            let job = ask(&old, "ending", "@olo-test", "exit 17", false, None);
+            assert!(old.reached("ending", Point::Ended, 10));
+            let saved = db.get_job(&job.job_id).unwrap().unwrap();
+            let (pid, started) = saved.pid.zip(saved.pid_started).unwrap();
+            let hold = old.hold_for_update(Arc::new(|| {}));
+            old.let_go("ending", Point::Ended);
+            db.with_conn(|c| {
+                let sql = if takeover { "DELETE FROM jobs WHERE job_id = ?1" } else { "UPDATE jobs SET record_json = json_set(record_json, '$.command', 0) WHERE job_id = ?1" };
+                assert_eq!(c.execute(sql, [&job.job_id]).unwrap(), 1);
+            });
+            hold.last_look();
+            hold.hand_over_children([]);
+            let reaped = || {
+                let by = Instant::now() + Duration::from_secs(5);
+                while own_child(pid, started) && Instant::now() < by {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                !own_child(pid, started)
+            };
+            // With no job row to take up, the next runner must still
+            // collect this child before the old worker can run.
+            let taken = !takeover || {
+                let next = runner_on(&db, &dir);
+                next.take_up();
+                reaped()
+            };
+            // Both runners live in this test process. Release the old
+            // worker in either case so no thread stays parked.
+            db.save_job(&saved).unwrap();
+            drop(hold);
+            let gone = reaped();
+            if !gone {
+                let _ = wait_pid(pid);
+            }
+            assert!(taken && gone, "job left a zombie, takeover={takeover}");
+            assert_eq!(old.wait_job(&job.job_id, 10).unwrap().exit_code, Some(17));
+        }
     }
 
     /// A job whose process ends as the daemon is updated keeps its own end. One that ended

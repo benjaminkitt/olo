@@ -730,7 +730,19 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
                 let state_fd = next.as_ref().filter(|n| n.takes_state_lock()).map(|_| owner.as_raw_fd());
                 let takes_jobs = next.as_ref().is_some_and(|n| n.takes_job_terminals);
                 let terminals = engine.ptys.handoff_sessions(takes_jobs);
-                let (mut entries, job_entries) = terminals.prepare(&state_dir);
+                let waking = Arc::downgrade(&engine);
+                let Some((mut entries, job_entries)) = terminals.prepare_or_retry(&state_dir, move || {
+                    if let Some(engine) = waking.upgrade() {
+                        RELOAD_REQUESTED.store(true, Ordering::SeqCst);
+                        engine.ptys.wake_forker();
+                    }
+                }) else {
+                    if handing {
+                        people.go_on();
+                    }
+                    tracing::info!("Deferring the update until the terminals finish writing accepted input.");
+                    continue;
+                };
                 let kept = if next.as_ref().is_some_and(|n| n.takes_failed_terminals()) { terminals.prepare_failed_terminals(&mut entries) } else { Vec::new() };
                 let jobs_path = state_dir.join(crate::handoff::JOBS_FILE);
                 let job_entries = if takes_jobs {

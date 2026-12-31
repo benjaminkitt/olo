@@ -159,7 +159,7 @@ enum Input {
         on_dequeue: Option<Box<dyn FnOnce() + Send>>,
     },
     /// Told once everything sent before it has been written.
-    Written(mpsc::Sender<()>),
+    Written(mpsc::Sender<()>, Arc<AfterWrites>),
     /// What the daemon typed ([`PtySession::write_message_and_submit`]) so far has all
     /// been written: the screen's count now is its mark ([`PtySession::screen_since_typed`]).
     /// Sent once its words are queued, and again just before its Return.
@@ -485,7 +485,7 @@ impl PtySession {
                             (bytes, Some(written))
                         }
                         // (Everything asked before this has been written.)
-                        Input::Written(told) => {
+                        Input::Written(told, _pending) => {
                             let _ = told.send(());
                             continue;
                         }
@@ -1396,13 +1396,13 @@ impl PtySession {
     /// ([`Self::claim_end`]), with its code, for that build to tell; none where it is.
     /// (One terminal's [`PtyManager::prepare_all_handoffs`].)
     pub fn prepare_handoff(&self, dir: &std::path::Path) -> Option<HandoffEntry> {
-        prepare_handoffs(&[self], dir).pop()
+        prepare_handoffs(&[self], dir, || {})?.pop()
     }
 
     /// A hand-over's first step: nothing more is taken to be typed, and nothing more read
     /// (a message being typed is typed to its Enter first). A reported
     /// failed shell travels separately via [`PtyManager::prepare_failed_terminals`].
-    fn hold_for_handoff(&self) -> Option<Held> {
+    fn hold_for_handoff(&self, pending: &Arc<AfterWrites>) -> Option<Held> {
         let typing = self.typing.lock().unwrap_or_else(|e| e.into_inner());
         {
             // (Running, or ended, read under the lock its reader says it ended under, and an
@@ -1418,7 +1418,7 @@ impl PtySession {
         let ended = (!self.is_alive()).then(|| crate::pty::HandedEnd { code: self.exit_code().unwrap_or(-1), lived_ns: self.lived().map(|d| d.as_nanos() as u64) });
         let written = ended.is_none().then(|| {
             let (told, written) = mpsc::channel();
-            self.input_tx.send(Input::Written(told)).ok().map(|()| written)
+            self.input_tx.send(Input::Written(told, Arc::clone(pending))).ok().map(|()| written)
         });
         Some(Held { ended, written: written.flatten() })
     }
@@ -1567,25 +1567,52 @@ struct Held {
     written: Option<mpsc::Receiver<()>>,
 }
 
+/// A retry belongs to all the writers in this snapshot. The last writer
+/// to reach its marker or close its queue wakes the daemon once. The
+/// snapshot holds a reference until the retry is armed, even if a writer
+/// finishes as the wait expires.
+#[derive(Default)]
+struct AfterWrites {
+    retry: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl Drop for AfterWrites {
+    fn drop(&mut self) {
+        let retry = self.retry.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(retry) = retry {
+            retry();
+        }
+    }
+}
+
 /// The hand-over of `sessions`, all at once: each step for every terminal before the
 /// next, each wait one for all of them, so an update is held [`HANDOFF_WRITTEN`] and
 /// [`HANDOFF_READ_ON`] at most however many terminals there are. (Each terminal waited
 /// its own 500 ms for what was typed to be written, one after another: forty whose
 /// programs read nothing held an update 20 s.)
-fn prepare_handoffs(sessions: &[&PtySession], dir: &std::path::Path) -> Vec<HandoffEntry> {
-    let held: Vec<_> = sessions.iter().filter_map(|s| s.hold_for_handoff().map(|h| (*s, h))).collect();
+fn prepare_handoffs(sessions: &[&PtySession], dir: &std::path::Path, retry: impl FnOnce() + Send + 'static) -> Option<Vec<HandoffEntry>> {
+    let pending = Arc::new(AfterWrites::default());
+    let held: Vec<_> = sessions.iter().filter_map(|s| s.hold_for_handoff(&pending).map(|h| (*s, h))).collect();
     // (A program that reads nothing leaves the terminal's input full: not waited on past
     // the bound.)
     let by = Instant::now() + HANDOFF_WRITTEN;
     for told in held.iter().filter_map(|(_, h)| h.written.as_ref()) {
-        let _ = told.recv_timeout(by.saturating_duration_since(Instant::now()));
+        if matches!(told.recv_timeout(by.saturating_duration_since(Instant::now())), Err(mpsc::RecvTimeoutError::Timeout)) {
+            // The next build would inherit input_seen but lose the old
+            // writer's queue. Keep this daemon and its readers running.
+            for (session, _) in &held {
+                session.resume_after_handoff();
+            }
+            *pending.retry.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(retry));
+            return None;
+        }
     }
     let reading_on: Vec<_> = held.iter().filter(|(s, _)| s.read_on_for_handoff()).collect();
     let by = Instant::now() + HANDOFF_READ_ON;
     for (s, _) in reading_on {
         s.held_by(by);
     }
-    held.into_iter().map(|(s, h)| s.handoff_entry(dir, h.ended)).collect()
+    Some(held.into_iter().map(|(s, h)| s.handoff_entry(dir, h.ended)).collect())
 }
 
 fn broadcast(subs: &Mutex<Vec<mpsc::Sender<PtyEvent>>>, ev: PtyEvent) {
@@ -2446,20 +2473,29 @@ pub struct HandoffSessions {
 }
 
 impl HandoffSessions {
+    /// For callers without a reload loop. A writer still busy at the
+    /// deadline resumes the terminals and leaves no entries.
     pub fn prepare(&self, dir: &std::path::Path) -> (Vec<HandoffEntry>, Vec<JobHandoff>) {
+        self.prepare_or_retry(dir, || {}).unwrap_or_default()
+    }
+
+    /// Prepare one complete handoff. If input is still queued, resume the
+    /// original terminals and return None. Ask for a fresh snapshot with
+    /// `retry` once every writer has reached its marker or ended.
+    pub fn prepare_or_retry(&self, dir: &std::path::Path, retry: impl FnOnce() + Send + 'static) -> Option<(Vec<HandoffEntry>, Vec<JobHandoff>)> {
         let (agents, held) = (&self.agents, &self.jobs);
         let all: Vec<&PtySession> = agents.iter().chain(held.iter().map(|(_, s)| s)).map(|s| &**s).collect();
         // (Each entry its terminal's by its id: a terminal whose end is told here gives none,
         // so the entries are not one a terminal, in order.)
         let job_of: HashMap<&str, &str> = held.iter().map(|(job_id, s)| (s.pty_id.as_str(), job_id.as_str())).collect();
         let (mut entries, mut handed) = (Vec::new(), Vec::new());
-        for entry in prepare_handoffs(&all, dir) {
+        for entry in prepare_handoffs(&all, dir, retry)? {
             match job_of.get(entry.pty_id.as_str()) {
                 Some(job_id) => handed.push(JobHandoff { job_id: (*job_id).to_owned(), entry }),
                 None => entries.push(entry),
             }
         }
-        (entries, handed)
+        Some((entries, handed))
     }
 
     #[must_use]
@@ -2765,6 +2801,58 @@ mod tests {
         through(&output, b" (answer)");
         let text = session.0.plain_text(100);
         assert!(text.contains("told 3;5"), "the program wasn't told where its cursor is (row 3, column 5):\n{text}");
+    }
+
+    #[test]
+    fn an_update_keeps_accepted_pastes_for_the_agent_and_the_job_until_both_are_written() {
+        use std::io::Write as _;
+
+        let dir = super::scratch::TestDir::make("olo-pty-input-", "", usize::MAX, None);
+        let mgr = PtyManager::new();
+        let start = |name: &str, job: bool| {
+            let gate = dir.join(format!("{name}.go"));
+            let path = std::ffi::CString::new(gate.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: a terminated path in the test's own folder.
+            assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+            let release = std::fs::OpenOptions::new().read(true).write(true).open(gate).unwrap();
+            let mut cfg = run_of(&format!("stty raw -echo; printf ready; read go < {name}.go; head -c 262148 > {name}.in; printf received; read hold"));
+            cfg.cwd = dir.clone();
+            let (tx, rx) = mpsc::channel();
+            let session = if job { mgr.job_spawn(name, "site".into(), &cfg, Some(tx)) } else { mgr.spawn("site".into(), name.into(), &cfg, Some(tx)) };
+            let live = Live(session.unwrap());
+            through(&rx, b"ready");
+            let paste = vec![if job { b'j' } else { b'a' }; 256 * 1024];
+            assert!(live.0.write_input_once("desktop", 1, paste.clone(), true, &[]).unwrap().1);
+            (live, rx, release, paste, dir.join(format!("{name}.in")))
+        };
+        let mut waiting = [start("agent", false), start("build", true)];
+        let (resume, ready) = mpsc::channel();
+        let plan = mgr.handoff_sessions(true);
+        let prepared = plan.prepare_or_retry(&dir, move || {
+            let _ = resume.send(());
+        });
+        if let Some((entries, jobs)) = prepared {
+            plan.resume(&entries, &jobs);
+            panic!("the old writer still owns part of an acknowledged paste");
+        }
+
+        for (live, rx, release, paste, path) in &mut waiting {
+            assert!(matches!(ready.try_recv(), Err(mpsc::TryRecvError::Empty)), "a writer is still blocked");
+            // The original terminals are usable again. A repeated packet
+            // stays acknowledged, and the next four bytes follow the paste.
+            assert!(!live.0.write_input_once("desktop", 1, paste.clone(), true, &[]).unwrap().1);
+            assert!(live.0.write_input_once("desktop", 2, b"tail".to_vec(), true, &[]).unwrap().1);
+            release.write_all(b"go\n").unwrap();
+            through(rx, b"received");
+            let mut expected = paste.clone();
+            expected.extend_from_slice(b"tail");
+            assert!(std::fs::read(&*path).unwrap() == expected, "the program did not receive the paste and tail exactly once");
+        }
+        ready.recv_timeout(Duration::from_secs(10)).expect("the update was not requested again");
+        let fresh = mgr.handoff_sessions(true);
+        let (entries, jobs) = fresh.prepare_or_retry(&dir, || {}).expect("the next update should proceed");
+        fresh.resume(&entries, &jobs);
+        assert_eq!((entries.len(), jobs.len()), (1, 1));
     }
 
     #[test]

@@ -124,8 +124,8 @@ pub(super) fn check_harness_change(previous: &AgentManifest, new: &AgentManifest
 
 /// A job archived, and one not, as the jobs' indexes and their queries say it (the same
 /// words, or SQLite uses neither index).
-const JOB_ARCHIVED: &str = "json_extract(record_json, '$.archived_at') IS NOT NULL";
-const JOB_NOT_ARCHIVED: &str = "json_extract(record_json, '$.archived_at') IS NULL";
+const JOB_ARCHIVED: &str = "json_valid(record_json) AND json_extract(record_json, '$.archived_at') IS NOT NULL";
+const JOB_NOT_ARCHIVED: &str = "json_valid(record_json) AND json_extract(record_json, '$.archived_at') IS NULL";
 
 /// The one way a transaction of the crate begins (`every_transaction_begins_through_write_tx`
 /// reads the source for it): IMMEDIATE, the write lock taken as it begins, waited for up to
@@ -4256,7 +4256,8 @@ impl Db {
     /// A job not ended is never archived ([`Self::archive_jobs`]).
     pub fn list_jobs(&self, tree_id: &str, listed: olo_armada_proto::JobsListed) -> Result<Vec<JobRecord>, DbError> {
         use olo_armada_proto::JobsListed;
-        const NOT_ENDED: &str = "SELECT record_json, updated_at, rowid AS r FROM jobs WHERE tree_id = ?1 AND json_extract(record_json, '$.status') IN ('queued', 'running')";
+        const NOT_ENDED: &str =
+            "SELECT record_json, updated_at, rowid AS r FROM jobs WHERE tree_id = ?1 AND json_valid(record_json) AND json_extract(record_json, '$.status') IN ('queued', 'running')";
         let newest = |archived: bool| {
             let mark = if archived { JOB_ARCHIVED } else { JOB_NOT_ARCHIVED };
             format!("SELECT * FROM (SELECT record_json, updated_at, rowid AS r FROM jobs WHERE tree_id = ?1 AND {mark} ORDER BY updated_at DESC, rowid DESC LIMIT {})", olo_armada_proto::JOBS_LISTED)
@@ -4331,7 +4332,7 @@ impl Db {
     pub fn list_unfinished_jobs(&self) -> Result<Vec<JobRecord>, DbError> {
         let raw: Vec<String> = {
             let c = self.read_conn();
-            let mut stmt = c.prepare_cached("SELECT record_json FROM jobs WHERE json_extract(record_json, '$.status') IN ('queued', 'running')")?;
+            let mut stmt = c.prepare_cached("SELECT record_json FROM jobs WHERE json_valid(record_json) AND json_extract(record_json, '$.status') IN ('queued', 'running')")?;
             stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?
         };
         Ok(raw
@@ -5379,7 +5380,7 @@ fn identify_older_logs(c: &Connection) -> Result<(), DbError> {
     let mut latest = HashMap::<String, (usize, Option<i64>)>::new();
     for json in older {
         let Ok(job) = serde_json::from_str::<JobRecord>(&json) else { continue };
-        let pending = job.status == JobStatus::Queued || job.status == JobStatus::Running && job.pid.is_none() && job.retries == 0;
+        let pending = job.status == JobStatus::Queued || job.status == JobStatus::Running && job.pid.is_none() && job.end_unknown.is_none() && job.retries == 0;
         let cancelled = job.status == JobStatus::Cancelled && job.started_at.is_none();
         let mut key = if pending { String::new() } else { "unavailable".to_owned() };
         if !pending
@@ -5518,6 +5519,16 @@ fn init_schema(c: &Connection) -> Result<(), rusqlite::Error> {
     if !events_has {
         let tx = write_tx(c)?;
         tx.execute_batch("ALTER TABLE events ADD COLUMN act TEXT; ALTER TABLE events ADD COLUMN act_key TEXT; ALTER TABLE events ADD COLUMN act_n INTEGER; ALTER TABLE events ADD COLUMN act_from INTEGER; ALTER TABLE events ADD COLUMN act_by TEXT; ALTER TABLE events ADD COLUMN act_by_from INTEGER;")?;
+        // The first release with Activity also held each job at its start gate
+        // until its PID was saved. An older running job may already have run.
+        // Keep that distinction through a restart before the runner takes over.
+        tx.execute(
+            "UPDATE jobs SET record_json = json_set(record_json, '$.end_unknown', ?1)
+             WHERE CASE WHEN json_valid(record_json) THEN json_extract(record_json, '$.status') = 'running'
+               AND json_extract(record_json, '$.pid') IS NULL
+               AND json_extract(record_json, '$.end_unknown') IS NULL END",
+            ["without a recorded result. Check what ran before trying again"],
+        )?;
         // (Each its own: as one query, `MIN(seq), MAX(seq)`, SQLite read a whole index of the
         // events, 2 s on 1.35M; alone, each is a lookup.)
         let (first, end): (Option<i64>, Option<i64>) = tx.query_row("SELECT (SELECT MIN(seq) FROM events), (SELECT MAX(seq) FROM events)", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -5576,7 +5587,7 @@ fn init_schema(c: &Connection) -> Result<(), rusqlite::Error> {
     // 1.2 ms with them (median of 21, dev build, 2026-12-09).)
     c.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_jobs_tree_updated ON jobs(tree_id, updated_at);
-         CREATE INDEX IF NOT EXISTS idx_jobs_not_ended ON jobs(tree_id) WHERE json_extract(record_json, '$.status') IN ('queued', 'running');",
+         CREATE INDEX IF NOT EXISTS idx_jobs_not_ended ON jobs(tree_id) WHERE json_valid(record_json) AND json_extract(record_json, '$.status') IN ('queued', 'running');",
     )?;
     // (The archived and the rest, each the newest first by an index of its own, its words
     // `list_jobs`'s: archived first, the rest's newest 200 were read past every one.)
