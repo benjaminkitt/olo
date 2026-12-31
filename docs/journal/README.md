@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### Two drive temperatures in German
+
+*00:23*
+
+The legend keeps the drive numbers and temperature readings when the desktop language changes. Olo translates its own sensor names and leaves the driver’s labels alone.
+
+![Two drive temperatures in German](2026-12-31/002341-two-drive-temperatures-in-german.png)
+
+### Switch languages without losing the graph
+
+*00:23*
+
+Activity Monitor opened in German. A switch to English changed the CPU and memory labels while the graphs kept their last minute of readings.
+
+![Switch languages without losing the graph](2026-12-31/002341-switch-languages-without-losing-the-graph.png)
+
 ### The dropped text lands in Balsam
 
 *00:00*
