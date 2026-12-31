@@ -28,6 +28,7 @@ use wayland_protocols::wp::pointer_constraints::zv1::client::{
     zwp_pointer_constraints_v1::{Lifetime, ZwpPointerConstraintsV1},
 };
 use wayland_protocols::wp::pointer_gestures::zv1::client::{zwp_pointer_gesture_swipe_v1 as swipe, zwp_pointer_gestures_v1::ZwpPointerGesturesV1};
+use wayland_protocols::wp::tablet::zv2::client::{zwp_tablet_manager_v2::ZwpTabletManagerV2, zwp_tablet_seat_v2 as pen_seat, zwp_tablet_tool_v2 as pen_tool, zwp_tablet_v2::ZwpTabletV2};
 use wayland_protocols::xdg::decoration::zv1::client::{
     zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
     zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1},
@@ -153,6 +154,8 @@ struct Client {
     inhibits: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
     virtual_keyboards: Option<ZwpVirtualKeyboardManagerV1>,
     seat: Option<wl_seat::WlSeat>,
+    tablets: Option<(wl_registry::WlRegistry, u32)>,
+    pen: Vec<Pen>,
     wants_touch: bool,
     frame: bool,
     manager: Option<ZxdgDecorationManagerV1>,
@@ -255,6 +258,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 "org_kde_kwin_server_decoration_manager" => c.kde = Some(registry.bind(name, 1, qh, ())),
                 "wl_seat" => c.seat = Some(registry.bind(name, version.min(5), qh, ())),
                 "zwp_pointer_constraints_v1" => c.constraints = Some(registry.bind(name, 1, qh, ())),
+                "zwp_tablet_manager_v2" => c.tablets = Some((registry.clone(), name)),
                 "zwp_pointer_gestures_v1" => c.gestures = Some(registry.bind(name, 1, qh, ())),
                 "wl_data_device_manager" => c.data = Some(registry.bind(name, version.min(3), qh, ())),
                 _ => {}
@@ -333,6 +337,38 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Client {
             wl_keyboard::Event::Modifiers { mods_depressed, .. } => c.modifiers.push(mods_depressed),
             _ => {}
         }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Pen {
+    Enter,
+    Leave,
+    Down,
+    Up,
+}
+
+delegate_noop!(Client: ignore ZwpTabletManagerV2);
+delegate_noop!(Client: ignore ZwpTabletV2);
+
+impl Dispatch<pen_seat::ZwpTabletSeatV2, ()> for Client {
+    fn event(_: &mut Self, _: &pen_seat::ZwpTabletSeatV2, _: pen_seat::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+
+    event_created_child!(Client, pen_seat::ZwpTabletSeatV2, [
+        pen_seat::EVT_TABLET_ADDED_OPCODE => (ZwpTabletV2, ()),
+        pen_seat::EVT_TOOL_ADDED_OPCODE => (pen_tool::ZwpTabletToolV2, ()),
+    ]);
+}
+
+impl Dispatch<pen_tool::ZwpTabletToolV2, ()> for Client {
+    fn event(c: &mut Self, _: &pen_tool::ZwpTabletToolV2, event: pen_tool::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        c.pen.push(match event {
+            pen_tool::Event::ProximityIn { .. } => Pen::Enter,
+            pen_tool::Event::ProximityOut => Pen::Leave,
+            pen_tool::Event::Down { .. } => Pen::Down,
+            pen_tool::Event::Up => Pen::Up,
+            _ => return,
+        });
     }
 }
 
@@ -1387,6 +1423,66 @@ impl KeyboardLayer {
     }
 }
 
+/// A pen can stay over a drawing while Screenshot opens and closes.
+/// Its next stroke belongs to the surface showing when the tip lands.
+#[test]
+fn a_stationary_pen_does_not_draw_through_the_region_picker() {
+    fn check(client_first: bool) {
+        use super::places_ask_tests::pen;
+        use crate::input_thread::test_device;
+
+        let mut rig = Rig::start();
+        rig.detach("DSI-2");
+        let mut page = Window::on_panel(&mut rig, 0, false);
+        let (registry, name) = page.client.tablets.take().unwrap();
+        let qh = page.queue.handle();
+        let manager: ZwpTabletManagerV2 = registry.bind(name, 1, &qh, ());
+        let bind = |rig: &mut Rig, page: &mut Window| {
+            let seat = manager.get_tablet_seat(page.client.seat.as_ref().unwrap(), &qh, ());
+            page.sync(rig);
+            seat
+        };
+        let early = client_first.then(|| bind(&mut rig, &mut page));
+
+        let device = test_device(3, "tablet", DeviceCapability::TabletTool);
+        let seat = rig.state.seat.tablet_seat();
+        let dh = rig.state.display_handle.clone();
+        let tablet = seat.add_wp_tablet(&dh, &TabletDescriptor::from(&device));
+        let tool = seat.add_wp_tool(&mut rig.state, &dh, &pen(&device, false).data.tool);
+        let location = (f64::from(WIDTH / 2), f64::from(HEIGHT / 2)).into();
+        let under = rig.state.surface_under(location);
+        let time = InputTime::now();
+        tool.proximity_in(&mut rig.state, under, tablet, &tablet::tool::ProximityInEvent { location, axis: None, serial: SCOUNTER.next_serial(), time });
+        tool.frame(&mut rig.state, time);
+        let _seat = early.unwrap_or_else(|| bind(&mut rig, &mut page));
+        page.sync(&mut rig);
+        assert_eq!(std::mem::take(&mut page.client.pen), [Pen::Enter]);
+
+        let mut tip = |rig: &mut Rig, down| {
+            rig.state.on_tablet_tool_tip::<Threaded>(pen(&device, down));
+            page.sync(rig);
+            std::mem::take(&mut page.client.pen)
+        };
+        let mut picker = KeyboardLayer::open(&mut rig, "screenshot-region");
+        assert_eq!(tip(&mut rig, true), [Pen::Leave]);
+        assert!(tip(&mut rig, false).is_empty());
+        picker.layer.destroy();
+        picker._surface.destroy();
+        picker.sync(&mut rig);
+
+        // Opening the picker during the next stroke must leave its lift
+        // with the drawing window.
+        assert_eq!(tip(&mut rig, true), [Pen::Enter, Pen::Down]);
+        let _picker = KeyboardLayer::open(&mut rig, "screenshot-region");
+        assert_eq!(tip(&mut rig, false), [Pen::Up]);
+    }
+
+    isolated("input_handler::touch_input_tests::a_stationary_pen_does_not_draw_through_the_region_picker", || {
+        check(true); // The app asks for pen input before the pen arrives.
+        check(false); // The pen is already over the app when it asks.
+    });
+}
+
 #[test]
 fn closing_a_desktop_alert_returns_typing_to_the_desktop_it_interrupted() {
     isolated("input_handler::touch_input_tests::closing_a_desktop_alert_returns_typing_to_the_desktop_it_interrupted", || {
@@ -1500,6 +1596,66 @@ fn closing_a_desktop_alert_returns_typing_to_the_desktop_it_interrupted() {
             let expected = if matches!(case, Close | Unmap | OtherIcon) { (keys, vec![]) } else { (vec![], keys) };
             assert_eq!((desktop.client.strokes, editor.take_strokes(&mut rig)), expected, "{case:?}");
         }
+    });
+}
+
+#[test]
+fn a_drag_stays_with_the_overlay_but_new_clicks_follow_the_visible_input_regions() {
+    use olo_protocol::SyntheticEvent::{Button, Move};
+    use wl_pointer::ButtonState::{Pressed, Released};
+
+    isolated("input_handler::touch_input_tests::a_drag_stays_with_the_overlay_but_new_clicks_follow_the_visible_input_regions", || {
+        let mut rig = Rig::start();
+        let display = rig.panels[0].name();
+        // Give each surface its own pointer connection. Deskbar's client
+        // has its window on the other display.
+        let mut desk = Window::on_panel(&mut rig, 1, false);
+        let _bar = desk.open_deskbar(&mut rig, &display);
+        let mut app = Window::on_panel(&mut rig, 0, false);
+        let button = |pressed| Button { button: BTN_LEFT, pressed };
+        let at = |x| Move { x, y: 100. };
+        let click = |rig: &mut Rig, x| {
+            for event in [at(x), button(true), button(false)] {
+                assert!(rig.state.synthetic_input(event));
+            }
+        };
+        let right = f64::from(WIDTH - 50);
+        click(&mut rig, right);
+        assert_eq!(desk.take_buttons(&mut rig), [Pressed, Released]);
+
+        app.go_fullscreen(&mut rig);
+        app.follow_sizes(&mut rig);
+        rig.state.space.refresh();
+        assert!(crate::shell::shown_fullscreen(&rig.state.space, &rig.panels[0]).is_some());
+        let mut camera = KeyboardLayer::open_with_keyboard(&mut rig, "screenshot-camera", zwlr_layer_surface_v1::KeyboardInteractivity::None);
+        // Only the left half takes camera drags. The full-screen app
+        // accepts input everywhere except the last 100 points.
+        for (client, queue, surface, width) in [(&camera.client, &camera.queue, &camera._surface, WIDTH / 2), (&app.client, &app.queue, &app._surface, WIDTH - 100)] {
+            let region = client.compositor.as_ref().unwrap().create_region(&queue.handle(), ());
+            region.add(0, 0, width, HEIGHT);
+            surface.set_input_region(Some(&region));
+            region.destroy();
+            surface.commit();
+        }
+        camera.sync(&mut rig);
+        app.sync(&mut rig);
+
+        for event in [at(120.), button(true), at(380.), button(false)] {
+            assert!(rig.state.synthetic_input(event));
+        }
+        camera.sync(&mut rig);
+        assert_eq!(std::mem::take(&mut camera.client.buttons), [Pressed, Released]);
+        assert!(camera.client.pointer_path.contains(&("move", 380., 100.)));
+        assert!(app.take_buttons(&mut rig).is_empty());
+
+        click(&mut rig, 380.);
+        assert_eq!(app.take_buttons(&mut rig), [Pressed, Released]);
+        // Neither visible surface accepts this point. Deskbar is hidden.
+        click(&mut rig, right);
+        camera.sync(&mut rig);
+        assert!(camera.client.buttons.is_empty());
+        assert!(app.take_buttons(&mut rig).is_empty());
+        assert!(desk.take_buttons(&mut rig).is_empty());
     });
 }
 
@@ -2653,6 +2809,72 @@ fn clients_see_the_last_point_of_a_scaled_display() {
             sizes.push((expected, window.client.outputs[&global].size));
         }
         assert!(sizes.iter().all(|(layout, reported)| Some(*layout) == *reported), "layout and xdg-output sizes: {sizes:?}");
+    });
+}
+
+#[test]
+fn a_full_layer_receives_a_drag_from_the_last_fraction_of_its_display() {
+    use olo_protocol::SyntheticEvent::{Button, Move};
+    use wl_pointer::ButtonState::{Pressed, Released};
+    use zwlr_layer_surface_v1::Anchor;
+
+    isolated("input_handler::touch_input_tests::a_full_layer_receives_a_drag_from_the_last_fraction_of_its_display", || {
+        let mut rig = Rig::start();
+        // Like a 3440 × 1440 display, with two more rows to test both axes.
+        let panel = rig.attach_sized("DP-1", 3440, 1442);
+        rig.state.configure_output("DP-1", olo_protocol::OutputConfig { scale: Some(1.5), ..Default::default() }).unwrap();
+        let peer = rig.attach("DP-2");
+        let screen = rig.state.space.output_geometry(&panel).unwrap();
+        assert_eq!((screen.size.w, screen.size.h), (2294, 962));
+        rig.state.space.map_output(&peer, (screen.loc.x + screen.size.w, screen.loc.y));
+        let at = |x: f64, y: f64| (x + f64::from(screen.loc.x), y + f64::from(screen.loc.y));
+
+        let mut app = Window::framed(&mut rig, 0);
+        let qh = app.queue.handle();
+        let output = &app.client.outputs.values().find(|o| o.name == "DP-1").unwrap().wl;
+        let surface = app.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let layer = app.client.layers.as_ref().unwrap().get_layer_surface(&surface, Some(output), zwlr_layer_shell_v1::Layer::Overlay, "screenshot-region".into(), &qh, surface.clone());
+        layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
+        layer.set_exclusive_zone(-1);
+        layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
+        surface.commit();
+        rig.until("the picker was never configured", |rig| {
+            app.sync(rig);
+            app.client.layer_buffer_sent
+        });
+        app.sync(&mut rig);
+        for (x, y) in [(2293.25, 400.), (200., 961.25), (2293.75, 961.75)] {
+            app.client.pointer_path.clear();
+            let (global_x, global_y) = at(x, y);
+            assert!(rig.state.synthetic_input(Move { x: global_x, y: global_y }));
+            app.sync(&mut rig);
+            let &(_, u, v) = app.client.pointer_path.last().expect("the picker missed its edge");
+            assert_eq!((u.floor(), v.floor()), (x.min(2292.), y.min(960.)));
+            let (x, y) = at(240., 360.);
+            for e in [Button { button: 0x110, pressed: true }, Move { x, y }, Button { button: 0x110, pressed: false }] {
+                assert!(rig.state.synthetic_input(e));
+            }
+            assert_eq!(app.take_buttons(&mut rig), [Pressed, Released]);
+        }
+
+        let input = app.client.compositor.as_ref().unwrap().create_region(&qh, ());
+        input.add(0, 0, 2293, 961);
+        input.subtract(2292, 400, 1, 20);
+        surface.set_input_region(Some(&input));
+        input.destroy();
+        surface.commit();
+        app.sync(&mut rig);
+        assert!(rig.state.surface_under(at(2293.25, 410.).into()).is_none(), "input hole");
+        assert!(rig.state.surface_under(at(2293.25, 440.).into()).is_some(), "visible edge");
+        // The neighboring panel can have fewer logical rows at its own scale.
+        let adjacent = rig.state.space.output_geometry(&peer).unwrap();
+        let shared_y = f64::from(screen.size.h.min(adjacent.size.h)) / 2.;
+        assert!(rig.state.surface_under(at(2293.75, shared_y).into()).is_some(), "picker up to the seam");
+        let (x, y) = at(2294., shared_y);
+        assert!(adjacent.to_f64().contains((x, y)), "the seam must meet DP-2");
+        assert!(rig.state.surface_under((x, y).into()).is_none(), "neighboring display");
+        assert!(rig.state.synthetic_input(Move { x, y }));
+        assert_eq!(rig.ask(&Request::PointerDisplay).0, Reply::Display { name: Some("DP-2".into()) });
     });
 }
 

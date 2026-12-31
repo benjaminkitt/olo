@@ -6,9 +6,10 @@
 //! display can show one: each screen is a window on a looper of its own,
 //! so one screen's show doesn't wait for another's.
 //!
-//! `--module NAME --options JSON [--desktop PNG]`: the desktop picture,
-//! for Lens and Flip, is written by app_server as the saver starts; it is
-//! read on a thread and the module waits for it (black meanwhile).
+//! `--module NAME --options JSON [--desktop-of DISPLAY PNG]`
+//! For Lens and Flip, app_server saves a picture of one display as the
+//! saver starts. That display stays black while a worker loads the file.
+//! Other displays use the plain desktop color.
 
 use std::{
     cell::{Cell, RefCell},
@@ -76,7 +77,7 @@ fn halve(rgba: &[u8], w: u32, h: u32) -> (Vec<u8>, u32, u32) {
 }
 
 /// Read the picture once app_server has written all of it.
-fn read_desktop(path: PathBuf, proxy: olo_kit::Proxy) {
+fn read_desktop(path: PathBuf, to: olo_kit::Messenger<Option<Arc<RenderImage>>>) {
     std::thread::Builder::new()
         .name("desktop".into())
         .spawn(move || {
@@ -88,12 +89,12 @@ fn read_desktop(path: PathBuf, proxy: olo_kit::Proxy) {
                     while w.max(h) > MAX_SIDE {
                         (rgba, w, h) = halve(&rgba, w, h);
                     }
-                    proxy.send(olo_screensavers::kit_canvas::desktop_image(rgba, w, h));
+                    let _ = to.send(olo_screensavers::kit_canvas::desktop_image(rgba, w, h));
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(40));
             }
-            proxy.send(None::<Arc<RenderImage>>);
+            let _ = to.send(None::<Arc<RenderImage>>);
         })
         .expect("thread");
 }
@@ -154,42 +155,61 @@ fn main() {
             eprintln!("olo-screensaver: no screen to cover");
             return olo_kit::quit();
         }
-        let desktop = desktop.filter(|_| info.uses_desktop);
-        let mut outputs: Vec<Option<String>> = olo_kit::display_names().into_iter().flatten().map(Some).collect();
-        if outputs.is_empty() {
-            outputs.push(None);
-        }
-        // Each screen, and whether the desktop picture is for it.
-        let mut screens: Vec<(WindowHandle<Screen>, bool)> = Vec::new();
-        for (index, output) in outputs.into_iter().enumerate() {
-            let seed = olo_screensavers::seed() ^ screen_seed(&output, index);
-            let options_for = options.clone();
-            // Only the display in the picture shows it. Another may be a
-            // projector, and what is open on this one is not for it: it
-            // gets the plain desktop colour, as one with no name does.
-            let waits = desktop.as_ref().is_some_and(|(of, _)| output.as_ref() == Some(of));
-            let window = WindowOptions::new("Screen Saver", 1.0, 1.0).layer("screensaver", LayerShellLayer::Overlay, (true, true, true, true)).no_panel().layer_options(|l| {
-                // Over the Deskbar too.
-                l.exclusive_zone = -1;
-                l.keyboard = LayerKeyboard::OnDemand;
-                l.output = output;
-            });
-            let screen = olo_kit::open_window(window, move |_| Screen {
-                desktop: if waits { Desktop::Waiting(Instant::now()) } else { Desktop::None },
-                module: RefCell::new(info.make(&options_for, seed)),
-                last: Cell::new(None),
-            });
-            screens.push((screen, waits));
-        }
-        // The desktop picture, once read, to the screen it is of.
-        if let Some((_, path)) = desktop {
-            read_desktop(path, olo_kit::proxy());
-        }
-        olo_kit::message_handler(app, move |m, _| {
-            if let Ok(image) = m.downcast::<Option<Arc<RenderImage>>>() {
-                for (screen, _) in screens.iter().filter(|(_, waits)| *waits) {
-                    let _ = screen.messenger().send((*image).clone());
+        // A dock can take every display with it. The private connection
+        // to app_server decides when the show ends.
+        olo_kit::background_app();
+        struct Displays;
+        let proxy = olo_kit::proxy();
+        olo_kit::on_displays_changed(move || proxy.send(Displays));
+        let mut screens: Vec<((Option<String>, u64), WindowHandle<Screen>)> = Vec::new();
+        let mut cover = move |desktop: Option<(String, PathBuf)>| {
+            let mut outputs = olo_kit::display_arrivals();
+            // An unnamed display can use an automatic layer. With no
+            // displays at all, wait for one without opening a window.
+            if outputs.iter().any(|(name, _)| name.is_some()) {
+                outputs.retain(|(name, _)| name.is_some());
+            } else {
+                outputs.truncate(1);
+            }
+            let mut desktop = desktop.filter(|(name, _)| info.uses_desktop && !name.is_empty() && outputs.iter().filter(|(output, _)| output.as_ref() == Some(name)).count() == 1);
+            // A monitor that returns under the same name has a new arrival
+            // number. It gets a fresh window without the old picture.
+            screens.retain(|(display, window)| {
+                if outputs.contains(display) {
+                    return window.is_open();
                 }
+                window.close();
+                false
+            });
+            for (index, display) in outputs.into_iter().enumerate() {
+                if screens.iter().any(|(kept, _)| *kept == display) {
+                    continue;
+                }
+                let output = display.0.clone();
+                let seed = olo_screensavers::seed() ^ screen_seed(&output, index);
+                let options_for = options.clone();
+                let waits = desktop.as_ref().is_some_and(|(of, _)| output.as_ref() == Some(of));
+                let window = WindowOptions::new("Screen Saver", 1.0, 1.0).layer("screensaver", LayerShellLayer::Overlay, (true, true, true, true)).no_panel().layer_options(|l| {
+                    // Over the Deskbar too.
+                    l.exclusive_zone = -1;
+                    l.keyboard = LayerKeyboard::OnDemand;
+                    l.output = output;
+                });
+                let screen = olo_kit::open_window(window, move |_| Screen {
+                    desktop: if waits { Desktop::Waiting(Instant::now()) } else { Desktop::None },
+                    module: RefCell::new(info.make(&options_for, seed)),
+                    last: Cell::new(None),
+                });
+                if waits && let Some((_, path)) = desktop.take() {
+                    read_desktop(path, screen.messenger());
+                }
+                screens.push((display, screen));
+            }
+        };
+        cover(desktop);
+        olo_kit::message_handler(app, move |m, _| {
+            if m.is::<Displays>() {
+                cover(None);
             }
         });
     });

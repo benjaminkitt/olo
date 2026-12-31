@@ -585,7 +585,7 @@ impl WindowElement {
             return None;
         }
         let offset = self.client_render_offset();
-        let (surface, loc) = self.0.surface_under(location - offset.to_f64(), WindowSurfaceType::POPUP)?;
+        let (surface, loc) = self.0.surface_under(location - offset.to_f64(), WindowSurfaceType::POPUP | WindowSurfaceType::SUBSURFACE)?;
         Some((PointerFocusTarget::WlSurface(surface), loc + offset))
     }
 }

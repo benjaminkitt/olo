@@ -24,7 +24,7 @@ use smithay::{
 };
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop,
-    protocol::{wl_buffer, wl_callback, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface},
+    protocol::{wl_buffer, wl_callback, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface},
 };
 use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
 
@@ -66,6 +66,7 @@ enum Heard {
 #[derive(Default)]
 struct Client {
     compositor: Option<wl_compositor::WlCompositor>,
+    subcompositor: Option<wl_subcompositor::WlSubcompositor>,
     shm: Option<wl_shm::WlShm>,
     shell: Option<xdg_wm_base::XdgWmBase>,
     sights: Option<Manager>,
@@ -81,6 +82,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
         if let wl_registry::Event::Global { name, interface, version } = event {
             match interface.as_str() {
                 "wl_compositor" => c.compositor = Some(registry.bind(name, version.min(4), qh, ())),
+                "wl_subcompositor" => c.subcompositor = Some(registry.bind(name, 1, qh, ())),
                 "wl_shm" => c.shm = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => c.shell = Some(registry.bind(name, version.min(3), qh, ())),
                 "olo_surface_sight_manager_v1" => c.sights = Some(registry.bind(name, 1, qh, ())),
@@ -135,6 +137,8 @@ delegate_noop!(Client: ignore wl_compositor::WlCompositor);
 delegate_noop!(Client: ignore wl_shm::WlShm);
 delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Client: ignore wl_buffer::WlBuffer);
+delegate_noop!(Client: ignore wl_subcompositor::WlSubcompositor);
+delegate_noop!(Client: ignore wl_subsurface::WlSubsurface);
 delegate_noop!(Client: ignore wl_surface::WlSurface);
 delegate_noop!(Client: ignore xdg_toplevel::XdgToplevel);
 delegate_noop!(Client: ignore xdg_positioner::XdgPositioner);
@@ -187,6 +191,66 @@ fn a_menus_shadow_reaches_the_full_screen_next_door_without_taking_input() {
         let (drawn, _) = crate::render::output_elements(&rig.panels[0], &rig.state.space, [], &mut renderer, None, Color32F::BLACK, false);
         let over = drawn.iter().filter(|e| e.geometry(1.0.into()).contains(point)).count();
         assert_eq!(over, 2, "the shadow and the full-screen window under it");
+    });
+}
+
+#[test]
+fn a_popup_over_another_window_in_front_of_full_screen_gets_the_click() {
+    use crate::focus::PointerFocusTarget;
+    use olo_protocol::SyntheticEvent::{Button, Move};
+    use smithay::{
+        backend::renderer::{Color32F, element::Element, pixman::PixmanRenderer},
+        desktop::PopupManager,
+    };
+
+    isolated("input_handler::sight_tests::a_popup_over_another_window_in_front_of_full_screen_gets_the_click", || {
+        let mut rig = Rig::start();
+        let mut app = super::touch_input_tests::Window::on_panel(&mut rig, 0, false);
+        app.go_fullscreen(&mut rig);
+        app.follow_sizes(&mut rig);
+        let mut back = Program::open(&mut rig, "olo.test.back", (60, 60));
+        let owner = back.window(&rig);
+        rig.state.focus_window(&owner);
+        let front = Program::open(&mut rig, "olo.test.front", (200, 60));
+        let top = front.window(&rig);
+        rig.state.focus_window(&top);
+
+        // The back window opens a popup without grabbing the pointer.
+        // It covers part of the front window, which keeps the keyboard.
+        let menu = back.open_menu(&mut rig, (155, 30));
+        // A child draws part of the popup and takes input at its own origin.
+        let qh = back.queue.handle();
+        let child = back.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let sub = back.client.subcompositor.as_ref().unwrap().get_subsurface(&child, &menu.surface, &qh, ());
+        sub.set_position(8, 24);
+        let buffer = back.pool.create_buffer(0, 20, 12, SIZE.0 * 4, wl_shm::Format::Xrgb8888, &qh, ());
+        child.attach(Some(&buffer), 0, 0);
+        child.commit();
+        menu.surface.commit();
+        back.sync(&mut rig);
+        rig.state.space.refresh();
+        assert!(crate::shell::shown_fullscreen(&rig.state.space, &rig.panels[0]).is_some());
+        assert_eq!(rig.state.focused_window(), Some(top.clone()));
+        let root = owner.wl_surface().unwrap();
+        let (popup, _) = PopupManager::popups_for_surface(&root).next().unwrap();
+        let menu_id = Id::from_wayland_resource(popup.wl_surface());
+        let child_id = Id::from_wayland_resource(&smithay::wayland::compositor::get_children(popup.wl_surface()).pop().unwrap());
+        let top_id = Id::from_wayland_resource(&*top.wl_surface().unwrap());
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let (drawn, _) = crate::render::output_elements(&rig.panels[0], &rig.state.space, [], &mut renderer, None, Color32F::BLACK, false);
+        for (y, expected, origin) in [(75, &top_id, (200., 60.)), (105, &menu_id, (215., 90.)), (120, &child_id, (223., 114.))] {
+            let visible = drawn.iter().find(|e| e.geometry(1.0.into()).contains((230, y))).unwrap();
+            assert_eq!(visible.id(), expected);
+            let (PointerFocusTarget::WlSurface(hit), at) = rig.state.surface_under((230., f64::from(y)).into()).unwrap() else { panic!("expected a client surface") };
+            assert_eq!(&Id::from_wayland_resource(&hit), expected);
+            assert_eq!((at.x, at.y), origin);
+        }
+
+        let button = |pressed| Button { button: 0x110, pressed };
+        for event in [Move { x: 230., y: 105. }, button(true), button(false)] {
+            assert!(rig.state.synthetic_input(event));
+        }
+        assert_eq!(rig.state.focused_window(), Some(owner));
     });
 }
 

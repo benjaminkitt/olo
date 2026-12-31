@@ -631,6 +631,34 @@ mod tests {
     }
 
     #[test]
+    fn reloading_the_server_withdraws_an_unread_saver_picture() {
+        use crate::test_panels::{Rig, isolated_with_env};
+
+        let case = "screenshot::tests::reloading_the_server_withdraws_an_unread_saver_picture";
+        isolated_with_env(case, &[("WAYLAND_DISPLAY", "wayland-saver"), ("OLO_SESSION_PID", "sample")], || {
+            let mut rig = Rig::start();
+            rig.state.saver.use_test_launches();
+            rig.state.settings.screen_saver.module = "Flip".into();
+            rig.state.start_screen_saver(crate::saver::Start::Test);
+            let shot = rig.state.ipc.shots_for(&rig.panels[0]).pop().unwrap();
+            let token = shot.withdrawn.unwrap();
+            let path = shot.path;
+            let part = path.with_extension("png.part");
+            let saved = publish(&part, &path, &token, |file| {
+                file.write_all(b"first half")?;
+                // The normal server loop saves the handover and returns
+                // without an input event to dismiss the saver.
+                rig.state.save_handover();
+                drop(rig);
+                assert!(!part.exists());
+                file.write_all(b"second half")
+            });
+            assert_eq!(saved.unwrap_err(), WITHDRAWN);
+            assert!(!part.exists() && !path.exists());
+        });
+    }
+
+    #[test]
     fn locking_can_withdraw_a_picture_in_the_middle_of_a_write() {
         use crate::test_panels::{Rig, isolated_with_env};
         use smithay::reexports::wayland_server::backend::DisconnectReason;

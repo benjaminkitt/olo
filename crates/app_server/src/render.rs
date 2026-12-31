@@ -338,14 +338,13 @@ where
     let scale = output.current_scale().fractional_scale();
     let capturing = CAPTURING.with(std::cell::Cell::get);
     let layers = placed_layers(output, |l| crate::rescue::shows_layer(l) && !left_out(capturing, l.namespace()));
-    let mut out = Vec::new();
     // A surface alone (`tree`): the Overlay layer's with its menus below.
     let tree = |renderer: &mut R, out: &mut Vec<_>, surface: &WlSurface, at: Point<f64, Logical>| {
         let elements: Vec<WaylandSurfaceRenderElement<R>> = render_elements_from_surface_tree(renderer, surface, at.to_physical(scale).to_i32_round(), scale, 1.0, Kind::Unspecified);
         out.extend(elements.into_iter().map(|e| OutputRenderElements::Space(SpaceRenderElements::Surface(e))));
     };
     let t = std::time::Instant::now();
-    out.extend(overlay_elements(renderer, &layers, scale));
+    let mut out = overlay_elements(renderer, &layers, scale);
     for (menu, at) in crate::shell::layer_menus(output, &crate::shell::MENU_LAYERS) {
         tree(renderer, &mut out, &menu, at);
         // Its shadow, under it (`shell::shadow`), as a window's menu has.
@@ -882,6 +881,12 @@ where
             add_indicator(&mut elements, Some(e));
         }
         return (elements, Color32F::new(r, g, b, a));
+    }
+    // A display added during the show can have no saver layer yet, or
+    // none at all with an older saver. Only the private client may draw.
+    if let Some(owner) = crate::saver::cover_on(output) {
+        let layers = placed_layers(output, |l| l.layer() == Layer::Overlay && smithay::reexports::wayland_server::Resource::client(l.wl_surface()).is_some_and(|c| c.id() == owner));
+        return (overlay_elements(renderer, &layers, output.current_scale().fractional_scale()), Color32F::BLACK);
     }
     // (In Rescue a full-screen window is put away with the rest. While its
     // workspace slides, it slides with the rest: `space_elements`.)

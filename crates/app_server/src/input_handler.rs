@@ -62,6 +62,15 @@ use smithay::{
     wayland::pointer_constraints::{PointerConstraint, with_pointer_constraint},
 };
 
+/// A press focuses the window, but motion goes to the exact surface
+/// under the pointer. Both use the same visible stack.
+struct FullscreenHit {
+    window: crate::shell::WindowElement,
+    origin: Point<i32, Logical>,
+    target: PointerFocusTarget,
+    surface_origin: Point<i32, Logical>,
+}
+
 impl<BackendData: Backend> AnvilState<BackendData> {
     // Allow in this method because of existing usage
     #[allow(clippy::uninlined_format_args)]
@@ -1602,6 +1611,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             // windows aren't where they're drawn, so a press there raises
             // and focuses none, as `surface_under` gives them none.)
             let sliding = output.as_ref().is_some_and(crate::swipe::slides);
+            let mut above = None;
             if let Some(output) = output.as_ref() {
                 let output_geo = self.space.output_geometry(output).unwrap();
                 // The front layer surface of `layer` at `location`, its
@@ -1628,38 +1638,36 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 if let Some(layer) = front(WlrLayer::Overlay, WindowSurfaceType::ALL) {
                     return take(self, layer);
                 }
-                // (Not a window in front of it, which the windows below take.)
-                if !sliding
-                    && let Some(window) = crate::shell::shown_fullscreen(&self.space, output)
-                    && !self.in_front_of_fullscreen_under(output, &window, location)
-                    && let Some((_, _)) = window.surface_under(location - output_geo.loc.to_f64(), WindowSurfaceType::ALL)
-                {
-                    // In front again, as any window clicked: what was over
-                    // it (`shell::in_front_of_fullscreen`) goes behind,
-                    // its own dialogs staying over it.
-                    let window = self.raise_with_alert(&window).unwrap_or(window);
-                    if !self.has_keyboard(&window) {
-                        self.chose_window_or_workspace();
+                if !sliding && let Some(full) = crate::shell::shown_fullscreen(&self.space, output) {
+                    // An input hole never exposes Deskbar or the desktop
+                    // while a full-screen window hides them.
+                    let Some(hit) = self.fullscreen_hit(output, full.clone(), output_geo.loc, location) else {
+                        return;
+                    };
+                    if hit.window == full {
+                        let window = self.raise_with_alert(&full).unwrap_or(full);
+                        if !self.has_keyboard(&window) {
+                            self.chose_window_or_workspace();
+                        }
+                        self.keep_children_above();
+                        keyboard.set_focus(self, Some(window.into()), serial);
+                        return;
                     }
-                    self.keep_children_above();
-                    keyboard.set_focus(self, Some(window.into()), serial);
-                    return;
-                }
-
-                // A layer surface's menu (Deskbar's, the desktop's), over
-                // the windows and the Top layer: not what is under it.
-                if self.layer_menu_under(output, location).is_some() {
-                    return;
-                }
-                if let Some(layer) = front(WlrLayer::Top, WindowSurfaceType::ALL - WindowSurfaceType::POPUP) {
-                    return take(self, layer);
+                    above = Some((hit.window, hit.origin));
+                } else {
+                    if self.layer_menu_under(output, location).is_some() {
+                        return;
+                    }
+                    if let Some(layer) = front(WlrLayer::Top, WindowSurfaceType::ALL - WindowSurfaceType::POPUP) {
+                        return take(self, layer);
+                    }
                 }
             }
             if sliding {
                 return;
             }
 
-            if let Some((window, at)) = self.window_under(location).map(|(w, p)| (w.clone(), p)) {
+            if let Some((window, at)) = above.or_else(|| self.window_under(location).map(|(w, p)| (w.clone(), p))) {
                 if window.has_bundle() {
                     use crate::shell::deco::Part;
                     let hit = window.decoration().hit(&window.window_label(), window.content_size(), location - at.to_f64());
@@ -1794,40 +1802,46 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if let Some(focus) = layer_under(WlrLayer::Overlay) {
             return Some(focus);
         }
-        let mut under = None;
-        // (In Rescue a full-screen window is put away with the rest.)
-        let fullscreen = crate::shell::shown_fullscreen(&self.space, output);
-        // A window in front of it (a dialog) takes the pointer over itself.
-        let front = fullscreen.as_ref().and_then(|full| {
-            crate::shell::in_front_of_fullscreen(&self.space, output, full).into_iter().find_map(|w| {
-                let loc = self.render_location(&w)?;
-                w.surface_under(pos - loc.to_f64(), WindowSurfaceType::ALL).map(|(surface, surf_loc)| (surface, surf_loc + loc))
-            })
-        });
-        if let Some(focus) = front {
-            under = Some(focus);
-        } else if let Some((surface, loc)) = fullscreen.and_then(|w| w.surface_under(pos - output_geo.loc.to_f64(), WindowSurfaceType::ALL)) {
-            under = Some((surface, loc + output_geo.loc));
-        } else if let Some(focus) = menu
-            // A window's menus, drawn over Deskbar (`menu_elements`).
+        if let Some(full) = crate::shell::shown_fullscreen(&self.space, output) {
+            let hit = self.fullscreen_hit(output, full, output_geo.loc, pos)?;
+            return Some((hit.target, hit.surface_origin.to_f64()));
+        }
+        if let Some(focus) = menu
+            // A window's menus are drawn over Deskbar.
             .or_else(|| self.window_menu_under(pos).map(|(s, l)| (s, l.to_f64())))
             .or_else(|| layer_under(WlrLayer::Top))
         {
             return Some(focus);
-        } else if let Some(focus) =
-            self.window_under(pos).and_then(|(window, loc)| window.surface_under(pos - loc.to_f64(), WindowSurfaceType::ALL).map(|(surface, surf_loc)| (surface, surf_loc + loc)))
+        }
+        if let Some((window, loc)) = self.window_under(pos)
+            && let Some((surface, offset)) = window.surface_under(pos - loc.to_f64(), WindowSurfaceType::ALL)
         {
-            under = Some(focus);
-        } else if let Some(focus) = layer_under(WlrLayer::Bottom).or_else(|| layer_under(WlrLayer::Background)) {
-            return Some(focus);
-        };
-        under.map(|(s, l)| (s, l.to_f64()))
+            return Some((surface, (loc + offset).to_f64()));
+        }
+        layer_under(WlrLayer::Bottom).or_else(|| layer_under(WlrLayer::Background))
     }
 
-    /// Whether a window in front of `full` (filling `output`) is at
-    /// `pos` (global): a click there is that window's.
-    fn in_front_of_fullscreen_under(&self, output: &Output, full: &crate::shell::WindowElement, pos: Point<f64, Logical>) -> bool {
-        crate::shell::in_front_of_fullscreen(&self.space, output, full).iter().any(|w| self.render_location(w).is_some_and(|loc| w.surface_under(pos - loc.to_f64(), WindowSurfaceType::ALL).is_some()))
+    /// Only the windows drawn in front and the full-screen window itself
+    /// can accept input below the Overlay layer.
+    fn fullscreen_hit(&self, output: &Output, full: crate::shell::WindowElement, origin: Point<i32, Logical>, pos: Point<f64, Logical>) -> Option<FullscreenHit> {
+        let hit = |window: crate::shell::WindowElement, origin: Point<i32, Logical>| {
+            let (target, offset) = window.surface_under(pos - origin.to_f64(), WindowSurfaceType::ALL)?;
+            Some(FullscreenHit { window, origin, target, surface_origin: origin + offset })
+        };
+        // The compositor draws every front window’s menus above all
+        // their bodies. Even a lower window’s popup can cover the first
+        // body we hit. The full-screen window’s own menus stay below.
+        let mut body = None;
+        for window in crate::shell::in_front_of_fullscreen(&self.space, output, &full) {
+            let Some(at) = self.render_location(&window) else { continue };
+            if let Some((target, offset)) = window.menu_under(pos - at.to_f64()) {
+                return Some(FullscreenHit { window, origin: at, target, surface_origin: at + offset });
+            }
+            if body.is_none() {
+                body = hit(window, at);
+            }
+        }
+        body.or_else(|| hit(full, origin))
     }
 
     /// Where window `w`'s surfaces are, as `Space::element_under` gives it:
@@ -2380,17 +2394,21 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let tool = self.seat.tablet_seat().get_tool(&evt.tool());
 
         if let Some(tool) = tool {
-            let serial = SCOUNTER.next_serial();
-
             match evt.tip_state() {
                 TabletToolTipState::Down => {
+                    // A window can open or close under a hovering pen. Pick
+                    // the surface again before the tip grabs it for a stroke.
+                    let Some(location) = crate::touch_screens::fallback_output(self.space.outputs()).and_then(|output| self.touch_location_transformed(output, &evt)) else {
+                        return;
+                    };
+                    let under = self.surface_under(location);
+                    tool.motion(self, under, &tablet::tool::MotionEvent { location, serial: SCOUNTER.next_serial(), time: evt.time() });
+                    let serial = SCOUNTER.next_serial();
                     tool.down(self, &tablet::tool::DownEvent { serial, time: evt.time() });
-
-                    // change the keyboard focus
-                    self.update_keyboard_focus(self.pointer.current_location(), serial);
+                    self.update_keyboard_focus(location, serial);
                 }
                 TabletToolTipState::Up => {
-                    tool.up(self, &tablet::tool::UpEvent { serial, time: evt.time() });
+                    tool.up(self, &tablet::tool::UpEvent { serial: SCOUNTER.next_serial(), time: evt.time() });
                 }
             }
 

@@ -5257,6 +5257,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         let gone: Vec<Output> = changed.into_iter().filter(|o| self.mirrors.contains(o)).collect();
         self.swipe_displays_changed();
         self.move_auto_layers(&gone);
+        self.saver_outputs_changed();
         true
     }
 
@@ -5275,6 +5276,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         let main = self.main_output();
         for output in from.iter().filter(|o| Some(*o) != main.as_ref()) {
             let gone = self.space.output_geometry(output).is_none();
+            if gone {
+                self.saver_display_gone(output);
+            }
             let mut map = layer_map_for_output(output);
             let mut moving = Vec::new();
             let mut closing = Vec::new();

@@ -71,6 +71,21 @@ pub(crate) struct Saved {
     from: LockFrom<Duration>,
 }
 
+/// The server owns the file until the saver stops or the server exits.
+/// A clean reload can end the server while its writer is still at work.
+#[derive(Debug)]
+struct DesktopPicture {
+    display: String,
+    path: std::path::PathBuf,
+    withdrawn: crate::screenshot::Withdrawn,
+}
+
+impl Drop for DesktopPicture {
+    fn drop(&mut self) {
+        crate::screenshot::withdraw(&self.withdrawn, &self.path);
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Saver {
     client: Option<(ClientId, Arc<AtomicBool>)>,
@@ -88,7 +103,7 @@ pub struct Saver {
     in_corner: bool,
     /// The picture of the unlocked desktop it was given (`DESKTOP_MODULES`),
     /// which must not stay in view over the lock screen, nor on disk.
-    picture: Option<(std::path::PathBuf, crate::screenshot::Withdrawn)>,
+    picture: Option<DesktopPicture>,
     /// How many pictures were taken. Each has a file name of its own, so
     /// the save of one withdrawn never writes to the next saver's file.
     pictures: u64,
@@ -143,10 +158,23 @@ impl Saver {
     }
 }
 
+/// An older saver only creates windows for the displays present at
+/// launch. The compositor covers later arrivals until the saver draws
+/// on them. The connection flag retires the cover even on a hidden panel.
+struct Cover(olo_sync::Mutex<(ClientId, Arc<AtomicBool>)>);
+
+pub(crate) fn cover_on(output: &smithay::output::Output) -> Option<ClientId> {
+    let cover = output.user_data().get::<Cover>()?.0.lock().unwrap();
+    (!cover.1.load(Ordering::SeqCst)).then(|| cover.0.clone())
+}
+
 /// Where the `n`th picture of the desktop goes.
-fn desktop_picture(n: u64) -> Option<std::path::PathBuf> {
+fn desktop_picture(socket: Option<&str>, n: u64) -> Option<std::path::PathBuf> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")?;
-    let display = std::env::var("WAYLAND_DISPLAY").ok()?;
+    // A standalone server binds its own socket. WAYLAND_DISPLAY can
+    // be absent or still refer to the session that started it.
+    let name = socket.map(str::to_owned).unwrap_or_else(olo_xdg::display_name);
+    let display = std::path::Path::new(&name).file_name()?.to_str()?;
     Some(std::path::PathBuf::from(dir).join(format!("olo-saver-desktop-{display}-{n}.png")))
 }
 
@@ -204,6 +232,12 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     pub fn start_screen_saver(&mut self, start: Start) {
+        self.show_saver(Some(start));
+    }
+
+    /// A replacement after a display leaves keeps the original grace
+    /// period and lock deadline and never captures another desktop.
+    fn show_saver(&mut self, start: Option<Start>) {
         if self.saver.running() || self.power.display_asleep() {
             return;
         }
@@ -215,8 +249,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.drop_desktop_picture();
         // (None over the lock screen, and none for a saver the password
         // lock follows at once: it would be started again without it.)
-        let picture = (DESKTOP_MODULES.contains(&ss.module.as_str()) && !self.lock.locked() && !self.locks_as_saver_starts(start))
-            .then(|| desktop_picture(self.saver.pictures).zip(self.display_to_capture()))
+        let picture = (DESKTOP_MODULES.contains(&ss.module.as_str()) && !self.lock.locked() && start.is_some_and(|start| !self.locks_as_saver_starts(start)))
+            .then(|| desktop_picture(self.socket_name.as_deref(), self.saver.pictures).zip(self.display_to_capture()))
             .flatten();
         if let Some((path, display)) = &picture {
             self.saver.pictures += 1;
@@ -231,8 +265,8 @@ impl<B: Backend + 'static> AnvilState<B> {
                 if let Some((path, display)) = picture {
                     // Taken with the next frame, before the saver has drawn.
                     let withdrawn = crate::screenshot::Withdrawn::default();
-                    let _ = self.request_screenshot(crate::screenshot::Shot { withdrawn: Some(withdrawn.clone()), output: Some(display), ..crate::screenshot::Shot::screen(path.clone()) });
-                    self.saver.picture = Some((path, withdrawn));
+                    let _ = self.request_screenshot(crate::screenshot::Shot { withdrawn: Some(withdrawn.clone()), output: Some(display.clone()), ..crate::screenshot::Shot::screen(path.clone()) });
+                    self.saver.picture = Some(DesktopPicture { display, path, withdrawn });
                 }
                 self.lock.over = Some(id.clone());
                 self.saver.client = Some((id, gone));
@@ -243,8 +277,10 @@ impl<B: Backend + 'static> AnvilState<B> {
                 self.snap_put_away();
                 // (Windows programs watch are lost as it starts.)
                 self.sight_tick();
-                self.saver.grace_until = (start != Start::Idle).then(|| Instant::now() + GRACE);
-                self.count_to_lock(start);
+                if let Some(start) = start {
+                    self.saver.grace_until = (start != Start::Idle).then(|| Instant::now() + GRACE);
+                    self.count_to_lock(start);
+                }
                 self.power_changed();
             }
             Err(e) => warn!("cannot start the screen saver: {e}"),
@@ -335,13 +371,52 @@ impl<B: Backend + 'static> AnvilState<B> {
         self.saver.lock_from = None;
         self.saver.resuming = false;
         self.time_saver_lock();
-        let Some((id, _)) = self.saver.client.take() else { return };
+        if self.saver.client.is_none() {
+            return;
+        }
+        self.disconnect_saver();
+        self.saver.grace_until = None;
+        self.power_changed();
+    }
+
+    fn disconnect_saver(&mut self) {
+        let Some((id, gone)) = self.saver.client.take() else { return };
+        gone.store(true, Ordering::SeqCst);
         info!("screen saver stopped");
         self.display_handle.backend_handle().kill_client(id, DisconnectReason::ConnectionClosed);
         self.lock.over = None;
-        self.saver.grace_until = None;
         self.drop_desktop_picture();
-        self.power_changed();
+    }
+
+    pub(crate) fn saver_outputs_changed(&self) {
+        let Some(client) = &self.saver.client else { return };
+        for output in self.space.outputs() {
+            // Leave the original scene available for the saver's own capture.
+            if self.saver.picture.as_ref().is_some_and(|p| p.display == output.name() && self.space.outputs().filter(|o| o.name() == p.display).count() == 1) {
+                continue;
+            }
+            let cover = output.user_data().get_or_insert_threadsafe(|| Cover(olo_sync::Mutex::new(client.clone())));
+            *cover.0.lock().unwrap() = client.clone();
+        }
+    }
+
+    /// A replacement monitor can have the same name before the saver
+    /// binds its layer. The old client may already have read the picture.
+    pub(crate) fn saver_display_gone(&mut self, output: &smithay::output::Output) {
+        if self.saver.picture.as_ref().is_none_or(|p| p.display != output.name()) {
+            return;
+        }
+        if !self.saver.running() {
+            self.drop_desktop_picture();
+            return;
+        }
+        self.disconnect_saver();
+        // The lock deadline still applies if the new saver cannot start.
+        self.saver.resuming = true;
+        self.show_saver(None);
+        if !self.saver.running() {
+            self.backend_data.wake(None);
+        }
     }
 
     /// The password lock comes with this start: it has no delay, and
@@ -371,9 +446,8 @@ impl<B: Backend + 'static> AnvilState<B> {
     /// if it is still waiting for a frame, withdrawn if it is being saved,
     /// and the file removed if it was saved.
     fn drop_desktop_picture(&mut self) {
-        let Some((path, withdrawn)) = self.saver.picture.take() else { return };
-        self.ipc.pending_screenshots.retain(|shot| shot.withdrawn.as_ref().is_none_or(|w| !Arc::ptr_eq(w, &withdrawn)));
-        crate::screenshot::withdraw(&withdrawn, &path);
+        let Some(picture) = self.saver.picture.take() else { return };
+        self.ipc.pending_screenshots.retain(|shot| shot.withdrawn.as_ref().is_none_or(|w| !Arc::ptr_eq(w, &picture.withdrawn)));
     }
 
     /// Input: end the saver (unless it was just started on purpose), and
@@ -510,6 +584,67 @@ mod tests {
     /// last for the whole test, however slow the computer.
     fn stay_in_first_moments(rig: &mut Rig) {
         rig.state.saver.grace_until = Some(Instant::now() + 60 * MINUTE);
+    }
+
+    #[test]
+    fn the_saver_does_not_show_the_old_desktop_on_a_replacement_display() {
+        use crate::test_panels::{HEIGHT, WIDTH, isolated};
+
+        let case = "saver::tests::the_saver_does_not_show_the_old_desktop_on_a_replacement_display";
+        isolated(case, || {
+            let (mut rig, _locker) = locks_after(120);
+            rig.state.socket_name = Some("wayland-saver".into());
+            let [source, other] = rig.panels.clone();
+            rig.state.settings.screen_saver.module = "Lens".into();
+            assert!(rig.state.synthetic_input(olo_protocol::SyntheticEvent::Move { x: 10.0, y: 10.0 }));
+            rig.state.start_screen_saver(Start::Corner);
+            rig.state.saver.started_earlier(MINUTE);
+            stay_in_first_moments(&mut rig);
+            let original = rig.state.saver.client.clone().unwrap();
+            let shot = rig.state.ipc.shots_for(&source).pop().unwrap();
+            std::fs::write(&shot.path, b"private desktop").unwrap();
+
+            // Unplugging the other display leaves the original show alone.
+            rig.state.plug_display(&other.name(), false).unwrap();
+            assert_eq!(rig.state.lock.over.as_ref(), Some(&original.0));
+            assert!(shot.path.exists());
+            rig.state.plug_display(&other.name(), true).unwrap();
+
+            // The saver on its existing connection may never put a layer on
+            // a new output. The original stays available for its picture.
+            use smithay::backend::renderer::{Color32F, pixman::PixmanRenderer};
+            let desktop = Color32F::new(0.2, 0.4, 0.6, 1.0);
+            let clear = |rig: &Rig, output| {
+                let mut renderer = PixmanRenderer::new().unwrap();
+                crate::render::output_elements(output, &rig.state.space, [], &mut renderer, None, desktop, rig.state.lock.locked()).1
+            };
+            assert_eq!(clear(&rig, &source), desktop);
+            assert_eq!(clear(&rig, &other), Color32F::BLACK);
+
+            rig.detach(&source.name());
+            let replacement = rig.attach_as(&source.name(), WIDTH, HEIGHT, ("Test", "Projector", "new"));
+            assert_ne!(source, replacement);
+            assert_eq!(clear(&rig, &replacement), Color32F::BLACK);
+            assert!(!shot.path.exists());
+            assert!(rig.state.private_ended(&original));
+            rig.state.saver_activity();
+            assert!(rig.state.saver.running() && !rig.state.lock.locked());
+            assert_ne!(rig.state.lock.over.as_ref(), Some(&original.0));
+            let launches = rig.state.saver.test_launches();
+            assert_eq!(launches.len(), 2);
+            assert!(launches[1].windows(2).any(|pair| pair == ["--module", "Lens"]));
+            assert!(!launches[1].iter().any(|arg| arg == "--desktop-of" || arg == "--desktop"));
+            assert!(rig.state.ipc.pending_screenshots.is_empty());
+
+            // A minute had elapsed before the unplug. One more must lock.
+            rig.state.saver.started_earlier(MINUTE);
+            rig.state.power_tick();
+            assert!(rig.state.lock.locked() && rig.state.saver.running());
+            rig.state.stop_screen_saver();
+            assert_eq!(clear(&rig, &replacement), Color32F::BLACK);
+            smithay::wayland::session_lock::SessionLockHandler::unlock(&mut rig.state);
+            assert_eq!(clear(&rig, &replacement), desktop);
+        });
     }
 
     #[test]

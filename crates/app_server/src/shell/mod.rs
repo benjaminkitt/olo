@@ -86,14 +86,20 @@ pub(crate) fn layer_frame(output: &Output, map: &LayerMap, layer: &LayerSurface)
     let scale = output.current_scale().fractional_scale();
     if scale != 1.0 {
         let anchor = layer.cached_state().anchor;
-        let right = anchor.contains(Anchor::RIGHT) && !anchor.contains(Anchor::LEFT);
-        let bottom = anchor.contains(Anchor::BOTTOM) && !anchor.contains(Anchor::TOP);
+        let right = anchor.contains(Anchor::RIGHT);
+        let bottom = anchor.contains(Anchor::BOTTOM);
         if (right || bottom)
             && let Some(screen) = crate::capture::size(output)
         {
-            let place = |pixels: i32, start: i32, length: i32| {
+            let place = |pixels: i32, start: i32, length: i32, both: bool| {
                 let edge = pixels as f64 / scale;
                 let gap = edge.round() - start as f64 - length as f64;
+                // A layer anchored at both ends keeps its drawing origin.
+                // Let a full span receive input to the display's last point.
+                if both {
+                    let span = if start == 0 && gap == 0.0 { edge.ceil() } else { length as f64 };
+                    return (start as f64, span);
+                }
                 let end = pixels as f64 - (gap * scale).round();
                 let at = (end - (length as f64 * scale).round()) / scale;
                 // Pointer motion spans the output rounded up to whole points.
@@ -101,10 +107,10 @@ pub(crate) fn layer_frame(output: &Output, map: &LayerMap, layer: &LayerSurface)
                 (at, limit - at)
             };
             if right {
-                (rect.loc.x, rect.size.w) = place(screen.w, g.loc.x, g.size.w);
+                (rect.loc.x, rect.size.w) = place(screen.w, g.loc.x, g.size.w, anchor.contains(Anchor::LEFT));
             }
             if bottom {
-                (rect.loc.y, rect.size.h) = place(screen.h, g.loc.y, g.size.h);
+                (rect.loc.y, rect.size.h) = place(screen.h, g.loc.y, g.size.h, anchor.contains(Anchor::TOP));
             }
         }
     }

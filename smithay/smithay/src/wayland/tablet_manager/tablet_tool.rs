@@ -107,12 +107,15 @@ impl<D: TabletSeatHandler + 'static> TabletSeat<D> {
         <D as TabletSeatHandler>::ToolFocus: WaylandFocus,
         F: Fn() -> Box<dyn TabletToolGrab<D>> + Send + 'static,
     {
-        let inner = &mut self.arc.lock().unwrap();
+        // Sending an event holds the tool lock while looking up its seat.
+        // Release the seat before announcing the tool and reading its focus.
+        let (tool, instances) = {
+            let mut inner = self.arc.lock().unwrap();
+            let tool = inner.add_tool(tool_desc, default_grab, TabletToolHandle::new_bound);
+            (tool, inner.instances.clone())
+        };
 
-        let tool = inner.add_tool(tool_desc, default_grab, TabletToolHandle::new_bound);
-        let instances = &mut inner.instances;
-
-        for seat in instances.iter() {
+        for seat in instances {
             let Ok(seat) = seat.upgrade() else {
                 continue;
             };
