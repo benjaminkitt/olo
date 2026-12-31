@@ -534,9 +534,13 @@ fn entry_endpoint(reply: &Value) -> Option<Arc<str>> {
     reply.get("endpoint_id").and_then(Value::as_str).filter(|ep| !ep.is_empty() && !ep.contains("|unverified")).map(Arc::from)
 }
 
+fn nanoseconds(value: &Value) -> Option<u32> {
+    value.as_u64().filter(|&n| n < 1_000_000_000).map(|n| n as u32)
+}
+
 fn entry_time(entry: &Value, seconds: &str, nanos: &str) -> Result<Option<(i64, u32)>, &'static str> {
     match (entry.get(seconds), entry.get(nanos)) {
-        (Some(s), Some(ns)) => Ok(Some((s.as_i64().ok_or_else(bad_reply)?, ns.as_u64().filter(|n| *n < 1_000_000_000).ok_or_else(bad_reply)? as u32))),
+        (Some(s), Some(ns)) => Ok(Some((s.as_i64().ok_or_else(bad_reply)?, nanoseconds(ns).ok_or_else(bad_reply)?))),
         (None, None) => Ok(None),
         _ => Err(bad_reply()),
     }
@@ -558,9 +562,17 @@ fn remote_entry(rp: RexPath, name: String, v: &Value, endpoint: Option<Arc<str>>
     // Older helpers give the target's mode on success and the link's
     // own mode if the host couldn't follow it.
     let broken = is_link && v.get("broken").and_then(Value::as_bool).unwrap_or(mode & libc::S_IFMT == libc::S_IFLNK);
-    let mtime_secs = v.get("mtime_secs").and_then(Value::as_i64);
-    let mtime_nanos = v.get("mtime_nanos").and_then(Value::as_u64).unwrap_or(0) as u32;
-    let modified = mtime_secs.and_then(|s| if s >= 0 { UNIX_EPOCH.checked_add(Duration::new(s as u64, mtime_nanos)) } else { UNIX_EPOCH.checked_sub(Duration::from_secs(s.unsigned_abs())) });
+    let modified = v.get("mtime_secs").and_then(Value::as_i64).and_then(|seconds| {
+        // Unix seconds round down. Even before 1970 the fraction adds
+        // to that second. A seconds-only listing has no finer precision.
+        let nanos = match v.get("mtime_nanos") {
+            Some(value) => nanoseconds(value)?,
+            None => 0,
+        };
+        let whole = Duration::from_secs(seconds.unsigned_abs());
+        let base = if seconds < 0 { UNIX_EPOCH.checked_sub(whole) } else { UNIX_EPOCH.checked_add(whole) }?;
+        base.checked_add(Duration::from_nanos(u64::from(nanos)))
+    });
     let kind = olo_kit_base::files::kind_for_name(&name, is_dir, mode);
     Entry {
         path: rp.to_path_buf(),
@@ -818,16 +830,16 @@ fn parse_stat_result(val: &Value, rex: &RexPath) -> StatResult {
         ino: raw_entry.and_then(|v| v.get("ino")).and_then(Value::as_u64),
         size: raw_entry.and_then(|v| v.get("size")).and_then(Value::as_u64),
         mtime_secs: raw_entry.and_then(|v| v.get("mtime_secs")).and_then(Value::as_i64),
-        mtime_nanos: raw_entry.and_then(|v| v.get("mtime_nanos")).and_then(Value::as_u64).map(|n| n as u32),
+        mtime_nanos: raw_entry.and_then(|v| v.get("mtime_nanos")).and_then(nanoseconds),
         ctime_secs: raw_entry.and_then(|v| v.get("ctime_secs")).and_then(Value::as_i64),
-        ctime_nanos: raw_entry.and_then(|v| v.get("ctime_nanos")).and_then(Value::as_u64).map(|n| n as u32),
+        ctime_nanos: raw_entry.and_then(|v| v.get("ctime_nanos")).and_then(nanoseconds),
         lstat_dev: raw_entry.and_then(|v| v.get("lstat_dev")).and_then(Value::as_u64),
         lstat_ino: raw_entry.and_then(|v| v.get("lstat_ino")).and_then(Value::as_u64),
         lstat_size: raw_entry.and_then(|v| v.get("lstat_size")).and_then(Value::as_u64),
         lstat_mtime_secs: raw_entry.and_then(|v| v.get("lstat_mtime_secs")).and_then(Value::as_i64),
-        lstat_mtime_nanos: raw_entry.and_then(|v| v.get("lstat_mtime_nanos")).and_then(Value::as_u64).map(|n| n as u32),
+        lstat_mtime_nanos: raw_entry.and_then(|v| v.get("lstat_mtime_nanos")).and_then(nanoseconds),
         lstat_ctime_secs: raw_entry.and_then(|v| v.get("lstat_ctime_secs")).and_then(Value::as_i64),
-        lstat_ctime_nanos: raw_entry.and_then(|v| v.get("lstat_ctime_nanos")).and_then(Value::as_u64).map(|n| n as u32),
+        lstat_ctime_nanos: raw_entry.and_then(|v| v.get("lstat_ctime_nanos")).and_then(nanoseconds),
     }
 }
 

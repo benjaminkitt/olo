@@ -742,7 +742,7 @@ impl Trash {
             Some(inside) => format!("~/{inside}"),
             None => origin.to_string_lossy().into_owned(),
         };
-        Some((shown, Some(st.st_mtime * 1000 + st.st_mtime_nsec / 1_000_000)))
+        Some((shown, super::modified_ms(&st)))
     }
 
     /// What record `name` says, and which file it is.

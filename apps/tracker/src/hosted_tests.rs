@@ -206,6 +206,84 @@ fn a_rex_reveal_keeps_the_source_through_the_listing_and_saves_the_normal_name()
 }
 
 #[test]
+fn a_rex_listing_and_stat_preserve_fractional_times_before_1970() {
+    use serde_json::json;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let Some(listener) = private_rex() else { return };
+    let _lint = lint::Lint::new();
+    let window = olo_kit::open_window(WindowOptions::new("Docs", 720., 480.), |cx| FolderWin::new(1, fs::RexPath::new("Build", "/docs").to_path_buf(), ViewMode::List, false, cx));
+    let earlier = json!({"name":"a.txt","mtime_secs":-1,"mtime_nanos":250_000_000});
+    let later = json!({"name":"z.txt","mtime_secs":-1,"mtime_nanos":750_000_000});
+    let coarse = json!({"name":"old.txt","mtime_secs":-60});
+    let invalid = json!({"name":"invalid.txt","mtime_secs":5,"mtime_nanos":1_000_000_000});
+    assert!(pending(&listener, 10000));
+    assert_eq!(answer(&listener, json!({"ok":true,"entries":[earlier, later, coarse, invalid]}))["op"], "list");
+    lint::until_drawn(&window, "the remote dates", |v, _| !v.loading);
+    let rows = lint::drawn(&window, |cx| cx.update_main_view(|view: &mut FolderWin, _| view.entries.iter().map(|e| (e.name.clone(), e.modified)).collect::<Vec<_>>()).unwrap());
+    window.close();
+    // The newer file sorts first even though its name sorts last.
+    let before = |ms| Some(UNIX_EPOCH - Duration::from_millis(ms));
+    assert_eq!(rows, [("z.txt".to_owned(), before(250)), ("a.txt".to_owned(), before(750)), ("old.txt".to_owned(), before(60_000)), ("invalid.txt".to_owned(), None)]);
+
+    let check_info = |entry, value: &str| {
+        let win = olo_kit::open_window(WindowOptions::new("Info", 420., 380.), move |cx| InfoWin::new(2, entry, cx));
+        let label = format!("{} {value}", olo_kit::words::tr("Modified:"));
+        // Get Info records the labels when its canvas draws. A new
+        // window can still be waiting for its first frame.
+        lint::settle(&win);
+        let nodes = lint::nodes(&win);
+        win.close();
+        assert!(
+            nodes.iter().any(|n| n.name.as_deref() == Some(label.as_str()) && n.width > 0.),
+            "missing {label:?} among {:?}",
+            nodes.iter().filter_map(|node| node.name.as_deref()).collect::<Vec<_>>()
+        );
+    };
+    let date = olo_kit_base::clock::full(-1, olo_kit_base::clock::twenty_four_hour());
+    let local = fs::home().join("Local.txt");
+    std::fs::File::create(&local).unwrap().set_modified(UNIX_EPOCH - Duration::from_millis(250)).unwrap();
+    check_info(fs::entry(&local).unwrap(), &date);
+
+    for (item, expected) in [(later, before(250)), (invalid, None), (json!({"name":"large.txt","mtime_secs":1,"mtime_nanos":4_294_967_297_u64}), None)] {
+        let path = fs::RexPath::new("Build", "/docs").join(item["name"].as_str().unwrap());
+        let read = std::thread::spawn(move || rex::stat(&path).unwrap());
+        assert!(pending(&listener, 10000));
+        assert_eq!(answer(&listener, json!({"ok":true,"exists":true,"entry":item}))["op"], "stat");
+        let found = read.join().unwrap();
+        let entry = found.entry.unwrap();
+        assert_eq!(entry.modified, expected);
+        assert_eq!(found.mtime_nanos, expected.map(|_| 750_000_000));
+        check_info(entry, if expected.is_some() { &date } else { "—" });
+    }
+}
+
+#[test]
+fn a_rex_move_requires_valid_timestamps_for_the_link_itself() {
+    use serde_json::json;
+
+    let Some(listener) = private_rex() else { return };
+    let _lint = lint::Lint::new();
+    for bad in [None, Some("ctime_nanos"), Some("lstat_mtime_nanos"), Some("lstat_ctime_nanos")] {
+        let mut entry = json!({
+            "name":"link", "is_link":true, "ctime_secs":8, "ctime_nanos":1,
+            "lstat_dev":5, "lstat_ino":9, "lstat_size":12,
+            "lstat_mtime_secs":-1, "lstat_mtime_nanos":1, "lstat_ctime_secs":7, "lstat_ctime_nanos":1
+        });
+        if let Some(field) = bad {
+            // Narrowing this to u32 would make it look like the valid 1 ns.
+            entry[field] = 4_294_967_297_u64.into();
+        }
+        let read = std::thread::spawn(|| rex::stat(&fs::RexPath::new("Build", "/docs/link")).unwrap());
+        assert!(pending(&listener, 10000));
+        assert_eq!(answer(&listener, json!({"ok":true, "exists":true, "endpoint_id":"work", "entry":entry}))["op"], "stat");
+        let found = read.join().unwrap();
+        assert_eq!(found.ctime_nanos, (bad != Some("ctime_nanos")).then_some(1));
+        assert_eq!(rex::RemoveExpect::from_stat(&found).is_ok(), matches!(bad, None | Some("ctime_nanos")), "{bad:?}");
+    }
+}
+
+#[test]
 fn a_rex_listing_keeps_the_real_replacement_character_and_counts_unreadable_names() {
     use serde_json::json;
     let Some(listener) = private_rex() else { return };
