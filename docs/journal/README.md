@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Rex Copy Mode covers both cells of 界
+
+*19:36*
+
+With the terminal cursor hidden, the yellow highlight spans the whole character. Copy picks up 界 alone and leaves out A and Z.
+
+![Rex Copy Mode covers both cells of 界](2026-12-30/193608-rex-copy-mode-covers-both-cells-of.png)
+
+### Keep only Copy Reference in an OTalk pane header
+
+*19:36*
+
+The proposed layer on the right keeps the copy button and removes the other controls. Neither preview can reach a terminal or change the clipboard.
+
+![Keep only Copy Reference in an OTalk pane header](2026-12-30/193608-keep-only-copy-reference-in-an-otalk-pane-header.png)
+
+### Copy a Rex pane’s reference without moving focus
+
+*19:36*
+
+The right pane is too narrow for the copy button. Its header menu still offers Copy Reference while the left pane keeps the keyboard.
+
+![Copy a Rex pane’s reference without moving focus](2026-12-30/193608-copy-a-rex-pane-s-reference-without-moving-focus.png)
+
 ### The rule that Undo will remove
 
 *18:58*
