@@ -69,6 +69,8 @@ struct Shared {
     /// Which following of the session's clipboard this is: what an
     /// earlier one says late is ignored.
     following: u64,
+    /// Whether this watch has reported the desktop's initial selection.
+    initial_reported: bool,
 }
 
 /// What the clipboard thread is asked to do.
@@ -258,6 +260,14 @@ fn copied(session: &Weak<Session>, shared: &Mutex<Shared>, following: u64, text:
     if s.following != following {
         return;
     }
+    if !s.initial_reported {
+        s.initial_reported = true;
+        // The desktop can report its empty clipboard after we requested
+        // the device's text. Only a later copy should cancel that request.
+        if text.is_none() && !s.offered {
+            return;
+        }
+    }
     // (The device's own text, coming back: not offered to it again, and
     // the ones put before it are past.)
     if let Some(at) = s.echoes.iter().position(|e| Some(e) == text.as_ref()) {
@@ -324,6 +334,7 @@ fn work(jobs: &std_mpsc::Receiver<Job>, session: &Weak<Session>, shared: &Arc<Mu
                 let (following, tell_device) = {
                     let mut s = shared.lock().unwrap();
                     s.following += 1;
+                    s.initial_reported = false;
                     s.here = None;
                     s.echoes.clear();
                     // (No longer shared while the device's clipboard
@@ -578,9 +589,13 @@ mod tests {
             self.puts.next.lock().unwrap().put.take().and_then(|p| p.text())
         }
 
-        fn copy_here(&mut self, text: &str) -> Vec<ClipboardFormatId> {
+        fn desktop_selection(&self, text: Option<&str>) {
             let backend = self.server.downcast_backend::<Backend>().unwrap();
-            copied(&Arc::downgrade(&self.session), &backend.shared, 0, Some(text.into()));
+            copied(&Arc::downgrade(&self.session), &backend.shared, 0, text.map(str::to_owned));
+        }
+
+        fn copy_here(&mut self, text: &str) -> Vec<ClipboardFormatId> {
+            self.desktop_selection(Some(text));
             let Ok(ServerEvent::Clipboard(ClipboardMessage::SendInitiateCopy(formats))) = self.events.try_recv() else {
                 panic!("the desktop didn't offer the copied text");
             };
@@ -603,6 +618,22 @@ mod tests {
             let response: Vec<SvcMessage> = self.server.submit_format_data(reply).unwrap().into();
             assert_eq!(response[0].encode_unframed_pdu().unwrap(), encode_vec(&ClipboardPdu::FormatDataResponse(expected)).unwrap());
         }
+    }
+
+    #[tokio::test]
+    async fn discovering_an_empty_clipboard_does_not_cancel_the_devices_first_copy() {
+        let mut link = Link::open(true);
+        // The device offers text as the desktop opens. Its reply arrives
+        // after the new clipboard watch reports the initial empty selection.
+        link.copy_there(&[UNICODE], UNICODE);
+        link.desktop_selection(None);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_unicode_string("hello")).as_deref(), Some("hello"));
+
+        // A later selection without text, such as a picture copied on
+        // the desktop, still supersedes a pending reply.
+        link.copy_there(&[UNICODE], UNICODE);
+        link.desktop_selection(None);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_unicode_string("old")), None);
     }
 
     #[tokio::test]
