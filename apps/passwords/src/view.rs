@@ -666,12 +666,7 @@ impl MainView {
             return panel("warning", olo_kit::words::tr(title), olo_kit::words::tr(message).into(), buttons, short(cx), &self.panel_scroll);
         }
         let previous = a.recovery == Panel::Previous;
-        let mut message = match (&a.lock.finger, &a.lock.key_note) {
-            (Finger::Listening(s), Some(_)) if s == "Touch ID or enter your password" => olo_kit::words::tr("Touch ID, touch your security key, or enter your password").into(),
-            (Finger::Listening(s), _) => s.clone(),
-            (_, Some(k)) => k.clone(),
-            _ => olo_kit::tr!("Enter the password for “{}” to unlock it.", a.lock.user()),
-        };
+        let mut message = a.lock.reader_hint().unwrap_or_else(|| olo_kit::tr!("Enter the password for “{}” to unlock it.", a.lock.user()));
         if a.reload_failed {
             let why = olo_kit::words::tr("Passwords couldn’t reopen the vault after the update.");
             message = format!("{why} {message}");

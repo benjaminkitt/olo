@@ -161,10 +161,10 @@ struct Lock {
     /// How long PAM's question has waited.
     wait: Option<unanswered::Wait>,
     /// What the fingerprint sensor last said (None: not offered).
-    finger: Option<String>,
+    finger: Option<&'static str>,
     /// A finger it didn't take, and why, since the field was last for
     /// something else.
-    finger_refused: Option<String>,
+    finger_refused: Option<&'static str>,
     /// The reader listening, if it was asked to (`start_fingerprint`).
     reader: Option<Reader>,
     /// The listen whose words count. Each stop moves it on, so the words
@@ -392,6 +392,7 @@ impl Lock {
     fn stop_fingerprint(&mut self) {
         self.listen += 1;
         self.finger = None;
+        self.finger_refused = None;
         let Some(Reader { stop, thread }) = self.reader.take() else { return };
         // (Marked at once: the listen ends at its next word, and fprintd
         // is told on the thread.)
@@ -698,19 +699,21 @@ impl Lock {
             Msg::Finger { listen, .. } | Msg::NoFinger { listen } if listen != self.listen => {}
             Msg::Finger { event: fingerprint::Event::Match, .. } => self.unlock(Verified::Finger),
             Msg::Finger { event: fingerprint::Event::Ready { swipe }, .. } => {
-                let hint = if swipe { olo_kit::tr!("Swipe your finger or enter your password") } else { olo_kit::tr!("Touch ID or enter your password") };
-                self.finger = Some(hint.into());
+                self.finger = Some(if swipe { "Swipe your finger or enter your password" } else { "Touch ID or enter your password" });
             }
             Msg::Finger { event: fingerprint::Event::Retry(s), .. } => {
-                self.finger = Some(s);
-                self.finger_refused = self.finger.clone();
+                self.finger = Some(fingerprint::retry_label(&s));
+                self.finger_refused = self.finger;
             }
             Msg::Finger { event: fingerprint::Event::NoMatch, .. } => {
-                self.finger = Some(olo_kit::tr!("Fingerprint not recognized").into());
-                self.finger_refused = self.finger.clone();
+                self.finger = Some("Fingerprint not recognized");
+                self.finger_refused = self.finger;
                 self.shake();
             }
-            Msg::Finger { event: fingerprint::Event::Failed(_), .. } | Msg::NoFinger { .. } => self.finger = None,
+            Msg::Finger { event: fingerprint::Event::Failed(_), .. } | Msg::NoFinger { .. } => {
+                self.finger = None;
+                self.finger_refused = None;
+            }
             Msg::Face(look) => {
                 self.face_looking = false;
                 match look {
@@ -799,10 +802,10 @@ impl Lock {
             Status::Checking => self.said.clone().unwrap_or_else(|| (olo_kit::tr!("Checking…").to_owned(), false)),
             Status::Error(e) => (e.clone(), true),
             Status::Asked if self.said.is_some() => self.said.clone().unwrap_or_default(),
-            _ if self.question.is_some() => (self.finger_refused.clone().unwrap_or_default(), false),
+            _ if self.question.is_some() => (self.finger_refused.map(olo_kit::words::tr).unwrap_or_default().to_owned(), false),
             _ => (
-                match (&self.finger, &self.face_note) {
-                    (Some(f), _) => f.clone(),
+                match (self.finger, &self.face_note) {
+                    (Some(f), _) => olo_kit::words::tr(f).to_owned(),
                     (None, Some(k)) => k.clone(),
                     (None, None) => olo_kit::tr!("Enter your password").to_owned(),
                 },
@@ -1236,6 +1239,29 @@ fn a_long_refusal_stays_on_the_smallest_screen() {
             let label = nodes.iter().find(|n| n.name.as_deref() == Some(&note)).expect("the refusal, whole");
             assert!(label.y + label.height < 800.0, "refusal ends at {}", label.y + label.height);
         }
+    });
+}
+
+#[test]
+fn a_stopped_reader_leaves_no_retry_on_the_next_prompt() {
+    test_language::in_language("de", || {
+        let mut lock = Lock::new(None, std::sync::mpsc::channel().0, "sam".into());
+        let retry = || fingerprint::Event::Retry(fingerprint::describe("verify-finger-not-centered").into());
+        lock.message(Msg::Finger { listen: 0, event: retry() });
+        assert_eq!(lock.note().0, "Legen Sie den Finger mittig auf den Sensor.");
+        // A login can start with a question instead of a password.
+        lock.first = Some("Sample prompt".into());
+        lock.begin_with(Status::Idle);
+        lock.message(Msg::Finger { listen: 0, event: retry() });
+        olo_kit::words::set("ja");
+        assert_eq!(lock.note().0, "センサーの中央に指を置いてください。");
+        lock.stop_fingerprint();
+        lock.message(Msg::Finger { listen: 0, event: retry() });
+        assert_eq!(lock.note().0, "");
+        lock.message(Msg::Finger { listen: 1, event: retry() });
+        lock.message(Msg::NoFinger { listen: 1 });
+        assert_eq!(lock.note().0, "");
+        assert_eq!(lock.question, Some(("Sample prompt".into(), false)));
     });
 }
 

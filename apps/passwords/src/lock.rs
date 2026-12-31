@@ -202,6 +202,15 @@ impl Lock {
             .expect("thread");
     }
 
+    /// A reader may keep listening through a language change.
+    pub fn reader_hint(&self) -> Option<String> {
+        match (&self.finger, &self.key_note) {
+            (Finger::Listening(s), Some(_)) if s == "Touch ID or enter your password" => Some(olo_kit::words::tr("Touch ID, touch your security key, or enter your password").into()),
+            (Finger::Listening(s), _) => Some(olo_kit::words::of_text(s).to_string()),
+            _ => self.key_note.clone(),
+        }
+    }
+
     /// A match starts an open. Only the store can finish it.
     pub fn message(&mut self, Checked(attempt, msg): Checked) -> Option<Proof> {
         if !self.locked || self.opening || self.attempt.id != attempt {
@@ -209,9 +218,11 @@ impl Lock {
         }
         match msg {
             LockMsg::Finger(fingerprint::Event::Match) => return Some(Proof::Biometric),
-            LockMsg::Finger(fingerprint::Event::Ready { swipe }) => self.finger = Finger::Listening(if swipe { "Swipe your finger" } else { "Touch ID or enter your password" }.into()),
-            LockMsg::Finger(fingerprint::Event::Retry(s)) => self.finger = Finger::Listening(s),
-            LockMsg::Finger(fingerprint::Event::NoMatch) => self.finger = Finger::Listening(olo_kit::words::tr("Not recognized. Try again").into()),
+            LockMsg::Finger(fingerprint::Event::Ready { swipe }) => {
+                self.finger = Finger::Listening(if swipe { "Swipe your finger or enter your password" } else { "Touch ID or enter your password" }.into())
+            }
+            LockMsg::Finger(fingerprint::Event::Retry(s)) => self.finger = Finger::Listening(fingerprint::retry_label(&s).into()),
+            LockMsg::Finger(fingerprint::Event::NoMatch) => self.finger = Finger::Listening("Not recognized. Try again".into()),
             LockMsg::Finger(fingerprint::Event::Failed(_)) | LockMsg::NoFinger => {
                 self.stop = None;
                 self.finger = Finger::Off;
@@ -256,6 +267,41 @@ impl Lock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reader_hints_follow_the_language_and_clear_on_failure() {
+        use crate::test_app::{node, start_own};
+
+        let Some(main) = start_own(std::thread::current().name().unwrap(), [680, 500]) else { return };
+        {
+            let mut a = crate::app();
+            a.close_store(false);
+            a.lock.user = "sam".into();
+        }
+        let show = |event, expected: &'static str| {
+            {
+                let mut a = crate::app();
+                if let Some(event) = event {
+                    let msg = a.lock.checked(LockMsg::Finger(event));
+                    assert!(a.lock.message(msg).is_none());
+                }
+                assert!(a.lock.locked && !a.lock.opening);
+                a.changed();
+            }
+            let label = node(&main, expected, move |n| n.name.as_deref() == Some(expected));
+            assert!(!label.offscreen);
+        };
+
+        olo_kit::words::set("de");
+        show(Some(fingerprint::Event::Ready { swipe: false }), "Touch ID oder Passwort eingeben");
+        crate::app().lock.key_note = Some("Key".into());
+        show(None, "Touch ID, berühren Sie Ihren Sicherheitsschlüssel oder geben Sie Ihr Passwort ein");
+        crate::app().lock.key_note = None;
+        show(Some(fingerprint::Event::Retry(fingerprint::describe("verify-remove-and-retry").into())), "Heben Sie den Finger an und versuchen Sie es erneut.");
+        olo_kit::words::set("ja");
+        show(None, "指を離して、もう一度お試しください。");
+        show(Some(fingerprint::Event::Failed("offline".into())), "「sam」のパスワードを入力してロックを解除してください。");
+    }
 
     #[test]
     fn a_match_keeps_passwords_locked_until_the_store_opens() {

@@ -175,13 +175,27 @@ fn describe_enroll(result: &str) -> &'static str {
 
 /// Enrol `finger` for `user`: touch after touch until fprintd has enough
 /// (Ok(true)), `stop` is used (Ok(false)) or it fails. Blocks.
-pub fn enroll(user: &str, finger: &str, stop: &Stop, mut on: impl FnMut(EnrollEvent)) -> Result<bool> {
-    let dev = device()?;
+pub fn enroll(user: &str, finger: &str, stop: &Stop, on: impl FnMut(EnrollEvent)) -> Result<bool> {
+    enroll_on(&device()?, user, finger, stop, on)
+}
+
+fn enroll_on(dev: &Proxy<'_>, user: &str, finger: &str, stop: &Stop, mut on: impl FnMut(EnrollEvent)) -> Result<bool> {
+    if stop.stopped() {
+        return Ok(false);
+    }
     dev.call_method("Claim", &(user,))?;
     let result = (|| {
         let stages = dev.get_property::<i32>("num-enroll-stages").unwrap_or(0).max(1) as u32;
         let mut signals = dev.receive_signal("EnrollStatus")?;
+        if stop.stopped() {
+            return Ok(false);
+        }
         dev.call_method("EnrollStart", &(finger,))?;
+        // Cancel can reach the reader before enrollment starts. There
+        // is then no status to wake this worker until the next touch.
+        if stop.stopped() {
+            return Ok(false);
+        }
         on(EnrollEvent::Ready { stages });
         loop {
             let Some(msg) = signals.next() else { return Ok(false) };
@@ -229,6 +243,18 @@ pub fn describe(result: &str) -> &'static str {
         "verify-no-match" => "Fingerprint not recognized",
         "verify-disconnected" => "The fingerprint sensor was disconnected",
         _ => "The fingerprint sensor isn't working",
+    }
+}
+
+/// The GUI label for a retry from either enrollment or verification.
+/// Keep the original English reason for command-line clients.
+pub fn retry_label(reason: &str) -> &'static str {
+    match reason {
+        "Try again" => "Try again.",
+        "Swipe was too short; try again" => "Your swipe was too short. Try again.",
+        "Center your finger on the sensor" => "Center your finger on the sensor.",
+        "Lift your finger and try again" => "Lift your finger and try again.",
+        _ => "The fingerprint sensor couldn’t be used.",
     }
 }
 
@@ -345,6 +371,23 @@ mod tests {
     /// listening again after Remote Desktop disconnects.
     #[test]
     fn a_stop_during_startup_releases_the_reader_for_the_next_scan() {
+        next_scan_after(|reader, first| {
+            let mut events = Vec::new();
+            assert!(!verify_on(reader, "fixture", first, |event| events.push(event)).unwrap());
+            assert!(events.is_empty(), "{events:?}");
+        });
+    }
+
+    #[test]
+    fn canceling_while_enrollment_starts_releases_the_reader() {
+        next_scan_after(|reader, first| {
+            let mut events = Vec::new();
+            assert!(!enroll_on(reader, "fixture", "right-index-finger", first, |event| events.push(event)).unwrap());
+            assert!(events.is_empty(), "{events:?}");
+        });
+    }
+
+    fn next_scan_after(cancel: impl FnOnce(&Proxy<'_>, &Stop) + Send + 'static) {
         use std::{os::unix::net::UnixStream, sync::mpsc, time::Duration};
         use zbus::{blocking::connection::Builder, object_server::SignalEmitter};
 
@@ -382,6 +425,18 @@ mod tests {
                 Ok(())
             }
 
+            #[zbus(property, name = "num-enroll-stages")]
+            fn num_enroll_stages(&self) -> i32 {
+                3
+            }
+
+            fn enroll_start(&self, _finger: &str) {
+                // Cancel arrived before an active enrollment could report it.
+                self.first.stop_flag();
+            }
+
+            fn enroll_stop(&self) {}
+
             fn verify_stop(&self) {}
 
             #[zbus(signal)]
@@ -398,13 +453,11 @@ mod tests {
         let (done, result) = mpsc::channel();
         let worker = std::thread::spawn(move || {
             let reader = Proxy::new(&client, DEST, "/reader", DEVICE).unwrap();
-            for stop in [first, Stop::default()] {
-                let mut events = Vec::new();
-                let matched = verify_on(&reader, "fixture", &stop, |event| events.push(event)).unwrap();
-                done.send((matched, events)).unwrap();
-            }
+            cancel(&reader, &first);
+            let mut events = Vec::new();
+            let matched = verify_on(&reader, "fixture", &Stop::default(), |event| events.push(event)).unwrap();
+            done.send((matched, events)).unwrap();
         });
-        assert_eq!(result.recv_timeout(limit).expect("the stopped reader waited for a finger"), (false, vec![]));
         assert_eq!(result.recv_timeout(limit).expect("the next scan did not finish"), (true, vec![Event::Ready { swipe: false }, Event::Match]));
         worker.join().unwrap();
     }
