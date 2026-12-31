@@ -8954,23 +8954,28 @@ person's volume is left as it is: the chime's own stream is made as
 much louder or softer as their volume is below or above a quarter
 (`level::stream_level`; the sound server multiplies the two, a level's
 gain being its cube, so a quarter is −36 dB), by olo-preview's player
-started with a loudness (`audio::Player::start_at`: it asks after the
-output sounds play to, waits up to 5 s for a session's first, sets its
-stream's volume as it makes it, and follows the output's changes while
-it plays, by subscription, so turning the volume meanwhile doesn't
-change how loud the chime is). An output whose volume is the card's
-own (`audio::Output::hardware`, the sound server's `HW_VOLUME_CTRL`: a
-USB display's, an HDA laptop's, Bluetooth headphones') is turned down
-after the sound has left the server as whole numbers, so a stream made
-louder than its samples have room for (6 dB, `level::HEADROOM`) would
-clip: such an output set below about a fifth has its volume lent to
-the chime instead (`level::lend`, `audio::lend_output`: set to a
-quarter while it plays, then put back channel by channel, unless it
-was changed meanwhile, which is the person's and stays). An output at
-nothing is as muted. `olo-notifications --startup-level` says how it
-would play now without playing (the output's volume, whose it is, the
-stream's level); `crates/fakesound/tests/loudness.rs` plays to
-`olo-fakesound` at several volumes, muted, changing and lent.
+started with a loudness (`audio::Player::start_at`). At login,
+`audio::lend_first_output_if` allows up to five seconds for the sound
+server to open its socket, answer and report a speaker. A socket left
+by the previous server can refuse the first connection. This wait
+belongs to one startup attempt. Play in Sound uses the current server
+directly. The player sets the stream volume when it opens the stream
+and follows volume changes while it plays.
+
+Some devices apply volume after the samples leave the sound server
+(`audio::Output::hardware`, the server's `HW_VOLUME_CTRL`). Raising
+the stream above its 6 dB of headroom (`level::HEADROOM`) would clip
+the chime. When the device is below about a fifth of full volume,
+Olo can temporarily raise it to a quarter. Check the selected
+speaker's current level and mute state on the same connection that
+will change it. Restore the old channel levels only if the server,
+speaker and temporary level still match. A manual adjustment takes
+precedence. Zero counts as mute.
+
+`olo-notifications --startup-level` reports the output volume, where
+it's applied and the stream level without playing a sound.
+`crates/fakesound/tests/loudness.rs` checks the late socket, mute,
+volume changes and restoration against `olo-fakesound`.
 Preferences ▸ Sound's
 Play beside the choice runs `olo-notifications --startup-sound
 olo|swell` (beside Preferences), which plays one so and exits (the
@@ -13042,11 +13047,11 @@ too, so what its tests share is the same `Prefs` (`set_for_tests`, one
 lint at a time).
 
 * Settings stored in app_server come over IPC (`server.rs`): a watcher
-  thread follows `SettingsChanged` / `OutputsChanged`, a writer thread sends
-  `SetSettings` (collapsed to the newest) and `ConfigureOutput`. A control's
+  thread follows `SettingsChanged` and `OutputsChanged`. The writer
+  sends the latest settings and queues display edits in order. A control's
   change goes to `Prefs::edit`, which sends the settings and draws every
-  panel again. app_server tells every client of a display's change from
-  `ConfigureOutput` with `SettingsChanged`. Once Preferences has it, the
+  panel again. app_server reports display changes to clients through
+  `SettingsChanged`. Once Preferences has it, the
   copy `Prefs::edit` sends back has the display's new scale. A change of
   only brightness or SDR's white sends no `SettingsChanged`, since
   `SetSettings` keeps those two from app_server's own copy. The writer
@@ -14132,14 +14137,27 @@ lint at a time).
   else the connector; `OutputInfo::key`), so they follow a monitor to
   another port; always go through `DisplaySettings::config` /
   `config_mut`, which also read and migrate older connector entries.
-  When Preferences previews a resolution or refresh rate, it gives
-  the question an ID in `ConfigureOutput.mode_preview`. Revert and
-  the timeout send that ID back. The window server checks it on the
-  same display and restores the previous mode only if no later choice
-  took its place. That includes another choice of the same resolution.
-  Rescue tracks the mode to use on exit separately from its safe mode.
-  The ID stays out of saved settings. Older clients omit the field
-  and older servers use the fallback mode sent with the request.
+  Each connection gets its own `OutputInfo.attachment`. Preferences
+  sends it with `EditOutput` so an edit still in the queue cannot reach
+  a replacement monitor, even if it has the same name and serial.
+  Check the source of a mirror too. A refresh rate applies only at
+  the displayed resolution. In Rescue that means the resolution
+  chosen for exit, which can differ from the current safe mode.
+
+  A resolution or HDR preview belongs to the connection that requested
+  it. Only that connection can send `KeepOutputPreview` or Revert with
+  the matching attachment and question ID. The server keeps the last
+  confirmed choice on disk, including when another panel saves settings
+  during the 15-second countdown. Closing Preferences, closing the lid
+  on the panel under test or starting Remote Desktop ends the affected
+  previews. A later explicit choice takes precedence even if it has
+  the same value. Battery Saver can limit the displayed refresh rate
+  during a preview. Compare the panel's uncapped choice in that case.
+
+  Neither ID is part of the saved profile. When an older server omits
+  the attachment, Preferences uses `ConfigureOutput` and
+  `SetOutputBrightness` as before. Those messages cannot distinguish
+  two connections on the same port. Older clients still save directly.
 
   A dock can report a monitor's identity after supplying its modes.
   While Olo has only a guess based on the last monitor on that port,
@@ -14939,14 +14957,23 @@ offset, a client-decorated window's shadow, as `Space::element_under`
 does): drawn alone,
 the full-screen window hid them, and a password dialog asked for while
 the Installer filled the screen had the keyboard but was never seen (a
-stock Fedora 45, 2026-11-07). The Overlay layer goes over them all, as
-it does over any window: Screenshot's region picker and the palette are
-drawn over the full-screen window and take the clicks over themselves
-(`render::overlay_elements`, `surface_under`). Left out, they were up
-with the keyboard and never seen. With a film full screen on one display,
-the picker showed only on the other, so that was the one a drag captured
-(2026-12-31). The Top layer (Deskbar, banners) stays under the
-full-screen window. A click on the full-screen window raises
+stock Fedora 45, 2026-11-07). The Overlay layer goes above all these
+windows. Screenshot's region picker, the palette and the emoji picker
+can take clicks there. Deskbar and banners on the Top layer stay hidden.
+An input hole in a full-screen window must never pass a press to them.
+
+Use the same order for drawing, pointer hits and keyboard focus after
+a click (`render::overlay_elements`, `surface_under`, `fullscreen_hit`).
+A dialog's menu can extend over another dialog. Check the menus and
+their child surfaces before the windows they cover. A pen tip can
+land without a motion event after the picker opens. Check its target
+again before sending the press, and keep a stroke already in progress
+with its original client. When an app subscribes to pen events or a
+pen arrives, copy the list of tools or clients under the seat lock.
+Release that lock before reading a tool's focus. Pen events look up
+the seat while holding the tool lock.
+
+A click on the full-screen window raises
 it, as any window clicked (its own dialogs kept over it), so what was
 over it goes behind until it's brought forward again (Deskbar, the
 switcher, `activate`). With nothing in front the loop stops at
@@ -19334,11 +19361,24 @@ starts the module currently selected in Preferences without a desktop
 picture. If that fails, the lock screen stays up. Stopping the saver
 cancels a queued capture or withdraws a picture already in progress
 or saved. Each launch in this server gets a new picture name
-(`olo-saver-desktop-DISPLAY-N.png`). The picture is of the pointer's
-display, and only that one shows it (`--desktop-of`). The others play
-with the plain desktop color: until 2026-12-31 every display showed it,
-so what was open on a laptop came up on the projector beside it. A start that the lock comes
-with, with no delay, takes no picture.
+(`olo-saver-desktop-DISPLAY-N.png`). A standalone server uses its
+own socket name. Lens and Flip receive the display name and picture
+together (`--desktop-of DISPLAY PNG`). Only the captured display
+shows the picture. Others use the plain desktop color. That also
+applies when two outputs have the same name or either program
+predates this argument.
+
+When the captured display disappears, withdraw the file and restart
+the saver without a picture. A new monitor can reuse the name. Keep
+the original lock deadline. A clean server shutdown also withdraws
+an outstanding picture. An immediate lock takes no picture.
+
+If a display arrives while the saver runs, app_server covers it
+with black until the saver draws there. An older saver may leave it
+black. A new saver opens a separate window on the arriving display,
+even if it has the same name as a previous one. Only the original
+window receives the desktop picture.
+
 app_server hides the pointer while it runs (`saver::shown_cursor`, in
 every backend and in screenshots): the saver's own `CursorIcon::None`
 only counts once the pointer is on its surface, which takes a move, and
@@ -21700,11 +21740,12 @@ certificate would change the fingerprint every device saved.
   listen still had on its way, a match too, isn't heard (`Lock::listen`),
   nor a look begun before. The panel's hint is the one shown with no
   reader enrolled (“Enter your password”) on every display. Once
-  `REMOTE-1` has gone, the reader listens and the camera looks again; the
-  new listen waits for the stopped one to let go of the reader, which
-  fprintd lets one program claim at a time. olo-lock tells by what it
-  covers, not by Remote Desktop's state, which an Agent Screen's lock
-  screen shares.
+  `REMOTE-1` has gone, the reader listens and the camera looks again.
+  The new listener waits for the old one to release the reader.
+  If another device connects during that wait or while fprintd checks
+  enrollment, the canceled listener leaves the reader alone. Each lock
+  screen checks which displays it covers. An Agent Screen can share
+  Remote Desktop's state without covering its display.
 
 `olo remote-desktop status [--json]`, `disconnect` and `off` (the `olo`
 script, only on the computer Olo runs on) run `olo-remote-desktop
@@ -23431,7 +23472,32 @@ Screens' Export Video uses too).
   way the pointer went sets the size); 1280 × 720 and 1920 × 1080 (keys
   7 and 8) place a frame that many pixels big in the middle (as large as
   fits), which a press in it drags (kept on its screen) and Return or a
-  click in it takes. Presses on the bar are its buttons', never a drag.
+  click in it takes. The picker on another display can have the
+  keyboard. Return follows the latest frame, and a queued request
+  for an old frame cannot take or clear the next one. Measure a
+  drag from the initial press. Releasing a moved preset leaves it
+  in place. A free drag still takes the picture on release. Keep the
+  selection in the frozen image's pixels when the display scale
+  changes. If that display disappears, cancel without saving. Losing
+  another display leaves the frame and Return key working.
+  Include the last fractional point of a full-width or full-height
+  layer in its input area. Preserve the drawing origin and input holes.
+  At 1.75× a 3436-pixel screen rounds to 1963 points. A buffer drawn
+  at that size misses the last column. For a layer anchored to all
+  four edges without margins or reserved space, Smithay adds a point
+  on any axis that would fall short. Clip at the physical edge.
+  `LayerFrame::local` keeps the last press on the visible pixel.
+  A press on the next screen still belongs to that screen.
+
+  Presses on the bar belong to its buttons. For a free drag, snap
+  the two edges separately. The mask, dimensions and saved pixels
+  must agree. At 1.5× the final Wayland coordinate can round one
+  pixel short. Test the right and bottom edges in both directions.
+
+  Use `display_arrivals()` to pair a named display with its arrival
+  number before taking its picture. Pass that number as
+  `LayerShellOptions::output_arrival` when opening the layer. A late
+  picture then stays off a replacement display with the same name.
   Checked headless: a 16:9 drag saved 356 × 200 (1.78), a placed
   1280 × 720 moved and taken saved 1280 × 720; `review --all` finds
   nothing on the bar.
@@ -30224,9 +30290,10 @@ normalization) choose the chain; build a `Voice` off the real-time thread
 2. **Noise suppression**: DeepFilterNet3, one of two models
    (`Settings::model`, Preferences ▸ Sound ▸ Noise model): DeepFilterNet3
    itself, two frames of look-ahead (the voice 30 ms behind), or its
-   low-delay version DeepFilterNet3-LL, none (10 ms; both tarballs
-   built in from LFS, the second's pages read only when it's chosen;
-   `build.rs` stops a build that has only their LFS pointers).
+   low-delay version DeepFilterNet3-LL, none (10 ms). Both models
+   come from Git LFS. The second only loads when selected.
+   `crates/voice/build.rs` stops the build if either model is still
+   a pointer and names the file and the commands to recover it.
    Measured against each other (tests/least_delay.rs, chain.rs): as much
    room noise out between words, a voice in a noisy room 1-2 dB less
    clean with the low-delay one, and it keeps more of a quieter voice
@@ -30673,6 +30740,20 @@ one are always told apart:
   "mic" source hears: two tones played, switched halfway, recorded
   back). Measured: 292 µs a frame while playing (the whole window
   drawn each frame was 1.8 ms), 252 µs while recording, nothing idle.
+  Record reads the current microphone, label and boost every time.
+  A disconnected or moved stream ends that take. An accepted stream
+  gets one extra second to finish sending samples. A deliberate Stop
+  still keeps the part already recorded. If the samples are all zero,
+  the window names the microphone when known and skips the comparison.
+  Sound too brief for the speech meter still plays.
+
+  A failed row shows its error when selected. Only settings that
+  succeeded before Play can supply processed audio on that pass.
+  Changing microphones leaves the recording available for comparison
+  and disables Use This Setting until you return to the original
+  microphone or record again. The mark beside the active setting
+  follows the current boost. On save, Sound keeps the current echo
+  setting. The window shows what was written if one of the files fails.
 - **Running it**: olo-session starts it in a real session (`REAL_SHELL`)
   and restarts it if it exits; an upgrade installs the new `olo-voice`
   and sends SIGURG, on which it starts again as the new version (the
@@ -30733,7 +30814,14 @@ player that accepted Pause can resume within ten minutes. The worker
 checks the player's current state before each command. Taking a bud
 out again during Play leaves the other players paused and keeps
 their original deadlines. Conversation Awareness lowers the volume
-while the wearer speaks and restores it afterward. Unless the wearer
+while the wearer speaks. Restore only the level Olo changed, on the
+same connection and output. A manual adjustment takes precedence.
+One sender per microphone orders Stop and Start across a quick
+resume. A delayed callback from an old source cannot stop a new one.
+
+An automatic switch checks the Bluetooth address and the existing
+default on the same sound server connection before sending the change.
+An explicit choice of None survives a failed switch. Unless the wearer
 chooses the AirPods microphone, Olo keeps the computer's microphone
 as the input to preserve music quality. It keeps
 their broadcast keys in `~/.local/state/olo/airpods-keys.json` (0600).
@@ -31096,6 +31184,12 @@ phone that does each: `--tell set asleep`, `classic-gatt`, `deaf`,
   Without an ID, known addresses must match as a set. The service keeps
   contradictory evidence separate. It never guesses the owner's number
   or matches texts by notification title, contents or time.
+  A second listing can supply the conversation ID after the recipients
+  arrive. If addresses or IDs conflict, withdraw the inline reply and
+  cancel queued replies for that message. After a reconnect, only
+  confirmed groups can identify another message without reading its
+  recipient list. A new text addressed to the full number is
+  independent of the notification.
   A changed nonzero MAP database identifier retires the old handles.
   Old messages stay readable. Marking one read cannot mark a new
   message that reused its handle.
@@ -33786,8 +33880,10 @@ while an answer is pending. Stop, a change in the selected answer
 or input sent to the tab leaves the question for the person.
 Rex and Terminal can start counting when Yes and No are both
 visible, even if the program shows no footer. They wait while an
-answer number has no label. Count the whole answer, including
-text wrapped below the last choice, when checking for changes.
+answer number has no label, even if later answers have appeared.
+Count the whole answer, including text wrapped below the last choice.
+A selection moving to a third choice stops the timer. A redraw
+that temporarily hides the mark leaves the deadline alone.
 An unchanged redraw keeps the original deadline. If a complete
 list changes on the same request, the question
 stays paused even if its original answers return. The next distinct
@@ -46341,8 +46437,10 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   counted as each request ends and kept for a day in a plain file of its
   own (`state_dir()/pool-activity.json`). Activity keeps counts and
   direct-use notices. During normal operation its worker writes at
-  most once a minute. For a handover the worker finishes earlier
-  writes and saves the minutes through the last account snapshot.
+  most once a minute. Before a handover or a service stop, the worker
+  finishes earlier writes and saves changes through the last account
+  snapshot. If the Activity file cannot be written, Token Manager
+  logs a warning. The account save still has to succeed.
   The retiring copy sends later requests and direct-use notices
   through the handover pipe. A direct-use notice can reach Activity
   before the vault opens. It adds no tokens to the totals. If launch
@@ -46364,7 +46462,9 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   when deciding whether the warning's actions fit on one line.
   A short window can fit the heading but cut off the port number.
   Stack the buttons if the conflict message needs more than two
-  lines beside them.
+  lines beside them. If it still won't fit, use the short port
+  message where it fits. Keep the full explanation in the hover
+  tip and accessibility tree.
   Accounts uses short captions when needed. Each tip and button
   value still names the full action.
 
@@ -46617,7 +46717,23 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   request sent before a reset, coming after it, is stale and marks
   nothing (it once had a second credit claimed), and an account reset
   after a request tried it is tried again; a quota read that a reset
-  overtook is let go. What a reset gives back follows each provider's
+  overtook is let go.
+
+  A retry can confirm a reset that happened earlier. When the
+  provider says the grant was already used, match the saved request
+  and account and use the original time and scope. Keep newer
+  refusals. A pending grant can retain one affected meter in memory
+  while an older reply and the confirmation arrive in either order.
+  If a restart loses that evidence, keep the refusal. Never invent a
+  time for an older record that holds only the two IDs.
+
+  An incomplete Claude credit list or a paused grant with resets
+  remaining cannot establish that a request succeeded. Keep it
+  pending across restarts. A list fetched before the request cannot
+  settle it either. A retry that confirms earlier use must not debit
+  a named grant again if the balance already reflects the reset.
+
+  What a reset gives back follows each provider's
   rule (`Window::reset_worth`): Claude's, the use to come before the
   limit resets by itself that a refill lets through past what's left
   (so it's worth most once the limit is out, and next to nothing just
@@ -47764,7 +47880,11 @@ native kache frontend app that lets me monitor the status of kache, see
 stats/metrics/charts etc, configure/tweak settings, manage it like
 restart or whatever, and anything else useful to know or do"): our
 fork of [kache](https://github.com/kunobi-ninja/kache), `~/src/kache`
-branch `olo`. All of it read natively, never kache's CLI.
+branch `olo`. Olo reads the store directly. A file change during an
+active read schedules one follow-up read. Check the last line of
+`events.jsonl` by writing it in two parts. The final build should
+appear without another change or a manual Refresh. Both the project
+ranking and the daily totals from `--print` include incremental builds.
 
 **What it shows.** Three sections down the left (each row's value: the
 service on or off, the day's hit rate):
@@ -60695,9 +60815,23 @@ in it is a fixture, a demo or a painted stand-in):
   since "no answer" read as "no service" had Set Up offer to install one
   that ran. The look's last line is `PROBE_END=1`; without it, and for
   any command of Set Up's or Deprovision's that ends with no exit status
-  (`transport::ssh_exec_to_end`), the look or the step has failed. Token
-  Manager's release is the running one's: a hand-over cut off leaves its
-  link at a program that doesn't run yet, and the update is offered again.
+  (`transport::ssh_exec_to_end`), the look or the step has failed.
+
+  A host can stop reading an upload when its disk fills up. If an SSH
+  write fails, read the queued output and exit status within the original
+  deadline. Providers and Set Up can then show the disk error. If the
+  host sent no status, keep the write failure. Never retry an upload
+  to get its error message.
+
+  In Providers, allow two lines for an installation failure where
+  they fit. A short tile can keep the last line beside the controls.
+  Keep the full diagnostic in the accessibility tree and offer it
+  on hover when the panel shows only the end. The message has no
+  click action. Keep Try Again and the selected account in reach.
+
+  Use the running Token Manager's release. An interrupted handover can
+  leave its link pointing to a version that hasn't started yet. Offer
+  the update again in that case.
   The helper's step then removes the agents' account's older copies but
   the 2 newest (`HELPERS_KEPT`) and any that runs or that a link names (a
   hidden one too), and none where it can't list the links or what runs. In
