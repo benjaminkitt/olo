@@ -6,6 +6,102 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### Token Manager counts the minutes in view
+
+*07:38*
+
+The graph and legend count the same hour. Here the demo shows 17 Claude Code requests and five Codex requests, including one failure.
+
+![Token Manager counts the minutes in view](2026-12-31/073842-token-manager-counts-the-minutes-in-view.png)
+
+### A new task in the same list
+
+*07:38*
+
+To-Do still shows “Made today” for a task you just added. Undo and Redo keep the original date.
+
+![A new task in the same list](2026-12-31/073842-a-new-task-in-the-same-list.png)
+
+### An imported task with no creation date
+
+*07:38*
+
+Giving “Order paper” a leap day deadline leaves the creation date unknown. To-Do no longer says you made it today.
+
+![An imported task with no creation date](2026-12-31/073842-an-imported-task-with-no-creation-date.png)
+
+### An open-ended series in Calendar
+
+*07:38*
+
+The empty repeat field shows “Für immer” when Calendar is in German.
+
+![An open-ended series in Calendar](2026-12-31/073842-an-open-ended-series-in-calendar.png)
+
+### A repeat date warning in German
+
+*07:38*
+
+The last repeat is set for the day before the first event. Calendar now explains the problem in the language of the editor.
+
+![A repeat date warning in German](2026-12-31/073842-a-repeat-date-warning-in-german.png)
+
+### Correcting the end date in Calendar
+
+*07:38*
+
+Changing the end date to January 1 clears the warning immediately. The start time and the rest of the event stay in place.
+
+![Correcting the end date in Calendar](2026-12-31/073842-correcting-the-end-date-in-calendar.png)
+
+### An event that ends before it starts
+
+*07:38*
+
+Calendar points out the error when you try to save a December 31 event with a December 30 end date.
+
+![An event that ends before it starts](2026-12-31/073841-an-event-that-ends-before-it-starts.png)
+
+### A file last changed in 1969
+
+*07:38*
+
+Tracker’s Get Info window shows the last minute of December 31, 1969. The file’s modification time is one nanosecond before 1970.
+
+![A file last changed in 1969](2026-12-31/073841-a-file-last-changed-in-1969.png)
+
+### Selecting a station name in dark mode
+
+*07:38*
+
+Dragging back across the line leaves all three characters of 東京駅 selected. The highlight starts at the left edge of 東.
+
+![Selecting a station name in dark mode](2026-12-31/073841-selecting-a-station-name-in-dark-mode.png)
+
+### A custom Terminal tab under Night Light
+
+*07:38*
+
+Terminal checks the title and Close mark against the tab color after the display warms. The check keeps this blue tab readable with Night Light at 3,600 K.
+
+![A custom Terminal tab under Night Light](2026-12-31/073841-a-custom-terminal-tab-under-night-light.png)
+
+### Terminal highlights every character it copies
+
+*07:38*
+
+The same drag now covers both cells of 東. The clipboard still contains the entire selection.
+
+![Terminal highlights every character it copies](2026-12-31/073841-terminal-highlights-every-character-it-copies.png)
+
+### Before the Terminal selection fix
+
+*07:38*
+
+A drag ended on the second half of 東. Copy included it, but the highlight started at 京.
+
+![Before the Terminal selection fix](2026-12-31/073841-before-the-terminal-selection-fix.png)
+
 ### One reminder after saving Kache settings
 
 *06:44*
