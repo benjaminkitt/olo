@@ -5,13 +5,13 @@ use std::collections::HashMap;
 use std::io::BufReader;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use olo_armada_proto::keys::{KeysAnswer, KeysAsk, KeysReady, MAX_AGENT_MESSAGE, MAX_KEYS_LINE};
 
-use crate::endpoints::read_line_bounded;
+use crate::endpoints::{read_line_bounded, write_all_by_deadline};
 
 /// The most requests one channel has waiting on its desktop at once.
 const MAX_PENDING: usize = 8;
@@ -20,11 +20,11 @@ const MAX_PENDING: usize = 8;
 pub struct KeysChannel {
     pub writer: String,
     pub generation: u64,
-    /// Its writes, one line at a time, each within a deadline (a desktop that stops
-    /// reading fills the socket: a write held there held the lock with it).
-    out: Mutex<UnixStream>,
-    /// A copy of the socket for ending it, which takes no lock: a write held in `out`
-    /// is cut, not waited on.
+    /// One line at a time. The writer takes the socket, leaving the lock
+    /// free for other callers to wait only until their own deadlines.
+    out: Mutex<Option<UnixStream>>,
+    writable: Condvar,
+    /// A second handle lets close interrupt an in-flight write.
     cut: UnixStream,
     pending: Mutex<HashMap<u64, mpsc::SyncSender<Option<Vec<u8>>>>>,
     next: AtomicU64,
@@ -58,46 +58,44 @@ impl KeysChannel {
         answer
     }
 
-    /// `line` written whole by `deadline`, or the channel is no good (a line cut short
-    /// leaves the desktop out of step): it is closed.
     fn send(&self, line: &[u8], deadline: Instant) -> bool {
-        // (Another's line being written ends by its own deadline, or as the channel is cut.)
-        let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = self.out.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut slot, _) =
+            self.writable.wait_timeout_while(slot, deadline.saturating_duration_since(Instant::now()), |out| out.is_none() && !self.closed.load(Ordering::SeqCst)).unwrap_or_else(|e| e.into_inner());
+        if Instant::now() >= deadline {
+            return false;
+        }
+        let Some(out) = slot.take() else { return false };
+        drop(slot);
+        self.write_line(out, line, deadline)
+    }
+
+    /// An expired waiter wrote nothing. A failed write can leave part of
+    /// a line in the stream, so close it before another writer can start.
+    fn write_line(&self, mut out: UnixStream, line: &[u8], deadline: Instant) -> bool {
+        if write_all_by_deadline(&mut out, line, deadline).is_err() {
+            self.close();
+            return false;
+        }
+        let mut slot = self.out.lock().unwrap_or_else(|e| e.into_inner());
         if self.closed.load(Ordering::SeqCst) {
             return false;
         }
-        let whole = write_by(&mut out, line, deadline);
-        drop(out);
-        if !whole {
-            self.close();
-        }
-        whole
+        *slot = Some(out);
+        self.writable.notify_all();
+        true
     }
 
     fn close(&self) {
+        let mut slot = self.out.lock().unwrap_or_else(|e| e.into_inner());
         self.closed.store(true, Ordering::SeqCst);
+        *slot = None;
+        self.writable.notify_all();
+        drop(slot);
         // (Whoever waits is answered at once: nothing.)
         self.pending.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let _ = self.cut.shutdown(std::net::Shutdown::Both);
     }
-}
-
-/// `line` written whole to `out` by `deadline`.
-pub(crate) fn write_by(out: &mut UnixStream, line: &[u8], deadline: Instant) -> bool {
-    let mut at = 0;
-    while at < line.len() {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() || out.set_write_timeout(Some(left)).is_err() {
-            break;
-        }
-        match std::io::Write::write(out, &line[at..]) {
-            Ok(0) => break,
-            Ok(n) => at += n,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => break,
-        }
-    }
-    at == line.len()
 }
 
 #[derive(Default)]
@@ -116,11 +114,12 @@ impl KeysRegistry {
     /// one of the same writer, and on closing removes itself alone (a newer one stays).
     pub fn serve(&self, writer: &str, out: UnixStream, mut reader: BufReader<UnixStream>) {
         let generation = self.generations.fetch_add(1, Ordering::SeqCst) + 1;
-        let (Ok(write_half), Ok(cut)) = (out.try_clone(), out.try_clone()) else { return };
+        let Ok(cut) = out.try_clone() else { return };
         let chan = Arc::new(KeysChannel {
             writer: writer.to_owned(),
             generation,
-            out: Mutex::new(write_half),
+            out: Mutex::new(None),
+            writable: Condvar::new(),
             cut,
             pending: Mutex::new(HashMap::new()),
             next: AtomicU64::new(1),
@@ -130,16 +129,12 @@ impl KeysRegistry {
         // (In the registry before the desktop is told it is ready, and its writes held till
         // it is: told first, a desktop's first list went to no channel, or to the one this
         // replaces; registered first with its writes free, an ask went out ahead of ready.)
-        let mut out_held = chan.out.lock().unwrap_or_else(|e| e.into_inner());
         // (The one it replaces is closed after the registry's lock is let go.)
         let old = self.channels.lock().unwrap_or_else(|e| e.into_inner()).insert(writer.to_owned(), chan.clone());
         if let Some(old) = old {
             old.close();
         }
-        let told = write_by(&mut out_held, &[ready.as_slice(), b"\n"].concat(), Instant::now() + Duration::from_secs(10));
-        drop(out_held);
-        if !told {
-            chan.close();
+        if !chan.write_line(out, &[ready.as_slice(), b"\n"].concat(), Instant::now() + Duration::from_secs(10)) {
             let mut channels = self.channels.lock().unwrap_or_else(|e| e.into_inner());
             if channels.get(writer).is_some_and(|c| c.generation == generation) {
                 channels.remove(writer);
@@ -177,6 +172,42 @@ pub const SIGN_WAIT: Duration = Duration::from_secs(60);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, Write};
+
+    /// A list with a short deadline can leave the queue without disturbing
+    /// another terminal's long write or losing its reply.
+    #[test]
+    fn a_short_request_expires_while_another_line_is_still_being_written() {
+        let registry = Arc::new(KeysRegistry::default());
+        let (daemon, desktop) = UnixStream::pair().unwrap();
+        socket2::SockRef::from(&daemon).set_send_buffer_size(8192).unwrap();
+        desktop.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        desktop.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+        let reader = BufReader::new(daemon.try_clone().unwrap());
+        let serving = registry.clone();
+        let served = std::thread::spawn(move || serving.serve("app", daemon, reader));
+        let mut desktop = BufReader::new(desktop);
+        read_line_bounded(&mut desktop, 1024).unwrap();
+        let channel = registry.channel("app").unwrap();
+        let writer = channel.clone();
+        let long = std::thread::spawn(move || writer.ask("long", 1, &vec![7; MAX_AGENT_MESSAGE], Instant::now() + Duration::from_secs(15)));
+        // Only part of the line fits. Leave it there until the short ask returns.
+        assert!(!desktop.fill_buf().unwrap().is_empty());
+        let (done, finished) = mpsc::channel();
+        let short = std::thread::spawn(move || {
+            let answer = channel.ask("short", 2, &[11], Instant::now() + Duration::from_millis(100));
+            let _ = done.send(answer);
+        });
+        assert_eq!(finished.recv_timeout(Duration::from_secs(3)), Ok(None));
+        short.join().unwrap();
+        let ask: KeysAsk = serde_json::from_slice(&read_line_bounded(&mut desktop, MAX_KEYS_LINE).unwrap()).unwrap();
+        assert_eq!(ask.terminal, "long#1");
+        let answer = KeysAnswer { id: ask.id, answer: Some(B64.encode([42])) };
+        writeln!(desktop.get_mut(), "{}", serde_json::to_string(&answer).unwrap()).unwrap();
+        assert_eq!(long.join().unwrap(), Some(vec![42]));
+        registry.close_all();
+        served.join().unwrap();
+    }
 
     /// A desktop that stops reading its channel holds no terminal's ssh past its deadline,
     /// and no reload: a write held in a full socket kept the channel's lock, which closing
@@ -208,20 +239,19 @@ mod tests {
         // (And closed, as a reload closes every channel, while a write to it is held: its
         // asker is let go at once, and the reload isn't held till the ask's deadline.)
         let (daemon_end, desktop) = UnixStream::pair().unwrap();
+        socket2::SockRef::from(&daemon_end).set_send_buffer_size(8192).unwrap();
+        desktop.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut desktop = BufReader::new(desktop);
         let reader = BufReader::new(daemon_end.try_clone().unwrap());
         let serving = registry.clone();
         std::thread::spawn(move || serving.serve("app-2", daemon_end, reader));
-        read_line_bounded(&mut BufReader::new(desktop.try_clone().unwrap()), 1024).unwrap();
+        read_line_bounded(&mut desktop, 1024).unwrap();
         let chan = registry.channel("app-2").unwrap();
         let asking = {
             let chan = chan.clone();
             std::thread::spawn(move || chan.ask("term-1", 9, &big, Instant::now() + Duration::from_secs(30)))
         };
-        let by = Instant::now() + Duration::from_secs(5);
-        while chan.out.try_lock().is_ok() && Instant::now() < by {
-            std::thread::yield_now();
-        }
-        assert!(chan.out.try_lock().is_err(), "no write was held when the channel was closed");
+        assert!(!desktop.fill_buf().unwrap().is_empty(), "no write was in flight when the channel was closed");
         let closing = Instant::now();
         registry.close_all();
         assert_eq!(asking.join().unwrap(), None);

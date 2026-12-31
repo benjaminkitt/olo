@@ -406,14 +406,61 @@ fn installed_path(exe: PathBuf) -> PathBuf {
     }
 }
 
+/// Only a socket left by this account can be retired on a fresh start.
+fn operator_socket(path: &Path) -> Result<Option<(u64, u64)>, String> {
+    use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_socket() && m.uid() == uid => Ok(Some((m.dev(), m.ino()))),
+        Ok(_) => Err(format!("{} is already in use. Choose a different path for --sock.", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot check the socket {}: {e}", path.display())),
+    }
+}
+
+/// Linux derives the socket file's permissions from the unbound
+/// socket. Set them before publishing its name, without changing the
+/// file mask of the daemon's other threads. Handover checks this path.
+fn bind_operator_socket(path: &Path) -> std::io::Result<UnixListener> {
+    use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
+    use std::io::{Error, ErrorKind};
+    use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
+
+    let address = SocketAddrUnix::new(path)?;
+    let fd = net::socket_with(AddressFamily::UNIX, SocketType::STREAM, SocketFlags::CLOEXEC, None)?;
+    let file = std::fs::File::from(fd);
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    let socket = OwnedFd::from(file);
+    net::bind(&socket, &address)?;
+    let file = std::fs::symlink_metadata(path)?;
+    if !file.file_type().is_socket() || file.mode() & 0o777 != 0o600 {
+        return Err(Error::new(ErrorKind::PermissionDenied, "could not make the daemon socket private"));
+    }
+    net::listen(&socket, libc::SOMAXCONN)?;
+    Ok(UnixListener::from(socket))
+}
+
 /// Run the persistent `olo-armadad` Unix socket server with `SIGURG` hot-upgrade handoff.
 pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
+
     // (Its home holds its state and the account's temporary folder: a daemon without one
     // stops, saying so, rather than keep either where another account reaches.)
     let home = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()).ok_or_else(|| "HOME isn’t set (or isn’t a path from /): olo-armadad keeps its state and the account’s temporary folder (~/tmp) in the account’s home, so it needs HOME".to_owned())?;
     let user = std::env::var("USER").unwrap_or_else(|_| olo_armada_proto::DEFAULT_HOST_USER.into());
     // (Said with the folder's name: "io error: Permission denied" in a journal names nothing to mend.)
-    std::fs::create_dir_all(&state_dir).map_err(|e| format!("cannot create its state folder {}: {e}", state_dir.display()))?;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&state_dir).map_err(|e| format!("cannot create its state folder {}: {e}", state_dir.display()))?;
+    // An alias may lead to the same state folder. Check its owner before
+    // opening the lock or taking anything from an earlier build.
+    let state = std::fs::metadata(&state_dir).map_err(|e| format!("cannot inspect its state folder {}: {e}", state_dir.display()))?;
+    // SAFETY: geteuid has no preconditions.
+    if state.uid() != unsafe { libc::geteuid() } {
+        return Err(format!("the state folder {} belongs to another account", state_dir.display()));
+    }
+    if state.mode() & 0o200 == 0 {
+        return Err(format!("the state folder {} is read-only", state_dir.display()));
+    }
     // (No other process of the account's, an agent's among them, reads this process's memory
     // or its descriptors (`ptrace`, `/proc/PID/mem` and `fd`): the vault's secrets are in it.)
     // SAFETY: a plain prctl of this process.
@@ -457,12 +504,15 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
     // folders and what a build handed it least of all. A build updating in place finds no
     // listener but the one it was handed: one of a build that kept its own closed as it
     // executed.)
+    let mut stale_socket = None;
     if handed.is_none() {
+        let existing = operator_socket(&sock_path)?;
         // A full listener still belongs to another process. Only a missing
         // socket or one with no listener is available for a fresh start.
         match crate::stdio_bridge::connect_unix_by_deadline(&sock_path, Instant::now() + Duration::from_secs(1)) {
             Ok(_) => return Err(format!("olo-armadad is already listening at {}", sock_path.display())),
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => stale_socket = existing,
             Err(e) => return Err(format!("cannot check the socket {}: {e}", sock_path.display())),
         }
     }
@@ -480,8 +530,8 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
         tracing::warn!(folder = %temp.root().display(), "the account's temporary folder isn't used: {why}");
     }
     let handoff_path = state_dir.join("handoff.json");
-    let (terminals, terminals_file, handed_over) = crate::handoff::take_terminals(&handoff_path);
-    let taken = crate::handoff::take(&state_dir, terminals, terminals_file, token);
+    let transfer = crate::handoff::take_terminals(&handoff_path, token.is_none());
+    let taken = crate::handoff::take(&state_dir, transfer, token);
     // (The account's own daemon asks the account's Token Manager; one with its state elsewhere
     // (a test's, a lint's, a live run's) asks none, unless one is named for it: its agents
     // and requests never reached the account's pool through it.)
@@ -490,7 +540,7 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
     // (Its state folder as it was given, not from `/`: skill rows, Codex's links and Claude's
     // bundles hold paths in it, compared as words. What an agent is given is made whole where
     // it is made: `Endpoints::new`, `ArmadaEngine::rules_folder`.)
-    let engine = ArmadaEngine::open(state_dir.clone(), sock_path.clone(), home.clone(), user, handed_root.as_deref().filter(|_| taken.ours), temp, pool)
+    let engine = ArmadaEngine::open(state_dir.clone(), sock_path.clone(), home.clone(), user, handed_root.as_deref().filter(|_| taken.arrival == crate::handoff::Arrival::Compatible), temp, pool)
         .map_err(|e| format!("cannot open its state in {}: {e}", state_dir.display()))?;
     // (Every run starts under this program as its init, which ends all of it with it and is
     // how the daemon knows whose a process is: a daemon that can't name its own program
@@ -558,7 +608,7 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
     }
     // (What a build from before started: ended, once; and whenever one handed over, put
     // back for a while, its jobs as well as its terminals.)
-    crate::handoff::sweep_legacy(&engine, handed_over, !taken.ours && handed_over);
+    crate::handoff::sweep_legacy(&engine, taken.arrival);
     // (The account's own daemon's to do: its own state folder, the default. A daemon on a
     // state of its own, a test's or the live suite's, leaves the account's `~/.ssh` as it
     // is: the live suite's read-only HOME found one trying, 2026-12-08.)
@@ -584,16 +634,14 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
         }
         None => {
             if let Some(parent) = sock_path.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-                let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+                // A custom socket may share a folder with other programs.
+                std::fs::DirBuilder::new().recursive(true).mode(0o700).create(parent).map_err(|e| e.to_string())?;
             }
-            if sock_path.exists() {
-                // (Nothing listens on it: asked above.)
-                let _ = std::fs::remove_file(&sock_path);
+            // Leave anything that arrived while loading the state in place.
+            if stale_socket.is_some() && operator_socket(&sock_path)? == stale_socket {
+                std::fs::remove_file(&sock_path).map_err(|e| format!("cannot remove the old socket {}: {e}", sock_path.display()))?;
             }
-            let listener = UnixListener::bind(&sock_path).map_err(|e| format!("bind {}: {e}", sock_path.display()))?;
-            let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600));
-            listener
+            bind_operator_socket(&sock_path).map_err(|e| format!("bind {}: {e}", sock_path.display()))?
         }
     };
     // (Which file the path is now: this listener's, bound or taken just now.)
@@ -729,8 +777,21 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
                 // buffer filled, its end never told.)
                 let state_fd = next.as_ref().filter(|n| n.takes_state_lock()).map(|_| owner.as_raw_fd());
                 let takes_jobs = next.as_ref().is_some_and(|n| n.takes_job_terminals);
-                let (mut entries, job_entries) = engine.ptys.prepare_handoffs_with_jobs(&state_dir, takes_jobs);
-                let kept = if next.as_ref().is_some_and(|n| n.takes_failed_terminals()) { engine.ptys.prepare_failed_terminals(&mut entries) } else { Vec::new() };
+                let terminals = engine.ptys.handoff_sessions(takes_jobs);
+                let waking = Arc::downgrade(&engine);
+                let Some((mut entries, job_entries)) = terminals.prepare_or_retry(&state_dir, move || {
+                    if let Some(engine) = waking.upgrade() {
+                        RELOAD_REQUESTED.store(true, Ordering::SeqCst);
+                        engine.ptys.wake_forker();
+                    }
+                }) else {
+                    if handing {
+                        people.go_on();
+                    }
+                    tracing::info!("Deferring the update until the terminals finish writing accepted input.");
+                    continue;
+                };
+                let kept = if next.as_ref().is_some_and(|n| n.takes_failed_terminals()) { terminals.prepare_failed_terminals(&mut entries) } else { Vec::new() };
                 let jobs_path = state_dir.join(crate::handoff::JOBS_FILE);
                 let job_entries = if takes_jobs {
                     job_entries
@@ -760,7 +821,11 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
                     Ok((token, runs))
                 });
                 let mut host_sync_paused = false;
-                if let Ok((token, runs)) = token {
+                if ends.runs_changed() {
+                    // Drop the account hold before undo. A discarded plan
+                    // must leave the desktop channels and host sync alone.
+                    drop(token);
+                } else if let Ok((token, runs)) = token {
                     // (Stop any background host-piece catch-up cleanly before exec.)
                     engine.stop_host_sync();
                     host_sync_paused = true;
@@ -806,9 +871,12 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
                         olo_armada_pty::set_cloexec(screen.as_raw_fd(), false);
                     }
                     // (From the very file that said it takes what is handed to it.)
-                    let exec = || match &next {
-                        Some(next) => next.exec(required || handing || state_fd.is_some() || !job_entries.is_empty() || !kept.is_empty(), &env),
-                        None => crate::handoff::exec_by_path(&exe, &env),
+                    let exec = || {
+                        ends.exec_if_current(|| match &next {
+                            Some(next) => next.exec(required || handing || state_fd.is_some() || !job_entries.is_empty() || !kept.is_empty(), &env),
+                            None => crate::handoff::exec_by_path(&exe, &env),
+                        })
+                        .unwrap_or_else(|| std::io::Error::other("a run changed during the update"))
                     };
                     let err = match runs {
                         Some(guard) => guard.exec(exec),
@@ -820,7 +888,9 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
                     if let Some(fd) = state_fd {
                         olo_armada_pty::set_cloexec(fd, true);
                     }
-                    tracing::error!("could not re-execute {} for the upgrade: {err}; carrying on as the build that was running", exe.display());
+                    if !ends.runs_changed() {
+                        tracing::error!("could not re-execute {} for the upgrade: {err}; carrying on as the build that was running", exe.display());
+                    }
                 } else if let Err(why) = token {
                     tracing::warn!(%why, "The daemon could not prepare the update. Keeping the running daemon.");
                 }
@@ -829,8 +899,11 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
                 drop(kept);
                 let _ = std::fs::remove_file(&handoff_path);
                 crate::handoff::undo(&state_dir, &engine);
-                engine.ptys.resume_after_handoff(&entries);
-                engine.ptys.resume_jobs_after_handoff(&job_entries);
+                terminals.resume(&entries, &job_entries);
+                if ends.runs_changed() {
+                    ends.retry_when_ready(|| RELOAD_REQUESTED.store(true, Ordering::SeqCst));
+                    tracing::info!("A run changed during the update. Preparing a new handoff once it finishes.");
+                }
                 if handing {
                     people.go_on();
                 }

@@ -2565,13 +2565,17 @@ impl ArmadaApp {
                     self.tell_advanced(&agent.tree_id, &agent.handle, crate::advanced::AdvancedMsg::Conversation(crate::advanced::ConversationMsg::Show));
                 }
             }
-            ActivityTarget::HostUpdate => {
-                if let Some(action) = self.host_update_banner().and_then(|b| b.action) {
-                    self.message(Msg::RunUpdateAction(action), cx);
-                } else {
-                    self.message(Msg::SelectTab(MainTab::Screens.index()), cx);
+            ActivityTarget::HostUpdate => match self.host_update_banner().and_then(|b| b.action) {
+                // (Opening what happened doesn't replace Token Manager: Providers has the same Update.)
+                Some(crate::update_bar::UpdateAction::UpdateTokenManager { .. }) => self.message(Msg::SelectTab(MainTab::TokenPool.index()), cx),
+                Some(crate::update_bar::UpdateAction::RetryHostSync)
+                    if self.status.as_ref().and_then(|s| s.host_pieces.as_ref()).is_some_and(|p| matches!(p.helper.sync, olo_armada_proto::PieceSyncState::NeedsHelper)) =>
+                {
+                    self.message(Msg::SelectTab(MainTab::Screens.index()), cx)
                 }
-            }
+                Some(action) => self.message(Msg::RunUpdateAction(action), cx),
+                None => self.message(Msg::SelectTab(MainTab::Screens.index()), cx),
+            },
             ActivityTarget::Unknown => {}
         }
         cx.invalidate();

@@ -19602,6 +19602,9 @@ Het scherm is leeg.
 Screen name is too long (at most {} bytes).
 De schermnaam is te lang (maximaal {} bytes).
 
+Screen status is unavailable. Select the screen again to retry.
+Schermstatus niet beschikbaar. Selecteer het scherm opnieuw om het nog eens te proberen.
+
 Screens
 Schermen
 
@@ -39663,6 +39666,15 @@ Verbinding verbroken
 Cut off: start it again
 Afgesneden: start opnieuw
 
+This agent is no longer available. Copy your edits before closing.
+Deze agent is niet meer beschikbaar. Kopieer uw wijzigingen voordat u het venster sluit.
+
+Can’t start agents
+Kan geen agenten starten
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada kan de sockets die nodig zijn om agenten te starten niet aanmaken. Voer ‘oa status’ uit op de host om te zien welke mappen u moet controleren.
+
 {} cut off at logout
 {} weg bij afmelden
 
@@ -41286,8 +41298,14 @@ Tot
 Only index.db changes. The store keeps copy-on-write.
 Alleen index.db verandert. De opslag blijft copy-on-write gebruiken.
 
-This briefly restarts kache.
-Hierdoor start kache kort opnieuw.
+Olo restarts kache if it’s running.
+Als kache actief is, start Olo het opnieuw.
+
+Copy-on-write is off for index.db.
+Copy-on-write staat uit voor index.db.
+
+Copy-on-write is on for index.db.
+Copy-on-write staat aan voor index.db.
 
 Saved settings take effect when kache restarts.
 Opgeslagen instellingen gelden zodra kache opnieuw start.
@@ -48750,6 +48768,12 @@ Er is nog één Chrome-venster open. Druk op A of klik op het voorbeeld om ‘{}
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Er zijn {} Chrome-vensters open. Klik op een voorbeeld of druk op de bijbehorende letter om ‘{}’ te openen.
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+De link kan niet in dat venster worden geopend. Kies een venster om het opnieuw te proberen of klik op Nieuw venster.
+
+If you pick an Incognito window, the link opens in a regular one.
+Als u een incognitovenster kiest, wordt de link in een gewoon venster geopend.
+
 Members
 Leden
 
@@ -55510,3 +55534,117 @@ Eerste rij
 
 Last row
 Laatste rij
+
+Olo couldn’t confirm whether {} received your typing.
+Olo kon niet bevestigen of {} heeft ontvangen wat je hebt getypt.
+
+Token Manager changed on the host. Check its status before trying again.
+Token Manager op de host is gewijzigd. Controleer de status voordat je het opnieuw probeert.
+
+Token Manager on this host is newer. Update Olo on this computer.
+Token Manager op deze host is nieuwer. Werk Olo op deze computer bij.
+
+This version of Olo can’t manage Token Manager on this host.
+Deze versie van Olo kan Token Manager op deze host niet beheren.
+
+Renaming on this drive could replace another file.
+Een naamswijziging op dit station kan een ander bestand overschrijven.
+
+Writing {}
+Schrijven naar {}
+
+Couldn’t remove the file. {}
+Het bestand kon niet worden verwijderd. {}
+
+Kache’s settings in {} changed. Check them again.
+De instellingen van Kache in {} zijn gewijzigd. Controleer ze opnieuw.
+
+Couldn’t restart {}. {}
+{} kon niet opnieuw worden gestart. {}
+
+Couldn’t start {}. {}
+{} kon niet worden gestart. {}
+
+{} failed to start. Run “{}” to see why.
+{} kon niet worden gestart. Voer ‘{}’ uit om te zien waarom.
+
+RPM Fusion’s repository couldn’t be reached: no network.
+De pakketbron van RPM Fusion is zonder netwerkverbinding niet bereikbaar.
+
+Markdown document
+Markdown-document
+
+OpenDocument presentation
+OpenDocument-presentatie
+
+{} source
+{}-broncode
+
+{} (start shown)
+{} (alleen het begin)
+
+PowerPoint presentation
+PowerPoint-presentatie
+
+OpenDocument spreadsheet
+OpenDocument-spreadsheet
+
+Excel spreadsheet
+Excel-spreadsheet
+
+{n} slides
+one: {n} dia
+other: {n} dia’s
+
+{n} sheets
+one: {n} werkblad
+other: {n} werkbladen
+
+{n} glyphs
+one: {n} glief
+other: {n} gliefen
+
+{} audio
+{}-audio
+
+MPEG-4 file
+MPEG-4-bestand
+
+Matroska file
+Matroska-bestand
+
+{} video, {} × {}
+{}-video, {} × {}
+
+Archive (no preview for this format)
+Archief (geen voorvertoning voor dit type)
+
+{}, protected by a password
+{}, beveiligd met een wachtwoord
+
+{} unpacked
+{} uitgepakt
+
+{} archive
+{}-archief
+
+Disc image
+Schijfkopie
+
+Compressed file
+Gecomprimeerd bestand
+
+mastered to {} cd/m²
+gemasterd op {} cd/m²
+
+Album cover
+Albumhoes
+
+This archive can’t be read ({}).
+Dit archief kan niet worden gelezen ({}).
+
+Tab completes a name. ↑↓ choose one.
+Tab vult de naam aan. Kies met ↑↓.
+
+Enter a host name after “rex://”.
+Voer na ‘rex://’ een hostnaam in.

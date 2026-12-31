@@ -1669,11 +1669,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                     }
                 }
                 let window = self.raise_with_alert(&window).unwrap_or(window);
-                if !self.has_keyboard(&window) {
+                let previous = keyboard.current_focus();
+                if previous.as_ref().is_none_or(|target| !target.is_of(&window)) {
                     self.chose_window_or_workspace();
                 }
                 self.keep_children_above();
                 keyboard.set_focus(self, Some(window.into()), serial);
+                if let Some(crate::focus::KeyboardFocusTarget::LayerSurface(layer)) = previous {
+                    self.clicked_desktop_alert(&layer);
+                }
                 return;
             }
 

@@ -558,7 +558,7 @@ mod tests {
             ("/home/zoe/src/website", "~/src/website"),
             ("/home/zoe", "~"),
             ("/home/zoe2/src/website", "/home/zoe2/src/website"),
-            // The space is part of the folder name in both the field and the launch request.
+            // The trailing space belongs to the folder name.
             ("/home/zoe/src/trip ", "~/src/trip "),
         ] {
             let project = TreeSummary { root_cwd: path.into(), ..project("website", "Website", 0) };
@@ -566,7 +566,7 @@ mod tests {
             let until = Instant::now() + LAUNCH_HANG_GUARD;
             let at = loop {
                 let nodes = olo_kit::lint::nodes(&window);
-                let folder = nodes.iter().find(|n| n.role == "TextInput" && n.name.as_deref() == Some("Working Directory"));
+                let folder = nodes.iter().find(|n| n.role == "TextInput" && n.name.as_deref() == Some(olo_kit::words::tr("Working Directory")));
                 let launch = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr("Launch Lead Agent")) && n.enabled);
                 if let (Some(folder), Some(launch)) = (folder, launch) {
                     assert_eq!(folder.value.as_deref(), Some(shown));

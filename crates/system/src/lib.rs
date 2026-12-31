@@ -48,6 +48,7 @@ pub mod gpus;
 pub mod hid_monitor;
 pub mod host_keyboard;
 pub mod hosts;
+pub mod kache;
 pub mod kernel_tuning;
 pub mod keyring_prompt;
 pub mod light;

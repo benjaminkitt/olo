@@ -1225,6 +1225,21 @@ impl GhosttyTerminal {
         visible.then_some((x, y))
     }
 
+    /// Read the last physical rows of the active screen, joining only
+    /// continuations recorded by the terminal. Keep hard line breaks
+    /// and exclude scrollback even when the viewport is in history.
+    pub fn active_bottom_lines(&self, rows: u16) -> Result<String, VtError> {
+        let _access = self.lock();
+        let (cols, height) = self.size_locked();
+        if rows == 0 || height == 0 {
+            return Ok(String::new());
+        }
+        let start = (0, u32::from(height.saturating_sub(rows)));
+        let end = (cols.checked_sub(1).ok_or(VtError::InvalidValue)?, u32::from(height - 1));
+        let selection = self.selection_locked(ffi::GHOSTTY_POINT_TAG_ACTIVE, start, end, false)?;
+        self.format_inner(FormatKind::Plain, true, true, Some(&selection))
+    }
+
     /// The active screen's last rows as text, a line each, from the
     /// fewest `least` rows back as far as `enough` asks, and never past
     /// the screen's top: for what an agent shows at its foot, where a

@@ -15,6 +15,7 @@ use std::{
 
 use crate::{Bitmap, video::Codec};
 use lofty::prelude::*;
+use olo_kit_base::{numbers, tr};
 use openh264::formats::YUVSource;
 
 use super::load::{Body, Image, Update, color_image, open_held_regular_file};
@@ -52,7 +53,7 @@ pub fn audio(path: &Path) -> Result<Update, String> {
     }
     let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let source = Some(crate::input::Input::held(path, entry, &metadata));
-    let mut m = Media { picture: None, title: name, subtitle: String::new(), rows: Vec::new(), duration: None, playable: true, video: false, note: "Audio".into(), chapters: Vec::new(), source };
+    let mut m = Media { picture: None, title: name, subtitle: String::new(), rows: Vec::new(), duration: None, playable: true, video: false, note: tr!("Audio").into(), chapters: Vec::new(), source };
     if let Ok(f) = probe.read() {
         let p = f.properties();
         let d = p.duration().as_secs_f64();
@@ -89,20 +90,25 @@ pub fn audio(path: &Path) -> Result<Update, String> {
             lofty::file::FileType::Opus => "Opus",
             lofty::file::FileType::Vorbis => "Ogg Vorbis",
             lofty::file::FileType::Wav => "WAV",
-            lofty::file::FileType::Mp4 => "MPEG-4 audio",
+            lofty::file::FileType::Mp4 => "MPEG-4",
             lofty::file::FileType::Aiff => "AIFF",
             lofty::file::FileType::Aac => "AAC",
             _ => "Audio",
         };
-        let mut fmt = codec.to_string();
+        if codec != "Audio" {
+            m.note = tr!("{} audio", codec);
+        }
+        let mut fmt = match codec {
+            "Audio" | "MPEG-4" => m.note.clone(),
+            _ => codec.to_owned(),
+        };
         if let Some(k) = p.audio_bitrate().filter(|&k| k > 0) {
-            fmt += &format!(", {k} kbps");
+            fmt += &format!(", {} kbps", numbers::integer(k));
         }
         if let Some(hz) = p.sample_rate() {
-            fmt += &format!(", {:.1} kHz", hz as f64 / 1000.0);
+            fmt += &format!(", {} kHz", numbers::fixed(f64::from(hz) / 1000.0, 1));
         }
         m.rows.push(("Format".into(), fmt));
-        m.note = format!("{codec} audio");
     }
     Ok(Update::Body(Body::Media(m)))
 }
@@ -133,7 +139,7 @@ fn video_from(path: &Path, cancel: &Arc<AtomicBool>, (file, metadata, entry): (F
     }
     let matroska = matches!(input.ext.as_str(), "mkv" | "webm");
     let source = Some(input);
-    let mut m = Media { picture: None, title: name, subtitle: String::new(), rows: Vec::new(), duration: None, playable: false, video: true, note: "Video".into(), chapters: Vec::new(), source };
+    let mut m = Media { picture: None, title: name, subtitle: String::new(), rows: Vec::new(), duration: None, playable: false, video: true, note: tr!("Video").into(), chapters: Vec::new(), source };
     let res = if matroska { mkv(file, &mut m, cancel) } else { mp4(file, metadata.len(), &mut m, cancel) };
     if let Err(e) = res {
         tracing::debug!("video {}: {e}", path.display());
@@ -155,7 +161,7 @@ fn mp4(file: File, size: u64, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result
     let audio = r.tracks().values().any(|t| t.media_type().ok() == Some(mp4::MediaType::AAC));
     m.duration = movie_seconds(&r);
     let Some(video) = mp4_video(&r, || header)? else {
-        m.note = "MPEG-4 file".into();
+        m.note = tr!("MPEG-4 file").into();
         return Ok(());
     };
     let (id, codec, w, h) = (video.id, video.codec, video.width, video.height);
@@ -171,16 +177,18 @@ fn mp4(file: File, size: u64, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result
     m.rows.push(("Size".into(), format!("{w} × {h}")));
     let mut fmt = name.to_string();
     if fps > 0.0 {
-        fmt += format!(", {fps:.3}").trim_end_matches('0').trim_end_matches('.');
-        fmt += " fps";
+        let rate = numbers::fixed(fps, 3);
+        fmt.push_str(", ");
+        fmt.push_str(&tr!("{} fps", rate.trim_end_matches('0').trim_end_matches(numbers::decimal_mark())));
     }
     if audio {
-        fmt += "; AAC audio";
+        fmt.push_str("; ");
+        fmt.push_str(&tr!("{} audio", "AAC"));
     }
     let display_colour = video.hevc.as_ref().map_or(video.colour, |config| olo_images::hevc::colour_of(config, video.colour));
     m.rows.push(("Format".into(), fmt));
     m.rows.extend(colour_row(&display_colour));
-    m.note = format!("{name} video, {w} × {h}");
+    m.note = tr!("{} video, {} × {}", name, w, h);
     if t.trak.edts.is_some() {
         // A trim keeps earlier pictures that its decoder needs. Ask
         // playback which picture actually shows within the edit.
@@ -287,11 +295,11 @@ fn mkv(file: File, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result<(), String
         {
             video = Some((t.track_number().get(), id.to_owned(), v.pixel_width().get(), v.pixel_height().get(), t.codec_private().map(<[u8]>::to_vec), mkv_colour(v)));
         } else if audio.is_none() && id.starts_with("A_") {
-            audio = Some(codec_name(id));
+            audio = Some(codec_name(id).map_or_else(|| tr!("Audio").to_owned(), |name| tr!("{} audio", name)));
         }
     }
     let Some((track, id, w, h, private, colour)) = video else {
-        m.note = "Matroska file".into();
+        m.note = tr!("Matroska file").into();
         return Ok(());
     };
     // (HEVC's as its stream says too, where the track doesn't.)
@@ -299,17 +307,26 @@ fn mkv(file: File, m: &mut Media, cancel: &Arc<AtomicBool>) -> Result<(), String
         Some(c) => olo_images::hevc::colour_of(&c, colour),
         None => colour,
     };
-    let codec = codec_name(&id);
-    m.rows.push(("Size".into(), format!("{w} × {h}")));
+    let size = format!("{w} × {h}");
+    let codec = match codec_name(&id) {
+        Some(codec) => {
+            m.note = tr!("{} video, {} × {}", codec, w, h);
+            codec
+        }
+        None => {
+            m.note = super::load::counted(tr!("Video"), &size);
+            tr!("Video")
+        }
+    };
+    m.rows.push(("Size".into(), size));
     m.rows.push((
         "Format".into(),
         match audio {
-            Some(a) => format!("{codec}; {a} audio"),
+            Some(a) => format!("{codec}; {a}"),
             None => codec.to_string(),
         },
     ));
     m.rows.extend(colour_row(&colour));
-    m.note = format!("{codec} video, {w} × {h}");
     if id == "V_AV1" {
         m.playable = true;
         return av1_poster(&mut mk, track, colour, m, cancel);
@@ -465,9 +482,7 @@ pub(crate) fn colour_row(c: &olo_images::hevc::Colour) -> Option<(String, String
     if !parts.is_empty()
         && let Some(peak) = c.peak.filter(|_| matches!(c.transfer, Some(TRC_PQ | TRC_HLG)))
     {
-        let n = peak.round() as u64;
-        let n = if n >= 1000 { format!("{},{:03}", n / 1000, n % 1000) } else { n.to_string() };
-        parts.push(format!("mastered to {n} cd/m²"));
+        parts.push(tr!("mastered to {} cd/m²", numbers::integer(peak.round() as u64)));
     }
     (!parts.is_empty()).then(|| ("Color".into(), parts.join(", ")))
 }
@@ -830,8 +845,8 @@ fn within<'a>(mut b: &'a [u8], path: &[&'a [u8; 4]]) -> Option<&'a [u8]> {
     Some(b)
 }
 
-fn codec_name(id: &str) -> &'static str {
-    match id {
+fn codec_name(id: &str) -> Option<&'static str> {
+    Some(match id {
         "V_MPEG4/ISO/AVC" => "H.264",
         "V_MPEGH/ISO/HEVC" => "HEVC",
         "V_VP8" => "VP8",
@@ -843,8 +858,8 @@ fn codec_name(id: &str) -> &'static str {
         "A_FLAC" => "FLAC",
         "A_AC3" | "A_EAC3" => "Dolby Digital",
         "A_MPEG/L3" => "MP3",
-        _ => "Video",
-    }
+        _ => return None,
+    })
 }
 
 /// The NAL length size and parameter sets in an avcC record.
@@ -885,6 +900,24 @@ pub(crate) fn yuv_image(yuv: &openh264::decoder::DecodedYUV<'_>) -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_audio_format_uses_the_window_language_for_both_rates() {
+        crate::test_language::in_language("de", || {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("Take 48.0.wav");
+            // Ten milliseconds of stereo silence at 48 kHz, 16 bits per channel.
+            let mut wav = b"RIFF\xa4\x07\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0\x80\xbb\0\0\0\xee\x02\0\x04\0\x10\0data\x80\x07\0\0".to_vec();
+            wav.resize(44 + 1920, 0);
+            std::fs::write(&file, wav).unwrap();
+            for (language, expected) in [("en", "WAV, 1,536 kbps, 48.0 kHz"), ("de", "WAV, 1.536 kbps, 48,0 kHz"), ("fr", "WAV, 1\u{202f}536 kbps, 48,0 kHz")] {
+                olo_kit_base::words::set(language);
+                let Update::Body(Body::Media(media)) = audio(&file).unwrap() else { panic!() };
+                assert_eq!(media.title, "Take 48.0");
+                assert!(media.rows.iter().any(|(name, value)| name == "Format" && value == expected), "{language}: {:?}", media.rows);
+            }
+        });
+    }
 
     /// An HDR10 sample entry's boxes (as phones and encoders write them:
     /// `colr` nclx BT.2020, PQ, BT.2020's matrix, limited range; `clli`;

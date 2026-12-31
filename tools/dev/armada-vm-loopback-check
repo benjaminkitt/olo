@@ -107,14 +107,16 @@ def main() -> int:
     began = time.monotonic()
     for _ in range(6):
         ssh_port, quic_port = random.randrange(20000, 40000), random.randrange(40000, 60000)
-        up = vm("up", NAME, "--image", "fedora44", "--memory", "2048", "--cpus", "2",
+        launch = secrets.token_hex(16)
+        up = vm("up", NAME, "--launch-id", launch, "--image", "fedora44", "--memory", "2048", "--cpus", "2",
                 "--ssh-port", str(ssh_port), "--quic-port", str(quic_port), "--while-alive", str(os.getpid()))
         if up.returncode != 4:
             break
-        vm("down", NAME, capture_output=True)
+        vm("down", NAME, "--launch-id", launch, capture_output=True)
     if up.returncode != 0:
         print(f"FAIL up: armada-vm up ended {up.returncode}")
-        vm("down", NAME, capture_output=True)
+        if up.returncode != 3:
+            vm("down", NAME, "--launch-id", launch, capture_output=True)
         return 1
     print(f"up in {time.monotonic() - began:.0f} s")
     try:
@@ -175,7 +177,7 @@ def main() -> int:
         else:
             failed.append(f"copy ({copied.returncode}) or ssh didn't give the file back")
     finally:
-        down = vm("down", NAME, capture_output=True)
+        down = vm("down", NAME, "--launch-id", launch, capture_output=True)
         if down.returncode != 0:
             failed.append(f"armada-vm down ended {down.returncode}: {down.stderr.strip()}")
     for why in failed:

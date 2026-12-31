@@ -2719,6 +2719,18 @@ impl Shared {
         a.merge_windows(shown);
     }
 
+    /// A missing grant on the same organization's list establishes the
+    /// reset even if its saved request still awaits reconciliation.
+    fn missing_grant(a: &Account) -> Option<(crate::model::ResetCredit, i64)> {
+        let (id, request) = a.redeeming.as_ref()?;
+        let g = a.pending_grant.as_ref()?;
+        if &g.id != id || &g.request != request || !a.credits_match_login() || a.credits.iter().any(|c| &c.id == id) {
+            return None;
+        }
+        let credit = crate::model::ResetCredit { id: g.id.clone(), clears: g.clears.clone(), gives_back_weekly: g.gives_back_weekly, ..Default::default() };
+        Some((credit, g.asked_ms))
+    }
+
     /// A recovered claim can arrive after a fresh reading. Keep its
     /// figures and any refusal recorded since the claim went out.
     fn apply_grant(a: &mut Account, credit: &crate::model::ResetCredit, sent: i64, recovered: bool) -> (bool, Vec<String>, Vec<String>) {
@@ -2822,11 +2834,10 @@ impl Shared {
                     }
                     None => {
                         // (Gone from what the provider lists: it was used.)
-                        let pending = a.pending_grant.take().filter(|g| g.request == request && g.id == cid);
+                        let recovered = Self::missing_grant(a);
                         a.end_claim();
                         a.redeem_tried = None;
                         let rid = crate::store::new_uuid();
-                        let recovered = pending.map(|g| (crate::model::ResetCredit { id: g.id, clears: g.clears, gives_back_weekly: g.gives_back_weekly, ..Default::default() }, g.asked_ms));
                         let (cleared_shared, cleared_models, cleared_windows) = if let Some((credit, asked)) = &recovered {
                             Self::apply_grant(a, credit, *asked, true)
                         } else {
@@ -2836,7 +2847,11 @@ impl Shared {
                         let scope = ClearedScope { reset_id: rid.clone(), cleared_shared, cleared_models: cleared_models.clone(), cleared_windows: cleared_windows.clone() };
                         let windows = a.windows.clone();
                         let credits = a.credits.clone();
-                        p.record_reset(id, now_ms(), recovered.as_ref().map(|(credit, _)| credit), scope);
+                        // Recovering the answer now did not reset the meter
+                        // again. A request sent since the saved claim can
+                        // already have exhausted the new allowance.
+                        let at = recovered.as_ref().map_or_else(now_ms, |(_, asked)| *asked);
+                        p.record_reset(id, at, recovered.as_ref().map(|(credit, _)| credit), scope);
                         let claim = RemoteClaim::Redeemed {
                             account: id.to_owned(),
                             credit_id: cid.clone(),
@@ -5750,7 +5765,10 @@ impl Shared {
                     return false;
                 }
                 let Some(a) = p.saved.accounts.iter_mut().find(|a| a.id == id) else { return false };
-                let resets = || p.recent_resets.get(&id).into_iter().flatten().filter(|r| r.at >= at);
+                // A late reply may race reconciliation. Filter it against the
+                // same known reset without settling the saved request here.
+                let missing = Self::missing_grant(a).filter(|(_, asked)| *asked >= at).map(|(credit, at)| RecentReset { at, scope: a.grant_scope(&credit), credit });
+                let resets = || p.recent_resets.get(&id).into_iter().flatten().filter(|r| r.at >= at).chain(missing.as_ref());
                 let advanced = |name: &str, period: Option<i64>| a.windows.iter().any(|w| w.name == name && w.resets_at.zip(period).is_some_and(|(current, old)| current > old));
                 let current = |w: &Window| !advanced(&w.name, w.resets_at) && !resets().any(|r| r.credit.clears(a.provider, w));
                 // The refusal and its meter travel together. A reset of
@@ -7323,6 +7341,64 @@ mod tests {
             let (windows, rejection) = upstream::header_windows(&headers, Provider::Claude, "opus", 429, t);
             s.book_late(Late::Seen { id: "a".into(), at: reset - 1000, windows, cooldown: Some(rejection.unwrap().until), model_cooldown: None, paid: None, bucket: None });
             assert_eq!(schedule::blocked_until(s.snapshot().account("a").unwrap(), "opus", t), expected, "deadline {until}, full reset {full}");
+        }
+    }
+
+    #[tokio::test]
+    async fn reset_scope_keeps_a_late_refusal_after_a_recovered_grant() {
+        let asked = now_ms() - 5000;
+        let until = now() + 3600;
+        let mut account = Account::new("a".into(), "Work".into(), Provider::Claude);
+        account.login = asked - 5000;
+        account.org = Some("work".into());
+        let credit = crate::model::ResetCredit { id: "session".into(), remaining: 1, usable: true, clears: vec!["five_hour".into()], ..Default::default() };
+        account.start_claim(&credit, "original");
+        account.pending_grant.as_mut().unwrap().asked_ms = asked;
+        // The reply was lost. The new report shows headroom and no grant.
+        account.windows.push(Window { name: "five_hour".into(), label: String::new(), used: 12.0, resets_at: Some(until), models: vec![] });
+        let saved = serde_json::to_vec(&Saved { accounts: vec![account], ..Saved::default() }).unwrap();
+        let seen = |at, meter: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert("anthropic-ratelimit-unified-status", "rejected".parse().unwrap());
+            headers.insert("anthropic-ratelimit-unified-representative-claim", meter.parse().unwrap());
+            headers.insert("anthropic-ratelimit-unified-reset", until.to_string().parse().unwrap());
+            let (windows, refusal) = upstream::header_windows(&headers, Provider::Claude, "opus", 429, now());
+            Late::Seen { id: "a".into(), at, windows, cooldown: Some(refusal.unwrap().until), model_cooldown: None, paid: None, bucket: None }
+        };
+        // The request's dispatch time determines whether its refusal stands.
+        // Its reply may reach the new copy on either side of reconciliation.
+        for (at, expected) in [(asked - 1000, None), (asked + 1000, Some(until))] {
+            for early in [false, true] {
+                let s = Shared::new(serde_json::from_slice(&saved).unwrap(), None, Upstreams::fake("http://127.0.0.1:0"), || {});
+                if early {
+                    s.book_late(seen(at, "five_hour"));
+                    assert!(s.snapshot().account("a").unwrap().redeeming.is_some());
+                }
+                s.redeem("a").await.unwrap();
+                if !early {
+                    s.book_late(seen(at, "five_hour"));
+                }
+                let p = s.snapshot();
+                let a = p.account("a").unwrap();
+                assert!(a.redeeming.is_none());
+                assert_eq!(schedule::blocked_until(a, "opus", now()), expected, "requested at {at}, grant at {asked}, arrived early {early}");
+                if expected.is_none() {
+                    assert!(a.windows.iter().any(|w| w.name == "five_hour" && w.used == 12.0));
+                }
+            }
+        }
+        // Keep the refusal if the grant is still listed, the organization
+        // is different or unknown, or the grant covers another limit.
+        for (listed, org, meter) in [(true, Some("work"), "five_hour"), (false, Some("other"), "five_hour"), (false, None, "five_hour"), (false, Some("work"), "seven_day")] {
+            let mut pending: Saved = serde_json::from_slice(&saved).unwrap();
+            let a = &mut pending.accounts[0];
+            a.org = org.map(str::to_owned);
+            if listed {
+                a.credits.push(credit.clone());
+            }
+            let s = Shared::new(pending, None, Upstreams::fake("http://127.0.0.1:0"), || {});
+            s.book_late(seen(asked - 1000, meter));
+            assert_eq!(schedule::blocked_until(s.snapshot().account("a").unwrap(), "opus", now()), Some(until));
         }
     }
 

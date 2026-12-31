@@ -100,7 +100,12 @@ pub fn main(args: &[String]) -> i32 {
         match args[at].as_str() {
             "--supervise" => {
                 at += 1;
-                supervise = args.get(at).and_then(|fd| fd.parse().ok());
+                // Older launchers use descriptor 4. Both forms need one channel of their own.
+                let Some(fd) = args.get(at).and_then(|fd| fd.parse::<i32>().ok()).filter(|&fd| fd > libc::STDERR_FILENO && supervise.is_none()) else {
+                    eprintln!("olo-armada: invalid supervisor descriptor");
+                    return 126;
+                };
+                supervise = Some(fd);
             }
             // (An older daemon's: see above.)
             "--limit-writes" => {}
@@ -123,8 +128,11 @@ pub fn main(args: &[String]) -> i32 {
     }
     // (Its channel close-on-exec from here: what the workload, and what the supervisor
     // starts, run with nothing of the daemon's.)
-    if let Some(fd) = supervise {
-        crate::set_cloexec(fd, true);
+    if let Some(fd) = supervise
+        && let Err(e) = crate::pty::try_set_cloexec(fd, true)
+    {
+        eprintln!("olo-armada: cannot prepare the supervisor channel: {e}");
+        return 126;
     }
     // (The signals it waits for held from the first: one come before it waits is waiting
     // for it, never its death. Its children have them back as a program expects them.)
@@ -368,7 +376,6 @@ impl Channel {
 
 /// Answers the daemon's requests, one after another, till it hangs up.
 fn serve(channel: UnixStream) {
-    let Ok(mut out) = channel.try_clone() else { return };
     let mut channel = Channel { stream: channel, buf: Vec::new(), fds: VecDeque::new() };
     while let Some(line) = channel.line() {
         let Ok(ask) = serde_json::from_slice::<SuperviseAsk>(&line) else { return };
@@ -384,7 +391,7 @@ fn serve(channel: UnixStream) {
         channel.fds.clear();
         let Ok(mut said) = serde_json::to_vec(&answer) else { return };
         said.push(b'\n');
-        if out.write_all(&said).is_err() {
+        if channel.stream.write_all(&said).is_err() {
             return;
         }
     }

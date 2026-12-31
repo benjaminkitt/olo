@@ -573,13 +573,20 @@ impl Watch {
 
     /// A different answer list can reach the server before this pane.
     /// Without two complete readings, keep the usual Stop safeguards.
-    pub fn stop_after_check(&mut self, readings: Option<(&olo_agent_screen::Ask, &olo_agent_screen::Ask)>) -> Option<u64> {
+    pub fn stop_after_check(&mut self, readings: Option<(&olo_agent_screen::Ask, &olo_agent_screen::Ask)>, physical: Option<&olo_agent_screen::Ask>) -> Option<u64> {
         let key = self.stop()?;
         if let Some((request, choices)) = self.menu
             && let Some((remote, local)) = readings
-            && [remote, local].iter().any(|a| a.request_key == request && a.choices_key != choices)
         {
-            self.changed_menu = Some(request);
+            // Compare an older server's list with the physical rows
+            // of the same request, then pause that request locally.
+            let changed = match physical {
+                Some(rows) => local.request_key == request && remote.request_key == rows.request_key && remote.choices_key != rows.choices_key,
+                None => remote.request_key == request && remote.choices_key != choices,
+            };
+            if changed || (local.request_key == request && local.choices_key != choices) {
+                self.changed_menu = Some(request);
+            }
         }
         Some(key)
     }
@@ -950,6 +957,29 @@ mod tests {
                 assert_eq!(watch.next(&help, &going("")), None, "the person selected No on {changed}");
             }
         }
+    }
+
+    #[test]
+    fn a_codex_edit_gets_a_new_deadline_when_its_destination_changes() {
+        let edit = |folder: &str| {
+            format!(
+                "  Would you like to make the following edits?\n\n  Description: Apply proposed file edits\n  Destination: /work/{folder}/notes.txt\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n"
+            )
+        };
+        let (first, next) = (edit("one"), edit("two"));
+        let start = Instant::now();
+        let after = Duration::from_secs(30);
+        let help = Help { auto_approve: true, ..Help::default() };
+        let mut watch = Watch::new(start);
+        watch.looked(Some(Agent::Codex), &first, &help, after, start);
+        let mut redrawn = watch.clone();
+        let changed = start + Duration::from_secs(25);
+        redrawn.looked(Some(Agent::Codex), &first, &help, after, changed);
+        assert_eq!(redrawn.due(&help, &first, &going(""), start + after), Some(Do::Return));
+        assert_eq!(watch.clone().due(&help, &next, &going(""), start + after), None, "the destination changed at the final check");
+        watch.looked(Some(Agent::Codex), &next, &help, after, changed);
+        assert_eq!(watch.due(&help, &next, &going(""), start + after), None);
+        assert_eq!(watch.due(&help, &next, &going(""), changed + after), Some(Do::Return));
     }
 
     /// A question Auto Approve may answer is answered Yes once its time

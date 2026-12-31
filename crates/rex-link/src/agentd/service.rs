@@ -231,6 +231,7 @@ pub struct Reading {
     expected: Option<u64>,
     /// Whether a feedback survey covered this reading (preserved on cached reads).
     survey: bool,
+    feedback_draft: Option<String>,
     /// Monotonic sequence number of the live screen RPC that produced this reading.
     seq: u64,
 }
@@ -1469,6 +1470,9 @@ pub(super) enum TabPresence {
 pub struct Looked {
     pub cls: ScreenClassification,
     pub screen: String,
+    /// The feedback keys this reading recognized, including a known offer
+    /// whose input field is still being redrawn.
+    pub feedback_draft: Option<String>,
     pub last_output_at: u64,
     pub last_state_change_at: u64,
     pub pid: Option<i32>,
@@ -2521,6 +2525,7 @@ impl Service {
                 return Looked {
                     cls,
                     screen: String::new(),
+                    feedback_draft: None,
                     last_output_at: out,
                     last_state_change_at: chg,
                     pid: entry.last_pid,
@@ -2541,6 +2546,7 @@ impl Service {
                 return Looked {
                     cls: exited(format!("exited (code {code})")),
                     screen: String::new(),
+                    feedback_draft: None,
                     last_output_at: live.last_output_at,
                     last_state_change_at: live.last_state_change_at,
                     pid: live.pid.or(entry.last_pid),
@@ -2576,6 +2582,7 @@ impl Service {
                 return Looked {
                     cls: read.cls.clone(),
                     screen: read.screen.clone(),
+                    feedback_draft: read.feedback_draft.clone(),
                     last_output_at: live.last_output_at,
                     last_state_change_at: live.last_state_change_at,
                     pid: live.pid.or(entry.last_pid),
@@ -2599,14 +2606,13 @@ impl Service {
         let mut live_read = false;
         let mut rpc_failed = false;
         let mut my_seq = 0u64;
-        let mut redraw = None;
-        let (mut cls, screen) = match self.screen_under_survey(entry, usize::from(rows), deadline, &mut survey).await {
+        let (mut cls, screen, draft) = match self.screen_under_survey(entry, usize::from(rows), deadline, &mut survey).await {
             Ok((screen, seq)) => {
                 live_read = true;
                 my_seq = seq;
                 // While the field redraws, the offer's keys are still in
                 // front. Keep the complete screen for read and status.
-                redraw = self.redrawing_feedback(&entry.id, &screen);
+                let redraw = self.redrawing_feedback(&entry.id, &screen);
                 let mut cls = state::classify_live_screen(entry.cli, activity, redraw.as_deref().unwrap_or(&screen), awaiting_agent);
                 if start_expired && cls.summary.as_deref() == Some(state::STARTING) && olo_agent_screen::is_agy_signing_in(&screen) {
                     cls.state = SubagentLiveState::WaitingQuestion;
@@ -2621,17 +2627,17 @@ impl Service {
                 } else if cls.summary.is_none() {
                     cls.summary = status_msg.clone();
                 }
-                (cls, screen)
+                let draft = redraw.or_else(|| entry.cli.feedback_draft(&screen));
+                (cls, screen, draft)
             }
             // (Its tab is gone: the event that says so is on its way.)
-            Err(e) if e.gone() => (exited("tab closed".into()), String::new()),
+            Err(e) if e.gone() => (exited("tab closed".into()), String::new(), None),
             // (The server didn't say: as it last stood, or starting.)
             Err(_) => {
                 rpc_failed = true;
-                reading.map(|r| (r.cls, r.screen)).unwrap_or_else(|| (starting(), String::new()))
+                reading.map(|r| (r.cls, r.screen, r.feedback_draft)).unwrap_or_else(|| (starting(), String::new(), None))
             }
         };
-        let draft = redraw.or_else(|| entry.cli.feedback_draft(&screen));
         let mut st = self.lock();
         let (mut out, mut chg, mut pid, mut reports, mut expects) = (0, 0, entry.last_pid, false, None);
         let mut boxed = None;
@@ -2662,7 +2668,7 @@ impl Service {
                 // reading is stored only if unchanged; keep the pre-RPC `out_seq`
                 // so any output arriving during the RPC invalidates the cache.
                 if cls.state != SubagentLiveState::Exited {
-                    live.read = Some(Reading { out_seq, activity, status_msg, cls: cls.clone(), screen: screen.clone(), expected, survey, seq: my_seq });
+                    live.read = Some(Reading { out_seq, activity, status_msg, cls: cls.clone(), screen: screen.clone(), expected, survey, feedback_draft: draft.clone(), seq: my_seq });
                 }
             }
             // Only an ordered live reading can take up expected work and advance
@@ -2732,8 +2738,8 @@ impl Service {
                 || olo_agent_screen::at_prompt(olo_agent_screen::Agent::Claude, &screen))
             && st.reg.feedback_drafts.remove(&entry.id);
         drop(st);
-        if opened && let Some(keys) = draft {
-            self.feedback_draft_seen(entry, &screen, &keys, cls.state);
+        if opened && let Some(keys) = draft.as_deref() {
+            self.feedback_draft_seen(entry, &screen, keys, cls.state);
         }
         if save || cleared || retry_cleared {
             self.saved();
@@ -2745,6 +2751,7 @@ impl Service {
         Looked {
             cls,
             screen,
+            feedback_draft: draft,
             last_output_at: out,
             last_state_change_at: chg,
             pid,
@@ -11979,8 +11986,12 @@ mod box_tests {
             assert!(shown.data["feedback_draft"].is_string(), "{shown:?}");
             *target.screen.lock().unwrap() = json!({ "content": format!("{behind}● Done.\n  1 to review · 2 to send · 0 to dismiss\n") });
             target.mock.service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
-            let during = target.ask("status", &["worker", "--json"]).await;
-            assert!(during.ok && during.data["approval"].is_null(), "{during:?}");
+            // Read the same partial frame again from the cache.
+            for _ in 0..2 {
+                let during = target.ask("status", &["worker", "--json"]).await;
+                assert!(during.ok && during.data["approval"].is_null(), "{during:?}");
+                assert_eq!(during.data["feedback_draft"], shown.data["feedback_draft"]);
+            }
             assert!(target.writes.lock().unwrap().is_empty(), "the survey dismissed the draft");
             let sent = target.ask("send", &["worker", "--force", "--key", "2"]).await;
             assert!(!sent.ok && target.writes.lock().unwrap().is_empty(), "{sent:?}");
@@ -12008,9 +12019,11 @@ mod box_tests {
         assert_eq!(alerts(), 1, "the draft stayed open");
         // The field can disappear for part of a redraw while the
         // same offer remains open. A status read can see that frame.
-        *target.screen.lock().unwrap() = json!({ "content": "● Done.\n  1 to review · 2 to send · 0 to dismiss\n" });
+        let keys = json!({ "content": "● Done.\n  1 to review · 2 to send · 0 to dismiss\n" });
+        *target.screen.lock().unwrap() = keys.clone();
         service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
-        assert!(target.ask("status", &["worker", "--json"]).await.ok);
+        let during = target.ask("status", &["worker", "--json"]).await;
+        assert!(during.ok && during.data["feedback_draft"].is_string(), "{during:?}");
         let blocked = target.ask("send", &["worker", "--force", "--key", "2"]).await;
         assert!(!blocked.ok && target.writes.lock().unwrap().is_empty(), "answered the report during a redraw: {blocked:?}");
         *target.screen.lock().unwrap() = json!({ "content": DRAFT });
@@ -12021,6 +12034,13 @@ mod box_tests {
         service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
         let seen = target.ask("status", &["worker", "--json"]).await;
         assert!(seen.ok && seen.data["feedback_draft"].is_null(), "{seen:?}");
+        // Once the offer is gone, quoting the keys alone cannot reopen it.
+        *target.screen.lock().unwrap() = keys;
+        service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
+        let quoted = target.ask("status", &["worker", "--json"]).await;
+        assert!(quoted.ok && quoted.data["feedback_draft"].is_null(), "{quoted:?}");
+        assert_eq!(alerts(), 1);
+        assert!(target.writes.lock().unwrap().is_empty());
         *target.screen.lock().unwrap() = json!({ "content": DRAFT });
         service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
         service.transition("sa-w").await;

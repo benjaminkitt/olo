@@ -10299,7 +10299,7 @@ Its contacts haven’t come (Sync Contacts, on the phone)
 Seine Kontakte sind nicht gekommen („Kontakte synchronisieren“ am Telefon)
 
 Its conversation may have changed
-Seine Unterhaltung hat sich vielleicht geändert
+Unterhaltung vielleicht geändert
 
 Its conversation to choose
 Seine Unterhaltung ist zu wählen
@@ -18987,7 +18987,7 @@ Resume Updates
 Aktualisierungen fortsetzen
 
 Resumed another conversation
-Hat eine andere Unterhaltung fortgesetzt
+Andere Unterhaltung fortgesetzt
 
 Resumed conversation {}
 Gespräch {} fortgesetzt
@@ -19601,6 +19601,9 @@ Der Bildschirm ist leer.
 
 Screen name is too long (at most {} bytes).
 Der Bildschirmname ist zu lang (höchstens {} Byte).
+
+Screen status is unavailable. Select the screen again to retry.
+Bildschirmstatus nicht verfügbar. Wählen Sie den Bildschirm erneut aus.
 
 Screens
 Bildschirme
@@ -39663,6 +39666,15 @@ Getrennt
 Cut off: start it again
 Abgeschnitten: neu starten
 
+This agent is no longer available. Copy your edits before closing.
+Dieser Agent ist nicht mehr verfügbar. Kopieren Sie Ihre Änderungen vor dem Schließen.
+
+Can’t start agents
+Agentenstart nicht möglich
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada kann die für den Agentenstart nötigen Sockets nicht erstellen. Führen Sie auf dem Host „oa status“ aus, um zu sehen, welche Ordner Sie prüfen sollten.
+
 {} cut off at logout
 {} weg bei Logout
 
@@ -41286,8 +41298,14 @@ Bis zu
 Only index.db changes. The store keeps copy-on-write.
 Nur index.db ändert sich. Der Speicher behält Copy-on-Write bei.
 
-This briefly restarts kache.
-Dabei startet kache kurz neu.
+Olo restarts kache if it’s running.
+Wenn kache läuft, startet Olo es neu.
+
+Copy-on-write is off for index.db.
+Copy-on-Write ist für index.db ausgeschaltet.
+
+Copy-on-write is on for index.db.
+Copy-on-Write ist für index.db eingeschaltet.
 
 Saved settings take effect when kache restarts.
 Gespeicherte Einstellungen gelten nach dem Neustart von kache.
@@ -48750,6 +48768,12 @@ Nur ein Chrome-Fenster ist noch geöffnet. Drücken Sie A oder klicken Sie auf d
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 In Chrome sind {} Fenster geöffnet. Um „{}“ zu öffnen, klicken Sie auf eine Vorschau oder drücken Sie den angezeigten Buchstaben.
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+Der Link konnte in diesem Fenster nicht geöffnet werden. Wählen Sie ein Fenster, um es erneut zu versuchen, oder klicken Sie auf „Neues Fenster“.
+
+If you pick an Incognito window, the link opens in a regular one.
+Wenn Sie ein Inkognitofenster wählen, wird der Link in einem normalen Fenster geöffnet.
+
 Members
 Mitglieder
 
@@ -55510,3 +55534,117 @@ Erste Zeile
 
 Last row
 Letzte Zeile
+
+Olo couldn’t confirm whether {} received your typing.
+Olo konnte nicht bestätigen, ob {} Ihre Eingabe erhalten hat.
+
+Token Manager changed on the host. Check its status before trying again.
+Token Manager auf dem Host hat sich geändert. Prüfen Sie den Status, bevor Sie es erneut versuchen.
+
+Token Manager on this host is newer. Update Olo on this computer.
+Token Manager auf diesem Host ist neuer. Aktualisieren Sie Olo auf diesem Computer.
+
+This version of Olo can’t manage Token Manager on this host.
+Diese Version von Olo kann Token Manager auf diesem Host nicht verwalten.
+
+Renaming on this drive could replace another file.
+Beim Umbenennen auf diesem Laufwerk könnte eine andere Datei überschrieben werden.
+
+Writing {}
+Schreiben von {}
+
+Couldn’t remove the file. {}
+Die Datei konnte nicht entfernt werden. {}
+
+Kache’s settings in {} changed. Check them again.
+Die Kache-Einstellungen in {} haben sich geändert. Prüfen Sie sie erneut.
+
+Couldn’t restart {}. {}
+{} konnte nicht neu gestartet werden. {}
+
+Couldn’t start {}. {}
+{} konnte nicht gestartet werden. {}
+
+{} failed to start. Run “{}” to see why.
+{} konnte nicht gestartet werden. Mit „{}“ erfahren Sie, warum.
+
+RPM Fusion’s repository couldn’t be reached: no network.
+Das Repository von RPM Fusion ist ohne Netzwerkverbindung nicht erreichbar.
+
+Markdown document
+Markdown-Dokument
+
+OpenDocument presentation
+OpenDocument-Präsentation
+
+{} source
+{}-Quelltext
+
+{} (start shown)
+{} (Anfang angezeigt)
+
+PowerPoint presentation
+PowerPoint-Präsentation
+
+OpenDocument spreadsheet
+OpenDocument-Tabelle
+
+Excel spreadsheet
+Excel-Tabelle
+
+{n} slides
+one: {n} Folie
+other: {n} Folien
+
+{n} sheets
+one: {n} Blatt
+other: {n} Blätter
+
+{n} glyphs
+one: {n} Glyphe
+other: {n} Glyphen
+
+{} audio
+{}-Audio
+
+MPEG-4 file
+MPEG-4-Datei
+
+Matroska file
+Matroska-Datei
+
+{} video, {} × {}
+{}-Video, {} × {}
+
+Archive (no preview for this format)
+Archiv (keine Vorschau für dieses Format)
+
+{}, protected by a password
+{}, passwortgeschützt
+
+{} unpacked
+{} entpackt
+
+{} archive
+{}-Archiv
+
+Disc image
+Datenträgerabbild
+
+Compressed file
+Komprimierte Datei
+
+mastered to {} cd/m²
+gemastert für {} cd/m²
+
+Album cover
+Albumcover
+
+This archive can’t be read ({}).
+Dieses Archiv kann nicht gelesen werden ({}).
+
+Tab completes a name. ↑↓ choose one.
+Tab ergänzt den Namen. Mit ↑↓ wählen Sie aus.
+
+Enter a host name after “rex://”.
+Geben Sie nach „rex://“ einen Hostnamen ein.

@@ -2,7 +2,7 @@
 //! (`oa slot exec`, `oa lock exec`: [`olo_armada_proto::holds`]) and a job's log, read or
 //! followed (`oa job log`: [`olo_armada_proto::job_log`]).
 
-use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+use std::io::Write as _;
 use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -100,17 +100,27 @@ pub fn serve_log(engine: &ArmadaEngine, said: &str, mut out: UnixStream, princip
     // still refer to that same open file and fit inside it.
     let log_path = crate::jobs::log_file_of(&job).map(Path::to_owned).unwrap_or_default();
     let path = log_path.as_path();
-    let mut first = open_log(path);
-    let end = first.as_ref().filter(|_| ask.follow).and_then(|file| {
+    let open = || engine.jobs.read_log(&job);
+    let changed = || format!("the log for job `{}` changed or disappeared", ask.job_id);
+    let Ok(mut first) = open() else { return refuse(&mut out, changed()) };
+    let position = first.as_ref().and_then(|file| {
         use std::os::unix::fs::MetadataExt as _;
         let meta = file.metadata().ok()?;
         Some(JobLogPosition { device: meta.dev(), inode: meta.ino(), offset: meta.len() })
     });
+    if first.is_some() && position.is_none() {
+        return refuse(&mut out, changed());
+    }
+    let end = position.filter(|_| ask.follow);
+    let length = position.map_or(0, |p| p.offset);
     let from = match ask.resume {
         Some(at) if end.is_some_and(|e| e.device == at.device && e.inode == at.inode && at.offset <= e.offset) => at.offset,
         Some(_) => return refuse(&mut out, format!("the log for job `{0}` changed or disappeared. Check it with `oa job log {0}`.", ask.job_id)),
-        None => match (&mut first, ask.tail_lines) {
-            (Some(log), Some(lines)) => tail_start(log, lines),
+        None => match (&first, ask.tail_lines) {
+            (Some(log), Some(lines)) => match tail_start(log, length, lines) {
+                Ok(from) => from,
+                Err(_) => return refuse(&mut out, changed()),
+            },
             _ => 0,
         },
     };
@@ -118,16 +128,19 @@ pub fn serve_log(engine: &ArmadaEngine, said: &str, mut out: UnixStream, princip
     // A queued job can create its log and end between open and on_end.
     // If it had no log when asked, all its bytes are new, even for --tail 0.
     if ask.follow && ended.is_none() && first.is_none() {
-        first = open_log(path);
+        first = match open() {
+            Ok(file) => file,
+            Err(_) => return refuse(&mut out, changed()),
+        };
     }
     let mut first = first.map(|log| (log, from));
-    let Ok(json) = serde_json::to_string(&JobLogSaid { job: Some(job), refused: None, from, end }) else { return };
+    let Ok(json) = serde_json::to_string(&JobLogSaid { job: Some(job.clone()), refused: None, from, end }) else { return };
     if out.write_all(format!("{json}\n").as_bytes()).is_err() {
         return;
     }
     let Some(ended) = ended else {
-        if let Some((mut log, mut at)) = first {
-            let _ = send_from(&mut log, &mut at, &mut out);
+        if let Some((log, mut at)) = first {
+            let _ = send_from(&log, &mut at, &mut out, (!ask.follow).then_some(length));
         }
         return;
     };
@@ -152,13 +165,13 @@ pub fn serve_log(engine: &ArmadaEngine, said: &str, mut out: UnixStream, princip
     loop {
         if log.is_none() {
             if folder.is_none() {
-                let Some(wd) = path.parent().and_then(|at| add_watch(at, libc::IN_CREATE)) else { return };
+                let Some(wd) = path.parent().and_then(|at| add_watch(at, libc::IN_CREATE | libc::IN_MODIFY | libc::IN_CLOSE_WRITE)) else { return };
                 folder = Some(wd);
             }
-            if let Some(found) = first.take().or_else(|| open_log(path).map(|log| (log, 0))) {
+            if let Some(found) = first.take().or_else(|| open().ok().flatten().map(|log| (log, 0))) {
                 // (Its own watch made before it is read: a write after the read is told. The
                 // folder's other files wake it no more.)
-                if add_watch(path, libc::IN_MODIFY | libc::IN_CLOSE_WRITE).is_none() {
+                if add_watch(&crate::jobs::descriptor(&found.0), libc::IN_MODIFY | libc::IN_CLOSE_WRITE).is_none() {
                     return;
                 }
                 if let Some(wd) = folder {
@@ -169,7 +182,7 @@ pub fn serve_log(engine: &ArmadaEngine, said: &str, mut out: UnixStream, princip
             }
         }
         if let Some((file, at)) = log.as_mut()
-            && send_from(file, at, &mut out).is_err()
+            && send_from(file, at, &mut out, None).is_err()
         {
             return;
         }
@@ -197,55 +210,48 @@ pub fn serve_log(engine: &ArmadaEngine, said: &str, mut out: UnixStream, princip
         if fds[1].revents != 0 {
             // (Ended: what it wrote, from where it was, or the whole of a log made as it
             // ended, one that never ran.)
-            if let Some((mut file, mut at)) = log.or_else(|| open_log(path).map(|log| (log, 0))) {
-                let _ = send_from(&mut file, &mut at, &mut out);
+            if let Some((file, mut at)) = log.or_else(|| open().ok().flatten().map(|log| (log, 0))) {
+                let _ = send_from(&file, &mut at, &mut out, None);
             }
             return;
         }
     }
 }
 
-/// A job's log, opened to read: a regular file, never one a link names nor a pipe.
-fn open_log(path: &Path) -> Option<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC).open(path).ok()?;
-    f.metadata().is_ok_and(|m| m.is_file()).then_some(f)
-}
-
-/// Where the last `lines` lines of `log` start, within its last [`TAIL_MAX_BYTES`].
-fn tail_start(log: &mut std::fs::File, lines: u32) -> u64 {
-    let len = log.metadata().map(|m| m.len()).unwrap_or(0);
-    let from = len.saturating_sub(TAIL_MAX_BYTES);
-    let mut buf = Vec::new();
-    if log.seek(SeekFrom::Start(from)).is_err() || log.read_to_end(&mut buf).is_err() {
-        return from;
+/// Where the last lines start in the snapshot used for the reply.
+fn tail_start(log: &std::fs::File, len: u64, lines: u32) -> std::io::Result<u64> {
+    if lines == 0 {
+        return Ok(len);
     }
+    let from = len.saturating_sub(TAIL_MAX_BYTES);
+    let buf = crate::jobs::read_tail(log, len, TAIL_MAX_BYTES)?;
     // (A last line with no newline yet is a line too; the newline that ends the last isn't
     // a line's start.)
     let body = buf.strip_suffix(b"\n").unwrap_or(&buf);
     let starts = body.iter().enumerate().rev().filter(|(_, b)| **b == b'\n').nth(lines.saturating_sub(1) as usize);
-    match (lines, starts) {
-        (0, _) => len,
-        (_, Some((i, _))) => from + i as u64 + 1,
-        (_, None) => from,
-    }
+    Ok(starts.map_or(from, |(i, _)| from + i as u64 + 1))
 }
 
-/// What `log` has from `at` on, sent, `at` moved past it. A log made anew (shorter than
-/// `at`: a job's error written over its output) is sent from its start.
-fn send_from(log: &mut std::fs::File, at: &mut u64, out: &mut UnixStream) -> std::io::Result<()> {
-    let len = log.metadata()?.len();
-    if len < *at {
-        *at = 0;
-    }
-    log.seek(SeekFrom::Start(*at))?;
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let n = log.read(&mut buf)?;
-        if n == 0 {
-            return Ok(());
+/// A read has one end. A follower takes a new snapshot at each wake
+/// and starts over if the job replaced its output with a shorter error.
+fn send_from(log: &std::fs::File, at: &mut u64, out: &mut UnixStream, end: Option<u64>) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt as _;
+    let len = match end {
+        Some(len) => len,
+        None => {
+            let len = log.metadata()?.len();
+            if len < *at {
+                *at = 0;
+            }
+            len
         }
+    };
+    let mut buf = vec![0u8; 64 * 1024];
+    while *at < len {
+        let n = (len - *at).min(buf.len() as u64) as usize;
+        log.read_exact_at(&mut buf[..n], *at)?;
         out.write_all(&buf[..n])?;
         *at += n as u64;
     }
+    Ok(())
 }

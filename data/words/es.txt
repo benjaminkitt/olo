@@ -19602,6 +19602,9 @@ La pantalla está en blanco.
 Screen name is too long (at most {} bytes).
 El nombre de la pantalla es demasiado largo (máximo de {} bytes).
 
+Screen status is unavailable. Select the screen again to retry.
+Estado de la pantalla no disponible. Vuelve a seleccionarla para reintentar.
+
 Screens
 Pantallas
 
@@ -39663,6 +39666,15 @@ Sin conexión
 Cut off: start it again
 Aislado: vuelve a iniciarlo
 
+This agent is no longer available. Copy your edits before closing.
+Este agente ya no está disponible. Copie sus cambios antes de cerrar la ventana.
+
+Can’t start agents
+No se pueden iniciar agentes
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada no puede crear los sockets que los agentes necesitan para iniciarse. Ejecute «oa status» en el host para ver qué carpetas debe comprobar.
+
 {} cut off at logout
 {} caen al salir
 
@@ -41286,8 +41298,14 @@ Hasta
 Only index.db changes. The store keeps copy-on-write.
 Solo cambia index.db. El almacén mantiene la copia en escritura.
 
-This briefly restarts kache.
-Esto reinicia kache brevemente.
+Olo restarts kache if it’s running.
+Olo reinicia kache si está en ejecución.
+
+Copy-on-write is off for index.db.
+Copy-on-write está desactivado para index.db.
+
+Copy-on-write is on for index.db.
+Copy-on-write está activado para index.db.
 
 Saved settings take effect when kache restarts.
 Los ajustes guardados se aplican al reiniciar kache.
@@ -48750,6 +48768,12 @@ Solo queda una ventana de Chrome. Para abrir «{}» en ella, pulsa A o haz clic 
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome tiene {} ventanas abiertas. Para abrir «{}», haz clic en una vista previa o pulsa la letra que muestra.
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+No se pudo abrir el enlace en esa ventana. Elige una ventana para volver a intentarlo o haz clic en Nueva ventana.
+
+If you pick an Incognito window, the link opens in a regular one.
+Si eliges una ventana de incógnito, el enlace se abre en una ventana normal.
+
 Members
 Miembros
 
@@ -55510,3 +55534,117 @@ Primera fila
 
 Last row
 Última fila
+
+Olo couldn’t confirm whether {} received your typing.
+Olo no pudo confirmar si {} recibió lo que escribiste.
+
+Token Manager changed on the host. Check its status before trying again.
+Token Manager ha cambiado en el host. Revisa su estado antes de volver a intentarlo.
+
+Token Manager on this host is newer. Update Olo on this computer.
+El Token Manager de este host es más reciente. Actualiza Olo en este equipo.
+
+This version of Olo can’t manage Token Manager on this host.
+Esta versión de Olo no puede gestionar Token Manager en este host.
+
+Renaming on this drive could replace another file.
+Cambiar el nombre en esta unidad podría sobrescribir otro archivo.
+
+Writing {}
+Escritura de {}
+
+Couldn’t remove the file. {}
+No se pudo eliminar el archivo. {}
+
+Kache’s settings in {} changed. Check them again.
+La configuración de Kache en {} ha cambiado. Vuelva a comprobarla.
+
+Couldn’t restart {}. {}
+No se pudo reiniciar {}. {}
+
+Couldn’t start {}. {}
+No se pudo iniciar {}. {}
+
+{} failed to start. Run “{}” to see why.
+No se pudo iniciar {}. Ejecute «{}» para saber por qué.
+
+RPM Fusion’s repository couldn’t be reached: no network.
+No se pudo acceder al repositorio de RPM Fusion porque no hay conexión a la red.
+
+Markdown document
+Documento Markdown
+
+OpenDocument presentation
+Presentación OpenDocument
+
+{} source
+Código fuente de {}
+
+{} (start shown)
+{} (se muestra el inicio)
+
+PowerPoint presentation
+Presentación de PowerPoint
+
+OpenDocument spreadsheet
+Hoja de cálculo OpenDocument
+
+Excel spreadsheet
+Hoja de cálculo de Excel
+
+{n} slides
+one: {n} diapositiva
+other: {n} diapositivas
+
+{n} sheets
+one: {n} hoja
+other: {n} hojas
+
+{n} glyphs
+one: {n} glifo
+other: {n} glifos
+
+{} audio
+Audio {}
+
+MPEG-4 file
+Archivo MPEG-4
+
+Matroska file
+Archivo Matroska
+
+{} video, {} × {}
+Vídeo {}, {} × {}
+
+Archive (no preview for this format)
+Archivo comprimido (sin vista previa para este formato)
+
+{}, protected by a password
+{}, con contraseña
+
+{} unpacked
+{} tras la extracción
+
+{} archive
+Archivo comprimido {}
+
+Disc image
+Imagen de disco
+
+Compressed file
+Archivo comprimido
+
+mastered to {} cd/m²
+masterizado a {} cd/m²
+
+Album cover
+Portada del álbum
+
+This archive can’t be read ({}).
+No se puede leer este archivo comprimido ({}).
+
+Tab completes a name. ↑↓ choose one.
+Tab completa el nombre. Elige con ↑↓.
+
+Enter a host name after “rex://”.
+Escribe un nombre de host después de «rex://».

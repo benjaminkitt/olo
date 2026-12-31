@@ -1852,13 +1852,24 @@ impl LocalStop<'_> {
 fn local_stream_until(sock_path: &Path, first: String, stop: Option<LocalStop<'_>>) -> Result<std::os::unix::net::UnixStream, String> {
     #[cfg(test)]
     test_roads::socket(sock_path, "a stream from the daemon");
-    let deadline = Instant::now() + ANSWER_WAIT;
+    start_local_stream(sock_path, first.as_bytes(), Instant::now() + ANSWER_WAIT, stop)
+}
+
+/// A binary request to a local service. Connect and send within one deadline,
+/// then return a blocking stream so the caller can set its own reply timeout.
+#[cfg(unix)]
+pub(super) fn local_request(sock_path: &Path, first: &[u8], deadline: Instant) -> Result<std::os::unix::net::UnixStream, String> {
+    start_local_stream(sock_path, first, deadline, None)
+}
+
+#[cfg(unix)]
+fn start_local_stream(sock_path: &Path, first: &[u8], deadline: Instant, stop: Option<LocalStop<'_>>) -> Result<std::os::unix::net::UnixStream, String> {
     let mut stream = connect_unix_by_deadline(sock_path, deadline, stop)?;
     let _watch = match stop {
         Some(LocalStop::Dial(d)) => Some(d.watch(&stream)?),
         _ => None,
     };
-    write_local(&mut stream, first.as_bytes(), deadline, stop)?;
+    write_local(&mut stream, first, deadline, stop)?;
     stream.set_nonblocking(false).map_err(|e| e.to_string())?;
     Ok(stream)
 }
@@ -6892,8 +6903,8 @@ pub(crate) mod test_rpc {
         assert!(!ArmadaConn::use_navigation_line(&Request::ScreenAssign { screen_id: "s1".into(), agent_handle: None }));
         assert!(!ArmadaConn::use_navigation_line(&Request::PinRemove { tree_id: "t".into(), name: "p".into() }));
         assert!(!ArmadaConn::use_navigation_line(&Request::Approve { tree_id: "t".into(), handle: "a".into(), approval_id: "id".into(), choice_index: 1, allow_mode_change: false, reason: None }));
-        assert!(ArmadaConn::use_navigation_line(&Request::ReminderAdd { tree_id: "t".into(), handle: "a".into(), text: "ping".into(), give_now: false, place: None }));
-        assert!(!ArmadaConn::use_navigation_line(&Request::ReminderAdd { tree_id: "t".into(), handle: "a".into(), text: "ping".into(), give_now: true, place: None }));
+        assert!(ArmadaConn::use_navigation_line(&Request::ReminderAdd { agent_id: None, tree_id: "t".into(), handle: "a".into(), text: "ping".into(), give_now: false, place: None }));
+        assert!(!ArmadaConn::use_navigation_line(&Request::ReminderAdd { agent_id: None, tree_id: "t".into(), handle: "a".into(), text: "ping".into(), give_now: true, place: None }));
 
         // The server holds each callback or probe until the test releases it.
         let (add_seen_tx, add_seen_rx) = std::sync::mpsc::channel();

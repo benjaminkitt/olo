@@ -220,6 +220,37 @@ fn a_process_started_for_a_client_outlives_the_clients_thread() {
 }
 
 #[test]
+fn a_missing_supervisor_channel_stops_the_run_before_the_program_starts() {
+    let dir = scratch("channel");
+    let launch = |prefix: &[&str], channel| {
+        let mut cfg = config("printf ran > started", channel);
+        cfg.cwd = dir.clone();
+        // Supply the init arguments explicitly, including the ones an older daemon sent.
+        cfg.init = None;
+        cfg.argv.splice(..0, prefix.iter().map(|word| (*word).to_owned()));
+        let (tx, events) = mpsc::channel();
+        let run = PtyManager::new().spawn("t1".into(), "channel".into(), &cfg, Some(tx)).unwrap();
+        let result = exit_code(&events, Duration::from_secs(10));
+        if result.is_err() {
+            run.terminate(Duration::from_millis(300));
+        }
+        result.expect("the init did not return a status")
+    };
+    let exe = env!("CARGO_BIN_EXE_olo-armadad");
+    for fd in ["3", "missing", "1"] {
+        let status = launch(&[exe, "agent-init", "--supervise", fd, "--"], None);
+        assert!(!dir.join("started").exists(), "the workload ran without the requested channel {fd}");
+        assert_eq!(status, 126);
+    }
+
+    // The older sandbox-init received a valid channel on 4 and the old write options.
+    let (_peer, channel) = UnixStream::pair().unwrap();
+    let legacy = ["/bin/sh", "-c", r#"exec "$@" 4<&3 3<&-"#, "sh", exe, "sandbox-init", "--supervise", "4", "--limit-writes", "--write", ".", "--"];
+    assert_eq!(launch(&legacy, Some(Arc::new(channel.into()))), 0);
+    assert_eq!(std::fs::read(dir.join("started")).unwrap(), b"ran");
+}
+
+#[test]
 fn a_program_runs_in_the_agents_run_on_the_connection_the_daemon_hands_it() {
     let dir = scratch("supervisor");
     let gate = dir.join("gate");

@@ -24,11 +24,15 @@ pub struct UnitState {
     pub path: Option<String>,
 }
 
+fn unit_path(conn: &zbus::blocking::Connection, name: &str) -> Result<zvariant::OwnedObjectPath> {
+    bus::call(conn, SYSTEMD, MANAGER, MANAGER_IFACE, "LoadUnit", &(name,))
+}
+
 /// What a unit is doing (one that isn't there comes back `loaded:
 /// false`); Err only when systemd can't be asked.
 pub fn unit_state(name: &str) -> Result<UnitState> {
     let conn = bus::system()?;
-    let path: zvariant::OwnedObjectPath = bus::call(conn, SYSTEMD, MANAGER, MANAGER_IFACE, "LoadUnit", &(name,))?;
+    let path = unit_path(conn, name)?;
     let prop = |p: &str| bus::property::<String>(conn, SYSTEMD, path.as_str(), UNIT_IFACE, p);
     if prop("LoadState")? == "not-found" {
         return Ok(UnitState::default());
@@ -45,8 +49,21 @@ pub fn unit_state(name: &str) -> Result<UnitState> {
 
 fn active_state(name: &str) -> Result<String> {
     let conn = bus::system()?;
-    let path: zvariant::OwnedObjectPath = bus::call(conn, SYSTEMD, MANAGER, MANAGER_IFACE, "LoadUnit", &(name,))?;
+    let path = unit_path(conn, name)?;
     bus::property(conn, SYSTEMD, path.as_str(), UNIT_IFACE, "ActiveState")
+}
+
+/// Read both states in one reply. A service can move from starting to
+/// waiting for an automatic retry while its active state stays “activating”.
+pub fn active_and_sub_state(name: &str) -> Result<(String, String)> {
+    active_and_sub_state_on(bus::system()?, name)
+}
+
+fn active_and_sub_state_on(conn: &zbus::blocking::Connection, name: &str) -> Result<(String, String)> {
+    let path = unit_path(conn, name)?;
+    let mut state: std::collections::HashMap<String, zvariant::OwnedValue> = bus::call(conn, SYSTEMD, path.as_str(), "org.freedesktop.DBus.Properties", "GetAll", &(UNIT_IFACE,))?;
+    let mut text = |key: &str| state.remove(key).and_then(|v| String::try_from(v).ok()).filter(|s| !s.is_empty()).ok_or_else(|| zbus::Error::Failure(format!("{name} did not report {key}")));
+    Ok((text("ActiveState")?, text("SubState")?))
 }
 
 /// A service waiting for an automatic retry can still be activating
@@ -199,25 +216,43 @@ impl UserUnit {
 /// User unit `name` as it stands (one that isn't there comes back
 /// `loaded: false`); Err only when the user manager can't be asked.
 pub fn user_unit(name: &str) -> Result<UserUnit> {
-    user_unit_on(bus::session()?, name).map(|(unit, _)| unit)
+    let conn = bus::session()?;
+    user_unit_at(conn, &unit_path(conn, name)?)
 }
 
-fn user_unit_on(conn: &zbus::blocking::Connection, name: &str) -> Result<(UserUnit, zvariant::OwnedObjectPath)> {
-    let path: zvariant::OwnedObjectPath = bus::call(conn, SYSTEMD, MANAGER, MANAGER_IFACE, "LoadUnit", &(name,))?;
+fn user_unit_at(conn: &zbus::blocking::Connection, path: &zvariant::OwnedObjectPath) -> Result<UserUnit> {
     let text = |p: &str| bus::property::<String>(conn, SYSTEMD, path.as_str(), UNIT_IFACE, p);
     if text("LoadState")? == "not-found" {
-        return Ok((UserUnit::default(), path));
+        return Ok(UserUnit::default());
     }
     const SERVICE: &str = "org.freedesktop.systemd1.Service";
-    let unit = UserUnit {
+    Ok(UserUnit {
         loaded: true,
         active: text("ActiveState")?,
         sub: text("SubState").unwrap_or_default(),
         since_us: bus::property::<u64>(conn, SYSTEMD, path.as_str(), UNIT_IFACE, "ActiveEnterTimestamp").unwrap_or(0),
         pid: bus::property::<u32>(conn, SYSTEMD, path.as_str(), SERVICE, "MainPID").unwrap_or(0),
         memory: bus::property::<u64>(conn, SYSTEMD, path.as_str(), SERVICE, "MemoryCurrent").ok().filter(|m| *m != u64::MAX),
-    };
-    Ok((unit, path))
+    })
+}
+
+/// Read the service only when it has no pending job. An inactive
+/// service can already have a start queued.
+pub(crate) fn settled_user_unit(name: &str) -> Result<UserUnit> {
+    settled_user_unit_on(bus::session()?, name)?.ok_or_else(|| zbus::Error::Failure(format!("{name} has a pending job")))
+}
+
+fn settled_user_unit_on(conn: &zbus::blocking::Connection, name: &str) -> Result<Option<UserUnit>> {
+    let path = unit_path(conn, name)?;
+    if user_job_pending(conn, &path)? {
+        return Ok(None);
+    }
+    user_unit_at(conn, &path).map(Some)
+}
+
+fn user_job_pending(conn: &zbus::blocking::Connection, path: &zvariant::OwnedObjectPath) -> Result<bool> {
+    let (job, _): (u32, zvariant::OwnedObjectPath) = bus::property(conn, SYSTEMD, path.as_str(), UNIT_IFACE, "Job")?;
+    Ok(job != 0)
 }
 
 /// The service's process, zero while a job is pending without a
@@ -227,13 +262,13 @@ pub fn user_service_pid(name: &str) -> Result<Option<u32>> {
 }
 
 fn user_service_pid_on(conn: &zbus::blocking::Connection, name: &str) -> Result<Option<u32>> {
-    let (unit, path) = user_unit_on(conn, name)?;
+    let path = unit_path(conn, name)?;
+    let unit = user_unit_at(conn, &path)?;
     if !unit.loaded {
         return Ok(None);
     }
     if matches!(unit.active.as_str(), "inactive" | "failed") {
-        let (job, _): (u32, zvariant::OwnedObjectPath) = bus::property(conn, SYSTEMD, path.as_str(), UNIT_IFACE, "Job")?;
-        return Ok((job != 0).then_some(0));
+        return Ok(user_job_pending(conn, &path)?.then_some(0));
     }
     Ok(Some(unit.pid))
 }
@@ -244,17 +279,31 @@ mod user_service_tests {
     use zbus::blocking::connection::Builder;
     use zvariant::OwnedObjectPath;
 
-    #[test]
-    fn an_inactive_user_service_can_still_have_a_start_job() {
+    fn services() -> (zbus::blocking::Connection, zbus::blocking::Connection) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
         struct Manager;
         #[zbus::interface(name = "org.freedesktop.systemd1.Manager")]
         impl Manager {
             fn load_unit(&self, name: &str) -> OwnedObjectPath {
-                OwnedObjectPath::try_from(if name == "queued.service" { "/queued" } else { "/stopped" }).unwrap()
+                OwnedObjectPath::try_from(format!("/{}", name.strip_suffix(".service").unwrap())).unwrap()
+            }
+            fn stop_unit(&self, _name: &str, _mode: &str) -> OwnedObjectPath {
+                OwnedObjectPath::try_from("/job/1").unwrap()
+            }
+            fn start_unit(&self, _name: &str, _mode: &str) -> OwnedObjectPath {
+                OwnedObjectPath::try_from("/job/2").unwrap()
+            }
+            fn restart_unit(&self, _name: &str, _mode: &str) -> OwnedObjectPath {
+                OwnedObjectPath::try_from("/job/3").unwrap()
             }
         }
 
-        struct Unit(u32);
+        struct Unit {
+            name: &'static str,
+            pending: AtomicBool,
+            seen: AtomicBool,
+        }
         #[zbus::interface(name = "org.freedesktop.systemd1.Unit")]
         impl Unit {
             #[zbus(property)]
@@ -263,53 +312,112 @@ mod user_service_tests {
             }
             #[zbus(property)]
             fn active_state(&self) -> &'static str {
-                "inactive"
+                match self.name {
+                    "stopping" if !self.seen.swap(true, Ordering::Relaxed) => "deactivating",
+                    "starting" if !self.seen.swap(true, Ordering::Relaxed) => "activating",
+                    "retry" => "activating",
+                    "stopping" | "stopped" | "queued" => "inactive",
+                    "failed" => "failed",
+                    _ => "active",
+                }
+            }
+            #[zbus(property)]
+            fn sub_state(&self) -> &'static str {
+                if self.name == "retry" { "auto-restart" } else { "" }
+            }
+            #[zbus(property)]
+            fn active_enter_timestamp(&self) -> u64 {
+                if self.name == "fresh" && self.seen.swap(true, Ordering::Relaxed) { 11 } else { 10 }
             }
             #[zbus(property)]
             fn job(&self) -> (u32, OwnedObjectPath) {
-                (self.0, OwnedObjectPath::try_from(if self.0 == 0 { "/" } else { "/job/1" }).unwrap())
+                let pending = self.name == "queued" || self.pending.swap(false, Ordering::Relaxed);
+                (u32::from(pending), OwnedObjectPath::try_from(if pending { "/job/1" } else { "/" }).unwrap())
             }
         }
 
         let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
         let server = std::thread::spawn(move || {
-            Builder::async_io_unix_stream(a)
-                .server(zbus::Guid::generate())
-                .unwrap()
-                .p2p()
-                .serve_at(MANAGER, Manager)
-                .unwrap()
-                .serve_at("/queued", Unit(1))
-                .unwrap()
-                .serve_at("/stopped", Unit(0))
-                .unwrap()
-                .build()
-                .unwrap()
+            let mut builder = Builder::async_io_unix_stream(a).server(zbus::Guid::generate()).unwrap().p2p().serve_at(MANAGER, Manager).unwrap();
+            for name in ["queued", "stopped", "stopping", "starting", "failed", "stale", "fresh", "retry"] {
+                let unit = Unit { name, pending: AtomicBool::new(name == "stopping"), seen: AtomicBool::new(false) };
+                builder = builder.serve_at(format!("/{name}"), unit).unwrap();
+            }
+            builder.build().unwrap()
         });
         let client = Builder::async_io_unix_stream(b).p2p().method_timeout(Duration::from_secs(5)).build().unwrap();
-        let _server = server.join().unwrap();
+        (client, server.join().unwrap())
+    }
+
+    #[test]
+    fn an_inactive_user_service_can_still_have_a_start_job() {
+        let (client, _server) = services();
         assert_eq!(user_service_pid_on(&client, "queued.service").unwrap(), Some(0));
         assert_eq!(user_service_pid_on(&client, "stopped.service").unwrap(), None);
     }
+
+    #[test]
+    fn an_automatic_retry_is_distinct_from_an_unknown_substate() {
+        let (client, _server) = services();
+        let state = active_and_sub_state_on(&client, "retry.service").unwrap();
+        assert_eq!((state.0.as_str(), state.1.as_str()), ("activating", "auto-restart"));
+        assert!(active_and_sub_state_on(&client, "starting.service").is_err());
+    }
+
+    #[test]
+    fn a_user_job_waits_for_the_requested_service_state() {
+        let (client, _server) = services();
+        let job = |name, method, limit| user_job_on(&client, name, method, limit);
+        let wait = Duration::from_secs(5);
+        assert_eq!(job("stopping.service", "StopUnit", wait).unwrap().active, "inactive");
+        assert!(job("starting.service", "StartUnit", wait).unwrap().running());
+        assert_eq!(job("failed.service", "StartUnit", wait).unwrap().active, "failed");
+        assert!(job("failed.service", "StopUnit", wait).is_err());
+        assert_eq!(job("fresh.service", "RestartUnit", wait).unwrap().since_us, 11);
+        for (name, method) in [("queued.service", "StopUnit"), ("stale.service", "RestartUnit")] {
+            let result = job(name, method, Duration::from_millis(50));
+            assert!(matches!(result, Err(zbus::Error::InputOutput(ref e)) if e.kind() == std::io::ErrorKind::TimedOut), "{name}: {result:?}");
+        }
+    }
 }
 
-/// Restart user unit `name` (`"RestartUnit"`), or start or stop it, and
-/// wait (ten seconds at most) until it stands so: on a worker.
+/// Run a user service job on a worker. A failed start or restart
+/// returns the failed unit so the caller can show its log. A stop
+/// succeeds only once the service is inactive.
 pub fn user_job(name: &str, method: &str) -> Result<UserUnit> {
-    let conn = bus::session()?;
+    user_job_on(bus::session()?, name, method, Duration::from_secs(10))
+}
+
+fn user_job_on(conn: &zbus::blocking::Connection, name: &str, method: &str, limit: Duration) -> Result<UserUnit> {
+    // A restart can still show the previous activation, even one from
+    // a fraction of a second ago. Compare the manager's exact stamps.
+    let previous = if method == "RestartUnit" {
+        let path = unit_path(conn, name)?;
+        Some(bus::property::<u64>(conn, SYSTEMD, path.as_str(), UNIT_IFACE, "ActiveEnterTimestamp")?)
+    } else {
+        None
+    };
     bus::call::<_, zvariant::OwnedObjectPath>(conn, SYSTEMD, MANAGER, MANAGER_IFACE, method, &(name, "replace"))?;
-    let want_running = method != "StopUnit";
-    let until = Instant::now() + Duration::from_secs(10);
-    let began = Instant::now();
-    loop {
-        let u = user_unit(name)?;
-        // (A restart's own: the state since it was asked.)
-        let fresh = method != "RestartUnit" || u.since_us / 1000 >= now_ms().saturating_sub(began.elapsed().as_millis() as u64 + 1000);
-        if (u.running() == want_running && fresh) || u.active == "failed" || Instant::now() >= until {
-            return Ok(u);
+    let until = Instant::now() + limit;
+    while Instant::now() < until {
+        let state = settled_user_unit_on(conn, name)?;
+        let remaining = until.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
         }
-        std::thread::sleep(Duration::from_millis(100));
+        if let Some(unit) = state {
+            match (method, unit.active.as_str()) {
+                ("StopUnit", "inactive") => return Ok(unit),
+                ("StopUnit", "failed") => return Err(zbus::Error::Failure(format!("{name} failed to stop"))),
+                ("StopUnit", _) => {}
+                (_, "failed") => return Ok(unit),
+                (_, "active") if previous.is_none_or(|stamp| unit.since_us != 0 && unit.since_us != stamp) => return Ok(unit),
+                _ => {}
+            }
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(100)));
     }
+    Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("timed out waiting for {method} on {name}")).into())
 }
 
 /// Whether user unit `name` starts on its own ("enabled": a timer that
@@ -346,10 +454,6 @@ pub fn user_disable(name: &str) -> Result<()> {
 /// `MemorySwapMax`) is in force without the unit starting again.
 pub fn user_reload() -> Result<()> {
     bus::call::<_, ()>(bus::session()?, SYSTEMD, MANAGER, MANAGER_IFACE, "Reload", &())
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 /// The unit of the person's own (user) manager process `pid` runs in,

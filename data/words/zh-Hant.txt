@@ -19465,6 +19465,9 @@ Screen is blank.
 Screen name is too long (at most {} bytes).
 螢幕名稱過長（最多 {} 位元組）。
 
+Screen status is unavailable. Select the screen again to retry.
+無法取得螢幕狀態。請重新選擇螢幕再試一次。
+
 Screens
 螢幕
 
@@ -39247,6 +39250,15 @@ Cut off
 Cut off: start it again
 已斷開：請重新啟動
 
+This agent is no longer available. Copy your edits before closing.
+此代理程式已無法使用。請在關閉視窗前複製您所做的更改。
+
+Can’t start agents
+無法啟動代理程式
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada 無法建立啟動代理程式所需的通訊端。請在主機上執行「oa status」，查看需要檢查哪些檔案夾。
+
 {} cut off at logout
 {} 個登出時中斷
 
@@ -40864,8 +40876,14 @@ Up to
 Only index.db changes. The store keeps copy-on-write.
 只會更改 index.db。儲存區繼續使用寫入時複製。
 
-This briefly restarts kache.
-這會短暫重新啟動 kache。
+Olo restarts kache if it’s running.
+如果 kache 正在執行，Olo 會將它重新啟動。
+
+Copy-on-write is off for index.db.
+index.db 的寫入時複製已關閉。
+
+Copy-on-write is on for index.db.
+index.db 的寫入時複製已開啟。
 
 Saved settings take effect when kache restarts.
 儲存的設定會在 kache 重新啟動後生效。
@@ -48280,6 +48298,12 @@ Chrome 只剩一個視窗。若要在這個視窗中開啟「{}」，請按 A �
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome 開啟了 {} 個視窗。若要開啟「{}」，請按一下預覽或按預覽上標示的字母鍵。
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+無法在該視窗中開啟連結。請選擇一個視窗再試一次，或按一下「新增視窗」。
+
+If you pick an Incognito window, the link opens in a regular one.
+如果選擇無痕視窗，連結會在一般視窗中開啟。
+
 Members
 成員
 
@@ -55029,3 +55053,114 @@ First row
 
 Last row
 最後一列
+
+Olo couldn’t confirm whether {} received your typing.
+Olo 無法確認 {} 是否收到你輸入的內容。
+
+Token Manager changed on the host. Check its status before trying again.
+主機上的 Token Manager 已變更。請檢查其狀態後再試一次。
+
+Token Manager on this host is newer. Update Olo on this computer.
+此主機上的 Token Manager 版本較新。請更新這台電腦上的 Olo。
+
+This version of Olo can’t manage Token Manager on this host.
+此版本的 Olo 無法管理此主機上的 Token Manager。
+
+Renaming on this drive could replace another file.
+在此磁碟機上重新命名可能會覆寫另一個檔案。
+
+Writing {}
+寫入時發生錯誤：{}
+
+Couldn’t remove the file. {}
+無法移除檔案。{}
+
+Kache’s settings in {} changed. Check them again.
+{} 中的 Kache 設定已變更，請重新檢查。
+
+Couldn’t restart {}. {}
+無法重新啟動 {}。{}
+
+Couldn’t start {}. {}
+無法啟動 {}。{}
+
+{} failed to start. Run “{}” to see why.
+無法啟動 {}。請執行「{}」查看原因。
+
+RPM Fusion’s repository couldn’t be reached: no network.
+未連上網路，無法存取 RPM Fusion 軟體庫。
+
+Markdown document
+Markdown 文件
+
+OpenDocument presentation
+OpenDocument 簡報
+
+{} source
+{} 原始碼
+
+{} (start shown)
+{}（僅顯示開頭）
+
+PowerPoint presentation
+PowerPoint 簡報
+
+OpenDocument spreadsheet
+OpenDocument 試算表
+
+Excel spreadsheet
+Excel 試算表
+
+{n} slides
+other: {n} 張投影片
+
+{n} sheets
+other: {n} 張工作表
+
+{n} glyphs
+other: {n} 個字形
+
+{} audio
+{} 音訊
+
+MPEG-4 file
+MPEG-4 檔案
+
+Matroska file
+Matroska 檔案
+
+{} video, {} × {}
+{} 影片，{} × {}
+
+Archive (no preview for this format)
+壓縮檔（無法預覽此格式）
+
+{}, protected by a password
+{}，受密碼保護
+
+{} unpacked
+解壓縮後 {}
+
+{} archive
+{} 壓縮檔
+
+Disc image
+光碟映像檔
+
+Compressed file
+壓縮檔案
+
+mastered to {} cd/m²
+以 {} cd/m² 製作母帶
+
+Album cover
+專輯封面
+
+This archive can’t be read ({}).
+無法讀取此壓縮檔（{}）。
+
+Tab completes a name. ↑↓ choose one.
+按 Tab 補齊名稱，按 ↑↓ 選取。
+
+Enter a host name after “rex://”.
+在「rex://」後輸入主機名稱。

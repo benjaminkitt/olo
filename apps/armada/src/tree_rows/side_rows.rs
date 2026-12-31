@@ -36,6 +36,28 @@ fn side_row(window: &WindowHandle<ArmadaApp>, name: &str) -> UiNode {
     found.cloned().unwrap_or_else(|| panic!("no row {name}: {:?}", nodes.iter().filter(|n| matches!(n.role.as_str(), "ListItem" | "Row")).map(|n| n.name.clone()).collect::<Vec<_>>()))
 }
 
+#[test]
+fn a_missing_transcript_and_a_different_conversation_have_distinct_warnings() {
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("resume");
+    let store = olo_armada_core::conversations::Store::of(&dir, "/studio", &Default::default(), &dir.join("reads"));
+    let missing = olo_armada_core::harness::verify_resume_wrote(CliKind::Claude, &store, "/studio", "original", 0).unwrap_err();
+    let window = two_agents();
+    ask(&window, move |app, cx| {
+        let mut lead = agent("lead", missing);
+        lead.lineage.conversation_id = Some("original".into());
+        let mut builder = agent("builder", AgentState::ResumeMismatch { expected: "previous".into(), actual: "current".into() });
+        builder.lineage.conversation_id = Some("current".into());
+        app.agents = vec![lead, builder];
+        cx.invalidate();
+    });
+    let uncertain = side_row(&window, "lead").name.unwrap();
+    let changed = side_row(&window, "builder").name.unwrap();
+    window.close();
+    assert!(uncertain.contains(olo_kit::words::tr("Its conversation may have changed")), "{uncertain}");
+    assert!(changed.contains(olo_kit::words::tr("Resumed another conversation")), "{changed}");
+}
+
 /// A press on the sidebar's row `name`, as a person makes it.
 fn press_row(window: &WindowHandle<ArmadaApp>, name: &str) {
     press_node(window, &side_row(window, name));

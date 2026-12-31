@@ -69,6 +69,12 @@ pub(super) struct Receipt {
     ipc: (u64, u64),
 }
 
+pub(super) enum Action {
+    Watch,
+    RestoreWayland,
+    DisplacedIpc,
+}
+
 pub(super) struct Record {
     name: String,
     entry: Entry,
@@ -183,7 +189,7 @@ impl Record {
         };
         let changed = Arc::new(AtomicBool::new(true));
         let notify = changed.clone();
-        let _watch = watch::watch([entry.path()], move |_| notify.store(true, Ordering::Release))?;
+        let _watch = watch::watch([entry.path(), s.wayland_path(), s.ipc_path.clone()], move |_| notify.store(true, Ordering::Release))?;
         Some(Self { name, entry, life, lock, file, previous, saved: None, _watch, changed, pending: None })
     }
 
@@ -221,21 +227,12 @@ impl Record {
         Some((self.receipt(s, saved)?, &self.file))
     }
 
-    fn listeners(&self, s: &Session) -> Option<((u64, u64), (u64, u64))> {
-        let ours = |path: &Path| {
-            let id = identity(path)?;
-            s.files.iter().any(|(p, old)| p == path && *old == Some(id)).then_some(id)
-        };
+    fn receipt(&self, s: &Session, saved: &Saved) -> Option<Receipt> {
         let log = self.entry.folder().join("logs").join(format!("{}.log", self.name));
         let out = std::fs::metadata("/proc/self/fd/1").ok()?;
         if !out.is_file() || out.nlink() != 1 || out.mode() & 0o077 != 0 || identity(&log) != Some((out.dev(), out.ino())) || !s.holds_display() {
             return None;
         }
-        Some((ours(&s.wayland_path())?, ours(&s.ipc_path)?))
-    }
-
-    fn receipt(&self, s: &Session, saved: &Saved) -> Option<Receipt> {
-        let (wayland, ipc) = self.listeners(s)?;
         let life = Identity::of(&self.lock.metadata().ok()?);
         same(&self.life, &self.lock, life)?;
         same(&saved.settings, &saved.kept, saved.options)?;
@@ -243,6 +240,11 @@ impl Record {
             return None;
         }
         self.entry.in_its_folder().ok()?;
+        // An upgrade can precede either socket repair. Pass the original
+        // identities through exec. Publication checks both names on disk.
+        let held = s.held_files();
+        let wayland = held.wayland?;
+        let ipc = held.ipc?;
         Some(Receipt { record: saved.id, mode: Some(saved.mode), settings: saved.options, life, wayland, ipc })
     }
 
@@ -300,20 +302,20 @@ impl Record {
     }
 
     // One flag check on the supervisor's ordinary wake unless a file changed.
-    pub(super) fn check(&mut self, s: &Session) -> Option<()> {
+    pub(super) fn check(&mut self, s: &Session) -> Option<Action> {
         if self.changed.swap(false, Ordering::AcqRel) {
             self.pending = Some(Instant::now())
         }
-        let Some(since) = self.pending else { return Some(()) };
+        let Some(since) = self.pending else { return Some(Action::Watch) };
         // The ordinary watchdog rebinds a missing IPC socket. Require
         // another reply from its new server before publishing.
-        if !s.watchdog.answered_after(since) || matches!(std::fs::symlink_metadata(&s.ipc_path), Err(e) if e.kind() == ErrorKind::NotFound) {
-            return Some(());
+        if !s.watchdog.answered_after(since) {
+            return Some(Action::Watch);
         }
         // A concurrent Stop might be waiting for us to exit.
         match self.lock.try_lock() {
             Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Some(()),
+            Err(TryLockError::WouldBlock) => return Some(Action::Watch),
             Err(_) => return None,
         }
         let ok = self.check_locked(s);
@@ -321,14 +323,36 @@ impl Record {
         ok
     }
 
-    fn check_locked(&mut self, s: &Session) -> Option<()> {
+    fn check_locked(&mut self, s: &Session) -> Option<Action> {
         if self.saved.is_none() {
             self.saved = Some(self.capture(s)?);
             self.previous = None;
         }
         let record = self.saved.as_ref()?;
+        let missing = self.missing(record)?;
         let proof = self.receipt(s, record)?;
-        if self.missing(record)? {
+        match s.listener_identity(&s.ipc_path) {
+            Ok(Some(_)) => {}
+            Err(_) => return Some(Action::Watch),
+            Ok(None) => {
+                // A different compositor can answer the watchdog forever.
+                self.check_owner(record)?;
+                self.changed.store(true, Ordering::Release);
+                return Some(Action::DisplacedIpc);
+            }
+        }
+        match s.listener_identity(&s.wayland_path()) {
+            Ok(Some(_)) => {}
+            Err(e) if e.kind() != ErrorKind::NotFound => return Some(Action::Watch),
+            _ => {
+                // IPC can still answer without a public display. Wait
+                // for a new reply after the supervisor restores the name.
+                self.check_owner(record)?;
+                self.changed.store(true, Ordering::Release);
+                return Some(Action::RestoreWayland);
+            }
+        }
+        if missing {
             let mut draft = self.entry.draft(0o600).ok()?;
             draft.write(&record.bytes).ok()?;
             let restored = draft.seal(Some(record.mode)).ok()?;
@@ -336,6 +360,9 @@ impl Record {
                 return None;
             }
             self.check_owner(record)?;
+            if !s.owns_listener(&s.wayland_path()) || !s.owns_listener(&s.ipc_path) || !s.screen_server_live() {
+                return Some(Action::Watch);
+            }
             self.entry.put_new(draft, &System).ok()?;
             self.file = owned(&self.entry)?;
             same(&self.entry, &self.file, restored)?;
@@ -343,7 +370,7 @@ impl Record {
             super::log("restored the running Agent Screen’s missing record");
         }
         self.pending = None;
-        Some(())
+        Some(Action::Watch)
     }
 
     fn missing(&self, record: &Saved) -> Option<bool> {

@@ -150,6 +150,31 @@ impl HostEntry {
         self.address.trim().eq_ignore_ascii_case("local")
     }
 
+    /// A new local setup suggests “local” even if that ID belongs to a
+    /// different host. Reuse only an entry for the same socket.
+    pub fn for_add(mut self, saved: &[Self]) -> Self {
+        if self.is_local() {
+            if let Some(existing) = saved.iter().find(|h| h.is_local() && h.socket_path == self.socket_path) {
+                self.id.clone_from(&existing.id);
+            } else if saved.iter().any(|h| h.id == self.id) {
+                self.id = (2..).map(|n| format!("local-{n}")).find(|id| saved.iter().all(|h| h.id != *id)).unwrap();
+            }
+        }
+        self
+    }
+
+    /// Set Up verifies the account's daemon. When updating a saved
+    /// local entry, keep the socket the app was using to connect.
+    pub fn after_setup(mut self, saved: &[Self]) -> Self {
+        if self.is_local()
+            && self.socket_path.is_none()
+            && let Some(existing) = saved.iter().find(|h| h.id == self.id && h.is_local())
+        {
+            self.socket_path.clone_from(&existing.socket_path);
+        }
+        self
+    }
+
     /// Only the default label of the local host belongs to Olo. A person
     /// can also name a remote host “This Computer” or give this one a name.
     pub fn is_this_computer(&self) -> bool {

@@ -19602,6 +19602,9 @@ Screen is blank.
 Screen name is too long (at most {} bytes).
 स्क्रीन का नाम बहुत लंबा है (अधिकतम {} बाइट)।
 
+Screen status is unavailable. Select the screen again to retry.
+स्क्रीन की स्थिति उपलब्ध नहीं है। फिर कोशिश करने के लिए स्क्रीन दोबारा चुनें।
+
 Screens
 स्क्रीन
 
@@ -39663,6 +39666,15 @@ Cut off
 Cut off: start it again
 कटा हुआ: इसे फिर से शुरू करें
 
+This agent is no longer available. Copy your edits before closing.
+यह एजेंट अब उपलब्ध नहीं है। विंडो बंद करने से पहले अपने बदलाव कॉपी कर लें।
+
+Can’t start agents
+एजेंट शुरू नहीं हो सकते
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada एजेंट शुरू करने के लिए ज़रूरी सॉकेट नहीं बना सकता। किन फ़ोल्डर की जाँच करनी है, यह देखने के लिए होस्ट पर “oa status” चलाएँ।
+
 {} cut off at logout
 {} लॉग आउट पर कटेंगे
 
@@ -41286,8 +41298,14 @@ Up to
 Only index.db changes. The store keeps copy-on-write.
 केवल index.db बदलेगी। स्टोर में लिखने पर कॉपी बनती रहेगी।
 
-This briefly restarts kache.
-इससे kache थोड़ी देर के लिए फिर शुरू होगा।
+Olo restarts kache if it’s running.
+अगर kache चल रहा है, तो Olo उसे फिर से शुरू करेगा।
+
+Copy-on-write is off for index.db.
+index.db के लिए कॉपी-ऑन-राइट बंद है।
+
+Copy-on-write is on for index.db.
+index.db के लिए कॉपी-ऑन-राइट चालू है।
 
 Saved settings take effect when kache restarts.
 सहेजी गई सेटिंग kache के फिर शुरू होने पर लागू होती हैं।
@@ -48750,6 +48768,12 @@ Chrome की एक ही विंडो खुली है। उसमे�
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome की {} विंडो खुली हैं। “{}” खोलने के लिए किसी प्रीव्यू पर क्लिक करें या उस पर दिख रहा अक्षर दबाएँ।
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+उस विंडो में लिंक नहीं खुल सका। फिर से कोशिश करने के लिए कोई विंडो चुनें या नई विंडो पर क्लिक करें।
+
+If you pick an Incognito window, the link opens in a regular one.
+गुप्त विंडो चुनने पर लिंक सामान्य विंडो में खुलता है।
+
 Members
 सदस्य
 
@@ -55510,3 +55534,117 @@ First row
 
 Last row
 आखिरी पंक्ति
+
+Olo couldn’t confirm whether {} received your typing.
+Olo इसकी पुष्टि नहीं कर सका कि {} को आपका टाइप किया हुआ पाठ मिला या नहीं।
+
+Token Manager changed on the host. Check its status before trying again.
+होस्ट पर Token Manager बदल गया है। फिर से कोशिश करने से पहले उसकी स्थिति जाँचें।
+
+Token Manager on this host is newer. Update Olo on this computer.
+इस होस्ट पर Token Manager का नया संस्करण है। इस कंप्यूटर पर Olo अपडेट करें।
+
+This version of Olo can’t manage Token Manager on this host.
+Olo का यह संस्करण इस होस्ट पर Token Manager को प्रबंधित नहीं कर सकता।
+
+Renaming on this drive could replace another file.
+इस ड्राइव पर नाम बदलने से कोई दूसरी फ़ाइल ओवरराइट हो सकती है।
+
+Writing {}
+लिखते समय त्रुटि: {}
+
+Couldn’t remove the file. {}
+फ़ाइल नहीं हटाई जा सकी। {}
+
+Kache’s settings in {} changed. Check them again.
+{} में Kache की सेटिंग बदल गई हैं। उन्हें फिर से जाँचें।
+
+Couldn’t restart {}. {}
+{} को फिर से शुरू नहीं किया जा सका। {}
+
+Couldn’t start {}. {}
+{} को शुरू नहीं किया जा सका। {}
+
+{} failed to start. Run “{}” to see why.
+{} शुरू नहीं हुआ। कारण जानने के लिए “{}” चलाएँ।
+
+RPM Fusion’s repository couldn’t be reached: no network.
+नेटवर्क कनेक्शन न होने के कारण RPM Fusion के रिपॉज़िटरी तक नहीं पहुँचा जा सका।
+
+Markdown document
+Markdown दस्तावेज़
+
+OpenDocument presentation
+OpenDocument प्रस्तुति
+
+{} source
+{} स्रोत कोड
+
+{} (start shown)
+{} (शुरुआत दिखाई गई है)
+
+PowerPoint presentation
+PowerPoint प्रस्तुति
+
+OpenDocument spreadsheet
+OpenDocument स्प्रेडशीट
+
+Excel spreadsheet
+Excel स्प्रेडशीट
+
+{n} slides
+one: {n} स्लाइड
+other: {n} स्लाइडें
+
+{n} sheets
+one: {n} शीट
+other: {n} शीटें
+
+{n} glyphs
+one: {n} ग्लिफ़
+other: {n} ग्लिफ़
+
+{} audio
+{} ऑडियो
+
+MPEG-4 file
+MPEG-4 फ़ाइल
+
+Matroska file
+Matroska फ़ाइल
+
+{} video, {} × {}
+{} वीडियो, {} × {}
+
+Archive (no preview for this format)
+संग्रह (इस प्रारूप का पूर्वावलोकन उपलब्ध नहीं है)
+
+{}, protected by a password
+{}, पासवर्ड से सुरक्षित
+
+{} unpacked
+निकालने के बाद {}
+
+{} archive
+{} संग्रह
+
+Disc image
+डिस्क इमेज
+
+Compressed file
+संपीड़ित फ़ाइल
+
+mastered to {} cd/m²
+{} cd/m² पर मास्टर किया गया
+
+Album cover
+एल्बम का कवर
+
+This archive can’t be read ({}).
+यह संग्रह पढ़ा नहीं जा सकता ({}).
+
+Tab completes a name. ↑↓ choose one.
+Tab नाम पूरा करता है। ↑↓ से चुनें।
+
+Enter a host name after “rex://”.
+“rex://” के बाद होस्ट का नाम डालें।

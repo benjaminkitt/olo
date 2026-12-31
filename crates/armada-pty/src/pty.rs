@@ -305,14 +305,22 @@ pub struct SpawnedPty {
 }
 
 pub fn set_cloexec(fd: RawFd, on: bool) {
-    // SAFETY: fcntl on an owned fd.
+    let _ = try_set_cloexec(fd, on);
+}
+
+pub(crate) fn try_set_cloexec(fd: RawFd, on: bool) -> io::Result<()> {
+    // SAFETY: both fcntl operations take integer arguments. An unopened descriptor returns an error.
     unsafe {
         let flags = libc::fcntl(fd, libc::F_GETFD);
-        if flags >= 0 {
-            let new_flags = if on { flags | libc::FD_CLOEXEC } else { flags & !libc::FD_CLOEXEC };
-            libc::fcntl(fd, libc::F_SETFD, new_flags);
+        if flags < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let new_flags = if on { flags | libc::FD_CLOEXEC } else { flags & !libc::FD_CLOEXEC };
+        if libc::fcntl(fd, libc::F_SETFD, new_flags) < 0 {
+            return Err(io::Error::last_os_error());
         }
     }
+    Ok(())
 }
 
 /// Token Manager & proxy env vars stripped automatically whenever `allow_token_pool == false`;
@@ -590,8 +598,8 @@ impl SpawnedPty {
                 // The supervisor's channel where it is looked for, and nothing else of the
                 // daemon's: every other descriptor closes as it starts (another agent's
                 // terminal, a socket of the daemon's).
-                if supervise_raw >= 0 {
-                    libc::dup2(supervise_raw, SUPERVISE_FD);
+                if supervise_raw >= 0 && libc::dup2(supervise_raw, SUPERVISE_FD) < 0 {
+                    libc::_exit(126);
                 }
                 // (From the first one not given: with no supervisor, whatever had its number
                 // went in, a terminal of another run's while the daemon was handing over.)

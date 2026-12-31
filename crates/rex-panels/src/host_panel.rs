@@ -328,8 +328,12 @@ impl crate::records::HostPage {
 pub enum HostDo {
     /// `thing` installed, updated, or removed on the host.
     Change(HostThing, HostOp),
-    /// Every outdated Olo component on the host updated at once.
+    /// Apply a Token Manager button only to the host that displayed it.
+    ChangePool { host_key: String, host_instance_id: u64, op: HostOp },
+    /// An older Preferences window sent the component list without a host.
     UpdateAll(Vec<HostThing>),
+    /// Update the components offered on this instance of the host.
+    UpdateAllOn { host_key: String, host_instance_id: u64, things: Vec<HostThing> },
     /// The host asked again what it has.
     Check,
     /// A host that isn't connected, connected to (Check Again, there).
@@ -579,6 +583,7 @@ pub fn thing_stands(host: &HostStands, shown: &Shown, thing: HostThing) -> Stand
     if let Some(op) = shown.doing(thing) {
         let word = match op {
             HostOp::Install => "Being installed…",
+            HostOp::Start => "Starting…",
             HostOp::Update => "Being updated…",
             HostOp::Remove => "Being removed…",
         };
@@ -597,9 +602,19 @@ pub fn thing_stands(host: &HostStands, shown: &Shown, thing: HostThing) -> Stand
         let state = if why.is_some() { stands(Light::Down, "Can’t run") } else { stands(Light::On, "Installed") };
         return Stands { more: Some(summary), why, which: s.running_said().filter(|_| s.rows.is_empty()), keeps_note: true, ..state };
     }
-    if let Some((op, said)) = shown.failed(thing) {
+    // The probe after a failure may already have found a different service state.
+    if let Some((op, said)) = shown.failed(thing)
+        && (thing != HostThing::Pool
+            || host.pool.as_ref().and_then(|answer| answer.as_ref().ok()).is_some_and(|pool| match op {
+                HostOp::Install => !pool.installed && host.carries.pool,
+                HostOp::Start => pool.installed && !pool.running && pool.unavailable.is_none(),
+                HostOp::Update => pool.behind(host.carries.pool),
+                HostOp::Remove => pool.installed,
+            }))
+    {
         let word = match op {
             HostOp::Install => "Couldn’t install",
+            HostOp::Start => "Couldn’t start",
             HostOp::Update => "Couldn’t update",
             HostOp::Remove => "Couldn’t remove",
         };
@@ -661,10 +676,9 @@ pub fn thing_stands(host: &HostStands, shown: &Shown, thing: HostThing) -> Stand
                 Some(Err(why)) => Stands { why: Some(why.clone()), ..stands(Light::Down, "Couldn’t ask") },
                 Some(Ok(pool)) if !pool.installed && host.carries.pool => absent(stands(Light::Off, "Not installed")),
                 Some(Ok(pool)) if !pool.installed => stands(Light::Off, "Not installed"),
+                Some(Ok(pool)) if pool.unavailable.is_some() => Stands { why: pool.unavailable.clone(), ..stands(Light::Down, "Unavailable") },
+                Some(Ok(pool)) if !pool.running => Stands { can: Some((HostOp::Start, false)), ..stands(Light::Down, "Stopped") },
                 Some(Ok(pool)) if pool.behind(host.carries.pool) => Stands { more: accounts(pool), behind: true, ..stands(Light::Waiting, "Update available") },
-                // (Its service not answering: started again, its program
-                // put again if that doesn't do it.)
-                Some(Ok(pool)) if !pool.running => Stands { can: Some((HostOp::Install, true)), ..stands(Light::Down, "Stopped") },
                 Some(Ok(pool)) if pool.off => Stands { more: accounts(pool), ..stands(Light::Off, "Off") },
                 Some(Ok(pool)) => Stands { more: accounts(pool), ..stands(Light::On, "Running") },
             }
@@ -1625,13 +1639,13 @@ pub fn render_host_panel<V: crate::Holds>(
             actions.push(button("Permissions…", "host-bridge-permissions", HostDo::Permissions, true));
         } else if thing == HostThing::Pool {
             let pool = host.pool.as_ref().and_then(|p| p.as_ref().ok());
+            let change = |op| HostDo::ChangePool { host_key: shown.key.clone(), host_instance_id: shown.host_instance_id, op };
             match s.can {
                 _ if s.busy => {}
-                // (Stopped, nothing tried yet: its way on is Start.)
-                Some((op, true)) if shown.failed(thing).is_none() => actions.push(button("Start", "host-pool-start", HostDo::Change(HostThing::Pool, op), reached)),
-                Some((op, true)) => actions.push(button("Try Again", "host-pool-again", HostDo::Change(HostThing::Pool, op), reached)),
-                Some((HostOp::Install, false)) => actions.push(button("Install", "host-pool-install", HostDo::Change(HostThing::Pool, HostOp::Install), reached)),
-                _ if s.behind => actions.push(button("Update", "host-pool-update", HostDo::Change(HostThing::Pool, HostOp::Update), reached)),
+                Some((HostOp::Start, false)) => actions.push(button("Start", "host-pool-start", change(HostOp::Start), reached)),
+                Some((op, true)) => actions.push(button("Try Again", "host-pool-again", change(op), reached)),
+                Some((HostOp::Install, false)) => actions.push(button("Install", "host-pool-install", change(HostOp::Install), reached)),
+                _ if s.behind => actions.push(button("Update", "host-pool-update", change(HostOp::Update), reached)),
                 _ => {}
             }
             // (Its own window: its accounts, activity and service.)
@@ -1647,7 +1661,7 @@ pub fn render_host_panel<V: crate::Holds>(
                 Some((HostOp::Install, false)) => button("Install", &format!("host-{id}-install"), HostDo::Change(thing, HostOp::Install), true),
                 Some((HostOp::Update, false)) => button("Update", &format!("host-{id}-update"), HostDo::Change(thing, HostOp::Update), true),
                 Some((HostOp::Remove, false)) => button("Remove", &format!("host-{id}-remove"), HostDo::Change(thing, HostOp::Remove), true),
-                None => button(if s.there { "Remove" } else { "Install" }, &format!("host-{id}-wait"), HostDo::Check, false),
+                None | Some((HostOp::Start, false)) => button(if s.there { "Remove" } else { "Install" }, &format!("host-{id}-wait"), HostDo::Check, false),
             });
         }
         let (note, policy): (String, String) = if thing == HostThing::Helper && !host.helper_setting {
@@ -1680,7 +1694,8 @@ pub fn render_host_panel<V: crate::Holds>(
     };
     let mut head_row = head_of(host.name.clone(), if shown.checking { parts::busy_of(parts::LIGHT) } else { parts::light(parts::light_for(&host.conn)) }, state, &host.address);
     if !behind.is_empty() {
-        head_row = head_row.child(button("Update All", "host-update-all", HostDo::UpdateAll(behind.clone()), reached && !busy));
+        let action = HostDo::UpdateAllOn { host_key: shown.key.clone(), host_instance_id: shown.host_instance_id, things: behind };
+        head_row = head_row.child(button("Update All", "host-update-all", action, reached && !busy));
     }
     let head = if lead.section == 0 && !connected { head_row } else { head_row.child(again) };
 
@@ -1910,7 +1925,7 @@ pub fn render_host_panel<V: crate::Holds>(
             // that guesses it. Both reviewers, of a greyed Install beside
             // "Asking…" that became Remove as the host answered.)
             None if desktop_managed || host.screens.is_none() || scr_s.busy => {}
-            None => scr_actions.push(button(if olo_there { "Remove" } else { "Install" }, "host-screens-wait", HostDo::Check, false)),
+            None | Some((HostOp::Start, false)) => scr_actions.push(button(if olo_there { "Remove" } else { "Install" }, "host-screens-wait", HostDo::Check, false)),
         }
         // (What it does, then how it is updated, a line each, as the Rex
         // server's row says of itself; both sizes said where the choice is
@@ -2328,7 +2343,7 @@ mod tests {
         // Remove All… takes off: its accounts' sign-ins go with it),
         // from an older Olo, stopped, turned off.
         use crate::records::PoolStands;
-        let ours = PoolStands { installed: true, running: true, current: true, speaks: true, accounts: Some(2), off: false, update_available: None };
+        let ours = PoolStands { installed: true, running: true, current: true, speaks: true, accounts: Some(2), off: false, update_available: None, unavailable: None };
         let s = of(&h, &shown, HostThing::Pool);
         assert_eq!((said(&s), s.can, s.busy), ((Light::Waiting, "Asking…", None), None, true));
         h.pool = Some(Err("no route to host".into()));
@@ -2348,7 +2363,17 @@ mod tests {
         }
         h.pool = Some(Ok(PoolStands { running: false, accounts: None, ..ours.clone() }));
         let s = of(&h, &shown, HostThing::Pool);
-        assert_eq!((said(&s), s.can), ((Light::Down, "Stopped", None), Some((HostOp::Install, true))));
+        assert_eq!((said(&s), s.can), ((Light::Down, "Stopped", None), Some((HostOp::Start, false))));
+        let stale = Shown { failed: vec![(HostThing::Pool, HostOp::Update, "changed".into())], ..shown.clone() };
+        h.pool = Some(Ok(PoolStands { running: false, update_available: Some(true), ..ours.clone() }));
+        let stopped = of(&h, &stale, HostThing::Pool);
+        assert_eq!((stopped.can, stopped.behind), (Some((HostOp::Start, false)), false), "Update All must leave a stopped service alone");
+        let stale = Shown { failed: vec![(HostThing::Pool, HostOp::Start, "changed".into())], ..shown.clone() };
+        h.pool = Some(Ok(PoolStands { running: false, unavailable: Some("Newer program".into()), ..ours.clone() }));
+        let blocked = of(&h, &stale, HostThing::Pool);
+        assert_eq!((blocked.can, blocked.behind, blocked.why.as_deref()), (None, false, Some("Newer program")));
+        h.pool = Some(Ok(PoolStands::default()));
+        assert_eq!(of(&h, &stale, HostThing::Pool).can, h.carries.pool.then_some((HostOp::Install, false)));
         // An older Rex sends only the build ID comparison. Newer Rex
         // can tell Preferences that the host already has a newer release.
         let mut report = serde_json::to_value(&ours).unwrap();

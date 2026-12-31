@@ -38,7 +38,7 @@ fn members(g: &GroupMessage) -> Vec<&str> {
 pub(super) struct Scope {
     pub(super) same_database: bool,
     pub(super) pending_reviews: usize,
-    pub(super) requested_mms: HashSet<String>,
+    pub(super) requested_envelopes: HashSet<String>,
     listed_numbers: HashSet<String>,
     identified: bool,
     // Without a persistent database ID, only this live channel may
@@ -50,6 +50,12 @@ pub(super) struct Scope {
 }
 
 impl Scope {
+    /// A listing or another message can already establish the group.
+    /// MMS still needs its body even then.
+    pub(super) fn needs_envelope(&self, row: &Listed) -> bool {
+        row.mms || row.conversation_id.is_some_and(|id| !self.groups.contains(&id))
+    }
+
     fn remember_number(&mut self, address: &str) {
         if let Some(number) = pbap::number(address)
             && number.trim_start_matches('+').len() > 10
@@ -153,6 +159,19 @@ impl Service {
             }
             self.count();
         }
+    }
+
+    /// An unanswered envelope check cannot validate an earlier reply
+    /// offered for a single recipient.
+    pub(super) fn checked_envelope(&mut self, row: &Listed, body: Option<&BMessage>) -> bool {
+        if self.seen.contains(&row.handle) {
+            self.scope.requested_envelopes.remove(&row.handle);
+        }
+        if row.may_have_more_recipients() && body.is_none_or(|b| b.to.is_empty()) {
+            self.withdraw(Some(&row.handle));
+            return false;
+        }
+        true
     }
 
     /// An old inline reply no longer describes the recipient. Drop
@@ -305,15 +324,19 @@ impl Service {
         let thread = &self.threads[ti];
         let old = &thread.messages[mi];
         let Some(mut group) = group else {
-            // Without a stable database ID the phone may have reused
-            // a handle for a different direct conversation. Keep the
-            // old history, but only the new message owns the handle.
-            if !thread.is_group()
-                && !thread.address.is_empty()
-                && !self.scope.same_database
+            // A new connection can reuse an incoming group's handle for
+            // a private message. A shorter recipient list alone proves
+            // nothing, but two different senders rule out the old message.
+            let previous = match old.group.as_ref() {
+                Some(group) if !old.outgoing && !outgoing => group.sender.as_ref().map(|p| p.address.as_str()),
+                Some(_) => None,
+                None => Some(thread.address.as_str()),
+            };
+            if !self.scope.same_database
                 && !self.scope.handles.contains(&row.handle)
+                && let Some(address) = previous.filter(|a| !a.trim().is_empty())
                 && let Some(p) = &direct
-                && pbap::key(&thread.address) != pbap::key(&p.address)
+                && pbap::key(address) != pbap::key(&p.address)
             {
                 self.withdraw(Some(&row.handle));
                 self.threads[ti].messages[mi].retired = true;

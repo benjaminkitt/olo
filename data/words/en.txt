@@ -6486,6 +6486,7 @@ Screen Recordings
 Screen Saver
 Screen is blank.
 Screen name is too long (at most {} bytes).
+Screen status is unavailable. Select the screen again to retry.
 Screens
 Screens on this computer
 Screens on {}
@@ -13080,6 +13081,9 @@ Choose a response
 Content filter
 Cut off
 Cut off: start it again
+This agent is no longer available. Copy your edits before closing.
+Can’t start agents
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
 {} cut off at logout
 {} disconnected
 Decision
@@ -13619,7 +13623,9 @@ Processor use
 Admit more work when there’s spare capacity
 Up to
 Only index.db changes. The store keeps copy-on-write.
-This briefly restarts kache.
+Olo restarts kache if it’s running.
+Copy-on-write is off for index.db.
+Copy-on-write is on for index.db.
 Saved settings take effect when kache restarts.
 Global
 Edit Skill
@@ -16091,6 +16097,8 @@ Which Window Should Open the Link?
 Chrome has no open windows. “{}” will open in a new one.
 Chrome has one window left. To open “{}” there, press A or click the preview.
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+If you pick an Incognito window, the link opens in a regular one.
 Members
 Login server
 Shared server
@@ -18341,3 +18349,40 @@ Request Access…
 Olo will stop forwarding the SSH agent to this account. The terminal will stay open.
 First row
 Last row
+Olo couldn’t confirm whether {} received your typing.
+Token Manager changed on the host. Check its status before trying again.
+Token Manager on this host is newer. Update Olo on this computer.
+This version of Olo can’t manage Token Manager on this host.
+Renaming on this drive could replace another file.
+Writing {}
+Couldn’t remove the file. {}
+Kache’s settings in {} changed. Check them again.
+Couldn’t restart {}. {}
+Couldn’t start {}. {}
+{} failed to start. Run “{}” to see why.
+RPM Fusion’s repository couldn’t be reached: no network.
+Markdown document
+OpenDocument presentation
+{} source
+{} (start shown)
+PowerPoint presentation
+OpenDocument spreadsheet
+Excel spreadsheet
+{n} slides
+{n} sheets
+{n} glyphs
+{} audio
+MPEG-4 file
+Matroska file
+{} video, {} × {}
+Archive (no preview for this format)
+{}, protected by a password
+{} unpacked
+{} archive
+Disc image
+Compressed file
+mastered to {} cd/m²
+Album cover
+This archive can’t be read ({}).
+Tab completes a name. ↑↓ choose one.
+Enter a host name after “rex://”.

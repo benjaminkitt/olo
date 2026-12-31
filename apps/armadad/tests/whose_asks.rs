@@ -59,8 +59,14 @@ impl Daemon {
     /// [`Self::start`], its state folder `state` and its runtime folder `runtime` where given
     /// (each made, private, if it isn't there).
     fn start_in(name: &str, open_state: bool, state: Option<PathBuf>, runtime: Option<PathBuf>) -> Daemon {
-        use std::os::unix::fs::PermissionsExt as _;
+        let mut daemon = Self::spawn_in(name, open_state, state, runtime, None);
+        daemon.answers();
+        daemon
+    }
+
+    fn spawn_in(name: &str, open_state: bool, state: Option<PathBuf>, runtime: Option<PathBuf>, socket: Option<&Path>) -> Daemon {
         use std::os::unix::fs::DirBuilderExt as _;
+        use std::os::unix::fs::PermissionsExt as _;
         let dir = test_dir::TestDir::new(&format!("whose-{name}"));
         let home = dir.join("home");
         let state = state.unwrap_or_else(|| home.join(".local/state/olo-armada"));
@@ -72,9 +78,16 @@ impl Daemon {
             std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_olo-armadad"), dir.join("bin/oa")).unwrap();
-        let sock = state.join("armadad.sock");
-        let child = Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
-            .arg("daemon")
+        let mut command = Command::new(env!("CARGO_BIN_EXE_olo-armadad"));
+        command.arg("daemon");
+        let sock = match socket {
+            Some(path) => {
+                command.arg("--sock").arg(path);
+                path.to_owned()
+            }
+            None => state.join("armadad.sock"),
+        };
+        let child = command
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &home)
@@ -87,9 +100,7 @@ impl Daemon {
             .stderr(std::fs::File::create(dir.join("daemon.log")).unwrap())
             .spawn()
             .unwrap();
-        let mut daemon = Daemon { child, dir, home, sock };
-        daemon.answers();
-        daemon
+        Daemon { child, dir, home, sock }
     }
 
     /// Waits till it answers on its socket.
@@ -1245,6 +1256,38 @@ fn a_runs_sockets_made_again_answer_it_alone_and_nothing_put_in_their_place() {
     assert!(!said.contains("\"cut_off\""), "{said}");
 }
 
+#[test]
+fn a_custom_socket_keeps_the_users_file_and_folder_permissions() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = test_dir::TestDir::new("operator");
+    let folder = dir.join("shared");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o750)).unwrap();
+    let path = folder.join("notes");
+    let notes = "Keep my changes.\n";
+    std::fs::write(&path, notes).unwrap();
+    let mut refused = Daemon::spawn_in("occupied", false, None, None, Some(&path));
+    let by = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = refused.child.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(1), "{}", refused.log_tail());
+            break;
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), notes);
+        assert!(Instant::now() < by, "the daemon did not refuse an occupied path");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&folder), 0o750);
+    let sock = folder.join("desk.sock");
+    drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
+    let mut daemon = Daemon::spawn_in("custom", false, None, None, Some(&sock));
+    daemon.answers();
+    assert_eq!(mode(&sock), 0o600);
+    assert_eq!(mode(&folder), 0o750);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), notes);
+}
+
 /// Two daemons on the same database disagree about the host's settings
 /// and can save changes to an agent the other has already removed.
 #[test]
@@ -1333,8 +1376,13 @@ fn runtime_of(base: &Path, len: usize) -> PathBuf {
 /// to a screen's, a home of more than about 31 bytes started no agent at all.)
 #[test]
 fn a_folder_too_long_for_an_agents_sockets_starts_no_agent_in_words() {
+    let warnings = |daemon: &Daemon| match daemon.ask(Request::DaemonStatus).and_then(|r| r.data) {
+        Some(olo_armada_proto::ResponseData::DaemonStatus(status)) => status.sockets_said(),
+        _ => panic!("The daemon did not answer the status request"),
+    };
     let base = test_dir::TestDir::new("edge");
     let fits = Daemon::start_in("edge81", false, None, Some(runtime_of(&base, 81)));
+    assert!(warnings(&fits).is_empty(), "the longest usable path caused a warning");
     let d = fits.dir.clone();
     fits.run("a", &format!("echo \"$OLO_ARMADA_SOCK\" > {d}/a.sock; {}; sleep 600", oa_into(&d, "a-own", "whoami"), d = d.display()), false);
     let sock = written(&d, "a.sock");
@@ -1344,12 +1392,16 @@ fn a_folder_too_long_for_an_agents_sockets_starts_no_agent_in_words() {
 
     let state = base.join(format!("state-{}", "y".repeat(82usize.saturating_sub(base.as_os_str().len() + 11))));
     let long = Daemon::start_in("edge82", false, Some(state), Some(runtime_of(&base, 82)));
+    let before = warnings(&long);
+    assert!(
+        before.len() == 1 && before[0].contains("108") && before[0].contains("107") && before[0].contains("OLO_ARMADA_STATE_DIR") && before[0].contains("XDG_RUNTIME_DIR"),
+        "status before any agent started: {before:?}"
+    );
     long.in_project();
     let mut m = AgentManifest::minimal("t", "a", CliKind::Command, long.dir.to_str().unwrap());
     m.flags = vec!["/bin/sh".into(), "-c".into(), "sleep 600".into()];
     let made = long.ask(Request::AgentUpsert { manifest: m, start_now: true }).expect("the daemon answers");
-    let said = format!("{:?}", made.error);
-    assert!(!made.ok && said.contains("no agent can be started: its sockets would be in") && said.contains("OLO_ARMADA_STATE_DIR") && said.contains("XDG_RUNTIME_DIR"), "{said}");
+    assert!(!made.ok && made.error.as_ref().is_some_and(|error| error.contains(before[0].as_str())), "{made:?}");
     assert!(long.ask(Request::DaemonStatus).is_some_and(|r| r.ok), "the daemon stopped answering");
 }
 

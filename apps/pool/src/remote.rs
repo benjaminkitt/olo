@@ -78,6 +78,12 @@ const SERVICE_WITHIN: Duration = Duration::from_secs(RUNS_WITHIN as u64 + HANDS_
 
 /// How a host's account is reached: commands run there as that account.
 pub trait Reach: Clone + Send + Sync + 'static {
+    /// A saved host can change address under the same key. Reconnects
+    /// to the same profile keep its window and any edits in progress.
+    fn window_instance(&self) -> u64 {
+        0
+    }
+
     /// `command` run by the account's shell there, with `input` on its standard input:
     /// whether it ended well, and what it wrote (both of its outputs, in order).
     fn command(&self, command: &str, input: Option<&[u8]>) -> impl Future<Output = Result<(bool, String), String>> + Send;
@@ -109,12 +115,16 @@ pub struct PoolStands {
     /// It speaks what this Olo does (`host::VERSION`): one from before can't be shown
     /// or managed until it's updated.
     pub speaks: bool,
+    /// Highest protocol reported by the linked program or the running service.
+    pub protocol: Option<u64>,
     /// How many accounts it said it has.
     pub accounts: Option<usize>,
     /// Turned off there: its clients pass through.
     pub off: bool,
     /// Human-readable Olo release name reported by the host's pool (`v2026.12.10.3`), if known.
     pub release: Option<String>,
+    /// The linked program can have another release while an update is in progress.
+    pub disk_release: Option<String>,
     /// Target of the `olo-pool-host` symlink (`olo-pool-host-<ID>`), if known.
     pub link: Option<String>,
 }
@@ -125,24 +135,39 @@ pub fn app_release() -> Option<String> {
 }
 
 impl PoolStands {
-    /// A newer program came with this Olo than the one there (`carried`: this Olo
-    /// carries the pool's program for hosts at all, [`carried`]). Never reports a host
-    /// running a newer release than `app_release` as behind; falls back to the build-ID
-    /// rule when either side has no release name (dev builds).
+    // Compare the serving release as before. A newer linked program or
+    // protocol is enough to rule out a replacement during handover.
+    fn release_order(&self, app_release: Option<&str>) -> Option<std::cmp::Ordering> {
+        if self.protocol.is_some_and(|v| v > u64::from(host::VERSION)) {
+            return Some(std::cmp::Ordering::Greater);
+        }
+        let app = app_release.map(str::trim).filter(|s| !s.is_empty())?;
+        if self.disk_release != self.release
+            && let Some(disk) = self.disk_release.as_deref()
+            && olo_armada_proto::release::compare_release_tags(disk, app).is_gt()
+        {
+            return Some(std::cmp::Ordering::Greater);
+        }
+        let host = self.release.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+        Some(olo_armada_proto::release::compare_release_tags(host, app))
+    }
+
+    /// A newer protocol also rules out replacement on a build without a release tag.
+    pub fn newer_than(&self, app_release: Option<&str>) -> bool {
+        self.release_order(app_release).is_some_and(|order| order.is_gt())
+    }
+
+    /// Builds without a comparable release name use the build ID and protocol.
     pub fn behind_for(&self, carried: bool, app_release: Option<&str>) -> bool {
         if !self.installed || !carried {
             return false;
         }
-        let host_rel = self.release.as_deref().map(str::trim).filter(|s| !s.is_empty());
-        let app_rel = app_release.map(str::trim).filter(|s| !s.is_empty());
-        if let (Some(h), Some(a)) = (host_rel, app_rel) {
-            return match olo_armada_proto::release::compare_release_tags(h, a) {
-                std::cmp::Ordering::Less => true,
-                std::cmp::Ordering::Greater => false,
-                std::cmp::Ordering::Equal => !self.speaks,
-            };
+        match self.release_order(app_release) {
+            Some(std::cmp::Ordering::Less) => true,
+            Some(std::cmp::Ordering::Greater) => false,
+            Some(std::cmp::Ordering::Equal) => !self.speaks,
+            None => !(self.current && self.speaks),
         }
-        !(self.current && self.speaks)
     }
 
     /// [`Self::behind_for`] using this build's stamped release identity.
@@ -177,8 +202,15 @@ async fn run<R: Reach>(reach: &R, script: &str, input: Option<&[u8]>) -> Result<
     reach.command(&format!("sh -c {}", shell_word(script)), input).await
 }
 
+// The same command can fail in Armada or in Rex, which has no Providers tab.
+const CHANGED: &str = "Token Manager changed on the host. Check its status before trying again.";
+
 fn last(said: &str) -> String {
     let line = said.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("the host said nothing").trim().trim_start_matches("olo-pool-host: ");
+    // Keep the shell's existing response independent of the window that shows it.
+    if line == "Token Manager changed. Check Providers." {
+        return CHANGED.to_owned();
+    }
     if line == olo_token_pool::replacement::INCOMPATIBLE { olo_kit::words::tr(olo_token_pool::replacement::INCOMPATIBLE).to_owned() } else { line.to_owned() }
 }
 
@@ -187,6 +219,7 @@ pub fn read_probe(said: &str) -> PoolStands {
     let mut stands = PoolStands::default();
     let mut disk_release: Option<String> = None;
     let mut live_release: Option<String> = None;
+    let (mut file_version, mut live_version) = (None, None);
     for line in said.lines().map(str::trim) {
         if let Some(link) = line.strip_prefix("link ") {
             stands.installed = true;
@@ -197,7 +230,7 @@ pub fn read_probe(said: &str) -> PoolStands {
             stands.current = trimmed == program();
         } else if let Some(version) = line.strip_prefix("version ") {
             stands.installed = true;
-            stands.speaks = version.trim().strip_prefix("olo-pool-host ").and_then(|v| v.parse::<u32>().ok()) == Some(host::VERSION);
+            file_version = version.trim().strip_prefix("olo-pool-host ").and_then(|v| v.parse::<u64>().ok());
         } else if let Some(release) = line.strip_prefix("release ") {
             let trimmed = release.trim();
             if !trimmed.is_empty() {
@@ -210,11 +243,15 @@ pub fn read_probe(said: &str) -> PoolStands {
                 // pool's to count.)
                 stands.accounts = v["accounts"].as_array().map(|a| a.iter().filter(|a| a["provider"].as_str().and_then(Provider::parse).is_none_or(|p| p.is_served())).count());
                 stands.off = v["off"] == true;
+                live_version = v["version"].as_u64();
                 live_release = v["release"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
             }
         }
     }
-    stands.release = live_release.or(disk_release);
+    stands.protocol = file_version.max(live_version);
+    stands.speaks = stands.protocol == Some(u64::from(host::VERSION)) && file_version.zip(live_version).is_none_or(|(disk, live)| disk == live);
+    stands.release = live_release.or_else(|| disk_release.clone());
+    stands.disk_release = disk_release;
     stands
 }
 
@@ -233,8 +270,10 @@ pub async fn probe<R: Reach>(reach: &R) -> Result<PoolStands, String> {
 // A failed command or an incomplete reply cannot authorize that step.
 fn probe_answer(ok: bool, said: &str) -> Result<PoolStands, String> {
     let stands = read_probe(said);
+    let absent = said.lines().any(|line| line.trim() == "none");
+    let stopped = said.lines().any(|line| line.trim() == "stopped");
     let complete =
-        if stands.installed { if stands.running { stands.accounts.is_some() } else { said.lines().any(|line| line.trim() == "stopped") } } else { said.lines().any(|line| line.trim() == "none") };
+        if stands.installed { !absent && stands.protocol.is_some() && if stands.running { !stopped && stands.accounts.is_some() } else { stopped } } else { absent && !stopped && !stands.running };
     if ok && complete { Ok(stands) } else { Err(olo_kit::words::tr("Token Manager there didn’t answer.").to_string()) }
 }
 
@@ -456,8 +495,33 @@ fi"#
 /// from then on. (Without it the second account's pool said "Can’t listen"
 /// and never started.)
 pub fn service_script(name: &str) -> String {
-    let (gateway, proxy) = (olo_token_pool::gateway::PORT, olo_token_pool::intercept::PORT);
+    service_for(name, Placement::Setup)
+}
+
+#[derive(Clone, Copy)]
+enum Placement<'a> {
+    Setup,
+    Missing,
+    Running(&'a str),
+}
+
+fn service_for(name: &str, placement: Placement<'_>) -> String {
+    // Recheck the link after locking the folder. The owner can change
+    // while the client uploads a build or checks the account settings.
     let quoted_name = shell_word(name);
+    let switch = format!(r#"ln -sfn {quoted_name} "$d/olo-pool-host""#);
+    let change_link = match placement {
+        Placement::Setup => switch,
+        // No force flag. Even if a file appears after the probe, leave it alone.
+        Placement::Missing => format!(r#"[ "$own" = 0 ] && ln -sT {quoted_name} "$d/olo-pool-host" 2>/dev/null || {{ echo 'Token Manager changed. Check Providers.'; exit 7; }}"#),
+        Placement::Running(link) => {
+            format!(r#"[ "$own" = 1 ] && [ -x "$d/olo-pool-host" ] && [ "$prev" = {} ] || {{ echo 'Token Manager changed. Check Providers.'; exit 7; }}; {switch}"#, shell_word(link))
+        }
+    };
+    let direct = matches!(placement, Placement::Running(_));
+    let setup = if direct { "false" } else { "true" };
+    let prune = if direct { format!("{}; ", prune_while_locked(name)) } else { String::new() };
+    let (gateway, proxy) = (olo_token_pool::gateway::PORT, olo_token_pool::intercept::PORT);
     let probe = shell_word(host::OWNER_PROBE);
     let ready = shell_word(host::READY_PROBE);
     // Reserve the final second of each budget for SIGKILL, including
@@ -498,7 +562,10 @@ fi"#
     let restore = format!(
         r#"restore() {{
   [ "$(readlink "$d/olo-pool-host")" = {quoted_name} ] || return 0
-  if [ -n "$prev" ]; then ln -sfn "$prev" "$d/olo-pool-host"; fi
+  if [ -n "$prev" ]; then
+    case "$prev" in /*) original="$prev" ;; *) original="$d/$prev" ;; esac
+    if [ -x "$original" ]; then ln -sfn "$prev" "$d/olo-pool-host"; fi
+  fi
   if [ -n "$stage" ] && [ ! -L "$service" ] && [ "$service" -ef "$stage/ours" ] && write_unit | cmp -s - "$service"; then
     if [ -n "$saved_unit" ]; then
       mv -fT -- "$saved_unit" "$service"
@@ -512,15 +579,17 @@ fi"#
     format!(
         "set -e; d=\"$HOME\"/{DIR}; \
              {check}; \
-             prev=$(readlink \"$d/olo-pool-host\" 2> /dev/null || true); \
              kept() {{ echo \"The running Token Manager could not hand over (left running): ${{1:-no answer}}\"; exit 7; }}; \
-             owner=$(echo {probe} | timeout -k 1 {probe_wait} \"$d\"/{quoted_name} ctl 2>/dev/null) || kept; \
+             exec 9<\"$d\"; \
+             owner=$(echo {probe} | timeout -k 1 {probe_wait} \"$d\"/{quoted_name} ctl --lock-pool-update 2>/dev/null) || kept; \
+             [ \"$d\" -ef /proc/self/fd/9 ] && [ -x \"$d\"/{quoted_name} ] || kept; \
+             prev=$(readlink \"$d/olo-pool-host\" 2> /dev/null || true); \
              case \"$owner\" in \
                '{{\"running\":true}}') [ -n \"$prev\" ] || kept; own=1 ;; \
                '{{\"running\":false}}') own=0 ;; \
                *) kept ;; \
              esac; \
-             ln -sfn {quoted_name} \"$d/olo-pool-host\"; \
+             {change_link}; \
              stage=; service=; saved_unit=; {restore}; \
              taken() {{ awk -v p=\"$1\" 'BEGIN {{ h = sprintf(\"%04X\", p) }} $4 == \"0A\" && toupper(substr($2, length($2) - 3)) == h {{ f = 1 }} END {{ exit !f }}' /proc/net/tcp /proc/net/tcp6 2> /dev/null; }}; \
              gp=; pp=; new_ports=; \
@@ -539,16 +608,16 @@ fi"#
                fi; \
              fi; \
              export XDG_RUNTIME_DIR=\"${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}\"; \
-             if command -v systemctl > /dev/null 2>&1 && systemctl --user show-environment > /dev/null 2>&1; then \
+             if {setup} && command -v systemctl > /dev/null 2>&1 && systemctl --user show-environment > /dev/null 2>&1; then \
                {unit}; \
-             elif [ $up = 0 ]; then (setsid nohup \"$d/olo-pool-host\" serve > /dev/null 2>&1 &); fi; \
+             elif [ $up = 0 ]; then (setsid nohup \"$d/olo-pool-host\" serve 9<&- > /dev/null 2>&1 &); fi; \
              now() {{ IFS=' .' read -r s _ < /proc/uptime && echo $s; }}; by=$(($(now) + {START_WITHIN})); \
              while at=$(now) && left=$((by - at - 1)) && [ $left -gt 0 ]; do \
                if status=$(echo {ready} | timeout -k 1 $left \"$d\"/{quoted_name} ctl 2>/dev/null); then \
                  if [ \"$status\" = '{{\"current\":true}}' ] && [ \"$(readlink \"$d/olo-pool-host\")\" = {quoted_name} ]; then \
                    if [ -n \"$new_ports\" ] && [ ! -e \"$d/ports\" ] && [ ! -L \"$d/ports\" ]; then (set -C; printf '%s %s\\n' \"$gp\" \"$pp\" > \"$d/ports\"); fi; \
                    if [ -n \"$service\" ]; then systemctl --user enable {UNIT} > /dev/null 2>&1 || true; loginctl enable-linger \"$(id -un)\" > /dev/null 2>&1 || true; fi; \
-                   echo running; exit 0; \
+                   {prune}echo running; exit 0; \
                  fi; \
                  restore; kept 'the service did not confirm the new build'; \
                else case $? in 124|137) break ;; esac; fi; sleep 0.25; \
@@ -563,15 +632,35 @@ fi"#
 /// own name ([`program`]: 16 hex digits), put there more than ten minutes
 /// ago. Whatever else a person keeps there stays.
 pub fn remove_old_builds(name: &str) -> String {
+    // Set Up Again ends the switch in a subshell. Reacquire its lock
+    // and confirm this build still owns the service before pruning.
+    let ready = shell_word(host::READY_PROBE);
+    let wait = RUNS_WITHIN - 1;
+    let quoted = shell_word(name);
+    let prune = prune_while_locked(name);
+    format!(
+        r#"(
+  d="$HOME"/{DIR}
+  [ "$(readlink "$d/olo-pool-host")" = {quoted} ] || exit 0
+  exec 9<"$d"
+  status=$(echo {ready} | timeout -k 1 {wait} "$d"/{quoted} ctl --lock-pool-update) || exit 0
+  [ "$status" = '{{"current":true}}' ] && [ "$d" -ef /proc/self/fd/9 ] &&
+    [ -x "$d/olo-pool-host" ] && [ "$(readlink "$d/olo-pool-host")" = {quoted} ] || exit 0
+  {prune}
+) 2>/dev/null || true"#
+    )
+}
+
+fn prune_while_locked(name: &str) -> String {
     let (id, name) = ("[0-9a-f]".repeat(16), shell_word(name));
     format!("LC_ALL=C find \"$HOME\"/{DIR} -maxdepth 1 -type f -perm -100 -name 'olo-pool-host-{id}' ! -name {name} -mmin +10 -exec rm -f {{}} + 2> /dev/null || true")
 }
 
 /// A handover can outlast the short command timeout. Follow its output
 /// under one service deadline. EOF alone cannot tell us how the shell exited.
-async fn run_service(reach: &impl Reach, name: &str) -> Result<(bool, String), String> {
+async fn run_service(reach: &impl Reach, action: &str) -> Result<(bool, String), String> {
     const EXIT: &str = "\nolo-pool-service:";
-    let script = format!("exec 2>&1\n(\n{}\n)\nprintf '{EXIT}%s\\n' \"$?\"", service_script(name));
+    let script = format!("exec 2>&1\n(\n{action}\n)\nprintf '{EXIT}%s\\n' \"$?\"");
     let command = format!("sh -c {}", shell_word(&script));
     let mut output = Vec::new();
     let mut overflow = false;
@@ -601,6 +690,110 @@ async fn run_service(reach: &impl Reach, name: &str) -> Result<(bool, String), S
 /// started with it (or handed over to it, where one runs): an install,
 /// and an update. Its accounts are the host's own: none is sent.
 pub async fn install<R: Reach>(reach: &R) -> Result<(), String> {
+    put_program(reach, Placement::Setup).await
+}
+
+/// Install only if the service is still missing. Set Up Again uses
+/// [`install`] to replace an existing installation deliberately.
+pub async fn install_missing<R: Reach>(reach: &R) -> Result<(), String> {
+    if probe(reach).await?.installed {
+        return Err(olo_kit::words::tr(CHANGED).to_string());
+    }
+    put_program(reach, Placement::Missing).await
+}
+
+/// Start the installed service only after an explicit Start. A host with
+/// no user unit runs the linked program with the ports chosen at setup.
+pub async fn start_existing<R: Reach>(reach: &R, app_release: Option<&str>) -> Result<(), String> {
+    let stood = probe(reach).await?;
+    let Some(link) = stood.link.as_deref().filter(|_| stood.installed && !stood.running && !stood.newer_than(app_release)) else {
+        return Err(olo_kit::words::tr(CHANGED).to_string());
+    };
+    let (ok, said) = run_service(reach, &start_script(link)).await?;
+    if !ok {
+        let why = last(&said);
+        let reply = serde_json::from_str::<Value>(&why).ok();
+        return Err(olo_kit::words::of_said(reply.as_ref().and_then(|v| v["error"].as_str()).unwrap_or(&why)));
+    }
+    if !said.lines().last().and_then(|line| serde_json::from_str::<Value>(line).ok()).is_some_and(|v| v["accounts"].is_array()) {
+        return Err(olo_kit::words::tr("Token Manager there didn’t answer.").to_string());
+    }
+    Ok(())
+}
+
+fn start_script(link: &str) -> String {
+    let check = check_account_program(r#""$bin""#, olo_token_pool::replacement::ACCOUNT_HOST);
+    let expected = shell_word(link);
+    format!(
+        r#"set -e
+d="$HOME"/{DIR}
+bin="$d/olo-pool-host"
+unit="${{XDG_CONFIG_HOME:-$HOME/.config}}/systemd/user/{UNIT}"
+{check}
+export XDG_RUNTIME_DIR="${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}"
+load=not-found
+if [ -e "$unit" ] || [ -L "$unit" ]; then
+  load=present
+elif command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+  load=$(systemctl --user show -p LoadState --value {UNIT}) || [ "$load" = not-found ] || exit 5
+fi
+[ -x "$bin" ] && [ "$(readlink "$bin")" = {expected} ] || {{ echo 'Token Manager changed. Check Providers.'; exit 7; }}
+if [ "$load" != not-found ]; then
+  "$bin" service start
+else
+  if [ -f "$d/ports" ]; then
+    read -r gp pp < "$d/ports" || true
+    [ -n "$gp" ] && [ -n "$pp" ] || exit 5
+    export OLO_POOL_PORT=$gp OLO_POOL_PROXY_PORT=$pp
+  fi
+  (setsid nohup "$bin" serve </dev/null >/dev/null 2>&1 &)
+fi
+now() {{ IFS=' .' read -r s _ < /proc/uptime && echo $s; }}
+by=$(($(now) + {START_WITHIN}))
+while at=$(now) && left=$((by - at - 1)) && [ $left -gt 0 ]; do
+  if status=$(echo '{{"do":"status"}}' | timeout -k 1 $left "$bin" ctl 2>/dev/null); then
+    printf '%s\n' "$status"
+    exit 0
+  fi
+  sleep 0.25
+done
+echo 'it did not start'
+exit 5"#
+    )
+}
+
+/// Compare the host with the release shown in the update offer.
+/// Leave a missing, current or newer pool alone. A stopped service
+/// still needs an explicit Start.
+pub async fn update_existing<R: Reach>(reach: &R, app_release: Option<&str>) -> Result<(), String> {
+    let (ok, said) = run(reach, PROBE, None).await?;
+    if ok && said.trim() == "none" {
+        return Ok(());
+    }
+    let stood = probe_answer(ok, &said)?;
+    let changed = || olo_kit::words::tr(CHANGED).to_string();
+    let Some(link) = stood.link.as_deref().filter(|_| stood.installed && stood.running) else { return Err(changed()) };
+    if stood.disk_release.is_some() && stood.disk_release != stood.release {
+        return Err(changed());
+    }
+    if !stood.behind_for(true, app_release) {
+        return Ok(());
+    }
+    if !carried() {
+        return Err(olo_kit::words::tr("Olo has no Token Manager for that host.").to_string());
+    }
+    put_program(reach, Placement::Running(link)).await
+}
+
+fn put_error(said: &str) -> String {
+    let why = last(said);
+    if why == CHANGED {
+        return olo_kit::words::tr(CHANGED).to_string();
+    }
+    olo_kit::tr!("Token Manager couldn’t be put there: {}", why).to_string()
+}
+
+async fn put_program(reach: &impl Reach, placement: Placement<'_>) -> Result<(), String> {
     let name = program();
     let (_, said) = run(reach, &format!("uname -sm; [ -x \"$HOME\"/{DIR}/{name} ] && \"$HOME\"/{DIR}/{name} --version"), None).await?;
     let mut lines = said.lines();
@@ -614,25 +807,37 @@ pub async fn install<R: Reach>(reach: &R) -> Result<(), String> {
         };
         // (Whole, able to run there, and in its place in one move.)
         let check = check_account_program(r#""$t""#, olo_token_pool::replacement::ACCOUNT_HOST);
+        let prepare = match placement {
+            Placement::Running(link) => {
+                format!(r#"[ -x "$d/olo-pool-host" ] && [ "$(readlink "$d/olo-pool-host")" = {} ] || {{ echo 'Token Manager changed. Check Providers.'; exit 7; }}"#, shell_word(link))
+            }
+            Placement::Missing => r#"[ ! -e "$d/olo-pool-host" ] && [ ! -L "$d/olo-pool-host" ] || { echo 'Token Manager changed. Check Providers.'; exit 7; }; mkdir -p -m 700 "$d""#.to_owned(),
+            Placement::Setup => r#"mkdir -p "$d"; chmod 700 "$d""#.to_owned(),
+        };
         let takes = format!(
-            "set -e; d=\"$HOME\"/{DIR}; mkdir -p \"$d\"; chmod 700 \"$d\"; t=\"$d/.new.$$\"; trap 'rm -f \"$t\"' EXIT; cat > \"$t\"; \
+            "set -e; d=\"$HOME\"/{DIR}; {prepare}; t=\"$d/.new.$$\"; trap 'rm -f \"$t\"' EXIT; cat > \"$t\"; \
              if [ \"$(wc -c < \"$t\" | tr -d ' ')\" != {len} ]; then echo 'it came short'; exit 3; fi; chmod 755 \"$t\"; \
              if ! \"$t\" --version > /dev/null 2>&1; then echo 'it does not run here'; exit 4; fi; {check}; mv -f \"$t\" \"$d/{name}\"",
             len = bytes.len()
         );
         let (ok, said) = run(reach, &takes, Some(bytes)).await?;
         if !ok {
-            return Err(olo_kit::tr!("Token Manager couldn’t be put there: {}", last(&said)).to_string());
+            return Err(put_error(&said));
         }
     }
-    let (ok, said) = run_service(reach, &name).await?;
+    let (ok, said) = run_service(reach, &service_for(&name, placement)).await?;
     if !ok {
+        if !matches!(placement, Placement::Setup) {
+            return Err(put_error(&said));
+        }
         return Err(olo_kit::tr!("Token Manager’s service couldn’t be started there: {}", last(&said)).to_string());
     }
     // (The programs from before, once the one in their place runs: never
     // the one a copy still finishing was started from before it has ended;
     // it is found again at the next update otherwise.)
-    let _ = run(reach, &remove_old_builds(&name), None).await;
+    if !matches!(placement, Placement::Running(_)) {
+        let _ = run(reach, &remove_old_builds(&name), None).await;
+    }
     Ok(())
 }
 
@@ -737,15 +942,26 @@ fn this_computer() -> String {
 /// at the destination. Made again after a failure, it sends again what
 /// didn't arrive.
 pub async fn move_accounts<R: Reach>(from: &R, from_name: &str, to: &R, to_key: &str, to_name: &str, only: Option<&[String]>) -> Result<Vec<String>, String> {
+    let check_replacement = |pool: &PoolStands| {
+        if pool.newer_than(app_release().as_deref()) {
+            return Err(olo_kit::words::tr("Token Manager on this host is newer. Update Olo on this computer.").to_string());
+        }
+        if pool.installed && !pool.speaks && !carried() {
+            return Err(olo_kit::words::tr("This version of Olo can’t manage Token Manager on this host.").to_string());
+        }
+        Ok(())
+    };
     let there = probe(to).await?;
     if !(there.installed && there.running && there.speaks) {
+        check_replacement(&there)?;
         install(to).await?;
     }
     // (A pool from before on the one they leave: updated first, its
     // accounts kept; it knows nothing of giving one otherwise, and the
     // move stopped on "unknown" from it.)
     let here = probe(from).await?;
-    if here.installed && !here.speaks && carried() {
+    if here.installed && !here.speaks {
+        check_replacement(&here)?;
         install(from).await?;
     }
     let view: View = serde_json::from_value(ask(from, &Ask::View { running: false }).await?).map_err(|_| olo_kit::words::tr("Token Manager there answered something else.").to_string())?;
@@ -764,9 +980,10 @@ pub async fn move_accounts<R: Reach>(from: &R, from_name: &str, to: &R, to_key: 
 
 // ---- The window --------------------------------------------------------
 
-/// The pool windows open, by their host's key: one a host, brought
-/// forward when asked for again.
-static WINDOWS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, WindowHandle<PoolWindow>>>> = std::sync::LazyLock::new(Default::default);
+/// One window per saved profile. Keep a previous profile's window
+/// with its original connection if the saved key changes hands.
+type PoolWindows = HashMap<(String, u64), WindowHandle<PoolWindow>>;
+static WINDOWS: std::sync::LazyLock<std::sync::Mutex<PoolWindows>> = std::sync::LazyLock::new(Default::default);
 
 /// What a window's own thread tells the task that acts for it.
 enum Tell {
@@ -781,11 +998,18 @@ enum Tell {
 /// `reach`: how it is reached; `name`: what the host is called; `stood`: told how its
 /// pool stands; `spawn`: runs the task that acts for the window, on the caller's runtime.
 pub fn open<R: Reach>(reach: R, key: &str, name: String, stood: OnStood, spawn: impl FnOnce(Pin<Box<dyn Future<Output = ()> + Send>>)) {
+    open_for_host(reach, key, name, stood, |task, rx| spawn(Box::pin(task.run(rx))));
+}
+
+fn open_for_host<R: Reach>(reach: R, key: &str, name: String, stood: OnStood, started: impl FnOnce(Task<R>, mpsc::UnboundedReceiver<Tell>)) -> WindowHandle<PoolWindow> {
+    let profile = (key.to_owned(), reach.window_instance());
     {
         let mut open = WINDOWS.lock().unwrap_or_else(|e| e.into_inner());
         open.retain(|_, win| win.is_open());
-        if open.get(key).is_some_and(|win| olo_kit::raise(Some(win))) {
-            return;
+        if let Some(win) = open.get(&profile)
+            && olo_kit::raise(Some(win))
+        {
+            return win.clone();
         }
     }
     // (A pool of this window's own that holds what the host's says, and
@@ -810,9 +1034,10 @@ pub fn open<R: Reach>(reach: R, key: &str, name: String, stood: OnStood, spawn: 
         };
         PoolWindow::new(shown, Of { host: Some(host), act: std::rc::Rc::new(act) }, first, Tab::Accounts, cx)
     });
-    WINDOWS.lock().unwrap_or_else(|e| e.into_inner()).insert(key.to_owned(), win.clone());
-    let task = Task { stood, key: key.to_owned(), name, reach, shared, win, told, sheet: None, running: false, probed: None, signing: None };
-    spawn(Box::pin(task.run(rx)));
+    WINDOWS.lock().unwrap_or_else(|e| e.into_inner()).insert(profile, win.clone());
+    let task = Task { stood, key: key.to_owned(), name, reach, shared, win: win.clone(), told, sheet: None, running: false, probed: None, signing: None };
+    started(task, rx);
+    win
 }
 
 /// What became of something asked of the host, for the task's loop.
@@ -884,19 +1109,33 @@ impl<R: Reach> Task<R> {
     fn stands(&mut self, probed: &Result<PoolStands, String>, logout: Option<String>) {
         let service = &mut self.told.service;
         service.doing = None;
+        service.install = false;
+        service.update = false;
         match probed {
             Err(why) => (service.stands, service.detail) = (ServiceStands::Unreachable, Some(why.clone())),
-            Ok(p) if !p.installed => (service.stands, service.detail) = (ServiceStands::NotInstalled, None),
+            Ok(p) if !p.installed => {
+                service.stands = ServiceStands::NotInstalled;
+                service.install = carried();
+                service.detail = None;
+            }
+            Ok(p) if (!p.speaks || !p.running) && p.newer_than(app_release().as_deref()) => {
+                service.stands = ServiceStands::Incompatible;
+                service.detail = Some(olo_kit::words::tr("Token Manager on this host is newer. Update Olo on this computer.").to_string());
+            }
+            Ok(p) if (p.link.is_none() && (!p.running || !p.speaks)) || (p.running && !p.speaks && !carried()) => {
+                service.stands = ServiceStands::Incompatible;
+                service.detail = Some(olo_kit::words::tr("This version of Olo can’t manage Token Manager on this host.").to_string());
+            }
+            Ok(p) if !p.running => (service.stands, service.detail) = (ServiceStands::Stopped, None),
             Ok(p) if !p.speaks => {
                 (service.stands, service.detail) = (
                     ServiceStands::Outdated,
                     Some(olo_kit::tr!("{}’s Token Manager is from an older Olo. Update it to see and manage it here: its accounts stay, and nothing it’s answering is cut.", self.name).to_string()),
                 );
             }
-            Ok(p) if !p.running => (service.stands, service.detail) = (ServiceStands::Stopped, None),
             Ok(p) => {
                 (service.stands, service.detail) = (ServiceStands::Running, logout);
-                service.update = p.behind(carried());
+                service.update = p.link.is_some() && p.behind(carried());
             }
         }
     }
@@ -1277,20 +1516,17 @@ impl<R: Reach> Task<R> {
                 Ask::Restart
             }
             // (Try Again, of a host that wasn't reached: asked again.)
-            Act::Start if self.told.service.stands != ServiceStands::Stopped => {
+            Act::CheckService => {
                 self.told.service = Service { stands: ServiceStands::Checking, ..Service::default() };
                 self.tell();
                 let _ = came.send(Came::Changed(String::new(), Ok(())));
                 return;
             }
-            // (Its program put there, or put again: an install, an update;
-            // its service started, the program put again where that
-            // doesn't bring it up; or all of it taken away.)
-            Act::Install | Act::Start | Act::Uninstall => {
-                let (what, doing) = match (&act, self.told.service.stands) {
-                    (Act::Uninstall, _) => (olo_kit::words::tr("Couldn’t remove"), olo_kit::words::tr("Removing…")),
-                    (Act::Start, _) => (olo_kit::words::tr("Couldn’t start"), olo_kit::words::tr("Starting…")),
-                    (_, ServiceStands::NotInstalled) => (olo_kit::words::tr("Couldn’t install"), olo_kit::words::tr("Installing…")),
+            Act::Install | Act::Update | Act::Start | Act::Uninstall => {
+                let (what, doing) = match &act {
+                    Act::Uninstall => (olo_kit::words::tr("Couldn’t remove"), olo_kit::words::tr("Removing…")),
+                    Act::Start => (olo_kit::words::tr("Couldn’t start"), olo_kit::words::tr("Starting…")),
+                    Act::Install => (olo_kit::words::tr("Couldn’t install"), olo_kit::words::tr("Installing…")),
                     _ => (olo_kit::words::tr("Couldn’t update"), olo_kit::words::tr("Updating…")),
                 };
                 self.told.service.doing = Some(doing.to_string());
@@ -1301,14 +1537,11 @@ impl<R: Reach> Task<R> {
                     let done = if act == Act::Uninstall {
                         remove(&reach).await
                     } else if act == Act::Install {
-                        install(&reach).await
+                        install_missing(&reach).await
+                    } else if act == Act::Update {
+                        update_existing(&reach, app_release().as_deref()).await
                     } else {
-                        // (Its own unit started; where that doesn't bring it
-                        // up, the program put again does.)
-                        match run(&reach, &format!("\"$HOME\"/{DIR}/olo-pool-host service start"), None).await {
-                            Ok((true, _)) => Ok(()),
-                            _ => install(&reach).await,
-                        }
+                        start_existing(&reach, app_release().as_deref()).await
                     };
                     drop(tx.send(Came::Changed(what, done)));
                 });
@@ -1446,6 +1679,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn replacing_a_host_opens_its_own_pool_and_keeps_the_previous_rename() {
+        use olo_kit::lint;
+        use olo_token_pool::model::Account;
+
+        #[derive(Clone)]
+        struct Host(u64);
+        impl Reach for Host {
+            fn window_instance(&self) -> u64 {
+                self.0
+            }
+            async fn command(&self, _: &str, _: Option<&[u8]>) -> Result<(bool, String), String> {
+                unreachable!()
+            }
+            async fn follow(&self, _: &str, _: &mut (dyn FnMut(&[u8]) -> bool + Send)) -> Followed {
+                unreachable!()
+            }
+        }
+        let _lint = lint::Lint::new();
+        let show = |instance, name: &str| {
+            let win = open_for_host(Host(instance), "build", "Studio".into(), Arc::new(|_| {}), |mut task, _| {
+                let account = Account::new("same-id".into(), name.to_owned(), Provider::Codex);
+                task.told.service.stands = ServiceStands::Running;
+                task.shown(&View { version: host::VERSION, hosted: true, loaded: true, accounts: vec![account], ..View::default() });
+            });
+            lint::until_drawn(&win, "the host pool window", |_, cx| !cx.commit_held() && !cx.resize_pending());
+            win
+        };
+        let rename = |window: &WindowHandle<PoolWindow>| window.messenger().send(WinMsg::Account("same-id".into(), "rename".into()));
+        let editing = |window: &WindowHandle<PoolWindow>| lint::drawn(window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().find(|n| n.role == "TextInput" && !n.offscreen).and_then(|n| n.value));
+        let first = show(1, "Atlas");
+        rename(&first);
+        lint::drawn(&first, |cx| cx.headless_key("x->x")).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        let draft = editing(&first);
+
+        let second = show(2, "Birch");
+        let fresh = editing(&second);
+        rename(&second);
+        let current = show(2, "Birch");
+        let old_edit = editing(&first);
+        let new_edit = editing(&current);
+        first.close();
+        second.close();
+        assert_eq!(draft.as_deref(), Some("Atlasx"));
+        assert_eq!(fresh, None);
+        assert_eq!(old_edit, draft);
+        assert_eq!(new_edit.as_deref(), Some("Birch"));
+    }
+
+    #[test]
     fn a_running_pool_reports_when_the_last_logout_can_stop_it() {
         use std::os::unix::fs::PermissionsExt as _;
         let root = crate::test_dir::new("pool-logout-");
@@ -1552,18 +1834,28 @@ case "$*" in *new*ctl*) exit {code} ;; *) echo '{{"accounts":[]}}' ;; esac"#
         // Some UTF-8 locales sort é inside the shell pattern's a-f range.
         let other = "olo-pool-host-0123456789abcdéf";
         for name in [current, old, other] {
-            let file = std::fs::File::create(pool.join(name)).unwrap();
+            let mut file = std::fs::File::create(pool.join(name)).unwrap();
+            std::io::Write::write_all(&mut file, b"#!/bin/sh\necho '{\"current\":true}'\n").unwrap();
             file.set_permissions(std::fs::Permissions::from_mode(0o700)).unwrap();
             file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
         }
-        let out = std::process::Command::new("/bin/sh")
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", home.path())
-            .env("LC_ALL", "en_US.utf8")
-            .args(["-c", &remove_old_builds(current)])
-            .output()
-            .unwrap();
+        let prune = || {
+            std::process::Command::new("/bin/sh")
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", home.path())
+                .env("LC_ALL", "en_US.utf8")
+                .args(["-c", &remove_old_builds(current)])
+                .output()
+                .unwrap()
+        };
+        let link = pool.join("olo-pool-host");
+        std::os::unix::fs::symlink(old, &link).unwrap();
+        assert!(prune().status.success());
+        assert!(link.is_file(), "a stale cleanup deleted a later installer's active build");
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(current, &link).unwrap();
+        let out = prune();
         assert!(out.status.success() && !pool.join(old).exists(), "{out:?}");
         assert!(pool.join(current).exists());
         assert!(pool.join(other).exists(), "a file outside the build naming scheme was deleted");
@@ -1763,6 +2055,185 @@ esac"#,
     }
 
     #[tokio::test]
+    async fn a_stale_update_cannot_install_or_start_token_manager() {
+        #[derive(Clone)]
+        struct Host(Result<(bool, &'static str), &'static str>, Arc<std::sync::atomic::AtomicBool>);
+        impl Reach for Host {
+            async fn command(&self, _: &str, input: Option<&[u8]>) -> Result<(bool, String), String> {
+                assert!(input.is_none() && !self.1.swap(true, std::sync::atomic::Ordering::SeqCst), "the update went on after the host changed");
+                self.0.map(|(ok, said)| (ok, said.to_owned())).map_err(str::to_owned)
+            }
+            async fn follow(&self, _: &str, _: &mut (dyn FnMut(&[u8]) -> bool + Send)) -> Followed {
+                panic!("a stale offer tried to switch the service")
+            }
+        }
+        // The host can change after the daemon offers an update. A newer
+        // release stays installed even when its protocol differs.
+        for (ok, answer, unchanged) in [
+            (true, "link current\nversion olo-pool-host 3\nrelease v2026.12.10.3\nstatus {\"accounts\":[],\"release\":\"v2026.12.10.3\"}\n", true),
+            (true, "link newer\nversion olo-pool-host 4\nrelease v2026.12.10.10\nstatus {\"accounts\":[],\"release\":\"v2026.12.10.10\"}\n", true),
+            (true, "link next\nversion olo-pool-host 3\nrelease v2026.12.31\nstatus {\"accounts\":[]}\n", true),
+            (true, "link next\nversion olo-pool-host 99\nstatus {\"accounts\":[]}\n", true),
+            (true, "link next\nversion olo-pool-host 3\nstatus {\"accounts\":[],\"version\":99}\n", true),
+            (true, "link unknown\nversion ?\nstatus {\"accounts\":[]}\n", false),
+            (true, "none\n", true),
+            (false, "none\n", false),
+            (true, "none\nstopped\n", false),
+            (true, "none\nlink old\nversion olo-pool-host 3\nstatus {\"accounts\":[],\"release\":\"v2026.12.10.3\"}\n", false),
+            (true, "link old\nversion olo-pool-host 3\nstopped\nstatus {\"accounts\":[],\"release\":\"v2026.12.10.3\"}\n", false),
+            (true, "link old\nversion olo-pool-host 3\nstopped\n", false),
+            (true, "link old\nstatus {}\n", false),
+            (true, "link newer\nversion olo-pool-host 3\nrelease v2026.12.31\nstatus {\"accounts\":[],\"release\":\"v2026.12.07\"}\n", false),
+        ] {
+            let host = Host(Ok((ok, answer)), Default::default());
+            let result = update_existing(&host, Some("v2026.12.10.3")).await;
+            assert_eq!(result.is_ok(), unchanged, "{answer:?} gave {result:?}");
+            assert!(host.1.load(std::sync::atomic::Ordering::SeqCst));
+        }
+        for answer in [
+            "link current\nversion olo-pool-host 3\nstatus {\"accounts\":[]}\n",
+            "link next\nversion olo-pool-host 99\nstopped\n",
+            "link next\nversion olo-pool-host 3\nrelease v2026.12.11\nstopped\n",
+            "link unknown\nversion ?\nstopped\n",
+            "none\n",
+        ] {
+            let host = Host(Ok((true, answer)), Default::default());
+            assert!(start_existing(&host, Some("v2026.12.10.3")).await.is_err());
+        }
+        let appeared = Host(Ok((true, "link other\nversion olo-pool-host 3\nstopped\n")), Default::default());
+        let changed = olo_kit::words::tr("Token Manager changed on the host. Check its status before trying again.");
+        assert_eq!(install_missing(&appeared).await.unwrap_err(), changed);
+        let stayed = Host(Ok((true, "link previous\nversion olo-pool-host 3\nstopped\n")), Default::default());
+        assert_eq!(update_existing(&stayed, None).await.unwrap_err(), changed);
+
+        // A change between the probe and Start comes back from the host's shell.
+        #[derive(Clone)]
+        struct Replaced;
+        impl Reach for Replaced {
+            async fn command(&self, _: &str, _: Option<&[u8]>) -> Result<(bool, String), String> {
+                Ok((true, "link previous\nversion olo-pool-host 3\nstopped\n".into()))
+            }
+            async fn follow(&self, _: &str, chunk: &mut (dyn FnMut(&[u8]) -> bool + Send)) -> Followed {
+                chunk(b"Token Manager changed. Check Providers.\n\nolo-pool-service:7\n");
+                Followed::Ended
+            }
+        }
+        assert_eq!(start_existing(&Replaced, None).await.unwrap_err(), changed);
+        let lost = Host(Err("connection closed"), Default::default());
+        assert_eq!(update_existing(&lost, Some("v2026.12.10.3")).await, Err("connection closed".into()));
+    }
+
+    #[tokio::test]
+    async fn moving_accounts_leaves_a_newer_pool_on_either_host_alone() {
+        #[derive(Clone)]
+        struct Host(&'static str);
+        impl Reach for Host {
+            async fn command(&self, cmd: &str, input: Option<&[u8]>) -> Result<(bool, String), String> {
+                if let Some(asking) = input {
+                    assert!(matches!(serde_json::from_slice::<Ask>(asking), Ok(Ask::View { running: false })));
+                    return Ok((true, serde_json::to_string(&View::default()).unwrap()));
+                }
+                assert!(cmd.contains("--version") && !cmd.contains("uname -sm"), "a move attempted an install");
+                Ok((true, self.0.into()))
+            }
+            async fn follow(&self, _: &str, _: &mut (dyn FnMut(&[u8]) -> bool + Send)) -> Followed {
+                panic!("a move tried to replace the service")
+            }
+        }
+        // The older status format omits version. The linked program still reports it.
+        let compatible = Host("link same\nversion olo-pool-host 3\nrelease v2999.12.31\nstatus {\"accounts\":[]}\n");
+        assert!(move_accounts(&compatible, "from", &compatible, "to", "to", None).await.unwrap().is_empty());
+        for answer in ["link next\nversion olo-pool-host 99\nstatus {\"accounts\":[]}\n", "link next\nversion olo-pool-host 3\nstatus {\"accounts\":[],\"version\":99}\n"] {
+            let next = Host(answer);
+            assert!(move_accounts(&next, "from", &compatible, "to", "to", None).await.is_err());
+            assert!(move_accounts(&compatible, "from", &next, "to", "to", None).await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn start_uses_the_existing_service_or_its_saved_ports() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        #[derive(Clone)]
+        struct Host(std::path::PathBuf, Option<Arc<AtomicUsize>>);
+        impl Host {
+            fn run(&self, command: &str) -> (bool, String) {
+                let out = std::process::Command::new("/usr/bin/timeout")
+                    .env_clear()
+                    .env("HOME", &self.0)
+                    .env("PATH", self.0.join("bin"))
+                    .env("XDG_RUNTIME_DIR", &self.0)
+                    .args(["-k", "1", "8", "/bin/sh", "-c", command])
+                    .output()
+                    .unwrap();
+                (out.status.success(), String::from_utf8(out.stdout).unwrap())
+            }
+        }
+        impl Reach for Host {
+            async fn command(&self, command: &str, input: Option<&[u8]>) -> Result<(bool, String), String> {
+                assert!(input.is_none());
+                Ok(self.run(command))
+            }
+            async fn follow(&self, command: &str, chunk: &mut (dyn FnMut(&[u8]) -> bool + Send)) -> Followed {
+                if let Some(attempts) = &self.1 {
+                    attempts.fetch_add(1, Ordering::Relaxed);
+                    return Followed::Broke;
+                }
+                let (ok, said) = self.run(command);
+                assert!(ok, "the service command did not finish");
+                chunk(said.as_bytes());
+                Followed::Ended
+            }
+        }
+        let root = crate::test_dir::new("pool-start-");
+        let home = root.path();
+        let pool = home.join(DIR);
+        let bin = home.join("bin");
+        let unit = home.join(".config/systemd/user").join(UNIT);
+        let started = home.join("started");
+        for dir in [pool.as_path(), bin.as_path(), unit.parent().unwrap()] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        for tool in ["sh", "readlink", "timeout", "sleep"] {
+            symlink(format!("/usr/bin/{tool}"), bin.join(tool)).unwrap();
+        }
+        let tool = |path, body: &str| {
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        for cmd in ["setsid", "nohup"] {
+            tool(bin.join(cmd), r#"exec "$@""#);
+        }
+        tool(
+            pool.join("previous"),
+            r#"case "$1" in
+  --version) echo 'olo-pool-host 3' ;;
+  service) [ "$2" = start ] && echo unit > "$HOME/started" ;;
+  serve) echo "$OLO_POOL_PORT $OLO_POOL_PROXY_PORT" > "$HOME/started" ;;
+  ctl) [ -s "$HOME/started" ] || exit 3; echo '{"accounts":[]}' ;;
+  *) exit 1 ;;
+esac"#,
+        );
+        symlink("previous", pool.join("olo-pool-host")).unwrap();
+        std::fs::write(pool.join("ports"), "49387 49388\n").unwrap();
+        std::fs::write(&unit, "old unit").unwrap();
+        let host = Host(home.to_owned(), None);
+        let attempts = Arc::new(AtomicUsize::new(0));
+        assert!(start_existing(&Host(home.to_owned(), Some(attempts.clone())), None).await.is_err());
+        assert_eq!(attempts.load(Ordering::Relaxed), 1, "the connection must break on the first Start after the probe");
+        assert!(!started.exists());
+        start_existing(&host, None).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&started).unwrap(), "unit\n");
+        assert_eq!(std::fs::read_to_string(&unit).unwrap(), "old unit");
+        std::fs::remove_file(&started).unwrap();
+        std::fs::remove_file(&unit).unwrap();
+        start_existing(&host, None).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&started).unwrap(), "49387 49388\n");
+        assert!(!unit.exists());
+        assert_eq!(std::fs::read_link(pool.join("olo-pool-host")).unwrap().to_str(), Some("previous"));
+    }
+
+    #[tokio::test]
     async fn setup_waits_past_the_short_command_limit_for_the_service() {
         #[derive(Clone)]
         struct Host(Followed, &'static [u8]);
@@ -1772,6 +2243,8 @@ esac"#,
                     Ok((true, format!("Linux x86_64\nolo-pool-host {}\n", host::VERSION)))
                 } else if cmd.contains("daemon-reload") {
                     Err("the short command limit expired".into())
+                } else if cmd.contains("readlink") {
+                    Ok((true, "link old\nversion olo-pool-host 3\nrelease v2026.12.07\nstatus {\"accounts\":[],\"release\":\"v2026.12.07\"}\n".into()))
                 } else {
                     Ok((true, String::new()))
                 }
@@ -1782,6 +2255,16 @@ esac"#,
                 chunk(self.1);
                 self.0
             }
+        }
+        // The older service already has the next executable staged. The
+        // update still needs its handover receipt before reporting success.
+        let app = Some("v2026.12.10.3");
+        let updated = update_existing(&Host(Followed::Ended, b"service:0\n"), app).await;
+        if carried() {
+            updated.unwrap();
+            assert!(update_existing(&Host(Followed::Broke, b"service:0\n"), app).await.is_err());
+        } else {
+            assert_eq!(updated, Err(olo_kit::words::tr("Olo has no Token Manager for that host.").to_string()));
         }
         install(&Host(Followed::Ended, b"service:0\n")).await.unwrap();
         assert!(install(&Host(Followed::Broke, b"service:0\n")).await.is_err());
@@ -1919,9 +2402,11 @@ esac"#,
                 running: true,
                 current: false,
                 speaks: false,
+                protocol: Some(2),
                 accounts: Some(1),
                 off: false,
                 release: Some("v2026.12.07".into()),
+                disk_release: None,
                 link: Some("olo-pool-host-0123abcd".into()),
             }
         );
@@ -1937,9 +2422,11 @@ esac"#,
                 running: true,
                 current: true,
                 speaks: true,
+                protocol: Some(u64::from(host::VERSION)),
                 accounts: Some(0),
                 off: true,
                 release: Some("v2026.12.10.3".into()),
+                disk_release: Some("v2026.12.10.2".into()),
                 link: Some(program()),
             }
         );
@@ -1951,9 +2438,11 @@ esac"#,
                 running: false,
                 current: true,
                 speaks: true,
+                protocol: Some(u64::from(host::VERSION)),
                 accounts: None,
                 off: false,
                 release: Some("v2026.12.10.3".into()),
+                disk_release: Some("v2026.12.10.3".into()),
                 link: Some(program()),
             }
         );
@@ -2016,7 +2505,7 @@ esac"#,
         make_pool_bin("olo-pool-host-new");
 
         let link = pool_dir.join("olo-pool-host");
-        let run_case = |mode: &str| {
+        let run = |mode: &str, placement: Placement<'_>| {
             let _ = std::fs::remove_file(&link);
             std::os::unix::fs::symlink("olo-pool-host-old", &link).unwrap();
             std::fs::write(&ctl_log, "").unwrap();
@@ -2024,7 +2513,7 @@ esac"#,
             std::fs::write(&mode_file, mode).unwrap();
             let path = format!("{}:{}", bin_dir.display(), std::env::var("PATH").unwrap_or_default());
             std::process::Command::new("sh")
-                .args(["-c", &service_script("olo-pool-host-new")])
+                .args(["-c", &service_for("olo-pool-host-new", placement)])
                 .env("CLAUDE_CONFIG_DIR", home.join("claude"))
                 .env("CODEX_HOME", home.join("codex"))
                 .env("HOME", &home)
@@ -2034,6 +2523,39 @@ esac"#,
                 .output()
                 .unwrap()
         };
+
+        // During the owner check a different installer can have
+        // replaced the link, or the host can have removed the pool.
+        let regular_timeout = std::fs::read_to_string(&fake_timeout).unwrap();
+        make_pool_bin("olo-pool-host-newer");
+        for (change, after) in [("ln -sfn olo-pool-host-newer", Some("olo-pool-host-newer")), ("rm -f", None)] {
+            let during_probe = format!(r#"{change} "$HOME/{DIR}/olo-pool-host""#);
+            std::fs::write(&fake_timeout, regular_timeout.replacen("shift 3", &format!("{during_probe}\nshift 3"), 1)).unwrap();
+            let answer = run("upgrading", Placement::Running("olo-pool-host-old"));
+            assert!(!answer.status.success());
+            assert_eq!(std::fs::read_link(&link).ok().as_deref(), after.map(std::path::Path::new));
+            assert!(!std::fs::read_to_string(&ctl_log).unwrap().contains("upgrade"));
+            assert!(std::fs::read_to_string(&sys_log).unwrap().is_empty());
+        }
+        std::fs::write(&fake_timeout, regular_timeout).unwrap();
+        std::fs::write(&silent, "").unwrap();
+        // A second installer populated the folder after an Install offer.
+        assert_eq!(run("upgrading", Placement::Missing).status.code(), Some(7));
+        assert_eq!(std::fs::read_link(&link).unwrap(), std::path::Path::new("olo-pool-host-old"));
+        assert!(std::fs::read_to_string(&sys_log).unwrap().is_empty());
+        let stopped = run("upgrading", Placement::Running("olo-pool-host-old"));
+        assert!(!stopped.status.success());
+        assert_eq!(std::fs::read_link(&link).unwrap(), std::path::Path::new("olo-pool-host-old"));
+        assert!(std::fs::read_to_string(&sys_log).unwrap().is_empty());
+        std::fs::remove_file(&silent).unwrap();
+        let deferred = run("deferred", Placement::Running("olo-pool-host-old"));
+        assert_eq!(deferred.status.code(), Some(DEFERRED as i32));
+        assert_eq!(std::fs::read_link(&link).unwrap(), std::path::Path::new("olo-pool-host-old"));
+        assert!(run("upgrading", Placement::Running("olo-pool-host-old")).status.success());
+        assert_eq!(std::fs::read_link(&link).unwrap(), std::path::Path::new("olo-pool-host-new"));
+        assert!(std::fs::read_to_string(&sys_log).unwrap().is_empty(), "an in-place update changed the unit");
+
+        let run_case = |mode: &str| run(mode, Placement::Setup);
 
         // 1. Handover error while running: exits 7, restores old symlink, never stops or restarts.
         let err_out = run_case("error");
@@ -2145,7 +2667,7 @@ esac"#,
                 ),
             );
             let out = std::process::Command::new("sh")
-                .args(["-c", &service_script("olo-pool-host-new").replace("/proc/uptime", &format!("'{}'", clock.display()))])
+                .args(["-c", &service_for("olo-pool-host-new", Placement::Missing).replace("/proc/uptime", &format!("'{}'", clock.display()))])
                 .env_clear()
                 .env("HOME", &home)
                 .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))

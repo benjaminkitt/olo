@@ -19602,6 +19602,9 @@ L’écran est vide.
 Screen name is too long (at most {} bytes).
 Le nom de l’écran est trop long ({} octets au maximum).
 
+Screen status is unavailable. Select the screen again to retry.
+État de l’écran indisponible. Resélectionnez l’écran pour réessayer.
+
 Screens
 Écrans
 
@@ -39663,6 +39666,15 @@ Connexion perdue
 Cut off: start it again
 Coupé : redémarrez-le
 
+This agent is no longer available. Copy your edits before closing.
+Cet agent n’est plus disponible. Copiez vos modifications avant de fermer la fenêtre.
+
+Can’t start agents
+Démarrage des agents impossible
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada ne peut pas créer les sockets nécessaires au démarrage des agents. Exécutez « oa status » sur l’hôte pour savoir quels dossiers vérifier.
+
 {} cut off at logout
 {} perdus à la sortie
 
@@ -41286,8 +41298,14 @@ Jusqu’à
 Only index.db changes. The store keeps copy-on-write.
 Seul index.db change. Le stockage conserve la copie sur écriture.
 
-This briefly restarts kache.
-kache redémarre brièvement.
+Olo restarts kache if it’s running.
+Olo redémarre kache s’il est en cours d’exécution.
+
+Copy-on-write is off for index.db.
+La copie sur écriture est désactivée pour index.db.
+
+Copy-on-write is on for index.db.
+La copie sur écriture est activée pour index.db.
 
 Saved settings take effect when kache restarts.
 Les réglages enregistrés s’appliquent au redémarrage de kache.
@@ -48750,6 +48768,12 @@ Il reste une seule fenêtre Chrome. Pour y ouvrir « {} », appuyez sur A ou
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome a {} fenêtres ouvertes. Pour ouvrir « {} », cliquez sur un aperçu ou appuyez sur la lettre indiquée.
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+Impossible d’ouvrir le lien dans cette fenêtre. Choisissez une fenêtre pour réessayer, ou cliquez sur Nouvelle fenêtre.
+
+If you pick an Incognito window, the link opens in a regular one.
+Si vous choisissez une fenêtre de navigation privée, le lien s’ouvre dans une fenêtre normale.
+
 Members
 Membres
 
@@ -55510,3 +55534,117 @@ Première ligne
 
 Last row
 Dernière ligne
+
+Olo couldn’t confirm whether {} received your typing.
+Olo n’a pas pu confirmer si {} a reçu votre saisie.
+
+Token Manager changed on the host. Check its status before trying again.
+Token Manager a changé sur l’hôte. Vérifiez son état avant de réessayer.
+
+Token Manager on this host is newer. Update Olo on this computer.
+La version de Token Manager sur cet hôte est plus récente. Mettez à jour Olo sur cet ordinateur.
+
+This version of Olo can’t manage Token Manager on this host.
+Cette version d’Olo ne peut pas gérer Token Manager sur cet hôte.
+
+Renaming on this drive could replace another file.
+Sur ce disque, le changement de nom risque d’écraser un autre fichier.
+
+Writing {}
+Écriture de {}
+
+Couldn’t remove the file. {}
+Impossible de supprimer le fichier. {}
+
+Kache’s settings in {} changed. Check them again.
+Les réglages de Kache dans {} ont changé. Vérifiez-les à nouveau.
+
+Couldn’t restart {}. {}
+Impossible de redémarrer {}. {}
+
+Couldn’t start {}. {}
+Impossible de démarrer {}. {}
+
+{} failed to start. Run “{}” to see why.
+Impossible de démarrer {}. Exécutez « {} » pour connaître la raison.
+
+RPM Fusion’s repository couldn’t be reached: no network.
+Le dépôt de RPM Fusion est inaccessible sans connexion réseau.
+
+Markdown document
+Document Markdown
+
+OpenDocument presentation
+Présentation OpenDocument
+
+{} source
+Code source {}
+
+{} (start shown)
+{} (début affiché)
+
+PowerPoint presentation
+Présentation PowerPoint
+
+OpenDocument spreadsheet
+Feuille de calcul OpenDocument
+
+Excel spreadsheet
+Feuille de calcul Excel
+
+{n} slides
+one: {n} diapositive
+other: {n} diapositives
+
+{n} sheets
+one: {n} feuille
+other: {n} feuilles
+
+{n} glyphs
+one: {n} glyphe
+other: {n} glyphes
+
+{} audio
+Audio {}
+
+MPEG-4 file
+Fichier MPEG-4
+
+Matroska file
+Fichier Matroska
+
+{} video, {} × {}
+Vidéo {}, {} × {}
+
+Archive (no preview for this format)
+Archive (aucun aperçu pour ce format)
+
+{}, protected by a password
+{}, protection par mot de passe
+
+{} unpacked
+{} après extraction
+
+{} archive
+Archive {}
+
+Disc image
+Image disque
+
+Compressed file
+Fichier compressé
+
+mastered to {} cd/m²
+mastérisé à {} cd/m²
+
+Album cover
+Pochette de l’album
+
+This archive can’t be read ({}).
+Impossible de lire cette archive ({}).
+
+Tab completes a name. ↑↓ choose one.
+Tab complète un nom. Sélectionnez-le avec ↑↓.
+
+Enter a host name after “rex://”.
+Saisissez un nom d’hôte après « rex:// ».

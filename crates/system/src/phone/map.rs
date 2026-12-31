@@ -94,6 +94,12 @@ fn party_field(value: &str) -> Vec<String> {
 }
 
 impl Listed {
+    /// Even a short subject can accompany an abbreviated group
+    /// envelope. A conversation ID alone supplies no addresses.
+    pub fn may_have_more_recipients(&self) -> bool {
+        self.mms || self.conversation_id.is_some()
+    }
+
     /// Each recipient's address and optional name, in listing order.
     /// A shorter list of names doesn't say whose names were omitted.
     pub fn recipients(&self) -> Vec<(String, String)> {
@@ -395,20 +401,20 @@ impl<L: Read + Write> Mas<L> {
         self.read_message(handle, false)
     }
 
-    /// An empty MMS response leaves the subject and addressing from
+    /// An empty envelope leaves the subject and addressing from
     /// the listing available. It supplies no new reply address.
     pub fn listed_message(&mut self, row: &Listed) -> obex::Result<BMessage> {
-        self.read_message(&row.handle, row.mms)
+        self.read_message(&row.handle, row.may_have_more_recipients())
     }
 
-    fn read_message(&mut self, handle: &str, mms: bool) -> obex::Result<BMessage> {
+    fn read_message(&mut self, handle: &str, allow_empty: bool) -> obex::Result<BMessage> {
         if !is_handle(handle) {
             return Err(obex::Error::Malformed("a handle that isn't one"));
         }
         // (No attachments; its text as UTF-8.)
         let params = Params::new().byte(tag::ATTACHMENT, 0).byte(tag::CHARSET, 1);
         let (body, _) = self.obex.get(kind::MESSAGE, Some(handle), &params)?;
-        if mms && body.is_empty() {
+        if allow_empty && body.is_empty() {
             return Ok(BMessage::default());
         }
         BMessage::parse(&body).ok_or(obex::Error::Malformed("a message that isn't a bMessage"))

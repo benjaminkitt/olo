@@ -86,6 +86,30 @@ fn a_disabled_button_may_contain_an_icon_but_must_not_cover_its_neighbour() {
 }
 
 #[test]
+fn a_leading_alert_icon_lines_up_with_the_title_above_the_actions() {
+    let band = Rect::from_min_size(pos2(369.0, 32.0), 760.0, 93.5);
+    let part = |role: &str, rect| Control { role: role.into(), rect, clip: band, name: String::new(), clickable: role == "Button", element: None };
+    let controls = vec![
+        part("Alert", band),
+        part("Label", Rect::from_min_size(pos2(427.0, 42.0), 690.0, 16.5)),
+        part("Label", Rect::from_min_size(pos2(427.0, 64.5), 690.0, 14.0)),
+        part("Button", Rect::from_min_size(pos2(990.0, 86.5), 124.0, 24.0)),
+    ];
+    let icon = |top| Icon { rect: Rect::from_min_size(pos2(383.0, top), 32.0, 32.0), texture: Some([64, 64]), whole: true };
+    let mut parts = Parts { controls, icons: vec![icon(42.0)], whole_covers: vec![band], ..Parts::default() };
+    let off = |p: &Parts| review(p, 1254.0, 226.0, 2.0).iter().any(|f| f.kind == "off-centre");
+    assert!(!off(&parts));
+    parts.icons[0] = icon(44.0);
+    assert!(off(&parts), "the icon is two points below the title");
+    parts.icons[0] = icon(42.0);
+    parts.controls[0].role = "Row".into();
+    assert!(off(&parts), "an ordinary row still centers its icon");
+    parts.controls[0].role = "Alert".into();
+    parts.whole_covers.push(Rect::from_min_size(pos2(379.0, 38.0), 40.0, 48.0));
+    assert!(off(&parts), "the icon has its own band inside the alert");
+}
+
+#[test]
 fn findings_keep_the_words_as_drawn() {
     let name = "सहेजें";
     let save = button(name, 20.0, "[save]");

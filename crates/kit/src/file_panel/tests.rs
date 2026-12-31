@@ -321,6 +321,14 @@ fn a_new_folder_is_named_in_place_and_the_panel_keeps_the_keyboard() {
         edited(&window);
         key(&window, "~->~");
         key(&window, "/->/");
+        // At 1.5×, rounding a one-point top inset and the field height separately put the name one pixel below Kind.
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            crate::lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+            crate::lint::until_drawn(&window, "the scaled folder name", move |_, cx| cx.scale_factor() == scale);
+            let lines = crate::lint::drawn(&window, crate::review::drawn_lines);
+            let baseline = |text: &str| (lines.iter().find(|(label, ..)| label == text).unwrap().1 * scale).round();
+            assert_eq!(baseline("~/"), baseline("Folder"), "folder name and kind at {scale}×");
+        }
         assert_eq!(
             drawn_panel(&window, |v, cx| {
                 let field = &v.naming.as_ref().unwrap().field;
@@ -684,6 +692,43 @@ fn a_new_folder_is_chosen_by_the_name_it_was_given() {
             !v.loading && v.selected_row().is_none()
         });
         window.close();
+    });
+}
+
+#[test]
+fn select_survives_a_listing_at_the_old_folder_name() {
+    let home = crate::test_dir::new("panel-rename-home-");
+    in_home(home.path(), || {
+        let mut lint = crate::lint::Lint::new();
+        // The initial read can fail. A refresh can also return an empty list if the
+        // directory moved between reading the names and looking up the entries.
+        for (row, empty) in [(false, false), (true, false), (true, true)] {
+            let dir = crate::test_dir::new("panel-rename-");
+            let shown = dir.path().to_owned();
+            let first = shown.join("New Folder");
+            let trip = shown.join("trip");
+            std::fs::create_dir_all(first.join("in")).unwrap();
+            let folder = MadeFolder::at(&shown, "New Folder".into()).unwrap();
+            let (_, answer) = driven(&mut lint, FilePanel::folder(dir.path()), move |v, cx| {
+                let visit = v.visit;
+                v.renaming.push(Renaming { visit, from: first.clone() });
+                v.go(first.clone(), false, cx);
+                if row {
+                    v.message(PanelMsg::Listed(v.visit, first.clone(), read(&first, &[])), cx);
+                    v.list.state_mut().select(0);
+                }
+                v.message(PanelMsg::Ok, cx);
+                std::fs::rename(&first, &trip).unwrap();
+                let old = if empty { Ok(Vec::new()) } else { read(&first, &[]) };
+                v.message(PanelMsg::Listed(v.visit, first, old), cx);
+                let named = Named { dir: shown, visit, folder, typed: "trip".into(), choose: false, refused: None, taken: false };
+                v.message(PanelMsg::FolderNamed(named), cx);
+                v.message(PanelMsg::Listed(v.visit, trip.clone(), read(&trip, &[])), cx);
+                Vec::new()
+            });
+            let expected = dir.path().join(if row { "trip/in" } else { "trip" });
+            assert_eq!(answer.map(|a| a.result), Some(PanelResult::Chosen(expected)), "row={row}, empty={empty}");
+        }
     });
 }
 

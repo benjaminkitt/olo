@@ -3661,6 +3661,126 @@ fn a_codex_clock_above_a_long_queue_keeps_the_pane_working() {
     }
 }
 
+const CODEX_EDIT: &str = "  Would you like to make the following edits?\r\n\r\n  Destination: /work/gallery/lanterns/evening-in-the-orchard/notes.txt\r\n  Destination: /work/second/check.txt\r\n\r\n› 1. Yes, proceed (y)\r\n  2. No (esc)\r\n\r\n  Press enter to confirm or esc to cancel\r\n";
+
+#[test]
+fn resizing_a_codex_edit_preserves_the_timer_when_only_its_destination_wraps() {
+    let mut pane = BlockRuntime::new(96, 24, &TerminalTheme::default());
+    pane.process = Some(demo_process("codex"));
+    let help = Help { auto_approve: true, ..Help::default() };
+    let start = Instant::now();
+    let after = Duration::from_secs(30);
+    let page = "  Would you like to make the following edits?\r\n\r\n  Description: Apply proposed file edits\r\n  Destination: /work/gallery/lanterns/evening-in-the-orchard/notes.txt\r\n\r\n› 1. Yes, proceed (y)\r\n  2. No (esc)\r\n\r\n  Press enter to confirm or esc to cancel\r\n";
+    let remaining = |pane: &mut BlockRuntime, elapsed| {
+        let now = start + Duration::from_secs(elapsed);
+        let (agent, screen) = pane.agent_screen();
+        pane.watch.looked(agent, &screen, &help, after, now);
+        pane.watch.counting(now).map(|(_, left)| left.as_secs())
+    };
+    pane.terminal.vt_write(page.as_bytes());
+    assert_eq!(remaining(&mut pane, 0), Some(30));
+    pane.resize(80, 24, 8, 16).unwrap();
+    assert_eq!(remaining(&mut pane, 5), Some(25), "all lines still fit");
+    // The program wrote nothing. Only the destination is wider than the new grid.
+    pane.resize(56, 24, 8, 16).unwrap();
+    assert_eq!(remaining(&mut pane, 15), Some(15), "the same destination reflowed");
+    for (elapsed, change) in [(20, "orc\r\nhard"), (25, "orc hard"), (30, "gardens")] {
+        pane.terminal.vt_write(format!("\x1b[2J\x1b[H{}", page.replace("orchard", change)).as_bytes());
+        assert_eq!(remaining(&mut pane, elapsed), Some(30), "a different path containing {change:?}");
+    }
+}
+
+#[test]
+fn a_reflowed_codex_edit_still_needs_the_same_files_at_the_final_check() {
+    let hub = RexHub::test_offline(|_| {});
+    let page = CODEX_EDIT;
+    for (case, revision, reply, expected) in [
+        ("same", 37, page.to_owned(), true),
+        ("folder", 37, page.replace("orchard", "gardens"), false),
+        ("literal", 37, page.replace("orchard", "orc\r\nhard"), false),
+        ("space", 37, page.replace("orchard", "orc hard"), false),
+        ("second", 37, page.replace("second", "third"), false),
+        ("old-same", 31, page.to_owned(), true),
+        ("old-folder", 31, page.replace("orchard", "gardens"), false),
+        ("old-space", 31, page.replace("orchard", "orc hard"), false),
+        ("old-list", 31, page.replace("2. No", "2. No, cancel"), false),
+        ("old-mark", 31, page.replace("› 1.", "  1.").replace("  2.", "› 2."), false),
+        ("late-file", 31, page.to_owned(), false),
+        ("late-mark", 31, page.to_owned(), false),
+        ("late-input", 31, page.to_owned(), false),
+        ("old-second", 31, page.replace("second", "third"), false),
+        ("old-line", 31, page.replace("orchard", "o\r\nrchard"), false),
+    ] {
+        hub.rt.block_on(async {
+            let (ctrl, mut wire) = hub.test_requests_at(Some(revision)).await;
+            let key = approval_pane(&hub, case, ctrl.clone());
+            let block = hub.state.lock().unwrap().blocks[&key].clone();
+            {
+                let mut pane = block.lock().unwrap();
+                pane.process = Some(demo_process("codex"));
+                pane.resize(96, 24, 8, 16).unwrap();
+                pane.terminal.vt_write(format!("\x1b[2J\x1b[H{page}").as_bytes());
+            }
+            hub.inner.agent_look(&key);
+            let deadline = {
+                let mut pane = block.lock().unwrap();
+                let due = pane.watch.pending.as_ref().unwrap().due;
+                pane.resize(56, 24, 8, 16).unwrap();
+                due
+            };
+            hub.inner.agent_look(&key);
+            let (owner, pid, epoch) = {
+                let mut pane = block.lock().unwrap();
+                let pending = pane.watch.pending.as_mut().unwrap();
+                assert_eq!(pending.due, deadline, "{case}");
+                pending.due = Instant::now();
+                (pane.frame.owner, pane.agent_pid(), pane.input_epoch)
+            };
+            let mut remote = BlockRuntime::new(56, 24, &TerminalTheme::default());
+            remote.terminal.vt_write(reply.as_bytes());
+            if case == "literal" {
+                assert_eq!(block.lock().unwrap().screen_bottom(24), remote.screen_bottom(24), "the same physical rows");
+            }
+            let mut wrote = false;
+            let server = async {
+                let (request, answer) = wire.recv().await.unwrap();
+                assert_eq!(request["method"], "com.superlogical.terminal.format");
+                let args = &request["payload"]["args"];
+                let join = args["unwrap"] == true && args["area"]["from"]["tag"] == "active";
+                let content = remote.terminal.format(olo_rex_vt::FormatKind::Plain, join, true).unwrap();
+                match case {
+                    "late-file" => block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{}", page.replace("second", "third")).as_bytes()),
+                    "late-mark" => block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{}", page.replace("› 1.", "  1.").replace("  2.", "› 2.")).as_bytes()),
+                    "late-input" => hub.typed(&key),
+                    _ => {}
+                }
+                answer.send(json!({"content":content})).unwrap();
+                if let Some((send, answer)) = wire.recv().await {
+                    assert_eq!(send["method"], "com.superlogical.terminal.write");
+                    assert_eq!(send["payload"]["args"]["data"], "\r");
+                    wrote = true;
+                    answer.send(json!({})).unwrap();
+                }
+                std::future::pending::<()>().await;
+            };
+            tokio::time::timeout(Duration::from_secs(3), async {
+                tokio::select! { _ = hub.inner.agent_send(&key, &block, &ctrl, owner, pid, epoch) => (), _ = server => unreachable!() }
+            })
+            .await
+            .expect("the final screen check stalled");
+            assert_eq!(wrote, expected, "{case}");
+            if case == "old-list" {
+                hub.inner.agent_look(&key);
+                assert!(block.lock().unwrap().watch.counting(Instant::now()).is_none());
+                block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{}", page.replace("second", "third")).as_bytes());
+                hub.inner.agent_look(&key);
+                assert!(block.lock().unwrap().watch.counting(Instant::now()).is_some(), "a new request kept the old menu's Stop");
+            }
+            HELP.lock().unwrap().remove(&key);
+        });
+    }
+}
+
 fn approval_pane(hub: &RexHub, host: &str, ctrl: ControlClient) -> BlockKey {
     let key = BlockKey { host_key: host.into(), session_id: "s".into(), block_id: "b".into() };
     let mut live = HostRuntime::test_connected(host, HashMap::new());
@@ -3681,6 +3801,8 @@ mod stop_lifecycle {
     use super::*;
 
     const QUESTION: &str = "Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n";
+    pub(super) const TRUST: &str =
+        "Claude Code\r\n Accessing workspace:\r\n /var/tmp/new\r\n Quick safety check: Is this a project you created or one you trust?\r\n ❯ 1. Yes, I trust this folder\r\n   2. No, exit\r\n";
     pub(super) const OTHER: &str = "Claude Code\r\n● Bash(pwd)\r\n Do you want to proceed with pwd?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n";
     const PARTIAL: &str = "Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n";
     pub(super) const REST: &str = "Claude Code\r\n● Done.\r\n──────────────────────────────\r\n❯ \r\n──────────────────────────────\r\n  ? for shortcuts\r\n";
@@ -3758,6 +3880,17 @@ mod stop_lifecycle {
             assert!(pane.redraw(&next), "a new command deserves its own full countdown");
             assert!(pane.redraw(&next), "an old saved Stop returned on the next frame");
         }
+    }
+
+    #[test]
+    fn an_extra_answer_between_yes_and_no_pauses_folder_trust() {
+        let pane = Pane::new("trust-middle-answer");
+        assert!(pane.redraw(TRUST), "the pair needs no footer");
+        assert!(pane.redraw(TRUST), "the same answers are still visible");
+        let three = TRUST.replace("2. No, exit", "2. Ask me later\r\n   3. No, exit");
+        assert!(!pane.redraw(&three), "the old Yes stayed selected but the answers changed");
+        assert!(!pane.redraw(TRUST), "redrawing the pair reopened this question");
+        assert!(pane.redraw(OTHER), "a different request needs its own countdown");
     }
 
     #[test]
@@ -3935,8 +4068,26 @@ fn only_a_permitted_peer_can_pause_the_same_live_question() {
 
     let hub = RexHub::test_offline(|_| {});
     hub.rt.block_on(async {
-        for case in ["disabled", "child", "wrong-account", "false-identity", "unattached", "lost", "wrong-pane", "old-question", "old-process", "replaced", "revoked", "expired", "connected", "stop"] {
-            let (ctrl, mut wire) = hub.test_requests_at(Some(31)).await;
+        for case in [
+            "disabled",
+            "child",
+            "wrong-account",
+            "false-identity",
+            "unattached",
+            "lost",
+            "wrong-pane",
+            "old-question",
+            "old-process",
+            "replaced",
+            "revoked",
+            "expired",
+            "connected",
+            "stop",
+            "wrapped-stop",
+            "wrapped-connected",
+        ] {
+            let wrapped = case.starts_with("wrapped-");
+            let (ctrl, mut wire) = hub.test_requests_at(Some(if wrapped { 37 } else { 31 })).await;
             let key = approval_pane(&hub, &format!("approval-{case}"), ctrl.clone());
             let block = {
                 let mut st = hub.state.lock().unwrap();
@@ -3950,11 +4101,27 @@ fn only_a_permitted_peer_can_pause_the_same_live_question() {
                 st.hosts.get_mut(&key.host_key).unwrap().sessions.insert("s".into(), session);
                 st.blocks[&key].clone()
             };
-            block.lock().unwrap().process = Some(demo_process("claude"));
+            if wrapped {
+                let mut pane = block.lock().unwrap();
+                pane.process = Some(demo_process("codex"));
+                pane.resize(56, 24, 8, 16).unwrap();
+                pane.terminal.vt_write(format!("\x1b[2J\x1b[H{CODEX_EDIT}").as_bytes());
+            } else {
+                block.lock().unwrap().process = Some(demo_process("claude"));
+            }
             hub.inner.agent_look(&key);
             let (pid, question) = {
                 let g = block.lock().unwrap();
                 (g.agent_pid().unwrap(), g.watch.pending.as_ref().unwrap().key)
+            };
+            // An earlier desktop sends the key of the physical rows.
+            let wire_question = if wrapped {
+                let rows = block.lock().unwrap().screen_bottom(24);
+                let raw = olo_agent_screen::approvable_for(crate::agent::Agent::Codex, &rows).unwrap().key;
+                assert_ne!(raw, question);
+                raw
+            } else {
+                question
             };
             let client = |id: &str, uid: u32, pid: u32| {
                 json!({
@@ -3965,7 +4132,7 @@ fn only_a_permitted_peer_can_pause_the_same_live_question() {
             };
             let ours = client("fixture", 12, 800);
             let mut theirs = client("second", if case == "wrong-account" { 13 } else { 12 }, 801);
-            if case == "stop" {
+            if matches!(case, "stop" | "wrapped-stop") {
                 // A terminal with mouse reporting off gets no input on Stop.
                 // The peer with the same countdown still needs the notice.
                 hub.stop_auto_approve(&key);
@@ -3985,7 +4152,7 @@ fn only_a_permitted_peer_can_pause_the_same_live_question() {
                     assert_eq!(payload["action"], "olo.approval.input");
                     assert_eq!(payload["session_id"], "s");
                     assert_eq!(payload["block_id"], "b");
-                    assert_eq!(payload["args"], json!({"question":format!("{question:016x}"), "pid":pid}));
+                    assert_eq!(payload["args"], json!({"question":format!("{wire_question:016x}"), "pid":pid}));
                     reply.send(json!({})).unwrap();
                 })
                 .await
@@ -3995,7 +4162,7 @@ fn only_a_permitted_peer_can_pause_the_same_live_question() {
             }
             let mut request = json!({
                 "call_id":case,"action":"olo.approval.input","session_id":"s","block_id":"b",
-                "requester":theirs, "args":{"question":format!("{question:016x}"),"pid":pid}
+                "requester":theirs, "args":{"question":format!("{wire_question:016x}"),"pid":pid}
             });
             match case {
                 "wrong-pane" => request["block_id"] = json!("another"),
@@ -4047,7 +4214,7 @@ fn only_a_permitted_peer_can_pause_the_same_live_question() {
                 }
             };
             tokio::time::timeout(Duration::from_secs(3), serve).await.expect("peer request stalled");
-            let stopped = case == "connected";
+            let stopped = matches!(case, "connected" | "wrapped-connected");
             assert_eq!(hub.help(&key).theirs, stopped.then_some(question), "{case}");
             let g = block.lock().unwrap();
             assert_eq!(g.watch.counting(Instant::now()).is_none(), stopped, "{case}");
@@ -4070,11 +4237,14 @@ async fn answer_screen(wire: &mut tokio::sync::mpsc::UnboundedReceiver<Exchange>
 #[test]
 fn a_remote_choice_that_has_not_repainted_here_stops_approval() {
     let hub = RexHub::test_offline(|_| {});
-    for reason in ["remote-mark", "remote-list", "typed-during-read", "old-choice-in-history", "incomplete-capture"] {
+    for reason in ["remote-mark", "remote-list", "remote-trust-list", "typed-during-read", "old-choice-in-history", "incomplete-capture"] {
         hub.rt.block_on(async {
             let (ctrl, mut wire) = hub.test_requests().await;
             let key = approval_pane(&hub, reason, ctrl.clone());
             let block = hub.state.lock().unwrap().blocks[&key].clone();
+            if reason == "remote-trust-list" {
+                block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{}", stop_lifecycle::TRUST).as_bytes());
+            }
             hub.inner.agent_look(&key);
             let (owner, screen, epoch) = {
                 let mut pane = block.lock().unwrap();
@@ -4089,6 +4259,7 @@ fn a_remote_choice_that_has_not_repainted_here_stops_approval() {
                     let reply = match reason {
                         "remote-mark" => json!({"content":screen.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.")}),
                         "remote-list" => json!({"content":screen.replace("2. No", "2. No, cancel")}),
+                        "remote-trust-list" => json!({"content":screen.replace("2. No, exit", "2. Ask me later\n   3. No, exit")}),
                         "typed-during-read" => {
                             hub.typed(&key);
                             json!({"content":screen})
@@ -4107,7 +4278,7 @@ fn a_remote_choice_that_has_not_repainted_here_stops_approval() {
             tokio::time::timeout(Duration::from_secs(3), task).await.expect("approval stalled");
             assert!(hub.help(&key).theirs.is_some(), "{reason}");
             assert_eq!(block.lock().unwrap().watch.approved, 0);
-            if reason == "remote-list" {
+            if matches!(reason, "remote-list" | "remote-trust-list") {
                 hub.inner.agent_look(&key);
                 assert!(block.lock().unwrap().watch.counting(Instant::now()).is_none());
                 block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{}", stop_lifecycle::OTHER).as_bytes());

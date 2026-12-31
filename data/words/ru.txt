@@ -19876,6 +19876,9 @@ Screen is blank.
 Screen name is too long (at most {} bytes).
 Имя экрана слишком длинное (не более {} байт).
 
+Screen status is unavailable. Select the screen again to retry.
+Состояние экрана недоступно. Чтобы повторить попытку, снова выберите экран.
+
 Screens
 Экраны
 
@@ -40495,6 +40498,15 @@ Cut off
 Cut off: start it again
 Отрезан: перезапустите его
 
+This agent is no longer available. Copy your edits before closing.
+Этот агент больше недоступен. Скопируйте свои изменения перед закрытием окна.
+
+Can’t start agents
+Не удаётся запустить агентов
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada не может создать сокеты для запуска агентов. Выполните «oa status» на узле, чтобы узнать, какие папки нужно проверить.
+
 {} cut off at logout
 {} уйдут при выходе
 
@@ -42130,8 +42142,14 @@ Up to
 Only index.db changes. The store keeps copy-on-write.
 Изменится только index.db. В хранилище останется копирование при записи.
 
-This briefly restarts kache.
-kache ненадолго перезапустится.
+Olo restarts kache if it’s running.
+Если kache работает, Olo перезапускает его.
+
+Copy-on-write is off for index.db.
+Для index.db отключено копирование при записи.
+
+Copy-on-write is on for index.db.
+Для index.db включено копирование при записи.
 
 Saved settings take effect when kache restarts.
 Сохранённые настройки вступят в силу после перезапуска kache.
@@ -49690,6 +49708,12 @@ Chrome has one window left. To open “{}” there, press A or click the preview
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 В одном из {} окон Chrome можно открыть ссылку «{}». Щёлкните по миниатюре или нажмите указанную на ней букву.
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+Не удалось открыть ссылку в этом окне. Выберите окно, чтобы повторить попытку, или нажмите «Создать окно».
+
+If you pick an Incognito window, the link opens in a regular one.
+Если выбрать окно в режиме инкогнито, ссылка откроется в обычном окне.
+
 Members
 Участники
 
@@ -56472,3 +56496,123 @@ First row
 
 Last row
 Последняя строка
+
+Olo couldn’t confirm whether {} received your typing.
+Olo не удалось подтвердить, получил ли {} введённый текст.
+
+Token Manager changed on the host. Check its status before trying again.
+Token Manager на хосте изменился. Проверьте его состояние перед повторной попыткой.
+
+Token Manager on this host is newer. Update Olo on this computer.
+На этом хосте установлена более новая версия Token Manager. Обновите Olo на этом компьютере.
+
+This version of Olo can’t manage Token Manager on this host.
+Эта версия Olo не может управлять Token Manager на этом хосте.
+
+Renaming on this drive could replace another file.
+При переименовании на этом диске можно перезаписать другой файл.
+
+Writing {}
+Запись в {}
+
+Couldn’t remove the file. {}
+Не удалось удалить файл. {}
+
+Kache’s settings in {} changed. Check them again.
+Настройки Kache в {} изменились. Проверьте их снова.
+
+Couldn’t restart {}. {}
+Не удалось перезапустить {}. {}
+
+Couldn’t start {}. {}
+Не удалось запустить {}. {}
+
+{} failed to start. Run “{}” to see why.
+Не удалось запустить {}. Чтобы узнать причину, выполните команду «{}».
+
+RPM Fusion’s repository couldn’t be reached: no network.
+Репозиторий RPM Fusion недоступен из-за отсутствия подключения к сети.
+
+Markdown document
+Документ Markdown
+
+OpenDocument presentation
+Презентация OpenDocument
+
+{} source
+Исходный код на {}
+
+{} (start shown)
+{} (показано начало)
+
+PowerPoint presentation
+Презентация PowerPoint
+
+OpenDocument spreadsheet
+Таблица OpenDocument
+
+Excel spreadsheet
+Таблица Excel
+
+{n} slides
+one: {n} слайд
+few: {n} слайда
+many: {n} слайдов
+other: {n} слайда
+
+{n} sheets
+one: {n} лист
+few: {n} листа
+many: {n} листов
+other: {n} листа
+
+{n} glyphs
+one: {n} глиф
+few: {n} глифа
+many: {n} глифов
+other: {n} глифа
+
+{} audio
+Аудио {}
+
+MPEG-4 file
+Файл MPEG-4
+
+Matroska file
+Файл Matroska
+
+{} video, {} × {}
+Видео {}, {} × {}
+
+Archive (no preview for this format)
+Архив (для этого формата нет предпросмотра)
+
+{}, protected by a password
+{} (защита паролем)
+
+{} unpacked
+{} после распаковки
+
+{} archive
+Архив {}
+
+Disc image
+Образ диска
+
+Compressed file
+Сжатый файл
+
+mastered to {} cd/m²
+мастеринг при {} кд/м²
+
+Album cover
+Обложка альбома
+
+This archive can’t be read ({}).
+Не удалось прочитать архив ({}).
+
+Tab completes a name. ↑↓ choose one.
+Tab дополняет имя. Выберите его клавишами ↑↓.
+
+Enter a host name after “rex://”.
+Введите имя хоста после «rex://».

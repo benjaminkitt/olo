@@ -21,6 +21,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::fix::Step;
 
+mod follower;
+
 #[derive(Debug, Serialize, Deserialize)]
 pub enum ToHelper {
     Run { id: u64, steps: Vec<Step> },
@@ -96,11 +98,29 @@ pub fn run_steps_keeping(steps: &[Step], progress: &mut dyn FnMut(String)) -> Ra
 }
 
 fn run_until_closed(steps: &[Step], progress: &mut dyn FnMut(String), closed: &dyn Fn() -> bool) -> Ran {
+    run_on(steps, progress, closed, std::path::Path::new("/"), follower::manage, Step::run_recorded)
+}
+
+fn run_on(
+    steps: &[Step],
+    progress: &mut dyn FnMut(String),
+    closed: &dyn Fn() -> bool,
+    root: &std::path::Path,
+    mut service: impl FnMut(follower::Action) -> Result<bool, String>,
+    mut ordinary: impl FnMut(&Step, &mut dyn FnMut(String), &dyn Fn() -> bool) -> Result<crate::fix::Inverse, String>,
+) -> Ran {
     // (A request that holds a step no longer done is refused whole,
     // before its first step: `fix::refused`.)
     if let Some(why) = crate::fix::refused(steps) {
         return Ran { results: vec![Err(why.to_owned())], ..Ran::default() };
     }
+    if closed() {
+        return Ran::default();
+    }
+    let mut update = match follower::Update::prepare(steps, root, &mut service) {
+        Ok(update) => update,
+        Err(why) => return Ran { results: vec![Err(why)], ..Ran::default() },
+    };
     let mut results = Vec::with_capacity(steps.len());
     let mut done = Vec::new();
     for s in steps {
@@ -109,7 +129,13 @@ fn run_until_closed(steps: &[Step], progress: &mut dyn FnMut(String), closed: &d
         if closed() {
             break;
         }
-        match s.run_recorded(&mut |p| progress(format!("{what}: {p}")), closed) {
+        let mut report = |p: String| progress(format!("{what}: {p}"));
+        let result = match &mut update {
+            _ if matches!(s, Step::SetFileNoCow { .. }) => s.record_index(&mut report, &mut done, olo_system::btrfs::rewrite_recorded),
+            Some(update) => update.apply(s, &mut done, &mut service, || ordinary(s, &mut report, closed)),
+            None => ordinary(s, &mut report, closed),
+        };
+        match result {
             Ok(inverse) => {
                 done.push(inverse);
                 results.push(Ok(()));
@@ -119,6 +145,9 @@ fn run_until_closed(steps: &[Step], progress: &mut dyn FnMut(String), closed: &d
                 break;
             }
         }
+    }
+    if let Some(update) = update {
+        update.finish(&mut done, closed(), results.iter().any(Result::is_err));
     }
     let (undo, kept) = crate::fix::undo_of(done);
     Ran { results, undo, kept }

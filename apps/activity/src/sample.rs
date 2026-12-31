@@ -82,102 +82,66 @@ pub struct Source {
     pub group: Group,
 }
 
-// The probe and the helper send stable labels. A window can switch
-// languages without restarting either one or discarding graph history.
-fn main_name(key: &str) -> Option<&'static str> {
-    Some(match key {
-        "cpu" => "CPU usage",
-        "cpu-user" => "User time",
-        "cpu-system" => "System time",
-        "cpu-iowait" => "Waiting for I/O",
-        "memory" => "Used memory",
-        "cached" => "Cached memory",
-        "swap" => "Swap space",
-        "net-rx" => "Network receive",
-        "net-tx" => "Network send",
-        "disk-read" => "Disk read",
-        "disk-write" => "Disk write",
-        "faults" => "Page faults",
-        "switches" => "Context switches",
-        "interrupts" => "Interrupts",
-        "processes" => "Processes",
-        "threads" => "Threads",
-        "load" => "Load average",
-        "cpu-freq" => "CPU frequency",
-        "battery" => "Battery charge",
-        "battery-power" => "Battery power",
-        _ => return None,
-    })
-}
-
 impl Source {
-    pub(super) fn display_name(&self, route: crate::Route) -> String {
-        use olo_kit::words::{tr, tr_keyed};
+    /// The window keeps the original names from both samplers. Rebuild
+    /// the translated labels when it receives sources or changes language.
+    pub fn show_name(&mut self, original: &str) {
+        use olo_kit::words::{lookup, tr, tr_keyed};
 
-        let key = self.key.as_str();
+        self.name = match self.group {
+            Group::Main | Group::Pressure => lookup(original).unwrap_or(original).to_owned(),
+            Group::Cpus | Group::Frequencies => {
+                let core = self.group == Group::Cpus;
+                let Some(n) = self.key.strip_prefix(if core { "cpu" } else { "freq" }).and_then(|n| n.parse::<usize>().ok()).and_then(|n| n.checked_add(1)) else { return };
+                if core { olo_kit::tr!("CPU {}", n) } else { olo_kit::tr!("CPU {} frequency", n) }
+            }
+            // Live and example labels differ, but their keys both contain
+            // the exact device name, including any colons in it.
+            Group::Disks | Group::Network => {
+                let Some((device, reading)) = self.key.split_once(':').and_then(|(_, rest)| rest.rsplit_once(':')) else { return };
+                let label = match (self.group, reading) {
+                    (Group::Disks, "read") => tr_keyed("Disk Read", "Read"),
+                    (Group::Disks, "write") => tr_keyed("Disk Written", "Written"),
+                    (Group::Disks, "busy") => tr("Busy"),
+                    (Group::Network, "rx") => tr_keyed("Network In", "In"),
+                    (Group::Network, "tx") => tr_keyed("Network Out", "Out"),
+                    _ => return,
+                };
+                format!("{device} · {label}")
+            }
+            Group::Gpu => {
+                let Some((model, reading)) = original.rsplit_once(" · ") else { return };
+                let label = match reading {
+                    "Busy" => tr("Busy"),
+                    "Jobs" => tr("Jobs"),
+                    "Power" => tr_keyed("Electrical Power", "Power"),
+                    "Render" => tr("Render"),
+                    "Media" => tr("Media"),
+                    "Clock" => tr_keyed("GPU Clock", "Clock"),
+                    "Graphics" => tr("Graphics"),
+                    "Encoder" => tr("Encoder"),
+                    "Decoder" => tr("Decoder"),
+                    "Temperature" => tr("Temperature"),
+                    "Memory" => tr("Memory"),
+                    _ => return,
+                };
+                format!("{model} · {label}")
+            }
+            // Preserve the distinction between NVMe’s “Composite” and
+            // a driver label of “temperature” for both sensor layouts.
+            Group::Sensors => return,
+        };
+    }
+
+    pub(super) fn display_name(&self, route: crate::Route) -> String {
         // The example and its comparison use the same short captions.
         if route == crate::Route::Example
             && matches!(self.group, Group::Main | Group::Gpu | Group::Sensors)
-            && let Some(series) = crate::example::example_series(key)
+            && let Some(series) = crate::example::example_series(&self.key)
         {
-            return tr(series.name).to_owned();
+            return olo_kit::words::tr(series.name).to_owned();
         }
-        let fixed = match self.group {
-            Group::Main => main_name(key),
-            Group::Pressure => match key {
-                "psi-cpu" => Some("CPU pressure"),
-                "psi-memory" => Some("Memory pressure"),
-                "psi-io" => Some("I/O pressure"),
-                "psi-memory-full" => Some("Memory stalled (all)"),
-                "psi-io-full" => Some("I/O stalled (all)"),
-                _ => None,
-            },
-            Group::Cpus | Group::Frequencies => {
-                let core = self.group == Group::Cpus;
-                if let Some(n) = key.strip_prefix(if core { "cpu" } else { "freq" }).and_then(|n| n.parse::<usize>().ok()).and_then(|n| n.checked_add(1)) {
-                    return if core { olo_kit::tr!("CPU {}", n) } else { olo_kit::tr!("CPU {} frequency", n) };
-                }
-                None
-            }
-            Group::Disks | Group::Network => {
-                if let Some((device, reading)) = key.split_once(':').and_then(|(_, rest)| rest.rsplit_once(':')) {
-                    let label = match (self.group, reading) {
-                        (Group::Disks, "read") => tr_keyed("Disk Read", "Read"),
-                        (Group::Disks, "write") => tr_keyed("Disk Written", "Written"),
-                        (Group::Disks, "busy") => tr("Busy"),
-                        (Group::Network, "rx") => tr_keyed("Network In", "In"),
-                        (Group::Network, "tx") => tr_keyed("Network Out", "Out"),
-                        _ => return self.name.clone(),
-                    };
-                    return format!("{device} · {label}");
-                }
-                None
-            }
-            Group::Gpu => {
-                // Keep the model exactly as supplied, even if it contains
-                // a separator or happens to be a word in the catalog.
-                if let Some((model, reading)) = self.name.rsplit_once(" · ") {
-                    let label = match reading {
-                        "Busy" => tr("Busy"),
-                        "Jobs" => tr("Jobs"),
-                        "Power" => tr_keyed("Electrical Power", "Power"),
-                        "Render" => tr("Render"),
-                        "Media" => tr("Media"),
-                        "Clock" => tr_keyed("GPU Clock", "Clock"),
-                        "Graphics" => tr("Graphics"),
-                        "Encoder" => tr("Encoder"),
-                        "Decoder" => tr("Decoder"),
-                        "Temperature" => tr("Temperature"),
-                        "Memory" => tr("Memory"),
-                        _ => return self.name.clone(),
-                    };
-                    return format!("{model} · {label}");
-                }
-                None
-            }
-            Group::Sensors => return self.sensor_label(false),
-        };
-        fixed.map_or_else(|| self.name.clone(), |s| tr(s).to_owned())
+        if self.group == Group::Sensors { self.sensor_label(false) } else { self.name.clone() }
     }
 
     // A sensor card already names the quantity. Shorten only labels we
@@ -196,7 +160,7 @@ impl Source {
             _ => tr("Fans"),
         };
         let label = match (chip, name) {
-            ("nvme", "SSD temperature") => (if compact { "SSD" } else { tr("SSD temperature") }).to_owned(),
+            ("nvme", "Composite") => (if compact { "SSD" } else { tr("SSD temperature") }).to_owned(),
             ("macsmc_battery", _) if compact => tr("Battery").to_owned(),
             ("macsmc_battery", _) if self.unit == Unit::Watts => tr("Battery power").to_owned(),
             ("macsmc_battery", _) => format!("{} · {}", tr("Battery"), quantity()),
@@ -565,21 +529,33 @@ struct Sensor {
     path: PathBuf,
     /// Multiply the raw reading by this.
     scale: f64,
+    /// The AMD card that owns this sensor, if any.
+    card: Option<usize>,
+}
+
+struct Card<'a> {
+    gpu: &'a crate::gpus::Probe,
+    /// Keep the series even if the driver later hides its memory counters.
+    memory: bool,
+}
+
+struct Devices<'a> {
+    cards: Vec<Card<'a>>,
+    sensors: Vec<Sensor>,
 }
 
 /// Everything the machine can report, found once at start.
-struct Probe {
+struct Probe<'a> {
     sources: Vec<Source>,
     /// The processors there are, by the kernel's numbers: one that is
     /// offline is missing, and the others keep theirs.
     cpus: Vec<usize>,
-    sensors: Vec<Sensor>,
+    devices: Devices<'a>,
     battery: Option<PathBuf>,
     /// Where each of those that says it says how fast it runs.
     freq: Vec<(usize, PathBuf)>,
     disks: Vec<String>,
     interfaces: Vec<String>,
-    gpus: Vec<crate::gpus::Probe>,
 }
 
 /// Network interfaces worth showing: not loopback or virtual bridges.
@@ -595,38 +571,37 @@ fn interfaces() -> Vec<String> {
     v
 }
 
-fn probe() -> Probe {
+fn probe(gpus: &[crate::gpus::Probe]) -> Probe<'_> {
+    use olo_kit::words::en;
+
     let mut sources = Vec::new();
     let mut add = |key: &str, name: &str, unit: Unit, color: Hue, max: Option<f64>, group: Group| {
         sources.push(Source { key: key.into(), name: name.into(), unit, color, max, group });
     };
-    let mut main = |key: &str, unit, color, max| {
-        add(key, main_name(key).unwrap_or(key), unit, color, max, Group::Main);
-    };
     let mem_total = mem_kb(&read("/proc/meminfo"), "MemTotal:") as f64 * 1024.0;
     let swap_total = mem_kb(&read("/proc/meminfo"), "SwapTotal:") as f64 * 1024.0;
-    main("cpu", Unit::Percent, Hue::Blue, Some(100.0));
-    main("cpu-user", Unit::Percent, Hue::Green, Some(100.0));
-    main("cpu-system", Unit::Percent, Hue::Red, Some(100.0));
-    main("cpu-iowait", Unit::Percent, Hue::Orange, Some(100.0));
-    main("memory", Unit::Bytes, Hue::Red, Some(mem_total));
-    main("cached", Unit::Bytes, Hue::Green, Some(mem_total));
-    main("swap", Unit::Bytes, Hue::Orange, Some(swap_total.max(1.0)));
-    main("net-rx", Unit::Rate, Hue::Teal, None);
-    main("net-tx", Unit::Rate, Hue::Purple, None);
-    main("disk-read", Unit::Rate, Hue::Brown, None);
-    main("disk-write", Unit::Rate, Hue::Pink, None);
-    main("faults", Unit::PerSecond, Hue::Yellow, None);
-    main("switches", Unit::PerSecond, Hue::Gray, None);
-    main("interrupts", Unit::PerSecond, Hue::Teal, None);
-    main("processes", Unit::Count, Hue::Red, None);
-    main("threads", Unit::Count, Hue::Blue, None);
-    main("load", Unit::Load, Hue::Purple, None);
+    add("cpu", en("CPU usage"), Unit::Percent, Hue::Blue, Some(100.0), Group::Main);
+    add("cpu-user", en("User time"), Unit::Percent, Hue::Green, Some(100.0), Group::Main);
+    add("cpu-system", en("System time"), Unit::Percent, Hue::Red, Some(100.0), Group::Main);
+    add("cpu-iowait", en("Waiting for I/O"), Unit::Percent, Hue::Orange, Some(100.0), Group::Main);
+    add("memory", en("Used memory"), Unit::Bytes, Hue::Red, Some(mem_total), Group::Main);
+    add("cached", en("Cached memory"), Unit::Bytes, Hue::Green, Some(mem_total), Group::Main);
+    add("swap", en("Swap space"), Unit::Bytes, Hue::Orange, Some(swap_total.max(1.0)), Group::Main);
+    add("net-rx", en("Network receive"), Unit::Rate, Hue::Teal, None, Group::Main);
+    add("net-tx", en("Network send"), Unit::Rate, Hue::Purple, None, Group::Main);
+    add("disk-read", en("Disk read"), Unit::Rate, Hue::Brown, None, Group::Main);
+    add("disk-write", en("Disk write"), Unit::Rate, Hue::Pink, None, Group::Main);
+    add("faults", en("Page faults"), Unit::PerSecond, Hue::Yellow, None, Group::Main);
+    add("switches", en("Context switches"), Unit::PerSecond, Hue::Gray, None, Group::Main);
+    add("interrupts", en("Interrupts"), Unit::PerSecond, Hue::Teal, None, Group::Main);
+    add("processes", en("Processes"), Unit::Count, Hue::Red, None, Group::Main);
+    add("threads", en("Threads"), Unit::Count, Hue::Blue, None, Group::Main);
+    add("load", en("Load average"), Unit::Load, Hue::Purple, None, Group::Main);
 
     let cpus: Vec<usize> = cpu_lines(&read("/proc/stat")).into_keys().flatten().collect();
     let freq: Vec<(usize, PathBuf)> = cpus.iter().map(|&n| (n, PathBuf::from(format!("/sys/devices/system/cpu/cpu{n}/cpufreq/scaling_cur_freq")))).filter(|(_, p)| p.exists()).collect();
     if !freq.is_empty() {
-        main("cpu-freq", Unit::Megahertz, Hue::Orange, None);
+        add("cpu-freq", en("CPU frequency"), Unit::Megahertz, Hue::Orange, None, Group::Main);
     }
     let battery = std::fs::read_dir("/sys/class/power_supply")
         .into_iter()
@@ -635,8 +610,8 @@ fn probe() -> Probe {
         .map(|e| e.path())
         .find(|p| read(p.join("type")).trim() == "Battery" && p.join("capacity").exists() && read(p.join("scope")).trim() != "Device");
     if battery.is_some() {
-        main("battery", Unit::Percent, Hue::Green, Some(100.0));
-        main("battery-power", Unit::Watts, Hue::Yellow, None);
+        add("battery", en("Battery charge"), Unit::Percent, Hue::Green, Some(100.0), Group::Main);
+        add("battery-power", en("Battery power"), Unit::Watts, Hue::Yellow, None, Group::Main);
     }
 
     // (Each by its own number, from 1: Preferences and Doctor say the same
@@ -645,16 +620,16 @@ fn probe() -> Probe {
         add(&format!("cpu{n}"), &format!("CPU {}", n + 1), Unit::Percent, SPREAD[n % SPREAD.len()], Some(100.0), Group::Cpus);
     }
     for (n, _) in &freq {
-        add(&format!("freq{n}"), &format!("CPU {} frequency", n + 1), Unit::Megahertz, SPREAD[n % SPREAD.len()], None, Group::Frequencies);
+        add(&format!("freq{n}"), &olo_kit::en!("CPU {} frequency", n + 1), Unit::Megahertz, SPREAD[n % SPREAD.len()], None, Group::Frequencies);
     }
     for (res, name, hue) in [("cpu", "CPU pressure", Hue::Blue), ("memory", "Memory pressure", Hue::Red), ("io", "I/O pressure", Hue::Orange)] {
         if Path::new("/proc/pressure").join(res).exists() {
-            add(&format!("psi-{res}"), name, Unit::Percent, hue, Some(100.0), Group::Pressure);
+            add(&format!("psi-{res}"), en(name), Unit::Percent, hue, Some(100.0), Group::Pressure);
         }
     }
     for (res, name, hue) in [("memory", "Memory stalled (all)", Hue::Purple), ("io", "I/O stalled (all)", Hue::Brown)] {
         if Path::new("/proc/pressure").join(res).exists() {
-            add(&format!("psi-{res}-full"), name, Unit::Percent, hue, Some(100.0), Group::Pressure);
+            add(&format!("psi-{res}-full"), en(name), Unit::Percent, hue, Some(100.0), Group::Pressure);
         }
     }
 
@@ -673,60 +648,75 @@ fn probe() -> Probe {
     for (i, d) in disks.iter().enumerate() {
         add(&format!("disk:{d}:read"), &format!("{d} · Read"), Unit::Rate, SPREAD[(2 * i) % SPREAD.len()], None, Group::Disks);
         add(&format!("disk:{d}:write"), &format!("{d} · Written"), Unit::Rate, SPREAD[(2 * i + 1) % SPREAD.len()], None, Group::Disks);
-        add(&format!("disk:{d}:busy"), &format!("{d} · Busy"), Unit::Percent, SPREAD[(2 * i + 2) % SPREAD.len()], Some(100.0), Group::Disks);
+        add(&format!("disk:{d}:busy"), &format!("{d} · {}", en("Busy")), Unit::Percent, SPREAD[(2 * i + 2) % SPREAD.len()], Some(100.0), Group::Disks);
     }
     let ifaces = interfaces();
     for (i, n) in ifaces.iter().enumerate() {
         add(&format!("net:{n}:rx"), &format!("{n} · In"), Unit::Rate, SPREAD[(2 * i + 5) % SPREAD.len()], None, Group::Network);
         add(&format!("net:{n}:tx"), &format!("{n} · Out"), Unit::Rate, SPREAD[(2 * i + 6) % SPREAD.len()], None, Group::Network);
     }
-    // Every GPU (gpus.rs), the one the computer started on first: its
-    // series named by its prefix ("gpu-busy", "gpu1-busy"), each kind's.
-    let gpus = crate::gpus::find();
+    let devices = probe_devices(gpus, &olo_system::fans::Places::here().hwmon(), &mut sources);
+    Probe { sources, cpus, devices, battery, freq, disks, interfaces: ifaces }
+}
+
+fn probe_devices<'a>(gpus: &'a [crate::gpus::Probe], hwmon: &Path, sources: &mut Vec<Source>) -> Devices<'a> {
+    use olo_kit::words::en;
+
+    let mut add = |key: &str, name: &str, unit: Unit, color: Hue, max: Option<f64>, group: Group| {
+        sources.push(Source { key: key.into(), name: name.into(), unit, color, max, group });
+    };
+    let mut cards = Vec::with_capacity(gpus.len());
     let several = gpus.len() > 1;
-    for g in &gpus {
+    for g in gpus {
         use crate::gpus::Kind;
         let x = &g.prefix;
         let gpu = if several { g.name.as_str() } else { "GPU" };
         let label = |what: &str| format!("{gpu} · {what}");
-        add(&format!("{x}-busy"), &label("Busy"), Unit::Percent, Hue::Purple, Some(100.0), Group::Gpu);
+        add(&format!("{x}-busy"), &label(en("Busy")), Unit::Percent, Hue::Purple, Some(100.0), Group::Gpu);
         match &g.kind {
             Kind::Agx => {
-                add(&format!("{x}-jobs"), &label("Jobs"), Unit::PerSecond, Hue::Teal, None, Group::Gpu);
+                add(&format!("{x}-jobs"), &label(en("Jobs")), Unit::PerSecond, Hue::Teal, None, Group::Gpu);
                 add(&format!("{x}-power"), &label("Power"), Unit::Watts, Hue::Orange, None, Group::Gpu);
             }
             // (A GPU of several engines: "busy" is its busiest, and each
             // is a series of its own.)
             Kind::Xe { gts } => {
                 if gts.len() > 1 {
-                    add(&format!("{x}-render"), &label("Render"), Unit::Percent, Hue::Purple, Some(100.0), Group::Gpu);
-                    add(&format!("{x}-media"), &label("Media"), Unit::Percent, Hue::Teal, Some(100.0), Group::Gpu);
+                    add(&format!("{x}-render"), &label(en("Render")), Unit::Percent, Hue::Purple, Some(100.0), Group::Gpu);
+                    add(&format!("{x}-media"), &label(en("Media")), Unit::Percent, Hue::Teal, Some(100.0), Group::Gpu);
                 }
                 add(&format!("{x}-freq"), &label("Clock"), Unit::Megahertz, Hue::Blue, None, Group::Gpu);
             }
             Kind::Nvidia { .. } => {
-                add(&format!("{x}-render"), &label("Graphics"), Unit::Percent, Hue::Purple, Some(100.0), Group::Gpu);
-                add(&format!("{x}-encode"), &label("Encoder"), Unit::Percent, Hue::Orange, Some(100.0), Group::Gpu);
-                add(&format!("{x}-decode"), &label("Decoder"), Unit::Percent, Hue::Teal, Some(100.0), Group::Gpu);
+                add(&format!("{x}-render"), &label(en("Graphics")), Unit::Percent, Hue::Purple, Some(100.0), Group::Gpu);
+                add(&format!("{x}-encode"), &label(en("Encoder")), Unit::Percent, Hue::Orange, Some(100.0), Group::Gpu);
+                add(&format!("{x}-decode"), &label(en("Decoder")), Unit::Percent, Hue::Teal, Some(100.0), Group::Gpu);
                 add(&format!("{x}-power"), &label("Power"), Unit::Watts, Hue::Orange, None, Group::Gpu);
-                add(&format!("{x}-temp"), &label("Temperature"), Unit::Celsius, Hue::Red, None, Group::Gpu);
+                add(&format!("{x}-temp"), &label(en("Temperature")), Unit::Celsius, Hue::Red, None, Group::Gpu);
                 add(&format!("{x}-freq"), &label("Clock"), Unit::Megahertz, Hue::Blue, None, Group::Gpu);
             }
             Kind::Amd => {}
         }
-        if matches!(g.kind, Kind::Agx | Kind::Nvidia { .. }) || g.device.join("mem_info_vram_used").exists() {
-            add(&format!("{x}-memory"), &label("Memory"), Unit::Bytes, Hue::Red, None, Group::Gpu);
+        let memory = matches!(g.kind, Kind::Agx | Kind::Nvidia { .. }) || g.device.join("mem_info_vram_used").exists();
+        cards.push(Card { gpu: g, memory });
+        if memory {
+            add(&format!("{x}-memory"), &label(en("Memory")), Unit::Bytes, Hue::Red, None, Group::Gpu);
         }
     }
 
     let mut sensors = Vec::new();
-    let mut hwmons: Vec<PathBuf> = std::fs::read_dir(olo_system::fans::Places::here().hwmon()).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let mut hwmons: Vec<PathBuf> = std::fs::read_dir(hwmon).into_iter().flatten().flatten().map(|e| e.path()).collect();
     hwmons.sort_by_key(|h| h.file_name().and_then(|n| n.to_str()?.strip_prefix("hwmon")?.parse::<u32>().ok()).unwrap_or(u32::MAX));
     let mut seen: HashMap<String, usize> = HashMap::new();
     for h in hwmons {
         let chip = read(h.join("name")).trim().to_owned();
+        // Several GPUs can use the same driver. Match the device behind the hwmon link.
+        let dir = h.canonicalize().unwrap_or_else(|_| h.clone());
+        let link = dir.join("device").canonicalize().ok();
+        let owner = link.as_deref().or_else(|| dir.parent().filter(|p| p.ends_with("hwmon"))?.parent());
+        let card = gpus.iter().position(|g| matches!(g.kind, crate::gpus::Kind::Amd) && Some(g.device.as_path()) == owner);
         let mut inputs: Vec<PathBuf> =
-            std::fs::read_dir(&h).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().ends_with("_input"))).collect();
+            std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().ends_with("_input"))).collect();
         inputs.sort();
         for input in inputs {
             let file = input.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -743,7 +733,9 @@ fn probe() -> Probe {
             let label = read(h.join(format!("{stem}_label"))).trim().to_owned();
             let mut name = sensor_name(&chip, stem, &label);
             // Several chips of a kind (speaker amps) report the same names.
-            let n = seen.entry(name.clone()).or_default();
+            // Another driver's “Composite” is distinct from the SSD reading.
+            let display = if chip == "nvme" && name == "Composite" { "SSD temperature" } else { name.as_str() };
+            let n = seen.entry(display.to_owned()).or_default();
             *n += 1;
             if *n > 1 {
                 name = format!("{name} {n}");
@@ -751,13 +743,14 @@ fn probe() -> Probe {
             let key = format!("hwmon:{chip}:{}:{stem}", h.file_name().unwrap_or_default().to_string_lossy());
             let color = SPREAD[sensors.len() % SPREAD.len()];
             sources.push(Source { key, name, unit, color, max: None, group: Group::Sensors });
-            sensors.push(Sensor { path: input, scale });
+            sensors.push(Sensor { path: input, scale, card });
         }
     }
-    Probe { sources, cpus, sensors, battery, freq, disks, interfaces: ifaces, gpus }
+    Devices { cards, sensors }
 }
 
-/// A sensor's name for people: the driver's label, or what the chip is.
+/// Name a sensor by its driver label or chip. Keep the standard NVMe
+/// label until the window picks its language.
 fn sensor_name(chip: &str, stem: &str, label: &str) -> String {
     let kind = if stem.starts_with("temp") {
         "temperature"
@@ -767,10 +760,10 @@ fn sensor_name(chip: &str, stem: &str, label: &str) -> String {
         "fan"
     };
     match chip {
-        "nvme" if label == "Composite" || label.is_empty() => "SSD temperature".into(),
+        "nvme" if label == "Composite" || label.is_empty() => "Composite".into(),
         "nvme" => format!("SSD {label}"),
         "macsmc_battery" => format!("Battery {kind}"),
-        "tas2764" | "tas2770" => format!("Speaker amp {kind}"),
+        "tas2764" | "tas2770" => olo_kit::en!("Speaker amp {}", kind),
         _ if !label.is_empty() => label.into(),
         _ => format!("{chip} {stem}"),
     }
@@ -1159,7 +1152,7 @@ fn machine_model() -> String {
 }
 
 /// What isn't a series, read now.
-fn system(probe: &Probe, mi: &str, static_disks: &[Disk], disk_rates: &HashMap<String, (f64, f64)>, links: &[crate::netdiag::Link]) -> System {
+fn system(probe: &Probe<'_>, mi: &str, static_disks: &[Disk], disk_rates: &HashMap<String, (f64, f64)>, links: &[crate::netdiag::Link]) -> System {
     let mut s = System {
         // SAFETY: geteuid has no preconditions.
         privileged: unsafe { libc::geteuid() } == 0,
@@ -1248,27 +1241,6 @@ fn system(probe: &Probe, mi: &str, static_disks: &[Disk], disk_rates: &HashMap<S
             model: read(b.join("model_name")).trim().into(),
         });
     }
-    for g in &probe.gpus {
-        use crate::gpus::Kind;
-        let asleep = !matches!(g.kind, Kind::Nvidia { .. }) && crate::gpus::asleep(&g.device);
-        let (mut used, mut limit, mut jobs) = (0, 0, 0);
-        match &g.kind {
-            Kind::Agx => {
-                let mem = read(g.device.join("gpu_memory"));
-                let field = |k: &str| mem.lines().find_map(|l| l.strip_prefix(k)).map_or(0, num);
-                (used, limit) = (field("user_resident ") + field("kernel_resident "), field("limit "));
-                jobs = read(g.device.join("agx_stats")).lines().find_map(|l| l.strip_prefix("jobs ")).map_or(0, num);
-            }
-            Kind::Amd => (used, limit) = (num(&read(g.device.join("mem_info_vram_used"))), num(&read(g.device.join("mem_info_vram_total")))),
-            Kind::Nvidia { .. } | Kind::Xe { .. } => {}
-        }
-        // (Asahi's GPU by the Mac's chip.)
-        let name = match (&g.kind, apple_chip(&s.model)) {
-            (Kind::Agx, Some(chip)) => olo_kit::tr!("Apple {} GPU", chip),
-            _ => g.name.clone(),
-        };
-        s.gpus.push(Gpu { prefix: g.prefix.clone(), name, driver: g.driver.clone(), memory_used: used, memory_limit: limit, jobs, asleep, unavailable: false });
-    }
     s.cooling = cooling();
     s.tunables = TUNABLES.iter().map(|(k, _)| ((*k).to_owned(), read(sysctl_path(k)).trim().to_owned())).filter(|(_, v)| !v.is_empty()).collect();
     let nr: Vec<u64> = read("/proc/sys/fs/file-nr").split_whitespace().map(num).collect();
@@ -1310,12 +1282,98 @@ fn disk_facts(disks: &[String]) -> Vec<Disk> {
         .collect()
 }
 
+impl Devices<'_> {
+    /// Use the same power state for each GPU and its sensors throughout a sample.
+    fn sample(&self, sample: &mut Sample, c: &mut Counters, p: Option<&Counters>, elapsed: Option<f64>) {
+        use crate::gpus::Kind;
+
+        let values = &mut sample.values;
+        for card in &self.cards {
+            let g = card.gpu;
+            let x = &g.prefix;
+            let asleep = !matches!(g.kind, Kind::Nvidia { .. }) && crate::gpus::asleep(&g.device);
+            let name = match (&g.kind, apple_chip(&sample.system.model)) {
+                (Kind::Agx, Some(chip)) => olo_kit::tr!("Apple {} GPU", chip),
+                _ => g.name.clone(),
+            };
+            let mut gpu = Gpu { prefix: x.clone(), name, driver: g.driver.clone(), asleep, ..Default::default() };
+            match &g.kind {
+                Kind::Agx => {
+                    let stats = read(g.device.join("agx_stats"));
+                    let field = |k: &str| stats.lines().find_map(|l| l.strip_prefix(k)).map_or(0, num);
+                    let (busy, jobs) = (field("busy_ns "), field("jobs "));
+                    c.gpu_busy_ns.insert(x.clone(), busy);
+                    c.gpu_jobs.insert(x.clone(), jobs);
+                    values.push(match (p.and_then(|p| p.gpu_busy_ns.get(x)), elapsed) {
+                        (Some(was), Some(e)) => (busy.saturating_sub(*was) as f64 / (e * 1e9) * 100.0).min(100.0),
+                        _ => f64::NAN,
+                    });
+                    values.push(match (p.and_then(|p| p.gpu_jobs.get(x)), elapsed) {
+                        (Some(was), Some(e)) => jobs.saturating_sub(*was) as f64 / e,
+                        _ => f64::NAN,
+                    });
+                    values.push(field("power_mw ") as f64 / 1000.0);
+                    let mem = read(g.device.join("gpu_memory"));
+                    let field = |k: &str| mem.lines().find_map(|l| l.strip_prefix(k)).map_or(0, num);
+                    gpu.jobs = jobs;
+                    gpu.memory_used = field("user_resident ") + field("kernel_resident ");
+                    gpu.memory_limit = field("limit ");
+                    values.push(gpu.memory_used as f64);
+                }
+                Kind::Amd => {
+                    let counter = |name: &str| if asleep { 0 } else { num(&read(g.device.join(name))) };
+                    values.push(counter("gpu_busy_percent") as f64);
+                    if card.memory {
+                        gpu.memory_used = counter("mem_info_vram_used");
+                        gpu.memory_limit = counter("mem_info_vram_total");
+                        values.push(gpu.memory_used as f64);
+                    }
+                }
+                Kind::Xe { gts } => {
+                    // Busy: what of the time since it wasn't idle (a
+                    // GT asleep counts as idle).
+                    let mut busy = |gt: &PathBuf| {
+                        let idle = crate::gpus::xe_idle_ms(gt);
+                        c.gt_idle.insert(gt.clone(), idle);
+                        match (p.and_then(|p| p.gt_idle.get(gt)), elapsed) {
+                            (Some(was), Some(e)) => (100.0 - idle.saturating_sub(*was) as f64 / (e * 1000.0) * 100.0).clamp(0.0, 100.0),
+                            _ => f64::NAN,
+                        }
+                    };
+                    let render = gts.iter().find(|gt| crate::gpus::xe_gt_name(gt) == "render").or(gts.first());
+                    let rendering = render.map_or(f64::NAN, &mut busy);
+                    if gts.len() > 1 {
+                        // As busy as the busier of the two, and each.
+                        let media = gts.iter().find(|gt| crate::gpus::xe_gt_name(gt) == "media").or(gts.get(1));
+                        let playing = media.map_or(f64::NAN, &mut busy);
+                        values.extend([crate::gpus::busiest(&[rendering, playing]), rendering, playing]);
+                    } else {
+                        values.push(rendering);
+                    }
+                    values.push(render.map_or(f64::NAN, |gt| crate::gpus::xe_mhz(gt)));
+                }
+                Kind::Nvidia { bus } => values.extend(gpu.nvidia(&g.device, bus)),
+            }
+            sample.system.gpus.push(gpu);
+        }
+        for sensor in &self.sensors {
+            if sensor.card.is_some_and(|i| sample.system.gpus[i].asleep) {
+                values.push(f64::NAN);
+                continue;
+            }
+            let raw = read(&sensor.path);
+            values.push(raw.trim().parse::<f64>().map_or(f64::NAN, |v| v * sensor.scale));
+        }
+    }
+}
+
 /// Start sampling; `send` gets the source list once, then each sample.
 pub fn start(control: Control, send_sources: impl FnOnce(Vec<Source>) + Send + 'static, send: impl Fn(Sample) + Send + 'static) {
     std::thread::Builder::new()
         .name("activity-sampler".into())
         .spawn(move || {
-            let probe = probe();
+            let gpus = crate::gpus::find();
+            let probe = probe(&gpus);
             send_sources(probe.sources.clone());
             let users = users();
             let facts = disk_facts(&probe.disks);
@@ -1341,7 +1399,7 @@ pub fn start(control: Control, send_sources: impl FnOnce(Vec<Source>) + Send + '
                     std::thread::sleep(Duration::from_millis(100));
                     continue;
                 }
-                gpu_readers.get_or_insert_with(|| crate::gpus::NvidiaReaders::new(&probe.gpus));
+                gpu_readers.get_or_insert_with(|| crate::gpus::NvidiaReaders::new(&gpus));
                 let now = Instant::now();
                 let mut c = Counters::default();
                 let mut values = Vec::with_capacity(probe.sources.len());
@@ -1465,64 +1523,11 @@ pub fn start(control: Control, send_sources: impl FnOnce(Vec<Source>) + Send + '
                     values.push(rate(rx, was.map(|w| w.0)));
                     values.push(rate(tx, was.map(|w| w.1)));
                 }
-                let mut system = Box::new(system(&probe, &mi, &facts, &disk_rates, &links));
-                for (g, gpu) in probe.gpus.iter().zip(&mut system.gpus) {
-                    use crate::gpus::Kind;
-                    let x = &g.prefix;
-                    match &g.kind {
-                        Kind::Agx => {
-                            let stats = read(g.device.join("agx_stats"));
-                            let field = |k: &str| stats.lines().find_map(|l| l.strip_prefix(k)).map_or(0, num);
-                            let (busy, jobs) = (field("busy_ns "), field("jobs "));
-                            c.gpu_busy_ns.insert(x.clone(), busy);
-                            c.gpu_jobs.insert(x.clone(), jobs);
-                            values.push(match (p.and_then(|p| p.gpu_busy_ns.get(x)), elapsed) {
-                                (Some(was), Some(e)) => (busy.saturating_sub(*was) as f64 / (e * 1e9) * 100.0).min(100.0),
-                                _ => f64::NAN,
-                            });
-                            values.push(rate(jobs, p.and_then(|p| p.gpu_jobs.get(x).copied())));
-                            values.push(field("power_mw ") as f64 / 1000.0);
-                            let mem = read(g.device.join("gpu_memory"));
-                            let field = |k: &str| mem.lines().find_map(|l| l.strip_prefix(k)).map_or(0, num);
-                            values.push((field("user_resident ") + field("kernel_resident ")) as f64);
-                        }
-                        Kind::Amd => {
-                            values.push(num(&read(g.device.join("gpu_busy_percent"))) as f64);
-                            if g.device.join("mem_info_vram_used").exists() {
-                                values.push(num(&read(g.device.join("mem_info_vram_used"))) as f64);
-                            }
-                        }
-                        Kind::Xe { gts } => {
-                            // Busy: what of the time since it wasn't idle (a
-                            // GT asleep counts as idle).
-                            let mut busy = |gt: &PathBuf| {
-                                let idle = crate::gpus::xe_idle_ms(gt);
-                                c.gt_idle.insert(gt.clone(), idle);
-                                match (p.and_then(|p| p.gt_idle.get(gt)), elapsed) {
-                                    (Some(was), Some(e)) => (100.0 - idle.saturating_sub(*was) as f64 / (e * 1000.0) * 100.0).clamp(0.0, 100.0),
-                                    _ => f64::NAN,
-                                }
-                            };
-                            let render = gts.iter().find(|gt| crate::gpus::xe_gt_name(gt) == "render").or(gts.first());
-                            let rendering = render.map_or(f64::NAN, &mut busy);
-                            if gts.len() > 1 {
-                                // As busy as the busier of the two, and each.
-                                let media = gts.iter().find(|gt| crate::gpus::xe_gt_name(gt) == "media").or(gts.get(1));
-                                let playing = media.map_or(f64::NAN, &mut busy);
-                                values.extend([crate::gpus::busiest(&[rendering, playing]), rendering, playing]);
-                            } else {
-                                values.push(rendering);
-                            }
-                            values.push(render.map_or(f64::NAN, |gt| crate::gpus::xe_mhz(gt)));
-                        }
-                        Kind::Nvidia { bus } => values.extend(gpu.nvidia(&g.device, bus)),
-                    }
-                }
-                for s in &probe.sensors {
-                    let raw = read(&s.path);
-                    values.push(raw.trim().parse::<f64>().map_or(f64::NAN, |v| v * s.scale));
-                }
-                debug_assert_eq!(values.len(), probe.sources.len());
+                let system = Box::new(system(&probe, &mi, &facts, &disk_rates, &links));
+                let mut sample = Sample { at: now.duration_since(begun).as_secs_f64(), values, system, processes: None, connections: None };
+                probe.devices.sample(&mut sample, &mut c, p, elapsed);
+                debug_assert_eq!(sample.values.len(), probe.sources.len());
+                let system = &mut sample.system;
 
                 // The sockets (netlink), whose owners give each process's
                 // traffic and each connection's program.
@@ -1588,15 +1593,15 @@ pub fn start(control: Control, send_sources: impl FnOnce(Vec<Source>) + Send + '
                         .collect();
                 }
                 if control.want_gpu_clients.load(Ordering::Relaxed)
-                    && !probe.gpus.is_empty()
+                    && !gpus.is_empty()
                     && let Some(pids) = processes.as_ref().map(|list| list.iter().filter(|p| p.memory > 0).map(|p| (p.pid, p.name.clone())).collect::<Vec<(i32, String)>>())
                 {
                     let before = p.map(|p| p.gpu_busy.clone()).unwrap_or_default();
-                    let (clients, busy) = gpu_clients(&probe.gpus, &pids, &before, elapsed.unwrap_or(1.0));
+                    let (clients, busy) = gpu_clients(&gpus, &pids, &before, elapsed.unwrap_or(1.0));
                     c.gpu_busy = busy;
                     // Each process's use of each GPU, for its columns.
                     if let Some(list) = processes.as_mut() {
-                        let n = probe.gpus.len();
+                        let n = gpus.len();
                         for pr in list.iter_mut() {
                             pr.gpus = vec![None; n];
                         }
@@ -1611,7 +1616,9 @@ pub fn start(control: Control, send_sources: impl FnOnce(Vec<Source>) + Send + '
                     }
                     system.gpu_clients = Some(clients);
                 }
-                send(Sample { at: now.duration_since(begun).as_secs_f64(), values, system, processes, connections });
+                sample.processes = processes;
+                sample.connections = connections;
+                send(sample);
                 prev = Some((now, c));
                 let ms = control.interval_ms.load(Ordering::Relaxed).clamp(100, 10_000);
                 std::thread::sleep(Duration::from_millis(ms).saturating_sub(now.elapsed()));
@@ -1623,6 +1630,77 @@ pub fn start(control: Control, send_sources: impl FnOnce(Vec<Source>) + Send + '
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn amd_samples_skip_only_the_sleeping_cards_counters_and_sensors() {
+        use std::{
+            fs,
+            io::Write as _,
+            os::{fd::AsRawFd as _, unix::fs::symlink},
+        };
+
+        let dir = crate::test_dir::new("activity-amd-");
+        let root = dir.path().canonicalize().unwrap();
+        let hwmon = root.join("hwmon");
+        fs::create_dir(&hwmon).unwrap();
+        let card = |prefix: &str, node: &str| {
+            let device = root.join(prefix);
+            fs::create_dir_all(device.join("power")).unwrap();
+            let sensors = device.join("hwmon").join(node);
+            fs::create_dir_all(&sensors).unwrap();
+            symlink(&device, sensors.join("device")).unwrap();
+            symlink(&sensors, hwmon.join(node)).unwrap();
+            fs::write(sensors.join("name"), "amdgpu").unwrap();
+            crate::gpus::Probe { device, kind: crate::gpus::Kind::Amd, prefix: prefix.into(), name: "AMD GPU".into(), driver: "amdgpu".into() }
+        };
+        let gpus = [card("gpu", "hwmon5"), card("gpu1", "hwmon6")];
+        let first = &gpus[0].device;
+        let second = &gpus[1].device;
+        fs::write(second.join("power/runtime_status"), "active").unwrap();
+        fs::write(second.join("gpu_busy_percent"), "8").unwrap();
+        fs::write(hwmon.join("hwmon6/temp1_input"), "41000").unwrap();
+
+        // Each pipe holds one reading. Consuming any of them during sleep
+        // leaves nothing for the first sample after wake.
+        let _readers = [
+            (first.join("gpu_busy_percent"), 35),
+            (first.join("mem_info_vram_used"), 128),
+            (first.join("mem_info_vram_total"), 512),
+            (hwmon.join("hwmon5/fan1_input"), 1500),
+            (hwmon.join("hwmon5/power1_input"), 19_000_000),
+            (hwmon.join("hwmon5/temp1_input"), 52_000),
+        ]
+        .map(|(path, value)| {
+            let (reader, mut writer) = std::io::pipe().unwrap();
+            writeln!(writer, "{value}").unwrap();
+            symlink(format!("/proc/self/fd/{}", reader.as_raw_fd()), path).unwrap();
+            reader
+        });
+        let mut sources = Vec::new();
+        let devices = probe_devices(&gpus, &hwmon, &mut sources);
+        let capture = |status: &str| {
+            fs::write(first.join("power/runtime_status"), status).unwrap();
+            let mut reading = Sample::default();
+            devices.sample(&mut reading, &mut Counters::default(), None, None);
+            assert_eq!(reading.values.len(), sources.len());
+            serde_json::to_value(reading).unwrap()
+        };
+        let sleeping = capture("suspended");
+        assert_eq!(sleeping["system"]["gpus"][0]["asleep"], true);
+        assert_eq!(sleeping["values"], serde_json::json!([0.0, 0.0, 8.0, null, null, null, 41.0]));
+        let awake = capture("active");
+        let gpu = &awake["system"]["gpus"][0];
+        assert_eq!(gpu["asleep"], false);
+        assert_eq!(gpu["memory_used"], 128);
+        assert_eq!(gpu["memory_limit"], 512);
+        assert_eq!(awake["values"], serde_json::json!([35.0, 128.0, 8.0, 1500.0, 19.0, 52.0, 41.0]));
+
+        // A disappearing counter must leave the other GPU's series in place.
+        fs::remove_file(first.join("mem_info_vram_used")).unwrap();
+        let later = capture("active");
+        assert_eq!(later["values"][2], 8.0);
+        assert_eq!(later["values"][6], 41.0);
+    }
 
     #[test]
     fn nvidia_samples_distinguish_a_sleeping_card_from_a_failed_one() {
@@ -1692,7 +1770,8 @@ mod tests {
 
     #[test]
     fn sensor_names() {
-        assert_eq!(sensor_name("nvme", "temp1", "Composite"), "SSD temperature");
+        assert_eq!(sensor_name("nvme", "temp1", "Composite"), "Composite");
+        assert_eq!(sensor_name("nvme", "temp1", "temperature"), "SSD temperature");
         assert_eq!(sensor_name("macsmc_battery", "power1", ""), "Battery power");
         assert_eq!(sensor_name("macsmc_hwmon", "fan1", "Fan 1"), "Fan 1");
         assert_eq!(sensor_name("k10temp", "temp1", ""), "k10temp temp1");
@@ -1732,7 +1811,8 @@ mod tests {
 
     #[test]
     fn probes_this_machine() {
-        let p = probe();
+        let gpus = crate::gpus::find();
+        let p = probe(&gpus);
         // Every processor online, by the numbers Preferences and Doctor
         // use too.
         let named: Vec<&str> = p.sources.iter().filter(|s| s.group == Group::Cpus).map(|s| s.name.as_str()).collect();

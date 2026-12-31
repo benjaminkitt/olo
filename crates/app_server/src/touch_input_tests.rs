@@ -33,6 +33,7 @@ use wayland_protocols::xdg::decoration::zv1::client::{
     zxdg_decoration_manager_v1::ZxdgDecorationManagerV1,
     zxdg_toplevel_decoration_v1::{self, ZxdgToplevelDecorationV1},
 };
+use wayland_protocols::xdg::dialog::v1::client::{xdg_dialog_v1::XdgDialogV1, xdg_wm_dialog_v1::XdgWmDialogV1};
 use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols::xdg::toplevel_icon::v1::client::{xdg_toplevel_icon_manager_v1::XdgToplevelIconManagerV1, xdg_toplevel_icon_v1::XdgToplevelIconV1};
 use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1::ZxdgOutputManagerV1, zxdg_output_v1};
@@ -148,6 +149,7 @@ struct Client {
     shm: Option<wl_shm::WlShm>,
     icons: Option<XdgToplevelIconManagerV1>,
     shell: Option<xdg_wm_base::XdgWmBase>,
+    dialogs: Option<XdgWmDialogV1>,
     layers: Option<zwlr_layer_shell_v1::ZwlrLayerShellV1>,
     inhibits: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
     virtual_keyboards: Option<ZwpVirtualKeyboardManagerV1>,
@@ -250,6 +252,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 "wl_subcompositor" => c.subcompositor = Some(registry.bind(name, 1, qh, ())),
                 "wl_shm" => c.shm = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => c.shell = Some(registry.bind(name, 1, qh, ())),
+                "xdg_wm_dialog_v1" => c.dialogs = Some(registry.bind(name, 1, qh, ())),
                 "zwlr_layer_shell_v1" => c.layers = Some(registry.bind(name, version.min(4), qh, ())),
                 "zwp_keyboard_shortcuts_inhibit_manager_v1" => c.inhibits = Some(registry.bind(name, 1, qh, ())),
                 "zwp_virtual_keyboard_manager_v1" => c.virtual_keyboards = Some(registry.bind(name, 1, qh, ())),
@@ -479,6 +482,8 @@ impl Dispatch<zwlr_layer_surface_v1::ZwlrLayerSurfaceV1, wl_surface::WlSurface> 
     }
 }
 
+delegate_noop!(Client: ignore XdgWmDialogV1);
+delegate_noop!(Client: ignore XdgDialogV1);
 delegate_noop!(Client: ignore zwlr_layer_shell_v1::ZwlrLayerShellV1);
 delegate_noop!(Client: ignore ZwpKeyboardShortcutsInhibitManagerV1);
 delegate_noop!(Client: ignore OrgKdeKwinServerDecorationManager);
@@ -1418,8 +1423,12 @@ impl KeyboardLayer {
     }
 
     fn uncommitted(rig: &mut Rig, namespace: &str, keyboard: zwlr_layer_surface_v1::KeyboardInteractivity) -> Self {
+        Self::uncommitted_as(rig, namespace, keyboard, zwlr_layer_shell_v1::Layer::Overlay, ClientState::default())
+    }
+
+    fn uncommitted_as(rig: &mut Rig, namespace: &str, keyboard: zwlr_layer_surface_v1::KeyboardInteractivity, level: zwlr_layer_shell_v1::Layer, state: ClientState) -> Self {
         let (server, peer) = UnixStream::pair().unwrap();
-        rig.state.display_handle.insert_client(server, std::sync::Arc::new(ClientState::default())).unwrap();
+        rig.state.display_handle.insert_client(server, std::sync::Arc::new(state)).unwrap();
         let connection = Connection::from_socket(peer).unwrap();
         let mut queue = connection.new_event_queue();
         let qh = queue.handle();
@@ -1427,7 +1436,7 @@ impl KeyboardLayer {
         let _registry = connection.display().get_registry(&qh, ());
         Window::roundtrip(rig, &connection, &mut queue, &mut client);
         let surface = client.compositor.as_ref().unwrap().create_surface(&qh, ());
-        let layer = client.layers.as_ref().expect("the server's layer shell").get_layer_surface(&surface, None, zwlr_layer_shell_v1::Layer::Overlay, namespace.into(), &qh, surface.clone());
+        let layer = client.layers.as_ref().expect("the server's layer shell").get_layer_surface(&surface, None, level, namespace.into(), &qh, surface.clone());
         use zwlr_layer_surface_v1::Anchor;
         layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
         layer.set_keyboard_interactivity(keyboard);
@@ -1443,6 +1452,122 @@ impl KeyboardLayer {
     fn sync(&mut self, rig: &mut Rig) {
         Window::roundtrip(rig, &self.connection, &mut self.queue, &mut self.client);
     }
+}
+
+#[test]
+fn closing_a_desktop_alert_returns_typing_to_the_desktop_it_interrupted() {
+    isolated("input_handler::touch_input_tests::closing_a_desktop_alert_returns_typing_to_the_desktop_it_interrupted", || {
+        use olo_protocol::SyntheticEvent::{Button, Move};
+        use zwlr_layer_shell_v1::Layer;
+        use zwlr_layer_surface_v1::KeyboardInteractivity as Keyboard;
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Case {
+            Close,
+            Unmap,
+            OtherIcon,
+            ChangedId,
+            Folder,
+            SameName,
+            OtherClient,
+            Released,
+            Removed,
+            SwitchedBack,
+        }
+        use Case::*;
+        for case in [Close, Unmap, OtherIcon, ChangedId, Folder, SameName, OtherClient, Released, Removed, SwitchedBack] {
+            let mut rig = Rig::start();
+            let state = ClientState { ours: (case != SameName).into(), ..ClientState::default() };
+            let mut desktop = KeyboardLayer::uncommitted_as(&mut rig, "desktop", Keyboard::OnDemand, Layer::Background, state);
+            let qh = desktop.queue.handle();
+            desktop.client.keyboard = Some(desktop.client.seat.as_ref().unwrap().get_keyboard(&qh, ()));
+            desktop._surface.commit();
+            desktop.sync(&mut rig);
+            desktop.sync(&mut rig);
+            let mut editor = Window::framed(&mut rig, 1);
+            let typing = rig.state.focused_window().unwrap().id();
+            let click = |rig: &mut Rig, x, y| {
+                for event in [Move { x, y }, Button { button: 0x110, pressed: true }, Button { button: 0x110, pressed: false }] {
+                    assert!(rig.state.synthetic_input(event));
+                }
+            };
+            click(&mut rig, 24.0, 80.0);
+            desktop.sync(&mut rig);
+            assert_eq!(desktop.client.command_focus.as_ref(), Some(&desktop._surface));
+
+            // A different connection of the same program can use the same app ID.
+            let mut other = (case == OtherClient).then(|| {
+                let state = ClientState { ours: true.into(), ..ClientState::default() };
+                let mut peer = KeyboardLayer::uncommitted_as(&mut rig, "desktop", Keyboard::OnDemand, Layer::Background, state);
+                peer.client.keyboard = Some(peer.client.seat.as_ref().unwrap().get_keyboard(&peer.queue.handle(), ()));
+                peer
+            });
+            let owner = other.as_mut().unwrap_or(&mut desktop);
+            let qh = owner.queue.handle();
+            let surface = owner.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+            surface.set_buffer_scale(2); // Leave the desktop visible around the alert.
+            let xdg = owner.client.shell.as_ref().unwrap().get_xdg_surface(&surface, &qh, surface.clone());
+            let top = xdg.get_toplevel(&qh, ());
+            top.set_app_id("olo.tracker".into());
+            let dialog = owner.client.dialogs.as_ref().unwrap().get_xdg_dialog(&top, &qh, ());
+            if case != Folder {
+                dialog.set_modal();
+            }
+            surface.commit();
+            owner.sync(&mut rig);
+            owner.sync(&mut rig);
+            assert_eq!(owner.client.command_focus.as_ref(), Some(&surface));
+            match case {
+                OtherIcon => {
+                    click(&mut rig, 24.0, 160.0);
+                    owner.sync(&mut rig);
+                    assert_eq!(owner.client.command_focus.as_ref(), Some(&owner._surface));
+                    click(&mut rig, f64::from(WIDTH / 2), f64::from(HEIGHT / 2));
+                    owner.sync(&mut rig);
+                    assert_eq!(owner.client.command_focus.as_ref(), Some(&surface));
+                }
+                SwitchedBack => {
+                    let alert = rig.state.focused_window().unwrap().id();
+                    rig.request_ok(Request::Activate { id: typing });
+                    assert_eq!(rig.state.focused_window().unwrap().id(), typing);
+                    rig.request_ok(Request::Activate { id: alert });
+                    assert_eq!(rig.state.focused_window().unwrap().id(), alert);
+                }
+                Released => owner.set_keyboard(&mut rig, Keyboard::None),
+                Removed => {
+                    owner.layer.destroy();
+                    owner._surface.destroy();
+                    owner.sync(&mut rig);
+                }
+                Unmap | ChangedId => {
+                    if case == ChangedId {
+                        top.set_app_id("olo.test.other".into());
+                    }
+                    owner.client.stopped = true;
+                    surface.attach(None, 0, 0);
+                    surface.commit();
+                    owner.sync(&mut rig);
+                    if case == Unmap {
+                        assert_eq!(owner.client.command_focus.as_ref(), Some(&owner._surface));
+                    } else {
+                        assert_eq!(owner.client.command_focus, None);
+                    }
+                }
+                _ => {}
+            }
+            dialog.destroy();
+            top.destroy();
+            xdg.destroy();
+            surface.destroy();
+            owner.sync(&mut rig);
+            // F2 on the new selection, or X in the retry field, without another click.
+            let key = if case == OtherIcon { 60 } else { 45 };
+            rig.state.press_physical(&[key]);
+            desktop.sync(&mut rig);
+            let keys = vec![(key, true), (key, false)];
+            let expected = if matches!(case, Close | Unmap | OtherIcon) { (keys, vec![]) } else { (vec![], keys) };
+            assert_eq!((desktop.client.strokes, editor.take_strokes(&mut rig)), expected, "{case:?}");
+        }
+    });
 }
 
 #[test]

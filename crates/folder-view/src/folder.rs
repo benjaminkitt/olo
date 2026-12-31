@@ -337,6 +337,8 @@ impl Drop for PathResolver {
     }
 }
 
+static NEXT_RENAME: AtomicU64 = AtomicU64::new(1);
+
 /// What a folder window is told: by its workers, by the app, by itself
 /// later.
 pub enum FolderMsg {
@@ -378,6 +380,20 @@ pub enum FolderMsg {
     Reload(bool),
     /// These, selected (as their listing brings them in).
     Select(Vec<PathBuf>),
+    /// Follow the renamed item if the window still shows that selection.
+    Renamed {
+        attempt: u64,
+        old: PathBuf,
+        new: PathBuf,
+    },
+    /// Tracker is opening a rename warning or has closed it.
+    RenameWarning(bool),
+    /// The user dismissed Tracker’s alert for this local rename.
+    RetryRename {
+        attempt: u64,
+        path: PathBuf,
+        typed: String,
+    },
     /// A Rex file link must check this source again, even for an open folder.
     RevealFrom {
         folder: PathBuf,
@@ -537,6 +553,7 @@ pub struct FolderWin {
     pub error: Option<String>,
     /// The item whose name is being edited in place.
     pub editing: Option<Rename>,
+    pub(super) rename_warning: bool,
     edit_row: Option<usize>,
     // Leave the view where the person scrolled until the next edit.
     pub(super) name_changed: bool,
@@ -707,6 +724,7 @@ impl FolderWin {
             dirty: false,
             error: None,
             editing: None,
+            rename_warning: false,
             edit_row: None,
             name_changed: false,
             pending_edit: None,
@@ -1212,8 +1230,9 @@ impl FolderWin {
         self.path_edit_gen = self.path_edit_gen.wrapping_add(1);
         self.path_resolver.cancel_active();
         if self.editing.is_some() {
-            self.end_rename(true, cx);
+            self.leave_rename(cx);
         }
+        self.cancel_rename_reply();
         if let Some(pe) = &mut self.path_edit {
             pe.error = None;
             pe.pending = false;
@@ -1444,17 +1463,67 @@ impl FolderWin {
         let _ = open_alert(cx, "Tracker", "warning", &message, &["OK"], |_, _| {});
     }
 
+    // A click, navigation or a focus change can end editing without
+    // an explicit Return. Dismiss an unchanged rejected name quietly.
+    pub(super) fn leave_rename(&mut self, cx: &mut Cx<Self>) {
+        let commit = self.editing.as_ref().is_some_and(|r| !r.retry_unchanged(cx));
+        self.end_rename(commit, cx);
+    }
+
     /// Ends editing a name: renamed to what's in the field (`commit`), or
     /// left as it was.
     pub fn end_rename(&mut self, commit: bool, cx: &mut Cx<Self>) {
         let Some(r) = self.editing.take() else { return };
         if commit && !r.target_changed() {
             let name = r.text(cx);
-            ask(FolderAsk::Rename { win: Some(self.id), path: r.path, name });
+            if fs::is_remote(&r.path) {
+                ask(FolderAsk::Rename { win: Some(self.id), path: r.path, name });
+            } else {
+                let attempt = NEXT_RENAME.fetch_add(1, Ordering::Relaxed);
+                let typed = name.trim();
+                let (entries, list) = self.current();
+                if !typed.is_empty()
+                    && (crate::launchers::may_be(&r.path) || typed != fs::leaf_name(&r.path))
+                    && list.selected.len() == 1
+                    && let Some(entry) = list.selected.first().and_then(|&i| entries.get(i))
+                    && entry.path == r.path
+                    && let Some(ident) = entry.ident
+                {
+                    let dir = self.current_dir();
+                    self.pending_select.retain(|(d, _)| *d != dir);
+                    self.pending_select.push((dir, PendingSelection::Rename { attempt, old: r.path.clone(), typed: typed.to_owned(), ident, new: None }));
+                }
+                crate::holder().rename_local(self.id, r.path, name, attempt);
+            }
         }
         // The keyboard back to the view.
         self.focus_after_edit = true;
         cx.invalidate();
+    }
+
+    // A watch can remove the old row before the worker answers.
+    // Only a matching, still pending edit may select or reopen a name.
+    fn rename_reply(&mut self, attempt: u64, old: &Path, new: Option<PathBuf>) -> bool {
+        let Some(i) = self.pending_select.iter().position(|(_, request)| matches!(request, PendingSelection::Rename { attempt: sent, old: path, new: None, .. } if *sent == attempt && path == old))
+        else {
+            return false;
+        };
+        let (dir, PendingSelection::Rename { old, typed, ident, .. }) = self.pending_select.remove(i) else { unreachable!() };
+        if self.editing.is_some() || self.pending_edit.is_some() || self.path_edit.is_some() || dir != self.current_dir() {
+            return false;
+        }
+        let (entries, list) = self.current();
+        let still_selected = list.selected.len() == 1 && list.selected.first().and_then(|&i| entries.get(i)).is_some_and(|e| e.path == old && e.ident == Some(ident));
+        let removed = new.is_some() && list.selected.is_empty() && (new.as_ref() == Some(&old) || !entries.iter().any(|e| e.path == old));
+        if !still_selected && !removed {
+            return false;
+        }
+        if new.is_some() {
+            let Some(k) = self.column_of(&dir) else { return false };
+            self.pending_select.push((dir, PendingSelection::Rename { attempt, old, typed, ident, new }));
+            self.select_pending(k, false);
+        }
+        true
     }
 
     // A delayed click and an open name field belong to the item in the
@@ -2048,7 +2117,7 @@ impl FolderWin {
             },
         };
         let Some(to) = to else { return k.key_char.is_some() };
-        self.cancel_restored_selection();
+        self.cancel_old_selection();
         self.list.move_to(to, extend);
         self.reveal_icon(to, 0.0, cx);
         cx.invalidate();
@@ -2174,10 +2243,10 @@ impl FolderWin {
     // ---- the icon views ----------------------------------------------------
 
     fn icon_press(&mut self, e: &MouseDownEvent, cx: &mut Cx<Self>) {
-        self.cancel_restored_selection();
         if self.editing.is_some() {
-            self.end_rename(true, cx);
+            self.leave_rename(cx);
         }
+        self.cancel_old_selection();
         self.end_path_edit(cx);
         self.focus.focus(cx);
         let pos = e.position;
@@ -2530,13 +2599,13 @@ impl FolderWin {
         .row_key(|f: &FolderWin, row| f.entries.get(row).map_or(0, |e| style::key((dated_row_key(e), f.editing.as_ref().is_some_and(|r| r.path == e.path)))))
         .type_select(move |_, i| names.get(i).cloned().unwrap_or_default())
         .on_select(cx.listener(|f: &mut FolderWin, _: &(), cx| {
-            f.cancel_restored_selection();
+            f.cancel_old_selection();
             let s = f.list_model.state().clone();
             f.list.selected = s.selected;
             f.list.anchor = s.anchor;
             f.list.cursor = s.cursor;
             if f.editing.is_some() {
-                f.end_rename(true, cx);
+                f.leave_rename(cx);
             }
             f.end_path_edit(cx);
             cx.invalidate();
@@ -2568,7 +2637,7 @@ impl FolderWin {
         // (Past its rows, the folder's own menu, as on an icon view's background.)
         .on_context_past_rows(cx.listener(|f: &mut FolderWin, at: &Point<Pixels>, cx| {
             f.end_path_edit(cx);
-            f.cancel_restored_selection();
+            f.cancel_old_selection();
             f.list.selected.clear();
             f.context_menu(false, *at, cx);
             cx.invalidate();
@@ -4138,19 +4207,24 @@ impl View for FolderWin {
                 }
             }
             FolderMsg::Select(paths) => self.select_paths(&paths),
+            FolderMsg::RenameWarning(opening) => {
+                self.rename_warning = opening && self.editing.is_some();
+                return;
+            }
+            FolderMsg::Renamed { attempt, old, new } => {
+                self.rename_reply(attempt, &old, Some(new));
+            }
             FolderMsg::RevealFrom { folder, host, files } => {
                 if self.path == folder {
                     self.request_from(None, Some((host, files)));
                 }
             }
-            FolderMsg::EditNameAgain(path, typed) => {
+            FolderMsg::RetryRename { attempt, path, .. } if !self.rename_reply(attempt, &path, None) => return,
+            FolderMsg::EditNameAgain(path, _) if !fs::is_remote(&path) => return,
+            FolderMsg::RetryRename { path, typed, .. } | FolderMsg::EditNameAgain(path, typed) => {
                 self.edit_name(&path, cx);
-                if let Some(r) = self.editing.as_ref().filter(|r| r.path == path) {
-                    r.field.update(cx, |f, cx| {
-                        let all = 0..typed.len();
-                        f.set_text(typed, cx);
-                        f.set_selection(all, cx);
-                    });
+                if let Some(r) = self.editing.as_mut().filter(|r| r.path == path) {
+                    r.retry(typed, cx);
                 }
             }
             FolderMsg::Leftovers(left) => crate::say_leftovers(cx, left),
@@ -4205,9 +4279,11 @@ impl View for FolderWin {
     }
 
     fn window_activated(&mut self, active: bool, cx: &mut Cx<Self>) {
-        // (A name being edited is taken when the person goes elsewhere.)
-        if !active && self.editing.is_some() {
-            self.end_rename(true, cx);
+        // Focus can return briefly between two warnings. Each warning
+        // can interrupt an edit once, even if it has already closed
+        // by the time this window handles its focus events.
+        if !active && !std::mem::take(&mut self.rename_warning) && self.editing.is_some() {
+            self.leave_rename(cx);
         }
     }
 
@@ -5404,6 +5480,256 @@ mod tests {
                 },
             );
             assert!(receive.try_recv().unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn a_slow_rename_leaves_a_new_selection_and_name_field_alone() {
+        use super::{FolderMsg, FolderWin, fs};
+        use olo_kit::{Cx, View as _};
+
+        crate::test_language::in_language("en", || {
+            crate::holder::asked::record();
+            let scratch = crate::test_dir::new("tracker-rename-");
+            let root = scratch.path().to_owned();
+            let (old, new, other) = (root.join("Report"), root.join("Summary.txt"), root.join("Letter"));
+            std::fs::write(&old, "Draft").unwrap();
+            std::fs::write(&other, "Letter").unwrap();
+            let original = fs::entry(&old).unwrap();
+            let letter = fs::entry(&other).unwrap();
+            std::fs::rename(&old, &new).unwrap();
+            let renamed = fs::entry(&new).unwrap();
+            std::fs::write(&old, "Replacement").unwrap();
+            let replacement = fs::entry(&old).unwrap();
+            let built = root.clone();
+            let (send, receive) = std::sync::mpsc::channel();
+            let mut lint = olo_kit::lint::Lint::new();
+            lint.tree_after(
+                &olo_kit::WindowOptions::new("Files", 820.0, 380.0),
+                move |cx| FolderWin::new(1, built.clone(), crate::ViewMode::List, false, cx),
+                move |view, cx| {
+                    let listing = |view: &mut FolderWin, file: &fs::Entry| {
+                        view.listed(&root, view.root_generation, Ok(vec![file.clone(), letter.clone()]), None, None, None);
+                    };
+                    let submit = |view: &mut FolderWin, cx: &mut Cx<FolderWin>| {
+                        listing(view, &original);
+                        view.edit_name(&old, cx);
+                        view.editing.as_ref().unwrap().field.update(cx, |field, cx| field.set_text("Summary.txt", cx));
+                        view.end_rename(true, cx);
+                        crate::holder::asked::take_rename(&old).unwrap().1
+                    };
+                    let success = |attempt| FolderMsg::Renamed { attempt, old: old.clone(), new: new.clone() };
+                    let refused = |attempt| FolderMsg::RetryRename { attempt, path: old.clone(), typed: "Summary.txt".into() };
+
+                    // The watch and the reply can arrive in either order.
+                    let sent = submit(view, cx);
+                    listing(view, &renamed);
+                    view.message(success(sent), cx);
+                    assert_eq!(view.selected_paths(), [new.clone()]);
+                    let sent = submit(view, cx);
+                    view.message(success(sent), cx);
+                    listing(view, &renamed);
+                    assert_eq!(view.selected_paths(), [new.clone()]);
+
+                    // The new name hasn't appeared yet. A later choice wins.
+                    let sent = submit(view, cx);
+                    view.message(success(sent), cx);
+                    let direction = if view.entries[0].path == old { 1 } else { -1 };
+                    view.step_selection(direction).unwrap();
+                    listing(view, &renamed);
+                    assert_eq!(view.selected_paths(), [other.clone()]);
+                    let sent = submit(view, cx);
+                    view.run("select-all", cx);
+                    view.run("invert", cx);
+                    listing(view, &renamed);
+                    view.message(success(sent), cx);
+                    assert!(view.selected_paths().is_empty());
+
+                    // A later file with the new name is a different item.
+                    let sent = submit(view, cx);
+                    view.message(success(sent), cx);
+                    let mut different = replacement.clone();
+                    different.path = new.clone();
+                    different.name = renamed.name.clone();
+                    listing(view, &different);
+                    assert!(view.selected_paths().is_empty());
+
+                    // Only the same edit can reopen after the alert.
+                    let sent = submit(view, cx);
+                    view.message(refused(sent), cx);
+                    assert_eq!(view.editing.as_ref().unwrap().text(cx), "Summary.txt");
+                    view.end_rename(false, cx);
+                    let sent = submit(view, cx);
+                    view.edit_name(&other, cx);
+                    view.message(refused(sent), cx);
+                    assert_eq!(view.editing.as_ref().unwrap().path, other);
+                    view.end_rename(false, cx);
+                    view.select_paths(std::slice::from_ref(&old));
+                    view.message(refused(sent), cx);
+                    assert!(view.editing.is_none());
+                    let sent = submit(view, cx);
+                    listing(view, &replacement);
+                    view.message(refused(sent), cx);
+                    assert!(view.editing.is_none());
+                    send.send(()).unwrap();
+                },
+            );
+            receive.try_recv().unwrap();
+        });
+    }
+
+    #[test]
+    fn a_rename_alert_preserves_a_newer_label_and_only_its_own_reply_reopens_it() {
+        use super::{FolderMsg, FolderWin, fs};
+        use crate::holder::asked;
+        use olo_kit::{Cx, View as _};
+        use olo_xdg::launcher;
+
+        crate::test_language::in_language("en", || {
+            asked::record();
+            let dir = crate::test_dir::new("tracker-label-");
+            let root = dir.path().to_owned();
+            let path = root.join("notes.desktop");
+            std::fs::write(&path, "[Desktop Entry]\nType=Application\nName=Diary\nExec=/bin/true\n").unwrap();
+            let permissions = launcher::Permissions::from_entries(&[launcher::read(&path).unwrap()], &root.join("permissions"));
+            let mut entry = fs::entry(&path).unwrap();
+            entry.launcher = crate::launchers::read(&path, &std::sync::OnceLock::from(permissions));
+            let built = root.clone();
+            let mut lint = olo_kit::lint::Lint::new();
+            lint.tree_after(
+                &olo_kit::WindowOptions::new("Files", 820.0, 380.0),
+                move |cx| FolderWin::new(1, built.clone(), crate::ViewMode::List, false, cx),
+                move |view, cx| {
+                    view.listed(&root, view.root_generation, Ok(vec![entry]), None, None, None);
+                    let edit = |view: &mut FolderWin, cx: &mut Cx<FolderWin>, typed: &str| {
+                        view.edit_name(&path, cx);
+                        let field = view.editing.as_ref().unwrap();
+                        assert_eq!(field.text(cx), "Diary");
+                        field.field.update(cx, |f, cx| f.set_text(typed, cx));
+                    };
+                    let submit = |view: &mut FolderWin, cx: &mut Cx<FolderWin>| {
+                        edit(view, cx, "Plans");
+                        view.end_rename(true, cx);
+                        asked::take_rename(&path).unwrap().1
+                    };
+                    let refuse = |attempt| FolderMsg::RetryRename { attempt, path: path.clone(), typed: "Plans".into() };
+
+                    let first = submit(view, cx);
+                    edit(view, cx, "Frid");
+                    view.message(FolderMsg::RenameWarning(true), cx);
+                    view.window_activated(false, cx);
+                    assert!(asked::take_rename(&path).is_none());
+                    view.message(refuse(first), cx);
+                    assert_eq!(view.editing.as_ref().unwrap().text(cx), "Frid");
+                    // Focus returned. A normal blur still submits, even
+                    // if the alert is open in another window.
+                    view.window_activated(true, cx);
+                    view.window_activated(false, cx);
+                    assert_eq!(asked::take_rename(&path).unwrap().0, "Frid");
+                    view.message(FolderMsg::RenameWarning(false), cx);
+
+                    // The two attempts have identical paths and labels.
+                    // Neither an older success nor a refusal may take
+                    // the more recent edit's place.
+                    for success in [false, true] {
+                        let earlier = submit(view, cx);
+                        let later = submit(view, cx);
+                        let reply = if success { FolderMsg::Renamed { attempt: earlier, old: path.clone(), new: path.clone() } } else { refuse(earlier) };
+                        view.message(reply, cx);
+                        assert!(view.editing.is_none());
+                        view.message(refuse(later), cx);
+                        assert_eq!(view.editing.as_ref().unwrap().text(cx), "Plans");
+                        view.end_rename(false, cx);
+                        assert!(asked::take_rename(&path).is_none());
+                    }
+                },
+            );
+        });
+    }
+
+    #[test]
+    fn only_return_retries_an_unchanged_refused_name() {
+        use super::{FolderMsg, FolderWin, ViewMode};
+        use crate::holder::asked;
+        use olo_kit::{View as _, lint};
+
+        crate::test_language::in_language("en", || {
+            asked::record();
+            let _lint = lint::Lint::new();
+            let dir = crate::test_dir::new("refused-name-");
+            let old = dir.path().join("Draft.txt");
+            std::fs::write(&old, "Draft").unwrap();
+            std::fs::write(dir.path().join("Taken.txt"), "Keep").unwrap();
+            let root = dir.path().to_owned();
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Files", 620., 380.), move |cx| FolderWin::new(1, root, ViewMode::List, false, cx));
+            lint::until_drawn(&window, "both files", |view, _| !view.loading && view.entries.len() == 2);
+            let refused = || {
+                let path = old.clone();
+                window.update(move |view, cx| {
+                    view.edit_name(&path, cx);
+                    view.editing.as_ref().unwrap().field.update(cx, |f, cx| f.set_text("Taken.txt", cx));
+                    view.end_rename(true, cx);
+                    let (typed, attempt) = asked::take_rename(&path).unwrap();
+                    view.message(FolderMsg::RetryRename { path, typed, attempt }, cx);
+                });
+                lint::until_drawn(&window, "the rejected name", |view, cx| view.editing.as_ref().is_some_and(|edit| edit.field.is_focused(cx) && edit.text(cx) == "Taken.txt"));
+            };
+            let key = |key: &'static str| {
+                lint::drawn(&window, move |cx| cx.headless_key(key)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+                lint::settle(&window);
+            };
+            let blur = || {
+                window.update(|view, cx| view.window_activated(false, cx));
+                lint::settle(&window);
+                asked::take_rename(&old).map(|(name, _)| name)
+            };
+
+            refused();
+            lint::drawn(&window, |cx| {
+                let row = cx.agent_nodes().into_iter().find(|n| n.role == "Row" && n.selected == Some(false)).unwrap();
+                cx.headless_click(row.bounds.center())
+            })
+            .recv_timeout(lint::DRAWN_GUARD)
+            .unwrap();
+            lint::settle(&window);
+            assert!(lint::drawn(&window, |cx| cx.agent_nodes().iter().all(|n| n.role != "TextInput")));
+            assert!(asked::take_rename(&old).is_none());
+
+            refused();
+            assert_eq!(blur(), None);
+            refused();
+            key("enter");
+            assert_eq!(asked::take_rename(&old).unwrap().0, "Taken.txt");
+            refused();
+            key("p->p");
+
+            // Both warnings have closed by the time the folder can
+            // handle their focus events. The second opened before the
+            // keyboard returned from the first.
+            let queued = window.clone();
+            lint::drawn(&window, move |_| {
+                let messages = queued.messenger();
+                let warning = |open| assert!(messages.send(FolderMsg::RenameWarning(open)));
+                let focus = |active| queued.update(move |view, cx| view.window_activated(active, cx));
+                warning(true);
+                focus(false);
+                warning(false);
+                warning(true);
+                focus(true);
+                focus(false);
+                warning(false);
+                focus(true);
+            });
+            assert!(lint::drawn(&window, |cx| cx.agent_nodes().iter().any(|n| n.role == "TextInput" && n.value.as_ref().is_some_and(|v| v.as_str() == "p"))));
+            assert!(asked::take_rename(&old).is_none());
+
+            // A warning that never took focus must not prevent the
+            // next switch to another app from saving the new name.
+            let messages = window.messenger();
+            assert!(messages.send(FolderMsg::RenameWarning(true)));
+            assert!(messages.send(FolderMsg::RenameWarning(false)));
+            assert_eq!(blur().as_deref(), Some("p"));
+            window.close();
         });
     }
 

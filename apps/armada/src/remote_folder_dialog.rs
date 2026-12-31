@@ -386,6 +386,9 @@ impl View for RemoteFolderDialog {
             let cell = self.list.cell_bounds(&columns, 0, 0);
             // (Where `icon_text` puts a name: 2 points past the icon, then the cell's inset.)
             let left = px(m::CELL_INSET + 16.0 + 2.0 + m::CELL_INSET - 4.0);
+            // Use equal whole-pixel insets so the editor shares the row’s text baseline.
+            let scale = cx.scale_factor();
+            let inset = px(style::line_pixels(scale) / scale);
             let frame = canvas(|g, b| {
                 let p = theme::palette();
                 style::fill_rect(g, b, style::c(p.document_background));
@@ -393,14 +396,7 @@ impl View for RemoteFolderDialog {
             })
             .absolute()
             .inset_0();
-            div()
-                .absolute()
-                .left(left)
-                .top(px(1.0))
-                .w(cell.size.width - left - px(1.0))
-                .h(cell.size.height - px(2.0))
-                .child(frame)
-                .child(div().absolute().left(px(4.0)).right(px(1.0)).top_0().bottom_0().child(field))
+            div().absolute().left(left).top(inset).bottom(inset).w(cell.size.width - left - px(1.0)).child(frame).child(div().absolute().left(px(4.0)).right(px(1.0)).top_0().bottom_0().child(field))
         });
 
         let table = ColumnListView::new(cx, "armada-host-folders", &self.list, columns, rows, move |this: &Self, cell: &mut Cell, g: &mut Painter| {

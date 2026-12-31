@@ -1958,11 +1958,13 @@ fn fans_card(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Option<Element> {
     // The fans to one scale, so one is seen against another.
     let top = nice_ceiling(fans.iter().map(|&i| seen(&app.history[i])).fold(1000.0, f64::max));
     let hues = [olo_theme::Hue::Blue, olo_theme::Hue::Teal, olo_theme::Hue::Purple, olo_theme::Hue::Green];
-    let mut fastest: f64 = 0.0;
+    let mut fastest: Option<f64> = None;
     for (k, &i) in fans.iter().enumerate() {
         let (name, color) = (SharedString::from(app.sources[i].display_name(app.route)), c(p.hue(hues[k % hues.len()])));
         let v = latest(&app.history[i]);
-        fastest = fastest.max(v.unwrap_or(0.0));
+        if let Some(rpm) = v {
+            fastest = Some(fastest.map_or(rpm, |speed| speed.max(rpm)));
+        }
         series.push(Series::new(name.clone(), color, app.history[i].clone()).top(top).format(|v| Unit::Rpm.format(v)).fill(k == 0));
         items.push(LegendItem { color, name, value: v.map_or_else(|| "–".into(), |v| Unit::Rpm.format(v)).into() });
     }
@@ -2019,7 +2021,7 @@ fn fans_card(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Option<Element> {
             rows.push(("Lately".into(), lately));
         }
     }
-    let mut card = Card::new("fans", "Fans").figure(Unit::Rpm.format(fastest));
+    let mut card = Card::new("fans", "Fans").figure(fastest.map_or_else(|| "–".to_owned(), |rpm| Unit::Rpm.format(rpm)));
     if !caption.is_empty() {
         card = card.caption_within(caption, inner);
     }
@@ -2899,6 +2901,55 @@ mod tests {
         });
     }
 
+    #[test]
+    fn switching_languages_keeps_the_graphs_readings_and_device_names() {
+        use olo_kit::lint;
+
+        crate::test_language::in_language("en", || {
+            let _lint = Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("Activity Monitor", 1100., 620.), |cx| {
+                Page(cx.new_view(|cx| {
+                    let mut app = page(Section::Graphs, cx);
+                    let sources = [
+                        ("cpu-system", "System time", Group::Main, Unit::Percent),
+                        ("disk:Memory:read", "Memory · Read", Group::Disks, Unit::Rate),
+                        ("hwmon:test:hwmon0:temp1", "Memory", Group::Sensors, Unit::Celsius),
+                        ("hwmon:nvme:hwmon1:temp1", "Composite", Group::Sensors, Unit::Celsius),
+                    ];
+                    app.settings.views = vec![sources.iter().map(|(key, ..)| (*key).to_owned()).collect()];
+                    app.settings.smooth = false;
+                    app.take_sources(
+                        sources.into_iter().map(|(key, name, group, unit)| Source { key: key.into(), name: name.into(), group, unit, color: olo_theme::Hue::Blue, max: None }).collect(),
+                        true,
+                    );
+                    app.take_sample(crate::sample::Sample { at: 0., values: vec![12.5, 2048., 42., 31.], system: Box::default(), processes: None, connections: None }, true, cx);
+                    app
+                }))
+            });
+            for (language, cpu, disk, rate) in
+                [("en", "System time", "Memory · Read", "2.0 KB/s"), ("de", "Systemzeit", "Memory · Gelesen", "2,0 KB/s"), ("en", "System time", "Memory · Read", "2.0 KB/s")]
+            {
+                window.with(move |cx| {
+                    olo_kit::words::set(language);
+                    cx.refresh();
+                });
+                let text = lint::drawn(&window, olo_kit::review::drawn_text);
+                let ssd = if language == "de" { "SSD-Temperatur" } else { "SSD temperature" };
+                for word in [cpu, disk, rate, "Memory", ssd] {
+                    assert!(text.iter().any(|line| line.label == word), "missing {word} in {language}");
+                }
+                let entries = lint::drawn(&window, |cx| cx.update_main_view(|page: &mut Page<Activity>, cx| view_menu(page.0.read(cx), 0).entries("olo.activity").entries).unwrap());
+                for (key, name) in [("cpu-system", cpu), ("disk:Memory:read", disk), ("hwmon:test:hwmon0:temp1", "Memory"), ("hwmon:nvme:hwmon1:temp1", ssd)] {
+                    let command = format!("toggle:0:{key}");
+                    let entry = entries.iter().find(|item| item.command == command).unwrap();
+                    assert!(entry.checked);
+                    assert_eq!(entry.label, name);
+                }
+            }
+            window.close();
+        });
+    }
+
     fn process(id: Id, name: &str, cpu: f64) -> crate::sample::Proc {
         crate::sample::Proc {
             pid: id.pid,
@@ -3658,6 +3709,30 @@ mod tests {
             }
             assert!(missing.is_empty(), "missing input counts: {missing:?}");
         });
+    }
+
+    #[test]
+    fn fans_card_distinguishes_unavailable_speed_from_a_stopped_fan() {
+        let mut lint = Lint::new();
+        for (speeds, expected) in [([f64::NAN, f64::NAN], "–".to_owned()), ([0.0, f64::NAN], Unit::Rpm.format(0.0)), ([f64::NAN, 1300.0], Unit::Rpm.format(1300.0))] {
+            let nodes = lint.tree_after(
+                &WindowOptions::new("Activity Monitor", 900., 620.),
+                move |cx| {
+                    Page(cx.new_view(|cx| {
+                        let mut app = page(Section::Sensors, cx);
+                        let fan = |key: &str| crate::Source { key: key.into(), name: key.into(), group: Group::Sensors, unit: Unit::Rpm, color: olo_theme::Hue::Blue, max: None };
+                        app.take_sources(vec![fan("Fan A"), fan("Fan B")], true);
+                        for values in [[1600., 900.], speeds] {
+                            app.take_sample(crate::sample::Sample { values: values.to_vec(), ..Default::default() }, true, cx);
+                        }
+                        app
+                    }))
+                },
+                |_, _| {},
+            );
+            let card = nodes.iter().find(|n| n.role == "Heading" && n.name.as_deref() == Some(tr("Fans")) && !n.offscreen).expect("visible fan card");
+            assert_eq!(card.value.as_deref(), Some(expected.as_str()));
+        }
     }
 
     #[test]

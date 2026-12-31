@@ -3031,8 +3031,7 @@ impl Service {
         payload["running"] = json!(state != SubagentLiveState::Exited);
         // (A feedback survey that wouldn't be set aside: what is read may be under it.)
         payload["survey"] = json!(looked.survey);
-        // (Claude Code's offer to send a feedback report it drafted, where it shows: its line, as drawn.)
-        payload["feedback_draft"] = json!(entry.cli.feedback_draft(&screen));
+        payload["feedback_draft"] = json!(looked.feedback_draft);
         payload["exit_code"] = json!(entry.exit_code);
         payload["aborted"] = json!(aborted);
         payload["last_message"] = json!(last_message);
@@ -7130,6 +7129,7 @@ mod ops_tests {
         let make_looked = |screen: &str, state: SubagentLiveState, ordered: bool| super::super::service::Looked {
             cls: ScreenClassification { state, summary: None, approval: None, folder_trust: None, api_error: None, usage: None, in_turn: false, recognized_question: false, approval_fragment: false },
             screen: screen.to_owned(),
+            feedback_draft: None,
             last_output_at: 1,
             last_state_change_at: 1,
             pid: None,

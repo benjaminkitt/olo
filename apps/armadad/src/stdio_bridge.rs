@@ -21,19 +21,46 @@
 use std::io::{self, Write};
 use std::path::PathBuf;
 
+pub(crate) use olo_armada_core::endpoints::write_all_by_deadline;
 use olo_armada_proto::{AuthLevel, RpcEnvelope, RpcReply, UserIdentity};
 
 use crate::server::unix_rpc_at;
 
-/// The app run's keys channel (`--mode keys --writer ID`): the daemon's lines out, the
-/// app's answers in, till either ends.
-fn keys_channel(sock_path: &std::path::Path, writer: &str) -> Result<(), String> {
+/// Open the local end of the keys bridge before relaying either direction.
+fn open_keys_channel(sock_path: &std::path::Path, writer: &str, deadline: std::time::Instant) -> Result<std::os::unix::net::UnixStream, String> {
     if !olo_armada_proto::keys::writer_ok(writer) {
         return Err("no writer id for the keys channel".into());
     }
-    let mut daemon = std::os::unix::net::UnixStream::connect(sock_path).map_err(|e| format!("cannot reach the daemon at {}: {e}", sock_path.display()))?;
-    daemon.write_all(format!("{} {writer}\n", olo_armada_proto::keys::KEYS_HEADER).as_bytes()).map_err(|e| e.to_string())?;
-    relay(daemon, false)
+    let mut daemon = connect_unix_by_deadline(sock_path, deadline).map_err(|e| format!("cannot reach the daemon at {}: {e}", sock_path.display()))?;
+    let line = format!("{} {writer}\n", olo_armada_proto::keys::KEYS_HEADER);
+    write_all_by_deadline(&mut daemon, line.as_bytes(), deadline).map_err(|e| e.to_string())?;
+    Ok(daemon)
+}
+
+/// Send the relay header and consume only its acknowledgment. The helper
+/// can send its first bytes in the same packet.
+fn screen_header(daemon: &mut std::os::unix::net::UnixStream, line: &[u8], deadline: std::time::Instant) -> Result<(), String> {
+    write_all_by_deadline(daemon, line, deadline).map_err(|e| e.to_string())?;
+    let no_answer = "the daemon didn’t answer";
+    let mut answer = Vec::new();
+    let mut byte = [0u8; 1];
+    while answer.len() < 4096 {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() || daemon.set_read_timeout(Some(left)).is_err() {
+            return Err(no_answer.into());
+        }
+        match std::io::Read::read(daemon, &mut byte) {
+            Ok(1) if byte[0] == b'\n' => break,
+            Ok(1) => answer.push(byte[0]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            _ => return Err(no_answer.into()),
+        }
+    }
+    let answer = String::from_utf8_lossy(&answer).into_owned();
+    if answer != "OK" {
+        return Err(answer.strip_prefix("ERR ").unwrap_or(&answer).to_owned());
+    }
+    daemon.set_read_timeout(None).map_err(|e| e.to_string())
 }
 
 /// `olo-armadad screen-relay [--once] RUN HELPER-ID ARGS...`: a command of Olo's helper on
@@ -42,32 +69,13 @@ fn keys_channel(sock_path: &std::path::Path, writer: &str) -> Result<(), String>
 /// and errors, on this one's), as a command run on the host itself would. The exit code.
 pub fn screen_relay(sock_path: &std::path::Path, run: &str, helper: &str, args: &[String], once: bool) -> Result<i32, String> {
     use olo_armada_core::endpoints::{SCREEN_HEADER, SCREEN_ONCE_HEADER};
-    let mut daemon = std::os::unix::net::UnixStream::connect(sock_path).map_err(|e| format!("cannot reach the daemon at {}: {e}", sock_path.display()))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let mut daemon = connect_unix_by_deadline(sock_path, deadline).map_err(|e| format!("cannot reach the daemon at {}: {e}", sock_path.display()))?;
     let args = serde_json::to_string(args).map_err(|e| e.to_string())?;
     let header = if once { SCREEN_ONCE_HEADER } else { SCREEN_HEADER };
-    // (Asking and being answered within the time too: the daemon's exchange with the
-    // run's helper is bounded, and a relay waited on its first line with no end.)
-    let _ = daemon.set_write_timeout(Some(std::time::Duration::from_secs(30)));
-    let _ = daemon.set_read_timeout(Some(std::time::Duration::from_secs(30)));
-    daemon.write_all(format!("{header} {run} {helper} {args}\n").as_bytes()).map_err(|e| e.to_string())?;
-    // (Its answer read a byte at a time: what comes after it is the helper's.)
-    let mut answer = Vec::new();
-    let mut byte = [0u8; 1];
-    while answer.len() < 4096 {
-        match std::io::Read::read(&mut daemon, &mut byte) {
-            Ok(1) if byte[0] == b'\n' => break,
-            Ok(1) => answer.push(byte[0]),
-            _ => return Err("the daemon didn’t answer".into()),
-        }
-    }
-    let answer = String::from_utf8_lossy(&answer).into_owned();
-    if answer != "OK" {
-        return Err(answer.strip_prefix("ERR ").unwrap_or(&answer).to_owned());
-    }
+    screen_header(&mut daemon, format!("{header} {run} {helper} {args}\n").as_bytes(), deadline)?;
     if !once {
-        // (A stream as long as its screen is followed: no time on it.)
-        let _ = daemon.set_read_timeout(None);
-        let _ = daemon.set_write_timeout(None);
+        // A stream can last as long as its screen is followed.
         return relay(daemon, false).map(|()| 0);
     }
     // (One line, how it went: the supervisor keeps 4 MiB of each of what it says, so it is
@@ -307,30 +315,6 @@ pub(crate) fn classify_bridge_ack(n: usize, ack: &str) -> BridgeOpen<()> {
     } else {
         BridgeOpen::Transient(format!("bridge handshake rejected: {}", ack.trim()))
     }
-}
-
-/// Write all of `data` to `stream` before `deadline`, updating `SO_SNDTIMEO` on each write so
-/// slow or stalled peers cannot stretch past the total budget.
-pub(crate) fn write_all_by_deadline(stream: &mut std::os::unix::net::UnixStream, mut data: &[u8], deadline: std::time::Instant) -> io::Result<()> {
-    while !data.is_empty() {
-        let rem = deadline.saturating_duration_since(std::time::Instant::now());
-        if rem.is_zero() {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "daemon write timed out"));
-        }
-        stream.set_write_timeout(Some(rem))?;
-        match stream.write(data) {
-            Ok(0) => return Err(io::Error::new(io::ErrorKind::WriteZero, "daemon closed connection")),
-            Ok(n) => data = &data[n..],
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
-                if deadline.saturating_duration_since(std::time::Instant::now()).is_zero() {
-                    return Err(io::Error::new(io::ErrorKind::TimedOut, "daemon write timed out"));
-                }
-            }
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(())
 }
 
 /// Read one `\n`-terminated UTF-8 line from `reader` before `deadline`, updating `SO_RCVTIMEO`
@@ -644,7 +628,10 @@ pub fn run_stdio_bridge(sock_path: PathBuf, mode: &str, user_handle: String, use
             }
             Ok(())
         }
-        "keys" => keys_channel(&sock_path, writer.as_deref().unwrap_or_default()),
+        "keys" => {
+            let deadline = std::time::Instant::now() + BRIDGE_HANDSHAKE_WAIT;
+            relay(open_keys_channel(&sock_path, writer.as_deref().unwrap_or_default(), deadline)?, false)
+        }
         "files" => files_channel(&sock_path, identity),
         "present" => present_channel(&sock_path, identity),
         "login" => {
@@ -793,6 +780,84 @@ mod tests {
     }
 
     #[test]
+    fn a_daemon_reading_in_parts_cannot_extend_a_bridge_request() {
+        use std::io::Read as _;
+        use std::os::fd::AsRawFd as _;
+
+        let (sender, mut daemon) = UnixStream::pair().unwrap();
+        let size: libc::c_int = 4096;
+        // SAFETY: the test socket and its buffer size are valid for this call.
+        let set = unsafe { libc::setsockopt(sender.as_raw_fd(), libc::SOL_SOCKET, libc::SO_SNDBUF, (&raw const size).cast(), std::mem::size_of_val(&size) as _) };
+        assert_eq!(set, 0);
+        daemon.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut persistent = Some((BufReader::new(sender.try_clone().unwrap()), sender));
+        let request = olo_armada_proto::Request::JobShow { job_id: "x".repeat(512 * 1024) };
+        let line = RpcEnvelope { id: 1, caller: Default::default(), request }.line_at(0).unwrap();
+        let (done, result) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let wait = Duration::from_millis(250);
+            let mut supported = Some(true);
+            let reply = bridge_rpc_call(std::path::Path::new(""), "{}", &line, &mut persistent, &mut supported, wait, wait);
+            let _ = done.send((reply, persistent.is_none()));
+        });
+        let mut part = [0; 4096];
+        daemon.read_exact(&mut part).unwrap();
+        let until = Instant::now() + Duration::from_secs(2);
+        let reply = loop {
+            if let Ok(reply) = result.recv_timeout(Duration::from_millis(50)) {
+                break Some(reply);
+            }
+            if Instant::now() >= until {
+                break None;
+            }
+            if !matches!(daemon.read(&mut part), Ok(1..)) {
+                break result.recv_timeout(Duration::from_secs(1)).ok();
+            }
+        };
+        drop(daemon);
+        worker.join().unwrap();
+        let (reply, closed) = reply.expect("the daemon kept a partial request alive by reading a little at a time");
+        assert!(matches!(reply, BridgeCall::Unreachable(ref why) if why.contains("timed out")), "{reply:?}");
+        assert!(closed, "a partial request cannot share the next request's channel");
+    }
+
+    #[test]
+    fn a_screen_relay_limits_the_header_but_keeps_the_helpers_bytes() {
+        use std::io::Read as _;
+
+        let request = b"SCREEN run helper [\"stream\",\"test\"]\n";
+        let (mut client, mut daemon) = UnixStream::pair().unwrap();
+        daemon.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let slow = std::thread::spawn(move || {
+            let mut line = [0; 128];
+            daemon.read_exact(&mut line[..request.len()]).unwrap();
+            assert_eq!(&line[..request.len()], request);
+            // Each byte arrives in time for a fresh timeout, but the
+            // acknowledgment cannot finish by the original deadline.
+            for byte in b"OK\n" {
+                std::thread::sleep(Duration::from_millis(120));
+                if daemon.write_all(&[*byte]).is_err() {
+                    break;
+                }
+            }
+        });
+        let result = screen_header(&mut client, request, Instant::now() + Duration::from_millis(250));
+        drop(client);
+        slow.join().unwrap();
+        assert!(result.is_err(), "the relay accepted a late acknowledgment");
+
+        let (mut client, mut daemon) = UnixStream::pair().unwrap();
+        daemon.write_all(b"OK\n\x00\x01\xff").unwrap();
+        screen_header(&mut client, request, Instant::now() + Duration::from_secs(2)).unwrap();
+        assert_eq!(client.read_timeout().unwrap(), None);
+        assert_eq!(client.write_timeout().unwrap(), None);
+        daemon.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut bytes = Vec::new();
+        client.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, [0, 1, 255]);
+    }
+
+    #[test]
     fn legacy_rpc_stops_writing_when_the_daemon_never_reads() {
         use std::os::fd::AsRawFd as _;
         let dir = tempfile::tempdir().unwrap();
@@ -864,13 +929,15 @@ mod tests {
             let res = bridge_rpc_call(&sock_for_worker, ident, r#"{"id":99}"#, &mut persistent, &mut supported, Duration::from_millis(120), Duration::from_millis(120));
             let env = RpcEnvelope { id: 100, caller: Default::default(), request: olo_armada_proto::Request::TreeList };
             let legacy = crate::server::unix_rpc_tracked(&sock_for_worker, &env, 0, Duration::from_millis(120));
-            let _ = tx.send((res, supported, persistent.is_none(), legacy));
+            let keys = open_keys_channel(&sock_for_worker, "sample", Instant::now() + Duration::from_millis(120));
+            let _ = tx.send((res, supported, persistent.is_none(), legacy, keys));
         });
         let outcome = rx.recv_timeout(Duration::from_secs(3));
-        drop(held_clients);
         drop(lfd);
+        drop(held_clients);
         let _ = worker.join();
-        let (res, supported, persistent_none, legacy) = outcome.expect("an RPC blocked past its connect deadline on a full Unix backlog");
+        let (res, supported, persistent_none, legacy, keys) = outcome.expect("a bridge blocked past its connect deadline on a full Unix backlog");
+        assert!(matches!(keys, Err(why) if why.contains("timed out")), "the keys bridge missed its connect deadline");
         assert!(matches!(legacy, Err(crate::server::RpcFailure::BeforeRequest(why)) if why.contains("timed out")));
         assert!(matches!(res, BridgeCall::Unreachable(ref msg) if msg.contains("daemon connect timed out")), "full backlog connect must report daemon connect timed out, got {res:?}");
         assert_eq!(supported, None, "connect timeout must not permanently disable BRIDGE_RPC");

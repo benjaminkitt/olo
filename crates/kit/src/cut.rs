@@ -35,6 +35,9 @@ struct Seen {
     cuts: Vec<(Bounds<Pixels>, SharedString)>,
     /// The one under the pointer: its tip's key.
     over: Option<SharedString>,
+    /// Where a scroll put away the tip. Closing its popup can report
+    /// this same position again while another label slides under it.
+    scrolled_at: Option<Point<Pixels>>,
 }
 
 /// A cut text's tip's key: where it is, and what it says.
@@ -46,7 +49,12 @@ fn key_of(b: &Bounds<Pixels>, full: &SharedString) -> SharedString {
 /// at once).
 pub(crate) fn moved(cx: &mut WindowCx, at: Point<Pixels>, now: bool) {
     let commit = cx.commit_count();
-    if cx.window_state::<Seen>().at != Some(commit) {
+    let seen = cx.window_state::<Seen>();
+    if seen.scrolled_at == Some(at) {
+        return;
+    }
+    seen.scrolled_at = None;
+    if seen.at != Some(commit) {
         let cuts = cx.cut_texts();
         let seen = cx.window_state::<Seen>();
         seen.at = Some(commit);
@@ -81,9 +89,27 @@ pub(crate) fn moved(cx: &mut WindowCx, at: Point<Pixels>, now: bool) {
 
 /// ⌘ (Super) went down or up: down on cut text, its tip at once.
 pub(crate) fn modifiers(cx: &mut WindowCx, at: Point<Pixels>, held: bool) {
-    if held && cx.window_state::<Seen>().over.is_some() {
-        // (As if the pointer moved there, with ⌘.)
-        moved(cx, at, true);
+    if held {
+        let seen = cx.window_state::<Seen>();
+        if seen.over.is_some() || seen.scrolled_at.take().is_some() {
+            moved(cx, at, true);
+        }
+    }
+}
+
+/// A clipped label moved under a still pointer. Cancel its tip even
+/// while it waits to open. A new position or a press of ⌘ asks again.
+pub(crate) fn scrolled(cx: &mut WindowCx) {
+    if cx.window_state::<Seen>().over.is_none() {
+        return;
+    }
+    let at = cx.mouse_position();
+    if cx.listener_bounds().contains(&at) {
+        left(cx, false);
+        let seen = cx.window_state::<Seen>();
+        // The stage can move the text without a new window commit.
+        seen.at = None;
+        seen.scrolled_at = Some(at);
     }
 }
 
@@ -91,6 +117,7 @@ pub(crate) fn modifiers(cx: &mut WindowCx, at: Point<Pixels>, held: bool) {
 /// until the pointer leaves the text).
 pub(crate) fn left(cx: &mut WindowCx, pressed: bool) {
     let seen = cx.window_state::<Seen>();
+    seen.scrolled_at = None;
     let Some(key) = (if pressed { seen.over.clone() } else { seen.over.take() }) else { return };
     if pressed {
         crate::tip::pressed(cx, key);

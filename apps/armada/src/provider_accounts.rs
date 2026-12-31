@@ -654,7 +654,9 @@ impl ArmadaApp {
         if let Some(text) = info.as_ref().filter(|_| width >= 430. || short) {
             heading = heading.child(div().flex_1().min_w_0().child(StringView::new(text.clone()).small(true).beside(style::PLAIN_SIZE).height(m::LABEL_ROW).dim(true).cut_words(true)));
         } else if info.is_none() && !row.accounts.is_empty() {
-            heading = heading.child(div().flex_1()).child(StringView::new(olo_kit::words::count(row.accounts.len() as u64, "1 account", "{n} accounts")).dim(true));
+            // The short page budgets one label row for the heading and count.
+            let count = StringView::new(olo_kit::words::count(row.accounts.len() as u64, "1 account", "{n} accounts")).dim(true);
+            heading = heading.child(div().flex_1()).child(if short { count.height(m::LABEL_ROW) } else { count });
         }
         page = page.child(heading);
         if width < 430. && !short && let Some(text) = info { page = page.child(StringView::new(text).small(true).dim(true).cut_words(true)); }

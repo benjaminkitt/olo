@@ -117,6 +117,20 @@ pub fn keep_going_mark(g: &mut Painter, centre: Point<Pixels>, size: f32, rim: H
     triangle(g, centre, size, style::c(p.keyboard_navigation), rim);
 }
 
+/// Place Auto Approve at the top right of a terminal pane. Set both
+/// edges so a long translation can wrap inside its own pane.
+pub fn auto_approve_in_pane(
+    left: u64,
+    width: f32,
+    id: impl Into<olo_interface::SharedString>,
+    on_stop: impl Fn(&olo_interface::ClickEvent, &mut olo_interface::WindowCx) + 'static,
+) -> olo_interface::Element {
+    use olo_interface::{IntoElement as _, ParentElement as _, Styled as _, div};
+    let inset = px(olo_kit_base::metrics::SPACING);
+    let timer = auto_approve_countdown(left, width < 480.0, id, on_stop);
+    div().absolute().left(inset).right(inset).top(inset).flex().flex_row().justify_end().child(timer).into_element()
+}
+
 /// Auto Approve's countdown over a terminal's screen, as Terminal and
 /// Rex show it (`widgets::countdown_box`): its check, as on the tab's
 /// icon, so the one explains the other; "Auto Approve answers Yes in N

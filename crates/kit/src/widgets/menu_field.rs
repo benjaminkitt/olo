@@ -31,7 +31,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use olo_interface::{Bounds, ContentMask, Element, FontWeight, Hsla, IntoElement, Painter, PathBuilder, Pixels, SharedString, WindowCx, point, px};
+use olo_interface::{Bounds, ContentMask, Element, FontWeight, Hsla, IntoElement, Painter, PathBuilder, Pixels, SharedString, Styled as _, WindowCx, point, px};
 use olo_kit_base::metrics as m;
 
 use super::control::{Control, control};
@@ -561,8 +561,11 @@ impl IntoElement for MenuField {
         let built = Rc::new(());
         let place = self.opener.as_ref().map(|opener| (opener.0.clone(), built.clone()));
         let field = control(self.id.clone(), width, m::CONTROL_HEIGHT, move |g, r, s| {
+            // Layout rounds the divider in window coordinates, as it does
+            // for a TextControl in the same column.
+            let field = field_bounds(r, g.left_padding());
             if let Some((opening, _)) = &place {
-                opening.at.set(Some(r));
+                opening.at.set(Some(field));
             }
             let p = theme::palette();
             let color = if s.enabled { style::c(p.panel_text) } else { style::disabled_text(&p) };
@@ -581,15 +584,11 @@ impl IntoElement for MenuField {
                 color
             };
             let named = label.as_ref().map(|l| style::label(g, r.left(), r.center().y, style::Align::Left, l.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), label_color));
-            let field = field_bounds(r, label_w);
             let inside = paint_field(g, field, color, &p, s.enabled);
             // (Cut short with "…" when the field is narrower than its
             // choice: it's no wider than what it's in.)
-            // (Its words inset from its frame's edge as that's drawn, on
-            // its device pixel, as a text field's are from its box's: from
-            // where the edge would be between pixels, they stood a pixel
-            // left of a text field's under them at 1.25× and 1.75×.)
-            let mut left = style::snap_coord(g, inside.left()) + px(m::TEXT_INSET);
+            // Round the inset separately, as TextControl does.
+            let mut left = inside.left() + style::snap_coord(g, px(m::TEXT_INSET));
             if let Some((fill, _)) = &chip {
                 // (On its words' capitals' middle, as a menu's chip is on its label's.)
                 let caps = style::baseline_at(g, field.center().y, style::PLAIN_SIZE) - px(style::PLAIN_SIZE * style::CAP_HEIGHT / 2.0);
@@ -635,10 +634,8 @@ impl IntoElement for MenuField {
         .focusable()
         .agent_value("ComboBox", name, self.read_as.clone().unwrap_or(current));
         let opener = self.opener.clone();
-        // What opens its menu, from where the whole control is: a press
-        // on it, and its opener.
-        let open: Open = Rc::new(move |control: Bounds<Pixels>, cx: &mut WindowCx| {
-            let field = field_bounds(control, label_w);
+        // A press and a command open the menu over the same field.
+        let open: Open = Rc::new(move |field: Bounds<Pixels>, cx: &mut WindowCx| {
             let chosen = many.as_ref().map(|(chosen, _)| chosen);
             let on = |i: usize| chosen.is_some_and(|c| c.get(i).copied().unwrap_or(false));
             let mut menu = Menu::new(id.to_string());
@@ -771,12 +768,13 @@ impl IntoElement for MenuField {
         if let Some(opener) = &opener {
             *opener.0.field.borrow_mut() = self.enabled.then(|| (open.clone(), Rc::downgrade(&built)));
         }
-        let field = field.on_click(move |_, cx| open(cx.listener_bounds(), cx));
+        let field = field.on_click(move |_, cx| open(field_bounds(cx.listener_bounds(), cx.listener_left_padding()), cx));
         let field = enable_field(field, self.enabled);
-        match tip {
+        let field = match tip {
             Some(tip) => field.tip(tip).into_element(),
             None => field.into_element(),
-        }
+        };
+        field.pl(px(label_w))
     }
 }
 
@@ -817,6 +815,6 @@ pub(super) fn paint_field(g: &mut Painter, field: Bounds<Pixels>, ink: Hsla, p: 
     Bounds::from_corners(field.origin, point(field.right() - px(15.0 + m::TIGHT), field.bottom()))
 }
 
-fn field_bounds(r: Bounds<Pixels>, label_w: f32) -> Bounds<Pixels> {
-    Bounds::from_corners(point(r.left() + px(label_w), r.top()), r.bottom_right())
+fn field_bounds(r: Bounds<Pixels>, label_w: Pixels) -> Bounds<Pixels> {
+    Bounds::from_corners(point(r.left() + label_w, r.top()), r.bottom_right())
 }

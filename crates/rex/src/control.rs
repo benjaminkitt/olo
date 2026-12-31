@@ -1287,17 +1287,35 @@ impl ControlClient {
     }
 
     pub async fn terminal_format_area(&self, session_id: &str, block_id: &str, format: &str, area: Option<&crate::CaptureArea>) -> Result<RpcResult<String>, RexError> {
-        self.terminal_capture(session_id, block_id, format, area, None).await
+        self.terminal_capture(session_id, block_id, format, area, None, false).await
     }
 
     /// Read the last rows for an input decision. Older servers include
     /// history in a capture. Skip it only if the end of the same capture
     /// contains every requested row, including the start of the first.
     pub async fn terminal_screen_tail(&self, session_id: &str, block_id: &str, rows: u16) -> Result<RpcResult<String>, RexError> {
-        self.terminal_capture(session_id, block_id, "text", None, Some(rows.max(1))).await
+        self.terminal_capture(session_id, block_id, "text", None, Some(rows.max(1)), false).await
     }
 
-    async fn terminal_capture(&self, session_id: &str, block_id: &str, format: &str, area: Option<&crate::CaptureArea>, rows: Option<u16>) -> Result<RpcResult<String>, RexError> {
+    /// The server must support active-area captures before either side
+    /// can join wraps without including history in an approval check.
+    pub fn supports_active_capture(&self) -> bool {
+        self.api_revision() >= 37
+    }
+
+    /// Read the same screen as a pending decision. Only the server can
+    /// say which of its line endings are soft wraps. Limit the capture
+    /// to the active screen before joining rows so history stays out.
+    pub async fn terminal_approval_screen(&self, session_id: &str, block_id: &str, rows: u16, join_wraps: bool) -> Result<RpcResult<String>, RexError> {
+        if !join_wraps {
+            return self.terminal_screen_tail(session_id, block_id, rows).await;
+        }
+        let from = crate::CapturePoint::Cell { tag: crate::CaptureOrigin::Active, x: 0, y: 0 };
+        let area = crate::CaptureArea { from: Some(from), ..Default::default() };
+        self.terminal_capture(session_id, block_id, "text", Some(&area), Some(rows.max(1)), true).await
+    }
+
+    async fn terminal_capture(&self, session_id: &str, block_id: &str, format: &str, area: Option<&crate::CaptureArea>, rows: Option<u16>, join_wraps: bool) -> Result<RpcResult<String>, RexError> {
         #[derive(serde::Deserialize)]
         struct Resp {
             content: String,
@@ -1311,6 +1329,9 @@ impl ControlClient {
         if let Some(area) = area {
             args["area"] = serde_json::to_value(area)?;
         }
+        if join_wraps {
+            args["unwrap"] = json!(true);
+        }
         let r: RpcResult<Resp> = self.call_block("com.superlogical.terminal.format", session_id, block_id, Some(args)).await?;
         let Resp { mut content, id, total, eof } = r.payload;
         let invalid = || RexError::Protocol("inconsistent terminal capture length or end marker".into());
@@ -1323,6 +1344,9 @@ impl ControlClient {
                 let id = id.ok_or_else(invalid)?;
                 let mut offset = content.len();
                 if rows.is_some() && total - offset > SCREEN / 4 {
+                    if join_wraps {
+                        return Err(invalid());
+                    }
                     skipped = true;
                     offset = total - SCREEN / 4;
                     content.clear();

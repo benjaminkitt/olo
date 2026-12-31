@@ -19465,6 +19465,9 @@ Screen is blank.
 Screen name is too long (at most {} bytes).
 画面名が長すぎます（最大 {} バイト）。
 
+Screen status is unavailable. Select the screen again to retry.
+画面の状態を取得できません。画面を再選択して再試行してください。
+
 Screens
 画面
 
@@ -39247,6 +39250,15 @@ Cut off
 Cut off: start it again
 切り離されました：再起動してください
 
+This agent is no longer available. Copy your edits before closing.
+このエージェントは利用できなくなりました。閉じる前に編集内容をコピーしてください。
+
+Can’t start agents
+エージェントを起動できません
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada はエージェントの起動に必要なソケットを作成できません。ホストで「oa status」を実行し、確認が必要なフォルダを調べてください。
+
 {} cut off at logout
 {}件がログアウトで切断
 
@@ -40864,8 +40876,14 @@ Up to
 Only index.db changes. The store keeps copy-on-write.
 変更するのは index.db だけです。ストアは引き続きコピーオンライトを使います。
 
-This briefly restarts kache.
-kache を一時的に再起動します。
+Olo restarts kache if it’s running.
+kache が実行中の場合、Olo が再起動します。
+
+Copy-on-write is off for index.db.
+index.db のコピーオンライトは無効です。
+
+Copy-on-write is on for index.db.
+index.db のコピーオンライトは有効です。
 
 Saved settings take effect when kache restarts.
 保存した設定は kache の再起動後に有効になります。
@@ -48280,6 +48298,12 @@ Chrome のウィンドウが 1つだけ開いています。「{}」をそこで
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome のウィンドウが {}個開いています。「{}」を開くには、プレビューをクリックするか、表示された文字のキーを押してください。
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+そのウィンドウでリンクを開けませんでした。ウィンドウを選んでもう一度試すか、「新しいウィンドウ」を選んでください。
+
+If you pick an Incognito window, the link opens in a regular one.
+シークレットウィンドウを選ぶと、リンクは通常のウィンドウで開きます。
+
 Members
 メンバー
 
@@ -55029,3 +55053,114 @@ First row
 
 Last row
 最終行
+
+Olo couldn’t confirm whether {} received your typing.
+Olo は入力した内容が {} に届いたか確認できませんでした。
+
+Token Manager changed on the host. Check its status before trying again.
+ホスト上の Token Manager が変更されました。状態を確認してから、もう一度お試しください。
+
+Token Manager on this host is newer. Update Olo on this computer.
+このホストの Token Manager のほうが新しいバージョンです。このコンピューターの Olo を更新してください。
+
+This version of Olo can’t manage Token Manager on this host.
+このバージョンの Olo では、このホストの Token Manager を管理できません。
+
+Renaming on this drive could replace another file.
+このドライブで名前を変更すると、別のファイルを上書きするおそれがあります。
+
+Writing {}
+書き込みエラー：{}
+
+Couldn’t remove the file. {}
+ファイルを削除できませんでした。{}
+
+Kache’s settings in {} changed. Check them again.
+{} の Kache の設定が変更されました。もう一度確認してください。
+
+Couldn’t restart {}. {}
+{} を再起動できませんでした。{}
+
+Couldn’t start {}. {}
+{} を起動できませんでした。{}
+
+{} failed to start. Run “{}” to see why.
+{} を起動できませんでした。「{}」を実行して原因を確認してください。
+
+RPM Fusion’s repository couldn’t be reached: no network.
+ネットワークに接続されていないため、RPM Fusion のリポジトリにアクセスできませんでした。
+
+Markdown document
+Markdown書類
+
+OpenDocument presentation
+OpenDocumentプレゼンテーション
+
+{} source
+{}のソースコード
+
+{} (start shown)
+{}（冒頭のみ表示）
+
+PowerPoint presentation
+PowerPointプレゼンテーション
+
+OpenDocument spreadsheet
+OpenDocumentスプレッドシート
+
+Excel spreadsheet
+Excelスプレッドシート
+
+{n} slides
+other: スライド{n}枚
+
+{n} sheets
+other: {n}シート
+
+{n} glyphs
+other: {n}グリフ
+
+{} audio
+{}オーディオ
+
+MPEG-4 file
+MPEG-4ファイル
+
+Matroska file
+Matroskaファイル
+
+{} video, {} × {}
+{}ビデオ、{} × {}
+
+Archive (no preview for this format)
+アーカイブ（この形式はプレビューできません）
+
+{}, protected by a password
+{}（パスワード保護あり）
+
+{} unpacked
+展開後 {}
+
+{} archive
+{}アーカイブ
+
+Disc image
+ディスクイメージ
+
+Compressed file
+圧縮ファイル
+
+mastered to {} cd/m²
+{} cd/m²でマスタリング
+
+Album cover
+アルバムカバー
+
+This archive can’t be read ({}).
+このアーカイブを読み込めません（{}）。
+
+Tab completes a name. ↑↓ choose one.
+Tabで名前を補完。↑↓で選択。
+
+Enter a host name after “rex://”.
+「rex://」の後にホスト名を入力してください。

@@ -1557,6 +1557,22 @@ fn centred(p: &Parts, t: &Text) -> bool {
     band_of(p, caps(t)).is_some_and(|b| (b.center().x - t.rect.center().x).abs() <= 1.0 && b.width() <= 240.0)
 }
 
+/// An alert's leading icon starts level with its title. The explanation
+/// and buttons below the title add to the height of the whole alert.
+fn alert_title_top(p: &Parts, band: Rect, icon: Rect) -> Option<f32> {
+    let within = p.controls.iter().filter(|c| c.rect.is_positive() && encloses(band, c.rect) && encloses(c.clip, c.rect));
+    if !within.clone().any(|c| c.role == "Alert" && encloses(c.rect, band)) {
+        return None;
+    }
+    let labels = within.clone().filter(|c| c.role == "Label").map(|c| c.rect);
+    let title = labels.clone().min_by(|a, b| a.top().total_cmp(&b.top()))?;
+    if !(0.0..=icon.width()).contains(&(title.left() - icon.right())) || !title.y_range().intersects(icon.y_range()) {
+        return None;
+    }
+    let detail = labels.filter(|r| r.top() >= title.bottom() && (r.left() - title.left()).abs() <= SAME).min_by(|a, b| a.top().total_cmp(&b.top()))?;
+    within.filter(|c| c.role == "Button").any(|c| c.rect.top() >= detail.bottom() && c.rect.left() >= title.left() - SAME).then_some(title.top())
+}
+
 fn off_centre(p: &Parts, out: &mut Vec<Finding>) {
     let texts = p.texts.iter().map(|t| (caps(t), Some(t)));
     // An icon level with text beside it on its line (an emoji in a
@@ -1591,9 +1607,21 @@ fn off_centre(p: &Parts, out: &mut Vec<Finding>) {
         let all = stacked.fold(r, |all, t| all.union(t));
         let d = if all == r { middle } else { all.center().y } - band.center().y;
         if d.abs() > 1.0 {
-            let way = if d > 0.0 { "low" } else { "high" };
-            let name = line.map_or_else(|| "an icon".to_owned(), quote);
-            let text = format!("{name} sits {:.0} px {way} in its {:.0}-px band: center it", d.abs(), band.height());
+            let text = if line.is_none()
+                && all == r
+                && let Some(top) = alert_title_top(p, band, r)
+            {
+                let by = r.top() - top;
+                if by.abs() <= 1.0 {
+                    continue;
+                }
+                let way = if by > 0.0 { "low" } else { "high" };
+                format!("an alert icon sits {:.0} pt {way} beside its title. Align their top edges", by.abs())
+            } else {
+                let way = if d > 0.0 { "low" } else { "high" };
+                let name = line.map_or_else(|| "an icon".to_owned(), quote);
+                format!("{name} sits {:.0} px {way} in its {:.0}-px band: center it", d.abs(), band.height())
+            };
             push(out, finding(Level::Review, "off-centre", text, band));
         }
     }

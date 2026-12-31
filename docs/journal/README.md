@@ -6,6 +6,230 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### The sample rate in German
+
+*05:20*
+
+The format line uses a decimal comma. The recording’s title and artist stay as supplied. The test screen had no audio server.
+
+![The sample rate in German](2026-12-31/052043-the-sample-rate-in-german.png)
+
+### How much of a long file is visible
+
+*05:20*
+
+Quick Look leaves room beside Open for the full message that only the beginning of the file is shown.
+
+![How much of a long file is visible](2026-12-31/052043-how-much-of-a-long-file-is-visible.png)
+
+### A Markdown preview in German
+
+*05:20*
+
+Quick Look translates the document type below the notes and keeps the author’s headings and text.
+
+![A Markdown preview in German](2026-12-31/052043-a-markdown-preview-in-german.png)
+
+### Two warnings leave the next edit alone
+
+*05:20*
+
+The first two names were taken. “pending.txt” is still in the editor after both warnings. The file on disk is still “draft.txt”.
+
+![Two warnings leave the next edit alone](2026-12-31/052042-two-warnings-leave-the-next-edit-alone.png)
+
+### A drive warning in German
+
+*05:20*
+
+Tracker tells you why it stopped in the language of the window. It leaves the filename as you wrote it.
+
+![A drive warning in German](2026-12-31/052042-a-drive-warning-in-german.png)
+
+### The new name is still there
+
+*05:20*
+
+After OK, you can edit “finished.txt” or press Return to try it again. Click elsewhere to keep “draft.txt”.
+
+![The new name is still there](2026-12-31/052042-the-new-name-is-still-there.png)
+
+### Why the name stayed the same
+
+*05:20*
+
+On this rclone mount, Tracker stops because the drive can’t guarantee that another file will keep its name.
+
+![Why the name stayed the same](2026-12-31/052042-why-the-name-stayed-the-same.png)
+
+### Room for both buttons
+
+*04:59*
+
+At the smallest window size, the German message about a missing Rex host wraps beside Cancel and Go.
+
+![Room for both buttons](2026-12-31/045953-room-for-both-buttons.png)
+
+### New Folder at 150%
+
+*04:59*
+
+The name you’re typing lines up with the folder names below it in Armada’s folder picker.
+
+![New Folder at 150%](2026-12-31/045953-new-folder-at-150.png)
+
+### A subfolder stays selected
+
+*04:59*
+
+Select follows “in” into the renamed “trip” folder, even when another folder appears above it.
+
+![A subfolder stays selected](2026-12-31/045953-a-subfolder-stays-selected.png)
+
+### A refused rename in Save As
+
+*04:59*
+
+The drive can’t protect an existing file. Save As leaves the name selected so you can change it.
+
+![A refused rename in Save As](2026-12-31/045953-a-refused-rename-in-save-as.png)
+
+### Viewer after a sideways scroll
+
+*04:06*
+
+The planting tip closes as the harvest notes move into view. The line numbers stay on the left.
+
+![Viewer after a sideways scroll](2026-12-31/040644-viewer-after-a-sideways-scroll.png)
+
+### A long line in Viewer
+
+*04:06*
+
+The tip reveals the rest of the first line before a sideways scroll.
+
+![A long line in Viewer](2026-12-31/040644-a-long-line-in-viewer.png)
+
+### Armada’s SSH Key menu at 175%
+
+*04:06*
+
+The open menu covers the full field. The selected label keeps its position when you open the menu with the keyboard or pointer.
+
+![Armada’s SSH Key menu at 175%](2026-12-31/040644-armada-s-ssh-key-menu-at-175.png)
+
+### Kache after Refresh
+
+*04:06*
+
+In the demo, turning off copy-on-write changes the index details and the action offered after Refresh.
+
+![Kache after Refresh](2026-12-31/040643-kache-after-refresh.png)
+
+### A refused Kache save
+
+*04:06*
+
+Kache names the settings file and explains the permission problem in the window’s language.
+
+![A refused Kache save](2026-12-31/040643-a-refused-kache-save.png)
+
+### Retrying Undo in Doctor
+
+*04:06*
+
+The German warning names the file Doctor could not restore. Try Again repeats the failed Undo.
+
+![Retrying Undo in Doctor](2026-12-31/040643-retrying-undo-in-doctor.png)
+
+### Doctor keeps Undo after a failed restart
+
+*04:06*
+
+The settings changed, but the build cache stopped. Undo restores the previous file. Start It tries to start the service.
+
+![Doctor keeps Undo after a failed restart](2026-12-31/040643-doctor-keeps-undo-after-a-failed-restart.png)
+
+### A wrapped path in a narrow Rex pane
+
+*03:26*
+
+The proposed path wraps in the middle of a folder name. Rex shows 17 seconds left to stop Auto Approve.
+
+![A wrapped path in a narrow Rex pane](2026-12-31/032640-a-long-filename-in-a-narrow-rex-pane.png)
+
+### The timer keeps counting
+
+*03:26*
+
+The wider pane shows the same path with a different line break. Ten seconds remain.
+
+![The timer keeps counting](2026-12-31/032640-the-timer-keeps-counting.png)
+
+### A new folder gets its own countdown
+
+*03:26*
+
+The filename stayed the same, but the proposed edit moved to another folder. Rex starts a fresh 18 seconds.
+
+![A new folder gets its own countdown](2026-12-31/032640-a-new-folder-gets-its-own-countdown.png)
+
+### The group keeps its conversation
+
+*03:26*
+
+The phone reused a message ID after reconnecting. The original group still shows Maya’s text, and Sam’s new message stays unread in a separate conversation.
+
+![The group keeps its conversation](2026-12-31/032639-the-group-keeps-its-conversation.png)
+
+### A separate private reply
+
+*03:26*
+
+Opening Sam’s message marks it as read and opens a reply field for Sam alone.
+
+![A separate private reply](2026-12-31/032639-a-separate-private-reply.png)
+
+### Stop in a narrow pane
+
+*02:39*
+
+In this 200-point pane, the Russian Stop button fits under the countdown. Both stay inside the pane.
+
+![Stop in a narrow pane](2026-12-31/023925-stop-in-a-narrow-pane.png)
+
+### A fan at rest
+
+*02:39*
+
+The second fan reported zero. Activity Monitor shows that measured speed even when the first fan has no reading.
+
+![A fan at rest](2026-12-31/023925-a-fan-at-rest.png)
+
+### A missing fan reading
+
+*02:39*
+
+When the graphics card goes to sleep and no fan reports its speed, Activity Monitor shows a dash.
+
+![A missing fan reading](2026-12-31/023925-a-missing-fan-reading.png)
+
+### Aligned fields in Edit Host
+
+*02:39*
+
+At 175% scale, the three fields now begin and end on the same pixels.
+
+![Aligned fields in Edit Host](2026-12-31/023925-aligned-fields-in-edit-host.png)
+
+### The file count follows Tracker’s language
+
+*02:39*
+
+The German drag label reads “3 Objekte” for three files. Dragging one file still shows its name.
+
+![The file count follows Tracker’s language](2026-12-31/023925-the-file-count-follows-tracker-s-language.png)
+
 ### The OTalk editor shows “Entwurf”
 
 *02:14*
@@ -53,6 +277,174 @@ A removable OTalk layer puts “SSH Agent Forwarding…” below “Add one”. 
 Passwords names Harbor Tools and the verified SSH account. “Allow Once” ends when Rex disconnects. “Always Allow” covers later connections from the same app installation to that account.
 
 ![Passwords asks before Harbor Tools can forward your SSH agent](2026-12-31/020651-passwords-asks-before-harbor-tools-can-forward-y.png)
+
+### Picking a window without the Chrome extension
+
+*02:04*
+
+Before you choose, Olo explains that Chrome opens the link in a regular window even if you pick an Incognito window.
+
+![Picking a window without the Chrome extension](2026-12-31/020452-picking-a-window-without-the-chrome-extension.png)
+
+### A Chrome window closes during a choice
+
+*02:04*
+
+Open waits for a fresh selection. Pressing Return cannot send the link to the remaining window.
+
+![A Chrome window closes during a choice](2026-12-31/020452-a-chrome-window-closes-during-a-choice.png)
+
+### Back to the selected PDF page
+
+*02:04*
+
+Escape returns to page three. Viewer keeps the image on hand while the scroll position changes.
+
+![Back to the selected PDF page](2026-12-31/020452-back-to-the-selected-pdf-page.png)
+
+### Update a running Token Manager
+
+*02:04*
+
+Update hands the service to the new copy on the same ports.
+
+![Update a running Token Manager](2026-12-31/020451-update-a-running-token-manager.png)
+
+### Start the installed Token Manager
+
+*02:04*
+
+The Service tab offers Start when the host has Token Manager and the service has stopped.
+
+![Start the installed Token Manager](2026-12-31/020451-start-the-installed-token-manager.png)
+
+### A screen update arrives in a quarter tile
+
+*02:04*
+
+The prompt leaves room for the selected screen, even when the host reports the update after the list appears.
+
+![A screen update arrives in a quarter tile](2026-12-31/020451-a-screen-update-arrives-in-a-quarter-tile.png)
+
+### The last account in a short window
+
+*02:04*
+
+Armada keeps the selected account visible after you resize the columns in Providers.
+
+![The last account in a short window](2026-12-31/020451-the-last-account-in-a-short-window.png)
+
+### One graphics card goes to sleep
+
+*02:04*
+
+Activity Monitor stops reading the sleeping card’s sensors. The second temperature trace continues.
+
+![One graphics card goes to sleep](2026-12-31/020451-one-graphics-card-goes-to-sleep.png)
+
+### Stop beside the countdown
+
+*02:04*
+
+Terminal lines up the Stop button with the time left to answer.
+
+![Stop beside the countdown](2026-12-31/020450-stop-beside-the-countdown.png)
+
+### The SSH warning in Edit Host
+
+*02:04*
+
+The triangle sits on the first line of the warning at each display scale.
+
+![The SSH warning in Edit Host](2026-12-31/020450-the-ssh-warning-in-edit-host.png)
+
+### One swipe in Presentation
+
+*01:11*
+
+The first swipe turns the field guide to page two. The rest of the glide leaves that page in place.
+
+![One swipe in Presentation](2026-12-31/011150-one-swipe-in-presentation.png)
+
+### Members of the group
+
+*01:11*
+
+Phone lists the participants in the selected conversation using the names and numbers the phone supplied.
+
+![Members of the group](2026-12-31/011149-members-of-the-group.png)
+
+### A group text and a private message
+
+*01:11*
+
+Maya sent the same text to the group and to you. Phone keeps the conversations separate and directs group replies to the phone.
+
+![A group text and a private message](2026-12-31/011149-a-group-text-and-a-private-message.png)
+
+### Update Token Manager from Armada
+
+*01:11*
+
+Only Token Manager is behind on Alder Studio. Update uses the regular host connection and leaves the host setup alone.
+
+![Update Token Manager from Armada](2026-12-31/011149-update-token-manager-from-armada.png)
+
+### A missing conversation record
+
+*01:11*
+
+Armada warns that ledger’s conversation might have changed. The agent named review has a different conversation ID, so its warning is definite.
+
+![A missing conversation record](2026-12-31/011149-a-missing-conversation-record.png)
+
+### Typing on two hosts
+
+*01:11*
+
+Armada is connected to Balsam. Juniper didn’t confirm the previous keystrokes, so Armada names Juniper in the warning.
+
+![Typing on two hosts](2026-12-31/011148-typing-on-two-hosts.png)
+
+### A reminder for the original agent
+
+*01:11*
+
+When another agent takes the same name, the original reminder stays available to copy. Save Reminder stays off.
+
+![A reminder for the original agent](2026-12-31/011148-a-reminder-for-the-original-agent.png)
+
+### The screen answers again
+
+*01:11*
+
+Selecting the screen again restores Take Control. The retry message disappears.
+
+![The screen answers again](2026-12-31/011148-the-screen-answers-again.png)
+
+### Retry a screen connection
+
+*01:11*
+
+When a screen stops answering, Armada shows one retry instruction and keeps Take Control unavailable.
+
+![Retry a screen connection](2026-12-31/011147-retry-a-screen-connection.png)
+
+### Two drive temperatures in German
+
+*00:23*
+
+The legend keeps the drive numbers and temperature readings when the desktop language changes. Olo translates its own sensor names and leaves the driver’s labels alone.
+
+![Two drive temperatures in German](2026-12-31/002341-two-drive-temperatures-in-german.png)
+
+### Switch languages without losing the graph
+
+*00:23*
+
+Activity Monitor opened in German. A switch to English changed the CPU and memory labels while the graphs kept their last minute of readings.
+
+![Switch languages without losing the graph](2026-12-31/002341-switch-languages-without-losing-the-graph.png)
 
 ### The dropped text lands in Balsam
 

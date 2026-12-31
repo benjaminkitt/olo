@@ -68,7 +68,7 @@ enum Msg {
     /// A fix's steps ran (as this user): how each went, and what undoes
     /// those that did.
     Ran(String, helper::Ran),
-    Recorded(String, Outcome),
+    Recorded(String, Outcome, Option<crate::applied::Applied>),
     /// How a fix run as this user is going (a download's share).
     Progress(String, String),
     Helper(Option<FromHelper>),
@@ -118,6 +118,14 @@ struct NetworkView {
     history_error: bool,
 }
 
+/// A later fix can reuse the same ID. Only the original receipt can
+/// show this failure and offer to undo the completed steps.
+struct FixedFailure {
+    receipt: crate::applied::Applied,
+    action: String,
+    reason: String,
+}
+
 #[derive(Default)]
 struct Doctor {
     network: NetworkView,
@@ -130,6 +138,7 @@ struct Doctor {
     history: crate::applied::Pending,
     /// By finding id.
     outcomes: BTreeMap<String, Outcome>,
+    fixed_failures: BTreeMap<String, FixedFailure>,
     /// What was fixed and has since gone from the report, by title.
     fixed: Vec<String>,
     /// What's fine shown (its latch): None as it comes, shown only while
@@ -416,10 +425,15 @@ impl Doctor {
             && report.action(&check.id).and_then(|fix| network::step(&fix.steps)) != Some(&check.repair)
         {
             self.network.result = Some(why.clone());
+            self.fixed_failures.retain(|_, failure| failure.action != check.id);
             self.outcomes.remove(&check.id);
             self.network.check = None;
         }
         self.network.open.retain(|id| report.find(id).is_some() || self.network.target.as_ref() == Some(id));
+        // An earlier scan can finish before the scan of the saved change.
+        if !self.rescan {
+            self.fixed_failures.retain(|id, failure| report.applied.get(id) == Some(&failure.receipt));
+        }
         // What was fixed and isn't found any more is listed as fixed;
         // what failed or is still found keeps its outcome.
         let found = |id: &str| report.find(id).is_some();
@@ -556,6 +570,7 @@ impl Doctor {
                     self.network.history_error = false;
                     self.network.target = network::problem(report, id).map(|_| id.clone());
                 }
+                self.fixed_failures.retain(|undo, failure| undo != id && &failure.action != id);
                 self.outcomes.insert(id.clone(), Outcome::Fixing);
                 // (As this user it begins at once; as the administrator, when
                 // the helper comes to it and says its first word: `heard`.)
@@ -619,8 +634,7 @@ impl Doctor {
                     self.helper_ready = false;
                 }
                 Err(e) => {
-                    self.history.end(&id, cx);
-                    self.outcomes.insert(id, Outcome::Failed(e.into()));
+                    self.finish_action(id, Outcome::Failed(e.into()), None, cx);
                     return cx.invalidate();
                 }
             }
@@ -714,16 +728,17 @@ impl Doctor {
             return;
         }
         let Some(h) = &self.helper else { return };
+        let mut failed = Vec::new();
         for (run, id, steps) in self.queued.drain(..) {
             match h.submit(&ToHelper::Run { id: run, steps }) {
                 Ok(()) => {
                     self.running.insert(run, id);
                 }
-                Err(why) => {
-                    self.history.end(&id, cx);
-                    self.outcomes.insert(id, Outcome::Failed(why));
-                }
+                Err(why) => failed.push((id, why)),
             }
+        }
+        for (id, why) in failed {
+            self.finish_action(id, Outcome::Failed(why), None, cx);
         }
     }
 
@@ -734,7 +749,7 @@ impl Doctor {
             None => Outcome::Fixed,
         };
         if crate::demo::on() {
-            return self.recorded(id, outcome, cx);
+            return self.recorded(id, outcome, None, cx);
         }
         // A command-line fix may hold the history lock. Leave the row
         // busy until our update completes, before we scan the list again.
@@ -743,28 +758,45 @@ impl Doctor {
         let to = cx.messenger();
         cx.work(
             move || {
-                if let Some(Err(e)) = keep_applied(&id, entry, &ran, outcome == Outcome::Fixed) {
-                    tracing::warn!("doctor: what undoes {id} couldn't be kept: {e}");
-                    if network {
-                        to.send(Msg::NetworkHistoryFailed);
+                let receipt = match keep_applied(&id, entry, &ran, outcome == Outcome::Fixed) {
+                    Ok(receipt) => receipt,
+                    Err(e) => {
+                        tracing::warn!("doctor: what undoes {id} couldn't be kept: {e}");
+                        if network {
+                            to.send(Msg::NetworkHistoryFailed);
+                        }
+                        None
                     }
-                }
-                (id, outcome)
+                };
+                (id, outcome, receipt)
             },
-            |(id, outcome)| Msg::Recorded(id, outcome),
+            |(id, outcome, receipt)| Msg::Recorded(id, outcome, receipt),
         );
     }
 
-    fn recorded(&mut self, id: String, outcome: Outcome, cx: &mut Cx<Self>) {
+    fn finish_action(&mut self, id: String, outcome: Outcome, receipt: Option<crate::applied::Applied>, cx: &mut Cx<Self>) {
+        // A helper that stopped before replying left the selected Undo
+        // in the pending request. A partial fix returns its saved steps.
+        if let Outcome::Failed(why) = &outcome
+            && let Some(receipt) = receipt.or_else(|| crate::applied::of(&id).and_then(|_| self.history.take_entry(&id)))
+            && !receipt.undo.is_empty()
+        {
+            let undo = format!("{}{}", crate::applied::PREFIX, receipt.id);
+            self.fixed_failures.insert(undo, FixedFailure { receipt, action: id.clone(), reason: why.clone() });
+            self.show_fixed = true;
+        }
         self.history.end(&id, cx);
+        self.outcomes.insert(id, outcome);
+    }
+
+    fn recorded(&mut self, id: String, outcome: Outcome, receipt: Option<crate::applied::Applied>, cx: &mut Cx<Self>) {
         let fixed = outcome == Outcome::Fixed;
+        self.finish_action(id.clone(), outcome, receipt, cx);
         if self.network.check.as_ref().is_some_and(|check| check.id == id) && fixed {
             self.outcomes.remove(&id);
             self.network.verify = true;
             self.network.result = Some(olo_kit::en!("Checking the connection…").into());
             self.show_fixed = true;
-        } else {
-            self.outcomes.insert(id.clone(), outcome);
         }
         if let Some(then) = crate::checks::after_fix(&id).filter(|_| fixed) {
             // What the fix leaves to do as the person (off this thread:
@@ -819,13 +851,25 @@ impl Doctor {
         ]
     }
 
+    fn fixed_failure(&self, report: &Report, id: &str) -> Option<&FixedFailure> {
+        self.fixed_failures.get(id).filter(|e| report.applied.get(id) == Some(&e.receipt))
+    }
+
     /// The summary at the top: what was found, by kind ("1 critical, 2
     /// problems and 3 suggestions."), and how it goes.
     fn summary(&self) -> (String, String) {
         let Some(r) = &self.report else {
             return (olo_kit::tr!("Looking this computer over…").into(), olo_kit::tr!("Checking programs, services, devices and Olo settings.").into());
         };
-        let kinds: Vec<(Severity, usize)> = [Severity::Critical, Severity::Problem, Severity::Advice, Severity::Suggestion].into_iter().map(|s| (s, r.count(s))).filter(|(_, n)| *n > 0).collect();
+        // A failed action can outlast its finding. Include it once in
+        // the title while Fixed still offers the matching Undo. Only
+        // the scan contributes to the checked and passed totals.
+        let failures = r.undo.iter().filter_map(|u| self.fixed_failure(r, &u.id)).filter(|e| !r.findings.iter().any(|f| f.id == e.receipt.id)).count();
+        let kinds: Vec<(Severity, usize)> = [Severity::Critical, Severity::Problem, Severity::Advice, Severity::Suggestion]
+            .into_iter()
+            .map(|s| (s, r.count(s) + if s == Severity::Problem { failures } else { 0 }))
+            .filter(|(_, n)| *n > 0)
+            .collect();
         let parts: Vec<String> = kinds.iter().map(|&(s, n)| counted(n, s, kinds.len() == 1)).collect();
         let title = match parts.as_slice() {
             [] => olo_kit::tr!("Nothing to fix.").to_owned(),
@@ -1023,7 +1067,48 @@ fn button_label(f: &Finding, fix: &Fix) -> String {
 }
 
 fn failure(text: &str) -> String {
-    crate::fix::package_refusal(text).unwrap_or_else(|| curled(text))
+    use olo_kit::tr;
+
+    if let Some(message) = crate::fix::package_refusal(text) {
+        return message;
+    }
+    if text == "RPM Fusion's repository couldn't be reached: no network." {
+        return tr!("RPM Fusion’s repository couldn’t be reached: no network.").into();
+    }
+    // Only Doctor's own service failure includes this command. Leave
+    // replies from the service manager in the words it sent.
+    if let Some((step, reason)) = text.split_once(": ")
+        && let Some(unit) = step.strip_prefix("Restarting ").or_else(|| step.strip_prefix("Starting "))
+        && unit.ends_with(".service")
+        && !unit.contains(char::is_whitespace)
+    {
+        let command = format!("journalctl --user -u {unit}");
+        if reason == format!("{unit} failed to start ({command} says why)") {
+            return tr!("{} failed to start. Run “{}” to see why.", unit, command);
+        }
+        if step.starts_with("Restarting ") {
+            return tr!("Couldn’t restart {}. {}", unit, reason);
+        }
+        return tr!("Couldn’t start {}. {}", unit, reason);
+    }
+    // A colon or an apostrophe can belong to the path. Only separate
+    // a known error at the end, keeping the complete path intact.
+    if let Some(detail) = text.strip_prefix("Writing ").or_else(|| text.strip_prefix("Removing "))
+        && detail.starts_with('/')
+        && detail.contains(": ")
+    {
+        if let Some(path) = detail.strip_suffix(": Kache’s settings changed. Check them again.") {
+            return tr!("Kache’s settings in {} changed. Check them again.", path);
+        }
+        if text.starts_with("Writing ")
+            && let Some((path, reason)) = detail.rsplit_once(": ")
+            && [libc::EACCES, libc::EPERM].iter().any(|&code| reason == std::io::Error::from_raw_os_error(code).to_string())
+        {
+            return tr!("Couldn’t save “{}”: {}", path, olo_kit::words::tr("you don’t have permission"));
+        }
+        return if text.starts_with("Writing ") { tr!("Writing {}", detail) } else { tr!("Couldn’t remove the file. {}", detail) };
+    }
+    curled(text)
 }
 
 fn ignore_error(error: &str) -> StringView {
@@ -1111,6 +1196,18 @@ fn mark(color: Hsla) -> Element {
     .flex_shrink_0()
 }
 
+fn failed_mark() -> Element {
+    canvas(|g, b| {
+        let line = style::PLAIN_SIZE * style::LINE_HEIGHT;
+        let baseline = style::paragraph_baseline(g, b.top(), line, style::PLAIN_SIZE, style::ui_font(olo_kit::FontWeight::NORMAL));
+        olo_kit::widgets::error_mark(g, b.left(), baseline);
+    })
+    .paint_key(style::key("doctor-failed-mark"))
+    .w(px(m::MARK_SIZE))
+    .h(px(style::line_row(style::PLAIN_SIZE)))
+    .flex_shrink_0()
+}
+
 impl View for Doctor {
     type Message = Msg;
 
@@ -1134,7 +1231,7 @@ impl View for Doctor {
                     self.scan(cx);
                 }
             }
-            Msg::Recorded(id, outcome) => self.recorded(id, outcome, cx),
+            Msg::Recorded(id, outcome, receipt) => self.recorded(id, outcome, receipt, cx),
             Msg::Ran(id, ran) => {
                 self.progress.remove(&id);
                 self.began.remove(&id);
@@ -1157,10 +1254,9 @@ impl View for Doctor {
             Msg::Helper(m) => self.heard(m, cx),
             Msg::HelperEnded(left, why) => {
                 for id in left {
-                    self.history.end(&id, cx);
                     self.progress.remove(&id);
                     self.began.remove(&id);
-                    self.outcomes.insert(id, Outcome::Failed(why.into()));
+                    self.finish_action(id, Outcome::Failed(why.into()), None, cx);
                 }
                 cx.invalidate();
             }
@@ -1281,14 +1377,16 @@ impl View for Doctor {
                 if open {
                     let mut lines = card(None).gap(px(m::STACK));
                     for u in applied {
+                        let saved = r.applied.get(&u.id);
+                        let failed = self.fixed_failure(r, &u.id);
+                        let error = failed.filter(|e| r.find(&e.action).is_none());
                         let outcome = self.outcomes.get(&u.id);
                         let id = u.id.clone();
                         let label = match outcome {
                             Some(Outcome::Fixing) => olo_kit::words::tr("Undoing…").to_owned(),
-                            Some(Outcome::Failed(_)) => olo_kit::words::tr("Try Again").to_owned(),
+                            _ if error.is_some_and(|e| e.action == u.id) => olo_kit::words::tr("Try Again").to_owned(),
                             _ => undo_label(u),
                         };
-                        let saved = r.applied.get(&u.id);
                         let arp = matches!(network::step(&u.fix.steps), Some(network::Repair::RestoreArp(_)));
                         let title = if arp && let Some([local, peer]) = saved.and_then(crate::applied::Applied::adapter_names) {
                             olo_kit::tr!("Updated ARP settings for {} and {}", local, peer)
@@ -1299,20 +1397,15 @@ impl View for Doctor {
                         if let Some(a) = saved {
                             text = text.child(StringView::new(a.line_for(&u.fix.steps)).wrap(true).color(ink.dim));
                         }
-                        let mut side = div().flex().flex_col().items_end().gap(px(m::TIGHT)).child(
-                            Button::new(label)
-                                .id(format!("fix-{}", u.id))
-                                .enabled(outcome != Some(&Outcome::Fixing))
-                                .on_click(cx.listener(move |d: &mut Doctor, _: &ClickEvent, cx| d.fix(std::slice::from_ref(&id), cx))),
-                        );
-                        if let Some(Outcome::Failed(e)) = outcome {
-                            if network::step(&u.fix.steps).is_some() {
-                                text = text.child(StringView::new(failure(e)).wrap(true).color(style::c(p.failure)));
-                            } else {
-                                side = side.child(StringView::new(failure(e)).color(style::c(p.failure)));
-                            }
+                        if let Some(e) = error {
+                            text = text.child(StringView::new(failure(&e.reason)).wrap(true).color(style::c(p.failure)));
                         }
-                        lines = lines.child(row(mark(fine_ink), text, Some(side)));
+                        let button = Button::new(label)
+                            .id(format!("fix-{}", u.id))
+                            .enabled(outcome != Some(&Outcome::Fixing))
+                            .on_click(cx.listener(move |d: &mut Doctor, _: &ClickEvent, cx| d.fix(std::slice::from_ref(&id), cx)));
+                        let marker = if failed.is_some() { failed_mark() } else { mark(fine_ink) };
+                        lines = lines.child(row(marker, text, Some(button.into_element())));
                     }
                     for t in plain {
                         lines = lines.child(row(mark(fine_ink), StringView::new(curled(t)).wrap(true).color(ink.text).into_element(), None));
@@ -1328,8 +1421,7 @@ impl View for Doctor {
                 if open {
                     let mut lines = card(None).gap(px(m::STACK));
                     for f in &r.fine {
-                        // (Its detail a step under it: a pair, not one block.)
-                        let mut text = div().flex().flex_col().gap(px(2.0)).child(StringView::new(curled(&f.title)).wrap(true).color(ink.text));
+                        let mut text = div().flex().flex_col().gap(px(m::TIGHT)).child(StringView::new(curled(&f.title)).wrap(true).color(ink.text));
                         if !f.detail.is_empty() {
                             text = text.child(StringView::new(r.shown_detail(&f.title).unwrap_or_else(|| curled(&f.detail))).wrap(true).color(ink.dim));
                         }
@@ -1420,21 +1512,21 @@ impl View for Doctor {
     }
 }
 
-/// Keep what a fix that ran did (its undo), or forget an undo that's
-/// done. Use the entry from the report that supplied the action.
-fn keep_applied(id: &str, entry: Option<crate::applied::Applied>, ran: &helper::Ran, fixed: bool) -> Option<std::io::Result<()>> {
-    let mut entry = entry?;
+/// Save a fix or forget a completed Undo. On failure, return the
+/// receipt for the steps the person can still undo.
+fn keep_applied(id: &str, entry: Option<crate::applied::Applied>, ran: &helper::Ran, fixed: bool) -> std::io::Result<Option<crate::applied::Applied>> {
+    let Some(mut entry) = entry else { return Ok(None) };
     // An undo of ours, done: forgotten. (One that failed stays, to try
     // again.)
     if crate::applied::of(id).is_some() {
-        return fixed.then(|| crate::applied::remove(&entry));
+        return if fixed { crate::applied::remove(&entry).map(|()| None) } else { Ok(Some(entry)) };
     }
     // A finding's fix (not a suggestion's own undo button): kept, with
     // what undoes the steps that ran, all of them or the first of them.
     entry.at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     entry.undo.clone_from(&ran.undo);
     entry.kept.clone_from(&ran.kept);
-    Some(crate::applied::add(entry))
+    if fixed { crate::applied::add(entry).map(|()| None) } else { crate::applied::add_recorded(entry) }
 }
 
 #[cfg(test)]
@@ -1654,7 +1746,7 @@ fn fix_from_the_command_line(ids: &[String]) -> i32 {
         // the window keeps it; an undo done is forgotten.
         if !crate::demo::on() {
             let done = !ran.results.is_empty() && ran.results.iter().all(Result::is_ok);
-            if let Some(Err(e)) = keep_applied(id, crate::applied::Applied::selected(&report, id), &ran, done) {
+            if let Err(e) = keep_applied(id, crate::applied::Applied::selected(&report, id), &ran, done) {
                 eprintln!("{program}: what undoes it couldn't be kept: {e}");
                 if repair.is_some() {
                     failed = true;
@@ -2016,6 +2108,102 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn fixed_keeps_a_partial_repair_error_and_retries_only_a_failed_undo() {
+        fixed_error("app::tests::fixed_keeps_a_partial_repair_error_and_retries_only_a_failed_undo", false);
+    }
+
+    #[test]
+    fn a_replacement_receipt_never_inherits_a_failed_undo() {
+        fixed_error("app::tests::a_replacement_receipt_never_inherits_a_failed_undo", true);
+    }
+
+    fn fixed_error(test: &str, replace: bool) {
+        use crate::applied;
+        use olo_kit::lint;
+        let home = crate::test_dir::new("doctor-partial-");
+        if lint::own_program_with(test, |child| {
+            child
+                .env_clear()
+                .env("HOME", home.path())
+                .env("TMPDIR", home.path())
+                .env("XDG_RUNTIME_DIR", home.path())
+                .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/no-bus", home.path().display()))
+                .env("OLO_DOCTOR_APPLIED", home.path().join("applied.json"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        olo_kit::words::set("en");
+        let file = home.path().join("setting");
+        std::fs::write(&file, "before").unwrap();
+        // The first write succeeds. The second needs the file to be a directory.
+        let mut item = finding("setting", Severity::Advice);
+        let write = |path| Step::WriteFile { path, content: "after".into(), mode: 0o600 };
+        item.fix.as_mut().unwrap().steps = vec![write(file.clone()), write(file.join("next"))];
+        let report = Report { findings: vec![item], ..Report::default() };
+        let window = olo_kit::open_window(WindowOptions::new(TITLE, 417., 769.), move |_| Doctor { report: Some(report), scanning: true, ..Default::default() });
+        // Supply each scan from the private history. Keep the automatic
+        // scan queued so Doctor never checks the host.
+        let scan = || {
+            let report = applied::with_history(Report::default);
+            window.update(move |d, cx| {
+                d.rescan = false;
+                d.scanned(report, cx);
+                d.scanning = true;
+            });
+            lint::settle(&window);
+            lint::nodes(&window)
+        };
+        let changed = || {
+            lint::until_drawn(&window, "the saved change", |d, _| d.rescan && !d.busy());
+            scan()
+        };
+        let action = |label: &str, error: Option<&str>| {
+            let nodes = scan();
+            let visible = || nodes.iter().filter(|n| !n.offscreen);
+            let summary = if error.is_some() { "1 problem." } else { "Nothing to fix." };
+            assert!(visible().any(|n| n.name.as_deref() == Some(summary)), "{summary}");
+            let failures = visible().filter_map(|n| n.name.as_deref()).filter(|s| s.starts_with("Writing ")).collect::<Vec<_>>();
+            match error {
+                Some(part) => assert!(failures.len() == 1 && failures[0].contains(part), "{failures:?}"),
+                None => assert!(failures.is_empty(), "{failures:?}"),
+            }
+            let button = visible().find(|n| n.role == "Button" && n.enabled && n.name.as_deref() == Some(label)).unwrap();
+            let at = olo_kit::point(px(button.x + button.width * 0.5), px(button.y + button.height * 0.5));
+            lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+            changed()
+        };
+        window.update(|d, cx| d.fix(&["setting".into()], cx));
+        changed();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "after");
+        let saved = applied::all();
+        assert_eq!(saved.len(), 1);
+        // Undo cannot restore a file over a directory.
+        let backup = home.path().join("backup");
+        std::fs::rename(&file, &backup).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        action("Undo", Some("setting/next"));
+        assert_eq!(applied::all(), saved);
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(backup, &file).unwrap();
+        if replace {
+            // Another fix with the same ID, title and second can put
+            // back a different value.
+            let mut newer = saved[0].clone();
+            newer.undo = vec![Step::WriteFile { path: file.clone(), content: "newer".into(), mode: 0o600 }];
+            applied::add(newer).unwrap();
+        }
+        let nodes = if replace { action("Undo", None) } else { action("Try Again", Some("setting:")) };
+        assert_eq!(std::fs::read_to_string(file).unwrap(), if replace { "newer" } else { "before" });
+        assert!(applied::all().is_empty());
+        assert!(nodes.iter().any(|n| !n.offscreen && n.name.as_deref() == Some("Nothing to fix.")));
+        assert!(!nodes.iter().filter_map(|n| n.name.as_deref()).any(|s| s.starts_with("Writing ") || s == "Try Again" || s == "Undo"));
+        window.close();
+    }
+
+    #[test]
     fn completing_an_undo_keeps_a_newer_fix_with_the_same_id() {
         use crate::applied::{Applied, add, all, with_history};
         use olo_kit::lint;
@@ -2266,6 +2454,50 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_window_translates_failed_steps_and_keeps_paths_commands_and_service_replies() {
+        use olo_kit::lint;
+        let home = crate::test_dir::new("doctor-failure-");
+        if lint::own_program_with("app::tests::the_window_translates_failed_steps_and_keeps_paths_commands_and_service_replies", |child| {
+            child.env_clear().env("HOME", home.path()).env("TMPDIR", home.path()).env("XDG_RUNTIME_DIR", home.path());
+            child.env("OLO_LANGUAGE", "de").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        olo_kit::words::set("de");
+        let file = "/work/Olo's {0}: cache/kache/config.toml";
+        let write = Step::kache_settings(std::path::Path::new(file), None, Some(String::new()));
+        let restart = Step::UserUnit { name: "kache.service".into(), action: crate::fix::UnitAction::Restart };
+        let reply = "D-Bus: couldn't open {0}";
+        let failures = [
+            ("write", format!("{}: Permission denied (os error 13)", write.describe())),
+            ("refused", format!("{}: {reply}", restart.describe())),
+            ("failed", format!("{}: kache.service failed to start (journalctl --user -u kache.service says why)", restart.describe())),
+        ];
+        let mut report = Report::default();
+        let mut outcomes = BTreeMap::new();
+        for (id, error) in failures {
+            report.findings.push(finding(id, Severity::Advice));
+            outcomes.insert(id.to_owned(), Outcome::Failed(error));
+        }
+        let window = olo_kit::open_window(WindowOptions::new(TITLE, 620., 740.), move |_| Doctor { report: Some(report), outcomes, ..Default::default() });
+        lint::settle(&window);
+        let nodes = lint::nodes(&window);
+        let labels = nodes.iter().filter(|n| n.role == "Label" && !n.offscreen).filter_map(|n| n.name.as_deref()).collect::<Vec<_>>();
+        for sentence in [
+            format!("„{file}“ konnte nicht gesichert werden: Sie haben keine Berechtigung"),
+            format!("kache.service konnte nicht neu gestartet werden. {reply}"),
+            "kache.service konnte nicht gestartet werden. Mit „journalctl --user -u kache.service“ erfahren Sie, warum.".into(),
+        ] {
+            assert!(labels.contains(&sentence.as_str()), "{labels:?}");
+        }
+        assert_eq!(restart.describe(), "Restarting kache.service");
+        window.close();
+    }
+
+    #[test]
     fn an_ignore_error_never_offers_the_driver_install_as_a_retry() {
         use olo_kit::lint;
 
@@ -2315,7 +2547,14 @@ pub(crate) mod tests {
         use olo_kit::lint;
 
         crate::test_language::in_language("de", || {
-            let _lint = lint::Lint::new();
+            let mut lint = lint::Lint::new();
+            // Both the title and its explanation wrap in a German vertical third.
+            let healthy = lint.window(&WindowOptions::new(TITLE, 407., 753.), |_| {
+                let mut report = Report::default();
+                report.fine.push(checks::Fine { title: "No other desktop's daemons run in this session".into(), detail: "Nothing fights Olo for the keys or the power settings.".into() });
+                Doctor { report: Some(report), ..Doctor::default() }
+            });
+            assert!(!healthy.iter().any(|f| f.kind == "crowded"), "{healthy:?}");
             for lang in ["de", "es", "fr", "nl"] {
                 olo_kit::words::set(lang);
                 let mut report = Report::default();
@@ -2444,6 +2683,24 @@ pub(crate) mod tests {
         );
         assert_eq!(summary(vec![finding("e", Severity::Suggestion)]), "1 suggestion.");
         assert_eq!(summary(vec![]), "Nothing to fix.");
+
+        // A failed Undo can leave both the original finding and its
+        // receipt. It did not run another check.
+        let mut report = Report {
+            findings: vec![finding("setting", Severity::Advice)],
+            fine: vec![checks::Fine { title: "Running".into(), detail: String::new() }],
+            ignored: vec![finding("other", Severity::Suggestion)],
+            ..Report::default()
+        };
+        let mut receipt = crate::applied::Applied::selected(&report, "setting").unwrap();
+        receipt.undo.push(Step::WriteFile { path: "/setting".into(), content: "before".into(), mode: 0o600 });
+        receipt.clone().show_in(&mut report);
+        let action = report.undo[0].id.clone();
+        let mut doctor = Doctor { report: Some(report), ..Doctor::default() };
+        doctor.fixed_failures.insert(action.clone(), FixedFailure { receipt, action, reason: "Write failed".into() });
+        assert_eq!(doctor.summary(), ("1 recommendation.".into(), "3 checked · 1 passed · 1 ignored".into()));
+        doctor.report.as_mut().unwrap().findings.clear();
+        assert_eq!(doctor.summary(), ("1 problem.".into(), "2 checked · 1 passed · 1 ignored".into()));
     }
 
     /// What's fixed (`--fix all`, checked to begin with) leaves the

@@ -936,7 +936,7 @@ pub fn rename(path: &Path, name: &str) -> std::io::Result<PathBuf> {
     }
     // (Never over what has that name: not one that was looked for and
     // not seen (a link to nothing), nor one made since the look. BUG-16.)
-    match rename_new(path, &to) {
+    match olo_files::file::rename_item(path, &to) {
         Ok(()) => Ok(to),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(std::io::Error::other("a file with that name already exists")),
         Err(e) => Err(e),

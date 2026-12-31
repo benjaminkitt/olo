@@ -754,7 +754,8 @@ impl MadeFolder {
     fn rename(&self, dir: &Path, to: &OsStr) -> std::io::Result<()> {
         let is_at = |name| if self.look(dir, name) == Some(true) { Ok(()) } else { Err(std::io::ErrorKind::NotFound.into()) };
         is_at(&self.raw)?;
-        rename_new(&dir.join(&self.raw), &dir.join(to))?;
+        let (from, target) = (dir.join(&self.raw), dir.join(to));
+        rename_new(&from, &target).map_err(|e| olo_files::file::rename_error(&from, &target, e))?;
         #[cfg(test)]
         tests::meanwhile(dir, "renamed");
         // (Whatever else has the name now keeps it: whose that is can't be told.)
@@ -1613,7 +1614,7 @@ impl PanelView {
                     folder.rename(&dir, OsStr::new(&typed)).err().map(|e| match e.kind() {
                         std::io::ErrorKind::AlreadyExists => (olo_kit_base::tr!("There’s already an item named “{}” in this folder.", typed), true),
                         std::io::ErrorKind::NotFound => (crate::words::tr("It isn’t there any more.").to_owned(), false),
-                        _ => (e.to_string(), true),
+                        _ => (crate::words::of_said(&e.to_string()), true),
                     })
                 };
                 #[cfg(test)]
@@ -2191,7 +2192,13 @@ impl PanelView {
         }
         match self.panel.mode {
             Mode::Save => self.save(cx),
-            Mode::Folder if self.loading => self.pressed = true,
+            Mode::Folder if self.loading => {
+                self.pressed = true;
+                // A refused rename can leave us at the same path after its listing was set aside.
+                if !self.listing {
+                    self.list_again(cx);
+                }
+            }
             Mode::Folder if self.error.is_some() => {}
             Mode::Folder => self.finish(PanelResult::Chosen(chosen), cx),
             Mode::Open => {
@@ -2276,8 +2283,14 @@ impl View for PanelView {
                     return;
                 }
                 self.listing = false;
-                // The old path can disappear before FolderNamed arrives.
-                // Leave Select for that reply to resolve against the new path.
+                // A read at the old path may fail or miss the selected child after a rename.
+                // Keep Select and its row until FolderNamed tells us which path to list.
+                if self.panel.mode == Mode::Folder && self.pressed && self.renaming.iter().any(|r| dir.starts_with(&r.from)) {
+                    self.loading = true;
+                    self.relist = false;
+                    return;
+                }
+                // A rename in this visit can still need Select after a valid listing.
                 let select = self.panel.mode == Mode::Folder && self.loading && !self.waits_for_name(&dir) && std::mem::take(&mut self.pressed);
                 self.loading = false;
                 match listed {
@@ -2558,6 +2571,9 @@ impl View for PanelView {
             let row = self.items.iter().position(|it| it.is_dir && it.raw_name == n.folder.raw)?;
             let cell = self.list.cell_bounds(&columns, row, 0);
             let left = px(m::CELL_INSET + 16.0 + m::CELL_INSET - 4.0);
+            // Use equal whole-pixel insets so the editor shares the row’s text baseline.
+            let scale = cx.scale_factor();
+            let inset = px(style::line_pixels(scale) / scale);
             let frame = canvas(|g, b| {
                 let p = theme::palette();
                 style::fill_rect(g, b, style::c(p.document_background));
@@ -2568,9 +2584,9 @@ impl View for PanelView {
             let field = div()
                 .absolute()
                 .left(left)
-                .top(px(1.0))
+                .top(inset)
+                .bottom(inset)
                 .w(cell.size.width - left - px(1.0))
-                .h(cell.size.height - px(2.0))
                 .child(frame)
                 .child(div().absolute().left(px(4.0)).right(px(1.0)).top_0().bottom_0().child(&n.field));
             Some((row, field))

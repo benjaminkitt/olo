@@ -18,6 +18,9 @@
 //! (The daemon painted a picture and called it a screen until 2026-12-04: no compositor
 //! was ever started.)
 
+mod agent_follows;
+pub(crate) use agent_follows::AgentFollows;
+
 use std::{
     os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd},
     os::unix::net::UnixStream,
@@ -103,6 +106,8 @@ pub(crate) fn relay_command(run: &str, asked: &[&str], once: bool) -> String {
 /// to stop, the telling ends at once (its program on the host with it), whatever it waits on.
 #[derive(Default)]
 pub struct Following {
+    pub(crate) names: std::collections::BTreeSet<String>,
+    ended: AtomicBool,
     stopped: AtomicBool,
     wake: tokio::sync::Notify,
     /// The program on this computer that tells, while it runs.
@@ -110,6 +115,14 @@ pub struct Following {
 }
 
 impl Following {
+    pub(crate) fn for_names(names: std::collections::BTreeSet<String>) -> Self {
+        Self { names, ..Default::default() }
+    }
+
+    pub(crate) fn is_ended(&self) -> bool {
+        self.ended.load(Ordering::Acquire)
+    }
+
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
         self.wake.notify_one();
@@ -465,6 +478,9 @@ pub struct HelperSays {
     pub proto: u32,
     pub commands: Vec<String>,
     pub capabilities: Vec<String>,
+    /// The Olo release it was built with, by its tag and its version; neither in a dev build.
+    pub release: Option<String>,
+    pub release_version: Option<String>,
     pub host: olo_screen_pane::HostCapabilities,
 }
 
@@ -475,7 +491,10 @@ pub fn protocol(opener: &ArmadaScreens) -> Result<HelperSays, String> {
     }
     let said: serde_json::Value = serde_json::from_str(out.stdout.trim()).map_err(|e| format!("the helper’s answer isn’t JSON: {e}"))?;
     let names = |key: &str| said.get(key).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+    let text = |key: &str| said.get(key).and_then(|v| v.as_str()).map(str::to_owned);
     Ok(HelperSays {
+        release: text("release"),
+        release_version: text("release_version"),
         proto: said.get("proto").and_then(|p| p.as_u64()).unwrap_or(0) as u32,
         commands: names("commands"),
         capabilities: names("capabilities"),

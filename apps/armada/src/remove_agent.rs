@@ -294,6 +294,7 @@ impl ArmadaApp {
         let rows: Vec<String> = self.ordered_agents().into_iter().filter(|(a, _)| a.tree_id == tree_id).map(|(a, _)| a.handle).collect();
         let at = rows.iter().position(|row| row == handle);
         self.agents.retain(|a| !gone.contains(&Some(a.agent_id.as_str())));
+        self.close_gone_advanced();
         self.other_live.retain(|id, _| !gone.contains(&Some(id.as_str())));
         self.messages.agents_left(gone);
         self.messages_follow_agents(cx);

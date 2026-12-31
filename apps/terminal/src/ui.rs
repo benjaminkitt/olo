@@ -874,15 +874,8 @@ fn lerp(a: Hsla, b: Hsla, t: f32) -> Hsla {
 /// pane, the question it was about: an agent asks at its screen's foot.)
 fn auto_approve_box(screen: Bounds<Pixels>, shell: u64, left: u32) -> Element {
     let stop = on(move |t, _: &olo_kit::ClickEvent, _| t.auto_approve_stop(&mut Cx, shell));
-    let inset = px(m::SPACING);
-    div().absolute().left(screen.left()).top(screen.top()).w(screen.size.width).h(screen.size.height).child(
-        div().absolute().right(inset).top(inset).child(widgets::agent_marks::auto_approve_countdown(
-            left as u64,
-            f32::from(screen.size.width) < 480.0,
-            SharedString::from(format!("auto-approve-stop-{shell}")),
-            stop,
-        )),
-    )
+    let timer = widgets::agent_marks::auto_approve_in_pane(left as u64, f32::from(screen.size.width), format!("auto-approve-stop-{shell}"), stop);
+    div().absolute().left(screen.left()).top(screen.top()).w(screen.size.width).h(screen.size.height).child(timer)
 }
 
 /// A tab's icon: Terminal's, with the kit's marks of what its agent is

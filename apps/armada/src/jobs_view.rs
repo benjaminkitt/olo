@@ -2087,7 +2087,17 @@ impl ArmadaApp {
     /// Send input to the live terminal shown for this job.
     fn type_to_job(&mut self, bytes: Vec<u8>, typed: u64, keys: Vec<olo_armada_proto::PtyKey>) {
         let (Output::Live { job_id, tree_id, .. }, Some(pty_id)) = (&self.jobs_pane.shown, self.job_terminal_target()) else { return };
-        let write = PtyWrite { tree_id: tree_id.clone(), handle: olo_armada_proto::job_handle(job_id), bytes, typed: typed != 0, prediction: typed, pty_id: Some(pty_id.to_owned()), host: self.host_key(), keys, revoked: None };
+        let write = PtyWrite {
+            tree_id: tree_id.clone(),
+            handle: olo_armada_proto::job_handle(job_id),
+            bytes,
+            typed: typed != 0,
+            prediction: typed,
+            pty_id: Some(pty_id.to_owned()),
+            host: self.input_host(),
+            keys,
+            revoked: None,
+        };
         let _ = self.pty_tx.send(write);
     }
 

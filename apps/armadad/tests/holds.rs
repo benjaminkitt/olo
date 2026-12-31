@@ -510,6 +510,41 @@ fn a_followers_position_belongs_to_the_open_log() {
     std::fs::rename(replacement, path).unwrap();
     let (changed, bytes) = read(resume);
     assert!(changed.refused.is_some() && bytes.is_empty());
+    let (fresh, bytes) = read(None);
+    assert!(fresh.refused.is_some() && bytes.is_empty(), "a fresh request got the replacement");
+    let (code, log, _) = d.run(&["job", "log", &id]);
+    assert_ne!(code, 0);
+    assert!(log.is_empty());
+}
+
+/// The first chunk has arrived, so the daemon has chosen its tail.
+/// Hold the rest in the socket and let the job append before reading on.
+#[test]
+fn a_jobs_tail_stops_at_the_end_seen_before_the_next_write() {
+    use olo_armada_proto::job_log::{JOB_LOG_HEADER, JobLogAsk, JobLogSaid, TAIL_MAX_BYTES};
+    use std::io::{BufRead as _, BufReader};
+    use std::os::unix::net::UnixStream;
+
+    let d = Daemon::start("tail");
+    let id = d.job(&["t", "writer", "--no-tty", "--", "sh", "-c", "mkfifo finish && read -r line < finish && echo later"]);
+    let mut finish = d.gate("finish");
+    let path = d.dir.join(format!("state/jobs/{id}.log"));
+    let size = TAIL_MAX_BYTES as usize;
+    std::fs::write(&path, vec![b'x'; size + 1]).unwrap();
+    let mut socket = UnixStream::connect(d.sock()).unwrap();
+    socket.set_read_timeout(Some(HANG_GUARD)).unwrap();
+    let ask = JobLogAsk { job_id: id.clone(), tail_lines: Some(1), follow: false, resume: None };
+    writeln!(socket, "{JOB_LOG_HEADER} {}", serde_json::to_string(&ask).unwrap()).unwrap();
+    let mut reader = BufReader::new(socket);
+    let mut header = String::new();
+    reader.read_line(&mut header).unwrap();
+    assert_eq!(serde_json::from_str::<JobLogSaid>(&header).unwrap().from, 1);
+    let mut first = [0];
+    reader.read_exact(&mut first).unwrap();
+    finish.write_all(b"go\n").unwrap();
+    assert_eq!(d.run(&["job", "wait", &id]).0, 0);
+    assert_eq!(path.metadata().unwrap().len(), TAIL_MAX_BYTES + 7);
+    assert_eq!(std::io::copy(&mut reader, &mut std::io::sink()).unwrap(), TAIL_MAX_BYTES - 1);
 }
 
 /// A job's log is read whole, its last lines, or followed as it is written until the job
@@ -633,6 +668,13 @@ fn a_hold_and_a_job_outlive_the_daemons_update() {
     let mut tty = d.gate("tty");
     let mut pipe = d.gate("pipe");
     until("the job writing", || d.run(&["job", "log", &job]).1 == "before\n");
+    // Rotate the open terminal log before updating. The new daemon
+    // must keep writing to the old file, even after the name is reused.
+    let name = d.dir.join(format!("state/jobs/{job}.log"));
+    let rotated = name.with_extension("previous");
+    std::fs::rename(&name, &rotated).unwrap();
+    std::fs::write(&name, "other job\n").unwrap();
+    assert_eq!(d.run(&["job", "log", &job, "--tail", "1"]).1, "before\n");
 
     // SAFETY: a signal to the daemon we started: its update in place.
     unsafe { libc::kill(d.child.id() as i32, libc::SIGURG) };
@@ -649,6 +691,10 @@ fn a_hold_and_a_job_outlive_the_daemons_update() {
     let (code, out, err) = d.run(&["job", "wait", &job, "--timeout", "20"]);
     assert_eq!(code, 7, "{out}{err}");
     assert_eq!(d.run(&["job", "log", &job]).1, "before\nafter\n");
+    assert_eq!(std::fs::read_to_string(&name).unwrap(), "other job\n");
+    let reply: RpcReply = serde_json::from_str(&d.run(&["job", "show", &job, "--json"]).1).unwrap();
+    let Some(ResponseData::Job(record)) = reply.data else { panic!("missing job") };
+    assert_eq!(record.summary.as_deref(), Some("before | after"));
     let (code, out, err) = d.run(&["job", "wait", &piped, "--timeout", "20"]);
     assert_eq!(code, 5, "{out}{err}");
 

@@ -130,7 +130,7 @@ enum Work {
     Stop,
     Restart,
     CleanUp,
-    RewriteIndex,
+    RewriteIndex(bool),
 }
 
 impl Work {
@@ -141,7 +141,7 @@ impl Work {
             Self::Stop => tr("Stopping kache…"),
             Self::Restart => tr("Restarting kache…"),
             Self::CleanUp => tr("Cleaning up the store…"),
-            Self::RewriteIndex => tr("Rewriting index.db…"),
+            Self::RewriteIndex(_) => tr("Rewriting index.db…"),
         }
     }
 }
@@ -149,6 +149,8 @@ impl Work {
 struct Kache {
     section: Section,
     snap: Rc<data::Snapshot>,
+    /// Keep this window's simulated rewrite when the sample data refreshes.
+    demo_index: Option<data::IndexFile>,
     /// A look going on, and another wanted after it.
     looking: bool,
     again: bool,
@@ -199,6 +201,7 @@ impl Kache {
         let mut k = Kache {
             section: saved.section,
             snap: Rc::default(),
+            demo_index: None,
             looking: false,
             again: false,
             doing: None,
@@ -261,7 +264,7 @@ impl Kache {
         if self.doing.is_some() {
             return;
         }
-        self.doing = Some(Work::RewriteIndex);
+        self.doing = Some(Work::RewriteIndex(nocow));
         cx.work(move || data::set_index_nocow(nocow), Msg::CleanedUp);
         cx.invalidate();
     }
@@ -684,7 +687,7 @@ impl Kache {
         let page_width = width - m::SPACING - 2.0 * m::WINDOW_INSET;
         let heading = |name: &'static str| div().flex().items_center().gap(px(m::SPACING)).child(StringView::new(name).bold(true)).child(div().flex_1().child(separator()));
         let note = |text: &'static str| StringView::new(text).dim(true).small(true).wrap(true);
-        let btrfs = self.snap.index_file.as_ref().filter(|f| f.btrfs);
+        let btrfs = self.demo_index.as_ref().or(self.snap.index_file.as_ref()).filter(|f| f.btrfs);
         let mut names = vec!["Store".into(), "Pool".into()];
         if btrfs.is_some() {
             names.push("Index".into());
@@ -770,7 +773,7 @@ impl Kache {
         let footer = if let (2, Some(index)) = (at, btrfs) {
             let want = !index.nocow;
             let label = if index.nocow { "Restore copy-on-write" } else { "Disable copy-on-write" };
-            let action = if self.doing == Some(Work::RewriteIndex) {
+            let action = if matches!(self.doing, Some(Work::RewriteIndex(_))) {
                 Button::new(label).working(None)
             } else {
                 Button::new(label).enabled(self.doing.is_none()).on_click(cx.listener(move |v: &mut Kache, _: &ClickEvent, cx| v.set_index_nocow(want, cx)))
@@ -789,7 +792,7 @@ impl Kache {
                 .child(facts_view)
                 .child(heading(label))
                 .child(StringView::new("Only index.db changes. The store keeps copy-on-write.").wrap(true))
-                .child(note("This briefly restarts kache."));
+                .child(note("Olo restarts kache if it’s running."));
             div().flex().justify_end().child(action)
         } else {
             col = col.child(note("Saved settings take effect when kache restarts."));
@@ -961,7 +964,12 @@ impl View for Kache {
                 self.look(cx);
             }
             Msg::CleanedUp(r) => {
-                self.doing = None;
+                if let Some(Work::RewriteIndex(nocow)) = self.doing.take()
+                    && r.is_ok()
+                    && data::demo()
+                {
+                    self.demo_index = Some(data::demo_index(nocow));
+                }
                 match r {
                     Ok(t) => self.say(t, false),
                     Err(e) => self.say(e, true),
@@ -1155,4 +1163,48 @@ fn main() -> std::process::ExitCode {
         });
     });
     std::process::ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_demo_index_keeps_the_selected_mode_after_refresh() {
+        use olo_kit::lint;
+
+        let home = crate::test_dir::new("kache-demo-");
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env_clear().env("HOME", home.path()).env("TMPDIR", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_LANGUAGE", "en").env("OLO_KACHE_DEMO", "1");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("Kache", 980.0, 734.0), |cx| {
+            let mut kache = Kache::new(cx);
+            kache.section = Section::Settings;
+            kache.settings_tab = 2;
+            kache
+        });
+        let ready = || lint::until_drawn(&window, "the index file", |v, _| !v.looking && v.doing.is_none());
+        ready();
+        for (command, mode, action, pieces) in [("index-nocow-on", "off", "Restore copy-on-write", 12), ("index-nocow-off", "on", "Disable copy-on-write", 250_128)] {
+            window.update(move |v, cx| {
+                v.command(command, cx);
+            });
+            ready();
+            window.update(|v, cx| {
+                v.command("refresh", cx);
+            });
+            ready();
+            let nodes = lint::nodes(&window);
+            let fact = |name: &str| nodes.iter().find(|n| n.name.as_deref() == Some(name)).and_then(|n| n.value.as_deref());
+            assert_eq!(fact("Copy-on-write"), Some(mode));
+            assert_eq!(fact("Pieces on disk"), Some(format!("{} extents", style::thousands(pieces)).as_str()));
+            assert!(nodes.iter().any(|n| n.role == "Button" && n.enabled && n.name.as_deref() == Some(action)));
+        }
+        window.close();
+    }
 }

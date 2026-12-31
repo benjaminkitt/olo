@@ -761,7 +761,7 @@ fn session(stream: Stream, cmds: mpsc::Receiver<Cmd>, said: impl Fn(FromSession)
                 };
                 let whole = match mas.listed_message(&row) {
                     Ok(w) => w,
-                    Err(obex::Error::Refused(_)) if row.mms || from_sent || !announce => BMessage::default(),
+                    Err(obex::Error::Refused(_)) if row.may_have_more_recipients() || from_sent || !announce => BMessage::default(),
                     Err(e) => return Err(e),
                 };
                 let outgoing = from_sent || row.sent || map::folder_is_sent(&whole.folder);
@@ -2136,22 +2136,23 @@ impl Service {
                     include_subject(&row, &mut whole);
                 }
                 if self.seen.contains(&row.handle) {
+                    self.checked_envelope(&row, Some(&whole));
                     self.review_message(&row, Some(&whole), outgoing);
                     self.count();
                     return;
                 }
                 let text = if whole.text.is_empty() { row.subject.clone() } else { whole.text.clone() };
                 let kept = self.keep_addressed(&row, text, outgoing, Some(&whole));
-                if (row.mms || !whole.text.is_empty()) && self.seen.contains(&row.handle) {
+                let addressed = self.checked_envelope(&row, Some(&whole));
+                if (row.may_have_more_recipients() || !whole.text.is_empty()) && self.seen.contains(&row.handle) {
                     self.whole.insert(row.handle.clone());
-                    self.scope.requested_mms.remove(&row.handle);
                 }
                 self.count();
                 if announce
                     && !row.read
                     && let Some((ti, mi)) = kept
                 {
-                    self.came(ti, mi, !row.mms || !whole.to.is_empty());
+                    self.came(ti, mi, addressed);
                 }
             }
             FromSession::Whole(row, body) => self.whole_came(*row, body),
@@ -2229,16 +2230,17 @@ impl Service {
             if self.seen.contains(&row.handle) {
                 self.review_message(&row, None, outgoing);
                 // A reused handle can now own a different preview.
-                if !self.whole.contains(&row.handle) && (if row.mms { self.scope.requested_mms.insert(row.handle.clone()) } else { may_be_cut_for(&row.subject, android) }) {
+                if !self.whole.contains(&row.handle) && (self.scope.needs_envelope(&row) || may_be_cut_for(&row.subject, android)) && self.scope.requested_envelopes.insert(row.handle.clone()) {
                     cut.push(row);
                 }
                 continue;
             }
             let fresh = !outgoing && !row.read && when(&row.datetime).is_some() && just_came(&row.datetime, now_s);
-            if row.mms {
-                // A short subject says nothing about who else received
-                // the MMS. Wait for the envelope before filing it.
-                if self.scope.requested_mms.insert(row.handle.clone()) {
+            if self.scope.needs_envelope(&row) {
+                // An iPhone also lists iMessages as SMS_GSM. The full
+                // envelope can name more recipients even for a short
+                // text. Wait for it before offering a direct reply.
+                if self.scope.requested_envelopes.insert(row.handle.clone()) {
                     fetch.push((row, if outgoing { "sent" } else { "inbox" }, fresh));
                 }
                 continue;
@@ -2345,11 +2347,11 @@ impl Service {
     /// another reply can now be compared, even if the preview was exact.
     fn whole_came(&mut self, row: Listed, mut body: Option<BMessage>) {
         let handle = row.handle.clone();
-        if row.mms {
-            self.scope.requested_mms.remove(&handle);
-            if let Some(whole) = &mut body {
-                include_subject(&row, whole);
-            }
+        self.checked_envelope(&row, body.as_ref());
+        if row.mms
+            && let Some(whole) = &mut body
+        {
+            include_subject(&row, whole);
         }
         if let Some(pending) = &mut self.old_replies
             && let Some(row) = pending.remove(&handle)
@@ -2366,7 +2368,11 @@ impl Service {
         if let Some(whole) = body.as_ref() {
             self.review_message(&row, Some(whole), row.sent);
         }
-        self.whole.insert(handle.clone());
+        if self.whole.insert(handle.clone()) && self.phone.is_some() {
+            // A completed envelope check need not change the text.
+            // Remember the handle even when there is no new group.
+            self.keep_at.get_or_insert(Instant::now() + KEEP_AFTER);
+        }
         let Some(text) = body.map(|b| b.text).filter(|t| !t.is_empty()) else { return };
         for thread in &mut self.threads {
             let Some(i) = thread.messages.iter().position(|m| !m.retired && m.handle == handle) else { continue };
@@ -3302,9 +3308,9 @@ mod tests {
         .is_none()
     }
 
-    // Offer the session actual MAP listings and bMessages. The commands
+    // Return the body requests seen on the MAP connection. The commands
     // queued while handling the opening listings finish before Close.
-    fn read_mailbox(phone_state: &mut super::Service, database: Option<&str>, inbox: &str, sent: &str, bodies: &[(&str, &str)]) {
+    fn read_mailbox(phone_state: &mut super::Service, database: Option<&str>, inbox: &str, sent: &str, bodies: &[(&str, &str)]) -> Vec<String> {
         use super::*;
         use obex::{Asked, Headers, Params, Server, id};
         let wait = Duration::from_secs(5);
@@ -3315,7 +3321,8 @@ mod tests {
         let (answers, events) = mpsc::channel();
         phone_state.session = Some(commands);
         std::thread::scope(|scope| {
-            scope.spawn(move || {
+            let fetched = scope.spawn(move || {
+                let mut fetched = Vec::new();
                 let mut peer = Server::new(remote);
                 let mut params = Params::new();
                 if let Some(id) = database {
@@ -3332,12 +3339,15 @@ mod tests {
                                 let xml = format!(r#"<MAP-msg-listing version="1.1">{rows}</MAP-msg-listing>"#);
                                 peer.send(&params, xml.as_bytes()).unwrap();
                             }
-                            key => match bodies.iter().find(|(handle, _)| *handle == key) {
-                                Some((_, body)) => peer.send(&Params::new(), body.as_bytes()).unwrap(),
-                                None => peer.refuse(obex::code::NOT_FOUND).unwrap(),
-                            },
+                            key => {
+                                fetched.push(key.to_owned());
+                                match bodies.iter().find(|(handle, _)| *handle == key) {
+                                    Some((_, body)) => peer.send(&Params::new(), body.as_bytes()).unwrap(),
+                                    None => peer.refuse(obex::code::NOT_FOUND).unwrap(),
+                                }
+                            }
                         },
-                        Asked::Disconnect => break,
+                        Asked::Disconnect => break fetched,
                     }
                 }
             });
@@ -3363,7 +3373,8 @@ mod tests {
                 phone_state.from_session(next);
             }
             phone_state.end_session();
-        });
+            fetched.join().unwrap()
+        })
     }
 
     fn conversations(phone_state: &mut super::Service) -> Vec<super::Conversation> {
@@ -3420,6 +3431,46 @@ mod tests {
         assert_eq!(reply["owner"], serde_json::json!({"address":"02:00:00:00:F0:01", "path":"/test/device"}));
         service.phone.as_mut().unwrap().address.clear();
         assert!(query(&mut service).get("owner").is_none(), "no owner can be inferred from the object path");
+    }
+
+    #[test]
+    fn a_reused_group_handle_cannot_take_another_senders_private_message() {
+        use super::*;
+        if !in_private_runtime() {
+            return;
+        }
+        let mut service = service(mpsc::channel().0, Notifier::unconnected(), PhoneSettings::default());
+        service.state.kind = Kind::Android;
+        let old = r#"<msg handle="D1" sender_addressing="+12025550111" recipient_addressing="+12025550112;+12025550113" subject="Group trip" datetime="20261118T121001Z" read="no"/>"#;
+        read_mailbox(&mut service, None, old, "", &[]);
+        let first = conversations(&mut service);
+        let [group] = first.as_slice() else { panic!("expected one group") };
+        assert!(group.is_group());
+
+        // A shorter listing may reformat the sender or leave it out.
+        for sender in ["(202) 555-0111", ""] {
+            let short = old.replace(";+12025550113", "").replace("+12025550111", sender);
+            read_mailbox(&mut service, None, &short, "", &[]);
+            assert_eq!(conversations(&mut service), first);
+        }
+
+        // A later connection reuses D1. Its full text must not replace the group's text.
+        let next = r#"<msg handle="D1" sender_addressing="+12025550114" recipient_addressing="+12025550112" subject="The private meeting is at" datetime="20261119T121001Z" read="no"/>"#;
+        let body = "BEGIN:BMSG\nBEGIN:VCARD\nTEL:+12025550114\nEND:VCARD\nBEGIN:BENV\nBEGIN:VCARD\nTEL:+12025550112\nEND:VCARD\nBEGIN:MSG\nThe private meeting is at noon\nEND:MSG\nEND:BENV\nEND:BMSG";
+        read_mailbox(&mut service, None, next, "", &[("D1", body)]);
+        let rows = conversations(&mut service);
+        let previous = rows.iter().find(|t| t.key == group.key).unwrap();
+        assert_eq!(previous.messages[0].text, "Group trip");
+        assert_eq!(rows.len(), 2);
+        let direct = rows.iter().find(|t| t.address == "+12025550114").unwrap();
+        assert_eq!(direct.messages[0].text, "The private meeting is at noon");
+        let (tx, commands) = mpsc::channel();
+        service.session = Some(tx);
+        let (tx, reply) = mpsc::channel();
+        service.ask(Request::MarkRead { key: group.key.clone() }, false, tx);
+        assert!(reply.try_recv().unwrap().ok);
+        assert!(commands.try_recv().is_err(), "reading the old group marked a private message");
+        assert_eq!(service.state.unread, 1);
     }
 
     #[test]
@@ -3531,6 +3582,44 @@ mod tests {
     }
 
     #[test]
+    fn a_short_read_message_can_identify_its_group_in_the_full_envelope() {
+        use super::*;
+        if !in_private_runtime() {
+            return;
+        }
+        let mut service = service(mpsc::channel().0, Notifier::unconnected(), PhoneSettings::default());
+        // Only the envelopes distinguish a group from an identically
+        // worded private message and supply the second sent recipient.
+        let inbox = r#"<msg handle="11" type="SMS_GSM" sender_addressing="+12025550111" subject="Lunch" read="yes" conversation_id="00000000000000000000000000000001"/>
+                       <msg handle="12" type="SMS_GSM" sender_addressing="+12025550111" subject="Lunch" read="yes" conversation_id="00000000000000000000000000000002"/>"#;
+        let sent = r#"<msg handle="13" type="IM" recipient_addressing="+12025550111" subject="Yes" sent="yes" conversation_id="00000000000000000000000000000002"/>"#;
+        let direct =
+            "BEGIN:BMSG\nTYPE:SMS_GSM\nSTATUS:READ\nBEGIN:VCARD\nTEL:+12025550111\nEND:VCARD\nBEGIN:BENV\nBEGIN:VCARD\nTEL:+12025550113\nEND:VCARD\nBEGIN:MSG\nLunch\nEND:MSG\nEND:BENV\nEND:BMSG";
+        let group = direct.replace("BEGIN:MSG", "BEGIN:VCARD\nTEL:+12025550112\nEND:VCARD\nBEGIN:MSG");
+        let reply = "BEGIN:BMSG\nTYPE:IM\nBEGIN:BENV\nBEGIN:VCARD\nTEL:+12025550111\nEND:VCARD\nBEGIN:VCARD\nTEL:+12025550112\nEND:VCARD\nBEGIN:MSG\nYes\nEND:MSG\nEND:BENV\nEND:BMSG";
+        let mut gets = read_mailbox(&mut service, Some("abcd"), inbox, sent, &[("11", direct), ("12", &group), ("13", reply)]);
+        let rows = conversations(&mut service);
+        assert_eq!(rows.len(), 2);
+        let private = rows.iter().find(|t| !t.is_group()).unwrap();
+        assert_eq!(private.messages.len(), 1);
+        assert_eq!(private.messages[0].handle, "11");
+        let group = rows.iter().find(|t| t.is_group()).unwrap();
+        assert_eq!(group.messages.len(), 2);
+        assert_eq!(group.members().len(), 3);
+        let outgoing = group.messages.iter().find(|msg| msg.outgoing).unwrap();
+        assert_eq!(outgoing.group.as_ref().unwrap().recipients.len(), 2);
+        gets.sort();
+        assert_eq!(gets, ["11", "12", "13"]);
+
+        // The next visit also has a full page of ordinary texts.
+        // Neither those nor the checked handles need a body request.
+        let plain: String = (0..INBOX).map(|h| format!(r#"<msg handle="1{h:02x}" type="SMS_GSM" sender_addressing="+12025550114" subject="Hi" read="yes"/>"#)).collect();
+        assert!(read_mailbox(&mut service, Some("00ABCD"), &plain, "", &[]).is_empty());
+        assert!(read_mailbox(&mut service, Some("ABCD"), inbox, sent, &[]).is_empty());
+        assert_eq!(conversations(&mut service).iter().find(|t| t.is_group()), Some(group));
+    }
+
+    #[test]
     fn a_short_mms_subject_keeps_the_envelope_body_and_direction() {
         use super::*;
         if !in_private_runtime() {
@@ -3564,19 +3653,26 @@ mod tests {
         }
         let mut service = service(mpsc::channel().0, Notifier::unconnected(), PhoneSettings::default());
         let now = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
-        let inbox = format!(r#"<msg handle="AA" type="MMS" sender_addressing="+12025550111" subject="Lunch" datetime="{now}" read="no"/>"#);
+        let inbox = format!(
+            r#"<msg handle="AA" type="MMS" sender_addressing="+12025550111" subject="Lunch" datetime="{now}" read="no"/>
+               <msg handle="AC" type="SMS_GSM" sender_addressing="+12025550111" subject="Coffee" datetime="{now}" read="no" conversation_id="00000000000000000000000000000011"/>
+               <msg handle="AD" type="SMS_GSM" sender_addressing="+12025550111" subject="Tea" datetime="{now}" read="no" conversation_id="00000000000000000000000000000012"/>"#
+        );
         let sent = r#"<msg handle="AB" type="MMS" recipient_addressing="+12025550112;+12025550113" subject="Trip" sent="yes"/>"#;
-        read_mailbox(&mut service, Some("abcd"), &inbox, sent, &[("AB", "")]);
+        read_mailbox(&mut service, Some("abcd"), &inbox, sent, &[("AB", ""), ("AD", "")]);
         let rows = conversations(&mut service);
         let direct = rows.iter().find(|t| !t.is_group()).unwrap();
-        assert_eq!(direct.messages[0].text, "Lunch");
+        assert_eq!(direct.messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["Tea", "Coffee", "Lunch"]);
         let group = rows.iter().find(|t| t.is_group()).unwrap();
         assert!(group.messages[0].outgoing && group.messages[0].text == "Trip");
-        let id = service.about.last().expect("a fresh unread message").0;
+        let ids = service.about.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        assert_eq!(ids.len(), 3);
         let (tx, commands) = mpsc::channel();
         service.session = Some(tx);
         service.from_session(FromSession::Listed { inbox: map::listing(inbox.as_bytes()), sent: map::listing(sent.as_bytes()) });
-        service.note(NoteEvent::Replied { id, text: "Private".into() });
+        for id in ids {
+            service.note(NoteEvent::Replied { id, text: "Private".into() });
+        }
         assert!(!commands.try_iter().any(|cmd| matches!(cmd, Cmd::Send { .. } | Cmd::Fetch { .. } | Cmd::Whole(_))));
         assert_eq!(conversations(&mut service), rows);
     }
@@ -3742,7 +3838,9 @@ mod tests {
         if !in_private_runtime() {
             return;
         }
-        for group in [false, true] {
+        for (short, recipients) in [(false, 1), (false, 2), (true, 1), (true, 2), (true, 0)] {
+            let group = recipients == 2;
+            let missing = recipients == 0;
             let mut service = service(mpsc::channel().0, Notifier::unconnected(), PhoneSettings::default());
             service.state.kind = Kind::Android;
             let mut row = Listed { handle: "5A".into(), sender: "+12025550111".into(), subject: "Meet at noon".into(), datetime: "20261118T121001Z".into(), ..Default::default() };
@@ -3763,7 +3861,11 @@ mod tests {
             });
             let (worker, requests) = mpsc::channel();
             service.session = Some(worker);
-            row.subject = "Meet at noon with the entire".into();
+            if short {
+                row.conversation_id = Some([2; 16]);
+            } else {
+                row.subject = "Meet at noon with the entire".into();
+            }
             service.from_session(FromSession::Database([1; 16]));
             service.from_session(FromSession::Up { inbox: vec![row], sent: vec![] });
             // The listing has arrived. The full envelope is still on its way.
@@ -3777,7 +3879,7 @@ mod tests {
                             to.push("+12025550113".to_owned());
                         }
                         let body = BMessage { from: row.sender.clone(), to, text: "Meet at noon with the entire team.".into(), ..Default::default() };
-                        service.from_session(FromSession::Whole(row, Some(body)));
+                        service.from_session(FromSession::Whole(row, (!missing).then_some(body)));
                     }
                     Cmd::Reviewed => service.from_session(FromSession::Reviewed),
                     Cmd::MarkRead(_) => {}
@@ -3788,7 +3890,7 @@ mod tests {
             let threads = conversations(&mut service);
             assert_eq!(threads.len(), 1);
             assert_eq!(threads[0].is_group(), group);
-            assert_eq!(sent, if group { Vec::new() } else { vec!["+12025550111".to_owned()] });
+            assert_eq!(sent, if group || missing { Vec::new() } else { vec!["+12025550111".to_owned()] });
         }
     }
 
