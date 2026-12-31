@@ -380,9 +380,20 @@ impl PhoneState {
         self.link != Link::NotPaired
     }
 
+    /// The message connection can fail while the phone still sends
+    /// notifications. Keep the service's specific reason for the detail.
+    pub fn link_words(&self) -> &'static str {
+        if self.link == Link::Away && (self.others || !self.trouble.is_empty()) {
+            /* words */
+            "The phone’s messages can’t reach Olo"
+        } else {
+            self.link.words()
+        }
+    }
+
     /// In a line, for Deskbar's tip and the command line.
     pub fn words(&self) -> String {
-        let mut s = self.link.words().to_owned();
+        let mut s = self.link_words().to_owned();
         if self.link.connected() {
             if let Some(b) = self.battery {
                 s.push_str(&format!(" · {b}%"));
@@ -849,6 +860,17 @@ mod tests {
         }
         assert_eq!(drawn.len(), 20);
         assert!(drawings.join("phone.svg").is_file(), "the phone that's none of them");
+    }
+
+    #[test]
+    fn a_failed_message_link_can_still_receive_notifications() {
+        let mut state = PhoneState { link: Link::Away, others: true, ..Default::default() };
+        assert_eq!(state.words(), "The phone’s messages can’t reach Olo");
+        state.others = false;
+        state.trouble = "Bluetooth couldn’t open the phone’s messages (page timeout).".into();
+        assert_eq!(state.words(), "The phone’s messages can’t reach Olo");
+        state.trouble.clear();
+        assert_eq!(state.words(), "Out of reach");
     }
 
     #[test]

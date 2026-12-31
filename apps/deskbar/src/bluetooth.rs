@@ -31,7 +31,15 @@ pub enum Ask {
 impl Ask {
     /// The menu's command, and what it's for: the adapter, or the device
     /// it names.
-    fn of<'a>(command: &'a str, adapter: &'a str) -> Option<(Ask, &'a str)> {
+    fn of<'a>(command: &'a str, b: &'a Bluetooth) -> Option<(Ask, &'a str)> {
+        // BlueZ can reuse hci0 and all its device paths after a
+        // replacement. Only the adapter shown in the popup may act.
+        let command = match command.split_once('@') {
+            Some((command, address)) if address.eq_ignore_ascii_case(&b.adapter_address) => command,
+            Some(_) => return None,
+            None => command,
+        };
+        let adapter = b.adapter.as_str();
         Some(match command.split_once(' ').unwrap_or((command, "")) {
             ("on", path) if path.is_empty() || path == adapter => (Ask::On, adapter),
             ("off", path) if path.is_empty() || path == adapter => (Ask::Off, adapter),
@@ -100,7 +108,7 @@ impl Asks {
 
     /// Do what the menu's `command` says; `send` gets the answer.
     pub fn start(&mut self, b: &Bluetooth, command: &str, send: impl FnOnce(Msg) + Send + 'static) {
-        let Some((ask, path)) = Ask::of(command, &b.adapter) else { return };
+        let Some((ask, path)) = Ask::of(command, b) else { return };
         // (A menu open since before the last ask still offers it.)
         if self.about(path).is_some() {
             return;
@@ -133,7 +141,7 @@ impl Asks {
     /// As [`Asks::start`], with nobody asked.
     #[cfg(test)]
     pub fn pretend(&mut self, b: &Bluetooth, command: &str) {
-        let (ask, path) = Ask::of(command, &b.adapter).unwrap();
+        let (ask, path) = Ask::of(command, b).unwrap();
         self.0.insert(path.to_owned(), Asked { ask, adapter: b.adapter.clone(), device: None, moot: false });
     }
 
@@ -208,13 +216,16 @@ pub fn menu(b: &Bluetooth, asks: &Asks, pods: &AirPodsState) -> Menu {
     m = m.item("Bluetooth", command).checked(on).enabled(turning.is_none());
     // The adapter can change while the popup is open.
     if let Some(MenuItem::Action(action)) = m.items.last_mut() {
-        action.popup_command = Some(format!("{command} {}", b.adapter).into());
+        action.popup_command = Some(format!("{command} {}@{}", b.adapter, b.adapter_address).into());
     }
     m = m.separator();
     if b.powered && turning.is_none() {
         for d in &b.devices {
             let ask = asks.about(&d.path);
             named_item(&mut m, &cut(&one_line(&d.name), NAME), format!("bluetooth:{} {}", if d.connected { "disconnect" } else { "connect" }, d.path), None);
+            if let Some(MenuItem::Action(action)) = m.items.last_mut() {
+                action.popup_command = Some(format!("{}@{}", action.command, b.adapter_address).into());
+            }
             m = m.checked(d.connected && ask != Some(Ask::Connect)).enabled(ask.is_none());
             // An old broadcast can still be in the AirPods snapshot
             // when BlueZ reports a connection. Until the accessory

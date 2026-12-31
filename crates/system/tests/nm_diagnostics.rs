@@ -235,6 +235,10 @@ fn ipv6_local_only_and_tunnel_routes_are_not_missing_dhcp_gateways() {
         assert_eq!(wired.v6.gateway.as_deref(), Some("fe80::1"));
         assert_eq!(wired.v6.dns, ["2001:db8:8::53"]);
         assert_eq!((wired.v6.default, wired.v6.metric), (Some(true), Some(100)));
+        let links = network::links().unwrap();
+        let wifi = links.wifi_device.as_ref().unwrap();
+        assert_eq!(links.health.device(&wifi.path).unwrap().v4.default, Some(true));
+        assert!(!links.health.fallback(&wifi.path), "Wi-Fi carries IPv4 while Ethernet carries IPv6");
         for what in ["dock ipv6-only", "dock local-only", "dock split-dns", "dock vpn", "dock bridge", "dock bond", "dock vlan", "dock vm", "dock virtual-nic", "dock policy"] {
             let shown = current(what);
             if what == "dock split-dns" {

@@ -16,11 +16,26 @@ pub struct Card {
 }
 
 impl Card {
-    /// Its speakers' PCM: one named so, else its first that isn't HDMI,
-    /// DisplayPort or a deep buffer.
+    /// Prefer a named speaker output. A headphone jack or digital
+    /// output can appear before the built-in speakers during boot.
     pub fn speakers(&self) -> Option<(u32, String)> {
-        let analog = |id: &str| !(id.contains("HDMI") || id.contains("DP") || id.contains("DisplayPort") || id.starts_with("Deepbuffer"));
-        self.playback.iter().find(|(_, id)| id.starts_with("Speaker")).or_else(|| self.playback.iter().find(|(_, id)| analog(id))).cloned()
+        let mut fallback = None;
+        for pcm in &self.playback {
+            let id = pcm.1.trim().to_ascii_uppercase();
+            if id.starts_with("SPEAKER") {
+                return Some(pcm.clone());
+            }
+            if fallback.is_some() || id.is_empty() || id.starts_with("DEEPBUFFER") || id.starts_with("JACK OUT") || id == "DIGITAL" || id.ends_with(" DIGITAL") {
+                continue;
+            }
+            // DP and DP0 name display outputs. HEADPHONE also contains
+            // those two letters and can share a PCM with the speakers.
+            let dp = id.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word.strip_prefix("DP").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())));
+            if !dp && !["HDMI", "DISPLAYPORT", "IEC958", "IEC-958", "S/PDIF", "SPDIF"].iter().any(|&port| id.contains(port)) {
+                fallback = Some(pcm);
+            }
+        }
+        fallback.cloned()
     }
 }
 
@@ -88,6 +103,25 @@ mod tests {
         write(root, "proc/asound/card0/pcm0p/info", "id: USB Audio\n");
         write(root, "proc/asound/card1/pcm0p/info", "id: ALC3287 Analog\n");
         assert_eq!(built_in(&cards(root)).unwrap().id, "PCH");
+    }
+
+    #[test]
+    fn digital_outputs_do_not_take_the_place_of_the_speakers() {
+        let dir = test_dir::new("olo-chime-digital-");
+        let root = dir.path();
+        write(root, "proc/asound/cards", " 0 [Optical]: HDA-Intel - Optical\n 1 [PCH]: HDA-Intel - HDA Intel PCH\n");
+        for (i, id) in ["IEC958", "iec-958", "S/PDIF", "dp-1", "DP0", "hdmi 2", "DisplayPort", ""].iter().enumerate() {
+            write(root, &format!("proc/asound/card0/pcm{i}p/info"), &format!("id: {id}\n"));
+        }
+        write(root, "proc/asound/card1/pcm0p/info", "id: ALC1220 Digital\n");
+        write(root, "proc/asound/card1/pcm1p/info", "id: ALC1220 Spdif\n");
+        assert!(built_in(&cards(root)).is_none());
+
+        write(root, "proc/asound/card1/pcm2p/info", "id: HEADPHONE/SPEAKER Analog\n");
+        let card = built_in(&cards(root)).unwrap();
+        assert_eq!((card.index, card.speakers().unwrap().0), (1, 2));
+        write(root, "proc/asound/card1/pcm3p/info", "id: speaker (*)\n");
+        assert_eq!(built_in(&cards(root)).unwrap().speakers().unwrap().0, 3);
     }
 
     #[test]

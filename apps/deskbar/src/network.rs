@@ -314,6 +314,59 @@ mod tests {
     }
 
     #[test]
+    fn standing_by_requires_a_usable_fallback_route() {
+        use olo_system::{
+            netconf::Service,
+            network::observed::{Family, ObservedDevice},
+        };
+        crate::test_language::in_language("en", || {
+            let mut links = dock();
+            let mut wired = links.wired.clone().unwrap();
+            wired.gateway = Some("192.0.2.1".into());
+            links.wired = Some(wired.clone());
+            let wifi = links.wifi_device.clone().unwrap();
+            let connected = |device| ObservedDevice {
+                device,
+                active: None,
+                profile: None,
+                uuid: None,
+                current_mac: None,
+                permanent_mac: None,
+                udi: None,
+                driver: None,
+                physical: Some(true),
+                managed: Some(true),
+                flags: None,
+                v4: Family { default: Some(true), connectivity: Some(4), never_default: Some(false), policy_routing: Some(false), ..Default::default() },
+                v6: Family::default(),
+                complex: false,
+                ssid: None,
+                ap: None,
+                strength: None,
+            };
+            links.health = Arc::new(Health {
+                primary: Some(wifi.path.clone()),
+                order: vec![Service::Wifi, Service::Ethernet],
+                devices: vec![connected(wired), connected(wifi)],
+                available: true,
+                ..Default::default()
+            });
+            let standby = |links: &Links| {
+                let m = crate::link_menu(Kind::Ethernet, links, &[], |_| None);
+                m.items.iter().any(|item| matches!(item, olo_kit::MenuItem::Action(a) if a.label.starts_with("Standing By")))
+            };
+            assert!(standby(&links));
+            Arc::make_mut(&mut links.health).complex = true;
+            assert!(!standby(&links), "a VPN can route traffic through both links");
+            let view = Arc::make_mut(&mut links.health);
+            view.complex = false;
+            view.devices[0].v4.never_default = Some(true);
+            view.devices[0].v4.default = Some(false);
+            assert!(!standby(&links), "the second link serves a local network");
+        });
+    }
+
+    #[test]
     fn a_network_incident_is_announced_once_across_fallback_and_shell_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("recent.json");

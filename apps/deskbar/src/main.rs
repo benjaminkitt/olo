@@ -2297,10 +2297,7 @@ impl Deskbar {
             Some(("backup", "now")) => spawn("olo-diskbackup --now"),
             Some(("backup", "stop")) => spawn("olo-diskbackup --stop"),
             Some(("backup", what)) if what.starts_with("enabled=") => spawn(&format!("olo-diskbackup --set {what}")),
-            Some(("airpods", what)) => {
-                let address = self.status.airpods.connected().map(|a| a.address.clone()).unwrap_or_default();
-                spawn(&format!("olo-airpods --address {address} --{what}"));
-            }
+            Some(("airpods", what)) => launch_airpods(&self.status.airpods, what, spawn),
             Some(("bluetooth", what)) => {
                 if let Some(b) = &self.status.bluetooth {
                     self.bluetooth_asks.start(b, what, tell);
@@ -3380,7 +3377,7 @@ fn sharing_menu(shares: &[olo_protocol::sharing::Share]) -> Menu {
 /// The speaker's menu (right click): where sound goes and comes from,
 /// mute, and while AirPods play, their levels, noise control, listening
 /// features and quality, and the way to the settings.
-fn sound_menu(devices: Option<&olo_system::audio::Devices>, pods: Option<&olo_protocol::airpods::AirPods>, muted: bool, voice: &olo_protocol::voice::Settings) -> Menu {
+fn sound_menu(devices: Option<&olo_system::audio::Devices>, pods: &olo_protocol::airpods::AirPodsState, muted: bool, voice: &olo_protocol::voice::Settings) -> Menu {
     let mut m = Menu::new("Sound");
     if let Some(d) = devices {
         m = m.item("Output", "").enabled(false);
@@ -3397,8 +3394,9 @@ fn sound_menu(devices: Option<&olo_system::audio::Devices>, pods: Option<&olo_pr
     }
     m = m.item("Mute", "sound:mute").checked(muted);
     m = voice_items(m.separator(), voice);
-    let playing = |p: &&olo_protocol::airpods::AirPods| devices.and_then(|d| d.default_device(olo_system::audio::Kind::Output)).is_some_and(|o| o.name == p.sound.output);
-    if let Some(p) = pods.filter(playing) {
+    if let Some(output) = devices.and_then(|d| d.default_device(olo_system::audio::Kind::Output))
+        && let Some(p) = pods.devices.iter().find(|p| p.connected && !p.sound.output.is_empty() && p.sound.output == output.name)
+    {
         m = airpods_items(m.separator(), p);
         if p.abilities.adaptive
             && p.linked
@@ -3409,7 +3407,7 @@ fn sound_menu(devices: Option<&olo_system::audio::Devices>, pods: Option<&olo_pr
         if !p.sound.card.is_empty() {
             m = m.item("Music Quality (AAC)", "airpods:quality music").checked(p.sound.high_quality).item("Call Quality, with Microphone", "airpods:quality calls").checked(!p.sound.high_quality);
         }
-        m = m.separator().item("AirPods Preferences…", "pref:airpods");
+        m = for_airpods(m, p).separator().item("AirPods Preferences…", "pref:airpods");
     } else {
         m = m.separator();
     }
@@ -3451,7 +3449,7 @@ fn voice_items(m: Menu, v: &olo_protocol::voice::Settings) -> Menu {
 }
 
 fn phone_tip(phone: &olo_protocol::phone::PhoneState) -> String {
-    let mut text = olo_kit::tr!("{}: {}", style::one_line(&phone.name), olo_kit::words::tr(phone.link.words()));
+    let mut text = olo_kit::tr!("{}: {}", style::one_line(&phone.name), olo_kit::words::tr(phone.link_words()));
     if phone.link.connected() {
         if let Some(percent) = phone.battery {
             text.push_str(&format!(" · {percent}%"));
@@ -3508,10 +3506,36 @@ fn cut(text: &str, most: usize) -> String {
     if text.chars().count() > most { text.chars().take(most - 1).chain(['\u{2026}']).collect() } else { text.to_owned() }
 }
 
+/// Keep command names stable for agents. A choice in an open menu
+/// belongs to the pair shown there, even when another pair connects.
+fn for_airpods(mut menu: Menu, pair: &olo_protocol::airpods::AirPods) -> Menu {
+    for item in &mut menu.items {
+        if let MenuItem::Action(a) = item
+            && let Some(what) = a.command.strip_prefix("airpods:")
+        {
+            a.popup_command = Some(format!("airpods:{what}@{}", pair.address).into());
+        }
+    }
+    menu
+}
+
+fn launch_airpods(pairs: &olo_protocol::airpods::AirPodsState, what: &str, launch: impl FnOnce(&str)) {
+    let (pair, what) = match what.split_once('@') {
+        Some((what, address)) => (pairs.by_address(address).filter(|p| p.connected), what),
+        None => (pairs.connected(), what),
+    };
+    let Some(pair) = pair else { return };
+    let address = &pair.address;
+    if address.len() == 17 && address.split(':').all(|part| part.len() == 2 && part.as_bytes().iter().all(u8::is_ascii_hexdigit)) {
+        launch(&format!("olo-airpods --address {address} --{what}"));
+    }
+}
+
 /// AirPods' tray menu: their levels, noise control, Conversation
 /// Awareness, and the way to their settings and the sound's.
 fn airpods_menu(pods: &olo_protocol::airpods::AirPods) -> Menu {
-    airpods_items(Menu::new("AirPods"), pods).separator().item("Disconnect", "airpods:disconnect").item("AirPods Preferences…", "pref:airpods").item("Sound Preferences…", "pref:sound")
+    let menu = airpods_items(Menu::new("AirPods"), pods).separator().item("Disconnect", "airpods:disconnect");
+    for_airpods(menu, pods).item("AirPods Preferences…", "pref:airpods").item("Sound Preferences…", "pref:sound")
 }
 
 fn airpods_levels(pods: &olo_protocol::airpods::AirPods) -> String {
@@ -3612,7 +3636,7 @@ fn link_menu(kind: olo_system::network::Kind, l: &olo_system::network::Links, wa
     if let Some(d) = connected {
         match l.primary {
             Some(p) if p == kind => m = row(m, olo_kit::words::tr("In Use for Internet Traffic").into()),
-            Some(_) if !problem => m = row(m, olo_kit::tr!("Standing By: {} Is in Use", tr(other))),
+            Some(_) if !problem && l.health.fallback(&d.path) => m = row(m, olo_kit::tr!("Standing By: {} Is in Use", tr(other))),
             _ => {}
         }
         // Behind a captive portal: its sign-in page, first.
@@ -5548,17 +5572,17 @@ impl Deskbar {
             }));
         }
         use olo_system::network::Kind;
-        let standing_by = |kind: Kind| st.wired.is_some() && st.wifi.as_ref().is_some_and(|w| w.ssid.is_some()) && st.primary.is_some_and(|p| p != kind);
-        let faint = |standby: bool, selected: bool| (standby && !selected).then_some(0.65);
+        let secondary = |kind: Kind| st.wired.is_some() && st.wifi.as_ref().is_some_and(|w| w.ssid.is_some()) && st.primary.is_some_and(|p| p != kind);
+        let faint = |dim: bool, selected: bool| (dim && !selected).then_some(0.65);
         if let Some(w) = st.wired.clone() {
-            let by = standing_by(Kind::Ethernet);
+            let dim = secondary(Kind::Ethernet);
             let speed = w.speed.map(|s| format!(", {}", olo_system::network::speed_text(s))).unwrap_or_default();
             let mut tip_text = format!("{}{speed}", olo_kit::words::tr("Ethernet"));
             let warning = st.network.iter().find(|w| w.slot == Some(Kind::Ethernet));
             if let Some(warning) = warning {
                 tip_text.push_str(" · ");
                 tip_text.push_str(warning.label());
-            } else if by {
+            } else if dim && st.fallback == Some(Kind::Ethernet) {
                 tip_text.push_str(" · ");
                 tip_text.push_str(&olo_kit::tr!("Standing By: {} Is in Use", olo_kit::words::tr("Wi-Fi")));
             }
@@ -5569,7 +5593,7 @@ impl Deskbar {
                 tip_text,
                 Box::new(move |g, r, selected| {
                     let p = theme::palette();
-                    g.with_element_opacity(faint(by, selected), |g| status::draw_ethernet(g, r, &p));
+                    g.with_element_opacity(faint(dim, selected), |g| status::draw_ethernet(g, r, &p));
                     if flagged {
                         status::draw_link_warning(g, r, &p);
                     }
@@ -5578,13 +5602,13 @@ impl Deskbar {
             d.hits.push(link_hit(h, r, Kind::Ethernet, &model, view));
         }
         if let Some(w) = st.wifi.clone() {
-            let by = standing_by(Kind::Wifi);
+            let dim = secondary(Kind::Wifi);
             // (How strong, to the point, is in its menu, read as it
             // opens: here it would draw the bar again at every waver.)
             let warning = st.network.iter().find(|w| w.slot == Some(Kind::Wifi));
             let tip_text = match (&w.ssid, warning) {
                 (Some(s), Some(warning)) => format!("{} · {}", style::one_line(s), warning.label()),
-                (Some(s), None) if by => format!("{} · {}", style::one_line(s), olo_kit::tr!("Standing By: {} Is in Use", olo_kit::words::tr("Ethernet"))),
+                (Some(s), None) if dim && st.fallback == Some(Kind::Wifi) => format!("{} · {}", style::one_line(s), olo_kit::tr!("Standing By: {} Is in Use", olo_kit::words::tr("Ethernet"))),
                 (Some(s), None) => style::one_line(s).into_owned(),
                 (None, Some(warning)) => warning.title(),
                 (None, None) => olo_kit::words::tr("Not connected").into(),
@@ -5597,7 +5621,7 @@ impl Deskbar {
                 tip_text,
                 Box::new(move |g, r, selected| {
                     let p = theme::palette();
-                    g.with_element_opacity(faint(by, selected), |g| status::draw_wifi(g, r, &p, bars, selected));
+                    g.with_element_opacity(faint(dim, selected), |g| status::draw_wifi(g, r, &p, bars, selected));
                     if flagged {
                         status::draw_link_warning(g, r, &p);
                     }
@@ -5609,7 +5633,7 @@ impl Deskbar {
             let tip_text = if vol.muted { olo_kit::words::tr("Muted").into() } else { olo_kit::tr!("Volume {}%", (vol.level * 100.0).round()) };
             let (r, h) = tray_item(&mut d, "volume", tip_text, Box::new(move |g, r, selected| status::draw_volume(g, r, &theme::palette(), vol.level, vol.muted, selected)));
             let (m2, v) = (model.clone(), view.clone());
-            let (m3, v3, menu_of) = (model.clone(), view.clone(), (st.sound.clone(), st.airpods.connected().cloned(), vol.muted, st.voice));
+            let (m3, v3, menu_of) = (model.clone(), view.clone(), (st.sound.clone(), st.airpods.clone(), vol.muted, st.voice));
             d.hits.push(
                 h.on_any_button(move |e, cx| {
                     // Either button: every output and input, Mute, and
@@ -8309,9 +8333,59 @@ mod tests {
     }
 
     #[test]
+    fn airpods_controls_stay_with_the_pair_named_in_the_open_menu() {
+        use olo_protocol::airpods::{AirPods, AirPodsState, Sound};
+        use olo_system::audio::{Device, Devices, Volume};
+        let oak = AirPods { address: "02:00:00:00:A1:01".into(), connected: true, name: "Oak".into(), ..Default::default() };
+        let mut birch = AirPods {
+            address: "02:00:00:00:A1:02".into(),
+            connected: true,
+            linked: true,
+            name: "Birch".into(),
+            sound: Sound { output: "buds".into(), card: "card".into(), ..Default::default() },
+            ..Default::default()
+        };
+        birch.abilities.noise_control = true;
+        let tray = airpods_menu(&birch);
+        // Oak connects after the tray opens and comes first by address.
+        let mut pairs = AirPodsState { devices: vec![oak, birch], ..Default::default() };
+        let choose = |menu: &Menu, command: &str, now: &AirPodsState| {
+            let a = menu.find_action(command).unwrap();
+            let chosen = a.popup_command.as_ref().unwrap_or(&a.command);
+            let mut sent = None;
+            launch_airpods(now, chosen.strip_prefix("airpods:").unwrap(), |cmd| sent = Some(cmd.to_owned()));
+            sent
+        };
+        assert_eq!(choose(&tray, "airpods:disconnect", &pairs).as_deref(), Some("olo-airpods --address 02:00:00:00:A1:02 --disconnect"));
+        assert_eq!(choose(&tray, "airpods:mode anc", &pairs).as_deref(), Some("olo-airpods --address 02:00:00:00:A1:02 --mode anc"));
+
+        // The speaker menu follows the output, even with two pairs present.
+        let buds = Device {
+            name: "buds".into(),
+            description: "Birch".into(),
+            volume: Volume { level: 0.6, muted: false },
+            channels: 2,
+            is_default: true,
+            input_unavailable: false,
+            bluetooth: None,
+            private: true,
+        };
+        let devices = Devices { outputs: vec![buds], ..Default::default() };
+        let speaker = sound_menu(Some(&devices), &pairs, false, &Default::default());
+        assert_eq!(choose(&speaker, "airpods:quality music", &pairs).as_deref(), Some("olo-airpods --address 02:00:00:00:A1:02 --quality music"));
+        pairs.devices[1].connected = false;
+        assert_eq!(choose(&tray, "airpods:disconnect", &pairs), None);
+        assert_eq!(choose(&speaker, "airpods:quality music", &pairs), None);
+    }
+
+    #[test]
     fn german_tray_menus_keep_the_network_and_airpods_names() {
         use olo_system::network::{Device, Kind, Links, Wifi};
         test_language::in_language("de", || {
+            let phone = olo_protocol::phone::PhoneState { name: "Aster".into(), link: olo_protocol::phone::Link::Away, others: true, unread: 1, ..Default::default() };
+            let items = commands(&phone_menu(&phone));
+            assert_eq!(items[0].0, "Aster: Die Nachrichten des Telefons erreichen Olo nicht");
+            assert!(items.iter().any(|(_, command)| command == "phone:reconnect"));
             let adapter = Device {
                 path: "/test/wifi".into(),
                 interface: "wlan7".into(),
@@ -8502,6 +8576,7 @@ mod tests {
         let device = |name: &str, connected, battery| status::BluetoothDevice { path: format!("/{name}"), address: format!("{name}'s"), name: name.into(), connected, battery };
         let mut b = status::Bluetooth {
             adapter: "/hci0".into(),
+            adapter_address: "02:00:00:00:AA:01".into(),
             powered: true,
             not_answering: false,
             devices: vec![device("buds", true, None), device("headphones", true, Some(80)), device("mouse", false, Some(40))],

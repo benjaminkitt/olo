@@ -175,8 +175,9 @@ impl Health {
             && main.device.path != path
             && self.order.first().is_some_and(|s| s.kind() == main.device.kind)
             && main.device.kind != link.device.kind
-            && healthy_route(main)
-            && healthy_route(link)
+            && main.device.connected()
+            && link.device.connected()
+            && fallback_routes(main, link)
             && self.problem(path).is_none()
             && self.problem(&main.device.path).is_none()
     }
@@ -251,8 +252,21 @@ fn mac(text: &str) -> Option<[u8; 6]> {
     (iter.next().is_none() && bytes != [0; 6] && bytes[0] & 1 == 0).then_some(bytes)
 }
 
-fn healthy_route(d: &ObservedDevice) -> bool {
-    d.device.connected() && [&d.v4, &d.v6].iter().any(|f| f.default == Some(true) && f.never_default != Some(true) && f.policy_routing != Some(true) && f.connectivity == Some(4))
+// A secondary link may carry all IPv4 traffic while the primary
+// carries IPv6, or the other way around. Only call it a fallback if
+// the primary covers every family routed through the secondary.
+fn fallback_routes(main: &ObservedDevice, link: &ObservedDevice) -> bool {
+    let usable = |f: &Family| f.default == Some(true) && f.never_default != Some(true) && f.policy_routing != Some(true) && f.connectivity == Some(4);
+    let mut ready = false;
+    for (primary, secondary) in [(&main.v4, &link.v4), (&main.v6, &link.v6)] {
+        if secondary.default == Some(true) {
+            if !usable(primary) {
+                return false;
+            }
+            ready |= usable(secondary);
+        }
+    }
+    ready
 }
 
 fn physical(d: &ObservedDevice) -> bool {
@@ -428,6 +442,14 @@ impl Snapshot<'_> {
         let d = self.link;
         let local = self.local;
         let id = fingerprint(&[&format!("{issue:?}"), local.permanent_mac.as_deref().unwrap_or(&local.interface), d.uuid.as_deref().unwrap_or("")]);
+        // One DHCP outage can produce many timeouts. Use the last
+        // recovery on this activation so losing the first timeout from
+        // the bounded history cannot trigger another alert.
+        let since = if issue == Issue::NoAddress {
+            current_events(d, self.inputs).rev().find(|e| matches!(e.kind, EventKind::Lease(_) | EventKind::CheckSucceeded)).map(|e| e.at_ms)
+        } else {
+            times_ms.last().copied()
+        };
         let incident = fingerprint(&[
             &id,
             &self.inputs.boot,
@@ -437,7 +459,7 @@ impl Snapshot<'_> {
             &d.device.path,
             d.profile.as_deref().unwrap_or(""),
             local.current_mac.as_deref().unwrap_or(""),
-            &times_ms.last().copied().unwrap_or_default().to_string(),
+            &since.unwrap_or_default().to_string(),
         ]);
         Problem { id, incident, issue, confidence, current: true, local: Some(local.clone()), peer: None, address: None, conflict_mac: None, times_ms, dhcp: dhcp(d), action: None }
     }
@@ -493,7 +515,9 @@ impl Snapshot<'_> {
                 if leased && expected_v4(&d.v4) && self.can_change() && profile_ok(peer) && may_limit(self.local) && may_limit(endpoint) && self.local.permanent_mac != endpoint.permanent_mac {
                     problem.action = if arp_ready(self.local) && arp_ready(endpoint) {
                         self.renew()
-                    } else if endpoint.arp_ignore == Some(0) {
+                    } else if endpoint.arp_ignore == Some(0) && expected_v4(&peer.v4) {
+                        // The reply identifies the peer, but a subnet address
+                        // alone can belong to an intentionally local network.
                         Some(Action::LimitArp)
                     } else {
                         None

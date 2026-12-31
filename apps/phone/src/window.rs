@@ -1816,6 +1816,7 @@ impl Phone {
                 (None, Link::Allow, _) => olo_kit::tr!("“{}” hasn’t allowed this computer its messages yet.", self.state.name),
                 (None, Link::Connecting, _) => olo_kit::tr!("Connecting to “{}”…", self.state.name),
                 (None, _, false) => olo_kit::words::of_said(&self.state.trouble),
+                (None, Link::Away, true) if self.state.others => olo_kit::words::tr(self.state.link_words()).to_owned(),
                 _ => olo_kit::tr!("“{}” is out of reach. It’s tried again by itself.", self.state.name),
             };
             let mut row = div()

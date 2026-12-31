@@ -6,6 +6,46 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Wi-Fi is available if Ethernet disconnects
+
+*17:04*
+
+After Ethernet regains its IPv4 route, the same menu shows that Wi-Fi can take over.
+
+![Wi-Fi is available if Ethernet disconnects](2026-12-30/170453-wi-fi-is-available-if-ethernet-disconnects.png)
+
+### Wi-Fi carries IPv4 while Ethernet carries IPv6
+
+*17:04*
+
+Deskbar leaves off Standing By when Wi-Fi supplies the only route for IPv4 traffic.
+
+![Wi-Fi carries IPv4 while Ethernet carries IPv6](2026-12-30/170453-wi-fi-carries-ipv4-while-ethernet-carries-ipv6.png)
+
+### Sound recognizes the AirPods music profile
+
+*17:04*
+
+Sound checks the matching Bluetooth card when the output omits its profile. It shows the codec and offers to switch to music quality only when the headset uses a call profile.
+
+![Sound recognizes the AirPods music profile](2026-12-30/170452-sound-recognizes-the-airpods-music-profile.png)
+
+### Sound waits for the selected devices
+
+*17:04*
+
+If the default speaker or microphone disappears, Sound shows Unavailable. The volume and mute controls stay hidden until Olo knows which device they would change.
+
+![Sound waits for the selected devices](2026-12-30/170452-sound-waits-for-the-selected-devices.png)
+
+### Phone still gets notifications when message delivery stops
+
+*17:04*
+
+Phone Preferences explains which connection failed. Try Again asks the phone for its messages without changing how Olo shows notifications.
+
+![Phone still gets notifications when message delivery stops](2026-12-30/170452-phone-still-gets-notifications-when-message-deli.png)
+
 ### Services identifies Olo Passwords by name
 
 *16:51*
