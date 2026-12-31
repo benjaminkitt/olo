@@ -266,10 +266,14 @@ impl Pool {
             self.recent_resets.remove(id);
             return;
         };
-        // A late reply only needs the latest reset of each identical
-        // set of limits. A new receipt ID alone changes no coverage.
-        let credit = crate::model::ResetCredit { clears: credit.clears.clone(), gives_back_weekly: credit.gives_back_weekly, ..Default::default() };
-        let scope = ClearedScope { reset_id: String::new(), ..scope };
+        // Only the latest reset of the same limits affects a late report.
+        // Receipt IDs and the order in which limits arrive can both vary.
+        let mut credit = crate::model::ResetCredit { clears: credit.clears.clone(), gives_back_weekly: credit.gives_back_weekly, ..Default::default() };
+        let mut scope = ClearedScope { reset_id: String::new(), ..scope };
+        for names in [&mut credit.clears, &mut scope.cleared_windows, &mut scope.cleared_models] {
+            names.sort_unstable();
+            names.dedup();
+        }
         let history = self.recent_resets.entry(id.to_owned()).or_default();
         if let Some(i) = history.iter().position(|r| r.credit == credit && r.scope == scope) {
             if history[i].at >= at {
@@ -7325,11 +7329,14 @@ mod tests {
     #[tokio::test]
     async fn reset_scope_preserves_a_predecessors_refusal_of_a_different_meter() {
         let mut a = Account::new("a".into(), "A".into(), Provider::Claude);
-        // Nine grants can cover just two limits. None resets Fable's week.
+        // Nine different listings of the same limits must leave the
+        // unrelated Fable weekly refusal in effect.
         let grants: Vec<_> = (0..9)
             .map(|i| {
-                let meter = if i % 2 == 0 { "five_hour" } else { "seven_day" };
-                json!({"id":format!("grant-{i}"),"usable_now":true,"use_requires_limit":false,"resets_left":1,"clears":[meter]})
+                let mut limits = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet"];
+                limits.rotate_left(i % 4);
+                limits.swap(1, 1 + i / 4);
+                json!({"id":format!("grant-{i}"),"usable_now":true,"use_requires_limit":false,"resets_left":1,"clears":limits})
             })
             .collect();
         a.credits = upstream::parse_credits(a.provider, &json!({"cedar_ember":{"eligible":true,"grants":grants}}));
