@@ -59,6 +59,8 @@ pub struct Drain {
     /// Retired: the end of the pipe this copy keeps until it has finished
     /// (`finishing`), which is how the new copy knows it's still at work.
     finishing: Mutex<Option<(Arc<Finishing>, UnixStream)>>,
+    /// A later successful record cannot replace an earlier lost one.
+    missed: AtomicBool,
 }
 
 /// Keep the byte budget of 128 atomic writes. Most records are much
@@ -152,7 +154,7 @@ impl Finishing {
         }
     }
 
-    fn finish(&self, stop: UnixStream) {
+    fn finish(&self, stop: UnixStream) -> bool {
         // The host can exit as soon as this returns. Give a slow
         // reader time to catch up, even if nobody sends another line.
         let q = self.pending.lock().unwrap();
@@ -162,11 +164,15 @@ impl Finishing {
             q.failed = true;
             q.bytes.clear();
         }
+        // The worker can also have emptied the queue after a write
+        // failure. Its failure still belongs to this handover.
+        let flushed = !q.failed;
         drop(q);
         drop(stop);
         if lost != 0 {
             tracing::warn!("pool: the handover ended with {lost} bytes still waiting");
         }
+        flushed
     }
 }
 
@@ -199,6 +205,7 @@ impl Default for Drain {
             retired: AtomicBool::new(false),
             predecessor: Mutex::new(predecessor_from_env()),
             finishing: Mutex::new(None),
+            missed: AtomicBool::new(false),
         }
     }
 }
@@ -375,10 +382,21 @@ impl Drain {
     /// Send one JSON line to the next copy without waiting on its reader.
     /// A full queue or a broken pipe refuses the line.
     pub fn tell(&self, line: &str) -> bool {
-        if !self.retired() || line.len() >= HANDOVER_BYTES || line.contains('\n') {
+        if !self.retired() {
             return false;
         }
-        self.finishing.lock().unwrap().as_ref().is_some_and(|(out, _)| out.send(line))
+        let out = self.finishing.lock().unwrap();
+        let accepted = line.len() < HANDOVER_BYTES && !line.contains('\n') && out.as_ref().is_some_and(|(out, _)| out.send(line));
+        if !accepted {
+            self.missed_line();
+        }
+        accepted
+    }
+
+    /// A response can also be lost after the last save, before the
+    /// pipe opens. Defer reporting it until the host has finished.
+    pub(crate) fn missed_line(&self) {
+        self.missed.store(true, Ordering::Relaxed);
     }
 
     /// The copy this one took over from, as it tells what finished there
@@ -399,11 +417,12 @@ impl Drain {
 
     /// This copy, retired, has finished (or never handed over after all):
     /// the copy it handed over to has the store to itself.
-    pub fn finished(&self) {
+    /// Returns false if we dropped a record or failed to flush the
+    /// pipe. A successful write says nothing about the reader's work.
+    pub fn finished(&self) -> bool {
         let out = self.finishing.lock().unwrap().take();
-        if let Some((out, stop)) = out {
-            out.finish(stop);
-        }
+        let flushed = out.is_none_or(|(out, stop)| out.finish(stop));
+        !self.missed.swap(false, Ordering::Relaxed) && flushed
     }
 
     /// The listening sockets as `LISTENERS_ENV` names them (`PORT=FD`,
@@ -767,10 +786,10 @@ mod tests {
         let (tx, closed) = std::sync::mpsc::channel();
         let old = sender.clone();
         std::thread::spawn(move || {
-            old.finished();
-            let _ = tx.send(());
+            let _ = tx.send(old.finished());
         });
-        closed.recv_timeout(PIPE_WAIT + Duration::from_secs(5)).expect("shutdown waited for a stalled reader");
+        let flushed = closed.recv_timeout(PIPE_WAIT + Duration::from_secs(5)).expect("shutdown waited for a stalled reader");
+        assert!(!flushed, "the writer reported success after dropping a partial record");
         ready(&reader, libc::POLLHUP);
         assert!(!sender.tell(next), "a new request went to the retired writer");
     }
@@ -802,11 +821,11 @@ mod tests {
         }
         let (done, closed) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            sender.finished();
-            let _ = done.send(());
+            let _ = done.send(sender.finished());
         });
-        closed.recv_timeout(GUARD).expect("the handover never finished");
+        let flushed = closed.recv_timeout(GUARD).expect("the handover never finished");
         if reads {
+            assert!(flushed, "a slow reader received a loss warning");
             let got = delivered.recv_timeout(GUARD).expect("the reader never got EOF");
             assert_eq!(got.len(), expected.len(), "the reader missed some records");
             assert!(got == expected, "a handover record was split or reordered");

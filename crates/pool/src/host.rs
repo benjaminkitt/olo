@@ -635,7 +635,7 @@ fn hand_over(shared: &Arc<Shared>) -> Result<u32, HandOverError> {
         while shared.drain.busy() {
             std::thread::sleep(Duration::from_millis(250));
         }
-        shared.drain.finished();
+        finish_handover(&shared.drain, std::io::stderr());
         if kept {
             std::process::exit(0);
         }
@@ -644,6 +644,14 @@ fn hand_over(shared: &Arc<Shared>) -> Result<u32, HandOverError> {
         std::process::exit(0);
     });
     Ok(child.id())
+}
+
+// The standalone host has no tracing subscriber. Report the whole
+// handover once, after the pool and pipe locks have been released.
+fn finish_handover(drain: &crate::drain::Drain, mut warnings: impl Write) {
+    if !drain.finished() {
+        let _ = writeln!(warnings, "olo-pool-host: the handover lost updates. Usage totals or quota limits may be out of date.");
+    }
 }
 
 /// Listens on [`socket`] and answers whoever manages the pool, on a

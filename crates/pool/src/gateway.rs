@@ -2300,7 +2300,12 @@ impl Shared {
             // If a newer edit forces another snapshot it includes
             // earlier responses. Only send what came after that save.
             let writes = self.writes.lock().unwrap();
-            if writes.finishing && !writes.closed {
+            // A deferred usage save can wake while the launcher holds
+            // the final snapshot. Those turns already travel by pipe.
+            if writes.closed {
+                return Ok(());
+            }
+            if writes.finishing {
                 p.after_save = Some(String::new());
             }
             drop(writes);
@@ -5666,6 +5671,7 @@ impl Shared {
             return;
         }
         let Ok(line) = serde_json::to_string(&late()) else {
+            self.drain.missed_line();
             tracing::warn!("pool: couldn’t encode a response for the next copy");
             return;
         };
@@ -5680,6 +5686,7 @@ impl Shared {
                     writes.revision = writes.revision.wrapping_add(1);
                     pending.clear();
                 } else {
+                    self.drain.missed_line();
                     tracing::warn!("pool: a response didn’t fit in the handover");
                 }
             }
@@ -7465,6 +7472,53 @@ mod tests {
         let status = status_json(&pool);
         assert_eq!(status["accounts"][0]["today"]["requests"], 0);
         assert_eq!(status["accounts"][0]["total"]["requests"], 51);
+    }
+
+    #[test]
+    fn a_deferred_save_during_handover_counts_the_last_turn_once() {
+        let dir = crate::test_dir::new("pool-");
+        let store = || Store::with_key(dir.path().join("pool.vault"), [7; 32]);
+        let fake = || Upstreams::fake("http://127.0.0.1:0");
+        let mut saved = Saved::default();
+        saved.accounts.push(Account::new("a".into(), "A".into(), Provider::Codex));
+        store().save(&saved).unwrap();
+
+        // Finish a real turn between the final snapshot and its receipt.
+        // Clearing a previous save error notifies the window at that point.
+        let pending = Arc::new(Mutex::new(None::<Finish>));
+        let reply = pending.clone();
+        let old = Shared::new(saved, Some(store()), fake(), move || {
+            let turn = reply.lock().unwrap().take();
+            drop(turn);
+        });
+        let socket = Turns { id: "a".into(), name: "A".into(), client: "Codex".into(), revision: 0, identity: 0, dispatched_at: now_ms(), jar: Default::default(), family: "gpt-5".into() };
+        let mut turn = old.begin_turn(&socket, "gpt-5");
+        turn.status = 200;
+        turn.ended = true;
+        *pending.lock().unwrap() = Some(turn);
+        old.pool.lock().unwrap().save_error = Some("vault full".into());
+        let hold = old.last_save(HANG_GUARD).unwrap();
+        assert_eq!(old.snapshot().account("a").unwrap().total.requests, 1);
+        assert_eq!(store().read().unwrap().accounts[0].total.requests, 0);
+
+        // A slow launch can outlast USAGE_EVERY. Wake the same saver
+        // that received the turn's deferred write and wait for its reply.
+        let (saved, ack) = std::sync::mpsc::channel();
+        old.save.send(Save::Kept(saved)).unwrap();
+        ack.recv_timeout(HANG_GUARD).unwrap().unwrap();
+
+        let (changed, received) = std::sync::mpsc::channel();
+        let next = Shared::new(store().read().unwrap(), Some(store()), fake(), move || {
+            let _ = changed.send(());
+        });
+        next.drain.took_over_from(old.drain.finishing().unwrap());
+        next.follow_predecessor();
+        old.drain.retire();
+        drop(hold);
+        old.drain.finished();
+        received.recv_timeout(HANG_GUARD).expect("the successor never received the turn");
+        next.keep(HANG_GUARD).unwrap();
+        assert_eq!(store().read().unwrap().accounts[0].total.requests, 1, "the vault and pipe counted the same turn");
     }
 
     #[test]
