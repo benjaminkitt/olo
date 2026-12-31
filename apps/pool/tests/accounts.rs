@@ -113,6 +113,138 @@ fn the_first_account_keeps_its_email_above_the_two_row_footer() {
 }
 
 #[test]
+fn a_stopped_gateway_keeps_the_first_account_and_both_client_switches_in_reach() {
+    use olo_pool_ui::ui::Stands;
+    use olo_token_pool::clients::{Fault, Unread};
+
+    let _lint = lint::Lint::new();
+    let open = |width, height, unread: bool| {
+        let window = olo_kit::open_window(WindowOptions::new("Token Manager", width, height), move |cx| {
+            let shared = Shared::new(Default::default(), None, Upstreams::fake("http://127.0.0.1:9"), || {});
+            let mut pool = demo_data().pool;
+            pool.open.clear();
+            pool.error = Some("Could not bind 127.0.0.1:17892 (address already in use).".into());
+            *shared.pool.lock().unwrap() = pool;
+            let mut told = Told::default();
+            told.service.stands = Stands::Running;
+            told.clients = Some([true, true]);
+            told.record = unread.then(|| Unread { path: "/example/state/client-settings.json".into(), fault: Fault::CutOff { line: 4, column: 1 } });
+            PoolWindow::new(shared, Of { host: None, act: Rc::new(|_| {}) }, told, Tab::Accounts, cx)
+        });
+        window.with(|cx| cx.set_headless_scale(2.0));
+        lint::until_drawn(&window, "the short tile at 2×", |_, cx| cx.scale_factor() == 2.0);
+        let mut running = demo_data().running;
+        running.daemon = None;
+        window.messenger().send(WinMsg::FoundRunning(Box::new(running)));
+        window
+    };
+    words::set("en");
+    for (width, height, unread) in [(1254., 223., false), (346., 223., false), (530., 357., false), (346., 223., true), (1254., 226., true)] {
+        let window = open(width, height, unread);
+        for tab in [Tab::Accounts, Tab::Service] {
+            window.messenger().send(WinMsg::Tab(tab));
+            lint::settle(&window);
+            let nodes = lint::nodes(&window);
+            let shown = |role: &str, label: &str| {
+                nodes
+                    .iter()
+                    .find(|n| n.role == role && n.name.as_deref() == Some(label) && !n.offscreen && n.width > 0.0 && n.height >= 14.0 && n.y + n.height <= height && n.x + n.width <= width)
+                    .unwrap_or_else(|| panic!("missing or clipped {label} at {width} × {height}, unread {unread}"))
+            };
+            for button in ["Change Port…", "Try Again"] {
+                shown("Button", button);
+            }
+            if unread {
+                shown("Button", "Set Aside…");
+                assert!(nodes.iter().any(|n| !n.offscreen && n.name.as_deref().is_some_and(|s| s.contains("client-settings.json"))));
+                if width == 346. && tab == Tab::Accounts {
+                    let painted = lint::drawn(&window, review::drawn_text);
+                    for (label, button) in [("Gateway", "Try Again"), ("Token Manager", "Set Aside…")] {
+                        let action = painted.iter().find(|t| t.label == button).unwrap();
+                        assert!(painted.iter().any(|t| t.label.starts_with(label) && t.baseline == action.baseline), "{label} does not line up with {button}");
+                    }
+                }
+            }
+            if tab == Tab::Accounts {
+                let band = shown("Label", "Claude Code");
+                let account = shown("CheckBox", "Work Max");
+                assert!(account.height >= 19.5 && account.y >= band.y + band.height);
+                for label in ["Add Account…", "Edit Account…", "Refresh Quota"] {
+                    let button = shown("Button", label);
+                    assert!(button.height >= 19.5 && button.y > account.y + account.height);
+                }
+            } else {
+                let footer = shown("Button", "Turn Off").y.min(shown("Button", "Restart").y);
+                for label in ["Claude Code", "Codex"] {
+                    let toggle = shown("CheckBox", label);
+                    assert!(toggle.height >= 19.5 && toggle.y + toggle.height < footer);
+                }
+                // The agent tree keeps the full count even if the second
+                // switch forces the painted text to end at “1 ru…”.
+                let lines = lint::drawn(&window, review::drawn_text);
+                assert!(lines.iter().any(|t| t.label == "1 running" && t.baseline < footer), "clipped count at {width} × {height}");
+                if let Some(header) = nodes.iter().find(|n| !n.offscreen && n.name.as_deref() == Some("Running Sessions")) {
+                    assert!(header.y + header.height + 20.0 <= footer, "the footer covers the sessions list");
+                }
+            }
+        }
+        window.close();
+    }
+
+    words::set("de");
+    let window = open(346., 223., false);
+    lint::settle(&window);
+    let nodes = lint::nodes(&window);
+    let lines = lint::drawn(&window, review::drawn_text);
+    window.close();
+    for (short, full) in [("Add…", "Add Account…"), ("Edit…", "Edit Account…"), ("Refresh", "Refresh Quota")] {
+        let label = words::tr(short);
+        assert!(lines.iter().any(|t| t.label == label), "the button cut {label}");
+        let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(label) && !n.offscreen).unwrap();
+        assert_eq!(button.value.as_deref().and_then(|s| s.lines().next()), Some(words::tr(full)));
+    }
+
+    let window = open(1254., 223., false);
+    for scale in [1., 1.5, 1.75, 2.] {
+        window.with(move |cx| cx.set_headless_scale(scale));
+        lint::until_drawn(&window, "the compact footer scale", move |_, cx| cx.scale_factor() == scale);
+        lint::settle(&window);
+        let lines = lint::drawn(&window, review::drawn_text);
+        let edit = lines.iter().find(|t| t.label == words::tr("Edit Account…")).expect("full button");
+        assert!(lines.iter().any(|t| t.label.starts_with("Aktualisiert ") && t.baseline == edit.baseline), "the update time at {scale}×");
+    }
+    window.close();
+}
+
+#[test]
+fn an_unreachable_host_keeps_its_name_and_retry_inside_the_service_tab() {
+    use olo_pool_ui::ui::Stands;
+
+    let _lint = lint::Lint::new();
+    for language in ["en", "de"] {
+        words::set(language);
+        let host = "Workshop build machine for quarterly reports";
+        let window = olo_kit::open_window(WindowOptions::new("Token Manager", 346., 700.), move |cx| {
+            let shared = Shared::new(Default::default(), None, Upstreams::fake("http://127.0.0.1:9"), || {});
+            let mut told = Told::default();
+            told.service.stands = Stands::Unreachable;
+            told.service.detail = Some("Connection timed out".into());
+            PoolWindow::new(shared, Of { host: Some(host.into()), act: Rc::new(|_| {}) }, told, Tab::Service, cx)
+        });
+        lint::settle(&window);
+        let nodes = lint::nodes(&window);
+        let lines = lint::drawn(&window, review::drawn_text);
+        window.close();
+        let retry = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(words::tr("Try Again")) && n.enabled && !n.offscreen).unwrap();
+        assert!(lines.iter().any(|t| t.label == words::tr("Unreachable")), "the failure was cut off after the host name");
+        for label in [olo_kit::tr!("Token Manager on {}", host), olo_kit::tr!("Can’t reach {}", host)] {
+            let line = nodes.iter().find(|n| !n.offscreen && n.name.as_deref() == Some(label.as_str())).expect("agents retain the full host name");
+            assert!(line.x + line.width <= retry.x + retry.width + 1.0, "{label} crosses the panel’s right edge");
+        }
+    }
+}
+
+#[test]
 fn a_dotted_account_name_keeps_digits_beside_sign_in_again() {
     let _lint = lint::Lint::new();
     words::set("en");
