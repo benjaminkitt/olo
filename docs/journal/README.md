@@ -6,6 +6,102 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### A screenshot from the second display
+
+*14:00*
+
+The first display finished its capture last. After choosing 1280 × 720 on the second display, pressing Return saved the selected pixels from that display.
+
+![A screenshot from the second display](2026-12-31/140045-a-screenshot-from-the-second-display.png)
+
+### A silent microphone in Try Voice Processing
+
+*14:00*
+
+The warning names the input and suggests checking the microphone. In a quarter tile, the warning, Record and the table headings all fit.
+
+![A silent microphone in Try Voice Processing](2026-12-31/140044-a-silent-microphone-in-try-voice-processing.png)
+
+### Recording again after the sound server restarts
+
+*14:00*
+
+The sound server stopped during a recording. Once it came back, Record in the same window made a fresh six-second comparison and cleared the old error.
+
+![Recording again after the sound server restarts](2026-12-31/140044-voice-keeps-a-usable-recording.png)
+
+### A fingerprint retry in German
+
+*14:00*
+
+Lock asks Dana to center a finger on the sensor. When the reader disconnects, the old instruction disappears.
+
+![A fingerprint retry in German](2026-12-31/140044-a-fingerprint-retry-in-german.png)
+
+### Auto Approve waits for the complete choice
+
+*14:00*
+
+The countdown starts after the last numbered choice has text. Changing the selection or sending input stops it.
+
+![Auto Approve waits for the complete choice](2026-12-31/140044-auto-approve-waits-for-the-complete-choice.png)
+
+### A direct message from a group member
+
+*14:00*
+
+A later message from Kenji has its own reply field. Earlier group details stay with the group.
+
+![A direct message from a group member](2026-12-31/140044-a-direct-message-from-a-group-member.png)
+
+### A group conversation on Phone
+
+*14:00*
+
+The phone supplied the members but no way to answer everyone from Olo. Phone keeps this conversation separate and directs the reply to the phone.
+
+![A group conversation on Phone](2026-12-31/140043-a-group-conversation-on-phone.png)
+
+### A later change to 120 Hz
+
+*14:00*
+
+The display changed again while a preview was open. The earlier preview can no longer replace that choice.
+
+![A later change to 120 Hz](2026-12-31/140043-a-later-change-to-120-hz.png)
+
+### The previous refresh rate after a reload
+
+*14:00*
+
+A preview ended before anyone chose Keep. Display shows the last confirmed rate of 60 Hz.
+
+![The previous refresh rate after a reload](2026-12-31/140043-the-previous-refresh-rate-after-a-reload.png)
+
+### Kache catches a build that finishes during Refresh
+
+*14:00*
+
+The newest build arrived while Kache was reading the log. Both incremental builds count in the project list and the rows below.
+
+![Kache catches a build that finishes during Refresh](2026-12-31/140043-kache-catches-a-build-that-finishes-during-refre.png)
+
+### Token Manager keeps the port number in view
+
+*14:00*
+
+Port 17892 is in use. The compact warning still identifies the port, and Change Port keeps the keyboard focus after a reload.
+
+![Token Manager keeps the port number in view](2026-12-31/140042-token-manager-keeps-the-port-number-in-view.png)
+
+### Armada shows why the upload stopped
+
+*14:00*
+
+The host ran out of disk space while receiving Token Manager. Providers keeps the error beside Try Again, even in a quarter of the screen.
+
+![Armada shows why the upload stopped](2026-12-31/140042-armada-shows-why-the-upload-stopped.png)
+
 ### Screenshot over a full-screen PDF
 
 *10:48*
