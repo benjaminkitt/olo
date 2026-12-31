@@ -6,6 +6,86 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### Picking a window without the Chrome extension
+
+*02:04*
+
+Before you choose, Olo explains that Chrome opens the link in a regular window even if you pick an Incognito window.
+
+![Picking a window without the Chrome extension](2026-12-31/020452-picking-a-window-without-the-chrome-extension.png)
+
+### A Chrome window closes during a choice
+
+*02:04*
+
+Open waits for a fresh selection. Pressing Return cannot send the link to the remaining window.
+
+![A Chrome window closes during a choice](2026-12-31/020452-a-chrome-window-closes-during-a-choice.png)
+
+### Back to the selected PDF page
+
+*02:04*
+
+Escape returns to page three. Viewer keeps the image on hand while the scroll position changes.
+
+![Back to the selected PDF page](2026-12-31/020452-back-to-the-selected-pdf-page.png)
+
+### Update a running Token Manager
+
+*02:04*
+
+Update hands the service to the new copy on the same ports.
+
+![Update a running Token Manager](2026-12-31/020451-update-a-running-token-manager.png)
+
+### Start the installed Token Manager
+
+*02:04*
+
+The Service tab offers Start when the host has Token Manager and the service has stopped.
+
+![Start the installed Token Manager](2026-12-31/020451-start-the-installed-token-manager.png)
+
+### A screen update arrives in a quarter tile
+
+*02:04*
+
+The prompt leaves room for the selected screen, even when the host reports the update after the list appears.
+
+![A screen update arrives in a quarter tile](2026-12-31/020451-a-screen-update-arrives-in-a-quarter-tile.png)
+
+### The last account in a short window
+
+*02:04*
+
+Armada keeps the selected account visible after you resize the columns in Providers.
+
+![The last account in a short window](2026-12-31/020451-the-last-account-in-a-short-window.png)
+
+### One graphics card goes to sleep
+
+*02:04*
+
+Activity Monitor stops reading the sleeping card’s sensors. The second temperature trace continues.
+
+![One graphics card goes to sleep](2026-12-31/020451-one-graphics-card-goes-to-sleep.png)
+
+### Stop beside the countdown
+
+*02:04*
+
+Terminal lines up the Stop button with the time left to answer.
+
+![Stop beside the countdown](2026-12-31/020450-stop-beside-the-countdown.png)
+
+### The SSH warning in Edit Host
+
+*02:04*
+
+The triangle sits on the first line of the warning at each display scale.
+
+![The SSH warning in Edit Host](2026-12-31/020450-the-ssh-warning-in-edit-host.png)
+
 ### One swipe in Presentation
 
 *01:11*
