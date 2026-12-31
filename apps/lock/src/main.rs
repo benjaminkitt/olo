@@ -360,7 +360,13 @@ impl Lock {
                 if let Some(before) = before {
                     let _ = before.join();
                 }
+                // A device can reconnect while this listener waits for
+                // its predecessor to release the reader.
+                if s.is_stopped() {
+                    return;
+                }
                 match fingerprint::enrolled(&user) {
+                    Ok(true) if s.is_stopped() => return,
                     Ok(true) => {}
                     Ok(false) | Err(_) => {
                         proxy.send(Msg::NoFinger { listen });
@@ -1792,6 +1798,35 @@ mod remote_tests {
         let ended = rig.ended.recv_timeout(Duration::from_secs(5));
         drop((stop, enrolled));
         ended.expect("unlock waited for the fingerprint bus");
+    }
+
+    #[test]
+    fn a_quick_remote_reconnect_cancels_the_waiting_fingerprint_listener() {
+        let Some(rig) = in_own_program("remote_tests::a_quick_remote_reconnect_cancels_the_waiting_fingerprint_listener", true, true) else { return };
+        // Hold the first enrollment query and its stop. The next local
+        // listener must wait for both, even if a device reconnects.
+        rig.covers(&[PANEL], true);
+        let enrollment = rig.fprint.recv_timeout(HANG_GUARD).expect("the first local listen");
+        rig.covers(&[rd::OUTPUT], false);
+        let stop = rig.fprint.recv_timeout(HANG_GUARD).expect("the first stop");
+        rig.covers(&[PANEL], false);
+        rig.covers(&[rd::OUTPUT], false);
+        let again = rig.fprint.recv_timeout(HANG_GUARD).expect("the second stop");
+        drop((enrollment, stop, again));
+
+        // A canceled listener used to open another connection here,
+        // holding up the next local scan until that connection answered.
+        let start = Instant::now();
+        while !rig.with(|lock| lock.stopping.as_ref().unwrap().is_finished()) {
+            assert!(start.elapsed() < HANG_GUARD, "the reader never stopped");
+            assert!(matches!(rig.fprint.recv_timeout(Duration::from_millis(10)), Err(mpsc::RecvTimeoutError::Timeout)), "the canceled listener reached the reader");
+        }
+        assert_eq!(rig.with(|lock| lock.note()), ("Enter your password".to_owned(), false));
+
+        rig.covers(&[PANEL], false);
+        rig.fprint.recv_timeout(HANG_GUARD).expect("the reader did not come back on disconnect");
+        rig.with(|_| olo_kit::quit());
+        rig.ended.recv_timeout(HANG_GUARD).expect("the lock didn't end");
     }
 
     // While a device is connected to this session (its display among
