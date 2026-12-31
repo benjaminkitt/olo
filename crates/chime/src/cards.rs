@@ -21,19 +21,30 @@ impl Card {
     pub fn speakers(&self) -> Option<(u32, String)> {
         let mut fallback = None;
         for pcm in &self.playback {
-            let id = pcm.1.trim().to_ascii_uppercase();
-            if id.starts_with("SPEAKER") {
-                return Some(pcm.clone());
-            }
-            if fallback.is_some() || id.is_empty() || id.starts_with("DEEPBUFFER") || id.starts_with("JACK OUT") || id == "DIGITAL" || id.ends_with(" DIGITAL") {
-                continue;
+            let label = pcm.1.trim().to_ascii_uppercase();
+            let id = label.strip_suffix("(*)").unwrap_or(&label).trim_end();
+            let speaker = id.starts_with("SPEAKER");
+            if !speaker {
+                if fallback.is_some() || id.is_empty() || id.starts_with("DEEPBUFFER") || id.starts_with("JACK OUT") {
+                    continue;
+                }
+                // A shared Headphone/Speaker PCM can play the chime.
+                // Only skip a jack when the name identifies it alone.
+                let output = id.strip_suffix(" OUT").or_else(|| id.strip_suffix(" OUTPUT")).unwrap_or(id);
+                if matches!(output, "HEADPHONE" | "HEADPHONES" | "HEADSET" | "DIGITAL") || output.ends_with(" DIGITAL") {
+                    continue;
+                }
             }
             // DP and DP0 name display outputs. HEADPHONE also contains
             // those two letters and can share a PCM with the speakers.
             let dp = id.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word.strip_prefix("DP").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())));
-            if !dp && !["HDMI", "DISPLAYPORT", "IEC958", "IEC-958", "S/PDIF", "SPDIF"].iter().any(|&port| id.contains(port)) {
-                fallback = Some(pcm);
+            if dp || ["HDMI", "DISPLAYPORT", "IEC958", "IEC-958", "IEC 958", "S/PDIF", "SPDIF"].iter().any(|&port| id.contains(port)) {
+                continue;
             }
+            if speaker {
+                return Some(pcm.clone());
+            }
+            fallback = Some(pcm);
         }
         fallback.cloned()
     }
@@ -110,7 +121,8 @@ mod tests {
         let dir = test_dir::new("olo-chime-digital-");
         let root = dir.path();
         write(root, "proc/asound/cards", " 0 [Optical]: HDA-Intel - Optical\n 1 [PCH]: HDA-Intel - HDA Intel PCH\n");
-        for (i, id) in ["IEC958", "iec-958", "S/PDIF", "dp-1", "DP0", "hdmi 2", "DisplayPort", ""].iter().enumerate() {
+        let ports = ["IEC958", "iec-958", "IEC 958", "S/PDIF", "dp-1", "DP0", "hdmi 2", "DisplayPort", "Digital Out", "ALC1220 Digital (*)", "Speaker HDMI", ""];
+        for (i, id) in ports.iter().enumerate() {
             write(root, &format!("proc/asound/card0/pcm{i}p/info"), &format!("id: {id}\n"));
         }
         write(root, "proc/asound/card1/pcm0p/info", "id: ALC1220 Digital\n");
@@ -122,6 +134,19 @@ mod tests {
         assert_eq!((card.index, card.speakers().unwrap().0), (1, 2));
         write(root, "proc/asound/card1/pcm3p/info", "id: speaker (*)\n");
         assert_eq!(built_in(&cards(root)).unwrap().speakers().unwrap().0, 3);
+    }
+
+    #[test]
+    fn headphone_jacks_can_appear_before_the_speakers() {
+        let dir = test_dir::new("olo-chime-jacks-");
+        let root = dir.path();
+        write(root, "proc/asound/cards", " 0 [PCH]: HDA-Intel - HDA Intel PCH\n");
+        write(root, "proc/asound/card0/pcm0p/info", "id: Headphones (*)\n");
+        write(root, "proc/asound/card0/pcm1p/info", "id: Headset Out\n");
+        assert!(built_in(&cards(root)).is_none());
+
+        write(root, "proc/asound/card0/pcm2p/info", "id: ALC3287 Analog\n");
+        assert_eq!(built_in(&cards(root)).unwrap().speakers().unwrap().0, 2);
     }
 
     #[test]
