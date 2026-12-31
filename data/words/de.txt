@@ -55735,3 +55735,36 @@ Für Anrufe optimiert
 
 Tuned for recording
 Für Aufnahmen optimiert
+
+Rename Anyway
+Trotzdem umbenennen
+
+Rename “{}” to “{}”? If another file gets that name first, Tracker could replace it.
+„{}“ in „{}“ umbenennen? Wenn eine andere Datei zuerst diesen Namen erhält, könnte Tracker sie ersetzen.
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed.
+„{}“ in „{}“ umbenennen? Tracker kann nicht feststellen, ob dies das Objekt ist, das Sie umbenannt haben.
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed. If another file gets that name first, Tracker could replace it.
+„{}“ in „{}“ umbenennen? Tracker kann nicht feststellen, ob dies das Objekt ist, das Sie umbenannt haben. Wenn eine andere Datei zuerst diesen Namen erhält, könnte Tracker sie ersetzen.
+
+The item or its folder changed. Try renaming it again.
+Das Objekt oder sein Ordner hat sich geändert. Versuchen Sie erneut, das Objekt umzubenennen.
+
+Your swipe was too short. Try again.
+Sie haben zu kurz gewischt. Versuchen Sie es erneut.
+
+Center your finger on the sensor.
+Legen Sie den Finger mittig auf den Sensor.
+
+Lift your finger and try again.
+Heben Sie den Finger an und versuchen Sie es erneut.
+
+That finger is already enrolled.
+Dieser Finger ist bereits registriert.
+
+The sensor has no room for more fingerprints.
+Der Sensor kann keine weiteren Fingerabdrücke speichern.
+
+The fingerprint sensor was disconnected.
+Die Verbindung zum Fingerabdrucksensor wurde getrennt.

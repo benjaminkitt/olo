@@ -55251,3 +55251,36 @@ Tuned for calls
 
 Tuned for recording
 録音向けに調整
+
+Rename Anyway
+それでも名前を変更
+
+Rename “{}” to “{}”? If another file gets that name first, Tracker could replace it.
+「{}」の名前を「{}」に変更しますか？別のファイルに先にこの名前が付くと、Tracker がそのファイルを上書きするおそれがあります。
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed.
+「{}」の名前を「{}」に変更しますか？Tracker では、これが以前に名前を変更した項目かどうか確認できません。
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed. If another file gets that name first, Tracker could replace it.
+「{}」の名前を「{}」に変更しますか？Tracker では、これが以前に名前を変更した項目かどうか確認できません。別のファイルに先にこの名前が付くと、Tracker がそのファイルを上書きするおそれがあります。
+
+The item or its folder changed. Try renaming it again.
+項目またはその親フォルダーが変更されました。もう一度名前を変更してみてください。
+
+Your swipe was too short. Try again.
+指を動かす距離が短すぎます。もう一度お試しください。
+
+Center your finger on the sensor.
+センサーの中央に指を置いてください。
+
+Lift your finger and try again.
+指を離して、もう一度お試しください。
+
+That finger is already enrolled.
+この指の指紋はすでに登録されています。
+
+The sensor has no room for more fingerprints.
+センサーにこれ以上指紋を保存する空き容量がありません。
+
+The fingerprint sensor was disconnected.
+指紋センサーの接続が切れました。

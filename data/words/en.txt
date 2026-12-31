@@ -18415,3 +18415,14 @@ Olo heard sound but couldn’t measure your voice. Try speaking for a few second
 Olo couldn’t try this setting. {}
 Tuned for calls
 Tuned for recording
+Rename Anyway
+Rename “{}” to “{}”? If another file gets that name first, Tracker could replace it.
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed.
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed. If another file gets that name first, Tracker could replace it.
+The item or its folder changed. Try renaming it again.
+Your swipe was too short. Try again.
+Center your finger on the sensor.
+Lift your finger and try again.
+That finger is already enrolled.
+The sensor has no room for more fingerprints.
+The fingerprint sensor was disconnected.

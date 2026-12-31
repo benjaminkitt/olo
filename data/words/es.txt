@@ -55735,3 +55735,36 @@ Ajustado para llamadas
 
 Tuned for recording
 Ajustado para grabaciones
+
+Rename Anyway
+Renombrar de todos modos
+
+Rename “{}” to “{}”? If another file gets that name first, Tracker could replace it.
+¿Renombrar «{}» como «{}»? Si otro archivo recibe antes ese nombre, Tracker podría reemplazarlo.
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed.
+¿Renombrar «{}» como «{}»? Tracker no puede determinar si este es el elemento que renombraste.
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed. If another file gets that name first, Tracker could replace it.
+¿Renombrar «{}» como «{}»? Tracker no puede determinar si este es el elemento que renombraste. Si otro archivo recibe antes ese nombre, Tracker podría reemplazarlo.
+
+The item or its folder changed. Try renaming it again.
+El elemento o su carpeta han cambiado. Intenta renombrar el elemento de nuevo.
+
+Your swipe was too short. Try again.
+El deslizamiento fue demasiado corto. Vuelve a intentarlo.
+
+Center your finger on the sensor.
+Coloca el dedo en el centro del sensor.
+
+Lift your finger and try again.
+Levanta el dedo y vuelve a intentarlo.
+
+That finger is already enrolled.
+Ya has registrado ese dedo.
+
+The sensor has no room for more fingerprints.
+El sensor no tiene espacio para más huellas.
+
+The fingerprint sensor was disconnected.
+Se ha desconectado el sensor de huellas.

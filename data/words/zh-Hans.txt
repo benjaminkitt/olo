@@ -55251,3 +55251,36 @@ Tuned for calls
 
 Tuned for recording
 针对录音优化
+
+Rename Anyway
+仍要重命名
+
+Rename “{}” to “{}”? If another file gets that name first, Tracker could replace it.
+要将“{}”重命名为“{}”吗？如果其他文件先用了这个名称，Tracker 可能会替换该文件。
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed.
+要将“{}”重命名为“{}”吗？Tracker 无法确认这是不是您之前重命名的项目。
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed. If another file gets that name first, Tracker could replace it.
+要将“{}”重命名为“{}”吗？Tracker 无法确认这是不是您之前重命名的项目。如果其他文件先用了这个名称，Tracker 可能会替换该文件。
+
+The item or its folder changed. Try renaming it again.
+此项目或其所在的文件夹已更改。请再次尝试为此项目重命名。
+
+Your swipe was too short. Try again.
+滑动距离太短。请重试。
+
+Center your finger on the sensor.
+请将手指放在传感器中央。
+
+Lift your finger and try again.
+请抬起手指，然后重试。
+
+That finger is already enrolled.
+该手指的指纹已录入。
+
+The sensor has no room for more fingerprints.
+传感器没有足够的空间存储更多指纹。
+
+The fingerprint sensor was disconnected.
+指纹传感器已断开连接。

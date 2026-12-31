@@ -55735,3 +55735,36 @@ Afgestemd op gesprekken
 
 Tuned for recording
 Afgestemd op opnamen
+
+Rename Anyway
+Toch hernoemen
+
+Rename “{}” to “{}”? If another file gets that name first, Tracker could replace it.
+‘{}’ hernoemen naar ‘{}’? Als een ander bestand die naam eerder krijgt, kan Tracker dat bestand vervangen.
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed.
+‘{}’ hernoemen naar ‘{}’? Tracker kan niet vaststellen of dit het item is dat u hebt hernoemd.
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed. If another file gets that name first, Tracker could replace it.
+‘{}’ hernoemen naar ‘{}’? Tracker kan niet vaststellen of dit het item is dat u hebt hernoemd. Als een ander bestand die naam eerder krijgt, kan Tracker dat bestand vervangen.
+
+The item or its folder changed. Try renaming it again.
+Het item of de bijbehorende map is gewijzigd. Probeer het item opnieuw te hernoemen.
+
+Your swipe was too short. Try again.
+U veegde te kort. Probeer het opnieuw.
+
+Center your finger on the sensor.
+Leg uw vinger midden op de sensor.
+
+Lift your finger and try again.
+Til uw vinger op en probeer het opnieuw.
+
+That finger is already enrolled.
+Deze vinger is al geregistreerd.
+
+The sensor has no room for more fingerprints.
+De sensor heeft geen ruimte meer voor vingerafdrukken.
+
+The fingerprint sensor was disconnected.
+De verbinding met de vingerafdruksensor is verbroken.

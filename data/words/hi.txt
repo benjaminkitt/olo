@@ -55735,3 +55735,36 @@ Tuned for calls
 
 Tuned for recording
 रिकॉर्डिंग के लिए समायोजित
+
+Rename Anyway
+फिर भी नाम बदलें
+
+Rename “{}” to “{}”? If another file gets that name first, Tracker could replace it.
+“{}” का नाम बदलकर “{}” रखें? अगर किसी दूसरी फ़ाइल को पहले यह नाम मिल गया, तो Tracker उसकी जगह यह आइटम रख सकता है।
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed.
+“{}” का नाम बदलकर “{}” रखें? Tracker यह पता नहीं लगा सकता कि आपने इसी आइटम का नाम बदला था या नहीं।
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed. If another file gets that name first, Tracker could replace it.
+“{}” का नाम बदलकर “{}” रखें? Tracker यह पता नहीं लगा सकता कि आपने इसी आइटम का नाम बदला था या नहीं। अगर किसी दूसरी फ़ाइल को पहले यह नाम मिल गया, तो Tracker उसकी जगह यह आइटम रख सकता है।
+
+The item or its folder changed. Try renaming it again.
+आइटम या उसका फ़ोल्डर बदल गया है। आइटम का नाम फिर से बदलने की कोशिश करें।
+
+Your swipe was too short. Try again.
+आपने उँगली बहुत कम दूरी तक सरकाई। फिर कोशिश करें।
+
+Center your finger on the sensor.
+उँगली सेंसर के बीच में रखें।
+
+Lift your finger and try again.
+उँगली उठाएँ और फिर कोशिश करें।
+
+That finger is already enrolled.
+यह उँगली पहले से पंजीकृत है।
+
+The sensor has no room for more fingerprints.
+सेंसर में और फ़िंगरप्रिंट सहेजने की जगह नहीं है।
+
+The fingerprint sensor was disconnected.
+फ़िंगरप्रिंट सेंसर का कनेक्शन टूट गया।

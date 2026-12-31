@@ -56703,3 +56703,36 @@ Tuned for calls
 
 Tuned for recording
 Настроено для записи
+
+Rename Anyway
+Всё равно переименовать
+
+Rename “{}” to “{}”? If another file gets that name first, Tracker could replace it.
+Переименовать «{}» в «{}»? Если другой файл получит это имя раньше, Tracker может его заменить.
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed.
+Переименовать «{}» в «{}»? Tracker не может определить, тот ли это объект, который вы переименовали.
+
+Rename “{}” to “{}”? Tracker can’t tell if this is the item you renamed. If another file gets that name first, Tracker could replace it.
+Переименовать «{}» в «{}»? Tracker не может определить, тот ли это объект, который вы переименовали. Если другой файл получит это имя раньше, Tracker может его заменить.
+
+The item or its folder changed. Try renaming it again.
+Объект или его папка изменились. Попробуйте переименовать объект ещё раз.
+
+Your swipe was too short. Try again.
+Движение было слишком коротким. Повторите попытку.
+
+Center your finger on the sensor.
+Приложите палец к центру сканера.
+
+Lift your finger and try again.
+Поднимите палец и повторите попытку.
+
+That finger is already enrolled.
+Отпечаток этого пальца уже зарегистрирован.
+
+The sensor has no room for more fingerprints.
+В сканере нет места для новых отпечатков.
+
+The fingerprint sensor was disconnected.
+Сканер отпечатков пальцев отключён.
