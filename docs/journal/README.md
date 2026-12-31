@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Distinguish Activity Monitor’s graph lines
+
+*16:22*
+
+CPU usage and CPU pressure used to share a color in this look. Each line now matches a distinct swatch in the legend. The same fix separates Network send and Disk write.
+
+![Distinguish Activity Monitor’s graph lines](2026-12-30/162212-distinguish-activity-monitor-s-graph-lines.png)
+
 ### StyledEdit explains why it couldn’t open a document
 
 *16:19*
