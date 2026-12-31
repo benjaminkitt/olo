@@ -162,10 +162,6 @@ pub struct SavedAppState {
     pub cached_host_screens: Vec<crate::screens_sock::SavedHostScreens>,
 }
 
-/// Under this width (points) a pane's Auto Approve countdown says only
-/// "Yes in N s" (at full length it took two thirds of a half pane).
-const COUNTDOWN_SHORT: f32 = 480.0;
-
 /// Auto Approve on or off for a pane (`said`: its name, for the
 /// question). Turning it on is the person's (Terminal's rule): asked for
 /// through the commands socket (an agent, the palette), they are asked
@@ -9785,13 +9781,8 @@ fn render_single_pane(
         // (Its screen's width as last drawn: `pane_w` is the window's
         // share, the sidebar's width in it.)
         let drawn = f32::from(visual.bounds.get().size.width);
-        let narrow = if drawn > 0.0 { drawn } else { pane_w } < COUNTDOWN_SHORT;
-        screen_box = screen_box.child(div().absolute().right(px(m::SPACING)).top(px(m::SPACING)).child(widgets::agent_marks::auto_approve_countdown(
-            left,
-            narrow,
-            format!("rex-auto-approve-stop-{}", bk.block_id),
-            move |_, _| hub_stop.stop_auto_approve(&key_stop),
-        )));
+        let width = if drawn > 0.0 { drawn } else { pane_w };
+        screen_box = screen_box.child(widgets::agent_marks::auto_approve_in_pane(left, width, format!("rex-auto-approve-stop-{}", bk.block_id), move |_, _| hub_stop.stop_auto_approve(&key_stop)));
     }
     if let Some(retry) = retry {
         screen_box = screen_box.child(retry_terminal_panel(bk.clone(), br.clone(), retry, panes, size));

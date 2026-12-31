@@ -145,9 +145,6 @@ const WAIT_SAID_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 /// The width under which Auto Approve's countdown says its short words ("Yes in 8 s"), as
 /// Terminal's.
 const COUNTDOWN_SHORT: f32 = 480.0;
-/// What Auto Approve's countdown box takes besides its words (its Stop, gap and padding):
-/// the words of a request no box is tied to are cut to what is left of the terminal's width.
-const COUNTDOWN_BESIDES: f32 = 72.0;
 const MIN_WIDTH: f32 = 346.0;
 /// The middle horizontal third on a 1280 × 800 screen leaves 223 points
 /// below the tab and inside the border. Keep the minimum on the two-point grid.
@@ -5825,7 +5822,10 @@ impl ArmadaApp {
             let run = agent_head::Run::new(self, &agent)?;
             let scale = cx.scale_factor();
             let (top, row) = self.terminal.read(cx).row_grid(scale);
-            let about = (told.approval_id.is_empty() && !told.words.is_empty()).then(|| (SharedString::from(told.words.clone()), (avail_w - 2.0 * m::SPACING - COUNTDOWN_BESIDES).clamp(120.0, 320.0)));
+            let about = (told.approval_id.is_empty() && !told.words.is_empty()).then(|| {
+                let controls = olo_kit::widgets::button_width("Stop", true) + m::LABEL_GAP + 2.0 * m::TIGHT;
+                (SharedString::from(told.words.clone()), (page - 2.0 * m::SPACING - controls).clamp(120.0, 320.0))
+            });
             let id = match told.request.filter(|_| told.approval_id.is_empty()) {
                 Some(request) => format!("auto-answer-stop-request-{request}"),
                 None => format!("auto-answer-stop-{}", told.approval_id),
@@ -5833,7 +5833,7 @@ impl ArmadaApp {
             Some(div().absolute().right(px(m::SPACING)).top(px(top)).child(olo_kit::widgets::agent_marks::auto_answer_countdown(
                 left,
                 told.yes,
-                avail_w < COUNTDOWN_SHORT,
+                page < COUNTDOWN_SHORT,
                 about,
                 Some(row),
                 id,
@@ -16749,6 +16749,34 @@ mod tree_rows {
             w.message(advanced::AdvancedMsg::Kept(0), cx);
         });
         none_sent("a daemon from before");
+    }
+
+    #[test]
+    fn a_long_held_request_fits_the_terminal_with_a_translated_stop_button() {
+        crate::test_language::in_language("ru", || {
+            let _lint = olo_kit::lint::Lint::new();
+            let window = sidebar_with_a_host();
+            let detail = "Gallery / Lanterns / Evening in the orchard / A set of pictures from the winter walk beside the lake";
+            window.update(move |app, cx| {
+                let mut view = agent("a", AgentState::Working);
+                view.auto_approve = true;
+                view.auto_answer = Some(olo_armada_proto::AutoAnswer { approval_id: String::new(), request: Some(7), words: detail.into(), yes: true, left_ms: 90_000 });
+                app.note_countdown(&view);
+                app.active_tree = Some("t".into());
+                app.agents = vec![view];
+                app.choose_agent("a".into());
+                app.tab = MainTab::Agent;
+                app.side_pane.show_rest();
+                cx.resize_window(olo_kit::size(px(MIN_WIDTH), px(610.)));
+                cx.invalidate();
+            });
+            olo_kit::lint::until_drawn(&window, "the narrow Agent tab", |_, cx| cx.viewport_size().width == px(MIN_WIDTH) && !cx.resize_pending() && !cx.commit_held());
+            let nodes = olo_kit::lint::nodes(&window);
+            let term = nodes.iter().find(|n| n.role == "Terminal").unwrap();
+            let band = nodes.iter().find(|n| n.role == "Status" && n.name.as_deref().is_some_and(|s| s.ends_with(detail))).unwrap();
+            assert!(band.x >= term.x + m::SPACING && band.x + band.width <= term.x + term.width - m::SPACING, "{band:?} over {term:?}");
+            window.close();
+        });
     }
 
     /// Auto Approve's countdown, as the daemon tells it: over the box standing, shown over
