@@ -1195,6 +1195,13 @@ fn draw_preview(g: &mut Painter, e: &Entry, shown: Bounds<Pixels>) {
         if y + step * (1 + extra) as f32 > bottom {
             break;
         }
+        if stacked {
+            // Each line is centered across the preview. Its left edge depends on the words.
+            for row in 0..=extra {
+                let top = y + step * row as f32;
+                olo_kit::review::band(g, Bounds::from_corners(point(shown.left(), top), point(shown.right(), top + step)));
+            }
+        }
         let key = style::label(g, kx, y + step / 2., key_align, k, style::SMALL_SIZE, plain.clone(), style::disabled_text(&p));
         if stacked {
             y += step;
