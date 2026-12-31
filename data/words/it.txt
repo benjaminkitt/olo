@@ -837,6 +837,9 @@ Accetta
 Access
 Accesso
 
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
+L’accesso termina quando Passwords si blocca o dopo 10 minuti di inattività. Dura al massimo 12 ore.
+
 Account
 Account
 
@@ -1561,6 +1564,12 @@ Consentire a {} di accedere ai tuoi host con le tue chiavi SSH?
 
 Allow {}’s programs to keep running
 Consenti ai programmi di {} di restare in esecuzione
+
+Allow “{}” to sign in with your SSH keys?
+Consentire a “{}” di accedere con le tue chiavi SSH?
+
+Allow “{}” to use your passwords?
+Consentire a “{}” di usare le tue password?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Consentire a “{}” di usare {}{}? Con Sempre avrà accesso a ogni richiesta finché non revochi il permesso in File ▸ App autorizzate….
@@ -16635,6 +16644,12 @@ Altri programmi
 Other Updates
 Altri aggiornamenti
 
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+Gli altri comandi della stessa sessione possono leggere le tue password e accedere con le tue chiavi SSH.
+
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
+Gli altri comandi di questo terminale possono leggere le tue password e accedere con le tue chiavi SSH.
+
 Other releases:
 Altre versioni:
 
@@ -23562,6 +23577,12 @@ Il limite di priorità in tempo reale di questo account è {}. Con rtkit, un pro
 
 This action exceeded the host’s size limit and can’t be shown here.
 L’azione supera il limite di dimensione dell’host e non può essere mostrata qui.
+
+This approval also covers other commands in the same session.
+Questa autorizzazione vale anche per gli altri comandi della stessa sessione.
+
+This approval also covers other commands in this terminal.
+Questa autorizzazione vale anche per gli altri comandi di questo terminale.
 
 This backup was made by a newer Olo.
 Questo backup è stato creato con una versione più recente di Olo.
@@ -41604,6 +41625,12 @@ Titoli delle finestre
 
 Train Again…
 Ripeti addestramento…
+
+Access to sound devices was denied.
+Accesso ai dispositivi audio negato.
+
+Couldn’t read the list of sound devices.
+Impossibile leggere l’elenco dei dispositivi audio.
 
 No sound server is running.
 Nessun server audio in esecuzione.

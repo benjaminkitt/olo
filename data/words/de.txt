@@ -837,6 +837,9 @@ Annehmen
 Access
 Zugriff
 
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
+Der Zugriff endet, wenn Passwords gesperrt wird oder wenn Sie den Zugriff 10 Minuten lang nicht nutzen. Er gilt höchstens 12 Stunden.
+
 Account
 Konto
 
@@ -1561,6 +1564,12 @@ Allow {} to sign in to your hosts with your SSH keys?
 
 Allow {}’s programs to keep running
 Programme von {} weiterlaufen lassen
+
+Allow “{}” to sign in with your SSH keys?
+„{}“ erlauben, sich mit Ihren SSH-Schlüsseln anzumelden?
+
+Allow “{}” to use your passwords?
+„{}“ erlauben, Ihre Passwörter zu verwenden?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 „{}“ erlauben, {}{} zu verwenden? „Immer“ lässt es jedes Mal zu, wenn es fragt, bis Sie es zurücknehmen (Ablage ▸ Erlaubte Apps …).
@@ -16635,6 +16644,12 @@ Andere Programme
 Other Updates
 Andere Updates
 
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+Andere Befehle in derselben Sitzung können Ihre Passwörter lesen und sich mit Ihren SSH-Schlüsseln anmelden.
+
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
+Andere Befehle in diesem Terminal können Ihre Passwörter lesen und sich mit Ihren SSH-Schlüsseln anmelden.
+
 Other releases:
 Weitere Versionen:
 
@@ -23562,6 +23577,12 @@ Die Echtzeitpriorität dieses Kontos ist auf {} begrenzt. rtkit beendet ein Prog
 
 This action exceeded the host’s size limit and can’t be shown here.
 Diese Aktion überschreitet die Größenbeschränkung des Hosts und kann hier nicht angezeigt werden.
+
+This approval also covers other commands in the same session.
+Diese Freigabe gilt auch für andere Befehle in derselben Sitzung.
+
+This approval also covers other commands in this terminal.
+Diese Freigabe gilt auch für andere Befehle in diesem Terminal.
 
 This backup was made by a newer Olo.
 Dieses Backup stammt von einem neueren Olo.
@@ -41604,6 +41625,12 @@ Fenstertitel
 
 Train Again…
 Erneut trainieren…
+
+Access to sound devices was denied.
+Der Zugriff auf die Audiogeräte wurde verweigert.
+
+Couldn’t read the list of sound devices.
+Die Liste der Audiogeräte konnte nicht gelesen werden.
 
 No sound server is running.
 Es läuft kein Audioserver.

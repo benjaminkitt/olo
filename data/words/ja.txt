@@ -832,6 +832,9 @@ Accept
 Access
 アクセス
 
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
+Passwordsがロックされるか、最後の使用から10分経つとアクセスできなくなります。許可の有効期間は最長12時間です。
+
 Account
 アカウント
 
@@ -1554,6 +1557,12 @@ Allow {} to sign in to your hosts with your SSH keys?
 
 Allow {}’s programs to keep running
 {} のプログラムの継続実行を許可
+
+Allow “{}” to sign in with your SSH keys?
+「{}」がSSH鍵を使ってサインインすることを許可しますか？
+
+Allow “{}” to use your passwords?
+「{}」にパスワードの使用を許可しますか？
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 「{}」に{}{}の使用を許可しますか？「常に許可」を選ぶと、「ファイル」▸「許可したアプリ…」で取り消すまでアクセスできます。
@@ -16507,6 +16516,12 @@ Other Programs
 Other Updates
 その他の更新
 
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+同じセッションの他のコマンドも、パスワードを読み取り、SSH鍵を使ってサインインできます。
+
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
+この端末の他のコマンドも、パスワードを読み取り、SSH鍵を使ってサインインできます。
+
 Other releases:
 その他のリリース：
 
@@ -23409,6 +23424,12 @@ This account’s realtime priority limit is {}. With rtkit, a program ends when 
 
 This action exceeded the host’s size limit and can’t be shown here.
 この操作はホストのサイズ上限を超えたため、ここでは表示できません。
+
+This approval also covers other commands in the same session.
+この許可は同じセッションの他のコマンドにも適用されます。
+
+This approval also covers other commands in this terminal.
+この許可はこの端末の他のコマンドにも適用されます。
 
 This backup was made by a newer Olo.
 このバックアップは新しいバージョンのOloで作成されています。
@@ -41181,6 +41202,12 @@ Window titles
 
 Train Again…
 再学習…
+
+Access to sound devices was denied.
+オーディオ機器へのアクセスが拒否されました。
+
+Couldn’t read the list of sound devices.
+オーディオ機器の一覧を読み取れませんでした。
 
 No sound server is running.
 サウンドサーバーが実行されていません。

@@ -275,6 +275,7 @@ Acceleration:
 Accent
 Accept
 Access
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
 Account
 Account connectors turn off.
 Account on “{}”
@@ -516,6 +517,8 @@ Allow {} to move “{}” to the Archive?
 Allow {} to sign in
 Allow {} to sign in to your hosts with your SSH keys?
 Allow {}’s programs to keep running
+Allow “{}” to sign in with your SSH keys?
+Allow “{}” to use your passwords?
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Allowed with {}
 Along the Bottom
@@ -5500,6 +5503,8 @@ Other Applications
 Other Mice
 Other Programs
 Other Updates
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
 Other releases:
 Other secrets
 Other workspaces’ applications start collapsed
@@ -7801,6 +7806,8 @@ This Touchpad
 This account has a two-step password.
 This account’s realtime priority limit is {}. With rtkit, a program ends when its realtime thread runs for 200 ms without a pause. Allow Realtime raises the limit to {} at your next login so display, input and sound can run in realtime. Olo ends threads that stall for 30 s and reports them.
 This action exceeded the host’s size limit and can’t be shown here.
+This approval also covers other commands in the same session.
+This approval also covers other commands in this terminal.
 This backup was made by a newer Olo.
 This build doesn’t carry Armada’s elevation files. Use a release.
 This build of Olo Agent Armada carries no Token Manager for a host of this kind ({}).
@@ -13725,6 +13732,8 @@ Try the keys
 Type a letter to choose an item. Esc hides the hints.
 Window titles
 Train Again…
+Access to sound devices was denied.
+Couldn’t read the list of sound devices.
 No sound server is running.
 No input devices.
 No output devices.

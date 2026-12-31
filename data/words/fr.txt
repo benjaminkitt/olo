@@ -837,6 +837,9 @@ Accepter
 Access
 Accès
 
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
+L’accès prend fin au verrouillage de Passwords ou après 10 minutes d’inactivité. Il dure au maximum 12 heures.
+
 Account
 Compte
 
@@ -1561,6 +1564,12 @@ Autoriser {} à se connecter à vos hôtes avec vos clés SSH ?
 
 Allow {}’s programs to keep running
 Autoriser les programmes de {} à continuer de fonctionner
+
+Allow “{}” to sign in with your SSH keys?
+Autoriser « {} » à se connecter avec vos clés SSH ?
+
+Allow “{}” to use your passwords?
+Autoriser « {} » à utiliser vos mots de passe ?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Autoriser « {} » à utiliser {}{} ? Toujours le lui laisse chaque fois qu’il le demande, jusqu’à ce que vous le retiriez (Fichier ▸ Apps autorisées…).
@@ -16635,6 +16644,12 @@ Autres programmes
 Other Updates
 Autres mises à jour
 
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+Les autres commandes de la même session peuvent lire vos mots de passe et se connecter avec vos clés SSH.
+
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
+Les autres commandes de ce terminal peuvent lire vos mots de passe et se connecter avec vos clés SSH.
+
 Other releases:
 Autres versions :
 
@@ -23562,6 +23577,12 @@ La priorité temps réel de ce compte est limitée à {}. Avec rtkit, un program
 
 This action exceeded the host’s size limit and can’t be shown here.
 Cette action dépasse la taille maximale autorisée par l’hôte et ne peut pas être affichée ici.
+
+This approval also covers other commands in the same session.
+Cette autorisation s’applique aussi aux autres commandes de la même session.
+
+This approval also covers other commands in this terminal.
+Cette autorisation s’applique aussi aux autres commandes de ce terminal.
 
 This backup was made by a newer Olo.
 Cette sauvegarde a été faite par un Olo plus récent.
@@ -41604,6 +41625,12 @@ Titres des fenêtres
 
 Train Again…
 Réentraîner…
+
+Access to sound devices was denied.
+L’accès aux appareils audio a été refusé.
+
+Couldn’t read the list of sound devices.
+Impossible de lire la liste des appareils audio.
 
 No sound server is running.
 Aucun serveur audio n’est en cours d’exécution.

@@ -77,6 +77,10 @@ struct Conn {
 impl Conn {
     fn connect() -> Result<Conn> {
         let path = socket_path().ok_or_else(|| ProtocolError::Invalid("no sound server".into()))?;
+        Self::at(&path)
+    }
+
+    fn at(path: &Path) -> Result<Conn> {
         let stream = UnixStream::connect(path)?;
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
         let mut c = Conn { sock: BufReader::new(stream), version: protocol::MAX_VERSION, seq: 0 };
@@ -694,9 +698,31 @@ pub fn watch_devices(mut changed: impl FnMut(Option<Devices>)) -> ! {
 }
 
 /// [`watch_devices`], as the sound server has them ([`devices_raw`]).
-pub fn watch_devices_raw(mut changed: impl FnMut(Option<Devices>)) -> ! {
-    let mut last: Option<Option<Devices>> = None;
-    let mut report = |d: Option<Devices>| {
+pub fn watch_devices_raw(changed: impl FnMut(Option<Devices>)) -> ! {
+    watch_inventory(|list| list.ok(), changed)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceListError {
+    NoServer,
+    AccessDenied,
+    Unavailable,
+}
+
+pub type DeviceList = std::result::Result<Devices, DeviceListError>;
+
+/// Like [`watch_devices`], with the reason a list is unavailable.
+pub fn watch_device_list(mut changed: impl FnMut(DeviceList)) -> ! {
+    watch_inventory(|list| list, move |list| changed(list.map(Devices::presented)))
+}
+
+// Compare what each observer sees. For observers that only know None,
+// changing from one error to another is still the same missing list.
+fn watch_inventory<T: Clone + PartialEq>(project: impl Fn(DeviceList) -> T, mut changed: impl FnMut(T)) -> ! {
+    use std::io::ErrorKind;
+    let mut last = None;
+    let mut report = |list| {
+        let d = project(list);
         if last.as_ref() != Some(&d) {
             last = Some(d.clone());
             changed(d);
@@ -704,23 +730,29 @@ pub fn watch_devices_raw(mut changed: impl FnMut(Option<Devices>)) -> ! {
     };
     loop {
         let r: Result<()> = (|| {
-            let mut query = Conn::connect()?;
-            let mut events = Conn::connect()?;
+            let path = socket_path().ok_or_else(|| std::io::Error::from(ErrorKind::NotFound))?;
+            let mut query = Conn::at(&path)?;
+            let mut events = Conn::at(&path)?;
             // (Cards too: a Bluetooth device's profile turned on or off.)
             events.subscribe(SubscriptionMask::SINK | SubscriptionMask::SOURCE | SubscriptionMask::SERVER | SubscriptionMask::CARD)?;
-            report(Some(query.devices()?));
+            report(Ok(query.devices()?));
             loop {
                 let (_, cmd) = protocol::read_command_message(&mut events.sock, events.version)?;
                 if let Command::SubscribeEvent(_) = cmd {
                     std::thread::sleep(Duration::from_millis(30));
-                    report(Some(query.devices()?));
+                    report(Ok(query.devices()?));
                 }
             }
         })();
         if let Err(e) = r {
             tracing::debug!("sound server: {e}");
+            report(Err(match e {
+                ProtocolError::ServerError(protocol::PulseError::AccessDenied) => DeviceListError::AccessDenied,
+                ProtocolError::Io(e) if e.kind() == ErrorKind::PermissionDenied => DeviceListError::AccessDenied,
+                ProtocolError::Io(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => DeviceListError::NoServer,
+                _ => DeviceListError::Unavailable,
+            }));
         }
-        report(None);
         std::thread::sleep(Duration::from_secs(3));
     }
 }

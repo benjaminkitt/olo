@@ -837,6 +837,9 @@ Aceptar
 Access
 Acceso
 
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
+El acceso termina cuando Passwords se bloquea o tras 10 minutos sin uso. Dura como máximo 12 horas.
+
 Account
 Cuenta
 
@@ -1561,6 +1564,12 @@ Allow {} to sign in to your hosts with your SSH keys?
 
 Allow {}’s programs to keep running
 Permitir que los programas de {} sigan ejecutándose
+
+Allow “{}” to sign in with your SSH keys?
+¿Permitir que «{}» inicie sesión con tus claves SSH?
+
+Allow “{}” to use your passwords?
+¿Permitir que «{}» use tus contraseñas?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 ¿Permitir que «{}» use {}{}? Siempre se lo deja usar cada vez que lo pida, hasta que lo retires (Archivo ▸ Apps permitidas…).
@@ -16635,6 +16644,12 @@ Otros programas
 Other Updates
 Otras actualizaciones
 
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+Otros comandos de la misma sesión pueden leer tus contraseñas e iniciar sesión con tus claves SSH.
+
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
+Otros comandos de este terminal pueden leer tus contraseñas e iniciar sesión con tus claves SSH.
+
 Other releases:
 Otras versiones:
 
@@ -23562,6 +23577,12 @@ El límite de prioridad en tiempo real de esta cuenta es {}. Con rtkit, un progr
 
 This action exceeded the host’s size limit and can’t be shown here.
 La acción superó el límite de tamaño del equipo y no se puede mostrar aquí.
+
+This approval also covers other commands in the same session.
+Esta autorización también se aplica a otros comandos de la misma sesión.
+
+This approval also covers other commands in this terminal.
+Esta autorización también se aplica a otros comandos de este terminal.
 
 This backup was made by a newer Olo.
 Esta copia la hizo un Olo más nuevo.
@@ -41604,6 +41625,12 @@ Títulos de ventana
 
 Train Again…
 Volver a entrenar…
+
+Access to sound devices was denied.
+Se denegó el acceso a los dispositivos de sonido.
+
+Couldn’t read the list of sound devices.
+No se pudo leer la lista de dispositivos de sonido.
 
 No sound server is running.
 No hay ningún servidor de sonido en ejecución.
