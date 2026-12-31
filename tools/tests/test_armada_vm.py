@@ -1,10 +1,54 @@
-"""Check the lifetime of a guest folder without starting a guest."""
+"""Check guest configuration and cleanup without starting a guest."""
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+
+
+class GuestSeedTest(unittest.TestCase):
+    def test_a_prepared_guest_binds_only_its_new_forwarded_quic_port(self):
+        import json
+        import runpy
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        tool = Path(__file__).resolve().parents[1] / "dev/armada-vm"
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
+            vm = Path(tmp)
+            environment = vm / "environment"
+            with patch.dict(os.environ, OLO_ARMADA_VM_ROOT=tmp):
+                script = runpy.run_path(tool)
+
+            def boot(seed):
+                header, data = (seed / "user-data").read_text().split("\n", 1)
+                self.assertEqual(header, "#cloud-config")
+                config = json.loads(data)
+                command, = config["bootcmd"]
+                self.assertEqual(command[-1], "/etc/environment")
+                self.assertFalse(any(f["path"] == command[-1] for f in config.get("write_files", [])))
+                # Run the guest's command on a private copy of its environment.
+                subprocess.run([*command[:-1], environment], cwd=tmp, env={"HOME": tmp, "PATH": tmp},
+                               stdin=subprocess.DEVNULL, check=True, timeout=5)
+
+            client = vm / "key"
+            client.touch()
+            client.with_suffix(".pub").write_text("ssh-ed25519 client\n")
+            with patch.object(subprocess, "run"):  # Stop before Podman makes the ISO.
+                script["seed"](vm, "fresh", 52113, "runner")
+            boot(vm)
+            self.assertEqual(environment.read_bytes(), b"OLO_ARMADA_QUIC_BIND=0.0.0.0:52113\n")
+
+            # A kept disk can have several old ports. PAM can choose the first.
+            keep = b'# OLO_ARMADA_QUIC_BIND is assigned at boot\nLANG="en_US.UTF-8"\r\n\nOLO_ARMADA_QUIC_BIND_OTHER=keep'
+            environment.write_bytes(environment.read_bytes() + b"  export OLO_ARMADA_QUIC_BIND=0.0.0.0:60129\n" + keep)
+            (vm / "host_ed25519").write_text("guest\n")
+            (vm / "host_ed25519.pub").write_text("ssh-ed25519 guest\n")
+            args = SimpleNamespace(name="prepared", ssh_port=52773, quic_port=52766, packages=[], share=[])
+            script["direct_seed"](args, vm, client)
+            boot(vm / "seed")
+            self.assertEqual(environment.read_bytes(), b"OLO_ARMADA_QUIC_BIND=0.0.0.0:52766\n" + keep)
 
 
 class WatcherTest(unittest.TestCase):
