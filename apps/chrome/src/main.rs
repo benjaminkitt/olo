@@ -488,11 +488,9 @@ fn main() {
                 return;
             }
             if windows.len() >= 2 {
-                match choose::ask(pid, &link, windows) {
+                let argv = std::iter::once(chrome.clone().into_os_string()).chain(chrome_args(&args, on_screen()).into_iter().map(Into::into)).collect();
+                match choose::ask(pid, dir, argv, &link, windows) {
                     choose::Choice::Cancel | choose::Choice::Opened => return,
-                    // Chrome opens a link in the window used last of the
-                    // profile used last: the one just brought forward.
-                    choose::Choice::InFront => args.retain(|a| !a.starts_with("--profile-directory=")),
                     choose::Choice::NewWindow => args.insert(0, "--new-window".to_owned()),
                 }
             }

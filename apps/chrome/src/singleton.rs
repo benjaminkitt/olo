@@ -69,6 +69,22 @@ pub fn hand_over(dir: &Path, argv: &[OsString], token: Option<&str>, new_window:
     }
 }
 
+/// Only the Chrome that offered the selected window can accept the link.
+/// The picker has already activated it. A lost reply must not trigger a
+/// second delivery or a new browser launch.
+pub fn hand_over_pick(dir: &Path, argv: &[OsString], pid: u32, still_selected: impl FnOnce() -> bool) -> bool {
+    let Ok(cwd) = std::env::current_dir() else { return false };
+    let packet = message(&cwd, argv);
+    let deadline = Instant::now() + PATIENCE;
+    let Ok(stream) = olo_protocol::UnixDeadlineStream::connect_until(&dir.join("SingletonSocket"), deadline) else { return false };
+    let socket = stream.into_stream();
+    let Ok(peer) = rustix::net::sockopt::socket_peercred(&socket) else { return false };
+    if peer.pid.as_raw_nonzero().get() as u32 != pid || holder(dir) != Some(pid) || !still_selected() {
+        return false;
+    }
+    transmit(olo_protocol::UnixDeadlineStream::from_stream_until(socket, deadline), &packet, deadline).is_ok_and(|reply| reply.starts_with(b"ACK"))
+}
+
 /// Request a token over the launcher's OLO_SOCKET. Check that the
 /// issuer matches the launcher's WAYLAND_DISPLAY before registering it
 /// with the browser's proxy.
@@ -115,7 +131,10 @@ fn register_proxy(pid: u32, token: &str, to: &Path, deadline: std::time::Instant
 /// Write `msg` to the socket at `path`, and read its answer.
 fn send(path: &Path, msg: &[u8], patience: Duration) -> std::io::Result<Vec<u8>> {
     let deadline = Instant::now() + patience;
-    let mut stream = olo_protocol::UnixDeadlineStream::connect_until(path, deadline)?;
+    transmit(olo_protocol::UnixDeadlineStream::connect_until(path, deadline)?, msg, deadline)
+}
+
+fn transmit(mut stream: olo_protocol::UnixDeadlineStream, msg: &[u8], deadline: Instant) -> std::io::Result<Vec<u8>> {
     stream.write_all(msg)?;
     let socket = stream.into_stream();
     socket.shutdown(std::net::Shutdown::Write)?;
@@ -207,6 +226,46 @@ mod tests {
             peer.read_to_string(&mut request).unwrap();
             assert_eq!(request, "where-v4 42\n");
         });
+    }
+
+    #[test]
+    fn a_chrome_picker_rechecks_the_running_browser_and_selection_before_delivery() {
+        let home = crate::test_dir::with_limit("picked-", 107 - "/SingletonSocket".len());
+        let dir = home.path();
+        let pid = std::process::id();
+        let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
+        std::os::unix::fs::symlink(format!("{}-{pid}", host.trim()), dir.join("SingletonLock")).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(dir.join("SingletonSocket")).unwrap();
+        let argv = ["chrome".into(), "https://example.org/".into()];
+        listener.set_nonblocking(true).unwrap();
+        let chrome = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut packets = Vec::new();
+            while Instant::now() < deadline {
+                let (mut socket, _) = match listener.accept() {
+                    Ok(client) => client,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    Err(e) => panic!("{e}"),
+                };
+                socket.set_nonblocking(false).unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut got = Vec::new();
+                socket.read_to_end(&mut got).unwrap();
+                if !got.is_empty() {
+                    socket.write_all(b"ACK").unwrap();
+                    packets.push(got);
+                    break;
+                }
+            }
+            packets
+        });
+        assert!(!hand_over_pick(dir, &argv, pid, || false));
+        assert!(!hand_over_pick(dir, &argv, pid + 1, || true));
+        assert!(hand_over_pick(dir, &argv, pid, || true));
+        assert_eq!(chrome.join().unwrap(), [message(&std::env::current_dir().unwrap(), &argv)]);
     }
 
     #[test]
