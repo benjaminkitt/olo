@@ -3553,10 +3553,16 @@ impl Alerts {
                 .child(buttons)
                 .into_element();
         }
-        let title = StringView::new(title).bold(true).height(m::LABEL_ROW).color(style::c(tone.title_ink(p)));
+        let heading = |text: SharedString| StringView::new(text).bold(true).height(m::LABEL_ROW).color(style::c(tone.title_ink(p)));
+        // The record alert shortens its heading. The gateway alert shortens its explanation.
+        let (title, brief) = match (self.short, warning, brief) {
+            (true, true, Some(short)) => (explain(olo_kit::words::tr(title).to_owned(), heading(short.into()).cut_words(true)), None),
+            (true, _, brief) => (heading(title.into()).cut_words(true).into_element(), brief),
+            (false, _, brief) => (heading(title.into()).lines(2).into_element(), brief),
+        };
         let detail = |text: String| StringView::new(text).size(style::SMALL_SIZE).color(style::c(tone.words_ink(p))).lines(if self.short { 2 } else { 3 });
         let detail = if let Some(brief) = brief { explain(body, detail(brief)) } else { detail(body).into_element() };
-        let words = div().flex_1().min_w_0().flex().flex_col().gap(px(if self.short { 2.0 } else { 4.0 })).child(if self.short { title.cut_words(true) } else { title.lines(2) }).child(detail);
+        let words = div().flex_1().min_w_0().flex().flex_col().gap(px(if self.short { 2.0 } else { 4.0 })).child(title).child(detail);
         let message = div().flex().flex_row().items_start().gap(px(m::STACK)).child(icon_box(icon, 32.0)).child(words);
         let panel = panel.gap(px(m::STACK));
         if self.short {
@@ -3673,13 +3679,19 @@ fn record_alert(p: &olo_kit::palette::Palette, unread: &clients::Unread, layout:
     let row = widgets::button_row().child(if layout.line { button.small().beside(style::PLAIN_SIZE) } else { button });
     let row = if layout.short { row.flex_shrink_0() } else { row.w_full().h(px(m::CONTROL_HEIGHT)) };
     let title = "Token Manager can’t read its record of your clients’ settings";
-    let brief = if layout.line {
-        // Keep the path and the reason together in the tip when the
-        // button leaves room for only a title or a shorter sentence.
-        let action = button_width("Set Aside…", true);
-        let fits = |text: &str| layout.line_fits(action, text);
+    let brief = if layout.short {
+        // The wider card has a single bold heading beside a full-size button.
+        let action = button_width("Set Aside…", layout.line);
+        let fits = |text: &str| {
+            if layout.line {
+                return layout.line_fits(action, text);
+            }
+            let room = layout.width - 2.0 * (m::TIGHT + 1.0) - 32.0 - 2.0 * m::STACK - action;
+            f32::from(style::text_width(text.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD))).ceil() + 1.0 <= room
+        };
         let heading = olo_kit::words::tr(title);
-        if fits(&format!("{heading} · {body}")) {
+        let full = if layout.line { fits(&format!("{heading} · {body}")) } else { fits(heading) };
+        if full {
             None
         } else {
             let subject = olo_kit::words::tr("Settings file");

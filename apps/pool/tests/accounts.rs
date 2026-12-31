@@ -139,7 +139,20 @@ fn a_stopped_gateway_keeps_the_first_account_and_both_client_switches_in_reach()
         window
     };
     words::set("en");
-    for (width, height, unread) in [(1254., 223., false), (346., 223., false), (530., 357., false), (346., 223., true), (1254., 226., true)] {
+    let record_title = "Token Manager can’t read its record of your clients’ settings";
+    let whole_title = |window: &olo_kit::WindowHandle<PoolWindow>, title: &str| {
+        use olo_kit::{FontWeight, style};
+
+        let title = title.to_owned();
+        lint::drawn(window, move |cx| {
+            // Review keeps 28 characters of a label and the width of the entire painted line.
+            let width = f32::from(style::text_width(title.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD)));
+            let lines = review::drawn_text(cx);
+            lines.iter().any(|t| t.label.chars().eq(title.chars().take(28)) && (t.rect.width() - width).abs() < 0.001) && !cx.cut_texts().iter().any(|(_, text)| text.as_str() == title)
+        })
+    };
+    let paired = [(912., 226., true), (1254., 226., true)];
+    for (width, height, unread) in [(1254., 223., false), (346., 223., false), (530., 357., false), (346., 223., true)].into_iter().chain(paired) {
         let window = open(width, height, unread);
         for tab in [Tab::Accounts, Tab::Service] {
             window.messenger().send(WinMsg::Tab(tab));
@@ -169,6 +182,11 @@ fn a_stopped_gateway_keeps_the_first_account_and_both_client_switches_in_reach()
                         let action = painted.iter().find(|t| t.label == button).unwrap();
                         assert!(painted.iter().any(|t| t.label.starts_with(label) && t.baseline == action.baseline), "{label} does not line up with {button}");
                     }
+                } else {
+                    // The complete name in the tree can still end in an ellipsis on screen.
+                    assert!(!shown("Label", record_title).clickable);
+                    let title = if width == 912. { "Settings file can’t be read." } else { record_title };
+                    assert!(whole_title(&window, title), "clipped record title at {width}");
                 }
             }
             if tab == Tab::Accounts {
@@ -198,6 +216,12 @@ fn a_stopped_gateway_keeps_the_first_account_and_both_client_switches_in_reach()
     }
 
     words::set("de");
+    // The German heading still needs its short form in the wider tile.
+    let window = open(1254., 226., true);
+    lint::settle(&window);
+    let short = olo_kit::tr!("{} can’t be read.", words::tr("Settings file"));
+    assert!(whole_title(&window, &short), "clipped German record title");
+    window.close();
     let window = open(346., 223., false);
     lint::settle(&window);
     let nodes = lint::nodes(&window);
