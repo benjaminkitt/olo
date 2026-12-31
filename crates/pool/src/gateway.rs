@@ -2190,7 +2190,7 @@ impl Shared {
                 match (disk.credentials.get(id), p.saved.credentials.get(id)) {
                     (Some(theirs), Some(ours)) if adopts(theirs_login, theirs, ours_login, ours, p.renewed_here.contains(id)) => {
                         let theirs = theirs.clone();
-                        adopt_login(&mut p, id, disk.accounts.iter().find(|a| a.id == id));
+                        adopt_login(&mut p, id, disk.accounts.iter().find(|a| a.id == id), &theirs);
                         p.saved.credentials.insert(id.to_owned(), theirs);
                         true
                     }
@@ -2231,7 +2231,7 @@ impl Shared {
             {
                 *a = row.clone();
             }
-            adopt_login(&mut p, id, row);
+            adopt_login(&mut p, id, row, theirs);
             p.saved.credentials.insert(id.clone(), theirs.clone());
         }
     }
@@ -6486,24 +6486,34 @@ fn same_sign_in(a: &Credential, b: &Credential) -> bool {
 /// as well, and the spent refresh token was used again).
 fn adopts(theirs_login: i64, theirs: &Credential, ours_login: i64, ours: &Credential, renewed_here: bool) -> bool {
     match theirs_login.cmp(&ours_login) {
-        std::cmp::Ordering::Greater => theirs.access != ours.access,
+        // A new workspace can share both tokens with the previous one.
+        std::cmp::Ordering::Greater => theirs.access != ours.access || theirs.account_id != ours.account_id,
         std::cmp::Ordering::Equal => !renewed_here && newer(theirs, ours),
         std::cmp::Ordering::Less => false,
     }
 }
 
-/// Account `id` taken over as the file's `row` has it, where that is of a
-/// sign-in made since this copy's (`Account::login`): its number, and,
-/// where it's another account's now, its email, what was known of the old
-/// one's gone with it (`new_identity`).
-fn adopt_login(p: &mut Pool, id: &str, row: Option<&Account>) {
+fn same_known(before: Option<&str>, after: Option<&str>) -> Option<bool> {
+    match (before, after) {
+        (Some(old), Some(new)) if !old.trim().is_empty() && !new.trim().is_empty() => Some(old == new),
+        _ => None,
+    }
+}
+
+/// A newer sign-in on disk may belong to another workspace under
+/// the same email. Earlier responses still belong to that old workspace.
+fn adopt_login(p: &mut Pool, id: &str, row: Option<&Account>, incoming: &Credential) {
     let Some(row) = row else { return };
     let Some(a) = p.account(id) else { return };
     if row.login <= a.login {
         return;
     }
-    let another = !(a.email.is_some() && a.email.as_deref().map(str::to_ascii_lowercase) == row.email.as_deref().map(str::to_ascii_lowercase));
-    if another {
+    let workspace = match row.provider {
+        Provider::Claude => same_known(a.org.as_deref(), row.org.as_deref()),
+        Provider::Codex => same_known(p.saved.credentials.get(id).and_then(|c| c.account_id.as_deref()), incoming.account_id.as_deref()),
+        Provider::Antigravity => None,
+    };
+    if workspace == Some(false) || !hosted::same_account(a.provider, a.email.as_deref(), row.provider, row.email.as_deref()) {
         new_identity(p, id);
     }
     // Clear the previous identity first. The incoming account may
@@ -6684,10 +6694,6 @@ fn replaces_claim(p: &Pool, row: &Account, credential: &Credential, email: Optio
 }
 
 fn reauth_locked(p: &mut Pool, id: &str, credential: Credential, discard: bool, update: impl FnOnce(&mut Account)) -> Option<Reauthed> {
-    let same_known = |before: Option<&str>, after: Option<&str>| match (before, after) {
-        (Some(old), Some(new)) if !old.trim().is_empty() && !new.trim().is_empty() => Some(old == new),
-        _ => None,
-    };
     let prior = p.saved.credentials.get(id);
     let identical = prior == Some(&credential);
     let changed_sign_in = prior.is_some_and(|c| !same_sign_in(c, &credential));
@@ -6695,13 +6701,8 @@ fn reauth_locked(p: &mut Pool, id: &str, credential: Credential, discard: bool, 
     let a = p.account_mut(id)?;
     let was = a.email.clone();
     a.signed_out = None;
-    // (Not an Antigravity account's refusals: they're of its quota at
-    // Google, not of a sign-in. Signed in as another account, they're
-    // cleared, `new_identity`; Opus's and Astra's third reviews, #4 and
-    // #6.)
-    if a.provider != Provider::Antigravity {
-        a.cooldown_until = None;
-    }
+    // Signing in again does not refill the account. Keep its retry
+    // deadline until a reset covers it or new_identity clears it.
     // Invalidate any stale org UUID so `/api/oauth/profile` heals the new
     // sign-in's real organization; its plan as the new sign-in says, the
     // old one's kept only for the same account (Neon's review, 2026-11-28,
@@ -6716,7 +6717,10 @@ fn reauth_locked(p: &mut Pool, id: &str, credential: Credential, discard: bool, 
         Provider::Codex => same_id,
         Provider::Antigravity => Some(true),
     };
-    let same = !discard && (a.redeeming.is_some() || (same_workspace != Some(false) && hosted::same_account(a.provider, was.as_deref(), a.provider, a.email.as_deref())));
+    // An upgrade can deliver the exact same sign-in twice without
+    // an email. The second import still has the first one's limits.
+    let repeated = identical && was.is_none() && a.email.is_none() && was_org == a.org;
+    let same = !discard && (a.redeeming.is_some() || repeated || (same_workspace != Some(false) && hosted::same_account(a.provider, was.as_deref(), a.provider, a.email.as_deref())));
     // Keep the account's quotas. Its old credits cannot be spent with
     // fresh credentials until a report ties them to this sign-in.
     if same && a.redeeming.is_none() && changed_sign_in && same_workspace.is_none() {
@@ -8325,12 +8329,16 @@ mod tests {
         let path = dir.path().join("pool.vault");
         let disk = Store::with_key(path.clone(), [7; 32]);
         let mut saved = Saved::default();
+        let t = now();
+        let until = t + 900;
         for id in ["access", "refresh", "workspace", "owner", "same", "caps"] {
             let workspace = id == "workspace";
             let mut row = Account::new(id.into(), id.into(), if workspace { Provider::Codex } else { Provider::Claude });
             row.login = 1;
             row.email = Some(format!("{id}@example.invalid"));
             row.org = (!workspace).then(|| "old".into());
+            // A quota refusal can arrive without the meter that caused it.
+            row.refuse_all(until);
             saved.accounts.push(row);
             let prior = Credential { access: id.into(), refresh: Some(format!("r-{id}")), expires_at: Some(now() + 3600), account_id: workspace.then(|| "old".into()) };
             saved.credentials.insert(id.into(), prior);
@@ -8370,6 +8378,10 @@ mod tests {
         for committed in [disk.read().unwrap(), next.snapshot().saved] {
             let row = committed.accounts.iter().find(|a| a.id == "same").unwrap();
             assert_eq!(row.org.as_deref(), Some("corrected"));
+            for account in &committed.accounts {
+                let same_quota = matches!(account.id.as_str(), "access" | "refresh" | "caps");
+                assert_eq!(schedule::blocked_until(account, "opus", t), same_quota.then_some(until), "wrong retry deadline after reimport for {}", account.id);
+            }
             for (id, credential) in &expected {
                 assert_eq!(&committed.credentials[*id], credential, "wrong sign-in after handover for {id}");
             }
@@ -8389,12 +8401,20 @@ mod tests {
             let mut row = Account::new(id.into(), id.into(), Provider::Claude);
             row.login = 1;
             if id == "d" {
-                row.email = Some("old@example.invalid".into());
+                row.email = Some(if read_first { "new@example.invalid" } else { "old@example.invalid" }.into());
+                row.org = Some("previous".into());
                 row.cooldown_until = Some(expires);
             }
             saved.accounts.push(row);
             saved.credentials.insert(id.into(), credential(id, 0));
         }
+        let mut work = Account::new("work".into(), "Work".into(), Provider::Codex);
+        work.email = Some("work@example.invalid".into());
+        work.login = 1;
+        let mut sign_in = credential("shared", 0);
+        sign_in.account_id = Some("first".into());
+        saved.accounts.push(work.clone());
+        saved.credentials.insert("work".into(), sign_in.clone());
         disk.save(&saved).unwrap();
         let old = crate::drain::Drain::default();
         let next = Shared::new(saved.clone(), Some(Store::with_key(path, [7; 32])), Upstreams::fake("http://127.0.0.1:0"), || {});
@@ -8422,6 +8442,14 @@ mod tests {
         row.credits.push(grant);
         *newer.accounts.iter_mut().find(|a| a.id == "d").unwrap() = row.clone();
         newer.credentials.insert("d".into(), credential("d-new", 0));
+        // Codex can use the same tokens and email in two workspaces.
+        // Only the second workspace has asked for this reset.
+        work.login = 2;
+        work.start_claim(&crate::model::ResetCredit::default(), "work-reset");
+        sign_in.account_id = Some("second".into());
+        *newer.accounts.iter_mut().find(|a| a.id == "work").unwrap() = work.clone();
+        newer.credentials.insert("work".into(), sign_in);
+        let sent_before = now_ms() - 1_000;
         disk.save(&newer).unwrap();
         old.finished();
         // A status request can notice the end before the next save.
@@ -8436,7 +8464,15 @@ mod tests {
         next.keep(HANG_GUARD).unwrap();
         let reopened = disk.read().unwrap();
         assert!(reopened.accounts.iter().find(|a| a.id == "d") == Some(&row), "a save discarded the new sign-in's own request or kept the prior account's hold");
+        // An old request can still report a refusal after the save.
+        for id in ["d", "work"] {
+            next.book_late(Late::Seen { id: id.into(), at: sent_before, windows: vec![], cooldown: Some(expires), model_cooldown: None, paid: None, bucket: None });
+            let live = next.snapshot();
+            assert_eq!(schedule::blocked_until(live.account(id).unwrap(), "model", now()), None, "a late refusal blocked the new workspace for {id}");
+        }
         for snapshot in [reopened, next.snapshot().saved] {
+            assert_eq!(snapshot.credentials["work"].account_id.as_deref(), Some("second"));
+            assert_eq!(snapshot.accounts.iter().find(|a| a.id == "work").unwrap().redeeming, work.redeeming);
             assert_eq!(snapshot.credentials["d"].access, "d-new");
             assert_eq!(snapshot.credentials["a"].access, "a-renewed");
             assert_eq!(snapshot.credentials["b"].refresh.as_deref(), Some("r-b-renewed"));
@@ -8501,7 +8537,10 @@ mod tests {
         let cred = Credential { access: "a".into(), refresh: Some("r".into()), expires_at: Some(now() + 3600), account_id: None };
         let said = || SignedInAs { email: None, plan: None, org: None, separate: true };
         let (first, ..) = s.take_sign_in(None, Account::new("n1".into(), "New".into(), Provider::Codex), cred.clone(), said(), |_| true).unwrap().unwrap();
+        let until = now() + 600;
+        s.pool.lock().unwrap().account_mut(&first).unwrap().refuse_all(until);
         let (second, _, again) = s.take_sign_in(None, Account::new("n2".into(), "New".into(), Provider::Codex), cred, said(), |_| true).unwrap().unwrap();
+        assert_eq!(schedule::blocked_until(s.snapshot().account(&second).unwrap(), "codex", now()), Some(until), "the duplicate sign-in erased a refusal");
         assert_eq!((second, again), (first, true), "taken twice as two accounts");
         assert_eq!(s.snapshot().saved.accounts.len(), 1);
     }
