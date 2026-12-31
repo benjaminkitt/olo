@@ -1284,6 +1284,8 @@ standard manifest names. Older loaders without driver filtering,
 renamed manifests and other drivers that probe DRM render nodes can
 still open a device. A device or driver choice in the launch environment
 or a Vulkan loader settings file suppresses the automatic filter.
+Setting `__NV_PRIME_RENDER_OFFLOAD` or `OLO_VULKAN_SOFTWARE` to
+`1` suppresses it. Setting either to `0` leaves it in place.
 Browser keeps its existing worker environment limits. It never copies
 arbitrary driver paths into the worker.
 
