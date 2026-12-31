@@ -351,11 +351,41 @@ mod tests {
                 available: true,
                 ..Default::default()
             });
-            let standby = |links: &Links| {
-                let m = crate::link_menu(Kind::Ethernet, links, &[], |_| None);
-                m.items.iter().any(|item| matches!(item, olo_kit::MenuItem::Action(a) if a.label.starts_with("Standing By")))
+            let says = |links: &Links, kind, label: &str| {
+                let m = crate::link_menu(kind, links, &[], |_| None);
+                m.items.iter().any(|item| matches!(item, olo_kit::MenuItem::Action(a) if a.label.starts_with(label)))
             };
+            let standby = |links: &Links| says(links, Kind::Ethernet, "Standing By");
+            let in_use = |links: &Links, kind| says(links, kind, "In Use for Internet Traffic");
+            assert!(in_use(&links, Kind::Wifi), "the working default has no separate gateway");
             assert!(standby(&links));
+
+            // A different adapter of the same kind cannot inherit the primary's route.
+            let mut other = links.clone();
+            let second = other.wifi_device.as_mut().unwrap();
+            second.path = "/sample/wlan2".into();
+            Arc::make_mut(&mut other.health).devices.push(connected(second.clone()));
+            assert!(!in_use(&other, Kind::Wifi) && !standby(&other));
+
+            // A stale primary can keep its name and gateway after losing its default.
+            let mut stale = links.clone();
+            stale.primary = Some(Kind::Ethernet);
+            let view = Arc::make_mut(&mut stale.health);
+            view.primary = Some(view.devices[0].device.path.clone());
+            view.order.reverse();
+            view.devices[0].v4.default = Some(false);
+            view.devices[0].v4.gateway = Some("192.0.2.1".into());
+            assert!(!in_use(&stale, Kind::Ethernet));
+            assert!(!says(&stale, Kind::Wifi, "Standing By"));
+
+            // An IPv4 gateway cannot verify an unchecked IPv6 route.
+            Arc::make_mut(&mut stale.health).devices[0].v6.default = Some(true);
+            assert!(!in_use(&stale, Kind::Ethernet));
+            // A working IPv6 route restores Ethernet, but Wi-Fi still carries IPv4.
+            Arc::make_mut(&mut stale.health).devices[0].v6.gateway = Some("fe80::1".into());
+            assert!(in_use(&stale, Kind::Ethernet));
+            assert!(!says(&stale, Kind::Wifi, "Standing By"));
+
             Arc::make_mut(&mut links.health).complex = true;
             assert!(!standby(&links), "a VPN can route traffic through both links");
             let view = Arc::make_mut(&mut links.health);

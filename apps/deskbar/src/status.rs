@@ -16,7 +16,10 @@ use std::{
 };
 
 use olo_protocol::NotificationState;
-use olo_system::audio;
+use olo_system::{
+    audio,
+    network::{Kind, Links},
+};
 
 use olo_kit::{
     BorderStyle, Bounds, FontWeight, Hsla, Painter, PathBuilder, Pixels, Point,
@@ -173,10 +176,10 @@ pub struct Status {
     /// anywhere but in the person's own session).
     pub bluetooth: Option<Bluetooth>,
     /// What carries the default route, of the links.
-    pub primary: Option<olo_system::network::Kind>,
+    pub primary: Option<Kind>,
     /// A secondary link might serve only a local network. Describe it
     /// as standing by only when it has a working route to the internet.
-    pub fallback: Option<olo_system::network::Kind>,
+    pub fallback: Option<Kind>,
     /// A network that wants its sign-in page first (a captive portal).
     pub portal: Option<olo_system::network::Portal>,
     pub network: crate::network::Warnings,
@@ -613,7 +616,7 @@ type Shared<F> = Mutex<(Status, Option<Status>, F)>;
 /// The links as NetworkManager last said, with their addresses and rates,
 /// for their menus: kept out of [`Status`], since a Wi-Fi rate changes
 /// every few seconds and the tray doesn't draw it.
-type TrayLinks = (olo_system::network::Links, crate::network::Warnings);
+type TrayLinks = (Links, crate::network::Warnings);
 
 fn links_cell() -> &'static Mutex<TrayLinks> {
     static LINKS: OnceLock<Mutex<TrayLinks>> = OnceLock::new();
@@ -626,6 +629,39 @@ pub fn links() -> TrayLinks {
 
 pub fn warnings() -> crate::network::Warnings {
     links_cell().lock().unwrap().1.clone()
+}
+
+/// NetworkManager can keep naming the primary after its routes disappear.
+/// Match each tray icon to the adapter in this snapshot before using its routes.
+pub(super) fn link_roles(links: &Links) -> (Option<Kind>, Option<Kind>) {
+    if !links.health.available {
+        return (None, None);
+    }
+    let observed = |kind| {
+        let device = match kind {
+            Kind::Wifi => links.wifi_device.as_ref(),
+            Kind::Ethernet => links.wired.as_ref(),
+            Kind::Other => None,
+        }?;
+        let link = links.health.device(&device.path)?;
+        (device.kind == kind && device.connected() && link.device.kind == kind && link.device.connected()).then_some(link)
+    };
+    let primary = links.primary.filter(|&kind| {
+        let Some(link) = observed(kind) else { return false };
+        if links.health.primary.as_ref() != Some(&link.device.path) {
+            return false;
+        }
+        // A direct route can work without a gateway. When connectivity
+        // is unknown, require a gateway in the family with the default.
+        [&link.v4, &link.v6]
+            .into_iter()
+            .any(|f| f.default == Some(true) && f.never_default != Some(true) && f.policy_routing != Some(true) && (f.connectivity == Some(4) || (f.connectivity.is_none() && f.gateway.is_some())))
+    });
+    let fallback = primary.and_then(|kind| {
+        let other = if kind == Kind::Wifi { Kind::Ethernet } else { Kind::Wifi };
+        links.health.fallback(&observed(other)?.device.path).then_some(other)
+    });
+    (primary, fallback)
 }
 
 /// Read the status file before taking the tray lock. A read error leaves
@@ -738,15 +774,15 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
     // A Doctor preference and a link change can arrive together.
     // Serialize the worker reads without holding either tray lock.
     let network = Mutex::new(crate::network::Watch::default());
-    let update_links = Arc::new(move |next: Option<olo_system::network::Links>| {
+    let update_links = Arc::new(move |next: Option<Links>| {
         let mut network = network.lock().unwrap();
         let recheck = next.is_none();
         let l = next.unwrap_or_else(|| links_cell().lock().unwrap().0.clone());
         let warnings = network.read(&l, recheck, olo_system::network::health::ignored);
         let wifi = l.wifi.as_ref().map(|w| (w.ssid.clone(), w.strength));
         let wired = l.wired.as_ref().map(|d| Wired { speed: d.speed });
-        let (primary, portal) = (l.primary, l.portal.clone());
-        let fallback = l.wired.iter().chain(&l.wifi_device).find(|d| l.health.fallback(&d.path)).map(|d| d.kind);
+        let (primary, fallback) = link_roles(&l);
+        let portal = l.portal.clone();
         let changed = {
             let mut links = links_cell().lock().unwrap();
             if !recheck

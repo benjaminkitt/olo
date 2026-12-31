@@ -3634,10 +3634,11 @@ fn link_menu(kind: olo_system::network::Kind, l: &olo_system::network::Links, wa
     let problem = warnings.iter().any(|w| w.slot == Some(kind));
     let connected = dev.filter(|d| d.connected());
     if let Some(d) = connected {
-        match l.primary {
-            Some(p) if p == kind => m = row(m, olo_kit::words::tr("In Use for Internet Traffic").into()),
-            Some(_) if !problem && l.health.fallback(&d.path) => m = row(m, olo_kit::tr!("Standing By: {} Is in Use", tr(other))),
-            _ => {}
+        let (primary, fallback) = status::link_roles(l);
+        if primary == Some(kind) {
+            m = row(m, olo_kit::words::tr("In Use for Internet Traffic").into());
+        } else if !problem && fallback == Some(kind) {
+            m = row(m, olo_kit::tr!("Standing By: {} Is in Use", tr(other)));
         }
         // Behind a captive portal: its sign-in page, first.
         if l.portal.as_ref().is_some_and(|p| p.device == d.path) {
@@ -5572,17 +5573,17 @@ impl Deskbar {
             }));
         }
         use olo_system::network::Kind;
-        let secondary = |kind: Kind| st.wired.is_some() && st.wifi.as_ref().is_some_and(|w| w.ssid.is_some()) && st.primary.is_some_and(|p| p != kind);
+        let standby = |kind: Kind| st.fallback == Some(kind) && st.primary.is_some_and(|p| p != kind) && st.wired.is_some() && st.wifi.as_ref().is_some_and(|w| w.ssid.is_some());
         let faint = |dim: bool, selected: bool| (dim && !selected).then_some(0.65);
         if let Some(w) = st.wired.clone() {
-            let dim = secondary(Kind::Ethernet);
+            let dim = standby(Kind::Ethernet);
             let speed = w.speed.map(|s| format!(", {}", olo_system::network::speed_text(s))).unwrap_or_default();
             let mut tip_text = format!("{}{speed}", olo_kit::words::tr("Ethernet"));
             let warning = st.network.iter().find(|w| w.slot == Some(Kind::Ethernet));
             if let Some(warning) = warning {
                 tip_text.push_str(" · ");
                 tip_text.push_str(warning.label());
-            } else if dim && st.fallback == Some(Kind::Ethernet) {
+            } else if dim {
                 tip_text.push_str(" · ");
                 tip_text.push_str(&olo_kit::tr!("Standing By: {} Is in Use", olo_kit::words::tr("Wi-Fi")));
             }
@@ -5602,13 +5603,13 @@ impl Deskbar {
             d.hits.push(link_hit(h, r, Kind::Ethernet, &model, view));
         }
         if let Some(w) = st.wifi.clone() {
-            let dim = secondary(Kind::Wifi);
+            let dim = standby(Kind::Wifi);
             // (How strong, to the point, is in its menu, read as it
             // opens: here it would draw the bar again at every waver.)
             let warning = st.network.iter().find(|w| w.slot == Some(Kind::Wifi));
             let tip_text = match (&w.ssid, warning) {
                 (Some(s), Some(warning)) => format!("{} · {}", style::one_line(s), warning.label()),
-                (Some(s), None) if dim && st.fallback == Some(Kind::Wifi) => format!("{} · {}", style::one_line(s), olo_kit::tr!("Standing By: {} Is in Use", olo_kit::words::tr("Ethernet"))),
+                (Some(s), None) if dim => format!("{} · {}", style::one_line(s), olo_kit::tr!("Standing By: {} Is in Use", olo_kit::words::tr("Ethernet"))),
                 (Some(s), None) => style::one_line(s).into_owned(),
                 (None, Some(warning)) => warning.title(),
                 (None, None) => olo_kit::words::tr("Not connected").into(),
