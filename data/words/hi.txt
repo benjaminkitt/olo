@@ -49158,3 +49158,9 @@ Tracker इस बात की पुष्टि नहीं कर सका
 
 A different item now has the name “{}”.
 अब किसी दूसरे आइटम का नाम “{}” है।
+
+Olo can’t verify the Kept Core settings for system services. It will leave them unchanged.
+Olo सिस्टम सेवाओं के लिए आरक्षित कोर की सेटिंग्स की जाँच नहीं कर सकता। ये सेटिंग्स जैसी हैं, वैसी ही रहेंगी।
+
+The processor list for system services is out of date.
+सिस्टम सेवाओं के लिए प्रोसेसर की सूची पुरानी है।

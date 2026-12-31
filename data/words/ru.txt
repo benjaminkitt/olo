@@ -50106,3 +50106,9 @@ Tracker не смог проверить, тот ли объект сейчас 
 
 A different item now has the name “{}”.
 Теперь имя «{}» принадлежит другому объекту.
+
+Olo can’t verify the Kept Core settings for system services. It will leave them unchanged.
+Olo не может проверить настройки выделенного ядра для системных служб. Настройки останутся без изменений.
+
+The processor list for system services is out of date.
+Список процессоров для системных служб устарел.

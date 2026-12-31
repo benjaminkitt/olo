@@ -49158,3 +49158,9 @@ Tracker kon niet vaststellen of ‘{}’ nog hetzelfde item is.
 
 A different item now has the name “{}”.
 Een ander item heet nu ‘{}’.
+
+Olo can’t verify the Kept Core settings for system services. It will leave them unchanged.
+Olo kan de instellingen van de gereserveerde kern voor systeemdiensten niet controleren. Ze blijven ongewijzigd.
+
+The processor list for system services is out of date.
+De lijst met processors voor systeemdiensten is verouderd.

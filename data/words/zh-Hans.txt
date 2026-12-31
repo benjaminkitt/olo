@@ -48684,3 +48684,9 @@ Tracker 无法确认“{}”是否仍是原来的项目。
 
 A different item now has the name “{}”.
 “{}”现在是另一个项目的名称。
+
+Olo can’t verify the Kept Core settings for system services. It will leave them unchanged.
+Olo 无法验证系统服务的预留核心设置。设置将保持不变。
+
+The processor list for system services is out of date.
+系统服务的处理器列表已过时。

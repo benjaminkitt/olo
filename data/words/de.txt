@@ -49158,3 +49158,9 @@ Tracker konnte nicht feststellen, ob „{}“ noch dasselbe Objekt ist.
 
 A different item now has the name “{}”.
 Ein anderes Objekt heißt jetzt „{}“.
+
+Olo can’t verify the Kept Core settings for system services. It will leave them unchanged.
+Olo kann die Einstellungen der Systemdienste für den reservierten Kern nicht prüfen. Sie bleiben unverändert.
+
+The processor list for system services is out of date.
+Die Prozessorliste für Systemdienste ist veraltet.

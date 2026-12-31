@@ -48684,3 +48684,9 @@ Tracker では「{}」が元の項目かどうか確認できませんでした�
 
 A different item now has the name “{}”.
 現在は別の項目に「{}」という名前が付いています。
+
+Olo can’t verify the Kept Core settings for system services. It will leave them unchanged.
+Olo はシステムサービスの「予約したコア」の設定を確認できません。設定は変更しません。
+
+The processor list for system services is out of date.
+システムサービス用のプロセッサー一覧は最新ではありません。
