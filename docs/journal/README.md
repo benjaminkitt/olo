@@ -6,6 +6,62 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### The sample rate in German
+
+*05:20*
+
+The format line uses a decimal comma. The recording’s title and artist stay as supplied. The test screen had no audio server.
+
+![The sample rate in German](2026-12-31/052043-the-sample-rate-in-german.png)
+
+### How much of a long file is visible
+
+*05:20*
+
+Quick Look leaves room beside Open for the full message that only the beginning of the file is shown.
+
+![How much of a long file is visible](2026-12-31/052043-how-much-of-a-long-file-is-visible.png)
+
+### A Markdown preview in German
+
+*05:20*
+
+Quick Look translates the document type below the notes and keeps the author’s headings and text.
+
+![A Markdown preview in German](2026-12-31/052043-a-markdown-preview-in-german.png)
+
+### Two warnings leave the next edit alone
+
+*05:20*
+
+The first two names were taken. “pending.txt” is still in the editor after both warnings. The file on disk is still “draft.txt”.
+
+![Two warnings leave the next edit alone](2026-12-31/052042-two-warnings-leave-the-next-edit-alone.png)
+
+### A drive warning in German
+
+*05:20*
+
+Tracker tells you why it stopped in the language of the window. It leaves the filename as you wrote it.
+
+![A drive warning in German](2026-12-31/052042-a-drive-warning-in-german.png)
+
+### The new name is still there
+
+*05:20*
+
+After OK, you can edit “finished.txt” or press Return to try it again. Click elsewhere to keep “draft.txt”.
+
+![The new name is still there](2026-12-31/052042-the-new-name-is-still-there.png)
+
+### Why the name stayed the same
+
+*05:20*
+
+On this rclone mount, Tracker stops because the drive can’t guarantee that another file will keep its name.
+
+![Why the name stayed the same](2026-12-31/052042-why-the-name-stayed-the-same.png)
+
 ### Room for both buttons
 
 *04:59*
