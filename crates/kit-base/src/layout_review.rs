@@ -560,7 +560,10 @@ fn overflows(p: &Parts, ppp: f32) -> Vec<(String, Rect, f32)> {
         let inside = |b: &Rect| {
             held.is_none_or(|h| b.min.x >= h.min.x - SAME && b.min.y >= h.min.y - SAME && b.max.x <= h.max.x + SAME && b.max.y <= h.max.y + SAME)
         };
-        let starts_in = p.containers.iter().filter(|b| b.contains(r.min) && inside(b)).min_by(|a, b| a.area().total_cmp(&b.area())).copied();
+        // A sibling can start exactly at the bottom of a box, as Tracker's
+        // scroll bar does below its preview. The tree still identifies a
+        // real child laid out entirely below the box.
+        let starts_in = p.containers.iter().filter(|b| b.contains(r.min) && r.min.y < b.max.y && inside(b)).min_by(|a, b| a.area().total_cmp(&b.area())).copied();
         let Some(b) = starts_in.or(held) else { continue };
         let d = r.max.y - b.max.y;
         // (A device pixel is layout's rounding at 1×.)

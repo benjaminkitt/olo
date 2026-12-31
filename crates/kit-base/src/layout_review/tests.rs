@@ -437,6 +437,25 @@ fn what_scrolls_lines_up_with_nothing_outside_it() {
     assert_eq!(found(&p), 1, "both outside one");
 }
 
+#[test]
+fn a_scroll_arrow_below_the_preview_belongs_to_the_window() {
+    let pane = Rect::from_min_size(pos2(60., 58.), 260., 472.);
+    let mut arrow = button("Scroll Right", 306., "[forward]");
+    arrow.rect = Rect::from_min_size(pos2(306., 530.), 14., 14.);
+    arrow.clip = Rect::from_min_size(Pos2::ZERO, 320., 560.);
+    let mut p = Parts { controls: vec![arrow], containers: vec![pane], ..Parts::default() };
+    let overflow = |p: &Parts| review(p, 320., 560., 1.).into_iter().any(|f| f.kind == "overflow");
+    assert!(!overflow(&p));
+    assert_eq!(overflow_depth(&p, 1.), 0.);
+
+    p.containers[0].max.y += 1.;
+    assert!(overflow(&p), "the button starts inside the preview and runs out");
+    p.containers[0] = pane;
+    p.holders.push((0, 2, 3));
+    p.control_lineages.push((0, vec![4, 2]));
+    assert_eq!(overflow_depth(&p, 1.), 14., "a child of the pane starts below its last row");
+}
+
 /// A mark in a list's row half scrolled out of its bottom isn't an
 /// overflow: its clip is its cell, painted in the band round what
 /// shows. A button under the list, clipped by the pane round both,
