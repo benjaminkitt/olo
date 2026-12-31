@@ -38,7 +38,7 @@ fn members(g: &GroupMessage) -> Vec<&str> {
 pub(super) struct Scope {
     pub(super) same_database: bool,
     pub(super) pending_reviews: usize,
-    pub(super) requested_mms: HashSet<String>,
+    pub(super) requested_envelopes: HashSet<String>,
     listed_numbers: HashSet<String>,
     identified: bool,
     // Without a persistent database ID, only this live channel may
@@ -50,6 +50,12 @@ pub(super) struct Scope {
 }
 
 impl Scope {
+    /// A listing or another message can already establish the group.
+    /// MMS still needs its body even then.
+    pub(super) fn needs_envelope(&self, row: &Listed) -> bool {
+        row.mms || row.conversation_id.is_some_and(|id| !self.groups.contains(&id))
+    }
+
     fn remember_number(&mut self, address: &str) {
         if let Some(number) = pbap::number(address)
             && number.trim_start_matches('+').len() > 10
@@ -153,6 +159,19 @@ impl Service {
             }
             self.count();
         }
+    }
+
+    /// An unanswered envelope check cannot validate an earlier reply
+    /// offered for a single recipient.
+    pub(super) fn checked_envelope(&mut self, row: &Listed, body: Option<&BMessage>) -> bool {
+        if self.seen.contains(&row.handle) {
+            self.scope.requested_envelopes.remove(&row.handle);
+        }
+        if row.may_have_more_recipients() && body.is_none_or(|b| b.to.is_empty()) {
+            self.withdraw(Some(&row.handle));
+            return false;
+        }
+        true
     }
 
     /// An old inline reply no longer describes the recipient. Drop
