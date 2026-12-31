@@ -2039,6 +2039,58 @@ mod clipboard {
     fn a_late_paste_cannot_cross_a_failed_attach() { switched(false, true); }
 
     #[test]
+    fn a_paste_during_a_host_switch_cannot_reach_the_unseen_terminal() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (w, mut first, dir) = window("host-paste", &["a"]);
+        let mut one = crate::heard_while_listed::local("one", &dir.join("d.sock"));
+        let sock_path = dir.join("second.sock");
+        let mut second = PtyHost::new(&sock_path);
+        let mut two = crate::heard_while_listed::local("two", &sock_path);
+        one.label = "Studio".into();
+        two.label = one.label.clone();
+        ask(&w, move |app, _| {
+            app.config.active_host_id = Some(one.id.clone());
+            app.connected_host_id = Some(one.id.clone());
+            app.connected_host = Some(one);
+        });
+        let writer = start(&w);
+        assert_eq!(first.attaches(1), 1);
+        first.snapshot(0, "a", "first", 1);
+        answered_all(&w);
+        assert_eq!(painted(&w), "first");
+        let old = read(&w);
+        // Both hosts list the same project, handle, agent ID and PTY ID.
+        let during = ask(&w, move |app, cx| {
+            let agents = app.agents.clone();
+            let user = app.conn.as_ref().unwrap().user().clone();
+            assert!(app.select_host(&two.id, cx));
+            app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+            app.connected_host_id = Some(two.id.clone());
+            app.connected_host = Some(two);
+            app.active_tree = Some("t".into());
+            app.agents = agents;
+            app.selected_agent = Some("a".into());
+            app.sync_terminal_for_selected(cx);
+            app.terminal.update(cx, |t, cx| t.text_reply(cx))
+        });
+        assert_eq!(second.attaches(1), 1);
+        let slow = read(&w);
+        during(Clipboard::Text("before the screen".into()));
+        enter(&w);
+        second.snapshot(0, "a", "second", 1);
+        answered_all(&w);
+        assert_eq!(painted(&w), "second");
+        old(Clipboard::Text("old".into()));
+        slow(Clipboard::Text("late".into()));
+        read(&w)(Clipboard::Text("visible".into()));
+        let sent = writer.recv_timeout(WAIT).unwrap();
+        assert_eq!(sent.bytes, b"visible");
+        assert_eq!(sent.host, ask(&w, |app, _| app.host_key()));
+        assert!(writer.try_recv().is_err());
+        w.close();
+    }
+
+    #[test]
     fn a_late_file_offer_cannot_upload_to_another_host() {
         let _lint = olo_kit::lint::Lint::new();
         let (w, mut first, dir) = window("file-paste", &["a", "b"]);

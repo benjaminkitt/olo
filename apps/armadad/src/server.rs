@@ -683,9 +683,8 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
                 // job's record says where its process is as the exec comes: an exec between a
                 // start's two saves left a job running with no process the next build could
                 // wait for, and its process nobody's.)
-                // (And the watch's tells of agents' ends: none begins from now, and one whose
-                // end isn't told is handed over with it. One being told as the exec came was
-                // neither, and the next build said its run "lost its terminal".)
+                // Leave exits for the successor unless an accepted start
+                // needs the same terminal slot before the handoff.
                 let ends = engine.hold_end_tells();
                 let jobs = engine.jobs.hold_for_update({
                     let waking = Arc::downgrade(&engine);
@@ -696,18 +695,26 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
                     })
                 });
                 if !steps_ended(&engine, &jobs, &ends) {
-                    tracing::warn!(
-                        "the jobs' steps under way ({}) and the agents' ends being told ({}) didn't end within {} s: the update goes on without them, each job's said in its project",
-                        jobs.under_way(),
-                        ends.under_way(),
-                        STEPS_WITHIN.as_secs()
-                    );
+                    if ends.under_way() != 0 {
+                        ends.retry_when_ready(|| RELOAD_REQUESTED.store(true, Ordering::SeqCst));
+                        tracing::warn!("An exit report is still in progress after {} s. Deferring the update.", STEPS_WITHIN.as_secs());
+                        continue;
+                    }
+                    tracing::warn!("The update will continue without {} job steps still running after {} s.", jobs.under_way(), STEPS_WITHIN.as_secs());
                     jobs.went_on_without(STEPS_WITHIN);
                 }
                 let stepped = asked.elapsed();
                 let handing = next.as_ref().is_some_and(|n| n.takes_peoples_socket) && own && people.stop();
                 if handing && !people.answer_what_is_taken(&engine) {
                     tracing::warn!("what the people's socket had in service wasn't all answered within {} s: what wasn't is cut", ANSWERED_WITHIN.as_secs());
+                }
+                if !ends.finish_starts() {
+                    ends.retry_when_ready(|| RELOAD_REQUESTED.store(true, Ordering::SeqCst));
+                    tracing::info!("Deferring the update until pending starts and exit reports finish.");
+                    if handing {
+                        people.go_on();
+                    }
+                    continue;
                 }
                 // (Each terminal started for another thread in its table first: one forked and
                 // answered but not yet put there was left out, closed with the exec, and its

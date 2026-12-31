@@ -837,6 +837,9 @@ Accept
 Access
 पहुँच
 
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
+Passwords लॉक होने पर या 10 मिनट तक इस्तेमाल न करने पर पहुँच समाप्त हो जाती है। यह अधिकतम 12 घंटे तक रहती है।
+
 Account
 खाता
 
@@ -1573,6 +1576,12 @@ Allow {} to sign in to your hosts with your SSH keys?
 
 Allow {}’s programs to keep running
 {} के प्रोग्राम चलते रहने दें
+
+Allow “{}” to sign in with your SSH keys?
+“{}” को आपकी SSH कुंजियों से लॉगिन करने दें?
+
+Allow “{}” to use your passwords?
+“{}” को आपके पासवर्ड इस्तेमाल करने दें?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 “{0}” को {1}{2} का इस्तेमाल करने दें? “हमेशा” चुनने पर उसे हर बार अनुमति मिलेगी। फ़ाइल ▸ अनुमत ऐप… में इसे वापस ले सकते हैं।
@@ -16650,6 +16659,12 @@ Other Programs
 Other Updates
 अन्य अपडेट
 
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+इसी सत्र के अन्य कमांड आपके पासवर्ड पढ़ सकते हैं और आपकी SSH कुंजियों से लॉगिन कर सकते हैं।
+
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
+इस टर्मिनल के अन्य कमांड आपके पासवर्ड पढ़ सकते हैं और आपकी SSH कुंजियों से लॉगिन कर सकते हैं।
+
 Other releases:
 अन्य संस्करण:
 
@@ -23598,6 +23613,12 @@ This account’s realtime priority limit is {}. With rtkit, a program ends when 
 
 This action exceeded the host’s size limit and can’t be shown here.
 यह कार्रवाई होस्ट की आकार सीमा से बड़ी है और यहाँ नहीं दिखाई जा सकती।
+
+This approval also covers other commands in the same session.
+यह अनुमति इसी सत्र के अन्य कमांड पर भी लागू होती है।
+
+This approval also covers other commands in this terminal.
+यह अनुमति इस टर्मिनल के अन्य कमांड पर भी लागू होती है।
 
 This backup was made by a newer Olo.
 यह बैकअप Olo के नए संस्करण में बनाया गया था।
@@ -41649,6 +41670,12 @@ Window titles
 
 Train Again…
 फिर से प्रशिक्षित करें…
+
+Access to sound devices was denied.
+ऑडियो डिवाइस की अनुमति नहीं मिली।
+
+Couldn’t read the list of sound devices.
+ऑडियो डिवाइस की सूची नहीं पढ़ी जा सकी।
 
 No sound server is running.
 कोई ध्वनि सर्वर नहीं चल रहा है।

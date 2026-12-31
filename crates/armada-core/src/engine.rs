@@ -250,40 +250,117 @@ struct StatusProbes {
 /// -1.)
 #[derive(Default)]
 pub(crate) struct EndTells {
-    /// How many are under way; whether an update holds them.
-    state: std::sync::Mutex<(usize, bool)>,
+    state: std::sync::Mutex<EndState>,
 }
 
-/// One tell of an agent's end under way, begun by the watch ([`ArmadaEngine::end_telling`]):
-/// ended as it drops, waking an update that waits for it.
-pub(crate) struct EndTelling<'a>(&'a ArmadaEngine);
+#[derive(Default)]
+struct EndState {
+    under_way: usize,
+    held: bool,
+    sealed: bool,
+    pending_starts: usize,
+    retry: Option<Box<dyn FnOnce() + Send>>,
+    // A saved Exited row can still be waiting for its event.
+    reporting: HashSet<String>,
+    // Only the start that holds a handle can replace its terminal.
+    replacing: HashMap<String, mpsc::Sender<()>>,
+}
 
-impl Drop for EndTelling<'_> {
-    fn drop(&mut self) {
-        let mut state = self.0.end_tells.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.0 -= 1;
-        if state.1 && state.0 == 0 {
-            drop(state);
-            self.0.ptys.wake_forker();
+impl EndState {
+    fn ready(&self) -> bool {
+        self.under_way == 0 && self.pending_starts == 0 && self.replacing.is_empty()
+    }
+
+    fn release_start(&mut self, pty_id: &str) {
+        self.reporting.remove(pty_id);
+        if let Some(done) = self.replacing.remove(pty_id) {
+            let _ = done.send(());
         }
     }
 }
 
-/// The watch's tells of agents' ends held for an update ([`ArmadaEngine::hold_end_tells`]),
-/// till it drops: where the update doesn't happen, they go on, the watch woken to tell what
-/// ended meanwhile.
+/// A timer or retry outlives the request that started it. It cannot
+/// pass to the next daemon until it has a terminal or has rolled back.
+struct PendingStart(Weak<ArmadaEngine>);
+
+impl Drop for PendingStart {
+    fn drop(&mut self) {
+        if let Some(engine) = self.0.upgrade() {
+            engine.end_tells.state.lock().unwrap_or_else(|e| e.into_inner()).pending_starts -= 1;
+            engine.retry_update_if_ready();
+        }
+    }
+}
+
+/// The watcher finishes an exit before a start can reuse its slot.
+pub(crate) struct EndTelling<'a> {
+    engine: &'a ArmadaEngine,
+    pty_id: &'a str,
+}
+
+impl EndTelling<'_> {
+    /// The next run can start now. The update still waits for the
+    /// terminal's last view and any failed personal shell it must keep.
+    fn reported(&self) {
+        self.engine.end_tells.state.lock().unwrap_or_else(|e| e.into_inner()).release_start(self.pty_id);
+    }
+}
+
+impl Drop for EndTelling<'_> {
+    fn drop(&mut self) {
+        let mut state = self.engine.end_tells.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.under_way -= 1;
+        state.release_start(self.pty_id);
+        let wake = state.held && state.under_way == 0;
+        let retry = if state.ready() { state.retry.take() } else { None };
+        drop(state);
+        if wake || retry.is_some() {
+            if let Some(retry) = retry {
+                retry();
+            }
+            self.engine.ptys.wake_forker();
+        }
+    }
+}
+
+/// An update leaves new exits for its successor unless an accepted start
+/// needs to replace that very terminal. Dropping the hold resumes the watch.
 pub struct EndTellsHold<'a>(&'a ArmadaEngine);
 
 impl EndTellsHold<'_> {
-    /// How many tells begun before the hold are still under way.
+    /// How many exit reports are still under way.
     pub fn under_way(&self) -> usize {
-        self.0.end_tells.state.lock().unwrap_or_else(|e| e.into_inner()).0
+        self.0.end_tells.state.lock().unwrap_or_else(|e| e.into_inner()).under_way
+    }
+
+    /// Coalesce update requests and wake the fork loop when the last
+    /// operation finishes, even if it already finished during this call.
+    pub fn retry_when_ready(&self, retry: impl FnOnce() + Send + 'static) {
+        self.0.end_tells.state.lock().unwrap_or_else(|e| e.into_inner()).retry = Some(Box::new(retry));
+        self.0.retry_update_if_ready();
+    }
+
+    /// Stop admitting exits once the daemon has drained its accepted requests.
+    /// A start can time out while its watcher is still saving the previous exit.
+    pub fn finish_starts(&self) -> bool {
+        let mut state = self.0.end_tells.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.ready() {
+            return false;
+        }
+        state.sealed = true;
+        drop(state);
+        // A watcher may have queued a Codex retry and claimed the old
+        // terminal before the new run has a place in the PTY table.
+        self.0.starting_again.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
     }
 }
 
 impl Drop for EndTellsHold<'_> {
     fn drop(&mut self) {
-        self.0.end_tells.state.lock().unwrap_or_else(|e| e.into_inner()).1 = false;
+        let mut state = self.0.end_tells.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.held = false;
+        state.sealed = false;
+        drop(state);
         self.0.ptys.wake_watchers();
     }
 }
@@ -698,10 +775,9 @@ pub struct ArmadaEngine {
     runs_held: Mutex<HashMap<(String, String), RunQueue>>,
     /// Told each time one of `runs_held` is let go, and each time one more waits for it.
     runs_freed: olo_sync::Condvar,
-    /// When each agent's last run ended, as the daemon saw it end (a stop, a restart, its
-    /// exit), on the engine's clock ([`Self::clock_at`]), for as long as the daemon runs:
-    /// what a Codex start waits on ([`Self::start_after_shared_server`]).
-    runs_ended: Mutex<HashMap<(String, String), Instant>>,
+    /// Last exit by agent ID, on the engine clock. A new agent can
+    /// reuse the handle while Codex still holds the old conversation.
+    runs_ended: Mutex<HashMap<String, Instant>>,
     /// Runs taken out of the registry and being ended ([`ArmadaEngine::end_taken_out`]): what
     /// their programs ask on the daemon's sockets as they end is known as theirs at once
     /// ([`crate::endpoints::Whose::Ending`]).
@@ -1918,6 +1994,7 @@ struct RunQueue {
 
 /// A start waiting by the clock ([`ArmadaEngine::start_after_shared_server`]).
 struct StartWaiting {
+    pending: PendingStart,
     /// Its own: one that replaced it has another.
     ticket: u64,
     wait: olo_armada_proto::StartWait,
@@ -1936,6 +2013,7 @@ pub(crate) struct RunHeld<'a> {
     /// set it "Starting" ([`ArmadaEngine::start_after_shared_server`]): kept by a wait of
     /// this hold's own, and put back as it ends where nothing has started the agent since.
     withdrawn: std::cell::RefCell<Option<AgentState>>,
+    _pending: Option<PendingStart>,
 }
 
 impl RunHeld<'_> {
@@ -3149,7 +3227,7 @@ impl ArmadaEngine {
     /// A failed write ends this look before it can publish the state or cache it.
     /// The next look retries from the last saved state.
     fn save_look(&self, look: StoredAgent, read: &mut LookRead) -> Option<StoredAgent> {
-        let saved = self.try_save_look(&look, read).ok()??;
+        let saved = self.try_save_look(&look, read, None).ok()??;
         if matches!(look.state, AgentState::ResumeMismatch { .. }) && saved.state != look.state {
             return None;
         }
@@ -3215,13 +3293,19 @@ impl ArmadaEngine {
     /// why. Dirty-gated on persistent fields only (volatile `resources` stay in memory via
     /// `live_resources` keyed by `pty_id` and overlay onto every `AgentView` in `view_of`)
     /// so idle agents write zero SQLite rows.
-    fn try_save_look(&self, look: &StoredAgent, read: &mut LookRead) -> Result<Option<StoredAgent>, crate::db::DbError> {
+    fn try_save_look(&self, look: &StoredAgent, read: &mut LookRead, exit: Option<(i32, bool)>) -> Result<Option<StoredAgent>, crate::db::DbError> {
         let mut belongs = false;
         let ended = matches!(look.state, AgentState::Exited { .. } | AgentState::Done);
+        // Read the full answer before taking the database lock. Only a
+        // change to the final state below can publish it as an exit.
+        let exit = exit.map(|(code, at_start)| {
+            let (whole, from) = look.last_message.as_deref().map(|text| self.waits.said_of(&look.agent_id, text)).unwrap_or_default();
+            (code, at_start, whole, from)
+        });
         // Watch reads the row and its Auto Approve decision together.
         // Keep the previous decision if the write fails or another run wins.
         let decision = read.box_decision.take().map(|id| (self.quiet_boxes.lock().unwrap_or_else(|e| e.into_inner()), id));
-        let (mut now, _changed) = self.db.update_agent_if(&look.manifest.tree_id, &look.manifest.handle, |now| {
+        let (mut now, _, event) = self.db.update_agent_recording(&look.manifest.tree_id, &look.manifest.handle, None, |now, report| {
             if now.agent_id != look.agent_id || now.manifest.cli != look.manifest.cli || !read.matches_run(self, now) {
                 return false;
             }
@@ -3257,6 +3341,16 @@ impl ArmadaEngine {
             belongs = true;
             let mut dirty = false;
             if (now.state == read.state || (ended && now.state != AgentState::Stopped)) && now.state != look.state {
+                if ended
+                    && !matches!(now.state, AgentState::Exited { .. } | AgentState::Done | AgentState::Stopped)
+                    && let Some((code, at_start, whole, from)) = exit
+                {
+                    let (summary, mut payload) = Self::exit_details(now, code, at_start);
+                    if let Some(from) = from {
+                        payload["words_from"] = from.into();
+                    }
+                    *report = Some((crate::db::NewEvent::of(now, EventKind::AgentExited, summary, payload, look.last_message.clone()), whole));
+                }
                 now.state = look.state.clone();
                 dirty = true;
             }
@@ -3317,6 +3411,9 @@ impl ArmadaEngine {
             }
             dirty
         })?;
+        if let Some(event) = event {
+            self.broadcast(ServerPush::Event(event));
+        }
         if !belongs {
             return Ok(None);
         }
@@ -3553,6 +3650,9 @@ impl ArmadaEngine {
                         // keeps the watch awake, whatever is known of its agent yet.)
                         let alive = sess.is_alive();
                         look.finished = !alive;
+                        if !alive && sess.end_claimed() {
+                            continue;
+                        }
                         let state = look.state.as_deref_mut().unwrap();
                         if !alive {
                             state.retire();
@@ -3633,7 +3733,7 @@ impl ArmadaEngine {
                             // A program can exit before its start saves. Record when it ended,
                             // but leave its exit unclaimed until start_saved wakes the watch.
                             if !alive {
-                                eng.note_run_end(&key, &sess);
+                                eng.note_run_end(&key, &sess, None);
                             }
                             continue;
                         }
@@ -3678,21 +3778,16 @@ impl ArmadaEngine {
                             if !eng.ptys.get(&sess.tree_id, &sess.handle).is_some_and(|now| now.pty_id == sess.pty_id) {
                                 continue;
                             }
-                            // (Told once, by this build, or by the next where the terminal is
-                            // being handed to it as it ended: never by both or neither. Not
-                            // while an update holds the tells, which waits for those under
-                            // way: one being told as the exec came was neither told nor
-                            // handed over. Claimed only by a look that tells it: one made
-                            // before its start saved its record tells nothing, and the
-                            // terminal is still handed over with its end.)
-                            let Some(_telling) = eng.end_telling() else { continue };
+                            // The daemon that keeps this terminal reports its exit.
+                            // A start replacing it here waits for this report.
+                            let Some(telling) = eng.end_telling(&sess.pty_id) else { continue };
                             if !sess.claim_end(!matches!(stored.state, AgentState::Exited { .. } | AgentState::Stopped | AgentState::Done)) {
                                 continue;
                             }
                             #[cfg(test)]
                             eng.tell_hold.here(&key);
                             let code = sess.exit_code().unwrap_or(-1);
-                            eng.run_ended(&sess);
+                            eng.run_ended_for(&sess, Some(&stored));
                             // (Its run has ended: so have its sockets, its run's alone. A turn's
                             // end held for its words goes with it: its exit is told with them.)
                             eng.endpoints.retire_run(&sess.tree_id, &sess.handle, sess.run);
@@ -3749,6 +3844,7 @@ impl ArmadaEngine {
                                     && sess.lived().is_some_and(|ran| ran < Duration::from_secs(10))
                                     && crate::codex_flag::refuses_flag(&sess.active_screen_text())
                                     && let Some((program, path)) = asked
+                                    && let Some(pending) = eng.pending_start()
                                 {
                                     stored.state = AgentState::Starting;
                                     let Some(saved) = eng.save_look(stored, &mut read) else {
@@ -3765,20 +3861,19 @@ impl ArmadaEngine {
                                     // Consume the one retry only after the write succeeds.
                                     if eng.codex_probes.refused(&program, &path) {
                                         eng.broadcast(ServerPush::AgentUpdated(view));
-                                        eng.start_without_flag(&stored, &sess.pty_id, code, read_now);
+                                        if !eng.start_without_flag(&stored, &sess.pty_id, code, read_now, pending) {
+                                            sess.unclaim_end();
+                                            look.finished = false;
+                                        }
                                         continue;
                                     }
                                 }
                                 let rejected = matches!(stored.state, AgentState::AuthExpired { .. });
                                 stored.state = if stored.manifest.auto_close_on_done && code == 0 { AgentState::Done } else { AgentState::Exited { code } };
-                                // (Told only once saved. Its save refused, it was told all the
-                                // same and its claim kept: its record stood "Starting" with
-                                // its run ended, and an update's next build would say it "lost
-                                // its terminal", -1 (found-10, read while the release suite's
-                                // failure was looked for). Now nothing is told and the claim is
-                                // given back: the next look tells it, or the next build where a
-                                // hand-over comes first.)
-                                stored = match eng.try_save_look(&stored, &mut read) {
+                                // A failure to record the exit, including the event, leaves
+                                // the claim free for a retry here or after a handoff.
+                                let at_start = code != 0 && read_now && sess.lived().is_some_and(|ran| ran < Duration::from_secs(10));
+                                stored = match eng.try_save_look(&stored, &mut read, Some((code, at_start))) {
                                     Ok(Some(saved)) => {
                                         end_unsaved.remove(&key);
                                         saved
@@ -3803,10 +3898,7 @@ impl ArmadaEngine {
                                     continue;
                                 }
                                 eng.account_canary(stored.manifest.cli, &sess, rejected);
-                                // (Ended as it started, not by its own work: its harness's
-                                // own words, a setting its loader refused among them, are told
-                                // with it where a person looks first, Activity's line.)
-                                eng.tell_exited(&stored, code, code != 0 && read_now && sess.lived().is_some_and(|ran| ran < Duration::from_secs(10)));
+                                telling.reported();
                                 #[cfg(test)]
                                 eng.exit_view_hold.here(&key);
                                 // (A terminal is its shell: once that has ended there is
@@ -6287,15 +6379,8 @@ impl ArmadaEngine {
             return Err(projects::no_project(&manifest.tree_id));
         }
         self.refuse_second_lead(&manifest)?;
-        // (A brief named by a person is read now, as theirs: the daemon reads no file an
-        // agent names; an agent reads its own.)
+        read_operator_brief(caller, &mut manifest)?;
         let person = matches!(caller.principal, olo_armada_proto::Principal::Operator);
-        if person
-            && manifest.brief_text.is_none()
-            && let Some(path) = manifest.brief_path.as_deref()
-        {
-            manifest.brief_text = Some(std::fs::read_to_string(path).map_err(|e| ("brief_unreadable".to_owned(), format!("{path}: {e}")))?);
-        }
         // (A person's terminal is what the app opens as one: a command with the
         // terminal's role. Not every command a person adds: a worker under the lead,
         // `oa`'s `--cli command --parent lead`, was taken for one, which no agent may
@@ -6358,7 +6443,7 @@ impl ArmadaEngine {
         if start_now {
             self.withdraw_start(&mut held);
             return match self.start_held(&manifest.tree_id, &manifest.handle, caller, &held, &self.acting(caller)?) {
-                Err((code, why)) if code == "already_running" => Err((code, format!("saved, not started: {why}"))),
+                Err((code, why)) if matches!(code.as_str(), "already_running" | "previous_run_pending" | "daemon_updating") => Err((code, format!("saved, not started: {why}"))),
                 started => Ok(ResponseData::Agent(started?)),
             };
         }
@@ -6928,6 +7013,7 @@ impl ArmadaEngine {
             settle_model(&mut agent.model)?;
             codex_effort::validate(agent, agent.effort)?;
             self.refuse_box_answers(agent)?;
+            read_operator_brief(caller, agent)?;
         }
         let mut handles: Vec<_> = manifest.agents.iter().map(|agent| agent.handle.as_str()).collect();
         handles.sort_unstable();
@@ -10094,7 +10180,11 @@ impl ArmadaEngine {
     }
 
     fn withdraw_start(&self, held: &mut RunHeld<'_>) {
-        *held.withdrawn.get_mut() = self.start_waits.lock().unwrap_or_else(|e| e.into_inner()).remove(&held.key).map(|waiting| waiting.was);
+        let waiting = self.start_waits.lock().unwrap_or_else(|e| e.into_inner()).remove(&held.key);
+        if let Some(waiting) = waiting {
+            held._pending = Some(waiting.pending);
+            *held.withdrawn.get_mut() = Some(waiting.was);
+        }
     }
 
     /// The state of `held`'s agent from before a start of it waiting by the clock set it
@@ -10139,7 +10229,7 @@ impl ArmadaEngine {
             }
         }
         runs.entry(key.clone()).or_default().holder = Some(work);
-        RunHeld { eng: self, key, waited, withdrawn: Default::default() }
+        RunHeld { eng: self, key, waited, withdrawn: Default::default(), _pending: None }
     }
 
     /// Agent `handle` started at `caller`'s asking: said to be a person's start, where it is.
@@ -10240,28 +10330,48 @@ impl ArmadaEngine {
         self.ending.lock().unwrap_or_else(|e| e.into_inner()).retain(|s| !Arc::ptr_eq(s, sess));
     }
 
-    /// A tell of an agent's end begun by the watch: none while an update holds them, its
-    /// terminal then handed over with its end, for the next build to tell.
-    fn end_telling(&self) -> Option<EndTelling<'_>> {
+    fn pending_start(&self) -> Option<PendingStart> {
+        let owner = self.self_weak.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut state = self.end_tells.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.1 {
+        if state.sealed {
             return None;
         }
-        state.0 += 1;
-        Some(EndTelling(self))
+        state.pending_starts += 1;
+        Some(PendingStart(owner))
     }
 
-    /// The watch's tells of agents' ends held for an update in place: none begins from now (a
-    /// terminal whose end isn't told is handed over with it, and the next build tells it), and
-    /// those under way are waited for ([`EndTellsHold::under_way`]), the forker woken as the
-    /// last ends, as the jobs' steps wake it.
+    fn retry_update_if_ready(&self) {
+        let mut state = self.end_tells.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.ready()
+            && let Some(retry) = state.retry.take()
+        {
+            drop(state);
+            retry();
+            self.ptys.wake_forker();
+        }
+    }
+
+    /// A start can replace a terminal while the daemon drains accepted
+    /// requests. Report that exit here before its slot changes hands.
+    fn end_telling<'a>(&'a self, pty_id: &'a str) -> Option<EndTelling<'a>> {
+        let mut state = self.end_tells.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.sealed || (state.held && !state.replacing.contains_key(pty_id)) {
+            return None;
+        }
+        state.under_way += 1;
+        state.reporting.insert(pty_id.to_owned());
+        Some(EndTelling { engine: self, pty_id })
+    }
+
+    /// Hold new exit reports for the next daemon while this one finishes
+    /// the reports already in progress and answers the starts it accepted.
     pub fn hold_end_tells(&self) -> EndTellsHold<'_> {
-        self.end_tells.state.lock().unwrap_or_else(|e| e.into_inner()).1 = true;
+        self.end_tells.state.lock().unwrap_or_else(|e| e.into_inner()).held = true;
         EndTellsHold(self)
     }
 
     /// Record the end time for Codex's shared server unless another run has taken over.
-    fn note_run_end(&self, key: &(String, String), sess: &olo_armada_pty::PtySession) -> bool {
+    fn note_run_end(&self, key: &(String, String), sess: &olo_armada_pty::PtySession, watched: Option<&StoredAgent>) -> bool {
         // The quota helper holds two files open. A replacement may already have its own.
         if let Some(marks) = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get_mut(key) {
             marks.status.take_if(|status| status.spawn == sess.run);
@@ -10269,16 +10379,31 @@ impl ArmadaEngine {
         if self.ptys.get(&key.0, &key.1).is_some_and(|current| current.pty_id != sess.pty_id) {
             return false;
         }
-        self.runs_ended.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), self.clock_at());
+        // The watcher checked this row against the terminal. On adoption
+        // it can see the end before the daemon takes over the sockets.
+        // A stop or restart still has the endpoint for that particular run.
+        if !sess.personal {
+            let owner = match watched {
+                Some(agent) => agent.state.is_live().then(|| agent.agent_id.clone()),
+                None => self.endpoints.get(&key.0, &key.1).filter(|ep| olo_armada_pty::pty::same_run(sess.run, ep.spawn)).map(|ep| ep.agent_id.clone()),
+            };
+            if let Some(owner) = owner {
+                self.runs_ended.lock().unwrap_or_else(|e| e.into_inner()).insert(owner, self.clock_at());
+            }
+        }
         true
     }
 
     fn run_ended(&self, sess: &olo_armada_pty::PtySession) {
+        self.run_ended_for(sess, None);
+    }
+
+    fn run_ended_for(&self, sess: &olo_armada_pty::PtySession, watched: Option<&StoredAgent>) {
         let key = (sess.tree_id.clone(), sess.handle.clone());
         let pty_id = sess.pty_id.as_str();
         self.take_brief(&key, pty_id);
         self.clear_pending_stage2(&key, pty_id);
-        if !self.note_run_end(&key, sess) {
+        if !self.note_run_end(&key, sess, watched) {
             return;
         }
         self.return_stopped_handover(&key, sess);
@@ -10302,9 +10427,9 @@ impl ArmadaEngine {
     }
 
     /// What is left of the minute Codex's shared background server holds the conversation
-    /// of `key`'s last run after that run ended, where any is, by the engine's clock.
-    fn shared_server_left(&self, key: &(String, String)) -> Option<Duration> {
-        let ended = self.runs_ended.lock().unwrap_or_else(|e| e.into_inner()).get(key).copied()?;
+    /// of `agent_id`'s last run after that run ended, where any is, by the engine's clock.
+    fn shared_server_left(&self, agent_id: &str) -> Option<Duration> {
+        let ended = self.runs_ended.lock().unwrap_or_else(|e| e.into_inner()).get(agent_id).copied()?;
         let hold = Duration::from_millis(self.codex_server_hold_ms.load(Ordering::Relaxed));
         hold.checked_sub(self.clock_at().saturating_duration_since(ended)).filter(|left| *left > SHARED_SERVER_SLACK)
     }
@@ -10324,6 +10449,7 @@ impl ArmadaEngine {
         let (tree_id, handle) = (stored.manifest.tree_id.clone(), stored.manifest.handle.clone());
         let key = (tree_id.clone(), handle.clone());
         let me = self.self_weak.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let pending = self.pending_start().ok_or_else(|| ("daemon_updating".to_owned(), "Armada is updating. Try starting the agent again shortly.".to_owned()))?;
         let ticket = self.start_wait_tickets.fetch_add(1, Ordering::Relaxed);
         let wait = olo_armada_proto::StartWait { at_ms: self.clock_ms() + left.as_millis() as i64, why: "Codex’s shared background server holds its conversation from its last run".into() };
         // (When it runs, by the engine's clock: fixed as the start is answered.)
@@ -10344,7 +10470,7 @@ impl ArmadaEngine {
         let (true, Some(was)) = (saved, was) else {
             return Err(("agent_changed".into(), format!("The agent `{handle}` changed while it was starting.")));
         };
-        self.start_waits.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), StartWaiting { ticket, wait, was: was.clone() });
+        self.start_waits.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone(), StartWaiting { pending, ticket, wait, was: was.clone() });
         let _ = self.emit(
             &tree_id,
             Some(&stored.agent_id),
@@ -10362,13 +10488,13 @@ impl ArmadaEngine {
             let Some(eng) = ArmadaEngine::when_clock_at(&me, runs_at) else { return };
             let mut held = eng.hold_run_queued(&tree_id, &handle, RunWork::Start);
             // (Still this start's: nothing has held its run since.)
-            {
+            let _pending = {
                 let mut waits = eng.start_waits.lock().unwrap_or_else(|e| e.into_inner());
                 if waits.get(&key).is_none_or(|waiting| waiting.ticket != ticket) {
                     return;
                 }
-                waits.remove(&key);
-            }
+                waits.remove(&key).map(|waiting| waiting.pending)
+            };
             // (Its own wait, taken up as a withdrawn one is: put back as the hold ends, where
             // the start fails.)
             *held.withdrawn.get_mut() = Some(was);
@@ -10387,7 +10513,7 @@ impl ArmadaEngine {
             }
         });
         if spawned.is_err() {
-            self.start_waits.lock().unwrap_or_else(|e| e.into_inner()).remove(&theirs);
+            let _pending = self.start_waits.lock().unwrap_or_else(|e| e.into_inner()).remove(&theirs);
             self.start_undone(&theirs.0, &theirs.1, was_back);
             return Err(("internal".into(), format!("`{}` didn’t start: no thread to wait on", stored.manifest.handle)));
         }
@@ -10529,16 +10655,83 @@ impl ArmadaEngine {
         })
     }
 
+    /// The PTY table has one slot per handle. Before a start replaces
+    /// a dead terminal, wait for its watcher to finish reporting the exit.
+    /// Only one start can hold this handle. A true result means it needs
+    /// to read the agent again, including any new account hold.
+    fn wait_previous_exit(&self, session: &olo_armada_pty::PtySession, stored: &StoredAgent) -> Result<bool, (String, String)> {
+        let id = &session.pty_id;
+        let pending = || ("previous_run_pending".to_owned(), format!("The previous run of {} is still finishing. Check its status before starting it again.", session.handle));
+        let saved = {
+            let mut state = self.end_tells.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !stored.state.is_live() && !state.reporting.contains(id) {
+                return Ok(false);
+            }
+            if state.sealed {
+                return Err(pending());
+            }
+            let (done, saved) = mpsc::channel();
+            state.replacing.insert(id.clone(), done);
+            saved
+        };
+        // The watcher may have finished between the first read and our
+        // registration. Never hold its lock across a database read.
+        let current = self.db.get_agent(&session.tree_id, &session.handle).map(|a| a.state.is_live());
+        let wake = {
+            let mut state = self.end_tells.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !state.reporting.contains(id) && !matches!(current, Ok(true)) {
+                state.replacing.remove(id);
+                drop(state);
+                self.retry_update_if_ready();
+                return current.map(|_| true).map_err(|e| e.refusal());
+            }
+            !state.reporting.contains(id)
+        };
+        if wake {
+            self.ptys.wake_watchers();
+        }
+        // Leave time for the reply within the daemon's two-second drain.
+        if saved.recv_timeout(Duration::from_millis(1500)).is_err() {
+            self.end_tells.state.lock().unwrap_or_else(|e| e.into_inner()).replacing.remove(id);
+            self.retry_update_if_ready();
+            return Err(pending());
+        }
+        Ok(true)
+    }
+
     fn start_held_on(&self, tree_id: &str, handle: &str, caller: &CallerContext, held: &RunHeld<'_>, by: &activity::Actor, account: Option<&str>) -> Result<AgentView, (String, String)> {
         let dbe = |e: crate::db::DbError| e.refusal();
-        if let Some(sess) = self.ptys.get(tree_id, handle).filter(|s| s.is_alive()) {
+        let previous = self.ptys.get(tree_id, handle);
+        if let Some(sess) = previous.as_ref().filter(|s| s.is_alive()) {
             let just = if held.waited == Some(RunWork::Restart) { ", started again by its restart a moment ago" } else { "" };
             return Err(("already_running".into(), format!("`{handle}` is running (pid {}){just}: stop it first to start it again", sess.pid)));
         }
-        let mut stored = self.admit_start(tree_id, handle)?;
         let refused = |why| ("account_hold".to_owned(), why);
-        if self.db.start_blocked(&stored) {
-            return Err(refused("Account Pool has paused starts for this agent.".into()));
+        let admit = || {
+            let stored = self.admit_start(tree_id, handle)?;
+            if self.db.start_blocked(&stored) {
+                return Err(refused("Account Pool has paused starts for this agent.".into()));
+            }
+            Ok(stored)
+        };
+        let mut stored = admit()?;
+        // A delayed start and a retry without a rejected Codex flag
+        // already own their Starting state.
+        let retrying = |id: &str| self.starting_again.lock().unwrap_or_else(|e| e.into_inner()).contains(id);
+        if let Some(session) = previous
+            && held.withdrawn.borrow().is_none()
+            && !retrying(&session.pty_id)
+            && self.wait_previous_exit(&session, &stored)?
+        {
+            stored = admit()?;
+            // A failed write leaves the exit for the next look. A Codex
+            // retry already owns its next start.
+            if stored.state.is_live() {
+                if retrying(&session.pty_id) {
+                    return Err(("already_running".into(), format!("Armada is starting {handle} again without the option Codex refused.")));
+                }
+                return Err(("previous_run_pending".into(), format!("Armada could not save the previous exit of {handle}. Try again shortly.")));
+            }
         }
         // (One saved with no folder starts in the account's home, and is saved with it, so that
         // every step of its start and all that looks at its run after read the same folder: the
@@ -10697,7 +10890,7 @@ impl ArmadaEngine {
         if stored.manifest.cli == CliKind::Codex
             && (stored.lineage.conversation_id.is_some() || stored.manifest.conversation_id.is_some())
             && !stored.lineage.started_with.as_ref().is_some_and(|with| with.own_server)
-            && let Some(left) = self.shared_server_left(&(tree_id.to_owned(), handle.to_owned()))
+            && let Some(left) = self.shared_server_left(&stored.agent_id)
         {
             return self.start_after_shared_server(stored, left, caller, held.withdrawn.borrow().clone(), by, account);
         }
@@ -11262,22 +11455,13 @@ impl ArmadaEngine {
         self.view_of(&now.unwrap_or(saved))
     }
 
-    /// `stored`'s run's end, `code`, told (`at_start`: its harness's own words, read as it
-    /// ended at once, are with it): by the watch, or by a start again that failed.
-    fn tell_exited(&self, stored: &StoredAgent, code: i32, at_start: bool) {
+    /// Activity includes the program's own explanation if it failed at startup.
+    fn exit_details(stored: &StoredAgent, code: i32, at_start: bool) -> (String, serde_json::Value) {
         let mut told = serde_json::json!({ "code": code, "terminal": stored.manifest.role.as_deref() == Some(olo_armada_proto::TERMINAL_ROLE) });
         if at_start {
             told["at_start"] = true.into();
         }
-        let _ = self.emit(
-            &stored.manifest.tree_id,
-            Some(&stored.agent_id),
-            Some(&stored.manifest.handle),
-            EventKind::AgentExited,
-            format!("{} exited with code {code}", stored.manifest.handle),
-            told,
-            stored.last_message.clone(),
-        );
+        (format!("{} exited with code {code}", stored.manifest.handle), told)
     }
 
     /// `stored`, a Codex agent whose run (terminal `pty_id`) refused
@@ -11289,8 +11473,10 @@ impl ArmadaEngine {
     /// stopped, removed or started by anyone in between, a person's stop is not undone. The
     /// start is the daemon's own, no person's. Where it fails, its end (`code`, `at_start`)
     /// is told as the watch would have told it.
-    fn start_without_flag(&self, stored: &StoredAgent, pty_id: &str, code: i32, at_start: bool) {
+    fn start_without_flag(&self, stored: &StoredAgent, pty_id: &str, code: i32, at_start: bool, pending: PendingStart) -> bool {
         let (tree, handle, pty_id) = (stored.manifest.tree_id.clone(), stored.manifest.handle.clone(), pty_id.to_owned());
+        let agent_id = stored.agent_id.clone();
+        let run = stored.lineage.cli_session_id.clone();
         let _ = self.emit(
             &tree,
             Some(&stored.agent_id),
@@ -11312,32 +11498,73 @@ impl ArmadaEngine {
         let mark = pty_id.clone();
         let spawned = std::thread::Builder::new().name("armada-start-again".into()).spawn(move || {
             let Some(eng) = me.upgrade() else { return };
-            let _terminal = Held(&eng, pty_id.clone());
+            let _pending = pending;
+            let terminal = Held(&eng, pty_id.clone());
             let held = eng.hold_run_queued(&tree, &handle, RunWork::Start);
-            let as_left = eng.ptys.get(&tree, &handle).is_some_and(|sess| sess.pty_id == pty_id && !sess.is_alive())
-                && eng.db.get_agent(&tree, &handle).is_ok_and(|ag| matches!(ag.state, AgentState::Starting));
-            if !as_left {
-                return;
-            }
+            let Some(previous) = eng.ptys.get(&tree, &handle).filter(|session| session.pty_id == pty_id && !session.is_alive()) else { return };
+            let retry = |error: crate::db::DbError, verified: bool| {
+                tracing::warn!(%tree, %handle, %error, "could not save the exit after a failed Codex restart");
+                // A refused start save can already have removed the new PTY.
+                // Restore the old one only if the exit transaction confirmed
+                // the original agent and run, and its slot is still empty.
+                if !matches!(error, crate::db::DbError::Busy | crate::db::DbError::Sql(_)) {
+                    return;
+                }
+                let retained = eng.ptys.get(&tree, &handle).is_some_and(|session| Arc::ptr_eq(&session, &previous));
+                if retained || (verified && eng.ptys.restore_pending_exit(&previous)) {
+                    previous.unclaim_end();
+                    drop(terminal);
+                    eng.ptys.wake_watchers();
+                }
+            };
+            let message = match eng.db.get_agent(&tree, &handle) {
+                Ok(agent) if agent.agent_id == agent_id && agent.manifest.cli == CliKind::Codex && agent.lineage.cli_session_id == run && matches!(agent.state, AgentState::Starting) => {
+                    agent.last_message
+                }
+                Ok(_) => return,
+                Err(error) => return retry(error, false),
+            };
             if let Err((failed, why)) = eng.start_held(&tree, &handle, &CallerContext::operator(), &held, &activity::Actor::default()) {
-                let _ = eng.emit(&tree, None, Some(&handle), EventKind::DaemonNotice, format!("{handle} didn’t start again without {}: {why}", crate::codex_flag::BYPASS_HOOK_TRUST), serde_json::json!({ "start_failed": failed }), None);
-                let ended = eng.db.update_agent(&tree, &handle, |ag| {
-                    if matches!(ag.state, AgentState::Starting) {
-                        ag.state = AgentState::Exited { code };
+                let _ = eng.emit(
+                    &tree,
+                    None,
+                    Some(&handle),
+                    EventKind::DaemonNotice,
+                    format!("{handle} didn’t start again without {}: {why}", crate::codex_flag::BYPASS_HOOK_TRUST),
+                    serde_json::json!({ "start_failed": failed }),
+                    None,
+                );
+                let words = message.as_deref().map(|text| eng.waits.said_of(&agent_id, text)).unwrap_or_default();
+                let mut verified = false;
+                let ended = eng.db.update_agent_recording(&tree, &handle, None, |ag, report| {
+                    if ag.agent_id != agent_id || ag.manifest.cli != CliKind::Codex || ag.lineage.cli_session_id != run || !matches!(ag.state, AgentState::Starting) {
+                        return false;
                     }
+                    verified = run.is_some();
+                    ag.state = AgentState::Exited { code };
+                    let (summary, mut payload) = Self::exit_details(ag, code, at_start);
+                    let (whole, from) = if ag.last_message == message { words } else { (None, None) };
+                    if let Some(from) = from {
+                        payload["words_from"] = from.into();
+                    }
+                    *report = Some((crate::db::NewEvent::of(ag, EventKind::AgentExited, summary, payload, ag.last_message.clone()), whole));
+                    true
                 });
-                if let Ok(ag) = ended
-                    && ag.state == (AgentState::Exited { code })
-                {
-                    eng.tell_exited(&ag, code, at_start);
-                    eng.broadcast(ServerPush::AgentUpdated(eng.view_of(&ag)));
+                match ended {
+                    Ok((ag, _, Some(event))) => {
+                        eng.broadcast(ServerPush::Event(event));
+                        eng.broadcast(ServerPush::AgentUpdated(eng.view_of(&ag)));
+                    }
+                    Ok(_) => {}
+                    Err(error) => retry(error, verified),
                 }
             }
         });
-        // (No thread for it: let go, the watch tells its end at its next look.)
         if spawned.is_err() {
             self.starting_again.lock().unwrap_or_else(|e| e.into_inner()).remove(&mark);
+            return false;
         }
+        true
     }
 
     /// What `stored`'s start found its folder's settings bring, told its tree's people where
@@ -13238,6 +13465,18 @@ fn new_terminal_request(manifest: &AgentManifest) -> bool {
     terminal.tags = vec![olo_armada_proto::TERMINAL_ROLE.into()];
     terminal.owner_label.clone_from(&manifest.owner_label);
     manifest == &terminal
+}
+
+/// Read a person’s brief on the host when the entry is saved. Check every
+/// file in an import before writing the project. Agents supply their own text.
+fn read_operator_brief(caller: &CallerContext, manifest: &mut AgentManifest) -> Result<(), (String, String)> {
+    if matches!(caller.principal, olo_armada_proto::Principal::Operator)
+        && manifest.brief_text.is_none()
+        && let Some(path) = manifest.brief_path.as_deref()
+    {
+        manifest.brief_text = Some(crate::folder_brings::config_text(std::path::Path::new(path)).map_err(|e| ("brief_unreadable".to_owned(), format!("{path}: {e}")))?);
+    }
+    Ok(())
 }
 
 /// Whether `handle` can name an agent: one that reads as nothing else. "TREE/HANDLE" names an
@@ -19841,6 +20080,60 @@ esac
         drop(eng);
     }
 
+    /// The daemon still answers starts it accepted before closing its
+    /// listener. The watcher is already holding exits for the next build.
+    #[test]
+    fn two_runs_of_one_command_keep_both_exits_across_an_update() {
+        let (eng, dir) = test_engine();
+        project(&eng, "site");
+        let mut manifest = AgentManifest::minimal("site", "build", CliKind::Command, dir.to_string_lossy());
+        manifest.flags = vec!["/bin/sh".into(), "-c".into(), "if test -f next-run; then exit 7; fi; exit 3".into()];
+        let hold = eng.hold_end_tells();
+        let ask = |id, request| eng.handle(RpcEnvelope { id, caller: CallerContext::operator(), request });
+        let first = ask(1, Request::AgentUpsert { manifest, start_now: true });
+        assert!(first.ok, "{:?}", first.error);
+        let ended_with = |code| eng.ptys.get("site", "build").is_some_and(|s| !s.is_alive() && s.exit_code() == Some(code));
+        until("the first command's exit", 20, &|| ended_with(3));
+        std::fs::write(dir.join("next-run"), []).unwrap();
+        eng.exit_view_hold.hold(("site".into(), "build".into()));
+        let view = Release(&eng.exit_view_hold);
+        let second = ask(2, Request::AgentStart { tree_id: "site".into(), handle: "build".into() });
+        assert!(second.ok, "{:?}", second.error);
+        assert!(eng.exit_view_hold.reached(30));
+        until("the second command's exit", 20, &|| ended_with(7));
+        // The replacement can start after the exit event. The update
+        // must still wait for the previous watcher's final view.
+        assert!(!hold.finish_starts());
+        let (again, ready) = mpsc::channel();
+        hold.retry_when_ready(move || {
+            let _ = again.send(());
+        });
+        drop(view);
+        ready.recv_timeout(Duration::from_secs(20)).expect("the update was never retried");
+        assert!(hold.finish_starts());
+
+        let mut entries = eng.ptys.prepare_all_handoffs(&dir.join("state"));
+        for entry in &mut entries {
+            // SAFETY: Give the successor a copy of the test's open PTY master.
+            entry.master_fd = unsafe { libc::fcntl(entry.master_fd, libc::F_DUPFD_CLOEXEC, 3) };
+            assert!(entry.master_fd >= 3);
+        }
+        drop(hold);
+        ended(eng);
+        let next = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "olo-agent-armada".into(), dir.join("run")).unwrap();
+        // SAFETY: The successor alone owns the copies made above.
+        assert_eq!(unsafe { next.adopt_handoff(&entries) }, 1);
+        next.reconcile_after_adopt();
+        until("the new daemon reported the final exit", 20, &|| events_of(&next, EventKind::AgentExited).iter().any(|e| e.payload["code"] == 7));
+        let starts = events_of(&next, EventKind::AgentStarted);
+        let exits = events_of(&next, EventKind::AgentExited);
+        assert_eq!(starts.len(), 2);
+        let codes: Vec<_> = exits.iter().map(|e| e.payload["code"].as_i64().unwrap()).collect();
+        assert_eq!(codes, [3, 7], "the replacement lost the previous command's exit");
+        assert!(exits[0].seq < starts[1].seq, "the second start overtook the first exit");
+        assert_eq!(next.db.get_agent("site", "build").unwrap().state, AgentState::Exited { code: 7 });
+    }
+
     /// An agent's end is told once across an update in place, with its own code: one being told
     /// as the update comes is waited for, and told by the build that goes (its terminal not
     /// handed over); one that ends while the update holds the tells is handed over with its
@@ -19908,6 +20201,62 @@ esac
         let mut told = exited.iter().map(|e| e.handle.clone().unwrap_or_default()).collect::<Vec<_>>();
         told.sort();
         assert_eq!(told, ["a", "b"], "each end told once");
+    }
+
+    #[test]
+    fn a_refused_exit_event_leaves_the_end_for_the_watcher_to_retry() {
+        for (code, expected) in [(3, AgentState::Exited { code: 3 }), (0, AgentState::Done)] {
+            let (eng, dir) = test_engine();
+            project(&eng, "site");
+            let mut agent = AgentManifest::minimal("site", "a", CliKind::Command, dir.to_string_lossy());
+            agent.auto_close_on_done = true;
+            agent.flags = vec!["/bin/sh".into(), "-c".into(), format!("echo 'proof of exit'; exit {code}")];
+            eng.tell_hold.hold(("site".into(), "a".into()));
+            let made = ask(&eng, &CallerContext::operator(), Request::AgentUpsert { manifest: agent, start_now: true });
+            assert!(made.ok, "{:?}", made.error);
+            assert!(eng.tell_hold.reached(30), "the command did not exit");
+            until("the terminal’s last line", 20, &|| eng.ptys.get("site", "a").is_some_and(|pty| pty.active_screen_text().contains("proof of exit")));
+            let state = || eng.db.get_agent("site", "a").unwrap().state;
+            let before = state();
+            let pushes = eng.subscribe_push();
+            let exit = || {
+                pushes.try_iter().find_map(|push| match push {
+                    ServerPush::Event(e) if e.kind == EventKind::AgentExited => Some(e),
+                    _ => None,
+                })
+            };
+            // Refuse only the event. An independent save of the agent would succeed.
+            let other = rusqlite::Connection::open(eng.db.path()).unwrap();
+            let kind = serde_json::to_string(&EventKind::AgentExited).unwrap();
+            other
+                .execute_batch(&format!(
+                    "CREATE TRIGGER refuse_exit BEFORE INSERT ON events WHEN NEW.kind = '{kind}'
+                 BEGIN SELECT RAISE(ABORT, 'cannot record exit'); END;"
+                ))
+                .unwrap();
+            let hold = eng.hold_end_tells();
+            eng.tell_hold.let_go();
+            until("the refused exit", 30, &|| hold.under_way() == 0);
+            assert_eq!(state(), before);
+            assert!(events_of(&eng, EventKind::AgentExited).is_empty());
+            assert!(exit().is_none());
+
+            other.execute_batch("DROP TRIGGER refuse_exit").unwrap();
+            eng.exit_view_hold.hold(("site".into(), "a".into()));
+            drop(hold);
+            let retried = eng.exit_view_hold.reached(30);
+            eng.exit_view_hold.let_go();
+            assert!(retried, "the watcher did not retry the exit");
+            let saved = events_of(&eng, EventKind::AgentExited);
+            assert_eq!(state(), expected);
+            assert_eq!(saved.len(), 1);
+            assert_eq!(exit().expect("exit notification").seq, saved[0].seq);
+            assert!(exit().is_none());
+            assert_eq!(saved[0].payload["code"], code);
+            assert_eq!(saved[0].payload["terminal"], false);
+            assert_eq!(saved[0].last_message.as_deref(), Some("proof of exit"));
+            assert_eq!(saved[0].payload["words_from"], crate::harness::FROM_SCREEN);
+        }
     }
 
     /// An agent's end whose save the database refuses (another program holding its write
@@ -28254,7 +28603,8 @@ done"#;
             std::thread::spawn(move || eng.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request: Request::AgentUpsert { manifest: m, start_now: true } }))
         };
         assert!(eng.start_hold.reached(30), "its start never came to its run");
-        until("its run's end, seen by the watch", 30, &|| eng.runs_ended.lock().unwrap().contains_key(&key));
+        let agent_id = eng.db.get_agent(&key.0, &key.1).unwrap().agent_id;
+        until("its run's end, seen by the watch", 30, &|| eng.runs_ended.lock().unwrap().contains_key(&agent_id));
         until("the watch at rest", 30, &|| eng.monitor_at_rest.load(Ordering::Relaxed));
         eng.start_hold.let_go();
         let started = starting.join().unwrap();
@@ -28272,6 +28622,46 @@ done"#;
         };
         let said = format!("cx stopped as it started: it exited with code 1: {refused}");
         assert!(page.items.iter().any(|i| i.line == said), "{:?}", page.items.iter().map(|i| &i.line).collect::<Vec<_>>());
+    }
+
+    fn update_after_start(eng: &ArmadaEngine) -> mpsc::Receiver<()> {
+        let (try_again, ready) = mpsc::channel();
+        let update = eng.hold_end_tells();
+        assert!(!update.finish_starts(), "an update would lose an accepted start");
+        update.retry_when_ready(move || {
+            let _ = try_again.send(());
+        });
+        assert!(ready.try_recv().is_err(), "the update retried while the start was still pending");
+        ready
+    }
+
+    #[test]
+    fn a_pruned_agents_name_does_not_delay_a_new_codex_resume() {
+        let (eng, dir) = test_engine();
+        project(&eng, "site");
+        let ask = |request| eng.handle(RpcEnvelope { id: 1, caller: CallerContext::operator(), request });
+        let mut command = AgentManifest::minimal("site", "delta", CliKind::Command, dir.to_string_lossy());
+        command.flags = vec!["/bin/sh".into(), "-c".into(), "exit 7".into()];
+        let made = ask(Request::AgentUpsert { manifest: command, start_now: true });
+        assert!(made.ok, "{made:?}");
+        until("the original command's exit", 20, &|| events_of(&eng, EventKind::AgentExited).iter().any(|e| e.handle.as_deref() == Some("delta") && e.payload["code"] == 7));
+        let old = eng.db.get_agent("site", "delta").unwrap().agent_id;
+        let pruned = ask(Request::AgentPrune { tree_id: "site".into(), handle: "delta".into(), agent_id: Some(old.clone()) });
+        assert!(pruned.ok, "{pruned:?}");
+
+        fake_harness(&eng, &dir, CliKind::Codex);
+        let conversation = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+        let mut codex = AgentManifest::minimal("site", "delta", CliKind::Codex, dir.to_string_lossy());
+        codex.policy.allow_token_pool = false;
+        codex.conversation_id = Some(conversation.into());
+        assert!(ask(Request::AgentUpsert { manifest: codex, start_now: false }).ok);
+        let started = ask(Request::AgentStart { tree_id: "site".into(), handle: "delta".into() });
+        let Some(ResponseData::Agent(view)) = started.data else { panic!("{:?}", started.error) };
+        assert_ne!(view.agent_id, old);
+        assert!(view.start_waits.is_none(), "inherited a previous agent's wait: {:?}", view.start_waits);
+        assert!(!events_of(&eng, EventKind::DaemonNotice).iter().any(|e| e.payload["for"] == "codex_shared_server"));
+        until("the new agent resumed its conversation", 20, &|| std::fs::read_to_string(dir.join("delta.argv")).is_ok_and(|args| args.lines().any(|arg| arg == conversation)));
+        assert!(ask(Request::AgentStop { tree_id: "site".into(), handle: "delta".into(), tree_subtree: false }).ok);
     }
 
     /// A Codex conversation whose last run ended on the account's shared server a moment ago
@@ -28309,8 +28699,10 @@ done"#;
             let Some(ResponseData::Agent(view)) = started.data else { panic!("{:?}", started.data) };
             view
         };
-        let ended_ago = |ms: u64| eng.runs_ended.lock().unwrap().insert(("site".into(), "cx".into()), eng.clock_at() - Duration::from_millis(ms));
-        let stop = || assert!(eng.handle(RpcEnvelope { id: 2, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "cx".into(), tree_subtree: false } }).ok);
+        let agent_id = eng.db.get_agent("site", "cx").unwrap().agent_id;
+        let ended_ago = |ms: u64| eng.runs_ended.lock().unwrap().insert(agent_id.clone(), eng.clock_at() - Duration::from_millis(ms));
+        let stop =
+            || assert!(eng.handle(RpcEnvelope { id: 2, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "cx".into(), tree_subtree: false } }).ok);
         let waits_said = || events_of(&eng, EventKind::DaemonNotice).into_iter().filter(|e| e.payload["for"] == "codex_shared_server").collect::<Vec<_>>();
 
         // (Its last run, on the shared server, ended 1 s ago: 2 s of the 3 are left.)
@@ -28318,6 +28710,7 @@ done"#;
         let view = start();
         assert_eq!(view.state, AgentState::Starting);
         let wait = view.start_waits.expect("when it runs, unsaid");
+        let recheck = update_after_start(&eng);
         assert!(wait.at_ms == eng.clock_ms() + 2000 && wait.why.contains("Codex"), "{wait:?}");
         let told = waits_said();
         assert!(told.len() == 1 && told[0].payload["waits_ms"] == 2000, "{told:?}");
@@ -28330,6 +28723,7 @@ done"#;
         // (Turned on as its start is waited for: its stand-in never answers whether it takes
         // the flag, which is waited for `PROBE_TIME` by this clock.)
         turned_until(&eng, "Codex never started", &ran);
+        recheck.recv_timeout(Duration::from_secs(10)).expect("the delayed start never released the update");
         let argv = std::fs::read_to_string(work.join("cx.argv")).unwrap();
         assert!(argv.lines().any(|arg| arg == "check_for_update_on_startup=false"), "{argv}");
         assert!(eng.view_of(&eng.db.get_agent("site", "cx").unwrap()).start_waits.is_none());
@@ -28346,7 +28740,9 @@ done"#;
         let _ = std::fs::remove_file(work.join("cx.argv"));
         eng.db.update_agent("site", "cx", |a| a.lineage.started_with = None).unwrap();
         assert!(start().start_waits.is_some());
+        let recheck = update_after_start(&eng);
         stop();
+        recheck.recv_timeout(Duration::from_secs(10)).expect("Stop left the update waiting for the canceled timer");
         eng.turn_clock(3100);
         std::thread::sleep(Duration::from_millis(300));
         assert!(!ran(), "started after a Stop withdrew it");
@@ -28593,6 +28989,57 @@ done"#;
         }
         assert_eq!(started.error_code.as_deref(), Some("launch_model_flag"));
         assert!(codex_runs(&log).is_empty());
+    }
+
+    #[test]
+    fn a_project_import_reads_the_operators_briefs_before_saving_any_entry() {
+        let (eng, dir) = test_engine();
+        let person = CallerContext::operator();
+        let import = |manifest| ask(&eng, &person, Request::TreeCreate { manifest });
+        let export = || {
+            let Some(ResponseData::TreeManifest(tree)) = ask(&eng, &person, Request::TreeExport { tree_id: "book".into() }).data else { panic!("project missing") };
+            tree
+        };
+        let file = dir.join("First task.txt");
+        let link = dir.join("review.txt");
+        let path = link.to_str().unwrap();
+        std::os::unix::fs::symlink("First task.txt", &link).unwrap();
+        let folder = dir.to_str().unwrap();
+        std::fs::write(&file, "Check the index.\n").unwrap();
+        let entry = |handle: &str| {
+            let mut agent = AgentManifest::minimal("book", handle, CliKind::Claude, folder);
+            agent.kind = Some("review".into());
+            agent
+        };
+        let mut from_file = entry("index");
+        from_file.brief_path = Some(path.into());
+        let mut inline = entry("cover");
+        inline.brief_path = Some(dir.join("unused").to_str().unwrap().into());
+        inline.brief_text = Some("Check the title.".into());
+        let kind = olo_armada_proto::KindTemplate { name: "review".into(), brief_template: Some("Check {{handle}}.".into()), ..Default::default() };
+        let tree = TreeManifest { tree_id: "book".into(), name: "Book".into(), root_cwd: folder.into(), templates: vec![kind], agents: vec![from_file, inline, entry("pages")], ..Default::default() };
+        let reply = import(tree);
+        assert!(reply.ok, "{:?}", reply.error);
+        std::fs::remove_file(&file).unwrap();
+        let saved = export();
+        let brief = |handle: &str| saved.agents.iter().find(|a| a.handle == handle).unwrap().brief_text.as_deref();
+        assert_eq!(brief("index"), Some("Check the index.\n"));
+        assert_eq!(brief("cover"), Some("Check the title."));
+        assert_eq!(brief("pages"), Some("Check pages."));
+
+        let mut edit = saved.clone();
+        edit.name = "Revised book".into();
+        edit.agents[0].brief_text = Some("An earlier edit.".into());
+        for unreadable in [path, folder] {
+            let mut invalid = edit.clone();
+            let mut notes = entry("notes");
+            notes.brief_path = Some(unreadable.into());
+            invalid.agents.push(notes);
+            let reply = import(invalid);
+            assert_eq!(reply.error_code.as_deref(), Some("brief_unreadable"));
+            assert!(reply.error.as_deref().unwrap().contains(unreadable));
+            assert_eq!(export(), saved);
+        }
     }
 
     #[test]
@@ -29261,7 +29708,9 @@ while chunk := os.read(0, 4096):
         assert_eq!(exits(), 0, "its end told while it starts again");
         assert_eq!(eng.db.get_agent("site", "cx").unwrap().state, AgentState::Starting, "its row meanwhile");
         assert_eq!(codex_runs(&log).len(), 1);
+        let recheck = update_after_start(&eng);
         drop(held);
+        recheck.recv_timeout(Duration::from_secs(10)).expect("the retry never released the update");
         until("started again", 10, &|| codex_runs(&log).len() == 2);
         until("its terminal let go", 10, &|| eng.starting_again.lock().unwrap().is_empty());
         three_looks(&eng);
@@ -29295,6 +29744,45 @@ while chunk := os.read(0, 4096):
         assert_eq!(codex_runs(&log).len(), 1, "started again after a person's stop");
         assert_eq!(eng.db.get_agent("site", "cx").unwrap().state, AgentState::Stopped);
         assert_eq!(exits(), 0);
+
+        // The retry got a terminal, but neither its start nor the
+        // original exit could be saved. Only the first run has a record.
+        let _ = fake_codex(&eng, &dir, "yes", true);
+        eng.tell_hold.hold(key.clone());
+        assert!(ask(Request::AgentStart { tree_id: "site".into(), handle: "cx".into() }).ok);
+        assert!(eng.tell_hold.reached(30), "the original run did not exit");
+        let terminal = || eng.ptys.get("site", "cx").expect("the recorded run lost its terminal");
+        let first = terminal().pty_id.clone();
+        eng.start_hold.hold(key.clone());
+        eng.tell_hold.let_go();
+        assert!(eng.start_hold.reached(30), "the retry never registered its terminal");
+        let replacement = terminal().pty_id.clone();
+        let other = rusqlite::Connection::open(eng.db.path()).unwrap();
+        let kind = serde_json::to_string(&EventKind::AgentExited).unwrap();
+        other
+            .execute_batch(&format!(
+                "CREATE TRIGGER refuse_retry BEFORE UPDATE OF lineage_json ON agents
+             WHEN NEW.handle = 'cx' AND json_extract(OLD.lineage_json, '$.started_with.codex_hooks') = 1
+                 AND json_extract(NEW.lineage_json, '$.started_with.codex_hooks') IS NOT 1
+             BEGIN SELECT RAISE(ABORT, 'cannot record retry'); END;
+             CREATE TRIGGER refuse_exit BEFORE INSERT ON events WHEN NEW.handle = 'cx' AND NEW.kind = '{kind}'
+             BEGIN SELECT RAISE(ABORT, 'cannot record exit'); END;"
+            ))
+            .unwrap();
+        let hold = eng.hold_end_tells();
+        eng.start_hold.let_go();
+        until("the refused retry to release its terminal", 30, &|| eng.starting_again.lock().unwrap().is_empty());
+        assert_ne!(replacement, first);
+        assert_eq!(terminal().pty_id, first);
+        assert!(!terminal().end_claimed());
+        assert_eq!(eng.db.get_agent("site", "cx").unwrap().state, AgentState::Starting);
+        assert_eq!(exits(), 0);
+        other.execute_batch("DROP TRIGGER refuse_retry; DROP TRIGGER refuse_exit").unwrap();
+        drop(hold);
+        until("the original exit", 30, &|| exits() != 0);
+        assert_eq!(eng.db.get_agent("site", "cx").unwrap().state, AgentState::Exited { code: 2 });
+        assert_eq!(exits(), 1);
+        assert_eq!(refusals(), 3);
         let _ = eng.handle(RpcEnvelope { id: 4, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "lead".into(), tree_subtree: false } });
     }
 

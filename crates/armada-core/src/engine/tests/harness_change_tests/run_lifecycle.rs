@@ -945,7 +945,7 @@ fn an_immediate_exit_after_a_codex_wait_is_saved_and_announced() {
     current(&eng, RECORDED);
     eng.hold_clock();
     eng.codex_server_hold_ms.store(3000, Ordering::Relaxed);
-    eng.runs_ended.lock().unwrap().insert(key(), eng.clock_at());
+    eng.runs_ended.lock().unwrap().insert(agent.agent_id.clone(), eng.clock_at());
     assert_eq!(state_of(&eng), AgentState::Stopped);
     eng.start_hold.hold(key());
     let start_gate = Release(&eng.start_hold);

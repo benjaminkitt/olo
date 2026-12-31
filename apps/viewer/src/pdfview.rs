@@ -193,6 +193,9 @@ pub struct PdfView {
     anchor: Option<(Point<f32>, Point<f32>, f32)>,
     /// Scroll to the top of this page next frame.
     goto: Option<usize>,
+    /// Restore a page by number when the ordinary PDF window returns.
+    /// Its offset in the narrow Presentation window can be quite different.
+    returning_page: Option<(usize, Size<Pixels>)>,
     /// Bring this content range into view next frame.
     reveal: Option<(f32, f32)>,
     pub saving: bool,
@@ -309,6 +312,7 @@ impl PdfView {
             offset: point(0.0, 0.0),
             anchor: None,
             goto: None,
+            returning_page: None,
             reveal: None,
             saving: false,
             origin: point(px(0.0), px(0.0)),
@@ -499,6 +503,7 @@ impl PdfView {
     /// the scroll itself, and what hears of it, `on_scroll`: at an end,
     /// nothing is drawn.)
     pub fn scroll_step(&mut self, across: bool, forward: bool, cx: &mut Cx<Self>) {
+        self.returning_page = None;
         let by = px(if forward { -40.0 } else { 40.0 });
         self.scroll.scroll_by(cx, if across { point(by, px(0.0)) } else { point(px(0.0), by) });
     }
@@ -943,6 +948,7 @@ impl PdfView {
     // ---- zoom and pages ----------------------------------------------------
 
     pub fn set_zoom(&mut self, z: f32, fit: Option<Fit>, cx: &mut Cx<Self>) {
+        self.returning_page = None;
         let z = z.clamp(MIN_ZOOM, MAX_ZOOM);
         // Keep the middle of the view where it is.
         let mid = point(self.view.width / 2.0, self.view.height / 2.0);
@@ -954,6 +960,7 @@ impl PdfView {
     }
 
     pub fn set_fit(&mut self, fit: Fit, cx: &mut Cx<Self>) {
+        self.returning_page = None;
         self.fit = Some(fit);
         cx.invalidate();
     }
@@ -982,6 +989,7 @@ impl PdfView {
         }
         self.end_editing(cx);
         self.show = on;
+        self.returning_page = None;
         self.turned = 0.0;
         if on {
             self.before_show = Some((self.fit, self.zoom));
@@ -992,12 +1000,16 @@ impl PdfView {
                 (self.fit, self.zoom) = (fit, zoom);
             }
             self.goto = Some(self.current_page);
+            if self.fit.is_some() && cx.resize_pending() && !cx.held_state().held() {
+                self.returning_page = Some((self.current_page, cx.viewport_size()));
+            }
         }
         cx.invalidate();
     }
 
     pub fn go_to_page(&mut self, page: usize, cx: &mut Cx<Self>) {
         if !self.geoms.is_empty() {
+            self.returning_page = None;
             self.goto = Some(page.min(self.geoms.len() - 1));
             cx.invalidate();
         }
@@ -1252,6 +1264,7 @@ impl PdfView {
     }
 
     fn wheel(&mut self, e: &ScrollWheelEvent, cx: &mut Cx<Self>) {
+        self.returning_page = None;
         if self.show {
             // A page at a time: a notch of the wheel, or a sweep of two
             // fingers, is the next page or the one before, and one only.
@@ -1833,6 +1846,7 @@ impl View for PdfView {
             self.scroll.set_offset_once_laid_out(cx, point(px(-self.offset.x), px(-(r.y0 - GAP).max(0.0))));
         }
         if let Some((top, bottom)) = self.reveal.take() {
+            self.returning_page = None;
             let (y0, h) = (self.offset.y, self.view.height);
             let y = if top < y0 {
                 top
@@ -1960,7 +1974,12 @@ impl View for PdfView {
             .child(body);
         let bar = self.find.as_ref().map(|f| self.find_bar(f, cx));
         let sized = cx.listener(|v: &mut PdfView, b: &Bounds<Pixels>, cx| {
-            if (f32::from(b.size.width), f32::from(b.size.height)) != (v.view.width, v.view.height) {
+            // Recalculate the offset with the restored view's width.
+            if let Some((page, _)) = v.returning_page.take_if(|(_, old)| *old != cx.viewport_size()) {
+                v.current_page = page;
+                v.goto = Some(page);
+                cx.invalidate();
+            } else if (f32::from(b.size.width), f32::from(b.size.height)) != (v.view.width, v.view.height) {
                 cx.invalidate();
             }
         });
@@ -2345,6 +2364,36 @@ mod tests {
         // The first page: nothing before it.
         let l = super::show_layout(&geoms, 0.5, view, 0);
         assert_eq!((0..5).filter(|i| l[*i].intersects(&near)).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
+    fn leaving_presentation_keeps_the_page_when_fit_width_changes() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (tx, _worker) = std::sync::mpsc::channel();
+        let page = PageGeom { size: (480.0, 720.0), transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("PDF", 846.0, 534.0), move |cx| {
+            let mut v = PdfView::new(tx);
+            v.event(Event::Opened { geoms: vec![page; 2], model: Model::default(), editable: false, source: None }, cx);
+            v
+        });
+        let page_at_center = || {
+            olo_kit::lint::settle(&window);
+            olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Page" && !n.offscreen && n.y <= 267.0 && n.y + n.height > 267.0).unwrap().name
+        };
+        assert_eq!(page_at_center().as_deref(), Some("Page 1"));
+        window.update(|v, cx| {
+            cx.resize_window(size(px(356.0), px(534.0)));
+            v.set_show(true, cx);
+        });
+        olo_kit::lint::settle(&window);
+        window.update(|v, cx| v.go_to_page(1, cx));
+        assert_eq!(page_at_center().as_deref(), Some("Page 2"));
+        window.update(|v, cx| {
+            cx.resize_window(size(px(846.0), px(534.0)));
+            v.set_show(false, cx);
+        });
+        assert_eq!(page_at_center().as_deref(), Some("Page 2"));
+        window.close();
     }
 
     /// A page is rendered again for exactly the zoom it's shown at once

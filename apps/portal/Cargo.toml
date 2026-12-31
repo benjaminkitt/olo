@@ -25,6 +25,7 @@ olo-kit-base.workspace = true
 olo-images.workspace = true
 olo-print = { workspace = true, features = ["kit"] }
 olo-protocol.workspace = true
+olo-system.workspace = true
 olo-theme.workspace = true
 olo-xdg.workspace = true
 olo-capture.workspace = true
@@ -41,4 +42,6 @@ fast_image_resize = "5"
 [dev-dependencies]
 # examples/remote_test: a libei sender, as a remote-control program is.
 reis = "0.7"
+# (tests/activated.rs: a bus and a session of its own.)
+olo-bus = { path = "../../crates/bus" }
 tempfile = "3"

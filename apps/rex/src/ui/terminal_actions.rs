@@ -435,13 +435,13 @@ impl OrderedCommand {
             return ProviderRun::refused(why);
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
-        let typed = matches!(self, Self::Key(_) | Self::Paste { programmatic: false, .. });
+        let key_press = matches!(self, Self::Key(_));
         let target = key.clone();
         let ctrl = control.clone();
         let weak = Arc::downgrade(hub);
-        // A physical key counts as typed immediately. An automated key
-        // counts only once the request reaches the front of the queue.
-        let queued = hub.queue_terminal_action(&key, &control, typed && permit.is_none(), async move {
+        // A physical key counts as soon as the writer accepts it. A queued
+        // paste can still lose its target or change modes before dispatch.
+        let queued = hub.queue_terminal_action(&key, &control, key_press && permit.is_none(), async move {
             let Some(hub) = weak.upgrade() else { return };
             if tx.is_closed() {
                 return;
@@ -453,7 +453,7 @@ impl OrderedCommand {
                     .is_some_and(|host| host.control.as_ref().is_some_and(|live| live.same_connection(&ctrl)) && !matches!(&self, Self::Paste { route, .. } if !route.selected(host, &target)))
                     && st.blocks.get(&target).is_some_and(|block| {
                         let g = block.lock().unwrap_or_else(|e| e.into_inner());
-                        g.input_ready && g.frame.owner == owner && !matches!(&self, Self::Paste { mode, .. } if PasteMode::read(&g).as_ref() != Some(mode))
+                        g.input_ready && g.frame.owner == owner && !matches!(&self, Self::Paste { mode, .. } if !g.data_connected || PasteMode::read(&g).as_ref() != Some(mode))
                     })
             };
             if !current {
@@ -465,12 +465,16 @@ impl OrderedCommand {
                     let _ = tx.send(Err(why));
                     return;
                 }
-                if typed {
+                if key_press {
                     hub.typed(&target);
                 }
             }
-            if matches!(self, Self::Paste { programmatic: true, .. }) {
-                hub.defer_approval(&target);
+            if let Self::Paste { programmatic, .. } = &self {
+                if *programmatic {
+                    hub.defer_approval(&target);
+                } else {
+                    hub.typed(&target);
+                }
             }
             let (sid, bid) = (&target.session_id, &target.block_id);
             let paste_bytes = match &self {
@@ -862,6 +866,64 @@ mod tests {
         assert!(requests.try_recv().is_err());
     }
 
+    fn start_countdown(hub: &RexHub, block: &Mutex<crate::hub::BlockRuntime>) -> BlockKey {
+        let key = BlockKey { host_key: "local".into(), session_id: "test".into(), block_id: "paste".into() };
+        {
+            let mut g = block.lock().unwrap();
+            g.terminal.resize(90, 10, 8, 16).unwrap();
+            g.terminal.vt_write("Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n".as_bytes());
+        }
+        hub.set_help(&key, |h| h.auto_approve = true);
+        key
+    }
+
+    #[test]
+    fn a_rejected_user_paste_leaves_auto_approve_counting() {
+        use olo_kit::{ClipboardItem, clipboard, lint::drawn};
+        let Some(desk) = client_tests::Desk::open_otalk("ui::terminal_actions::tests::a_rejected_user_paste_leaves_auto_approve_counting") else { return };
+        let hub = &desk.hub;
+        let (control, mut requests) = hub.rt.block_on(hub.test_requests_at(Some(31)));
+        let block = input_pane(&desk, &control);
+        let key = start_countdown(hub, &block);
+        let counting = || block.lock().unwrap().watch.counting(Instant::now()).is_some();
+        assert!(counting());
+
+        // Process the clipboard reply on the window thread. The test
+        // writer starts only when we enter the runtime below.
+        let paste = |text: &str| {
+            clipboard::write(ClipboardItem::new_string(text.into()));
+            let (tx, rx) = std::sync::mpsc::channel();
+            drawn(&desk.window, move |cx| {
+                cx.window_state::<PasteReview>().0 = Some(tx);
+                cx.update_main_view(|v: &mut RexWindow, cx| v.paste_clipboard(None, cx).local(v.id)).unwrap();
+            });
+            rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            drawn(&desk.window, |_| ());
+        };
+        paste("stale");
+        block.lock().unwrap().terminal.vt_write(b"\x1b[?2004l");
+        let (finished, drained) = tokio::sync::oneshot::channel();
+        assert!(hub.queue_otalk(&key, &control, async move {
+            let _ = finished.send(());
+        }));
+        hub.rt.block_on(async {
+            tokio::time::timeout(Duration::from_secs(2), drained).await.unwrap().unwrap();
+        });
+        assert!(requests.try_recv().is_err());
+        assert!(counting(), "the writer discarded the paste without sending any text");
+        assert!(hub.help(&key).theirs.is_none());
+
+        paste("current");
+        hub.rt.block_on(async {
+            let (request, reply) = tokio::time::timeout(Duration::from_secs(2), requests.recv()).await.unwrap().unwrap();
+            assert_eq!(request["method"], "com.superlogical.terminal.write");
+            assert_eq!(request["payload"]["args"]["data"], "current");
+            reply.send(json!({"bytes_written":7})).unwrap();
+        });
+        assert!(!counting());
+        assert!(hub.help(&key).theirs.is_some());
+    }
+
     #[test]
     fn an_automated_paste_waits_for_one_write_and_checks_the_mode_at_dispatch() {
         use olo_kit::{ClipboardItem, clipboard, lint::drawn};
@@ -886,13 +948,7 @@ mod tests {
             (run, submission)
         };
         let paste = || paste_text("नमस्ते");
-        let key = BlockKey { host_key: "local".into(), session_id: "test".into(), block_id: "paste".into() };
-        {
-            let mut g = block.lock().unwrap();
-            g.terminal.resize(90, 10, 8, 16).unwrap();
-            g.terminal.vt_write("Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n".as_bytes());
-        }
-        hub.set_help(&key, |h| h.auto_approve = true);
+        let key = start_countdown(hub, &block);
         assert!(block.lock().unwrap().watch.counting(Instant::now()).is_some());
         let (run, _submission) = paste();
         hub.rt.block_on(async {

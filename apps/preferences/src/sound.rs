@@ -16,14 +16,13 @@ use olo_kit::{
     widgets::{Button, CheckBox, EmptyState, MenuField, Slider},
 };
 use olo_sync::Mutex;
-use olo_system::audio::{self, Devices, Kind};
+use olo_system::audio::{self, DeviceListError, Devices, Kind};
 
 use crate::{Msg, PanelView, form::Ui, panel};
 use olo_protocol::voice;
 
-/// What the watcher last saw: None until it has spoken; Some(None) while
-/// there is no sound server.
-type Shared = Arc<Mutex<Option<Option<Devices>>>>;
+/// None until the sound server watcher reports its first result.
+type Shared = Arc<Mutex<Option<audio::DeviceList>>>;
 
 enum Change {
     Default(Kind, String),
@@ -115,7 +114,7 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
         // Tests (the layout lint): devices as long-named as real ones,
         // and no sound server.
         if cfg!(test) {
-            *devices.lock().unwrap() = Some(Some(test_devices()));
+            *devices.lock().unwrap() = Some(Ok(test_devices()));
             return Link { devices, voice: Arc::new(Mutex::new(test_voice())), tx: channel().0 };
         }
         let voice = Arc::new(Mutex::new(load_voice()));
@@ -139,7 +138,7 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
         std::thread::Builder::new()
             .name("sound-watch".into())
             .spawn(move || {
-                audio::watch_devices(|d| {
+                audio::watch_device_list(|d| {
                     *shared.lock().unwrap() = Some(d);
                     proxy.send(Msg::Redraw);
                 })
@@ -226,7 +225,7 @@ fn state_of(v: &mut PanelView) -> Option<&mut State> {
 pub fn ui(ui: &mut Ui, st: &mut State) {
     let devices = st.link.devices.lock().unwrap().clone();
     if let Some((name, address, _)) = &st.music {
-        let output = devices.as_ref().and_then(Option::as_ref).and_then(|d| d.default_device(Kind::Output));
+        let output = devices.as_ref().and_then(|list| list.as_ref().ok()).and_then(|d| d.default_device(Kind::Output));
         if !output.is_some_and(|d| &d.name == name && d.bluetooth.as_ref().is_some_and(|bt| bt.address.eq_ignore_ascii_case(address) && calls_profile(bt))) {
             st.music = None;
         }
@@ -242,8 +241,15 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
         }
         let devices = match devices {
             None => return ui.add(EmptyState::new("Looking for sound devices…").icon("sound")),
-            Some(None) => return ui.add(EmptyState::new("No sound server is running.").icon("sound")),
-            Some(Some(d)) => d,
+            Some(Err(error)) => {
+                let message = match error {
+                    DeviceListError::NoServer => "No sound server is running.",
+                    DeviceListError::AccessDenied => "Access to sound devices was denied.",
+                    DeviceListError::Unavailable => "Couldn’t read the list of sound devices.",
+                };
+                return ui.add(EmptyState::new(message).icon("sound"));
+            }
+            Some(Ok(d)) => d,
         };
         if st.tab == 0 {
             section(ui, st, &devices, Kind::Output);
@@ -265,7 +271,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
 fn startup(ui: &mut Ui, link: &'static Link) {
     // The server can resolve a changing default. With no outputs, or None
     // selected, there is nowhere to play. Recheck if the list changed after drawing.
-    let can_play = move || matches!(&*link.devices.lock().unwrap(), Some(Some(d)) if !d.no_output && !d.outputs.is_empty());
+    let can_play = move || matches!(&*link.devices.lock().unwrap(), Some(Ok(d)) if !d.no_output && !d.outputs.is_empty());
     let (on, chime) = (ui.s.startup_sound, ui.s.startup_chime);
     ui.check("Play a sound when Olo starts", on, |s, v| s.startup_sound = v);
     // Which, and a listen to it (Ben, 2026-11-06: "make sure that
@@ -618,7 +624,7 @@ mod tests {
             for d in devices.outputs.iter_mut().chain(&mut devices.inputs) {
                 d.is_default = false;
             }
-            let shared = Arc::new(Mutex::new(Some(Some(devices.clone()))));
+            let shared = Arc::new(Mutex::new(Some(Ok(devices.clone()))));
             let (tx, changes) = channel();
             let link = Box::leak(Box::new(Link { devices: shared.clone(), voice: Arc::new(Mutex::new(test_voice())), tx }));
             let panel = panel::Panel::Sound;
@@ -640,7 +646,7 @@ mod tests {
             }
             devices.outputs[0].is_default = true;
             devices.inputs[0].is_default = true;
-            *shared.lock().unwrap() = Some(Some(devices));
+            *shared.lock().unwrap() = Some(Ok(devices));
             window.update(|_, cx| cx.notify());
             let restored = lint::drawn(&window, |cx| cx.agent_nodes());
             assert_eq!(restored.iter().filter(|n| n.role == "Slider").count(), 2);
@@ -664,6 +670,16 @@ mod tests {
                 state_of(&mut view).unwrap().link = link;
                 view
             });
+            for (error, message) in [
+                (DeviceListError::AccessDenied, "Access to sound devices was denied."),
+                (DeviceListError::Unavailable, "Couldn’t read the list of sound devices."),
+                (DeviceListError::NoServer, "No sound server is running."),
+            ] {
+                *shared.lock().unwrap() = Some(Err(error));
+                window.update(|_, cx| cx.notify());
+                let nodes = lint::drawn(&window, |cx| cx.agent_nodes());
+                assert!(nodes.iter().any(|n| n.role == "Label" && n.name.as_ref().is_some_and(|s| s.as_str() == message)), "{nodes:?}");
+            }
             crate::lint::click(&window, "Tab", "Startup");
             let preview = |devices| {
                 *shared.lock().unwrap() = Some(devices);
@@ -672,18 +688,18 @@ mod tests {
                 assert!(nodes.iter().any(|n| n.role == "ComboBox" && n.enabled), "the chime can still be chosen");
                 nodes.iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|name| name.as_str() == "Play")).unwrap().enabled
             };
-            assert!(!preview(None));
+            assert!(!preview(Err(DeviceListError::NoServer)));
             let mut devices = test_devices();
             for output in &mut devices.outputs {
                 output.is_default = false;
             }
-            assert!(preview(Some(devices.clone())), "the default can arrive after the list");
+            assert!(preview(Ok(devices.clone())), "the default can arrive after the list");
             devices.no_output = true;
-            assert!(!preview(Some(devices.clone())), "None was selected");
+            assert!(!preview(Ok(devices.clone())), "None was selected");
             devices.no_output = false;
             devices.outputs.clear();
-            assert!(!preview(Some(devices)), "only a microphone is connected");
-            assert!(preview(Some(test_devices())), "the speakers returned");
+            assert!(!preview(Ok(devices)), "only a microphone is connected");
+            assert!(preview(Ok(test_devices())), "the speakers returned");
             window.close();
         });
     }
@@ -721,7 +737,7 @@ mod tests {
             if !can_play {
                 silent.profile = None;
             }
-            *link(olo_kit::proxy()).devices.lock().unwrap() = Some(Some(devices));
+            *link(olo_kit::proxy()).devices.lock().unwrap() = Some(Ok(devices));
             window.update(|_, cx| cx.notify());
             let shown = lint::drawn(&window, |cx| cx.agent_nodes());
             let has = |role: &str, text: &str| shown.iter().any(|n| n.role == role && n.name.as_ref().is_some_and(|s| s.as_str() == text));
@@ -830,7 +846,7 @@ mod tests {
                 let bt = devices.outputs.iter_mut().find(|d| d.is_default).unwrap().bluetooth.as_mut().unwrap();
                 bt.profile = profile.into();
                 bt.codec.clear();
-                *link(olo_kit::proxy()).devices.lock().unwrap() = Some(Some(devices));
+                *link(olo_kit::proxy()).devices.lock().unwrap() = Some(Ok(devices));
                 window.update(|_, cx| cx.notify());
                 let names: Vec<_> = lint::drawn(&window, |cx| cx.agent_nodes()).into_iter().filter_map(|n| n.name).collect();
                 assert_eq!(names.iter().any(|n| n.as_str() == "Use Music Quality"), calls, "{profile:?}");

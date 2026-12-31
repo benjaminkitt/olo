@@ -1220,6 +1220,9 @@ impl ArmadaApp {
         self.stopped_typing(cx);
         self.jobs_pane.let_go();
         self.hide_agent_terminal(cx);
+        if self.connected_host_id.is_some() {
+            self.terminal.update(cx, |t, _| t.leaving_host());
+        }
         if let Some(id) = &self.connected_host_id
             && let Some(host) = self.connections.hosts.get_mut(id)
         {

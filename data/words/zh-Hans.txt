@@ -832,6 +832,9 @@ Accept
 Access
 访问
 
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
+Passwords 锁定或连续 10 分钟未使用此权限时，访问权限即失效。有效期最长为 12 小时。
+
 Account
 账户
 
@@ -1566,6 +1569,12 @@ Allow {} to sign in to your hosts with your SSH keys?
 
 Allow {}’s programs to keep running
 允许 {} 的程序继续运行
+
+Allow “{}” to sign in with your SSH keys?
+允许“{}”使用您的 SSH 密钥登录吗？
+
+Allow “{}” to use your passwords?
+允许“{}”使用您的密码吗？
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 允许“{0}”使用{1}{2}吗？选择“始终允许”后，此应用每次请求时都可使用。可在“文件 ▸ 已获准的应用…”中撤销。
@@ -16522,6 +16531,12 @@ Other Programs
 Other Updates
 其他更新
 
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+同一会话中的其他命令也可以读取您的密码，并使用您的 SSH 密钥登录。
+
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
+此终端中的其他命令也可以读取您的密码，并使用您的 SSH 密钥登录。
+
 Other releases:
 其他版本：
 
@@ -23445,6 +23460,12 @@ This account’s realtime priority limit is {}. With rtkit, a program ends when 
 
 This action exceeded the host’s size limit and can’t be shown here.
 此操作超出主机的大小限制，无法在此显示。
+
+This approval also covers other commands in the same session.
+此授权也适用于同一会话中的其他命令。
+
+This approval also covers other commands in this terminal.
+此授权也适用于此终端中的其他命令。
 
 This backup was made by a newer Olo.
 此备份由更新版本的 Olo 创建。
@@ -41226,6 +41247,12 @@ Window titles
 
 Train Again…
 重新训练…
+
+Access to sound devices was denied.
+访问音频设备的请求被拒绝。
+
+Couldn’t read the list of sound devices.
+无法读取音频设备列表。
 
 No sound server is running.
 声音服务器未运行。

@@ -2236,6 +2236,10 @@ pub struct Ask {
     /// Which question the timer belongs to. Claude Code's countdown
     /// can change every second without restarting the timer.
     pub key: u64,
+    /// Which request the answers belong to, without the answers themselves.
+    pub request_key: u64,
+    /// The answers in order, without the cursor or countdown.
+    pub choices_key: u64,
     /// The question's older key ([`ApprovalPrompt::key_was`]). Rex
     /// and Terminal can use it to keep a Stop across an upgrade.
     /// It can match several questions and must never authorize a yes.
@@ -2250,6 +2254,47 @@ pub struct Ask {
     pub down: usize,
     /// The row that had the mark when this question was read.
     pub selected: usize,
+}
+
+fn approval_key(value: impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    value.hash(&mut h);
+    h.finish()
+}
+
+impl ApprovalPrompt {
+    /// Keep a new tool call distinct even if the wording of the question is identical.
+    pub fn request_key(&self, agent: Agent) -> u64 {
+        approval_key(("approval", agent, &self.question, &self.tool, &self.subject, &self.command, self.folded_lines))
+    }
+
+    pub fn choices_key(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for c in &self.choices {
+            (&c.label, c.kind).hash(&mut h);
+        }
+        h.finish()
+    }
+
+    pub fn choice_key(&self) -> u64 {
+        self.key
+    }
+}
+
+impl FolderTrustPrompt {
+    pub fn request_key(&self, agent: Agent) -> u64 {
+        approval_key(("trust", agent, &self.folder, self.is_add_dir, &self.repository))
+    }
+
+    pub fn choices_key(&self) -> u64 {
+        approval_key((&self.choices, self.trust_index))
+    }
+
+    pub fn choice_key(&self) -> u64 {
+        approval_key(("trust", &self.folder, self.is_add_dir, &self.repository, &self.choices, self.trust_index))
+    }
 }
 
 /// The question on `screen` that Auto Approve may answer, if one is: the
@@ -2335,7 +2380,9 @@ pub fn approvable(screen: &str) -> Option<Ask> {
         l.chars().filter(|c| c.is_alphanumeric()).map(|c| if c.is_ascii_digit() { '#' } else { c }).collect::<String>().hash(&mut h);
     }
     let key = h.finish();
-    Some(Ask { key, was: key, question: lines[q].trim().to_owned(), down, selected: at_mark })
+    let request_key = approval_key(&lines[q..q + 1 + at]);
+    let choices_key = approval_key(answers.iter().map(|(_, label)| label).collect::<Vec<_>>());
+    Some(Ask { key, request_key, choices_key, was: key, question: lines[q].trim().to_owned(), down, selected: at_mark })
 }
 
 /// The permission question an agent asks, whatever its shape, as Auto
@@ -2382,10 +2429,10 @@ pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
         if drawing {
             return Some(Countdown::DrawingChoice(trust.selected_index));
         }
-        return trust_ask(&trust).map(Countdown::Ready);
+        return trust_ask(agent, &trust).map(Countdown::Ready);
     }
-    let (asked, drawing) = tool_choices(agent, &lines)?;
-    if drawing {
+    let asked = parse_tool_approval_rows(agent, &lines)?;
+    if asked.drawing_choice {
         return Some(Countdown::DrawingChoice(asked.selected_index?));
     }
     if agent == Agent::Claude && !asked.command_whole {
@@ -2406,7 +2453,7 @@ pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
         0 => yes,
         _ => return None,
     };
-    Some(Countdown::Ready(Ask { key: asked.key, was: asked.key_was, question: asked.question, down, selected: at_mark }))
+    Some(Countdown::Ready(Ask { key: asked.key, request_key: asked.request_key(agent), choices_key: asked.choices_key(), was: asked.key_was, question: asked.question, down, selected: at_mark }))
 }
 
 /// Whether `bottom`, the last rows of an agent's screen as they are read
@@ -2471,8 +2518,7 @@ pub fn question_above(agent: Agent, bottom: &str) -> bool {
 /// yes (both read from the programs, 2026-11-26). As for any question:
 /// a mark must be seen, on the first answer or on the yes; anywhere
 /// else it was moved, and is theirs.
-fn trust_ask(trust: &FolderTrustPrompt) -> Option<Ask> {
-    use std::hash::{Hash, Hasher};
+fn trust_ask(agent: Agent, trust: &FolderTrustPrompt) -> Option<Ask> {
     // (Never one read in part: what its yes trusts may be in the rows cut off.)
     if !trust.marked || !trust.whole {
         return None;
@@ -2488,10 +2534,15 @@ fn trust_ask(trust: &FolderTrustPrompt) -> Option<Ask> {
         0 => trust.trust_index,
         _ => return None,
     };
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    ("trust", &trust.folder, trust.is_add_dir).hash(&mut h);
-    let key = h.finish();
-    Some(Ask { key, was: key, question: trust.question.clone(), down, selected: trust.selected_index })
+    Some(Ask {
+        key: trust.choice_key(),
+        request_key: trust.request_key(agent),
+        choices_key: trust.choices_key(),
+        was: approval_key(("trust", &trust.folder, trust.is_add_dir)),
+        question: trust.question.clone(),
+        down,
+        selected: trust.selected_index,
+    })
 }
 
 /// What the screen shows, for telling a change: its text with the
@@ -2826,6 +2877,8 @@ pub struct ApprovalPrompt {
     /// Set when the terminal folded long output (e.g. agy's `"⋯ 28 lines hidden"`).
     pub folded_lines: Option<usize>,
     pub choices: Vec<ApprovalChoice>,
+    /// A following numbered row has appeared without its label.
+    pub drawing_choice: bool,
     pub selected_index: Option<usize>,
     /// How long its CLI says it will wait before it refuses the box by
     /// itself, in seconds, as this reading shows it ([`auto_block`]:
@@ -3417,14 +3470,19 @@ fn parse_folder_trust_rows(lines: &[&str]) -> Option<FolderTrustPrompt> {
 
 // A bare "3." under "2. No" is a choice waiting for its label. Numbers
 // in a quote at a different column or below the footer do not count.
-fn starts_another_choice(last: &str, line: &str) -> bool {
+fn next_choice_label<'a>(last: &str, line: &'a str) -> Option<&'a str> {
     fn numbered(line: &str) -> Option<(usize, u32, &str)> {
         let text = line.trim();
         let (number, label) = text.strip_prefix(['❯', '›', '>']).unwrap_or(text).trim_start().split_once('.')?;
         Some((line.chars().position(|c| c.is_ascii_digit())?, number.parse().ok()?, label))
     }
-    let Some((col, n, "")) = numbered(line) else { return false };
-    numbered(last).is_some_and(|(at, before, _)| col == at && n > before)
+    let (col, n, label) = numbered(line)?;
+    let (at, before, _) = numbered(last)?;
+    (col == at && n > before && (label.is_empty() || label.starts_with(char::is_whitespace))).then(|| label.trim())
+}
+
+fn starts_another_choice(last: &str, line: &str) -> bool {
+    next_choice_label(last, line) == Some("")
 }
 
 fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, bool)> {
@@ -3623,7 +3681,7 @@ fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, bool)> {
         None => "Trust this folder?".to_owned(),
     };
     let choices = choices.into_iter().map(|(_, _, label)| label).collect();
-    let trust = FolderTrustPrompt {
+    let mut trust = FolderTrustPrompt {
         folder,
         is_add_dir,
         selected_index,
@@ -3636,8 +3694,18 @@ fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, bool)> {
         repository,
         repository_said,
     };
-    let drawing = lines[last_choice_idx + 1..].iter().find(|l| !l.trim().is_empty()).is_some_and(|line| starts_another_choice(lines[last_choice_idx], line));
-    Some((trust, drawing))
+    // A new answer can have wording outside the known trust phrases.
+    // Keep it for comparing the list without treating it as a trust choice.
+    let mut last = lines[last_choice_idx];
+    for line in lines[last_choice_idx + 1..].iter().filter(|line| !line.trim().is_empty()) {
+        match next_choice_label(last, line) {
+            Some("") => return Some((trust, true)),
+            Some(label) => trust.choices.push(label.to_owned()),
+            None => break,
+        }
+        last = line;
+    }
+    Some((trust, false))
 }
 
 /// Parses a structured tool-approval prompt across Claude Code, Codex, and Antigravity (`agy`).
@@ -3652,10 +3720,6 @@ pub fn parse_approval(agent: Agent, screen: &str) -> Option<ApprovalPrompt> {
 }
 
 fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalPrompt> {
-    tool_choices(agent, lines).map(|(asked, _)| asked)
-}
-
-fn tool_choices(agent: Agent, lines: &[&str]) -> Option<(ApprovalPrompt, bool)> {
     // (Its countdown, where its CLI shows one, is read and set aside
     // first: it is no part of the box, its command, its last answer or
     // its key, which would otherwise change with every second of it.)
@@ -4146,10 +4210,21 @@ fn tool_choices(agent: Agent, lines: &[&str]) -> Option<(ApprovalPrompt, bool)> 
     // before the command. A complete Bash(...) call needs no heading.
     let missing_body = agent == Agent::Claude && command.is_none() && header_slice.iter().any(|l| l.trim().eq_ignore_ascii_case("Bash command"));
     let command_whole = complete_fences && !missing_body && shows_whole(command.as_deref(), folded_lines);
-    let asked =
-        ApprovalPrompt { key: h.finish(), key_was, question: question_text, tool, subject, command, folded_lines, choices, selected_index: Some(selected_index), auto_block_secs, command_whole };
-    let drawing = region[last_answer + 1..].iter().any(|line| starts_another_choice(region[last_answer], line));
-    Some((asked, drawing))
+    let drawing_choice = region[last_answer + 1..].iter().any(|line| starts_another_choice(region[last_answer], line));
+    Some(ApprovalPrompt {
+        key: h.finish(),
+        key_was,
+        question: question_text,
+        tool,
+        subject,
+        command,
+        folded_lines,
+        choices,
+        drawing_choice,
+        selected_index: Some(selected_index),
+        auto_block_secs,
+        command_whole,
+    })
 }
 
 /// Codex 0.177.1 may draw a folder and a title in place of a context meter.
@@ -6625,7 +6700,12 @@ mod tests {
         let tool = "● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n";
         let trust = " Accessing workspace:\n /var/tmp/new\n Quick safety check: Is this a project you created or one you trust?\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n";
         for pair in [trust, tool] {
-            assert_eq!(approvable_for(Agent::Claude, pair).map(|a| a.down), Some(0));
+            let first = approvable_for(Agent::Claude, pair).expect("two complete answers need no footer");
+            assert_eq!(first.down, 0);
+            let changed = approvable_for(Agent::Claude, &format!("{pair}   3. No, cancel\n")).expect("complete third answer");
+            assert_eq!(first.request_key, changed.request_key);
+            assert_ne!(first.choices_key, changed.choices_key);
+            assert_ne!(first.key, changed.key);
             let partial = format!("{pair}   3. \n Esc to cancel\n");
             assert!(approvable_for(Agent::Claude, &partial).is_none(), "{partial}");
             let below = format!("{pair} Esc to cancel\n   3.\n");

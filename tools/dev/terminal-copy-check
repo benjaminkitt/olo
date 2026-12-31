@@ -13,7 +13,8 @@ with its own HOME. It then
   the same with ⌘C pressed and let go in one burst, so that ⌘ is up
   again before Terminal gets to the C;
   with nothing selected, presses ⌘C on a `sleep`: it's interrupted (a
-  shortcut whose menu item is off is the shell's, as Ctrl+C).
+  shortcut whose menu item is off is the shell's, as Ctrl+C);
+  turns the wheel one notch over an alternate screen that never repaints.
 
 Two things once sent ⌘C to the shell as Ctrl+C with text selected (Ben,
 2026-11-12: "shortcut isn't working -- right click menu works"), and
@@ -187,6 +188,45 @@ def main():
         time.sleep(0.4)
         line(f"touch {shlex.quote(after)}")
         check(wait_for(after, 4.0) and not os.path.exists(after + ".slept"), "the sleep was interrupted, as by Ctrl+C")
+        # With no new pixels the window gets no frame callback. The first
+        # step of a 48-point notch can be shorter than one terminal row.
+        print("One wheel notch over an unchanged alternate screen")
+        receiver = os.path.join(SCRATCH, "wheel.py")
+        with open(receiver, "w") as script:
+            script.write(r"""
+from pathlib import Path
+import os, select, termios, time, tty
+original = termios.tcgetattr(0)
+tty.setraw(0)
+os.write(1, b"\x1b[?1049h\x1b[?1007h\x1b[?25l")
+Path(__file__).with_suffix(".ready").touch()
+until = time.monotonic() + 5
+keys = b""
+while time.monotonic() < until and len(keys) < 64:
+    if not select.select([0], [], [], max(0, until - time.monotonic()))[0]:
+        break
+    part = os.read(0, 64)
+    if not part:
+        break
+    keys += part
+    until = min(until, time.monotonic() + .6)
+termios.tcsetattr(0, termios.TCSANOW, original)
+os.write(1, b"\x1b[?1049l\x1b[?25h")
+Path(__file__).with_suffix(".part").write_bytes(keys)
+Path(__file__).with_suffix(".part").replace(Path(__file__).with_suffix(".bytes"))
+""")
+        line(f"/usr/bin/python3 -IB {shlex.quote(receiver)}")
+        if not wait_for(os.path.join(SCRATCH, "wheel.ready")):
+            raise AssertionError("the wheel receiver did not start")
+        center = ipc({"type": "list_windows"})["windows"][0]["content"]
+        ts("move", N, str(center["x"] + center["width"] // 2), str(center["y"] + center["height"] // 2))
+        ts("wheel", N, "-1")
+        sent = os.path.join(SCRATCH, "wheel.bytes")
+        if not wait_for(sent):
+            raise AssertionError("the wheel receiver did not finish")
+        with open(sent, "rb") as stream:
+            check(stream.read(64) == b"\x1b[A" * 2, "one notch sent two arrows on the default terminal grid")
+
         # (A picture of how it ended, for whoever is finding out why.)
         if failures and os.environ.get("OLO_CHECK_SHOT"):
             ts("shot", N, os.environ["OLO_CHECK_SHOT"])

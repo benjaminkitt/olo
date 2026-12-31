@@ -346,11 +346,9 @@ fn auto_approved(n: &Notifier, detail: String) {
     quietly(n, olo_kit::words::tr("Auto approved"), detail);
 }
 
-/// The question for letting `op` use the passwords, with what else
-/// allows it (`ways`: a touch, a finger, a look).
-fn allow_message(a: &cli::Asker, ssh: bool, ways: Option<String>) -> String {
-    let what = if ssh { "sign in with your SSH keys" } else { "use your passwords" };
-    let mut m = format!("Allow “{}” to {what}?", a.command);
+/// A local command may have been started by an app with no terminal.
+fn allow_message(a: &cli::Asker, session: cli::Session, security: &PasswordsSecurity, ssh: bool, ways: Option<String>) -> String {
+    let mut m = if ssh { olo_kit::tr!("Allow “{}” to sign in with your SSH keys?", a.command) } else { olo_kit::tr!("Allow “{}” to use your passwords?", a.command) };
     match (&a.parent, &a.cwd) {
         (Some(p), Some(d)) => m.push_str(&format!(" {}", olo_kit::tr!("It was run by {} in {}.", p, d))),
         (Some(p), None) => m.push_str(&format!(" {}", olo_kit::tr!("It was run by {}.", p))),
@@ -360,7 +358,17 @@ fn allow_message(a: &cli::Asker, ssh: bool, ways: Option<String>) -> String {
         m.push(' ');
         m.push_str(&ways);
     }
-    m.push_str(" Other commands from the same terminal can then use them too, until Passwords locks or for 10 minutes after the last.");
+    m.push(' ');
+    // Local reads and SSH signatures share an approval when both are enabled.
+    let both = security.op_cli && security.ssh_agent;
+    m.push_str(match session.tty {
+        0 if both => olo_kit::words::tr("Other commands in the same session can read your passwords and sign in with your SSH keys."),
+        0 => olo_kit::words::tr("This approval also covers other commands in the same session."),
+        _ if both => olo_kit::words::tr("Other commands in this terminal can read your passwords and sign in with your SSH keys."),
+        _ => olo_kit::words::tr("This approval also covers other commands in this terminal."),
+    });
+    m.push(' ');
+    m.push_str(olo_kit::words::tr("Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours."));
     m
 }
 
@@ -2367,7 +2375,7 @@ impl Passwords {
         let message = match (&host, own) {
             (Some((origin, carrier)), _) => allow_host_message(origin, carrier, ways.sentence()),
             (None, Some(app)) => allow_own_message(app, ways.sentence()),
-            (None, None) => allow_message(&asker, ssh, ways.sentence()),
+            (None, None) => allow_message(&asker, session, &self.security, ssh, ways.sentence()),
         };
         let waits = allow::Waits::start(ways, self.lock.user(), session, question, &self.proxy);
         let window = open_app_alert("Passwords", "warning", &message, &["Deny", "Allow"], move |choice| app().answer_cli(session, question, choice == Some(1), None));
@@ -5204,6 +5212,56 @@ mod tests {
             assert_eq!(note.actions, [("pqc-wizard".to_owned(), "Umstiegsassistent".to_owned())]);
             assert!(note.silent);
         });
+    }
+
+    #[test]
+    fn a_local_approval_mentions_a_terminal_only_when_the_command_has_one() {
+        use super::{Approval, Incoming, Request, Response, app, cli::Session, test_app};
+        use olo_keychain::{CliQuery, read_reply};
+
+        const NAME: &str = "tests::a_local_approval_mentions_a_terminal_only_when_the_command_has_one";
+        let Some(_main) = test_app::start_own(NAME, [1000, 700]) else { return };
+        let check = |tty, ssh: bool, both: bool| {
+            let session = Session { sid: 42, tty };
+            let request = if ssh { Request::SshSign { key: String::new(), data: String::new(), flags: 0 } } else { Request::Cli { query: CliQuery::Signin } };
+            let (incoming, reply) = Incoming::local(request, "Sample".into(), std::process::id() as i32).unwrap();
+            reply.set_read_timeout(Some(olo_kit::lint::DRAWN_GUARD)).unwrap();
+            // Supply the session and skip the sensor search. Deny every request.
+            let (window, command) = {
+                let mut a = app();
+                let question = a.questions.begin();
+                a.asking.insert(session, question);
+                a.cli_waiting.push((session, incoming));
+                // Only the requesting service is enabled in the single-service cases.
+                let saved = a.security.clone();
+                a.security.op_cli = !ssh || both;
+                a.security.ssh_agent = ssh || both;
+                a.approval(Approval { question, session, ways: Default::default() });
+                a.security = saved;
+                let prompt = &a.allow_shown[&session];
+                (prompt.window.clone(), prompt.command.clone())
+            };
+            test_app::node(&window, "Deny", test_app::named("Button", "Deny"));
+            let labels = test_app::nodes(&window, |n| n.role == "Label");
+            let text = labels.into_iter().flat_map(|n| n.name.into_iter().chain(n.value)).collect::<Vec<_>>().join(" ");
+            let action = if ssh { "sign in with your SSH keys" } else { "use your passwords" };
+            assert!(text.contains(&format!("Allow “{command}” to {action}?")), "{text}");
+            let scope = if tty == 0 { "the same session" } else { "this terminal" };
+            assert!(text.contains(scope), "{text}");
+            assert_eq!(text.contains("can read your passwords and sign in with your SSH keys"), both, "{text}");
+            if !both {
+                assert!(text.contains(&format!("This approval also covers other commands in {scope}.")), "{text}");
+            }
+            assert!(text.contains("10 minutes") && text.contains("12 hours"));
+            window.messenger().send(olo_kit::widgets::alert::AlertMessage::Choose(0));
+            assert!(matches!(read_reply(&reply), Some(Response::Error { .. })));
+        };
+        for tty in [0, 7] {
+            for both in [false, true] {
+                check(tty, false, both);
+                check(tty, true, both);
+            }
+        }
     }
 
     #[test]

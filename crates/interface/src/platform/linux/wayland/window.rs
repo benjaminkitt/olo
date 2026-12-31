@@ -1389,6 +1389,8 @@ impl WaylandWindowStatePtr {
         }
         let wheel = self.wheel_step();
         if let Some(step) = wheel.clone() {
+            // Only the recipient of this step can claim its remainder.
+            frames.wheel_held.set(false);
             self.handle_input(PlatformInput::ScrollWheel(step));
         }
         frames.queued.set(false);
@@ -1408,7 +1410,7 @@ impl WaylandWindowStatePtr {
                 cancel_timer(&frames.handle, timer);
             }
         }
-        if wheel.is_some() && !drew && !frames.wheel_held.take() {
+        if wheel.is_some() && !drew && !frames.wheel_held.get() {
             // Nothing moved (an edge): the rest goes.
             frames.wheel.take();
         }
@@ -1434,6 +1436,20 @@ impl WaylandWindowStatePtr {
                 frames.callback.set(FrameCallback::Committed);
                 frames.committed_at.set(std::time::Instant::now());
             }
+        }
+        // A looper can consume a wheel step without changing a pixel.
+        // Its reply can arrive too soon for another step. With no surface
+        // commit there is no frame callback to deliver the rest. Keep one
+        // wakeup at display pace. A real draw cancels it above.
+        if !drew
+            && !held
+            && frames.wheel_held.get()
+            && frames.callback.get() != FrameCallback::Committed
+            && frames.frame_after.get().is_none()
+            && let Some(last) = frames.wheel.borrow().as_ref().and_then(|w| w.last)
+            && self.can_draw()
+        {
+            self.frame_after(std::time::Duration::from_secs_f64(self.frame_interval()).saturating_sub(last.elapsed()));
         }
         // Another frame asked for while drawing this one: with the next
         // callback (paced by the display) if this one committed, else now.

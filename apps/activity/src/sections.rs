@@ -2880,17 +2880,19 @@ mod tests {
                 ("de", Section::Network, "Suchen", "Adresse, Port"),
                 ("en", Section::Network, "Search", "Address, port"),
             ] {
-                olo_kit::words::set(language);
                 window.update(move |v, cx| {
+                    // A desktop language change refreshes every view, including existing fields.
+                    if olo_kit::words::set(language) {
+                        cx.refresh();
+                    }
                     v.0.update(cx, |app, cx| {
                         app.settings.section = section;
                         cx.invalidate();
                     })
                 });
-                lint::settle(&window);
-                let names: Vec<_> = lint::nodes(&window).into_iter().filter(|n| n.role == "TextInput").filter_map(|n| n.name).collect();
-                assert!(names.iter().any(|s| s.as_str() == name), "expected {name} in {names:?}");
-                let text = lint::drawn(&window, olo_kit::review::drawn_text);
+                lint::until_drawn(&window, name, move |_, cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some(name)));
+                let (title, text) = lint::drawn(&window, |cx| (cx.window_title(), olo_kit::review::drawn_text(cx)));
+                assert_eq!(title.as_str(), if language == "de" { "Aktivitätsanzeige" } else { "Activity Monitor" });
                 assert!(text.iter().any(|line| line.label.starts_with(hint)), "missing {hint}");
             }
             window.close();

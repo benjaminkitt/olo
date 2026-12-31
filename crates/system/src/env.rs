@@ -136,6 +136,26 @@ pub fn start_unit(name: &str, start: bool) -> Result<()> {
     bus::call::<_, zvariant::OwnedObjectPath>(bus::session()?, "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", method, &(name, "replace")).map(|_| ())
 }
 
+/// Did the running desktop portal cache an empty ScreenCast response?
+/// Asking for the properties must never start it. A bus error or an
+/// unknown property tells us nothing about an existing share.
+pub fn screen_cast_unavailable() -> bool {
+    let Ok(conn) = bus::session() else { return false };
+    let answer = bus::call_if_running::<_, HashMap<String, zbus::zvariant::OwnedValue>>(
+        conn,
+        "org.freedesktop.portal.Desktop",
+        "/org/freedesktop/portal/desktop",
+        "org.freedesktop.DBus.Properties",
+        "GetAll",
+        &("org.freedesktop.portal.ScreenCast",),
+    );
+    let Ok(Some(mut properties)) = answer else { return false };
+    // Some versions fill in the source types once the backend arrives,
+    // but still refuse a request for the pointer.
+    let mut empty = |name: &str| properties.remove(name).and_then(|v| u32::try_from(v).ok()) == Some(0);
+    empty("version") && (empty("AvailableSourceTypes") || empty("AvailableCursorModes"))
+}
+
 /// Restart a systemd user unit if it is running (to read new settings),
 /// without waiting for the job to finish.
 pub fn try_restart_unit(name: &str) -> Result<()> {

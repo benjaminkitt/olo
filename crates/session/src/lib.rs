@@ -1526,7 +1526,19 @@ impl Session {
             }
             return Err(format!("{program} couldn't be started"));
         }
+        self.portal_is_back(i);
         Ok(())
+    }
+
+    /// xdg-desktop-portal started while olo-portal was left stopped has
+    /// none of what Olo's does, and doesn't ask again: started again too,
+    /// once shell service `i` is olo-portal, running again.
+    fn portal_is_back(&self, i: usize) {
+        let c = &self.shell[i];
+        if self.real && c.pid > 0 && c.argv.first().is_some_and(|p| p == "olo-portal") {
+            // (A D-Bus call can stall.)
+            std::thread::spawn(graphical::restart_portals);
+        }
     }
 
     /// Install what's newer in the build tree and switch to it. Only a new
@@ -2212,6 +2224,7 @@ impl Session {
                 if std::mem::take(&mut c.restart_asked) {
                     log(format!("{} ended; starting it again, as asked", c.argv[0]));
                     self.launch(i, false, Instant::now());
+                    self.portal_is_back(i);
                 } else if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == olo_xdg::SERVICE_NOT_WANTED {
                     if retry {
                         self.launch(i, false, Instant::now());
@@ -2298,7 +2311,7 @@ impl Session {
         c.held = Some(Held::GaveUp);
     }
 
-    /// A new build may fix a crash. Keep Deskbar off if asked.
+    /// A new build may fix a crash. An explicit Stop lasts until Start or the next login.
     fn restart_stopped(&mut self) {
         for i in 0..self.shell.len() {
             let c = &mut self.shell[i];
@@ -2324,7 +2337,7 @@ impl Session {
                     None => (),
                 }
             }
-            if c.pid != 0 || (c.deskbar() && matches!(c.held, Some(Held::Stopped | Held::NotWanted))) {
+            if c.pid != 0 || !restart_if_wanted_allowed(c) || (c.deskbar() && c.held == Some(Held::NotWanted)) {
                 continue;
             }
             log(format!("starting {} again", c.argv[0]));
@@ -2334,6 +2347,7 @@ impl Session {
                 self.launch(i, false, Instant::now());
             } else {
                 c.pid = spawn_child(&c.argv, &[], false, self.real.then_some(&mut self.links)).unwrap_or(0);
+                self.portal_is_back(i);
             }
         }
     }
@@ -3117,6 +3131,57 @@ mod service_restart_tests {
     fn missing_bar(dir: &Path) -> Session {
         let bar = dir.join("olo-deskbar");
         with_service(dir, Child::started(vec![bar.to_string_lossy().into_owned(), "--list".into(), "--exact".into(), "unused".into()], 0))
+    }
+
+    /// A Services request queued across an upgrade must distinguish a
+    /// deliberate Stop from a crash that the new version might fix.
+    #[test]
+    fn an_upgrade_keeps_a_stop_and_retries_a_failed_service() {
+        use olo_protocol::services::{Said, State};
+        use std::io::Write as _;
+        use std::os::fd::IntoRawFd as _;
+        use std::os::unix::net::UnixStream;
+
+        children_tests::in_children(
+            &["resume"],
+            |_, root| vec![("HOME", root.into()), ("XDG_RUNTIME_DIR", root.into()), ("TMPDIR", root.into()), ("OLO_NO_WAYLAND_PROXY", "1".into())],
+            |_, root| {
+                // SAFETY: this private supervisor processes the queued request without its signal loop.
+                unsafe { libc::signal(libc::SIGIO, libc::SIG_IGN) };
+                let service = |name: &str, held: Held| {
+                    let file = root.join(name);
+                    std::os::unix::fs::symlink(std::env::current_exe().unwrap(), &file).unwrap();
+                    serde_json::json!({"argv": [file, "--list", "--exact", "unused"], "pid": 0, "held": held})
+                };
+                let listener = UnixListener::bind("services").unwrap();
+                listener.set_nonblocking(true).unwrap();
+                let mut list = UnixStream::connect("services").unwrap();
+                list.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+                list.write_all(b"{\"do\":\"list\"}\n").unwrap();
+                let socket = |name: &str| UnixListener::bind(name).unwrap().into_raw_fd();
+                let state = serde_json::json!({
+                    "display": "sample",
+                    "wayland_fd": socket("sample"),
+                    "ipc_fd": socket("olo-sample.sock"),
+                    "lock_fd": std::fs::File::create("sample.lock").unwrap().into_raw_fd(),
+                    "services_fd": listener.into_raw_fd(),
+                    "server": Child::started(vec!["olo-app-server".into()], 0),
+                    "shell": [service("olo-portal", Held::Stopped), service("olo-notifications", Held::GaveUp)],
+                    "backend": ["--headless", "1280x800"],
+                });
+                let _session = Session::resume(serde_json::from_value(state).unwrap(), Ok(None));
+                let Said::Services { services } = serde_json::from_reader(list).unwrap() else { panic!("no services after upgrade") };
+                for child in services.iter().filter(|s| s.pid > 1 && matches!(s.program.as_str(), "olo-portal" | "olo-notifications")) {
+                    assert_eq!(wait_status(child.pid, Duration::from_secs(30)), Some(0));
+                }
+                let named = |name: &str| services.iter().find(|s| s.program == name).unwrap();
+                let stopped = named("olo-portal");
+                assert_eq!((stopped.state, stopped.pid), (State::Stopped, 0));
+                let recovered = named("olo-notifications");
+                assert_eq!(recovered.state, State::Running);
+                assert!(recovered.pid > 1);
+            },
+        );
     }
 
     #[test]

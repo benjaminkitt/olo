@@ -4,7 +4,89 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 (images are stored with Git LFS; run `git lfs pull` after cloning).
 `tools/journal_html.py` builds the whole of it as one page to share.
 
+## 2026-12-31
+
+### The dropped text lands in Balsam
+
+*00:00*
+
+Terminal puts “MAPLE” in the outlined tile and selects its tab. Juniper receives no input.
+
+![The dropped text lands in Balsam](2026-12-31/000016-the-dropped-text-lands-in-balsam.png)
+
+### Which Terminal tile will receive the drop
+
+*00:00*
+
+The outline follows the pointer to Balsam. Juniper still has the keyboard.
+
+![Which Terminal tile will receive the drop](2026-12-31/000016-which-terminal-tile-will-receive-the-drop.png)
+
+### Activity Monitor follows the desktop language
+
+*00:00*
+
+The window tab and the About command both say “Aktivitätsanzeige” in German.
+
+![Activity Monitor follows the desktop language](2026-12-31/000015-activity-monitor-follows-the-desktop-language.png)
+
+### Back at the same place in Viewer
+
+*00:00*
+
+After Presentation ends, the same page is open at 168%. The window has its original width again.
+
+![Back at the same place in Viewer](2026-12-31/000015-back-at-the-same-place-in-viewer.png)
+
+### A whole page in Presentation
+
+*00:00*
+
+Viewer fits the current PDF page in the window. Press Escape to get the menus and the previous zoom back.
+
+![A whole page in Presentation](2026-12-31/000015-a-whole-page-in-presentation.png)
+
 ## 2026-12-30
+
+### A device list that could not be read
+
+*22:50*
+
+The server answered but could not provide its device list. The controls return when the next request succeeds.
+
+![A device list that could not be read](2026-12-30/225043-a-device-list-that-could-not-be-read.png)
+
+### Sound access denied
+
+*22:50*
+
+The sound server refused access. The Devices tab distinguishes that refusal from a missing server.
+
+![Sound access denied](2026-12-30/225043-sound-access-denied.png)
+
+### A Passwords request from a terminal
+
+*22:50*
+
+When password reads and SSH signing are both enabled, Passwords explains that one approval covers both. The alert gives the idle and maximum time limits.
+
+![A Passwords request from a terminal](2026-12-30/225043-a-passwords-request-from-a-terminal.png)
+
+### A Passwords request from an app
+
+*22:50*
+
+The command ran without a terminal. The alert names its parent and folder and explains which other commands can use the approval.
+
+![A Passwords request from an app](2026-12-30/225043-a-passwords-request-from-an-app.png)
+
+### Paste canceled during an Armada host change
+
+*22:50*
+
+Both hosts have an agent named ledger. Armada cancels a paste made before the new terminal appears. Once BALSAM is visible, a new paste goes to that terminal.
+
+![Paste canceled during an Armada host change](2026-12-30/225043-paste-canceled-during-an-armada-host-change.png)
 
 ### A group lunch plan in Phone
 

@@ -353,6 +353,7 @@ pub(crate) enum InputDetail {
 pub(crate) struct PhysicalKey {
     pub code: u32,
     pub alt_as_text: bool,
+    pub both_controls: bool,
     pub terminal_command: Option<(bool, bool)>,
 }
 
@@ -384,7 +385,7 @@ impl AltKeys {
                 // either side is reserved for shortcuts.
                 _ => compose.left && compose.right,
             };
-        PhysicalKey { code, alt_as_text, terminal_command: None }
+        PhysicalKey { code, alt_as_text, both_controls: false, terminal_command: None }
     }
 }
 

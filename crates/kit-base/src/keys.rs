@@ -262,6 +262,9 @@ pub struct Known {
     pub keys: Option<(Option<Shortcut>, Arc<str>)>,
     /// Control and Shift in the profile, before the terminal translation.
     pub terminal_command: Option<(bool, bool)>,
+    /// An ordinary menu command pressed with both Control and the
+    /// profile's command key. Raw menus have their own translation.
+    pub extra_control: bool,
 }
 
 /// The keys `command` has in this app (as a terminal-style window, `raw`,
@@ -297,9 +300,11 @@ pub fn known_for(owner: Option<&'static str>, command: &str, raw: bool) -> Optio
         let p = profile();
         let chords = menu_keys(entry, &p, borrowed);
         let mut terminal_command = None;
+        let mut extra_control = false;
         let keys = chords.iter().find_map(|k| match k.single() {
             Some(c) => {
                 let shortcut = app_side(&c, p.command_key, raw)?;
+                extra_control = !raw && c.ctrl && by_command_key(&c, p.command_key);
                 if raw && by_command_key(&c, p.command_key) {
                     terminal_command = Some((c.ctrl, c.shift));
                 }
@@ -307,7 +312,7 @@ pub fn known_for(owner: Option<&'static str>, command: &str, raw: bool) -> Optio
             }
             None => Some((None, Arc::from(k.label_in(&p)))),
         });
-        Known { own: entry.app.is_some(), keys, terminal_command }
+        Known { own: entry.app.is_some(), keys, terminal_command, extra_control }
     });
     map.insert(command.to_owned(), known.clone());
     known

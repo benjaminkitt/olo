@@ -1028,7 +1028,9 @@ impl Frame {
                 }
                 // Undo and Redo (the profile's keys) where no menu has
                 // them: the window's own view's `undo` and `redo`.
-                if let Some(redo) = crate::undo::pressed(&e.keystroke) {
+                let raw = olo_kit_base::keys::terminal_app();
+                let extra_control = !raw && crate::keys::extra_control(cx, &e.keystroke) && crate::keys::combined_fallback(&e.keystroke);
+                if let Some(redo) = crate::undo::pressed(&e.keystroke, extra_control) {
                     crate::menu::on_command(if redo { "redo" } else { "undo" }, cx);
                     cx.stop_propagation();
                     return;
@@ -1045,7 +1047,7 @@ impl Frame {
                 // window like the edit repository one i don't seem to be
                 // able to press cmd+q or cmd+w but i can right click and
                 // choose close").
-                match crate::keys::closes_or_quits(&e.keystroke, olo_kit_base::keys::terminal_app()) {
+                match crate::keys::window_leave(&e.keystroke, raw, extra_control) {
                     Some(crate::keys::Leave::Close) => {
                         cx.request_close();
                         cx.stop_propagation();
@@ -1063,7 +1065,7 @@ impl Frame {
                 // has none enabled, and the app's only for a window with no
                 // bar (`app_menu::settings_now`; an enabled item took it as
                 // its own).
-                if crate::keys::opens_settings(&e.keystroke, olo_kit_base::keys::terminal_app())
+                if crate::keys::binding(&e.keystroke, crate::app_menu::SETTINGS, raw, extra_control)
                     && let Some(target) = crate::app_menu::settings_now(cx)
                 {
                     crate::app_menu::open_settings(&target);

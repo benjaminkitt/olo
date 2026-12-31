@@ -847,6 +847,9 @@ Accept
 Access
 Доступ
 
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
+Доступ прекращается при блокировке Passwords или через 10 минут бездействия. Он действует не более 12 часов.
+
 Account
 Учётная запись
 
@@ -1587,6 +1590,12 @@ Allow {} to sign in to your hosts with your SSH keys?
 
 Allow {}’s programs to keep running
 Разрешить программам {} продолжать работу
+
+Allow “{}” to sign in with your SSH keys?
+Разрешить команде «{}» входить с вашими ключами SSH?
+
+Allow “{}” to use your passwords?
+Разрешить команде «{}» использовать ваши пароли?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Разрешить приложению «{0}» доступ к {1}{2}? Если выбрать «Всегда», доступ будет предоставляться при каждом запросе. Отозвать его можно в меню «Файл ▸ Приложения с доступом…».
@@ -16906,6 +16915,12 @@ Other Programs
 Other Updates
 Другие обновления
 
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+Другие команды в том же сеансе могут читать ваши пароли и использовать ваши ключи SSH для входа.
+
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
+Другие команды в этом терминале могут читать ваши пароли и использовать ваши ключи SSH для входа.
+
 Other releases:
 Другие выпуски:
 
@@ -23904,6 +23919,12 @@ This account’s realtime priority limit is {}. With rtkit, a program ends when 
 
 This action exceeded the host’s size limit and can’t be shown here.
 Действие превысило ограничение размера на хосте и не может быть показано здесь.
+
+This approval also covers other commands in the same session.
+Это разрешение распространяется и на другие команды в том же сеансе.
+
+This approval also covers other commands in this terminal.
+Это разрешение распространяется и на другие команды в этом терминале.
 
 This backup was made by a newer Olo.
 Копия создана в более новой версии Olo.
@@ -42495,6 +42516,12 @@ Window titles
 
 Train Again…
 Повторить обучение…
+
+Access to sound devices was denied.
+Доступ к звуковым устройствам запрещён.
+
+Couldn’t read the list of sound devices.
+Не удалось прочитать список звуковых устройств.
 
 No sound server is running.
 Звуковой сервер не запущен.

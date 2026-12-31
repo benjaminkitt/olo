@@ -837,6 +837,9 @@ Aceitar
 Access
 Acesso
 
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
+O acesso termina quando o Passwords é bloqueado ou após 10 minutos sem uso. Ele dura no máximo 12 horas.
+
 Account
 Conta
 
@@ -1573,6 +1576,12 @@ Permitir que {} entre nos seus hosts com suas chaves SSH?
 
 Allow {}’s programs to keep running
 Permitir que os programas de {} continuem em execução
+
+Allow “{}” to sign in with your SSH keys?
+Permitir que “{}” entre com suas chaves SSH?
+
+Allow “{}” to use your passwords?
+Permitir que “{}” use suas senhas?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Permitir que “{}” use {}{}? Se escolher Sempre, o acesso continuará permitido até você revogá-lo em Arquivo ▸ Apps autorizados….
@@ -16650,6 +16659,12 @@ Outros programas
 Other Updates
 Outras atualizações
 
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+Outros comandos da mesma sessão podem ler suas senhas e entrar com suas chaves SSH.
+
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
+Outros comandos neste terminal podem ler suas senhas e entrar com suas chaves SSH.
+
 Other releases:
 Outras versões:
 
@@ -23598,6 +23613,12 @@ O limite de prioridade em tempo real desta conta é {}. Com rtkit, um programa t
 
 This action exceeded the host’s size limit and can’t be shown here.
 Esta ação excedeu o limite de tamanho do host e não pode ser mostrada aqui.
+
+This approval also covers other commands in the same session.
+Esta autorização também vale para outros comandos da mesma sessão.
+
+This approval also covers other commands in this terminal.
+Esta autorização também vale para outros comandos neste terminal.
 
 This backup was made by a newer Olo.
 Este backup foi feito em uma versão mais recente do Olo.
@@ -41649,6 +41670,12 @@ Títulos das janelas
 
 Train Again…
 Treinar novamente…
+
+Access to sound devices was denied.
+O acesso aos dispositivos de áudio foi negado.
+
+Couldn’t read the list of sound devices.
+Não foi possível ler a lista de dispositivos de áudio.
 
 No sound server is running.
 Nenhum servidor de áudio está em execução.

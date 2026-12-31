@@ -469,6 +469,8 @@ pub(crate) struct WaylandClientState {
     mouse_focused_window: Option<WaylandWindowStatePtr>,
     keyboard_focused_window: Option<WaylandWindowStatePtr>,
     alt_keys: crate::platform::AltKeys,
+    /// Left and right Control. XKB combines them into one modifier.
+    controls: [bool; 2],
     /// Serial, key and the Control and Shift states before translation.
     terminal_command: Option<(u32, u32, bool, bool)>,
     loop_handle: LoopHandle<'static, WaylandClientStatePtr>,
@@ -1179,6 +1181,7 @@ impl WaylandClientStatePtr {
             state.repeat.current_id += 1;
             state.repeat.current_keycode = None;
             state.alt_keys = Default::default();
+            state.controls = [false; 2];
         }
         // (Olo: an app with no windows left decides itself whether it
         // ends: olo-kit quits unless it stays resident, as an agent does.)
@@ -1424,6 +1427,7 @@ impl WaylandClient {
             mouse_focused_window: None,
             keyboard_focused_window: None,
             alt_keys: Default::default(),
+            controls: [false; 2],
             terminal_command: None,
             loop_handle: handle.clone(),
             enter_token: None,
@@ -2607,6 +2611,8 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
             wl_keyboard::Event::Enter { surface, keys, .. } => {
                 state.terminal_command = None;
                 state.alt_keys = crate::platform::AltKeys::from_enter(&keys);
+                let held = |code: u32| keys.as_chunks::<4>().0.contains(&code.to_ne_bytes());
+                state.controls = [held(29), held(97)];
                 // (Olo: a key held before this window had the keyboard
                 // doesn't repeat into it.)
                 state.repeat.current_id += 1;
@@ -2625,6 +2631,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 state.keyboard_focused_window = None;
                 state.terminal_command = None;
                 state.alt_keys = Default::default();
+                state.controls = [false; 2];
                 state.enter_token.take();
                 crate::platform::RIGHT_CONTROL.store(false, std::sync::atomic::Ordering::Relaxed);
                 // Prevent keyboard events from repeating after opening e.g. a file chooser and closing it quickly
@@ -2673,7 +2680,13 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 };
 
                 if key_state != wl_keyboard::KeyState::Repeated {
-                    state.alt_keys.update(key, key_state == wl_keyboard::KeyState::Pressed);
+                    let down = key_state == wl_keyboard::KeyState::Pressed;
+                    state.alt_keys.update(key, down);
+                    match key {
+                        29 => state.controls[0] = down,
+                        97 => state.controls[1] = down,
+                        _ => {}
+                    }
                 }
                 let Some(keymap_state) = state.keymap_state.as_ref() else { return };
                 let keycode = Keycode::from(key + MIN_KEYCODE);
@@ -2694,6 +2707,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                         let mods = keystroke.modifiers;
                         let compose_alt = if mods.alt { focused_window.alt_composition() } else { Default::default() };
                         let mut physical = state.alt_keys.key(key, mods, compose_alt);
+                        physical.both_controls = state.controls == [true; 2] && !focused_window.captures_keyboard();
                         physical.terminal_command = command.map(|(_, _, control, shift)| (control, shift));
                         let chord = mods.control || mods.platform || mods.alt && !physical.alt_as_text;
                         if !chord && let Some(mut compose) = state.compose_state.take() {
@@ -2794,7 +2808,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                             state.repeat.current_keystroke = None;
                             press
                         } else {
-                            crate::platform::PhysicalKey { code: key, alt_as_text: false, terminal_command: None }
+                            crate::platform::PhysicalKey { code: key, alt_as_text: false, both_controls: false, terminal_command: None }
                         };
 
                         drop(state);

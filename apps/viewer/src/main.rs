@@ -405,6 +405,14 @@ impl Drop for FileWatch {
     }
 }
 
+/// The compositor can still be answering F when the user presses
+/// Escape. Keep only the last choice until that answer arrives.
+struct FullScreenRequest {
+    sent: bool,
+    wanted: bool,
+    timeout: olo_kit::TimerId,
+}
+
 struct Doc {
     id: u64,
     shared: Arc<Shared>,
@@ -459,6 +467,7 @@ struct Doc {
     /// The window is full screen (as last drawn): its menu bar hidden,
     /// a picture or a video all there is.
     fullscreen: bool,
+    full_screen_request: Option<FullScreenRequest>,
     /// Presentation: still a window, with nothing in it but what it
     /// shows (no menu bar, no tool bar), for sharing the window as it is
     /// (in a call, on a television). A PDF is then a page at a time, as
@@ -1006,6 +1015,7 @@ impl Doc {
             saved_revision: 0,
             awake: false,
             fullscreen: false,
+            full_screen_request: None,
             presenting: shown.presenting,
             before_presenting: shown.before.map(|(w, h)| size(px(w), px(h))),
             start_page: shown.page,
@@ -2045,12 +2055,12 @@ impl Doc {
                     .item("Fit Page", "zoom-fit")
                     .checked(v.fit == Some(Fit::Page))
                     .separator()
-                    .item(if self.fullscreen { "Exit Full Screen" } else { "Enter Full Screen" }, "fullscreen")
+                    .item(if self.wants_full_screen(cx) { "Exit Full Screen" } else { "Enter Full Screen" }, "fullscreen")
                     .item("Presentation", "presentation")
                     .checked(self.presenting),
             );
         }
-        let full_screen = if self.fullscreen { "Exit Full Screen" } else { "Enter Full Screen" };
+        let full_screen = if self.wants_full_screen(cx) { "Exit Full Screen" } else { "Enter Full Screen" };
         // A picture that can't be shown keeps a picture's menus, what can't
         // be done greyed out (its menu bar dropped to File and Go, as if
         // it were another kind of file: Opus's look, 2026-11-28).
@@ -2264,6 +2274,62 @@ impl Doc {
         menus
     }
 
+    fn wants_full_screen(&self, cx: &WindowCx) -> bool {
+        self.full_screen_request.as_ref().map_or_else(|| cx.is_fullscreen(), |r| r.wanted)
+    }
+
+    fn request_full_screen(&mut self, wanted: bool, cx: &mut Cx<Self>) {
+        if let Some(request) = &mut self.full_screen_request {
+            request.wanted = wanted;
+            return;
+        }
+        // A compositor can decline a request without changing the
+        // window. In that case the next key starts from the actual state.
+        let timeout = cx.after_do(std::time::Duration::from_secs(3), |d, cx| {
+            d.full_screen_request = None;
+            if cx.is_fullscreen() {
+                d.presenting = false;
+            } else {
+                d.size_for_presentation(cx);
+            }
+            cx.invalidate();
+        });
+        self.full_screen_request = Some(FullScreenRequest { sent: wanted, wanted, timeout });
+        cx.toggle_fullscreen();
+    }
+
+    fn full_screen_state(&mut self, full: bool, cx: &mut Cx<Self>) {
+        let was_full = std::mem::replace(&mut self.fullscreen, full);
+        if let Some(request) = self.full_screen_request.take_if(|r| r.sent == full) {
+            cx.cancel(request.timeout);
+            if request.wanted != full {
+                self.request_full_screen(request.wanted, cx);
+                return;
+            }
+        }
+        if was_full && !full {
+            self.size_for_presentation(cx);
+        }
+    }
+
+    /// Fit one PDF page for Presentation. Keep the ordinary window
+    /// size through a switch to Full Screen and restore it on return.
+    fn size_for_presentation(&mut self, cx: &mut Cx<Self>) {
+        let Content::Pdf(v) = &self.content else { return };
+        if self.presenting {
+            let v = v.read(cx);
+            if let Some(g) = v.geoms.get(v.current_page) {
+                let had = self.before_presenting.unwrap_or_else(|| cx.viewport_size());
+                let (pw, ph) = g.size;
+                let k = (f32::from(had.width) / pw.max(1.0)).min(f32::from(had.height) / ph.max(1.0));
+                self.before_presenting = Some(had);
+                cx.resize_window(size(px((pw * k).round()), px((ph * k).round())));
+            }
+        } else if let Some(had) = self.before_presenting.take() {
+            cx.resize_window(had);
+        }
+    }
+
     fn run(&mut self, command: &str, cx: &mut Cx<Self>) {
         if self.shared.view_only && refused_in_a_look(command) {
             return;
@@ -2429,32 +2495,18 @@ impl Doc {
             // (Full screen is its own way of showing: Presentation, the
             // windowed one, ends as it begins.)
             self.presenting = false;
-            cx.toggle_fullscreen();
+            self.request_full_screen(!self.wants_full_screen(cx), cx);
             cx.invalidate();
             return;
         }
         if command == "presentation" {
             self.presenting = !self.presenting;
-            if self.presenting && cx.is_fullscreen() {
-                cx.toggle_fullscreen();
-            }
-            // A PDF's window takes its page's shape, as large as fits in
-            // the window as it was: what's shared is the page and nothing
-            // round it (no black bands). And its size back after. (A
-            // window in a tile keeps its tile: the page is fitted in it.)
-            if let Content::Pdf(v) = &self.content {
-                let v = v.read(cx);
-                if self.presenting {
-                    let had = cx.viewport_size();
-                    if let Some(g) = v.geoms.get(v.current_page) {
-                        let (pw, ph) = g.size;
-                        let k = (f32::from(had.width) / pw.max(1.0)).min(f32::from(had.height) / ph.max(1.0));
-                        self.before_presenting = Some(had);
-                        cx.resize_window(size(px((pw * k).round()), px((ph * k).round())));
-                    }
-                } else if let Some(had) = self.before_presenting.take() {
-                    cx.resize_window(had);
-                }
+            if self.full_screen_request.is_some() || cx.is_fullscreen() {
+                // The window still has the screen's size. Fit the page
+                // once app_server gives the window its own size back.
+                self.request_full_screen(false, cx);
+            } else {
+                self.size_for_presentation(cx);
             }
             cx.invalidate();
             return;
@@ -2720,7 +2772,7 @@ impl Doc {
         // A picture, a video or a PDF: F full screen and back, P
         // Presentation and back, Escape back from either.
         if plain && matches!(&self.content, Content::Pdf(_)) || plain && matches!(&self.content, Content::Other(p) if p.read(cx).is_image() || p.read(cx).is_video()) {
-            let full = cx.is_fullscreen();
+            let full = self.wants_full_screen(cx);
             // (P plays and pauses a video.)
             let p_free = !matches!(&self.content, Content::Other(p) if p.read(cx).is_video());
             let command = match key {
@@ -3312,7 +3364,7 @@ impl View for Doc {
         // it, and the arrows and Space never reach it).
         self.focus.focus_if_none(cx);
         self.check_watch(cx);
-        self.fullscreen = cx.is_fullscreen();
+        self.full_screen_state(cx.is_fullscreen(), cx);
         // A PDF full screen or in Presentation is a page at a time.
         let show = self.fullscreen || self.presenting;
         if let Content::Pdf(v) = &self.content
@@ -6212,6 +6264,66 @@ mod key_tests {
         window.close();
         let holds = holding.iter().fold((0, 0), |(b, a), (nb, na)| (b + nb, a + na));
         assert_eq!(holds, (1, 0), "b.pdf's failed write, then a.pdf's, said after c.pdf is shown");
+    }
+
+    #[test]
+    fn a_second_full_screen_key_or_escape_cancels_the_pending_request() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::new("viewer-full-screen-");
+        let path = dir.path().join("Field notes.pdf");
+        pdf_of(&path, 1);
+        let window = open(path, false);
+        olo_kit::lint::until_drawn(&window, "the PDF", |d, cx| matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+        let choice = || olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|d: &mut Doc, cx| d.menus(cx).iter().find_map(|m| m.find_action("fullscreen")).unwrap().label.to_string()).unwrap());
+        let enter = choice();
+        // No configure arrives between the two keys on a headless display.
+        for cancel in ["escape", "f"] {
+            press(&window, "f");
+            assert_ne!(choice(), enter);
+            press(&window, cancel);
+            assert_eq!(choice(), enter);
+            // The first request can still succeed after cancellation.
+            window.update(|d, cx| {
+                d.full_screen_state(true, cx);
+                cx.invalidate();
+            });
+            assert_eq!(choice(), enter);
+        }
+        window.close();
+    }
+
+    #[test]
+    fn a_pdf_keeps_its_window_size_through_presentation_and_full_screen() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::new("viewer-presentation-");
+        let path = dir.path().join("Field notes.pdf");
+        pdf_of(&path, 2);
+        let window = open(path, false);
+        olo_kit::lint::until_drawn(&window, "the PDF", |d, cx| matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+        let settled_size = || {
+            olo_kit::lint::settle(&window);
+            olo_kit::lint::drawn(&window, |cx| cx.viewport_size())
+        };
+        let original = size(px(800.), px(560.));
+        window.update(move |_, cx| cx.resize_window(original));
+        assert_eq!(settled_size(), original);
+        for full in [false, true] {
+            press(&window, "p");
+            assert_eq!(settled_size(), size(px(420.), px(560.)));
+            if full {
+                press(&window, "f");
+                // The headless display ignores Full Screen. Supply the
+                // last drawn state before it returns the windowed frame.
+                window.update(|d, cx| {
+                    d.full_screen_state(true, cx);
+                    cx.invalidate();
+                });
+            } else {
+                press(&window, "escape");
+            }
+            assert_eq!(settled_size(), original);
+        }
+        window.close();
     }
 
     /// A PDF of `pages` blank pages, 300 × 400 points each.

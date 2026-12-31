@@ -16,7 +16,7 @@ use olo_kit::words::tr;
 use olo_sync::Mutex;
 use std::{
     collections::HashMap,
-    sync::Arc,
+    sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 
@@ -101,6 +101,9 @@ pub(crate) struct Session {
     pub(crate) devices: u32,
     pub(crate) controls: u32,
     pub(crate) eis: crate::remote::Eis,
+    /// Keep Deskbar's Stop available until this session and any pending
+    /// libei grant or revocation finish, even if the session bus closes.
+    pub(crate) keep_alive: Option<mpsc::Sender<()>>,
     /// Its streams' PipeWire nodes and what each shows: where absolute
     /// input on a stream goes.
     pub(crate) nodes: Vec<(u32, Shown)>,
@@ -118,6 +121,10 @@ pub(crate) enum Shown {
 }
 
 pub(crate) type Sessions = Arc<Mutex<HashMap<OwnedObjectPath, Session>>>;
+
+/// Each started session holds a clone. Taking the original on bus
+/// loss prevents later answers to an open dialog from starting a share.
+type Running = Arc<Mutex<Option<mpsc::Sender<()>>>>;
 
 /// Tell Deskbar what is shared now.
 pub(crate) fn publish(sessions: &HashMap<OwnedObjectPath, Session>) -> bool {
@@ -173,6 +180,7 @@ fn tell_shared_windows(windows: Vec<u64>) {
 pub(crate) struct Shared {
     registry: Registry,
     pub(crate) sessions: Sessions,
+    running: Running,
     pub(crate) to_ui: Arc<dyn Fn(ToUi) + Send + Sync>,
     /// The last choice, by app, and when.
     last: Arc<Mutex<Option<(String, Instant, Vec<String>)>>>,
@@ -199,10 +207,12 @@ impl Shared {
                 sessions.lock().unwrap().insert(path.clone(), Session { lifetime, app: app_id, remote, ..Default::default() });
                 Some(Box::new(move || {
                     let mut sessions = sessions.lock().unwrap();
-                    if let Some(gone) = sessions.remove(&path) {
-                        crate::remote::ended(path.as_str(), &gone);
-                    }
+                    let ended = sessions.remove(&path).and_then(|s| {
+                        crate::remote::ended(path.as_str(), &s);
+                        s.keep_alive
+                    });
                     publish(&sessions);
+                    drop(ended);
                     drop(sessions);
                     to_ui(ToUi::Ended);
                 }))
@@ -306,6 +316,7 @@ impl Shared {
         let saved = {
             let mut sessions = self.sessions.lock().unwrap();
             let Some(s) = sessions.get_mut(&session_handle).filter(|s| s.lifetime.same(&lifetime)) else { return Err(CANCELLED) };
+            s.keep_alive = Some(self.running.lock().unwrap().clone().ok_or(CANCELLED)?);
             s.nodes = shares.iter().zip(&picked).map(|(share, p)| (share.node, shown(p))).collect();
             s.shares = shares;
             s.app_name = crate::app_name(&s.app);
@@ -328,7 +339,9 @@ impl Shared {
                 s.windows.clear();
                 s.labels.clear();
                 s.controls = 0;
+                let ended = s.keep_alive.take();
                 publish(&sessions);
+                drop(ended);
                 return Err(FAILED);
             }
             ready.store(true, std::sync::atomic::Ordering::Release);
@@ -362,6 +375,7 @@ impl Shared {
         }
         let mut sessions = self.sessions.lock().unwrap();
         let Some(s) = sessions.get_mut(&session_handle).filter(|s| s.lifetime.same(lifetime)) else { return Err(CANCELLED) };
+        s.keep_alive = Some(self.running.lock().unwrap().clone().ok_or(CANCELLED)?);
         s.app_name = name;
         s.since = now();
         s.controls = control;
@@ -498,16 +512,40 @@ impl RequestObject {
     }
 }
 
-/// Serve the backend on the session bus (or `address`, a test's), taking
-/// the name until the connection drops.
+pub struct Backend {
+    pub connection: zbus::blocking::Connection,
+    owners: std::thread::JoinHandle<()>,
+    running: Running,
+    idle: mpsc::Receiver<()>,
+}
+
+impl Backend {
+    /// A display reload leaves the bus connection alone. Its owner
+    /// stream ends when the bus connection closes. Stop taking new
+    /// grants, then let active sessions and their release workers finish.
+    pub fn wait(self) {
+        let _ = self.owners.join();
+        drop(self.running.lock().unwrap().take());
+        let _ = self.idle.recv();
+    }
+}
+
+#[cfg(test)]
 pub fn serve(address: Option<&str>, to_ui: impl Fn(ToUi) + Send + Sync + 'static, grants: crate::Grants) -> zbus::Result<zbus::blocking::Connection> {
+    Ok(start(address, to_ui, grants)?.connection)
+}
+
+/// Serve the backend on the session bus or on a private test bus.
+pub fn start(address: Option<&str>, to_ui: impl Fn(ToUi) + Send + Sync + 'static, grants: crate::Grants) -> zbus::Result<Backend> {
     let crate::Grants { holds, shortcuts } = grants;
     let mut builder = match address {
         Some(a) => zbus::blocking::connection::Builder::address(a)?,
         None => zbus::blocking::connection::Builder::session()?,
     };
     let registry = Registry::default();
-    let shared = Shared { registry: registry.clone(), sessions: Arc::default(), to_ui: Arc::new(to_ui), last: Arc::default() };
+    let (live, idle) = mpsc::channel();
+    let running = Arc::new(Mutex::new(Some(live)));
+    let shared = Shared { registry: registry.clone(), sessions: Arc::default(), running: running.clone(), to_ui: Arc::new(to_ui), last: Arc::default() };
     let sessions = shared.sessions.clone();
     let to_ui = shared.to_ui.clone();
     let access = crate::access::Access { to_ui: to_ui.clone() };
@@ -541,7 +579,7 @@ pub fn serve(address: Option<&str>, to_ui: impl Fn(ToUi) + Send + Sync + 'static
         .serve_at(PATH, settings.clone())?
         .serve_at(PATH, notification.clone())?
         .build()?;
-    crate::inhibit::watch_owners(&conn, holds.clone(), registry.clone())?;
+    let owners = crate::inhibit::watch_owners(&conn, holds.clone(), registry.clone())?;
     // A caller can use our unique name as soon as we join the bus.
     // Watch for departures before accepting or restoring shortcuts.
     let keys = crate::shortcuts::GlobalShortcuts::new(to_ui, registry, shortcuts);
@@ -564,7 +602,7 @@ pub fn serve(address: Option<&str>, to_ui: impl Fn(ToUi) + Send + Sync + 'static
     }
     holds.resume(conn.inner(), taken);
     keys.resume(conn.inner(), restored);
-    Ok(conn)
+    Ok(Backend { connection: conn, owners, running, idle })
 }
 
 /// End `session` from our side (Stop in Deskbar, or its stream died):

@@ -9996,6 +9996,7 @@ dependencies = [
  "gbm 0.18.0",
  "libc",
  "memmap2",
+ "olo-bus",
  "olo-capture",
  "olo-crash",
  "olo-images",
@@ -10004,6 +10005,7 @@ dependencies = [
  "olo-print",
  "olo-protocol",
  "olo-sync",
+ "olo-system",
  "olo-theme",
  "olo-xdg",
  "pipewire",
@@ -10713,6 +10715,7 @@ name = "olo-session"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "olo-bus",
  "olo-crash",
  "olo-kit-base",
  "olo-protocol",
@@ -10721,6 +10724,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "zbus",
 ]
 
 [[package]]

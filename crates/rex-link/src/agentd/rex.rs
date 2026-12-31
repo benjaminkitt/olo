@@ -43,6 +43,8 @@ pub enum RexErr {
     },
     Closed(String),
     Timeout,
+    /// This request exceeded the advertised limit before it entered the send queue.
+    RequestTooLarge(String),
     Protocol(String),
 }
 
@@ -52,12 +54,19 @@ impl std::fmt::Display for RexErr {
             Self::Api { code, message } => write!(f, "{message} ({code})"),
             Self::Closed(why) => write!(f, "the Rex server's connection ended: {why}"),
             Self::Timeout => f.write_str("the Rex server didn't answer in time"),
+            Self::RequestTooLarge(what) => f.write_str(what),
             Self::Protocol(what) => write!(f, "the Rex server said something unexpected: {what}"),
         }
     }
 }
 
 impl RexErr {
+    /// The size limit is checked before sending. For window creation,
+    /// `request` maps the server's ambiguous timeout to `Timeout`.
+    pub(super) fn rules_out_creation(&self) -> bool {
+        matches!(self, Self::RequestTooLarge(_) | Self::Api { .. })
+    }
+
     /// Whether the server said the thing asked about is gone (a closed
     /// tab, an ended session).
     pub fn gone(&self) -> bool {
@@ -254,7 +263,7 @@ impl Rex {
         match answer {
             Ok(created) => Ok(created),
             Err(error) => match pending.await {
-                Err(RexErr::Api { .. }) => Err(error),
+                Err(other) if other.rules_out_creation() => Err(error),
                 other => other,
             },
         }
@@ -264,7 +273,7 @@ impl Rex {
         let id = self.next.fetch_add(1, Ordering::Relaxed).to_string();
         let body = if payload.is_null() { json!({ "type": "request", "id": id, "method": method }) } else { json!({ "type": "request", "id": id, "method": method, "payload": payload }) }.to_string();
         if body.len() > self.max_message {
-            return Err(RexErr::Protocol(format!("{method}: a request of {} bytes, more than the server takes ({})", body.len(), self.max_message)));
+            return Err(RexErr::RequestTooLarge(format!("{method} needs {} bytes. Rex accepts at most {}.", body.len(), self.max_message)));
         }
         let (reply, answer) = oneshot::channel();
         self.tx.send(Out::Call { id: id.clone(), body, reply, send_by }).map_err(|_| RexErr::Closed("the connection's loop ended".into()))?;

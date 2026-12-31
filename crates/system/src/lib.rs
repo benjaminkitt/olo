@@ -16,6 +16,7 @@ mod test_faillock;
 mod test_isolated;
 
 pub mod accounts;
+pub mod activated;
 pub mod airpods;
 pub mod audio;
 pub mod auth;

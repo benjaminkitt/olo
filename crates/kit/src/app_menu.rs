@@ -527,7 +527,7 @@ pub fn review(menus: &[Menu]) -> Vec<(String, String)> {
     for menu in menus {
         for a in actions(menu).into_iter().filter(|a| a.enabled) {
             let Some(keys) = a.keys.as_ref().filter(|_| a.shortcut.is_some()) else { continue };
-            match seen.iter().find(|other| other.shortcut == a.shortcut) {
+            match seen.iter().find(|other| other.shortcut == a.shortcut && other.extra_control == a.extra_control) {
                 Some(other) if other.command != a.command && other.label == a.label => {
                     say(format!("{keys} is both {} ({}) and {} ({})", other.label, other.command, a.label, a.command));
                 }

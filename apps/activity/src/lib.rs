@@ -1584,7 +1584,9 @@ impl View for Activity {
         let language = olo_kit::words::current().code;
         if self.language != language {
             self.language = language;
-            if self.example_data() {
+            if self.route == Route::Standalone {
+                cx.set_window_title(olo_kit::words::tr("Activity Monitor"));
+            } else if self.example_data() {
                 example::translate_devices(&mut self.system);
             }
             self.sidebar_width = 0.;

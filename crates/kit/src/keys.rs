@@ -166,17 +166,39 @@ pub enum Leave {
     Quit,
 }
 
+pub(crate) fn extra_control(cx: &olo_interface::WindowCx, k: &Keystroke) -> bool {
+    k.modifiers.control && cx.both_controls_held() && olo_kit_base::keys::command_key()
+}
+
+pub(crate) fn binding(k: &Keystroke, command: &str, raw: bool, extra_control: bool) -> bool {
+    olo_kit_base::keys::known(command, raw)
+        .filter(|known| known.extra_control == extra_control || olo_kit_base::keys::terminal_app())
+        .and_then(|known| known.keys)
+        .and_then(|(s, _)| s)
+        .is_some_and(|s| pressed(&s, k))
+}
+
+/// With no active menu command, these shortcuts still work in dialogs.
+/// Only an explicit combination takes precedence over the ordinary key.
+pub(crate) fn combined_fallback(k: &Keystroke) -> bool {
+    ["undo", "redo", "close", "quit", crate::app_menu::SETTINGS].iter().any(|command| binding(k, command, false, true))
+}
+
 /// Whether `k` is the profile's Close or Quit, pressed in a window of
 /// this app (`raw`: a terminal app's, whose every window gets the
 /// command key's chords with a Shift app_server adds), as a menu
 /// bar's items are matched ([`olo_kit_base::keys::known`]).
 pub fn closes_or_quits(k: &Keystroke, raw: bool) -> Option<Leave> {
+    window_leave(k, raw, false)
+}
+
+pub(crate) fn window_leave(k: &Keystroke, raw: bool, extra_control: bool) -> Option<Leave> {
     // (Every key a window takes comes here: one without the command key
     // is none, and costs nothing to say so.)
     if !k.modifiers.control {
         return None;
     }
-    let is = |command: &str| olo_kit_base::keys::known(command, raw).and_then(|known| known.keys).and_then(|(s, _)| s).is_some_and(|s| pressed(&s, k));
+    let is = |command: &str| binding(k, command, raw, extra_control);
     if is("close") {
         Some(Leave::Close)
     } else if is("quit") {
@@ -191,7 +213,7 @@ pub fn closes_or_quits(k: &Keystroke, raw: bool) -> Option<Leave> {
 /// they are (a key of its own, F6, was refused before it was looked at
 /// for want of Ctrl: Astra's review, 2026-11-29).
 pub fn opens_settings(k: &Keystroke, raw: bool) -> bool {
-    olo_kit_base::keys::known(crate::app_menu::SETTINGS, raw).and_then(|known| known.keys).and_then(|(s, _)| s).is_some_and(|s| pressed(&s, k))
+    binding(k, crate::app_menu::SETTINGS, raw, false)
 }
 
 pub fn pressed(s: &Shortcut, k: &Keystroke) -> bool {

@@ -480,10 +480,13 @@ fn harness_change_waiting_start_reserves_the_conversation() {
     current(&eng, RECORDED);
     create_read_only_branch(&eng, "fork-one");
     let key = ("site".to_owned(), "b-1".to_owned());
-    eng.start_waits
-        .lock()
-        .unwrap()
-        .insert(key.clone(), StartWaiting { ticket: 1, wait: olo_armada_proto::StartWait { at_ms: now_ms() + 60_000, why: "waiting for its harness".into() }, was: AgentState::Stopped });
+    let waiting = StartWaiting {
+        pending: eng.pending_start().unwrap(),
+        ticket: 1,
+        wait: olo_armada_proto::StartWait { at_ms: now_ms() + 60_000, why: "waiting for its harness".into() },
+        was: AgentState::Stopped,
+    };
+    eng.start_waits.lock().unwrap().insert(key.clone(), waiting);
     let refused = operator(&eng, Request::AgentStart { tree_id: "site".into(), handle: "fork-one".into() });
     eng.start_waits.lock().unwrap().remove(&key);
     let _ = operator(&eng, Request::AgentStop { tree_id: "site".into(), handle: "fork-one".into(), tree_subtree: false });

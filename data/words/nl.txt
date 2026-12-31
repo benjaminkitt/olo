@@ -837,6 +837,9 @@ Accepteren
 Access
 Toegang
 
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
+De toegang vervalt zodra Passwords wordt vergrendeld of na 10 minuten zonder gebruik. De toegang geldt maximaal 12 uur.
+
 Account
 Account
 
@@ -1573,6 +1576,12 @@ Mag {} zich met uw SSH-sleutels aanmelden op uw hosts?
 
 Allow {}’s programs to keep running
 Programma’s van {} laten doordraaien
+
+Allow “{}” to sign in with your SSH keys?
+Mag ‘{}’ zich met uw SSH-sleutels aanmelden?
+
+Allow “{}” to use your passwords?
+Mag ‘{}’ uw wachtwoorden gebruiken?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Mag ‘{}’ {}{} gebruiken? Met Altijd geeft u bij elk verzoek toegang, totdat u dit intrekt via Bestand ▸ Toegestane apps….
@@ -16650,6 +16659,12 @@ Andere programma’s
 Other Updates
 Overige updates
 
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+Andere opdrachten in dezelfde sessie kunnen uw wachtwoorden lezen en zich met uw SSH-sleutels aanmelden.
+
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
+Andere opdrachten in deze terminal kunnen uw wachtwoorden lezen en zich met uw SSH-sleutels aanmelden.
+
 Other releases:
 Andere versies:
 
@@ -23598,6 +23613,12 @@ De limiet voor realtimeprioriteit van dit account is {}. Met rtkit stopt een pro
 
 This action exceeded the host’s size limit and can’t be shown here.
 Deze actie overschrijdt de groottelimiet van de host en kan hier niet worden getoond.
+
+This approval also covers other commands in the same session.
+Deze toestemming geldt ook voor andere opdrachten in dezelfde sessie.
+
+This approval also covers other commands in this terminal.
+Deze toestemming geldt ook voor andere opdrachten in deze terminal.
 
 This backup was made by a newer Olo.
 Deze back-up is gemaakt met een nieuwere versie van Olo.
@@ -41649,6 +41670,12 @@ Venstertitels
 
 Train Again…
 Opnieuw trainen…
+
+Access to sound devices was denied.
+Toegang tot de geluidsapparaten is geweigerd.
+
+Couldn’t read the list of sound devices.
+De lijst met geluidsapparaten kon niet worden gelezen.
 
 No sound server is running.
 Er is geen geluidsserver actief.

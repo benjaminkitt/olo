@@ -1591,21 +1591,41 @@ impl Db {
     /// Save the choice and the records it passed over together. A later move
     /// invalidates the choice, even if the agent returns to the same conversation.
     pub(super) fn update_agent_choice(&self, tree_id: &str, handle: &str, clears: Option<&str>, change: impl FnOnce(&mut StoredAgent) -> bool) -> Result<(StoredAgent, bool), DbError> {
+        self.update_agent_recording(tree_id, handle, clears, |agent, _| change(agent)).map(|(agent, changed, _)| (agent, changed))
+    }
+
+    /// Save a watcher's event and its complete message with the changed
+    /// agent. A refused event leaves the previous state for the next look.
+    pub(super) fn update_agent_recording(
+        &self,
+        tree_id: &str,
+        handle: &str,
+        clears: Option<&str>,
+        change: impl FnOnce(&mut StoredAgent, &mut Option<(NewEvent, Option<String>)>) -> bool,
+    ) -> Result<(StoredAgent, bool, Option<ArmadaEvent>), DbError> {
         let c = self.conn.lock().unwrap();
         let mut agent = read_agent(&c, tree_id, handle)?;
         let before = agent.lineage.conversation_since_ms;
         let claude = agent.manifest.cli == olo_armada_proto::CliKind::Claude;
-        let changed = change(&mut agent);
+        let mut report = None;
+        let changed = change(&mut agent, &mut report);
+        let mut event = None;
         if changed {
-            if claude && (clears.is_some() || before != agent.lineage.conversation_since_ms) {
+            let clear = claude && (clears.is_some() || before != agent.lineage.conversation_since_ms);
+            if clear || report.is_some() {
                 let tx = write_tx(&c)?;
-                let key = clear_choice_key(&agent.agent_id);
-                if let (Some(since), Some(records)) = (agent.lineage.conversation_since_ms, clears.filter(|s| !s.is_empty())) {
-                    tx.execute("INSERT OR REPLACE INTO daemon_meta(key, value) VALUES(?1, ?2)", params![key, format!("{since}:{records}")])?;
-                } else {
-                    tx.execute("DELETE FROM daemon_meta WHERE key = ?1", [key])?;
+                if clear {
+                    let key = clear_choice_key(&agent.agent_id);
+                    if let (Some(since), Some(records)) = (agent.lineage.conversation_since_ms, clears.filter(|s| !s.is_empty())) {
+                        tx.execute("INSERT OR REPLACE INTO daemon_meta(key, value) VALUES(?1, ?2)", params![key, format!("{since}:{records}")])?;
+                    } else {
+                        tx.execute("DELETE FROM daemon_meta WHERE key = ?1", [key])?;
+                    }
                 }
                 agent.updated_at = write_agent(&tx, &agent, self.save_time())?;
+                if let Some((new, words)) = report {
+                    event = Some(Self::write_new_event_words(&tx, new, words.as_deref())?);
+                }
                 tx.commit()?;
             } else {
                 agent.updated_at = write_agent(&c, &agent, self.save_time())?;
@@ -1613,7 +1633,11 @@ impl Db {
             self.sync_standing_approval(tree_id, handle, &agent.state);
             self.bump_agent_version(tree_id, handle);
         }
-        Ok((agent, changed))
+        drop(c);
+        if let Some(event) = &event {
+            self.event_appended(event);
+        }
+        Ok((agent, changed, event))
     }
 
     /// [`Self::update_agent_if`], with the event that tells of the change (`told`: its kind,
@@ -1881,7 +1905,11 @@ impl Db {
     /// `new` written on `c`, in whose transaction it stands or goes. What waits for it is told
     /// once that is committed ([`Self::event_appended`]).
     fn write_new_event(c: &Connection, new: NewEvent) -> Result<ArmadaEvent, DbError> {
-        Self::write_event(c, &new.tree_id, new.agent_id.as_deref(), new.handle.as_deref(), new.kind, new.summary, new.payload, new.last_message, None)
+        Self::write_new_event_words(c, new, None)
+    }
+
+    fn write_new_event_words(c: &Connection, new: NewEvent, words: Option<&str>) -> Result<ArmadaEvent, DbError> {
+        Self::write_event(c, &new.tree_id, new.agent_id.as_deref(), new.handle.as_deref(), new.kind, new.summary, new.payload, new.last_message, words)
     }
 
     /// Record a reminder only while the same approval and live PTY still stand.
