@@ -32,7 +32,7 @@ use std::{
 
 use olo_kit::{
     Child, Cx, Element, FontWeight, InteractiveElement as _, IntoElement, Messenger, ParentElement as _, Styled as _, View, WindowCx, canvas, div, metrics as m, px, style, theme,
-    widgets::{Button, Column, ColumnListView, LegendItem, ListModel, RadioButton, Spectrum, SpectrumSeries, StatusBar, StringView, legend, legend_height},
+    widgets::{Button, Column, ColumnListView, LegendItem, ListModel, RadioButton, SCROLL_BAR, Spectrum, SpectrumSeries, StatusBar, StringView, legend, legend_height, list_height},
     words,
 };
 use olo_kit_base::numbers;
@@ -199,6 +199,7 @@ pub struct TryWindow {
 /// with the window itself; what's the window's own (when recording
 /// began) it is told (`TryWindow::changed`).
 pub struct LivePane {
+    room: Room,
     shared: Arc<Mutex<Shared>>,
     player: PlayerSlot,
     list: ListModel,
@@ -285,7 +286,7 @@ impl TryWindow {
         let list = ListModel::new(false);
         let live = {
             let (shared, player, list) = (shared.clone(), player.clone(), list.clone());
-            cx.new_view(|_| LivePane { shared, player, list, started: None, shown: (vec![-120.0; BANDS], vec![-120.0; BANDS]), was_playing: false })
+            cx.new_view(|cx| LivePane { room: Room::window(cx, &[]), shared, player, list, started: None, shown: (vec![-120.0; BANDS], vec![-120.0; BANDS]), was_playing: false })
         };
         cx.subscribe(&live, |w: &mut TryWindow, _: &PlayEnded, cx| w.changed(cx));
         TryWindow {
@@ -733,6 +734,7 @@ const INTRO: &str = "Record a few seconds as you talk on a call, with the room a
 
 /// A short, wide tile has room beside the settings list. A quarter
 /// keeps the spectrum above it and puts the notes on the buttons.
+#[derive(Clone, Copy, PartialEq)]
 struct Room {
     beside: bool,
     notes: bool,
@@ -741,13 +743,24 @@ struct Room {
 }
 
 impl Room {
-    fn window(cx: &WindowCx) -> Self {
+    fn window(cx: &WindowCx, columns: &[Column]) -> Self {
+        const SIDE_MIN: f32 = 800.0;
+        const GRAPH_SHARE: f32 = 0.42;
         let size = cx.viewport_size();
         let width = (f32::from(size.width) - 2.0 * m::WINDOW_INSET).max(1.0);
         let height = f32::from(size.height);
-        let beside = height < 480.0 && width >= 800.0;
+        let beside = height < 480.0 && width >= SIDE_MIN;
         let notes = height >= if width >= 680.0 { 560.0 } else { 680.0 };
-        let live_width = if beside { (width - crate::form::COLUMN_GAP) * 0.42 } else { width };
+        let live_width = if beside {
+            // Reserve six points per spectrum band inside the two-point
+            // frame. The setting names and headings can use the rest.
+            let available = width - crate::form::COLUMN_GAP;
+            let graph_min = BANDS as f32 * m::TIGHT + 4.0;
+            let table = columns.iter().map(|c| c.min_width).sum::<f32>() + SCROLL_BAR + list_height(0, 0.0, false);
+            (available - table.ceil()).clamp(graph_min, available * GRAPH_SHARE)
+        } else {
+            width
+        };
         Self { beside, notes, live_width, height }
     }
 }
@@ -776,8 +789,13 @@ impl View for TryWindow {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         let p = theme::palette();
-        let room = Room::window(cx);
-        let (list, buttons, note) = self.controls(cx, room.notes);
+        let (list, buttons, note, room) = self.controls(cx);
+        if self.live.read(cx).room != room {
+            self.live.update(cx, |pane, cx| {
+                pane.room = room;
+                cx.notify();
+            });
+        }
         let mut col = div().flex().flex_col().gap(px(m::SPACING)).size_full().p(px(m::WINDOW_INSET));
         if room.notes {
             col = col.child(StringView::new(INTRO).wrap(true));
@@ -838,7 +856,7 @@ impl View for LivePane {
         let (grey, blue) = (style::c(olo_theme::mix(p.document_text, p.document_background, 0.45)), style::c(p.navigation_base));
         let series = vec![SpectrumSeries::new("Original", grey, self.shown.0.clone()).fill(true), SpectrumSeries::new("Processed", blue, self.shown.1.clone())];
         // Which line is which.
-        let room = Room::window(cx);
+        let room = self.room;
         let mut items = vec![
             LegendItem { color: grey, name: "Original".into(), value: "".into() },
             LegendItem { color: blue, name: olo_kit::words::tr("Processed: the setting chosen below").into(), value: "".into() },
@@ -907,7 +925,7 @@ impl View for LivePane {
 
 impl TryWindow {
     /// The settings tried, the buttons and the note.
-    fn controls(&mut self, cx: &mut Cx<Self>, notes: bool) -> (Element, Element, String) {
+    fn controls(&mut self, cx: &mut Cx<Self>) -> (Element, Element, String, Room) {
         let list_model = self.list.clone();
         let chosen = self.chosen();
         let (in_use, boost) = (self.settings, self.active_boost.filter(|_| self.known));
@@ -954,6 +972,7 @@ impl TryWindow {
                 if i == 0 { col } else { col.right() }
             })
             .collect();
+        let room = Room::window(cx, &columns);
         let list = ColumnListView::new(cx, "voice-tried", &list_model, columns, rows.len(), move |_: &Self, cell, g| {
             cell.text(g, rows[cell.row][cell.column].clone());
         })
@@ -989,8 +1008,11 @@ impl TryWindow {
                 .on_click(act(cx, TryWindow::record))
         };
         let mut apply = Button::new("Use This Setting").enabled(chosen_done && self.saving.is_none()).on_click(act(cx, TryWindow::use_chosen));
-        if !notes {
-            record = record.tip(INTRO).agent_value(words::tr(INTRO));
+        if !room.notes {
+            record = record.agent_value(words::tr(INTRO));
+            if phase == Phase::Ready && !error {
+                record = record.tip(INTRO);
+            }
             apply = apply.tip(note.clone()).agent_value(note.clone());
         }
         // Keep the two tracks together when the buttons wrap.
@@ -1012,7 +1034,7 @@ impl TryWindow {
             .child(Button::new(if playing { "Stop" } else { "Play" }).enabled(playing || can_play).on_click(act(cx, TryWindow::play)))
             .child(tracks)
             .child(div().flex().flex_auto().flex_shrink_0().justify_end().child(apply));
-        (list.into_element(), buttons, note)
+        (list.into_element(), buttons, note, room)
     }
 }
 
@@ -1148,6 +1170,9 @@ mod tests {
                             .iter()
                             .find(|n| n.role == role && n.name.as_ref().is_some_and(|name| name.as_str() == words::tr(key)))
                             .unwrap_or_else(|| panic!("missing {key} at {width} × {height}"));
+                        if key == "Record" && height < 480.0 {
+                            assert!(node.value.as_ref().is_some_and(|text| text.as_str() == words::tr(INTRO)));
+                        }
                         let visible = node.bounds.intersect(&node.clip.unwrap());
                         assert!(visible.size.width >= px(needed - 0.5) && visible.size.height >= px(m::CONTROL_HEIGHT - 0.5), "{key} at {width} × {height}: {visible:?}");
                     }
@@ -1157,16 +1182,24 @@ mod tests {
             for lang in ["de", "fr"] {
                 words::set(lang);
                 let window = olo_kit::open_window(options(), |cx| TryWindow::for_lint(Example::Normal(Phase::Tried), cx));
-                lint::settle(&window);
-                lint::drawn(&window, move |cx| {
-                    let nodes = cx.agent_nodes();
-                    let cuts = cx.cut_texts();
-                    for key in ["Delay", "10 ms frame", "Worst"] {
-                        let title = words::tr(key);
-                        assert!(nodes.iter().any(|n| n.role == "ColumnHeader" && n.name.as_ref().is_some_and(|name| name.as_str() == title)), "missing {title}");
-                        assert!(!cuts.iter().any(|(_, text)| text.as_str() == title), "shortened {title}");
-                    }
-                });
+                for (width, height) in [(760., 600.), (1078., 226.), (349., 753.)] {
+                    lint::drawn(&window, move |cx| cx.resize_window(olo_kit::size(px(width), px(height))));
+                    lint::settle(&window);
+                    lint::drawn(&window, move |cx| {
+                        let nodes = cx.agent_nodes();
+                        let right = words::tr("Scroll Right");
+                        let scrolls = nodes.iter().any(|n| n.role == "Button" && n.enabled && n.name.as_ref().is_some_and(|name| name.as_str() == right));
+                        assert_eq!(scrolls, width == 349., "horizontal scroll in {lang} at {width} × {height}");
+                        if !scrolls {
+                            let cuts = cx.cut_texts();
+                            for key in ["Delay", "10 ms frame", "Worst", "Level"] {
+                                let title = words::tr(key);
+                                assert!(nodes.iter().any(|n| n.role == "ColumnHeader" && n.name.as_ref().is_some_and(|name| name.as_str() == title)), "missing {title}");
+                                assert!(!cuts.iter().any(|(_, text)| text.as_str() == title), "shortened {title}");
+                            }
+                        }
+                    });
+                }
                 window.close();
             }
         });
