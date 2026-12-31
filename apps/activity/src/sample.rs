@@ -487,21 +487,33 @@ struct Sensor {
     path: PathBuf,
     /// Multiply the raw reading by this.
     scale: f64,
+    /// The AMD card that owns this sensor, if any.
+    card: Option<usize>,
+}
+
+struct Card<'a> {
+    gpu: &'a crate::gpus::Probe,
+    /// Keep the series even if the driver later hides its memory counters.
+    memory: bool,
+}
+
+struct Devices<'a> {
+    cards: Vec<Card<'a>>,
+    sensors: Vec<Sensor>,
 }
 
 /// Everything the machine can report, found once at start.
-struct Probe {
+struct Probe<'a> {
     sources: Vec<Source>,
     /// The processors there are, by the kernel's numbers: one that is
     /// offline is missing, and the others keep theirs.
     cpus: Vec<usize>,
-    sensors: Vec<Sensor>,
+    devices: Devices<'a>,
     battery: Option<PathBuf>,
     /// Where each of those that says it says how fast it runs.
     freq: Vec<(usize, PathBuf)>,
     disks: Vec<String>,
     interfaces: Vec<String>,
-    gpus: Vec<crate::gpus::Probe>,
 }
 
 /// Network interfaces worth showing: not loopback or virtual bridges.
@@ -517,7 +529,7 @@ fn interfaces() -> Vec<String> {
     v
 }
 
-fn probe() -> Probe {
+fn probe(gpus: &[crate::gpus::Probe]) -> Probe<'_> {
     use olo_kit::words::en;
 
     let mut sources = Vec::new();
@@ -601,11 +613,19 @@ fn probe() -> Probe {
         add(&format!("net:{n}:rx"), &format!("{n} · In"), Unit::Rate, SPREAD[(2 * i + 5) % SPREAD.len()], None, Group::Network);
         add(&format!("net:{n}:tx"), &format!("{n} · Out"), Unit::Rate, SPREAD[(2 * i + 6) % SPREAD.len()], None, Group::Network);
     }
-    // Every GPU (gpus.rs), the one the computer started on first: its
-    // series named by its prefix ("gpu-busy", "gpu1-busy"), each kind's.
-    let gpus = crate::gpus::find();
+    let devices = probe_devices(gpus, &olo_system::fans::Places::here().hwmon(), &mut sources);
+    Probe { sources, cpus, devices, battery, freq, disks, interfaces: ifaces }
+}
+
+fn probe_devices<'a>(gpus: &'a [crate::gpus::Probe], hwmon: &Path, sources: &mut Vec<Source>) -> Devices<'a> {
+    use olo_kit::words::en;
+
+    let mut add = |key: &str, name: &str, unit: Unit, color: Hue, max: Option<f64>, group: Group| {
+        sources.push(Source { key: key.into(), name: name.into(), unit, color, max, group });
+    };
+    let mut cards = Vec::with_capacity(gpus.len());
     let several = gpus.len() > 1;
-    for g in &gpus {
+    for g in gpus {
         use crate::gpus::Kind;
         let x = &g.prefix;
         let gpu = if several { g.name.as_str() } else { "GPU" };
@@ -635,19 +655,26 @@ fn probe() -> Probe {
             }
             Kind::Amd => {}
         }
-        if matches!(g.kind, Kind::Agx | Kind::Nvidia { .. }) || g.device.join("mem_info_vram_used").exists() {
+        let memory = matches!(g.kind, Kind::Agx | Kind::Nvidia { .. }) || g.device.join("mem_info_vram_used").exists();
+        cards.push(Card { gpu: g, memory });
+        if memory {
             add(&format!("{x}-memory"), &label(en("Memory")), Unit::Bytes, Hue::Red, None, Group::Gpu);
         }
     }
 
     let mut sensors = Vec::new();
-    let mut hwmons: Vec<PathBuf> = std::fs::read_dir(olo_system::fans::Places::here().hwmon()).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let mut hwmons: Vec<PathBuf> = std::fs::read_dir(hwmon).into_iter().flatten().flatten().map(|e| e.path()).collect();
     hwmons.sort_by_key(|h| h.file_name().and_then(|n| n.to_str()?.strip_prefix("hwmon")?.parse::<u32>().ok()).unwrap_or(u32::MAX));
     let mut seen: HashMap<String, usize> = HashMap::new();
     for h in hwmons {
         let chip = read(h.join("name")).trim().to_owned();
+        // Several GPUs can use the same driver. Match the device behind the hwmon link.
+        let dir = h.canonicalize().unwrap_or_else(|_| h.clone());
+        let link = dir.join("device").canonicalize().ok();
+        let owner = link.as_deref().or_else(|| dir.parent().filter(|p| p.ends_with("hwmon"))?.parent());
+        let card = gpus.iter().position(|g| matches!(g.kind, crate::gpus::Kind::Amd) && Some(g.device.as_path()) == owner);
         let mut inputs: Vec<PathBuf> =
-            std::fs::read_dir(&h).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().ends_with("_input"))).collect();
+            std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().ends_with("_input"))).collect();
         inputs.sort();
         for input in inputs {
             let file = input.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -674,10 +701,10 @@ fn probe() -> Probe {
             let key = format!("hwmon:{chip}:{}:{stem}", h.file_name().unwrap_or_default().to_string_lossy());
             let color = SPREAD[sensors.len() % SPREAD.len()];
             sources.push(Source { key, name, unit, color, max: None, group: Group::Sensors });
-            sensors.push(Sensor { path: input, scale });
+            sensors.push(Sensor { path: input, scale, card });
         }
     }
-    Probe { sources, cpus, sensors, battery, freq, disks, interfaces: ifaces, gpus }
+    Devices { cards, sensors }
 }
 
 /// Name a sensor by its driver label or chip. Keep the standard NVMe
@@ -1083,7 +1110,7 @@ fn machine_model() -> String {
 }
 
 /// What isn't a series, read now.
-fn system(probe: &Probe, mi: &str, static_disks: &[Disk], disk_rates: &HashMap<String, (f64, f64)>, links: &[crate::netdiag::Link]) -> System {
+fn system(probe: &Probe<'_>, mi: &str, static_disks: &[Disk], disk_rates: &HashMap<String, (f64, f64)>, links: &[crate::netdiag::Link]) -> System {
     let mut s = System {
         // SAFETY: geteuid has no preconditions.
         privileged: unsafe { libc::geteuid() } == 0,
@@ -1172,27 +1199,6 @@ fn system(probe: &Probe, mi: &str, static_disks: &[Disk], disk_rates: &HashMap<S
             model: read(b.join("model_name")).trim().into(),
         });
     }
-    for g in &probe.gpus {
-        use crate::gpus::Kind;
-        let asleep = !matches!(g.kind, Kind::Nvidia { .. }) && crate::gpus::asleep(&g.device);
-        let (mut used, mut limit, mut jobs) = (0, 0, 0);
-        match &g.kind {
-            Kind::Agx => {
-                let mem = read(g.device.join("gpu_memory"));
-                let field = |k: &str| mem.lines().find_map(|l| l.strip_prefix(k)).map_or(0, num);
-                (used, limit) = (field("user_resident ") + field("kernel_resident "), field("limit "));
-                jobs = read(g.device.join("agx_stats")).lines().find_map(|l| l.strip_prefix("jobs ")).map_or(0, num);
-            }
-            Kind::Amd => (used, limit) = (num(&read(g.device.join("mem_info_vram_used"))), num(&read(g.device.join("mem_info_vram_total")))),
-            Kind::Nvidia { .. } | Kind::Xe { .. } => {}
-        }
-        // (Asahi's GPU by the Mac's chip.)
-        let name = match (&g.kind, apple_chip(&s.model)) {
-            (Kind::Agx, Some(chip)) => olo_kit::tr!("Apple {} GPU", chip),
-            _ => g.name.clone(),
-        };
-        s.gpus.push(Gpu { prefix: g.prefix.clone(), name, driver: g.driver.clone(), memory_used: used, memory_limit: limit, jobs, asleep, unavailable: false });
-    }
     s.cooling = cooling();
     s.tunables = TUNABLES.iter().map(|(k, _)| ((*k).to_owned(), read(sysctl_path(k)).trim().to_owned())).filter(|(_, v)| !v.is_empty()).collect();
     let nr: Vec<u64> = read("/proc/sys/fs/file-nr").split_whitespace().map(num).collect();
@@ -1234,12 +1240,98 @@ fn disk_facts(disks: &[String]) -> Vec<Disk> {
         .collect()
 }
 
+impl Devices<'_> {
+    /// Use the same power state for each GPU and its sensors throughout a sample.
+    fn sample(&self, sample: &mut Sample, c: &mut Counters, p: Option<&Counters>, elapsed: Option<f64>) {
+        use crate::gpus::Kind;
+
+        let values = &mut sample.values;
+        for card in &self.cards {
+            let g = card.gpu;
+            let x = &g.prefix;
+            let asleep = !matches!(g.kind, Kind::Nvidia { .. }) && crate::gpus::asleep(&g.device);
+            let name = match (&g.kind, apple_chip(&sample.system.model)) {
+                (Kind::Agx, Some(chip)) => olo_kit::tr!("Apple {} GPU", chip),
+                _ => g.name.clone(),
+            };
+            let mut gpu = Gpu { prefix: x.clone(), name, driver: g.driver.clone(), asleep, ..Default::default() };
+            match &g.kind {
+                Kind::Agx => {
+                    let stats = read(g.device.join("agx_stats"));
+                    let field = |k: &str| stats.lines().find_map(|l| l.strip_prefix(k)).map_or(0, num);
+                    let (busy, jobs) = (field("busy_ns "), field("jobs "));
+                    c.gpu_busy_ns.insert(x.clone(), busy);
+                    c.gpu_jobs.insert(x.clone(), jobs);
+                    values.push(match (p.and_then(|p| p.gpu_busy_ns.get(x)), elapsed) {
+                        (Some(was), Some(e)) => (busy.saturating_sub(*was) as f64 / (e * 1e9) * 100.0).min(100.0),
+                        _ => f64::NAN,
+                    });
+                    values.push(match (p.and_then(|p| p.gpu_jobs.get(x)), elapsed) {
+                        (Some(was), Some(e)) => jobs.saturating_sub(*was) as f64 / e,
+                        _ => f64::NAN,
+                    });
+                    values.push(field("power_mw ") as f64 / 1000.0);
+                    let mem = read(g.device.join("gpu_memory"));
+                    let field = |k: &str| mem.lines().find_map(|l| l.strip_prefix(k)).map_or(0, num);
+                    gpu.jobs = jobs;
+                    gpu.memory_used = field("user_resident ") + field("kernel_resident ");
+                    gpu.memory_limit = field("limit ");
+                    values.push(gpu.memory_used as f64);
+                }
+                Kind::Amd => {
+                    let counter = |name: &str| if asleep { 0 } else { num(&read(g.device.join(name))) };
+                    values.push(counter("gpu_busy_percent") as f64);
+                    if card.memory {
+                        gpu.memory_used = counter("mem_info_vram_used");
+                        gpu.memory_limit = counter("mem_info_vram_total");
+                        values.push(gpu.memory_used as f64);
+                    }
+                }
+                Kind::Xe { gts } => {
+                    // Busy: what of the time since it wasn't idle (a
+                    // GT asleep counts as idle).
+                    let mut busy = |gt: &PathBuf| {
+                        let idle = crate::gpus::xe_idle_ms(gt);
+                        c.gt_idle.insert(gt.clone(), idle);
+                        match (p.and_then(|p| p.gt_idle.get(gt)), elapsed) {
+                            (Some(was), Some(e)) => (100.0 - idle.saturating_sub(*was) as f64 / (e * 1000.0) * 100.0).clamp(0.0, 100.0),
+                            _ => f64::NAN,
+                        }
+                    };
+                    let render = gts.iter().find(|gt| crate::gpus::xe_gt_name(gt) == "render").or(gts.first());
+                    let rendering = render.map_or(f64::NAN, &mut busy);
+                    if gts.len() > 1 {
+                        // As busy as the busier of the two, and each.
+                        let media = gts.iter().find(|gt| crate::gpus::xe_gt_name(gt) == "media").or(gts.get(1));
+                        let playing = media.map_or(f64::NAN, &mut busy);
+                        values.extend([crate::gpus::busiest(&[rendering, playing]), rendering, playing]);
+                    } else {
+                        values.push(rendering);
+                    }
+                    values.push(render.map_or(f64::NAN, |gt| crate::gpus::xe_mhz(gt)));
+                }
+                Kind::Nvidia { bus } => values.extend(gpu.nvidia(&g.device, bus)),
+            }
+            sample.system.gpus.push(gpu);
+        }
+        for sensor in &self.sensors {
+            if sensor.card.is_some_and(|i| sample.system.gpus[i].asleep) {
+                values.push(f64::NAN);
+                continue;
+            }
+            let raw = read(&sensor.path);
+            values.push(raw.trim().parse::<f64>().map_or(f64::NAN, |v| v * sensor.scale));
+        }
+    }
+}
+
 /// Start sampling; `send` gets the source list once, then each sample.
 pub fn start(control: Control, send_sources: impl FnOnce(Vec<Source>) + Send + 'static, send: impl Fn(Sample) + Send + 'static) {
     std::thread::Builder::new()
         .name("activity-sampler".into())
         .spawn(move || {
-            let probe = probe();
+            let gpus = crate::gpus::find();
+            let probe = probe(&gpus);
             send_sources(probe.sources.clone());
             let users = users();
             let facts = disk_facts(&probe.disks);
@@ -1265,7 +1357,7 @@ pub fn start(control: Control, send_sources: impl FnOnce(Vec<Source>) + Send + '
                     std::thread::sleep(Duration::from_millis(100));
                     continue;
                 }
-                gpu_readers.get_or_insert_with(|| crate::gpus::NvidiaReaders::new(&probe.gpus));
+                gpu_readers.get_or_insert_with(|| crate::gpus::NvidiaReaders::new(&gpus));
                 let now = Instant::now();
                 let mut c = Counters::default();
                 let mut values = Vec::with_capacity(probe.sources.len());
@@ -1389,64 +1481,11 @@ pub fn start(control: Control, send_sources: impl FnOnce(Vec<Source>) + Send + '
                     values.push(rate(rx, was.map(|w| w.0)));
                     values.push(rate(tx, was.map(|w| w.1)));
                 }
-                let mut system = Box::new(system(&probe, &mi, &facts, &disk_rates, &links));
-                for (g, gpu) in probe.gpus.iter().zip(&mut system.gpus) {
-                    use crate::gpus::Kind;
-                    let x = &g.prefix;
-                    match &g.kind {
-                        Kind::Agx => {
-                            let stats = read(g.device.join("agx_stats"));
-                            let field = |k: &str| stats.lines().find_map(|l| l.strip_prefix(k)).map_or(0, num);
-                            let (busy, jobs) = (field("busy_ns "), field("jobs "));
-                            c.gpu_busy_ns.insert(x.clone(), busy);
-                            c.gpu_jobs.insert(x.clone(), jobs);
-                            values.push(match (p.and_then(|p| p.gpu_busy_ns.get(x)), elapsed) {
-                                (Some(was), Some(e)) => (busy.saturating_sub(*was) as f64 / (e * 1e9) * 100.0).min(100.0),
-                                _ => f64::NAN,
-                            });
-                            values.push(rate(jobs, p.and_then(|p| p.gpu_jobs.get(x).copied())));
-                            values.push(field("power_mw ") as f64 / 1000.0);
-                            let mem = read(g.device.join("gpu_memory"));
-                            let field = |k: &str| mem.lines().find_map(|l| l.strip_prefix(k)).map_or(0, num);
-                            values.push((field("user_resident ") + field("kernel_resident ")) as f64);
-                        }
-                        Kind::Amd => {
-                            values.push(num(&read(g.device.join("gpu_busy_percent"))) as f64);
-                            if g.device.join("mem_info_vram_used").exists() {
-                                values.push(num(&read(g.device.join("mem_info_vram_used"))) as f64);
-                            }
-                        }
-                        Kind::Xe { gts } => {
-                            // Busy: what of the time since it wasn't idle (a
-                            // GT asleep counts as idle).
-                            let mut busy = |gt: &PathBuf| {
-                                let idle = crate::gpus::xe_idle_ms(gt);
-                                c.gt_idle.insert(gt.clone(), idle);
-                                match (p.and_then(|p| p.gt_idle.get(gt)), elapsed) {
-                                    (Some(was), Some(e)) => (100.0 - idle.saturating_sub(*was) as f64 / (e * 1000.0) * 100.0).clamp(0.0, 100.0),
-                                    _ => f64::NAN,
-                                }
-                            };
-                            let render = gts.iter().find(|gt| crate::gpus::xe_gt_name(gt) == "render").or(gts.first());
-                            let rendering = render.map_or(f64::NAN, &mut busy);
-                            if gts.len() > 1 {
-                                // As busy as the busier of the two, and each.
-                                let media = gts.iter().find(|gt| crate::gpus::xe_gt_name(gt) == "media").or(gts.get(1));
-                                let playing = media.map_or(f64::NAN, &mut busy);
-                                values.extend([crate::gpus::busiest(&[rendering, playing]), rendering, playing]);
-                            } else {
-                                values.push(rendering);
-                            }
-                            values.push(render.map_or(f64::NAN, |gt| crate::gpus::xe_mhz(gt)));
-                        }
-                        Kind::Nvidia { bus } => values.extend(gpu.nvidia(&g.device, bus)),
-                    }
-                }
-                for s in &probe.sensors {
-                    let raw = read(&s.path);
-                    values.push(raw.trim().parse::<f64>().map_or(f64::NAN, |v| v * s.scale));
-                }
-                debug_assert_eq!(values.len(), probe.sources.len());
+                let system = Box::new(system(&probe, &mi, &facts, &disk_rates, &links));
+                let mut sample = Sample { at: now.duration_since(begun).as_secs_f64(), values, system, processes: None, connections: None };
+                probe.devices.sample(&mut sample, &mut c, p, elapsed);
+                debug_assert_eq!(sample.values.len(), probe.sources.len());
+                let system = &mut sample.system;
 
                 // The sockets (netlink), whose owners give each process's
                 // traffic and each connection's program.
@@ -1512,15 +1551,15 @@ pub fn start(control: Control, send_sources: impl FnOnce(Vec<Source>) + Send + '
                         .collect();
                 }
                 if control.want_gpu_clients.load(Ordering::Relaxed)
-                    && !probe.gpus.is_empty()
+                    && !gpus.is_empty()
                     && let Some(pids) = processes.as_ref().map(|list| list.iter().filter(|p| p.memory > 0).map(|p| (p.pid, p.name.clone())).collect::<Vec<(i32, String)>>())
                 {
                     let before = p.map(|p| p.gpu_busy.clone()).unwrap_or_default();
-                    let (clients, busy) = gpu_clients(&probe.gpus, &pids, &before, elapsed.unwrap_or(1.0));
+                    let (clients, busy) = gpu_clients(&gpus, &pids, &before, elapsed.unwrap_or(1.0));
                     c.gpu_busy = busy;
                     // Each process's use of each GPU, for its columns.
                     if let Some(list) = processes.as_mut() {
-                        let n = probe.gpus.len();
+                        let n = gpus.len();
                         for pr in list.iter_mut() {
                             pr.gpus = vec![None; n];
                         }
@@ -1535,7 +1574,9 @@ pub fn start(control: Control, send_sources: impl FnOnce(Vec<Source>) + Send + '
                     }
                     system.gpu_clients = Some(clients);
                 }
-                send(Sample { at: now.duration_since(begun).as_secs_f64(), values, system, processes, connections });
+                sample.processes = processes;
+                sample.connections = connections;
+                send(sample);
                 prev = Some((now, c));
                 let ms = control.interval_ms.load(Ordering::Relaxed).clamp(100, 10_000);
                 std::thread::sleep(Duration::from_millis(ms).saturating_sub(now.elapsed()));
@@ -1547,6 +1588,77 @@ pub fn start(control: Control, send_sources: impl FnOnce(Vec<Source>) + Send + '
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn amd_samples_skip_only_the_sleeping_cards_counters_and_sensors() {
+        use std::{
+            fs,
+            io::Write as _,
+            os::{fd::AsRawFd as _, unix::fs::symlink},
+        };
+
+        let dir = crate::test_dir::new("activity-amd-");
+        let root = dir.path().canonicalize().unwrap();
+        let hwmon = root.join("hwmon");
+        fs::create_dir(&hwmon).unwrap();
+        let card = |prefix: &str, node: &str| {
+            let device = root.join(prefix);
+            fs::create_dir_all(device.join("power")).unwrap();
+            let sensors = device.join("hwmon").join(node);
+            fs::create_dir_all(&sensors).unwrap();
+            symlink(&device, sensors.join("device")).unwrap();
+            symlink(&sensors, hwmon.join(node)).unwrap();
+            fs::write(sensors.join("name"), "amdgpu").unwrap();
+            crate::gpus::Probe { device, kind: crate::gpus::Kind::Amd, prefix: prefix.into(), name: "AMD GPU".into(), driver: "amdgpu".into() }
+        };
+        let gpus = [card("gpu", "hwmon5"), card("gpu1", "hwmon6")];
+        let first = &gpus[0].device;
+        let second = &gpus[1].device;
+        fs::write(second.join("power/runtime_status"), "active").unwrap();
+        fs::write(second.join("gpu_busy_percent"), "8").unwrap();
+        fs::write(hwmon.join("hwmon6/temp1_input"), "41000").unwrap();
+
+        // Each pipe holds one reading. Consuming any of them during sleep
+        // leaves nothing for the first sample after wake.
+        let _readers = [
+            (first.join("gpu_busy_percent"), 35),
+            (first.join("mem_info_vram_used"), 128),
+            (first.join("mem_info_vram_total"), 512),
+            (hwmon.join("hwmon5/fan1_input"), 1500),
+            (hwmon.join("hwmon5/power1_input"), 19_000_000),
+            (hwmon.join("hwmon5/temp1_input"), 52_000),
+        ]
+        .map(|(path, value)| {
+            let (reader, mut writer) = std::io::pipe().unwrap();
+            writeln!(writer, "{value}").unwrap();
+            symlink(format!("/proc/self/fd/{}", reader.as_raw_fd()), path).unwrap();
+            reader
+        });
+        let mut sources = Vec::new();
+        let devices = probe_devices(&gpus, &hwmon, &mut sources);
+        let capture = |status: &str| {
+            fs::write(first.join("power/runtime_status"), status).unwrap();
+            let mut reading = Sample::default();
+            devices.sample(&mut reading, &mut Counters::default(), None, None);
+            assert_eq!(reading.values.len(), sources.len());
+            serde_json::to_value(reading).unwrap()
+        };
+        let sleeping = capture("suspended");
+        assert_eq!(sleeping["system"]["gpus"][0]["asleep"], true);
+        assert_eq!(sleeping["values"], serde_json::json!([0.0, 0.0, 8.0, null, null, null, 41.0]));
+        let awake = capture("active");
+        let gpu = &awake["system"]["gpus"][0];
+        assert_eq!(gpu["asleep"], false);
+        assert_eq!(gpu["memory_used"], 128);
+        assert_eq!(gpu["memory_limit"], 512);
+        assert_eq!(awake["values"], serde_json::json!([35.0, 128.0, 8.0, 1500.0, 19.0, 52.0, 41.0]));
+
+        // A disappearing counter must leave the other GPU's series in place.
+        fs::remove_file(first.join("mem_info_vram_used")).unwrap();
+        let later = capture("active");
+        assert_eq!(later["values"][2], 8.0);
+        assert_eq!(later["values"][6], 41.0);
+    }
 
     #[test]
     fn nvidia_samples_distinguish_a_sleeping_card_from_a_failed_one() {
@@ -1657,7 +1769,8 @@ mod tests {
 
     #[test]
     fn probes_this_machine() {
-        let p = probe();
+        let gpus = crate::gpus::find();
+        let p = probe(&gpus);
         // Every processor online, by the numbers Preferences and Doctor
         // use too.
         let named: Vec<&str> = p.sources.iter().filter(|s| s.group == Group::Cpus).map(|s| s.name.as_str()).collect();
