@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Services identifies Olo Passwords by name
+
+*16:51*
+
+Olo Passwords can run even if another manager handles SSH. Services describes what its Start and Restart buttons control.
+
+![Services identifies Olo Passwords by name](2026-12-30/165113-services-names-the-ssh-service-it-controls.png)
+
+### Open Passwords appears for Olo’s SSH agent
+
+*16:51*
+
+When Rex uses Olo Passwords for SSH keys, it offers to open the app directly.
+
+![Open Passwords appears for Olo’s SSH agent](2026-12-30/165113-open-passwords-appears-for-olo-s-ssh-agent.png)
+
+### Rex checks which SSH agent is selected
+
+*16:51*
+
+When the selected agent has no keys, Add Host names the account that needs one. You can unlock that agent and try again.
+
+![Rex checks which SSH agent is selected](2026-12-30/165113-rex-checks-which-ssh-agent-answered.png)
+
 ### DiskBackup explains when a folder is missing
 
 *16:49*

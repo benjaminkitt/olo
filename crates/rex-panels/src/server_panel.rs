@@ -439,7 +439,8 @@ pub fn render_stage(
         let hosts_line = under.is_some();
         let mut body = vec![alert_title(heading).into_element(), gap(m::TIGHT)];
         if in_tab {
-            body.extend([StringView::new(format!("{label}. {note}")).wrap(true).into_element(), gap(m::TIGHT), StatusBar::busy(phase).into_element()]);
+            let stop = if label.ends_with(['.', '!', '?', '…', '。', '！', '？', '।']) { "" } else { "." };
+            body.extend([StringView::new(format!("{label}{stop} {note}")).wrap(true).into_element(), gap(m::TIGHT), StatusBar::busy(phase).into_element()]);
             if let Some(under) = under {
                 body.extend([gap(m::TIGHT), StringView::new(if under.is_empty() { " ".to_owned() } else { under }).mono(true).size(style::SMALL_SIZE).cut(true).height(m::LABEL_ROW).into_element()]);
             }
@@ -460,6 +461,15 @@ pub fn render_stage(
     let Some(server) = managed.server.as_ref().filter(|_| !matches!(managed.stage, Stage::Looking | Stage::RootKey { .. })) else {
         // No server read yet (or root's key to be chosen first).
         return Some(match &managed.stage {
+            Stage::RootKey { keys, olo_agent: false, .. } if keys.is_empty() => wrap(
+                "key",
+                vec![
+                    alert_title("No SSH key available").into_element(),
+                    gap(m::TIGHT),
+                    body(olo_kit::tr!("Start or unlock your SSH agent and check that it has a key for {}.", managed.root()).into()),
+                ],
+                button_row().child(button("Cancel", ServerDo::Close)).child(button("Try Again", ServerDo::Again).default(true)),
+            ),
             Stage::RootKey { keys, .. } if keys.is_empty() => wrap(
                 "key",
                 vec![
@@ -536,7 +546,7 @@ pub fn render_stage(
                 // look, with sudo or signed in as root.)
                 match managed.root_by {
                     Some(olo_rex_client::provision::RootBy::Sudo) => olo_kit::tr!("Running sudo as {}", managed.target.user.as_deref().unwrap_or_default()),
-                    Some(_) => olo_kit::tr!("Signing in as {} with a key from Olo Passwords", managed.root()),
+                    Some(_) => olo_kit::tr!("Signing in as {}…", managed.root()),
                     None => olo_kit::tr!("Asking whether {} can use sudo", managed.target.user.as_deref().unwrap_or_default()),
                 }
                 .into(),

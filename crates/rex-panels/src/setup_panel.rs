@@ -184,7 +184,7 @@ pub fn render_setup_panel(
         ),
         Stage::Root { .. } => waiting(
             olo_kit::tr!("Signing in as {}…", setup.root()).into(),
-            StatusBar::busy(phase).label("Waiting for a key from Olo Passwords"),
+            StatusBar::busy(phase).label("As root, with an SSH key"),
             StringView::new(olo_kit::tr!("Setting up needs root. Nothing on {} is changed yet.", setup.host())),
             buttons().child(button("Cancel", SetupDo::Back)),
         ),
@@ -226,7 +226,7 @@ pub fn render_setup_panel(
                     } else if step.root {
                         (
                             olo_kit::words::tr("As root, with an SSH key").to_string(),
-                            olo_kit::tr!("{} can’t use sudo there without a password, so Olo Rex Client signs in as {} with an SSH key from Olo Passwords. Nothing is changed until that sign-in works.", account, setup.root()).to_string(),
+                            olo_kit::tr!("{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.", account, setup.root()).to_string(),
                         )
                     } else {
                         (olo_kit::tr!("As {}, over SSH", account).to_string(), olo_kit::tr!("Olo Rex Client signs in as {}@{}, as it will to connect.", account, setup.host()).to_string())
@@ -275,6 +275,13 @@ pub fn render_setup_panel(
             col().max_h(px(olo_kit::screen_room())).child(title).child(scroll.child(list.pt(px(m::SPACING)))).child(foot.flex_shrink_0())
         }
         // What needs the person: an alert.
+        Stage::RootKey { keys, olo_agent: false, .. } if keys.is_empty() => AlertFrame::new("key")
+            .child(alert_title("No SSH key available"))
+            .child(gap(m::TIGHT))
+            .child(body(olo_kit::tr!("Start or unlock your SSH agent and check that it has a key for {}.", setup.root()).into()))
+            .child(gap(m::SPACING))
+            .child(buttons().child(button("Back", SetupDo::Back)).child(button("Try Again", SetupDo::Go).default(true)))
+            .into_element(),
         Stage::RootKey { keys, .. } if keys.is_empty() => AlertFrame::new("key")
             .child(alert_title("Olo Passwords has no SSH keys to offer"))
             .child(gap(m::TIGHT))
