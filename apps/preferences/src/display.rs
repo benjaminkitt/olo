@@ -38,17 +38,17 @@ pub struct State {
     selected: Option<String>,
     /// The screen whose brightness is being dragged, and the level
     /// (app_server's echo lags a little).
-    brightness: Option<(String, f32, Instant)>,
+    brightness: Option<(String, f32, Instant, Option<[u8; 16]>)>,
     /// The screen whose SDR brightness in HDR is being dragged, as the
     /// brightness is.
-    sdr_nits: Option<(String, f32, Instant)>,
+    sdr_nits: Option<(String, f32, Instant, Option<[u8; 16]>)>,
     /// The tab beside the display's settings: its panel, or its colours.
     side_tab: usize,
     /// Each column has its own label width in the current language.
     dividers: Option<(&'static str, f32, f32)>,
     /// The screen being dragged in the map: where the press was and
     /// where the pointer is.
-    drag: Option<(String, Point<Pixels>, Point<Pixels>)>,
+    drag: Option<(String, Point<Pixels>, Point<Pixels>, Option<[u8; 16]>)>,
     /// A change waiting to be kept, asked about in an alert.
     confirm: Option<Confirm>,
     /// The GPUs (app_server's `Request::Gpus`), once asked: None until
@@ -74,15 +74,15 @@ struct Confirm {
     saved_modes: SavedModes,
     undo: Undo,
     server: Server,
-    keep: Rc<Cell<bool>>,
+    /// None when a refused or withdrawn preview needs no reply.
+    keep: Rc<Cell<Option<bool>>>,
     until: Rc<Cell<Instant>>,
     alert: Option<olo_kit::LocalWindow<olo_kit::widgets::Alert>>,
 }
 
 impl Confirm {
-    // A refused or superseded preview has nothing left to undo.
-    fn dismiss(self, cx: &mut WindowCx) {
-        self.keep.set(true);
+    fn dismiss(self, cx: &mut WindowCx, keep: bool) {
+        self.keep.set(keep.then_some(true));
         if let Some(alert) = &self.alert {
             alert.close(cx);
         }
@@ -93,13 +93,16 @@ impl Drop for Confirm {
     // Closing the panel can remove the owner before the alert answers.
     // Revert belongs to the pending question, including in that case.
     fn drop(&mut self) {
-        if !self.keep.get() {
+        if let Some(keep) = self.keep.get() {
+            if keep && self.monitor.attachment.is_none() {
+                return;
+            }
             let config = match &self.undo {
                 Undo::Mode(previous, _) => OutputConfig { mode: Some(previous.clone()), ..Default::default() },
                 Undo::Hdr => OutputConfig { hdr: Some(false), ..Default::default() },
             };
-            let target = Restore { monitor: self.monitor.clone(), config, saved_modes: std::mem::take(&mut self.saved_modes) };
-            self.server.revert_output(target, self.preview.clone());
+            let target = Decision { monitor: self.monitor.clone(), keep, config, saved_modes: std::mem::take(&mut self.saved_modes) };
+            self.server.answer_preview(target, self.preview.clone());
         }
     }
 }
@@ -109,6 +112,7 @@ impl Drop for Confirm {
 #[derive(Clone, PartialEq)]
 struct Monitor {
     name: String,
+    attachment: Option<[u8; 16]>,
     key: String,
     make: String,
     model: String,
@@ -116,20 +120,24 @@ struct Monitor {
 
 impl Monitor {
     fn of(output: &OutputInfo) -> Self {
-        Self { name: output.name.clone(), key: output.key.clone(), make: output.make.clone(), model: output.model.clone() }
+        Self { name: output.name.clone(), attachment: output.attachment, key: output.key.clone(), make: output.make.clone(), model: output.model.clone() }
     }
 
     fn matches(&self, output: &OutputInfo) -> bool {
         // A late EDID can supply missing details. It cannot replace
         // anything we already knew about the monitor.
         let agrees = |before: &str, now: &str| before.is_empty() || before == "Unknown" || before == now;
-        self.name == output.name && (self.key == output.key || self.key.is_empty() || self.key == self.name) && agrees(&self.make, &output.make) && agrees(&self.model, &output.model)
+        self.name == output.name
+            && self.attachment == output.attachment
+            && (self.key == output.key || self.key.is_empty() || self.key == self.name)
+            && agrees(&self.make, &output.make)
+            && agrees(&self.model, &output.model)
     }
 
     // An older app_server needs the fallback mode in ConfigureOutput.
     // Current servers keep the profile they actually changed.
     fn saved_modes(&self) -> SavedModes {
-        if !self.key.is_empty() && self.key != self.name {
+        if self.attachment.is_some() || (!self.key.is_empty() && self.key != self.name) {
             return SavedModes::default();
         }
         let prefs = crate::prefs();
@@ -139,14 +147,31 @@ impl Monitor {
     }
 }
 
-pub(super) struct Restore {
+pub(super) struct Decision {
     monitor: Monitor,
+    keep: bool,
     config: OutputConfig,
     saved_modes: SavedModes,
 }
 
-impl Restore {
-    pub(super) fn revert(&self, outputs: &[OutputInfo], applied: &OutputConfig, mode_preview: Option<olo_protocol::ModePreview>) -> Option<Request> {
+impl Decision {
+    /// The writer processes the answer after the last preview reply.
+    /// A guarded answer needs no intervening read. The server checks
+    /// the writer, display and question even if Battery Saver capped
+    /// the actual refresh rate.
+    pub(super) fn request(&self, mode_preview: Option<olo_protocol::ModePreview>) -> Option<Request> {
+        let Some(attachment) = self.monitor.attachment else { return Some(Request::Outputs) };
+        let name = self.monitor.name.clone();
+        let id = mode_preview?.id;
+        if self.keep {
+            return Some(Request::KeepOutputPreview { name, attachment, id });
+        }
+        let preview = Some(olo_protocol::ModePreview { id, revert: true });
+        let edit = olo_protocol::OutputEdit::Configure { config: self.config.clone(), preview, refresh_only: false, source: None };
+        Some(edit.request(name, Some(attachment)))
+    }
+
+    pub(super) fn legacy_revert(&self, outputs: &[OutputInfo], applied: &OutputConfig, mode_preview: Option<olo_protocol::ModePreview>) -> Option<Request> {
         let output = outputs.iter().find(|o| self.monitor.matches(o))?;
         // A newer choice made elsewhere owns this display now.
         if applied.mode.is_some() && output.current_mode != applied.mode {
@@ -164,7 +189,8 @@ impl Restore {
             }
         }
         let mode_preview = mode_preview.map(|m| olo_protocol::ModePreview { revert: true, ..m });
-        Some(Request::ConfigureOutput { name: self.monitor.name.clone(), config, mode_preview })
+        let edit = olo_protocol::OutputEdit::Configure { config, preview: mode_preview, refresh_only: false, source: None };
+        Some(edit.request(self.monitor.name.clone(), self.monitor.attachment))
     }
 }
 
@@ -514,7 +540,7 @@ fn map(ui: &mut Ui, all: &[OutputInfo], server: &Server, st: &State) {
     // Where each display was drawn, and the map's scale: what a press
     // and a drag go by (the drawing finds them, its element's listeners
     // read them).
-    let found: Rc<RefCell<(Vec<(String, Bounds<Pixels>)>, f32)>> = Rc::default();
+    let found: Rc<RefCell<(Vec<(String, Bounds<Pixels>, Option<[u8; 16]>)>, f32)>> = Rc::default();
     let draggable = placed.len() > 1;
     let (drawn, of_map) = (found.clone(), placed.clone());
     let paint = move |g: &mut Painter, map: Bounds<Pixels>| {
@@ -550,9 +576,10 @@ fn map(ui: &mut Ui, all: &[OutputInfo], server: &Server, st: &State) {
         for i in order {
             let o = &placed[i];
             let mut r = style::snap(g, rect_of(o));
-            hits.push((o.name.clone(), r));
-            if let Some((n, from, to)) = &drag
+            hits.push((o.name.clone(), r, o.attachment));
+            if let Some((n, from, to, attachment)) = &drag
                 && *n == o.name
+                && *attachment == o.attachment
             {
                 let moved = Bounds { origin: point(r.origin.x + (to.x - from.x), r.origin.y + (to.y - from.y)), size: r.size };
                 r = style::snap(g, moved.intersect(&map.dilate(px(-2.0))));
@@ -581,11 +608,11 @@ fn map(ui: &mut Ui, all: &[OutputInfo], server: &Server, st: &State) {
     };
     let at = found.clone();
     let down = ui.cx.listener(move |v: &mut PanelView, e: &MouseDownEvent, cx| {
-        let Some((name, _)) = at.borrow().0.iter().rev().find(|(_, r)| r.contains(&e.position)).cloned() else { return };
+        let Some((name, _, attachment)) = at.borrow().0.iter().rev().find(|(_, r, _)| r.contains(&e.position)).cloned() else { return };
         if let Some(st) = state_of(v) {
             st.selected = Some(name.clone());
             if draggable {
-                st.drag = Some((name, e.position, e.position));
+                st.drag = Some((name, e.position, e.position, attachment));
             }
             cx.notify();
         }
@@ -603,7 +630,8 @@ fn map(ui: &mut Ui, all: &[OutputInfo], server: &Server, st: &State) {
             return;
         }
         if let Some(st) = state_of(v)
-            && let Some((name, from, to)) = st.drag.take()
+            && let Some((name, from, to, attachment)) = st.drag.take()
+            && placed.iter().any(|o| o.name == name && o.attachment == attachment)
         {
             let d = (f32::from(to.x - from.x), f32::from(to.y - from.y));
             if d != (0.0, 0.0) {
@@ -626,6 +654,7 @@ fn map(ui: &mut Ui, all: &[OutputInfo], server: &Server, st: &State) {
 /// the panel box's take too.
 #[allow(clippy::too_many_arguments)]
 fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Option<&PowerStatus>, server: &Server, st: &mut State, label_w: f32, panel_field: f32) -> (f32, Option<SharedString>) {
+    let attachment = o.attachment;
     // Resolutions, largest first; the refresh rate is a separate choice.
     let mut sizes: Vec<(i32, i32)> = o.modes.iter().map(|m| (m.width, m.height)).collect();
     sizes.sort_by(|a, b| (b.0 * b.1).cmp(&(a.0 * a.1)).then(b.0.cmp(&a.0)));
@@ -675,6 +704,7 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
         move |v: &mut PanelView, choice: Choice, cx: &mut Cx<PanelView>| {
             // The menu keeps the choices it opened with. The watcher
             // can replace the monitor or its timings before the click.
+            let refresh_only = matches!(&choice, Choice::Rate(_));
             let (monitor, shown, current, chosen) = {
                 let prefs = crate::prefs();
                 let Some(output) = prefs.outputs.iter().find(|o| monitor.matches(o)) else { return };
@@ -688,7 +718,7 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
                 (Monitor::of(output), shown_name(output, &prefs.outputs), current.clone(), chosen)
             };
             let preview = ask_to_keep(v, cx, &monitor, &shown, Undo::Mode(current, (chosen.width, chosen.height)), &server);
-            server.preview_output(&monitor.name, OutputConfig { mode: Some(chosen), ..Default::default() }, preview);
+            server.preview_output(&monitor.name, monitor.attachment, OutputConfig { mode: Some(chosen), ..Default::default() }, preview, refresh_only);
         }
     };
     let change = std::rc::Rc::new(change);
@@ -717,8 +747,10 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
     // it comes, within its range.
     if let Some(vrr) = o.vrr {
         let (name, to) = (o.name.clone(), server.clone());
-        let check =
-            CheckBox::new("Variable refresh rate", vrr).wrap().id(format!("vrr-{}", o.name)).on_toggle(move |on, _| to.configure_output(&name, OutputConfig { vrr: Some(*on), ..Default::default() }));
+        let check = CheckBox::new("Variable refresh rate", vrr)
+            .wrap()
+            .id(format!("vrr-{}", o.name))
+            .on_toggle(move |on, _| to.configure_output(&name, attachment, OutputConfig { vrr: Some(*on), ..Default::default() }));
         ui.add(div().pl(px(label_w)).child(check));
     }
 
@@ -727,12 +759,12 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
     if o.mirror_of.is_none() && !o.off {
         let (name, to) = (o.name.clone(), server.clone());
         menu(ui, format!("scale-{}", o.name), scale_texts, si, "Scale:", label_w, Some(field), move |i| {
-            to.configure_output(&name, OutputConfig { scale: Some(SCALES[i]), ..Default::default() });
+            to.configure_output(&name, attachment, OutputConfig { scale: Some(SCALES[i]), ..Default::default() });
         });
         let ri = olo_protocol::ROTATIONS.iter().position(|&r| r == o.rotation).unwrap_or(0);
         let (name, to) = (o.name.clone(), server.clone());
         menu(ui, format!("rotation-{}", o.name), rotation_texts, ri, "Rotation:", label_w, Some(field), move |i| {
-            to.configure_output(&name, OutputConfig { rotation: Some(olo_protocol::ROTATIONS[i]), ..Default::default() });
+            to.configure_output(&name, attachment, OutputConfig { rotation: Some(olo_protocol::ROTATIONS[i]), ..Default::default() });
         });
         // A computer that folds into a tablet (an accelerometer and a
         // tablet switch): its picture turned as it's held, in tablet mode.
@@ -741,7 +773,7 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
             let check = CheckBox::new("Rotate automatically in tablet mode", turns)
                 .wrap()
                 .id(format!("auto-rotate-{}", o.name))
-                .on_toggle(move |on, _| to.configure_output(&name, OutputConfig { auto_rotate: Some(*on), ..Default::default() }));
+                .on_toggle(move |on, _| to.configure_output(&name, attachment, OutputConfig { auto_rotate: Some(*on), ..Default::default() }));
             ui.add(div().pl(px(label_w)).child(check));
         }
     }
@@ -749,7 +781,9 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
     // (on by default; a pen goes on working).
     if let Some(touch) = o.touch {
         let (name, to) = (o.name.clone(), server.clone());
-        let check = CheckBox::new("Touch screen", touch).id(format!("touch-{}", o.name)).on_toggle(move |on, _| to.configure_output(&name, OutputConfig { touch: Some(*on), ..Default::default() }));
+        let check = CheckBox::new("Touch screen", touch)
+            .id(format!("touch-{}", o.name))
+            .on_toggle(move |on, _| to.configure_output(&name, attachment, OutputConfig { touch: Some(*on), ..Default::default() }));
         ui.add(div().pl(px(label_w)).child(check));
     }
     // Extend the desktop, or show another display's picture.
@@ -762,15 +796,16 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
         ui.enabled_if(!mirrored, |ui| {
             menu(ui, format!("use-{}", o.name), uses, now, olo_kit::en!("Use as:"), label_w, Some(field), move |i| {
                 if Some(i) == off_at {
-                    server.configure_output(&name, OutputConfig { enabled: Some(false), mirror: Some(String::new()), ..Default::default() });
+                    server.configure_output(&name, attachment, OutputConfig { enabled: Some(false), mirror: Some(String::new()), ..Default::default() });
                     return;
                 }
-                let mirror = match i.checked_sub(1).and_then(|i| sources.get(i)) {
+                let source = i.checked_sub(1).and_then(|i| sources.get(i));
+                let mirror = match source {
                     None => String::new(),
                     Some(x) if x.key.is_empty() => x.name.clone(),
                     Some(x) => x.key.clone(),
                 };
-                server.configure_output(&name, OutputConfig { mirror: Some(mirror), enabled: Some(true), ..Default::default() });
+                server.mirror_output(&name, attachment, OutputConfig { mirror: Some(mirror), enabled: Some(true), ..Default::default() }, source.and_then(|s| s.attachment));
             });
         });
     }
@@ -811,20 +846,20 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
     // one's backlight, monitors controlled over USB).
     let builtin = power.and_then(|p| p.brightness).filter(|_| display_name(o) == "Built-in Display" || outputs.len() == 1);
     if let Some(level) = o.brightness.or(builtin).filter(|_| !o.off) {
-        if st.brightness.as_ref().is_some_and(|(_, _, at)| at.elapsed() > crate::form::HELD) {
+        if st.brightness.as_ref().is_some_and(|(_, _, at, _)| at.elapsed() > crate::form::HELD) {
             st.brightness = None;
         }
-        let v = st.brightness.as_ref().filter(|(n, ..)| *n == o.name).map_or(level, |(_, l, _)| *l);
+        let v = st.brightness.as_ref().filter(|(n, _, _, id)| *n == o.name && *id == attachment).map_or(level, |(_, l, ..)| *l);
         let (name, slid) = (o.name.clone(), server.clone());
         let on = ui.on_view(move |view, v: &f32, cx| {
             if let Some(st) = state_of(view) {
-                st.brightness = Some((name.clone(), *v, Instant::now()));
+                st.brightness = Some((name.clone(), *v, Instant::now(), attachment));
             }
-            slid.set_output_brightness(&name, *v);
+            slid.set_output_brightness(&name, attachment, *v);
             crate::form::again_once_let_go(cx);
             cx.notify();
         });
-        ui.add(Slider::new(format!("brightness-{}", o.name), v, 0.0..=1.0).step(1.0 / 64.0).label("Brightness").value_text(format!("{:.0}%", v * 100.0)).on_change(on));
+        ui.add(Slider::new(format!("brightness-{}-{attachment:?}", o.name), v, 0.0..=1.0).step(1.0 / 64.0).label("Brightness").value_text(format!("{:.0}%", v * 100.0)).on_change(on));
         // A light sensor: the brightness follows the room's light, and the
         // slider and keys move it above or below what the light gives.
         if let Some(follows) = o.auto_brightness {
@@ -832,7 +867,7 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
             let check = CheckBox::new("Adjust brightness automatically", follows)
                 .wrap()
                 .id(format!("auto-brightness-{}", o.name))
-                .on_toggle(move |on, _| to.configure_output(&name, OutputConfig { auto_brightness: Some(*on), ..Default::default() }));
+                .on_toggle(move |on, _| to.configure_output(&name, attachment, OutputConfig { auto_brightness: Some(*on), ..Default::default() }));
             ui.add(div().pl(px(label_w)).child(check));
         }
     }
@@ -844,6 +879,7 @@ fn display_box(ui: &mut Ui, o: &OutputInfo, outputs: &[OutputInfo], power: Optio
 /// box of their own, or a tab beside Colour's.)
 fn panel_box(ui: &mut Ui, o: &OutputInfo, label_w: f32, server: &Server, field: f32, refresh: Option<&str>) {
     use olo_protocol::panels::{Source, Subpixel, Technology, TextMode};
+    let attachment = o.attachment;
     let Some(panel) = o.panel.clone() else { return };
     (|ui: &mut Ui| {
         // A label in the fields' label column, its value under their text,
@@ -885,21 +921,21 @@ fn panel_box(ui: &mut Ui, o: &OutputInfo, label_w: f32, server: &Server, field: 
         let (name, server2) = (o.name.clone(), server.clone());
         menu(ui, format!("technology-{}", o.name), techs, i, "Technology:", label_w, Some(field), move |i| {
             let technology = Some(if i == 0 { Technology::Unknown } else { TECHS[i - 1] });
-            server2.configure_output(&name, OutputConfig { technology, ..Default::default() });
+            server2.configure_output(&name, attachment, OutputConfig { technology, ..Default::default() });
         });
 
         let i = if panel.subpixel_from == Source::Setting { STRIPES.iter().position(|s| *s == panel.subpixel).map_or(0, |i| i + 1) } else { 0 };
         let (name, server2) = (o.name.clone(), server.clone());
         menu(ui, format!("stripes-{}", o.name), stripes, i, "Stripes:", label_w, Some(field), move |i| {
             let subpixel = Some(if i == 0 { Subpixel::Unknown } else { STRIPES[i - 1] });
-            server2.configure_output(&name, OutputConfig { subpixel, ..Default::default() });
+            server2.configure_output(&name, attachment, OutputConfig { subpixel, ..Default::default() });
         });
 
         let i = if panel.text_from == Source::Setting { MODES.iter().position(|t| *t == current).map_or(0, |i| i + 1) } else { 0 };
         let (name, server2) = (o.name.clone(), server.clone());
         menu(ui, format!("text-{}", o.name), texts, i, "Text:", label_w, Some(field), move |i| {
             let text = Some(if i == 0 { TextMode::Auto } else { MODES[i - 1] });
-            server2.configure_output(&name, OutputConfig { text, ..Default::default() });
+            server2.configure_output(&name, attachment, OutputConfig { text, ..Default::default() });
         });
         // Why, under the fields' text.
         let mut why = olo_kit::words::of_said(&panel.text_why);
@@ -968,6 +1004,7 @@ fn panel_choices(panel: &olo_protocol::panels::Panel) -> [Vec<String>; 3] {
 /// on a wide one, and HDR on one that has it (app_server's `color`). (Its
 /// rows, for the tab beside the panel's.)
 fn color_box(ui: &mut Ui, o: &OutputInfo, shown: &str, label_w: f32, server: &Server, st: &mut State) {
+    let attachment = o.attachment;
     let Some(color) = o.color.clone() else { return };
     let Some(primaries) = color.primaries() else { return };
     (|ui: &mut Ui| {
@@ -1001,7 +1038,7 @@ fn color_box(ui: &mut Ui, o: &OutputInfo, shown: &str, label_w: f32, server: &Se
             let i = usize::from(mode == ColorMode::Vivid);
             menu(ui, format!("colors-{}", o.name), vec!["Accurately".into(), "Vivid".into()], i, "Show sRGB:", label_w, None, move |i| {
                 let color_mode = Some(if i == 1 { ColorMode::Vivid } else { ColorMode::Accurate });
-                to.configure_output(&name, OutputConfig { color_mode, ..Default::default() });
+                to.configure_output(&name, attachment, OutputConfig { color_mode, ..Default::default() });
             });
             let why = match mode {
                 ColorMode::Accurate => "What’s made for sRGB (nearly everything) looks as it was made; wider colors are for what has them.",
@@ -1024,26 +1061,26 @@ fn color_box(ui: &mut Ui, o: &OutputInfo, shown: &str, label_w: f32, server: &Se
                 let config = OutputConfig { hdr: Some(*on), ..Default::default() };
                 if *on {
                     let preview = ask_to_keep(v, cx, &monitor, &shown, Undo::Hdr, &to);
-                    to.preview_output(&monitor.name, config, preview);
+                    to.preview_output(&monitor.name, monitor.attachment, config, preview, false);
                 } else {
-                    to.configure_output(&monitor.name, config);
+                    to.configure_output(&monitor.name, monitor.attachment, config);
                 }
                 cx.notify();
             });
             ui.add(div().pl(px(label_w)).child(CheckBox::new("High dynamic range (HDR)", hdr).id(format!("hdr-{}", o.name)).on_toggle(on)));
             if hdr {
                 let (name, to) = (o.name.clone(), server.clone());
-                let nits = st.sdr_nits.as_ref().filter(|(n, _, at)| *n == o.name && at.elapsed() < crate::form::HELD).map_or(o.sdr_nits, |(_, v, _)| *v);
+                let nits = st.sdr_nits.as_ref().filter(|(n, _, at, id)| *n == o.name && *id == attachment && at.elapsed() < crate::form::HELD).map_or(o.sdr_nits, |(_, v, ..)| *v);
                 let set = ui.on_view(move |view, v: &f32, cx| {
                     if let Some(st) = state_of(view) {
-                        st.sdr_nits = Some((name.clone(), *v, Instant::now()));
+                        st.sdr_nits = Some((name.clone(), *v, Instant::now(), attachment));
                     }
-                    to.configure_output(&name, OutputConfig { sdr_nits: Some(*v), ..Default::default() });
+                    to.configure_output(&name, attachment, OutputConfig { sdr_nits: Some(*v), ..Default::default() });
                     crate::form::again_once_let_go(cx);
                     cx.notify();
                 });
                 ui.add(
-                    Slider::new(format!("sdr-{}", o.name), nits, color::MIN_SDR_NITS..=color::MAX_SDR_NITS)
+                    Slider::new(format!("sdr-{}-{attachment:?}", o.name), nits, color::MIN_SDR_NITS..=color::MAX_SDR_NITS)
                         .step(1.0)
                         .label("Everything else’s brightness")
                         .value_text(format!("{nits:.0} cd/m²"))
@@ -1078,9 +1115,9 @@ fn rearrange(outputs: &[OutputInfo], name: &str, delta: (f32, f32), k: f32, serv
         return;
     }
     for x in outputs.iter().filter(|x| x.name != name) {
-        server.configure_output(&x.name, OutputConfig { position: Some(x.position), ..Default::default() });
+        server.configure_output(&x.name, x.attachment, OutputConfig { position: Some(x.position), ..Default::default() });
     }
-    server.configure_output(name, OutputConfig { position: Some(at), ..Default::default() });
+    server.configure_output(name, o.attachment, OutputConfig { position: Some(at), ..Default::default() });
 }
 
 /// Asks in an alert whether to keep a change just made to `monitor` (shown
@@ -1113,19 +1150,19 @@ fn ask_to_keep(v: &mut PanelView, cx: &mut Cx<PanelView>, monitor: &Monitor, sho
         return c.preview.clone();
     }
     if let Some(c) = st.confirm.take() {
-        c.dismiss(cx);
+        c.dismiss(cx, true);
     }
     let until = Rc::new(Cell::new(until));
     let saved_modes = if matches!(undo, Undo::Mode(..)) { monitor.saved_modes() } else { SavedModes::default() };
     let question = question(&undo);
     let says = Rc::new(|left: u64| if left == 1 { olo_kit::words::tr("Reverting in 1 second.").to_owned() } else { olo_kit::tr!("Reverting in {} seconds.", left) });
     let view = cx.view_ref();
-    let keep = Rc::new(Cell::new(false));
+    let keep = Rc::new(Cell::new(Some(false)));
     let answered = {
         let (until, keep) = (until.clone(), keep.clone());
         move |choice: &Option<usize>, cx: &mut WindowCx| {
             // Keep is the second button. All other answers revert.
-            keep.set(*choice == Some(1));
+            keep.set(Some(*choice == Some(1)));
             let until = until.clone();
             view.update(cx, move |v, cx| {
                 if let Some(st) = state_of(v)
@@ -1156,7 +1193,7 @@ pub fn refused(v: &mut PanelView, cx: &mut Cx<PanelView>, preview: &Preview) {
         if c.changes == 0
             && let Some(c) = st.confirm.take()
         {
-            c.dismiss(cx);
+            c.dismiss(cx, false);
         }
     }
 }
@@ -1169,7 +1206,7 @@ fn forget_gone(ui: &mut Ui, outputs: &[OutputInfo], st: &mut State) {
             c.monitor = Monitor::of(o);
         }
     } else if let Some(c) = st.confirm.take() {
-        c.dismiss(ui.cx);
+        c.dismiss(ui.cx, false);
     }
 }
 
@@ -1300,12 +1337,20 @@ mod tests {
             let (socket, _) = listener.accept().unwrap();
             let mut changes = Vec::new();
             let mut preview = None;
+            let mut kept = false;
             for line in BufReader::new(&socket).lines() {
-                let reply = match serde_json::from_str(&line.unwrap()).unwrap() {
+                let request = serde_json::from_str(&line.unwrap()).unwrap();
+                let attachment = match &request {
+                    Request::EditOutput { attachment, .. } => Some(*attachment),
+                    _ => None,
+                };
+                let reply = match request {
                     Request::Outputs => Reply::Outputs { outputs: vec![connected.lock().unwrap().clone()] },
-                    Request::ConfigureOutput { name, config, mode_preview } => {
+                    Request::ConfigureOutput { name, config, mode_preview }
+                    | Request::EditOutput { name, edit: olo_protocol::OutputEdit::Configure { config, preview: mode_preview, refresh_only: false, .. }, .. } => {
                         let display = connected.lock().unwrap();
                         assert_eq!(name, display.name);
+                        assert_eq!(attachment, display.attachment);
                         let mode = config.mode.unwrap();
                         let valid = display.modes.contains(&mode);
                         let question = mode_preview.expect("a resolution preview");
@@ -1324,8 +1369,16 @@ mod tests {
                             Reply::Error { message: "mode withdrawn".into() }
                         }
                     }
+                    Request::KeepOutputPreview { name, attachment, id } => {
+                        let display = connected.lock().unwrap();
+                        assert_eq!(name, display.name);
+                        assert_eq!(Some(attachment), display.attachment);
+                        assert_eq!(preview.take(), Some(id));
+                        kept = true;
+                        Reply::Ok
+                    }
                     Request::IdentifyOutputs => {
-                        sent.send(std::mem::take(&mut changes)).unwrap();
+                        sent.send((std::mem::take(&mut changes), std::mem::take(&mut kept))).unwrap();
                         Reply::Ok
                     }
                     _ => panic!("unexpected display request"),
@@ -1342,6 +1395,7 @@ mod tests {
             "replacement",
             "size gone",
             "keep",
+            "keyboard keep",
             "closed",
             "identified",
             "gone",
@@ -1349,6 +1403,7 @@ mod tests {
             "refused late",
             "menu timing",
             "menu replacement",
+            "menu replug",
             "menu resize",
             "identified saved",
             "identified timeout",
@@ -1361,6 +1416,9 @@ mod tests {
             prefs.server = writer.clone();
             prefs.outputs.truncate(1);
             let display = &mut prefs.outputs[0];
+            if matches!(case, "menu replug" | "exact" | "keyboard keep") {
+                display.attachment = Some([1; 16]);
+            }
             display.current_mode = Some(previous.clone());
             display.modes = vec![previous.clone(), native.clone()];
             if case == "menu timing" {
@@ -1387,6 +1445,8 @@ mod tests {
             }
             if case == "later choice" {
                 now.current_mode = Some(nearby.clone());
+            } else if case == "keyboard keep" {
+                now.current_mode = Some(Mode { refresh: 60_000, ..native.clone() });
             }
             if case.starts_with("identified") || case == "later choice" {
                 display.key = display.name.clone();
@@ -1418,6 +1478,7 @@ mod tests {
             match case {
                 "menu timing" => crate::prefs().outputs[0].modes[1] = native.clone(),
                 "menu replacement" => crate::prefs().outputs[0].key.push('2'),
+                "menu replug" => crate::prefs().outputs[0].attachment = Some([2; 16]),
                 "menu resize" => crate::prefs().outputs[0].current_mode = Some(native.clone()),
                 _ => {}
             }
@@ -1425,9 +1486,10 @@ mod tests {
                 lint::drawn(&window, |cx| cx.refresh());
             }
             assert!(lint::drawn(&window, move |cx| menu::choose_shown(cx, item)));
-            if matches!(case, "menu replacement" | "menu resize") {
+            if matches!(case, "menu replacement" | "menu replug" | "menu resize") {
                 writer.identify_outputs();
-                let actual = writes.recv_timeout(lint::HANG_GUARD).unwrap();
+                let (actual, kept) = writes.recv_timeout(lint::HANG_GUARD).unwrap();
+                assert!(!kept);
                 assert!(actual.is_empty(), "{case} sent a stale choice: {actual:?}");
                 window.close();
                 continue;
@@ -1467,6 +1529,8 @@ mod tests {
                     });
                     // A late answer from the dismissed alert must not write again.
                     question.messenger().send(AlertMessage::Choose(0));
+                } else if case == "keyboard keep" {
+                    lint::drawn(&question, |cx| cx.headless_key("enter")).recv_timeout(lint::HANG_GUARD).unwrap();
                 } else if !expire && case != "gone" {
                     question.messenger().send(AlertMessage::Choose(usize::from(case == "keep")));
                 }
@@ -1476,18 +1540,80 @@ mod tests {
             writer.identify_outputs();
             let mut expected = vec![native.clone()];
             match case {
-                "replacement" | "keep" | "gone" | "refused" | "refused late" | "later choice" => {}
+                "replacement" | "keep" | "keyboard keep" | "gone" | "refused" | "refused late" | "later choice" => {}
                 "identified saved" | "identified timeout" => expected.push(prior.clone()),
                 "late" | "timeout" | "closed" | "identified" | "menu timing" | "unidentified saved" | "unidentified" => expected.push(nearby.clone()),
                 _ => expected.push(previous.clone()),
             }
-            let actual = writes.recv_timeout(lint::HANG_GUARD).unwrap();
+            let (actual, kept) = writes.recv_timeout(lint::HANG_GUARD).unwrap();
+            assert_eq!(kept, case == "keyboard keep", "{case}");
             if actual != expected {
                 failures.push((case, actual, expected));
             }
             window.close();
         }
         assert!(failures.is_empty(), "wrong mode writes: {failures:?}");
+    }
+
+    #[test]
+    fn a_held_brightness_slider_cannot_move_the_next_monitors_level() {
+        use olo_kit::{WindowOptions, lint};
+        use olo_protocol::OutputEdit;
+        use std::io::{BufRead, BufReader, Write};
+
+        let Some((writer, listener)) = Server::panel_writer() else { return };
+        let _lint = lint::Lint::new();
+        let (sent, writes) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            let mut levels = Vec::new();
+            for line in BufReader::new(&socket).lines() {
+                match serde_json::from_str(&line.unwrap()).unwrap() {
+                    Request::EditOutput { attachment, edit: OutputEdit::Brightness { level }, .. } => levels.push((attachment, level)),
+                    Request::IdentifyOutputs => sent.send(std::mem::take(&mut levels)).unwrap(),
+                    other => panic!("unexpected display request: {other:?}"),
+                }
+                writeln!(&socket, "{}", serde_json::to_string(&Reply::Ok).unwrap()).unwrap();
+            }
+        });
+        let mut prefs = crate::lint::fresh_prefs();
+        prefs.server = writer.clone();
+        prefs.outputs.remove(0);
+        prefs.outputs[0].attachment = Some([1; 16]);
+        crate::set_for_tests(prefs);
+        let panel = panel::Panel::Display;
+        let (w, h) = panel.design();
+        let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, olo_protocol::Settings::default(), cx));
+        let slider = || {
+            lint::drawn(&window, |cx| {
+                cx.agent_nodes().into_iter().find(|n| n.role == "Slider" && n.name.as_ref().is_some_and(|name| name.as_str() == olo_kit::words::tr("Brightness"))).unwrap().bounds
+            })
+        };
+        let sent = || {
+            lint::drawn(&window, |_| ());
+            writer.identify_outputs();
+            writes.recv_timeout(lint::HANG_GUARD).unwrap()
+        };
+        let b = slider();
+        let left = point(b.left() + px(12.0), b.center().y);
+        let right = point(b.right() - px(12.0), b.center().y);
+        lint::drawn(&window, move |cx| cx.headless_button(left, MouseButton::Left, true)).recv_timeout(lint::HANG_GUARD).unwrap();
+        let first = sent();
+        assert!(matches!(first.as_slice(), [(id, level)] if id == &[1; 16] && *level < 0.5));
+        // Redrawing the same monitor should continue the drag.
+        lint::drawn(&window, |cx| cx.refresh());
+        lint::drawn(&window, move |cx| cx.headless_move(right, Some(MouseButton::Left), Default::default())).recv_timeout(lint::HANG_GUARD).unwrap();
+        let second = sent();
+        assert!(matches!(second.as_slice(), [(id, level)] if id == &[1; 16] && *level > 0.5));
+
+        // A new connection can have the same connector name and serial.
+        crate::prefs().outputs[0].attachment = Some([2; 16]);
+        lint::drawn(&window, |cx| cx.refresh());
+        assert_eq!(slider(), b);
+        lint::drawn(&window, move |cx| cx.headless_move(left, Some(MouseButton::Left), Default::default())).recv_timeout(lint::HANG_GUARD).unwrap();
+        lint::drawn(&window, move |cx| cx.headless_button(left, MouseButton::Left, false)).recv_timeout(lint::HANG_GUARD).unwrap();
+        assert!(sent().is_empty(), "the previous drag set the replacement monitor's brightness");
+        window.close();
     }
 
     #[test]

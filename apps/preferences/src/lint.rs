@@ -24,6 +24,7 @@ fn outputs() -> Vec<OutputInfo> {
     let mode = |width, height, refresh| Mode { width, height, refresh };
     let display = |name: &str, make: &str, model: &str, size, modes: Vec<Mode>, scale, position, main, number| OutputInfo {
         name: name.into(),
+        attachment: None,
         key: format!("{make} {model}"),
         make: make.into(),
         model: model.into(),

@@ -1970,6 +1970,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         // the session stays out of the layout, dark.)
         self.remote_hide_others();
         self.saver_outputs_changed();
+        self.remove_withdrawn_trials();
         if self.space.outputs().next().is_none() {
             self.felt.no_display();
         }

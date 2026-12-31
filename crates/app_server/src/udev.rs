@@ -5883,6 +5883,231 @@ mod tests {
     }
 
     #[test]
+    fn a_queued_display_preview_stays_on_its_connection_and_a_rate_keeps_its_resolution() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_protocol::{ModePreview, OutputConfig, OutputEdit, Reply, Request};
+
+        isolated("udev::tests::a_queued_display_preview_stays_on_its_connection_and_a_rate_keeps_its_resolution", || {
+            let mut rig = Rig::start();
+            rig.state.backend_data.allow_resolution_change = true;
+            let (panel, _peer) = crate::ipc::Conn::test_pair();
+            let connection = |rig: &mut Rig, name: &str| {
+                let Some(Reply::Outputs { outputs }) = rig.state.handle_ipc(Request::Outputs, &panel) else { unreachable!() };
+                outputs.iter().find(|o| o.name == name).unwrap().attachment
+            };
+            let request =
+                |config, target, refresh_only| OutputEdit::Configure { config, preview: Some(ModePreview { id: [3; 16], revert: false }), refresh_only, source: None }.request("DP-1".into(), target);
+            let refused = |rig: &mut Rig, output: &smithay::output::Output, stale| {
+                let before = output.current_mode();
+                let saved = rig.state.settings.display.clone();
+                assert_eq!(rig.state.handle_ipc(stale, &panel), Some(Reply::Error { message: olo_protocol::settings_edit::CHANGED.into() }));
+                assert_eq!(output.current_mode(), before);
+                assert_eq!(rig.state.settings.display, saved);
+            };
+
+            let first = rig.attach_as("DP-1", 3840, 2560, ("Studio", "Panel", "17"));
+            let faster = super::WlMode { size: (3840, 2560).into(), refresh: 120_000 };
+            let smaller = super::WlMode { size: (1920, 1200).into(), refresh: 60_000 };
+            first.add_mode(faster);
+            first.add_mode(smaller);
+            let original = connection(&mut rig, "DP-1");
+            let rate = request(configured_mode(faster), original, true);
+            rig.state.configure_output("DP-1", configured_mode(smaller)).unwrap();
+            refused(&mut rig, &first, rate);
+            // The same mode is still a valid explicit resolution choice.
+            assert_eq!(rig.state.handle_ipc(request(configured_mode(faster), original, false), &panel), Some(Reply::Ok));
+            assert_eq!(first.current_mode(), Some(faster));
+
+            // Reconnecting a panel can reuse its Output and serial number.
+            let mirror = OutputEdit::Configure { config: OutputConfig { mirror: Some("Studio Panel 17".into()), ..Default::default() }, preview: None, refresh_only: false, source: original }
+                .request("DSI-1".into(), connection(&mut rig, "DSI-1"));
+            rig.state.plug_display("DP-1", false).unwrap();
+            rig.state.plug_display("DP-1", true).unwrap();
+            refused(&mut rig, &first, request(configured_mode(smaller), original, false));
+            refused(&mut rig, &first, request(OutputConfig { hdr: Some(true), ..Default::default() }, original, false));
+            refused(&mut rig, &first, OutputEdit::Brightness { level: 0.4 }.request(first.name(), original));
+            refused(&mut rig, &first, mirror);
+
+            let delayed = request(configured_mode(faster), connection(&mut rig, "DP-1"), false);
+            rig.detach("DP-1");
+            let next = rig.attach_as("DP-1", 3840, 2560, ("Unknown", "Unknown", "Unknown"));
+            next.add_mode(faster);
+            refused(&mut rig, &next, delayed);
+            // Identifying an attached monitor does not replace it.
+            let rate = request(configured_mode(faster), connection(&mut rig, "DP-1"), true);
+            rig.state.display_identified(&next, "Studio".into(), "Panel".into(), "42".into());
+            assert_eq!(rig.state.handle_ipc(rate, &panel), Some(Reply::Ok));
+            assert_eq!(next.current_mode(), Some(faster));
+        });
+    }
+
+    #[test]
+    fn closing_the_lid_reverts_only_the_hidden_display_preview() {
+        use crate::test_panels::{Rig, isolated, settled};
+        use olo_protocol::{ModePreview, OutputEdit, Reply};
+
+        isolated("udev::tests::closing_the_lid_reverts_only_the_hidden_display_preview", || {
+            let mut rig = Rig::start();
+            let (prefs, _peer) = crate::ipc::Conn::test_pair();
+            let panel = rig.panels[0].clone();
+            let monitor = rig.attach("DP-1");
+            let original = panel.current_mode().unwrap();
+            let fast = super::WlMode { refresh: 120_000, ..original };
+            for (i, output) in [&panel, &monitor].into_iter().enumerate() {
+                output.add_mode(fast);
+                let attachment = rig.state.output_infos().into_iter().find(|o| o.name == output.name()).unwrap().attachment;
+                let preview = Some(ModePreview { id: [i as u8 + 1; 16], revert: false });
+                let edit = OutputEdit::Configure { config: configured_mode(fast), preview, refresh_only: true, source: None };
+                assert_eq!(rig.state.handle_ipc(edit.request(output.name(), attachment), &prefs), Some(Reply::Ok));
+                assert_eq!(output.current_mode(), Some(fast));
+            }
+            rig.state.lid_changed(true);
+            assert!(rig.state.output_infos().iter().all(|o| o.name != panel.name()));
+            rig.state.lid_changed(false);
+            assert_eq!(panel.current_mode(), Some(original));
+            assert_eq!(monitor.current_mode(), Some(fast));
+            rig.state.ipc_closed(&prefs);
+            assert_eq!(monitor.current_mode(), Some(original));
+            settled();
+            let display = crate::desktop::load_settings().display;
+            for output in [&panel, &monitor] {
+                let saved = display.config(&crate::desktop::display_key(output), &output.name()).and_then(|c| c.mode);
+                assert_ne!(saved, configured_mode(fast).mode);
+            }
+        });
+    }
+
+    #[test]
+    fn only_a_kept_display_preview_survives_a_reload() {
+        use crate::test_panels::{Rig, isolated, settled};
+        use olo_protocol::{ModePreview, OutputConfig, OutputEdit, Reply, Request};
+
+        isolated("udev::tests::only_a_kept_display_preview_survives_a_reload", || {
+            let mut rig = Rig::start();
+            rig.state.backend_data.allow_resolution_change = true;
+            let display = rig.attach_sized("DP-1", 1920, 1080);
+            crate::color::init(&display, Default::default(), true);
+            let original = display.current_mode().unwrap();
+            let small = super::WlMode { size: (1280, 800).into(), refresh: 60_000 };
+            let faster = super::WlMode { refresh: 120_000, ..small };
+            display.add_mode(small);
+            display.add_mode(faster);
+            let (prefs, _peer) = crate::ipc::Conn::test_pair();
+            let (other, _peer2) = crate::ipc::Conn::test_pair();
+            let attachment = rig.state.output_infos().into_iter().find(|o| o.name == "DP-1").unwrap().attachment.unwrap();
+            let request =
+                |config, n, revert| OutputEdit::Configure { config, preview: Some(ModePreview { id: [n; 16], revert }), refresh_only: false, source: None }.request(display.name(), Some(attachment));
+            let keep = |n| Request::KeepOutputPreview { name: display.name(), attachment, id: [n; 16] };
+            let key = crate::desktop::display_key(&display);
+            let disk = || {
+                settled();
+                crate::desktop::load_settings().display.config(&key, "DP-1").unwrap()
+            };
+            rig.state.configure_output("DP-1", configured_mode(original)).unwrap();
+            for mode in [small, faster] {
+                assert_eq!(rig.state.handle_ipc(request(configured_mode(mode), 1, false), &prefs), Some(Reply::Ok));
+                assert_eq!(display.current_mode(), Some(mode));
+                assert_eq!(disk().mode, configured_mode(original).mode);
+            }
+            // A full save from another page and a clean server handoff
+            // both keep the confirmed resolution.
+            let mut settings = rig.state.settings.clone();
+            settings.workspace_count += 1;
+            let count = settings.workspace_count;
+            rig.state.set_settings(settings);
+            rig.state.save_handover();
+            assert_eq!(disk().mode, configured_mode(original).mode);
+            assert_eq!(crate::desktop::load_settings().workspace_count, count);
+            assert_eq!(rig.state.handle_ipc(keep(1), &other), Some(Reply::Ok));
+            assert_eq!(rig.state.handle_ipc(keep(2), &prefs), Some(Reply::Ok));
+            assert_eq!(disk().mode, configured_mode(original).mode);
+            assert_eq!(rig.state.handle_ipc(keep(1), &prefs), Some(Reply::Ok));
+            assert_eq!(disk().mode, configured_mode(faster).mode);
+            assert_eq!(rig.state.handle_ipc(request(configured_mode(original), 1, true), &prefs), Some(Reply::Ok));
+            assert_eq!(display.current_mode(), Some(faster));
+
+            // Preferences re-execs without closing the question. A later
+            // direct mode choice must outlive that connection too.
+            assert_eq!(rig.state.handle_ipc(request(configured_mode(small), 2, false), &prefs), Some(Reply::Ok));
+            rig.state.configure_output("DP-1", configured_mode(small)).unwrap();
+            let hdr = OutputConfig { hdr: Some(true), ..Default::default() };
+            assert_eq!(rig.state.handle_ipc(request(hdr, 3, false), &prefs), Some(Reply::Ok));
+            assert!(crate::color::applied(&display).hdr);
+            rig.state.configure_output("DP-1", OutputConfig { sdr_nits: Some(300.0), ..Default::default() }).unwrap();
+            assert_ne!(disk().hdr, Some(true));
+            rig.state.ipc_closed(&prefs);
+            assert!(!crate::color::applied(&display).hdr);
+            assert_eq!(disk().sdr_nits, Some(300.0));
+            assert_eq!(display.current_mode(), Some(small));
+            assert_eq!(disk().mode, configured_mode(small).mode);
+
+            // An older writer still saves immediately. Its Revert must
+            // go back to the confirmed choice, never another trial.
+            let legacy = |revert| Request::ConfigureOutput { name: display.name(), config: configured_mode(original), mode_preview: Some(ModePreview { id: [4; 16], revert }) };
+            let (another, _peer3) = crate::ipc::Conn::test_pair();
+            assert_eq!(rig.state.handle_ipc(request(configured_mode(faster), 6, false), &another), Some(Reply::Ok));
+            assert_eq!(rig.state.handle_ipc(legacy(false), &other), Some(Reply::Ok));
+            assert_eq!(disk().mode, configured_mode(original).mode);
+            rig.state.ipc_closed(&another);
+            assert_eq!(display.current_mode(), Some(original));
+            assert_eq!(rig.state.handle_ipc(legacy(true), &other), Some(Reply::Ok));
+            assert_eq!(disk().mode, configured_mode(small).mode);
+
+            // A server can exit without any writer closing first.
+            assert_eq!(rig.state.handle_ipc(legacy(false), &other), Some(Reply::Ok));
+            assert_eq!(rig.state.handle_ipc(request(configured_mode(faster), 5, false), &other), Some(Reply::Ok));
+            assert_eq!(display.current_mode(), Some(faster));
+            drop(rig);
+            let next = Rig::start();
+            assert_eq!(next.state.settings.display.config(&key, "DP-1").unwrap().mode, configured_mode(original).mode);
+        });
+    }
+
+    #[test]
+    fn reverting_hdr_leaves_a_newer_choice_or_a_reconnected_display_alone() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_protocol::{ModePreview, OutputConfig, OutputEdit, Reply};
+
+        isolated("udev::tests::reverting_hdr_leaves_a_newer_choice_or_a_reconnected_display_alone", || {
+            let mut rig = Rig::start();
+            let display = rig.attach_as("DP-1", 1920, 1080, ("Unknown", "Unknown", "Unknown"));
+            crate::color::init(&display, Default::default(), true);
+            let (panel, _peer) = crate::ipc::Conn::test_pair();
+            let original = rig.state.output_infos().into_iter().find(|o| o.name == "DP-1").unwrap().attachment;
+            let hdr = |on| OutputConfig { hdr: Some(on), ..Default::default() };
+            let question =
+                |revert: bool| OutputEdit::Configure { config: hdr(!revert), preview: Some(ModePreview { id: [7; 16], revert }), refresh_only: false, source: None }.request(display.name(), original);
+            let on = || crate::color::applied(&display).hdr;
+            assert_eq!(rig.state.handle_ipc(question(false), &panel), Some(Reply::Ok));
+            assert!(on());
+            rig.state.display_identified(&display, "Studio".into(), "Panel".into(), "17".into());
+            rig.state.configure_output("DP-1", OutputConfig { sdr_nits: Some(300.0), ..Default::default() }).unwrap();
+            crate::test_panels::settled();
+            assert_ne!(crate::desktop::load_settings().display.config("Studio Panel 17", "DP-1").unwrap().hdr, Some(true));
+            assert_eq!(rig.state.handle_ipc(question(true), &panel), Some(Reply::Ok));
+            assert!(!on());
+            assert_eq!(crate::color::applied(&display).sdr_nits, 300.0);
+
+            assert_eq!(rig.state.handle_ipc(question(false), &panel), Some(Reply::Ok));
+            rig.state.configure_output("DP-1", hdr(true)).unwrap();
+            assert_eq!(rig.state.handle_ipc(question(true), &panel), Some(Reply::Ok));
+            // The confirmation can also arrive after the explicit choice.
+            assert!(matches!(rig.state.handle_ipc(question(false), &panel), Some(Reply::Error { .. })));
+            assert_eq!(rig.state.handle_ipc(question(true), &panel), Some(Reply::Ok));
+            assert!(on());
+
+            rig.state.configure_output("DP-1", hdr(false)).unwrap();
+            assert_eq!(rig.state.handle_ipc(question(false), &panel), Some(Reply::Ok));
+            let revert = question(true);
+            rig.state.plug_display("DP-1", false).unwrap();
+            rig.state.plug_display("DP-1", true).unwrap();
+            rig.state.configure_output("DP-1", hdr(true)).unwrap();
+            assert_eq!(rig.state.handle_ipc(revert, &panel), Some(Reply::Ok));
+            assert!(on());
+        });
+    }
+
+    #[test]
     fn reverting_a_preview_respects_the_choice_made_after_the_output_reply() {
         use crate::test_panels::{Rig, isolated};
         use olo_protocol::{ModePreview, Reply, Request};

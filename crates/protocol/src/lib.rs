@@ -421,6 +421,20 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode_preview: Option<ModePreview>,
     },
+    /// Display sends this only when the server supplied the attachment
+    /// in `OutputInfo`. A queued edit must still belong to this connection.
+    EditOutput {
+        name: String,
+        attachment: [u8; 16],
+        edit: OutputEdit,
+    },
+    /// Accept the last successful preview on this attachment and connection.
+    /// Programs using ConfigureOutput keep their original save behavior.
+    KeepOutputPreview {
+        name: String,
+        attachment: [u8; 16],
+        id: [u8; 16],
+    },
     /// The pointing devices plugged in: touchpads (with the kind of pad and
     /// the profile that suits it) and mice.
     InputDevices,
@@ -2336,6 +2350,39 @@ pub enum ImageFormat {
     Rgba,
 }
 
+/// A single change to one attached display. These checks belong to the
+/// request and never enter the saved display settings.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum OutputEdit {
+    Configure {
+        config: OutputConfig,
+        preview: Option<ModePreview>,
+        /// A refresh rate choice applies only at the resolution shown.
+        refresh_only: bool,
+        /// When mirroring, check that the source is still connected too.
+        source: Option<[u8; 16]>,
+    },
+    Brightness {
+        level: f32,
+    },
+}
+
+impl OutputEdit {
+    /// A server that omitted the attachment understands the original
+    /// requests. It can check a mode preview, but has no HDR preview ID.
+    pub fn request(self, name: String, attachment: Option<[u8; 16]>) -> Request {
+        match (attachment, self) {
+            (Some(attachment), edit) => Request::EditOutput { name, attachment, edit },
+            (None, Self::Configure { config, preview, .. }) => {
+                let mode_preview = preview.filter(|_| config.mode.is_some());
+                Request::ConfigureOutput { name, config, mode_preview }
+            }
+            (None, Self::Brightness { level }) => Request::SetOutputBrightness { name, level },
+        }
+    }
+}
+
 /// One Display confirmation. A second change under the same question
 /// keeps the original mode. Only its last accepted preview can revert.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -2356,6 +2403,10 @@ pub struct Mode {
 pub struct OutputInfo {
     /// The connector ("eDP-1", "DP-2").
     pub name: String,
+    /// This connection to the display, even if its connector and serial
+    /// number are reused. Older servers omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<[u8; 16]>,
     /// Where its settings are kept (see [`display_key`]).
     #[serde(default)]
     pub key: String,
@@ -6179,11 +6230,18 @@ mod tests {
             ConfigureOutput { name: String, config: OutputConfig },
         }
         let old = r#"{"type":"configure_output","name":"DP-1","config":{"mode":{"width":1920,"height":1200,"refresh":60000}}}"#;
-        let mut request: Request = serde_json::from_str(old).unwrap();
+        let request: Request = serde_json::from_str(old).unwrap();
         assert!(matches!(&request, Request::ConfigureOutput { mode_preview: None, .. }));
         assert!(serde_json::to_value(&request).unwrap().get("mode_preview").is_none());
-        let Request::ConfigureOutput { mode_preview, .. } = &mut request else { unreachable!() };
-        *mode_preview = Some(ModePreview { id: [23; 16], revert: true });
+        let Request::ConfigureOutput { name, config, .. } = request else { unreachable!() };
+        let edit = OutputEdit::Configure { config, preview: Some(ModePreview { id: [23; 16], revert: true }), refresh_only: false, source: None };
+        let guarded = edit.clone().request(name.clone(), Some([17; 16]));
+        assert_eq!(serde_json::from_slice::<Request>(&serde_json::to_vec(&guarded).unwrap()).unwrap(), guarded);
+        assert!(matches!(guarded, Request::EditOutput { .. }));
+        let older: OutputInfo = serde_json::from_str(r#"{"name":"DP-1","make":"Test","model":"Panel","physical_size_mm":[300,200],"modes":[],"scale":1.0,"position":[0,0]}"#).unwrap();
+        let brightness = OutputEdit::Brightness { level: 0.5 }.request(older.name.clone(), older.attachment);
+        assert_eq!(serde_json::to_value(brightness).unwrap(), serde_json::json!({"type":"set_output_brightness","name":"DP-1","level":0.5}));
+        let request = edit.request(name, older.attachment);
         let bytes = serde_json::to_vec(&request).unwrap();
         assert_eq!(serde_json::from_slice::<Request>(&bytes).unwrap(), request);
         let OlderRequest::ConfigureOutput { name, config } = serde_json::from_slice(&bytes).unwrap();
@@ -6484,6 +6542,7 @@ mod tests {
     #[test]
     fn displays_numbered_left_to_right() {
         let out = |name: &str, x: i32, mirror: Option<&str>| OutputInfo {
+            attachment: None,
             name: name.into(),
             key: name.into(),
             make: String::new(),
