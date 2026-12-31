@@ -504,8 +504,8 @@ Allow Once
 Allow Realtime
 Allow Sleep
 Allow Sleep (awake until {})
+Allow This Session
 Allow This Terminal
-Allow This Terminal lets it add and change items without asking until Passwords locks.
 Allow it on the phone
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
 Allow rule
@@ -10092,6 +10092,7 @@ sudo said no
 {} least, {} now
 {} left
 {} left Token Manager.
+{} lets commands add, edit, move and restore items without asking again.
 {} likely from {}
 {} link clipping.txt
 {} made the project “{}”, in {}
@@ -18301,3 +18302,26 @@ No SSH key available
 Start or unlock your SSH agent and check that it has a key for {}.
 {} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
 Lets apps ask Olo Passwords for logins and SSH keys.
+Allow “{}” ({}) to forward your SSH agent to {}?
+All programs in that remote account can list your public keys and their names and request signatures. Your private keys stay here.
+Allow Once lasts for this connection. Always Allow covers future connections from this app to this account. You can revoke access in Review Access.
+SSH agent for {}
+Open Olo Passwords and choose it for SSH and Git in Preferences ▸ Security ▸ Password Manager.
+This opens SSH Agent Forwarding in this app’s Rex profile. Forwarding requires separate approval in Passwords for this app and the remote account.
+SSH Agent Forwarding…
+SSH Agent Forwarding
+Verified SSH account
+Choose a saved SSH host.
+Connect to this host to verify the SSH account.
+Rex is verifying the SSH account…
+Turn on “{}” in Host Permissions.
+SSH agent forwarding is unavailable in this window.
+Forwarding is off. Ask Passwords to allow this app to use your SSH agent on this account.
+Waiting for your choice in Passwords…
+Allowed for this connection only.
+Allowed for this account, including when this app reconnects.
+The SSH agent is available on this host.
+The SSH agent is not available on this host right now.
+Stopping SSH agent forwarding…
+Request Access…
+Olo will stop forwarding the SSH agent to this account. The terminal will stay open.

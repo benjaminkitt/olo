@@ -17,6 +17,7 @@ mod activity_screens;
 mod activity_watch;
 mod agent;
 mod alternate;
+pub mod app_ssh;
 mod asks;
 mod attach;
 mod attention;

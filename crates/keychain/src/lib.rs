@@ -27,6 +27,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
+pub mod app_ssh;
 pub mod rex;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -34,6 +35,10 @@ pub mod rex;
 pub enum Request {
     Vault {
         query: rex::Query,
+    },
+    #[serde(deserialize_with = "app_ssh::request")]
+    AppSsh {
+        query: app_ssh::Query,
     },
     /// The saved logins for the page at `url`.
     Logins { url: String },
@@ -437,8 +442,9 @@ impl Request {
     /// How long a reply can take.
     pub fn timeout(&self) -> Duration {
         match self {
-            Request::Vault { query: rex::Query::Link { .. } } => Duration::from_secs(300),
+            Request::Vault { query: rex::Query::Link { .. } } | Request::AppSsh { query: app_ssh::Query::Authorize { .. } } => Duration::from_secs(300),
             Request::Vault { .. }
+            | Request::AppSsh { .. }
             | Request::Logins { .. }
             | Request::Code { .. }
             | Request::Cards { .. }
@@ -472,8 +478,13 @@ impl Request {
 
 impl Drop for Request {
     fn drop(&mut self) {
-        if let Request::Check { password, .. } | Request::Save { password, .. } | Request::KeepSecret { secret: password, .. } = self {
-            password.zeroize();
+        match self {
+            Request::Check { password, .. } | Request::Save { password, .. } | Request::KeepSecret { secret: password, .. } => password.zeroize(),
+            Request::AppSsh { query: app_ssh::Query::Sign { key, data, .. } } => {
+                key.zeroize();
+                data.zeroize();
+            }
+            _ => {}
         }
     }
 }
@@ -531,6 +542,10 @@ pub struct Passkey {
 pub enum Response {
     Vault {
         reply: rex::Reply,
+    },
+    #[serde(deserialize_with = "app_ssh::response")]
+    AppSsh {
+        reply: app_ssh::Reply,
     },
     Logins {
         logins: Vec<Login>,
@@ -729,29 +744,42 @@ pub fn unlock_generation() -> u64 {
 
 /// Ask Passwords; blocks (call it from a worker thread).
 pub fn call(request: &Request) -> Result<Response, CallError> {
-    finish(connect(request)?)
+    let stream = connect(request)?;
+    write_request(&stream, request)?;
+    finish(stream)
 }
 
-/// Connect and send `request`.
+/// Check the peer before writing anything from the request.
 fn connect(request: &Request) -> Result<UnixStream, CallError> {
-    let mut s = UnixStream::connect(socket_path()).map_err(|e| match e.kind() {
+    if let Request::AppSsh { query } = request {
+        if !query.valid() {
+            return Err(CallError::Protocol("invalid app SSH request".into()));
+        }
+        if std::env::var_os("OLO_SCREEN").is_some_and(|s| !s.is_empty()) {
+            return Err(CallError::NotRunning);
+        }
+    }
+    let s = UnixStream::connect(socket_path()).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => CallError::NotRunning,
         _ => CallError::Io(e),
     })?;
-    if matches!(request, Request::Vault { .. }) {
+    if matches!(request, Request::Vault { .. } | Request::AppSsh { .. }) {
         let peer = trusted(&s).map_err(|_| CallError::NotRunning)?;
-        if !rex::sibling(peer.2.as_deref(), &["olo-passwords"]) {
+        if !rex::sibling(peer.2.as_deref(), &["olo-passwords"]) || matches!(request, Request::AppSsh { .. }) && shared::on_a_screen(peer.1) {
             return Err(CallError::NotRunning);
         }
     }
     s.set_read_timeout(Some(request.timeout())).map_err(CallError::Io)?;
     s.set_write_timeout(Some(Duration::from_secs(5))).map_err(CallError::Io)?;
+    Ok(s)
+}
+
+fn write_request(mut s: &UnixStream, request: &Request) -> Result<(), CallError> {
     let mut line = serde_json::to_string(request).map_err(|e| CallError::Protocol(e.to_string()))?;
     line.push('\n');
     let written = s.write_all(line.as_bytes());
     line.zeroize();
-    written.map_err(CallError::Io)?;
-    Ok(s)
+    written.map_err(CallError::Io)
 }
 
 /// The reply to the request sent on `s`.
@@ -818,8 +846,16 @@ impl std::fmt::Display for ReferenceError {
 /// Passwords sees that as [`Incoming::gone`].
 pub fn call_keeping(request: &Request, keep: impl FnOnce(UnixStream)) -> Result<Response, CallError> {
     let stream = connect(request)?;
-    if let Ok(clone) = stream.try_clone() {
-        keep(clone);
+    if matches!(request, Request::AppSsh { .. }) {
+        // Rex can retire the connection while Passwords is opening. Give it
+        // a chance to cancel before the first byte of the request goes out.
+        keep(stream.try_clone().map_err(CallError::Io)?);
+        write_request(&stream, request)?;
+    } else {
+        write_request(&stream, request)?;
+        if let Ok(clone) = stream.try_clone() {
+            keep(clone);
+        }
     }
     finish(stream)
 }
@@ -843,7 +879,16 @@ impl Incoming {
     /// Check the same peer before the picker opens and after any wait for
     /// a decision. Keep procfs and peer checks on the socket or store worker.
     pub fn vault_peer(&self) -> bool {
-        if self.forwarded.is_some() || self.exe.is_none() || self.gone() || shared::this_screen().is_some() {
+        self.otalk_peer()
+    }
+
+    /// Recheck the live OTalk connection before answering a forwarding request.
+    pub fn app_ssh_peer(&self) -> bool {
+        matches!(self.request, Request::AppSsh { .. }) && self.otalk_peer()
+    }
+
+    fn otalk_peer(&self) -> bool {
+        if self.forwarded.is_some() || self.exe.is_none() || self.gone() || std::env::var_os("OLO_SCREEN").is_some_and(|s| !s.is_empty()) {
             return false;
         }
         let Ok((_, pid, exe)) = trusted(&self.stream) else { return false };
@@ -930,16 +975,27 @@ pub fn serve(deliver: impl Fn(Incoming) + Send + Sync + 'static) -> std::io::Res
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                 let mut line = String::new();
                 let Ok(reader) = stream.try_clone() else { return };
-                if BufReader::new(reader).read_line(&mut line).is_err() {
+                let mut reader = BufReader::new(reader);
+                if reader.read_line(&mut line).is_err() {
+                    line.zeroize();
                     return;
                 }
+                // A second command in the same read would be invisible to
+                // the worker watching the socket for cancellation.
+                let single_request = line.ends_with('\n') && reader.buffer().is_empty();
+                drop(reader);
                 let parsed = serde_json::from_str::<Request>(&line);
                 line.zeroize();
                 match parsed {
-                    Ok(request) if from == "otalk" && !matches!(request, Request::Vault { .. }) => (),
+                    Ok(request) if from == "otalk" && !matches!(request, Request::Vault { .. } | Request::AppSsh { .. }) => (),
                     Ok(request) => {
                         let incoming = Incoming { request, from, pid, exe, stream: Arc::new(stream), forwarded: None };
-                        if matches!(incoming.request, Request::Vault { .. }) && !incoming.vault_peer() {
+                        let allowed = match &incoming.request {
+                            Request::Vault { .. } => incoming.vault_peer(),
+                            Request::AppSsh { query } => single_request && incoming.app_ssh_peer() && query.valid(),
+                            _ => true,
+                        };
+                        if !allowed {
                             return incoming.reply(Response::Declined);
                         }
                         deliver(incoming);
@@ -1001,7 +1057,7 @@ fn trusted(stream: &UnixStream) -> Result<(String, i32, Option<PathBuf>), String
         None => name.to_owned(),
     };
     // A development build of the installed olo-otalk binary is called
-    // otalk. The server limits this exception to the native vault protocol.
+    // otalk. The server limits this exception to the native vault and SSH forwarding requests.
     if !name.starts_with("olo-") && !(name == "otalk" && pidfd.is_some() && rex::sibling(Some(&exe), &["otalk"])) {
         return Err(format!("{} isn’t an Olo program", exe.display()));
     }
@@ -1204,6 +1260,86 @@ mod tests {
         assert!(matches!(r, Response::Logins { ref logins } if logins.len() == 1));
     }
 
+    fn forwarding_scope() -> app_ssh::Scope {
+        app_ssh::Scope {
+            installation: [1; 16],
+            epoch: 0,
+            app_id: "sample-app".into(),
+            app: "Sample App".into(),
+            host_id: "host-1".into(),
+            hostname: "build.example".into(),
+            port: 22,
+            user: "jo".into(),
+            host_key: [2; 32],
+        }
+    }
+
+    #[test]
+    fn forwarding_names_the_verified_account_and_rejects_disguised_destinations() {
+        use app_ssh::{Query, Scope};
+        let scope = forwarding_scope();
+        assert!(scope.valid());
+        assert_eq!(scope.account(), "jo@build.example:22");
+        let v6 = Scope { hostname: "2001:db8::1".into(), port: 2222, ..scope.clone() };
+        assert!(v6.valid());
+        assert_eq!(v6.account(), "jo@[2001:db8::1]:2222");
+        for app in ["", " ", "Example\nOther", "Example\u{2028}Other", "Example\u{202e}Other", "Example\u{2068}Other", "\u{200b}"] {
+            assert!(!Scope { app: app.into(), ..scope.clone() }.valid());
+        }
+        for hostname in ["", "a@build.example", "a:22", "a..example", "[::1]", "build/path", "999.0.0.1", "::"] {
+            assert!(!Scope { hostname: hostname.into(), ..scope.clone() }.valid());
+        }
+        for bad in [
+            Scope { installation: [0; 16], ..scope.clone() },
+            Scope { host_key: [0; 32], ..scope.clone() },
+            Scope { port: 0, ..scope.clone() },
+            Scope { app_id: "sample/app".into(), ..scope.clone() },
+            Scope { host_id: "local".into(), ..scope.clone() },
+            Scope { user: "jo@other".into(), ..scope.clone() },
+        ] {
+            assert!(!Query::Authorize { scope: bad, connection: [3; 16] }.valid());
+        }
+        assert!(!Query::Authorize { scope, connection: [0; 16] }.valid());
+    }
+
+    #[test]
+    fn forwarding_rejects_extra_authority_and_redacts_agent_messages() {
+        use app_ssh::{Query, Reply, Ticket};
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let proof = rex::Proof("private_receipt".into());
+        let ticket = Ticket { scope: forwarding_scope(), connection: [3; 16], remember: false, proof: proof.clone() };
+        let sign = |data, flags| Query::Sign { ticket: ticket.clone(), key: STANDARD.encode(b"key"), data, flags };
+        let data = STANDARD.encode(b"challenge");
+        let query = sign(data.clone(), agent::RSA_SHA2_256);
+        let request = Request::AppSsh { query: query.clone() };
+        let wire = serde_json::to_value(&request).unwrap();
+        let back: Request = serde_json::from_value(wire.clone()).unwrap();
+        assert!(matches!(&back, Request::AppSsh { query: q } if *q == query && q.valid()));
+        let debug = format!("{back:?}");
+        for secret in [&proof.0, &data, &STANDARD.encode(b"key")] {
+            assert!(!debug.contains(secret.as_str()));
+        }
+        for path in ["", "/query/Sign", "/query/Sign/ticket", "/query/Sign/ticket/scope"] {
+            let mut tampered = wire.clone();
+            tampered.pointer_mut(path).unwrap()["approved"] = true.into();
+            assert!(serde_json::from_value::<Request>(tampered).is_err());
+        }
+        let reply = Reply::Granted { proof, remember: false };
+        let response = Response::AppSsh { reply: reply.clone() };
+        let mut wire = serde_json::to_value(&response).unwrap();
+        let back: Response = serde_json::from_value(wire.clone()).unwrap();
+        assert!(matches!(&back, Response::AppSsh { reply: r } if *r == reply));
+        assert!(!format!("{back:?}").contains("private_receipt"));
+        wire["reply"]["Granted"]["proof"] = "x".repeat(129).into();
+        assert!(serde_json::from_value::<Response>(wire).is_err());
+        assert!(!sign(data, 6).valid());
+        assert!(!sign("?".into(), 0).valid());
+        // The tag, string lengths, flags and three key bytes take 16 bytes.
+        assert!(sign(STANDARD.encode(vec![0; agent::MAX_MESSAGE - 16]), 0).valid());
+        assert!(!sign(STANDARD.encode(vec![0; agent::MAX_MESSAGE - 15]), 0).valid());
+        assert!(!Query::Keys { ticket: Ticket { proof: rex::Proof("x".repeat(129)), ..ticket } }.valid());
+    }
+
     #[test]
     fn service() {
         let scratch = super::test_dir::with_limit("keychain-test-", 107 - "/k.sock".len());
@@ -1221,6 +1357,21 @@ mod tests {
         // The test binary isn't called olo-*, so it's refused.
         let r = call(&Request::Logins { url: "https://a.example/".into() });
         assert!(matches!(r, Ok(Response::Error { .. })), "{r:?}");
+        // The same socket cannot receive a forwarding request in place of Passwords.
+        let request = Request::AppSsh { query: app_ssh::Query::Authorize { scope: forwarding_scope(), connection: [3; 16] } };
+        let r = call(&request);
+        assert!(matches!(r, Err(CallError::NotRunning)), "{r:?}");
+        // Nor can a local or forwarded caller vouch for itself by supplying an executable path.
+        let (mut incoming, _caller) = Incoming::local(request, "olo-otalk".into(), std::process::id() as i32).unwrap();
+        assert!(!incoming.app_ssh_peer());
+        incoming.exe = Some(std::env::current_exe().unwrap().with_file_name("olo-otalk"));
+        assert!(!incoming.app_ssh_peer());
+        let (socket, remote) = UnixStream::pair().unwrap();
+        let forwarded = incoming.forwarded(Arc::new(socket));
+        assert!(!forwarded.app_ssh_peer());
+        drop(remote);
+        assert!(forwarded.gone());
+        assert!(!forwarded.app_ssh_peer());
     }
 }
 

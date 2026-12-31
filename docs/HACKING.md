@@ -2130,6 +2130,40 @@ fields, caller and layer. Changing a mapping, choosing a destination,
 overwriting a file and publishing a draft still require their own
 decisions. A service grant cannot resolve any of them.
 
+### Forward the SSH agent from an OTalk app
+
+In an installed app, `RexHostTool("ssh-forwarding")` opens **SSH Agent
+Forwarding…** in the app’s Rex profile. Permission to open the tool
+doesn’t authorize forwarding. Connect to a saved SSH host and check
+the verified account. In **Host Permissions…**, enable **Sign in to
+other hosts with your SSH keys**. Choose **Request Access…**. Passwords
+names the app, its ID and the verified account (`user@host:port`).
+If you approve, every program in that account can list public keys and
+their names and request signatures. Private keys stay in Passwords.
+
+The panel reports permission and current availability separately.
+**Allow Once** ends on disconnect or **Stop**. **Always Allow** can
+cover later connections to that account. **Revoke** in this panel or
+in **Review Access…** removes the remembered permission and stops
+forwarding. The terminal stays open. Stop and Revoke still work when
+the SSH agent is unavailable.
+
+Keep [`Request::AppSsh`](../crates/keychain/src/app_ssh.rs) tickets and
+agent traffic in native code. [OTalk’s native host](../apps/rex/src/app_ssh.rs)
+checks the installation, current choice and permission epoch against the
+live permission store. It also checks the saved host, verified SSH
+endpoint and host key. [Passwords](../apps/passwords/src/app_ssh.rs)
+verifies the peer and checks the receipt against that scope on every
+request after approval. Passwords does not read the app’s permission
+file. Recheck a remembered receipt before offering the agent on a new
+connection.
+
+Locking Passwords blocks requests until unlock and preserves the
+permission. Passwords refuses forwarding on an Agent Screen, with
+another default manager or with SSH disabled. Local command approvals,
+Rex’s usual host approval and **Approve Without Asking** cannot grant
+this access.
+
 ### Private vault controls
 
 Use [`VaultModel`](../crates/otalk-lang/src/guide/models.md#a-private-vault)
@@ -44061,11 +44095,13 @@ inject`, `op read`, `op run`, `op item get`, `op whoami`, `op account
 list`, `op signin`) work from Passwords. It is installed with an `op`
 link to it beside the other binaries (`~/.local/bin`, ahead of
 `/usr/bin` on the PATH); `olo_xdg::link_op` makes the link only where
-there is no `op` already and removes only its own. app_server keeps the
-link in step with Preferences ▸ Security ▸ "Answer 1Password's op
-command" (`PasswordsSecurity::op_cli`, on by default) at startup and on
-each change, skipping `target/` builds; Passwords refuses `op` while it
-is off.
+there is no `op` already and removes only its own. At startup and on
+settings changes, app_server keeps this link only if Olo Passwords is
+the default manager and "Answer 1Password’s op command" is on
+(`PasswordsSecurity::provides_op`). It skips `target/` builds. To find
+the switch, open Preferences ▸ Security ▸ Password Manager and choose
+**Olo Passwords Settings…**. The switch is on by default. Turning it
+off also makes Passwords refuse `op` requests.
 
 *Every key, in every form.* `agent::private_key` reads a key as
 OpenSSH writes it, as PKCS#8, and in the classic PEM forms (PKCS#1,
@@ -44193,13 +44229,14 @@ isn't offered (`Searchable::kept_files`, from one read of the folder as
 the index is made). Adding and removing files here, sent to 1Password
 (`items.files.attach`/`delete`), is left (TODO).
 
-Passwords is the session's SSH agent (`agent.rs`; Preferences ▸ Security
-▸ "Be the SSH agent", on by default): the agent protocol
-(draft-miller-ssh-agent: identities and signatures; adding, removing
-and locking refused, Passwords keeps the keys) on
-`olo_xdg::ssh_agent_socket()` (one a display), which olo-session puts in
-`SSH_AUTH_SOCK` as a login starts (unless the login gave one) and
-exports to systemd and D-Bus activation. olo-session starts `olo-passwords
+In Preferences ▸ Security ▸ Password Manager, "Use this manager for SSH
+and Git" is on by default. With Olo Passwords selected, `agent.rs`
+answers requests for public keys and signatures (draft-miller-ssh-agent)
+on `olo_xdg::ssh_agent_socket()`, one socket per display. Passwords
+keeps the private keys and refuses requests to add or remove keys or
+lock the agent. At login, olo-session sets `SSH_AUTH_SOCK` unless the
+login already supplied it, then exports the value to systemd and D-Bus
+activation. olo-session starts `olo-passwords
 --agent` at login (`REAL_SHELL`). While Passwords serves that socket
 and the setting is on, closing the main window or choosing Quit closes
 the windows and keeps the process running. A launch reopens the window.
@@ -44424,17 +44461,29 @@ item's right-click menu and Edit menu copy its main field's,
 right-click menu, that field's; tested by resolving each back,
 `copy_reference_resolves_back`). Account questions (`op
 account list`, `whoami`) are answered from the linked accounts without
-unlocking. Anything else waits for an unlock, then for the person's say:
-an alert names the command, the program that ran it and its folder, and
-Allow covers that terminal session (the caller's session id and
-terminal, from `/proc/PID/stat`) until Passwords locks or for 10 minutes
-after its last use (12 hours at most); Deny answers "not allowed".
-What unlocks Passwords allows it too (`apps/passwords/src/allow.rs`):
-Touch ID, a touch of a security key set up, or a look, each waited for
-on a thread of its own while the alert is open (the look once, up to
-3 s, as it opens; the sensor and the key 40 s at most, so an alert left
-open holds neither from sudo) and stopped as it's answered. What there
-is is found on the worker that asks app_server first (`Ways::find`:
+unlocking. If a local command needs approval, Passwords waits for an
+unlock before it asks. The alert names the command and, when known,
+the program that ran it and its folder. Deny returns "not allowed".
+
+Passwords identifies the caller by its session ID and controlling
+terminal in `/proc/PID/stat`. Local `op` reads and SSH signatures share
+one approval when both services are on. Changes have a separate
+approval. Using one permission never grants or renews the other. Each
+expires when Passwords locks, after 10 minutes without use of that
+permission or 12 hours after approval, whichever comes first.
+
+Changing either `op_cli` or `ssh_agent` ends both local approvals.
+Passwords declines pending local commands, closes their questions and
+ignores late answers (`Passwords::retire_local_commands`). Olo apps,
+forwarded SSH hosts, app references and OTalk have separate approvals.
+
+Touch ID, a security key or a face match can also approve reads and
+SSH signatures (`apps/passwords/src/allow.rs`). Each check runs on
+its own thread and stops when the alert closes. The camera checks once
+as the alert opens, for up to 3 s. The fingerprint reader and security
+key wait at most 40 s so that `sudo` can use them if the alert stays
+open. Passwords finds the available methods on
+the worker that asks app_server first (`Ways::find`:
 fprintd's and olo-faced's lists over D-Bus, the key's file and /sys;
 nothing asked of the sensor, key or camera themselves), and the alert
 says it ("To allow it, you can also touch your security key."). Allowed
@@ -44587,18 +44636,23 @@ list and Edit ▸ Undo ("Undo op’s Changes to “GitHub”") following,
 without its selection being touched, nor what is typed in its editor
 (`Reply::OpSaved`; the
 status line says what op did in the alert's words: "op added “HBO Max”
-to Personal."). A change is asked about on its own, never taken from
-leave to read, the change itself the question ("Allow op to add “HBO
-Max” to Personal?", "Allow op to change “AWS” in Work?" with its new
-title and the fields it sets under it), then who asked by the command's
-name, never its line (its assignments are the values being set: "Asked
-by “op item edit” from sh in your home folder."): Deny (everything the
-session has waiting), Allow This Terminal (its additions and changes
-until Passwords locks, said under the question:
-`Grants::allow_writes`), Allow Once. A deletion is asked each time,
-under Allow This Terminal too: the stop icon, Delete and Deny, Deny the
-default for Return and Escape both (`widgets::open_app_alert_escaping`),
-and the way back said (Edit ▸ Undo until Passwords locks). (Opus's and
+to Personal.").
+
+Passwords asks "Allow op to add “HBO Max” to Personal?"
+or "Allow op to change “AWS” in Work?" For an edit, the alert lists any
+new title and the fields that change. It shows the command name
+("Asked by “op item edit” from sh in your home folder."). The arguments
+can contain passwords, so the alert omits them.
+
+Deny rejects all pending changes from that session. Allow Once covers
+only this change. Allow This Terminal lets commands in that terminal
+add, edit, move and restore items (`Grants::allow_writes`). Without a
+controlling terminal, the button reads Allow This Session.
+
+A session approval never covers Archive or Delete. Each needs a
+separate answer. Both alerts show the stop icon. Return and Escape
+choose Deny (`widgets::open_app_alert_escaping`). The Delete alert
+explains that Edit ▸ Undo works until Passwords locks. (Opus's and
 Astra's looks: the first approval's default deleted, and its question
 named the command.) Approve Without Asking lets changes through too, with a
 quiet notification. Not on an agent screen (its store is a copy). What
@@ -50955,11 +51009,12 @@ forwarded to it, natively, over the SSH connection Rex keeps:
   code Passwords' own agent does and turns each message into a
   keychain request that says whose it is (`Request::SshKeysFor`,
   `SshSignFor`, with `SshOrigin`: the host's name here and its
-  address). Passwords accepts a host request only from `olo-rex` or
-  `olo-armada` beside its own executable (`host_carrier`). The first
-  request to list public keys or sign in asks for the host's name
-  and address. Both requests use the same approval, keyed by address
-  (`cli::Session::of_host`). Until then, the host receives neither
+  address). Passwords accepts these two requests only from `olo-rex`
+  or `olo-armada` beside its own executable (`host_carrier`). An OTalk app
+  uses [a separate permission](#forward-the-ssh-agent-from-an-otalk-app).
+  The first request to list public keys or sign in names the host
+  and its address. Both requests use the same approval, keyed by
+  address (`cli::Session::of_host`). Until then, the host receives neither
   public keys nor item titles. Approval expires ten minutes after
   the last request, after twelve hours in total or when Passwords
   locks, whichever comes first. When the tray allows automatic

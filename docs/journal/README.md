@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### SSH Agent Forwarding in Build Tally
+
+*02:06*
+
+A removable OTalk layer puts “SSH Agent Forwarding…” below “Add one”. Adding the button grants no access.
+
+![SSH Agent Forwarding in Build Tally](2026-12-31/020652-ssh-agent-forwarding-in-build-tally.png)
+
+### Passwords asks before Harbor Tools can forward your SSH agent
+
+*02:06*
+
+Passwords names Harbor Tools and the verified SSH account. “Allow Once” ends when Rex disconnects. “Always Allow” covers later connections from the same app installation to that account.
+
+![Passwords asks before Harbor Tools can forward your SSH agent](2026-12-31/020651-passwords-asks-before-harbor-tools-can-forward-y.png)
+
 ### The dropped text lands in Balsam
 
 *00:00*

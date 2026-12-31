@@ -18,7 +18,7 @@ static OPENING: Mutex<Option<Opening>> = Mutex::new(None);
 
 impl crate::alternate::HostedRex {
     pub fn open_personal_tool(action: &'static str, activation: Option<String>) -> Result<(), String> {
-        if !crate::alternate::personal() || !matches!(action, "hosts" | "account" | "permissions" | "add-host" | "remote-access" | "sessions" | "colors" | "setup") {
+        if !crate::alternate::personal() || !matches!(action, "hosts" | "account" | "permissions" | "add-host" | "remote-access" | "sessions" | "colors" | "setup" | "ssh-forwarding") {
             return Err("Choose a Rex tool in this app’s private profile.".into());
         }
         let mut opening = OPENING.lock().unwrap_or_else(|e| e.into_inner());
@@ -57,6 +57,7 @@ fn show(action: &'static str, activation: Option<String>, handle: WindowHandle<R
         }
         match action {
             "account" | "permissions" => v.choose_tool_host(action == "account").local(v.id),
+            "ssh-forwarding" => v.open_forwarding(cx),
             "hosts" => crate::alternate::open_settings("rex/hosts"),
             "add-host" => crate::alternate::open_settings("rex/add-saved-host"),
             "remote-access" => crate::alternate::open_settings("rex/remote-access"),

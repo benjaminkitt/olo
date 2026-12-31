@@ -384,11 +384,25 @@ impl Desktop {
         self
     }
 
-    /// Prepare the installed terminal profile before the UI starts.
-    pub fn terminal_profile(mut self, dir: &std::path::Path, quick: bool, force_window: bool, link: Option<&str>) -> anyhow::Result<Self> {
-        anyhow::ensure!(self.options.foundation == Foundation::Rex && !self.options.private && !self.options.preview, "Only an installed terminal app can open this profile.");
+    /// Prepare the installed terminal profile before the UI starts. A personal
+    /// tool's SSH decisions belong to its verified caller. Vault stays local.
+    pub fn terminal_profile(
+        mut self,
+        dir: &std::path::Path,
+        quick: bool,
+        force_window: bool,
+        link: Option<&str>,
+        ssh: Option<(olo_kit::app_access::RememberedAccess, String, String)>,
+    ) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            self.options.foundation == Foundation::Rex && !self.options.private && !self.options.preview && !self.options.embedded,
+            "Only an installed terminal app can open this profile."
+        );
         if self.options.native_base.as_ref().is_some_and(|base| base.manifest.id == "rex") {
             olo_rex::vault_controls::set_rex_access(self.options.remembered.clone());
+            if let Some((access, app_id, app)) = ssh {
+                olo_rex::app_ssh::install(access, app_id, app);
+            }
         }
         self.terminal = Some(olo_rex::HostedRex::prepare(dir)?);
         olo_rex::TerminalSurface::prepare_session_colors(dir);
@@ -914,6 +928,10 @@ impl Hub {
         if options.remembered.enabled() {
             let to = proxy.clone();
             options.remembered.on_change(move || to.send(HubEvent::AccessChanged));
+            if options.rex_tools.is_some() {
+                // The app's own Rex process can change its forwarding decision.
+                options.remembered.watch_external();
+            }
         }
         for (path, active) in [(options.refresh.as_ref(), false), (options.revisions.as_ref().map(|r| &r.0), true)] {
             if let Some(path) = path {

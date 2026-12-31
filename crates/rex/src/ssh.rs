@@ -679,6 +679,8 @@ struct AgentSlot {
     relay: Option<AgentRelay>,
     generation: u64,
     expected: Option<Verified>,
+    /// The installation and saved host that own an OTalk offer.
+    app_offer: Option<[u8; 16]>,
 }
 
 type AgentCell = Arc<std::sync::Mutex<AgentSlot>>;
@@ -799,6 +801,26 @@ pub fn agent_kept_for(name: &str, about: &str) -> String {
         script = script.replace(&lock.replace("olo-rex", name), lock);
     }
     script
+}
+
+// OpenSSH keeps its agent listener for the whole connection. Give each
+// keeper a link of its own. Removing that link on EOF makes Match -S
+// skip a stopped offer, even if another keeper uses the same listener.
+const APP_AGENT_HOLD: &str = r##"[ -n "$SSH_AUTH_SOCK" ] || exit 42
+d="$HOME/.local/state/olo-otalk"
+mkdir -p "$d" && chmod 700 "$d" || exit 1
+keeper="$d/active.$$"
+ln -sfn "$SSH_AUTH_SOCK" "$keeper" || exit 1
+trap 'rm -f "$keeper"' EXIT
+trap 'exit 1' HUP INT TERM
+SSH_AUTH_SOCK="$keeper""##;
+
+fn app_agent_kept(offer: [u8; 16]) -> String {
+    let name = format!("olo-otalk-{:032x}", u128::from_be_bytes(offer));
+    let hold = APP_AGENT_HOLD.replace("olo-otalk", &name);
+    let kept = agent_kept_for(&name, "OTalk: this app offers SSH keys from Olo Passwords while connected and allowed.");
+    // The outer shell owns the EXIT trap when the keeper runs exec cat.
+    format!("{hold}\n(\n{kept}\n)")
 }
 
 /// What [`agent_kept_for`]'s script says before the path it gives the agent at.
@@ -2102,19 +2124,47 @@ impl SshSessionPool {
     /// identity so automatic re-forwarding refuses any replacement handle
     /// pointing at a different endpoint, remote user, or host key.
     pub fn set_agent_pinned(&self, target: &SshTarget, relay: Option<AgentRelay>, expected: Option<Verified>) {
+        self.update_agent(target, relay, expected, None);
+    }
+
+    /// Install an authorized OTalk relay for this verified account. The
+    /// caller checks the app grant. The stable offer ID only names its
+    /// socket and config on the host, independently of native Rex.
+    pub fn set_app_agent_pinned(&self, target: &SshTarget, relay: AgentRelay, expected: Verified, offer: [u8; 16]) {
+        self.update_agent(target, Some(relay), Some(expected), Some(offer));
+    }
+
+    /// Whether the target still carries this installation's offer.
+    pub fn has_app_agent(&self, target: &SshTarget, offer: [u8; 16]) -> bool {
+        self.agents.lock().unwrap_or_else(|e| e.into_inner()).get(target).is_some_and(|cell| cell.lock().unwrap_or_else(|e| e.into_inner()).app_offer == Some(offer))
+    }
+
+    /// Stop this offer only. The caller checks the live connection and
+    /// watcher generation before retiring a previous visit to the same host.
+    pub fn clear_app_agent(&self, target: &SshTarget, offer: [u8; 16]) -> bool {
+        self.update_agent(target, None, None, Some(offer))
+    }
+
+    fn update_agent(&self, target: &SshTarget, relay: Option<AgentRelay>, expected: Option<Verified>, offer: Option<[u8; 16]>) -> bool {
         let old = {
             let mut channels = self.agent_channels.lock().unwrap_or_else(|e| e.into_inner());
             let cell = self.agent_cell(target);
             let mut slot = cell.lock().unwrap_or_else(|e| e.into_inner());
-            slot.generation = slot.generation.wrapping_add(1);
             let clearing = relay.is_none();
+            if clearing && offer.is_some() && slot.app_offer != offer {
+                return false;
+            }
+            let retire = clearing || slot.app_offer != offer;
+            slot.generation = slot.generation.wrapping_add(1);
             slot.relay = relay;
             slot.expected = if clearing { None } else { expected };
-            if clearing { channels.remove(target) } else { None }
+            slot.app_offer = if clearing { None } else { offer };
+            if retire { channels.remove(target) } else { None }
         };
         if let Some(old) = old {
             old.stop(AgentForwardEnd::Stopped);
         }
+        true
     }
 
     /// Whether a relay is currently installed for `target`.
@@ -2166,13 +2216,13 @@ impl SshSessionPool {
         // identity BEFORE opening the channel so a slow older attempt can
         // never overwrite a newer forward or sneak past `set_agent(None)`.
         let id = self.agent_next_id.fetch_add(1, Ordering::Relaxed) + 1;
-        let (relay_gen, expected_verified) = {
+        let (relay_gen, expected_verified, app_offer) = {
             let cell = self.agent_cell(target);
             let slot = cell.lock().unwrap_or_else(|e| e.into_inner());
             if slot.relay.is_none() {
                 return Err(RexError::Ssh("no agent has been given for this host".to_owned()));
             }
-            (slot.generation, slot.expected.clone())
+            (slot.generation, slot.expected.clone(), slot.app_offer)
         };
         // (The network it is had on: kept only while that is still the
         // one, its channel never put in place of one had on the new.)
@@ -2188,7 +2238,14 @@ impl SshSessionPool {
         }
         let kept = async {
             channel.agent_forward(false).await.map_err(|e| RexError::Ssh(format!("asking {} to forward the agent failed: {e}", target.display())))?;
-            channel.exec_and_confirm(format!("sh -c {}", shell_escape(AGENT_KEPT)), Duration::from_secs(15), &format!("exec on {} refused", target.display())).await?;
+            // A slow channel open can outlive its grant. Avoid updating
+            // an app's socket after another visit took over the relay.
+            if app_offer.is_some() && self.agent_cell(target).lock().unwrap_or_else(|e| e.into_inner()).generation != relay_gen {
+                return Err(RexError::Ssh("The SSH agent offer changed before forwarding.".into()));
+            }
+            let app_script = app_offer.map(app_agent_kept);
+            let script = app_script.as_deref().unwrap_or(AGENT_KEPT);
+            channel.exec_and_confirm(format!("sh -c {}", shell_escape(script)), Duration::from_secs(15), &format!("exec on {} refused", target.display())).await?;
             let mut said = Vec::new();
             let mut line_start = 0usize;
             loop {
@@ -4749,10 +4806,35 @@ mod dial_tests {
     /// agent and its own file, both read by the account's ssh, each saying whose it is.
     /// (Sharing Rex's link, the program that went last took the keys away from the other's
     /// sessions when it disconnected.)
-    #[test]
-    fn another_programs_keys_are_kept_beside_rexs() {
-        use std::os::unix::net::UnixListener;
-        let scratch = crate::test_dir::with_limit("rx-", 107 - "/.local/state/olo-armada-keys/agent.sock".len());
+    #[tokio::test]
+    async fn another_programs_keys_are_kept_beside_rexs() {
+        use std::os::unix::net::{UnixListener, UnixStream};
+        use std::process::Stdio;
+        use tokio::io::{AsyncBufReadExt as _, BufReader};
+
+        async fn start(home: &Path, script: &str, socket: &Path) -> (tokio::process::Child, PathBuf) {
+            let mut child = tokio::process::Command::new("sh")
+                .args(["-c", script])
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .env("HOME", home)
+                .env("SSH_AUTH_SOCK", socket)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+            let line = tokio::time::timeout(Duration::from_secs(8), lines.next_line()).await.expect("waiting for the agent link").unwrap().unwrap();
+            (child, line.strip_prefix(AGENT_SOCK_TAG).unwrap().into())
+        }
+
+        async fn stop(mut child: tokio::process::Child) {
+            drop(child.stdin.take());
+            assert!(tokio::time::timeout(Duration::from_secs(3), child.wait()).await.expect("waiting for keeper EOF").unwrap().success());
+        }
+
+        let scratch = crate::test_dir::with_limit("rx-", 107 - "/.local/state/olo-otalk-00000000000000000000000000000000/agent.sock".len());
         let home = scratch.path().to_owned();
         let (rex_sock, other_sock) = (home.join("rex.sock"), home.join("other.sock"));
         let _listening = (UnixListener::bind(&rex_sock).unwrap(), UnixListener::bind(&other_sock).unwrap());
@@ -4774,6 +4856,34 @@ mod dial_tests {
         let own = std::fs::read_to_string(home.join(".ssh/olo-armada-keys.conf")).unwrap();
         assert!(own.starts_with("# Olo Agent Armada: your SSH keys, while it is connected. Used where") && !own.contains("Rex"), "{own}");
         assert!(own.contains("IdentityAgent ~/.local/state/olo-armada-keys/agent.sock"), "{own}");
+        // Two OTalk apps share the remote account. Replacing a keeper
+        // can reuse the same OpenSSH listener and the same advertised path.
+        let first = app_agent_kept([0x12; 16]);
+        let second = app_agent_kept([0xab; 16]);
+        let sockets = ["first", "second"].map(|name| home.join(format!("{name}.sock")));
+        let _listeners = sockets.each_ref().map(|path| UnixListener::bind(path).unwrap());
+        let (original, first_link) = start(&home, &first, &sockets[0]).await;
+        let (newer, second_link) = start(&home, &second, &sockets[1]).await;
+        let config_with_apps = std::fs::read_to_string(home.join(".ssh/config")).unwrap();
+        assert_eq!(config_with_apps.lines().filter(|l| l.starts_with("Include ~/.ssh/olo-otalk-")).count(), 2);
+        assert!(config_with_apps.ends_with(&config));
+        let (replacement, again) = start(&home, &first, &sockets[0]).await;
+        assert_eq!(again, first_link);
+        stop(original).await;
+        assert_eq!(first_link.canonicalize().unwrap(), sockets[0]);
+        assert_eq!(second_link.canonicalize().unwrap(), sockets[1]);
+        assert_eq!(std::fs::read_to_string(home.join(".ssh/config")).unwrap(), config_with_apps);
+        // The first Include must fall through when its relay stops.
+        // Both SSH transports and their listening sockets remain up.
+        stop(newer).await;
+        assert!(!second_link.exists());
+        UnixStream::connect(&sockets[1]).expect("the underlying listener is still up");
+        UnixStream::connect(&first_link).expect("the remaining app still offers its agent");
+        stop(replacement).await;
+        assert!(!first_link.exists());
+        for live in [rex_link, other_link] {
+            UnixStream::connect(live).expect("the other connection still offers its agent");
+        }
         let no_sock = std::process::Command::new("sh").arg("-c").arg(&other).env("HOME", &home).env_remove("SSH_AUTH_SOCK").stdin(std::process::Stdio::null()).output().unwrap();
         assert_eq!(no_sock.status.code(), Some(AGENT_UNSUPPORTED_EXIT as i32));
     }
@@ -6351,6 +6461,40 @@ mod round3_mock_server_tests {
         assert!(pool.on_network_change(&target, 1));
         let ended = tokio::time::timeout(Duration::from_secs(3), stream.read(&mut buf)).await.expect("the stream on the old network's connection ends at the change");
         assert!(matches!(ended, Ok(0) | Err(_)), "{ended:?}");
+        srv.abort();
+    }
+
+    #[tokio::test]
+    async fn stopping_an_old_app_offer_leaves_the_current_forward_alone() {
+        let pool = SshSessionPool::default();
+        let target = SshTarget::parse("ssh://tester@127.0.0.1:22").unwrap();
+        let (pooled, srv) = attach_mock_primary(&pool, &target, Arc::new(MockStats::default()), 65536).await;
+        let peer = pooled.verified.clone().unwrap();
+        let relay: AgentRelay = Arc::new(|_| None);
+        let first = [1; 16];
+        let second = [2; 16];
+        tokio::time::timeout(Duration::from_secs(5), async {
+            pool.set_app_agent_pinned(&target, relay.clone(), peer.clone(), first);
+            let (_, replaced) = pool.forward_agent_watched_opts(&target, None, false).await.unwrap();
+            pool.set_app_agent_pinned(&target, relay.clone(), peer, second);
+            assert_eq!(replaced.await.unwrap(), AgentForwardEnd::Stopped);
+            let (_, mut current) = pool.forward_agent_watched_opts(&target, None, false).await.unwrap();
+            assert!(!pool.clear_app_agent(&target, first));
+            assert!(pool.has_app_agent(&target, second));
+            assert!(matches!(current.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty)));
+            assert!(pool.clear_app_agent(&target, second));
+            assert_eq!(current.await.unwrap(), AgentForwardEnd::Stopped);
+            assert!(!pool.has_agent(&target));
+
+            pool.set_agent(&target, Some(relay));
+            let (_, native) = pool.forward_agent_watched_opts(&target, None, false).await.unwrap();
+            assert!(!pool.clear_app_agent(&target, second));
+            assert!(pool.has_agent(&target));
+            pool.set_agent(&target, None);
+            assert_eq!(native.await.unwrap(), AgentForwardEnd::Stopped);
+        })
+        .await
+        .expect("the replaced agent keeper failed to stop");
         srv.abort();
     }
 

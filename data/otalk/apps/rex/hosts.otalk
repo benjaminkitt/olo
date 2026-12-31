@@ -92,6 +92,7 @@ fn hostGuidance(page: Text, flags: List<Text>) -> Text for line rex.hosts {
     "Use this computer or connect to a saved host."
 }
 
+// @id host-operations
 fn hostOperations(page: Text, flags: List<Text>) -> List<Text> for line rex.hosts {
     var tools: List<Text> = []
     if flags.is_empty || flags.contains("blocked") { return tools }
@@ -134,6 +135,7 @@ fn hostOperations(page: Text, flags: List<Text>) -> List<Text> for line rex.host
     if page == "permissions" {
         tools.add("host-remote-access")
         if flags.contains("local") || flags.contains("saved") { tools.add("host-grants") }
+        if flags.contains("remote") { tools.add("host-ssh-forwarding") }
         if flags.contains("ready") && flags.contains("server") { tools.add("host-access") }
     }
     if page == "server" && flags.contains("ready") && flags.contains("server") {
@@ -164,6 +166,7 @@ fn hostOperations(page: Text, flags: List<Text>) -> List<Text> for line rex.host
     }
     tools
 }
+// @end
 
 // @id host-action
 view hostTool(tool: Text) for line rex.hosts {

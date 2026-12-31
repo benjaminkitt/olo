@@ -1526,11 +1526,11 @@ Autoriser la veille
 Allow Sleep (awake until {})
 Autoriser la veille (éveillé jusqu’à {})
 
+Allow This Session
+Autoriser cette session
+
 Allow This Terminal
 Autoriser ce terminal
-
-Allow This Terminal lets it add and change items without asking until Passwords locks.
-Autoriser ce terminal le laisse ajouter et modifier des éléments sans demander jusqu’au verrouillage de Passwords.
 
 Allow it on the phone
 Autoriser sur le téléphone
@@ -30624,6 +30624,9 @@ Touches {}
 {} left Token Manager.
 {} a quitté le Token Manager.
 
+{} lets commands add, edit, move and restore items without asking again.
+Si vous choisissez {}, les commandes pourront ajouter, modifier, déplacer et restaurer des éléments sans nouvelle confirmation.
+
 {} likely from {}
 {} probable à partir de {}
 
@@ -55390,3 +55393,72 @@ Démarrez ou déverrouillez votre agent SSH et vérifiez qu’il dispose d’une
 
 Lets apps ask Olo Passwords for logins and SSH keys.
 Permet aux apps de demander des identifiants et des clés SSH à Olo Passwords.
+
+Allow “{}” ({}) to forward your SSH agent to {}?
+Autoriser « {} » ({}) à transférer votre agent SSH vers {} ?
+
+All programs in that remote account can list your public keys and their names and request signatures. Your private keys stay here.
+Tous les programmes de ce compte distant peuvent lister vos clés publiques avec leurs noms et demander des signatures. Vos clés privées restent ici.
+
+Allow Once lasts for this connection. Always Allow covers future connections from this app to this account. You can revoke access in Review Access.
+« Autoriser une fois » vaut pour cette connexion. « Toujours autoriser » couvre aussi les prochaines connexions de cette application à ce compte. Vous pouvez retirer cette autorisation dans « Vérifier l’accès ».
+
+SSH agent for {}
+Agent SSH pour {}
+
+Open Olo Passwords and choose it for SSH and Git in Preferences ▸ Security ▸ Password Manager.
+Ouvrez Olo Passwords et sélectionnez-le pour SSH et Git dans Préférences ▸ Sécurité ▸ Gestionnaire de mots de passe.
+
+This opens SSH Agent Forwarding in this app’s Rex profile. Forwarding requires separate approval in Passwords for this app and the remote account.
+La fenêtre « Transfert de l’agent SSH » s’ouvre dans le profil Rex de cette application. Le transfert exige une autorisation distincte dans Passwords pour cette application et le compte distant.
+
+SSH Agent Forwarding…
+Transfert de l’agent SSH…
+
+SSH Agent Forwarding
+Transfert de l’agent SSH
+
+Verified SSH account
+Compte SSH vérifié
+
+Choose a saved SSH host.
+Choisissez un hôte SSH enregistré.
+
+Connect to this host to verify the SSH account.
+Connectez-vous à cet hôte pour vérifier le compte SSH.
+
+Rex is verifying the SSH account…
+Rex vérifie le compte SSH…
+
+Turn on “{}” in Host Permissions.
+Activez « {} » dans « Autorisations de l’hôte ».
+
+SSH agent forwarding is unavailable in this window.
+Le transfert de l’agent SSH est indisponible dans cette fenêtre.
+
+Forwarding is off. Ask Passwords to allow this app to use your SSH agent on this account.
+Le transfert est désactivé. Demandez à Passwords d’autoriser cette application à utiliser votre agent SSH sur ce compte.
+
+Waiting for your choice in Passwords…
+En attente de votre réponse dans Passwords…
+
+Allowed for this connection only.
+Autorisé pour cette connexion uniquement.
+
+Allowed for this account, including when this app reconnects.
+Autorisé pour ce compte, y compris quand cette application se reconnecte.
+
+The SSH agent is available on this host.
+L’agent SSH est disponible sur cet hôte.
+
+The SSH agent is not available on this host right now.
+L’agent SSH n’est pas disponible sur cet hôte pour le moment.
+
+Stopping SSH agent forwarding…
+Arrêt du transfert de l’agent SSH…
+
+Request Access…
+Demander l’accès…
+
+Olo will stop forwarding the SSH agent to this account. The terminal will stay open.
+Olo arrêtera le transfert de l’agent SSH vers ce compte. Le terminal restera ouvert.

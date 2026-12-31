@@ -306,7 +306,7 @@ class VaultUi:
         """Cancel, then revoke only future approval for fields picked in Rex."""
         self.window()
         self.key(CTRL, SHIFT, LETTERS["r"])
-        title = f"{REX} · Access"
+        title = f"Access · {REX}"
         caption = "Link the Passwords fields I select"
 
         def rows():
@@ -455,7 +455,7 @@ class VaultUi:
         self.key(ESC)
         self.window(LOCAL)
         self.key(CTRL, SHIFT, LETTERS["r"])
-        access = f"{LOCAL} ({app}) · Access"
+        access = f"Access · {LOCAL} ({app})"
         self.window(access, private=False)
         self.s.click("Revoke Access…", access)
         self.button("Revoke Access?", 144)

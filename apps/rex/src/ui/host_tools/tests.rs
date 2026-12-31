@@ -189,6 +189,13 @@ fn host_tools_never_accept_a_host_or_command_from_the_page() {
 
 #[test]
 fn permission_tools_have_fixed_targets_and_never_choose_another_host() {
+    use crate::ui::TerminalSheet;
+    let forwarding = "host-ssh-forwarding";
+    assert!(matches!(TerminalSheet::named(forwarding), Some(TerminalSheet::Host("host-ssh-forwarding", _))));
+    assert!(TerminalSheet::named("host-ssh-forwarding:other").is_none());
+    assert!(Facts(vec!["local"]).admits(forwarding));
+    assert!(Facts(vec!["missing"]).admits(forwarding));
+    assert!(!Facts(vec!["remote", "ready", "blocked"]).admits(forwarding));
     assert!(Facts(vec!["remote", "ready"]).admits("host-account"));
     assert!(Facts(vec!["remote", "offline"]).admits("host-account"));
     assert!(!Facts(vec!["local", "ready"]).admits("host-account"));
@@ -231,6 +238,7 @@ fn the_host_summary_omits_identity_and_rechecks_a_lost_connection() {
     state.hosts.insert("private".into(), host);
     let facts = Facts::from_state(&state, "private", false);
     assert_eq!(facts.event(), "hosts:remote ready server ssh manage restart");
+    assert!(facts.admits("host-ssh-forwarding"));
     assert!(facts.admits("host-details"));
     assert!(facts.admits("host-access"));
     assert!(!facts.admits("host-tailnet"));
@@ -241,6 +249,7 @@ fn the_host_summary_omits_identity_and_rechecks_a_lost_connection() {
     host.control = None;
     host.conn_state = HostConnState::Disconnected;
     let offline = Facts::from_state(&state, "private", false);
+    assert!(offline.admits("host-ssh-forwarding"));
     assert!(offline.admits("host-connect"));
     assert!(!offline.admits("host-restart"));
     assert!(!offline.admits("host-forward"));

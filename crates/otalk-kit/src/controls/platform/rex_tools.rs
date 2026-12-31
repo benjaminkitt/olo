@@ -84,6 +84,7 @@ impl Personal {
             "host-account" => ("account", true),
             "host-grants" => ("permissions", true),
             "host-remote-access" => ("remote-access", true),
+            "host-ssh-forwarding" => ("ssh-forwarding", false),
             "host-sessions" => ("sessions", false),
             "session-colors" => ("colors", false),
             "setup" => ("setup", false),
@@ -214,24 +215,29 @@ impl Request {
             self.clone().approved(w, cx, Approval::Saved);
             return;
         }
-        let title = olo_kit::words::tr(self.target.tool.title);
-        let mut message = if self.target.tool.shared {
-            tr!("“{}” opens shared desktop preferences and may open a terminal in this app’s own Rex profile. The app can’t see your hosts or choices.", title)
-        } else {
-            tr!("“{}” may open a terminal in this app’s own Rex profile. Shared preferences stay closed. The app can’t see your sessions or choices.", title)
-        };
+        let tool = self.target.tool;
+        let app = self.app.clone();
         let keep = self.access.enabled();
-        let buttons: &[&str] = if keep {
-            message.push_str("\n\n");
-            message.push_str(&tr!("Always Allow lets “{}” open this tool each time you choose it.", self.app));
-            &["Open Rex", "Always Allow", "Cancel"]
-        } else {
-            &["Open Rex", "Cancel"]
+        let describe = move || {
+            let title = olo_kit::words::tr(tool.title);
+            let mut message = if tool.action == "ssh-forwarding" {
+                tr!("This opens SSH Agent Forwarding in this app’s Rex profile. Forwarding requires separate approval in Passwords for this app and the remote account.").to_owned()
+            } else if tool.shared {
+                tr!("“{}” opens shared desktop preferences and may open a terminal in this app’s own Rex profile. The app can’t see your hosts or choices.", title)
+            } else {
+                tr!("“{}” may open a terminal in this app’s own Rex profile. Shared preferences stay closed. The app can’t see your sessions or choices.", title)
+            };
+            if keep {
+                message.push_str("\n\n");
+                message.push_str(&tr!("Always Allow lets “{}” open this tool each time you choose it.", app));
+            }
+            message
         };
+        let buttons: &'static [&'static str] = if keep { &["Open Rex", "Always Allow", "Cancel"] } else { &["Open Rex", "Cancel"] };
         let token = Arc::new(());
         let issued = token.clone();
         let owner = cx.view_handle();
-        let alert = open_protected_alert_over(cx.window_id(), tr!("Open this Rex tool?"), "warning", &message, buttons, move |answer| {
+        let alert = open_protected_alert_over(cx.window_id(), tr!("Open this Rex tool?"), "warning", &describe(), buttons, move |answer| {
             let token = issued.clone();
             owner.update(move |w, cx| {
                 let pending = cx.window_state::<Vec<Question>>();
@@ -245,6 +251,7 @@ impl Request {
                 question.request.approved(w, cx, choice);
             });
         });
+        alert.update(move |a, _| a.follow_language("Open this Rex tool?", buttons, describe));
         cx.window_state::<Vec<Question>>().push(Question { token, request: self.clone(), alert });
     }
 
@@ -298,6 +305,9 @@ impl Platform {
             return self.terminal_tool(n, cx);
         }
         let button = Button::new(terminal_title(n));
+        if !self.personal_rex_tools {
+            return button.enabled(false).into_element();
+        }
         let Some(target) = Target::new(n) else { return button.enabled(false).into_element() };
         button
             .on_click(cx.listener(move |w, e: &olo_kit::ClickEvent, cx| {
@@ -320,7 +330,7 @@ mod tests {
         sync::mpsc,
     };
 
-    fn tools(home: &Path, send: mpsc::Sender<(PathBuf, &'static str)>) -> anyhow::Result<crate::Hub> {
+    fn tools_desktop(home: &Path, send: mpsc::Sender<(PathBuf, &'static str)>) -> anyhow::Result<crate::Desktop> {
         let root = home.join("rex-tools");
         let registry = otalk_package::Registry::new(home);
         let mut package = otalk_package::Package::create("tools", "Tools", "local")?;
@@ -335,6 +345,7 @@ mod tests {
                         }
                         Button("Relabel", id: "label", press: () => label = "Other")
                         Button("Replace", id: "replace", press: () => actionName = "permissions")
+                        RexHostTool("ssh-forwarding", id: "forwarding")
                     }
                 }
             }"#;
@@ -349,8 +360,105 @@ mod tests {
         });
         let access = RememberedAccess::open(&home.join("tools"), "test", "tools", "local");
         assert!(access.enabled());
-        let desktop = desktop.remembered_access(access.clone());
+        Ok(desktop.remembered_access(access))
+    }
+
+    fn tools(home: &Path, send: mpsc::Sender<(PathBuf, &'static str)>) -> anyhow::Result<crate::Hub> {
+        let desktop = tools_desktop(home, send)?;
         Ok(crate::Hub::new(Arc::new(desktop.options), Proxy::new(|_| {})))
+    }
+
+    #[test]
+    fn private_safe_and_preview_windows_disable_personal_rex_buttons() -> anyhow::Result<()> {
+        let _lint = lint::Lint::new();
+        for mode in ["private", "safe", "preview"] {
+            let home = tempfile::Builder::new().prefix("rex-disabled-").tempdir_in("/var/tmp")?;
+            let (send, _receive) = mpsc::channel();
+            let mut desktop = tools_desktop(home.path(), send)?;
+            match mode {
+                "private" => desktop = desktop.private(true),
+                "safe" => desktop.options.rex_tools = None,
+                _ => {
+                    desktop = desktop.preview();
+                    desktop.isolate_preview();
+                }
+            }
+            let mut hub = crate::Hub::new(Arc::new(desktop.options), Proxy::new(|_| {}));
+            hub.open(None);
+            let window = &hub.windows[&1];
+            lint::until_drawn(window, "the personal tool", |w, _| w.component_node("forwarding").is_some());
+            lint::drawn(window, move |cx| {
+                let title = olo_kit::words::tr("SSH Agent Forwarding…");
+                let button = cx.agent_nodes().into_iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == title)).expect("forwarding button");
+                assert!(!button.enabled, "{mode} showed an available Rex tool");
+            });
+            window.close();
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn opening_ssh_forwarding_remembers_only_the_personal_tool_launch() -> anyhow::Result<()> {
+        // Another test counts every protected Open Rex question in its process.
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env("OLO_LANGUAGE", "en").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+        })
+        .is_some()
+        {
+            return Ok(());
+        }
+        let _lint = lint::Lint::new();
+        let home = tempfile::Builder::new().prefix("rex-forwarding-").tempdir_in("/var/tmp")?;
+        let (send, receive) = mpsc::channel();
+        let mut hub = tools(home.path(), send)?;
+        hub.open(None);
+        let window = &hub.windows[&1];
+        let access = hub.options.remembered.clone();
+        let ask = || {
+            lint::drawn(window, |cx| cx.headless_active(true));
+            lint::until_drawn(window, "the personal forwarding button", |w, cx| cx.is_window_active() && w.component_node("forwarding").is_some());
+            lint::drawn(window, |cx| {
+                let at = cx
+                    .agent_nodes()
+                    .iter()
+                    .find(|n| n.role == "Button" && n.enabled && n.name.as_ref().is_some_and(|s| s.as_str() == olo_kit::words::tr("SSH Agent Forwarding…")))
+                    .expect("visible forwarding tool")
+                    .bounds
+                    .center();
+                cx.click_at(at);
+            });
+            lint::until_drawn(window, "the protected launch question", |_, cx| !cx.window_state::<Vec<Question>>().is_empty());
+            let alert = lint::drawn(window, |cx| cx.window_state::<Vec<Question>>()[0].alert.clone());
+            lint::until_drawn(&alert, "the choice to remember opening the tool", |_, cx| {
+                cx.agent_nodes().iter().any(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == olo_kit::words::tr("Always Allow")))
+            });
+            assert!(lint::nodes(&alert).is_empty());
+            alert
+        };
+        let pending = ask();
+        assert!(access.list().is_empty() && receive.try_recv().is_err());
+        assert!(olo_kit::words::set("de"));
+        olo_kit::refresh_all_windows();
+        lint::settle(&pending);
+        let escaped = lint::drawn(&pending, |cx| {
+            assert_eq!(cx.window_title(), "Dieses Rex-Werkzeug öffnen?");
+            assert!(olo_kit::agent::tree(cx).nodes.is_empty());
+            let nodes = cx.agent_nodes();
+            let buttons: Vec<_> = nodes.iter().filter(|n| n.role == "Button").filter_map(|n| n.name.as_ref().map(|s| s.as_str())).collect();
+            assert_eq!(buttons, ["Rex öffnen", "Immer erlauben", "Abbrechen"]);
+            let body = nodes.iter().filter_map(|n| n.name.as_ref().map(|s| s.as_str())).collect::<Vec<_>>().join(" ");
+            assert!(body.contains("SSH-Agent") && body.contains("Passwords") && body.contains("Tools"), "{body}");
+            cx.headless_key("escape")
+        });
+        escaped.recv_timeout(lint::HANG_GUARD)?;
+        lint::until_drawn(window, "cancelled launch", |_, cx| cx.window_state::<Vec<Question>>().is_empty());
+        assert!(access.list().is_empty() && receive.try_recv().is_err());
+        ask().messenger().send(AlertMessage::Choose(1));
+        assert_eq!(receive.recv_timeout(lint::HANG_GUARD)?, (home.path().join("rex-tools"), "ssh-forwarding"));
+        assert_eq!(access.list(), [("rex:open:ssh-forwarding".to_owned(), "SSH Agent Forwarding…".to_owned())]);
+        assert!(receive.try_recv().is_err());
+        window.close();
+        Ok(())
     }
 
     #[test]

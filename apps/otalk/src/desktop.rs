@@ -1,3 +1,5 @@
+mod ssh;
+
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -194,6 +196,15 @@ fn open_checked(profile: Profile, id: &str, flags: &[&str], bundled: bool) -> Re
     if safe && !draft.base.manifest.assets.is_empty() {
         desktop = desktop.assets(draft.effective()?.assets);
     }
+    let dir = profile.root.join(id);
+    let mut forwarding = None;
+    if !private && !safe {
+        let access = olo_kit::app_access::RememberedAccess::open(&dir, &profile.key, id, &draft.base.manifest.publisher);
+        if let Some((Foundation::Rex, published)) = &installed {
+            forwarding = ssh::installation(&profile, &draft, published, access.clone());
+        }
+        desktop = desktop.remembered_access(access);
+    }
     if let Some((kind, published)) = installed {
         desktop = desktop.foundation(kind, published);
     }
@@ -203,15 +214,11 @@ fn open_checked(profile: Profile, id: &str, flags: &[&str], bundled: bool) -> Re
     if profile.fixture()? {
         desktop = desktop.clock(otalk_examples::CLOCK_MS);
     }
-    let dir = profile.root.join(id);
-    if !private && !safe {
-        desktop = desktop.remembered_access(olo_kit::app_access::RememberedAccess::open(&dir, &profile.key, id, &draft.base.manifest.publisher));
-    }
     if !private && !safe && native != Foundation::Rex {
         desktop = desktop.rex_tools_root(&dir.join("rex-tools"), crate::terminal::launch_tool);
     }
     if native == Foundation::Rex {
-        desktop = desktop.terminal_profile(&dir.join("terminal"), quick && !crate::restarting(), flags.contains(&"--new-window"), link.filter(|_| !crate::restarting()))?;
+        desktop = desktop.terminal_profile(&dir.join("terminal"), quick && !crate::restarting(), flags.contains(&"--new-window"), link.filter(|_| !crate::restarting()), forwarding)?;
         crate::rex::program_panels::install()?;
         crate::terminal::listen(&profile)?;
     }

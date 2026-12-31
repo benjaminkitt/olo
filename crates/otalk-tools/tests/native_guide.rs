@@ -58,6 +58,36 @@ fn try_layer(app: &str, id: &str, key: &str) -> Result<(Value, Value)> {
 }
 
 #[test]
+fn the_rex_guide_previews_ssh_forwarding_without_using_the_service() -> Result<()> {
+    let guide = guide("rex");
+    let mut package = otalk_package::Package::create("host-access", "Host Access", "local")?;
+    for (file, start) in [("app.otalk", "app HostAccess "), ("spec.md", "# Host Access\n"), ("checks.otalk", "check host.forwarding ")] {
+        let source = guide
+            .split("```")
+            .skip(1)
+            .step_by(2)
+            .filter_map(|block| block.split_once('\n'))
+            .map(|(_, text)| text)
+            .find(|text| text.starts_with(start))
+            .with_context(|| format!("Missing {file} in the Rex guide"))?;
+        package.files.insert(file.into(), source.as_bytes().to_vec());
+    }
+    let profile = tempfile::tempdir()?;
+    let registry = Registry::new(profile.path());
+    let mut fixture = otalk_check::Fixture::default();
+    let (program, _) = otalk_tools::prepare_trial(&registry, &registry.propose(package)?, &mut fixture)?;
+    assert!(program.needs.is_empty());
+    let report = otalk_check::run(program.clone());
+    assert!(report.passed(), "{report:?}");
+    let preview = otalk_check::preview(program, &fixture, &[])?;
+    let tool = preview.view.walk().find(|n| n.key == "forwarding").context("Missing forwarding button")?;
+    assert_eq!(tool.kind, "RexHostTool");
+    assert_eq!(tool.props["action"], "ssh-forwarding");
+    assert!(tool.callbacks.is_empty() && preview.effects.is_empty());
+    Ok(())
+}
+
+#[test]
 fn tracker_hides_the_navigator_in_column_view() -> Result<()> {
     let (before, after) = try_layer("tracker", "quiet-folders", "folder")?;
     assert_eq!(before["mode"], "columns");

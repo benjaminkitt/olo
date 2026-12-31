@@ -1540,11 +1540,11 @@ Allow Sleep
 Allow Sleep (awake until {})
 Разрешить сон (не засыпать до {})
 
+Allow This Session
+Разрешить этот сеанс
+
 Allow This Terminal
 Разрешить этот терминал
-
-Allow This Terminal lets it add and change items without asking until Passwords locks.
-«Разрешить этот терминал» позволяет добавлять и изменять записи без запроса, пока Passwords не заблокирован.
 
 Allow it on the phone
 Разрешите доступ на телефоне
@@ -31306,6 +31306,9 @@ sudo отклонил команду
 {} left Token Manager.
 {} больше не в Token Manager.
 
+{} lets commands add, edit, move and restore items without asking again.
+Если выбрать «{}», команды смогут добавлять, изменять, переносить и восстанавливать записи без повторного запроса.
+
 {} likely from {}
 С {1} вероятно: {0}
 
@@ -56352,3 +56355,72 @@ Start or unlock your SSH agent and check that it has a key for {}.
 
 Lets apps ask Olo Passwords for logins and SSH keys.
 Приложения могут запрашивать у Olo Passwords данные для входа и ключи SSH.
+
+Allow “{}” ({}) to forward your SSH agent to {}?
+Разрешить приложению «{}» ({}) перенаправить ваш SSH-агент на {}?
+
+All programs in that remote account can list your public keys and their names and request signatures. Your private keys stay here.
+Все программы, запущенные под этой учётной записью на удалённом узле, могут получить список ваших открытых ключей с их именами и запрашивать подписи. Закрытые ключи остаются на этом компьютере.
+
+Allow Once lasts for this connection. Always Allow covers future connections from this app to this account. You can revoke access in Review Access.
+«Разрешить один раз» действует только для этого подключения. «Всегда разрешать» действует и при следующих подключениях этого приложения к этой учётной записи. Отозвать разрешение можно в разделе «Проверить доступ».
+
+SSH agent for {}
+SSH-агент для {}
+
+Open Olo Passwords and choose it for SSH and Git in Preferences ▸ Security ▸ Password Manager.
+Откройте Olo Passwords и выберите его для SSH и Git в разделе «Настройки ▸ Безопасность ▸ Менеджер паролей».
+
+This opens SSH Agent Forwarding in this app’s Rex profile. Forwarding requires separate approval in Passwords for this app and the remote account.
+В профиле Rex этого приложения откроется окно «Перенаправление SSH-агента». Для перенаправления нужно отдельное разрешение в Passwords для этого приложения и удалённой учётной записи.
+
+SSH Agent Forwarding…
+Перенаправление SSH-агента…
+
+SSH Agent Forwarding
+Перенаправление SSH-агента
+
+Verified SSH account
+Проверенная учётная запись SSH
+
+Choose a saved SSH host.
+Выберите сохранённый узел SSH.
+
+Connect to this host to verify the SSH account.
+Подключитесь к этому узлу, чтобы проверить учётную запись SSH.
+
+Rex is verifying the SSH account…
+Rex проверяет учётную запись SSH…
+
+Turn on “{}” in Host Permissions.
+В разделе «Разрешения узла» включите «{}».
+
+SSH agent forwarding is unavailable in this window.
+В этом окне нельзя перенаправить SSH-агент.
+
+Forwarding is off. Ask Passwords to allow this app to use your SSH agent on this account.
+Перенаправление отключено. Запросите в Passwords разрешение для этого приложения использовать ваш SSH-агент в этой учётной записи.
+
+Waiting for your choice in Passwords…
+Ожидание вашего ответа в Passwords…
+
+Allowed for this connection only.
+Разрешено только для этого подключения.
+
+Allowed for this account, including when this app reconnects.
+Разрешено для этой учётной записи, в том числе при повторном подключении этого приложения.
+
+The SSH agent is available on this host.
+SSH-агент доступен на этом узле.
+
+The SSH agent is not available on this host right now.
+Сейчас SSH-агент недоступен на этом узле.
+
+Stopping SSH agent forwarding…
+Остановка перенаправления SSH-агента…
+
+Request Access…
+Запросить доступ…
+
+Olo will stop forwarding the SSH agent to this account. The terminal will stay open.
+Olo прекратит перенаправление SSH-агента на эту учётную запись. Терминал останется открытым.

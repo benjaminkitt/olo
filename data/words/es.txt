@@ -1526,11 +1526,11 @@ Permitir reposo
 Allow Sleep (awake until {})
 Permitir reposo (despierto hasta {})
 
+Allow This Session
+Permitir esta sesión
+
 Allow This Terminal
 Permitir este terminal
-
-Allow This Terminal lets it add and change items without asking until Passwords locks.
-Permitir este terminal le deja añadir y cambiar elementos sin preguntar hasta que Passwords se bloquee.
 
 Allow it on the phone
 Permítelo en el teléfono
@@ -30624,6 +30624,9 @@ quedan {}
 {} left Token Manager.
 {} salió de Token Manager.
 
+{} lets commands add, edit, move and restore items without asking again.
+Si eliges {}, los comandos podrán añadir, editar, mover y restaurar elementos sin volver a pedirte permiso.
+
 {} likely from {}
 {} probable desde las {}
 
@@ -55390,3 +55393,72 @@ Inicia o desbloquea el agente SSH y comprueba que tenga una clave para {}.
 
 Lets apps ask Olo Passwords for logins and SSH keys.
 Permite que las apps soliciten datos de acceso y claves SSH a Olo Passwords.
+
+Allow “{}” ({}) to forward your SSH agent to {}?
+¿Permitir que «{}» ({}) reenvíe tu agente SSH a {}?
+
+All programs in that remote account can list your public keys and their names and request signatures. Your private keys stay here.
+Todos los programas de esa cuenta remota pueden ver la lista de tus claves públicas con sus nombres y solicitar firmas. Tus claves privadas se quedan aquí.
+
+Allow Once lasts for this connection. Always Allow covers future connections from this app to this account. You can revoke access in Review Access.
+«Permitir una vez» se aplica a esta conexión. «Permitir siempre» incluye las conexiones futuras de esta app a esta cuenta. Puedes revocar el permiso en «Revisar acceso».
+
+SSH agent for {}
+Agente SSH para {}
+
+Open Olo Passwords and choose it for SSH and Git in Preferences ▸ Security ▸ Password Manager.
+Abre Olo Passwords y elígelo para SSH y Git en Preferencias ▸ Seguridad ▸ Gestor de contraseñas.
+
+This opens SSH Agent Forwarding in this app’s Rex profile. Forwarding requires separate approval in Passwords for this app and the remote account.
+Se abrirá «Reenvío del agente SSH» en el perfil de Rex de esta app. Para activar el reenvío, debes dar permiso por separado en Passwords para esta app y la cuenta remota.
+
+SSH Agent Forwarding…
+Reenvío del agente SSH…
+
+SSH Agent Forwarding
+Reenvío del agente SSH
+
+Verified SSH account
+Cuenta SSH verificada
+
+Choose a saved SSH host.
+Elige un host SSH guardado.
+
+Connect to this host to verify the SSH account.
+Conéctate a este host para verificar la cuenta SSH.
+
+Rex is verifying the SSH account…
+Rex está verificando la cuenta SSH…
+
+Turn on “{}” in Host Permissions.
+Activa «{}» en «Permisos del host».
+
+SSH agent forwarding is unavailable in this window.
+El reenvío del agente SSH no está disponible en esta ventana.
+
+Forwarding is off. Ask Passwords to allow this app to use your SSH agent on this account.
+El reenvío está desactivado. Pide a Passwords que permita a esta app usar tu agente SSH en esta cuenta.
+
+Waiting for your choice in Passwords…
+Esperando tu respuesta en Passwords…
+
+Allowed for this connection only.
+Se permite solo para esta conexión.
+
+Allowed for this account, including when this app reconnects.
+Se permite para esta cuenta, incluso cuando esta app vuelva a conectarse.
+
+The SSH agent is available on this host.
+El agente SSH está disponible en este host.
+
+The SSH agent is not available on this host right now.
+Por ahora, el agente SSH no está disponible en este host.
+
+Stopping SSH agent forwarding…
+Deteniendo el reenvío del agente SSH…
+
+Request Access…
+Solicitar acceso…
+
+Olo will stop forwarding the SSH agent to this account. The terminal will stay open.
+Olo dejará de reenviar el agente SSH a esta cuenta. El terminal seguirá abierto.

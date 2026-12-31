@@ -327,6 +327,7 @@ impl TerminalSurface {
             let result = match sheet {
                 TerminalSheet::Setup => return p.execute_action("client.onboarding", None, cx),
                 TerminalSheet::SessionColors => return cx.emit("session-colors".to_owned()),
+                TerminalSheet::Host("host-ssh-forwarding", _) if !data.is_empty() || agent::invoking() => return,
                 TerminalSheet::Host(id, _) => return p.open_host_tool(id, cx),
                 TerminalSheet::QuickShortcut => {
                     if data.is_empty() && crate::alternate::desktop_profile() {
@@ -367,7 +368,10 @@ impl TerminalSurface {
 
     pub fn close(&self, cx: &mut WindowCx) {
         self.retire_vault(cx);
-        self.0.update(cx, |p, cx| p.window_closing(cx));
+        self.0.update(cx, |p, cx| {
+            p.retire_forwarding();
+            p.window_closing(cx);
+        });
     }
 
     pub fn drop_over(&self, offer: Option<&DropOffer>, at: Point<Pixels>, cx: &mut WindowCx) -> Option<DropAccept> {
@@ -384,7 +388,10 @@ impl TerminalSurface {
 
     pub fn prepare_upgrade(&self, cx: &mut WindowCx) {
         self.retire_vault(cx);
-        self.0.update(cx, |p, cx| p.release_screen(cx));
+        self.0.update(cx, |p, cx| {
+            p.retire_forwarding();
+            p.release_screen(cx);
+        });
     }
 }
 

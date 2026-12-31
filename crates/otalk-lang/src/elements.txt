@@ -182,7 +182,7 @@ UsageStatus() | Show scan progress, the selected size or a total for the current
 UsageDetails() | Show the selected path, the active scan path or an explanation of items that need review.
 UsageGuide() | Explain how to use the rings and the Collector when both are visible.
 UsageCollector(compact: Bool) | Review items dragged into the Collector or use its short form.
-RexHostTool(action: Text) | requires action | Offer a host action such as hosts, add-host, account, permissions or remote-access. Rex chooses the host in a native window. A personal app needs approval each time.
+RexHostTool(action: Text) | requires action | Offer hosts, add-host, account, permissions, remote-access or ssh-forwarding. The user chooses the host in Rex. Opening a tool in a personal app requires permission. SSH agent forwarding needs separate approval in Passwords for the app and verified remote account.
 RexSessionTool(action: Text) | requires action | Offer sessions, new-session, colors, palette or shortcuts. A personal app can request sessions or colors in its separate profile after approval.
 RexSetupTool(step: Text) | requires step | Offer Get Started with setup, or open a specific native tool in the installed Rex guide. The user confirms before a personal app opens its own guide.
 RexSessionColor(session: Text, color: Text) | requires session color | Inside TerminalLayout, request an accent for the current opaque session. Leave color empty to restore the default.

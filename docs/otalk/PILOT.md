@@ -642,6 +642,13 @@ socket and apply the change. Select it under **SSH agent**. Rex remembers
 each provider’s path separately. If that agent stops, Rex reports the
 problem and waits for you to retry or choose another agent.
 
+To let programs in a remote SSH account sign in elsewhere with keys
+from Passwords, choose **View ▸ Host Tools**. On the **Permissions**
+page, open **SSH Agent Forwarding…**. A personal app can offer this button
+too. Opening it gives the app no keys. Check the verified account
+before you request access. See [SSH agent forwarding](rex/README.md#ssh-agent-forwarding)
+for the approval steps and how to stop forwarding.
+
 Each profile keeps its terminal preferences under `rex/terminal`.
 Search Preferences by label or exact setting ID. Use the scope menu to
 reset a setting, its group or every setting. Revert returns to the

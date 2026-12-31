@@ -1526,11 +1526,11 @@ Slaapstand toestaan
 Allow Sleep (awake until {})
 Slaapstand toestaan (wakker tot {})
 
+Allow This Session
+Deze sessie toestaan
+
 Allow This Terminal
 Deze terminal toestaan
-
-Allow This Terminal lets it add and change items without asking until Passwords locks.
-Met ‘Deze terminal toestaan’ voegt het zonder te vragen onderdelen toe en wijzigt het ze, tot Passwords vergrendelt.
 
 Allow it on the phone
 Sta het toe op de telefoon
@@ -30624,6 +30624,9 @@ nog {}
 {} left Token Manager.
 {} heeft Token Manager verlaten.
 
+{} lets commands add, edit, move and restore items without asking again.
+Met ‘{}’ kunnen opdrachten zonder verdere bevestiging onderdelen toevoegen, bewerken, verplaatsen en terugzetten.
+
 {} likely from {}
 {} waarschijnlijk vanaf {}
 
@@ -55390,3 +55393,72 @@ Start of ontgrendel je SSH-agent en controleer of deze een sleutel voor {} heeft
 
 Lets apps ask Olo Passwords for logins and SSH keys.
 Laat apps inloggegevens en SSH-sleutels opvragen bij Olo Passwords.
+
+Allow “{}” ({}) to forward your SSH agent to {}?
+Mag ‘{}’ ({}) uw SSH-agent doorsturen naar {}?
+
+All programs in that remote account can list your public keys and their names and request signatures. Your private keys stay here.
+Alle programma’s in dat account op de andere computer kunnen uw openbare sleutels met hun namen opvragen en om een handtekening vragen. Uw privésleutels blijven hier.
+
+Allow Once lasts for this connection. Always Allow covers future connections from this app to this account. You can revoke access in Review Access.
+‘Eenmalig toestaan’ geldt voor deze verbinding. ‘Altijd toestaan’ geldt ook voor toekomstige verbindingen van deze app met dit account. U kunt de toestemming intrekken via ‘Toegang controleren’.
+
+SSH agent for {}
+SSH-agent voor {}
+
+Open Olo Passwords and choose it for SSH and Git in Preferences ▸ Security ▸ Password Manager.
+Open Olo Passwords en kies het voor SSH en Git in Voorkeuren ▸ Beveiliging ▸ Wachtwoordbeheer.
+
+This opens SSH Agent Forwarding in this app’s Rex profile. Forwarding requires separate approval in Passwords for this app and the remote account.
+Hiermee opent u ‘SSH-agent doorsturen’ in het Rex-profiel van deze app. Voor het doorsturen moet u in Passwords apart toestemming geven voor deze app en het account op de andere computer.
+
+SSH Agent Forwarding…
+SSH-agent doorsturen…
+
+SSH Agent Forwarding
+SSH-agent doorsturen
+
+Verified SSH account
+Geverifieerd SSH-account
+
+Choose a saved SSH host.
+Kies een opgeslagen SSH-host.
+
+Connect to this host to verify the SSH account.
+Maak verbinding met deze host om het SSH-account te verifiëren.
+
+Rex is verifying the SSH account…
+Rex verifieert het SSH-account…
+
+Turn on “{}” in Host Permissions.
+Schakel ‘{}’ in bij ‘Hostrechten’.
+
+SSH agent forwarding is unavailable in this window.
+U kunt de SSH-agent in dit venster niet doorsturen.
+
+Forwarding is off. Ask Passwords to allow this app to use your SSH agent on this account.
+Doorsturen staat uit. Vraag Passwords om deze app toe te staan uw SSH-agent voor dit account te gebruiken.
+
+Waiting for your choice in Passwords…
+Wachten op uw keuze in Passwords…
+
+Allowed for this connection only.
+Alleen toegestaan voor deze verbinding.
+
+Allowed for this account, including when this app reconnects.
+Toegestaan voor dit account, ook als deze app opnieuw verbinding maakt.
+
+The SSH agent is available on this host.
+De SSH-agent is beschikbaar op deze host.
+
+The SSH agent is not available on this host right now.
+De SSH-agent is momenteel niet beschikbaar op deze host.
+
+Stopping SSH agent forwarding…
+Doorsturen van de SSH-agent stoppen…
+
+Request Access…
+Toegang aanvragen…
+
+Olo will stop forwarding the SSH agent to this account. The terminal will stay open.
+Olo stopt met het doorsturen van de SSH-agent naar dit account. De terminal blijft open.

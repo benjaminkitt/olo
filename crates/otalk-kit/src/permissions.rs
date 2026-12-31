@@ -3,9 +3,9 @@
 
 use crate::{Permission, TrustedHost};
 use olo_kit::{
-    Cx, Element, ParentElement as _, SharedString, Styled as _, View, WindowHandle, WindowOptions, agent,
+    Cx, Element, FontWeight, ParentElement as _, SharedString, Styled as _, View, WindowHandle, WindowOptions, agent,
     app_access::RememberedAccess,
-    div, metrics as m, px, tr,
+    div, metrics as m, px, style, tr,
     widgets::{Alert, Button, Column, ColumnListView, ListModel, MenuField, StringView, alert::open_protected_alert_over, list_height},
     words,
 };
@@ -34,8 +34,25 @@ pub(crate) struct Access {
 #[derive(Clone, Eq, PartialEq)]
 struct Grant {
     key: String,
-    caption: String,
+    label: String,
+    account: Option<String>,
     epoch: u64,
+}
+
+impl Grant {
+    // An account reference may change as other grants come and go.
+    // The original label and revision identify the person's choice.
+    fn same_choice(&self, other: &Self) -> bool {
+        self.key == other.key && self.epoch == other.epoch && self.label == other.label
+    }
+
+    fn caption(&self) -> String {
+        grant_label(&self.key, self.account.as_deref().unwrap_or(&self.label))
+    }
+
+    fn names_destination(&self) -> bool {
+        self.key.starts_with("rdp:") || self.key.starts_with("ssh:forward:")
+    }
 }
 
 struct Question {
@@ -62,8 +79,12 @@ pub(crate) fn open_for_vault(title: &str, host: Arc<dyn TrustedHost>, parent: ol
     panel(title, host, None, Some(parent), remembered)
 }
 
+fn access_title(app: &str) -> String {
+    format!("{} · {app}", tr!("Access"))
+}
+
 fn panel(title: &str, host: Arc<dyn TrustedHost>, owner: Option<crate::drafts::Owner>, parent: Option<olo_kit::WindowId>, remembered: RememberedAccess) -> WindowHandle<Access> {
-    let spec = WindowOptions { fixed: true, ..WindowOptions::new(format!("{title} · {}", tr!("Access")), 480., 1.).dialog().fits_content() };
+    let spec = WindowOptions { fixed: true, ..WindowOptions::new(access_title(title), 480., 1.).dialog().fits_content() };
     let spec = if owner.is_some() { spec.restore_key("otalk-access") } else { spec.closes_with_parent() };
     let app = title.to_owned();
     let build = move |cx: &mut Cx<Access>| {
@@ -104,6 +125,9 @@ fn grant_label(key: &str, label: &str) -> String {
     }
     if key.starts_with("rdp:v1:control:") {
         return tr!("Control {}", label);
+    }
+    if key.starts_with("ssh:forward:") {
+        return tr!("SSH agent for {}", label);
     }
     let name = words::of_text(label);
     if key.starts_with("model:") {
@@ -149,25 +173,27 @@ impl Access {
     }
 
     fn refresh_grants(&mut self, cx: &mut Cx<Self>) {
-        let grants: Vec<_> = self.remembered.list().into_iter().map(|(key, label)| Grant { caption: grant_label(&key, &label), epoch: self.remembered.epoch(&key), key }).collect();
+        let saved = self.remembered.list();
+        let accounts = olo_rex::app_ssh::review_accounts(&saved);
+        let grants: Vec<_> = saved.into_iter().zip(accounts).map(|((key, label), account)| Grant { epoch: self.remembered.epoch(&key), key, label, account }).collect();
         if self.question.as_ref().is_some_and(|q| !grants.contains(&q.grant) || !self.current(&q.grant)) {
             self.close_question();
             self.message = tr!("Access changed. Review the current permissions.").into();
         }
         if grants != self.grants {
-            if grants.iter().any(|g| g.key.starts_with("rdp:")) {
+            if grants.iter().any(Grant::names_destination) {
                 agent::protect(cx, true);
-            } else if self.grants.iter().any(|g| g.key.starts_with("rdp:")) {
+            } else if self.grants.iter().any(Grant::names_destination) {
                 // Wait for the frame containing the destination to go away.
                 cx.after_flush(|cx| {
                     let _ = cx.update_main_view(|w: &mut Access, cx| {
-                        if !w.grants.iter().any(|g| g.key.starts_with("rdp:")) {
+                        if !w.grants.iter().any(Grant::names_destination) {
                             agent::protect(cx, false);
                         }
                     });
                 });
             }
-            let selected = self.selected_grant().and_then(|g| grants.iter().position(|item| item == g)).unwrap_or_default();
+            let selected = self.selected_grant().and_then(|g| grants.iter().position(|item| item.same_choice(g))).unwrap_or_default();
             self.list.cancel_row_press();
             self.list.select_row(selected);
             self.grants = grants;
@@ -178,7 +204,7 @@ impl Access {
         self.remembered.enabled()
             && self.remembered.allows(&grant.key)
             && self.remembered.epoch(&grant.key) == grant.epoch
-            && self.remembered.list().iter().any(|(key, label)| *key == grant.key && grant_label(key, label) == grant.caption)
+            && self.remembered.list().iter().any(|(key, label)| *key == grant.key && *label == grant.label)
     }
 
     fn close_question(&mut self) {
@@ -217,9 +243,24 @@ impl Access {
         let token = Arc::new(());
         let reply = Arc::downgrade(&token);
         let to = cx.messenger();
-        let subject = tr!("Revoke “{}” for “{}”?", grant.caption, self.app);
+        let app = self.app.clone();
+        let shown = grant.clone();
+        let describe = move || Self::revoke_prompt(&app, &shown);
+        let buttons: &'static [&'static str] = &["Revoke", "Cancel"];
+        let window = open_protected_alert_over(cx.window_id(), tr!("Revoke Access?"), "warning", &describe(), buttons, move |answer| {
+            to.send(Msg::Answer(reply.clone(), answer == Some(0)));
+        });
+        window.update(move |alert, _| alert.follow_language("Revoke Access?", buttons, describe));
+        self.question = Some(Question { grant, token, window });
+        cx.invalidate();
+    }
+
+    fn revoke_prompt(app: &str, grant: &Grant) -> String {
+        let subject = tr!("Revoke “{}” for “{}”?", grant.caption(), app);
         let detail = if grant.key.starts_with("rdp:") {
             tr!("Olo will disconnect sessions using this permission and ask again next time.")
+        } else if grant.key.starts_with("ssh:forward:") {
+            tr!("Olo will stop forwarding the SSH agent to this account. The terminal will stay open.")
         } else if grant.key.starts_with("rex:open:") {
             tr!("Olo will ask before opening this tool again. Existing windows stay open.")
         } else if grant.key == "passwords:link-selected" {
@@ -233,11 +274,7 @@ impl Access {
         } else {
             tr!("Olo will ask again before allowing this access.")
         };
-        let window = open_protected_alert_over(cx.window_id(), tr!("Revoke Access?"), "warning", &format!("{subject}\n\n{detail}"), &["Revoke", "Cancel"], move |answer| {
-            to.send(Msg::Answer(reply.clone(), answer == Some(0)));
-        });
-        self.question = Some(Question { grant, token, window });
-        cx.invalidate();
+        format!("{subject}\n\n{detail}")
     }
 
     fn answer(&mut self, reply: Weak<()>, yes: bool, cx: &mut Cx<Self>) {
@@ -334,6 +371,7 @@ impl View for Access {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        cx.set_window_title(access_title(&self.app));
         let width = f32::from(cx.viewport_size().width) - 2. * m::WINDOW_INSET;
         let row = || div().flex().items_center().gap(px(m::SPACING));
         let mut root = div().flex().flex_col().p(px(m::WINDOW_INSET)).gap(px(m::SPACING));
@@ -362,7 +400,12 @@ impl View for Access {
         if !self.grants.is_empty() {
             let entries = ColumnListView::new(cx, "remembered", &self.list, vec![Column::new("Always allowed", 80.).no_sort()], self.grants.len(), |v: &Self, cell, g| {
                 if let Some(item) = v.grants.get(cell.row) {
-                    cell.text(g, item.caption.clone());
+                    if item.account.is_some() {
+                        // Keep the port and any reference visible on long accounts.
+                        cell.name_with(g, item.caption(), style::ui_font(FontWeight::NORMAL), cell.text_color);
+                    } else {
+                        cell.text(g, item.caption());
+                    }
                 }
             })
             .no_header()

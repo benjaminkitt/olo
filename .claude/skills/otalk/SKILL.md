@@ -77,6 +77,16 @@ app that holds the records. Choose the row naming the caller. For
 example, in Hours the Billing row controls what Hours can read on
 Billing's behalf. See `guide data` for field limits.
 
+For SSH agent forwarding, use `guide RexHostTool` and `guide rex`.
+An installed app can put `RexHostTool("ssh-forwarding", id: "forwarding")`
+in a `Panel` or `Toolbar`. Use `expect screen.has("forwarding")` in a check
+and verify `props.action` is `ssh-forwarding` in the preview. Never click
+the tool to test it. Rex keeps the verified account and keys out of
+the script. Opening the tool and allowing the host are separate from
+the person's decision in Passwords. Explain that any program running
+as that remote account can ask to sign in elsewhere. To revoke
+remembered forwarding, use the originating app's **Review Access…**.
+
 Secrets Vault separates opening a vault, linking fields and sharing.
 **Always Allow** for a vault covers that installed app across windows.
 In Passwords, **Always Allow** skips the link question only for fields

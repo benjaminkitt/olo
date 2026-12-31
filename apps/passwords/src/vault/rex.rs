@@ -1,11 +1,12 @@
 //! A Passwords approval follows one field through edits. Changing its
-//! vault, account, section or type requires a new selection.
+//! vault, account, section or type requires a new selection. SSH agent
+//! access uses a separate approval for an app and a verified account.
 
 use super::{Item, ItemState, Vault, XChaCha20Poly1305, XNonce, random};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use olo_keychain::{
-    Response,
+    Response, app_ssh,
     rex::{Approval, Candidate, Field, MAX_BATCH, MAX_TOTAL, MAX_VALUE, Proof, Query, Record, Reply},
 };
 use onepassword::{ItemCategory, ItemFieldType};
@@ -56,6 +57,12 @@ struct Choice<'a> {
 enum Kind<'a> {
     Note,
     Concealed { section: Option<&'a str>, id: &'a str },
+}
+
+// A remembered grant covers reconnects to this same verified account.
+// Allow Once covers only the connection the person approved.
+fn ssh_context(scope: &app_ssh::Scope, connection: [u8; 16], remember: bool) -> impl serde::Serialize + '_ {
+    ("olo-otalk-ssh-agent-v1", scope, remember, (!remember).then_some(connection))
 }
 
 impl Vault {
@@ -134,6 +141,39 @@ impl Vault {
     const PICKER: &str = "olo-otalk-password-picker-v1";
     const BATCH: &str = "olo-otalk-password-selection-v1";
     const FIELD: &str = "olo-otalk-vault-approval-v1";
+
+    /// Only the native prompt can supply a choice. Every subsequent agent
+    /// operation needs its own check, even after a successful Check.
+    pub(crate) fn app_ssh_reply(&self, query: &app_ssh::Query, confirmed: Option<bool>, weak: impl FnOnce(String, String)) -> Response {
+        use app_ssh::{Query, Reply, Ticket};
+        use base64::engine::general_purpose::STANDARD;
+
+        if self.is_shared() || self.unwritten() || !query.valid() {
+            return Response::Declined;
+        }
+        let approved = |t: &Ticket| confirmed.is_none() && self.verify(ssh_context(&t.scope, t.connection, t.remember), &t.proof.0).is_some();
+        match query {
+            Query::Authorize { scope, connection } => {
+                let Some(remember) = confirmed else { return Response::Declined };
+                let Some(proof) = self.issue(ssh_context(scope, *connection, remember)) else { return Response::Declined };
+                Response::AppSsh { reply: Reply::Granted { proof: Proof(proof), remember } }
+            }
+            Query::Check { ticket } if approved(ticket) => Response::AppSsh { reply: Reply::Valid },
+            Query::Keys { ticket } if approved(ticket) => Response::SshKeys { keys: crate::agent::keys(&self.data) },
+            Query::Sign { ticket, key, data, flags } if approved(ticket) => {
+                let (Ok(key), Ok(data)) = (STANDARD.decode(key), STANDARD.decode(data)) else { return Response::Declined };
+                let data = Zeroizing::new(data);
+                let Ok(signed) = crate::agent::sign(&self.data, &key, &data, *flags) else {
+                    return Response::Error { message: "Passwords could not sign the SSH request.".into() };
+                };
+                if let Some(algorithm) = signed.weak_algorithm {
+                    weak(signed.title, algorithm);
+                }
+                Response::SshSignature { signature: STANDARD.encode(signed.signature) }
+            }
+            _ => Response::Declined,
+        }
+    }
 
     pub(crate) fn rex_reply(&self, query: &Query, confirmed: Option<bool>) -> Response {
         if self.is_shared() || self.unwritten() {

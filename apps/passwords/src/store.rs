@@ -129,6 +129,7 @@ pub enum Job {
         incoming: Box<Incoming>,
         remember: bool,
     },
+    AppSsh(crate::app_ssh::Work),
     /// Answer another app (Chrome's extension): `candidates` are the logins
     /// saved for its page (for a passkey to sign with: the one chosen);
     /// `vault` is where a new one goes.
@@ -576,6 +577,7 @@ fn saved_for(v: &Vault, item: Item, created: bool) -> Reply {
 /// written.
 fn refuse(job: Job, e: &Error, pending: usize, reply: &impl Fn(Reply), answer: &impl Fn(Box<Incoming>, Response)) {
     match job {
+        Job::AppSsh(work) => work.decline(),
         Job::Create { params, editor, .. } => reply(not_saved(editor.map(|(n, _)| n), &params.title, e)),
         Job::Put { item, editor, .. } => reply(not_saved(editor, &item.title, e)),
         Job::Get { item, .. } => reply(Reply::Missing { item, error: describe(e) }),
@@ -770,10 +772,14 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
             proxy.send(DraftCheck { serial, generation: gen_of_job, sealed: session.draft.is_some() });
             continue;
         }
-        if gen_of_job < generation {
+        let fresh = || current.load(Ordering::Acquire) == gen_of_job;
+        if gen_of_job < generation || matches!(&job, Job::AppSsh(work) if !fresh() || vault.is_none() || !work.live()) {
+            // The approval's socket worker may still be watching for a disconnect.
+            if let Job::AppSsh(work) = job {
+                work.decline();
+            }
             continue;
         }
-        let fresh = || current.load(Ordering::Acquire) == gen_of_job;
         // Finish edits the person saved. A later sync will compare any
         // remote changes with those edits after a Close.
         // A queued request, export or sync plan cannot cross a lock.
@@ -790,7 +796,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
         if matches!(job, Job::Get { .. }) && queue.iter().any(|(_, j)| matches!(j, Job::Get { .. })) {
             continue;
         }
-        copies_due = !matches!(job, Job::Get { .. } | Job::GetMany(_) | Job::AnnounceUnlock | Job::DraftTaken | Job::Close { .. } | Job::Cli { .. } | Job::Sync { .. } | Job::Decline);
+        copies_due = !matches!(job, Job::Get { .. } | Job::GetMany(_) | Job::AnnounceUnlock | Job::DraftTaken | Job::Close { .. } | Job::Cli { .. } | Job::AppSsh(_) | Job::Sync { .. } | Job::Decline);
         // What's shared with an agent screen is read only.
         if vault.as_ref().is_some_and(Vault::is_shared)
             && matches!(
@@ -1336,6 +1342,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                     tracing::warn!("could not tell widgets that Passwords unlocked: {e}");
                 }
             }
+            Job::AppSsh(work) => work.run(v, fresh, &reply),
             Job::ApproveVault { incoming, remember } => {
                 let response = match &incoming.request {
                     Request::Vault { query } if incoming.vault_peer() => v.rex_reply(query, Some(remember)),
@@ -1845,8 +1852,10 @@ fn keychain(c: &mut Vault, request: &Request, candidates: &[(String, String)], v
         }
         // (Its own jobs: `OtpRead`, `OtpSave`.)
         Request::OtpScan { .. } => Response::Error { message: "unexpected".into() },
-        // What's shared with agent screens (the app checked who asks).
+        // The app's SSH requests must have a live app_ssh::Work.
+        Request::AppSsh { .. } => Response::Declined,
         Request::Vault { query } => c.rex_reply(query, None),
+        // What's shared with agent screens (the app checked who asks).
         Request::Shares => shares(c),
         Request::SetShares { everywhere, screen } => {
             let shares = &mut c.data.shares;

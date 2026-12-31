@@ -167,6 +167,15 @@ fn proof(source: &Effective) -> Result<Proof> {
 
 #[test]
 fn upgrading_rex_keeps_a_custom_navigator_and_the_session_colors_layer() -> Result<()> {
+    fn permissions(app: &mut otalk_runtime::Runtime, host: &str) -> Result<Vec<String>> {
+        for event in [host, "hosts:permissions"] {
+            let change = app.render(760., 540.)?.walk().find(|n| n.key == "workspace").unwrap().callbacks["change"];
+            app.invoke(change, &[event.into()])?;
+        }
+        let view = app.render(346., 220.)?;
+        Ok(view.walk().filter(|n| n.kind == "RexHostTool").map(|n| n.props["action"].as_str().unwrap().to_owned()).collect())
+    }
+
     let folder = tempfile::tempdir()?;
     let registry = Registry::new(folder.path());
     let history = Path::new(env!("CARGO_MANIFEST_DIR")).join("history");
@@ -198,6 +207,25 @@ fn upgrading_rex_keeps_a_custom_navigator_and_the_session_colors_layer() -> Resu
     let view = app.render(1080., 700.)?;
     assert!(view.walk().any(|n| n.kind == "HostTree" && n.props["preview_rows"] == 2));
     assert!(view.walk().any(|n| n.kind == "VaultLink"));
+    let remote = "hosts:remote saved ready ssh server";
+    assert_eq!(permissions(&mut app, remote)?, ["remote-access", "permissions", "ssh-forwarding", "access", "sound", "notifications"]);
+    assert!(permissions(&mut app, "hosts:remote saved offline ssh")?.iter().any(|tool| tool == "ssh-forwarding"));
+    assert!(!permissions(&mut app, "hosts:local ready server")?.iter().any(|tool| tool == "ssh-forwarding"));
+
+    // A person can keep the previous list of actions without replacing
+    // the page, change handlers or personal navigator.
+    let old = std::fs::read_to_string(history.join("rex-v4/hosts.otalk"))?;
+    let operations = &old[old.find("fn hostOperations(").unwrap()..old.find("// @id host-action").unwrap()];
+    let mut draft = current.clone();
+    draft.put(Layer::parse(&format!(
+        r#"// @layer {{"app":"rex","id":"my-actions","name":"My actions","origin":"local","version":1,"host":[1,1],"base":[5,5]}}
+// @replace host-operations
+{operations}
+"#
+    ))?)?;
+    let mut customized = otalk_runtime::Runtime::new(std::sync::Arc::new(draft.effective()?.compile(&[])?))?;
+    customized.open()?;
+    assert_eq!(permissions(&mut customized, remote)?, ["remote-access", "permissions", "access", "sound", "notifications"]);
     registry.activate(&registry.rollback("rex")?, "rollback", proof)?;
     assert_eq!(registry.edit("rex")?.layers, [original, personal]);
     Ok(())

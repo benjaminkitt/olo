@@ -166,3 +166,128 @@ fn a_replacement_login_cannot_inherit_a_link_or_a_pending_selection() {
     assert_eq!(current[0].name, selected[0].name);
     assert_ne!(current[0].id, selected[0].id);
 }
+
+fn ssh(v: &Vault, query: &app_ssh::Query, confirmed: Option<bool>) -> Response {
+    v.app_ssh_reply(query, confirmed, |_, _| panic!("unexpected weak key warning"))
+}
+
+fn ssh_scope() -> app_ssh::Scope {
+    app_ssh::Scope {
+        installation: [1; 16],
+        epoch: 4,
+        app_id: "sample-app".into(),
+        app: "Sample App".into(),
+        host_id: "host-1".into(),
+        hostname: "build.example".into(),
+        port: 22,
+        user: "jo".into(),
+        host_key: [2; 32],
+    }
+}
+
+fn ssh_grant(v: &Vault, remember: bool) -> app_ssh::Ticket {
+    let scope = ssh_scope();
+    let connection = [3; 16];
+    let query = app_ssh::Query::Authorize { scope: scope.clone(), connection };
+    let answer = ssh(v, &query, Some(remember));
+    let Response::AppSsh { reply: app_ssh::Reply::Granted { proof, remember: granted } } = &answer else { panic!("no SSH approval") };
+    assert_eq!(*granted, remember);
+    app_ssh::Ticket { scope, connection, proof: proof.clone(), remember }
+}
+
+#[test]
+fn ssh_approval_only_follows_the_verified_account_and_app_across_reconnects() {
+    use app_ssh::{Query as Request, Reply as Answer, Scope, Ticket};
+
+    let dir = crate::test_dir::TestDir::new("ssh-approval");
+    let open = || Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
+    let mut v = open();
+    let scope = ssh_scope();
+    let request = |connection| Request::Authorize { scope: scope.clone(), connection };
+    assert!(matches!(ssh(&v, &request([3; 16]), None), Response::Declined));
+    assert!(matches!(ssh(&v, &request([0; 16]), Some(true)), Response::Declined));
+
+    let check = |ticket: &Ticket| Request::Check { ticket: ticket.clone() };
+    let once = ssh_grant(&v, false);
+    assert!(matches!(ssh(&v, &check(&once), None), Response::AppSsh { reply: Answer::Valid }));
+    let mut reconnected = once.clone();
+    reconnected.connection = [4; 16];
+    assert!(matches!(ssh(&v, &check(&reconnected), None), Response::Declined));
+    let mut promoted = once;
+    promoted.remember = true;
+    assert!(matches!(ssh(&v, &check(&promoted), None), Response::Declined));
+
+    // A remembered field picker cannot authorize the SSH agent.
+    login(&mut v, "Example");
+    let Response::Vault { reply: Reply::Choices(ref selected) } = v.rex_reply(&Query::List, None) else { panic!("no choices") };
+    let picker = Query::Link {
+        owner: scope.app_id.clone(),
+        app: scope.app.clone(),
+        scope: Some(olo_keychain::rex::LinkScope { installation: scope.installation, epoch: scope.epoch }),
+        selected: selected.clone(),
+        proof: None,
+    };
+    let Response::Vault { reply: Reply::Entries { receipt: Some(ref receipt), .. } } = v.rex_reply(&picker, Some(true)) else { panic!("no picker approval") };
+    promoted.proof = receipt.clone();
+    assert!(matches!(ssh(&v, &check(&promoted), None), Response::Declined));
+
+    let mut saved = ssh_grant(&v, true);
+    drop(v);
+    let v = open();
+    saved.connection = [5; 16];
+    assert!(matches!(ssh(&v, &check(&saved), None), Response::AppSsh { reply: Answer::Valid }));
+    let other = Vault::open_at(dir.join("other.vault"), Some(&dir.join("other-key"))).unwrap();
+    assert!(matches!(ssh(&other, &check(&saved), None), Response::Declined));
+    for changed in [
+        Scope { installation: [9; 16], ..scope.clone() },
+        Scope { epoch: 5, ..scope.clone() },
+        Scope { app_id: "other-app".into(), ..scope.clone() },
+        Scope { app: "Other App".into(), ..scope.clone() },
+        Scope { host_id: "host-2".into(), ..scope.clone() },
+        Scope { hostname: "other.example".into(), ..scope.clone() },
+        Scope { port: 2222, ..scope.clone() },
+        Scope { user: "sam".into(), ..scope.clone() },
+        Scope { host_key: [9; 32], ..scope },
+    ] {
+        let mut altered = saved.clone();
+        altered.scope = changed;
+        assert!(check(&altered).valid());
+        assert!(matches!(ssh(&v, &check(&altered), None), Response::Declined));
+    }
+}
+
+#[test]
+fn ssh_checks_the_ticket_and_current_key_for_every_agent_request() {
+    use app_ssh::Query as Request;
+    use base64::engine::general_purpose::STANDARD;
+    use ssh_key::private::{Ed25519Keypair, KeypairData};
+
+    let dir = crate::test_dir::TestDir::new("ssh-dispatch");
+    let mut v = Vault::open_at(dir.join("passwords.vault"), Some(&dir.join("key"))).unwrap();
+    let key = ssh_key::PrivateKey::new(KeypairData::Ed25519(Ed25519Keypair::from_seed(&[7; 32])), "test").unwrap();
+    let mut item = ItemCreateParams::new(ItemCategory::SshKey, v.data.vaults[0].id.clone(), "Test key");
+    item.fields = vec![ItemField::new("private_key", "private key", ItemFieldType::SshKey, key.to_openssh(ssh_key::LineEnding::LF).unwrap().as_str())];
+    let item = v.create(&item).unwrap();
+
+    let ticket = ssh_grant(&v, false);
+    let keys = Request::Keys { ticket: ticket.clone() };
+    let Response::SshKeys { ref keys } = ssh(&v, &keys, None) else { panic!("no SSH identities") };
+    let [public] = keys.as_slice() else { panic!("expected one SSH identity") };
+    assert!(STANDARD.decode(&public.key).unwrap() == olo_ssh_sign::public_blob(&key).unwrap());
+    let message = b"synthetic agent request";
+    let sign = |ticket| Request::Sign { ticket, key: public.key.clone(), data: STANDARD.encode(message), flags: 0 };
+    let Response::SshSignature { ref signature } = ssh(&v, &sign(ticket.clone()), None) else { panic!("no signature") };
+    let bytes = STANDARD.decode(signature).unwrap();
+    let sig = ssh_key::Signature::try_from(bytes.as_slice()).unwrap();
+    signature::Verifier::verify(key.public_key().key_data(), message, &sig).unwrap();
+
+    let mut revoked = ticket.clone();
+    revoked.scope.epoch += 1;
+    for request in [Request::Keys { ticket: revoked.clone() }, sign(revoked)] {
+        assert!(matches!(ssh(&v, &request, None), Response::Declined));
+        assert!(matches!(ssh(&v, &request, Some(true)), Response::Declined));
+    }
+    v.archive(&item.vault_id, &item.id).unwrap();
+    assert!(matches!(ssh(&v, &Request::Keys { ticket: ticket.clone() }, None), Response::SshKeys { ref keys } if keys.is_empty()));
+    assert!(matches!(ssh(&v, &sign(ticket), None), Response::Error { .. }));
+}

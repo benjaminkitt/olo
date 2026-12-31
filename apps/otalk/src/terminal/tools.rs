@@ -13,6 +13,7 @@ enum Tool {
     Permissions,
     Account,
     RemoteAccess,
+    SshForwarding,
     Sessions,
     Colors,
     Setup,
@@ -26,6 +27,7 @@ impl Tool {
             Self::Account => "account",
             Self::Permissions => "permissions",
             Self::RemoteAccess => "remote-access",
+            Self::SshForwarding => "ssh-forwarding",
             Self::Sessions => "sessions",
             Self::Colors => "colors",
             Self::Setup => "setup",
@@ -192,13 +194,16 @@ mod tests {
             wire::send(&client, &body)?;
             Ok(request(&server, &listener)?.tool)
         };
-        for tool in [Tool::Hosts, Tool::Account, Tool::Permissions, Tool::AddHost, Tool::RemoteAccess, Tool::Sessions, Tool::Colors, Tool::Setup] {
+        for tool in [Tool::Hosts, Tool::Account, Tool::Permissions, Tool::AddHost, Tool::RemoteAccess, Tool::SshForwarding, Tool::Sessions, Tool::Colors, Tool::Setup] {
             assert_eq!(accept(serde_json::json!({"tool":tool.name()}))?, tool);
         }
         for body in [
             serde_json::json!({"tool":"account","host":"work"}),
             serde_json::json!({"tool":"sessions","command":"shell"}),
             serde_json::json!({"tool":"colors","profile":"desktop"}),
+            serde_json::json!({"tool":"ssh-forwarding","app":"rex"}),
+            serde_json::json!({"tool":"ssh-forwarding","host":"work"}),
+            serde_json::json!({"tool":"ssh-forwarding","allow":true}),
             serde_json::json!({"tool":"setup","activation":"bad\u{0000}input"}),
             serde_json::json!({"tool":"host.restart"}),
             serde_json::to_value(Request::Inventory)?,

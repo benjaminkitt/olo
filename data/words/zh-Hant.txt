@@ -1519,11 +1519,11 @@ Allow Sleep
 Allow Sleep (awake until {})
 允許睡眠（保持喚醒至 {}）
 
+Allow This Session
+允許此工作階段
+
 Allow This Terminal
 允許此終端機
-
-Allow This Terminal lets it add and change items without asking until Passwords locks.
-選擇「允許此終端機」後，在 Passwords 鎖定前，它可以不經詢問加入和更改項目。
 
 Allow it on the phone
 在手機上允許
@@ -30283,6 +30283,9 @@ sudo 已拒絕指令
 {} left Token Manager.
 {} 已離開 Token Manager。
 
+{} lets commands add, edit, move and restore items without asking again.
+選擇「{}」後，指令即可加入、編輯、移動和回復項目，無須再次確認。
+
 {} likely from {}
 預計從 {1} 開始{0}
 
@@ -54909,3 +54912,72 @@ Start or unlock your SSH agent and check that it has a key for {}.
 
 Lets apps ask Olo Passwords for logins and SSH keys.
 允許 App 向 Olo Passwords 要求登入資訊和 SSH 金鑰。
+
+Allow “{}” ({}) to forward your SSH agent to {}?
+允許「{}」（{}）將您的 SSH 代理程式轉送至 {} 嗎？
+
+All programs in that remote account can list your public keys and their names and request signatures. Your private keys stay here.
+以該遠端帳號執行的所有程式都可以列出您的公開金鑰及其名稱，並要求簽章。您的私密金鑰仍留在這部電腦上。
+
+Allow Once lasts for this connection. Always Allow covers future connections from this app to this account. You can revoke access in Review Access.
+「允許一次」僅適用於本次連線。「永遠允許」也適用於此應用程式日後與此帳號的連線。您可以在「檢查存取權限」中撤銷許可。
+
+SSH agent for {}
+{} 的 SSH 代理程式
+
+Open Olo Passwords and choose it for SSH and Git in Preferences ▸ Security ▸ Password Manager.
+開啟 Olo Passwords，在「偏好設定 ▸ 安全性 ▸ 密碼管理器」中選擇讓 SSH 和 Git 使用 Olo Passwords。
+
+This opens SSH Agent Forwarding in this app’s Rex profile. Forwarding requires separate approval in Passwords for this app and the remote account.
+這會在此應用程式的 Rex 設定檔中開啟「SSH 代理程式轉送」。若要啟用轉送，須在 Passwords 中為此應用程式與遠端帳號另行授權。
+
+SSH Agent Forwarding…
+SSH 代理程式轉送…
+
+SSH Agent Forwarding
+SSH 代理程式轉送
+
+Verified SSH account
+已驗證的 SSH 帳號
+
+Choose a saved SSH host.
+請選擇已儲存的 SSH 主機。
+
+Connect to this host to verify the SSH account.
+請連線至此主機以驗證 SSH 帳號。
+
+Rex is verifying the SSH account…
+Rex 正在驗證 SSH 帳號…
+
+Turn on “{}” in Host Permissions.
+請在「主機權限」中開啟「{}」。
+
+SSH agent forwarding is unavailable in this window.
+此視窗無法使用 SSH 代理程式轉送。
+
+Forwarding is off. Ask Passwords to allow this app to use your SSH agent on this account.
+轉送已關閉。請向 Passwords 申請允許此應用程式以此帳號使用您的 SSH 代理程式。
+
+Waiting for your choice in Passwords…
+正在等候您在 Passwords 中做出選擇…
+
+Allowed for this connection only.
+僅允許本次連線。
+
+Allowed for this account, including when this app reconnects.
+已允許此帳號使用，此應用程式重新連線時仍然有效。
+
+The SSH agent is available on this host.
+此主機可使用 SSH 代理程式。
+
+The SSH agent is not available on this host right now.
+此主機目前無法使用 SSH 代理程式。
+
+Stopping SSH agent forwarding…
+正在停止 SSH 代理程式轉送…
+
+Request Access…
+要求存取權限…
+
+Olo will stop forwarding the SSH agent to this account. The terminal will stay open.
+Olo 將停止向此帳號轉送 SSH 代理程式。終端機會保持開啟。

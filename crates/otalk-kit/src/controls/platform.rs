@@ -45,6 +45,7 @@ pub(crate) enum Sample {
 #[derive(Default)]
 pub(crate) struct Platform {
     pub(crate) sample: Option<Sample>,
+    personal_rex_tools: bool,
     mixed: mixed::Mixed,
     primary: Option<String>,
     service_target: Option<(String, String)>,
@@ -310,6 +311,9 @@ impl Platform {
 
     pub(crate) fn sync(&mut self, view: &View, frame: Presentation<'_>, cx: &mut Cx<Window>) {
         let root = slot(view, frame.host);
+        // Safe mode supplies no launcher. Window::rex_tools checks the live
+        // window and installation again before any button can use one.
+        self.personal_rex_tools = self.sample.is_none() && !frame.options.private && frame.options.installation.is_some() && frame.options.rex_tools.is_some();
         self.primary = frame.models.primary_key(frame.host).map(str::to_owned);
         self.mixed.sync(view, frame, cx);
         self.sync_one(view, frame, root, cx);

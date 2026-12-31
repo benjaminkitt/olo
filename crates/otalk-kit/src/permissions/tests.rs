@@ -153,6 +153,67 @@ fn only_the_confirmed_grant_is_revoked_even_when_the_app_declares_no_permissions
 }
 
 #[test]
+fn revoking_ssh_forwarding_shows_the_full_account_only_to_the_person() {
+    use std::os::unix::fs::PermissionsExt;
+    if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        child.env("OLO_LANGUAGE", "en").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+    })
+    .is_some()
+    {
+        return;
+    }
+    let _lint = Lint::new();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let store = RememberedAccess::open(dir.path(), "default", "budget", "local");
+    let key = format!("ssh:forward:{}", "b".repeat(64));
+    let account = "accounting@inventory-reports.accounts.regional-offices.archives.example.invalid:2222";
+    let original = format!("{account} (b6b7e183-34e1-424c-9b98-b8b0ad36da68)");
+    store.remember(&key, &original).unwrap();
+    let window = open("Ledger (budget)", Arc::new(Host(None)), Owner::Document(1), None, store.clone());
+    let rows = || lint::drawn(&window, |cx| cx.agent_nodes().iter().filter(|n| n.role == "Row").filter_map(|n| n.name.as_ref().map(|s| s.to_string())).collect::<Vec<_>>());
+    lint::until_drawn(&window, "the SSH permission", |v, _| v.ready());
+    assert_eq!(lint::drawn(&window, |cx| cx.window_title().to_string()), "Access · Ledger (budget)");
+    assert_eq!(rows(), [format!("SSH agent for {account}")]);
+    assert!(lint::nodes(&window).is_empty());
+
+    // An alias sorts before the selected host and changes both captions.
+    let other = format!("ssh:forward:{}", "a".repeat(64));
+    let alias = format!("{account} (a00e3270-e976-47fb-9a2a-e1ab696c2392)");
+    store.remember(&other, &alias).unwrap();
+    let accounts = olo_rex::app_ssh::review_accounts(&store.list());
+    let alias = accounts[0].as_ref().unwrap();
+    let chosen = accounts[1].clone().unwrap();
+    assert_ne!(&chosen, alias);
+    window.messenger().send(Msg::Reload);
+    lint::until_drawn(&window, "both saved SSH accounts", |v, cx| v.ready() && cx.agent_nodes().iter().filter(|n| n.role == "Row").count() == 2);
+    assert_eq!(rows(), [format!("SSH agent for {alias}"), format!("SSH agent for {chosen}")]);
+
+    assert!(words::set("de"));
+    olo_kit::refresh_all_windows();
+    lint::until_drawn(&window, "the German access panel", |v, cx| v.ready() && cx.window_title().as_str() == "Zugriff · Ledger (budget)");
+    assert_eq!(rows(), [format!("SSH-Agent für {alias}"), format!("SSH-Agent für {chosen}")]);
+    assert!(lint::nodes(&window).is_empty());
+    let question = confirmation(&window, account);
+    assert_eq!(lint::drawn(&question, |cx| cx.window_title().to_string()), "Zugriff widerrufen?");
+    assert!(words::set("en"));
+    olo_kit::refresh_all_windows();
+    lint::until_drawn(&question, "the same question in English", |_, cx| cx.window_title().as_str() == "Revoke Access?");
+    lint::drawn(&question, move |cx| {
+        assert!(olo_kit::agent::tree(cx).nodes.is_empty());
+        let account = format!("SSH agent for {chosen}");
+        assert!(cx.agent_nodes().iter().any(|n| n.name.as_ref().is_some_and(|s| s.contains(&account))));
+    });
+    click(&question, tr!("Revoke"));
+    let observed = store.clone();
+    lint::until_drawn(&window, "the revoked SSH permission", move |v, _| v.ready() && !observed.allows(&key));
+    assert!(store.allows(&other));
+    assert_eq!(rows(), [format!("SSH agent for {account}")]);
+    assert!(lint::nodes(&window).is_empty());
+    window.close();
+}
+
+#[test]
 fn a_connection_keeps_its_destination_out_of_the_agent_tree_until_removed() {
     use std::os::unix::fs::PermissionsExt;
     let _lint = Lint::new();

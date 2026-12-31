@@ -145,6 +145,79 @@ the requesting app's title tab, choose **Change App ▸ Review Access…**
 and select **Open … in Rex** under **Always allowed**. Choosing
 **Revoke Access…**, then **Revoke**, leaves existing windows open.
 
+## Offer SSH agent forwarding
+
+Any installed OTalk app can offer **SSH Agent Forwarding…**. Put
+`RexHostTool("ssh-forwarding", id: "forwarding")` in an existing `Panel`
+or `Toolbar`. Leave out callbacks, host names and profile paths. Rex
+supplies the label and handles the click. In the bundled Rex app,
+edit `host-operations` in `hosts.otalk` to move `host-ssh-forwarding`
+on the Permissions page. Keep the remote host condition. The
+`host-action` view turns that ID into a `RexHostTool`.
+
+For a new Host Access app, keep the generated manifest and use these
+three files. For an existing app, add the control, rule and check
+to its current files.
+
+`app.otalk`
+
+```otalk
+app HostAccess {
+    title "Host Access"
+    view for line host.forwarding {
+        Panel {
+            RexHostTool("ssh-forwarding", id: "forwarding")
+        }
+    }
+}
+```
+
+`spec.md`
+
+```markdown
+# Host Access
+Review the selected Rex host.
+
+## Controls
+- Offer SSH agent forwarding through Rex. {host.forwarding}
+```
+
+`checks.otalk`
+
+```otalk
+check host.forwarding "Offer SSH agent forwarding." {
+    expect screen.has("forwarding")
+}
+```
+
+For a New App request, run `"$otalk" --profile "$stage" preview-app ID`
+with the supplied staging folder and request ID. Find `forwarding`
+in `preview.view`. Its kind is `RexHostTool`, its `props.action` is
+`ssh-forwarding` and this example leaves `preview.effects` empty.
+For an app change, include this entry in `batch.expect` and inspect
+`after.view` in `preview`. Adapt the rule and name if you changed them.
+
+    {"rule":"host.forwarding","name":"Offer SSH agent forwarding.","assertion":"screen.has(\"forwarding\")"}
+
+Leave the tool untouched. Previews cannot connect a host or approve
+forwarding. Private windows, safe launches and Agent Screens cannot
+grant forwarding either.
+
+After installation, the person opens the tool, selects a saved SSH host
+in Rex and checks **Verified SSH account**. If host policy blocks
+forwarding, **Host Permissions…** opens the shared host setting.
+**Request Access…** asks Passwords for a separate decision. Signing in
+to the host, opening the tool and sharing Secrets Vault entries leave this
+choice to the person. Auto Approve cannot answer it.
+
+Any program running as that remote account can ask the agent to sign
+in elsewhere. The private keys stay in Passwords. The script receives
+no account, keys, signatures or approval token. **Allow Once** ends on
+disconnect. **Always Allow** can cover later connections from this
+installation to the same saved host, account, hostname, port and host
+key. Revoke **SSH agent for …** in the originating app's **Review Access…**.
+Revoking the tool launch alone leaves the forwarding decision in place.
+
 ## Simulate sessions
 
 Use synthetic keys in a clean preview. Give `workspace` the change

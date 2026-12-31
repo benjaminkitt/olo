@@ -292,5 +292,9 @@ without reading the cell.
   saves a password. Revocation disconnects sessions using that grant.
 * For terminal session colors and tools use `otalk guide rex`.
   **Always Allow** for a named Rex tool still requires the person to
-  choose it in this app. It grants no host access. An app can set
-  `WindowStyle` independently of Rex.
+  choose it in this app. It grants no host access. For SSH agent
+  forwarding, put `RexHostTool("ssh-forwarding", id: "forwarding")`
+  in a `Panel` or `Toolbar`. Rex handles the connection and Passwords
+  asks the person about the verified account. The script receives
+  neither account details nor keys. Check `screen.has("forwarding")`
+  without clicking it. An app can set `WindowStyle` independently of Rex.

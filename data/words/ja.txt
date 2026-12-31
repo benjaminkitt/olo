@@ -1519,11 +1519,11 @@ Allow Sleep
 Allow Sleep (awake until {})
 スリープを許可（{}までスリープしない）
 
+Allow This Session
+このセッションを許可
+
 Allow This Terminal
 この端末を許可
-
-Allow This Terminal lets it add and change items without asking until Passwords locks.
-「この端末を許可」を選ぶと、Passwordsがロックされるまで確認なしで項目の追加と変更ができます。
 
 Allow it on the phone
 電話で許可
@@ -30283,6 +30283,9 @@ sudo がコマンドを拒否しました
 {} left Token Manager.
 {} が Token Manager から外れました。
 
+{} lets commands add, edit, move and restore items without asking again.
+「{}」を選ぶと、コマンドで項目を追加・編集・移動・復元するときに再確認を求められません。
+
 {} likely from {}
 {1}ごろから{0}の見込み
 
@@ -54909,3 +54912,72 @@ SSH エージェントを起動するかロックを解除して、{} 用の鍵�
 
 Lets apps ask Olo Passwords for logins and SSH keys.
 アプリは Olo Passwords にログイン情報や SSH 鍵を要求できます。
+
+Allow “{}” ({}) to forward your SSH agent to {}?
+「{}」（{}）が SSH エージェントを {} に転送することを許可しますか？
+
+All programs in that remote account can list your public keys and their names and request signatures. Your private keys stay here.
+そのリモートアカウントで動くすべてのプログラムが、公開鍵とその名前の一覧を取得し、署名を要求できます。秘密鍵はこのコンピューターに残ります。
+
+Allow Once lasts for this connection. Always Allow covers future connections from this app to this account. You can revoke access in Review Access.
+「1回だけ許可」は今回の接続に限り有効です。「常に許可」は今後このアプリからこのアカウントに接続するときも有効です。「アクセスを確認」で許可を取り消せます。
+
+SSH agent for {}
+{} 用の SSH エージェント
+
+Open Olo Passwords and choose it for SSH and Git in Preferences ▸ Security ▸ Password Manager.
+Olo Passwords を開き、環境設定 ▸ セキュリティ ▸ パスワード管理で SSH と Git に Olo Passwords を使うように設定してください。
+
+This opens SSH Agent Forwarding in this app’s Rex profile. Forwarding requires separate approval in Passwords for this app and the remote account.
+このアプリの Rex プロファイルで「SSH エージェント転送」を開きます。転送には、このアプリとリモートアカウントの組み合わせに対して Passwords で別途許可が必要です。
+
+SSH Agent Forwarding…
+SSH エージェント転送…
+
+SSH Agent Forwarding
+SSH エージェント転送
+
+Verified SSH account
+確認済みの SSH アカウント
+
+Choose a saved SSH host.
+保存済みの SSH ホストを選択してください。
+
+Connect to this host to verify the SSH account.
+SSH アカウントを確認するには、このホストに接続してください。
+
+Rex is verifying the SSH account…
+Rex が SSH アカウントを確認しています…
+
+Turn on “{}” in Host Permissions.
+「ホストの権限」で「{}」をオンにしてください。
+
+SSH agent forwarding is unavailable in this window.
+このウィンドウでは SSH エージェント転送を利用できません。
+
+Forwarding is off. Ask Passwords to allow this app to use your SSH agent on this account.
+転送はオフです。このアプリがこのアカウントで SSH エージェントを使えるよう、Passwords に許可を求めてください。
+
+Waiting for your choice in Passwords…
+Passwords での選択を待っています…
+
+Allowed for this connection only.
+今回の接続に限り許可されています。
+
+Allowed for this account, including when this app reconnects.
+このアカウントでの転送が許可されています。このアプリが再接続したときも有効です。
+
+The SSH agent is available on this host.
+このホストで SSH エージェントを利用できます。
+
+The SSH agent is not available on this host right now.
+現在、このホストでは SSH エージェントを利用できません。
+
+Stopping SSH agent forwarding…
+SSH エージェント転送を停止しています…
+
+Request Access…
+アクセスを要求…
+
+Olo will stop forwarding the SSH agent to this account. The terminal will stay open.
+Olo はこのアカウントへの SSH エージェント転送を停止します。端末は開いたままです。
