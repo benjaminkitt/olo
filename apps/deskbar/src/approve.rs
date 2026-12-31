@@ -6,7 +6,7 @@
 use olo_kit::{
     Child, ClickEvent, Cx, Element, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent, Menu, ParentElement as _, Styled as _, View, WindowHandle, WindowOptions, div, metrics as m,
     px,
-    widgets::{self, AlertFrame, Button, Conversation, ConversationField, MenuField, TextControl, TextField, TextFieldEvent, button_row, paragraph, text_field},
+    widgets::{self, AlertFrame, Button, Conversation, ConversationField, MenuField, TextField, TextFieldEvent, button_row, paragraph, text_field},
 };
 use olo_protocol::{ClientError, ClockSettings, Request};
 use std::{
@@ -82,6 +82,7 @@ impl Status {
 pub fn menu(until: Option<u64>, clock: &ClockSettings) -> Menu {
     let mut menu = Menu::new(TITLE);
     for (label, _, minutes) in LENGTHS {
+        let label = olo_kit::words::tr(label);
         let label = if until.is_some() { label.to_owned() } else { format!("{label}…") };
         menu = menu.item(label, format!("approve:{minutes}"));
     }
@@ -146,7 +147,7 @@ impl Ask {
             _ => cx.invalidate(),
         });
         let mut conv = Conversation::default();
-        conv.ask("Password".into(), false);
+        conv.ask(olo_kit::words::tr("Password:").into(), false);
         let length = LENGTHS.iter().position(|l| l.2 == minutes).unwrap_or(1);
         Self { pending: None, length, conv, field, focus: FocusHandle::new() }
     }
@@ -221,7 +222,7 @@ impl Ask {
                     e = olo_kit::words::tr("Unlock Passwords and try again.").into();
                 }
                 self.conv.error = e;
-                self.conv.ask("Password".into(), false);
+                self.conv.ask(olo_kit::words::tr("Password:").into(), false);
                 self.field.update(cx, |f, cx| f.set_enabled(true, cx));
                 self.field.focus(cx);
                 cx.invalidate();
@@ -266,7 +267,7 @@ impl View for Ask {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
-        let divider = TextControl::label_room("For:").max(TextControl::label_room("Password:"));
+        let divider = widgets::divider_for(&["For:", "Password:"]);
         let names: Vec<olo_kit::SharedString> = LENGTHS.iter().map(|l| l.1.into()).collect();
         let form = div()
             .flex()
@@ -320,6 +321,34 @@ mod tests {
         for (_, _, minutes) in LENGTHS {
             assert!((5..=24 * 60).contains(&minutes));
         }
+    }
+
+    #[test]
+    fn approval_shows_its_own_password_label_in_french() {
+        use olo_kit::{MenuItem, lint::drawn, open_window, review};
+        crate::test_language::in_language("fr", || {
+            let _lint = Lint::new();
+            for (until, label) in [(None, "Pendant 15 minutes…"), (Some(1), "Pendant 15 minutes")] {
+                let menu = menu(until, &ClockSettings::default());
+                assert!(menu.items.iter().any(|item| matches!(item, MenuItem::Action(a) if a.command == "approve:15" && a.label == label)));
+            }
+            let window = open_window(approval_window(), |cx| Ask::new(15, cx));
+            for retry in [false, true] {
+                if retry {
+                    window.update(|ask, cx| ask.answer(Answer(Err("That password isn’t right.".into())), cx));
+                }
+                // The initial alert is shorter than its form. The refusal
+                // changes its height again.
+                olo_kit::lint::settle(&window);
+                let ink = drawn(&window, review::drawn_text);
+                let seen: Vec<_> = ink.iter().map(|t| t.label.as_str()).collect();
+                assert!(seen.contains(&"Mot de passe\u{202f}:"), "missing French password label, retry {retry}, drew {seen:?}");
+                let minutes = ink.iter().find(|t| t.label == "15 minutes").unwrap_or_else(|| panic!("missing duration, drew {seen:?}"));
+                let field = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "PasswordInput").unwrap();
+                assert!((minutes.left - field.x).abs() <= 1.0, "duration at {}, password at {}, drew {seen:?}", minutes.left, field.x);
+            }
+            window.close();
+        });
     }
 
     #[test]

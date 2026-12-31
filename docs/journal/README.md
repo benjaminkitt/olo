@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Deskbar’s approval dialog in French
+
+*21:29*
+
+The duration and password labels line up with the fields. The password is blank and approval stays off.
+
+![Deskbar’s approval dialog in French](2026-12-30/212952-deskbar-s-approval-dialog-in-french.png)
+
+### Approval times in Deskbar
+
+*21:29*
+
+The key menu shows all five durations in French. The longest choice lasts a day.
+
+![Approval times in Deskbar](2026-12-30/212952-approval-times-in-deskbar.png)
+
+### Terminal theme names in Russian
+
+*21:29*
+
+Appearance leaves room for the full default size and the names of both themes, including the closing parentheses.
+
+![Terminal theme names in Russian](2026-12-30/212951-terminal-theme-names-in-russian.png)
+
 ### A short Passwords window
 
 *21:29*

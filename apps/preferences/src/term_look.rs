@@ -56,7 +56,11 @@ pub fn ui_with_text(ui: &mut Ui, comes: f32, sizes: &[f32], of: fn(&mut Settings
             "term-text-size",
             names,
             at,
-            |f| f.label("Size:").divider(divider).width(divider + 150.0),
+            |f| {
+                let f = f.label("Size:").divider(divider);
+                let width = f.natural_width().max(divider + 150.0);
+                f.width(width)
+            },
             move |s, i| {
                 if let Some(size) = offered.get(i) {
                     of(s).text_size = if (size - comes).abs() < 0.01 { 0.0 } else { *size };
@@ -73,19 +77,25 @@ pub fn ui_with_text(ui: &mut Ui, comes: f32, sizes: &[f32], of: fn(&mut Settings
         // followed as it changes), or one chosen here, which stays: any
         // theme's.
         let palette = theme::palette();
+        // Both menus need room for the translated theme choices, even
+        // when the person has picked a different color scheme.
+        let defaults = [ThemeMode::Light, ThemeMode::Dark].map(|mode| SharedString::from(olo_kit::tr!("As in Themes ({})", palette.terminal_in(mode).name)));
         for (mode, label, id, chosen) in [(ThemeMode::Light, "In light:", "term-light-colors", &look.light_colors), (ThemeMode::Dark, "In dark:", "term-dark-colors", &look.dark_colors)] {
             let all = looks::terminals(&palette.theme, mode);
-            let own = palette.terminal_in(mode).name.clone();
-            let mut names: Vec<SharedString> = vec![olo_kit::tr!("As in Themes ({})", own).to_string().into()];
+            let dark = mode == ThemeMode::Dark;
+            let mut names = vec![defaults[usize::from(dark)].clone()];
             names.extend(all.iter().map(|t| SharedString::from(t.name.clone())));
             let ids: Vec<String> = all.iter().map(|t| t.id.clone()).collect();
             let at = chosen.as_deref().and_then(|c| ids.iter().position(|i| i == c)).map_or(0, |i| i + 1);
-            let dark = mode == ThemeMode::Dark;
             ui.menu(
                 id,
                 names,
                 at,
-                |f| f.label(label).divider(divider).width(divider + 220.0),
+                |f| {
+                    let f = f.label(label).divider(divider).room_for(defaults.clone());
+                    let width = f.natural_width().max(divider + 220.0);
+                    f.width(width)
+                },
                 move |s, i| {
                     let picked = i.checked_sub(1).and_then(|i| ids.get(i).cloned());
                     let look = of(s);
