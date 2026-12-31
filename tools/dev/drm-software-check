@@ -150,12 +150,13 @@ def main():
     server = args.server or runpy.run_path(str(DEV / "dev-build"))["bin_dir"]() / "olo-app-server"
     if not server.is_file():
         sys.exit(f"Missing {server}. Run tools/dev/dev-build -p app_server")
+    launch = secrets.token_hex(16)
     name = "drm-" + secrets.token_hex(5)
     packages = "libdisplay-info,libseat,libinput,libxkbcommon,mesa-dri-drivers,mesa-libEGL,mesa-libgbm,libglvnd-egl,libglvnd-gles,pixman,libwayland-server,xkeyboard-config"
     display = ["--virtio-display"] if args.virtio_display else []
     owned = True
     try:
-        result = subprocess.run([VM, "up", name, "--image", "fedora44", "--disposable-disk", *display,
+        result = subprocess.run([VM, "up", name, "--launch-id", launch, "--image", "fedora44", "--disposable-disk", *display,
                                  "--while-alive", str(os.getpid()), "--packages", packages,
                                  "--ssh-port", port(socket.SOCK_STREAM), "--quic-port", port(socket.SOCK_DGRAM)],
                                 timeout=900)
@@ -168,7 +169,7 @@ def main():
         subprocess.run([VM, "ssh", name, "/usr/bin/python3", "-I", "-", name, kind], input=GUEST, text=True, check=True, timeout=150)
     finally:
         if owned:
-            subprocess.run([VM, "down", name], check=True, timeout=45)
+            subprocess.run([VM, "down", name, "--launch-id", launch], check=True, timeout=45)
 
 
 if __name__ == "__main__":

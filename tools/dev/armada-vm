@@ -107,6 +107,7 @@ its own) is seen by the lock its QEMU holds on its disk: `list` says
 """
 import argparse
 import contextlib
+import errno
 import fcntl
 import grp
 import hashlib
@@ -123,7 +124,9 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import time
+import uuid
 from pathlib import Path
 
 
@@ -491,8 +494,36 @@ write_files:
     return iso
 
 
+def launch_id(value: str) -> uuid.UUID:
+    launch = uuid.UUID(value)
+    if not launch.int or value not in (str(launch), launch.hex):
+        raise ValueError("expected a launch UUID")
+    return launch
+
+
+def recorded_launch(vm: Path) -> uuid.UUID | None:
+    try:
+        with (vm / "launch-id").open("rb") as marker:
+            value = marker.read(37).decode("ascii")
+    except FileNotFoundError:
+        return None
+    # The receipt always has the full, hyphenated form.
+    if len(value) != 36:
+        raise ValueError("incomplete launch ID")
+    return launch_id(value)
+
+
+def container_name(name: str, launch: uuid.UUID | None) -> str:
+    return f"olo-armada-vm-{name}" if launch is None else f"olo-armada-vm-{name}-{launch}"
+
+
 def container(name: str) -> str:
-    return f"olo-armada-vm-{name}"
+    # Two roots can start the same name in one Podman account.
+    try:
+        launch = recorded_launch(vm_dir(name))
+    except ValueError:
+        sys.exit(f"armada-vm: invalid launch ID for {name}, leaving its container alone")
+    return container_name(name, launch)
 
 
 def guest_login(port: int) -> list[str]:
@@ -529,6 +560,46 @@ def port_of(name: str) -> int:
     return int((vm_dir(name) / "ssh-port").read_text())
 
 
+def claim_machine(a, vm: Path, which: str) -> None:
+    """Publish a complete guest folder without replacing an earlier claim."""
+    import ctypes
+
+    def taken():
+        print(f"armada-vm: {a.name} is there already (armada-vm down {a.name})", file=sys.stderr)
+        sys.exit(3)
+
+    own_root()
+    if os.path.lexists(vm):
+        taken()
+    if which == "podman":
+        # Check both the older shared name and the name this launch will use.
+        for launch in (None, a.launch_id) if a.launch_id is not None else (None,):
+            instance = container_name(a.name, launch)
+            if run("podman", "container", "exists", instance, check=False).returncode != 1:
+                print(f"armada-vm: a machine {instance} is there already, or podman can't say (podman rm {instance})", file=sys.stderr)
+                sys.exit(3)
+    # A hard interruption can leave this private folder behind. Keep the
+    # port files one level deeper so even older copies skip it in list.
+    with tempfile.TemporaryDirectory(prefix=".starting-", dir=ROOT) as tmp:
+        pending = Path(tmp) / "vm"
+        pending.mkdir(mode=0o700)
+        if a.launch_id is not None:
+            (pending / "launch-id").write_text(str(a.launch_id))
+        if a.disposable_disk:
+            (pending / "disposable").touch()
+        (pending / "road").write_text(which)
+        (pending / "ssh-port").write_text(str(a.ssh_port))
+        (pending / "quic-port").write_text(str(a.quic_port))
+        # A concurrent up can have reserved even an empty folder by now.
+        libc = ctypes.CDLL(None, use_errno=True)
+        AT_FDCWD, RENAME_NOREPLACE = -100, 1
+        if libc.renameat2(AT_FDCWD, os.fsencode(pending), AT_FDCWD, os.fsencode(vm), RENAME_NOREPLACE):
+            error = ctypes.get_errno()
+            if error == errno.EEXIST:
+                taken()
+            raise OSError(error, os.strerror(error), vm)
+
+
 def up(a) -> None:
     vm = vm_dir(a.name)
     if base_of(a.image) is None:
@@ -544,28 +615,9 @@ def up(a) -> None:
             sys.exit(f"armada-vm: {', '.join(direct_only)} need a QEMU on this computer (this machine would be podman's, which has none of them)")
     else:
         checked(a)
-    # (Its name claimed first, before anything that can fail: one of that name already
-    # there, its folder or its machine, is someone else's, and this call ends with 3, so
-    # that a caller doesn't take it down for its own. Claimed after the images were made,
-    # a failure making them ended in 1, and the caller took down the one there. Its ports
-    # are written next: one that fails half made is taken down by `down`.)
-    own_root()
-    try:
-        vm.mkdir(mode=0o700)
-    except FileExistsError:
-        print(f"armada-vm: {a.name} is there already (armada-vm down {a.name})", file=sys.stderr)
-        sys.exit(3)
-    if which == "podman" and run("podman", "container", "exists", container(a.name), check=False).returncode != 1:
-        vm.rmdir()
-        print(f"armada-vm: a machine {container(a.name)} is there already, or podman can't say (podman rm {container(a.name)})", file=sys.stderr)
-        sys.exit(3)
-    if a.disposable_disk:
-        (vm / "disposable").touch()
-    (vm / "road").write_text(which)
-    (vm / "ssh-port").write_text(str(a.ssh_port))
-    (vm / "quic-port").write_text(str(a.quic_port))
+    claim_machine(a, vm, which)
     if a.while_alive:
-        goes_with(a.name, a.while_alive)
+        goes_with(a.name, a.while_alive, a.launch_id)
     if which == "direct":
         return up_direct(a, vm)
     with provisioning():
@@ -836,7 +888,7 @@ def locked(disk: Path) -> bool:
         os.close(fd)
 
 
-def goes_with(name: str, owner: int) -> None:
+def goes_with(name: str, owner: int, launch_id: uuid.UUID | None = None) -> None:
     """Take this VM down if its owner dies. Stop waiting if the VM goes first."""
     import ctypes
 
@@ -892,7 +944,10 @@ def goes_with(name: str, owner: int) -> None:
             os._exit(0)
         # A second up can reuse the name while the new interpreter starts.
         os.set_inheritable(directory, True)
-        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), "down", name, "--watch-fd", str(directory)])
+        args = [sys.executable, str(Path(__file__).resolve()), "down", name, "--watch-fd", str(directory)]
+        if launch_id is not None:
+            args.extend(["--launch-id", str(launch_id)])
+        os.execv(sys.executable, args)
 
 
 def ssh(a) -> None:
@@ -914,10 +969,11 @@ def ssh_options(a) -> None:
 
 def down(a) -> None:
     vm = vm_dir(a.name)
+    automatic = a.watch_fd is not None or a.launch_id is not None
     try:
         directory = os.open(vm, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     except FileNotFoundError:
-        if a.watch_fd is not None:
+        if automatic:
             return
         sys.exit(f"armada-vm: no VM is called {a.name}")
     try:
@@ -929,13 +985,19 @@ def down(a) -> None:
         try:
             fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            if a.watch_fd is not None:
+            if automatic:
                 return
             sys.exit(f"armada-vm: {a.name} is already stopping")
         if not (vm / "ssh-port").exists() or not os.path.samestat(vm.lstat(), made):
-            if a.watch_fd is not None:
+            if automatic:
                 return
             sys.exit(f"armada-vm: no VM is called {a.name}")
+        if a.launch_id is not None:
+            try:
+                if recorded_launch(vm) != a.launch_id:
+                    return
+            except ValueError:
+                return
         stop_machine(a, vm)
     finally:
         os.close(directory)
@@ -1120,6 +1182,7 @@ def main() -> None:
     u.add_argument("--attach", action="append", default=[], metavar="KEPT:GB", help="a kept disk, ROOT/kept/KEPT.img, of GB at most (the direct road's alone)")
     u.add_argument("--disposable-disk", action="store_true", help="ignore flushes on the boot disk for tests. A guest started this way must never be kept.")
     u.add_argument("--while-alive", type=int, metavar="PID", help="take it down when process PID ends (a test run's, killed or not)")
+    u.add_argument("--launch-id", type=launch_id, help=argparse.SUPPRESS)
     u.set_defaults(fn=up)
     k = sub.add_parser("keep")
     k.add_argument("name")
@@ -1148,6 +1211,7 @@ def main() -> None:
     d = sub.add_parser("down")
     d.add_argument("name")
     d.add_argument("--watch-fd", type=int, help=argparse.SUPPRESS)
+    d.add_argument("--launch-id", type=launch_id, help=argparse.SUPPRESS)
     d.set_defaults(fn=down)
     sub.add_parser("list").set_defaults(fn=listed)
     sub.add_parser("road").set_defaults(fn=road_said)
