@@ -341,6 +341,21 @@ fn raster_faces_are_scoped_and_leave_advances_and_real_styles_alone() {
 }
 
 #[test]
+fn hinting_changes_small_text_in_the_bundled_fonts() {
+    let fonts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/fonts");
+    for (family, file) in [("Noto Sans", "NotoSans[wght].ttf"), ("Noto Sans Mono", "NotoSansMono[wght].ttf")] {
+        let system = font_catalog(vec![std::fs::read(fonts.join(file)).unwrap()]);
+        let font_id = system.font_id(&crate::font(family)).unwrap();
+        let draw = |rendering| {
+            let glyphs = system.draw_ahead(font_id, px(12.0), 1.0, rendering, &['H', 'e']);
+            assert_eq!(glyphs.len(), 2 * SUBPIXEL_VARIANTS_X as usize);
+            glyphs.into_iter().map(|(params, bounds)| system.rasterize_glyph(&params, bounds).unwrap()).collect::<Vec<_>>()
+        };
+        assert!(draw(TextRendering::Hinted) != draw(TextRendering::Unhinted), "hinting left {family} unchanged");
+    }
+}
+
+#[test]
 fn warmed_glyphs_have_the_same_strokes_and_slant_as_cold_glyphs() {
     let mono = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/fonts/NotoSansMono[wght].ttf")).unwrap();
     let system = font_catalog(vec![mono]);

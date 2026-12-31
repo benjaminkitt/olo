@@ -276,7 +276,7 @@ impl Output {
     /// same choice and why), unless the person chose otherwise
     /// (`crate::set_display_text_rendering`). `OLO_TEXT_RENDERING`
     /// (`hinted`, `unhinted`, `rgb`, `bgr`) says otherwise, for tests.
-    pub fn text_rendering(&self, lcd_possible: bool) -> crate::TextRendering {
+    pub fn text_rendering(&self, lcd_possible: bool, surface_scale: f32) -> crate::TextRendering {
         use crate::{SubpixelLayout, TextRendering};
         use olo_protocol::panels::{self, Subpixel, TextMode};
         let chosen = std::env::var("OLO_TEXT_RENDERING")
@@ -312,7 +312,9 @@ impl Output {
                 _ => Subpixel::Unknown,
             };
             let ppi = panels::ppi(self.bounds.size.width.0, self.physical_mm.width);
-            match panels::text_mode(ppi, f64::from(self.scale), subpixel, rotation).0 {
+            // Without physical dimensions the policy uses the actual
+            // surface scale. wl_output rounds 1.25, 1.5 and 1.75 up to 2.
+            match panels::text_mode(ppi, f64::from(surface_scale), subpixel, rotation).0 {
                 TextMode::Hinted | TextMode::Auto => TextRendering::Hinted,
                 TextMode::Unhinted => TextRendering::Unhinted,
                 TextMode::Subpixel(Subpixel::Bgr) => TextRendering::Subpixel(SubpixelLayout::Bgr),

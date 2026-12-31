@@ -19578,6 +19578,14 @@ Chrome, GTK 4.16 text), and how Olo does it:
   its pixel came out 126.24999 one way and 126.25 another, a quarter
   pixel apart drawn afresh and moved there kept. Tab titles (cosmic-text and swash)
   are hinted, on a whole-pixel baseline.
+  When a display reports no physical size, the kit’s automatic setting
+  hints text below 2× and leaves it unhinted at 2× and above. Use the
+  window’s fractional scale for this choice. Wayland’s integer
+  `wl_output.scale` rounds 1.25×, 1.5× and 1.75× up to 2.
+  The bundled Noto faces have a `prep` table but no instructions for
+  individual glyphs. For faces like these, use the light autohinter
+  and share its glyph styles across sizes and weights. Keep the font’s
+  interpreter when the outlines require it.
   Pass `(size_in_device_pixels, scale)` to app_server's `text::draw`.
   Both renderers widen strokes by 0.1 logical pixels up to 12 pt.
   The extra width tapers linearly to zero at 24 pt. Set
