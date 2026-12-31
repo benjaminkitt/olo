@@ -2408,7 +2408,7 @@ impl Service {
                         && created["block_ids"].as_array().is_some_and(|blocks| blocks.len() == 1 && blocks[0].as_str().is_some_and(|b| !b.trim().is_empty()))
                         && created["revision"].as_u64().is_some()
                 }
-                Err(e) => matches!(e, RexErr::Api { .. }),
+                Err(e) => e.rules_out_creation(),
             };
             if confirmed {
                 sess.starts.unconfirmed -= 1;
@@ -13896,7 +13896,9 @@ mod box_tests {
 
     #[tokio::test]
     async fn two_missing_replies_need_the_creating_client_and_the_next_session_revision() {
-        for fault in ["none", "another creator", "moved", "no event", "new owner", "other attachment", "lost revision", "disconnect", "overlap", "abandoned", "earlier timeout", "server timeout"] {
+        for fault in
+            ["none", "unsent", "another creator", "moved", "no event", "new owner", "other attachment", "lost revision", "disconnect", "overlap", "abandoned", "earlier timeout", "server timeout"]
+        {
             let competing = matches!(fault, "overlap" | "abandoned" | "earlier timeout" | "server timeout");
             let opened = Arc::new(Notify::new());
             let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
@@ -13967,7 +13969,15 @@ mod box_tests {
                 // The first task's creation can arrive while the second task
                 // waits. They use the same command, title, owner and session.
                 let first = start("first");
-                let earlier = if fault == "server timeout" {
+                let earlier = if fault == "unsent" {
+                    // The command fits a service request but exceeds Rex's 1 MiB limit.
+                    // It cannot account for the next window on this connection.
+                    let mut large = start("large");
+                    large.args.extend(std::iter::repeat_n("x".repeat(64 * 1024), 16));
+                    let refused = service.agent_op(&large, &lead).await;
+                    assert!(!refused.ok && refused.code != 75 && sent.lock().unwrap().is_empty(), "{refused:?}");
+                    None
+                } else if fault == "server timeout" {
                     let reply = service.agent_op(&first, &lead).await;
                     assert!(!reply.ok && reply.code != 75, "{reply:?}");
                     opened.notified().await;
@@ -14018,7 +14028,7 @@ mod box_tests {
                 assert_eq!(batch[0], batch[1]);
             }
             assert_eq!(closes.load(std::sync::atomic::Ordering::SeqCst), 0);
-            if fault == "none" {
+            if matches!(fault, "none" | "unsent") {
                 assert!(reply.ok && reply.data["window_id"] == "win-new" && reply.data["block_id"] == "block:new", "{reply:?}");
                 let saved = SubagentRegistry::read_from(&service.paths.registry).unwrap();
                 assert_eq!(saved.entries.len(), 1);
