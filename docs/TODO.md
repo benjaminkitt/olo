@@ -31774,6 +31774,25 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Rex named the wrong SSH agent in Add Host (#131,
+  `9b945fc96`).**~~ When an external SSH agent has no key for the
+  root account, Rex asks the user to check that agent. Only Olo’s
+  agent gets an Open Passwords button. Services identifies Olo
+  Passwords by name. The wider 1Password integration remains open.
+- ~~**Mail replies and backup messages (`9f003e590`,
+  `ac65dbdf6`).**~~ Send stayed visible at 400 × 360 in six
+  languages, including when the Cc and Bcc fields were open. Replies
+  use a translated introduction and keep the original quote. Hindi
+  no longer repeats the date marker. DiskBackup explains when a
+  destination is missing and distinguishes a host backup from a
+  local one. New key notes in Rex no longer promise a second copy.
+- ~~**Short Armada windows and Dismiss (`711103649`).**~~ Helm
+  keeps a whole project row and the filter controls in a horizontal
+  third. At 1.25× and 1.5× the first row in a horizontal half now
+  gives the host its own line. Dismiss shows the full count and
+  asks before clearing several items. The Japanese sidebar says
+  when there are no agents in the selected project.
+
 - ~~**Build files shared by two Cargo layouts.**~~ If either layout
   has used a build recently, `tools/dev/sweep` leaves both copies
   of its fingerprint and the shared output in place. A private test
