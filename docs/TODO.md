@@ -4814,9 +4814,9 @@ spaces when another filter changes. Four tests, each failing on main
     German lint checks visible English labels (`326d33c9e`).
   - [x] Mail reads weekday names from the calendar catalog
     (`4b33787f3`, `045f19bf3`).
-  - [ ] Weather still uses English decimal marks in German, including
-    “8.8 mm” and “4.7°C”. The Kit’s number formatter supports German
-    (`6f27f5b3e`).
+  - [x] German Weather readings now show “8,8 mm” and “4,7°C”.
+    Coordinate input and generated place names keep their decimal
+    points (`9785bbbe9`).
   - [x] In Russian Keyboard ▸ Shortcuts, Command Key now reaches the
     right edge of Delete beside Save As… (`26d9adccf`). All 36
     measurements matched across five scales. The DiskBackup heading
@@ -31488,6 +31488,16 @@ need Ben".)
 
 ## Blocked
 
+- **Text in TailRemote ([#323](https://github.com/benmyles/olo/issues/323#issuecomment-8241929017)).**
+  Compare the same text in an Olo screenshot and the remote view.
+  We need the app, display scale, zoom and whether the difference
+  remains when the window stops moving. The local capture checks
+  have not identified which step changes the text.
+- **Thincast on macOS ([#323](https://github.com/benmyles/olo/issues/323)).**
+  Check copying text in both directions and moving a window on the
+  affected setup. Private RDP tests covered Unicode, plain text and
+  slow readers. The reporter confirmed the video fix in TailRemote.
+
 - **Proton VPN, natively** (Ben, 2026-11-17: "build an olo native
   proton vpn app"). An Olo app for Proton VPN: signing in, the countries
   and servers, connect and disconnect, what it's connected to and how
@@ -31501,21 +31511,16 @@ need Ben".)
   signed in (never Ben's own from here). Unblocked by Ben signing in
   once on an Agent Screen made for it (the session then kept in Olo's
   keyring), or a test account's name and password.
-- **Groups' names for the phone's text messages** (what's left of "the
-  phone's other notifications, calls and music"). A message to a group
-  comes by the Message Access Profile with its sender alone, so it
-  lands in the sender's own conversation; the notification service has
-  the group's name (its notification's title, the sender its
-  subtitle). Match the two (the same text, at the same time) and keep
-  group messages in a conversation of the group's.
-  **Blocked on** what a real iPhone says of a group's message: which
-  of its notification's title and subtitle is the group and which the
-  sender (it differs by iOS version, and the stand-in can't say). The
-  service logs the shape of each text message's notification now
-  ("phone: a text message's notification has a subtitle", never what
-  it says): after a group message has come with the phone's other
-  notifications working, the log and one look at the phone's own
-  notification settle it.
+- **iPhone group names when MAP supplies only the sender.** Phone now
+  keeps messages with multiple recipients together and shows their
+  members. When the phone supplies only a sender and no recognized
+  conversation ID, Olo still needs reliable evidence of the group.
+  On a real iPhone, compare the notification with the title and
+  subtitle fields reported by ANCS. Which field names the sender and
+  which names the group can vary by iOS version. The service logs
+  whether the notification includes a subtitle without logging its
+  contents. Neither matching text nor similar arrival times establish
+  that two records belong to the same conversation.
 - **An Android phone with Olo** (needs an Android phone at this
   computer). The same profiles as an iPhone's, and the stand-in has an
   Android's habits, but none has been paired. BlueZ connects an
@@ -31776,6 +31781,34 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Phone conversations and replies (`0f9956a5e`).**~~ A message
+  with several recipients stays with its group. Phone shows the
+  members and asks you to reply on the phone if it can’t send to
+  everyone. A pending reply waits for the right phone and an
+  unambiguous destination. Each phone keeps its own archive choices.
+  Older records without a phone ID stay intact. Those chats appear
+  again until you archive them on that phone.
+  Eight simulated inboxes matched all 16 saved snapshots. The 19
+  archive checks covered three launches. Another 32 checks covered
+  contacts, dialing, phone changes, older data and a failed save
+  before the service restarted with the same build.
+- ~~**Weather readings and dialogs (`9785bbbe9`).**~~ The readings,
+  graph labels, displayed coordinates and sample descriptions follow
+  the window language. Add Place, Rename Place and Data Provider
+  use the translated window titles. The 173 private checks included
+  105 German layouts and 48 dialog checks.
+- ~~**TailRemote video during a window drag (`7dfbd6d9e`).**~~ The
+  [reporter confirmed the fix](https://github.com/benmyles/olo/issues/323#issuecomment-8241929017).
+  The local picture and two private readers agreed across five
+  scales. The separate text report still needs a comparison from
+  the affected setup.
+- **Network repair after an upgrade (`481198f1c`).** A private Fedora
+  guest exercised six activations, unplugging and reconnecting a
+  dock, a replacement with the same interface name and a reboot.
+  After replacing Doctor and its helper, Undo restored the original
+  settings and kept later manual changes. This check replaced those
+  two programs only.
+
 - **Rex references** (`132e0b468`). Copy Reference is beside Split
   and in the pane, tab, Sessions and Activity menus. An inactive
   session can list its actual panes without taking focus. The saved
@@ -31902,8 +31935,7 @@ people.
   sending the next picture. Disconnect can end a stalled write or
   cancel startup while the client has stopped replying. A second
   device can take over. Private tests checked the queue, a fresh
-  picture after a channel reset and sound recovery. Retest the
-  original dragging report with Thincast and TailRemote.
+  picture after a channel reset and sound recovery.
 
 - ~~**Activity Monitor process selection and graphs (`336a8d13c`).**~~
   A folded row includes only the descendants kept by the search.
@@ -31952,7 +31984,7 @@ people.
   clipboard request waits for earlier text. If the graphics channel
   closes, an open session can send a picture of a still desktop as
   a bitmap. In the private tests the two IronRDP ends exchanged
-  Unicode in both directions. Thincast and TailRemote remain open.
+  Unicode in both directions.
 - ~~**Playback and power controls.**~~ Sound follows an output’s
   card when the device address is missing (`6e707b549`). The
   startup chime skips the Dummy and Loopback drivers (`0642799c2`).
@@ -31998,8 +32030,7 @@ people.
   desktop. Stop works while the display prepares the new capture.
   Devices without H.264 can use bitmaps. If a device offers both
   text formats but fails to send Unicode, Olo asks for plain text
-  once while that copy is current. The two reported clients still
-  need a check.
+  once while that copy is current.
 
 - ~~**Typing as Find or Replace opens.**~~ StyledEdit sends the
   letters after the shortcut to the right field. Return uses the
@@ -34848,8 +34879,7 @@ people.
   ASCII from clients that only offer `CF_TEXT` and prefers Unicode.
   During a window drag, the PipeWire stream sends pictures with the
   pointer. A slow reader can still get the last picture when it
-  returns its buffers. See `f77c59df8` and `7dfbd6d9e`. Thincast on
-  macOS and TailRemote still need checks on the reported setup.
+  returns its buffers. See `f77c59df8` and `7dfbd6d9e`.
 
 - ~~**Token Manager's service replies in the window.**~~ Sign-in,
   ownership and reset errors now read in the window's language.
