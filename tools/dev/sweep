@@ -113,7 +113,9 @@ def profile_dirs(target):
             continue
         try:
             for depth2 in os.scandir(depth1.path):
-                if depth2.is_dir(follow_symlinks=False) and is_profile(depth2.path):
+                if (depth2.is_dir(follow_symlinks=False)
+                        and not os.path.lexists(os.path.join(depth2.path, "CACHEDIR.TAG"))
+                        and is_profile(depth2.path)):
                     found.append(depth2.path)
         except OSError:
             pass
@@ -165,7 +167,8 @@ def fingerprint_of(fp_dir, fallback):
                 try:
                     with open(e.path) as f:
                         data = json.load(f)
-                    if isinstance(data, dict) and type(data.get("rustc")) is int:
+                    # Cargo stores the compiler fingerprint as an unsigned 64-bit hash.
+                    if isinstance(data, dict) and type(data.get("rustc")) is int and 0 <= data["rustc"] < 1 << 64:
                         made = e.stat(follow_symlinks=False).st_mtime
                         rustc = data["rustc"]
                 except (OSError, ValueError, RecursionError):
@@ -242,30 +245,48 @@ def stale_units(units, cutoff, rustc, since):
     return [u for u in stale if u.hash not in live]
 
 
-def sweep_profile(units, cutoff, dry_run, compiler):
-    """Removes those of a profile's UNITS no build wants; returns (units,
-    bytes)."""
+def sweep_profile(units, cutoff, dry_run, compiler, can_remove):
+    """Return the number of units swept and their total size."""
     rustc, since = compiler
-    stale = stale_units(units, cutoff, rustc, since)
-    freed = 0
-    for u in stale:
+    completed = freed = 0
+    for u in stale_units(units, cutoff, rustc, since):
         for path in u.paths:
-            freed += size_of(path)
-            if dry_run:
-                continue
-            try:
-                if os.path.isdir(path) and not os.path.islink(path):
-                    shutil.rmtree(path)
-                else:
-                    os.remove(path)
-            except FileNotFoundError:
-                pass
-            except OSError as e:
-                print(f"sweep: {path}: {e}", file=sys.stderr)
-    return len(stale), freed
+            size = size_of(path)
+            if not dry_run:
+                directory = os.path.isdir(path) and not os.path.islink(path)
+                # Sizing one large tree can take long enough for a clean
+                # and a new build to replace the locks under this pass.
+                if not can_remove():
+                    return completed, freed
+                try:
+                    if directory:
+                        shutil.rmtree(path)
+                    else:
+                        os.remove(path)
+                except FileNotFoundError:
+                    continue
+                except OSError as e:
+                    print(f"sweep: {path}: {e}", file=sys.stderr)
+                    continue
+            freed += size
+        completed += 1
+    return completed, freed
 
 
 LOCKS = (".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock")
+
+
+def lock_file(path, flags):
+    return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+
+def locks_intact(held):
+    """A new build can own a replacement file while we still lock the old one."""
+    try:
+        return all(os.path.samestat(os.fstat(f.fileno()), os.stat(f.name, follow_symlinks=False))
+                   for f in held)
+    except OSError:
+        return False
 
 
 def locked(profile, wait, unchanged):
@@ -279,15 +300,18 @@ def locked(profile, wait, unchanged):
         try:
             for name in LOCKS:
                 path = os.path.join(profile, name)
-                if not os.path.exists(path):
-                    continue
-                f = open(path, "a")
+                # A different Cargo version may create a previously absent lock.
+                f = open(path, "a", opener=lock_file)
                 held.append(f)
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    raise OSError(f"unexpected lock type: {path}")
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return held
-        except BlockingIOError:
+        except OSError as error:
             for f in held:
                 f.close()
+            if not isinstance(error, BlockingIOError):
+                raise
         if time.monotonic() >= deadline:
             return None
         time.sleep(min(10.0, max(0.0, deadline - time.monotonic())))
@@ -296,7 +320,14 @@ def locked(profile, wait, unchanged):
 def sweep(target, days, dry_run, wait=1800):
     tag = os.path.join(target, "CACHEDIR.TAG")
     chosen = directory_id(target, follow=True)
-    if not chosen or not os.path.isfile(tag):
+
+    def tagged():
+        try:
+            return stat.S_ISREG(os.stat(tag, follow_symlinks=False).st_mode)
+        except OSError:
+            return False
+
+    if not chosen or not tagged():
         print(f"sweep: {target}: not a cargo target directory (no CACHEDIR.TAG); left alone", file=sys.stderr)
         return 0
     cutoff = time.time() - days * 86400
@@ -312,9 +343,14 @@ def sweep(target, days, dry_run, wait=1800):
         # Leave a replacement to a pass that saw its own compiler history.
         def unchanged():
             return (expected is not None and directory_id(profile) == expected
-                    and directory_id(target, follow=True) == chosen and os.path.isfile(tag))
+                    and not os.path.lexists(os.path.join(profile, "CACHEDIR.TAG"))
+                    and directory_id(target, follow=True) == chosen and tagged())
 
-        held = [] if dry_run else locked(profile, wait, unchanged)
+        try:
+            held = [] if dry_run else locked(profile, wait, unchanged)
+        except OSError as error:
+            print(f"sweep: cannot lock {os.path.relpath(profile)}: {error}; skipped", file=sys.stderr)
+            continue
         try:
             if not unchanged():
                 print(f"sweep: {os.path.relpath(profile)}: target or profile changed, skipped", file=sys.stderr)
@@ -326,7 +362,14 @@ def sweep(target, days, dry_run, wait=1800):
             if not unchanged():
                 print(f"sweep: {os.path.relpath(profile)}: target or profile changed, skipped", file=sys.stderr)
                 continue
-            units, freed = sweep_profile(current, cutoff, dry_run, compiler)
+
+            def can_remove():
+                if unchanged() and locks_intact(held):
+                    return True
+                print(f"sweep: {os.path.relpath(profile)}: target, profile or locks changed, stopped", file=sys.stderr)
+                return False
+
+            units, freed = sweep_profile(current, cutoff, dry_run, compiler, can_remove)
         finally:
             for f in held or ():
                 f.close()
