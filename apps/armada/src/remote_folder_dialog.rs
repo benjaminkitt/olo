@@ -85,7 +85,7 @@ fn join(dir: &str, name: &str) -> String {
 /// What a host's refusal to list means to the person, where the daemon's words don't say.
 fn listing_error(e: String) -> String {
     if e.contains("unknown variant") || e.contains("fs_list") && e.contains("invalid") {
-        olo_kit::words::tr("This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.").into()
+        olo_kit::tr!("This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.", olo_kit::words::menu_path(&["Armada", "Set Up This Host Again…"]))
     } else {
         e
     }
@@ -519,15 +519,44 @@ mod tests {
     use crate::projects::test_host::{WAIT, ask, serve, status};
     use olo_armada_proto::{AuthLevel, DirEntryInfo, UserIdentity};
 
-    /// The picker on the host whose daemon answers at `sock`, its first folder listed.
-    fn picker(sock: std::path::PathBuf) -> (olo_kit::WindowHandle<RemoteFolderDialog>, std::sync::mpsc::Receiver<String>) {
+    fn open_picker(sock: std::path::PathBuf, start: String) -> (olo_kit::WindowHandle<RemoteFolderDialog>, std::sync::mpsc::Receiver<String>) {
         let user = UserIdentity { handle: "zoe".into(), email: String::new(), display_name: String::new(), auth_level: AuthLevel::LocalPeer { uid: 0 } };
         let conn = Arc::new(ArmadaConn::LocalUnix { sock_path: sock, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT });
         let opts = WindowOptions::new("Choose a Folder", 520.0, 440.0).dialog().child().fits_content();
         let (chosen, answer) = std::sync::mpsc::channel();
-        let window = open_window(opts, move |cx| RemoteFolderDialog::new(conn, crate::HostName::Named("build-box".into()), String::new(), Arc::new(move |path| drop(chosen.send(path))), cx));
+        let window = open_window(opts, move |cx| RemoteFolderDialog::new(conn, crate::HostName::Named("build-box".into()), start, Arc::new(move |path| drop(chosen.send(path))), cx));
+        (window, answer)
+    }
+
+    /// The picker on the host whose daemon answers at `sock`, its first folder listed.
+    fn picker(sock: std::path::PathBuf) -> (olo_kit::WindowHandle<RemoteFolderDialog>, std::sync::mpsc::Receiver<String>) {
+        let (window, answer) = open_picker(sock, String::new());
         olo_kit::lint::until_drawn(&window, "the folders", |v, _| v.listing.is_some() && !v.loading && v.makes_folders == Some(true));
         (window, answer)
+    }
+
+    #[test]
+    fn an_old_hosts_folder_picker_names_the_update_command_and_keeps_the_path() {
+        use crate::projects::test_host::{alone_in, drawn_until};
+        if !alone_in("de", "remote_folder_dialog::tests::an_old_hosts_folder_picker_names_the_update_command_and_keeps_the_path") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("old-folder-host");
+        let sock = dir.join("d.sock");
+        let _asked = serve(&sock, |request| match request {
+            Request::DaemonStatus => Ok(ResponseData::DaemonStatus(status(false))),
+            Request::FsList { .. } => Err(("invalid_request".into(), "unknown variant `fs_list`".into())),
+            _ => panic!("unexpected folder request"),
+        });
+        let path = "/home/zoe/Archive O'Neil";
+        let (window, answer) = open_picker(sock, path.into());
+        let error = drawn_until(&window, |nodes| nodes.iter().find(|n| n.role == "Error").and_then(|n| n.name.clone())).unwrap();
+        let menu = olo_kit::words::menu_path(&["Armada", "Set Up This Host Again…"]);
+        assert!(error.contains("Ordner") && error.contains(&menu), "{error}");
+        assert!(olo_kit::lint::nodes(&window).iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some(path)));
+        assert!(answer.try_recv().is_err());
+        window.close();
     }
 
     /// The folder made is the one Choose takes: gone into where the list leaves it out (its

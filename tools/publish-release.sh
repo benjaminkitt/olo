@@ -608,7 +608,7 @@ say "HEAD $SHA, $on, checked out in $ROOT"
 # machine and its suite's runner. For a release they are the commit's own,
 # so that what is published was made as the commit says; a dry run may try
 # them as they are here, against an older commit, and says so.)
-TOOLS=(tools/publish-release.sh tools/release-image/platform.sh tools/dev/image-pins tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/release-checkout tools/dev/release-rust tools/dev/release-upgrade tools/browser/gpu-check tools/dev/release-artifacts)
+TOOLS=(tools/publish-release.sh tools/release-image/platform.sh tools/dev/image-pins tools/readme-changelog.py tools/dev/armada-vm tools/dev/test-budget tools/dev/dev-build tools/dev/release-checkout tools/dev/release-rust tools/dev/release-upgrade tools/browser/gpu-check tools/dev/release-artifacts)
 # (Untracked ones too: a tool here that the commit lacks isn't the commit's.)
 changed=$( { git -C "$REPO" diff --name-only "$SHA" -- "${TOOLS[@]}" && git -C "$REPO" ls-files --others --exclude-standard -- "${TOOLS[@]}"; } 2>> "$LOG" | tr '\n' ' ') \
     || fail "the release's tools here couldn't be compared with the commit's (see $LOG)"
@@ -637,7 +637,7 @@ if [ "$image_same" = 0 ]; then
     [ "$DRY" = 1 ] || fail "the image's inputs here (tools/release-image, tools/image-pins) aren't the commit's (see $LOG): commit them first, or try them with --dry-run"
     say "dry run: the image is built from tools/release-image and tools/image-pins as they are here, not as the commit has them"
 fi
-cp "$REPO/tools/dev/test-budget" "$WORK/test-budget"
+cp "$REPO/tools/dev/test-budget" "$REPO/tools/dev/dev-build" "$WORK/"
 cp "$REPO/tools/dev/release-artifacts" "$IMAGE_DIR/release-artifacts" || fail "couldn't copy the artifact checker"
 # Choose VERSION and TAG before building so release binaries carry the exact
 # release tag (`OLO_RELEASE_TAG`) and archive version (`OLO_RELEASE_VERSION`)
@@ -666,8 +666,10 @@ lap "commit"
 # in GB (a qcow2 overlay: it takes from this computer what is written).
 MACHINE_DISK=200
 MACHINE_UP=0
+MACHINE_LAUNCH=
 KEPT_MOUNTED=0
 PREP=
+PREP_LAUNCH=
 SAMPLER=
 OWN=/home/sam/olo-release
 # (What the machine is set up with, as files in the work folder, which it
@@ -833,19 +835,21 @@ memory_stop() {
 # between sessions, each agent's run counting its processes from 1, and
 # the machines' folder is the account's for all of them. Ports taken
 # meanwhile, 4: this run's own machine, taken down, other ports tried.
-# Anything else: this run's own, taken down, and said. Its name in STARTED.)
+# An interrupted up can end before seeing a name clash. Match the launch
+# ID on every cleanup, even when up returns an unexpected status.)
 start_machine() {
-    local base=$1 image=$2 name=$1 try rc
+    local base=$1 image=$2 name=$1 try rc launch
     shift 2
     for try in 1 2 3 4 5 6; do
         rc=0
-        "$VM" up "$name" --image "$image" --cpus "$CPUS" --memory "$memory" --disk "$MACHINE_DISK" "$@" \
+        read -r launch < /proc/sys/kernel/random/uuid || return 1
+        "$VM" up "$name" --launch-id "$launch" --image "$image" --cpus "$CPUS" --memory "$memory" --disk "$MACHINE_DISK" "$@" \
             --ssh-port $((20000 + RANDOM % 20000)) --quic-port $((40000 + RANDOM % 20000)) --while-alive $$ >> "$LOG" 2>&1 || rc=$?
         case $rc in
-            0) STARTED=$name; return 0 ;;
+            0) STARTED=$name; STARTED_LAUNCH=$launch; return 0 ;;
             3) name=$base-$try ;;
-            4) "$VM" down "$name" >> "$LOG" 2>&1 || true ;;
-            *) "$VM" down "$name" >> "$LOG" 2>&1 || true; return 1 ;;
+            4) "$VM" down "$name" --launch-id "$launch" >> "$LOG" 2>&1 || true ;;
+            *) "$VM" down "$name" --launch-id "$launch" >> "$LOG" 2>&1 || true; return 1 ;;
         esac
     done
     return 2
@@ -853,6 +857,7 @@ start_machine() {
 prepare_image() {
     say "the machine's prepared image, $PREPARED: $1"
     start_machine "olo-release-prep-$$" fedora44 || fail "the machine to prepare its image in didn't start (see $LOG)"
+    PREP_LAUNCH=$STARTED_LAUNCH
     PREP=$STARTED
     # (Unpacked by its Python, which cloud-init is written in: the base
     # image may have no tar.)
@@ -870,7 +875,12 @@ prepare_image() {
     lap "prepared image made"
 }
 machine_end() {
-    [ "$MACHINE_UP" = 1 ] || { [ -n "$PREP" ] && "$VM" down "$PREP" > /dev/null 2>&1; return 0; }
+    if [ "$MACHINE_UP" != 1 ]; then
+        if [ -n "$PREP" ] && [ -n "$PREP_LAUNCH" ]; then
+            "$VM" down "$PREP" --launch-id "$PREP_LAUNCH" > /dev/null 2>&1 || true
+        fi
+        return 0
+    fi
     MACHINE_UP=0
     memory_stop
     if [ "$KEPT_MOUNTED" = 1 ]; then
@@ -878,7 +888,7 @@ machine_end() {
         timeout -k 10 900 "$VM" ssh "$MACHINE" "sudo sh $(printf '%q' "$WORK/machine-kept.sh") end $OWN $(printf '%q' "${SRC_AT:-}")" >> "$LOG" 2>&1 \
             || say "the kept disk wasn't put away whole (see $LOG): its targets are emptied at the next start"
     fi
-    "$VM" down "$MACHINE" >> "$LOG" 2>&1 || true
+    "$VM" down "$MACHINE" --launch-id "$MACHINE_LAUNCH" >> "$LOG" 2>&1 || true
     local kept
     kept=$("$VM" kept 2> /dev/null | awk -F'\t' '$1 == "release" { printf "%s, %.1f GB", $2, $4 / 1e9 }')
     [ -z "$kept" ] || say "kept cache: $kept (at most $KEPT_GB GB; emptied by tools/dev/armada-vm drop-kept release)"
@@ -927,6 +937,7 @@ machine_up() {
         start_machine "olo-release-$$" "$PREPARED" --attach "release:$KEPT_GB" \
             --share "$WORK" --share "$GIT_DIR_OF_ALL:ro" --share "$CARGO_AT/registry:ro" \
             || fail "the release's machine didn't start, or its names were taken or no ports were free, six tries (see $LOG)"
+        MACHINE_LAUNCH=$STARTED_LAUNCH
         MACHINE=$STARTED
         MACHINE_UP=1
         # (It must be the image its key names, with what it was made with:
@@ -936,7 +947,7 @@ machine_up() {
         [ "$tries" = 1 ] || fail "the machine's prepared image says ${said:-nothing}, not $KEY, made again too (see $LOG)"
         say "the machine's prepared image says ${said:-nothing}, not its key $KEY: made again"
         MACHINE_UP=0
-        "$VM" down "$MACHINE" >> "$LOG" 2>&1 || true
+        "$VM" down "$MACHINE" --launch-id "$MACHINE_LAUNCH" >> "$LOG" 2>&1 || true
         "$VM" drop-image "$PREPARED" >> "$LOG" 2>&1 || true
     done
     said=$(guest rpm -q --whatprovides podman "${NEEDS[@]}" 2>&1 | grep -E '^no package provides' || true)

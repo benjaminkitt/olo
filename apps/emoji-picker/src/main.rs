@@ -731,7 +731,16 @@ impl Picker {
                 if n == 0 {
                     return true;
                 }
-                let at = self.current_tab().unwrap_or(0);
+                let mut at = self.current_tab().unwrap_or(0);
+                // Several short groups can share the last scroll position.
+                // Continue from the selected one when its heading can't
+                // reach the top. A selection scrolled away above stays put.
+                if self.scroll + self.view_height() >= self.content_height()
+                    && let Some((line, _)) = self.place(self.selected)
+                    && let Some(group) = self.tabs.iter().rposition(|&(_, _, heading)| heading <= line)
+                {
+                    at = at.max(group);
+                }
                 let to = if k.modifiers.shift { (at + n - 1) % n } else { (at + 1) % n };
                 self.go_to(to, cx);
             }
@@ -865,7 +874,7 @@ impl Picker {
         let p = theme::palette();
         let font = style::ui_font(FontWeight::NORMAL);
         let bold = style::ui_font(FontWeight::BOLD);
-        let dim = style::disabled_text(&p);
+        let dim = style::secondary_on(&p, p.document_background);
         // Inside the well's frame, where the lines scroll: what it cuts
         // at its top and foot is scrolled out of sight, as a scroll
         // view's (a group's heading puts the rows half a cell off).
@@ -1161,6 +1170,8 @@ impl View for Picker {
             .child(grid_paint)
             .child(status_paint)
             .child(query)
+            // A press on a tab or a tone leaves the keyboard in Search.
+            .keeps_focus()
             .capture_key_down(cx.listener(|p: &mut Self, e: &KeyDownEvent, cx| {
                 if p.key(e, cx) {
                     cx.stop_propagation();
@@ -1255,6 +1266,9 @@ fn main() {
             }
             let (colour, draws) = data::how_drawn(data::font_check(), data::colour_check, data::fallback_check);
             proxy.send(Found::Drawn(data::Drawn::early(colour, &draws)));
+            if !colour {
+                data::preload_fallbacks();
+            }
             let all = data::load(&draws);
             let drawn = data::Drawn::new(&all, colour, &draws);
             proxy.send(Found::Emoji(all, drawn));
@@ -1345,6 +1359,73 @@ fn main() {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_plain_flag_symbol_cannot_open_an_empty_emoji_group() {
+        use olo_kit::lint::{DRAWN_GUARD, Lint, drawn};
+
+        let _lint = Lint::new();
+        let mut options = overlay();
+        options.size = (1024.0, 768.0);
+        // This font has the plain flag used on the tab, but no flag emoji.
+        let draws = |s: &str| matches!(s, "😀" | "🐶" | "⚑");
+        let all = data::load(draws);
+        let icons = data::Drawn::new(&all, false, draws);
+        let window = olo_kit::open_window(options, move |cx| Picker::new(Some(Arc::new(all)), Arc::new(icons), Arc::new(Mutex::new(Recents::default())), cx));
+        let nodes = || drawn(&window, |cx| agent::tree(cx).nodes);
+        let tabs = || nodes().into_iter().filter(|n| n.role == "Tab").filter_map(|n| n.name).collect::<Vec<_>>();
+        assert_eq!(tabs(), ["Smileys & Emotion", "Animals & Nature"]);
+        drawn(&window, |cx| cx.update_main_view(|p: &mut Picker, cx| p.query.update(cx, |f, cx| f.replace_all("face", cx))));
+        assert!(nodes().iter().any(|n| n.role == "TextInput" && n.value.as_deref() == Some("face")));
+        assert_eq!(tabs(), ["Smileys & Emotion", "Animals & Nature"]);
+        let animal = nodes().into_iter().find(|n| n.role == "Tab" && n.name.as_deref() == Some("Animals & Nature")).unwrap();
+        let at = point(px(animal.x + animal.width / 2.0), px(animal.y + animal.height / 2.0));
+        drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(DRAWN_GUARD).unwrap();
+        let shown = nodes();
+        window.close();
+        assert!(shown.iter().any(|n| n.role == "TextInput" && n.value.as_deref().unwrap_or("").is_empty()));
+        assert!(shown.iter().any(|n| n.role == "Button" && n.selected == Some(true) && n.value.as_deref() == Some("🐶")));
+    }
+
+    #[test]
+    fn tab_reaches_the_last_group_when_several_fit_on_screen() {
+        use olo_kit::lint::{DRAWN_GUARD, Lint, drawn};
+
+        let _lint = Lint::new();
+        let mut options = overlay();
+        options.size = (1024.0, 768.0);
+        let draws = |s: &str| matches!(s, "😀" | "🐶" | "🏁");
+        let all = data::load(draws);
+        let icons = data::Drawn::new(&all, true, draws);
+        let window = olo_kit::open_window(options, move |cx| Picker::new(Some(Arc::new(all)), Arc::new(icons), Arc::new(Mutex::new(Recents::default())), cx));
+        for (key, expected) in [("tab", "🐶"), ("tab", "🏁"), ("tab", "😀"), ("shift-tab", "🏁")] {
+            drawn(&window, move |cx| cx.headless_key(key)).recv_timeout(DRAWN_GUARD).unwrap();
+            let selected = drawn(&window, |cx| agent::tree(cx).nodes.into_iter().find(|n| n.role == "Button" && n.selected == Some(true)).and_then(|n| n.value));
+            assert_eq!(selected.as_deref(), Some(expected));
+        }
+        window.close();
+    }
+
+    #[test]
+    fn the_arrow_keys_still_move_between_emoji_after_a_click_on_a_tab() {
+        use olo_kit::lint::{DRAWN_GUARD, Lint, drawn};
+
+        let _lint = Lint::new();
+        let mut options = overlay();
+        options.size = (1024.0, 768.0);
+        let all = data::load(|s| matches!(s, "😀" | "🐵" | "🐶"));
+        let window = olo_kit::open_window(options, move |cx| Picker::new(Some(Arc::new(all)), Arc::new(data::Drawn::colour()), Arc::new(Mutex::new(Recents::default())), cx));
+        let nodes = || drawn(&window, |cx| agent::tree(cx).nodes);
+        let selected = || nodes().into_iter().find(|n| n.role == "Button" && n.selected == Some(true)).and_then(|n| n.value);
+        let tab = nodes().into_iter().find(|n| n.role == "Tab" && n.name.as_deref() == Some("Animals & Nature")).unwrap();
+        let at = point(px(tab.x + tab.width / 2.0), px(tab.y + tab.height / 2.0));
+        drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(DRAWN_GUARD).unwrap();
+        assert_eq!(selected().as_deref(), Some("🐵"));
+        drawn(&window, |cx| cx.headless_key("right")).recv_timeout(DRAWN_GUARD).unwrap();
+        let moved = selected();
+        window.close();
+        assert_eq!(moved.as_deref(), Some("🐶"));
+    }
+
     /// An emoji is drawn at its size unless that runs past its cell's
     /// room, then smaller, to fit.
     #[test]
@@ -1352,20 +1433,11 @@ mod tests {
         let room = CELL - 2.0 * m::TIGHT;
         assert_eq!(emoji_size(24.0), EMOJI);
         assert_eq!(emoji_size(room), EMOJI);
-        // Two glyphs, 46 points at EMOJI: as wide as the room.
-        let size = emoji_size(46.0);
-        assert!(size < EMOJI && (46.0 * size / EMOJI - room).abs() < 0.01, "{size}");
-    }
-
-    /// A colour emoji, a quarter wider than its size (30 points across at
-    /// 24), is drawn at what fits its cell; warmed at that size too, not
-    /// at `EMOJI`, so the drawing ahead is what's drawn.
-    #[test]
-    fn emoji_are_warmed_as_drawn() {
-        let colour = 1.25 * EMOJI;
-        let drawn = emoji_size(colour);
-        assert!((drawn - 22.4).abs() < 0.01, "{drawn}");
-        assert!(colour * drawn / EMOJI <= CELL - 2.0 * m::TIGHT + 0.01);
+        // A wide color glyph and a sequence drawn as two glyphs.
+        for width in [30.0, 46.0] {
+            let size = emoji_size(width);
+            assert!(size < EMOJI && (width * size / EMOJI - room).abs() < 0.01, "{width} points at {size}");
+        }
     }
 
     /// The tabs share the well's width evenly, nine or ten: no gap over

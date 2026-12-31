@@ -627,24 +627,23 @@ impl Playback for Players {
 struct Wear {
     /// The first removal and how many buds were in before it.
     removed: Option<(Instant, u8)>,
-    /// Some after Pause has finished, even if no player accepted it.
-    paused: Option<(Instant, Vec<Resume>)>,
+    /// Another removal can interrupt Play. Keep each remaining
+    /// player's original ten-minute deadline.
+    paused: Vec<(Instant, Resume)>,
+    needs_pause: bool,
     working: bool,
 }
 
 enum Action {
     Pause(Instant),
-    Resume(Instant, Vec<Resume>),
+    Resume(Vec<(Instant, Resume)>),
 }
 
 impl Wear {
     fn next(&mut self) -> Option<Action> {
-        match (self.removed, self.paused.as_ref()) {
-            (Some((at, _)), None) => Some(Action::Pause(at)),
-            (None, Some(_)) => {
-                let (at, players) = self.paused.take().unwrap();
-                Some(Action::Resume(at, players))
-            }
+        match self.removed {
+            Some((at, _)) if std::mem::take(&mut self.needs_pause) => Some(Action::Pause(at)),
+            None if !self.paused.is_empty() => Some(Action::Resume(std::mem::take(&mut self.paused))),
             _ => {
                 self.working = false;
                 None
@@ -662,7 +661,10 @@ fn ear_changed<'a>(d: &mut Dev, before: u8, players: impl Playback + 'a) -> Opti
     let mut wear = d.wear.lock().unwrap();
     let now = d.info.in_ear;
     match wear.removed {
-        None if now < before => wear.removed = Some((Instant::now(), before)),
+        None if now < before => {
+            wear.removed = Some((Instant::now(), before));
+            wear.needs_pause = true;
+        }
         Some((_, had)) if now >= had => wear.removed = None,
         _ => return None,
     }
@@ -685,32 +687,38 @@ fn ear_changed<'a>(d: &mut Dev, before: u8, players: impl Playback + 'a) -> Opti
                                 break;
                             }
                             if let Some(resume) = players.pause(player) {
-                                paused.push(resume);
+                                paused.push((at, resume));
                             }
                         }
                     }
                     if let Some(w) = active.upgrade() {
-                        w.lock().unwrap().paused = Some((at, paused));
+                        w.lock().unwrap().paused.extend(paused);
                     }
                 }
-                Action::Resume(at, paused) => {
-                    if paused.is_empty() || at.elapsed() >= RESUME_WITHIN || !players.here(&output) {
+                Action::Resume(paused) => {
+                    if paused.iter().all(|(at, _)| at.elapsed() >= RESUME_WITHIN) || !players.here(&output) {
                         continue;
                     }
-                    // The output lookup can outlast another removal.
-                    // Keep these players paused until both buds are back.
-                    if let Some(w) = active.upgrade() {
-                        let mut wear = w.lock().unwrap();
-                        if wear.removed.is_some() {
-                            wear.paused = Some((at, paused));
-                            continue;
+                    // Both the output lookup and a player's reply can
+                    // outlast another removal. Leave the remaining players
+                    // paused and pause any that have just started again.
+                    let mut sent = false;
+                    let mut left = paused.into_iter();
+                    while let Some((at, resume)) = left.next() {
+                        {
+                            let Some(w) = active.upgrade() else { return };
+                            let mut wear = w.lock().unwrap();
+                            if wear.removed.is_some() {
+                                wear.paused.push((at, resume));
+                                wear.paused.extend(left);
+                                wear.needs_pause = sent;
+                                break;
+                            }
                         }
-                    }
-                    for resume in paused {
-                        if active.strong_count() == 0 {
-                            return;
+                        if at.elapsed() < RESUME_WITHIN {
+                            sent = true;
+                            resume();
                         }
-                        resume();
                     }
                 }
             }
@@ -890,18 +898,6 @@ pub fn microphone_wanted(addr: &str, on: bool) -> bool {
         tracing::warn!("airpods {addr}: {e}");
     }
     true
-}
-
-/// Switch a pair between music quality and the headset profile.
-fn set_quality(addr: &str, high: bool) -> Result<(), String> {
-    let card = audio::cards().map_err(|e| e.to_string())?.into_iter().find(|c| c.address.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(addr))).ok_or("Their sound isn't connected.")?;
-    let want = |p: &str| if high { p.starts_with("a2dp") } else { p.starts_with("headset") };
-    let profile = card.profiles.iter().filter(|(n, _, available)| *available && want(n)).map(|(n, ..)| n.clone()).next().ok_or(if high {
-        "They can't play at music quality now."
-    } else {
-        "Their microphone isn't available."
-    })?;
-    audio::set_card_profile(&card.name, &profile).map_err(|e| e.to_string())
 }
 
 // ---- settings and requests ------------------------------------------------------
@@ -1126,7 +1122,7 @@ fn answer(request: Request) -> Reply {
                 return ok(None);
             }
             drop(inner);
-            set_quality(&addr, high).map(|_| ok(None)).unwrap_or_else(fail)
+            audio::set_headset_quality(&addr, high).map(|_| ok(None)).unwrap_or_else(fail)
         }
     }
 }
@@ -1233,6 +1229,8 @@ mod tests {
         actions: Arc<Mutex<Vec<String>>>,
         return_during_pause: Mutex<bool>,
         remove_during_output_check: Mutex<bool>,
+        both_accept: bool,
+        during_first_play: Mutex<Option<Resume>>,
     }
 
     impl Playback for &Desk {
@@ -1246,7 +1244,8 @@ mod tests {
         }
 
         fn playing(&self) -> Vec<String> {
-            if self.actions.lock().unwrap().is_empty() { vec!["music".into(), "radio".into()] } else { Vec::new() }
+            let actions = self.actions.lock().unwrap();
+            ["music", "radio"].into_iter().filter(|&p| actions.iter().rev().find(|a| a.ends_with(p)).is_none_or(|a| a.starts_with("play "))).map(str::to_owned).collect()
         }
 
         fn pause(&self, player: String) -> Option<Resume> {
@@ -1254,11 +1253,17 @@ mod tests {
             if std::mem::take(&mut *self.return_during_pause.lock().unwrap()) {
                 self.wear(2);
             }
-            if player != "music" {
+            if player != "music" && !self.both_accept {
                 return None;
             }
             let actions = self.actions.clone();
-            Some(Box::new(move || actions.lock().unwrap().push(format!("play {player}"))))
+            let during = self.during_first_play.lock().unwrap().take();
+            Some(Box::new(move || {
+                actions.lock().unwrap().push(format!("play {player}"));
+                if let Some(during) = during {
+                    during();
+                }
+            }))
         }
     }
 
@@ -1330,6 +1335,21 @@ mod tests {
     }
 
     #[test]
+    fn a_bud_removed_during_play_keeps_the_second_player_paused() {
+        let desk = Arc::new(Desk { both_accept: true, ..Desk::default() });
+        let pair = Arc::downgrade(&desk);
+        *desk.during_first_play.lock().unwrap() = Some(Box::new(move || pair.upgrade().unwrap().wear(1)));
+        desk.wear(1);
+        desk.wear(2);
+        assert_eq!(*desk.actions.lock().unwrap(), ["pause music", "pause radio", "play music", "pause music"]);
+        desk.wear(2);
+        let actions = desk.actions.lock().unwrap();
+        let mut resumed: Vec<_> = actions[4..].iter().map(String::as_str).collect();
+        resumed.sort_unstable();
+        assert_eq!(resumed, ["play music", "play radio"]);
+    }
+
+    #[test]
     fn a_reconnected_pair_does_not_resume_a_previous_connections_players() {
         let desk = Desk::default();
         desk.wear(1);
@@ -1398,6 +1418,7 @@ mod tests {
                         name: name.into(),
                         description: name.into(),
                         is_default: now == name,
+                        input_unavailable: false,
                         volume: Volume { muted: false, level: 1. },
                         channels: 2,
                         bluetooth: None,

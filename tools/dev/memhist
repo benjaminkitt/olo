@@ -20,12 +20,14 @@ A release build has the debug info it needs. The probe's copies are
 slower than glibc's own: count under it, time without it. Its numbers
 are exact, and the same from run to run for the same work.
 
-  tools/dev/tsession start t --home /var/tmp/olo-bench/home
+  export TSESSION_DIR=$(mktemp -d /var/tmp/olo-profile.XXXXXXXX)
+  tools/dev/bench --apps tracker --scales 1
+  tools/dev/tsession start t --home "$TSESSION_DIR/olo-bench/home"
   tools/dev/memhist run t olo-logs            # → pid
   tools/dev/memhist count PID; (drive it); tools/dev/memhist count PID
   tools/dev/memhist report PID --per 216
 """
-import os, re, signal, subprocess, sys, time
+import os, re, runpy, secrets, signal, subprocess, sys, tempfile, time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 TSESSION = os.path.join(ROOT, "tools", "dev", "tsession")
@@ -35,27 +37,40 @@ SOURCE = os.path.join(ROOT, "tools", "dev", "memhist.c")
 
 
 def build():
-    os.makedirs(SCRATCH, exist_ok=True)
+    os.makedirs(SCRATCH, mode=0o700, exist_ok=True)
+    owner = os.lstat(SCRATCH)
+    if os.path.islink(SCRATCH) or owner.st_uid != os.getuid() or owner.st_mode & 0o022:
+        sys.exit(f"memhist: the probe needs a private folder at {SCRATCH}")
     if os.path.exists(PROBE) and os.path.getmtime(PROBE) >= os.path.getmtime(SOURCE):
         return
-    r = subprocess.run(["cc", "-O2", "-fPIC", "-shared", "-fno-builtin", "-o", PROBE, SOURCE, "-ldl"], capture_output=True, text=True)
-    if r.returncode != 0:
-        sys.exit(f"memhist: couldn't build the probe: {r.stderr.strip()}")
+    # Publish the finished probe. Another run can be using the previous one.
+    with tempfile.TemporaryDirectory(dir=SCRATCH) as work:
+        built = os.path.join(work, "memhist.so")
+        r = subprocess.run(["cc", "-O2", "-fPIC", "-shared", "-fno-builtin", "-o", built, SOURCE, "-ldl"], capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.exit(f"memhist: couldn't build the probe: {r.stderr.strip()}")
+        os.replace(built, PROBE)
 
 
-def out_of(pid):
-    return os.path.join(SCRATCH, f"{pid}.txt")
-
-
-def probed(pid):
-    """Only a process started with the probe is signalled: SIGUSR1 ends
-    one that doesn't handle it."""
+def tell(pid, sig):
+    """The process knows the name of its output even across PID namespaces."""
     try:
-        env = open(f"/proc/{pid}/environ", "rb").read().split(b"\0")
-    except OSError:
+        fd = runpy.run_path(TSESSION + "-paths")["pidfd_open"](pid)
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                env = f.read().split(b"\0")
+            where = next((os.fsdecode(entry[12:]) for entry in env if entry.startswith(b"MEMHIST_OUT=")), "")
+            folder, name = os.path.split(where)
+            if os.fsencode(f"LD_PRELOAD={PROBE}") not in env or folder != SCRATCH or not re.fullmatch(r"run-[0-9a-f]+\.txt", name):
+                sys.exit(f"memhist: {pid} wasn't started with the probe (memhist run)")
+            if sig == signal.SIGUSR2 and os.path.exists(where):
+                os.remove(where)
+            signal.pidfd_send_signal(fd, sig)
+            return where
+        finally:
+            os.close(fd)
+    except (FileNotFoundError, ProcessLookupError):
         sys.exit(f"memhist: no process {pid}")
-    if f"LD_PRELOAD={PROBE}".encode() not in env:
-        sys.exit(f"memhist: {pid} wasn't started with the probe (memhist run)")
 
 
 def run(args):
@@ -64,48 +79,46 @@ def run(args):
     build()
     name, rest = args[0], args[1:]
     cmd = next(a for a in rest if "=" not in a)
-    # (Its output file is named by its pid, which isn't known yet: by a
-    # stamp, linked to the pid once it's there.)
-    stamp = os.path.join(SCRATCH, f"run-{os.getpid()}.txt")
+    stamp = os.path.join(SCRATCH, f"run-{secrets.token_hex(16)}.txt")
     r = subprocess.run(["/usr/bin/python3", TSESSION, "run", name, f"LD_PRELOAD={PROBE}", f"MEMHIST_OUT={stamp}", *rest], env=dict(os.environ), capture_output=True, text=True)
     m = re.search(r"pid (\d+)", r.stdout)
     if not m:
         sys.exit(f"memhist: {cmd} didn't start: {(r.stdout + r.stderr).strip()}")
     pid = m.group(1)
-    open(os.path.join(SCRATCH, f"{pid}.where"), "w").write(stamp)
     print(pid)
 
 
 def count(args):
     pid = int(args[0])
-    probed(pid)
-    os.kill(pid, signal.SIGUSR1)
+    tell(pid, signal.SIGUSR1)
 
 
 def report(args):
     pid = int(args[0])
     per = int(args[args.index("--per") + 1]) if "--per" in args else 1
     top = int(args[args.index("--top") + 1]) if "--top" in args else 20
-    probed(pid)
-    where = open(os.path.join(SCRATCH, f"{pid}.where")).read().strip()
-    if os.path.exists(where):
-        os.remove(where)
-    os.kill(pid, signal.SIGUSR2)
+    where = tell(pid, signal.SIGUSR2)
+    # The probe publishes the complete report in one rename.
     for _ in range(50):
-        if os.path.exists(where) and os.path.getsize(where) > 0:
+        try:
+            report_file = open(where)
             break
-        time.sleep(0.1)
+        except FileNotFoundError:
+            time.sleep(0.1)
     else:
-        sys.exit("memhist: nothing was written (was anything counted?)")
-    time.sleep(0.2)
-    binary = os.path.realpath(f"/proc/{pid}/exe")
+        sys.exit("memhist: timed out waiting for the report")
     copies, allocs = [], []
-    for line in open(where):
-        f = line.split()
-        if f[0] == "A":
-            allocs.append((int(f[1]), int(f[2]), f[3], int(f[4], 16)))
-        else:
-            copies.append((int(f[0]), int(f[1]), f[2], int(f[3], 16)))
+    with report_file:
+        os.unlink(where)
+        if not os.fstat(report_file.fileno()).st_size:
+            sys.exit("memhist: nothing was written (was anything counted?)")
+        binary = os.path.realpath(f"/proc/{pid}/exe")
+        for line in report_file:
+            f = line.split()
+            if f[0] == "A":
+                allocs.append((int(f[1]), int(f[2]), f[3], int(f[4], 16)))
+            else:
+                copies.append((int(f[0]), int(f[1]), f[2], int(f[3], 16)))
     copies.sort(reverse=True)
     allocs.sort(key=lambda r: -r[1])
     ours = [r for r in copies[:top] + allocs[:top] if os.path.realpath(r[2]) == binary]

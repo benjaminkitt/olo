@@ -296,6 +296,8 @@ pub(crate) struct Tab {
     session: Session,
     mouse: Mouse,
     keys: ui::HeldKeys,
+    /// A clipboard read belongs to one visit to this tab.
+    paste_visit: u64,
     /// What drawing its screen keeps between frames.
     pane: Arc<Mutex<view::Pane>>,
     /// What its tab says: the name the person gave it, else its agent's
@@ -360,6 +362,10 @@ pub(crate) struct Tab {
 pub(crate) struct AutoApprove {
     /// The question it will answer.
     pub(crate) pending: Option<Pending>,
+    /// The mark while the chooser has no deadline.
+    drawing: Option<usize>,
+    /// Keep the last complete list while its rows are being redrawn.
+    choices: Option<QuestionChoices>,
     /// How many it has answered.
     pub(crate) approved: u32,
     /// Stop belongs to the tab until the agent returns to its field.
@@ -367,10 +373,44 @@ pub(crate) struct AutoApprove {
     theirs: Option<u64>,
 }
 
+struct QuestionChoices {
+    request: u64,
+    labels: u64,
+    /// The last selection, or the remaining steps to Terminal's own Yes.
+    selection: std::ops::RangeInclusive<usize>,
+    changed: bool,
+}
+
 impl AutoApprove {
-    /// As kept: 0, or the key of the question the person stopped.
+    /// A restart can lose the surrounding request. Keep any pause until
+    /// the agent returns to its input field, as for a saved Stop.
     fn saved(&self) -> u64 {
-        self.theirs.unwrap_or(0)
+        self.theirs.or_else(|| self.choices.as_ref().filter(|c| c.changed).map(|c| c.request.max(1))).unwrap_or(0)
+    }
+
+    /// A different list for the same command leaves that question to
+    /// the person, even if its previous answers come back. A new command
+    /// can start its own timer. Only the input field clears a manual Stop.
+    fn choices_changed(&mut self, read: &agent::Approval) -> bool {
+        let (request, labels, selected) = match read {
+            agent::Approval::Question(ask) => (ask.request_key, ask.choices_key, ask.selected),
+            agent::Approval::OtherAnswer { request_key, choices_key, at, .. } => (*request_key, *choices_key, *at),
+            _ => return false,
+        };
+        if let Some(previous) = self.choices.as_mut().filter(|c| c.request == request) {
+            previous.changed |= previous.labels != labels || !previous.selection.contains(&selected);
+            previous.selection = selected..=*previous.selection.end();
+            return previous.changed;
+        }
+        if matches!(read, agent::Approval::Question(_)) {
+            self.choices = Some(QuestionChoices { request, labels, selection: selected..=selected, changed: false });
+        }
+        false
+    }
+
+    fn moved_while_drawing(&mut self, request: u64, selected: usize) -> bool {
+        let Some(mark) = self.drawing.take().filter(|at| *at != selected) else { return false };
+        self.choices.as_ref().is_none_or(|menu| menu.request == request && (mark > selected || !menu.selection.contains(&mark) || !menu.selection.contains(&selected)))
     }
 
     fn stop(&mut self) -> bool {
@@ -383,6 +423,7 @@ impl AutoApprove {
 pub(crate) struct Pending {
     /// Which question (`agent::Ask::key`).
     key: u64,
+    selected: usize,
     /// The distance to Yes when the countdown started.
     down: usize,
     question: String,
@@ -401,8 +442,8 @@ impl Pending {
     fn selection_changed(&self, read: &agent::Approval) -> bool {
         match read {
             agent::Approval::Question(ask) => ask.key == self.key && ask.down != self.down && !(self.moved && ask.down == 0),
-            agent::Approval::OtherAnswer(key) => *key == self.key,
-            agent::Approval::OtherTrustAnswer(question) => question == &self.question,
+            agent::Approval::DrawingChoice(at) => *at != self.selected && !(self.moved && *at <= self.down),
+            agent::Approval::OtherAnswer { key, at, .. } => *key == self.key && *at != self.selected,
             _ => false,
         }
     }
@@ -448,7 +489,7 @@ struct TintTabs(bool);
 /// Under the Keep It Going window's field: what it says left empty
 /// (`default`, Preferences').
 pub(crate) fn keep_going_note(default: &str) -> String {
-    format!("Left empty, it says what Preferences \u{25b8} Terminal has for every tab: \u{201c}{default}\u{201d}.")
+    olo_kit::tr!("Leave this blank to use “{}” from {}.", default, olo_kit::words::menu_path(&["Preferences", "Terminal"]))
 }
 
 /// How much of a message its menu shows (then "…").
@@ -487,7 +528,21 @@ impl Tab {
         self.attention_seen.filter(|t| t.elapsed() < olo_kit::widgets::strip::dot_fade()).map(Some)
     }
 
+    fn cancel_pastes(&mut self) {
+        self.paste_visit = self.paste_visit.wrapping_add(1);
+    }
+
+    fn deactivated(&mut self) {
+        self.cancel_pastes();
+        self.mouse.cancel_link_press();
+    }
+
     fn leave(&mut self) {
+        self.cancel_pastes();
+        self.release_input();
+    }
+
+    fn release_input(&mut self) {
         self.keys.leave(&self.session);
         self.mouse.leave(&self.session);
     }
@@ -497,6 +552,7 @@ impl Tab {
             session,
             mouse: Mouse::default(),
             keys: ui::HeldKeys::default(),
+            paste_visit: 0,
             pane: Arc::default(),
             title: "Terminal".into(),
             bell: None,
@@ -541,6 +597,12 @@ impl Tab {
         (!parts.is_empty()).then(|| parts.join("; "))
     }
 
+    fn paste_here(&mut self, cx: &mut Cx, win: WindowId, text: &str) {
+        let before = self.session.input_serial();
+        view::paste(&self.session, text);
+        self.typed_here(cx, win, before);
+    }
+
     /// Ignore keys that only scroll history and empty input method replies.
     fn typed_here(&mut self, cx: &mut Cx, win: WindowId, before: u64) {
         if self.session.input_serial() == before {
@@ -562,7 +624,10 @@ impl Tab {
                 return;
             };
             let (text, state) = agent::activity(agent, &term);
-            if state == State::Blocked || (state == State::Idle && !olo_agent_screen::at_prompt(agent, &text) && olo_agent_screen::unread_box_question_for(agent, &text).is_some()) {
+            // An empty redraw can hide the whole menu while a key reaches it.
+            if state == State::Blocked
+                || !olo_agent_screen::at_prompt(agent, &text) && (a.choices.is_some() || state == State::Idle && olo_agent_screen::unread_box_question_for(agent, &text).is_some())
+            {
                 a.theirs = Some(agent::approvable_for(agent, &text).map_or(1, |ask| ask.key.max(1)));
             }
         }
@@ -835,8 +900,12 @@ impl TermWin {
     }
 
     fn leave_active_tab(&mut self) {
-        let tab = self.tab_mut();
-        tab.leave();
+        self.tab_mut().cancel_pastes();
+        self.release_focus();
+    }
+
+    fn release_focus(&mut self) {
+        self.tab_mut().release_input();
         if self.focused {
             self.tab().report_focus(false);
         }
@@ -850,7 +919,10 @@ impl TermWin {
         if focused {
             self.tab().report_focus(true);
         } else {
-            self.leave_active_tab();
+            // A frame can land between the menu closing and the keyboard
+            // returning. The window's deactivation and a change of tab
+            // cancel a paste. This frame only releases held keys and buttons.
+            self.release_focus();
         }
         self.focused = focused;
     }
@@ -2238,14 +2310,18 @@ const FIND_W: f32 = 340.0;
 const FIND_H: f32 = 2.0 * m::WINDOW_INSET + m::CONTROL_HEIGHT + m::SPACING + 4.0 * m::MARK_ROW + 3.0 * m::TIGHT + m::SPACING + m::CONTROL_HEIGHT;
 
 impl Terminal {
+    fn find_dialog(text: String) -> WindowOptions {
+        let (w, h) = (FIND_W as u32, FIND_H as u32);
+        let field = FieldSpec { text, entered: Some(|t, cx, id| t.find_done(cx, id, true)), ..Default::default() };
+        WindowOptions::new(olo_kit::words::tr("Find"), w, h).min_size(w, h).max_size(900, h).field(field)
+    }
+
     fn open_find(&mut self, cx: &mut Cx, target: WindowId) {
         if let Some((&id, _)) = self.windows.iter().find(|(_, w)| matches!(w, Win::Find { target: t, .. } if *t == target)) {
             cx.activate(id);
             return;
         }
-        let (w, h) = (FIND_W as u32, FIND_H as u32);
-        let field = FieldSpec { text: self.search.text.clone(), entered: Some(|t, cx, id| t.find_done(cx, id, true)), ..Default::default() };
-        let id = cx.open_window(WindowOptions::new("Find", w, h).min_size(w, h).max_size(900, h).field(field));
+        let id = cx.open_window(Self::find_dialog(self.search.text.clone()));
         self.windows.insert(id, Win::Find { target });
     }
 
@@ -2309,8 +2385,8 @@ impl Terminal {
         let Some((win, i)) = self.find_shell(shell) else { return };
         let Some(Win::Term(t)) = self.windows.get(&win) else { return };
         let tab = &t.tabs[i];
-        let agent = tab.agent.map_or("the coding agent", |(a, _)| a.name());
-        let about = format!("What Terminal types to {agent} in \u{201c}{}\u{201d} once it has stopped:", tab.title);
+        let agent = tab.agent.map_or_else(|| olo_kit::words::tr("the coding agent"), |(a, _)| a.name());
+        let about = olo_kit::tr!("Terminal sends this message to {} in “{}” after a pause.", agent, tab.title);
         let says = tab.keep_going_says(&self.keep_going_says).to_owned();
         if let Some((&id, _)) = self.windows.iter().find(|(_, w)| matches!(w, Win::KeepGoingMessage { shell: s, .. } if *s == shell)) {
             cx.activate(id);
@@ -2329,7 +2405,7 @@ impl Terminal {
         let text_w = KEEP_GOING_W as f32 - widgets::alert::ALERT_TEXT_X - m::WINDOW_INSET;
         let words = widgets::alert::paragraph_height(&about, text_w) + widgets::alert::paragraph_height(&keep_going_note(&self.keep_going_says), text_w);
         let h = 2.0 * m::WINDOW_INSET + m::LABEL_ROW + 2.0 * m::TIGHT + 2.0 * m::SPACING + 2.0 * m::CONTROL_HEIGHT + words;
-        let id = cx.open_window(WindowOptions::dialog("Keep It Going", KEEP_GOING_W, h.ceil() as u32).field(field));
+        let id = cx.open_window(WindowOptions::dialog(olo_kit::words::tr("Keep It Going"), KEEP_GOING_W, h.ceil() as u32).field(field));
         self.windows.insert(id, Win::KeepGoingMessage { shell, about });
     }
 
@@ -2379,7 +2455,7 @@ impl Terminal {
             entered: Some(|t, cx, id| t.tab_name_done(cx, id, true)),
             ..Default::default()
         };
-        let id = cx.open_window(WindowOptions::dialog("Rename Tab", KEEP_GOING_W, 1).field(field));
+        let id = cx.open_window(WindowOptions::dialog(olo_kit::words::tr("Rename Tab"), KEEP_GOING_W, 1).field(field));
         self.windows.insert(id, Win::RenameTab { shell, about, initial });
     }
 
@@ -2487,7 +2563,7 @@ impl Terminal {
         if on == tab.auto_approve.is_some() {
             return;
         }
-        tab.auto_approve = on.then_some(AutoApprove { pending: None, approved: 0, theirs: stopped });
+        tab.auto_approve = on.then_some(AutoApprove { pending: None, drawing: None, choices: None, approved: 0, theirs: stopped });
         tracing::info!(shell, on, "auto approve");
         // (Read now, whether or not the agent's been seen yet: after a
         // restart it hasn't.)
@@ -2505,8 +2581,22 @@ impl Terminal {
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return };
         let tab = &mut t.tabs[i];
         let Some(a) = tab.auto_approve.as_mut() else { return };
-        if a.pending.as_ref().is_some_and(|p| p.selection_changed(&ask)) {
-            a.stop();
+        let moved = match &ask {
+            agent::Approval::DrawingChoice(at) => a.drawing.replace(*at).is_some_and(|seen| seen != *at),
+            agent::Approval::Question(ask) => a.moved_while_drawing(ask.request_key, ask.selected),
+            agent::Approval::OtherAnswer { request_key, at, .. } => a.moved_while_drawing(*request_key, *at),
+            agent::Approval::Unknown | agent::Approval::Field(_) => false,
+        };
+        if moved || a.pending.as_ref().is_some_and(|p| p.selection_changed(&ask)) {
+            if !a.stop() {
+                a.theirs.get_or_insert(1);
+            }
+            self.remember_soon(cx);
+            cx.redraw(win);
+            return;
+        }
+        if a.choices_changed(&ask) {
+            a.pending = None;
             self.remember_soon(cx);
             cx.redraw(win);
             return;
@@ -2516,9 +2606,9 @@ impl Terminal {
             agent::Approval::Question(ask) => {
                 let key = ask.key;
                 // (Looked at once now, then as often as it says.)
-                let timer = cx.repeating(std::time::Duration::ZERO, move |t, cx| t.auto_approve_tick(cx, shell, key));
+                let timer = cx.repeating(std::time::Duration::ZERO, move |t, cx| t.auto_approve_tick(cx, shell, key, Tab::agent));
                 tracing::info!(shell, question = ask.question, "auto approve: waiting {} s to answer Yes", auto_approve_after().as_secs());
-                a.pending = Some(Pending { key, down: ask.down, question: ask.question, due: Instant::now() + auto_approve_after(), misses: 0, moved: false, _timer: timer });
+                a.pending = Some(Pending { key, down: ask.down, selected: ask.selected, question: ask.question, due: Instant::now() + auto_approve_after(), misses: 0, moved: false, _timer: timer });
                 cx.redraw(win);
             }
             other => {
@@ -2527,17 +2617,19 @@ impl Terminal {
                 }
                 // A newer redraw may have overtaken this field report.
                 if let agent::Approval::Field(agent) = other
-                    && a.theirs.is_some()
+                    && (a.theirs.is_some() || a.choices.is_some() || a.drawing.is_some())
                     && tab.session.exited.is_none()
                 {
                     let Some(term) = tab.session.term.try_lock_unfair() else {
-                        self.agents.recheck_field(shell);
+                        self.agents.recheck_approval(shell);
                         return;
                     };
                     let (text, state) = agent::activity(agent, &term);
                     drop(term);
                     if state != State::Blocked && olo_agent_screen::at_prompt(agent, &text) {
                         a.theirs = None;
+                        a.choices = None;
+                        a.drawing = None;
                         self.remember_soon(cx);
                     }
                 }
@@ -2549,7 +2641,7 @@ impl Terminal {
     /// counts down each second, and once it's due the question (still
     /// there, still with Yes chosen) is answered. How long till it looks
     /// again (None: done, stopped, or another question).
-    fn auto_approve_tick(&mut self, cx: &mut Cx, shell: u64, key: u64) -> Option<std::time::Duration> {
+    fn auto_approve_tick(&mut self, cx: &mut Cx, shell: u64, key: u64, identify: fn(&Tab) -> Option<agent::Agent>) -> Option<std::time::Duration> {
         let (win, i) = self.find_shell(shell)?;
         let Some(Win::Term(t)) = self.windows.get_mut(&win) else { return None };
         let title = t.tabs[i].title.clone();
@@ -2568,7 +2660,7 @@ impl Terminal {
         // yes is further down (Claude Code's read outside the working
         // directories: the fourth), the mark is moved there first, once,
         // and Return is only for a mark seen to stand on it.
-        let now = tab.agent().map_or(agent::Approval::Unknown, |agent| {
+        let now = identify(tab).map_or(agent::Approval::Unknown, |agent| {
             let (text, state) = agent::activity(agent, &tab.session.term.lock());
             agent::Approval::read(agent, &text, state)
         });
@@ -2579,11 +2671,25 @@ impl Terminal {
             self.remember_soon(cx);
             return None;
         }
+        if a.choices_changed(&now) {
+            a.pending = None;
+            self.remember_soon(cx);
+            return None;
+        }
+        if let agent::Approval::DrawingChoice(at) = now {
+            a.drawing = Some(at);
+            a.pending = None;
+            self.agents.recheck_approval(shell);
+            return None;
+        }
         let now = if let agent::Approval::Question(ask) = now { Some(ask) } else { None };
         if let Some(ask) = now.as_ref().filter(|n| n.key == key && n.down > 0) {
             let p = a.pending.as_mut()?;
             if !p.moved {
                 p.moved = true;
+                if let Some(menu) = &mut a.choices {
+                    menu.selection = ask.selected..=ask.down;
+                }
                 tracing::info!(shell, question = p.question, answers = ask.down, "auto approve: its yes for this once is further down; the mark moved to it");
                 tab.session.write("\x1b[B".repeat(ask.down).into_bytes());
                 return Some(std::time::Duration::from_millis(350));
@@ -2600,6 +2706,8 @@ impl Terminal {
             return None;
         }
         let p = a.pending.take()?;
+        a.choices = None;
+        a.drawing = None;
         tab.session.write(b"\r".to_vec());
         a.approved += 1;
         tracing::info!(shell, question = p.question, tab = title, "auto approve: answered Yes");
@@ -2745,7 +2853,10 @@ fn waits_made_of<'a>(tabs: impl Iterator<Item = (u64, Option<(Agent, State, Inst
     h.finish()
 }
 
-const NAME_W: f32 = 340.0;
+fn group_divider() -> f32 {
+    widgets::divider_for(&["Name:", "Color:"]).max(48.0)
+}
+
 const NAME_H: f32 = 2.0 * m::WINDOW_INSET + m::CONTROL_HEIGHT + 2.0 * m::SPACING + ui::SWATCH + m::SPACING + m::CONTROL_HEIGHT;
 
 impl Terminal {
@@ -2817,7 +2928,9 @@ impl Terminal {
         }
         // The name it would have, selected: typing gives it another.
         let field = FieldSpec { text: name, select_all: true, entered: Some(|t, cx, id| t.name_group_done(cx, id, true)), ..Default::default() };
-        let id = cx.open_window(WindowOptions::new("Group", NAME_W as u32, NAME_H as u32).min_size(NAME_W as u32, NAME_H as u32).max_size(NAME_W as u32, NAME_H as u32).field(field));
+        let swatches = groups::COLORS as f32 * ui::SWATCH + (groups::COLORS - 1) as f32 * m::SPACING;
+        let (w, h) = ((2.0 * m::WINDOW_INSET + group_divider() + swatches).ceil() as u32, NAME_H as u32);
+        let id = cx.open_window(WindowOptions::new(olo_kit::words::tr("Group"), w, h).min_size(w, h).max_size(w, h).field(field));
         self.windows.insert(id, Win::NameGroup { target, group, tab, color });
     }
 
@@ -3094,15 +3207,31 @@ impl Terminal {
         }
     }
 
-    /// Files dropped on a terminal are typed as their paths (quoted for
-    /// the shell, as macOS's Terminal does), text as if pasted.
-    pub(crate) fn dropped(&mut self, cx: &mut Cx, window: WindowId, paths: &[PathBuf], text: Option<&str>) {
+    /// The data can arrive after tabs moved. Paste only if the screen
+    /// that accepted the drop still occupies the drop point.
+    pub(crate) fn dropped(&mut self, cx: &mut Cx, window: WindowId, drop: olo_kit::Dropped) {
+        let Ok(shell) = drop.target.parse::<u64>() else { return };
+        if self.screen_at(window, drop.position) != Some(shell) {
+            return;
+        }
+        let text = if drop.mime == "text/uri-list" {
+            let paths = drop.paths();
+            if paths.is_empty() {
+                return;
+            }
+            paths.iter().map(|p| shell_quote(&p.to_string_lossy())).collect::<Vec<_>>().join(" ") + " "
+        } else {
+            String::from_utf8_lossy(&drop.data).into_owned()
+        };
+        if text.is_empty() {
+            return;
+        }
         let Some(Win::Term(t)) = self.windows.get_mut(&window) else { return };
-        let text = if paths.is_empty() { text.unwrap_or_default().to_owned() } else { paths.iter().map(|p| shell_quote(&p.to_string_lossy())).collect::<Vec<_>>().join(" ") + " " };
-        let before = t.tab().session.input_serial();
-        view::paste(&t.tab().session, &text);
-        t.tab_mut().typed_here(cx, window, before);
+        let Some(i) = t.position(shell) else { return };
+        t.select(i);
+        t.tab_mut().paste_here(cx, window, &text);
         self.remember_soon(cx);
+        cx.redraw(window);
         cx.activate(window);
     }
 

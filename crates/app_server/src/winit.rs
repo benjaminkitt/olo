@@ -1,5 +1,5 @@
 use olo_sync::Mutex;
-use std::{process::ExitCode, sync::atomic::Ordering, time::Duration};
+use std::{borrow::Cow, process::ExitCode, sync::atomic::Ordering, time::Duration};
 
 #[cfg(feature = "egl")]
 use smithay::backend::renderer::ImportEgl;
@@ -26,14 +26,14 @@ use smithay::{
         keyboard::LedState,
         pointer::{CursorImageAttributes, CursorImageStatus},
     },
-    output::{Mode, Output, PhysicalProperties, Subpixel},
+    output::{Mode, Output, OutputModeSource, PhysicalProperties, Subpixel},
     reexports::{
         calloop::EventLoop,
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
         wayland_server::{Display, protocol::wl_surface},
         winit::event_loop::pump_events::PumpStatus,
     },
-    utils::{IsAlive, Scale, Transform},
+    utils::{IsAlive, Physical, Rectangle, Scale, Transform},
     wayland::{
         compositor,
         dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
@@ -46,6 +46,27 @@ use crate::state::{AnvilState, Backend, take_presentation_feedback, update_prima
 use crate::{drawing::*, render::*};
 
 pub const OUTPUT_NAME: &str = "winit";
+
+// The nested window's GL framebuffer counts up from the bottom. Flip
+// the final picture only, keeping the configured rotation in the
+// Wayland output, input coordinates and screenshots. Smithay inverts
+// the mode's transform before projecting a frame.
+fn window_frame(output: &Output) -> OutputModeSource {
+    let Some(mode) = output.current_mode() else { return output.into() };
+    OutputModeSource::Static { size: mode.size, scale: output.current_scale().fractional_scale().into(), transform: output.current_transform().invert() + Transform::Flipped180 }
+}
+
+// The tracker reports changes in the rotated desktop. Winit expects
+// window coordinates and converts them to EGL's origin itself.
+fn window_damage<'a>(output: &Output, damage: &'a [Rectangle<i32, Physical>]) -> Cow<'a, [Rectangle<i32, Physical>]> {
+    let turn = output.current_transform().invert();
+    if turn == Transform::Normal {
+        return Cow::Borrowed(damage);
+    }
+    let Some(mode) = output.current_mode() else { return Cow::Borrowed(damage) };
+    let desktop = turn.transform_size(mode.size);
+    Cow::Owned(damage.iter().map(|rect| turn.transform_rect_in(*rect, &desktop)).collect())
+}
 
 pub struct WinitData {
     backend: WinitGraphicsBackend<GlesRenderer>,
@@ -102,7 +123,7 @@ pub fn run_winit(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Exit
     let output =
         Output::new(OUTPUT_NAME.to_string(), PhysicalProperties { size: (0, 0).into(), subpixel: Subpixel::Unknown, make: "Smithay".into(), model: "Winit".into(), serial_number: "Unknown".into() });
     let _global = output.create_global::<AnvilState<WinitData>>(&display.handle());
-    output.change_current_state(Some(mode), Some(Transform::Flipped180), None, Some((0, 0).into()));
+    output.change_current_state(Some(mode), Some(Transform::Normal), None, Some((0, 0).into()));
     output.set_preferred(mode);
 
     #[cfg(feature = "debug")]
@@ -151,7 +172,7 @@ pub fn run_winit(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Exit
     };
 
     let data = {
-        let damage_tracker = OutputDamageTracker::from_output(&output);
+        let damage_tracker = OutputDamageTracker::from_mode_source(window_frame(&output));
 
         WinitData {
             backend,
@@ -234,6 +255,10 @@ pub fn run_winit(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Exit
             *full_redraw = full_redraw.saturating_sub(1);
             let space = &mut state.space;
             let damage_tracker = &mut state.backend_data.damage_tracker;
+            let frame = window_frame(&output);
+            if damage_tracker.mode() != &frame {
+                *damage_tracker = OutputDamageTracker::from_mode_source(frame);
+            }
             let overview = state.overview.as_ref();
             let locked = state.lock.locked();
             let lock = &state.lock;
@@ -251,7 +276,9 @@ pub fn run_winit(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Exit
             #[cfg(feature = "debug")]
             let mut renderdoc = state.renderdoc.as_mut();
 
-            let age = if *full_redraw > 0 { 0 } else { backend.buffer_age().unwrap_or(0) };
+            // Before the first bind and after drawing a screenshot,
+            // querying the window's buffer age can raise EGL_BAD_SURFACE.
+            let age = if *full_redraw > 0 || !backend.egl_surface().is_current() { 0 } else { backend.buffer_age().unwrap_or(0) };
             #[cfg(feature = "debug")]
             let window_handle = backend
                 .window()
@@ -292,7 +319,7 @@ pub fn run_winit(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Exit
                 Ok(render_output_result) => {
                     let has_rendered = render_output_result.damage.is_some();
                     if let Some(damage) = render_output_result.damage
-                        && let Err(err) = backend.submit(Some(damage))
+                        && let Err(err) = backend.submit(Some(&window_damage(&output, damage)))
                     {
                         warn!("Failed to submit buffer: {}", err);
                     }
@@ -381,6 +408,7 @@ pub fn run_winit(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Exit
                     (pointer, crate::cursor::pictured(&crate::saver::shown_cursor(&state.saver, &state.cursor_status))),
                 );
             }
+            crate::render::let_go_of_kept_target();
             // Frames programs asked for (screen sharing).
             state.captures.finish();
             let here = if state.captures.pending() { state.capture_windows_on(&output, state.lock.locked()) } else { Vec::new() };
@@ -414,4 +442,50 @@ pub fn run_winit(running: std::sync::Arc<std::sync::atomic::AtomicBool>) -> Exit
     state.save_layout();
     state.save_handover();
     outcome
+}
+
+#[cfg(all(test, feature = "udev"))]
+mod tests {
+    use super::*;
+    use crate::test_panels::{Rig, isolated};
+
+    #[test]
+    fn a_nested_frame_shows_the_same_corners_as_an_ordinary_display() {
+        isolated("winit::tests::a_nested_frame_shows_the_same_corners_as_an_ordinary_display", || {
+            let mut rig = Rig::start();
+            let panel = rig.panels[0].clone();
+            for (rotation, scale) in [0, 90, 180, 270].into_iter().flat_map(|rotation| [1.0, 1.25, 1.5, 1.75, 2.0].map(|scale| (rotation, scale))) {
+                let config = olo_protocol::OutputConfig { rotation: Some(rotation), scale: Some(scale), ..Default::default() };
+                rig.state.configure_output(&panel.name(), config).unwrap();
+                let shown = rig.state.output_infos().into_iter().find(|o| o.name == panel.name()).unwrap();
+                assert_eq!((shown.scale, shown.effective_rotation), (scale, Some(rotation)));
+
+                // Smithay inverts the surface transform to draw. A window's
+                // GL framebuffer also has its origin at the bottom left.
+                let ordinary = OutputDamageTracker::from_output(&panel);
+                let nested = OutputDamageTracker::from_mode_source(window_frame(&panel));
+                let frame = |tracker: &OutputDamageTracker| {
+                    let (size, scale, turn): (smithay::utils::Size<i32, Physical>, Scale<f64>, Transform) = tracker.mode().try_into().unwrap();
+                    (size, scale, turn.invert().matrix())
+                };
+                let (size, density, projection) = frame(&nested);
+                let (normal_size, normal_scale, expected) = frame(&ordinary);
+                assert_eq!((size, density), (normal_size, normal_scale));
+                assert_eq!(Transform::Flipped180.matrix() * projection, expected, "wrong corners after turning {rotation} degrees");
+
+                // The whole desktop must reach both edges of a wide
+                // window. A small update must follow the same turn.
+                let desktop = panel.current_transform().transform_size(size);
+                let changed = [Rectangle::from_size(desktop), Rectangle::new((5, 11).into(), (27, 14).into())];
+                let corner = match rotation {
+                    0 => changed[1],
+                    90 => Rectangle::new((size.w - 25, 5).into(), (14, 27).into()),
+                    180 => Rectangle::new((size.w - 32, size.h - 25).into(), (27, 14).into()),
+                    270 => Rectangle::new((11, size.h - 32).into(), (14, 27).into()),
+                    _ => unreachable!(),
+                };
+                assert_eq!(&*window_damage(&panel, &changed), &[Rectangle::from_size(size), corner]);
+            }
+        });
+    }
 }

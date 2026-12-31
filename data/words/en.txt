@@ -275,6 +275,7 @@ Acceleration:
 Accent
 Accept
 Access
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
 Account
 Account connectors turn off.
 Account on “{}”
@@ -395,6 +396,7 @@ Agent Screen “{}” is waiting for a code
 Agent Screens Control menu
 Agent Screens
 Agent Screens Aren’t Set Up on This Computer
+This release has no Agent Screens installer for {}.
 Agent Screens Aren’t Set Up on {}
 Agent Screens can use items shared with their project.
 Agent Screens waiting for running screens to stop: {}. Running screens were not interrupted.
@@ -515,6 +517,8 @@ Allow {} to move “{}” to the Archive?
 Allow {} to sign in
 Allow {} to sign in to your hosts with your SSH keys?
 Allow {}’s programs to keep running
+Allow “{}” to sign in with your SSH keys?
+Allow “{}” to use your passwords?
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Allowed with {}
 Along the Bottom
@@ -773,7 +777,7 @@ Ask It
 Ask Me First
 Ask about the weather…
 Ask about your calendars
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 Ask an agent to open a page or app. Its screen appears here so you can watch or take control. A screen you start below belongs to your account and is separate from the project.
 Ask anything about the forecast here: the assistant has all of it, hour by hour.
@@ -1201,6 +1205,11 @@ Changing the rex group as {}
 Changing {} as {}
 Changing…
 Charging resumes below {}%.
+Loading messages…
+No messages here yet.
+Chat List
+Scroll to Newest
+Cancel Reply
 Chat
 Chat Info
 Check
@@ -1697,6 +1706,7 @@ Couldn’t read the files pasted into {}: {}.
 Couldn’t read the key: {}
 Couldn’t read this item’s fields
 Couldn’t read your password store: {}
+Couldn’t read {}’s settings
 Couldn’t read “{}”: {}.
 Couldn’t remove
 Couldn’t remove the account: {}
@@ -1731,6 +1741,8 @@ Couldn’t verify these screens’ latest activity before stopping them. Try aga
 Couldn’t verify this screen’s latest activity before stopping it. Try again once its history can be read.
 Couldn’t write the shared copy: {}
 Couldn’t {}
+Couldn’t apply “{}” on {}
+Brush couldn’t be downloaded from GitHub; nothing was installed.
 Couldn’t {} on {}
 Count accounts turned off or signed out
 Countdown
@@ -1739,6 +1751,7 @@ Counting what there is to back up: {}, {} so far.
 Counting what to back up
 Cover
 Crate
+Create
 Create Link
 Create Link Here
 Create Partition…
@@ -1998,6 +2011,8 @@ Disk
 Disk Space
 Disk Usage
 Disk:
+Backup Key
+DiskBackup needs this key to read the backups.
 DiskBackup
 DiskBackup can’t use the “config” file here. Choose another folder.
 DiskBackup couldn’t open “config” in {}. Passwords couldn’t provide a key ({}).
@@ -2023,6 +2038,7 @@ DiskBackup…
 DiskUsage
 Disks
 Disks plugged in
+Dismiss Item
 Dismiss {n} Items
 Dismiss {n} Items…
 Dismiss {n} items?
@@ -2101,6 +2117,28 @@ Drawn into each frame
 Draws every window and takes the keyboard and pointer.
 Drive
 Drive Setup
+{} partitions
+No partitions
+Free space
+Encrypted (LUKS)
+RAID member
+Optical drive
+SD card
+USB drive
+Removable drive
+Hard disk
+Solid-state drive
+Disk image
+Disk image “{}”
+healthy
+Failing. Back up your files now.
+{n} hours of use
+holds the running system
+mounted at {}
+locked
+not mounted
+nearly full
+{} free. Choose {} to use it.
 Drive {}:
 Drive:
 DriveSetup
@@ -2142,6 +2180,8 @@ Each box {} shows that Auto Approve may answer is answered Yes at once.
 Each cluster’s cores change speed together; the governor decides how
 Each command acts on every job selected that it can. Choose one alone to see its output.
 Each command acts on every screen selected that it can. Choose one alone to watch it.
+Each core
+Each core now
 Each core ({})
 Each display has workspaces of its own.
 Each display is at its own best resolution and scale now: no rotation, mirroring, HDR or VRR, and night light off. Yours come back as you leave.
@@ -2286,6 +2326,13 @@ Entries
 Entry
 Environment variables to remove · {}
 Erase All Backups…
+Validate Fully
+Delete Backups
+Erase All Backups
+Erase All
+(up to {})
+A fresh backup starts right after, copying everything again.
+The next backup (when you click {}) copies everything again.
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 Erasing every backup
 Erasing every backup, to start fresh
@@ -2382,6 +2429,10 @@ Export Flattened PDF
 Export Flattened PDF…
 Export Video
 Export Video…
+Olo can’t edit this video.\n\n{}
+The video couldn’t be trimmed.\n\n{}
+Exported “{}”.
+Done Cropping
 Export canceled.
 Exporting… {}%
 Export…
@@ -2495,6 +2546,10 @@ Find in terminal…
 Find the selection
 Find your phone
 Find:
+Case-sensitive
+Whole words only
+Wrap-around search
+Search backward
 Finding the server…
 Finding what its agent may type…
 Find…
@@ -2934,6 +2989,9 @@ Ignore the touchpad while the pointing stick is used
 Ignore the touchpad while typing
 Ignored ({})
 Image
+{} image, {} × {}
+SVG drawing, {} × {}
+Edited image, {} × {}
 Immediately
 Immediately needs a small helper that only the administrator can install. Until it’s installed, Immediately restarts or shuts down as Restart and Shut Down do.
 Import
@@ -3113,6 +3171,125 @@ Installed in your home folder there, as you; git alone needs root.
 Installed in your home folder there, as you; nothing runs as root.
 Installed, but its service isn’t running.
 Installing
+The host needs newer system libraries ({}). Update its operating system.
+The host is missing libraries ({}). Install them as root, then click “{}”.
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+{n} screens are running ({}).
+Preparing Chrome
+Downloading an emoji font
+Downloading Chrome
+Unpacking Chrome
+A screen is still running. Stop it below, then try again.
+Screens are still running. Stop them below, then try again.
+Couldn’t stop {}
+it’s no longer running.
+the host didn’t give a reason.
+Installing the typing helper
+Checking for Olo releases
+Update the typing helper on the Rex tab before installing Agent Screens.
+Stop the running screens ({}) before updating.
+You set up this forward.
+The olo forward command set this up.
+Opening a link set up this forward.
+Rex restores it after a restart. Stop removes it.
+It ends when its session closes.
+It ends when you stop it or close Rex.
+This port is on this computer. Click Open to view it in your browser.
+This port is on {}. Click Open to forward it here and view it in your browser.
+This forward ends when you stop it or its session closes.
+Forward expired
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+Sync conflict on {}
+Rex saved a copy of the conflicting file as “{}”.
+Rex saved {n} conflict copies in “{}”.
+This forward closes after {n} minutes, even with active connections.
+This forward closes after {n} minutes without connections.
+This forward closes after {n} seconds, even with active connections.
+This forward closes after {n} seconds without connections.
+Claim Banked Reset…
+Claim Reset
+Sign In Again with Link…
+A .repo file’s address
+A Copr project
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+Mute notifications
+Pin in chat list
+Replace all occurrences
+Rule for Control
+Inspect an otalk app or layer without installing it.
+No package
+Open Package…
+Open a package to inspect its source and requested access.
+Save the original package, including its source and assets.
+otalk access
+Claim one of {}’s banked resets now?
+Claim one of {}’s banked resets now (expires {})?
+This refills the quota immediately and uses one banked reset.
+Replace All
+Change App
+Change Game
+Edit Source…
+Show Rules…
+Manage Layers…
+Ask for a Change…
+Review Access…
+otalk Packages
+Open Package
+Save Package Copy
+Check Feature
+Try Copy
+Check the package
+Reading package…
+No changes applied.
+Saving copy…
+Copy saved.
+Checking the package…
+Stopped waiting.
+Allow for 15 Minutes
+Allow for an Hour
+Allow for 24 Hours
+Deny Access
+Revoke Access
+Apply Mapping
+Couldn’t open the agent picker
+Open Private Preview
+Remove Backup Service
+Run Command on This Computer
+A session on {} wants to run this command.
+Run Command
+Or look at the camera.
+You can also use Touch ID or look at the camera.
+You can also use Touch ID to approve the command.
+Enter
+A text value is required.
+Enter Key Mode
+Check the list to see which changes took effect.
+“{}” has an older typing helper. Click to open “{}”.
+Olo’s skill for agents is up to date on “{}”.
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+Olo’s typing helper is up to date on “{}”.
+The typing helper on “{}” has an update. Click to open “{}”.
+{n} members
+{n} subscribers
+Add This Computer’s {} Sign-In
+Use This Computer’s {} Sign-In
+Add {} Sign-In from {}
+Use {} Sign-In from {}
+channel
+group
+bot
+Listed publisher
+Host versions
+App versions
+{} through {}
+Requires {} version {} or later
+Requires layer {}
+Access declared in source
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Access listed by the publisher
+Review {} at line {}
+Results
+Package contents
 Installing Olo
 Installing the fan service makes the fans start earlier. By default, Adaptive Performance uses Cool and Low Latency uses Cooler. Battery Saver and modes set to Auto use the firmware settings.
 Installing {} ({}, {}%). Click to open Software Update.
@@ -3346,6 +3523,15 @@ Show Fewer
 Show Messages
 Show Pins
 Show in Activity
+{} · transcript
+Filter Activity
+Group Activity
+Dismiss Error
+Minimize Floating Terminal
+Close Floating Terminal
+No command waiting for approval.
+Couldn’t open {}
+Close:
 Show in {}
 Show the pin
 Show {n} More
@@ -3569,6 +3755,9 @@ Keep It Going
 Keep It Going disabled.
 Keep It Going enabled.
 Keep It Going in “{}”
+the coding agent
+Terminal sends this message to {} in “{}” after a pause.
+Leave this blank to use “{}” from {}.
 Keep It Going says
 Keep It Going says:
 Keep It Going, in a tab’s menu, types this to the coding agent in the tab when it has stopped: after two quiet minutes, at most once an hour. Left empty, it says “Please continue”.
@@ -3942,6 +4131,7 @@ Looking at Bluetooth…
 Looking at This Computer…
 Looking at both hosts
 Looking at its disk…
+This host uses the Agent Screens tools from Olo Desktop.
 Looking at the Host’s Screens
 Looking at what’s there
 Looking at what’s there…
@@ -3996,6 +4186,7 @@ Made {}
 Magenta
 Magic Keyboard with Touch ID and Numeric Keypad
 Magic Trackpad
+The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}
 Mail
 Mail and Calendar sign in to Fastmail with an app password of each account’s own, with access to mail and calendars. Tick what each account is used for: Mail looks in its new mail for one-time codes, Calendar shows its calendars.
 Mail for {}
@@ -4291,6 +4482,170 @@ Needs {} with room to spare; {} free. Without /var/tmp it fits.
 Neither curl nor wget was found on the target host, and no matching-architecture local olo-armadad binary is available to upload.
 Neither kind of Rex server is in use on {}. Start one of them:
 Network
+{} answered the address check
+Address conflict
+Affected address: {}
+Another device is using the address assigned to {}. Reconnecting may get a different address.
+Another device is using the address configured for {}. Check the static address with your network administrator.
+Apply each network change separately.
+Change the ARP settings only for {} and {}? Doctor leaves both adapters enabled and saves these settings for future connections.
+Confirmed
+Current MAC address: {}
+DNS problem
+Diagnosis: {}
+Doctor can reconnect this adapter to request a DHCP lease. This can interrupt transfers and remote sessions.
+Doctor can start NetworkManager for this session.
+Doctor couldn’t check this network problem. Click Check Again to retry.
+Doctor couldn’t contact NetworkManager. Check which service manages this computer’s connections.
+Doctor couldn’t verify the connection after requesting a new lease.
+Doctor made the change but couldn’t update the Undo history.
+Doctor removed its ARP rule and kept later changes.
+Doctor started NetworkManager but couldn’t verify its status.
+Doctor stopped NetworkManager.
+Doctor will set arp_ignore to 1 and arp_announce to 2 on these two adapters. It keeps stricter settings and leaves address conflict detection on.
+Ethernet is interfering with Wi-Fi
+Fix…
+IP addresses: {}
+Likely
+Limited connectivity
+Name lookups failed on {}. Check the DNS settings for this connection.
+NetworkManager event: {}
+NetworkManager is running.
+NetworkManager is unavailable
+NetworkManager reported an address conflict on {}. Doctor couldn’t identify the other device.
+NetworkManager reports limited internet access on {}.
+No IP address
+No default route
+Olo couldn’t restore every network setting. Check the adapters before trying again.
+Olo couldn’t verify the network repair files. Check them before trying again.
+Permanent MAC address: {}
+Reconnect {} to request a new DHCP lease? This can interrupt transfers and disconnect remote sessions.
+Reconnect…
+Renewing the connection
+Repeated connection loss
+Restore the previous ARP settings? Doctor will leave later changes alone.
+Restoring the adapters’ previous ARP settings
+Route priority: {}
+Router: {}
+Start NetworkManager? It may activate network connections automatically.
+Start NetworkManager…
+Starting NetworkManager
+Stop NetworkManager? This can interrupt transfers and disconnect remote sessions.
+Stopping NetworkManager
+The ARP settings are in effect. Doctor couldn’t verify the connection.
+The ARP settings are in effect. The connection has recovered.
+The ARP settings are in effect. The connection hasn’t recovered yet.
+The adapters or their settings changed. Check the network again.
+The connection has recovered.
+The connection isn’t ready yet. Click Check Again to see if it has recovered.
+The network administrator has already set these options. Review them before making changes.
+The network changed. Click Check Again before trying this repair.
+The network repair was canceled.
+This computer uses NetworkManager, but the service isn’t running.
+This network problem is no longer listed.
+Two adapters are answering for one address
+Uncertain
+Undo restores only ARP settings that still match Doctor’s changes.
+Undo restores {}.
+Undo removes {}.
+Undo installs {}.
+Undo creates the folder {}.
+Undo removes {} if the folder is empty.
+Undo sets {} to {}.
+Undo starts {}.
+Undo stops {}.
+Undo enables {}.
+Undo disables {}.
+Undo restarts {}.
+Undo reloads the systemd settings for {}.
+Undo makes {} the default boot target.
+Undo reloads the NetworkManager settings.
+Undo reloads the session bus settings.
+Undo restores {} for this session.
+Undo disables copy-on-write for {}.
+Undo restores copy-on-write for {}.
+Undo adds {} to the kernel command line.
+Undo removes {} from the kernel command line.
+Undo sets the login shell for {} to {}.
+Undo rebuilds the startup images.
+Undo moves running programs off CPUs {}.
+Undo lets programs use CPUs {} again.
+Undo sets the system crypto policy to {}.
+Undo restores the OpenSSH server settings.
+Undo restores the OpenSSH client settings.
+Undo lets the window server for account {} set priorities at the next sign-in.
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+Doctor couldn’t save the previous contents of {}.
+Doctor couldn’t save all the previous contents of {}.
+Doctor couldn’t read the previous value of {}.
+Doctor couldn’t tell whether {} used copy-on-write.
+The previous boot target is unknown.
+A session variable stays set until you sign out.
+The previous login shell for {} is unknown.
+Undo can’t roll back package updates.
+PackageKit and the dnf service stay installed.
+PackageKit stays installed.
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+The Thunderbolt device stays authorized. Use {} to revoke access.
+The SELinux labels stay in place.
+The new system accounts remain on the computer.
+Undo can’t restore the saved build {}.
+Swap returns at startup if it’s listed in {}.
+Doctor couldn’t read the previous system crypto policy.
+Undo stops NetworkManager only if this is still the service Doctor started.
+Updating the two adapters’ ARP settings
+Wi-Fi is interfering with Ethernet
+{} answered an address check for {}. This can prevent {} from reaching its router.
+{} didn’t receive an address from the DHCP server.
+{} has lost its default route several times.
+{} has no default route. Check the router address and routes for this connection.
+{} has no usable IP address. Check its connection settings.
+{} interface: {}
+{} lost its default route several times. The route is back now.
+{} received a DHCP lease but has no default route to the router.
+Olo prefers services in the order shown. The checkmark shows which service is in use.
+Open Doctor…
+Olo Doctor couldn’t open.
+Available as a fallback
+{} answered requests for the IP address of {}.
+Another device is using the IP address of {}.
+NetworkManager reported an address conflict on {}.
+{} didn’t get an IP address.
+{} got an address from DHCP but has no default route.
+{} has no default route.
+Check the DNS settings for {}.
+{} has repeatedly lost its default route.
+{} has limited internet access.
+Current MAC address:
+Permanent MAC address:
+Address assignment:
+Lease expires:
+Internet access:
+Default route:
+Route priority:
+IPv4
+IPv6
+Another adapter on this computer answered for this IP address.
+Another device is using this IP address.
+The adapter received an IP address but no default route.
+Doctor can reconnect this adapter to request a new address.
+Doctor can help you start NetworkManager.
+Invalid network finding.
+The connection or its diagnosis changed. Check Network again.
+The network changed. Check it again before continuing.
+NetworkManager did not confirm the change.
+NetworkManager did not renew this connection.
+NetworkManager did not confirm the connection in time. Check Network again.
+Doctor stopped waiting. NetworkManager may still finish connecting.
+NetworkManager started but did not respond. Doctor stopped it again.
+NetworkManager did not respond. Check the service before continuing.
+Started NetworkManager
+Updated the adapters’ ARP settings
+The Ethernet adapter or its connection changed.
+Adapters at the time of repair: {} and {}
+Updated ARP settings for {} and {}
+The DHCP lease lists a router. The route may be disappearing while the connection stays active.
+Olo is using {}. {} has no default route.
 Network name
 NetworkManager isn’t running.
 Never
@@ -4370,6 +4725,7 @@ Worktrunk currently creates worktrees in {}.
 Worktrunk currently creates worktrees beside each repository.
 Olo can set Worktrunk to use the folder from {} ({}). Other Worktrunk settings stay unchanged.
 Use Terminal's Place
+New Worktree
 New Worktree…
 New connections
 New description
@@ -5147,6 +5503,8 @@ Other Applications
 Other Mice
 Other Programs
 Other Updates
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
 Other releases:
 Other secrets
 Other workspaces’ applications start collapsed
@@ -5347,6 +5705,10 @@ Phone
 Phone Preferences…
 Phone Settings…
 Phone number:
+Reply to this group on your phone.
+Unknown sender
+Group: {}
+Group conversation
 Pi
 Pi uses the endpoints its own settings name.
 Pick a day
@@ -5363,6 +5725,7 @@ Pin it as the main window, or let it go
 Pin “{}” Removed
 Pinch to zoom
 Pink
+Pinned
 Pins
 Pipe
 Place
@@ -5543,6 +5906,7 @@ Quit {} Processes
 Quit, dropping the touches
 Quota Left
 Quota unavailable
+Quotas
 Quotas:
 Quote
 R
@@ -5566,6 +5930,12 @@ Reach its local servers
 Reach their local servers
 Reaches:
 React
+Love reaction
+Like reaction
+Dislike reaction
+Laugh reaction
+Emphasize reaction
+Question reaction
 Read
 Read Quota Now
 Read Settings
@@ -5775,6 +6145,7 @@ Rename Section
 Rename Session…
 Rename Tab
 Rename Tab…
+Rename Worktree
 Rename Worktree…
 Renamed the project “{}”.
 Renames it “{}”.
@@ -5792,6 +6163,8 @@ Replace with
 Replace with:
 Replaced by a newer one
 Replace…
+{} wrote:
+On {}, {} wrote:
 Reply
 Reply to
 Reply to {}
@@ -5804,6 +6177,8 @@ Requesting {} sign-in URL from host {}…
 Requesting {} sign-in URL from this host…
 Requests per Minute
 Rescan
+Rescan Wi-Fi networks
+Scanning for Wi-Fi networks…
 Reset
 Reset Crop
 Reset Display Settings
@@ -5960,6 +6335,7 @@ Room:
 Root on {} didn’t accept your keys
 Rotate Left
 Rotate Right
+Rotating…
 Rotate the tiles
 Rotate the tiles back
 Rotation:
@@ -6103,6 +6479,7 @@ Screen Recordings
 Screen Saver
 Screen is blank.
 Screen name is too long (at most {} bytes).
+Screen status is unavailable. Select the screen again to retry.
 Screens
 Screens on this computer
 Screens on {}
@@ -6135,6 +6512,7 @@ No rows.
 No rows match.
 {} table, {}
 Only the first {} of {} are shown and searched.
+Global search
 Searching…
 Second
 Second folder
@@ -6170,6 +6548,7 @@ Select a saved file to open it.
 Select a transaction to see what it did to each package.
 Select an item above to preview its file, pin, question, job or words here.
 Select an item to read it whole.
+Select an update to read about it: its versions, what changed, what it needs.
 Select an update to read about it: its versions, why it came out, what changed.
 Select as you go: with any of these
 Select tool
@@ -6328,6 +6707,32 @@ Shorter
 Shortest
 Show
 Show Agent
+Show Transcript
+Show Terminal
+Show Screen
+Open in Agent Screens
+Show Controlling Agent
+All states
+All types
+Standalone
+Cancel Invitation
+Filter agents & screens…
+Group by Session
+Group by Priority
+Show in Sidebar
+{} of {} shown
+No agents or screens match “{}”.
+No matching agents or screens.
+No screens running
+Screens appear here when an agent opens one.
+Loading transcript…
+Transcript unavailable
+Waiting for the agent’s first turn…
+Showing the latest 1 MB of a long transcript.
+Thinking
+Jump to Live
+Jump to End
+Paused · {n} new
 Show Agent Tree
 Show Agents
 Show All
@@ -6348,6 +6753,10 @@ Show Downloads
 Show File in Tracker
 Show Folder
 Show Hidden Files
+Show Navigator
+Show Host in Olo Rex Client
+Open Rex
+A path: /…, ~/…, rex://host/… or a name here
 Show Idle Panes in Activity
 Show Lead
 Show Log
@@ -6662,6 +7071,20 @@ Stop Server and Set Up
 Stop Screen
 Stop Screen…
 Stop Sharing
+Stop Subagents…
+Stop {}…
+Stop {}?
+{n} subagents
+{n} more commands are waiting.
+{n} commands
+{}, and {}
+This interrupts {}. Its tab will close.
+This interrupts {}.
+Their tabs will close.
+Stop Command
+Stop Commands
+Stop Subagents
+Stop Subagents and Commands
 Stop Subagent
 Stop Subagent & Children
 Stop Tidying
@@ -6899,6 +7322,7 @@ That file isn’t a key Passwords can import: {}
 That host has no session to forward through. Connect to it and open a session first.
 That host’s Rex server can’t be looked after from here: it isn’t reached over SSH as an account.
 That is the official Olo repository.
+Use the full phone number, including the country code.
 That isn't a telephone number or an address.
 That isn’t a value.
 That isn’t one of the repository’s worktrees.
@@ -6997,6 +7421,7 @@ The computer couldn’t be shut down: {}
 The computer couldn’t be restarted: {}
 The connection to the host ended first.
 The connection to this host ended.
+The connection to the Rex server closed.
 The copy is no longer available. Copy the picture again.
 The copy is whole. What stayed is in “{}”.
 The daemon refused.
@@ -7167,6 +7592,30 @@ The model wasn’t good enough to keep
 The module
 The most powerful (the processor)
 The most powerful ({})
+Olo’s helper has no build for a host
+Olo’s helper couldn’t be put on a host
+The new host couldn’t be looked at
+The old host couldn’t be looked at
+The old host couldn’t be measured
+The old host isn’t connected
+Its sessions couldn’t be read
+rsync isn’t ready on the old host
+rsync isn’t ready on the new host
+The move’s key couldn’t be made
+The move’s key couldn’t be let in
+The new host’s key isn’t known
+The old host can’t reach the new one
+The new host’s own files couldn’t be kept aside
+The copy didn’t start
+The copy didn’t finish
+Something on the old host wouldn’t stop
+The old host couldn’t be stopped
+The last copy didn’t start
+The last copy didn’t finish
+The new host isn’t connected
+A session couldn’t be made again
+Rex closed in the middle of the move
+Rex closed before the move was done
 The move didn’t finish, and {} is stopped
 The move was given up
 The network couldn’t be asked for receivers.
@@ -7358,6 +7807,8 @@ This Touchpad
 This account has a two-step password.
 This account’s realtime priority limit is {}. With rtkit, a program ends when its realtime thread runs for 200 ms without a pause. Allow Realtime raises the limit to {} at your next login so display, input and sound can run in realtime. Olo ends threads that stall for 30 s and reports them.
 This action exceeded the host’s size limit and can’t be shown here.
+This approval also covers other commands in the same session.
+This approval also covers other commands in this terminal.
 This backup was made by a newer Olo.
 This build doesn’t carry Armada’s elevation files. Use a release.
 This build of Olo Agent Armada carries no Token Manager for a host of this kind ({}).
@@ -7429,11 +7880,15 @@ This host’s Vault service is older and keeps only each item’s fields. To bri
 This host’s daemon is older than Run Again: update Olo there.
 This host’s daemon is older than archiving jobs: update Olo there.
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
-This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.
+This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.
+Use a separate admin account on this host’s SSH address.
+Choose the SSH agent or Olo Passwords.
+cannot connect to {}: invalid socket path
+the daemon closed its socket
 This host’s daemon names who holds it, not what each runs or since when: update Olo there for more.
 This host’s kernel refused the new file-watch limits, as it does inside a container.
-This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.
-This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
+This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.
+Choose {} to update Armada before pasting files on this host.
 This is the recommended profile for this touchpad.
 This is your own account: systemd writes one link in it, {}/.config/systemd/user/sockets.target.wants/podman.socket.
 This isn’t an Olo backup.
@@ -7472,7 +7927,7 @@ This upload has more than 32 MiB of path names. Upload the folder in smaller gro
 This upload needs {}. The destination has {} free and keeps {} free. Free some space or wait for another upload to finish.
 This will {} and {}.
 This will {}.
-They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
+Background programs slow down when memory runs short. When a program changes groups, new allocations count toward its new group. Existing memory counts toward the original group until freed.
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 Threads
 Three fingers
@@ -7719,6 +8174,12 @@ Transport:
 Trash
 Tree
 Tried with this kernel
+{} kept
+1× (Normal)
+Trim Start
+Trim End
+Timeline
+Mark: {}
 Trim
 Trim to Selection
 Trim…
@@ -7926,6 +8387,8 @@ Update Olo on “{}” to clear a screen’s history from here.
 Update Olo on “{}” to delete a screen from here.
 Update Olo on “{}” to stop a screen from here.
 Update Olo on “{}” to take control.
+Update Only {}…
+Update Only {n} Packages…
 Update Only This…
 Update Rex on {} to {}?
 Update Selected Only…
@@ -8018,6 +8481,7 @@ Use Google Drive Instead…
 Use Installed Chrome
 Use Mine
 Use Music Quality
+Couldn’t switch to music quality.
 Use Olo’s typing helper on hosts
 Use Passwords for ssh
 Use Saved Password
@@ -8324,6 +8788,7 @@ Who’s Here: {}
 Why
 Why misses missed
 Wi-Fi
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
 Wi-Fi couldn’t be turned on or off.
 Wi-Fi networks
 Wi-Fi: there’s no NetworkManager here to save the networks in.
@@ -8473,6 +8938,7 @@ Your SSH key can’t be added to olo-agent-armada
 Your SSH keys from Passwords, for ssh and git.
 Your agents and repositories:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 Your face wasn’t recognized. Type your password.
@@ -8538,6 +9004,7 @@ Zoom to Fit
 Zoom to 75%
 Zoom to 50%
 Zoom vertically
+Zoomed
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 a PIN set
 a backup
@@ -8914,6 +9381,9 @@ op changed Passwords without asking
 op changed “{}”.
 op deleted “{}”.
 op moved “{}” to the Archive.
+With no account chosen, Passwords keeps its items only on this computer.
+op’s Restore of “{}”
+op restored “{}” from the Archive.
 op moved “{}” to {}.
 op on {}
 op:// key lookup failed: {}
@@ -9030,6 +9500,8 @@ the keyring can't be read: {}
 the keyring can't keep it: {}
 the last 24 hours
 the last backup didn’t finish ({})
+Over {}
+{} · over {}
 the last {n} hours
 the last {n} minutes
 the last {n} seconds
@@ -9260,6 +9732,7 @@ Quiet by schedule
 {n} pins ask you to look at them
 {n} pins wait for you
 {n} pins wait for your answer
+{n} ports
 {n} ports forwarded here.
 {n} private keys in ~/.ssh
 {n} problems
@@ -9296,6 +9769,9 @@ Quiet by schedule
 {n} to come
 {n} to do
 {n} to-dos
+unknown sender
+mentioned
+muted
 {n} unread
 {n} waiting
 {n} waiting in their apps
@@ -9515,7 +9991,9 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is back to its own sign-in now.
 {} is being installed ({}, {}%). Olo switches to it when it's done: your windows stay open.
 {} is busy: it gets this once it’s free.
-{} is connected but plays no sound: {}.
+{} is connected, but sound is turned off.
+{} is connected, but Bluetooth audio is unavailable.
+{} is connected, but audio playback didn’t start.
 {} is cut off (line {}, column {}).
 {} is cut off from the daemon
 {} is cut off from the daemon: {}
@@ -10164,7 +10642,69 @@ system randomness failed: {}
 {} {}
 Demo (made up)
 A made-up place
+A made-up forecast, for trying Weather out without a key.
+The phone service usually starts when you sign in. Open Olo Doctor to check what happened.
+No phone connected
+Connect an iPhone or Android phone to read and reply to messages. Olo can also offer texted codes when you sign in.
+Connect a Phone…
+No such contact
+No conversation chosen
+Show List
+No archived conversations.
+No conversations match your search.
+Your messages appear here when your phone connects.
+No contacts match your search. To send a message, enter a phone number or email address.
+Your phone has no contacts.
+On your iPhone, turn on “Sync Contacts” for this computer in Bluetooth settings. You can also enter a number above.
+Your contacts appear here when your phone shares them. You can also enter a number above.
+Message {}
+Not in Contacts
+Choose a conversation from the list, or start one with New.
+Give a Key…
+Add a town, an airfield or a set of coordinates. Each place shows its local time.
+The forecast can’t be fetched
+Olo couldn’t find any displays.
+Activity will show running processes, their commands and the resources they use.
+Add an Account…
+Can’t see the disks
+Connect a Google or Fastmail account (or any CalDAV server), and its calendars show here, all together.
+Kache lists each crate as the build starts compiling it.
+Loading contacts…
+Looking for AirPods…
+Monitoring is off
+No AirPods are paired with this computer.
+No builds yet
+Nothing on
+Open Activity Monitor on your desktop to read live data.
+Open the case near this computer, press and hold its button until the light flashes white, then pair them in Bluetooth.
+Reading activity…
+Start Monitoring…
+Telegram isn’t set up yet
+In Preferences ▸ Integrations, enter the API ID and API hash from my.telegram.org. Then sign in with a code or scan a QR code.
+Not signed in to Telegram
+Open Telegram in Preferences ▸ Integrations. Sign in with a code or scan a QR code.
+Activity (otalk)
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+Start Monitoring
+Full access lets Activity inspect and change other users’ processes.
+The disk service (UDisks) isn’t running.
+Olo can’t reach the system message bus to ask about disks.
+Conversation Awareness: lower the sound when you speak
+Personalized Volume: adjust the sound to your surroundings
+Noise Cancellation with one AirPod in
+Volume Swipe: slide on a stem to change the volume
+Charging case sounds
+Closed
+Charging case
 Prepare the Upgrade to Fedora {}…
+No screens
+{} (no screens)
+Unarchive Screen
+Start {n} Screens
+Archive {n} Screens
+Unarchive {n} Screens
+Stop {n} Screens…
+New Screen On
 New Screen on This Computer…
 New Screen on {}…
 New Screen…
@@ -10558,6 +11098,8 @@ New Version
 Other Update
 Security Update
 All Inboxes
+Unread Messages
+Broadcast
 Unread
 Starred
 Snoozed
@@ -11061,7 +11603,7 @@ Host updated to {} · {}
 Connect to the host once with Olo Agent Armada to update Agent Screens to {}.
 Agent Screens will update to {} when the running screens stop.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
 Agent Screens is newer than {}. Keep the installed release.
 Agent Screens is waiting for running screens to stop.
 this release
@@ -11278,6 +11820,11 @@ and this one's is newer
 and its service isn't set up as this version sets it up
 It plays as the computer starts from a copy of its own ({}) that an upgrade doesn't replace, {}. The fix brings it up to date.
 Olo's start-up chime is an older version
+Olo can’t play the chime at boot
+The program at {} is missing or can’t run.
+Doctor can replace it with the copy from your Olo installation.
+Doctor needs a working copy of {} to repair it.
+Repair the Chime
 Olo's chime plays as the computer starts
 From the computer's own speakers, while the start-up screen shows.
 Play It as You Log In
@@ -11729,6 +12276,37 @@ DSA (1024-bit)
 • LUKS {} ({}). Back up the volume before encrypting it again offline.
 • {} ({}). {}
 SSH Key Rotation
+Optional passphrase
+Filename
+Generating…
+Generate Ed25519 Key
+Copied Public Key
+Copy Public Key
+WireGuard Quantum-Resistant Pre-Shared Keys
+No WireGuard tunnels missing PresharedKey were detected.
+Generate 256-Bit Pre-Shared Key
+Copied (Clears in 45 s)
+Copy Secret PSK
+Disk Encryption (LUKS → AES-256-XTS)
+Open DiskBackup
+New SSH key filename
+SSH key comment
+Passphrase (optional)
+No manual key or tunnel migrations are required.
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+{n} weak local SSH keys
+{n} WireGuard tunnels without a pre-shared key
+{n} 128-bit LUKS volumes
+~/.ssh/config classical-only KexAlgorithms override
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+Saved to {} ({})
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+Back up with Olo DiskBackup first.
+Boot from a Fedora live USB and run:
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
 Recommended OS-Level Upgrades
 Apply Selected Upgrades
 Auditing system cryptography…
@@ -11756,6 +12334,26 @@ Choose an answer to send it now.
 Your answer
 Discard your written answer?
 Keep Open
+High video quality
+Medium video quality
+Low video quality
+Quality:
+MP4 Video
+Animated GIF
+Full Size
+Three Quarters
+Half Size
+Quarter Size
+As Recorded
+50 a Second
+60 a Second
+30 a Second
+24 a Second
+15 a Second
+10 a Second
+Frame rate:
+Stop Editing
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
 Keep Editing
 The question changed. This draft cannot be sent.
 Send Answer
@@ -12412,6 +13010,9 @@ Stop {} now?
 Missing handoff
 Pinned account
 Token Manager is off for this agent
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+Codex follows this account’s proxy settings.
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
 Check program settings and API keys
 Verify the current session
 Job for {}
@@ -12464,6 +13065,9 @@ Choose a response
 Content filter
 Cut off
 Cut off: start it again
+This agent is no longer available. Copy your edits before closing.
+Can’t start agents
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
 {} cut off at logout
 {} disconnected
 Decision
@@ -13103,6 +13707,9 @@ Sessions used in:
 Set Up Account…
 Speeds up typing and powers remote files, sync and activity.
 Temporary files
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
 Tweaks
 Updates automatically when you connect.
 Updates only when you choose (needs root).
@@ -13129,7 +13736,12 @@ Try the keys
 Type a letter to choose an item. Esc hides the hints.
 Window titles
 Train Again…
+Access to sound devices was denied.
+Couldn’t read the list of sound devices.
 No sound server is running.
+No input devices.
+No output devices.
+Sound plays nowhere until you choose a device.
 Mouse defaults
 Recommended for it: {}.
 {} characters
@@ -13894,6 +14506,7 @@ Saved
 {} · Not saved
 Not saved
 “{}” isn’t a folder.
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
 There isn’t enough room on the disk for “{}”.
 You don’t have permission to change “{}”.
 You don’t have permission to save in “{}”.
@@ -14186,6 +14799,11 @@ There’s no Trash on this host yet.
 There’s no free name left for “{}” in this folder.
 There’s no record of where “{}” came from, so it can’t be put back: {}.
 There’s nothing at {}.
+There’s nothing at {} on {}.
+Couldn’t open {}: {}
+Couldn’t open “{}”: {}
+Permanently delete “{}” on {}? This cannot be undone.
+Permanently delete {n} items on {}? This cannot be undone.
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 This download has more than 100,000 items. Download fewer at a time.
 This download has more than 128 folder levels. Download a folder farther down.
@@ -15091,6 +15709,7 @@ Agent blocked
 Agent failed
 Agent finished
 Agent working
+Can’t load panes
 Choose a floating layer.
 Choose a host first.
 Choose a terminal pane first.
@@ -15110,6 +15729,7 @@ Copy movement canceled.
 Could not attach to the destination. {}
 Couldn’t check the session’s programs. {}
 Couldn’t close the session.
+Couldn’t copy a reference.
 Couldn’t copy the dragged files.
 Couldn’t download the selection.
 Couldn’t drop the files.
@@ -15133,6 +15753,7 @@ Insert Photo
 Insert cd
 Insert in {}.
 Keep Session
+Loading panes…
 Looking for names…
 Move Pane to Tab
 No matching files or folders.
@@ -15445,6 +16066,8 @@ Which Window Should Open the Link?
 Chrome has no open windows. “{}” will open in a new one.
 Chrome has one window left. To open “{}” there, press A or click the preview.
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+If you pick an Incognito window, the link opens in a regular one.
 Members
 Login server
 Shared server
@@ -15550,3 +16173,11 @@ The selection changed. Close this window and choose the items again.
 The item changed or was removed. Check the list and try again.
 This vault is no longer available. Check the vault list and try again.
 Passwords couldn’t sync these changes because two items have the same ID.
+No SSH key available
+Start or unlock your SSH agent and check that it has a key for {}.
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+Lets apps ask Olo Passwords for logins and SSH keys.
+Olo couldn’t confirm whether {} received your typing.
+Token Manager changed on the host. Check its status before trying again.
+Token Manager on this host is newer. Update Olo on this computer.
+This version of Olo can’t manage Token Manager on this host.

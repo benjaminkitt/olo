@@ -19,7 +19,6 @@ how large it is: Rex, and Rex's view of it.
 """
 import base64, json, os, socket, struct, sys, time
 
-os.environ.setdefault("REX_SLOW_DIR", "/var/tmp/olo-rex-own")
 os.environ.setdefault("REX_SLOW_NAME", "rex-own")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from rig import *

@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 pub use olo_agent_screen::{AUTO_APPROVE_AFTER, Agent, State};
-use olo_agent_screen::{approvable_for, classify, field_empty_drawn, fingerprint};
+use olo_agent_screen::{Countdown, classify, countdown_reading, field_empty_drawn, fingerprint};
 use olo_rex_client::{ProgramPriority, ProgramStatusRecord};
 
 /// High-level agent state shown on tab icons, pane headers, Activity sidebar,
@@ -189,6 +189,7 @@ pub struct Pending {
     misses: u32,
     /// Distance to the safe answer at the start of the countdown.
     down: usize,
+    selected: usize,
     /// Once Rex sends Down, remember the furthest row seen. The agent
     /// can draw each step separately or redraw the destination once.
     progress: Option<usize>,
@@ -230,6 +231,25 @@ pub struct Said {
     pub pid: Option<u32>,
 }
 
+/// Keep the mark while a chooser is between paints. Only arrows sent by
+/// this countdown can advance it without stopping the question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drawing {
+    At(usize),
+    Advancing { seen: usize, to: usize },
+    Moved,
+}
+
+impl Drawing {
+    fn observe(self, at: usize) -> Self {
+        match self {
+            Self::At(old) if old == at => self,
+            Self::Advancing { seen, to } if (seen..=to).contains(&at) => Self::Advancing { seen: at, to },
+            _ => Self::Moved,
+        }
+    }
+}
+
 /// What a pane's agent is doing, as Keep It Going and Auto Approve see
 /// it between one look at its screen and the next.
 #[derive(Debug, Clone)]
@@ -257,6 +277,12 @@ pub struct Watch {
     person_typed: bool,
     /// A question may already be visible before the chooser is complete.
     asking: bool,
+    drawing: Option<Drawing>,
+    /// The request and its last complete answer list survive a partial redraw.
+    menu: Option<(u64, u64)>,
+    /// A pause caused by a changed list ends at a new live request.
+    /// A manual Stop still needs a return to the input field.
+    changed_menu: Option<u64>,
     pub pending: Option<Pending>,
     /// How many questions it has answered.
     pub approved: u32,
@@ -277,7 +303,24 @@ pub enum Do {
 
 impl Watch {
     pub fn new(now: Instant) -> Watch {
-        Watch { agent: None, state: None, print: 0, since: now, looked: None, said: None, worked: None, row: 0, session: 0, person_typed: false, asking: false, pending: None, approved: 0 }
+        Watch {
+            agent: None,
+            state: None,
+            print: 0,
+            since: now,
+            looked: None,
+            said: None,
+            worked: None,
+            row: 0,
+            session: 0,
+            person_typed: false,
+            asking: false,
+            drawing: None,
+            menu: None,
+            changed_menu: None,
+            pending: None,
+            approved: 0,
+        }
     }
 
     /// Its screen read again (`agent`: which agent runs there): what it
@@ -292,6 +335,9 @@ impl Watch {
                 self.begin_again();
             }
             self.looked = None;
+            if self.menu.is_none() {
+                self.drawing = None;
+            }
         }
         self.agent = agent;
         self.state = agent.map(|a| classify(a, screen));
@@ -306,46 +352,129 @@ impl Watch {
             self.print = print;
             self.since = now;
         }
-        let before = self.pending.as_ref().map(|p| (p.key, p.stopped));
-        match (help.auto_approve, self.state, agent.and_then(|a| approvable_for(a, screen))) {
-            (true, Some(State::Blocked), Some(ask)) => {
+        let before = (self.pending.as_ref().map(|p| p.key), self.stopped_key());
+        match (help.auto_approve, self.state, agent.and_then(|a| countdown_reading(a, screen))) {
+            (true, Some(State::Blocked), Some(Countdown::DrawingChoice(at))) => self.wait_for_choices(at),
+            (true, Some(State::Blocked), Some(Countdown::Ready(ask))) => {
+                let moved = self.drawing.take().is_some_and(|mark| mark.observe(ask.selected) == Drawing::Moved) && self.menu.is_none_or(|(request, _)| request == ask.request_key);
+                let changed = self.menu_changed(ask.request_key, ask.choices_key);
+                if changed && !moved && help.theirs.is_none() && before.1.is_none() {
+                    self.changed_menu = Some(ask.request_key);
+                }
+                self.menu = Some((ask.request_key, ask.choices_key));
                 if let Some(p) = self.pending.as_mut().filter(|p| p.key == ask.key) {
-                    if help.theirs.is_some() || !p.matches(&ask) {
+                    if changed || moved || help.theirs.is_some() || !p.matches(&ask) {
                         p.stopped = true;
                     } else if p.progress.is_some() && ask.down == 0 {
                         p.progress = Some(p.down);
                     }
                 } else {
-                    // A resize or a redraw may replace every row of the
-                    // chooser. Only a return to the agent's field ends Stop.
-                    let stopped = help.theirs.is_some() || self.pending.as_ref().is_some_and(|p| p.stopped);
-                    self.pending = Some(Pending { key: ask.key, question: ask.question, due: now + after, stopped, misses: 0, down: ask.down, progress: None });
+                    let stopped = changed || moved || help.theirs.is_some() || self.pending.as_ref().is_some_and(|p| p.stopped);
+                    self.pending = Some(Pending { key: ask.key, question: ask.question, due: now + after, stopped, misses: 0, down: ask.down, selected: ask.selected, progress: None });
                 }
             }
             // A different mark can make the chooser ineligible. Leave
             // that question to the person even if they move back to Yes.
             // A partial repaint without a mark tells us nothing.
             (true, Some(State::Blocked), None) => {
-                if let Some(p) = self.pending.as_mut().filter(|p| !p.stopped)
-                    && let Some(a) = agent
-                    && let Some(at) = olo_agent_screen::parse_folder_trust_for(a, screen)
-                        .filter(|trust| trust.marked && trust.whole && trust.question == p.question)
-                        .map(|trust| trust.selected_index)
-                        .or_else(|| olo_agent_screen::parse_approval(a, screen).filter(|ask| ask.key == p.key).and_then(|ask| ask.selected_index))
+                if let Some(a) = agent
+                    && self.watching_question()
+                    && self.stopped_key().is_none()
+                    && let Some((request, choices, at)) = olo_agent_screen::parse_folder_trust_for(a, screen)
+                        .filter(|trust| trust.marked && trust.whole)
+                        .map(|trust| (trust.request_key(a), trust.choices_key(), trust.selected_index))
+                        .or_else(|| {
+                            let ask = olo_agent_screen::parse_approval(a, screen)?;
+                            let at = ask.selected_index?;
+                            (at > 0 || a != Agent::Claude || ask.command_whole).then(|| (ask.request_key(a), ask.choices_key(), at))
+                        })
+                    && self.menu.is_none_or(|(old, _)| old == request)
                 {
-                    if p.progress.is_some_and(|seen| (seen..=p.down).contains(&at)) {
-                        p.progress = Some(at);
+                    if self.menu_changed(request, choices) && help.theirs.is_none() {
+                        self.changed_menu = Some(request);
+                        if let Some(p) = &mut self.pending {
+                            p.stopped = true;
+                        } else {
+                            self.drawing = Some(Drawing::Moved);
+                        }
+                    } else if let Some(p) = &mut self.pending {
+                        if p.progress.is_some_and(|seen| (seen..=p.down).contains(&at)) {
+                            p.progress = Some(at);
+                        } else if p.progress.is_some() || p.selected != at {
+                            p.stopped = true;
+                        }
                     } else {
-                        p.stopped = true;
+                        self.wait_for_choices(at);
                     }
                 }
             }
-            _ => self.pending = None,
+            (true, _, _) => {
+                if let Some(p) = self.pending.take() {
+                    self.drawing = Some(match (p.stopped, p.progress) {
+                        (true, _) => Drawing::Moved,
+                        (_, Some(seen)) => Drawing::Advancing { seen, to: p.down },
+                        _ => Drawing::At(p.selected),
+                    });
+                }
+            }
+            _ => self.clear_approval(),
         }
         self.asking = help.auto_approve
             && (self.state == Some(State::Blocked)
+                || (self.menu.is_some() && agent.is_none_or(|a| !olo_agent_screen::at_prompt(a, screen)))
                 || (self.state == Some(State::Idle) && agent.is_some_and(|a| !olo_agent_screen::at_prompt(a, screen) && olo_agent_screen::unread_box_question_for(a, screen).is_some())));
-        before != self.pending.as_ref().map(|p| (p.key, p.stopped))
+        before != (self.pending.as_ref().map(|p| p.key), self.stopped_key())
+    }
+
+    fn menu_changed(&self, request: u64, choices: u64) -> bool {
+        self.menu.is_some_and(|(old, list)| old == request && list != choices)
+    }
+
+    pub fn clear_approval(&mut self) {
+        self.pending = None;
+        self.drawing = None;
+        self.menu = None;
+        self.changed_menu = None;
+    }
+
+    pub fn watching_question(&self) -> bool {
+        self.menu.is_some() || self.pending.is_some() || self.drawing.is_some()
+    }
+
+    /// Called only for a complete, connected screen. A saved Stop with
+    /// no live request identity still needs a return to the input field.
+    pub fn confirmed_new_turn(&mut self, screen: &str, due: Instant) -> bool {
+        if self.state != Some(State::Blocked) && self.agent.is_some_and(|a| olo_agent_screen::at_prompt(a, screen)) {
+            self.clear_approval();
+            return true;
+        }
+        if let Some(previous) = self.changed_menu
+            && self.menu.is_some_and(|(request, _)| request != previous)
+            && let Some(p) = &mut self.pending
+            && self.agent.and_then(|a| olo_agent_screen::approvable_for(a, screen)).is_some_and(|ask| p.matches(&ask))
+        {
+            self.changed_menu = None;
+            p.stopped = false;
+            p.due = due;
+            return true;
+        }
+        false
+    }
+
+    pub fn stopped_key(&self) -> Option<u64> {
+        self.pending.as_ref().filter(|p| p.stopped).map(|p| p.key).or_else(|| (self.drawing == Some(Drawing::Moved)).then_some(0))
+    }
+
+    fn wait_for_choices(&mut self, at: usize) {
+        if let Some(p) = &mut self.pending {
+            if p.stopped || !p.progress.map_or(at == p.selected, |seen| (seen..=p.down).contains(&at)) {
+                p.stopped = true;
+                return;
+            }
+            self.pending = None;
+        }
+        let mark = self.drawing.get_or_insert(Drawing::At(at));
+        *mark = mark.observe(at);
     }
 
     /// Keep It Going's counts, to be kept ([`Said`]); none before it has
@@ -442,8 +571,29 @@ impl Watch {
         }
     }
 
+    /// A different answer list can reach the server before this pane.
+    /// Without two complete readings, keep the usual Stop safeguards.
+    pub fn stop_after_check(&mut self, readings: Option<(&olo_agent_screen::Ask, &olo_agent_screen::Ask)>, physical: Option<&olo_agent_screen::Ask>) -> Option<u64> {
+        let key = self.stop()?;
+        if let Some((request, choices)) = self.menu
+            && let Some((remote, local)) = readings
+        {
+            // Compare an older server's list with the physical rows
+            // of the same request, then pause that request locally.
+            let changed = match physical {
+                Some(rows) => local.request_key == request && remote.request_key == rows.request_key && remote.choices_key != rows.choices_key,
+                None => remote.request_key == request && remote.choices_key != choices,
+            };
+            if changed || (local.request_key == request && local.choices_key != choices) {
+                self.changed_menu = Some(request);
+            }
+        }
+        Some(key)
+    }
+
     /// Stop pressed: the question waiting is the person's (its key).
     pub fn stop(&mut self) -> Option<u64> {
+        self.changed_menu = None;
         let p = self.pending.as_mut().filter(|p| !p.stopped)?;
         p.stopped = true;
         Some(p.key)
@@ -486,15 +636,19 @@ impl Watch {
     /// program draws faintly can be treated as a Claude suggestion.
     pub fn due_drawn(&mut self, help: &Help, screen: &str, unfaint: &str, going: &Going, now: Instant) -> Option<Do> {
         if let Some(p) = self.pending.as_mut().filter(|p| help.auto_approve && !p.stopped && now >= p.due) {
-            match self.agent.and_then(|a| approvable_for(a, screen)).filter(|a| p.matches(a)) {
-                Some(ask) if ask.down == 0 => {
-                    self.pending = None;
+            match self.agent.and_then(|a| countdown_reading(a, screen)) {
+                Some(Countdown::DrawingChoice(at)) => {
+                    self.wait_for_choices(at);
+                    return None;
+                }
+                Some(Countdown::Ready(ask)) if p.matches(&ask) && ask.down == 0 => {
+                    self.clear_approval();
                     self.approved += 1;
                     return Some(Do::Return);
                 }
                 // Its yes is further down: the mark goes there, once,
                 // and the screen is read again before Return.
-                Some(ask) if p.progress.is_none() => {
+                Some(Countdown::Ready(ask)) if p.matches(&ask) && p.progress.is_none() => {
                     p.progress = Some(0);
                     p.due = now + Duration::from_millis(350);
                     return Some(Do::Down(ask.down));
@@ -535,6 +689,7 @@ impl Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use olo_agent_screen::approvable_for;
 
     const RULE: &str = "────────────────────────────────────────";
 
@@ -636,6 +791,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_blank_repaint_cannot_hide_a_selection_change() {
+        let now = Instant::now();
+        let help = Help { auto_approve: true, ..Help::default() };
+        let after = Duration::from_secs(30);
+        let first = claude_asks_to_read(0);
+        let mut base = Watch::new(now);
+        base.looked(Some(Agent::Claude), &first, &help, after, now);
+        base.looked(None, "", &help, after, now);
+        assert!(base.counting(now).is_none());
+        let mut same = base.clone();
+        same.looked(Some(Agent::Claude), &first, &help, after, now);
+        assert!(same.counting(now).is_some(), "reading a blank did not change the selection");
+        assert_eq!(same.due(&help, &first, &going(""), now + after), Some(Do::Down(3)));
+        same.looked(None, "", &help, after, now + after);
+        let destination = claude_asks_to_read(3);
+        same.looked(Some(Agent::Claude), &destination, &help, after, now + after);
+        assert_eq!(same.due(&help, &destination, &going(""), now + after * 2), Some(Do::Return), "Rex moved the mark");
+        for mark in [1, 3] {
+            let mut watch = base.clone();
+            watch.looked(Some(Agent::Claude), &claude_asks_to_read(mark), &help, after, now);
+            assert!(watch.counting(now).is_none(), "the mark moved to row {}", mark + 1);
+            watch.looked(None, "", &help, after, now);
+            watch.looked(Some(Agent::Claude), &first, &help, after, now);
+            assert_eq!(watch.due(&help, &first, &going(""), now + after), None, "returning to the first row must not restart the timer");
+        }
+        let other = claude_asks_to_read(3).replace("a.png", "b.png");
+        base.looked(Some(Agent::Claude), &other, &help, after, now);
+        assert!(base.counting(now).is_some(), "the new request can start with another selection");
+    }
+
     /// A click in the pane, or the wheel's arrows, is not typing: the
     /// question is still Auto Approve's. But it is not answered on a
     /// screen that may be from before the click: its time is no sooner
@@ -725,6 +911,75 @@ mod tests {
         assert!(!w.looked(Some(Agent::Claude), plan, &help, after, t0));
         assert!(w.pending.is_none());
         assert_eq!(w.due(&help, plan, &going(""), t0 + after), None);
+    }
+
+    #[test]
+    fn a_numbered_choice_needs_its_label_before_the_countdown() {
+        let t0 = Instant::now();
+        let after = Duration::from_secs(30);
+        let help = Help { auto_approve: true, ..Help::default() };
+        let mut w = Watch::new(t0);
+        let partial = "● Bash(ls)\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n   3.";
+        w.looked(Some(Agent::Claude), partial, &help, after, t0);
+        assert!(w.counting(t0).is_none());
+        assert_eq!(w.due(&help, partial, &going(""), t0 + after), None);
+        let whole = format!("{partial} No, and block this command\n Esc to cancel\n");
+        w.looked(Some(Agent::Claude), &whole, &help, after, t0 + after);
+        assert_eq!(w.next(&help, &going("")), Some(t0 + after * 2));
+        assert_eq!(w.due(&help, &whole, &going(""), t0 + after * 2), Some(Do::Return));
+    }
+
+    #[test]
+    fn a_new_choice_cancels_the_old_deadline_but_a_redraw_does_not() {
+        let t0 = Instant::now();
+        let after = Duration::from_secs(30);
+        let help = Help { auto_approve: true, ..Help::default() };
+        let tool = "● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n";
+        let trust = " Accessing workspace:\n /var/tmp/new\n Quick safety check: Is this a project you created or one you trust?\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n";
+        for pair in [tool, trust] {
+            let mut w = Watch::new(t0);
+            w.looked(Some(Agent::Claude), pair, &help, after, t0);
+            w.looked(Some(Agent::Claude), pair, &help, after, t0 + Duration::from_secs(25));
+            assert_eq!(w.next(&help, &going("")), Some(t0 + after));
+            let mut moved = w.clone();
+            let partial = format!("{pair}   3.");
+            w.looked(Some(Agent::Claude), &partial, &help, after, t0 + Duration::from_secs(29));
+            assert!(w.counting(t0 + after).is_none(), "{pair}");
+            assert_eq!(w.due(&help, &partial, &going(""), t0 + after), None);
+            w.looked(Some(Agent::Claude), pair, &help, after, t0 + after);
+            assert_eq!(w.next(&help, &going("")), Some(t0 + after * 2));
+            moved.looked(Some(Agent::Claude), &partial, &help, after, t0 + Duration::from_secs(27));
+            for screen in [&partial[..], pair] {
+                let mut watch = moved.clone();
+                let changed = screen.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.");
+                watch.looked(Some(Agent::Claude), &changed, &help, after, t0 + Duration::from_secs(29));
+                watch.looked(Some(Agent::Claude), pair, &help, after, t0 + after);
+                assert_eq!(watch.next(&help, &going("")), None, "the person selected No on {changed}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_codex_edit_gets_a_new_deadline_when_its_destination_changes() {
+        let edit = |folder: &str| {
+            format!(
+                "  Would you like to make the following edits?\n\n  Description: Apply proposed file edits\n  Destination: /work/{folder}/notes.txt\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n"
+            )
+        };
+        let (first, next) = (edit("one"), edit("two"));
+        let start = Instant::now();
+        let after = Duration::from_secs(30);
+        let help = Help { auto_approve: true, ..Help::default() };
+        let mut watch = Watch::new(start);
+        watch.looked(Some(Agent::Codex), &first, &help, after, start);
+        let mut redrawn = watch.clone();
+        let changed = start + Duration::from_secs(25);
+        redrawn.looked(Some(Agent::Codex), &first, &help, after, changed);
+        assert_eq!(redrawn.due(&help, &first, &going(""), start + after), Some(Do::Return));
+        assert_eq!(watch.clone().due(&help, &next, &going(""), start + after), None, "the destination changed at the final check");
+        watch.looked(Some(Agent::Codex), &next, &help, after, changed);
+        assert_eq!(watch.due(&help, &next, &going(""), start + after), None);
+        assert_eq!(watch.due(&help, &next, &going(""), changed + after), Some(Do::Return));
     }
 
     /// A question Auto Approve may answer is answered Yes once its time

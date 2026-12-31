@@ -203,6 +203,7 @@ pub struct PreviewView {
     want: load::Want,
     image: Child<ImageView>,
     picture_source: Option<load::PictureStamp>,
+    picture_format: Option<String>,
     text_size: f32,
     quick_look: bool,
     more_pixels: bool,
@@ -475,6 +476,7 @@ impl PreviewView {
             want: load::Want { max_image: if zoomable { load::MAX_ZOOMABLE } else { load::MAX_IMAGE } },
             image,
             picture_source: None,
+            picture_format: None,
             text_size: style::MONO_SIZE,
             quick_look: false,
             more_pixels: false,
@@ -657,6 +659,7 @@ impl PreviewView {
         self.first_page = false;
         self.more_pixels = false;
         self.picture_source = None;
+        self.picture_format = None;
         self.page_pixels = 0;
         self.pages.clear();
         self.pages_asked.clear();
@@ -797,6 +800,9 @@ impl PreviewView {
             self.read_text_soon(cx);
         }
         self.picture_source = source;
+        if source.is_none() {
+            self.picture_format = None;
+        }
         self.body = Some(b);
         self.failed = None;
         if self.find.is_some() && !self.query.is_empty() && self.text.is_some() {
@@ -808,7 +814,14 @@ impl PreviewView {
     fn apply(&mut self, u: Update, cx: &mut Cx<Self>) {
         match u {
             Update::Body(body) => self.apply_body(body, None, None, cx),
-            Update::Picture(load::FilePicture { image, full, note, source }) => self.apply_body(Body::Image { image, full, note }, Some(source), None, cx),
+            Update::Picture(load::FilePicture { image, full, source, raster, .. }) => {
+                let (note, format) = match raster {
+                    Some((format, pixels)) => (picture_note(&format, pixels), Some(format)),
+                    None => (olo_kit::tr!("SVG drawing, {} × {}", full[0].round(), full[1].round()), None),
+                };
+                self.picture_format = format;
+                self.apply_body(Body::Image { image, full, note }, Some(source), None, cx);
+            }
             // A PDF's first page, as a picture (Ben, 2026-11-07: Quick
             // Look showed a PDF as its icon; pages are the Viewer's, its
             // Open with Viewer).
@@ -854,6 +867,7 @@ impl PreviewView {
                 self.clear_plain_text();
                 self.body = None;
                 self.picture_source = None;
+                self.picture_format = None;
                 self.shown_path = None;
                 self.failed = Some(e);
                 cx.emit(PreviewEvent::Shown);
@@ -1035,7 +1049,7 @@ impl PreviewView {
     }
 
     /// Where the video's picture was last drawn (window points), the
-    /// place it's in, and its frame's size (pixels).
+    /// visible area above the playback controls, and its frame size in pixels.
     pub fn video_picture(&self) -> Option<(Bounds<Pixels>, Bounds<Pixels>, (u32, u32))> {
         self.video_placed.get()
     }
@@ -1215,10 +1229,18 @@ impl PreviewView {
 
     /// Show an edited picture in place of the one loaded (see
     /// [`edit`](crate::edit)).
-    pub fn show_edited(&mut self, image: load::Image, full: [f32; 2], note: String, cx: &mut Cx<Self>) {
+    pub fn show_edited(&mut self, image: load::Image, pixels: [u32; 2], cx: &mut Cx<Self>) {
         self.clear_plain_text();
         let picture = image.clone();
-        self.image.update(cx, |v, cx| v.set_picture(picture, full, cx));
+        let full = pixels.map(|n| n as f32);
+        let note = match &self.picture_format {
+            Some(format) if self.quick_look => picture_note(format, pixels),
+            _ => olo_kit::tr!("Edited image, {} × {}", pixels[0], pixels[1]),
+        };
+        self.image.update(cx, |v, cx| {
+            v.set_name(note.clone());
+            v.set_picture(picture, full, cx);
+        });
         self.body = Some(Body::Image { image, full, note });
         self.picture_source = None;
         self.failed = None;
@@ -1465,6 +1487,10 @@ impl PreviewView {
             cx.invalidate();
         }));
     }
+}
+
+fn picture_note(format: &str, [w, h]: [u32; 2]) -> String {
+    olo_kit::tr!("{} image, {} × {}", format, w, h)
 }
 
 fn note_of(b: &Body) -> String {
@@ -2670,7 +2696,7 @@ pub fn speed_label(rate: f64) -> String {
 /// Speed.
 pub fn speed_items(mut menu: olo_kit::Menu, current: f64) -> olo_kit::Menu {
     for r in PreviewView::SPEEDS {
-        let label = if r == 1.0 { "1× (Normal)".to_owned() } else { speed_label(r) };
+        let label = if r == 1.0 { olo_kit::words::tr("1× (Normal)").to_owned() } else { speed_label(r) };
         menu = menu.item(label, format!("speed-{r}")).checked((current - r).abs() < 1e-6);
     }
     menu
@@ -2765,7 +2791,7 @@ fn paint_transport(g: &mut Painter, x: Pixels, right: Pixels, y: Pixels, t: &dyn
             g.paint_path(path, ink);
         }
     }
-    agent::record(g, agent::Node::button(if playing { "Pause" } else { "Play" }, br));
+    agent::record(g, agent::Node::button(olo_kit::words::tr(if playing { "Pause" } else { "Play" }), br));
     // Its speed, at the right end: a button showing it, its menu the
     // speeds.
     let rate = t.rate();
@@ -2773,7 +2799,10 @@ fn paint_transport(g: &mut Painter, x: Pixels, right: Pixels, y: Pixels, t: &dyn
     style::raised(g, sr, &p);
     let said = speed_label(rate);
     style::label(g, sr.center().x, y, Align::Center, said.clone(), 11.0, style::ui_font(FontWeight::NORMAL), ink);
-    agent::record(g, agent::Node { role: "Button", name: Some("Playback Speed".into()), value: Some(said.into()), bounds: sr, enabled: true, clickable: true, ..Default::default() });
+    agent::record(
+        g,
+        agent::Node { role: "Button", name: Some(olo_kit::words::tr("Playback Speed").into()), value: Some(said.into()), bounds: sr, enabled: true, clickable: true, ..Default::default() },
+    );
     let right = sr.left() - px(8.0);
     let pos = t.position();
     let dur = duration.unwrap_or_else(|| t.duration()).max(0.001);
@@ -2808,7 +2837,18 @@ fn paint_transport(g: &mut Painter, x: Pixels, right: Pixels, y: Pixels, t: &dyn
             let h = style::snap_centred(g, point(x, bar.center().y), 6.0, 18.0);
             g.paint_quad(olo_kit::fill(h, style::c(p.frame_focused[0])));
             g.paint_quad(olo_kit::fill(h.dilate(px(-1.0)), style::c(p.tab_focused)));
-            agent::record(g, agent::Node { role: "Slider", name: Some(name.into()), value: Some(media::format_duration(s).into()), bounds: h, enabled: true, clickable: true, ..Default::default() });
+            agent::record(
+                g,
+                agent::Node {
+                    role: "Slider",
+                    name: Some(olo_kit::words::tr(name).into()),
+                    value: Some(media::format_duration(s).into()),
+                    bounds: h,
+                    enabled: true,
+                    clickable: true,
+                    ..Default::default()
+                },
+            );
         }
     }
     // (While trimming, the bar is the trim's: its two handles say it.)
@@ -2817,7 +2857,7 @@ fn paint_transport(g: &mut Painter, x: Pixels, right: Pixels, y: Pixels, t: &dyn
             g,
             agent::Node {
                 role: "Slider",
-                name: Some("Position".into()),
+                name: Some(olo_kit::words::tr("Position").into()),
                 value: Some(match chapters.iter().rev().find(|(at, _)| *at <= pos + 0.05) {
                     Some((_, title)) => format!("{} — {title}", media::format_duration(pos)).into(),
                     None => media::format_duration(pos).into(),
@@ -3038,6 +3078,7 @@ impl PreviewView {
             let full = self.fullscreen;
             let info_h = if full { 0.0 } else { VIDEO_INFO + if self.video.is_some() { TRANSPORT } else { 0.0 } };
             let area = Bounds::from_corners(r.origin, point(r.right(), r.bottom() - px(info_h)));
+            let strip = (full && self.video.is_some() && self.controls_showing()).then(|| Bounds::from_corners(point(r.left(), r.bottom() - px(TRANSPORT + 2.0 * m::SPACING)), r.bottom_right()));
             g.paint_quad(olo_kit::fill(area, olo_kit::black()));
             // The frame showing: as decoded (the GPU makes RGB of it), or
             // a picture; its size in pixels either way.
@@ -3066,7 +3107,10 @@ impl PreviewView {
                         VideoZoom::Fill => kw.max(kh),
                     };
                     let ib = style::snap(g, Bounds::centered_at(area.center(), size(px(iw * k), px(ih * k))));
-                    self.video_placed.set(Some((ib, area, (pw, ph))));
+                    // A crop drag belongs to the picture. Leave the controls
+                    // over it available for playback.
+                    let visible = strip.map_or(area, |b| Bounds::from_corners(area.origin, b.top_right()));
+                    self.video_placed.set(Some((ib, visible, (pw, ph))));
                     // (Filling, what overflows its place is cut off.)
                     g.with_content_mask(Some(olo_kit::ContentMask { bounds: area }), |g| match shown {
                         Shown::Yuv(f) => g.paint_yuv(ib, f),
@@ -3085,10 +3129,7 @@ impl PreviewView {
                 }
             }
             if full {
-                if let Some(t) = &self.video
-                    && self.controls_showing()
-                {
-                    let strip = Bounds::from_corners(point(r.left(), r.bottom() - px(TRANSPORT + 2.0 * m::SPACING)), r.bottom_right());
+                if let (Some(t), Some(strip)) = (&self.video, strip) {
                     let p = theme::palette();
                     g.paint_quad(olo_kit::fill(strip, style::c(p.panel_background).opacity(0.92)));
                     placed = paint_transport(g, r.left() + px(m::WINDOW_INSET), r.right() - px(m::WINDOW_INSET), strip.center().y, t, md.duration, false, self.trim, &md.chapters);

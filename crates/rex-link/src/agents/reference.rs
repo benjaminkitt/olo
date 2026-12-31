@@ -96,7 +96,7 @@ pub struct AgentTell {
 
 impl AgentTell {
     pub const LIMIT: usize = 128 * 1024;
-    pub const USAGE: &'static str = "usage: olo agent tell REFERENCE (TEXT… | --file PATH) [--wait SECS] [--json]\n  Use Copy Reference in Rex Activity, or block:ID on this server.";
+    pub const USAGE: &'static str = "usage: olo agent tell REFERENCE (TEXT… | --file PATH) [--wait SECS] [--json]\n  Use Copy Reference on the agent’s pane in Olo Rex Client, or use block:ID on this server.\n  Shells and commands cannot receive messages.";
 
     pub fn parse(args: &[String]) -> Result<Self, &'static str> {
         let mut it = args.iter().map(String::as_str);

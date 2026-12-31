@@ -2129,6 +2129,10 @@ enum Between {
 }
 
 impl Row {
+    fn checks_writer(&self) -> bool {
+        matches!(self.kind, ActivityKind::File | ActivityKind::Pin | ActivityKind::Job) || (self.kind == ActivityKind::WantsYou && self.key.as_deref().is_some_and(|key| key.starts_with("pin-ask:")))
+    }
+
     /// Whether it is listed only for the record, no news: what people did, a finished update
     /// of the host's Olo, and a message that is no reply to the person who asks.
     fn quiet(&self) -> bool {
@@ -2529,13 +2533,7 @@ impl ArmadaEngine {
                 let of = |which: &dyn Fn(&&Row) -> bool| rows.iter().filter(which).map(|r| r.seq).collect::<Vec<_>>();
                 let older = self.db.messages_among(&of(&|r| r.message.is_none() && r.kind == ActivityKind::People))?;
                 let ends = self.db.message_ends(&of(&|r| r.message.is_some() || older.contains(&r.seq)))?;
-                let writers = self.db.activity_writers(
-                    tree,
-                    &of(&|r| {
-                        matches!(r.kind, ActivityKind::File | ActivityKind::Pin | ActivityKind::Job)
-                            || (r.kind == ActivityKind::WantsYou && r.key.as_deref().is_some_and(|k| k.starts_with("pin-ask:")))
-                    }),
-                )?;
+                let writers = self.db.activity_writers(tree, &of(&|r| r.checks_writer()))?;
                 (older, ends, writers)
             }
         };
@@ -2547,7 +2545,8 @@ impl ArmadaEngine {
                     Of::Run { last: Some(last), .. } => last.by.agent_id.as_ref(),
                     _ => writers.get(&r.seq),
                 };
-                sees(who, caller, lead.as_deref(), agents, r.kind, r.by.as_deref()) && written_below(&may, writer)
+                let by = r.by.as_deref();
+                sees(who, caller, lead.as_deref(), agents, r.kind, by) && (!r.checks_writer() || written_below(who, &may, by, writer))
             }
         });
         let person = matches!(who, Who::Person).then(|| self.person_of(caller));
@@ -2876,11 +2875,11 @@ impl ArmadaEngine {
         let (kept, gone) = older;
         for (key, n) in &kept {
             let (act, handle, named, writer) = key;
-            if !written_below(&may, writer.as_ref()) {
-                continue;
-            }
             let Some(kind) = kind_of_act(act) else { continue };
             let handle = handle.as_deref().filter(|h| !h.starts_with('@'));
+            if matches!(act.as_str(), act::FILE | act::PIN | act::JOB | crate::db::COUNT_PIN_ASK) && !written_below(who, &may, handle, writer.as_ref()) {
+                continue;
+            }
             // (Counted by name: an agent's own are counted by its id, below.)
             if matches!(may, MayRead::Of(_)) && [crate::db::COUNT_WROTE, crate::db::COUNT_REPLIED].contains(&act.as_str()) {
                 continue;
@@ -3312,7 +3311,7 @@ impl ArmadaEngine {
             return Err(("not_found".into(), format!("no activity item `{seq}` in `{tree}`")));
         };
         let act_info = olo_armada_proto::activity::activity_of(ev.kind, ev.handle.as_deref(), &ev.payload);
-        if act_info.is_none() {
+        if act_info.is_none() || ev.kind == EventKind::AgentExited && self.db.was_terminal_exit(tree, seq).map_err(dbe)? {
             return Err(("not_found".into(), format!("event `{seq}` is not an activity item of `{tree}`")));
         }
         let is_people = matches!(act_info, Some((act::PEOPLE, _)));
@@ -3333,7 +3332,7 @@ impl ArmadaEngine {
                 let visible = ev.handle.as_deref().is_some_and(|h| !h.starts_with('@') && (h == mine || is_below(&agents, h, mine)));
                 if visible && (matches!(act_info, Some((act::FILE | act::JOB | act::PIN | act::PIN_CHANGED, _))) || ev.kind == EventKind::PinAsked) {
                     let writers = self.db.activity_writers(tree, &[seq]).map_err(dbe)?;
-                    written_below(&super::replies::may_read_below(me, &agents), writers.get(&seq))
+                    written_below(who, &super::replies::may_read_below(me, &agents), ev.handle.as_deref(), writers.get(&seq))
                 } else {
                     visible
                 }
@@ -3825,7 +3824,7 @@ fn kind_of_act(act: &str) -> Option<ActivityKind> {
     Some(match act {
         act::FILE => ActivityKind::File,
         act::PIN => ActivityKind::Pin,
-        act::WANTS => ActivityKind::WantsYou,
+        act::WANTS | crate::db::COUNT_PIN_ASK => ActivityKind::WantsYou,
         act::AGENT => ActivityKind::Agent,
         act::JOB => ActivityKind::Job,
         act::PEOPLE | crate::db::COUNT_WROTE => ActivityKind::People,
@@ -3845,12 +3844,12 @@ fn reaches(caller: &CallerContext, kind: ActivityKind) -> bool {
     }
 }
 
-/// A new agent or its parent cannot inherit an earlier agent's
-/// history by reusing its handle.
-fn written_below(may: &MayRead, writer: Option<&String>) -> bool {
+/// A known writer must belong to this agent's branch. A name alone
+/// gives no evidence about the earlier agent's parent.
+fn written_below(who: &Who, may: &MayRead, handle: Option<&str>, writer: Option<&String>) -> bool {
     match may {
         MayRead::All => true,
-        MayRead::Of(ids) => writer.is_none_or(|id| ids.contains(id)),
+        MayRead::Of(ids) => writer.map_or_else(|| who.named_in_history(handle), |id| ids.contains(id)),
     }
 }
 
@@ -10291,6 +10290,54 @@ mod tests {
         assert_eq!((page.total, page.items.len(), page.unseen), (3, 3, 0));
     }
 
+    /// An intermediate release has already indexed old exits. An old
+    /// terminal and a worker that shared a name must keep distinct
+    /// histories, even after the terminal record has gone.
+    #[test]
+    fn older_terminal_exits_keep_their_watch_text_and_leave_worker_failures_in_activity() {
+        let (eng, dir) = test_engine();
+        site(&eng);
+        let mut term = AgentManifest::minimal("site", "shell", CliKind::Command, "/srv/site");
+        term.role = Some(olo_armada_proto::TERMINAL_ROLE.into());
+        let terminal = eng.db.upsert_agent_made(&term, true).unwrap();
+        let exit = |id: Option<&str>, label: &str, payload| eng.db.append_event("site", id, Some("shell"), EventKind::AgentExited, label, payload, Some(label.to_owned())).unwrap().seq;
+        let old = exit(Some(&terminal.agent_id), "terminal marker", serde_json::json!({"code":1}));
+        let worker = exit(Some("worker-before-shell"), "worker marker", serde_json::json!({"code":2}));
+        let plain = exit(None, "older marker", serde_json::json!({"code":3}));
+        let explicit = exit(Some(&terminal.agent_id), "normal marker", serde_json::json!({"code":4,"terminal":false}));
+        let modern = exit(Some(&terminal.agent_id), "modern marker", serde_json::json!({"code":5,"terminal":true}));
+        let watch = |engine: &ArmadaEngine| engine.db.list_events_since("site", 0, &[EventKind::AgentExited], 20).unwrap();
+        let saved = watch(&eng);
+        eng.db.mark_activity("site", "ana", &[worker], Some(true), None, None).unwrap();
+        eng.db.with_conn(|c| {
+            c.execute_batch(
+                "DROP TRIGGER activity_late;
+                 ALTER TABLE events DROP COLUMN act_checked;
+                 UPDATE agents SET pruned = 1 WHERE tree_id = 'site' AND handle = 'shell';",
+            )
+            .unwrap();
+        });
+        super::super::tests::ended(eng);
+        for _ in 0..2 {
+            let eng = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "olo-agent-armada".into(), dir.join("run")).unwrap();
+            let mut fill = crate::db::FillState::default();
+            while eng.db.fill_activity_step(&mut fill, 2).unwrap() {}
+            while eng.db.fill_activity_text_step(2).unwrap() {}
+            assert_eq!(watch(&eng), saved);
+            let ana = person("ana");
+            let page = list(&eng, &ana, &[ActivityKind::Agent], false);
+            assert_eq!((page.total, page.unseen), (3, 2));
+            assert_eq!(page.items.iter().map(|item| item.seq).collect::<Vec<_>>(), [explicit, plain, worker]);
+            assert!(search(&eng, &ana, "terminal marker", None).unwrap().items.is_empty());
+            assert_eq!(search(&eng, &ana, "worker marker", None).unwrap().items[0].seq, worker);
+            let detail = |seq| ask(&eng, &ana, Request::ActivityDetail { tree_id: "site".into(), seq });
+            assert!(detail(old).is_err() && detail(modern).is_err());
+            let Ok(ResponseData::ActivityDetail(body)) = detail(worker) else { panic!("the worker's failure disappeared") };
+            assert_eq!(body.body, "worker marker");
+            super::super::tests::ended(eng);
+        }
+    }
+
     /// A host from before Activity can still write files after an upgrade. The list
     /// and search need those files too, with each reader's marks on the original rows.
     #[test]
@@ -10425,7 +10472,7 @@ mod tests {
         event(&eng, "b-1", EventKind::FileSent, "sent", serde_json::json!({ "item_id": "f-1", "name": "a.txt", "size": 3 }));
         event(&eng, "b-2", EventKind::AgentExited, "exited", serde_json::json!({ "code": 1 }));
         // (As an older daemon wrote a terminal's end: no word of it on the event.)
-        event(&eng, "shell", EventKind::AgentExited, "exited", serde_json::json!({ "code": 1 }));
+        let shell = event(&eng, "shell", EventKind::AgentExited, "exited", serde_json::json!({ "code": 1 }));
         ask(&eng, &person("ana"), Request::BoardAdd { tree_id: "site".into(), section: BoardSection::DecisionsForOwner, text: "Ship it?".into(), owner: None }).unwrap();
         pin(&eng, "build");
         pin_written(&eng, "build", 3);
@@ -10446,7 +10493,8 @@ mod tests {
         assert_eq!(live, listed);
         eng.db.with_conn(|c| {
             c.execute_batch(
-                "DROP INDEX idx_events_listed; DROP INDEX idx_events_act_key;
+                "UPDATE agents SET pruned = 1, lineage_json = json_remove(lineage_json, '$.opened_by_person') WHERE tree_id = 'site' AND handle = 'shell';
+                 DROP INDEX idx_events_listed; DROP INDEX idx_events_act_key;
                  ALTER TABLE events DROP COLUMN act; ALTER TABLE events DROP COLUMN act_key; ALTER TABLE events DROP COLUMN act_n; ALTER TABLE events DROP COLUMN act_from;
                  ALTER TABLE events DROP COLUMN act_by; ALTER TABLE events DROP COLUMN act_by_from;
                  DELETE FROM activity_marks;",
@@ -10493,6 +10541,7 @@ mod tests {
         assert_eq!(now[1..], listed[1..]);
         let last = start();
         assert_eq!(last.db.activity_filling(), None);
+        assert!(ask(&last, &person("ana"), Request::ActivityDetail { tree_id: "site".into(), seq: shell }).is_err());
         for eng in [last, again, eng] {
             super::super::tests::ended(eng);
         }
@@ -10564,7 +10613,7 @@ mod tests {
         // (The lead's, a harness's: a command shows no box to answer, and is refused it.)
         let assist = Request::AgentSetAssist { tree_id: "site".into(), handle: "lead".into(), auto_approve: Some(true), keep_going: None, full_permissions: None, keep_going_message: None, account_mcp: None };
         ask(&eng, &sam, assist).unwrap();
-        ask(&eng, &sam, Request::ReminderAdd { tree_id: "site".into(), handle: "b-1".into(), text: "Run the tests before you commit.".into(), give_now: false, place: None }).unwrap();
+        ask(&eng, &sam, Request::ReminderAdd { agent_id: None, tree_id: "site".into(), handle: "b-1".into(), text: "Run the tests before you commit.".into(), give_now: false, place: None }).unwrap();
         ask(&eng, &sam, Request::AnswerQuestion { tree_id: "site".into(), handle: "c-1".into(), question_id: "q-1".into(), answer: "eu-west".into() }).unwrap();
         ask(&eng, &sam, Request::BoardMove { tree_id: "site".into(), entry_id: decision.clone(), section: BoardSection::Next, owner: None }).unwrap();
         // (b-1's own message, its envelope naming sam: b-1's, never sam's.)
@@ -10655,7 +10704,7 @@ mod tests {
         site(&eng);
         let sam = person_now("sam");
         let ana = person_now("ana");
-        let add = Request::ReminderAdd { tree_id: "site".into(), handle: "b-1".into(), text: format!("{}keep private", "a".repeat(120)), give_now: false, place: None };
+        let add = Request::ReminderAdd { agent_id: None, tree_id: "site".into(), handle: "b-1".into(), text: format!("{}keep private", "a".repeat(120)), give_now: false, place: None };
         let Ok(ResponseData::Reminder { item, .. }) = ask(&eng, &sam, add) else { panic!("no reminder") };
         ask(&eng, &sam, Request::ReminderEdit { tree_id: "site".into(), handle: "b-1".into(), item_id: item.id, text: "kim started\nstudio".into() }).unwrap();
         // A host from before wording stored the two model choices but only
@@ -11181,7 +11230,7 @@ mod tests {
         send(&eng, &sam, "b-1", &long_msg, claims_sam);
         let long_rem = format!("Check migration checksums after rebase: {}", "Compare both SQLite schemas and WAL checkpoints carefully. ".repeat(6));
         assert!(long_rem.len() > 300);
-        ask(&eng, &sam, Request::ReminderAdd { tree_id: "site".into(), handle: "b-1".into(), text: long_rem.clone(), give_now: false, place: None }).unwrap();
+        ask(&eng, &sam, Request::ReminderAdd { agent_id: None, tree_id: "site".into(), handle: "b-1".into(), text: long_rem.clone(), give_now: false, place: None }).unwrap();
 
         let people = list(&eng, &ana, &[ActivityKind::People], false).items;
         let msg_item = people.iter().find(|i| i.line.starts_with("sam wrote to b-1:")).unwrap();
@@ -11557,6 +11606,98 @@ mod tests {
     }
 
     #[test]
+    fn older_activity_without_an_agent_id_follows_only_the_recorded_handle() {
+        let (eng, dir) = test_engine();
+        site(&eng);
+        // A host that predates Activity saved only the handle on these events.
+        let old = |kind: EventKind, payload: serde_json::Value| {
+            eng.db.with_conn(|c| {
+                c.execute(
+                    "INSERT INTO events(ts,tree_id,handle,kind,summary,payload_json) VALUES(?1,'site','b-2',?2,'earlier',?3)",
+                    rusqlite::params![now_ms(), serde_json::to_string(&kind).unwrap(), payload.to_string()],
+                )
+                .unwrap();
+                c.last_insert_rowid() as u64
+            })
+        };
+        let file = old(EventKind::FileSent, serde_json::json!({"item_id":"first","name":"first.txt","size":3}));
+        let pin = old(EventKind::PinAdded, serde_json::json!({"name":"plan","title":"Plan"}));
+        // Pin requests already had an Activity category when they first shipped.
+        let attention = eng
+            .db
+            .append_event(
+                "site",
+                None,
+                Some("b-2"),
+                EventKind::PinAsked,
+                "earlier",
+                serde_json::json!({
+                    "name":"plan","title":"Plan","ask_id":"check","why":"Read this"
+                }),
+                None,
+            )
+            .unwrap()
+            .seq;
+        let job = old(
+            EventKind::JobFinished,
+            serde_json::json!({
+                "job_id":"build","tree_id":"site","requested_by":"b-2","name":"build","command":["make"],"cwd":"/srv/site",
+                "status":"failed","exit_code":1,"created_at":1,"started_at":1,"finished_at":2
+            }),
+        );
+        let saved = old(EventKind::FileSent, serde_json::json!({"item_id":"second","name":"second.txt","size":3}));
+        eng.db
+            .save_delivery(
+                &serde_json::from_value(serde_json::json!({
+                    "item_id":"second","tree_id":"site","from_handle":"b-2","from_agent_id":"removed-agent",
+                    "at_ms":1,"name":"second.txt","size":3,"sha256":"fixture"
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        eng.db.mark_activity("site", "ana", &[file], Some(true), None, None).unwrap();
+        super::super::tests::ended(eng);
+
+        let eng = ArmadaEngine::open_in(dir.join("state"), dir.join("armadad.sock"), dir.join("home"), "olo-agent-armada".into(), dir.join("run")).unwrap();
+        let mut state = crate::db::FillState::default();
+        while eng.db.fill_activity_step(&mut state, 2).unwrap() {}
+        while eng.db.fill_activity_text_step(2).unwrap() {}
+        let read = |who: &str| CallerContext { wire: Some(olo_armada_proto::WIRE_LEVEL), ..agent_caller(&eng, "site", who) };
+        let kinds = &[ActivityKind::File, ActivityKind::Pin, ActivityKind::WantsYou, ActivityKind::Job];
+        let ana = list(&eng, &person("ana"), kinds, false);
+        assert_eq!(ana.items.len(), 5);
+        assert!(ana.items.iter().all(|item| item.seen == (item.seq == file)));
+        assert_eq!(found(&list(&eng, &read("lead"), kinds, false)), found(&ana));
+        let visible = |who: &str| {
+            let caller = read(who);
+            let ids = [file, pin, attention, job, saved];
+            let show = Request::ActivityShow { tree_id: "site".into(), seqs: ids.to_vec() };
+            let ResponseData::ActivityShown(shown) = ask(&eng, &caller, show).unwrap() else { panic!() };
+            let detail = ids.map(|seq| ask(&eng, &caller, Request::ActivityDetail { tree_id: "site".into(), seq }).is_ok());
+            let request = Request::Watch {
+                tree_id: "site".into(),
+                since: Some(0),
+                kinds: vec![EventKind::JobFinished],
+                role_cursor: None,
+                timeout_secs: 0,
+                limit: 10,
+                ack_seq: None,
+                auto_ack: false,
+                handles: vec![],
+                full: false,
+            };
+            let ResponseData::Events { events, .. } = ask(&eng, &caller, request).unwrap() else { panic!() };
+            assert_eq!(events.len(), 1);
+            let job: JobRecord = serde_json::from_value(events[0].payload.clone()).unwrap();
+            (list(&eng, &caller, kinds, false).items.len(), shown.missing.len(), detail, !job.command.is_empty())
+        };
+        assert_eq!(visible("b-2"), (4, 1, [true, true, true, true, false], true));
+        assert_eq!(visible("c-1"), (0, 5, [false; 5], false));
+        assert_eq!(visible("b-1"), (0, 5, [false; 5], false));
+        super::super::tests::ended(eng);
+    }
+
+    #[test]
     fn a_job_in_watch_keeps_its_command_from_siblings_and_replacements() {
         let (eng, _dir) = test_engine();
         site(&eng);
@@ -11908,6 +12049,42 @@ mod tests {
         let ResponseData::Activity(page) = ask(&eng, &agent_caller(&eng, "site", "b-2"), files).unwrap() else { panic!() };
         assert!(page.counts.unwrap().kinds.iter().all(|(kind, _)| *kind != ActivityKind::File));
         assert!(page.items.is_empty());
+        super::super::tests::ended(eng);
+    }
+
+    #[test]
+    fn older_activity_counts_separate_unattributed_pin_requests_from_other_questions() {
+        let (eng, _dir) = test_engine();
+        site(&eng);
+        for (kind, data) in [
+            (EventKind::PinAsked, serde_json::json!({"ask_id":"again","name":"plan","title":"Plan","why":"Check"})),
+            (EventKind::DecisionAsked, serde_json::json!({"entry_id":"ordinary","text":"Ship?"})),
+            (EventKind::FileSent, serde_json::json!({"item_id":"old","name":"old.txt","size":3})),
+        ] {
+            eng.db.append_event("site", None, Some("b-2"), kind, "earlier", data, None).unwrap();
+        }
+        // Push both questions below the list into its older filter counts.
+        let last = event(&eng, "c-1", EventKind::AgentExited, "exited", serde_json::json!({"code":1}));
+        eng.db.with_conn(|c| {
+            let columns: String = c.query_row("SELECT group_concat(name) FROM pragma_table_info('events') WHERE name <> 'seq'", [], |r| r.get(0)).unwrap();
+            let sql = format!("INSERT INTO events({columns}) WITH RECURSIVE k(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM k WHERE i < ?1) SELECT {columns} FROM events JOIN k WHERE seq = ?2");
+            c.execute(&sql, rusqlite::params![ACTIVITY_REACH as i64, last as i64]).unwrap();
+        });
+        let counts = |who| {
+            let caller = CallerContext { wire: Some(olo_armada_proto::WIRE_LEVEL), ..agent_caller(&eng, "site", who) };
+            let pushes = eng.subscribe_push();
+            loop {
+                let request = Request::ActivityList { tree_id: "site".into(), kinds: vec![], archived: false, before_seq: None, limit: 1, news_after: None, sort: None, skip: 0, counts: true };
+                let ResponseData::Activity(page) = ask(&eng, &caller, request).unwrap() else { panic!() };
+                if let Some(counts) = page.counts {
+                    return [ActivityKind::WantsYou, ActivityKind::File].map(|kind| counts.kinds.iter().find(|(k, _)| *k == kind).map_or(0, |(_, n)| *n));
+                }
+                while !matches!(pushes.recv_timeout(Duration::from_secs(75)).unwrap(), ServerPush::ActivityRead { read, of } if read >= of) {}
+            }
+        };
+        assert_eq!(counts("b-2"), [2, 1]);
+        assert_eq!(counts("lead"), [2, 1]);
+        assert_eq!(counts("b-1"), [1, 0]);
         super::super::tests::ended(eng);
     }
 

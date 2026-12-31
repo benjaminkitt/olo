@@ -7,12 +7,19 @@ use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use std::{borrow::Cow, ops, sync::Arc};
 
+#[cfg(not(gles))]
 pub(crate) struct BladeAtlas(Mutex<BladeAtlasState>);
+
+#[cfg(not(gles))]
+pub(crate) type SharedTiles = BladeAtlas;
 
 struct PendingUpload {
     id: AtlasTextureId,
     bounds: Bounds<DevicePixels>,
+    #[cfg(not(gles))]
     data: gpu::BufferPiece,
+    #[cfg(gles)]
+    data: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -22,21 +29,28 @@ struct Uploads {
 }
 
 struct BladeAtlasState {
+    #[cfg(not(gles))]
     gpu: Arc<gpu::Context>,
+    #[cfg(not(gles))]
     upload_belt: BufferBelt,
     storage: BladeAtlasStorage,
     tiles_by_key: FxHashMap<AtlasKey, AtlasTile>,
+    #[cfg(gles)]
+    retired: Vec<AtlasTextureId>,
     pending: Uploads,
     // A recording can still fail before submission. Keep the copies it
     // recorded apart from those other windows add in the meantime.
     recorded: Uploads,
     /// The last frame drawn from it. Until the GPU is done with that one,
     /// it may be reading any texture or upload here.
+    #[cfg(not(gles))]
     last_frame: Option<gpu::SyncPoint>,
     /// A frame that copies into it and draws from it is being recorded.
+    #[cfg(not(gles))]
     recording: bool,
     /// Textures nothing shows any more, each with the last frame that may
     /// still draw it (none: the one being recorded).
+    #[cfg(not(gles))]
     unused: Vec<(BladeAtlasTexture, Option<gpu::SyncPoint>)>,
     /// Textures made so far (each a buffer of the GPU's: 4 MB for one of
     /// pictures): for tests, and to say what a change here costs.
@@ -48,6 +62,7 @@ struct BladeAtlasState {
 /// last frame drawn from it is done. The GPU went with it still taken, and
 /// said so on stderr for each block of it ("Memory block wasn't
 /// deallocated") after the last window of any app.
+#[cfg(not(gles))]
 impl Drop for BladeAtlasState {
     fn drop(&mut self) {
         // (Panicking, the GPU isn't waited for or taken down either.)
@@ -71,13 +86,128 @@ impl Drop for BladeAtlasState {
     }
 }
 
+// The CPU atlas hands positions to window loopers. Only the display
+// thread owns its EGL context, upload buffers, GL textures and fences.
 #[cfg(gles)]
-unsafe impl Send for BladeAtlasState {}
+pub(crate) struct SharedTiles(Mutex<BladeAtlasState>);
+
+#[cfg(gles)]
+pub(crate) struct BladeAtlas {
+    tiles: Arc<SharedTiles>,
+    gpu: Arc<gpu::Context>,
+    pages: std::cell::RefCell<FxHashMap<AtlasTextureId, (gpu::Texture, gpu::TextureView)>>,
+    belt: std::cell::RefCell<BufferBelt>,
+}
+
+#[cfg(gles)]
+impl ops::Deref for BladeAtlas {
+    type Target = SharedTiles;
+    fn deref(&self) -> &Self::Target {
+        &self.tiles
+    }
+}
+
+#[cfg(gles)]
+impl BladeAtlas {
+    pub(crate) fn new(gpu: &Arc<gpu::Context>) -> Self {
+        let tiles = BladeAtlasState {
+            storage: BladeAtlasStorage::default(),
+            tiles_by_key: FxHashMap::default(),
+            pending: Uploads::default(),
+            recorded: Uploads::default(),
+            retired: Vec::new(),
+            textures_made: 0,
+        };
+        Self {
+            tiles: Arc::new(SharedTiles(Mutex::new(tiles))),
+            gpu: gpu.clone(),
+            pages: Default::default(),
+            belt: std::cell::RefCell::new(BufferBelt::new(BufferBeltDescriptor { memory: gpu::Memory::Upload, min_chunk_size: 0x10000, alignment: 64 })),
+        }
+    }
+
+    pub fn before_frame(&self, encoder: &mut gpu::CommandEncoder) {
+        // Take one batch. A tile can be replaced while we record this
+        // frame. Its replacement belongs to the next batch, even when
+        // both tiles use the same slot. No driver call holds the lock.
+        let (retired, create, uploads) = {
+            let mut state = self.tiles.0.lock();
+            let batch = std::mem::take(&mut state.pending);
+            let create: Vec<_> = batch
+                .initializations
+                .iter()
+                .map(|&id| {
+                    let page = &state.storage[id];
+                    (id, page.allocator.size().into(), page.format)
+                })
+                .collect();
+            (std::mem::take(&mut state.retired), create, batch.uploads)
+        };
+        let mut pages = self.pages.borrow_mut();
+        for id in retired {
+            // All commands referencing this name have been submitted
+            // on this context. GL retires it after their last use.
+            if let Some((raw, view)) = pages.remove(&id) {
+                self.gpu.destroy_texture_view(view);
+                self.gpu.destroy_texture(raw);
+            }
+        }
+        for (id, size, format) in create {
+            let page = make_texture(&self.gpu, size, format);
+            encoder.init_texture(page.0);
+            pages.insert(id, page);
+        }
+        if uploads.is_empty() {
+            return;
+        }
+        let mut belt = self.belt.borrow_mut();
+        let mut pass = encoder.transfer("atlas");
+        let mut written = Vec::new();
+        for upload in uploads {
+            let texture = pages[&upload.id].0;
+            let data = belt.alloc_bytes(&upload.data, &self.gpu);
+            if !written.contains(&data.buffer) {
+                written.push(data.buffer);
+            }
+            pass.copy_buffer_to_texture(
+                data,
+                upload.bounds.size.width.to_bytes(atlas_format(upload.id.kind).block_info().size),
+                gpu::TexturePiece { texture, mip_level: 0, array_layer: 0, origin: [upload.bounds.origin.x.into(), upload.bounds.origin.y.into(), 0] },
+                gpu::Extent { width: upload.bounds.size.width.into(), height: upload.bounds.size.height.into(), depth: 1 },
+            );
+        }
+        for buffer in written {
+            self.gpu.sync_buffer(buffer);
+        }
+    }
+
+    pub fn after_frame(&self, sync: &gpu::SyncPoint) {
+        self.belt.borrow_mut().flush(sync);
+    }
+
+    pub fn get_texture_info(&self, id: AtlasTextureId) -> BladeTextureInfo {
+        BladeTextureInfo { raw_view: self.pages.borrow()[&id].1 }
+    }
+}
+
+#[cfg(gles)]
+impl Drop for BladeAtlas {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.belt.get_mut().destroy(&self.gpu);
+            for (_, (raw, view)) in self.pages.get_mut().drain() {
+                self.gpu.destroy_texture_view(view);
+                self.gpu.destroy_texture(raw);
+            }
+        }
+    }
+}
 
 pub struct BladeTextureInfo {
     pub raw_view: gpu::TextureView,
 }
 
+#[cfg(not(gles))]
 impl BladeAtlas {
     pub(crate) fn new(gpu: &Arc<gpu::Context>) -> Self {
         BladeAtlas(Mutex::new(BladeAtlasState {
@@ -164,7 +294,16 @@ impl BladeAtlas {
     }
 }
 
-impl PlatformAtlas for BladeAtlas {
+impl BladeAtlas {
+    pub(super) fn shared(self: &Arc<Self>) -> &Arc<SharedTiles> {
+        #[cfg(gles)]
+        return &self.tiles;
+        #[cfg(not(gles))]
+        return self;
+    }
+}
+
+impl PlatformAtlas for SharedTiles {
     fn get_or_insert_with<'a>(&self, key: &AtlasKey, build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>) -> Result<Option<AtlasTile>> {
         let mut lock = self.0.lock();
         if let Some(tile) = lock.tiles_by_key.get(key) {
@@ -175,7 +314,7 @@ impl PlatformAtlas for BladeAtlas {
                 return Ok(None);
             };
             let tile = lock.allocate(size, key.texture_kind());
-            lock.upload_texture(tile.texture_id, tile.bounds, &bytes);
+            lock.upload_texture(tile.texture_id, tile.bounds, bytes);
             lock.tiles_by_key.insert(key.clone(), tile.clone());
             Ok(Some(tile))
         }
@@ -196,6 +335,11 @@ impl PlatformAtlas for BladeAtlas {
         if let Some(mut texture) = texture_slot.take() {
             texture.decrement_ref_count();
             if texture.is_unreferenced() {
+                // A page still in the queue has never reached GL.
+                #[cfg(gles)]
+                if !lock.pending.initializations.contains(&id) {
+                    lock.retired.push(id);
+                }
                 // Olo: nothing still to do to it at the next frame. A
                 // texture made and let go before a frame (a video's
                 // picture replaced, in an atlas the app's windows share)
@@ -212,7 +356,9 @@ impl PlatformAtlas for BladeAtlas {
                 // (A window lets a frame's pictures go as it begins the
                 // next, and the GPU may still be drawing that frame. A
                 // looper may let one go that a frame being recorded copies.)
+                #[cfg(not(gles))]
                 let last = lock.last_frame.clone().filter(|_| !lock.recording);
+                #[cfg(not(gles))]
                 if lock.recording || last.as_ref().is_some_and(|last| !lock.gpu.wait(last, 0).is_over()) {
                     lock.unused.push((texture, last));
                 } else {
@@ -247,6 +393,30 @@ impl PlatformAtlas for BladeAtlas {
     }
 }
 
+fn atlas_format(kind: AtlasTextureKind) -> gpu::TextureFormat {
+    match kind {
+        AtlasTextureKind::Monochrome => gpu::TextureFormat::R8Unorm,
+        AtlasTextureKind::Polychrome => gpu::TextureFormat::Bgra8Unorm,
+        AtlasTextureKind::Subpixel => gpu::TextureFormat::Rgba8Unorm,
+        AtlasTextureKind::Deep => gpu::TextureFormat::Rgba16Float,
+    }
+}
+
+fn make_texture(gpu: &gpu::Context, size: Size<DevicePixels>, format: gpu::TextureFormat) -> (gpu::Texture, gpu::TextureView) {
+    let raw = gpu.create_texture(gpu::TextureDesc {
+        name: "atlas",
+        format,
+        size: gpu::Extent { width: size.width.into(), height: size.height.into(), depth: 1 },
+        array_layer_count: 1,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: gpu::TextureDimension::D2,
+        usage: gpu::TextureUsage::COPY | gpu::TextureUsage::RESOURCE,
+        external: None,
+    });
+    super::blade_renderer::with_texture_view(gpu, raw, "", format).keep()
+}
+
 impl BladeAtlasState {
     fn allocate(&mut self, size: Size<DevicePixels>, texture_kind: AtlasTextureKind) -> AtlasTile {
         {
@@ -265,39 +435,9 @@ impl BladeAtlasState {
         const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size { width: DevicePixels(1024), height: DevicePixels(1024) };
 
         let size = min_size.max(&DEFAULT_ATLAS_SIZE);
-        let format;
-        let usage;
-        match kind {
-            AtlasTextureKind::Monochrome => {
-                format = gpu::TextureFormat::R8Unorm;
-                usage = gpu::TextureUsage::COPY | gpu::TextureUsage::RESOURCE;
-            }
-            AtlasTextureKind::Polychrome => {
-                format = gpu::TextureFormat::Bgra8Unorm;
-                usage = gpu::TextureUsage::COPY | gpu::TextureUsage::RESOURCE;
-            }
-            AtlasTextureKind::Subpixel => {
-                format = gpu::TextureFormat::Rgba8Unorm;
-                usage = gpu::TextureUsage::COPY | gpu::TextureUsage::RESOURCE;
-            }
-            AtlasTextureKind::Deep => {
-                format = gpu::TextureFormat::Rgba16Float;
-                usage = gpu::TextureUsage::COPY | gpu::TextureUsage::RESOURCE;
-            }
-        }
-
-        let raw = self.gpu.create_texture(gpu::TextureDesc {
-            name: "atlas",
-            format,
-            size: gpu::Extent { width: size.width.into(), height: size.height.into(), depth: 1 },
-            array_layer_count: 1,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: gpu::TextureDimension::D2,
-            usage,
-            external: None,
-        });
-        let (raw, raw_view) = super::blade_renderer::with_texture_view(&self.gpu, raw, "", format).keep();
+        let format = atlas_format(kind);
+        #[cfg(not(gles))]
+        let (raw, raw_view) = make_texture(&self.gpu, size, format);
 
         let texture_list = &mut self.storage[kind];
         let index = texture_list.free_list.pop();
@@ -306,7 +446,9 @@ impl BladeAtlasState {
             id: AtlasTextureId { index: index.unwrap_or(texture_list.textures.len()) as u32, kind },
             allocator: etagere::BucketedAtlasAllocator::new(size.into()),
             format,
+            #[cfg(not(gles))]
             raw,
+            #[cfg(not(gles))]
             raw_view,
             live_atlas_keys: 0,
         };
@@ -323,11 +465,15 @@ impl BladeAtlasState {
         }
     }
 
-    fn upload_texture(&mut self, id: AtlasTextureId, bounds: Bounds<DevicePixels>, bytes: &[u8]) {
-        let data = self.upload_belt.alloc_bytes(bytes, &self.gpu);
+    fn upload_texture(&mut self, id: AtlasTextureId, bounds: Bounds<DevicePixels>, bytes: Cow<'_, [u8]>) {
+        #[cfg(not(gles))]
+        let data = self.upload_belt.alloc_bytes(&bytes, &self.gpu);
+        #[cfg(gles)]
+        let data = bytes.into_owned();
         self.pending.uploads.push(PendingUpload { id, bounds, data });
     }
 
+    #[cfg(not(gles))]
     fn flush(&mut self, encoder: &mut gpu::CommandEncoder) {
         std::mem::swap(&mut self.pending, &mut self.recorded);
         for &id in &self.recorded.initializations {
@@ -395,7 +541,9 @@ impl ops::Index<AtlasTextureId> for BladeAtlasStorage {
 struct BladeAtlasTexture {
     id: AtlasTextureId,
     allocator: BucketedAtlasAllocator,
+    #[cfg(not(gles))]
     raw: gpu::Texture,
+    #[cfg(not(gles))]
     raw_view: gpu::TextureView,
     format: gpu::TextureFormat,
     live_atlas_keys: u32,
@@ -409,11 +557,13 @@ impl BladeAtlasTexture {
         Some(tile)
     }
 
+    #[cfg(not(gles))]
     fn destroy(&mut self, gpu: &gpu::Context) {
         gpu.destroy_texture_view(self.raw_view);
         gpu.destroy_texture(self.raw);
     }
 
+    #[cfg(not(gles))]
     fn bytes_per_pixel(&self) -> u8 {
         self.format.block_info().size
     }
@@ -467,6 +617,58 @@ mod tests {
     /// ended the test program with a segmentation fault as it exited,
     /// under lavapipe on the dev server, every time; each alone, never.
     static ONE_GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    // The app looper can replace its tile before the display submits
+    // the frame that first uploads it. Each frame must get its own ink.
+    #[cfg(all(gles, target_os = "linux"))]
+    #[test]
+    #[ignore = "requires software EGL on a private surfaceless display"]
+    fn a_gles_frame_keeps_its_ink_when_the_looper_replaces_a_tile() {
+        use crate::{FontId, GlyphId, RenderGlyphParams, SubpixelLayout, TextRendering, point, px, size};
+        assert_eq!(std::env::var("EGL_PLATFORM").as_deref(), Ok("surfaceless"));
+        assert_eq!(std::env::var("LIBGL_ALWAYS_SOFTWARE").as_deref(), Ok("1"));
+        let _one = ONE_GPU.lock().unwrap_or_else(|e| e.into_inner());
+        let gpu = Arc::new(unsafe { gpu::Context::init(gpu::ContextDesc::default()) }.unwrap());
+        let atlas = Arc::new(BladeAtlas::new(&gpu));
+        let put = |rgba: [u8; 4]| {
+            let tiles = atlas.shared().clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let key = AtlasKey::Glyph(RenderGlyphParams {
+                    font_id: FontId(0),
+                    glyph_id: GlyphId(7),
+                    font_size: px(12.),
+                    subpixel_variant: point(0, 0),
+                    scale_factor: 1.,
+                    is_emoji: false,
+                    rendering: TextRendering::Subpixel(SubpixelLayout::Rgb),
+                });
+                tiles.remove(&key);
+                let tile = tiles.get_or_insert_with(&key, &mut || Ok(Some((size(DevicePixels(1), DevicePixels(1)), Cow::Owned(rgba.to_vec()))))).unwrap().unwrap();
+                tx.send(tile).unwrap();
+            });
+            rx.recv_timeout(std::time::Duration::from_secs(3)).expect("the looper did not finish painting")
+        };
+        let mut encoder = gpu.create_command_encoder(gpu::CommandEncoderDesc { name: "", buffer_count: 1 });
+        let red = [202, 11, 25, 255];
+        let blue = [12, 33, 199, 255];
+        let mut tile = put(red);
+        for ink in [red, blue] {
+            encoder.start();
+            atlas.before_frame(&mut encoder);
+            let next = (ink == red).then(|| put(blue));
+            let sync = gpu.submit(&mut encoder);
+            atlas.after_frame(&sync);
+            assert!(gpu.wait_for(&sync, 1_000), "GLES did not finish the atlas transfer");
+            let view = atlas.get_texture_info(tile.texture_id).raw_view;
+            let p = tile.bounds.origin;
+            assert_eq!(gpu.test_atlas_pixel(view, p.x.0, p.y.0), ink);
+            if let Some(next) = next {
+                tile = next;
+            }
+        }
+        gpu.destroy_command_encoder(&mut encoder);
+    }
 
     #[test]
     fn a_texture_let_go_before_its_frame() {

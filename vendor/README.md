@@ -366,11 +366,16 @@ in the workspace `Cargo.toml`. Drop each one once upstream has the fix.
   source the server's reply says it opened. Camera keeps a video's
   microphone fixed with them (`olo_system::recording::Capture::
   start_fixed`), tested in `crates/fakesound/tests/fixed_source.rs`.
-  All changes in `src/client/reactor.rs`, `record_sink.rs` and
-  `record_stream.rs` are marked “Olo:”. We left out the examples, their
-  audio sample, the dev-dependencies, the crate's lockfile and original
-  manifest, `.cargo_vcs_info.json`, `.gitignore`, the workflow and
-  editor settings. Drop this copy once a release includes these
+  The source decoder in `src/protocol/command/source_info.rs` keeps
+  a missing or unrecognized active port distinct from port zero.
+  Otherwise Voice could take an empty jack for the current route
+  (#330). The private socket tests in `crates/system/src/audio.rs`
+  cover both cases. Changes here and in `src/client/reactor.rs`,
+  `record_sink.rs` and `record_stream.rs` are marked “Olo:”.
+  We left out the examples, their audio sample, the dev-dependencies,
+  the crate's lockfile and original manifest, `.cargo_vcs_info.json`,
+  `.gitignore`, the workflow and editor settings.
+  Drop this copy once a release includes these
   changes.
 - **nvenc-sys/** (MIT): NVIDIA's NVENC API (nvEncodeAPI.h, Video Codec
   SDK 12) as declarations only: nvidia-video-codec-sdk 0.4.0's bindgen
@@ -474,10 +479,14 @@ and carries its licence:
   switch can invalidate a Vulkan swapchain without changing the window
   size. The local patch reports acquire and present outcomes separately,
   retires the old chain even if replacement fails, and locks the queue
-  during the idle wait. Metal and GLES report no Vulkan swapchain status
-  and fall back to sRGB for HDR10 requests. The Interface Kit retries a
-  missed repaint and waits for new damage after a successful suboptimal
-  frame. Check with `jato dev test -p olo-interface --lib
+  during the idle wait. On Linux, the GLES backend uses the window’s
+  Wayland display and owns the EGL wrapper until the native surface
+  is gone. A failed bind or swap can report a lost surface. The Kit
+  keeps the old window until its replacement can draw. An unsupported
+  P3 or HDR10 request uses the sRGB pixels without converting them a
+  second time. Metal also falls back to sRGB for HDR10.
+  The Interface Kit retries a missed repaint and waits for new
+  damage after a successful suboptimal frame. Check with `jato dev test -p olo-interface --lib
   recovery::tests` and a fullscreen transition with a static window.
   Drop this patch when upstream reports those outcomes and handles
   failed replacement and teardown safely.

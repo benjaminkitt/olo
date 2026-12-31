@@ -222,7 +222,7 @@ WAITING FOR AGENTS (a lead's loop: oa tell → oa wait → read → answer → o
 INBOX, MESSAGING & APPROVALS:
   Every TEXT below may be given as --file PATH instead, or --file - for what is on stdin:
   long words, or words that begin with “--”.
-  oa watch TREE [--since SEQ] [--role ROLE] [--ack SEQ] [--auto-ack] [--timeout S] [--full]
+  oa watch TREE [--since SEQ] [--role ROLE] [--ack SEQ] [--auto-ack] [--timeout S] [--limit N] [--full]
          [--handle H]... [--kind K]...           Durable event inbox (standing boxes FIRST + explicit ack cursor).
                                                  --handle: only those agents'; --kind: only those kinds
                                                  (agent_idle, agent_done, approval_needed, question_needed,
@@ -247,11 +247,13 @@ INBOX, MESSAGING & APPROVALS:
                                                  is enough where only one message matches). It goes to
                                                  whoever sent that message: a person reads it beside
                                                  their message bar in Olo Agent Armada, an agent in its
-                                                 conversation. An agent answers only what was given to
-                                                 it, and may answer one message more than once
+                                                 conversation. An agent can answer a message sent to it
+                                                 more than once. Answering a queued message stops its
+                                                 delivery. A person's slash command still runs
   oa thread ID                                   A message with everything linked to it, in order
   oa inbox TREE HANDLE [--pinned]                List agent durable inbox (--pinned: its reminders)
   oa inbox TREE HANDLE --id ITEM_ID              Show the sender, delivery status and full message
+                                                 without taking it out of the queue
   oa inbox unpin TREE HANDLE ITEM_ID             Remove a reminder (as oa reminder rm)
   oa reminder list TREE HANDLE                   An agent's reminders: given to it again, under the
                                                  line of who set each, each time it compacts
@@ -955,6 +957,12 @@ pub fn run_from_args(args: Vec<String>) -> i32 {
                 eprintln!("error ({}): {}", reply.error_code.as_deref().unwrap_or("error"), reply.error.as_deref().unwrap_or("unknown error"));
                 return 1;
             }
+            if matches!(env.request, Request::AgentStart { .. } | Request::AgentUpsert { start_now: true, .. })
+                && let Some(ResponseData::Agent(agent)) = &reply.data
+                && let Some(warning) = agent.lineage.started_with.as_ref().and_then(|with| with.pool_warning())
+            {
+                eprintln!("warning: {warning}");
+            }
             if matches!(env.request, Request::AgentAckDrain { .. })
                 && let Some(ResponseData::Agent(agent)) = &reply.data
                 && !matches!(agent.state, AgentState::Paused { .. } | AgentState::Draining { .. })
@@ -1221,6 +1229,9 @@ fn show_agent(reply: RpcReply, target: ShowTarget<'_>, json_out: bool) -> i32 {
     // bring that runs as the account, always (ARMADA-HOST-21); Codex's hooks, and whose
     // review decides its commands.)
     if let Some(with) = &a.lineage.started_with {
+        if let Some(warning) = with.pool_warning() {
+            println!("  warning: {warning}");
+        }
         if a.cli == CliKind::Codex {
             if with.codex_update_check_disabled {
                 println!("  updates: passed -c check_for_update_on_startup=false to skip Codex’s update check");
@@ -2138,6 +2149,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                     return Err("give --model, --effort, --token-manager, --keep-going-after, --keep-going-row, --auto-approve-after and --kept-prompt apart from --auto-approve, --keep-going, --full-permissions and --account-mcp: one `oa assist` each".into());
                 }
                 return Ok(Request::AgentSetAdvanced {
+                    agent_id: None,
                     tree_id,
                     handle,
                     keep_going_message: flag_val(args, "--message"),
@@ -2207,18 +2219,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             source_cwd: flag_val(args, "--cwd").ok_or("missing --cwd")?,
             target_cwd: flag_val(args, "--target-cwd"),
         }),
-        Some("watch") => Ok(Request::Watch {
-            tree_id: a(1).ok_or("missing TREE")?.into(),
-            since: number(args, "--since")?,
-            role_cursor: flag_val(args, "--role"),
-            kinds: crate::cli_wait::kinds_of(&flag_vals(args, "--kind"))?,
-            timeout_secs: number(args, "--timeout")?.unwrap_or(60),
-            limit: number(args, "--limit")?.unwrap_or(100),
-            ack_seq: number(args, "--ack")?,
-            auto_ack: args.iter().any(|x| x == "--auto-ack"),
-            handles: flag_vals(args, "--handle"),
-            full: args.iter().any(|x| x == "--full"),
-        }),
+        Some("watch") => watch_request(&args[1..]),
         Some("wait") => crate::cli_wait::parse(&args[1..]),
         Some("last") => Ok(Request::Last { tree_id: a(1).ok_or("usage: oa last TREE HANDLE")?.into(), handle: a(2).ok_or("usage: oa last TREE HANDLE")?.into() }),
         // (What a lead tried first, for what is `oa watch` and `oa wait`.)
@@ -2325,12 +2326,24 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
             _ => Err("usage: oa thread ID (the id in a message’s line)".into()),
         },
         Some("inbox") => {
-            if let Some(at) = args.iter().position(|x| x == "--id") {
-                Ok(Request::InboxGet { tree_id: a(1).ok_or("missing TREE")?.into(), handle: a(2).ok_or("missing HANDLE")?.into(), item_id: args.get(at + 1).ok_or("--id needs an ID")?.clone() })
-            } else if a(1) == Some("unpin") {
-                Ok(Request::InboxUnpin { tree_id: a(2).ok_or("missing TREE")?.into(), handle: a(3).ok_or("missing HANDLE")?.into(), item_id: a(4).ok_or("missing ITEM_ID")?.into() })
-            } else {
-                Ok(Request::InboxList { tree_id: a(1).ok_or("missing TREE")?.into(), handle: a(2).ok_or("missing HANDLE")?.into(), pinned_only: args.iter().any(|x| x == "--pinned") })
+            const USAGE: &str = "usage: oa inbox TREE HANDLE [--pinned | --id ITEM_ID] or oa inbox unpin TREE HANDLE ITEM_ID";
+            // A project can be called unpin. Its --id lookup must remain a
+            // read. Handles can start with two hyphens, but a misplaced inbox
+            // option must never turn a lookup into a removal.
+            let target = |tree: &str, handle: &str| [tree, handle].into_iter().all(|name| !name.trim().is_empty() && !matches!(name.split('=').next(), Some("--id" | "--pinned")));
+            let item = |id: &str| !id.trim().is_empty() && !id.starts_with("--");
+            match &args[1..] {
+                [tree, handle, option, id] if option == "--id" && target(tree, handle) && item(id) => Ok(Request::InboxGet { tree_id: tree.clone(), handle: handle.clone(), item_id: id.clone() }),
+                [verb, tree, handle, id] if verb == "unpin" && target(tree, handle) && item(id) => Ok(Request::InboxUnpin { tree_id: tree.clone(), handle: handle.clone(), item_id: id.clone() }),
+                [tree, handle, rest @ ..] if target(tree, handle) => {
+                    let pinned_only = match rest {
+                        [] => false,
+                        [option] if option == "--pinned" => true,
+                        _ => return Err(USAGE.into()),
+                    };
+                    Ok(Request::InboxList { tree_id: tree.clone(), handle: handle.clone(), pinned_only })
+                }
+                _ => Err(USAGE.into()),
             }
         }
         Some("reminder") => {
@@ -2366,7 +2379,7 @@ pub(crate) fn parse_request(args: &[String]) -> Result<Request, String> {
                 "list" => Ok(Request::InboxList { tree_id, handle, pinned_only: true }),
                 "add" => {
                     let (text, give_now) = words(4, true)?;
-                    Ok(Request::ReminderAdd { tree_id, handle, text, give_now, place: Some(OA_PLACE.into()) })
+                    Ok(Request::ReminderAdd { tree_id, handle, agent_id: None, text, give_now, place: Some(OA_PLACE.into()) })
                 }
                 "edit" => Ok(Request::ReminderEdit { tree_id, handle, item_id: item_id()?, text: words(5, false)?.0 }),
                 "rm" => Ok(Request::ReminderRemove { tree_id, handle, item_id: item_id()? }),
@@ -3206,10 +3219,57 @@ fn whole<T: std::str::FromStr>(named: &str, given: &[&str]) -> Result<Option<T>,
     }
 }
 
-/// Every value of `flag`, given once or more (`--handle a --handle b`), each also split at
-/// commas (`--handle a,b`).
-fn flag_vals(args: &[String], flag: &str) -> Vec<String> {
-    args.windows(2).filter(|w| w[0] == flag).flat_map(|w| w[1].split(',').map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned).collect::<Vec<_>>()).collect()
+/// An empty filter asks for every event. Refuse an incomplete one before
+/// `--auto-ack` can move a role's cursor past an unintended page.
+fn watch_request(words: &[String]) -> Result<Request, String> {
+    let (tree, args) = words.split_first().ok_or("missing TREE")?;
+    let mut handles = Vec::new();
+    let mut kinds = Vec::new();
+    let mut role_cursor = None;
+    let mut words = args.iter();
+    while let Some(flag) = words.next() {
+        match flag.as_str() {
+            "--auto-ack" | "--full" => continue,
+            "--since" | "--timeout" | "--limit" | "--ack" => {
+                // `number` below checks the value and refuses duplicate options.
+                words.next();
+                continue;
+            }
+            "--role" | "--handle" | "--kind" => {}
+            _ => return Err(format!("Unexpected argument `{flag}` for oa watch. See `oa watch --help`.")),
+        }
+        let missing = || format!("{flag} needs a value");
+        let value = words.next().filter(|s| !s.trim().is_empty()).ok_or_else(missing)?;
+        // A handle can start with two hyphens. Only the watch options
+        // themselves would also be read as flags.
+        if matches!(value.as_str(), "--role" | "--handle" | "--kind" | "--since" | "--ack" | "--auto-ack" | "--timeout" | "--limit" | "--full") {
+            return Err(missing());
+        }
+        if flag == "--role" {
+            if role_cursor.replace(value.clone()).is_some() {
+                return Err("--role is given twice".into());
+            }
+            continue;
+        }
+        let names = if flag == "--kind" { &mut kinds } else { &mut handles };
+        let before = names.len();
+        names.extend(value.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned));
+        if names.len() == before {
+            return Err(missing());
+        }
+    }
+    Ok(Request::Watch {
+        tree_id: tree.clone(),
+        since: number(args, "--since")?,
+        role_cursor,
+        kinds: crate::cli_wait::kinds_of(&kinds)?,
+        timeout_secs: number(args, "--timeout")?.unwrap_or(60),
+        limit: number(args, "--limit")?.unwrap_or(100),
+        ack_seq: number(args, "--ack")?,
+        auto_ack: args.iter().any(|x| x == "--auto-ack"),
+        handles,
+        full: args.iter().any(|x| x == "--full"),
+    })
 }
 
 /// The words of `--file PATH`: the file's, or what is on stdin for `-`.
@@ -3775,10 +3835,11 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
             }
         }
         ResponseData::InboxEntry(it) => {
-            let given = match (it.delivered_at, it.via) {
-                (Some(at), Some(via)) => format!("given {}, {}", ago(at), via.said()),
-                (Some(at), None) => format!("given {}", ago(at)),
-                (None, _) => "not given yet".to_owned(),
+            let given = match (it.delivered_at, it.via, it.consumed_at) {
+                (Some(at), Some(via), _) => format!("given {}, {}", ago(at), via.said()),
+                (_, None, Some(at)) => format!("answered {} while queued", ago(at)),
+                (Some(at), None, None) => format!("given {}", ago(at)),
+                (None, _, _) => "not given yet".to_owned(),
             };
             println!("{} · from {} · kept {} · {given}", it.id, olo_armada_proto::said_by(&it.envelope), ago(it.created_at));
             if let Some(why) = it.kept_because {
@@ -3975,7 +4036,8 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
         }
         ResponseData::Screens(screens) => {
             for s in screens {
-                println!("{:<14} {:<18} {}x{} running={} agent={}", s.screen_id, s.name, s.width, s.height, s.running, s.assigned_agent.as_deref().unwrap_or("-"));
+                let reason = if !s.running && s.restart_limit_reached { " · window server reached its restart limit" } else { "" };
+                println!("{:<14} {:<18} {}x{} running={} agent={}{reason}", s.screen_id, s.name, s.width, s.height, s.running, s.assigned_agent.as_deref().unwrap_or("-"));
             }
         }
         ResponseData::Screen(s) => println!("screen {} ({}) {}x{} running={}", s.screen_id, s.name, s.width, s.height, s.running),

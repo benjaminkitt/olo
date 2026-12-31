@@ -59,7 +59,7 @@ impl View for Offer {
 }
 
 /// What `read` finds in the window once it has drawn what changed.
-fn drawn<V: View>(window: &WindowHandle<V>, read: fn(&mut WindowCx) -> Vec<f32>) -> Vec<f32> {
+fn drawn<V: View, R: Send + 'static>(window: &WindowHandle<V>, read: fn(&mut WindowCx) -> R) -> R {
     let (tx, rx) = mpsc::channel();
     window.with(move |cx| {
         cx.flush_then(move |cx| {
@@ -132,5 +132,71 @@ fn a_note_given_a_framed_offers_node_is_drawn_without_its_frame() {
         cx.invalidate();
     });
     assert_eq!(drawn(&window, framed_now), [0.0], "after the failed send, the offer is framed and the note at 16 points isn't");
+    window.close();
+}
+
+#[test]
+fn pressing_a_control_without_mouse_listeners_keeps_typing_in_the_field() {
+    struct Form(String);
+
+    impl View for Form {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            let cell = || div().w(px(20.)).h(px(20.));
+            let field = cell().focusable().tab_stop().on_text_input(cx.listener(|form: &mut Self, event: &crate::TextInputEvent, _| {
+                if let crate::TextInputEvent::Insert(text) = event {
+                    form.0.push_str(text);
+                }
+            }));
+            div().size_full().flex().flex_row().focusable().child(field).child(cell().keeps_focus()).child(cell().tab_stop())
+        }
+    }
+
+    crate::clock_tests::program();
+    let window = crate::open_window(WindowSpec::new("Form", 100., 40.), |_| Form(String::new()));
+    // The field takes focus, a toolbar spacer and a Tab-only control
+    // leave it there, and the blank part of the form takes it back.
+    let inputs = drawn(&window, |cx| [(10., "a->a"), (30., "b->b"), (50., "c->c"), (70., "d->d")].map(|(x, key)| (cx.headless_click(point(px(x), px(10.))), cx.headless_key(key))));
+    for (click, key) in inputs {
+        click.recv_timeout(HANG_GUARD).unwrap();
+        key.recv_timeout(HANG_GUARD).unwrap();
+    }
+    let text = drawn(&window, |cx| cx.update_main_view(|form: &mut Form, _| form.0.clone()).unwrap());
+    window.close();
+    assert_eq!(text, "abc");
+}
+
+#[test]
+fn a_browser_picture_only_offers_copy_over_a_file_receiver() {
+    use crate::{DropOffer, FileDropEvent};
+
+    struct Bar;
+    impl View for Bar {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            div().size_full().child(div().w(px(40.0)).h(px(40.0)).on_drop(|_, _| panic!("the drag was canceled")))
+        }
+    }
+    crate::clock_tests::program();
+    let window = crate::open_window(WindowSpec::new("Drop", 100., 80.), |_| Bar);
+    drawn(&window, |_| ());
+    let accepts = |event| {
+        let (tx, rx) = mpsc::channel();
+        window.with(move |cx| {
+            let _ = tx.send(cx.headless_drop(event));
+        });
+        rx.recv_timeout(HANG_GUARD).expect("window answers").recv_timeout(HANG_GUARD).expect("display queues drag");
+        drawn(&window, |cx| cx.core.drop_accept_sent.as_ref().is_some_and(Option::is_some))
+    };
+    let bar = point(px(10.), px(10.));
+    let blank = point(px(80.), px(10.));
+    let offer = DropOffer { types: vec![r#"application/octet-stream;name="sun.png""#.into()], copy: true, ..Default::default() };
+    assert!(!accepts(FileDropEvent::Offered { offer: offer.clone(), position: blank }));
+    assert!(accepts(FileDropEvent::Pending { position: bar }), "no Copy over the bar");
+    assert!(!accepts(FileDropEvent::Pending { position: blank }), "Copy stayed on after leaving the bar");
+    assert!(!accepts(FileDropEvent::Exited));
+    assert!(!accepts(FileDropEvent::Offered { offer: DropOffer { copy: false, move_: true, ..offer }, position: bar }), "a move-only source was offered Copy");
     window.close();
 }

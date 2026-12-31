@@ -199,6 +199,7 @@ pub const PREFERENCE_SETTINGS: &[Setting] = &[
     Setting { panel: "keyboard", tab: "Keyboards", group: "ASUS Display Key", name: "Fn+F7 opens Display Preferences", role: "CheckBox" },
     Setting { panel: "language", tab: "", group: "Language", name: "Olo’s language", role: "ComboBox" },
     Setting { panel: "network", tab: "Wi-Fi", group: "", name: "Wi-Fi", role: "CheckBox" },
+    Setting { panel: "network", tab: "Wi-Fi", group: "", name: "Rescan", role: "Button" },
     Setting { panel: "network", tab: "Wi-Fi", group: "Hotspot", name: "Name", role: "TextInput" },
     Setting { panel: "network", tab: "Wi-Fi", group: "Hotspot", name: "Start", role: "Button" },
     Setting { panel: "network", tab: "VPN", group: "", name: "Import WireGuard…", role: "Button" },

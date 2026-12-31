@@ -301,11 +301,12 @@ fn json_settings(text: &str) -> Option<(String, Option<Value>)> {
     serde_json::to_string_pretty(&settings).ok().map(|text| (text + "\n", hooks))
 }
 
-/// Codex's configuration as it is carried: without the folders trusted
-/// on this computer, nor the pool's provider of before.
+/// Leave Codex hooks with the computer that runs them, along with
+/// its trusted folders and the old Token Manager provider.
 fn codex_config(text: &str) -> Option<String> {
     let mut config: toml_edit::DocumentMut = text.parse().ok()?;
     config.remove("projects");
+    config.remove("hooks");
     for old in ["olo_pool", "tabula_pool"] {
         if config.get("model_provider").and_then(|p| p.as_str()) == Some(old) {
             config.remove("model_provider");
@@ -418,6 +419,44 @@ fn path_tag(path: &str) -> String {
     path.replace(['"', '$', '`', '\\', ' ', '\t', '\n'], "_")
 }
 
+/// Check a status program by its path, without evaluating a command or
+/// passing its arguments to the host. Leave shell expressions to the user.
+fn status_program(file: &File, files: &[File]) -> Option<String> {
+    if !matches!(file.path.as_str(), CLAUDE_SETTINGS | AGY_SETTINGS) {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&file.bytes).replace(HOME_THERE, "$HOME");
+    let settings: Value = serde_json::from_str(&text).ok()?;
+    let line = settings["statusLine"]["command"].as_str()?.trim();
+    let line = line.strip_prefix("exec ").unwrap_or(line).trim_start();
+    if line.contains([';', '&', '|', '`', '\n', '\r', '<', '>']) {
+        return None;
+    }
+    let program = match line.chars().next()? {
+        quote @ ('\'' | '"') => {
+            let (path, rest) = line[1..].split_once(quote)?;
+            if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                return None;
+            }
+            path
+        }
+        _ => line.split_ascii_whitespace().next()?,
+    };
+    let home = program.strip_prefix("$HOME/").or_else(|| program.strip_prefix("${HOME}/")).or_else(|| program.strip_prefix("~/"));
+    let path = home.unwrap_or(program);
+    if path.is_empty() || path.contains(['$', '\\', '*', '?', '[', '{', '(', ')']) {
+        return None;
+    }
+    if home.is_some() {
+        if files.iter().any(|f| f.runs && f.path == path) {
+            return None;
+        }
+        Some(format!(r#""$HOME"/{}"#, crate::provision::shell_word(path)))
+    } else {
+        Path::new(path).is_absolute().then(|| crate::provision::shell_word(path))
+    }
+}
+
 /// Asks a host what it has of `files`: its home, each one's SHA-256
 /// where it is there, and the content (base64, up to 256 KiB) of each
 /// settings file and each other file whose digest differs from this
@@ -428,6 +467,9 @@ pub fn look(files: &[File]) -> String {
     for file in files {
         let path = crate::provision::shell_word(&file.path);
         let tag = path_tag(&file.path);
+        if let Some(program) = status_program(file, files) {
+            script.push_str(&format!("if ! [ -f {program} ] || ! [ -x {program} ]; then echo 'missing-status {tag}'; fi\n"));
+        }
         let is_settings = SETTINGS.contains(&file.path.as_str());
         if is_settings {
             script.push_str(&format!(
@@ -600,15 +642,23 @@ impl Plan {
             }
         }
 
-        let host_files = for_host(files, &home);
+        let mut host_files = for_host(files, &home);
         let mut remote_files = HashMap::new();
         let mut remote_large = HashMap::new();
         let mut remote_hashes = HashMap::new();
         let mut items = Vec::new();
         let mut same_files = 0usize;
 
-        for file in &host_files {
+        for file in &mut host_files {
             let tag = path_tag(&file.path);
+            if matches!(file.path.as_str(), CLAUDE_SETTINGS | AGY_SETTINGS)
+                && output.lines().any(|line| line.strip_prefix("missing-status ") == Some(tag.as_str()))
+                && let Ok(Value::Object(mut settings)) = serde_json::from_slice(&file.bytes)
+            {
+                settings.remove("statusLine");
+                file.bytes = serde_json::to_vec_pretty(&settings).ok()?;
+                file.bytes.push(b'\n');
+            }
             if let Some(sum) = tag_hashes.get(tag.as_str()) {
                 remote_hashes.insert(file.path.clone(), (*sum).to_owned());
             }
@@ -1730,7 +1780,7 @@ mod tests {
             home,
             ".codex/config.toml",
             &format!(
-                "model = \"gpt\"\nmodel_provider = \"olo_pool\"\n\n[model_providers.olo_pool]\nbase_url = \"http://127.0.0.1:17891\"\n\n[projects.\"{here}/src\"]\ntrust_level = \"trusted\"\n\n[mcp_servers.olo-terminal]\nurl = \"http://127.0.0.1:41234/mcp\"\n\n[mcp_servers.docs]\nurl = \"https://docs.example/mcp\"\n"
+                "model = \"gpt\"\nmodel_provider = \"olo_pool\"\n\n[model_providers.olo_pool]\nbase_url = \"http://127.0.0.1:17891\"\n\n[projects.\"{here}/src\"]\ntrust_level = \"trusted\"\n\n[mcp_servers.olo-terminal]\nurl = \"http://127.0.0.1:41234/mcp\"\n\n[mcp_servers.docs]\nurl = \"https://docs.example/mcp\"\n\n[[hooks.Stop]]\nhooks = [{{ type = \"command\", command = \"desktop-only-notify\" }}]\n"
             ),
         );
         write(home, ".codex/auth.json", "{\"made\":\"up\"}");
@@ -1830,6 +1880,34 @@ mod tests {
     }
 
     #[test]
+    fn a_status_line_waits_for_its_program_on_the_host() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let here = crate::test_dir::new("status-here-");
+        let there = crate::test_dir::new("status-there-");
+        let (home, far) = (here.path(), there.path());
+        let line = |command: String| serde_json::json!({"model":"example","statusLine":{"type":"command","command":command}});
+        write(home, CLAUDE_SETTINGS, &line(format!("{}/bin/status", home.display())).to_string());
+        write(home, AGY_SETTINGS, &line(format!("exec '{}/bin/old helper' hook quota-v1 agy", home.display())).to_string());
+        write(far, AGY_SETTINGS, r#"{"statusLine":{"command":"host-status"}}"#);
+        let (files, short) = gather(home);
+        let copy = || {
+            let plan = Stands::read(&run_sh(far, &look(&files), b""), &files, short).unwrap();
+            run_sh(far, PUT, &archive(&plan.to_copy));
+        };
+        let settings = |path| serde_json::from_slice::<Value>(&std::fs::read(far.join(path)).unwrap()).unwrap();
+        copy();
+        assert_eq!(settings(CLAUDE_SETTINGS), serde_json::json!({"model":"example"}));
+        assert_eq!(settings(AGY_SETTINGS), serde_json::json!({"model":"example","statusLine":{"command":"host-status"}}));
+
+        write(far, "bin/status", "#!/bin/sh\ntouch \"$HOME/ran\"\n");
+        std::fs::set_permissions(far.join("bin/status"), std::fs::Permissions::from_mode(0o700)).unwrap();
+        copy();
+        assert_eq!(settings(CLAUDE_SETTINGS), line(format!("{}/bin/status", far.display())));
+        assert!(!far.join("ran").exists());
+    }
+
+    #[test]
     fn a_host_is_asked_what_it_has_and_given_what_it_lacks() {
         let scratch = crate::test_dir::new("here-");
         let home = scratch.path().to_owned();
@@ -1839,6 +1917,7 @@ mod tests {
         let (files, short) = gather(&home);
         write(&far, ".claude/settings.json", r#"{"env":{"HTTPS_PROXY":"http://127.0.0.1:27892"}}"#);
         write(&far, ".claude/CLAUDE.md", "The host's own.\n");
+        write(&far, CODEX_CONFIG, "[[hooks.Stop]]\nhooks = [{ type = \"command\", command = \"host-notify\" }]\n");
         let before = Stands::read(&run_sh(&far, &look(&files), b""), &files, short).unwrap();
         assert_eq!((before.home.as_str(), before.to_copy.len(), before.same), (far.to_str().unwrap(), files.len(), 0));
         assert_eq!(before.summary.conflicts, 1, "only CLAUDE.md conflicts; settings.json keys are all new");
@@ -1855,6 +1934,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         assert!(std::fs::metadata(far.join(".claude/skills/mine/run.sh")).unwrap().permissions().mode() & 0o111 != 0);
         assert!(!far.join(".claude/.credentials.json").exists() && !far.join(".codex/auth.json").exists());
+        let config = std::fs::read_to_string(far.join(CODEX_CONFIG)).unwrap();
+        assert!(config.contains("host-notify") && !config.contains("desktop-only-notify"));
 
         write(&far, ".claude/CLAUDE.md", "Changed there.\n");
         let again = Stands::read(&run_sh(&far, &look(&files), b""), &files, short).unwrap();

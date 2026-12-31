@@ -98,10 +98,10 @@ exit 0"#
 pub fn why_not_done(said: &str) -> String {
     let said = said.trim().trim_start_matches("olo-screen: ").trim_start_matches("olo screen: ").trim();
     if said.contains("there's no screen") || said.contains("isn't running") || said.contains("is not running") {
-        return olo_kit::words::tr("it isn’t running any more.").to_string();
+        return olo_kit::words::tr("it’s no longer running.").to_string();
     }
     if said.is_empty() {
-        return olo_kit::words::tr("the host didn’t say why.").to_string();
+        return olo_kit::words::tr("the host didn’t give a reason.").to_string();
     }
     if said.ends_with(['.', '!', '?', '…']) { said.to_owned() } else { format!("{said}.") }
 }
@@ -150,6 +150,7 @@ pub fn read(status: Option<u32>, output: &str) -> Option<ScreensThere> {
         helper: true,
         helper_follow,
         installed: said["installed"].as_str().map(str::to_owned),
+        desktop_managed: said["desktop_managed"].as_bool().unwrap_or(false),
         committed: said["committed"].as_u64(),
         chrome: said["chrome"].as_str().map(str::to_owned),
         missing: words(&said["missing"]),
@@ -208,13 +209,13 @@ impl Installing {
         let (words, begins, share) = match (doing, self.chrome) {
             ("chrome", _) => {
                 self.chrome = true;
-                (tr!("Getting Chrome").to_string(), 0.75, 0.0)
+                (tr!("Preparing Chrome").to_string(), 0.75, 0.0)
             }
-            ("emoji font", _) => (tr!("Getting a font with emoji").to_string(), 0.95, 0.05),
+            ("emoji font", _) => (tr!("Downloading an emoji font").to_string(), 0.95, 0.05),
             ("downloading", false) => (tr!("Downloading Olo").to_string(), 0.0, 0.5),
             ("unpacking", false) => (tr!("Unpacking Olo").to_string(), 0.5, 0.15),
-            ("installing", false) => (tr!("Putting Olo in place").to_string(), 0.65, 0.1),
-            ("looking", true) => (tr!("Getting Chrome").to_string(), 0.75, 0.0),
+            ("installing", false) => (tr!("Installing Olo").to_string(), 0.65, 0.1),
+            ("looking", true) => (tr!("Preparing Chrome").to_string(), 0.75, 0.0),
             ("downloading", true) => (tr!("Downloading Chrome").to_string(), 0.75, 0.15),
             ("unpacking", true) => (tr!("Unpacking Chrome").to_string(), 0.9, 0.05),
             _ => return Heard::Nothing,
@@ -298,17 +299,28 @@ mod tests {
         assert_eq!(there.update_said("2026.11.27-0a1b2c3d").as_deref(), Some("2026.11.26 → 2026.11.27"));
         assert_eq!(there.update_said("2026.11.26-0a1b2c3d").as_deref(), Some("2026.11.26-c2a7db3c → 2026.11.26-0a1b2c3d"));
         assert_eq!((there.lacking(), there.running_said()), (None, None));
+        // Older helpers did not report who updates the tools. The old
+        // Host page keeps its wire format for a separate bundle.
+        let legacy = serde_json::to_value(&there).unwrap();
+        assert!(legacy.get("desktop_managed").is_none());
+        assert_eq!(serde_json::from_value::<ScreensThere>(legacy).unwrap(), there);
+        let desktop = read(Some(0), r#"{"installed":"2026.11.26","desktop_managed":true,"default":"host"}"#).unwrap();
+        let page = serde_json::to_value(&desktop).unwrap();
+        assert_eq!(page["desktop_managed"], true);
+        assert_eq!(serde_json::from_value::<ScreensThere>(page).unwrap(), desktop);
+        assert!(desktop.on_host);
+
         let busy = read(Some(0), r#"{"installed":"2026.11.26-c2a7db3c","running":["review"]}"#).unwrap();
-        assert_eq!(busy.running_said().as_deref(), Some("1 screen running: review."));
+        assert_eq!(busy.running_said().as_deref(), Some("1 screen is running (review)."));
         let busier = ScreensThere { running: vec!["review".into(), "agent-2".into()], ..busy };
-        assert_eq!(busier.running_said().as_deref(), Some("2 screens running: review, agent-2."));
+        assert_eq!(busier.running_said().as_deref(), Some("2 screens are running (review, agent-2)."));
 
         let old = r#"{"installed":"2026.11.26-c2a7db3c","missing":["libEGL_mesa.so.0"],"older":{"libc.so.6":["GLIBC_2.43"]},"software_drawing":false,"default":"desktop"}"#;
         let there = read(Some(3), old).unwrap();
         assert!(there.lacking().unwrap().contains("libc.so.6"), "{:?}", there.lacking());
         let lacks = ScreensThere { older: Vec::new(), ..there.clone() };
         assert!(lacks.lacking().unwrap().contains("libEGL_mesa.so.0"));
-        assert!(lacks.lacking().unwrap().contains("then Check Again"));
+        assert!(lacks.lacking().unwrap().contains("then click “Check Again”"));
         assert!(ScreensThere { older: Vec::new(), missing: Vec::new(), ..there }.lacking().unwrap().contains("software renderer"));
 
         assert_eq!(read(Some(69), ""), Some(ScreensThere::default()));
@@ -335,14 +347,14 @@ mod tests {
         };
         assert!((progress(r#"{"doing":"downloading","fraction":0.417}"#, "Downloading Olo") - 0.2085).abs() < 0.001);
         assert_eq!(progress(r#"{"doing":"unpacking","fraction":1.0}"#, "Unpacking Olo"), 0.65);
-        progress(r#"{"doing":"installing","fraction":0.2}"#, "Putting Olo in place");
+        progress(r#"{"doing":"installing","fraction":0.2}"#, "Installing Olo");
         assert_eq!(said(r#"{"changed":75,"installed":"2026.11.26-c2a7db3c"}"#), Heard::Nothing);
-        assert_eq!(progress(r#"{"doing":"chrome"}"#, "Getting Chrome"), 0.75);
+        assert_eq!(progress(r#"{"doing":"chrome"}"#, "Preparing Chrome"), 0.75);
         progress(r#"{"doing":"downloading","fraction":0.25}"#, "Downloading Chrome");
         progress(r#"{"doing":"unpacking"}"#, "Unpacking Chrome");
-        assert!((progress(r#"{"doing":"emoji font","fraction":0.5}"#, "Getting a font with emoji") - 0.975).abs() < 0.001);
+        assert!((progress(r#"{"doing":"emoji font","fraction":0.5}"#, "Downloading an emoji font") - 0.975).abs() < 0.001);
         // (A step that says less than was reached doesn't take the bar back.)
-        assert!((progress(r#"{"doing":"emoji font","fraction":0.1}"#, "Getting a font with emoji") - 0.975).abs() < 0.001);
+        assert!((progress(r#"{"doing":"emoji font","fraction":0.1}"#, "Downloading an emoji font") - 0.975).abs() < 0.001);
         assert_eq!(said(r#"{"error":"GitHub couldn't be reached: timed out"}"#), Heard::Error("GitHub couldn't be reached: timed out".into()));
         assert_eq!(said(r#"{"changed":0,"held":["work","review"],"how":"…","installed":"x"}"#), Heard::Held(vec!["work".into(), "review".into()]));
         assert_eq!(said("not json"), Heard::Nothing);
@@ -388,9 +400,9 @@ mod tests {
         assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["a", "c", "b", "m", "z", "old"]);
         // (What couldn't be done to one: the tool's "no screen" of one
         // that stopped meanwhile is said as that; the rest as said.)
-        assert_eq!(why_not_done("olo-screen: there's no screen \"notes\" (olo-screen list)"), "it isn’t running any more.");
+        assert_eq!(why_not_done("olo-screen: there's no screen \"notes\" (olo-screen list)"), "it’s no longer running.");
         assert_eq!(why_not_done("exec on the host failed: timed out"), "exec on the host failed: timed out.");
-        assert_eq!(why_not_done(" "), "the host didn’t say why.");
+        assert_eq!(why_not_done(" "), "the host didn’t give a reason.");
         // (No list asked: the status's own names.)
         let old = read(Some(0), status).unwrap();
         assert_eq!((old.running, old.rows.len()), (vec!["old-name".to_owned()], 0));

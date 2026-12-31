@@ -75,13 +75,45 @@ pub enum Selection {
     Host(String),
 }
 
+/// Rex already knows the host key. A missing key must not become a
+/// label when a delayed launch reaches the viewer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Watch {
+    spec: String,
+    by_key: bool,
+}
+
+impl Watch {
+    pub(super) fn from_launch(args: &[String]) -> Option<Self> {
+        Some(Self { spec: args.get(1)?.clone(), by_key: args.get(2).is_some_and(|v| v == "--rex-key") })
+    }
+
+    fn host<'a>(&self, hosts: &'a [RexHost], name: &str) -> Result<&'a RexHost, String> {
+        if !self.by_key {
+            return find_host_by_spec(hosts, name);
+        }
+        let mut matching = hosts.iter().filter(|h| h.key == name);
+        let host = matching.next().ok_or_else(|| format!("no Rex host named {name:?}"))?;
+        if matching.next().is_some() {
+            return Err(format!("host name {name:?} is ambiguous"));
+        }
+        Ok(host)
+    }
+}
+
+impl From<&str> for Watch {
+    fn from(spec: &str) -> Self {
+        Self { spec: spec.to_owned(), by_key: false }
+    }
+}
+
 /// Requested or restored target held until its authoritative source arrives
 /// (Finding 18: remote disconnect can never discard a pending local `watch` or
 /// restored local screen, and local discovery can never discard a pending remote
 /// target before Rex's initial snapshot).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PendingTarget {
-    Watch(String),
+    Watch(Watch),
     RestoredScreen(ScreenId),
     RestoredHost(String),
 }
@@ -89,7 +121,7 @@ enum PendingTarget {
 impl PendingTarget {
     fn is_remote(&self) -> bool {
         match self {
-            PendingTarget::Watch(spec) => spec.contains(':'),
+            PendingTarget::Watch(watch) => watch.spec.contains(':'),
             PendingTarget::RestoredScreen(id) => !id.is_local(),
             PendingTarget::RestoredHost(k) => k != LOCAL_HOST_KEY,
         }
@@ -129,6 +161,8 @@ struct Saved {
     /// resolved or explicitly superseded (Final pass B.10 / #18).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending_watch: Option<String>,
+    #[serde(default)]
+    pending_watch_by_key: bool,
     /// Host sections folded by the user (`"local"` or `RexHost::key`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     collapsed_hosts: Vec<String>,
@@ -149,11 +183,12 @@ struct Saved {
 }
 
 /// A local screen in the list.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     name: String,
     last_used: Option<u64>,
     local_history: Option<history::ListedHistory>,
+    restart_limit_reached: bool,
     /// Its history couldn't be read. Without this, no `last_used` means
     /// that nothing has been done on it.
     unreadable: bool,
@@ -169,11 +204,15 @@ impl Row {
         let observed = history::ListedHistory::read(&history::root(), &name);
         let unreadable = observed.is_err();
         let local_history = observed.ok().flatten();
-        Self { unreadable, local_history, last_used: local_history.and_then(|h| h.last_used), title: history::title(&name), archived: history::archived(&name), name }
+        Self { restart_limit_reached: false, unreadable, local_history, last_used: local_history.and_then(|h| h.last_used), title: history::title(&name), archived: history::archived(&name), name }
     }
 
     fn shown(&self) -> &str {
         self.title.as_deref().unwrap_or(&self.name)
+    }
+
+    fn list_label(&self, stopped: bool) -> String {
+        if stopped && self.restart_limit_reached { format!("{} · {}", self.shown(), olo_kit::words::tr("Stopped after ending too often")) } else { self.shown().to_owned() }
     }
 }
 
@@ -196,6 +235,9 @@ fn rows(running: &[Screen]) -> Vec<Row> {
         }
     }
     let mut out: Vec<Row> = names.into_iter().map(Row::read).collect();
+    for row in out.iter_mut().skip(running.len()).filter(|r| !r.archived) {
+        row.restart_limit_reached = screens::restart_limit_reached(&row.name);
+    }
     out.sort_by(|a, b| b.last_used.cmp(&a.last_used).then(a.name.cmp(&b.name)));
     out
 }
@@ -468,12 +510,7 @@ fn watch_list(proxy: Proxy, list_seq: Arc<AtomicU64>) -> ListWatcher {
             let (now_screens, now_keys) = watched_listing();
             live_keys = now_keys;
             let now_rows = rows(&now_screens);
-            let rows_changed = now_rows.len() != last_rows.len()
-                || now_rows
-                    .iter()
-                    .zip(&last_rows)
-                    .any(|(a, b)| a.name != b.name || a.title != b.title || a.archived != b.archived || a.local_history != b.local_history || a.unreadable != b.unreadable);
-            if now_screens != last_screens || rows_changed {
+            if now_screens != last_screens || now_rows != last_rows {
                 last_screens = now_screens;
                 last_rows = now_rows;
                 proxy_bg.send(Msg::Refreshed(seq, last_screens.clone(), last_rows.clone()));
@@ -1275,7 +1312,7 @@ fn collapsed_summary(running: usize, stopped: usize, archived: usize) -> Option<
     } else if archived > 0 {
         Some(SharedString::from(format!("{archived} archived")))
     } else {
-        Some(SharedString::from("No screens"))
+        Some(olo_kit::words::tr("No screens").into())
     }
 }
 
@@ -1725,8 +1762,9 @@ pub struct Viewer {
     show_archived: bool,
     /// A named archive stays visible until the selection or filter changes.
     revealed_archive: Option<ScreenId>,
-    /// Cached multi-host outline rebuilt only on structural changes (B.11 / #29).
+    /// Rebuild the host list when the screens or the desktop language change.
     outline_cache: Option<MultiOutlineCache>,
+    outline_language: &'static str,
     /// Replay activity shown in the sidebar for the selected screen.
     replay_sidebar_used: Option<(ScreenId, u64)>,
     /// The window of what every screen has.
@@ -1734,7 +1772,7 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    pub fn new(show: Option<String>, cx: &mut Cx<Viewer>) -> Viewer {
+    pub fn new(show: Option<Watch>, cx: &mut Cx<Viewer>) -> Viewer {
         let restored_raw = olo_kit::restored_state();
         let is_restored = restored_raw.is_some();
         let saved: Saved = restored_raw.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -1756,7 +1794,7 @@ impl Viewer {
         // until their authoritative list arrives.
         let pending_target = if is_restored {
             if let Some(spec) = saved.pending_watch {
-                Some(PendingTarget::Watch(spec))
+                Some(PendingTarget::Watch(Watch { spec, by_key: saved.pending_watch_by_key }))
             } else if let Some(id) = saved.selected_id.or_else(|| saved.selected.map(ScreenId::local)) {
                 Some(PendingTarget::RestoredScreen(id))
             } else {
@@ -1768,7 +1806,9 @@ impl Viewer {
 
         let initial_local_selected = match &pending_target {
             Some(PendingTarget::RestoredScreen(id)) if id.is_local() && screens::valid_name(&id.name) && screens.iter().any(|x| x.name == id.name) => Some(Selection::Screen(id.clone())),
-            Some(PendingTarget::Watch(spec)) if !spec.contains(':') && screens::valid_name(spec) && screens.iter().any(|x| x.name == *spec) => Some(Selection::Screen(ScreenId::local(spec))),
+            Some(PendingTarget::Watch(Watch { spec, .. })) if !spec.contains(':') && screens::valid_name(spec) && screens.iter().any(|x| x.name == *spec) => {
+                Some(Selection::Screen(ScreenId::local(spec)))
+            }
             None => screens.first().map(|s| Selection::Screen(ScreenId::local(&s.name))),
             _ => None,
         };
@@ -1875,6 +1915,7 @@ impl Viewer {
             show_archived: !saved.hide_archived,
             revealed_archive: None,
             outline_cache: None,
+            outline_language: olo_kit::words::current().code,
             replay_sidebar_used: None,
             shares_everywhere: None,
         };
@@ -1944,12 +1985,13 @@ impl Viewer {
     /// using exact host key -> exact label -> unique case-insensitive label
     /// strictly against already-enumerated local/remote lists (never filesystem
     /// probing ahead of `local_ready` — Final pass B.10 / #18, #32).
-    fn resolve_target(&self, spec: &str) -> Result<ScreenId, String> {
+    fn resolve_target(&self, watch: &Watch) -> Result<ScreenId, String> {
+        let spec = watch.spec.as_str();
         if let Some((host_spec, name)) = spec.rsplit_once(':') {
             if !screens::valid_name(name) {
                 return Err(format!("invalid screen name {name:?}"));
             }
-            let host = find_host_by_spec(&self.rex_hosts, host_spec)?;
+            let host = watch.host(&self.rex_hosts, host_spec)?;
             if host.screens.iter().any(|s| s.name == name) {
                 return Ok(ScreenId::host(&host.key, &host.label, name));
             }
@@ -1974,7 +2016,7 @@ impl Viewer {
     /// Choose `name` (from a forwarded `olo-screen watch [HOST:]NAME` launch),
     /// clearing secondary selections (Finding 7) and holding it pending if its
     /// source list hasn't arrived yet (Finding 18).
-    pub fn show(&mut self, name: Option<String>, cx: &mut Cx<Self>) {
+    pub fn show(&mut self, name: Option<Watch>, cx: &mut Cx<Self>) {
         if let Some(spec) = name {
             self.choice.clear_also();
             self.anchor = None;
@@ -2008,12 +2050,13 @@ impl Viewer {
     fn try_resolve_pending(&mut self, cx: &mut Cx<Self>) {
         let Some(target) = self.pending_target.clone() else { return };
         match &target {
-            PendingTarget::Watch(spec) => {
+            PendingTarget::Watch(watch) => {
+                let spec = &watch.spec;
                 if !target.is_remote() {
                     if !self.local_ready {
                         return;
                     }
-                    match self.resolve_target(spec) {
+                    match self.resolve_target(watch) {
                         Ok(id) => {
                             self.select_requested(id, cx);
                             self.pane.update(cx, |p, cx| p.set_tab(Tab::Live, cx));
@@ -2028,7 +2071,7 @@ impl Viewer {
                 if !self.rex_ready {
                     return;
                 }
-                match self.resolve_target(spec) {
+                match self.resolve_target(watch) {
                     Ok(id) => {
                         self.select_requested(id, cx);
                         self.pane.update(cx, |p, cx| p.set_tab(Tab::Live, cx));
@@ -2040,13 +2083,18 @@ impl Viewer {
                         // Retain pending remote target if the named host exists but is not
                         // yet connected (non-authoritative offline / connecting state).
                         if let Some((h_spec, _)) = spec.rsplit_once(':')
-                            && let Ok(h) = find_host_by_spec(&self.rex_hosts, h_spec)
+                            && let Ok(h) = watch.host(&self.rex_hosts, h_spec)
                             && !h.state.is_connected()
                         {
                             return;
                         }
                         // Authoritative miss or ambiguous host label: clear and report!
                         self.pending_target = None;
+                        // On a cold launch keep the first unrelated remote
+                        // screen from becoming the fallback selection.
+                        if watch.by_key && self.choice.shown().is_none() && self.has_remote_hosts() {
+                            self.select(Some(Selection::Host(LOCAL_HOST_KEY.into())), cx);
+                        }
                         self.alert(&format!("Couldn’t open “{spec}”: {err}"), cx);
                     }
                 }
@@ -2114,9 +2162,9 @@ impl Viewer {
                 _ => (None, None, None),
             },
         };
-        let pending_watch = match &self.pending_target {
-            Some(PendingTarget::Watch(spec)) => Some(spec.clone()),
-            _ => None,
+        let (pending_watch, pending_watch_by_key) = match &self.pending_target {
+            Some(PendingTarget::Watch(watch)) => (Some(watch.spec.clone()), watch.by_key),
+            _ => (None, false),
         };
         let scroll_y = self.pending_sidebar_scroll_y.unwrap_or_else(|| encode_sidebar_scroll_y(f32::from(self.sidebar_scroll.offset().y)));
         serde_json::to_string(&Saved {
@@ -2124,6 +2172,7 @@ impl Viewer {
             selected_id,
             selected_host,
             pending_watch,
+            pending_watch_by_key,
             collapsed_hosts: self.collapsed_hosts.iter().cloned().collect(),
             tab,
             hide_archived: !self.show_archived,
@@ -2150,6 +2199,7 @@ impl Viewer {
         let row = self.rows.iter().find(|r| r.name == name);
         let mut info = local::screen_info_for(name, running, row.and_then(|r| r.title.clone()), row.is_some_and(|r| r.archived), row.and_then(|r| r.last_used));
         info.capabilities.show_location = self.has_remote_hosts();
+        info.capabilities.show_restart_limit = row.is_some_and(|r| r.restart_limit_reached);
         info
     }
 
@@ -2361,12 +2411,12 @@ impl Viewer {
                 match &id.location {
                     ScreenLocation::Local => match screens::start(&id.name, &screens::kept(&id.name).unwrap_or_default()) {
                         Ok(s) => last_ok = Some(LastStarted::Local(s)),
-                        Err(e) => failed.push(format!("{}: {e}", id.name)),
+                        Err(e) => failed.push(olo_kit::tr!("{}: {}", id.name, screens::start_error_message(&e))),
                     },
                     // Finding 27: pass `keep: true` on named remote restarts.
                     ScreenLocation::Host { host_id, host_label } => match client.start_screen(host_id, Some(&id.name), true, None, None, false) {
                         Ok(sc) => last_ok = Some(LastStarted::Remote(host_id.clone(), host_label.clone(), sc)),
-                        Err(e) => failed.push(format!("{} on {host_label}: {e}", id.name)),
+                        Err(e) => failed.push(olo_kit::tr!("{}: {}", olo_kit::tr!("{} on {}", id.name, host_label), screens::start_error_message(&e))),
                     },
                 }
             }
@@ -2742,7 +2792,7 @@ impl Viewer {
     fn told(&mut self, message: Box<dyn std::any::Any + Send>, cx: &mut Cx<Self>) {
         // Another start: `olo-screen [watch [HOST:]NAME]`.
         if let Some(launch) = message.downcast_ref::<olo_kit::instance::Launch>() {
-            self.show(launch.args.get(1).cloned(), cx);
+            self.show(Watch::from_launch(&launch.args), cx);
             return;
         }
         let Ok(msg) = message.downcast::<Msg>() else { return };
@@ -2807,7 +2857,12 @@ impl Viewer {
                         self.pane.update(cx, |p, cx| p.set_tab(Tab::Live, cx));
                         return;
                     }
-                    Err(e) => self.alert(&format!("The screen couldn’t be started: {e}"), cx),
+                    Err(e) => {
+                        // A failed restart can replace the log without
+                        // publishing a new screen or changing its history.
+                        self.refresh_all();
+                        self.alert(&olo_kit::tr!("The screen couldn’t be started: {}", screens::start_error_message(&e)), cx);
+                    }
                 }
             }
             Msg::RemoteStarted(host_key, host_label, captured_rev, r) => {
@@ -2843,7 +2898,10 @@ impl Viewer {
                         }
                         return;
                     }
-                    Err(e) => self.alert(&format!("The screen on {host_label} couldn’t be started: {e}"), cx),
+                    Err(e) => {
+                        let detail = olo_kit::tr!("{}: {}", host_label, screens::start_error_message(&e));
+                        self.alert(&olo_kit::tr!("The screen couldn’t be started: {}", detail), cx);
+                    }
                 }
             }
             Msg::StopChecked(check, reads) => {
@@ -2901,7 +2959,8 @@ impl Viewer {
             screen_base = screen_base.item("New Screen…", "new").key("n").enabled(!self.busy);
         } else {
             let target_host = self.selected_startable_host();
-            let target_label = if target_host == LOCAL_HOST_KEY { "New Screen on This Computer…".to_owned() } else { format!("New Screen on {}…", self.host_label_for(&target_host)) };
+            let target_label =
+                if target_host == LOCAL_HOST_KEY { olo_kit::words::tr("New Screen on This Computer…").to_owned() } else { olo_kit::tr!("New Screen on {}…", self.host_label_for(&target_host)) };
             let target_cmd = if target_host == LOCAL_HOST_KEY { "new-local".to_owned() } else { format!("new-host:{target_host}") };
             screen_base = screen_base.item(target_label, target_cmd).keyed_as("new").key("n").enabled(!self.busy);
             let mut sub = Menu::new("New Screen On").item("This Computer", "new-local").enabled(!self.busy).separator();
@@ -3197,7 +3256,7 @@ impl Viewer {
         let Some(host) = self.rex_hosts.iter().find(|h| h.key == host_key) else { return };
         let mut menu = Menu::new("");
         if host.can_start_screen() {
-            menu = menu.item(format!("New Screen on {}…", host.label), format!("new-host:{}", host.key)).enabled(!self.busy).separator();
+            menu = menu.item(olo_kit::tr!("New Screen on {}…", host.label), format!("new-host:{}", host.key)).enabled(!self.busy).separator();
         }
         menu = menu.item("Show in Olo Rex Client", format!("open-host:{}", host.key));
         self.menu_at(menu, at, cx);
@@ -3218,7 +3277,9 @@ impl Viewer {
         let running = |id: &ScreenId| self.is_id_running(id);
         let archived = |id: &ScreenId| self.is_id_archived(id);
         let (stop, archive, unarchive, delete) = (count(&running), count(&|id| !running(id) && !archived(id)), count(&archived), count(&|id| !running(id)));
-        let say = |verb: &str, k: usize, dots: &str| if k > 1 { format!("{verb} {k} Screens{dots}") } else { format!("{verb} Screen{dots}") };
+        let say = |k: usize, one: &'static str, many: &'static str| {
+            if k > 1 { olo_kit::words::count(k as u64, one, many) } else { olo_kit::words::tr(one).to_owned() }
+        };
         let menu = match chosen.as_slice() {
             [one] if one.is_local() && running(one) => menu.submenu(Menu::airplay("Show on TV", &olo_kit::airplay::paired(), "")).separator(),
             _ => menu,
@@ -3227,16 +3288,16 @@ impl Viewer {
             .item("Rename…", "rename")
             .enabled(active.len() == 1 && chosen.len() == 1)
             .separator()
-            .item(say("Start", delete, ""), "start-stopped")
+            .item(say(delete, "Start Screen", "Start {n} Screens"), "start-stopped")
             .enabled(delete > 0 && !self.busy)
-            .item(say("Archive", archive, ""), "archive")
+            .item(say(archive, "Archive Screen", "Archive {n} Screens"), "archive")
             .enabled(archive > 0)
-            .item(say("Unarchive", unarchive, ""), "unarchive")
+            .item(say(unarchive, "Unarchive Screen", "Unarchive {n} Screens"), "unarchive")
             .enabled(unarchive > 0)
-            .item(say("Stop", stop, "…"), "stop")
+            .item(say(stop, "Stop Screen…", "Stop {n} Screens…"), "stop")
             .enabled(stop > 0)
             .separator()
-            .item(say("Delete", delete, "…"), "delete")
+            .item(say(delete, "Delete Screen…", "Delete {n} Screens…"), "delete")
             .enabled(delete > 0);
         for item in &mut menu.items {
             if let olo_kit::menu::MenuItem::Action(action) = item
@@ -3459,7 +3520,7 @@ impl Viewer {
                 _ => DotKind::Stopped,
             };
             for r in rs {
-                let row = sidebar::Row::new("agent-screens", r.shown().to_owned());
+                let row = sidebar::Row::new("agent-screens", r.list_label(kind == DotKind::Stopped));
                 items.push(match local_sidebar_last_used(r, latest, kind == DotKind::Archived) {
                     Some(t) => row.value(olo_kit::ago::ago_ms(t, olo_kit::ago::short)),
                     None => row,
@@ -3531,7 +3592,7 @@ impl Viewer {
         let local_total = local_running + local_stopped + local_archived;
         let local_open = !self.collapsed_hosts.contains(LOCAL_HOST_KEY);
         let local_slot = if local_total == 0 {
-            Some(SharedString::from("No screens"))
+            Some(olo_kit::words::tr("No screens").into())
         } else if !local_open {
             collapsed_summary(local_running, local_stopped, local_archived)
         } else {
@@ -3539,14 +3600,14 @@ impl Viewer {
         };
         entries.push(Entry::Heading {
             key: LOCAL_HOST_KEY.into(),
-            label: "This Computer".into(),
+            label: olo_kit::words::tr("This Computer").into(),
             icon: "desktop".into(),
             disconnected: false,
             open: local_open,
             has_children: local_total > 0,
             status: local_slot,
             status_error: false,
-            agent_name: "This Computer".into(),
+            agent_name: olo_kit::words::tr("This Computer").into(),
         });
         targets.push(SidebarTarget::Host(LOCAL_HOST_KEY.into()));
         timestamps.push(None);
@@ -3559,7 +3620,7 @@ impl Viewer {
                         "Archived" => (DotKind::Archived, "archived", Some(SharedString::from("Archived"))),
                         _ => (DotKind::Stopped, "stopped", ts.map(|t| SharedString::from(olo_kit::ago::short(Duration::from_millis(now_ms.saturating_sub(t)))))),
                     };
-                    let shown = r.shown().to_owned();
+                    let shown = r.list_label(dot == DotKind::Stopped);
                     let idx = entries.len();
                     local_index.insert(r.name.clone(), idx);
                     entries.push(Entry::Screen { label: shown.clone().into(), value: val, dot, agent_name: format!("{shown} · This Computer · {state_word}").into() });
@@ -3582,7 +3643,7 @@ impl Viewer {
                 RexHostConn::Reconnecting => (Some(SharedString::from("Reconnecting…")), false, format!("{} (reconnecting)", host.label)),
                 RexHostConn::Connecting => (Some(SharedString::from("Connecting…")), false, format!("{} (connecting)", host.label)),
                 RexHostConn::Connected if !host.has_olo_screens() => (Some(SharedString::from("Not set up")), false, format!("{} (not set up)", host.label)),
-                RexHostConn::Connected if visible.is_empty() => (Some(SharedString::from("No screens")), false, format!("{} (no screens)", host.label)),
+                RexHostConn::Connected if visible.is_empty() => (Some(olo_kit::words::tr("No screens").into()), false, olo_kit::tr!("{} (no screens)", host.label)),
                 RexHostConn::Connected if !open => {
                     let r = visible.iter().filter(|s| s.state == HostScreenState::Running).count();
                     let st = visible.iter().filter(|s| s.state == HostScreenState::Stopped).count();
@@ -3641,7 +3702,9 @@ impl Viewer {
         let latest = self.replay_sidebar_used.as_ref();
         let now_ms = history::now_ms();
         let now_inst = Instant::now();
-        if self.outline_cache.is_none() {
+        let language = olo_kit::words::current().code;
+        if self.outline_cache.is_none() || self.outline_language != language {
+            self.outline_language = language;
             self.outline_cache = Some(self.build_multi_outline(latest, now_ms, now_inst));
         }
         let (entries, targets) = {
@@ -4049,7 +4112,7 @@ impl Viewer {
                         "Archived" => (DotKind::Archived, "archived", Some(SharedString::from("Archived"))),
                         _ => (DotKind::Stopped, "stopped", r.last_used.map(|t| SharedString::from(olo_kit::ago::ago_ms(t, olo_kit::ago::short)))),
                     };
-                    let shown = r.shown().to_owned();
+                    let shown = r.list_label(dot == DotKind::Stopped);
                     items.push((ScreenId::local(&r.name), SharedString::from(shown.clone()), val, dot, SharedString::from(format!("{shown} · This Computer · {state_word}"))));
                 }
             }
@@ -4182,7 +4245,7 @@ fn format_counts(running: usize, stopped: usize, archived: usize) -> String {
     if archived > 0 {
         parts.push(format!("{archived} archived"));
     }
-    if parts.is_empty() { "No screens".into() } else { parts.join(", ") }
+    if parts.is_empty() { olo_kit::words::tr("No screens").into() } else { parts.join(", ") }
 }
 
 impl View for Viewer {
@@ -4382,7 +4445,7 @@ mod tests {
             a11y: None,
         };
         let launch = screen.launch_identity();
-        let row = Row { name, last_used: None, unreadable: false, local_history: None, title: None, archived: false };
+        let row = Row { restart_limit_reached: false, name, last_used: None, unreadable: false, local_history: None, title: None, archived: false };
         viewer.told(Box::new(Msg::Refreshed(100 + u64::from(token), vec![screen], vec![row])), cx);
         let Some(BoundSource::Local { source, launch: Some(bound) }) = &viewer.source else { panic!("refresh did not bind the local screen") };
         assert_eq!(*bound, launch);
@@ -4542,6 +4605,35 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_screen_loses_its_restart_warning_when_the_launch_log_changes() {
+        let own = crate::test_dir::with_limit("screen-restart-", 107 - "/olo-menus-4294967295.sock".len());
+        if !in_own_program("viewer::tests::a_stopped_screen_loses_its_restart_warning_when_the_launch_log_changes", own.path()) {
+            return;
+        }
+        let saved = history::root().join("qa");
+        let logs = screens::dir().join("logs");
+        std::fs::create_dir_all(&saved).unwrap();
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(saved.join("screen.json"), b"{}").unwrap();
+        let log = logs.join("qa.log");
+        std::fs::write(&log, b"private details\nolo-session: the window server reached its restart limit\n").unwrap();
+        let (window, ended) = watching_viewer();
+        let why = olo_kit::words::tr("Stopped after ending too often");
+        let warning = format!("qa · {why}");
+        let nodes = olo_kit::lint::nodes(&window);
+        assert!(nodes.iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some(warning.as_str())));
+        assert!(nodes.iter().any(|n| n.role == "Label" && n.name.as_deref() == Some(why)));
+        std::fs::write(&log, b"\nolo-session: screen ended\n").unwrap();
+        window.update(|v, _| v.refresh_all());
+        olo_kit::lint::until_drawn(&window, "the stopped screen without its old warning", |_, cx| {
+            let nodes = olo_kit::agent::tree(cx).nodes;
+            nodes.iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some("qa")) && nodes.iter().any(|n| n.role == "Label" && n.name.as_deref() == Some(olo_kit::words::tr("Stopped")))
+        });
+        window.close();
+        ended.recv_timeout(olo_kit::lint::DRAWN_GUARD).expect("the viewer did not close");
+    }
+
+    #[test]
     fn restoring_a_stopped_screen_named_logs_updates_the_open_viewer() {
         let own = crate::test_dir::with_limit("screen-restore-", 107 - "/olo-menus-4294967295.sock".len());
         if !in_own_program("viewer::tests::restoring_a_stopped_screen_named_logs_updates_the_open_viewer", own.path()) {
@@ -4581,7 +4673,15 @@ mod tests {
         let (tell, got) = mpsc::channel();
         window.update(move |v, cx| {
             v.show_archived = false;
-            let rows = ["qa", "other", "notes"].map(|name| Row { name: name.into(), title: None, archived: name != "notes", last_used: None, unreadable: false, local_history: None });
+            let rows = ["qa", "other", "notes"].map(|name| Row {
+                restart_limit_reached: false,
+                name: name.into(),
+                title: None,
+                archived: name != "notes",
+                last_used: None,
+                unreadable: false,
+                local_history: None,
+            });
             let seq = begin_list(v);
             v.told(Box::new(Msg::Refreshed(seq, vec![], rows.into())), cx);
             let report = |v: &Viewer, cx: &WindowCx| {
@@ -4597,11 +4697,19 @@ mod tests {
             v.show(Some("studio:qa".into()), cx);
             let remote = report(v, cx);
             v.show(Some("notes".into()), cx);
-            tell.send([local, remote, report(v, cx)]).unwrap();
+            // A forwarded Rex launch carries the original host key. An
+            // ordinary watch command may still use a label such as studio.
+            let launch = |key: &str| olo_kit::instance::Launch::new(vec!["watch".into(), format!("{key}:qa"), "--rex-key".into()], None);
+            v.told(Box::new(launch("h1")), cx);
+            let keyed = report(v, cx);
+            v.show(Some("notes".into()), cx);
+            v.told(Box::new(launch("studio")), cx);
+            tell.send([local, remote, keyed, report(v, cx)]).unwrap();
         });
         let notes = ScreenId::local("notes");
         let seen = got.recv_timeout(olo_kit::lint::DRAWN_GUARD).unwrap();
-        for (id, (chosen, visible, hidden)) in [ScreenId::local("qa"), ScreenId::host("h1", "studio", "qa"), notes.clone()].into_iter().zip(seen) {
+        let qa = ScreenId::host("h1", "studio", "qa");
+        for (id, (chosen, visible, hidden)) in [ScreenId::local("qa"), qa.clone(), qa, notes.clone()].into_iter().zip(seen) {
             assert!(hidden, "watch changed the saved filter");
             assert_eq!(chosen, [id.clone()]);
             let mut expected = vec![notes.clone()];
@@ -4732,6 +4840,77 @@ mod tests {
         let after = order();
         window.close();
         assert_eq!(after, ["B", "A"]);
+    }
+
+    #[test]
+    fn the_new_screen_menu_uses_the_chosen_host_and_keeps_its_name() {
+        use olo_kit::menu::MenuItem;
+
+        let own = crate::test_dir::with_limit("screen-menu-", 107 - "/olo-menus-4294967295.sock".len());
+        if !in_own_program(std::thread::current().name().unwrap(), own.path()) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        olo_kit::words::set("de");
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 1000.0, 680.0), |cx| Viewer::new(None, cx));
+        window.update(|v, cx| hosts_are(v, cx, vec![sample_host("h1", "Open", RexHostConn::Connected, true)]));
+        let menu = |key: &'static str| {
+            olo_kit::lint::drawn(&window, move |cx| {
+                cx.update_main_view(move |v: &mut Viewer, cx| {
+                    v.select(Some(Selection::Host(key.into())), cx);
+                    v.menus(cx).remove(0)
+                })
+                .unwrap()
+            })
+        };
+        let local = menu(LOCAL_HOST_KEY);
+        let remote = menu("h1");
+        window.close();
+        for (screen, command, label) in [(&local, "new-local", "Neuer Bildschirm auf diesem Computer …"), (&remote, "new-host:h1", "Neuer Bildschirm auf Open …")] {
+            let new = screen.find_action(command).unwrap();
+            assert_eq!(new.label.as_ref(), label);
+            assert_eq!(new.keyed_as, Some("new"));
+            assert!(new.enabled);
+        }
+        let destinations = remote.items.iter().find_map(|entry| match entry {
+            MenuItem::Submenu(m) if m.find_action("new-host:h1").is_some() => Some(m),
+            _ => None,
+        });
+        let destinations = destinations.expect("the destination submenu");
+        assert_eq!(destinations.title.as_ref(), "Neuer Bildschirm auf");
+        assert_eq!(destinations.find_action("new-host:h1").unwrap().label.as_ref(), "Open");
+        assert_eq!(destinations.find_action("new-local").unwrap().label.as_ref(), "Dieser Computer");
+    }
+
+    #[test]
+    fn screen_headings_follow_the_language_and_stop_counts_only_the_selection() {
+        let own = crate::test_dir::with_limit("screen-labels-", 107 - "/olo-menus-4294967295.sock".len());
+        if !in_own_program(std::thread::current().name().unwrap(), own.path()) {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Agent Screens", 1000.0, 680.0), |cx| Viewer::new(None, cx));
+        window.update(|v, cx| hosts_are(v, cx, vec![sample_host("h1", "Open", RexHostConn::Connected, true)]));
+        let headings = || olo_kit::lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes.into_iter().filter(|n| n.role == "Heading").filter_map(|n| n.name).collect::<Vec<_>>());
+        assert_eq!(headings(), ["This Computer", "Open (no screens)"]);
+        olo_kit::words::set("de");
+        window.update(|v, cx| v.select(Some(Selection::Host("h1".into())), cx));
+        assert_eq!(headings(), ["Dieser Computer", "Open (keine Bildschirme)"]);
+        let menu = olo_kit::lint::drawn(&window, |cx| {
+            cx.update_main_view(|v: &mut Viewer, cx| {
+                two_screens(v, cx, &[]);
+                choose(v, cx, &["a", "b"]);
+                v.menus(cx).remove(0)
+            })
+            .unwrap()
+        });
+        window.close();
+        let stop = menu.find_action("stop").unwrap();
+        assert_eq!(stop.label.as_ref(), "2 Bildschirme stoppen …");
+        assert!(stop.enabled);
+        let start = menu.find_action("start-stopped").unwrap();
+        assert_eq!(start.label.as_ref(), "Bildschirm starten");
+        assert!(!start.enabled);
     }
 
     #[test]
@@ -4885,7 +5064,8 @@ mod tests {
             bus: None,
             a11y: None,
         };
-        let rows = ["a", "b"].map(|name| Row { name: name.into(), last_used: None, local_history: None, unreadable: unreadable.contains(&name), title: None, archived: false });
+        let rows =
+            ["a", "b"].map(|name| Row { restart_limit_reached: false, name: name.into(), last_used: None, local_history: None, unreadable: unreadable.contains(&name), title: None, archived: false });
         viewer.told(Box::new(Msg::Refreshed(seq, ["a", "b"].map(running).into(), rows.into())), cx);
     }
 
@@ -5469,7 +5649,7 @@ mod tests {
             started_by: None,
         });
         let hosts = vec![host];
-        let rows = vec![Row { name: "qa".into(), title: None, archived: false, last_used: Some(148), unreadable: false, local_history: None }];
+        let rows = vec![Row { restart_limit_reached: false, name: "qa".into(), title: None, archived: false, last_used: Some(148), unreadable: false, local_history: None }];
         let remote = ScreenId::host("h1", "dev-box", "qa");
         let mut display = None;
         let remote_used = note_replay_activity(&rows, &hosts, &mut display, &remote, 150);
@@ -5704,7 +5884,7 @@ mod tests {
 
     #[test]
     fn action_log_local_archive_ignores_an_existing_replay_override() {
-        let mut rows = vec![Row { name: "qa".into(), title: None, archived: false, last_used: Some(148), unreadable: false, local_history: None }];
+        let mut rows = vec![Row { restart_limit_reached: false, name: "qa".into(), title: None, archived: false, last_used: Some(148), unreadable: false, local_history: None }];
         let replay = (ScreenId::local("qa"), 151);
         assert_eq!(local_sidebar_last_used(&rows[0], Some(&replay), local_screen_is_archived("qa", &[], &rows)), Some(151));
         rows[0].archived = true;
@@ -6259,8 +6439,8 @@ mod tests {
             a11y: None,
         }];
         let rows = vec![
-            Row { name: "qa".into(), title: None, archived: true, last_used: None, unreadable: false, local_history: None },
-            Row { name: "old".into(), title: None, archived: true, last_used: None, unreadable: false, local_history: None },
+            Row { restart_limit_reached: false, name: "qa".into(), title: None, archived: true, last_used: None, unreadable: false, local_history: None },
+            Row { restart_limit_reached: false, name: "old".into(), title: None, archived: true, last_used: None, unreadable: false, local_history: None },
         ];
         assert!(!local_screen_is_archived("qa", &running, &rows), "running local screen must never enable Unarchive");
         assert!(local_screen_is_archived("old", &running, &rows), "stopped archived local screen remains archived");

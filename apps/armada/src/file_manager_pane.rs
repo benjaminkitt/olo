@@ -20,15 +20,19 @@ use olo_folder_view::{FolderAsk, SavedFolder, ViewMode, folder::FolderMsg};
 /// view's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PathsOf {
-    Agent,
+    Agent(u64),
     Job,
+}
+
+fn needs_folder(path: &str) -> bool {
+    !(path.starts_with('/') || path == "~" || path.starts_with("~/"))
 }
 
 /// `path`, as a terminal's text names it, as the host's file managers ask it: a full path
 /// or one from home as it is, any other read against `folder` (the terminal's: none where
 /// it has none, and the path can't be read).
 fn path_from(path: &str, folder: Option<&str>) -> Option<String> {
-    if path.starts_with('/') || path == "~" || path.starts_with("~/") {
+    if !needs_folder(path) {
         return Some(path.to_owned());
     }
     let folder = folder.filter(|f| !f.is_empty())?.trim_end_matches('/');
@@ -79,6 +83,24 @@ impl ArmadaApp {
         id
     }
 
+    /// Only a person's shell reports a new folder after cd. The folders
+    /// stream checks the URI's authority against its own host before Stat.
+    pub(crate) fn look_terminal_path(&mut self, mut ask: PathAsk, cx: &mut Cx<Self>) {
+        let folder = self.current_agent().and_then(|agent| {
+            if agent.role.as_deref() == Some(TERMINAL_ROLE) && needs_folder(&ask.path) {
+                let uri = self.terminal.update(cx, |term, _| term.shell_directory()).ok()?;
+                if !uri.is_empty() {
+                    let (host, dir) = olo_rex_term::links::parse_file_url(&uri)?;
+                    ask.host = Some(host.to_owned());
+                    return Some(dir);
+                }
+            }
+            Some(agent.cwd)
+        });
+        let revision = self.terminal.read(cx).path_revision();
+        self.look_path(PathsOf::Agent(revision), ask, folder, cx);
+    }
+
     /// A path terminal `of`'s text names (`ask`), read against its folder (`folder`: its
     /// agent's or job's), asked of the host connected to on a worker: the answer to the
     /// terminal ([`Msg::PathLooked`]).
@@ -102,11 +124,13 @@ impl ArmadaApp {
     /// written `written`, told to the terminal. The host's stream is let go a while after,
     /// where no file manager of its holds it.
     pub(crate) fn path_looked(&mut self, of: PathsOf, written: String, look: PathLook, host: Option<String>, cx: &mut Cx<Self>) {
+        let stale = host.as_ref().is_some_and(|h| self.connected_host_id.as_ref() != Some(h));
         if let Some(host) = host.filter(|h| !self.file_managers.iter().any(|f| f.host == *h)) {
             cx.after(FILES_LINGER, Msg::FileManagersGone(host));
         }
         let term = match of {
-            PathsOf::Agent => &self.terminal,
+            PathsOf::Agent(revision) if stale || revision != self.terminal.read(cx).path_revision() => return,
+            PathsOf::Agent(_) => &self.terminal,
             PathsOf::Job => &self.jobs_pane.output,
         };
         term.update(cx, move |t, cx| t.path_looked(&written, look, cx));

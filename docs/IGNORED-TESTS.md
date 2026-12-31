@@ -19,9 +19,10 @@ budget, and the loop").
 
 Ways in that keep the person's session out of it:
 
-- **Private keyring** (`tools/dev/private-keyring start`, a fresh one
-  per group: tests leave items behind): a bus of its own with its own
-  GNOME Keyring, never theirs.
+- **Private keyring.** Run `tools/dev/private-keyring start` for
+  each group, then `tools/dev/private-keyring stop` when it finishes.
+  Each group gets its own bus and GNOME Keyring. Startup refuses an
+  occupied directory. Stop only a group you started.
 - **PipeWire sandbox.** Build the test first with
   `jato dev test -p CRATE --no-run`. Start a private sound server with
   `tools/dev/pw-sandbox DIR start` and run the reported binary under

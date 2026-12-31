@@ -39,7 +39,7 @@ impl Handler {
         // (app_server has stopped taking the device's input: dropping some
         // would leave keys held, so the connection ends.)
         if full {
-            self.session.send(ironrdp_server::ServerEvent::Quit("app_server stopped taking the device's input".into()));
+            self.session.disconnect("app_server stopped taking the device's input");
         }
     }
 

@@ -54,9 +54,9 @@ def main():
     opt = lambda k, d=None: a[a.index(k) + 1] if k in a else d
     scale, only = opt("--scale", "1"), opt("--only")
     os.makedirs(out, exist_ok=True)
-    home = os.path.join(out, "home")
+    home = os.path.join(folders.work, "home")
     subprocess.run([os.path.join(ROOT, "tools/dev/fixture-home"), home], check=True, capture_output=True)
-    show = os.path.join(out, "show.sh")
+    show = os.path.join(folders.work, "show.sh")
     open(show, "w").write(SHOW)
     s = float(scale)
     t("start", NAME, f"{round(1600*s)}x{round(900*s)}", "--scale", scale, "--home", home, check=True)
@@ -118,6 +118,6 @@ def main():
 
 
 if __name__ == "__main__":
-    with runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_folders"](NAME):
+    with runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_folders"](NAME) as folders:
         ENV = dict(os.environ, TSESSION_PROFILE="release")
         main()

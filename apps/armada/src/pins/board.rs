@@ -124,17 +124,36 @@ impl PinsPane {
             let when = olo_kit::when::short(resolved.at.div_euclid(1000), olo_kit::when::now(), olo_kit::when::twenty_four_hour());
             let said = format!("{} · {when}", clean(&resolved.by, olo_armada_proto::presence::HANDLE_MOST));
             let w = measure(&said, &font);
-            return (StringView::new(said).small(true).dim(true).height(m::LABEL_ROW).into_element(), w);
+            return (StringView::new(said).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW).into_element(), w);
         }
         if let Some((said, new)) = self.comments_said(pin) {
             let semibold = style::ui_font(FontWeight::SEMIBOLD);
             let w = measure(&said, if new { &semibold } else { &font });
             // (News in the primary ink and semibold; else quiet, in the secondary.)
             let words = if new {
-                let p = theme::palette();
-                div().h(px(m::LABEL_ROW)).flex().items_center().text_size(px(style::SMALL_SIZE)).font_weight(FontWeight::SEMIBOLD).text_color(style::c(p.panel_text)).whitespace_nowrap().child(said).into_element()
+                let words: SharedString = said.into();
+                let key = style::key(("new pin comments", &words));
+                canvas(move |g, b| {
+                    let baseline = style::baseline_at(g, b.center().y, style::PLAIN_SIZE);
+                    let r = style::label_on_baseline_fit(
+                        g,
+                        b.left(),
+                        baseline,
+                        style::Align::Left,
+                        words.clone(),
+                        style::SMALL_SIZE,
+                        semibold.clone(),
+                        style::c(theme::palette().panel_text),
+                        b.size.width,
+                    );
+                    g.agent(olo_kit::agent::Node::label(words.clone(), r));
+                })
+                .paint_key(key)
+                .w(px(w))
+                .h(px(m::LABEL_ROW))
+                .into_element()
             } else {
-                StringView::new(said).small(true).dim(true).height(m::LABEL_ROW).into_element()
+                StringView::new(said).small(true).beside(style::PLAIN_SIZE).dim(true).height(m::LABEL_ROW).into_element()
             };
             return (words, w);
         }

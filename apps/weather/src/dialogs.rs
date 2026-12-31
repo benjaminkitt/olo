@@ -21,6 +21,10 @@ use crate::{
     provider::{self, Error},
 };
 
+fn dialog_title(command: &'static str) -> SharedString {
+    SharedString::new(olo_kit::words::tr(command).trim_end_matches('…').trim_end())
+}
+
 /// The labels' column in both.
 const DIVIDER: f32 = 84.0;
 
@@ -65,7 +69,7 @@ impl AddPlace {
     }
 
     pub fn open(to_main: ToMain) -> WindowHandle<AddPlace> {
-        olo_kit::open_window(WindowOptions::new("Add Place", 460.0, 300.0).dialog(), move |cx| {
+        olo_kit::open_window(WindowOptions::new(dialog_title("Add Place…"), 460.0, 300.0).dialog(), move |cx| {
             let find = text_field(cx, |f| f.name("Find").hint("A town, an address, or 47.61, -122.33"));
             cx.subscribe(&find, |v: &mut AddPlace, e: &TextFieldEvent, cx| match e {
                 TextFieldEvent::Changed => {
@@ -142,7 +146,7 @@ impl View for AddPlace {
             if !place.region.is_empty() {
                 about.push(place.region.clone());
             }
-            about.push(place.coordinates());
+            about.push(place.display_coordinates());
             let about: SharedString = about.join(" · ").into();
             let (n2, a2) = (name.clone(), about.clone());
             let row = canvas(move |g, b| {
@@ -248,7 +252,7 @@ pub enum KeyMsg {
 
 impl KeyDialog {
     pub fn open(provider: String, now: key::Source, manager: olo_protocol::PasswordManager, to_main: ToMain) -> WindowHandle<KeyDialog> {
-        olo_kit::open_window(WindowOptions::new("Data Provider", 500.0, 280.0).dialog(), move |cx| {
+        olo_kit::open_window(WindowOptions::new(dialog_title("Data Provider…"), 500.0, 280.0).dialog(), move |cx| {
             let key = text_field(cx, |f| f.name("API key").password(true).hint("Paste the key"));
             let reference = text_field(cx, |f| f.name("Reference").hint("op://vault/item/field"));
             for field in [&key, &reference] {
@@ -466,10 +470,11 @@ pub struct RenamePlace {
 }
 
 impl RenamePlace {
-    pub fn open(index: usize, place: &Place, to_main: ToMain) -> WindowHandle<RenamePlace> {
+    pub fn open(index: usize, place: &Place, demo: bool, to_main: ToMain) -> WindowHandle<RenamePlace> {
         let (label, hint) = (place.label.clone().unwrap_or_default(), place.name.clone());
-        let found = if place.region.is_empty() { place.name.clone() } else { format!("{}, {}", place.name, place.region) };
-        olo_kit::open_window(WindowOptions { fixed: true, ..WindowOptions::new("Rename Place", 420.0, 130.0).dialog() }, move |cx| {
+        let region = place.display_region(demo);
+        let found = if region.is_empty() { place.name.clone() } else { format!("{}, {region}", place.name) };
+        olo_kit::open_window(WindowOptions { fixed: true, ..WindowOptions::new(dialog_title("Rename Place…"), 420.0, 130.0).dialog() }, move |cx| {
             let name = text_field(cx, |f| f.name("Name").hint(hint).with_text(label));
             name.update(cx, |f, cx| f.select_all_text(cx));
             name.focus(cx);
@@ -519,4 +524,32 @@ impl View for RenamePlace {
                     .into_element(),
             )
     }
+}
+
+#[cfg(test)]
+pub(crate) fn check_german_dialogs() {
+    use olo_kit::lint::{drawn, until_drawn};
+
+    fn check_title<V: View>(dialog: WindowHandle<V>, expected: &str) -> Vec<olo_kit_base::commands::UiNode> {
+        let (title, nodes) = drawn(&dialog, |cx| (cx.window_title(), olo_kit::agent::tree(cx).nodes));
+        dialog.close();
+        assert_eq!(title.as_ref(), expected);
+        nodes
+    }
+
+    let owner = olo_kit::Looper::new("Weather");
+    let reply = ToMain::new(owner.handle(), |_, _| {});
+    let add = AddPlace::open(reply.clone());
+    // Supply both coordinates in one edit so the search stays local.
+    add.update(|v, cx| {
+        v.find.update(cx, |field, cx| field.replace_all("12.35, -67.89", cx));
+    });
+    until_drawn(&add, "the coordinate result", |v, _| !v.results.is_empty());
+    let rows = check_title(add, "Ort hinzufügen");
+    assert!(rows.iter().any(|n| n.role == "ListItem" && n.name.as_deref() == Some("12.350, -67.890") && n.value.as_deref() == Some("12,35° N, 67,89° W")), "{rows:#?}");
+
+    let rename = check_title(RenamePlace::open(0, &Place::demo(), true, reply.clone()), "Ort umbenennen");
+    assert!(rename.iter().any(|n| n.name.as_ref().is_some_and(|s| s.contains("Sample Field, Ein fiktiver Ort"))), "{rename:#?}");
+    let provider = check_title(KeyDialog::open("demo".into(), key::Source::None, olo_protocol::PasswordManager::Olo, reply), "Datenanbieter");
+    assert!(provider.iter().any(|n| n.name.as_ref().is_some_and(|s| s.contains("fiktiven Vorhersage"))), "{provider:#?}");
 }

@@ -563,6 +563,7 @@ const WARM_FOR: std::time::Duration = std::time::Duration::from_secs(120);
 /// commit they share, when it last changed, and when a frame last drew
 /// anything else.
 struct Warm {
+    software: bool,
     ids: std::collections::HashMap<String, Id>,
     commit: CommitCounter,
     bumped: std::time::Instant,
@@ -578,6 +579,7 @@ struct Warm {
 
 thread_local! {
     static WARM: std::cell::RefCell<Warm> = std::cell::RefCell::new(Warm {
+        software: false,
         ids: Default::default(),
         commit: CommitCounter::default(),
         bumped: std::time::Instant::now(),
@@ -586,6 +588,12 @@ thread_local! {
         shown: Default::default(),
         changed: None,
     });
+}
+
+/// A software renderer has no GPU command memory to keep warm.
+/// Keep the display checks on schedule for throttled frame callbacks.
+pub(crate) fn drawing_in_software() {
+    WARM.with_borrow_mut(|w| w.software = true);
 }
 
 /// Whether the frames' memory is kept warm now (`keep_warm`): for
@@ -623,8 +631,13 @@ fn keep_warm(output: &Output, fullscreen: bool) -> Option<smithay::backend::rend
         let mut w = w.borrow_mut();
         let now = std::time::Instant::now();
         if now - w.bumped >= WARM_EVERY && warm_now(crate::power::unattended(), now - w.drawn) {
-            w.commit.increment();
             w.bumped = now;
+            if !w.software {
+                w.commit.increment();
+            }
+        }
+        if w.software {
+            return None;
         }
         // (Over a full-screen window, every screen's next frame, whatever
         // its rate.)
@@ -655,6 +668,9 @@ fn captured_warm_pixel(output: &Output, fullscreen: bool) -> Option<CapturedWarm
         return None;
     }
     WARM.with_borrow_mut(|w| {
+        if w.software {
+            return None;
+        }
         let commit = w.shown.get(&name).copied().flatten().unwrap_or(w.commit);
         let id = w.ids.entry(name).or_insert_with(Id::new).clone();
         Some(CapturedWarmPixel { id, commit })
@@ -701,7 +717,7 @@ impl<R: Renderer> RenderElement<R> for CapturedWarmPixel {
 fn warm_uploads() -> bool {
     WARM.with(|w| {
         let mut w = w.borrow_mut();
-        let due = w.uploaded < w.bumped;
+        let due = !w.software && w.uploaded < w.bumped;
         if due {
             w.uploaded = w.bumped;
         }
@@ -790,6 +806,17 @@ pub fn rest_for() -> std::time::Duration {
             IDLE_SAFETY
         }
     })
+}
+
+/// A software display needs no uploads between frames. Keep checking
+/// the clients at the usual interval without gathering an idle scene.
+pub(crate) fn software_rest(output: &Output, waiting: impl FnOnce() -> bool) -> Option<std::time::Duration> {
+    if !WARM.with_borrow(|w| w.software) || waiting() {
+        return None;
+    }
+    // Advance the same clock as a full look, even on a quiet display.
+    let _ = keep_warm(output, false);
+    Some(rest_for())
 }
 
 /// A resting display's look when nothing at all is due (`rest_for`).

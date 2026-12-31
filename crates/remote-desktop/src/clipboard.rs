@@ -69,6 +69,8 @@ struct Shared {
     /// Which following of the session's clipboard this is: what an
     /// earlier one says late is ignored.
     following: u64,
+    /// Whether this watch has reported the desktop's initial selection.
+    initial_reported: bool,
 }
 
 /// What the clipboard thread is asked to do.
@@ -125,6 +127,8 @@ impl Puts {
 /// A format data response carries neither a request ID nor a format.
 struct Request {
     format: ClipboardFormatId,
+    /// The device also offered CF_TEXT for this Unicode copy.
+    fallback: bool,
     since: Since,
 }
 
@@ -256,6 +260,14 @@ fn copied(session: &Weak<Session>, shared: &Mutex<Shared>, following: u64, text:
     if s.following != following {
         return;
     }
+    if !s.initial_reported {
+        s.initial_reported = true;
+        // The desktop can report its empty clipboard after we requested
+        // the device's text. Only a later copy should cancel that request.
+        if text.is_none() && !s.offered {
+            return;
+        }
+    }
     // (The device's own text, coming back: not offered to it again, and
     // the ones put before it are past.)
     if let Some(at) = s.echoes.iter().position(|e| Some(e) == text.as_ref()) {
@@ -322,6 +334,7 @@ fn work(jobs: &std_mpsc::Receiver<Job>, session: &Weak<Session>, shared: &Arc<Mu
                 let (following, tell_device) = {
                     let mut s = shared.lock().unwrap();
                     s.following += 1;
+                    s.initial_reported = false;
                     s.here = None;
                     s.echoes.clear();
                     // (No longer shared while the device's clipboard
@@ -350,7 +363,7 @@ fn answer(session: &Weak<Session>, shared: &Mutex<Shared>, request: &Request) {
     let Some(session) = session.upgrade() else { return };
     let text = {
         let s = shared.lock().unwrap();
-        s.here.as_ref().filter(|_| s.offered && request.since.still_open(&session)).cloned()
+        s.here.as_ref().filter(|_| matches!(request.format, UNICODE | TEXT) && s.offered && request.since.still_open(&session)).cloned()
     };
     let response = match text.as_deref() {
         Some(text) if request.format == UNICODE => OwnedFormatDataResponse::new_unicode_string(text),
@@ -451,19 +464,23 @@ impl CliprdrBackend for Backend {
         let mut s = self.shared.lock().unwrap();
         s.offered = false;
         s.copied.send_replace(());
-        let Some(format) = [UNICODE, TEXT].into_iter().find(|id| formats.iter().any(|f| f.id() == *id)) else { return };
+        let offers = |id| formats.iter().any(|f| f.id() == id);
+        let (format, fallback) = match (offers(UNICODE), offers(TEXT)) {
+            (true, text) => (UNICODE, text),
+            (false, true) => (TEXT, false),
+            (false, false) => return,
+        };
         let since = Since::now(&self.session, &s);
         drop(s);
-        self.request(Request { format, since });
+        self.request(Request { format, fallback, since });
     }
 
     fn on_format_data_request(&mut self, request: FormatDataRequest) {
-        // (Answered on the clipboard thread; only text is ever offered.)
-        if matches!(request.format, UNICODE | TEXT)
-            && let Some(jobs) = &self.jobs
-        {
+        // Replies carry no request ID. Queue refusals behind earlier
+        // requests so the client gets every reply in the right order.
+        if let Some(jobs) = &self.jobs {
             let since = Since::now(&self.session, &self.shared.lock().unwrap());
-            if since.still_open(&self.session) && jobs.send(Job::Answer(Request { format: request.format, since })).is_ok() {
+            if jobs.send(Job::Answer(Request { format: request.format, fallback: false, since })).is_ok() {
                 return;
             }
         }
@@ -476,7 +493,15 @@ impl CliprdrBackend for Backend {
             self.request(newer);
             return;
         }
-        if response.is_error() || !request.since.still_open(&self.session) || response.data().len() > MOST {
+        if !request.since.still_open(&self.session) || response.data().len() > MOST {
+            return;
+        }
+        if response.is_error() {
+            // A device may fail to supply a format it advertised. Keep
+            // the original copy's lifetime for the one remaining format.
+            if request.fallback {
+                self.request(Request { format: TEXT, fallback: false, since: request.since });
+            }
             return;
         }
         let Place::Desktop(display) = request.since.place.borrow().clone() else { return };
@@ -564,9 +589,13 @@ mod tests {
             self.puts.next.lock().unwrap().put.take().and_then(|p| p.text())
         }
 
-        fn copy_here(&mut self, text: &str) -> Vec<ClipboardFormatId> {
+        fn desktop_selection(&self, text: Option<&str>) {
             let backend = self.server.downcast_backend::<Backend>().unwrap();
-            copied(&Arc::downgrade(&self.session), &backend.shared, 0, Some(text.into()));
+            copied(&Arc::downgrade(&self.session), &backend.shared, 0, text.map(str::to_owned));
+        }
+
+        fn copy_here(&mut self, text: &str) -> Vec<ClipboardFormatId> {
+            self.desktop_selection(Some(text));
             let Ok(ServerEvent::Clipboard(ClipboardMessage::SendInitiateCopy(formats))) = self.events.try_recv() else {
                 panic!("the desktop didn't offer the copied text");
             };
@@ -580,11 +609,31 @@ mod tests {
         async fn paste_there(&mut self, format: ClipboardFormatId, expected: OwnedFormatDataResponse) {
             let request = ClipboardPdu::FormatDataRequest(FormatDataRequest { format });
             self.server.process(&encode_vec(&request).unwrap()).unwrap();
+            self.expect_answer(expected).await;
+        }
+
+        async fn expect_answer(&mut self, expected: OwnedFormatDataResponse) {
             let event = tokio::time::timeout(std::time::Duration::from_secs(5), self.events.recv()).await.unwrap();
             let Some(ServerEvent::Clipboard(ClipboardMessage::SendFormatData(reply))) = event else { panic!("no reply") };
             let response: Vec<SvcMessage> = self.server.submit_format_data(reply).unwrap().into();
             assert_eq!(response[0].encode_unframed_pdu().unwrap(), encode_vec(&ClipboardPdu::FormatDataResponse(expected)).unwrap());
         }
+    }
+
+    #[tokio::test]
+    async fn discovering_an_empty_clipboard_does_not_cancel_the_devices_first_copy() {
+        let mut link = Link::open(true);
+        // The device offers text as the desktop opens. Its reply arrives
+        // after the new clipboard watch reports the initial empty selection.
+        link.copy_there(&[UNICODE], UNICODE);
+        link.desktop_selection(None);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_unicode_string("hello")).as_deref(), Some("hello"));
+
+        // A later selection without text, such as a picture copied on
+        // the desktop, still supersedes a pending reply.
+        link.copy_there(&[UNICODE], UNICODE);
+        link.desktop_selection(None);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_unicode_string("old")), None);
     }
 
     #[tokio::test]
@@ -650,6 +699,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_unicode_copy_tries_plain_text_only_for_the_same_offer() {
+        let mut link = Link::open(true);
+        link.copy_there(&[TEXT, UNICODE], UNICODE);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_error()), None);
+        link.expect_request(TEXT);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_string("hello")).as_deref(), Some("hello"));
+
+        link.copy_there(&[UNICODE], UNICODE);
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_error()), None);
+        assert!(link.events.try_recv().is_err(), "asked for a format the device did not offer");
+
+        link.copy_there(&[UNICODE, TEXT], UNICODE);
+        link.copy_here("newer");
+        assert_eq!(link.reply(OwnedFormatDataResponse::new_error()), None);
+        assert!(link.events.try_recv().is_err(), "retried a superseded copy");
+        link.paste_there(UNICODE, OwnedFormatDataResponse::new_unicode_string("newer")).await;
+    }
+
+    #[tokio::test]
+    async fn a_refusal_cannot_overtake_the_text_requested_first() {
+        let mut link = Link::open(true);
+        link.copy_here("winter");
+
+        // Let the client ask for the text and its locale before the
+        // clipboard thread runs. Olo has the text alone.
+        let (send, jobs) = std_mpsc::channel();
+        link.server.downcast_backend_mut::<Backend>().unwrap().jobs = Some(send);
+        for format in [UNICODE, ClipboardFormatId::CF_LOCALE] {
+            let request = ClipboardPdu::FormatDataRequest(FormatDataRequest { format });
+            link.server.process(&encode_vec(&request).unwrap()).unwrap();
+        }
+        let backend = link.server.downcast_backend_mut::<Backend>().unwrap();
+        backend.jobs = None;
+        work(&jobs, &Arc::downgrade(&link.session), &backend.shared);
+
+        link.expect_answer(OwnedFormatDataResponse::new_unicode_string("winter")).await;
+        link.expect_answer(OwnedFormatDataResponse::new_error()).await;
+    }
+
+    #[tokio::test]
     async fn a_device_requesting_only_plain_text_can_paste_ascii() {
         let mut link = Link::open(false);
         let formats = link.copy_here("a line");
@@ -667,12 +756,7 @@ mod tests {
         link.copy_here("desktop");
         link.session.follow(false, false);
         for format in [UNICODE, TEXT] {
-            let request = ClipboardPdu::FormatDataRequest(FormatDataRequest { format });
-            link.server.process(&encode_vec(&request).unwrap()).unwrap();
-            match link.events.try_recv() {
-                Ok(ServerEvent::Clipboard(ClipboardMessage::SendFormatData(r))) => assert!(r.is_error(), "the text here went to the device after the box was unticked"),
-                _ => panic!("the device's request went unanswered"),
-            }
+            link.paste_there(format, OwnedFormatDataResponse::new_error()).await;
             link.announce(&[format]);
             assert!(link.events.try_recv().is_err(), "the device's text was asked for after the box was unticked");
         }

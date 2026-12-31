@@ -747,6 +747,40 @@ test "$reply" = 'http://127.0.0.1:1/callback?state=sample&code=demo'
     }
 
     #[test]
+    #[ignore = "live: changes the working folder of its own private process"]
+    fn a_saved_relative_agent_folder_keeps_its_project_skill_rules() {
+        use crate::folder_brings::Held;
+        let Some(root) = isolated_pool("managed_integration_tests::a_saved_relative_agent_folder_keeps_its_project_skill_rules", &["private"]) else { return };
+        let (eng, dir) = two_projects();
+        let mut codex = another_projects_skill(&eng, &dir);
+        let project = root.join("project");
+        let daemon = project.join("service");
+        let account = root.join("account");
+        fs::create_dir_all(daemon.join("work")).unwrap();
+        symlink("work", daemon.join("link")).unwrap();
+        fs::create_dir_all(project.join(".git")).unwrap();
+        fs::create_dir_all(project.join(".codex")).unwrap();
+        fs::write(project.join(".codex/config.toml"), "[[skills.config]]\nname = 'keep-disabled'\nenabled = false\n").unwrap();
+        fs::create_dir(root.join(".codex")).unwrap();
+        fs::write(root.join(".codex/config.toml"), "[[skills.config]]\nname = 'outside'\nenabled = true\n").unwrap();
+        std::env::set_current_dir(&daemon).unwrap();
+        let mut launch = |path: &Path| {
+            codex.manifest.cwd = path.display().to_string();
+            let held = Held::open(path).unwrap();
+            let mut args = vec!["codex".into()];
+            eng.managed_skills(&codex, &held, [&account, &account], None, Path::new(""), &mut args).unwrap();
+            assert!(!args.iter().any(|s| s.contains("outside")), "included rules above the project");
+            args.iter().any(|s| s.contains("keep-disabled"))
+        };
+        assert!(launch(&daemon.join("work")));
+        assert!(launch(Path::new("work")), "dropped the project's skills.config");
+        assert!(launch(Path::new("link/")));
+        fs::create_dir(daemon.join(".git")).unwrap();
+        assert!(!launch(Path::new("work")), "read past a nearer project");
+        std::env::set_current_dir(&root).unwrap();
+    }
+
+    #[test]
     fn codex_skill_rules_stop_at_an_unreadable_project_boundary() {
         use crate::folder_brings::{Held, tests::as_failing};
         let (eng, dir) = two_projects();

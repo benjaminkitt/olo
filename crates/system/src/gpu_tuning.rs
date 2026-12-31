@@ -701,8 +701,20 @@ fn xe_caps(device: &Path) -> Option<XeCaps> {
     })
 }
 
-/// NVIDIA's library, loaded once (None without NVIDIA's driver).
-/// NVML, opened once and kept open for the life of the process. That is
+/// A private software desktop must never open or query the host GPU.
+pub(crate) fn check_nvml() -> Result<(), String> {
+    if std::env::var_os("OLO_HEADLESS_RENDERER").is_some_and(|v| v == "software") {
+        return Err("GPU telemetry is disabled on a software test desktop".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn start_nvml() -> Result<nvml_wrapper::Nvml, String> {
+    check_nvml()?;
+    nvml_wrapper::Nvml::init().map_err(|e| format!("NVIDIA's library didn't start ({e})"))
+}
+
+/// The tuning follower keeps NVML open for its lifetime. That is
 /// what keeps an NVIDIA GPU's tuning: with persistence off, when the last
 /// program holding the GPU closes it the driver shuts the GPU down
 /// whole, and a clock lock or power limit set on it goes with it
@@ -713,18 +725,14 @@ fn xe_caps(device: &Path) -> Option<XeCaps> {
 /// still sleeps (fine-grained runtime D3: held, a 615 driver's laptop
 /// GPU suspended 25 s after its last use, video memory off), so holding
 /// it costs nothing idle. Never shut down early.
-/// NVIDIA's library, started once it starts. A start that failed isn't
-/// kept: the driver may answer later (loaded, or back from an error),
-/// and Preferences, open for days, asked it once and never again.
+/// If opening the driver fails, a later request can try again.
 pub(crate) fn nvml() -> Result<&'static nvml_wrapper::Nvml, String> {
-    if std::env::var_os("OLO_HEADLESS_RENDERER").is_some_and(|v| v == "software") {
-        return Err("GPU telemetry is disabled on a software test desktop".into());
-    }
     static NVML: std::sync::OnceLock<nvml_wrapper::Nvml> = std::sync::OnceLock::new();
     if let Some(n) = NVML.get() {
+        check_nvml()?;
         return Ok(n);
     }
-    let n = nvml_wrapper::Nvml::init().map_err(|e| format!("NVIDIA's library didn't start ({e})"))?;
+    let n = start_nvml()?;
     Ok(NVML.get_or_init(|| n))
 }
 

@@ -49,6 +49,12 @@ struct Tiled(Cell<Option<Tile>>);
 #[derive(Default)]
 struct SizeOnRestore(Cell<Option<Size<i32, Logical>>>);
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DesktopSlot {
+    workspace: u32,
+    order: usize,
+}
+
 /// A floating frame made smaller to fit a display at a larger scale.
 /// Keep the original relative to that display, even across several steps.
 struct BeforeScale {
@@ -752,6 +758,16 @@ pub fn shift_remembered(window: &WindowElement, delta: Point<i32, Logical>) {
         return;
     }
     let shift = |r: Rectangle<i32, Logical>| Rectangle::new(r.loc + delta, r.size);
+    // When the display shrinks, it can push a dialog back into view
+    // before its parent is retiled. Shift the anchor by the same amount
+    // so a move by hand still differs from where we placed it.
+    if let Some(mut at) = window.meta().centred.get()
+        && at.over.is_some()
+    {
+        at.frame = shift(at.frame);
+        at.middle2 += 2 * delta.x;
+        window.meta().centred.set(Some(at));
+    }
     if let Some(p) = window.user_data().get::<PreZoom>() {
         let moved = p.0.borrow().map(shift);
         *p.0.borrow_mut() = moved;
@@ -2996,20 +3012,39 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
     }
 
-    /// Hide every window on this workspace; again, bring them back.
+    /// Show Desktop and its next press belong to one display's workspace.
     pub fn show_desktop(&mut self) {
-        let hidden: Vec<WindowElement> = std::mem::take(&mut self.desktop_shown);
-        let back: Vec<WindowElement> = hidden.into_iter().filter(|w| w.meta().minimized.get() && self.parked.0.borrow().contains(w)).collect();
-        if let Some((front, below)) = back.split_last() {
-            for w in below {
+        let Some(output) = self.active_output() else { return };
+        let here = self.showing(&output);
+        // A window previewed in Twitcher may have been parked again
+        // after the one that stood in front of it.
+        let mut back: Vec<_> = self
+            .parked
+            .0
+            .borrow()
+            .iter()
+            .filter_map(|w| {
+                let slot = w.meta().hidden_for_desktop.get()?;
+                (slot.workspace == here && w.meta().minimized.get() && self.shown_on(w).as_ref() == Some(&output) && crate::shell::live(w)).then(|| (slot.order, w.clone()))
+            })
+            .collect();
+        back.sort_unstable_by_key(|(order, _)| *order);
+        if let Some(((_, front), below)) = back.split_last() {
+            for (_, w) in below {
                 self.restore_without_focus(w);
             }
             self.restore(front);
             return;
         }
-        let visible: Vec<WindowElement> = self.space.elements().cloned().collect();
-        self.minimize_mapped(&visible);
-        self.desktop_shown = visible;
+        let visible: Vec<_> = self.space.elements().filter(|w| self.window_output(w).as_ref() == Some(&output)).cloned().collect();
+        let had_focus = self.park_minimized(&visible);
+        for (order, w) in visible.iter().enumerate() {
+            w.meta().hidden_for_desktop.set(Some(DesktopSlot { workspace: here, order }));
+        }
+        if had_focus {
+            self.last_display = Some(output.name());
+            self.focus_topmost_on(&output);
+        }
     }
 
     /// After displays came or went: windows left on none go to the main

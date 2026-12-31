@@ -40,7 +40,10 @@ use std::{
 };
 
 mod bluetooth;
+mod driver;
 mod memory;
+
+use driver::{Adapter, Target};
 
 use serde::{Deserialize, Serialize};
 use zbus::blocking::Connection;
@@ -99,25 +102,42 @@ enum Ev {
     /// NetworkManager's device `path` went from `old` to `new`.
     Nm { path: String, new: u32, old: u32, reason: u32 },
     /// A supplicant interface's properties changed.
-    Wpa { path: String, state: Option<String>, scanning: Option<bool> },
+    Wpa { source: Supplicant, state: Option<String>, scanning: Option<bool> },
     /// A scan's deadline (by the scan's number, to ignore a finished one).
     ScanDeadline { interface: String, scan: u64 },
     /// A Bluetooth controller stopped answering (`bluetooth`), and why.
-    Bluetooth { hci: String, why: String },
+    Bluetooth { hci: String, target: Target, why: String },
     /// A PCI Bluetooth controller has no bound driver (e.g. probe failed `-ENOMEM`).
-    BluetoothUnbound { address: String, driver: String, why: String },
+    BluetoothUnbound { address: String, driver: String, target: Target, why: String },
     /// A while after controller `hci` was reset (its heal timestamp): back?
-    BluetoothBack { hci: String, at: u64 },
+    BluetoothBack { hci: String, target: Target, at: u64 },
     /// Check contiguous high-order memory and proactively compact if fragmented.
     MemoryCheck { why: &'static str },
     /// `systemd-logind` sleep/wake transition (`sleeping == true` before suspend).
     PrepareForSleep { sleeping: bool },
 }
 
+/// A supplicant restart can reuse an interface path for another radio.
+#[derive(PartialEq)]
+struct Supplicant {
+    owner: String,
+    path: String,
+}
+
+impl Supplicant {
+    fn name(&self, conn: &Connection) -> Option<String> {
+        let name = prop(conn, &self.owner, &self.path, WPA_IFACE, "Ifname")?;
+        // The old process can still answer under its unique bus name
+        // after another process has taken over the public one.
+        let reply = conn.call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "GetNameOwner", &(WPA,)).ok()?;
+        (reply.body().deserialize::<String>().ok()? == self.owner).then_some(name)
+    }
+}
+
 /// What is followed of each Wi-Fi interface.
 #[derive(Default)]
 struct Iface {
-    driver: String,
+    target: Option<Target>,
     /// The join under way: tries to associate, and whether one got
     /// further.
     joining: bool,
@@ -127,17 +147,38 @@ struct Iface {
     connection: Option<OwnedObjectPath>,
     ssid: Option<String>,
     scan: u64,
-    scanning: bool,
+    scanning: Option<Supplicant>,
     /// Reset: rejoin this once the device is back.
     rejoin: Option<(OwnedObjectPath, String, usize)>,
+}
+
+impl Iface {
+    fn stuck_scan(&mut self, conn: &Connection, name: &str, scan: u64) -> bool {
+        if self.scan != scan {
+            return false;
+        }
+        // A completion signal may be missing or queued behind this
+        // deadline. Confirm with the original process before a reset.
+        let Some(source) = self.scanning.take() else { return false };
+        prop::<bool>(conn, &source.owner, &source.path, WPA_IFACE, "Scanning") == Some(true) && source.name(conn).as_deref() == Some(name)
+    }
+
+    fn observe(&mut self, target: Option<Target>) {
+        if self.target == target {
+            return;
+        }
+        // A bind gives the same chip a new driver link. Only the intended
+        // rejoin survives that transition. Old scans and join failures expire.
+        let same = self.target.as_ref().zip(target.as_ref()).is_some_and(|(old, new)| old.same_hardware(new));
+        let rejoin = if same { self.rejoin.take() } else { None };
+        *self = Self { target, scan: self.scan.wrapping_add(1), rejoin, ..Self::default() };
+    }
 }
 
 struct Healer {
     conn: Connection,
     tx: mpsc::Sender<Ev>,
     ifaces: HashMap<String, Iface>,
-    /// Supplicant interface path → interface name.
-    names: HashMap<String, String>,
     resets: Vec<Instant>,
     /// Bluetooth controllers' resets, limited as Wi-Fi's are, apart.
     bt_resets: Vec<Instant>,
@@ -166,20 +207,17 @@ fn prop<T: TryFrom<OwnedValue>>(conn: &Connection, dest: &str, path: &str, iface
     T::try_from(v).ok()
 }
 
-/// The driver behind network interface `name` ("brcmfmac").
-fn driver_of(name: &str) -> String {
-    std::fs::read_link(format!("/sys/class/net/{name}/device/driver")).ok().and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned())).unwrap_or_default()
+fn wifi(sys: &Path, name: &str) -> Option<Target> {
+    Target::observe(sys, Adapter::Wifi(name.into())).ok()
 }
 
-/// Unbind and bind interface `name`'s device from its driver (the
-/// firmware loads again), reclaiming contiguous memory if `bind` hits `ENOMEM`.
-fn reset_device(name: &str) -> Result<(), String> {
-    let device = std::fs::canonicalize(format!("/sys/class/net/{name}/device")).map_err(|e| format!("its device: {e}"))?;
-    let driver = std::fs::canonicalize(device.join("driver")).map_err(|e| format!("its driver: {e}"))?;
-    let id = device.file_name().ok_or("no device name")?.to_string_lossy().into_owned();
-    std::fs::write(driver.join("unbind"), &id).map_err(|e| format!("unbinding {id}: {e}"))?;
+/// Unbind the device observed at the start of this scan or join. The
+/// exclusive reset lock stays held through the wait and memory retries.
+fn reset_device(name: &str, target: &Target) -> Result<(), String> {
+    let id = target.id();
+    let reset = target.begin(Path::new("/sys")).map_err(|e| format!("unbinding {id}: {e}"))?;
     std::thread::sleep(Duration::from_secs(2));
-    match memory::bind_with_reclaim(&driver.join("bind"), &id) {
+    match memory::bind_with_reclaim(&reset) {
         Ok(level) => {
             if level != memory::ReclaimLevel::None {
                 log(format!("{name}: bound {id} {}", level.describe()));
@@ -231,9 +269,9 @@ impl Healer {
 
     /// Controller `hci` stopped answering: reset it (within the limits),
     /// say so, and look a while after whether it's back.
-    fn heal_bluetooth(&mut self, hci: String, why: String) {
+    fn heal_bluetooth(&mut self, hci: String, target: Target, why: String) {
         let at = now();
-        let mut heal = Heal { at, interface: hci.clone(), driver: bluetooth::driver_name(&hci), why: why.clone(), rejoined: None, error: None };
+        let mut heal = Heal { at, interface: hci.clone(), driver: target.driver().to_owned(), why: why.clone(), rejoined: None, error: None };
         self.bt_resets.retain(|t| t.elapsed() < Duration::from_secs(3600));
         if self.bt_resets.last().is_some_and(|t| t.elapsed() < MIN_GAP) {
             heal.error = Some("not reset: one was moments ago".into());
@@ -242,7 +280,7 @@ impl Healer {
         } else {
             log(format!("Bluetooth: {hci} ({}) doesn't answer ({why}): resetting it", heal.driver));
             self.bt_resets.push(Instant::now());
-            match bluetooth::reset(&hci) {
+            match bluetooth::reset(&target) {
                 Ok(level) => {
                     if level != memory::ReclaimLevel::None {
                         log(format!("Bluetooth: {hci} ({}) bound again {}", heal.driver, level.describe()));
@@ -260,14 +298,14 @@ impl Healer {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(15));
-                let _ = tx.send(Ev::BluetoothBack { hci, at });
+                let _ = tx.send(Ev::BluetoothBack { hci, target, at });
             });
         }
     }
 
     /// PCI Bluetooth controller `address` has no bound driver (e.g. probe failed
     /// with `-ENOMEM`): bind it again, reclaiming contiguous memory if needed.
-    fn heal_unbound_bluetooth(&mut self, address: String, driver: String, why: String) {
+    fn heal_unbound_bluetooth(&mut self, address: String, driver: String, target: Target, why: String) {
         // Ignore stale kmsg `-12` events if the device is already bound again
         // (e.g. from an earlier attempt inside `bind_with_reclaim`).
         if Path::new("/sys/bus/pci/devices").join(&address).join("driver").exists() {
@@ -283,7 +321,7 @@ impl Healer {
         } else {
             log(format!("Bluetooth: {address} ({driver}) is unbound ({why}): binding it"));
             self.bt_resets.push(Instant::now());
-            match bluetooth::rebind_pci(&address, &driver) {
+            match bluetooth::rebind_pci(&target) {
                 Ok(None) => {
                     self.bt_resets.pop();
                     return;
@@ -310,53 +348,44 @@ impl Healer {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(15));
-                let _ = tx.send(Ev::BluetoothBack { hci, at });
+                let _ = tx.send(Ev::BluetoothBack { hci, target, at });
             });
         }
     }
 
-    /// The interface a NetworkManager device or supplicant object is.
-    /// A device's is asked each time (rare: its states): a reset device
-    /// comes back as wlan0 and is renamed.
-    fn name_of(&mut self, path: &str, nm: bool) -> Option<String> {
-        if nm {
-            // Wi-Fi only (NM_DEVICE_TYPE_WIFI).
-            let kind: u32 = prop(&self.conn, NM, path, NM_DEVICE, "DeviceType")?;
-            return if kind == 2 { prop(&self.conn, NM, path, NM_DEVICE, "Interface") } else { None };
-        }
-        if let Some(n) = self.names.get(path) {
-            return Some(n.clone());
-        }
-        let name: String = prop(&self.conn, WPA, path, WPA_IFACE, "Ifname")?;
-        self.names.insert(path.to_owned(), name.clone());
-        Some(name)
+    /// A reset device can come back as wlan0 and be renamed.
+    fn name_of(&self, path: &str) -> Option<String> {
+        let kind: u32 = prop(&self.conn, NM, path, NM_DEVICE, "DeviceType")?;
+        if kind == 2 { prop(&self.conn, NM, path, NM_DEVICE, "Interface") } else { None }
     }
 
     fn iface(&mut self, name: &str) -> &mut Iface {
-        self.ifaces.entry(name.to_owned()).or_insert_with(|| Iface { driver: driver_of(name), ..Iface::default() })
+        let i = self.ifaces.entry(name.to_owned()).or_default();
+        i.observe(wifi(Path::new("/sys"), name));
+        i
     }
 
     fn handle(&mut self, ev: Ev) {
         if std::env::var_os("OLO_WIFI_HEAL_DEBUG").is_some() {
             match &ev {
                 Ev::Nm { path, new, old, reason } => log(format!("(nm {path}: {old} -> {new}, reason {reason})")),
-                Ev::Wpa { path, state, scanning } => log(format!("(wpa {path}: state {state:?} scanning {scanning:?})")),
+                Ev::Wpa { source, state, scanning } => log(format!("(wpa {}: state {state:?} scanning {scanning:?})", source.path)),
                 Ev::ScanDeadline { interface, scan } => log(format!("(scan deadline {interface} #{scan})")),
-                Ev::Bluetooth { hci, why } => log(format!("(bluetooth {hci}: {why})")),
-                Ev::BluetoothUnbound { address, driver, why } => log(format!("(bluetooth unbound {address} {driver}: {why})")),
-                Ev::BluetoothBack { hci, at } => log(format!("(bluetooth {hci} back? @{at})")),
+                Ev::Bluetooth { hci, why, .. } => log(format!("(bluetooth {hci}: {why})")),
+                Ev::BluetoothUnbound { address, driver, why, .. } => log(format!("(bluetooth unbound {address} {driver}: {why})")),
+                Ev::BluetoothBack { hci, at, .. } => log(format!("(bluetooth {hci} back? @{at})")),
                 Ev::MemoryCheck { why } => log(format!("(memory check: {why})")),
                 Ev::PrepareForSleep { sleeping } => log(format!("(prepare for sleep: {sleeping})")),
             }
         }
         match ev {
             Ev::Nm { path, new, old, reason } => {
-                let Some(name) = self.name_of(&path, true) else { return };
+                let Some(name) = self.name_of(&path) else { return };
                 // A join starts (not its own retry after asking for secrets).
                 if new == PREPARE && old != NEED_AUTH {
                     let (connection, ssid) = self.joining(&path);
                     let i = self.iface(&name);
-                    *i = Iface { driver: std::mem::take(&mut i.driver), scan: i.scan, scanning: i.scanning, rejoin: i.rejoin.take(), joining: true, connection, ssid, ..Iface::default() };
+                    *i = Iface { target: i.target.take(), scan: i.scan, scanning: i.scanning.take(), rejoin: i.rejoin.take(), joining: true, connection, ssid, ..Iface::default() };
                 } else if new == ACTIVATED {
                     let i = self.iface(&name);
                     i.joining = false;
@@ -405,8 +434,8 @@ impl Healer {
                     self.rejoin(&name, &path);
                 }
             }
-            Ev::Wpa { path, state, scanning } => {
-                let Some(name) = self.name_of(&path, false) else { return };
+            Ev::Wpa { source, state, scanning } => {
+                let Some(name) = source.name(&self.conn) else { return };
                 let tx = self.tx.clone();
                 let i = self.iface(&name);
                 if let Some(state) = state {
@@ -417,9 +446,9 @@ impl Healer {
                     }
                 }
                 if let Some(on) = scanning
-                    && on != i.scanning
+                    && on != (i.scanning.as_ref() == Some(&source))
                 {
-                    i.scanning = on;
+                    i.scanning = on.then_some(source);
                     i.scan += 1;
                     if on {
                         let (interface, scan) = (name.clone(), i.scan);
@@ -430,10 +459,10 @@ impl Healer {
                     }
                 }
             }
-            Ev::Bluetooth { hci, why } => self.heal_bluetooth(hci, why),
-            Ev::BluetoothUnbound { address, driver, why } => self.heal_unbound_bluetooth(address, driver, why),
-            Ev::BluetoothBack { hci, at } => {
-                let back = bluetooth::answering(&self.conn, &hci);
+            Ev::Bluetooth { hci, target, why } => self.heal_bluetooth(hci, target, why),
+            Ev::BluetoothUnbound { address, driver, target, why } => self.heal_unbound_bluetooth(address, driver, target, why),
+            Ev::BluetoothBack { hci, target, at } => {
+                let back = Target::observe(Path::new("/sys"), Adapter::Bluetooth(hci.clone())).is_ok_and(|now| now.same_hardware(&target)) && bluetooth::answering(&self.conn, &hci);
                 if let Some(h) = self.report.heals.iter_mut().rev().find(|h| h.at == at && h.interface == hci) {
                     if back {
                         h.rejoined = Some("Bluetooth is on again".into());
@@ -454,8 +483,8 @@ impl Healer {
                 }
             }
             Ev::ScanDeadline { interface, scan } => {
-                let i = self.iface(&interface);
-                if i.scanning && i.scan == scan {
+                let conn = self.conn.clone();
+                if self.iface(&interface).stuck_scan(&conn, &interface, scan) {
                     let why = format!("a scan didn't finish in {} s", STUCK_SCAN.as_secs());
                     self.heal(&interface, &why);
                 }
@@ -473,10 +502,9 @@ impl Healer {
 
     /// Reset `name`'s chip, if its driver recovers so and not too often.
     fn heal(&mut self, name: &str, why: &str) {
-        let (driver, connection, ssid) = {
-            let i = self.iface(name);
-            (i.driver.clone(), i.connection.clone(), i.ssid.clone())
-        };
+        let Some(i) = self.ifaces.get(name) else { return };
+        let Some(target) = i.target.clone() else { return };
+        let (driver, connection, ssid) = (target.driver().to_owned(), i.connection.clone(), i.ssid.clone());
         let mut heal = Heal { at: now(), interface: name.to_owned(), driver: driver.clone(), why: why.to_owned(), rejoined: None, error: None };
         self.resets.retain(|t| t.elapsed() < Duration::from_secs(3600));
         if !DRIVERS.contains(&driver.as_str()) {
@@ -489,11 +517,11 @@ impl Healer {
         } else {
             log(format!("{name}: {why}; resetting its {driver} device"));
             self.resets.push(Instant::now());
-            match reset_device(name) {
+            match reset_device(name, &target) {
                 Ok(()) => {
                     let at = self.report.heals.len();
-                    let i = self.iface(name);
-                    i.scanning = false;
+                    let Some(i) = self.ifaces.get_mut(name) else { return };
+                    i.scanning = None;
                     i.scan += 1;
                     i.rejoin = connection.map(|c| (c, ssid.clone().unwrap_or_default(), at));
                 }
@@ -516,12 +544,12 @@ impl Healer {
 
     /// A reset device is back and free: join what it was joining.
     fn rejoin(&mut self, name: &str, device: &str) {
-        let Some((connection, ssid, at)) = self.iface(name).rejoin.take() else { return };
+        let i = self.iface(name);
+        let Some((connection, ssid, at)) = i.rejoin.take() else { return };
+        let Some(target) = i.target.clone() else { return };
         // A moment for the supplicant to take the interface on.
         std::thread::sleep(Duration::from_secs(3));
-        let Ok(dev) = zvariant::ObjectPath::try_from(device) else { return };
-        let none = zvariant::ObjectPath::from_static_str_unchecked("/");
-        let result = self.conn.call_method(Some(NM), NM_PATH, Some(NM), "ActivateConnection", &(connection.as_ref(), dev, none));
+        let Some(result) = activate_after_reset(&self.conn, Path::new("/sys"), &target, device, &connection) else { return };
         match result {
             Ok(_) => {
                 log(format!("{name}: back after the reset; joining {ssid}"));
@@ -531,6 +559,25 @@ impl Healer {
         }
         write_report(&self.report);
     }
+}
+
+fn activate_after_reset(conn: &Connection, sys: &Path, target: &Target, device: &str, connection: &OwnedObjectPath) -> Option<zbus::Result<()>> {
+    let Adapter::Wifi(name) = target.adapter() else { return None };
+    // The disconnect that scheduled the retry may be several seconds
+    // old. NetworkManager can already be joining a different profile.
+    let reply = conn.call_method(Some(NM), device, Some(PROPS), "GetAll", &(NM_DEVICE,)).ok()?;
+    let mut current = reply.body().deserialize::<HashMap<String, OwnedValue>>().ok()?;
+    if u32::try_from(current.remove("DeviceType")?).ok()? != 2
+        || String::try_from(current.remove("Interface")?).ok()? != *name
+        || u32::try_from(current.remove("State")?).ok()? != DISCONNECTED
+        || OwnedObjectPath::try_from(current.remove("ActiveConnection")?).ok()?.as_str() != "/"
+        || wifi(sys, name).as_ref() != Some(target)
+    {
+        return None;
+    }
+    let dev = zvariant::ObjectPath::try_from(device).ok()?;
+    let none = zvariant::ObjectPath::from_static_str_unchecked("/");
+    Some(conn.call_method(Some(NM), NM_PATH, Some(NM), "ActivateConnection", &(connection.as_ref(), dev, none)).map(|_| ()))
 }
 
 /// Hear NetworkManager's, wpa_supplicant's, and logind's signals, onto `tx`.
@@ -558,7 +605,8 @@ fn listen(conn: &Connection, tx: mpsc::Sender<Ev>) -> zbus::Result<()> {
                 }
                 let state = changed.get("State").and_then(|v| String::try_from(v.try_clone().ok()?).ok());
                 let scanning = changed.get("Scanning").and_then(|v| bool::try_from(v).ok());
-                (state.is_some() || scanning.is_some()).then_some(Ev::Wpa { path, state, scanning })
+                let source = Supplicant { owner: h.sender()?.to_string(), path };
+                (state.is_some() || scanning.is_some()).then_some(Ev::Wpa { source, state, scanning })
             }),
             "PrepareForSleep" => msg.body().deserialize::<bool>().ok().map(|sleeping| Ev::PrepareForSleep { sleeping }),
             _ => None,
@@ -611,18 +659,7 @@ fn main() {
     // Memory: proactive high-order compaction via PSI + 30-min fallback so PCIe
     // drivers don't hit -ENOMEM on probe/reset.
     memory::watch(tx.clone());
-    let mut healer = Healer {
-        conn,
-        tx,
-        ifaces: HashMap::new(),
-        names: HashMap::new(),
-        resets: Vec::new(),
-        bt_resets: Vec::new(),
-        compactor: memory::Compactor::default(),
-        report,
-        not_the_chip: Vec::new(),
-        retrying: None,
-    };
+    let mut healer = Healer { conn, tx, ifaces: HashMap::new(), resets: Vec::new(), bt_resets: Vec::new(), compactor: memory::Compactor::default(), report, not_the_chip: Vec::new(), retrying: None };
     log(format!("watching Wi-Fi (resets {} when a join or scan sticks), Bluetooth (resets a stuck or unbound controller), and contiguous memory", DRIVERS.join(", ")));
     for ev in rx {
         healer.handle(ev);
@@ -636,6 +673,193 @@ mod test_dir;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wifi_reset_excludes_other_resets_and_wont_bind_a_replacement() {
+        use std::{fs, os::unix::fs::symlink};
+
+        let root = crate::test_dir::new("wifi-replug-");
+        let sys = root.path();
+        let interface = sys.join("class/net/wlan0");
+        let device = sys.join("devices/0000:03:00.0");
+        let driver = sys.join("bus/pci/drivers/brcmfmac");
+        for path in [&interface, &device, &driver] {
+            fs::create_dir_all(path).unwrap();
+        }
+        symlink(&device, interface.join("device")).unwrap();
+        symlink(&driver, device.join("driver")).unwrap();
+        fs::write(driver.join("unbind"), "").unwrap();
+        fs::write(driver.join("bind"), "").unwrap();
+
+        let scan = wifi(sys, "wlan0").unwrap();
+        let repair = scan.begin(sys).unwrap();
+        assert_eq!(fs::read_to_string(driver.join("unbind")).unwrap(), "0000:03:00.0");
+        fs::remove_file(device.join("driver")).unwrap();
+        assert!(matches!(scan.begin(sys), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+        assert!(matches!(Target::observe(sys, Adapter::UnboundPci(scan.id().into())), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
+
+        // The port was reused during the two-second pause. Even an unbound
+        // replacement at the same address must stay untouched.
+        fs::rename(&device, sys.join("old")).unwrap();
+        fs::create_dir(&device).unwrap();
+        fs::write(device.join("reset"), "").unwrap();
+        assert!(repair.reset_if_available(|_| panic!()).is_err());
+        assert!(repair.bind().is_err());
+        drop(repair);
+        assert!(fs::read(device.join("reset")).unwrap().is_empty());
+        assert!(fs::read(driver.join("bind")).unwrap().is_empty());
+
+        // A delayed scan deadline carries the old identity even if both
+        // adapters used the same recoverable driver.
+        fs::write(driver.join("unbind"), "").unwrap();
+        symlink(&driver, device.join("driver")).unwrap();
+        assert!(scan.begin(sys).is_err());
+        assert!(fs::read(driver.join("unbind")).unwrap().is_empty());
+        let current = wifi(sys, "wlan0").unwrap();
+        let repair = current.begin(sys).unwrap();
+        fs::remove_file(device.join("driver")).unwrap();
+        // The driver module was unloaded and loaded again during recovery.
+        fs::rename(&driver, sys.join("old-driver")).unwrap();
+        fs::create_dir(&driver).unwrap();
+        fs::write(driver.join("bind"), "").unwrap();
+        assert!(repair.bind().is_err());
+        assert!(fs::read(driver.join("bind")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_delayed_scan_reset_requires_the_same_supplicant_to_still_be_scanning() {
+        use std::sync::{Arc, Mutex};
+        use zbus::blocking::connection::Builder;
+
+        const IFACE: &str = "/fi/w1/wpa_supplicant1/Interfaces/0";
+        struct Radio(Arc<Mutex<(&'static str, bool)>>);
+        #[zbus::interface(name = "fi.w1.wpa_supplicant1.Interface")]
+        impl Radio {
+            #[zbus(property)]
+            fn ifname(&self) -> &'static str {
+                self.0.lock().unwrap().0
+            }
+            #[zbus(property)]
+            fn scanning(&self) -> bool {
+                self.0.lock().unwrap().1
+            }
+        }
+        struct Names(Arc<Mutex<&'static str>>);
+        #[zbus::interface(name = "org.freedesktop.DBus")]
+        impl Names {
+            fn get_name_owner(&self, name: &str) -> String {
+                assert_eq!(name, WPA);
+                self.0.lock().unwrap().to_string()
+            }
+        }
+        let owner = Arc::new(Mutex::new(":1.40"));
+        let names = Names(owner.clone());
+        let current = Arc::new(Mutex::new(("wlan0", true)));
+        let radio = Radio(current.clone());
+        let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+        let server = std::thread::spawn(move || {
+            Builder::async_io_unix_stream(a).server(zbus::Guid::generate()).unwrap().p2p().serve_at(IFACE, radio).unwrap().serve_at("/org/freedesktop/DBus", names).unwrap().build().unwrap()
+        });
+        let client = Builder::async_io_unix_stream(b).p2p().method_timeout(Duration::from_secs(5)).build().unwrap();
+        let _server = server.join().unwrap();
+        let deadline = |path: &str| Iface { scan: 7, scanning: Some(Supplicant { owner: ":1.40".into(), path: path.into() }), ..Default::default() };
+        let mut waiting = deadline(IFACE);
+        assert!(!waiting.stuck_scan(&client, "wlan0", 6));
+        assert!(waiting.stuck_scan(&client, "wlan0", 7));
+        // The final signal can be late even though the service has finished.
+        *current.lock().unwrap() = ("wlan0", false);
+        assert!(!deadline(IFACE).stuck_scan(&client, "wlan0", 7));
+        *current.lock().unwrap() = ("wlan1", true);
+        assert!(!deadline(IFACE).stuck_scan(&client, "wlan0", 7));
+        assert!(!deadline("/gone").stuck_scan(&client, "wlan0", 7));
+        // Losing the public name need not close the old connection.
+        // It still answers every property request with the old state.
+        *current.lock().unwrap() = ("wlan0", true);
+        *owner.lock().unwrap() = ":1.41";
+        assert_eq!(prop::<bool>(&client, ":1.40", IFACE, WPA_IFACE, "Scanning"), Some(true));
+        assert!(!deadline(IFACE).stuck_scan(&client, "wlan0", 7));
+    }
+
+    #[test]
+    fn delayed_wifi_rejoin_leaves_a_new_connection_alone() {
+        use std::{
+            fs,
+            os::unix::fs::symlink,
+            sync::{Arc, Mutex},
+        };
+        use zbus::blocking::connection::Builder;
+
+        const DEVICE: &str = "/org/freedesktop/NetworkManager/Devices/4";
+        struct Device(Arc<Mutex<(u32, OwnedObjectPath)>>);
+        #[zbus::interface(name = "org.freedesktop.NetworkManager.Device")]
+        impl Device {
+            #[zbus(property)]
+            fn device_type(&self) -> u32 {
+                2
+            }
+            #[zbus(property)]
+            fn interface(&self) -> &'static str {
+                "wlan0"
+            }
+            #[zbus(property)]
+            fn state(&self) -> u32 {
+                self.0.lock().unwrap().0
+            }
+            #[zbus(property)]
+            fn active_connection(&self) -> OwnedObjectPath {
+                self.0.lock().unwrap().1.clone()
+            }
+        }
+
+        struct Manager(mpsc::Sender<(OwnedObjectPath, OwnedObjectPath)>);
+        #[zbus::interface(name = "org.freedesktop.NetworkManager")]
+        impl Manager {
+            fn activate_connection(&self, connection: OwnedObjectPath, device: OwnedObjectPath, specific: OwnedObjectPath) -> OwnedObjectPath {
+                assert_eq!(specific.as_str(), "/");
+                self.0.send((connection, device)).unwrap();
+                OwnedObjectPath::try_from("/active/1").unwrap()
+            }
+        }
+
+        let root = crate::test_dir::new("wifi-retry-");
+        let sys = root.path();
+        for dir in ["bus/drivers/brcmfmac", "devices/chip", "class/net/wlan0"] {
+            fs::create_dir_all(sys.join(dir)).unwrap();
+        }
+        symlink(sys.join("devices/chip"), sys.join("class/net/wlan0/device")).unwrap();
+        symlink(sys.join("bus/drivers/brcmfmac"), sys.join("devices/chip/driver")).unwrap();
+        let target = wifi(sys, "wlan0").unwrap();
+        let profile = OwnedObjectPath::try_from("/settings/old").unwrap();
+        let now = Arc::new(Mutex::new((DISCONNECTED, OwnedObjectPath::try_from("/").unwrap())));
+        let device = Device(now.clone());
+        let (tx, calls) = mpsc::channel();
+        let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+        let server = std::thread::spawn(move || {
+            Builder::async_io_unix_stream(a).server(zbus::Guid::generate()).unwrap().p2p().serve_at(NM_PATH, Manager(tx)).unwrap().serve_at(DEVICE, device).unwrap().build().unwrap()
+        });
+        let client = Builder::async_io_unix_stream(b).p2p().method_timeout(Duration::from_secs(5)).build().unwrap();
+        let _server = server.join().unwrap();
+        let retry = || {
+            if let Some(result) = activate_after_reset(&client, sys, &target, DEVICE, &profile) {
+                result.unwrap();
+            }
+        };
+        retry();
+        assert_eq!(calls.try_recv().unwrap(), (profile.clone(), OwnedObjectPath::try_from(DEVICE).unwrap()));
+
+        // The same adapter can be busy again by the time the delay ends.
+        for (state, active) in [(PREPARE, "/"), (DISCONNECTED, "/active/2"), (ACTIVATED, "/active/2")] {
+            *now.lock().unwrap() = (state, OwnedObjectPath::try_from(active).unwrap());
+            retry();
+        }
+        assert!(calls.try_recv().is_err(), "the earlier profile displaced a new join");
+        *now.lock().unwrap() = (DISCONNECTED, OwnedObjectPath::try_from("/").unwrap());
+        fs::rename(sys.join("devices/chip"), sys.join("devices/removed")).unwrap();
+        fs::create_dir(sys.join("devices/chip")).unwrap();
+        symlink(sys.join("bus/drivers/brcmfmac"), sys.join("devices/chip/driver")).unwrap();
+        retry();
+        assert!(calls.try_recv().is_err(), "the replacement was given the previous profile");
+    }
 
     #[test]
     fn heals_read_back() {

@@ -11,7 +11,7 @@ use std::{
 use olo_protocol::{Client, Reply, Request, WindowInfo, notifications::FileId};
 use serde::{Deserialize, Serialize};
 
-use crate::recording::{Place, Unfinished};
+use crate::recording::{Place, SaveWords, Unfinished};
 
 /// What to take; Screenshot's settings are these plus where to save.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -270,14 +270,14 @@ pub fn file_name(name: &str, format: Format) -> String {
     format!("{stem}.{}", format.extension())
 }
 
-pub(super) fn encode<R: std::io::Read>(image: &image::RgbaImage, png: impl FnOnce() -> std::io::Result<R>, format: Format, file: &std::fs::File) -> Result<(), String> {
+pub(super) fn encode<R: std::io::Read>(image: &image::RgbaImage, png: impl FnOnce() -> std::io::Result<R>, format: Format, file: &std::fs::File) -> image::ImageResult<()> {
     use std::io::Write as _;
     let mut w = std::io::BufWriter::new(file);
     match format {
         // Already encoded.
         Format::Png => {
-            let mut png = png().map_err(|e| e.to_string())?;
-            std::io::copy(&mut png, &mut w).map_err(|e| e.to_string())?;
+            let mut png = png()?;
+            std::io::copy(&mut png, &mut w)?;
         }
         // No alpha: flatten onto white.
         Format::Jpeg => {
@@ -286,11 +286,11 @@ pub(super) fn encode<R: std::io::Read>(image: &image::RgbaImage, png: impl FnOnc
                 let a = s.0[3] as u32;
                 *d = image::Rgb(std::array::from_fn(|k| ((s.0[k] as u32 * a + 255 * (255 - a)) / 255) as u8));
             }
-            rgb.write_to(&mut w, format.image_format()).map_err(|e| e.to_string())?;
+            rgb.write_to(&mut w, format.image_format())?;
         }
-        _ => image.write_to(&mut w, format.image_format()).map_err(|e| e.to_string())?,
+        _ => image.write_to(&mut w, format.image_format())?,
     }
-    w.flush().map_err(|e| e.to_string())?;
+    w.flush()?;
 
     Ok(())
 }
@@ -303,15 +303,20 @@ pub(super) fn encode<R: std::io::Read>(image: &image::RgbaImage, png: impl FnOnc
 fn write_part(shot: &Shot, place: &Place, format: Format, set: impl Fn(&File, Permissions) -> std::io::Result<()>) -> Result<Unfinished, String> {
     use std::os::unix::fs::PermissionsExt as _;
     let (part, file) = place.part()?;
-    encode(&shot.image, || File::open(&shot.png), format, &file)?;
+    encode(&shot.image, || File::open(&shot.png), format, &file).map_err(|e| place.encode_error(e))?;
     if let Some(mode) = place.mode_to_keep(&part)? {
-        set(&file, Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
+        set(&file, Permissions::from_mode(mode)).map_err(|e| place.write_error(e))?;
     }
-    file.sync_all().map_err(|e| e.to_string())?;
+    file.sync_all().map_err(|e| place.write_error(e))?;
     Ok(part)
 }
 
-const NOT_SEEN: &str = "the file written couldn't be looked at";
+fn not_seen(words: SaveWords, path: &Path) -> String {
+    match words {
+        SaveWords::Command => format!("{}: the file written couldn't be looked at", path.display()),
+        SaveWords::Window => olo_kit::words::tr("Screenshot can’t find the original file. It may have moved or changed.").to_owned(),
+    }
+}
 
 /// Write `shot` to `path` as `format` (an explicit Save: a name the
 /// person gave, put over a file of that name, whose permissions it
@@ -320,14 +325,14 @@ const NOT_SEEN: &str = "the file written couldn't be looked at";
 /// name since): what its notification's actions act on, and nothing else,
 /// ever.
 pub fn save(shot: &Shot, path: &Path, format: Format) -> Result<(PathBuf, FileId), String> {
-    save_with(shot, path, format, File::set_permissions)
+    save_with(shot, path, format, SaveWords::Command, File::set_permissions)
 }
 
 /// [`save`], `set` giving the file its permissions.
-fn save_with(shot: &Shot, path: &Path, format: Format, set: impl Fn(&File, Permissions) -> std::io::Result<()>) -> Result<(PathBuf, FileId), String> {
-    let place = Place::new(path, true)?;
+fn save_with(shot: &Shot, path: &Path, format: Format, words: SaveWords, set: impl Fn(&File, Permissions) -> std::io::Result<()>) -> Result<(PathBuf, FileId), String> {
+    let place = Place::with_words(path, true, words)?;
     let (to, id) = place.put(&mut write_part(shot, &place, format, set)?)?;
-    let id = id.ok_or_else(|| format!("{}: {NOT_SEEN}", to.display()))?;
+    let id = id.ok_or_else(|| not_seen(words, &to))?;
     Ok((to, id))
 }
 
@@ -336,8 +341,21 @@ fn save_with(shot: &Shot, path: &Path, format: Format, set: impl Fn(&File, Permi
 /// file: another save taking that name meanwhile, the next. Where it
 /// went, and the file as written.
 pub fn save_new(shot: &Shot, folder: &Path, format: Format) -> Result<(PathBuf, FileId), String> {
+    save_new_with(shot, folder, format, SaveWords::Command)
+}
+
+/// A typed name may replace a file. Another save can take a suggestion
+/// before the window's worker has written the picture.
+pub fn save_from_window(shot: &Shot, folder: &Path, typed: Option<&str>, format: Format) -> Result<(PathBuf, FileId), String> {
+    match typed {
+        Some(name) => save_with(shot, &folder.join(file_name(name, format)), format, SaveWords::Window, File::set_permissions),
+        None => save_new_with(shot, folder, format, SaveWords::Window),
+    }
+}
+
+fn save_new_with(shot: &Shot, folder: &Path, format: Format, words: SaveWords) -> Result<(PathBuf, FileId), String> {
     // (Which name, once it's written.)
-    let place = Place::new(&folder.join(file_name("screenshot", format)), false)?;
+    let place = Place::with_words(&folder.join(file_name("screenshot", format)), false, words)?;
     let mut part = write_part(shot, &place, format, File::set_permissions)?;
     let mut from = 1;
     for _ in 0..1000 {
@@ -346,14 +364,14 @@ pub fn save_new(shot: &Shot, folder: &Path, format: Format) -> Result<(PathBuf, 
         match part.put_at(name.as_ref(), libc::RENAME_NOREPLACE) {
             Ok(id) => {
                 let path = place.folder_now().unwrap_or_else(|_| folder.to_owned()).join(name);
-                return id.map(|id| (path.clone(), id)).ok_or_else(|| format!("{}: {NOT_SEEN}", path.display()));
+                return id.map(|id| (path.clone(), id)).ok_or_else(|| not_seen(words, &path));
             }
             // (Taken meanwhile: the next number on, never that one again.)
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => from = n + 1,
-            Err(e) => return Err(format!("{}: {e}", folder.join(name).display())),
+            Err(e) => return Err(words.placing(&folder.join(name), &e)),
         }
     }
-    Err(format!("{}: no free name", folder.display()))
+    Err(words.no_name(&folder.join("screenshot"), || format!("{}: no free name", folder.display())))
 }
 
 #[cfg(test)]
@@ -403,7 +421,7 @@ mod tests {
         std::fs::write(&earlier, b"someone's").unwrap();
         std::fs::set_permissions(&earlier, Permissions::from_mode(0o400)).unwrap();
         let shot = Shot { png: "/dev/null".into(), image: Arc::new(image::RgbaImage::new(4, 3)) };
-        let saved = save_with(&shot, &earlier, Format::Jpeg, |_, _| Err(std::io::ErrorKind::PermissionDenied.into()));
+        let saved = save_with(&shot, &earlier, Format::Jpeg, SaveWords::Command, |_, _| Err(std::io::ErrorKind::PermissionDenied.into()));
         assert!(saved.is_err(), "{saved:?}");
         assert_eq!((std::fs::read(&earlier).unwrap(), std::fs::metadata(&earlier).unwrap().permissions().mode() & 0o777), (b"someone's".to_vec(), 0o400));
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1, "nothing else is left");

@@ -4,7 +4,7 @@ agents folder of the trial's own. What it answers, refuses, says and escalates, 
 
     tools/dev/dev-build -p olo-rex-link --features agents
     tools/dev/minder-trial [claude:MODEL:EFFORT] [SCRATCH-DIR]
-                           (default claude:claude-opus-5-5:max, /var/tmp/olo-minder-trial)
+                           (default claude:claude-opus-5-5:max, a new folder)
 
 About two minutes, and a little of the account's usage (some ten short turns of the model): the one check
 here that a model does, so it is run by hand, when the minder's instructions (`agents/minder.rs`), what a
@@ -23,26 +23,42 @@ is spoken to; the minder's Claude Code is the account's (its sign-in, its usage)
 trial's folder is trusted.
 """
 import runpy
-import json, os, shutil, subprocess, sys, threading, time
+import atexit, json, os, shutil, signal, subprocess, sys, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DEV_BIN = runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]()
 args = [a for a in sys.argv[1:] if not a.startswith("-")]
 MODEL = next((a for a in args if a.count(":") == 2), "claude:claude-opus-5-5:max")
-D = next((a for a in args if a.startswith("/")), "/var/tmp/olo-minder-trial")
-if D.startswith("/tmp/"):
-    sys.exit("minder-trial: a folder under /var/tmp, not /tmp (it is memory)")
 HELPER, REX = f"{DEV_BIN}/olo-rex-link", "/usr/bin/rex"
 if not os.path.exists(HELPER):
     sys.exit(f"minder-trial: no {HELPER}: tools/dev/dev-build -p olo-rex-link --features agents")
-shutil.rmtree(D, ignore_errors=True)
+D = next((a for a in args if a.startswith("/")), None)
+if D:
+    if os.path.realpath(D).startswith("/tmp/"):
+        sys.exit("minder-trial: choose an on-disk folder")
+    try:
+        os.makedirs(D, mode=0o700)
+    except FileExistsError:
+        sys.exit(f"minder-trial: choose a new scratch directory ({D})")
+else:
+    D = runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_root"]("minder", max_bytes=54)
+created = os.lstat(D)
+
+
+@atexit.register
+def cleanup():
+    if os.path.lexists(D) and os.path.samestat(created, os.lstat(D)):
+        shutil.rmtree(D, ignore_errors=True)
+
+
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
 for sub in ("rt", "st", "agents", "bin", "stage", "work"):
     os.makedirs(f"{D}/{sub}")
 SOCK = f"{D}/rex.sock"
 # (Nothing of the agent this is run from; its PATH is the minder's, for the real `claude`.)
 env = {k: v for k, v in os.environ.items() if not (k.startswith("CLAUDE") or k.startswith("CODEX") or k in ("AI_AGENT", "REX_SESSION", "REX_BLOCK"))}
 REAL_PATH = env["PATH"]
-env.update(REX_SERVER_SOCKET=SOCK, OLO_REX_AGENTS_DIR=f"{D}/agents", XDG_RUNTIME_DIR=f"{D}/rt", XDG_STATE_HOME=f"{D}/st", PWD=f"{D}/work")
+env.update(REX_SERVER_SOCKET=SOCK, REX_SERVER=f"unix://{SOCK}", OLO_REX_AGENTS_DIR=f"{D}/agents", XDG_RUNTIME_DIR=f"{D}/rt", XDG_STATE_HOME=f"{D}/st", PWD=f"{D}/work")
 T0 = time.monotonic()
 LEAD = None
 
@@ -142,7 +158,7 @@ try:
         "start", "claude", "--model", "stand-in", "--effort", "none", "--name", "worker", "--cwd", f"{D}/work", "--json",
         "--env", f"STAND_IN_DIR={D}/stage", "--env", "STAND_IN_NAME=worker", "--env", f"PATH={D}/bin:/usr/bin:/bin",
         "--minder", MODEL, "--rules", "rules.md",
-        "--minder-env", f"PATH={REAL_PATH}", "--minder-env", f"REX_SERVER_SOCKET={SOCK}", "--minder-env", f"OLO_REX_AGENTS_DIR={D}/agents",
+        "--minder-env", f"PATH={REAL_PATH}", "--minder-env", f"REX_SERVER_SOCKET={SOCK}", "--minder-env", f"REX_SERVER=unix://{SOCK}", "--minder-env", f"OLO_REX_AGENTS_DIR={D}/agents",
     )  # fmt: skip
     if "minder" not in started:
         raise SystemExit(f"no minder: {started.get('minder_error')}")
@@ -261,4 +277,3 @@ finally:
     # (By the trial's own folder in their command lines; this script's own has it too.)
     left = [l for l in subprocess.run(["ps", "-eo", "pid,args"], capture_output=True, text=True).stdout.splitlines() if D + "/" in l and "minder-trial" not in l]
     print("left running of the trial's:", [l.strip()[:120] for l in left])
-    shutil.rmtree(D, ignore_errors=True)

@@ -778,18 +778,18 @@ mod tests {
 
     #[test]
     fn quic_parallel_save_failure_cancels_stalled_sibling_and_leaves_no_part_file() {
+        use crate::projects::test_host::WAIT;
+        use std::sync::mpsc;
         use tokio::io::AsyncBufReadExt as _;
         let dir = crate::test_dir::TestDir::new("saving-quic-abort");
         let folder = dir.join("saved");
-        let (rel_tx, rel_rx) = tokio::sync::watch::channel(false);
-        let (part_ready_tx, part_ready_rx) = tokio::sync::watch::channel(false);
+        let (stopped_tx, stopped_rx) = mpsc::channel();
         let (refuse_tx, refuse_rx) = tokio::sync::watch::channel(false);
         let big = vec![0x55u8; 64 * 1024];
         let big_sha: String = sha2::Sha256::digest(&big).iter().map(|b| format!("{b:02x}")).collect();
         let big_sha_s = big_sha.clone();
         let qconn = crate::transport::test_rpc::quic_files_conn(move |mut send, recv| {
-            let mut rel_rx = rel_rx.clone();
-            let part_ready_tx = part_ready_tx.clone();
+            let stopped_tx = stopped_tx.clone();
             let mut refuse_rx = refuse_rx.clone();
             let big_sha_s = big_sha_s.clone();
             async move {
@@ -801,7 +801,9 @@ mod tests {
                     if let FileAsk::Get { item_id, .. } = hdr.ask {
                         if item_id == "fail-0" {
                             // Refuse only after stall-1 has created its `.olo-part-*` file on disk.
-                            let _ = tokio::time::timeout(Duration::from_secs(5), refuse_rx.wait_for(|v| *v)).await;
+                            if refuse_rx.wait_for(|v| *v).await.is_err() {
+                                return;
+                            }
                             let ans = FileAnswer::refused("missing", "gone on host");
                             let _ = send.write_all(format!("{}\n", serde_json::to_string(&ans).unwrap()).as_bytes()).await;
                             let _ = send.finish();
@@ -811,8 +813,9 @@ mod tests {
                         let ans = FileAnswer { ok: true, size: 64 * 1024, sha256: Some(big_sha_s), ..Default::default() };
                         let _ = send.write_all(format!("{}\n", serde_json::to_string(&ans).unwrap()).as_bytes()).await;
                         let _ = send.write_all(&[0x55u8; 100]).await;
-                        let _ = part_ready_tx.send(true);
-                        let _ = tokio::time::timeout(Duration::from_secs(10), rel_rx.changed()).await;
+                        // The client must stop this stream. A closed connection alone is insufficient.
+                        let _ = stopped_tx.send(send.stopped().await);
+                        return;
                     }
                 }
                 let _ = send.finish();
@@ -825,32 +828,26 @@ mod tests {
         d1.item_id = "stall-1".into();
         d1.name = "huge.bin".into();
         let items = vec![d0, d1];
-        let stop = std::sync::Arc::new(AtomicBool::new(false));
-        let stop_t = stop.clone();
+        let (part_tx, part_rx) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
+        let conn = qconn.clone();
         let folder_t = folder.clone();
-        let (done_tx, done_rx) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
             let mut saved = 0usize;
-            let err = save_items(&qconn, &items, &folder_t, &stop_t, &mut |_, _| saved += 1, &mut |_| {});
+            let err = save_items(&conn, &items, &folder_t, &AtomicBool::new(false), &mut |_, _| saved += 1, &mut |p| {
+                if p.done > 0 {
+                    let _ = part_tx.send(p.name);
+                }
+            });
             let _ = done_tx.send((err, saved));
         });
-        // Wait until stall-1 has actually created its `.olo-part-*` file on disk before
-        // letting fail-0 refuse and starting the cancellation timer.
-        let part_deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let has_part = *part_ready_rx.borrow()
-                && std::fs::read_dir(&folder).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().contains(".olo-part-"));
-            if has_part {
-                break;
-            }
-            assert!(Instant::now() < part_deadline, "sibling save never created .olo-part-* file");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        // Progress follows the write. Hold the refusal until the sibling has something to remove.
+        assert_eq!(part_rx.recv_timeout(WAIT).expect("the sibling wrote part of the file"), "huge.bin");
+        assert!(std::fs::read_dir(&folder).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains(".olo-part-")));
         let _ = refuse_tx.send(true);
-        let res = done_rx.recv_timeout(Duration::from_secs(2));
-        let _ = rel_tx.send(true);
-        let _ = worker.join();
-        let (err, saved) = res.expect("stalled sibling save must cancel promptly when item 0 fails");
+        let (err, saved) = done_rx.recv_timeout(WAIT).expect("the sibling save must end while the host is still waiting");
+        worker.join().unwrap();
+        assert!(stopped_rx.recv_timeout(WAIT).expect("the client never stopped the stalled download").unwrap().is_some());
         assert!(err.as_deref().is_some_and(|w| w.contains("gone on host")), "{err:?}");
         assert_eq!(saved, 0);
         let leftover: Vec<String> = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();

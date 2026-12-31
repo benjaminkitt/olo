@@ -54,15 +54,36 @@ pub fn play(player: &str) -> Result<()> {
 pub struct Playing {
     connection: Connection,
     owner: String,
+    name: String,
 }
 
 impl Playing {
+    // A player may have changed while another one was answering.
+    // Keep using the connection and owner that reported the playback.
+    fn status(&self) -> Result<String> {
+        let status = bus::property(&self.connection, &self.owner, PATH, PLAYER, "PlaybackStatus")?;
+        // A player can release its last MPRIS name while replying and
+        // keep using its bus connection for the rest of the app.
+        let owns = |name: &str| bus::call::<_, String>(&self.connection, DBUS, DBUS_PATH, DBUS, "GetNameOwner", &(name,)).is_ok_and(|owner| owner == self.owner);
+        if owns(&self.name) || names(&self.connection)?.iter().any(|name| name != &self.name && owns(name)) {
+            Ok(status)
+        } else {
+            Err(zbus::Error::Failure("the player no longer has a media player name".into()))
+        }
+    }
+
     pub fn pause(&self) -> Result<()> {
+        if self.status()? != "Playing" {
+            return Err(zbus::Error::Failure("the player is no longer playing".into()));
+        }
         bus::call(&self.connection, &self.owner, PATH, PLAYER, "Pause", &())
     }
 
     pub fn play(&self) -> Result<()> {
-        bus::call(&self.connection, &self.owner, PATH, PLAYER, "Play", &())
+        if self.status()? == "Paused" {
+            bus::call::<_, ()>(&self.connection, &self.owner, PATH, PLAYER, "Play", &())?;
+        }
+        Ok(())
     }
 }
 
@@ -83,7 +104,7 @@ fn playing_on(c: &Connection) -> Result<Vec<Playing>> {
             && let Some(owner) = reply.header().sender()
             && seen.insert(owner.to_string())
         {
-            found.push(Playing { connection: c.clone(), owner: owner.to_string() });
+            found.push(Playing { connection: c.clone(), owner: owner.to_string(), name });
         }
     }
     Ok(found)
@@ -1387,6 +1408,62 @@ mod tests {
         });
     }
 
+    #[test]
+    fn airpods_stop_controlling_a_player_when_it_releases_its_last_name() {
+        on_a_bus(|stage| {
+            let c = zbus::blocking::connection::Builder::address(stage.address.as_str()).unwrap().method_timeout(HANG_GUARD).build().unwrap();
+            let music = stage.player("music", "Playing");
+            let player = playing_on(&c).unwrap().pop().unwrap();
+            music.takes("album");
+            player.pause().unwrap();
+            music.plays("Paused");
+            music.leaves("music");
+            let _replacement = stage.player_as("new", "music", "Paused");
+            // The original player still owns the album name.
+            player.play().unwrap();
+            music.plays("Playing");
+            player.pause().unwrap();
+            music.plays("Paused");
+
+            // Both apps still answer bus calls. Neither is a player
+            // we should resume after the original gives up its last name.
+            music.leaves("album");
+            let _ = player.play();
+            music.plays("Playing");
+            let _ = player.pause();
+            assert_eq!(stage.heard.try_iter().collect::<Vec<_>>(), [("music", "Pause"), ("music", "Play"), ("music", "Pause")]);
+        });
+    }
+
+    #[test]
+    fn airpods_leave_manual_playback_changes_alone() {
+        on_a_bus(|stage| {
+            let music = stage.player("music", "Playing");
+            let conn = zbus::blocking::connection::Builder::address(stage.address.as_str()).unwrap().method_timeout(HANG_GUARD).build().unwrap();
+            let current = || playing_on(&conn).unwrap().pop().unwrap();
+
+            // The player can pause on its own while another one's reply
+            // is pending. It must not join the list to resume.
+            let delayed = current();
+            music.plays("Paused");
+            if delayed.pause().is_ok() {
+                delayed.play().unwrap();
+            }
+
+            // After our Pause, a manual Play or Stop supersedes the
+            // pending resume. A player left paused should resume once.
+            for status in ["Playing", "Stopped", "Paused"] {
+                music.plays("Playing");
+                let player = current();
+                player.pause().unwrap();
+                music.plays("Paused");
+                music.plays(status);
+                player.play().unwrap();
+            }
+            assert_eq!(stage.heard.try_iter().collect::<Vec<_>>(), [("music", "Pause"), ("music", "Pause"), ("music", "Pause"), ("music", "Play")]);
+        });
+    }
+
     /// A player's name can change hands while a key waits for the answers.
     /// The key is for the program that has the name now, whether it plays
     /// already or starts and says so. It went to the one that had given the
@@ -1406,8 +1483,10 @@ mod tests {
             let player = active.pop().unwrap();
             player.pause().unwrap();
             assert_eq!(stage.heard.recv_timeout(HANG_GUARD).unwrap(), ("old", "Pause"));
+            original.plays("Paused");
             player.play().unwrap();
             assert_eq!(stage.heard.recv_timeout(HANG_GUARD).unwrap(), ("old", "Play"));
+            original.plays("Playing");
             player.pause().unwrap();
             assert_eq!(stage.heard.recv_timeout(HANG_GUARD).unwrap(), ("old", "Pause"));
 

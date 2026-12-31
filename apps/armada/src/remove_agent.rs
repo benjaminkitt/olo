@@ -87,7 +87,11 @@ impl ArmadaApp {
             // to do about it, whole, which the status line would cut.)
             RemoveMsg::Listed(about, Err(Unlisted::Gone)) => self.already_removed(&about, cx),
             RemoveMsg::Listed(about, Err(Unlisted::Older)) => {
-                let why = olo_kit::tr!("This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.", about.handle);
+                let why = olo_kit::tr!(
+                    "This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.",
+                    about.handle,
+                    olo_kit::words::menu_path(&["Armada", "Set Up This Host Again…"])
+                );
                 self.not_removed(about, why, cx);
             }
             RemoveMsg::Listed(about, Err(Unlisted::Failed(why))) => {
@@ -290,6 +294,7 @@ impl ArmadaApp {
         let rows: Vec<String> = self.ordered_agents().into_iter().filter(|(a, _)| a.tree_id == tree_id).map(|(a, _)| a.handle).collect();
         let at = rows.iter().position(|row| row == handle);
         self.agents.retain(|a| !gone.contains(&Some(a.agent_id.as_str())));
+        self.close_gone_advanced();
         self.other_live.retain(|id, _| !gone.contains(&Some(id.as_str())));
         self.messages.agents_left(gone);
         self.messages_follow_agents(cx);
@@ -662,7 +667,8 @@ mod tests {
         assert_eq!(told(&window).expect("a refusal isn't said"), format!("busy isn’t removed.\n\nO{}.", &JOB[1..]));
         ask(&window, |app, _| app.choose_agent("old".into()));
         remove(&window);
-        let older = "old isn’t removed.\n\nThis host’s olo-armadad is older, and can’t say what removing old takes away: update it (Hosts…, Update…) to remove agents here.";
+        let menu = olo_kit::words::menu_path(&["Armada", "Set Up This Host Again…"]);
+        let older = format!("old isn’t removed.\n\nThis host’s older version of Armada can’t list what removing old would delete. Choose {menu} to update Armada.");
         assert_eq!(told(&window).expect("an older host isn't said"), older);
         // (One removed meanwhile, from another app: gone from the list here too, and said.)
         ask(&window, |app, _| app.choose_agent("gone".into()));

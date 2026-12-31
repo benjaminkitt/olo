@@ -607,9 +607,9 @@ impl WaylandWindowState {
         let opaque = self.background_appearance == WindowBackgroundAppearance::Opaque && (self.decorations == WindowDecorations::Server || (self.display.is_none() && self.decoration.is_some()));
         let lcd_possible = opaque && self.renderer.supports_subpixel_text();
         if let Some((_, output)) = self.display.as_ref() {
-            return output.text_rendering(lcd_possible);
+            return output.text_rendering(lcd_possible, self.scale);
         }
-        let mut each = self.may_open_on.iter().map(|(_, output)| output.text_rendering(lcd_possible));
+        let mut each = self.may_open_on.iter().map(|(_, output)| output.text_rendering(lcd_possible, self.scale));
         match each.next() {
             Some(first) if each.all(|r| r == first) => first,
             _ => crate::TextRendering::default(),
@@ -1389,6 +1389,8 @@ impl WaylandWindowStatePtr {
         }
         let wheel = self.wheel_step();
         if let Some(step) = wheel.clone() {
+            // Only the recipient of this step can claim its remainder.
+            frames.wheel_held.set(false);
             self.handle_input(PlatformInput::ScrollWheel(step));
         }
         frames.queued.set(false);
@@ -1408,7 +1410,7 @@ impl WaylandWindowStatePtr {
                 cancel_timer(&frames.handle, timer);
             }
         }
-        if wheel.is_some() && !drew && !frames.wheel_held.take() {
+        if wheel.is_some() && !drew && !frames.wheel_held.get() {
             // Nothing moved (an edge): the rest goes.
             frames.wheel.take();
         }
@@ -1434,6 +1436,20 @@ impl WaylandWindowStatePtr {
                 frames.callback.set(FrameCallback::Committed);
                 frames.committed_at.set(std::time::Instant::now());
             }
+        }
+        // A looper can consume a wheel step without changing a pixel.
+        // Its reply can arrive too soon for another step. With no surface
+        // commit there is no frame callback to deliver the rest. Keep one
+        // wakeup at display pace. A real draw cancels it above.
+        if !drew
+            && !held
+            && frames.wheel_held.get()
+            && frames.callback.get() != FrameCallback::Committed
+            && frames.frame_after.get().is_none()
+            && let Some(last) = frames.wheel.borrow().as_ref().and_then(|w| w.last)
+            && self.can_draw()
+        {
+            self.frame_after(std::time::Duration::from_secs_f64(self.frame_interval()).saturating_sub(last.elapsed()));
         }
         // Another frame asked for while drawing this one: with the next
         // callback (paced by the display) if this one committed, else now.
@@ -2028,6 +2044,7 @@ impl WaylandWindowStatePtr {
         if self.frames.closed.get() {
             return;
         }
+        let rescaling = scale.is_some();
         let (size, scale) = {
             let mut state = self.state.borrow_mut();
             if size.is_none_or(|size| size == state.bounds.size) && scale.is_none_or(|scale| scale == state.scale) {
@@ -2064,6 +2081,11 @@ impl WaylandWindowStatePtr {
             (fits, state.scale)
         };
 
+        // A fractional change can leave wl_output's integer scale
+        // unchanged. Tell the looper before it draws at the new size.
+        if rescaling {
+            self.update_text_rendering();
+        }
         if let Some(ref mut fun) = self.callbacks.borrow_mut().resize {
             fun(size, scale);
         }
@@ -2708,7 +2730,7 @@ impl PlatformWindow for WaylandWindow {
         }
     }
 
-    fn set_drop_accept(&self, accept: Option<crate::DropAccept>) {
+    fn set_drop_accept(&self, accept: Option<crate::platform::DropTarget>) {
         let (client, surface) = {
             let state = self.borrow();
             (state.client.clone(), state.surface.id())

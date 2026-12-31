@@ -16,14 +16,13 @@ use olo_kit::{
     widgets::{Button, CheckBox, EmptyState, MenuField, Slider},
 };
 use olo_sync::Mutex;
-use olo_system::audio::{self, Devices, Kind};
+use olo_system::audio::{self, DeviceListError, Devices, Kind};
 
 use crate::{Msg, PanelView, form::Ui, panel};
 use olo_protocol::voice;
 
-/// What the watcher last saw: None until it has spoken; Some(None) while
-/// there is no sound server.
-type Shared = Arc<Mutex<Option<Option<Devices>>>>;
+/// None until the sound server watcher reports its first result.
+type Shared = Arc<Mutex<Option<audio::DeviceList>>>;
 
 enum Change {
     Default(Kind, String),
@@ -77,6 +76,7 @@ fn test_devices() -> Devices {
         volume: audio::Volume { level, muted: false },
         channels: 2,
         is_default,
+        input_unavailable: false,
         bluetooth: None,
         private: false,
     };
@@ -114,7 +114,7 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
         // Tests (the layout lint): devices as long-named as real ones,
         // and no sound server.
         if cfg!(test) {
-            *devices.lock().unwrap() = Some(Some(test_devices()));
+            *devices.lock().unwrap() = Some(Ok(test_devices()));
             return Link { devices, voice: Arc::new(Mutex::new(test_voice())), tx: channel().0 };
         }
         let voice = Arc::new(Mutex::new(load_voice()));
@@ -138,7 +138,7 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
         std::thread::Builder::new()
             .name("sound-watch".into())
             .spawn(move || {
-                audio::watch_devices(|d| {
+                audio::watch_device_list(|d| {
                     *shared.lock().unwrap() = Some(d);
                     proxy.send(Msg::Redraw);
                 })
@@ -195,6 +195,8 @@ fn apply(change: Change) {
 
 pub struct State {
     tab: usize,
+    /// Drop the previous output's reply, even if it arrives after the switch.
+    music: Option<(String, String, crate::airpods::MusicReply)>,
     /// The level being dragged, so the server's (slightly older) echoes
     /// don't make the knob jump: (kind, device, level, when).
     dragging: Option<(Kind, String, f32, Instant)>,
@@ -209,7 +211,7 @@ impl State {
     }
 
     pub fn new(_cx: &mut Cx<PanelView>) -> State {
-        State { tab: 0, dragging: None, link: link(olo_kit::proxy()) }
+        State { tab: 0, music: None, dragging: None, link: link(olo_kit::proxy()) }
     }
 }
 
@@ -222,19 +224,32 @@ fn state_of(v: &mut PanelView) -> Option<&mut State> {
 
 pub fn ui(ui: &mut Ui, st: &mut State) {
     let devices = st.link.devices.lock().unwrap().clone();
+    if let Some((name, address, _)) = &st.music {
+        let output = devices.as_ref().and_then(|list| list.as_ref().ok()).and_then(|d| d.default_device(Kind::Output));
+        if !output.is_some_and(|d| &d.name == name && d.bluetooth.as_ref().is_some_and(|bt| bt.address.eq_ignore_ascii_case(address) && calls_profile(bt))) {
+            st.music = None;
+        }
+    }
     if st.dragging.as_ref().is_some_and(|(.., at)| at.elapsed() > crate::form::HELD) {
         st.dragging = None;
     }
     ui.small_notes(true);
     let items = ui.collect(|ui| {
         if st.tab == 2 {
-            startup(ui, devices.as_ref().is_some_and(Option::is_some));
+            startup(ui, st.link);
             return;
         }
         let devices = match devices {
             None => return ui.add(EmptyState::new("Looking for sound devices…").icon("sound")),
-            Some(None) => return ui.add(EmptyState::new("No sound server is running.").icon("sound")),
-            Some(Some(d)) => d,
+            Some(Err(error)) => {
+                let message = match error {
+                    DeviceListError::NoServer => "No sound server is running.",
+                    DeviceListError::AccessDenied => "Access to sound devices was denied.",
+                    DeviceListError::Unavailable => "Couldn’t read the list of sound devices.",
+                };
+                return ui.add(EmptyState::new(message).icon("sound"));
+            }
+            Some(Ok(d)) => d,
         };
         if st.tab == 0 {
             section(ui, st, &devices, Kind::Output);
@@ -253,7 +268,10 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     crate::windows::tabbed(ui, tabs, items, ui.width());
 }
 
-fn startup(ui: &mut Ui, available: bool) {
+fn startup(ui: &mut Ui, link: &'static Link) {
+    // The server can resolve a changing default. With no outputs, or None
+    // selected, there is nowhere to play. Recheck if the list changed after drawing.
+    let can_play = move || matches!(&*link.devices.lock().unwrap(), Some(Ok(d)) if !d.no_output && !d.outputs.is_empty());
     let (on, chime) = (ui.s.startup_sound, ui.s.startup_chime);
     ui.check("Play a sound when Olo starts", on, |s, v| s.startup_sound = v);
     // Which, and a listen to it (Ben, 2026-11-06: "make sure that
@@ -262,7 +280,13 @@ fn startup(ui: &mut Ui, available: bool) {
     ui.enabled_if(on, |ui| {
         ui.row(|ui| {
             ui.choose("startup-chime", &choices, &chime, |f| f.label("Sound:"), |s, v| s.startup_chime = v);
-            ui.enabled_if(available, |ui| ui.button("Play", move |_, _| play_startup(chime)));
+            ui.enabled_if(can_play(), |ui| {
+                ui.button("Play", move |_, _| {
+                    if can_play() {
+                        play_startup(chime);
+                    }
+                });
+            });
         });
     });
     // (Ben, 2026-11-16: not when muted, and "at the same volume
@@ -412,26 +436,40 @@ fn airpods_of(ui: &mut Ui, dev: &audio::Device) -> Option<olo_protocol::airpods:
     state.by_address(&bt.address).cloned()
 }
 
+fn calls_profile(bt: &audio::Bluetooth) -> bool {
+    bt.profile.starts_with("headset-head-unit") || bt.profile.starts_with("headset_head_unit")
+}
+
 /// Under the output menu, for AirPods: how their sound is carried (music
 /// quality, or call quality while their microphone is used), their noise
 /// control, and the way to all their settings.
-fn airpods_output(ui: &mut Ui, dev: &audio::Device) {
+fn airpods_output(ui: &mut Ui, st: &State, dev: &audio::Device) {
     use olo_protocol::airpods::{Change, ListeningMode, Request};
     let Some(a) = airpods_of(ui, dev) else { return };
-    let bt = dev.bluetooth.clone().unwrap_or_default();
-    let quality = if bt.high_quality() {
-        olo_kit::tr!("{} · {} · music quality", a.model, bt.codec_name())
-    } else {
-        olo_kit::tr!("{} · {} · call quality while the microphone is used", a.model, bt.codec_name())
-    };
-    ui.note(quality);
+    let Some(bt) = &dev.bluetooth else { return };
+    let calls = calls_profile(bt);
+    if bt.high_quality() || calls {
+        let codec = if bt.codec.is_empty() { olo_kit::words::tr("Unknown").to_owned() } else { bt.codec_name() };
+        ui.note(if calls { olo_kit::tr!("{} · {} · call quality while the microphone is used", a.model, codec) } else { olo_kit::tr!("{} · {} · music quality", a.model, codec) });
+    }
     let address = Some(a.address.clone());
     // (Under what it's about, on a line of its own: beside the noise
     // control and AirPods Preferences… there was no room, and the menu was
     // squeezed to nothing, its label over the button.)
-    if !bt.high_quality() {
-        let address = address.clone();
-        ui.add(div().flex().flex_row().child(Button::new("Use Music Quality").on_click(move |_, cx| crate::airpods::ask(cx, Request::Quality { address: address.clone(), high: true }))));
+    if calls {
+        let name = dev.name.clone();
+        let pair = a.address.clone();
+        let request = ui.on_click_view(move |v, cx| {
+            if let Some(st) = state_of(v) {
+                st.music = Some((name.clone(), pair.clone(), crate::airpods::use_music(pair.clone(), cx.messenger())));
+                cx.notify();
+            }
+        });
+        let reply = st.music.as_ref().map(|(_, _, reply)| reply);
+        ui.add(div().flex().flex_row().child(Button::new("Use Music Quality").enabled(reply.is_none_or(|r| r.get().is_some())).on_click(request)));
+        if let Some(Err(problem)) = reply.and_then(|r| r.get()) {
+            ui.problem_note(*problem);
+        }
     }
     let mut row = div().flex().flex_row().flex_wrap().items_center().gap(px(olo_kit::metrics::SPACING));
     if a.abilities.noise_control && a.linked {
@@ -497,9 +535,12 @@ fn section(ui: &mut Ui, st: &mut State, devices: &Devices, kind: Kind) {
         if kind == Kind::Input {
             airpods_input(ui, divider);
         }
-        let current = if none_first && (devices.no_output || list.is_empty()) { 0 } else { list.iter().position(|d| d.is_default).unwrap_or(0) + usize::from(none_first) };
+        // The default and the devices arrive in separate replies.
+        // Until they agree, leave the field unselected so a click on
+        // the first device still asks the server to select it.
+        let current = if none_first && (devices.no_output || list.is_empty()) { 0 } else { list.iter().position(|d| d.is_default).map_or(names.len(), |i| i + usize::from(none_first)) };
         let tx2 = tx.clone();
-        ui.add(MenuField::new(format!("sound-device-{title}"), names, current).label(menu_label).divider(divider).width(width).on_change(move |i, _| {
+        ui.add(MenuField::new(format!("sound-device-{title}"), names, current).empty("Unavailable").label(menu_label).divider(divider).width(width).on_change(move |i, _| {
             if *i != current {
                 let _ = tx2.send(Change::Default(kind, names_of[*i].clone()));
             }
@@ -508,7 +549,11 @@ fn section(ui: &mut Ui, st: &mut State, devices: &Devices, kind: Kind) {
         // named, with why, and their sound turned on where it can be.
         if kind == Kind::Output {
             for u in &devices.unplayable {
-                ui.note(olo_kit::tr!("{} is connected but plays no sound: {}.", u.description, u.why.said()));
+                ui.note(match u.why {
+                    audio::Silence::Off => olo_kit::tr!("{} is connected, but sound is turned off.", u.description),
+                    audio::Silence::NoWay => olo_kit::tr!("{} is connected, but Bluetooth audio is unavailable.", u.description),
+                    audio::Silence::NotStarted => olo_kit::tr!("{} is connected, but audio playback didn’t start.", u.description),
+                });
                 if let Some(profile) = u.profile.clone() {
                     let (tx3, card) = (tx.clone(), u.card.clone());
                     let id = format!("sound-play-{card}");
@@ -520,7 +565,7 @@ fn section(ui: &mut Ui, st: &mut State, devices: &Devices, kind: Kind) {
             ui.note(if list.is_empty() { none } else { "Sound plays nowhere until you choose a device." });
             return;
         }
-        let dev = list[current - usize::from(none_first)].clone();
+        let Some(dev) = list.get(current - usize::from(none_first)).cloned() else { return };
         let level = match &dragging {
             Some((k, n, l, _)) if *k == kind && *n == dev.name => *l,
             _ => dev.volume.level,
@@ -544,7 +589,7 @@ fn section(ui: &mut Ui, st: &mut State, devices: &Devices, kind: Kind) {
             let _ = tx.send(Change::Mute(kind, name.clone(), *muted));
         }));
         if kind == Kind::Output {
-            airpods_output(ui, &dev);
+            airpods_output(ui, st, &dev);
         }
     });
 }
@@ -569,6 +614,97 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_sound_defaults_never_target_the_first_device() {
+        use olo_kit::{WindowOptions, lint, menu};
+
+        crate::test_language::in_language("en", || {
+            let _lint = lint::Lint::new();
+            crate::set_for_tests(crate::lint::fresh_prefs());
+            let mut devices = test_devices();
+            for d in devices.outputs.iter_mut().chain(&mut devices.inputs) {
+                d.is_default = false;
+            }
+            let shared = Arc::new(Mutex::new(Some(Ok(devices.clone()))));
+            let (tx, changes) = channel();
+            let link = Box::leak(Box::new(Link { devices: shared.clone(), voice: Arc::new(Mutex::new(test_voice())), tx }));
+            let panel = panel::Panel::Sound;
+            let (w, h) = PanelView::design(panel);
+            let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| {
+                let mut view = PanelView::new(panel, Default::default(), cx);
+                state_of(&mut view).unwrap().link = link;
+                view
+            });
+            // The server named a default absent from its device list.
+            // The first remaining device is still an explicit choice.
+            let nodes = lint::drawn(&window, |cx| cx.agent_nodes());
+            assert_eq!(nodes.iter().filter(|n| n.role == "ComboBox" && n.value.as_ref().is_some_and(|v| v.as_str() == "Unavailable")).count(), 2);
+            assert!(!nodes.iter().any(|n| n.role == "Slider" || n.name.as_ref().is_some_and(|name| name.starts_with("Mute "))));
+            for (field, choice, kind, name) in [("Play sound through", "1", Kind::Output, "speakers"), ("Record from", "0", Kind::Input, "mic")] {
+                crate::lint::click(&window, "ComboBox", field);
+                assert!(lint::drawn(&window, move |cx| menu::choose_shown(cx, choice)));
+                assert!(matches!(changes.recv_timeout(std::time::Duration::from_secs(5)), Ok(Change::Default(k, n)) if k == kind && n == name));
+            }
+            devices.outputs[0].is_default = true;
+            devices.inputs[0].is_default = true;
+            *shared.lock().unwrap() = Some(Ok(devices));
+            window.update(|_, cx| cx.notify());
+            let restored = lint::drawn(&window, |cx| cx.agent_nodes());
+            assert_eq!(restored.iter().filter(|n| n.role == "Slider").count(), 2);
+            window.close();
+        });
+    }
+
+    #[test]
+    fn startup_preview_needs_an_output_and_respects_none() {
+        use olo_kit::{WindowOptions, lint};
+
+        crate::test_language::in_language("en", || {
+            let _lint = lint::Lint::new();
+            crate::set_for_tests(crate::lint::fresh_prefs());
+            let shared: Shared = Default::default();
+            let link = Box::leak(Box::new(Link { devices: shared.clone(), voice: Arc::new(Mutex::new(test_voice())), tx: channel().0 }));
+            let panel = panel::Panel::Sound;
+            let (w, h) = PanelView::design(panel);
+            let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| {
+                let mut view = PanelView::new(panel, Default::default(), cx);
+                state_of(&mut view).unwrap().link = link;
+                view
+            });
+            for (error, message) in [
+                (DeviceListError::AccessDenied, "Access to sound devices was denied."),
+                (DeviceListError::Unavailable, "Couldn’t read the list of sound devices."),
+                (DeviceListError::NoServer, "No sound server is running."),
+            ] {
+                *shared.lock().unwrap() = Some(Err(error));
+                window.update(|_, cx| cx.notify());
+                let nodes = lint::drawn(&window, |cx| cx.agent_nodes());
+                assert!(nodes.iter().any(|n| n.role == "Label" && n.name.as_ref().is_some_and(|s| s.as_str() == message)), "{nodes:?}");
+            }
+            crate::lint::click(&window, "Tab", "Startup");
+            let preview = |devices| {
+                *shared.lock().unwrap() = Some(devices);
+                window.update(|_, cx| cx.notify());
+                let nodes = lint::drawn(&window, |cx| cx.agent_nodes());
+                assert!(nodes.iter().any(|n| n.role == "ComboBox" && n.enabled), "the chime can still be chosen");
+                nodes.iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|name| name.as_str() == "Play")).unwrap().enabled
+            };
+            assert!(!preview(Err(DeviceListError::NoServer)));
+            let mut devices = test_devices();
+            for output in &mut devices.outputs {
+                output.is_default = false;
+            }
+            assert!(preview(Ok(devices.clone())), "the default can arrive after the list");
+            devices.no_output = true;
+            assert!(!preview(Ok(devices.clone())), "None was selected");
+            devices.no_output = false;
+            devices.outputs.clear();
+            assert!(!preview(Ok(devices)), "only a microphone is connected");
+            assert!(preview(Ok(test_devices())), "the speakers returned");
+            window.close();
+        });
+    }
+
+    #[test]
     fn the_volume_sliders_use_the_panels_percent_spacing() {
         use olo_kit::{WindowOptions, lint};
 
@@ -589,6 +725,25 @@ mod tests {
         let window = olo_kit::open_window(options, move |cx| PanelView::new(panel, Default::default(), cx));
         let nodes = lint::drawn(&window, |cx| cx.agent_nodes());
         let levels: Vec<_> = nodes.iter().filter(|n| n.role == "Slider").filter_map(|n| n.value.as_ref().map(SharedString::as_str)).collect();
+        for (why, expected, can_play) in [
+            (audio::Silence::Off, "Open ist verbunden, aber der Ton ist ausgeschaltet.", true),
+            (audio::Silence::NoWay, "Open ist verbunden, aber Bluetooth-Audio ist nicht verfügbar.", false),
+            (audio::Silence::NotStarted, "Open ist verbunden, aber die Audiowiedergabe wurde nicht gestartet.", true),
+        ] {
+            let mut devices = test_devices();
+            let silent = &mut devices.unplayable[0];
+            silent.description = "Open".into();
+            silent.why = why;
+            if !can_play {
+                silent.profile = None;
+            }
+            *link(olo_kit::proxy()).devices.lock().unwrap() = Some(Ok(devices));
+            window.update(|_, cx| cx.notify());
+            let shown = lint::drawn(&window, |cx| cx.agent_nodes());
+            let has = |role: &str, text: &str| shown.iter().any(|n| n.role == role && n.name.as_ref().is_some_and(|s| s.as_str() == text));
+            assert!(has("Label", expected), "missing {expected:?} in {shown:?}");
+            assert_eq!(has("Button", "Ton darüber abspielen"), can_play);
+        }
         crate::lint::click(&window, "Tab", "Voice");
         let voice = lint::drawn(&window, |cx| cx.agent_nodes());
         // A failed model leaves the microphone and the requested noise
@@ -602,6 +757,105 @@ mod tests {
         window.close();
         let boost = voice.iter().find(|n| n.role == "ComboBox" && n.name.as_ref().is_some_and(|s| s.as_str() == "Mikrofonverstärkung")).and_then(|n| n.value.as_ref().map(SharedString::as_str));
         assert_eq!((levels.as_slice(), boost), (["40\u{a0}%", "80\u{a0}%"].as_slice(), Some("Keine")));
+    }
+
+    #[test]
+    fn sound_explains_a_refused_music_switch_and_clears_it_on_retry() {
+        use olo_kit::{WindowOptions, lint};
+        use olo_protocol::airpods::{AirPodsState, Request};
+        use std::{
+            io::{BufRead as _, BufReader, Write as _},
+            os::unix::net::UnixListener,
+            time::Duration,
+        };
+
+        let home = tempfile::Builder::new().prefix("olo-music-").tempdir_in("/var/tmp").unwrap();
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_LANGUAGE", "en");
+            child.env("OLO_AIRPODS_DIR", home.path()).env("OLO_TEST_AIRPODS", "1");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let service = UnixListener::bind(AirPodsState::socket()).unwrap();
+        let pair = crate::airpods::test_state();
+        pair.save().unwrap();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let panel = panel::Panel::Sound;
+        let (w, h) = PanelView::design(panel);
+        let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, Default::default(), cx));
+        let button = "Use Music Quality";
+        let error = "Couldn’t switch to music quality.";
+        let until = |label: &'static str| {
+            let deadline = Instant::now() + Duration::from_secs(4);
+            loop {
+                window.update(|_, cx| cx.notify());
+                if lint::drawn(&window, move |cx| cx.agent_nodes().iter().any(|n| n.name.as_ref().is_some_and(|s| s.as_str() == label))) {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "Sound did not show {label}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        until(button);
+        service.set_nonblocking(true).unwrap();
+        for ok in [false, true] {
+            crate::lint::click(&window, "Button", button);
+            let deadline = Instant::now() + Duration::from_secs(4);
+            let mut socket = loop {
+                match service.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+                    Err(e) => panic!("no request for music quality: {e}"),
+                }
+            };
+            socket.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+            socket.set_write_timeout(Some(Duration::from_secs(4))).unwrap();
+            let mut line = String::new();
+            BufReader::new(&socket).read_line(&mut line).unwrap();
+            let request = serde_json::from_str::<Request>(&line).unwrap();
+            assert!(matches!(request, Request::Quality { address: Some(a), high: true } if a == pair.devices[0].address));
+            if !ok {
+                writeln!(socket, r#"{{"ok":false,"error":"unsupported profile"}}"#).unwrap();
+                until(error);
+            } else {
+                writeln!(socket, r#"{{"ok":true}}"#).unwrap();
+                lint::until_drawn(&window, "the Music button to become available again", move |_, cx| {
+                    let nodes = olo_kit::agent::tree(cx).nodes;
+                    nodes.iter().any(|n| n.name.as_deref() == Some(button) && n.enabled) && !nodes.iter().any(|n| n.name.as_deref() == Some(error))
+                });
+            }
+        }
+        window.close();
+    }
+
+    #[test]
+    fn sound_only_offers_a_music_switch_for_a_known_call_profile() {
+        use olo_kit::{WindowOptions, lint};
+
+        crate::test_language::in_language("en", || {
+            let _lint = lint::Lint::new();
+            crate::set_for_tests(crate::lint::fresh_prefs());
+            let panel = panel::Panel::Sound;
+            let (w, h) = PanelView::design(panel);
+            let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, Default::default(), cx));
+            for (profile, calls, music) in [("", false, false), ("off", false, false), ("headset_head_unit", true, false), ("a2dp-sink", false, true)] {
+                let mut devices = test_devices();
+                let bt = devices.outputs.iter_mut().find(|d| d.is_default).unwrap().bluetooth.as_mut().unwrap();
+                bt.profile = profile.into();
+                bt.codec.clear();
+                *link(olo_kit::proxy()).devices.lock().unwrap() = Some(Ok(devices));
+                window.update(|_, cx| cx.notify());
+                let names: Vec<_> = lint::drawn(&window, |cx| cx.agent_nodes()).into_iter().filter_map(|n| n.name).collect();
+                assert_eq!(names.iter().any(|n| n.as_str() == "Use Music Quality"), calls, "{profile:?}");
+                assert_eq!(names.iter().any(|n| n.contains(" · call quality")), calls);
+                assert_eq!(names.iter().any(|n| n.contains(" · music quality")), music);
+                assert!(!names.iter().any(|n| n.contains(" ·  · ")));
+            }
+            window.close();
+        });
     }
 
     /// The boost's note: what to do to measure, what the boost suggested

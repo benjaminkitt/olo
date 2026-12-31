@@ -31,4 +31,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+# (graphical.rs: a bus of a test's own, and what it asks systemd there.)
+olo-bus = { path = "../bus" }
+zbus = { version = "5.19", default-features = false, features = ["blocking-api", "async-io"] }
 tempfile = "3"

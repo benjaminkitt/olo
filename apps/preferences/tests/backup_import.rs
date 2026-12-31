@@ -98,8 +98,8 @@ fn an_export_names_unreadable_files_and_folders_and_keeps_the_rest() {
     let blocked = config.join("blocked.json");
     std::fs::write(config.join("terminal.json"), b"keep").unwrap();
     std::fs::write(&blocked, b"missing").unwrap();
-    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0)).unwrap();
-    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0)).unwrap();
+    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
     let restricted = std::fs::read(&blocked).is_err() && std::fs::read_dir(&closed).is_err();
     let path = base.join("home/settings.olo-backup");
     let (code, out, err) = run(base, &["--export", path.to_str().unwrap()]);

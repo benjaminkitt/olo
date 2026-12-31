@@ -40,8 +40,8 @@ impl Holder for Tracker {
         serde_json::to_string(&SavedWindow::Folder(folder)).ok()
     }
 
-    fn thumb(&self, path: &Path, of: Of, px: u32, scale: f32) -> Option<Thumb> {
-        thumbs::of(path, of, px, scale)
+    fn thumb(&self, entry: &Entry, of: Of, px: u32, scale: f32) -> Option<Thumb> {
+        thumbs::of(entry, of, px, scale)
     }
 
     fn thumbs_made(&self) -> u64 {

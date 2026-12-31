@@ -16,15 +16,41 @@ pub struct Card {
 }
 
 impl Card {
-    /// Its speakers' PCM: one named so, else its first that isn't HDMI,
-    /// DisplayPort or a deep buffer.
+    /// Prefer a named speaker output. A headphone jack or digital
+    /// output can appear before the built-in speakers during boot.
     pub fn speakers(&self) -> Option<(u32, String)> {
-        let analog = |id: &str| !(id.contains("HDMI") || id.contains("DP") || id.contains("DisplayPort") || id.starts_with("Deepbuffer"));
-        self.playback.iter().find(|(_, id)| id.starts_with("Speaker")).or_else(|| self.playback.iter().find(|(_, id)| analog(id))).cloned()
+        let mut fallback = None;
+        for pcm in &self.playback {
+            let label = pcm.1.trim().to_ascii_uppercase();
+            let id = label.strip_suffix("(*)").unwrap_or(&label).trim_end();
+            let speaker = id.starts_with("SPEAKER");
+            if !speaker {
+                if fallback.is_some() || id.is_empty() || id.starts_with("DEEPBUFFER") || id.starts_with("JACK OUT") {
+                    continue;
+                }
+                // A shared Headphone/Speaker PCM can play the chime.
+                // Only skip a jack when the name identifies it alone.
+                let output = id.strip_suffix(" OUT").or_else(|| id.strip_suffix(" OUTPUT")).unwrap_or(id);
+                if matches!(output, "HEADPHONE" | "HEADPHONES" | "HEADSET" | "DIGITAL") || output.ends_with(" DIGITAL") {
+                    continue;
+                }
+            }
+            // DP and DP0 name display outputs. HEADPHONE also contains
+            // those two letters and can share a PCM with the speakers.
+            let dp = id.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word.strip_prefix("DP").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())));
+            if dp || ["HDMI", "DISPLAYPORT", "IEC958", "IEC-958", "IEC 958", "S/PDIF", "SPDIF"].iter().any(|&port| id.contains(port)) {
+                continue;
+            }
+            if speaker {
+                return Some(pcm.clone());
+            }
+            fallback = Some(pcm);
+        }
+        fallback.cloned()
     }
 }
 
-/// The sound cards under `root` (its proc/asound).
+/// The sound cards under `root` (its proc/asound), excluding virtual outputs.
 pub fn cards(root: &Path) -> Vec<Card> {
     let asound = root.join("proc/asound");
     let list = std::fs::read_to_string(asound.join("cards")).unwrap_or_default();
@@ -34,6 +60,12 @@ pub fn cards(root: &Path) -> Vec<Card> {
             let (index, rest) = l.trim_start().split_once(' ')?;
             let index: u32 = index.parse().ok()?;
             let id = rest.trim_start().strip_prefix('[')?.split(']').next()?.trim().to_owned();
+            // These ALSA drivers accept playback without sending it
+            // to speakers. A boot attempt also silences the login chime.
+            let driver = rest.split_once("]:").and_then(|(_, tail)| tail.split_whitespace().next());
+            if matches!(driver, Some("Loopback" | "Dummy")) {
+                return None;
+            }
             let dir = asound.join(format!("card{index}"));
             let mut playback: Vec<(u32, String)> = std::fs::read_dir(&dir)
                 .into_iter()
@@ -48,7 +80,8 @@ pub fn cards(root: &Path) -> Vec<Card> {
                 })
                 .collect();
             playback.sort();
-            Some(Card { index, id, usb: dir.join("usbid").exists(), playback })
+            // The card list can identify USB audio even when the card has no usbid file.
+            Some(Card { index, id, usb: driver == Some("USB-Audio") || dir.join("usbid").exists(), playback })
         })
         .collect()
 }
@@ -71,6 +104,66 @@ mod tests {
         let p = root.join(path);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, text).unwrap();
+    }
+
+    #[test]
+    fn a_usb_card_without_usbid_cannot_hide_the_laptops_speakers() {
+        let dir = test_dir::new("olo-chime-usb-");
+        let root = dir.path();
+        write(root, "proc/asound/cards", " 0 [Display]: USB-Audio - Studio Display\n 1 [PCH]: HDA-Intel - HDA Intel PCH\n");
+        write(root, "proc/asound/card0/pcm0p/info", "id: USB Audio\n");
+        write(root, "proc/asound/card1/pcm0p/info", "id: ALC3287 Analog\n");
+        assert_eq!(built_in(&cards(root)).unwrap().id, "PCH");
+    }
+
+    #[test]
+    fn digital_outputs_do_not_take_the_place_of_the_speakers() {
+        let dir = test_dir::new("olo-chime-digital-");
+        let root = dir.path();
+        write(root, "proc/asound/cards", " 0 [Optical]: HDA-Intel - Optical\n 1 [PCH]: HDA-Intel - HDA Intel PCH\n");
+        let ports = ["IEC958", "iec-958", "IEC 958", "S/PDIF", "dp-1", "DP0", "hdmi 2", "DisplayPort", "Digital Out", "ALC1220 Digital (*)", "Speaker HDMI", ""];
+        for (i, id) in ports.iter().enumerate() {
+            write(root, &format!("proc/asound/card0/pcm{i}p/info"), &format!("id: {id}\n"));
+        }
+        write(root, "proc/asound/card1/pcm0p/info", "id: ALC1220 Digital\n");
+        write(root, "proc/asound/card1/pcm1p/info", "id: ALC1220 Spdif\n");
+        assert!(built_in(&cards(root)).is_none());
+
+        write(root, "proc/asound/card1/pcm2p/info", "id: HEADPHONE/SPEAKER Analog\n");
+        let card = built_in(&cards(root)).unwrap();
+        assert_eq!((card.index, card.speakers().unwrap().0), (1, 2));
+        write(root, "proc/asound/card1/pcm3p/info", "id: speaker (*)\n");
+        assert_eq!(built_in(&cards(root)).unwrap().speakers().unwrap().0, 3);
+    }
+
+    #[test]
+    fn headphone_jacks_can_appear_before_the_speakers() {
+        let dir = test_dir::new("olo-chime-jacks-");
+        let root = dir.path();
+        write(root, "proc/asound/cards", " 0 [PCH]: HDA-Intel - HDA Intel PCH\n");
+        write(root, "proc/asound/card0/pcm0p/info", "id: Headphones (*)\n");
+        write(root, "proc/asound/card0/pcm1p/info", "id: Headset Out\n");
+        assert!(built_in(&cards(root)).is_none());
+
+        write(root, "proc/asound/card0/pcm2p/info", "id: ALC3287 Analog\n");
+        assert_eq!(built_in(&cards(root)).unwrap().speakers().unwrap().0, 2);
+    }
+
+    #[test]
+    fn virtual_cards_cannot_stand_in_for_laptop_speakers() {
+        let dir = test_dir::new("olo-chime-virtual-");
+        let root = dir.path();
+        let virtuals = " 0 [TestRoute      ]: Loopback - Loopback\n 1 [Dummy          ]: Dummy - Dummy\n";
+        write(root, "proc/asound/cards", virtuals);
+        write(root, "proc/asound/card0/pcm0p/info", "id: Loopback PCM\n");
+        write(root, "proc/asound/card1/pcm0p/info", "id: Dummy PCM\n");
+        assert!(built_in(&cards(root)).is_none());
+
+        // The bracketed card ID is configurable. Only the driver
+        // field can rule this card out.
+        write(root, "proc/asound/cards", &format!("{virtuals} 2 [Loopback       ]: HDA-Intel - HDA Intel PCH\n"));
+        write(root, "proc/asound/card2/pcm0p/info", "id: ALC3287 Analog\n");
+        assert_eq!(built_in(&cards(root)).unwrap().index, 2);
     }
 
     /// The ThinkPad P1's cards, as its /proc says: NVIDIA's HDMI only,

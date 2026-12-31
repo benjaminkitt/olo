@@ -832,6 +832,9 @@ Accept
 Access
 存取
 
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
+Passwords 鎖定或連續 10 分鐘未使用這項權限時，存取權限即失效。有效期限最長為 12 小時。
+
 Account
 帳號
 
@@ -1192,6 +1195,9 @@ Agent Screens
 Agent Screens Aren’t Set Up on This Computer
 這部電腦尚未設定代理螢幕
 
+This release has no Agent Screens installer for {}.
+此版本沒有適用於 {} 的代理螢幕安裝程式。
+
 Agent Screens Aren’t Set Up on {}
 {} 上未設定代理螢幕
 
@@ -1551,6 +1557,12 @@ Allow {} to sign in to your hosts with your SSH keys?
 
 Allow {}’s programs to keep running
 允許 {} 的程式繼續執行
+
+Allow “{}” to sign in with your SSH keys?
+允許「{}」使用您的 SSH 金鑰登入嗎？
+
+Allow “{}” to use your passwords?
+允許「{}」使用您的密碼嗎？
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 允許「{0}」使用{1}{2}嗎？選擇「始終允許」後，此應用程式每次要求時都可使用。可在「檔案 ▸ 已獲准的應用程式…」中復原。
@@ -2326,8 +2338,8 @@ Ask about the weather…
 Ask about your calendars
 詢問行事曆
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-在這裡詢問行事曆。助手可查看已顯示行事曆中過去一個月到未來四個月的行程，也可以起草行程，由您儲存後才會新增。
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+在這裡詢問日曆相關問題。助理會收到目前顯示的日曆中過去一個月和未來四個月的行程。助理可以建議新行程和變更。只有按下建議卡片上的按鈕後，才會儲存相關內容。
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 請代理做一份站會、燃盡圖或其他它能保持更新的內容，它就會釘選在這裡（oa pin set）。您在釘選上按下的內容會告訴製作它的代理。
@@ -3610,6 +3622,21 @@ Changing…
 Charging resumes below {}%.
 電量降至 {}% 以下時恢復充電。
 
+Loading messages…
+正在載入訊息…
+
+No messages here yet.
+這裡還沒有訊息。
+
+Chat List
+聊天列表
+
+Scroll to Newest
+捲動至最新訊息
+
+Cancel Reply
+取消回覆
+
 Chat
 聊天
 
@@ -4160,7 +4187,7 @@ Close All
 全部關閉
 
 Close All from {}
-關閉 {} 的所有視窗
+關閉 {} 的所有通知
 
 Close File Manager
 關閉檔案管理器
@@ -5098,6 +5125,9 @@ Couldn’t read this item’s fields
 Couldn’t read your password store: {}
 無法讀取你的密碼庫：{}
 
+Couldn’t read {}’s settings
+無法讀取 {} 的設定
+
 Couldn’t read “{}”: {}.
 無法讀取「{}」：{}。
 
@@ -5200,6 +5230,12 @@ Couldn’t write the shared copy: {}
 Couldn’t {}
 無法{}
 
+Couldn’t apply “{}” on {}
+無法在 {1} 上套用「{0}」
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+無法從 GitHub 下載 Brush。未安裝任何項目。
+
 Couldn’t {} on {}
 無法在 {1} 上{0}
 
@@ -5223,6 +5259,9 @@ Cover
 
 Crate
 Crate
+
+Create
+建立
 
 Create Link
 新增連結
@@ -6001,6 +6040,12 @@ Disk Usage
 Disk:
 磁碟：
 
+Backup Key
+金鑰
+
+DiskBackup needs this key to read the backups.
+DiskBackup 需要此金鑰才能讀取備份。
+
 DiskBackup
 DiskBackup
 
@@ -6075,6 +6120,9 @@ Disks
 
 Disks plugged in
 已插入的磁碟
+
+Dismiss Item
+移除項目
 
 Dismiss {n} Items
 other: 移除 {n} 項
@@ -6310,6 +6358,72 @@ Drive
 Drive Setup
 Drive Setup
 
+{} partitions
+{} 分割區
+
+No partitions
+沒有分割區
+
+Free space
+可用空間
+
+Encrypted (LUKS)
+已加密（LUKS）
+
+RAID member
+RAID 成員
+
+Optical drive
+光碟機
+
+SD card
+SD 卡
+
+USB drive
+USB 磁碟機
+
+Removable drive
+卸除式磁碟機
+
+Hard disk
+傳統硬碟
+
+Solid-state drive
+固態硬碟
+
+Disk image
+磁碟映像
+
+Disk image “{}”
+磁碟映像「{}」
+
+healthy
+正常
+
+Failing. Back up your files now.
+磁碟即將故障。請立即備份檔案。
+
+{n} hours of use
+other: 已運作 {n} 小時
+
+holds the running system
+包含執行中的系統
+
+mounted at {}
+已掛載至 {}
+
+locked
+已鎖定
+
+not mounted
+未掛載
+
+nearly full
+即將用完空間
+
+{} free. Choose {} to use it.
+有 {} 可用空間。選擇「{}」即可使用。
+
 Drive {}:
 磁碟機 {}：
 
@@ -6432,6 +6546,12 @@ Each command acts on every job selected that it can. Choose one alone to see its
 
 Each command acts on every screen selected that it can. Choose one alone to watch it.
 每個指令都會作用於所選螢幕中所有適用的螢幕。只選一個即可觀看它。
+
+Each core
+每個核心
+
+Each core now
+各核心的目前使用率
 
 Each core ({})
 每個核心（{}）
@@ -6865,6 +6985,27 @@ Environment variables to remove · {}
 Erase All Backups…
 抹掉所有備份…
 
+Validate Fully
+完整驗證
+
+Delete Backups
+刪除備份
+
+Erase All Backups
+抹掉所有備份
+
+Erase All
+全部抹掉
+
+(up to {})
+（最多 {}）
+
+A fresh backup starts right after, copying everything again.
+接著會立即開始新的備份，重新拷貝所有內容。
+
+The next backup (when you click {}) copies everything again.
+按一下「{}」後，下次備份會重新拷貝所有內容。
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 抹掉 {} 中的所有備份嗎？所有檔案的所有版本（包括其他電腦的備份）都將刪除，佔用的空間會釋放。{} 此操作無法復原。
 
@@ -7152,6 +7293,18 @@ Export Video
 
 Export Video…
 匯出影片…
+
+Olo can’t edit this video.\n\n{}
+Olo 無法編輯這部影片。\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+無法修剪這部影片。\n\n{}
+
+Exported “{}”.
+已匯出「{}」。
+
+Done Cropping
+完成裁切
 
 Export canceled.
 已取消匯出。
@@ -7491,6 +7644,18 @@ Find your phone
 
 Find:
 尋找：
+
+Case-sensitive
+區分大小寫
+
+Whole words only
+僅比對完整單字
+
+Wrap-around search
+循環搜尋
+
+Search backward
+反向搜尋
 
 Finding the server…
 正在尋找伺服器…
@@ -8809,6 +8974,15 @@ Ignored ({})
 Image
 影像
 
+{} image, {} × {}
+{} 影像，{} × {}
+
+SVG drawing, {} × {}
+SVG 圖形，{} × {}
+
+Edited image, {} × {}
+已編輯的影像，{} × {}
+
 Immediately
 立即
 
@@ -9345,6 +9519,363 @@ Installed, but its service isn’t running.
 
 Installing
 正在安裝
+
+The host needs newer system libraries ({}). Update its operating system.
+主機需要較新版本的系統程式庫（{}）。請更新主機的作業系統。
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+主機缺少程式庫（{}）。請以 root 身分安裝，然後按一下「{}」。
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+主機沒有軟體算繪器。請以 root 身分安裝 Mesa 的 EGL 程式庫和驅動程式，然後按一下「{}」。
+
+{n} screens are running ({}).
+other: 有 {n} 個螢幕正在執行（{}）。
+
+Preparing Chrome
+正在準備 Chrome
+
+Downloading an emoji font
+正在下載表情符號字型
+
+Downloading Chrome
+正在下載 Chrome
+
+Unpacking Chrome
+正在解壓縮 Chrome
+
+A screen is still running. Stop it below, then try again.
+仍有一個螢幕正在執行。請在下方將其停止，然後再試一次。
+
+Screens are still running. Stop them below, then try again.
+仍有螢幕正在執行。請在下方全部停止，然後再試一次。
+
+Couldn’t stop {}
+無法停止 {}
+
+it’s no longer running.
+這個螢幕已停止執行。
+
+the host didn’t give a reason.
+主機未說明原因。
+
+Installing the typing helper
+正在安裝輸入輔助程式
+
+Checking for Olo releases
+正在檢查 Olo 版本
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+請先在 Rex 分頁更新輸入輔助程式，再安裝代理螢幕。
+
+Stop the running screens ({}) before updating.
+更新前請停止正在執行的螢幕（{}）。
+
+You set up this forward.
+你設定了這個連接埠轉送。
+
+The olo forward command set this up.
+這個連接埠轉送是使用 olo forward 指令設定的。
+
+Opening a link set up this forward.
+開啟連結時設定了這個連接埠轉送。
+
+Rex restores it after a restart. Stop removes it.
+Rex 重新啟動後會還原轉送。按一下「停止」即可移除。
+
+It ends when its session closes.
+工作階段關閉時，轉送就會結束。
+
+It ends when you stop it or close Rex.
+停止轉送或關閉 Rex 時，轉送就會結束。
+
+This port is on this computer. Click Open to view it in your browser.
+這個連接埠位於這台電腦。按一下「開啟」即可在瀏覽器中查看。
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+這個連接埠位於 {}。按一下「開啟」即可將其轉送到本機並在瀏覽器中查看。
+
+This forward ends when you stop it or its session closes.
+停止轉送或關閉工作階段時，這個連接埠轉送就會結束。
+
+Forward expired
+連接埠轉送已到期
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+本機流量已停止。請檢查主機。Rex 無法確認監聽連接埠是否已關閉。
+
+Sync conflict on {}
+{} 上的同步衝突
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex 已將衝突檔案的副本儲存為「{}」。
+
+Rex saved {n} conflict copies in “{}”.
+other: Rex 已在「{}」中儲存 {n} 個衝突副本。
+
+This forward closes after {n} minutes, even with active connections.
+other: 即使仍有連線，這個轉送也會在 {n} 分鐘後關閉。
+
+This forward closes after {n} minutes without connections.
+other: 若連續 {n} 分鐘沒有連線，這個轉送就會關閉。
+
+This forward closes after {n} seconds, even with active connections.
+other: 即使仍有連線，這個轉送也會在 {n} 秒後關閉。
+
+This forward closes after {n} seconds without connections.
+other: 若連續 {n} 秒沒有連線，這個轉送就會關閉。
+
+Claim Banked Reset…
+使用備用重設…
+
+Claim Reset
+使用重設
+
+Sign In Again with Link…
+透過連結重新登入…
+
+A .repo file’s address
+.repo 檔案的位址
+
+A Copr project
+Copr 專案
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+透過 RPM Fusion 取得 Fedora 無法散布的編解碼器和驅動程式
+
+Mute notifications
+將通知靜音
+
+Pin in chat list
+在聊天列表中置頂
+
+Replace all occurrences
+取代所有相符項目
+
+Rule for Control
+控制項規則
+
+Inspect an otalk app or layer without installing it.
+檢查 otalk App 或圖層，無須安裝。
+
+No package
+沒有套件
+
+Open Package…
+開啟套件…
+
+Open a package to inspect its source and requested access.
+開啟套件以檢查原始碼和要求的存取權限。
+
+Save the original package, including its source and assets.
+儲存原始套件，包括原始碼和資源。
+
+otalk access
+otalk 存取權限
+
+Claim one of {}’s banked resets now?
+現在要為 {} 使用一次備用重設嗎？
+
+Claim one of {}’s banked resets now (expires {})?
+現在要為 {} 使用一次備用重設嗎（{} 到期）？
+
+This refills the quota immediately and uses one banked reset.
+這會立即補滿配額，並用掉一次備用重設的機會。
+
+Replace All
+全部取代
+
+Change App
+修改 App
+
+Change Game
+修改遊戲
+
+Edit Source…
+編輯原始碼…
+
+Show Rules…
+顯示規則…
+
+Manage Layers…
+管理圖層…
+
+Ask for a Change…
+要求更改…
+
+Review Access…
+檢查存取權限…
+
+otalk Packages
+otalk 套件
+
+Open Package
+開啟套件
+
+Save Package Copy
+儲存套件副本
+
+Check Feature
+檢查功能
+
+Try Copy
+試用副本
+
+Check the package
+檢查套件
+
+Reading package…
+正在讀取套件…
+
+No changes applied.
+未套用任何更改。
+
+Saving copy…
+正在儲存副本…
+
+Copy saved.
+已儲存副本。
+
+Checking the package…
+正在檢查套件…
+
+Stopped waiting.
+已停止等待。
+
+Allow for 15 Minutes
+允許 15 分鐘
+
+Allow for an Hour
+允許 1 小時
+
+Allow for 24 Hours
+允許 24 小時
+
+Deny Access
+拒絕存取
+
+Revoke Access
+撤銷存取權限
+
+Apply Mapping
+套用對應
+
+Couldn’t open the agent picker
+無法開啟代理程式選擇器
+
+Open Private Preview
+開啟私密預覽
+
+Remove Backup Service
+移除備份服務
+
+Run Command on This Computer
+在這台電腦上執行指令
+
+A session on {} wants to run this command.
+主機 {} 上的工作階段要求執行此指令。
+
+Run Command
+執行指令
+
+Or look at the camera.
+或看向相機。
+
+You can also use Touch ID or look at the camera.
+你也可以使用 Touch ID 或看向相機。
+
+You can also use Touch ID to approve the command.
+也可以用 Touch ID 核准此指令。
+
+Enter
+進入
+
+A text value is required.
+請輸入文字值。
+
+Enter Key Mode
+進入按鍵模式
+
+Check the list to see which changes took effect.
+請查看列表，確認哪些更改已生效。
+
+“{}” has an older typing helper. Click to open “{}”.
+「{}」上的輸入輔助程式版本較舊。按一下以開啟「{}」。
+
+Olo’s skill for agents is up to date on “{}”.
+「{}」上的 Olo 代理技能已是最新版本。
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+「{}」上的 Olo 代理技能有可用更新。按一下以開啟帳號設定。
+
+Olo’s typing helper is up to date on “{}”.
+「{}」上的 Olo 輸入輔助程式已是最新版本。
+
+The typing helper on “{}” has an update. Click to open “{}”.
+「{}」上的輸入輔助程式有可用更新。按一下以開啟「{}」。
+
+{n} members
+other: {n} 名成員
+
+{n} subscribers
+other: {n} 名訂閱者
+
+Add This Computer’s {} Sign-In
+加入這台電腦上的 {} 登入資訊
+
+Use This Computer’s {} Sign-In
+使用這台電腦上的 {} 登入資訊
+
+Add {} Sign-In from {}
+加入 {1} 上的 {0} 登入資訊
+
+Use {} Sign-In from {}
+使用 {1} 上的 {0} 登入資訊
+
+channel
+頻道
+
+group
+群組
+
+bot
+機器人
+
+Listed publisher
+列出的發行者
+
+Host versions
+主機版本
+
+App versions
+App 版本
+
+{} through {}
+{} 至 {}（含）
+
+Requires {} version {} or later
+需要 {} 版本 {} 或更新版本
+
+Requires layer {}
+需要圖層 {}
+
+Access declared in source
+原始碼中宣告的存取權限
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo 無法讀取存取權限宣告。試用此 App 前，請先檢查原始碼。
+
+Access listed by the publisher
+發行者列出的存取權限
+
+Review {} at line {}
+檢查第 {1} 行的 {0}
+
+Results
+結果
+
+Package contents
+套件內容
 
 Installing Olo
 正在安裝 Olo
@@ -10045,6 +10576,33 @@ Show Pins
 Show in Activity
 在活動中顯示
 
+{} · transcript
+{} · 對話紀錄
+
+Filter Activity
+篩選活動
+
+Group Activity
+將活動分組
+
+Dismiss Error
+關閉錯誤提示
+
+Minimize Floating Terminal
+最小化浮動終端機
+
+Close Floating Terminal
+關閉浮動終端機
+
+No command waiting for approval.
+沒有等候核准的指令。
+
+Couldn’t open {}
+無法開啟 {}
+
+Close:
+關閉：
+
 Show in {}
 在 {} 中顯示
 
@@ -10713,6 +11271,15 @@ Keep It Going enabled.
 
 Keep It Going in “{}”
 在「{}」中繼續工作
+
+the coding agent
+程式設計代理程式
+
+Terminal sends this message to {} in “{}” after a pause.
+「{1}」中的操作暫停一段時間後，Terminal 會將這則訊息傳送給{0}。
+
+Leave this blank to use “{}” from {}.
+留空則使用{1}中設定的「{0}」。
 
 Keep It Going says
 繼續工作提示語
@@ -11833,6 +12400,9 @@ Looking at both hosts
 Looking at its disk…
 正在檢查磁碟…
 
+This host uses the Agent Screens tools from Olo Desktop.
+此主機使用 Olo Desktop 提供的代理螢幕工具。
+
 Looking at the Host’s Screens
 正在查看主機的螢幕
 
@@ -11994,6 +12564,9 @@ Magic Keyboard with Touch ID and Numeric Keypad
 
 Magic Trackpad
 Magic Trackpad
+
+The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}
+郵件已移動，但 Mail 無法還原所有 Gmail 標籤。\n\n{}
 
 Mail
 Mail
@@ -12880,6 +13453,498 @@ Neither kind of Rex server is in use on {}. Start one of them:
 Network
 網路
 
+{} answered the address check
+{} 回應了位址檢查
+
+Address conflict
+位址衝突
+
+Affected address: {}
+衝突的位址：{}
+
+Another device is using the address assigned to {}. Reconnecting may get a different address.
+其他裝置正在使用指派給 {} 的位址。重新連線後可能會取得其他位址。
+
+Another device is using the address configured for {}. Check the static address with your network administrator.
+其他裝置正在使用為 {} 設定的位址。請向網路管理員確認固定位址。
+
+Apply each network change separately.
+請逐一套用網路變更。
+
+Change the ARP settings only for {} and {}? Doctor leaves both adapters enabled and saves these settings for future connections.
+只變更 {} 和 {} 的 ARP 設定嗎？Doctor 會讓兩張網路卡維持啟用，並儲存設定供日後連線時使用。
+
+Confirmed
+已確認
+
+Current MAC address: {}
+目前的 MAC 位址：{}
+
+DNS problem
+DNS 問題
+
+Diagnosis: {}
+診斷結果：{}
+
+Doctor can reconnect this adapter to request a DHCP lease. This can interrupt transfers and remote sessions.
+Doctor 可以重新連接這張網路卡以要求 DHCP 租約。傳輸和遠端工作階段可能會中斷。
+
+Doctor can start NetworkManager for this session.
+Doctor 可以為這個工作階段啟動 NetworkManager。
+
+Doctor couldn’t check this network problem. Click Check Again to retry.
+Doctor 無法檢查這個網路問題。請按一下「重新檢查」。
+
+Doctor couldn’t contact NetworkManager. Check which service manages this computer’s connections.
+Doctor 無法聯絡 NetworkManager。請確認哪個服務在管理這台電腦的網路連線。
+
+Doctor couldn’t verify the connection after requesting a new lease.
+要求新租約後，Doctor 無法驗證連線。
+
+Doctor made the change but couldn’t update the Undo history.
+Doctor 已套用變更，但無法更新復原記錄。
+
+Doctor removed its ARP rule and kept later changes.
+Doctor 已移除自己新增的 ARP 規則，並保留後續變更。
+
+Doctor started NetworkManager but couldn’t verify its status.
+Doctor 已啟動 NetworkManager，但無法確認服務狀態。
+
+Doctor stopped NetworkManager.
+Doctor 已停止 NetworkManager。
+
+Doctor will set arp_ignore to 1 and arp_announce to 2 on these two adapters. It keeps stricter settings and leaves address conflict detection on.
+Doctor 會在兩張網路卡上將 arp_ignore 設為 1，將 arp_announce 設為 2。較嚴格的設定會保留，位址衝突偵測也會維持啟用。
+
+Ethernet is interfering with Wi-Fi
+Ethernet 干擾了 Wi-Fi
+
+Fix…
+修復…
+
+IP addresses: {}
+IP 位址：{}
+
+Likely
+很可能
+
+Limited connectivity
+連線受限
+
+Name lookups failed on {}. Check the DNS settings for this connection.
+{} 上的名稱解析失敗。請檢查此連線的 DNS 設定。
+
+NetworkManager event: {}
+NetworkManager 事件：{}
+
+NetworkManager is running.
+NetworkManager 正在執行。
+
+NetworkManager is unavailable
+無法使用 NetworkManager
+
+NetworkManager reported an address conflict on {}. Doctor couldn’t identify the other device.
+NetworkManager 回報 {} 發生位址衝突。Doctor 無法辨識另一台裝置。
+
+NetworkManager reports limited internet access on {}.
+NetworkManager 回報 {} 的網際網路存取受限。
+
+No IP address
+無 IP 位址
+
+No default route
+無預設路由
+
+Olo couldn’t restore every network setting. Check the adapters before trying again.
+Olo 未能還原所有網路設定。請檢查網路卡後再試一次。
+
+Olo couldn’t verify the network repair files. Check them before trying again.
+Olo 無法驗證網路修復檔案。請檢查這些檔案後再試一次。
+
+Permanent MAC address: {}
+永久 MAC 位址：{}
+
+Reconnect {} to request a new DHCP lease? This can interrupt transfers and disconnect remote sessions.
+重新連接 {} 以要求新的 DHCP 租約嗎？這可能會中斷傳輸，並切斷遠端工作階段的連線。
+
+Reconnect…
+重新連線…
+
+Renewing the connection
+正在更新連線
+
+Repeated connection loss
+連線反覆中斷
+
+Restore the previous ARP settings? Doctor will leave later changes alone.
+還原先前的 ARP 設定嗎？Doctor 會保留之後的變更。
+
+Restoring the adapters’ previous ARP settings
+正在還原網路卡先前的 ARP 設定
+
+Route priority: {}
+路由優先順序：{}
+
+Router: {}
+路由器：{}
+
+Start NetworkManager? It may activate network connections automatically.
+啟動 NetworkManager 嗎？此服務可能會自動啟用網路連線。
+
+Start NetworkManager…
+啟動 NetworkManager…
+
+Starting NetworkManager
+正在啟動 NetworkManager
+
+Stop NetworkManager? This can interrupt transfers and disconnect remote sessions.
+停止 NetworkManager 嗎？這可能會中斷傳輸，並切斷遠端工作階段的連線。
+
+Stopping NetworkManager
+正在停止 NetworkManager
+
+The ARP settings are in effect. Doctor couldn’t verify the connection.
+ARP 設定已生效。Doctor 無法驗證連線。
+
+The ARP settings are in effect. The connection has recovered.
+ARP 設定已生效。連線已恢復。
+
+The ARP settings are in effect. The connection hasn’t recovered yet.
+ARP 設定已生效。連線尚未恢復。
+
+The adapters or their settings changed. Check the network again.
+網路卡或其設定已變更。請重新檢查網路。
+
+The connection has recovered.
+連線已恢復。
+
+The connection isn’t ready yet. Click Check Again to see if it has recovered.
+連線尚未就緒。請按一下「重新檢查」，看看連線是否已恢復。
+
+The network administrator has already set these options. Review them before making changes.
+網路管理員已設定這些選項。請先檢查再變更。
+
+The network changed. Click Check Again before trying this repair.
+網路已變更。請先按一下「重新檢查」，再嘗試修復。
+
+The network repair was canceled.
+已取消網路修復。
+
+This computer uses NetworkManager, but the service isn’t running.
+這台電腦使用 NetworkManager，但該服務未執行。
+
+This network problem is no longer listed.
+這個網路問題已不在清單中。
+
+Two adapters are answering for one address
+兩張網路卡都在回應同一個位址的要求
+
+Uncertain
+不確定
+
+Undo restores only ARP settings that still match Doctor’s changes.
+「復原」只會還原 Doctor 變更後未再修改的 ARP 設定。
+
+Undo restores {}.
+「復原」會還原 {}。
+
+Undo removes {}.
+「復原」會移除 {}。
+
+Undo installs {}.
+「復原」會安裝 {}。
+
+Undo creates the folder {}.
+「復原」會建立資料夾 {}。
+
+Undo removes {} if the folder is empty.
+「復原」只會在資料夾 {} 為空白時將其移除。
+
+Undo sets {} to {}.
+「復原」會將 {} 設為 {}。
+
+Undo starts {}.
+「復原」會啟動 {}。
+
+Undo stops {}.
+「復原」會停止 {}。
+
+Undo enables {}.
+「復原」會啟用 {}。
+
+Undo disables {}.
+「復原」會停用 {}。
+
+Undo restarts {}.
+「復原」會重新啟動 {}。
+
+Undo reloads the systemd settings for {}.
+「復原」會重新載入 {} 的 systemd 設定。
+
+Undo makes {} the default boot target.
+「復原」會將 {} 設為預設開機目標。
+
+Undo reloads the NetworkManager settings.
+「復原」會重新載入 NetworkManager 設定。
+
+Undo reloads the session bus settings.
+「復原」會重新載入工作階段匯流排的設定。
+
+Undo restores {} for this session.
+「復原」會還原這個工作階段的 {}。
+
+Undo disables copy-on-write for {}.
+「復原」會為 {} 停用寫入時複製。
+
+Undo restores copy-on-write for {}.
+「復原」會為 {} 還原寫入時複製。
+
+Undo adds {} to the kernel command line.
+「復原」會將 {} 加入核心命令列。
+
+Undo removes {} from the kernel command line.
+「復原」會從核心命令列移除 {}。
+
+Undo sets the login shell for {} to {}.
+「復原」會將 {} 的登入 shell 設為 {}。
+
+Undo rebuilds the startup images.
+「復原」會重建開機映像檔。
+
+Undo moves running programs off CPUs {}.
+「復原」會將 CPU {} 上執行的程式移到其他 CPU。
+
+Undo lets programs use CPUs {} again.
+「復原」會讓程式重新使用 CPU {}。
+
+Undo sets the system crypto policy to {}.
+「復原」會將系統加密原則設為 {}。
+
+Undo restores the OpenSSH server settings.
+「復原」會還原 OpenSSH 伺服器設定。
+
+Undo restores the OpenSSH client settings.
+「復原」會還原 OpenSSH 用戶端設定。
+
+Undo lets the window server for account {} set priorities at the next sign-in.
+選擇「復原」後，從下次登入起，帳號 {} 的視窗伺服器就能設定優先順序。
+
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+選擇「復原」後，從下次登入起，帳號 {} 的視窗伺服器將失去設定優先順序的權限。
+
+Doctor couldn’t save the previous contents of {}.
+Doctor 無法儲存 {} 變更前的內容。
+
+Doctor couldn’t save all the previous contents of {}.
+Doctor 無法完整儲存 {} 變更前的內容。
+
+Doctor couldn’t read the previous value of {}.
+Doctor 無法讀取 {} 變更前的值。
+
+Doctor couldn’t tell whether {} used copy-on-write.
+Doctor 無法判斷 {} 先前是否使用寫入時複製。
+
+The previous boot target is unknown.
+先前的開機目標不明。
+
+A session variable stays set until you sign out.
+有一個工作階段變數會一直保留到你登出。
+
+The previous login shell for {} is unknown.
+{} 先前的登入 shell 不明。
+
+Undo can’t roll back package updates.
+「復原」無法將套件還原到更新前的版本。
+
+PackageKit and the dnf service stay installed.
+PackageKit 和 dnf 服務會繼續保留在系統中。
+
+PackageKit stays installed.
+PackageKit 會繼續保留在系統中。
+
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+「復原」會保留 {} 版本庫。你可以在「系統更新」中移除該版本庫的發行套件。
+
+The Thunderbolt device stays authorized. Use {} to revoke access.
+此 Thunderbolt 裝置仍獲授權。若要撤銷存取權，請使用 {}。
+
+The SELinux labels stay in place.
+SELinux 標籤會保持不變。
+
+The new system accounts remain on the computer.
+新增的系統帳號會保留在這部電腦上。
+
+Undo can’t restore the saved build {}.
+「復原」無法還原已儲存的建置版本 {}。
+
+Swap returns at startup if it’s listed in {}.
+如果 {} 中列出了交換空間，系統會在下次開機時重新啟用它。
+
+Doctor couldn’t read the previous system crypto policy.
+Doctor 無法讀取先前的系統加密原則。
+
+Undo stops NetworkManager only if this is still the service Doctor started.
+只有當 NetworkManager 仍是 Doctor 啟動的執行個體時，「復原」才會停止該服務。
+
+Updating the two adapters’ ARP settings
+正在更新兩張網路卡的 ARP 設定
+
+Wi-Fi is interfering with Ethernet
+Wi-Fi 干擾了 Ethernet
+
+{} answered an address check for {}. This can prevent {} from reaching its router.
+{} 回應了對 {} 的位址檢查。這可能導致 {} 無法連上路由器。
+
+{} didn’t receive an address from the DHCP server.
+{} 未從 DHCP 伺服器收到位址。
+
+{} has lost its default route several times.
+{} 多次失去預設路由。
+
+{} has no default route. Check the router address and routes for this connection.
+{} 沒有預設路由。請檢查此連線的路由器位址和路由。
+
+{} has no usable IP address. Check its connection settings.
+{} 沒有可用的 IP 位址。請檢查連線設定。
+
+{} interface: {}
+{} 介面：{}
+
+{} lost its default route several times. The route is back now.
+{} 曾多次失去預設路由。路由已恢復。
+
+{} received a DHCP lease but has no default route to the router.
+{} 取得了 DHCP 租約，但沒有通往路由器的預設路由。
+
+Olo prefers services in the order shown. The checkmark shows which service is in use.
+Olo 會按清單順序優先使用網路服務。勾號表示使用中的服務。
+
+Open Doctor…
+開啟 Doctor…
+
+Olo Doctor couldn’t open.
+無法開啟 Olo Doctor。
+
+Available as a fallback
+可作為備用連線
+
+{} answered requests for the IP address of {}.
+{} 回應了針對 {} 的 IP 位址發出的要求。
+
+Another device is using the IP address of {}.
+其他裝置正在使用 {} 的 IP 位址。
+
+NetworkManager reported an address conflict on {}.
+NetworkManager 回報 {} 發生位址衝突。
+
+{} didn’t get an IP address.
+{} 未取得 IP 位址。
+
+{} got an address from DHCP but has no default route.
+{} 透過 DHCP 取得了位址，但沒有預設路由。
+
+{} has no default route.
+{} 沒有預設路由。
+
+Check the DNS settings for {}.
+請檢查 {} 的 DNS 設定。
+
+{} has repeatedly lost its default route.
+{} 反覆失去預設路由。
+
+{} has limited internet access.
+{} 的網際網路存取受限。
+
+Current MAC address:
+目前的 MAC 位址：
+
+Permanent MAC address:
+永久 MAC 位址：
+
+Address assignment:
+位址指派：
+
+Lease expires:
+租約到期時間：
+
+Internet access:
+網際網路存取：
+
+Default route:
+預設路由：
+
+Route priority:
+路由優先順序：
+
+IPv4
+IPv4
+
+IPv6
+IPv6
+
+Another adapter on this computer answered for this IP address.
+這台電腦的另一張網路卡回應了針對此 IP 位址的要求。
+
+Another device is using this IP address.
+其他裝置正在使用此 IP 位址。
+
+The adapter received an IP address but no default route.
+網路卡取得了 IP 位址，但沒有預設路由。
+
+Doctor can reconnect this adapter to request a new address.
+Doctor 可以重新連接這張網路卡以要求新位址。
+
+Doctor can help you start NetworkManager.
+Doctor 可以協助你啟動 NetworkManager。
+
+Invalid network finding.
+網路檢查結果無效。
+
+The connection or its diagnosis changed. Check Network again.
+連線或診斷結果已變更。請重新檢查「網路」。
+
+The network changed. Check it again before continuing.
+網路已變更。請重新檢查後再繼續。
+
+NetworkManager did not confirm the change.
+NetworkManager 未確認變更。
+
+NetworkManager did not renew this connection.
+NetworkManager 未更新這個連線。
+
+NetworkManager did not confirm the connection in time. Check Network again.
+NetworkManager 未及時確認連線。請重新檢查「網路」。
+
+Doctor stopped waiting. NetworkManager may still finish connecting.
+Doctor 已停止等待。NetworkManager 仍有可能完成連線。
+
+NetworkManager started but did not respond. Doctor stopped it again.
+NetworkManager 啟動後沒有回應。Doctor 已將其停止。
+
+NetworkManager did not respond. Check the service before continuing.
+NetworkManager 沒有回應。請檢查服務後再繼續。
+
+Started NetworkManager
+已啟動 NetworkManager
+
+Updated the adapters’ ARP settings
+已更新網路卡的 ARP 設定
+
+The Ethernet adapter or its connection changed.
+Ethernet 網路卡或其連線已變更。
+
+Adapters at the time of repair: {} and {}
+修復時的網路卡：{} 和 {}
+
+Updated ARP settings for {} and {}
+已更新 {} 和 {} 的 ARP 設定
+
+The DHCP lease lists a router. The route may be disappearing while the connection stays active.
+DHCP 租約中列出了路由器。連線仍在運作時，路由可能會消失。
+
+Olo is using {}. {} has no default route.
+Olo 正在使用 {}。{} 沒有預設路由。
+
 Network name
 網路名稱
 
@@ -13116,6 +14181,9 @@ Olo 可將 Worktrunk 的資料夾設成{}中的資料夾（{}）。其他 Worktr
 
 Use Terminal's Place
 使用終端機的資料夾
+
+New Worktree
+新增工作樹
 
 New Worktree…
 新增工作樹…
@@ -15448,6 +16516,12 @@ Other Programs
 Other Updates
 其他更新
 
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+同一工作階段中的其他指令也可以讀取您的密碼，並使用您的 SSH 金鑰登入。
+
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
+這個終端機中的其他指令也可以讀取您的密碼，並使用您的 SSH 金鑰登入。
+
 Other releases:
 其他發行版本：
 
@@ -16048,6 +17122,18 @@ Phone Settings…
 Phone number:
 電話號碼：
 
+Reply to this group on your phone.
+請在手機上回覆這個群組。
+
+Unknown sender
+未知寄件者
+
+Group: {}
+群組：{}
+
+Group conversation
+群組對話
+
 Pi
 Pi
 
@@ -16095,6 +17181,9 @@ Pinch to zoom
 
 Pink
 粉紅
+
+Pinned
+已釘選
 
 Pins
 釘選
@@ -16636,6 +17725,9 @@ Quota Left
 Quota unavailable
 無法取得配額
 
+Quotas
+額度
+
 Quotas:
 額度：
 
@@ -16704,6 +17796,24 @@ Reaches:
 
 React
 新增表情回應
+
+Love reaction
+喜愛
+
+Like reaction
+喜歡
+
+Dislike reaction
+不喜歡
+
+Laugh reaction
+大笑
+
+Emphasize reaction
+強調
+
+Question reaction
+提問
 
 Read
 讀取
@@ -17332,6 +18442,9 @@ Rename Tab
 Rename Tab…
 重新命名分頁…
 
+Rename Worktree
+重新命名工作樹
+
 Rename Worktree…
 重新命名工作樹…
 
@@ -17383,6 +18496,12 @@ Replaced by a newer one
 Replace…
 替換…
 
+{} wrote:
+{} 寫道：
+
+On {}, {} wrote:
+{1} 於 {0} 寫道：
+
 Reply
 回復
 
@@ -17418,6 +18537,12 @@ Requests per Minute
 
 Rescan
 重新掃描
+
+Rescan Wi-Fi networks
+重新搜尋
+
+Scanning for Wi-Fi networks…
+正在搜尋…
 
 Reset
 重設
@@ -17887,6 +19012,9 @@ Rotate Left
 Rotate Right
 向右旋轉
 
+Rotating…
+正在旋轉…
+
 Rotate the tiles
 旋轉平鋪塊
 
@@ -18316,6 +19444,9 @@ Screen is blank.
 Screen name is too long (at most {} bytes).
 螢幕名稱過長（最多 {} 位元組）。
 
+Screen status is unavailable. Select the screen again to retry.
+無法取得螢幕狀態。請重新選擇螢幕再試一次。
+
 Screens
 螢幕
 
@@ -18411,6 +19542,9 @@ No rows match.
 
 Only the first {} of {} are shown and searched.
 共 {1}，僅顯示和搜尋前 {0} 列。
+
+Global search
+全域搜尋
 
 Searching…
 正在搜尋…
@@ -18516,6 +19650,9 @@ Select an item above to preview its file, pin, question, job or words here.
 
 Select an item to read it whole.
 選擇一項即可閱讀全文。
+
+Select an update to read about it: its versions, what changed, what it needs.
+選擇更新可查看版本、變更內容和所需的套件。
 
 Select an update to read about it: its versions, why it came out, what changed.
 選擇更新可查看版本、發布原因和更改內容。
@@ -18991,6 +20128,84 @@ Show
 Show Agent
 顯示代理程式
 
+Show Transcript
+顯示對話紀錄
+
+Show Terminal
+顯示終端機
+
+Show Screen
+顯示螢幕
+
+Open in Agent Screens
+在「代理螢幕」中開啟
+
+Show Controlling Agent
+顯示控制螢幕的代理程式
+
+All states
+所有狀態
+
+All types
+所有類型
+
+Standalone
+獨立執行
+
+Cancel Invitation
+取消邀請
+
+Filter agents & screens…
+篩選代理程式和螢幕…
+
+Group by Session
+依工作階段分組
+
+Group by Priority
+依優先順序分組
+
+Show in Sidebar
+在側邊欄顯示
+
+{} of {} shown
+共 {1} 項，顯示 {0} 項
+
+No agents or screens match “{}”.
+沒有符合「{}」的代理程式或螢幕。
+
+No matching agents or screens.
+沒有符合的代理程式或螢幕。
+
+No screens running
+沒有執行中的螢幕
+
+Screens appear here when an agent opens one.
+代理程式開啟的螢幕會顯示在這裡。
+
+Loading transcript…
+正在載入對話紀錄…
+
+Transcript unavailable
+無法顯示對話紀錄
+
+Waiting for the agent’s first turn…
+正在等候代理程式首次回覆…
+
+Showing the latest 1 MB of a long transcript.
+對話紀錄較長，僅顯示最後 1 MB。
+
+Thinking
+思考中
+
+Jump to Live
+跳到最新
+
+Jump to End
+跳到結尾
+
+Paused · {n} new
+other: 已暫停 · {n} 筆新內容
+
 Show Agent Tree
 顯示代理程式樹
 
@@ -19050,6 +20265,18 @@ Show Folder
 
 Show Hidden Files
 顯示隱藏檔案
+
+Show Navigator
+顯示導覽列
+
+Show Host in Olo Rex Client
+在 Olo Rex Client 中顯示主機
+
+Open Rex
+開啟 Rex
+
+A path: /…, ~/…, rex://host/… or a name here
+輸入路徑（/…、~/…、rex://host/…）或這裡的名稱
 
 Show Idle Panes in Activity
 在活動中顯示閒置窗格
@@ -19993,6 +21220,48 @@ Stop Screen…
 Stop Sharing
 停止共享
 
+Stop Subagents…
+停止子代理…
+
+Stop {}…
+停止{}…
+
+Stop {}?
+要停止{}嗎？
+
+{n} subagents
+other: {n} 個子代理
+
+{n} more commands are waiting.
+other: 還有 {n} 個指令正在等待。
+
+{n} commands
+other: {n} 個指令
+
+{}, and {}
+{}和{}
+
+This interrupts {}. Its tab will close.
+Rex 會中斷{}並關閉對應的分頁。
+
+This interrupts {}.
+Rex 會中斷{}。
+
+Their tabs will close.
+對應的分頁將關閉。
+
+Stop Command
+停止指令
+
+Stop Commands
+停止指令
+
+Stop Subagents
+停止子代理
+
+Stop Subagents and Commands
+停止子代理和指令
+
 Stop Subagent
 停止子代理
 
@@ -20704,6 +21973,9 @@ That host’s Rex server can’t be looked after from here: it isn’t reached o
 That is the official Olo repository.
 這是 Olo 的官方儲存庫。
 
+Use the full phone number, including the country code.
+請輸入包含國碼的完整電話號碼。
+
 That isn't a telephone number or an address.
 這不是電話號碼或位址。
 
@@ -20997,6 +22269,9 @@ The connection to the host ended first.
 
 The connection to this host ended.
 與此主機的連線已結束。
+
+The connection to the Rex server closed.
+與 Rex 伺服器的連線已關閉。
 
 The copy is no longer available. Copy the picture again.
 副本已無法使用。請重新複製圖片。
@@ -21507,6 +22782,78 @@ The most powerful (the processor)
 
 The most powerful ({})
 最強（{}）
+
+Olo’s helper has no build for a host
+沒有適用於其中一台主機的 Olo 輔助程式版本
+
+Olo’s helper couldn’t be put on a host
+無法在其中一台主機上安裝 Olo 輔助程式
+
+The new host couldn’t be looked at
+無法檢查新主機
+
+The old host couldn’t be looked at
+無法檢查原主機
+
+The old host couldn’t be measured
+無法計算原主機所需的空間
+
+The old host isn’t connected
+原主機未連線
+
+Its sessions couldn’t be read
+無法讀取原主機的工作階段
+
+rsync isn’t ready on the old host
+原主機上的 rsync 尚未就緒
+
+rsync isn’t ready on the new host
+新主機上的 rsync 尚未就緒
+
+The move’s key couldn’t be made
+無法建立遷移金鑰
+
+The move’s key couldn’t be let in
+無法授權遷移金鑰
+
+The new host’s key isn’t known
+新主機的金鑰未知
+
+The old host can’t reach the new one
+原主機無法連線到新主機
+
+The new host’s own files couldn’t be kept aside
+無法另外儲存新主機原有的檔案
+
+The copy didn’t start
+無法開始複製
+
+The copy didn’t finish
+複製未完成
+
+Something on the old host wouldn’t stop
+原主機上仍有項目無法停止
+
+The old host couldn’t be stopped
+無法停止原主機
+
+The last copy didn’t start
+無法開始最後一次複製
+
+The last copy didn’t finish
+最後一次複製未完成
+
+The new host isn’t connected
+新主機未連線
+
+A session couldn’t be made again
+無法重新建立工作階段
+
+Rex closed in the middle of the move
+遷移期間 Rex 已關閉
+
+Rex closed before the move was done
+遷移完成前 Rex 已關閉
 
 The move didn’t finish, and {} is stopped
 遷移未完成，{} 已停止
@@ -22081,6 +23428,12 @@ This account’s realtime priority limit is {}. With rtkit, a program ends when 
 This action exceeded the host’s size limit and can’t be shown here.
 此操作超出主機的大小限制，無法在此顯示。
 
+This approval also covers other commands in the same session.
+這項授權也適用於同一工作階段中的其他指令。
+
+This approval also covers other commands in this terminal.
+這項授權也適用於這個終端機中的其他指令。
+
 This backup was made by a newer Olo.
 此備份由更新版本的 Olo 建立。
 
@@ -22294,8 +23647,20 @@ This host’s daemon is older than archiving jobs: update Olo there.
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
 此主機的常駐程式版本早於工作檢視：請在該主機上更新 Olo，以便在這裡查看工作輸出。
 
-This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.
-此主機的常駐程式比此 App 舊，無法列出資料夾。請透過「主機… ▸ 設定主機」更新它，或輸入資料夾的路徑。
+This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.
+此主機上的 Armada 版本過舊，無法列出檔案夾。請選擇「{}」更新 Armada，或輸入檔案夾路徑。
+
+Use a separate admin account on this host’s SSH address.
+請在此主機的 SSH 位址上使用另一個管理員帳號。
+
+Choose the SSH agent or Olo Passwords.
+請選擇 SSH 代理程式或 Olo Passwords。
+
+cannot connect to {}: invalid socket path
+無法連線 {}：通訊端路徑無效
+
+the daemon closed its socket
+背景服務已關閉通訊端。
 
 This host’s daemon names who holds it, not what each runs or since when: update Olo there for more.
 此主機的常駐程式只說明由誰持有，不說明各自執行什麼或從何時開始：請在該主機上更新 Olo 以檢視更多。
@@ -22303,11 +23668,11 @@ This host’s daemon names who holds it, not what each runs or since when: updat
 This host’s kernel refused the new file-watch limits, as it does inside a container.
 此主機的核心拒絕了新的檔案監看上限，在容器內就是如此。
 
-This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.
-此主機的 olo-armadad 版本較舊，無法說明移除 {} 會帶走什麼：請更新它（Hosts…，Update…）以在此移除代理程式。
+This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.
+此主機上的 Armada 版本過舊，無法列出移除 {} 時會刪除的內容。請選擇「{}」更新 Armada。
 
-This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
-此主機的 olo-armadad 版本較舊，不接收檔案：請更新它（Hosts…，Update…）以貼上檔案。
+Choose {} to update Armada before pasting files on this host.
+在此主機上貼上檔案前，請選擇「{}」更新 Armada。
 
 This is the recommended profile for this touchpad.
 這是此觸控板的建議設定。
@@ -22423,8 +23788,8 @@ This will {} and {}.
 This will {}.
 這將{}。
 
-They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
-記憶體不足時，它們會變慢。已在執行的程式會保留現有記憶體，直到重新啟動。
+Background programs slow down when memory runs short. When a program changes groups, new allocations count toward its new group. Existing memory counts toward the original group until freed.
+記憶體不足時，背景程式會變慢。程式移到其他群組後，新配置的記憶體會計入新群組的用量。先前配置的記憶體仍計入原群組的用量，直到釋放為止。
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 之後，這些終端機可以使用您的金鑰，直到 Passwords 鎖定或最後一次使用後 10 分鐘。金鑰本身留在這台電腦上。
@@ -23164,6 +24529,24 @@ Tree
 Tried with this kernel
 已在此核心上試過
 
+{} kept
+保留 {}
+
+1× (Normal)
+1×（正常）
+
+Trim Start
+修剪起點
+
+Trim End
+修剪終點
+
+Timeline
+時間軸
+
+Mark: {}
+標記：{}
+
 Trim
 修剪
 
@@ -23785,6 +25168,12 @@ Update Olo on “{}” to stop a screen from here.
 Update Olo on “{}” to take control.
 請更新「{}」上的 Olo，才能接管控制。
 
+Update Only {}…
+只更新 {}…
+
+Update Only {n} Packages…
+other: 只更新 {n} 個套件…
+
 Update Only This…
 僅更新此項…
 
@@ -24061,6 +25450,9 @@ Use Mine
 Use Music Quality
 使用音樂音質
 
+Couldn’t switch to music quality.
+無法切換到音樂音質。
+
 Use Olo’s typing helper on hosts
 在主機上使用 Olo 輸入輔助程式
 
@@ -24278,7 +25670,7 @@ Your home folder on {} is backed up every hour, leaving out what can be download
 每小時備份一次 {} 上的個人檔案夾，略過可以重新下載或建置的檔案。設定完成後可隨時更改這些選項。
 
 Your backups are encrypted before they leave {}, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
-備份從 {} 送出前會先加密。密鑰尚未存入 Passwords。請將密鑰儲存在那裡，以便在任何電腦上回復備份。
+備份從 {} 送出前會先加密。金鑰尚未存入 Passwords。請將金鑰存入 Passwords，以便在任何電腦上還原備份。
 
 Your backups are encrypted before they leave {}. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 備份從 {} 送出前會先加密。使用儲存在 Passwords 的「DiskBackup Key」，即可在任何電腦上回復備份。
@@ -24979,6 +26371,9 @@ Why misses missed
 Wi-Fi
 Wi-Fi
 
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
+無法重新整理 Wi-Fi 網路列表。請稍後再試。
+
 Wi-Fi couldn’t be turned on or off.
 無法開啟或關閉 Wi-Fi。
 
@@ -25426,6 +26821,9 @@ Your agents and repositories:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 備份離開本機前已用本機獨有的金鑰加密。請也將金鑰存入 Passwords，否則在其他電腦上無法讀取備份。
 
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+備份從這台電腦送出前會先加密。金鑰尚未存入 Passwords。請將金鑰存入 Passwords，以便在任何電腦上還原備份。
+
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 備份離開本機前會先加密。金鑰儲存在 Passwords 的「DiskBackup Key」項中，可用它在任意電腦上還原備份。
 
@@ -25620,6 +27018,9 @@ Zoom to 50%
 
 Zoom vertically
 垂直縮放
+
+Zoomed
+已放大
 
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
@@ -26749,6 +28150,15 @@ op 已刪除「{}」。
 op moved “{}” to the Archive.
 op 已將「{}」移至封存。
 
+With no account chosen, Passwords keeps its items only on this computer.
+如果未選擇帳號，Passwords 只會將項目儲存在這部電腦上。
+
+op’s Restore of “{}”
+op 還原「{}」的操作
+
+op restored “{}” from the Archive.
+op 已從封存項目中還原「{}」。
+
 op moved “{}” to {}.
 op 已將「{}」移至{}。
 
@@ -27096,6 +28506,12 @@ the last 24 hours
 
 the last backup didn’t finish ({})
 上次備份未完成（{}）
+
+Over {}
+{}
+
+{} · over {}
+{} · {}
 
 the last {n} hours
 other: 過去 {n} 小時
@@ -27787,6 +29203,9 @@ other: {n} 個釘選項目在等您
 {n} pins wait for your answer
 other: {n} 個釘選項目等待您的回答
 
+{n} ports
+other: {n} 個連接埠
+
 {n} ports forwarded here.
 other: 已將 {n} 個連接埠轉送到此處。
 
@@ -27894,6 +29313,15 @@ other: {n} 項待辦
 
 {n} to-dos
 other: {n} 項待辦事項
+
+unknown sender
+未知寄件者
+
+mentioned
+有人提及你
+
+muted
+通知已靜音
 
 {n} unread
 other: {n} 則未讀
@@ -28552,8 +29980,14 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is busy: it gets this once it’s free.
 {} 正忙：空閒後就會收到。
 
-{} is connected but plays no sound: {}.
-{} 已連線但不播放聲音：{}。
+{} is connected, but sound is turned off.
+{} 已連線，但聲音已關閉。
+
+{} is connected, but Bluetooth audio is unavailable.
+{} 已連線，但無法使用藍牙音訊。
+
+{} is connected, but audio playback didn’t start.
+{} 已連線，但未能開始播放音訊。
 
 {} is cut off (line {}, column {}).
 {} 不完整（第 {} 行，第 {} 欄）。
@@ -30499,8 +31933,194 @@ Demo (made up)
 A made-up place
 虛構地點
 
+A made-up forecast, for trying Weather out without a key.
+使用這份虛構的預報，無需 API 金鑰即可試用 Weather。
+
+The phone service usually starts when you sign in. Open Olo Doctor to check what happened.
+電話服務通常會在你登入時啟動。請開啟 Olo Doctor 查看原因。
+
+No phone connected
+未連接手機
+
+Connect an iPhone or Android phone to read and reply to messages. Olo can also offer texted codes when you sign in.
+連接 iPhone 或 Android 手機後，即可閱讀和回覆訊息。登入時，Olo 也可以建議你使用簡訊收到的驗證碼。
+
+Connect a Phone…
+連接手機…
+
+No such contact
+找不到此聯絡人
+
+No conversation chosen
+未選取對話
+
+Show List
+顯示清單
+
+No archived conversations.
+沒有已封存的對話。
+
+No conversations match your search.
+沒有符合搜尋條件的對話。
+
+Your messages appear here when your phone connects.
+手機連線後，訊息會顯示在這裡。
+
+No contacts match your search. To send a message, enter a phone number or email address.
+沒有符合搜尋條件的聯絡人。若要傳送訊息，請輸入電話號碼或電子郵件地址。
+
+Your phone has no contacts.
+手機中沒有聯絡人。
+
+On your iPhone, turn on “Sync Contacts” for this computer in Bluetooth settings. You can also enter a number above.
+請在 iPhone 的藍牙設定中，為這台電腦開啟「同步聯絡人」。你也可以在上方輸入電話號碼。
+
+Your contacts appear here when your phone shares them. You can also enter a number above.
+手機分享聯絡人後，聯絡人會顯示在這裡。你也可以在上方輸入電話號碼。
+
+Message {}
+傳送訊息給 {}
+
+Not in Contacts
+不在聯絡人中
+
+Choose a conversation from the list, or start one with New.
+從列表中選取對話，或按一下「新增」開始對話。
+
+Give a Key…
+輸入 API 金鑰…
+
+Add a town, an airfield or a set of coordinates. Each place shows its local time.
+加入城鎮、機場或一組座標。每個地點都會顯示當地時間。
+
+The forecast can’t be fetched
+無法取得天氣預報
+
+Olo couldn’t find any displays.
+Olo 找不到任何顯示器。
+
+Activity will show running processes, their commands and the resources they use.
+「活動」會顯示執行中的行程、各行程的指令和使用的資源。
+
+Add an Account…
+新增帳號…
+
+Can’t see the disks
+無法查看磁碟
+
+Connect a Google or Fastmail account (or any CalDAV server), and its calendars show here, all together.
+連接 Google 或 Fastmail 帳號，或任一 CalDAV 伺服器，即可在這裡一起查看所有行事曆。
+
+Kache lists each crate as the build starts compiling it.
+建置時，每個 crate 開始編譯後，Kache 就會將它列在這裡。
+
+Loading contacts…
+正在載入聯絡人…
+
+Looking for AirPods…
+正在尋找 AirPods…
+
+Monitoring is off
+監控已關閉
+
+No AirPods are paired with this computer.
+沒有與這部電腦配對的 AirPods。
+
+No builds yet
+尚無建置記錄
+
+Nothing on
+沒有行程
+
+Open Activity Monitor on your desktop to read live data.
+請在桌面上開啟「活動監視器」查看即時資料。
+
+Open the case near this computer, press and hold its button until the light flashes white, then pair them in Bluetooth.
+在這部電腦附近開啟充電盒，按住盒上的按鈕，直到指示燈閃爍白光，然後在「Bluetooth」設定中配對 AirPods。
+
+Reading activity…
+正在讀取活動資訊…
+
+Start Monitoring…
+開始監控…
+
+Telegram isn’t set up yet
+尚未設定 Telegram
+
+In Preferences ▸ Integrations, enter the API ID and API hash from my.telegram.org. Then sign in with a code or scan a QR code.
+在「偏好設定 ▸ 服務整合」中輸入從 my.telegram.org 取得的 API ID 和 API 哈希。然後輸入驗證碼或掃描 QR 碼登入。
+
+Not signed in to Telegram
+尚未登入 Telegram
+
+Open Telegram in Preferences ▸ Integrations. Sign in with a code or scan a QR code.
+在「偏好設定 ▸ 服務整合」中開啟 Telegram。輸入驗證碼或掃描 QR 碼登入。
+
+Activity (otalk)
+活動 (otalk)
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+要在此視窗中顯示即時活動嗎？「活動」可以檢視你的帳號有權讀取的行程、開啟的檔案和環境變數。
+
+Start Monitoring
+開始監控
+
+Full access lets Activity inspect and change other users’ processes.
+授予完全存取權限後，「活動」可以檢視和變更其他使用者的行程。
+
+The disk service (UDisks) isn’t running.
+磁碟服務（UDisks）未執行。
+
+Olo can’t reach the system message bus to ask about disks.
+Olo 無法連上系統匯流排以查詢磁碟資訊。
+
+Conversation Awareness: lower the sound when you speak
+對話感知，在你說話時降低音量
+
+Personalized Volume: adjust the sound to your surroundings
+個人化音量，依周遭環境調整音量
+
+Noise Cancellation with one AirPod in
+只戴一隻 AirPod 時使用主動降噪
+
+Volume Swipe: slide on a stem to change the volume
+在耳機柄上上下滑動來調整音量
+
+Charging case sounds
+充電盒提示音
+
+Closed
+已闔上
+
+Charging case
+充電盒
+
 Prepare the Upgrade to Fedora {}…
 準備升級至 Fedora {}…
+
+No screens
+沒有螢幕
+
+{} (no screens)
+{}（沒有螢幕）
+
+Unarchive Screen
+取消封存螢幕
+
+Start {n} Screens
+other: 啟動 {n} 個螢幕
+
+Archive {n} Screens
+other: 封存 {n} 個螢幕
+
+Unarchive {n} Screens
+other: 取消封存 {n} 個螢幕
+
+Stop {n} Screens…
+other: 停止 {n} 個螢幕…
+
+New Screen On
+新增螢幕的位置
 
 New Screen on This Computer…
 在這台電腦上新增螢幕…
@@ -31680,6 +33300,12 @@ Security Update
 
 All Inboxes
 所有收件匣
+
+Unread Messages
+未讀訊息
+
+Broadcast
+頻道貼文
 
 Unread
 未讀
@@ -33190,8 +34816,8 @@ Agent Screens will update to {} when the running screens stop.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 無法將代理螢幕更新至 {}（{}）。請在 Olo Agent Armada 中按「更新」重試。
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-更新至 {} 後找不到代理螢幕。請在 Olo Agent Armada 中選擇「設定代理螢幕」。
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+更新至 {} 後找不到代理螢幕。請查看 Olo Agent Armada 中的「代理螢幕」分頁。
 
 Agent Screens is newer than {}. Keep the installed release.
 代理螢幕的版本比 {} 新。請保留已安裝的版本。
@@ -33840,6 +35466,21 @@ It plays as the computer starts from a copy of its own ({}) that an upgrade does
 
 Olo's start-up chime is an older version
 Olo 開機提示音使用舊版程式
+
+Olo can’t play the chime at boot
+Olo 無法在開機時播放提示音
+
+The program at {} is missing or can’t run.
+{} 的程式不存在或無法執行。
+
+Doctor can replace it with the copy from your Olo installation.
+Doctor 可以用已安裝的 Olo 中的副本取代它。
+
+Doctor needs a working copy of {} to repair it.
+Doctor 需要能正常執行的 {} 副本才能修復。
+
+Repair the Chime
+修復開機提示音
 
 Olo's chime plays as the computer starts
 開機時會播放 Olo 提示音
@@ -35194,6 +36835,99 @@ DSA（1024 位元）
 SSH Key Rotation
 輪替 SSH 金鑰
 
+Optional passphrase
+通關片語（選填）
+
+Filename
+檔案名稱
+
+Generating…
+正在產生…
+
+Generate Ed25519 Key
+產生 Ed25519 金鑰
+
+Copied Public Key
+已複製公開金鑰
+
+Copy Public Key
+複製公開金鑰
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+WireGuard 抗量子預先共用金鑰
+
+No WireGuard tunnels missing PresharedKey were detected.
+未偵測到缺少 PresharedKey 的 WireGuard 通道。
+
+Generate 256-Bit Pre-Shared Key
+產生 256 位元預先共用金鑰
+
+Copied (Clears in 45 s)
+已複製（45 秒後清除）
+
+Copy Secret PSK
+複製秘密 PSK
+
+Disk Encryption (LUKS → AES-256-XTS)
+磁碟加密（LUKS → AES-256-XTS）
+
+Open DiskBackup
+開啟 DiskBackup
+
+New SSH key filename
+新 SSH 金鑰的檔案名稱
+
+SSH key comment
+SSH 金鑰註解
+
+Passphrase (optional)
+通關片語（選填）
+
+No manual key or tunnel migrations are required.
+無須手動移轉金鑰或通道。
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+在 ~/.ssh 中找不到弱式 DSA 金鑰或不足 3072 位元的 RSA 金鑰。
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+將此公開金鑰加入 GitHub 和遠端伺服器。確認可以登入後，再停用原本的弱式金鑰。
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+請在這部電腦和遠端 WireGuard 對等節點的 [Peer] 區段原樣貼上這一行。
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+未在 ~/.ssh 中找到弱式 RSA/DSA SSH 金鑰，也未找到沒有預先共用金鑰的 WireGuard 通道或 128 位元 LUKS 卷宗。如有需要，仍可在下方產生新的 Ed25519 SSH 金鑰或 256 位元 WireGuard 預先共用金鑰。
+
+{n} weak local SSH keys
+other: {n} 個本機弱式 SSH 金鑰
+
+{n} WireGuard tunnels without a pre-shared key
+other: {n} 條沒有預先共用金鑰的 WireGuard 通道
+
+{n} 128-bit LUKS volumes
+other: {n} 個 128 位元 LUKS 卷宗
+
+~/.ssh/config classical-only KexAlgorithms override
+~/.ssh/config 中的 KexAlgorithms 僅允許傳統演算法
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• ~/.ssh/config 中設定了 `{}`。請移除此行或在開頭加入 `{}`。
+
+Saved to {} ({})
+已儲存至 {}（{}）
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+將加密磁碟從 128 位元升級為 256 位元 AES-XTS（512 位元 XTS 金鑰 + Argon2id）前，請驗證備份並謹慎操作。
+
+Back up with Olo DiskBackup first.
+先使用 Olo DiskBackup 備份。
+
+Boot from a Fedora live USB and run:
+從 Fedora Live USB 啟動並執行以下指令。
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+other: {n} 個對等節點沒有 256 位元的 PresharedKey。請在兩端的 [Peer] 區段加入相同的 PresharedKey 行。
+
 Recommended OS-Level Upgrades
 建議的系統升級
 
@@ -35274,6 +37008,66 @@ Discard your written answer?
 
 Keep Open
 保持開啟
+
+High video quality
+高
+
+Medium video quality
+中
+
+Low video quality
+低
+
+Quality:
+畫質：
+
+MP4 Video
+MP4 影片
+
+Animated GIF
+動態 GIF
+
+Full Size
+完整尺寸
+
+Three Quarters
+四分之三
+
+Half Size
+一半
+
+Quarter Size
+四分之一
+
+As Recorded
+與錄製時相同
+
+50 a Second
+每秒 50 個影格
+
+60 a Second
+每秒 60 個影格
+
+30 a Second
+每秒 30 個影格
+
+24 a Second
+每秒 24 個影格
+
+15 a Second
+每秒 15 個影格
+
+10 a Second
+每秒 10 個影格
+
+Frame rate:
+影格率：
+
+Stop Editing
+停止編輯
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+要停止編輯而不輸出嗎？你的變更尚未輸出。原始影片保持不變。
 
 Keep Editing
 繼續編輯
@@ -37243,6 +39037,15 @@ Pinned account
 Token Manager is off for this agent
 此代理程式已關閉 Token Manager
 
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+啟動時未為此代理程式啟用 Token Manager。由於此帳號的代理伺服器設定，Codex 仍可能使用 Token Manager。
+
+Codex follows this account’s proxy settings.
+Codex 會沿用此帳號的代理伺服器設定。
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+啟動時未為此代理程式啟用 Token Manager。如果設定檔未另行指定，Claude Code 仍可能使用此帳號的代理伺服器。
+
 Check program settings and API keys
 檢查程式設定與 API 金鑰
 
@@ -37398,6 +39201,15 @@ Cut off
 
 Cut off: start it again
 已斷開：請重新啟動
+
+This agent is no longer available. Copy your edits before closing.
+此代理程式已無法使用。請在關閉視窗前複製您所做的更改。
+
+Can’t start agents
+無法啟動代理程式
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada 無法建立啟動代理程式所需的通訊端。請在主機上執行「oa status」，查看需要檢查哪些檔案夾。
 
 {} cut off at logout
 {} 個登出時中斷
@@ -39316,6 +41128,15 @@ Speeds up typing and powers remote files, sync and activity.
 Temporary files
 暫存檔
 
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+SSH 拒絕了暫存資料夾設定。不透過登入 Shell 執行的指令可能仍會使用 /tmp。
+
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+sudo 拒絕了暫存資料夾設定。透過 sudo 執行的指令可能仍會使用 /tmp。
+
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex 已儲存變更，但無法重新載入 SSH。如果新連線仍使用原來的暫存資料夾，請重新載入主機的 SSH 伺服器。
+
 Tweaks
 微調
 
@@ -39394,8 +41215,23 @@ Window titles
 Train Again…
 重新訓練…
 
+Access to sound devices was denied.
+存取音訊裝置的要求遭拒。
+
+Couldn’t read the list of sound devices.
+無法讀取音訊裝置列表。
+
 No sound server is running.
 音效伺服器未執行。
+
+No input devices.
+沒有輸入裝置。
+
+No output devices.
+沒有輸出裝置。
+
+Sound plays nowhere until you choose a device.
+選取裝置後才會播放聲音。
 
 Mouse defaults
 滑鼠預設值
@@ -41689,6 +43525,9 @@ Not saved
 “{}” isn’t a folder.
 「{}」不是資料夾。
 
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
+無法確認是否已儲存至磁碟。請在中斷磁碟連線前再匯出一份副本。
+
 There isn’t enough room on the disk for “{}”.
 磁碟空間不足，無法儲存「{}」。
 
@@ -42564,6 +44403,21 @@ There’s no record of where “{}” came from, so it can’t be put back: {}.
 
 There’s nothing at {}.
 {} 處沒有任何內容。
+
+There’s nothing at {} on {}.
+主機 {1} 上沒有路徑 {0}。
+
+Couldn’t open {}: {}
+無法開啟 {}：{}
+
+Couldn’t open “{}”: {}
+無法開啟「{}」：{}
+
+Permanently delete “{}” on {}? This cannot be undone.
+要從主機 {1} 上永久刪除「{0}」嗎？此操作無法復原。
+
+Permanently delete {n} items on {}? This cannot be undone.
+other: 要從主機 {} 上永久刪除 {n} 個項目嗎？此操作無法復原。
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 這些應用程式會選擇 Secret Service 的 1024 位元 Diffie-Hellman 金鑰交換或不加密。Olo Secrets 兩者都接受，讓它們能繼續運作。
@@ -45280,6 +47134,9 @@ Agent finished
 Agent working
 代理程式執行中
 
+Can’t load panes
+無法載入窗格
+
 Choose a floating layer.
 請選擇浮動圖層。
 
@@ -45336,6 +47193,9 @@ Couldn’t check the session’s programs. {}
 
 Couldn’t close the session.
 無法關閉工作階段。
+
+Couldn’t copy a reference.
+無法複製參照。
 
 Couldn’t copy the dragged files.
 無法複製拖移的檔案。
@@ -45405,6 +47265,9 @@ Insert in {}.
 
 Keep Session
 保留工作階段
+
+Loading panes…
+正在載入窗格…
 
 Looking for names…
 正在尋找名稱…
@@ -46342,6 +48205,12 @@ Chrome 只剩一個視窗。若要在這個視窗中開啟「{}」，請按 A �
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome 開啟了 {} 個視窗。若要開啟「{}」，請按一下預覽或按預覽上標示的字母鍵。
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+無法在該視窗中開啟連結。請選擇一個視窗再試一次，或按一下「新增視窗」。
+
+If you pick an Incognito window, the link opens in a regular one.
+如果選擇無痕視窗，連結會在一般視窗中開啟。
+
 Members
 成員
 
@@ -46656,3 +48525,27 @@ This vault is no longer available. Check the vault list and try again.
 
 Passwords couldn’t sync these changes because two items have the same ID.
 兩個項目的 ID 相同，因此 Passwords 無法同步這些變更。
+
+No SSH key available
+沒有可用的 SSH 金鑰
+
+Start or unlock your SSH agent and check that it has a key for {}.
+請啟動或解鎖 SSH 代理程式，並確認其中有可供 {} 使用的金鑰。
+
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+{} 需要密碼才能使用 sudo。變更任何設定前，Rex 會使用 SSH 金鑰以 {} 的身分登入。
+
+Lets apps ask Olo Passwords for logins and SSH keys.
+允許 App 向 Olo Passwords 要求登入資訊和 SSH 金鑰。
+
+Olo couldn’t confirm whether {} received your typing.
+Olo 無法確認 {} 是否收到你輸入的內容。
+
+Token Manager changed on the host. Check its status before trying again.
+主機上的 Token Manager 已變更。請檢查其狀態後再試一次。
+
+Token Manager on this host is newer. Update Olo on this computer.
+此主機上的 Token Manager 版本較新。請更新這台電腦上的 Olo。
+
+This version of Olo can’t manage Token Manager on this host.
+此版本的 Olo 無法管理此主機上的 Token Manager。

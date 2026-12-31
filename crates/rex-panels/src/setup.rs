@@ -32,7 +32,14 @@ pub enum Stage {
     /// Signing in as root, before anything is changed.
     Root { steps: Vec<Step> },
     /// Root there took none of the keys offered: which to offer.
-    RootKey { steps: Vec<Step>, keys: Vec<AgentKey>, chosen: usize },
+    RootKey {
+        steps: Vec<Step>,
+        keys: Vec<AgentKey>,
+        chosen: usize,
+        /// Only offer Open Passwords when Rex identified its SSH agent.
+        #[serde(default)]
+        olo_agent: bool,
+    },
     /// Step `at` of them is running; `said`, the last line it wrote.
     Working { steps: Vec<Step>, at: usize, said: String, stopping: bool },
     /// It didn't go: `what`, in a few words (the window's heading);

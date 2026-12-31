@@ -380,9 +380,20 @@ impl PhoneState {
         self.link != Link::NotPaired
     }
 
+    /// The message connection can fail while the phone still sends
+    /// notifications. Keep the service's specific reason for the detail.
+    pub fn link_words(&self) -> &'static str {
+        if self.link == Link::Away && (self.others || !self.trouble.is_empty()) {
+            /* words */
+            "The phone’s messages can’t reach Olo"
+        } else {
+            self.link.words()
+        }
+    }
+
     /// In a line, for Deskbar's tip and the command line.
     pub fn words(&self) -> String {
-        let mut s = self.link.words().to_owned();
+        let mut s = self.link_words().to_owned();
         if self.link.connected() {
             if let Some(b) = self.battery {
                 s.push_str(&format!(" · {b}%"));
@@ -572,6 +583,14 @@ pub enum Request {
     },
 }
 
+/// The phone that supplied one conversation list. Its Bluetooth address
+/// follows the device if it reconnects through a different adapter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationOwner {
+    pub address: String,
+    pub path: String,
+}
+
 /// The service's answer to a [`Request`] (not to `Browser`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -584,7 +603,39 @@ pub struct Reply {
     pub from: Option<String>,
     /// `Conversations`' and `Contacts`'.
     pub conversations: Option<Vec<Conversation>>,
+    /// Only on private conversation replies. Older services omit it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<ConversationOwner>,
     pub contacts: Option<Vec<Person>>,
+}
+
+/// One address explicitly supplied by the message service. Names are
+/// for display. They don't identify a participant or a conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Participant {
+    pub address: String,
+    pub name: String,
+}
+
+impl Participant {
+    pub fn label(&self) -> &str {
+        if self.name.trim().is_empty() { &self.address } else { &self.name }
+    }
+}
+
+/// The envelope of a group message. Only group messages retain their
+/// members. There may be no sender, including for messages sent here.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GroupMessage {
+    pub sender: Option<Participant>,
+    pub recipients: Vec<Participant>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<[u8; 16]>,
+    /// The sources disagree, or too little is known to join another thread.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub uncertain: bool,
 }
 
 /// A message in a conversation.
@@ -593,6 +644,12 @@ pub struct Reply {
 pub struct Message {
     /// The phone's handle for it (empty for one sent from here).
     pub handle: String,
+    /// The phone has changed its message database. This handle is
+    /// retained for history and can no longer address a message.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub retired: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<GroupMessage>,
     pub text: String,
     /// When (Unix seconds).
     pub at: i64,
@@ -601,7 +658,13 @@ pub struct Message {
     pub read: bool,
 }
 
-/// A conversation: everything to and from one number or address.
+impl Message {
+    pub fn sender_label(&self) -> Option<&str> {
+        self.group.as_ref()?.sender.as_ref().map(Participant::label).filter(|s| !s.is_empty())
+    }
+}
+
+/// A direct conversation or a group identified by its own key.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Conversation {
@@ -617,6 +680,34 @@ pub struct Conversation {
 }
 
 impl Conversation {
+    /// A group key names a conversation on this computer. It is never
+    /// an address, even if the conversation has since been removed.
+    pub fn is_group_key(key: &str) -> bool {
+        key.trim().starts_with("group:")
+    }
+
+    pub fn is_group(&self) -> bool {
+        Self::is_group_key(&self.key) || self.messages.first().is_some_and(|m| m.group.is_some())
+    }
+
+    /// Unique addresses in the recorded envelopes, with the latest
+    /// known name for each. No attempt to identify the phone's owner.
+    pub fn members(&self) -> Vec<&Participant> {
+        let mut by_address = std::collections::BTreeMap::new();
+        for group in self.messages.iter().filter_map(|m| m.group.as_ref()) {
+            for p in group.sender.iter().chain(&group.recipients) {
+                if p.address.is_empty() {
+                    continue;
+                }
+                let known = by_address.entry(p.address.as_str()).or_insert(p);
+                if !p.name.is_empty() {
+                    *known = p;
+                }
+            }
+        }
+        by_address.into_values().collect()
+    }
+
     pub fn unread(&self) -> usize {
         self.messages.iter().filter(|m| !m.outgoing && !m.read).count()
     }
@@ -849,6 +940,17 @@ mod tests {
         }
         assert_eq!(drawn.len(), 20);
         assert!(drawings.join("phone.svg").is_file(), "the phone that's none of them");
+    }
+
+    #[test]
+    fn a_failed_message_link_can_still_receive_notifications() {
+        let mut state = PhoneState { link: Link::Away, others: true, ..Default::default() };
+        assert_eq!(state.words(), "The phone’s messages can’t reach Olo");
+        state.others = false;
+        state.trouble = "Bluetooth couldn’t open the phone’s messages (page timeout).".into();
+        assert_eq!(state.words(), "The phone’s messages can’t reach Olo");
+        state.trouble.clear();
+        assert_eq!(state.words(), "Out of reach");
     }
 
     #[test]

@@ -393,11 +393,16 @@ impl<B: Backend + 'static> AnvilState<B> {
             let (key, name) = (display_key(o), o.name());
             let saved = r.real.display.config(&key, &name).unwrap_or_default();
             let previous = r.modes.get(&key).or_else(|| r.modes.get(&name));
-            if !self.set_rescue_mode(o, saved.mode.as_ref()) && saved.mode.as_ref() != previous {
+            let waiting = crate::desktop::waiting_mode(o);
+            let chosen = waiting.as_ref().or(saved.mode.as_ref());
+            if !self.set_rescue_mode(o, chosen) && chosen != previous {
                 // A new choice gets its first real test here. Keep the old
                 // preference even if memory is too tight to apply it now.
                 self.set_rescue_mode(o, previous);
-                r.real.display.config_mut(&key, &name).mode = previous.cloned();
+                crate::desktop::forget_mode_choice(o);
+                if waiting.is_none() {
+                    r.real.display.config_mut(&key, &name).mode = previous.cloned();
+                }
             }
             // The first OutputsChanged can come from Battery Saver
             // while the settings are applied. Include the restored white.
@@ -661,6 +666,36 @@ mod tests {
         } else {
             Err(rustix::io::Errno::PERM)
         }
+    }
+
+    #[cfg(feature = "udev")]
+    #[test]
+    fn reverting_a_preview_in_rescue_restores_the_choice_used_on_exit() {
+        use crate::test_panels::{Rig, isolated};
+        use olo_protocol::{ModePreview, OutputConfig};
+        isolated("rescue::tests::reverting_a_preview_in_rescue_restores_the_choice_used_on_exit", || {
+            let mut rig = Rig::start();
+            let _locker = rig.locker();
+            rig.state.lock_screen();
+            rig.state.rescue_chord();
+            rig.state.backend_data.allow_resolution_change = true;
+            let panel = &rig.panels[0];
+            let safe = panel.current_mode().unwrap();
+            let saved = smithay::output::Mode { size: (1744, 972).into(), refresh: 60_000 };
+            let trial = smithay::output::Mode { size: (1280, 800).into(), refresh: 60_000 };
+            let config = |m: smithay::output::Mode| OutputConfig { mode: Some(olo_protocol::Mode { width: m.size.w, height: m.size.h, refresh: m.refresh }), ..Default::default() };
+            panel.add_mode(saved);
+            panel.add_mode(trial);
+            let question = |revert| Some(ModePreview { id: [11; 16], revert });
+            rig.state.configure_output("DSI-1", config(saved)).unwrap();
+            rig.state.configure_output_request("DSI-1", config(trial), question(false)).unwrap();
+            assert_eq!(panel.current_mode(), Some(safe));
+            assert_eq!(rig.state.output_infos().into_iter().find(|o| o.name == "DSI-1").unwrap().current_mode, config(trial).mode);
+            rig.state.configure_output_request("DSI-1", config(safe), question(true)).unwrap();
+            assert_eq!(panel.current_mode(), Some(safe));
+            rig.state.leave_rescue();
+            assert_eq!(panel.current_mode(), Some(saved));
+        });
     }
 
     #[cfg(feature = "udev")]

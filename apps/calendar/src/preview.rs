@@ -136,7 +136,8 @@ impl View for Pane {
     fn body(&mut self, _: &mut Cx<Self>) -> Element {
         let pane = div().size_full().flex().flex_col().gap(px(m::TIGHT));
         let Some(shown) = &self.shown else {
-            return pane.items_center().justify_center().child(StringView::new("Click an event to see it here; double-click it to change it.").dim(true)).into_element();
+            let hint = StringView::new("Click an event to see it here; double-click it to change it.").dim(true).wrap(true);
+            return pane.justify_center().text_center().child(hint).into_element();
         };
         let (o, d) = (&shown.opening, &shown.opening.draft);
         let p = theme::palette();

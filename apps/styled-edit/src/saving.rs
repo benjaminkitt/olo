@@ -5,6 +5,7 @@
 //! nothing that loses more than the panel's note said.
 
 use std::{
+    borrow::Cow,
     collections::BTreeSet,
     ffi::{OsStr, OsString},
     io,
@@ -26,6 +27,7 @@ use crate::{
 pub struct Document {
     pub generation: u64,
     pub text: String,
+    pub utf8_bom: bool,
     pub runs: Vec<Run>,
     pub paras: Vec<Para>,
     pub align: Align,
@@ -190,6 +192,13 @@ pub struct Found {
 /// one a panel showed) leads to.
 pub fn elsewhere(entry: &Entry, shown: &Path) -> Option<PathBuf> {
     (std::fs::canonicalize(shown).ok().as_deref() != Some(entry.folder())).then(|| entry.folder().to_path_buf())
+}
+
+/// Only text files get the original UTF-8 signature. The window keeps
+/// the converted text without it, including after Save As.
+pub fn file_text<'a>(text: impl Into<Cow<'a, str>>, utf8_bom: bool) -> String {
+    let text = text.into();
+    if utf8_bom { format!("{}{text}", doc::UTF8_BOM) } else { text.into_owned() }
 }
 
 /// The plain text of the document: its words without its pictures'
@@ -363,11 +372,11 @@ pub fn run(d: &Document, job: &Job, calls: &dyn Calls) -> Outcome {
                 pic.path = links.get(&pic.path).cloned().flatten().unwrap_or_default();
             }
             let text = convert::to_markdown(&d.text, &runs, &d.paras);
-            (text.clone().into_bytes(), d.page.as_ref(), Some(text))
+            (file_text(text.as_str(), d.utf8_bom).into_bytes(), d.page.as_ref(), Some(text))
         }
         Saved::Plain => {
             let text = plain(&d.text, &d.runs);
-            (text.clone().into_bytes(), d.page.as_ref(), Some(text))
+            (file_text(text.as_str(), d.utf8_bom).into_bytes(), d.page.as_ref(), Some(text))
         }
     };
     let mode = match entry.mode() {
@@ -511,7 +520,7 @@ pub fn row(d: &Document, job: &RowJob, calls: &dyn Calls, stopped: &dyn Fn() -> 
             },
             Err(unread) => return failed(RowWhy::Said(pictures_unread(&unread))),
         },
-        false => (plain(&d.text, &d.runs).into_bytes(), d.page.as_ref()),
+        false => (file_text(plain(&d.text, &d.runs), d.utf8_bom).into_bytes(), d.page.as_ref()),
     };
     let body = Body { bytes: &bytes, wrap: d.wrap, page };
     match &job.to {
@@ -713,7 +722,7 @@ mod tests {
 
     fn document(runs: Vec<Run>, page: Option<doc::Page>) -> Document {
         let text = runs.iter().map(|r| if r.style.picture.is_some() { "\u{FFFC}".to_owned() } else { "x".repeat(r.len) }).collect();
-        Document { generation: 1, text, runs, paras: Vec::new(), align: Align::Left, wrap: true, page }
+        Document { generation: 1, text, utf8_bom: false, runs, paras: Vec::new(), align: Align::Left, wrap: true, page }
     }
 
     /// The job as the panel answers it, with the note it showed.
@@ -841,7 +850,7 @@ mod tests {
             line(para.clone(), &parts);
         }
         let page = doc::Page { header: [String::new(), "Minutes".into(), String::new()], footer: [String::new(), String::new(), "{page} of {pages}".into()] };
-        let d = Document { generation: 1, text, runs, paras, align: Align::Left, wrap: true, page: Some(page) };
+        let d = Document { generation: 1, text, utf8_bom: false, runs, paras, align: Align::Left, wrap: true, page: Some(page) };
         // (Each picture's file read: the path it is held under is the
         // reader's own.)
         let compared = |runs: &[Run]| {
@@ -1140,14 +1149,20 @@ mod tests {
     #[test]
     fn a_source_windows_text_is_written_whole() {
         let dir = tempfile::tempdir().unwrap();
-        let source = Document { generation: 1, text: "Object \u{FFFC} here".into(), runs: Vec::new(), paras: Vec::new(), align: Align::Left, wrap: true, page: None };
+        let source = Document { generation: 1, text: "Object \u{FFFC} here".into(), utf8_bom: false, runs: Vec::new(), paras: Vec::new(), align: Align::Left, wrap: true, page: None };
         let bold = Run { len: source.text.len(), style: Style { bold: true, ..Style::default() } };
-        let styled = Document { runs: vec![bold], ..source.clone() };
+        let styled = Document { utf8_bom: true, runs: vec![bold], ..source.clone() };
         for (name, d) in [("Source.md", source), ("Styled.txt", styled)] {
             let path = dir.path().join(name);
             // (The bold goes, as Plain Text's note said.)
-            assert!(matches!(run(&d, &job(&path, Saved::Plain, &d, false), &entry::System), Outcome::Saved { .. }), "{name}");
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), "Object \u{FFFC} here", "{name}");
+            let Outcome::Saved { text: Some(text), .. } = run(&d, &job(&path, Saved::Plain, &d, false), &entry::System) else { panic!("{name}") };
+            assert_eq!(text, d.text);
+            let expected = if d.utf8_bom { "\u{feff}Object \u{FFFC} here" } else { "Object \u{FFFC} here" };
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), expected, "{name}");
+            let path = dir.path().join(format!("All-{name}"));
+            let job = RowJob { to: RowTo::InPlace { path: path.clone(), known: None }, rich: false, promised: Arc::default() };
+            assert!(matches!(row(&d, &job, &entry::System, &|| false), RowOutcome::Saved { .. }));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), expected, "Save All {name}");
         }
     }
 

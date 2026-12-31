@@ -188,7 +188,8 @@ def apps(home):
         ("Token Manager on a host", ["olo-pool"], {"OLO_POOL_DEMO": "moved", "OLO_POOL_DEMO_HOST": "build"}, False),
         # (Made-up results: nothing is connected to.)
         ("Speed Test", ["olo-speedtest"], {"OLO_SPEEDTEST_DEMO": "1"}, False),
-        ("Logs", ["olo-logs"], {}, False),
+        # With no file Logs would read the host account's journal.
+        ("Logs", ["olo-logs", os.path.join(home, "notes.txt")], {}, False),
         # (Made-up people and messages: no phone, no service.)
         ("Phone", ["olo-phone"], {"OLO_PHONE_DEMO": "1"}, False),
         ("Passwords", ["olo-passwords"], {"OLO_PASSWORDS_KEYFILE": os.path.join(home, ".pw-key")}, False),
@@ -203,6 +204,7 @@ def apps(home):
         # a made-up tree: "@armada" starts it, tools/dev/armada-lint. The app has no
         # demo data of its own: what is linted is what a person sees.)
         ("Armada", ["olo-armada"], {"OLO_ARMADA_STATE_DIR": os.path.join(home, ".armada-lint"), "OLO_ARMADA_SOCK": os.path.join(home, ".armada-lint", "armadad.sock"), "@armada": "1"}, False),
+        ("Armada's Helm", ["olo-armada"], {"OLO_ARMADA_STATE_DIR": os.path.join(home, ".armada-lint"), "OLO_ARMADA_SOCK": os.path.join(home, ".armada-lint", "armadad.sock"), "@armada": "1"}, False),
         # (And with an agent cut off from the daemon: its row, the sidebar's line over the
         # agents' list, which gives way to it in a short window, and its item in Activity.)
         ("Armada's Agent Cut Off", ["olo-armada"], {"OLO_ARMADA_STATE_DIR": os.path.join(home, ".armada-lint"), "OLO_ARMADA_SOCK": os.path.join(home, ".armada-lint", "armadad.sock"), "@armada": "cut-off"}, False),
@@ -609,7 +611,12 @@ def window_section(name, pid, wid, trees=None):
     if not got:
         return None
     w, nodes = got
-    n = next((n for n in nodes if n.get("role") == "ComboBox" and n.get("name") == said_in(SECTION) and n.get("enabled", True)), None)
+    # In a horizontal third Armada keeps its sidebar and folds the same
+    # pages into Project views. Helm still uses Section in that window.
+    names = {said_in(SECTION)}
+    if w and w.get("title") == said_in("Olo Agent Armada"):
+        names.add(said_in("Project views"))
+    n = next((n for n in nodes if n.get("role") == "ComboBox" and n.get("name") in names and n.get("enabled", True)), None)
     if n is None or not w:
         return None
     # The tree prints UiNode's f32 coordinates directly. tree_after_input
@@ -1556,6 +1563,7 @@ def set_look(name, theme, scale, look=None):
     for o in st["display"].get("outputs", {}).values():
         o.pop("scale", None)
     ipc(name, {"type": "set_settings", "settings": st})
+    return st
 
 
 def thread_waits(pid):
@@ -1859,7 +1867,19 @@ NOT_TILED = {
 TILE_HANG_GUARD = 60
 
 
-def tiled(name, pid, wid, part):
+def tile_span(length, start, share, gap):
+    """Use app_server's part_span. The inner edges share the gap."""
+    lo, hi = int(length * start + .5), int(length * (start + share) + .5)
+    before = gap - gap // 2 if lo > 0 else 0
+    after = gap // 2 if hi < length else 0
+    room = (hi - lo) // 2
+    total = before + after
+    if total > room:
+        before, after = before * room // total, after * room // total
+    return lo + before, max(1, hi - lo - before - after)
+
+
+def tiled(name, pid, wid, part, gap):
     """Return the frame app_server reports settled, the tile, and the least size."""
     area = ipc(name, {"type": "arrangement"}).get("area")
     if not area:
@@ -1867,7 +1887,9 @@ def tiled(name, pid, wid, part):
     arranged = ipc(name, {"type": "arrange", "windows": [{"id": wid, "x": part[0], "y": part[1], "w": part[2], "h": part[3]}]})
     if arranged.get("type") != "ok":
         return arranged.get("message", "app_server refused the tile")
-    tile = (area["x"] + area["width"] * part[0], area["y"] + area["height"] * part[1], area["width"] * part[2], area["height"] * part[3])
+    x, width = tile_span(area["width"], part[0], part[2], gap)
+    y, height = tile_span(area["height"], part[1], part[3], gap)
+    tile = (area["x"] + x, area["y"] + y, width, height)
     guard = time.monotonic() + TILE_HANG_GUARD
     while time.monotonic() < guard:
         w = next((w for w in windows_of(name, pid) if w["id"] == wid), None)
@@ -1876,6 +1898,20 @@ def tiled(name, pid, wid, part):
             return (f["x"], f["y"], f["width"], f["height"]), tile, w.get("least")
         time.sleep(0.05)
     return "the tiling hang guard expired while app_server still owed a settled frame"
+
+
+def open_helm(pid):
+    """Use Go > Helm and wait for its return command before reviewing the window."""
+    deadline = Deadline(8, 120, pid)
+    if not (ask_app(pid, {"invoke": "helm"}, bound=deadline) or {}).get("ok"):
+        return "Armada could not open Helm"
+    while True:
+        menus = ask_app(pid, {"menus": True}, bound=deadline) or {}
+        if any(item.get("command") == "project" for item in menus.get("entries", [])):
+            return None
+        if deadline.reached():
+            return "Helm did not offer Go > Project"
+        time.sleep(0.05)
 
 
 def armada_away(name, pid, server, daemon, notes=None, within=40, waited=None):
@@ -2207,6 +2243,8 @@ def lint_one(spec, slot, master, screen, scales, show_review, work, all_themes=F
             return 1, 0, lines, 0, None
         notes = []
         away = armada and armada_away(name, pid, server, armada, notes)
+        if not away and app == "Armada's Helm":
+            away = open_helm(pid)
         if away:
             return 1, 0, [f"{app}{where}: not linted: {away}"], 0, None
         if not layers and (unsettled := stand(name, pid, startup_windows(argv))):
@@ -2264,14 +2302,15 @@ def lint_one(spec, slot, master, screen, scales, show_review, work, all_themes=F
             # size in points asked for: 2560x1600 at 2× is the smallest,
             # 1280 × 800.)
             scale = float(first)
-            set_look(name, "light", scale)
+            settings = set_look(name, "light", scale)
+            gap = min(200, settings["tiling"]["gap"])
             drawn(pid, layers, scale, False)
             for w in windows_of(name, pid):
                 if w.get("floating") or w.get("floats_always"):
                     continue
                 tiled_windows.append(w["title"])
                 for layout, part in (l for l in LAYOUTS if l[0] in tiles):
-                    got = tiled(name, pid, w["id"], part)
+                    got = tiled(name, pid, w["id"], part, gap)
                     if isinstance(got, str):
                         seen.setdefault(("Error", w["title"], None, "tiling", f"never settled in {layout}, {got}"), []).append(f"{scale:g}×")
                         continue
@@ -3115,9 +3154,10 @@ def folded_cases(saved):
 
     short = {"Agent Pins": "Pins"}
 
-    def case(refused=(), over=None, unfolds=(), language=None, over_tabs=None, stays=False, fold_after=None, rename_after=None, retiled=False):
+    def case(refused=(), over=None, unfolds=(), language=None, over_tabs=None, stays=False, fold_after=None, rename_after=None, retiled=False, project=False):
         g.update(saved)
         g["LANGUAGE"] = language
+        title = said_in("Olo Agent Armada") if project else "A"
         state = {"shown": 0, "menu": False, "unfolded": fold_after is not None or rename_after is not None, "renamed": False}
         clicks, looks = [], []
         field = {"x": 10, "y": 40, "width": 160, "height": 24}
@@ -3137,10 +3177,10 @@ def folded_cases(saved):
                 names = short | ({"Vault": "Keys"} if state["renamed"] else {})
                 heads = [{"name": names.get(c, c).split(" (")[0], "role": "Tab", "clickable": True, "selected": i == state["shown"], "x": 200 + 60 * i, "y": 10, "width": 50, "height": 20} for i, c in enumerate(choices)]
             else:
-                heads = [{"name": said_in(SECTION), "role": "ComboBox", "value": choices[state["shown"]], "enabled": True, **field}]
+                heads = [{"name": said_in("Project views" if project else SECTION), "role": "ComboBox", "value": choices[state["shown"]], "enabled": True, **field}]
                 if retiled and after_move:
                     heads[0]["width"] = 117.33334350585938  # Same width in tree_after_input.
-            window = {"title": "A", "width": 400, "height": 600, "nodes": [{"name": "A", "role": "Window", "x": 0, "y": 0, "width": 400, "height": 600}, *heads]}
+            window = {"title": title, "width": 400, "height": 600, "nodes": [{"name": title, "role": "Window", "x": 0, "y": 0, "width": 400, "height": 600}, *heads]}
             menu = {"title": "section", "width": popup["width"], "height": popup["height"],
                     "nodes": [{"name": "section", "role": "Window"}] + [{"name": c, "role": "MenuItem", "clickable": True, "x": 0, "y": 20 * i, "width": 180, "height": 20} for i, c in enumerate(choices)]}
             return [window] + ([menu] if state["menu"] else [])
@@ -3178,7 +3218,7 @@ def folded_cases(saved):
             return trees() if req.get("tree") else None
 
         g["ask_app"] = ask
-        g["windows_of"] = lambda name, pid: [{"id": 1, "surface": 35, "title": "A", "pid": me, "content": {"x": 0, "y": 0, "width": 400, "height": 600}, "frame": {"x": 0, "y": 0, "width": 400, "height": 600},
+        g["windows_of"] = lambda name, pid: [{"id": 1, "surface": 35, "title": title, "pid": me, "content": {"x": 0, "y": 0, "width": 400, "height": 600}, "frame": {"x": 0, "y": 0, "width": 400, "height": 600},
                                               **({"popups": [popup]} if state["menu"] else {})}]
         def press_tab(name, pid, wid, x, y):
             click(name, x, y)
@@ -3197,7 +3237,7 @@ def folded_cases(saved):
             if tab == rename_after:
                 state["renamed"] = True
 
-        got = each_tab("s", me, {"id": 1, "title": "A"}, look)
+        got = each_tab("s", me, {"id": 1, "title": title}, look)
         g["LANGUAGE"] = language_was
         return got, looks, choices[state["shown"]], state["menu"], clicks
 
@@ -3222,6 +3262,9 @@ def folded_cases(saved):
     (looked, missed, lost), looks, last, menu, _ = case(language="de")
     checks.append((f"the same in German, its pop-up named in German (\"Bereich\"): looked at {looked}, not {missed}, lost {lost}; shown at the end {last}",
                    looked == ["Agent", "Status", "Agent Pins", "Providers", "Vault"] and missed == [] and lost == [] and last == "Agent" and not menu))
+    (looked, missed, lost), looks, last, menu, _ = case(language="de", project=True)
+    checks.append((f"Armada's Project views in a horizontal third visited {looked} and returned to {last}",
+                   looked == ["Agent", "Status", "Agent Pins", "Providers", "Vault"] and not missed and not lost and last == "Agent" and not menu))
     (looked, missed, lost), looks, last, menu, _ = case(unfolds=("Agent Pins",))
     checks.append((f"a page whose window unfolds its tabs (Armada's Agent Pins in a vertical half): looked at {looked}, lost {lost}; each look {looks}; shown at the end {last}",
                    looked == ["Agent", "Status", "Agent Pins", "Providers", "Vault"] and missed == [] and lost == [] and last == "Agent" and not menu
@@ -3535,8 +3578,16 @@ def looks_self_test(scratch, missing):
         moved = dict(f, x=20)
         states = iter([[dict(parent, settling=True)]] * 4 + [[dict(parent, frame=ready)]] + [[dict(parent, frame=moved)]] * 3)
         g["ipc"] = lambda name, req: {"area": f} if req["type"] == "arrangement" else {"type": "ok"}
-        tile = tiled("s", me, 1, (0, 0, 1, 1))
+        tile = tiled("s", me, 1, (0, 0, 1, 1), 8)
         checks.append((f"the compositor's first settled frame after Arrange: {tile}", tile == ((64, 0, 10, 10), (0, 0, 10, 10), None)))
+
+        # Token Manager used to take four points of the gap above a bottom third.
+        area = dict(x=8, y=8, width=1264, height=784)
+        oversized = dict(x=8, y=531, width=1264, height=261)
+        g["ipc"] = lambda name, req: {"area": area} if req["type"] == "arrangement" else {"type": "ok"}
+        g["windows_of"] = lambda name, pid: [dict(parent, frame=oversized, least=[356, 261])]
+        tile = tiled("s", me, 1, (0, 2 / 3, 1, 1 / 3), 8)
+        checks.append((f"the bottom third with the default gap: {tile}", tile == ((8, 531, 1264, 261), (8, 535, 1264, 257), [356, 261])))
 
         # A ready frame can already be on screen. The app answers for it explicitly.
         from PIL import Image

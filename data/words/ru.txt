@@ -847,6 +847,9 @@ Accept
 Access
 Доступ
 
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
+Доступ прекращается при блокировке Passwords или через 10 минут бездействия. Он действует не более 12 часов.
+
 Account
 Учётная запись
 
@@ -1213,6 +1216,9 @@ Agent Screens
 Agent Screens Aren’t Set Up on This Computer
 Экраны агентов не настроены на этом компьютере
 
+This release has no Agent Screens installer for {}.
+В этом выпуске нет установщика экранов агентов для {}.
+
 Agent Screens Aren’t Set Up on {}
 Экраны агентов не настроены на {}
 
@@ -1572,6 +1578,12 @@ Allow {} to sign in to your hosts with your SSH keys?
 
 Allow {}’s programs to keep running
 Разрешить программам {} продолжать работу
+
+Allow “{}” to sign in with your SSH keys?
+Разрешить команде «{}» входить с вашими ключами SSH?
+
+Allow “{}” to use your passwords?
+Разрешить команде «{}» использовать ваши пароли?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Разрешить приложению «{0}» доступ к {1}{2}? Если выбрать «Всегда», доступ будет предоставляться при каждом запросе. Отозвать его можно в меню «Файл ▸ Приложения с доступом…».
@@ -2353,8 +2365,8 @@ Ask about the weather…
 Ask about your calendars
 Спросить о календарях
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-Задайте вопрос о календарях. Помощник видит события открытых календарей за прошлый месяц и на четыре месяца вперёд. Он может подготовить событие, а в календарь оно попадёт после сохранения.
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+Задавайте здесь вопросы о календарях. Помощник получает события видимых календарей за прошедший месяц и на четыре месяца вперёд. Он может предложить новые события и изменения. Пока вы не нажмёте кнопку на карточке предложения, ничего не сохранится.
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 Попросите агента о стендапе, диаграмме сгорания или о чём-то ещё, что он может держать в актуальном виде, и он закрепит это здесь (oa pin set). То, что вы нажимаете на закрепе, передаётся агенту, который его сделал.
@@ -3666,6 +3678,21 @@ Changing…
 
 Charging resumes below {}%.
 Зарядка возобновится при заряде ниже {}%.
+
+Loading messages…
+Загрузка сообщений…
+
+No messages here yet.
+Здесь пока нет сообщений.
+
+Chat List
+Список чатов
+
+Scroll to Newest
+К последнему сообщению
+
+Cancel Reply
+Отменить ответ
 
 Chat
 Чат
@@ -5224,6 +5251,9 @@ Couldn’t read this item’s fields
 Couldn’t read your password store: {}
 Не удалось прочитать ваше хранилище паролей: {}
 
+Couldn’t read {}’s settings
+Не удалось прочитать настройки {}
+
 Couldn’t read “{}”: {}.
 Не удалось прочитать «{}»: {}.
 
@@ -5326,6 +5356,12 @@ Couldn’t write the shared copy: {}
 Couldn’t {}
 Не удалось {}
 
+Couldn’t apply “{}” on {}
+Не удалось применить «{}» на {}
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+Не удалось скачать Brush с GitHub. Ничего не установлено.
+
 Couldn’t {} on {}
 Не удалось {} на {}
 
@@ -5349,6 +5385,9 @@ Cover
 
 Crate
 Крейт
+
+Create
+Создать
 
 Create Link
 Создать ссылку
@@ -6160,6 +6199,12 @@ Disk Usage
 Disk:
 Диск:
 
+Backup Key
+Ключ
+
+DiskBackup needs this key to read the backups.
+Ключ нужен DiskBackup для чтения резервных копий.
+
 DiskBackup
 DiskBackup
 
@@ -6235,6 +6280,9 @@ Disks
 Disks plugged in
 Подключённые диски
 
+Dismiss Item
+Отклонить пункт
+
 Dismiss {n} Items
 one: Отклонить {n} пункт
 few: Отклонить {n} пункта
@@ -6242,7 +6290,7 @@ many: Отклонить {n} пунктов
 other: Отклонить {n} пункта
 
 Dismiss {n} Items…
-one: Отклонить пункт
+one: Отклонить {n} пункт…
 few: Отклонить {n} пункта…
 many: Отклонить {n} пунктов…
 other: Отклонить {n} пункта…
@@ -6484,6 +6532,75 @@ Drive
 Drive Setup
 Drive Setup
 
+{} partitions
+Разделы {}
+
+No partitions
+Нет разделов
+
+Free space
+Свободно
+
+Encrypted (LUKS)
+Зашифровано (LUKS)
+
+RAID member
+Участник RAID
+
+Optical drive
+Оптический привод
+
+SD card
+Карта SD
+
+USB drive
+USB-накопитель
+
+Removable drive
+Съёмный диск
+
+Hard disk
+Жёсткий диск
+
+Solid-state drive
+SSD
+
+Disk image
+Образ диска
+
+Disk image “{}”
+Образ диска «{}»
+
+healthy
+исправен
+
+Failing. Back up your files now.
+Диск выходит из строя. Немедленно сделайте резервную копию файлов.
+
+{n} hours of use
+one: {n} час работы
+few: {n} часа работы
+many: {n} часов работы
+other: {n} часа работы
+
+holds the running system
+содержит работающую систему
+
+mounted at {}
+смонтирован в {}
+
+locked
+заблокирован
+
+not mounted
+не смонтирован
+
+nearly full
+почти заполнен
+
+{} free. Choose {} to use it.
+Свободно {}. Чтобы использовать это место, выберите «{}».
+
 Drive {}:
 Диск {}:
 
@@ -6606,6 +6723,12 @@ Each command acts on every job selected that it can. Choose one alone to see its
 
 Each command acts on every screen selected that it can. Choose one alone to watch it.
 Каждая команда действует на все выбранные экраны, к которым она применима. Выберите один, чтобы смотреть его.
+
+Each core
+Каждое ядро
+
+Each core now
+Текущая загрузка каждого ядра
 
 Each core ({})
 Каждое ядро ({})
@@ -7039,6 +7162,27 @@ Environment variables to remove · {}
 Erase All Backups…
 Стереть всё…
 
+Validate Fully
+Полная проверка
+
+Delete Backups
+Удалить резервные копии
+
+Erase All Backups
+Стереть все резервные копии
+
+Erase All
+Стереть всё
+
+(up to {})
+(до {})
+
+A fresh backup starts right after, copying everything again.
+Сразу после этого начнётся новое резервное копирование. Все данные будут скопированы заново.
+
+The next backup (when you click {}) copies everything again.
+Когда вы нажмёте «{}», при следующем резервном копировании все данные будут скопированы заново.
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 Стереть все резервные копии в {}? Будут удалены все версии всех файлов, в том числе копии с других компьютеров. Занятое ими место освободится. {} Это действие необратимо.
 
@@ -7344,6 +7488,18 @@ Export Video
 
 Export Video…
 Экспортировать видео…
+
+Olo can’t edit this video.\n\n{}
+Olo не может изменить это видео.\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+Не удалось обрезать видео.\n\n{}
+
+Exported “{}”.
+Файл «{}» экспортирован.
+
+Done Cropping
+Применить обрезку
 
 Export canceled.
 Экспорт отменён.
@@ -7692,6 +7848,18 @@ Find your phone
 
 Find:
 Найти:
+
+Case-sensitive
+Учитывать регистр
+
+Whole words only
+Только слова целиком
+
+Wrap-around search
+Искать по кругу
+
+Search backward
+Искать в обратном направлении
 
 Finding the server…
 Поиск сервера…
@@ -9013,6 +9181,15 @@ Ignored ({})
 Image
 Изображение
 
+{} image, {} × {}
+Изображение {}, {} × {}
+
+SVG drawing, {} × {}
+Рисунок SVG, {} × {}
+
+Edited image, {} × {}
+Изменённое изображение, {} × {}
+
 Immediately
 Сразу
 
@@ -9564,6 +9741,387 @@ Installed, but its service isn’t running.
 
 Installing
 Установка
+
+The host needs newer system libraries ({}). Update its operating system.
+Узлу нужны более новые системные библиотеки ({}). Обновите его операционную систему.
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+На узле нет нужных библиотек ({}). Установите их от имени root и нажмите «{}».
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+На узле нет программного рендерера. Установите библиотеку EGL и драйверы Mesa от имени root и нажмите «{}».
+
+{n} screens are running ({}).
+one: Запущен {n} экран ({}).
+few: Запущено {n} экрана ({}).
+many: Запущено {n} экранов ({}).
+other: Запущено {n} экрана ({}).
+
+Preparing Chrome
+Подготовка Chrome
+
+Downloading an emoji font
+Загрузка шрифта с эмодзи
+
+Downloading Chrome
+Загрузка Chrome
+
+Unpacking Chrome
+Распаковка Chrome
+
+A screen is still running. Stop it below, then try again.
+Один экран ещё работает. Остановите его ниже и повторите попытку.
+
+Screens are still running. Stop them below, then try again.
+Некоторые экраны ещё работают. Остановите их ниже и повторите попытку.
+
+Couldn’t stop {}
+Не удалось остановить {}
+
+it’s no longer running.
+этот экран уже остановлен.
+
+the host didn’t give a reason.
+узел не указал причину.
+
+Installing the typing helper
+Установка помощника ввода
+
+Checking for Olo releases
+Поиск выпусков Olo
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+Перед установкой экранов агентов обновите помощник ввода на вкладке Rex.
+
+Stop the running screens ({}) before updating.
+Перед обновлением остановите работающие экраны ({}).
+
+You set up this forward.
+Вы настроили этот проброс порта.
+
+The olo forward command set this up.
+Команда olo forward настроила этот проброс порта.
+
+Opening a link set up this forward.
+Проброс порта настроен при открытии ссылки.
+
+Rex restores it after a restart. Stop removes it.
+Rex восстанавливает его после перезапуска. Чтобы удалить его, нажмите «Остановить».
+
+It ends when its session closes.
+Он прекращается при закрытии сеанса.
+
+It ends when you stop it or close Rex.
+Он прекращается, когда вы его останавливаете или закрываете Rex.
+
+This port is on this computer. Click Open to view it in your browser.
+Порт находится на этом компьютере. Нажмите «Открыть», чтобы открыть его в браузере.
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+Порт находится на узле {}. Нажмите «Открыть», чтобы пробросить его сюда и открыть в браузере.
+
+This forward ends when you stop it or its session closes.
+Проброс прекращается, когда вы его останавливаете или сеанс закрывается.
+
+Forward expired
+Срок действия проброса порта истёк
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+Локальный трафик остановлен. Проверьте узел. Rex не удалось подтвердить, что порт прослушивания закрыт.
+
+Sync conflict on {}
+Конфликт синхронизации на узле {}
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex сохранил копию конфликтующего файла под именем «{}».
+
+Rex saved {n} conflict copies in “{}”.
+one: Rex сохранил {n} конфликтную копию в «{}».
+few: Rex сохранил {n} конфликтные копии в «{}».
+many: Rex сохранил {n} конфликтных копий в «{}».
+other: Rex сохранил {n} конфликтной копии в «{}».
+
+This forward closes after {n} minutes, even with active connections.
+one: Проброс прекратится через {n} минуту, даже если есть активные соединения.
+few: Проброс прекратится через {n} минуты, даже если есть активные соединения.
+many: Проброс прекратится через {n} минут, даже если есть активные соединения.
+other: Проброс прекратится через {n} минуты, даже если есть активные соединения.
+
+This forward closes after {n} minutes without connections.
+one: Если в течение {n} минуты нет соединений, проброс прекратится.
+few: Если в течение {n} минут нет соединений, проброс прекратится.
+many: Если в течение {n} минут нет соединений, проброс прекратится.
+other: Если в течение {n} минут нет соединений, проброс прекратится.
+
+This forward closes after {n} seconds, even with active connections.
+one: Проброс прекратится через {n} секунду, даже если есть активные соединения.
+few: Проброс прекратится через {n} секунды, даже если есть активные соединения.
+many: Проброс прекратится через {n} секунд, даже если есть активные соединения.
+other: Проброс прекратится через {n} секунды, даже если есть активные соединения.
+
+This forward closes after {n} seconds without connections.
+one: Если в течение {n} секунды нет соединений, проброс прекратится.
+few: Если в течение {n} секунд нет соединений, проброс прекратится.
+many: Если в течение {n} секунд нет соединений, проброс прекратится.
+other: Если в течение {n} секунд нет соединений, проброс прекратится.
+
+Claim Banked Reset…
+Использовать отложенный сброс…
+
+Claim Reset
+Использовать сброс
+
+Sign In Again with Link…
+Войти снова по ссылке…
+
+A .repo file’s address
+Адрес файла .repo
+
+A Copr project
+Проект Copr
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+RPM Fusion для кодеков и драйверов, которые Fedora не может распространять
+
+Mute notifications
+Отключить уведомления
+
+Pin in chat list
+Закрепить в списке чатов
+
+Replace all occurrences
+Заменить все вхождения
+
+Rule for Control
+Правило для элемента управления
+
+Inspect an otalk app or layer without installing it.
+Проверьте приложение или слой otalk без установки.
+
+No package
+Нет пакета
+
+Open Package…
+Открыть пакет…
+
+Open a package to inspect its source and requested access.
+Откройте пакет, чтобы просмотреть исходный код и запрашиваемые разрешения.
+
+Save the original package, including its source and assets.
+Сохраните исходный пакет вместе с исходным кодом и ресурсами.
+
+otalk access
+Доступ otalk
+
+Claim one of {}’s banked resets now?
+Использовать отложенный сброс для {} сейчас?
+
+Claim one of {}’s banked resets now (expires {})?
+Использовать отложенный сброс для {} сейчас (действует до {})?
+
+This refills the quota immediately and uses one banked reset.
+Квота сразу пополнится, и будет использован один отложенный сброс.
+
+Replace All
+Заменить всё
+
+Change App
+Изменить приложение
+
+Change Game
+Изменить игру
+
+Edit Source…
+Редактировать исходный код…
+
+Show Rules…
+Показать правила…
+
+Manage Layers…
+Управление слоями…
+
+Ask for a Change…
+Запросить изменение…
+
+Review Access…
+Проверить доступ…
+
+otalk Packages
+Пакеты otalk
+
+Open Package
+Открыть пакет
+
+Save Package Copy
+Сохранить копию пакета
+
+Check Feature
+Проверить функцию
+
+Try Copy
+Опробовать копию
+
+Check the package
+Проверить пакет
+
+Reading package…
+Чтение пакета…
+
+No changes applied.
+Изменения не применены.
+
+Saving copy…
+Сохранение копии…
+
+Copy saved.
+Копия сохранена.
+
+Checking the package…
+Проверка пакета…
+
+Stopped waiting.
+Ожидание прервано.
+
+Allow for 15 Minutes
+Разрешить на 15 минут
+
+Allow for an Hour
+Разрешить на час
+
+Allow for 24 Hours
+Разрешить на 24 часа
+
+Deny Access
+Запретить доступ
+
+Revoke Access
+Отозвать доступ
+
+Apply Mapping
+Применить сопоставление
+
+Couldn’t open the agent picker
+Не удалось открыть окно выбора агента
+
+Open Private Preview
+Открыть приватный предпросмотр
+
+Remove Backup Service
+Удалить службу резервного копирования
+
+Run Command on This Computer
+Выполнить команду на этом компьютере
+
+A session on {} wants to run this command.
+Сеанс на {} запрашивает разрешение выполнить эту команду.
+
+Run Command
+Выполнить команду
+
+Or look at the camera.
+Или посмотрите в камеру.
+
+You can also use Touch ID or look at the camera.
+Можно также использовать Touch ID или посмотреть в камеру.
+
+You can also use Touch ID to approve the command.
+Команду также можно подтвердить с помощью Touch ID.
+
+Enter
+Перейти
+
+A text value is required.
+Введите текстовое значение.
+
+Enter Key Mode
+Перейти в режим клавиш
+
+Check the list to see which changes took effect.
+Проверьте в списке, какие изменения вступили в силу.
+
+“{}” has an older typing helper. Click to open “{}”.
+На узле «{}» установлена устаревшая версия помощника ввода. Нажмите, чтобы открыть «{}».
+
+Olo’s skill for agents is up to date on “{}”.
+На узле «{}» установлен актуальный навык Olo для агентов.
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+На узле «{}» доступно обновление навыка Olo для агентов. Нажмите, чтобы открыть настройки учётной записи.
+
+Olo’s typing helper is up to date on “{}”.
+На узле «{}» установлен актуальный помощник ввода Olo.
+
+The typing helper on “{}” has an update. Click to open “{}”.
+На узле «{}» доступно обновление помощника ввода. Нажмите, чтобы открыть «{}».
+
+{n} members
+one: {n} участник
+few: {n} участника
+many: {n} участников
+other: {n} участника
+
+{n} subscribers
+one: {n} подписчик
+few: {n} подписчика
+many: {n} подписчиков
+other: {n} подписчика
+
+Add This Computer’s {} Sign-In
+Добавить вход в {} с этого компьютера
+
+Use This Computer’s {} Sign-In
+Использовать вход в {} с этого компьютера
+
+Add {} Sign-In from {}
+Добавить вход в {} с узла {}
+
+Use {} Sign-In from {}
+Использовать вход в {} с узла {}
+
+channel
+канал
+
+group
+группа
+
+bot
+бот
+
+Listed publisher
+Указанный издатель
+
+Host versions
+Версии узла
+
+App versions
+Версии приложения
+
+{} through {}
+от {} до {} включительно
+
+Requires {} version {} or later
+Требуется {} версии {} или новее
+
+Requires layer {}
+Требуется слой {}
+
+Access declared in source
+Разрешения, объявленные в исходном коде
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo не удалось прочитать объявленные разрешения. Проверьте исходный код, прежде чем пробовать приложение.
+
+Access listed by the publisher
+Разрешения, указанные издателем
+
+Review {} at line {}
+Проверить {} в строке {}
+
+Results
+Результаты
+
+Package contents
+Содержимое пакета
 
 Installing Olo
 Установка Olo
@@ -10269,6 +10827,33 @@ Show Pins
 
 Show in Activity
 Показать в активности
+
+{} · transcript
+{} · История диалога
+
+Filter Activity
+Фильтр активности
+
+Group Activity
+Группировать активность
+
+Dismiss Error
+Скрыть ошибку
+
+Minimize Floating Terminal
+Свернуть плавающий терминал
+
+Close Floating Terminal
+Закрыть плавающий терминал
+
+No command waiting for approval.
+Нет команд, ожидающих одобрения.
+
+Couldn’t open {}
+Не удалось открыть {}
+
+Close:
+Закрыть:
 
 Show in {}
 Показать в {}
@@ -10992,6 +11577,15 @@ Keep It Going enabled.
 
 Keep It Going in “{}”
 Продолжать работу в «{}»
+
+the coding agent
+агенту программирования
+
+Terminal sends this message to {} in “{}” after a pause.
+После паузы Terminal отправит это сообщение {} во вкладке «{}».
+
+Leave this blank to use “{}” from {}.
+Оставьте поле пустым, чтобы использовать «{}» из {}.
 
 Keep It Going says
 Сообщение для продолжения
@@ -12136,6 +12730,9 @@ Looking at both hosts
 Looking at its disk…
 Проверка диска…
 
+This host uses the Agent Screens tools from Olo Desktop.
+Этот хост использует инструменты Olo Desktop для экранов агентов.
+
 Looking at the Host’s Screens
 Просмотр экранов хоста
 
@@ -12297,6 +12894,9 @@ Magic Keyboard with Touch ID and Numeric Keypad
 
 Magic Trackpad
 Magic Trackpad
+
+The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}
+Сообщения перемещены, но Mail не удалось восстановить все ярлыки Gmail.\n\n{}
 
 Mail
 Mail
@@ -13201,6 +13801,498 @@ Neither kind of Rex server is in use on {}. Start one of them:
 Network
 Сеть
 
+{} answered the address check
+На проверку адреса получен ответ от {}
+
+Address conflict
+Конфликт адресов
+
+Affected address: {}
+Адрес с конфликтом: {}
+
+Another device is using the address assigned to {}. Reconnecting may get a different address.
+Адрес, назначенный {}, уже использует другое устройство. При повторном подключении адаптер может получить другой адрес.
+
+Another device is using the address configured for {}. Check the static address with your network administrator.
+Адрес, заданный для {}, уже использует другое устройство. Уточните статический адрес у администратора сети.
+
+Apply each network change separately.
+Применяйте изменения сети по одному.
+
+Change the ARP settings only for {} and {}? Doctor leaves both adapters enabled and saves these settings for future connections.
+Изменить настройки ARP только для {} и {}? Doctor оставит оба адаптера включёнными и сохранит настройки для следующих подключений.
+
+Confirmed
+Подтверждён
+
+Current MAC address: {}
+Текущий MAC-адрес: {}
+
+DNS problem
+Проблема с DNS
+
+Diagnosis: {}
+Диагноз: {}
+
+Doctor can reconnect this adapter to request a DHCP lease. This can interrupt transfers and remote sessions.
+Doctor может переподключить этот адаптер и запросить аренду адреса по DHCP. Передача данных и удалённые сеансы могут прерваться.
+
+Doctor can start NetworkManager for this session.
+Doctor может запустить NetworkManager на время этого сеанса.
+
+Doctor couldn’t check this network problem. Click Check Again to retry.
+Doctor не смог проверить эту проблему с сетью. Нажмите «Проверить снова».
+
+Doctor couldn’t contact NetworkManager. Check which service manages this computer’s connections.
+Doctor не смог связаться с NetworkManager. Проверьте, какая служба управляет подключениями на этом компьютере.
+
+Doctor couldn’t verify the connection after requesting a new lease.
+Doctor не смог проверить подключение после запроса новой аренды адреса.
+
+Doctor made the change but couldn’t update the Undo history.
+Doctor применил изменение, но не смог обновить историю отмены действий.
+
+Doctor removed its ARP rule and kept later changes.
+Doctor удалил своё правило ARP и сохранил последующие изменения.
+
+Doctor started NetworkManager but couldn’t verify its status.
+Doctor запустил NetworkManager, но не смог проверить состояние службы.
+
+Doctor stopped NetworkManager.
+Doctor остановил NetworkManager.
+
+Doctor will set arp_ignore to 1 and arp_announce to 2 on these two adapters. It keeps stricter settings and leaves address conflict detection on.
+Doctor задаст arp_ignore равным 1 и arp_announce равным 2 на обоих адаптерах. Более строгие настройки сохранятся, а обнаружение конфликтов адресов останется включённым.
+
+Ethernet is interfering with Wi-Fi
+Ethernet мешает работе Wi-Fi
+
+Fix…
+Исправить…
+
+IP addresses: {}
+IP-адреса: {}
+
+Likely
+Вероятен
+
+Limited connectivity
+Ограниченное подключение
+
+Name lookups failed on {}. Check the DNS settings for this connection.
+На {} не удалось разрешить имена. Проверьте настройки DNS этого подключения.
+
+NetworkManager event: {}
+Событие NetworkManager: {}
+
+NetworkManager is running.
+NetworkManager работает.
+
+NetworkManager is unavailable
+NetworkManager недоступен
+
+NetworkManager reported an address conflict on {}. Doctor couldn’t identify the other device.
+NetworkManager сообщил о конфликте адресов на {}. Doctor не смог определить другое устройство.
+
+NetworkManager reports limited internet access on {}.
+По данным NetworkManager, доступ в интернет через {} ограничен.
+
+No IP address
+Нет IP-адреса
+
+No default route
+Нет маршрута по умолчанию
+
+Olo couldn’t restore every network setting. Check the adapters before trying again.
+Olo не удалось восстановить все настройки сети. Проверьте адаптеры перед повторной попыткой.
+
+Olo couldn’t verify the network repair files. Check them before trying again.
+Olo не удалось проверить файлы для исправления сети. Проверьте их перед повторной попыткой.
+
+Permanent MAC address: {}
+Постоянный MAC-адрес: {}
+
+Reconnect {} to request a new DHCP lease? This can interrupt transfers and disconnect remote sessions.
+Переподключить {} и запросить новую аренду адреса по DHCP? Это может прервать передачу данных и оборвать удалённые сеансы.
+
+Reconnect…
+Переподключиться…
+
+Renewing the connection
+Обновление подключения
+
+Repeated connection loss
+Частые обрывы связи
+
+Restore the previous ARP settings? Doctor will leave later changes alone.
+Восстановить прежние настройки ARP? Doctor сохранит все более поздние изменения.
+
+Restoring the adapters’ previous ARP settings
+Восстановление прежних настроек ARP адаптеров
+
+Route priority: {}
+Приоритет маршрута: {}
+
+Router: {}
+Маршрутизатор: {}
+
+Start NetworkManager? It may activate network connections automatically.
+Запустить NetworkManager? Служба может автоматически активировать сетевые подключения.
+
+Start NetworkManager…
+Запустить NetworkManager…
+
+Starting NetworkManager
+Запуск NetworkManager
+
+Stop NetworkManager? This can interrupt transfers and disconnect remote sessions.
+Остановить NetworkManager? Это может прервать передачу данных и оборвать удалённые сеансы.
+
+Stopping NetworkManager
+Остановка NetworkManager
+
+The ARP settings are in effect. Doctor couldn’t verify the connection.
+Настройки ARP действуют. Doctor не смог проверить подключение.
+
+The ARP settings are in effect. The connection has recovered.
+Настройки ARP действуют. Подключение восстановлено.
+
+The ARP settings are in effect. The connection hasn’t recovered yet.
+Настройки ARP действуют. Подключение ещё не восстановлено.
+
+The adapters or their settings changed. Check the network again.
+Адаптеры или их настройки изменились. Проверьте сеть ещё раз.
+
+The connection has recovered.
+Подключение восстановлено.
+
+The connection isn’t ready yet. Click Check Again to see if it has recovered.
+Подключение ещё не готово. Нажмите «Проверить снова», чтобы узнать, восстановилось ли оно.
+
+The network administrator has already set these options. Review them before making changes.
+Администратор сети уже задал эти параметры. Проверьте их, прежде чем вносить изменения.
+
+The network changed. Click Check Again before trying this repair.
+Сеть изменилась. Нажмите «Проверить снова», прежде чем применять исправление.
+
+The network repair was canceled.
+Исправление сети отменено.
+
+This computer uses NetworkManager, but the service isn’t running.
+На этом компьютере используется NetworkManager, но служба не запущена.
+
+This network problem is no longer listed.
+Этой проблемы сети больше нет в списке.
+
+Two adapters are answering for one address
+Два адаптера отвечают за один и тот же адрес
+
+Uncertain
+Не подтверждён
+
+Undo restores only ARP settings that still match Doctor’s changes.
+Команда «Отменить» восстановит только те настройки ARP, которые не менялись после исправления в Doctor.
+
+Undo restores {}.
+Команда «Отменить» восстановит {}.
+
+Undo removes {}.
+Команда «Отменить» удалит {}.
+
+Undo installs {}.
+Команда «Отменить» установит {}.
+
+Undo creates the folder {}.
+Команда «Отменить» создаст папку {}.
+
+Undo removes {} if the folder is empty.
+Команда «Отменить» удалит папку {}, если она пуста.
+
+Undo sets {} to {}.
+Команда «Отменить» задаст для {} значение {}.
+
+Undo starts {}.
+Команда «Отменить» запустит {}.
+
+Undo stops {}.
+Команда «Отменить» остановит {}.
+
+Undo enables {}.
+Команда «Отменить» включит {}.
+
+Undo disables {}.
+Команда «Отменить» отключит {}.
+
+Undo restarts {}.
+Команда «Отменить» перезапустит {}.
+
+Undo reloads the systemd settings for {}.
+Команда «Отменить» заново загрузит настройки systemd для {}.
+
+Undo makes {} the default boot target.
+Команда «Отменить» сделает {} целью загрузки по умолчанию.
+
+Undo reloads the NetworkManager settings.
+Команда «Отменить» заново загрузит настройки NetworkManager.
+
+Undo reloads the session bus settings.
+Команда «Отменить» заново загрузит настройки сеансовой шины.
+
+Undo restores {} for this session.
+Команда «Отменить» восстановит {} для этого сеанса.
+
+Undo disables copy-on-write for {}.
+Команда «Отменить» отключит copy-on-write для {}.
+
+Undo restores copy-on-write for {}.
+Команда «Отменить» восстановит copy-on-write для {}.
+
+Undo adds {} to the kernel command line.
+Команда «Отменить» добавит {} в командную строку ядра.
+
+Undo removes {} from the kernel command line.
+Команда «Отменить» уберёт {} из командной строки ядра.
+
+Undo sets the login shell for {} to {}.
+Команда «Отменить» задаст для учётной записи {} оболочку входа {}.
+
+Undo rebuilds the startup images.
+Команда «Отменить» заново создаст загрузочные образы.
+
+Undo moves running programs off CPUs {}.
+Команда «Отменить» перенесёт работающие программы с процессоров {} на другие.
+
+Undo lets programs use CPUs {} again.
+Команда «Отменить» снова разрешит программам использовать процессоры {}.
+
+Undo sets the system crypto policy to {}.
+Команда «Отменить» установит для системы криптографическую политику {}.
+
+Undo restores the OpenSSH server settings.
+Команда «Отменить» восстановит настройки сервера OpenSSH.
+
+Undo restores the OpenSSH client settings.
+Команда «Отменить» восстановит настройки клиента OpenSSH.
+
+Undo lets the window server for account {} set priorities at the next sign-in.
+После отмены при следующем входе оконный сервер учётной записи {} сможет задавать приоритеты.
+
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+После отмены при следующем входе оконный сервер учётной записи {} потеряет право задавать приоритеты.
+
+Doctor couldn’t save the previous contents of {}.
+Приложению Doctor не удалось сохранить прежнее содержимое {}.
+
+Doctor couldn’t save all the previous contents of {}.
+Приложению Doctor не удалось сохранить всё прежнее содержимое {}.
+
+Doctor couldn’t read the previous value of {}.
+Приложению Doctor не удалось прочитать прежнее значение {}.
+
+Doctor couldn’t tell whether {} used copy-on-write.
+Приложению Doctor не удалось определить, использовалось ли для {} copy-on-write.
+
+The previous boot target is unknown.
+Предыдущая цель загрузки неизвестна.
+
+A session variable stays set until you sign out.
+Переменная сеанса сохранит значение до выхода из системы.
+
+The previous login shell for {} is unknown.
+Прежняя оболочка входа для учётной записи {} неизвестна.
+
+Undo can’t roll back package updates.
+Команда «Отменить» не может откатить обновления пакетов.
+
+PackageKit and the dnf service stay installed.
+PackageKit и служба dnf останутся установленными.
+
+PackageKit stays installed.
+PackageKit останется установленным.
+
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+Команда «Отменить» сохранит репозиторий {}. Его пакет выпуска можно удалить в разделе «Обновления ОС».
+
+The Thunderbolt device stays authorized. Use {} to revoke access.
+Доступ для устройства Thunderbolt останется в силе. Чтобы отозвать доступ, выполните {}.
+
+The SELinux labels stay in place.
+Метки SELinux сохранятся.
+
+The new system accounts remain on the computer.
+Новые системные учётные записи останутся на компьютере.
+
+Undo can’t restore the saved build {}.
+Команда «Отменить» не может восстановить сохранённую сборку {}.
+
+Swap returns at startup if it’s listed in {}.
+Подкачка снова включится при загрузке, если она указана в {}.
+
+Doctor couldn’t read the previous system crypto policy.
+Приложению Doctor не удалось прочитать прежнюю криптографическую политику системы.
+
+Undo stops NetworkManager only if this is still the service Doctor started.
+Команда «Отменить» остановит NetworkManager, только если ещё работает тот же экземпляр службы, который запустил Doctor.
+
+Updating the two adapters’ ARP settings
+Обновление настроек ARP обоих адаптеров
+
+Wi-Fi is interfering with Ethernet
+Wi-Fi мешает работе Ethernet
+
+{} answered an address check for {}. This can prevent {} from reaching its router.
+Адаптер {} ответил на проверку адреса для {}. Это может помешать {} связаться с маршрутизатором.
+
+{} didn’t receive an address from the DHCP server.
+Адаптер {} не получил адрес от сервера DHCP.
+
+{} has lost its default route several times.
+Адаптер {} несколько раз терял маршрут по умолчанию.
+
+{} has no default route. Check the router address and routes for this connection.
+У {} нет маршрута по умолчанию. Проверьте адрес маршрутизатора и маршруты этого подключения.
+
+{} has no usable IP address. Check its connection settings.
+У {} нет пригодного IP-адреса. Проверьте настройки подключения.
+
+{} interface: {}
+Интерфейс {}: {}
+
+{} lost its default route several times. The route is back now.
+Адаптер {} несколько раз терял маршрут по умолчанию. Сейчас маршрут восстановлен.
+
+{} received a DHCP lease but has no default route to the router.
+Адаптер {} получил адрес в аренду по DHCP, но нет маршрута по умолчанию до маршрутизатора.
+
+Olo prefers services in the order shown. The checkmark shows which service is in use.
+Olo отдаёт предпочтение службам в указанном порядке. Галочка отмечает используемую службу.
+
+Open Doctor…
+Открыть Doctor…
+
+Olo Doctor couldn’t open.
+Не удалось открыть Olo Doctor.
+
+Available as a fallback
+Доступно как резервное подключение
+
+{} answered requests for the IP address of {}.
+Адаптер {} ответил на запросы для IP-адреса {}.
+
+Another device is using the IP address of {}.
+Другое устройство использует IP-адрес {}.
+
+NetworkManager reported an address conflict on {}.
+NetworkManager сообщил о конфликте адресов на {}.
+
+{} didn’t get an IP address.
+Адаптер {} не получил IP-адрес.
+
+{} got an address from DHCP but has no default route.
+Адаптер {} получил адрес по DHCP, но нет маршрута по умолчанию.
+
+{} has no default route.
+У {} нет маршрута по умолчанию.
+
+Check the DNS settings for {}.
+Проверьте настройки DNS для {}.
+
+{} has repeatedly lost its default route.
+Адаптер {} неоднократно терял маршрут по умолчанию.
+
+{} has limited internet access.
+Доступ в интернет через {} ограничен.
+
+Current MAC address:
+Текущий MAC-адрес:
+
+Permanent MAC address:
+Постоянный MAC-адрес:
+
+Address assignment:
+Назначение адреса:
+
+Lease expires:
+Срок аренды истекает:
+
+Internet access:
+Доступ в интернет:
+
+Default route:
+Маршрут по умолчанию:
+
+Route priority:
+Приоритет маршрута:
+
+IPv4
+IPv4
+
+IPv6
+IPv6
+
+Another adapter on this computer answered for this IP address.
+Другой адаптер этого компьютера ответил за этот IP-адрес.
+
+Another device is using this IP address.
+Другое устройство использует этот IP-адрес.
+
+The adapter received an IP address but no default route.
+Адаптер получил IP-адрес, но не получил маршрут по умолчанию.
+
+Doctor can reconnect this adapter to request a new address.
+Doctor может переподключить этот адаптер и запросить новый адрес.
+
+Doctor can help you start NetworkManager.
+Doctor поможет запустить NetworkManager.
+
+Invalid network finding.
+Недопустимый результат диагностики сети.
+
+The connection or its diagnosis changed. Check Network again.
+Подключение или диагноз изменились. Снова проверьте раздел «Сеть».
+
+The network changed. Check it again before continuing.
+Сеть изменилась. Проверьте её ещё раз, прежде чем продолжать.
+
+NetworkManager did not confirm the change.
+NetworkManager не подтвердил изменение.
+
+NetworkManager did not renew this connection.
+NetworkManager не обновил это подключение.
+
+NetworkManager did not confirm the connection in time. Check Network again.
+NetworkManager не подтвердил подключение вовремя. Снова проверьте раздел «Сеть».
+
+Doctor stopped waiting. NetworkManager may still finish connecting.
+Doctor больше не ждёт ответа. NetworkManager ещё может установить соединение.
+
+NetworkManager started but did not respond. Doctor stopped it again.
+NetworkManager запустился, но не ответил. Doctor снова остановил службу.
+
+NetworkManager did not respond. Check the service before continuing.
+NetworkManager не ответил. Проверьте службу, прежде чем продолжать.
+
+Started NetworkManager
+NetworkManager запущен
+
+Updated the adapters’ ARP settings
+Настройки ARP адаптеров обновлены
+
+The Ethernet adapter or its connection changed.
+Адаптер Ethernet или его подключение изменились.
+
+Adapters at the time of repair: {} and {}
+Адаптеры на момент исправления: {} и {}
+
+Updated ARP settings for {} and {}
+Обновлены настройки ARP для {} и {}
+
+The DHCP lease lists a router. The route may be disappearing while the connection stays active.
+В условиях аренды адреса по DHCP указан маршрутизатор. Возможно, маршрут пропадает, хотя подключение остаётся активным.
+
+Olo is using {}. {} has no default route.
+Olo использует {}. У {} нет маршрута по умолчанию.
+
 Network name
 Имя сети
 
@@ -13440,6 +14532,9 @@ Olo может задать для Worktrunk папку из раздела {} (
 
 Use Terminal's Place
 Использовать папку Терминала
+
+New Worktree
+Новое рабочее дерево
 
 New Worktree…
 Новое рабочее дерево…
@@ -15805,6 +16900,12 @@ Other Programs
 Other Updates
 Другие обновления
 
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+Другие команды в том же сеансе могут читать ваши пароли и использовать ваши ключи SSH для входа.
+
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
+Другие команды в этом терминале могут читать ваши пароли и использовать ваши ключи SSH для входа.
+
 Other releases:
 Другие выпуски:
 
@@ -16411,6 +17512,18 @@ Phone Settings…
 Phone number:
 Номер телефона:
 
+Reply to this group on your phone.
+Ответьте в этой группе с телефона.
+
+Unknown sender
+Неизвестный отправитель
+
+Group: {}
+Группа: {}
+
+Group conversation
+Групповая беседа
+
 Pi
 Pi
 
@@ -16458,6 +17571,9 @@ Pinch to zoom
 
 Pink
 Розовый
+
+Pinned
+Закреплены
 
 Pins
 Закрепы
@@ -16999,6 +18115,9 @@ Quota Left
 Quota unavailable
 Квота недоступна
 
+Quotas
+Квоты
+
 Quotas:
 Квоты:
 
@@ -17070,6 +18189,24 @@ Reaches:
 
 React
 Отреагировать
+
+Love reaction
+Очень нравится
+
+Like reaction
+Нравится
+
+Dislike reaction
+Не нравится
+
+Laugh reaction
+Смешно
+
+Emphasize reaction
+Подчеркнуть
+
+Question reaction
+Задать вопрос
 
 Read
 Чтение
@@ -17704,6 +18841,9 @@ Rename Tab
 Rename Tab…
 Переименовать вкладку…
 
+Rename Worktree
+Переименовать рабочее дерево
+
 Rename Worktree…
 Переименовать рабочее дерево…
 
@@ -17755,6 +18895,12 @@ Replaced by a newer one
 Replace…
 Заменить…
 
+{} wrote:
+Сообщение от {}:
+
+On {}, {} wrote:
+{0}, сообщение от {1}:
+
 Reply
 Ответить
 
@@ -17790,6 +18936,12 @@ Requests per Minute
 
 Rescan
 Сканировать снова
+
+Rescan Wi-Fi networks
+Искать снова
+
+Scanning for Wi-Fi networks…
+Поиск…
 
 Reset
 Сбросить
@@ -18259,6 +19411,9 @@ Rotate Left
 Rotate Right
 Повернуть вправо
 
+Rotating…
+Поворот…
+
 Rotate the tiles
 Повернуть плитки
 
@@ -18700,6 +19855,9 @@ Screen is blank.
 Screen name is too long (at most {} bytes).
 Имя экрана слишком длинное (не более {} байт).
 
+Screen status is unavailable. Select the screen again to retry.
+Состояние экрана недоступно. Чтобы повторить попытку, снова выберите экран.
+
 Screens
 Экраны
 
@@ -18795,6 +19953,9 @@ No rows match.
 
 Only the first {} of {} are shown and searched.
 Показаны только первые {0} из {1}. Поиск идёт только по ним.
+
+Global search
+Глобальный поиск
 
 Searching…
 Поиск…
@@ -18900,6 +20061,9 @@ Select an item above to preview its file, pin, question, job or words here.
 
 Select an item to read it whole.
 Выберите пункт, чтобы прочитать его целиком.
+
+Select an update to read about it: its versions, what changed, what it needs.
+Выберите обновление, чтобы посмотреть версии, изменения и необходимые пакеты.
 
 Select an update to read about it: its versions, why it came out, what changed.
 Выберите обновление, чтобы посмотреть версии, причину выпуска и список изменений.
@@ -19378,6 +20542,87 @@ Show
 Show Agent
 Показать агента
 
+Show Transcript
+Показать историю диалога
+
+Show Terminal
+Показать терминал
+
+Show Screen
+Показать экран
+
+Open in Agent Screens
+Открыть в «Экранах агентов»
+
+Show Controlling Agent
+Показать управляющего агента
+
+All states
+Все статусы
+
+All types
+Все типы
+
+Standalone
+Отдельный
+
+Cancel Invitation
+Отменить приглашение
+
+Filter agents & screens…
+Фильтр агентов и экранов…
+
+Group by Session
+По сеансам
+
+Group by Priority
+По приоритету
+
+Show in Sidebar
+На боковую панель
+
+{} of {} shown
+Показано {} из {}
+
+No agents or screens match “{}”.
+По запросу «{}» нет ни агентов, ни экранов.
+
+No matching agents or screens.
+Нет подходящих агентов или экранов.
+
+No screens running
+Нет активных экранов
+
+Screens appear here when an agent opens one.
+Когда агент откроет экран, он появится здесь.
+
+Loading transcript…
+Загрузка истории диалога…
+
+Transcript unavailable
+История диалога недоступна
+
+Waiting for the agent’s first turn…
+Ожидание первого ответа агента…
+
+Showing the latest 1 MB of a long transcript.
+Показан только последний мегабайт истории диалога.
+
+Thinking
+Размышляет
+
+Jump to Live
+К новым записям
+
+Jump to End
+В конец
+
+Paused · {n} new
+one: Пауза · {n} новая запись
+few: Пауза · {n} новые записи
+many: Пауза · {n} новых записей
+other: Пауза · {n} новой записи
+
 Show Agent Tree
 Показать дерево агентов
 
@@ -19437,6 +20682,18 @@ Show Folder
 
 Show Hidden Files
 Показывать скрытые файлы
+
+Show Navigator
+Показывать панель навигации
+
+Show Host in Olo Rex Client
+Показать узел в Olo Rex Client
+
+Open Rex
+Открыть Rex
+
+A path: /…, ~/…, rex://host/… or a name here
+Путь: /…, ~/…, rex://host/… или имя в этой папке
 
 Show Idle Panes in Activity
 Показывать неактивные панели в «Активности»
@@ -20386,6 +21643,57 @@ Stop Screen…
 Stop Sharing
 Прекратить общий доступ
 
+Stop Subagents…
+Остановить субагентов…
+
+Stop {}…
+Остановить {}…
+
+Stop {}?
+Остановить {}?
+
+{n} subagents
+one: {n} субагента
+few: {n} субагентов
+many: {n} субагентов
+other: {n} субагента
+
+{n} more commands are waiting.
+one: В очереди ещё {n} команда.
+few: В очереди ещё {n} команды.
+many: В очереди ещё {n} команд.
+other: В очереди ещё {n} команды.
+
+{n} commands
+one: {n} команду
+few: {n} команды
+many: {n} команд
+other: {n} команды
+
+{}, and {}
+{} и {}
+
+This interrupts {}. Its tab will close.
+Rex прервёт работу {} и закроет соответствующую вкладку.
+
+This interrupts {}.
+Rex прервёт работу {}.
+
+Their tabs will close.
+Соответствующие вкладки закроются.
+
+Stop Command
+Остановить команду
+
+Stop Commands
+Остановить команды
+
+Stop Subagents
+Остановить субагентов
+
+Stop Subagents and Commands
+Остановить субагентов и команды
+
 Stop Subagent
 Остановить субагента
 
@@ -21106,6 +22414,9 @@ That host’s Rex server can’t be looked after from here: it isn’t reached o
 That is the official Olo repository.
 Это официальный репозиторий Olo.
 
+Use the full phone number, including the country code.
+Введите полный номер телефона с кодом страны.
+
 That isn't a telephone number or an address.
 Это не номер телефона и не адрес.
 
@@ -21411,6 +22722,9 @@ The connection to the host ended first.
 
 The connection to this host ended.
 Соединение с этим хостом прервано.
+
+The connection to the Rex server closed.
+Соединение с сервером Rex закрыто.
 
 The copy is no longer available. Copy the picture again.
 Копия больше недоступна. Скопируйте изображение ещё раз.
@@ -21924,6 +23238,78 @@ The most powerful (the processor)
 
 The most powerful ({})
 Самое мощное устройство ({})
+
+Olo’s helper has no build for a host
+Для одного из узлов нет подходящей версии помощника Olo
+
+Olo’s helper couldn’t be put on a host
+Не удалось установить помощник Olo на одном из узлов
+
+The new host couldn’t be looked at
+Не удалось проверить новый узел
+
+The old host couldn’t be looked at
+Не удалось проверить старый узел
+
+The old host couldn’t be measured
+Не удалось определить, сколько места нужно на старом узле
+
+The old host isn’t connected
+Старый узел не подключён
+
+Its sessions couldn’t be read
+Не удалось прочитать сеансы старого узла
+
+rsync isn’t ready on the old host
+На старом узле не готов rsync
+
+rsync isn’t ready on the new host
+На новом узле не готов rsync
+
+The move’s key couldn’t be made
+Не удалось создать ключ для переноса
+
+The move’s key couldn’t be let in
+Не удалось разрешить доступ по ключу переноса
+
+The new host’s key isn’t known
+Ключ нового узла неизвестен
+
+The old host can’t reach the new one
+Старый узел не может связаться с новым
+
+The new host’s own files couldn’t be kept aside
+Не удалось отложить файлы нового узла
+
+The copy didn’t start
+Копирование не началось
+
+The copy didn’t finish
+Копирование не завершено
+
+Something on the old host wouldn’t stop
+Не удалось остановить всё на старом узле
+
+The old host couldn’t be stopped
+Не удалось остановить старый узел
+
+The last copy didn’t start
+Последнее копирование не началось
+
+The last copy didn’t finish
+Последнее копирование не завершено
+
+The new host isn’t connected
+Новый узел не подключён
+
+A session couldn’t be made again
+Не удалось заново создать сеанс
+
+Rex closed in the middle of the move
+Rex закрылся во время переноса
+
+Rex closed before the move was done
+Rex закрылся до завершения переноса
 
 The move didn’t finish, and {} is stopped
 Перенос не завершён, и {} остановлен
@@ -22501,6 +23887,12 @@ This account’s realtime priority limit is {}. With rtkit, a program ends when 
 This action exceeded the host’s size limit and can’t be shown here.
 Действие превысило ограничение размера на хосте и не может быть показано здесь.
 
+This approval also covers other commands in the same session.
+Это разрешение распространяется и на другие команды в том же сеансе.
+
+This approval also covers other commands in this terminal.
+Это разрешение распространяется и на другие команды в этом терминале.
+
 This backup was made by a newer Olo.
 Копия создана в более новой версии Olo.
 
@@ -22747,8 +24139,20 @@ This host’s daemon is older than archiving jobs: update Olo there.
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
 Демон этого хоста старше вида заданий: обновите Olo на нём, чтобы видеть здесь вывод заданий.
 
-This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.
-Демон этого хоста старше этого приложения и не умеет показывать папки. Обновите его через «Хосты… ▸ Настроить хост» или введите путь к папке.
+This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.
+Старая версия Armada на этом хосте не может показать список папок. Выберите {}, чтобы обновить Armada, или введите путь к папке.
+
+Use a separate admin account on this host’s SSH address.
+Используйте отдельную учётную запись администратора по SSH-адресу этого хоста.
+
+Choose the SSH agent or Olo Passwords.
+Выберите агент SSH или Olo Passwords.
+
+cannot connect to {}: invalid socket path
+не удаётся подключиться к {}: неверный путь к сокету
+
+the daemon closed its socket
+Служба закрыла свой сокет.
 
 This host’s daemon names who holds it, not what each runs or since when: update Olo there for more.
 Демон этого хоста называет тех, кто удерживает, но не то, что каждый выполняет, и не с какого времени: обновите Olo на нём, чтобы видеть больше.
@@ -22756,11 +24160,11 @@ This host’s daemon names who holds it, not what each runs or since when: updat
 This host’s kernel refused the new file-watch limits, as it does inside a container.
 Ядро этого хоста отклонило новые лимиты на отслеживание файлов, как оно делает внутри контейнера.
 
-This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.
-olo-armadad на этом хосте старее и не может сказать, что уйдёт при удалении {}: обновите его (Hosts…, Update…), чтобы удалять агентов здесь.
+This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.
+Старая версия Armada на этом хосте не может показать, какие данные будут удалены вместе с агентом {}. Выберите {}, чтобы обновить Armada.
 
-This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
-olo-armadad на этом хосте старее и не принимает файлы: обновите его (Hosts…, Update…), чтобы вставлять файлы.
+Choose {} to update Armada before pasting files on this host.
+Прежде чем вставлять файлы на этом хосте, выберите {} для обновления Armada.
 
 This is the recommended profile for this touchpad.
 Рекомендуемый профиль для этой сенсорной панели.
@@ -22879,8 +24283,8 @@ This will {} and {}.
 This will {}.
 Предстоит {}.
 
-They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
-При нехватке памяти они работают медленнее. Уже запущенная программа сохраняет свою память до следующего запуска.
+Background programs slow down when memory runs short. When a program changes groups, new allocations count toward its new group. Existing memory counts toward the original group until freed.
+Когда памяти не хватает, фоновые программы работают медленнее. После перехода программы в другую группу вся вновь выделенная память учитывается в новой группе. Ранее выделенная память учитывается в прежней группе до освобождения.
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 Тогда эти терминалы смогут использовать ваши ключи, пока Passwords не заблокируется, или до 10 минут после последнего использования. Сами ключи остаются на этом компьютере.
@@ -23620,6 +25024,24 @@ Tree
 Tried with this kernel
 Проверено с этим ядром
 
+{} kept
+Останется {}
+
+1× (Normal)
+1× (Обычная)
+
+Trim Start
+Начало фрагмента
+
+Trim End
+Конец фрагмента
+
+Timeline
+Шкала времени
+
+Mark: {}
+Метка: {}
+
 Trim
 Обрезать
 
@@ -24241,6 +25663,15 @@ Update Olo on “{}” to stop a screen from here.
 Update Olo on “{}” to take control.
 Обновите Olo на «{}», чтобы взять управление.
 
+Update Only {}…
+Обновить только {}…
+
+Update Only {n} Packages…
+one: Обновить только {n} пакет…
+few: Обновить только {n} пакета…
+many: Обновить только {n} пакетов…
+other: Обновить только {n} пакета…
+
 Update Only This…
 Обновить только этот пакет…
 
@@ -24516,6 +25947,9 @@ Use Mine
 
 Use Music Quality
 Для музыки
+
+Couldn’t switch to music quality.
+Не удалось переключиться в режим «Для музыки».
 
 Use Olo’s typing helper on hosts
 Использовать помощник ввода Olo на узлах
@@ -25435,6 +26869,9 @@ Why misses missed
 Wi-Fi
 Wi-Fi
 
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
+Не удалось обновить список сетей Wi-Fi. Повторите попытку чуть позже.
+
 Wi-Fi couldn’t be turned on or off.
 Не удалось включить или выключить Wi-Fi.
 
@@ -25885,6 +27322,9 @@ Your agents and repositories:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 Данные шифруются до отправки с компьютера. Ключ есть только на нём. Сохраните ключ и в Passwords, иначе на другом компьютере прочитать копии не удастся.
 
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+Копии шифруются перед отправкой с этого компьютера. Ключ ещё не сохранён в Passwords. Сохраните его там, чтобы восстанавливать файлы на любом компьютере.
+
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 Данные шифруются до отправки с компьютера. Ключ хранится в Passwords под именем «DiskBackup Key». С ним копии можно восстановить на любом компьютере.
 
@@ -26079,6 +27519,9 @@ Zoom to 50%
 
 Zoom vertically
 Развернуть по вертикали
+
+Zoomed
+Развёрнута
 
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
@@ -27256,6 +28699,15 @@ op удалил «{}».
 op moved “{}” to the Archive.
 op перенёс «{}» в архив.
 
+With no account chosen, Passwords keeps its items only on this computer.
+Если не выбрать учётную запись, Passwords будет хранить записи только на этом компьютере.
+
+op’s Restore of “{}”
+Восстановление «{}» через op
+
+op restored “{}” from the Archive.
+Команда op восстановила «{}» из архива.
+
 op moved “{}” to {}.
 op перенёс «{}» в {}.
 
@@ -27609,6 +29061,12 @@ the last 24 hours
 
 the last backup didn’t finish ({})
 предыдущее копирование не завершено ({})
+
+Over {}
+Период: {}
+
+{} · over {}
+{} · {}
 
 the last {n} hours
 one: за последний {n} час
@@ -28636,6 +30094,12 @@ few: {n} закрепа ждут вашего ответа
 many: {n} закрепов ждут вашего ответа
 other: {n} закрепа ждут вашего ответа
 
+{n} ports
+one: {n} порт
+few: {n} порта
+many: {n} портов
+other: {n} порта
+
 {n} ports forwarded here.
 one: Сюда перенаправлен {n} порт.
 few: Сюда перенаправлено {n} порта.
@@ -28851,6 +30315,15 @@ one: {n} задача
 few: {n} задачи
 many: {n} задач
 other: {n} задачи
+
+unknown sender
+неизвестный отправитель
+
+mentioned
+вас упомянули
+
+muted
+уведомления отключены
 
 {n} unread
 one: {n} непрочитанное
@@ -29530,8 +31003,14 @@ The histories and pictures of {} will be deleted. Each screen’s Chrome profile
 {} is busy: it gets this once it’s free.
 {} занят: получит это, как только освободится.
 
-{} is connected but plays no sound: {}.
-Подключено {}, но звука нет: {}.
+{} is connected, but sound is turned off.
+Устройство «{}» подключено, но звук выключен.
+
+{} is connected, but Bluetooth audio is unavailable.
+Устройство «{}» подключено, но звук по Bluetooth недоступен.
+
+{} is connected, but audio playback didn’t start.
+Устройство «{}» подключено, но воспроизведение звука не началось.
 
 {} is cut off (line {}, column {}).
 {} обрывается (строка {}, столбец {}).
@@ -31510,8 +32989,206 @@ Demo (made up)
 A made-up place
 Вымышленное место
 
+A made-up forecast, for trying Weather out without a key.
+С этим вымышленным прогнозом можно попробовать Weather без ключа API.
+
+The phone service usually starts when you sign in. Open Olo Doctor to check what happened.
+Обычно служба телефона запускается при входе в систему. Откройте Olo Doctor, чтобы узнать, что произошло.
+
+No phone connected
+Телефон не подключён
+
+Connect an iPhone or Android phone to read and reply to messages. Olo can also offer texted codes when you sign in.
+Подключите iPhone или телефон на Android, чтобы читать сообщения и отвечать на них. При входе в учётную запись Olo также может предложить ввести код из СМС.
+
+Connect a Phone…
+Подключить телефон…
+
+No such contact
+Контакт не найден
+
+No conversation chosen
+Беседа не выбрана
+
+Show List
+Показать список
+
+No archived conversations.
+В архиве нет бесед.
+
+No conversations match your search.
+По вашему запросу бесед не найдено.
+
+Your messages appear here when your phone connects.
+Когда телефон подключится, здесь появятся ваши сообщения.
+
+No contacts match your search. To send a message, enter a phone number or email address.
+Контактов не найдено. Чтобы отправить сообщение, введите номер телефона или адрес электронной почты.
+
+Your phone has no contacts.
+В телефоне нет контактов.
+
+On your iPhone, turn on “Sync Contacts” for this computer in Bluetooth settings. You can also enter a number above.
+В настройках Bluetooth на iPhone включите «Синхронизация контактов» для этого компьютера. Можно также ввести номер выше.
+
+Your contacts appear here when your phone shares them. You can also enter a number above.
+Здесь появятся контакты, когда телефон предоставит к ним доступ. Можно также ввести номер выше.
+
+Message {}
+Написать {}
+
+Not in Contacts
+Нет в контактах
+
+Choose a conversation from the list, or start one with New.
+Выберите беседу из списка или нажмите «Создать», чтобы начать новую.
+
+Give a Key…
+Ввести ключ API…
+
+Add a town, an airfield or a set of coordinates. Each place shows its local time.
+Добавьте город, аэродром или координаты. Для каждого места показывается местное время.
+
+The forecast can’t be fetched
+Не удалось получить прогноз погоды
+
+Olo couldn’t find any displays.
+Olo не удалось найти ни одного дисплея.
+
+Activity will show running processes, their commands and the resources they use.
+В приложении «Активность» будут видны запущенные процессы, их команды и используемые ресурсы.
+
+Add an Account…
+Добавить учётную запись…
+
+Can’t see the disks
+Не удаётся получить список дисков
+
+Connect a Google or Fastmail account (or any CalDAV server), and its calendars show here, all together.
+Подключите учётную запись Google или Fastmail либо любой сервер CalDAV. Все календари появятся здесь вместе.
+
+Kache lists each crate as the build starts compiling it.
+Kache добавляет каждый крейт в список, как только начинается его компиляция.
+
+Loading contacts…
+Загрузка контактов…
+
+Looking for AirPods…
+Поиск AirPods…
+
+Monitoring is off
+Наблюдение отключено
+
+No AirPods are paired with this computer.
+С этим компьютером не сопряжены AirPods.
+
+No builds yet
+Сборок пока нет
+
+Nothing on
+Событий нет
+
+Open Activity Monitor on your desktop to read live data.
+Чтобы увидеть данные в реальном времени, откройте «Монитор активности» на рабочем столе.
+
+Open the case near this computer, press and hold its button until the light flashes white, then pair them in Bluetooth.
+Откройте футляр рядом с компьютером. Удерживайте кнопку на футляре, пока индикатор не замигает белым, а затем выполните сопряжение с AirPods в настройках Bluetooth.
+
+Reading activity…
+Чтение данных об активности…
+
+Start Monitoring…
+Начать наблюдение…
+
+Telegram isn’t set up yet
+Telegram ещё не настроен
+
+In Preferences ▸ Integrations, enter the API ID and API hash from my.telegram.org. Then sign in with a code or scan a QR code.
+В разделе «Настройки ▸ Интеграции» введите API ID и хеш API с сайта my.telegram.org. Затем введите код или отсканируйте QR-код для входа.
+
+Not signed in to Telegram
+Вы не вошли в Telegram
+
+Open Telegram in Preferences ▸ Integrations. Sign in with a code or scan a QR code.
+Откройте Telegram в разделе «Настройки ▸ Интеграции». Для входа введите код или отсканируйте QR-код.
+
+Activity (otalk)
+Активность (otalk)
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+Показывать в этом окне данные в реальном времени? Приложение «Активность» сможет просматривать процессы, открытые файлы и переменные окружения, доступные вашей учётной записи для чтения.
+
+Start Monitoring
+Начать наблюдение
+
+Full access lets Activity inspect and change other users’ processes.
+С полным доступом приложение «Активность» сможет просматривать и изменять процессы других пользователей.
+
+The disk service (UDisks) isn’t running.
+Служба дисков (UDisks) не запущена.
+
+Olo can’t reach the system message bus to ask about disks.
+Olo не удаётся подключиться к системной шине, чтобы получить сведения о дисках.
+
+Conversation Awareness: lower the sound when you speak
+Распознавание разговора снижает громкость, когда вы говорите
+
+Personalized Volume: adjust the sound to your surroundings
+Персональная громкость с учётом окружающего шума
+
+Noise Cancellation with one AirPod in
+Шумоподавление с одним наушником AirPod
+
+Volume Swipe: slide on a stem to change the volume
+Проведите пальцем по ножке, чтобы изменить громкость
+
+Charging case sounds
+Звуки зарядного футляра
+
+Closed
+Закрыт
+
+Charging case
+Зарядный футляр
+
 Prepare the Upgrade to Fedora {}…
 Подготовить обновление до Fedora {}…
+
+No screens
+Нет экранов
+
+{} (no screens)
+{} (нет экранов)
+
+Unarchive Screen
+Вернуть экран из архива
+
+Start {n} Screens
+one: Запустить {n} экран
+few: Запустить {n} экрана
+many: Запустить {n} экранов
+other: Запустить {n} экрана
+
+Archive {n} Screens
+one: Архивировать {n} экран
+few: Архивировать {n} экрана
+many: Архивировать {n} экранов
+other: Архивировать {n} экрана
+
+Unarchive {n} Screens
+one: Вернуть {n} экран из архива
+few: Вернуть {n} экрана из архива
+many: Вернуть {n} экранов из архива
+other: Вернуть {n} экрана из архива
+
+Stop {n} Screens…
+one: Остановить {n} экран…
+few: Остановить {n} экрана…
+many: Остановить {n} экранов…
+other: Остановить {n} экрана…
+
+New Screen On
+Новый экран на
 
 New Screen on This Computer…
 Новый экран на этом компьютере…
@@ -32745,6 +34422,12 @@ Security Update
 
 All Inboxes
 Все входящие
+
+Unread Messages
+Непрочитанные сообщения
+
+Broadcast
+Публикация в канале
 
 Unread
 Непрочитанные
@@ -34294,8 +35977,8 @@ Agent Screens will update to {} when the running screens stop.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 Не удалось обновить Экраны агентов до {} ({}). Нажмите «Обновить» в Olo Agent Armada, чтобы повторить попытку.
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-После обновления до {} программа «Экраны агентов» не найдена. Выберите «Настроить экраны агентов» в Olo Agent Armada.
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+После обновления до {} программа «Экраны агентов» не найдена. Проверьте вкладку «Экраны агентов» в Olo Agent Armada.
 
 Agent Screens is newer than {}. Keep the installed release.
 Версия программы «Экраны агентов» новее {}. Оставьте установленную версию.
@@ -34980,6 +36663,21 @@ It plays as the computer starts from a copy of its own ({}) that an upgrade does
 
 Olo's start-up chime is an older version
 Звук запуска Olo воспроизводит старая версия программы
+
+Olo can’t play the chime at boot
+Olo не может воспроизвести звук при включении компьютера
+
+The program at {} is missing or can’t run.
+Программа по пути {} отсутствует или не запускается.
+
+Doctor can replace it with the copy from your Olo installation.
+Doctor может заменить её копией из установленной версии Olo.
+
+Doctor needs a working copy of {} to repair it.
+Для исправления программе Doctor нужна рабочая копия {}.
+
+Repair the Chime
+Восстановить звук при запуске
 
 Olo's chime plays as the computer starts
 Звук Olo слышен при включении компьютера
@@ -36346,6 +38044,111 @@ DSA (1024 бита)
 SSH Key Rotation
 Замена ключей SSH
 
+Optional passphrase
+Необязательная парольная фраза
+
+Filename
+Имя файла
+
+Generating…
+Создание…
+
+Generate Ed25519 Key
+Создать ключ Ed25519
+
+Copied Public Key
+Открытый ключ скопирован
+
+Copy Public Key
+Копировать открытый ключ
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+Квантово-стойкие общие ключи WireGuard
+
+No WireGuard tunnels missing PresharedKey were detected.
+Туннели WireGuard без PresharedKey не обнаружены.
+
+Generate 256-Bit Pre-Shared Key
+Создать общий 256-битный ключ
+
+Copied (Clears in 45 s)
+Скопировано (удалится через 45 с)
+
+Copy Secret PSK
+Копировать секретный PSK
+
+Disk Encryption (LUKS → AES-256-XTS)
+Шифрование диска (LUKS → AES-256-XTS)
+
+Open DiskBackup
+Открыть DiskBackup
+
+New SSH key filename
+Имя файла нового ключа SSH
+
+SSH key comment
+Комментарий к ключу SSH
+
+Passphrase (optional)
+Парольная фраза (необязательно)
+
+No manual key or tunnel migrations are required.
+Переносить ключи или туннели вручную не требуется.
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+В ~/.ssh нет слабых ключей DSA или ключей RSA короче 3072 бит.
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+Добавьте этот открытый ключ в GitHub и на удалённые серверы. Убедитесь, что можете войти, затем выведите из обращения старый слабый ключ.
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+Вставьте эту строку без изменений в раздел [Peer] на этом компьютере и на удалённом узле WireGuard.
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+Не найдено ни слабых ключей SSH RSA/DSA в ~/.ssh, ни туннелей WireGuard без общего ключа, ни 128-битных томов LUKS. При желании ниже можно создать новый ключ SSH Ed25519 или общий 256-битный ключ WireGuard.
+
+{n} weak local SSH keys
+one: {n} слабый локальный ключ SSH
+few: {n} слабых локальных ключа SSH
+many: {n} слабых локальных ключей SSH
+other: {n} слабого локального ключа SSH
+
+{n} WireGuard tunnels without a pre-shared key
+one: {n} туннель WireGuard без общего ключа
+few: {n} туннеля WireGuard без общего ключа
+many: {n} туннелей WireGuard без общего ключа
+other: {n} туннеля WireGuard без общего ключа
+
+{n} 128-bit LUKS volumes
+one: {n} 128-битный том LUKS
+few: {n} 128-битных тома LUKS
+many: {n} 128-битных томов LUKS
+other: {n} 128-битного тома LUKS
+
+~/.ssh/config classical-only KexAlgorithms override
+параметр KexAlgorithms в ~/.ssh/config разрешает только классические алгоритмы
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• В ~/.ssh/config задано `{}`. Удалите эту строку или добавьте `{}` в начало.
+
+Saved to {} ({})
+Сохранено в {} ({})
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+Переход с 128-битного на 256-битное шифрование AES-XTS (512-битный ключ XTS + Argon2id) требует осторожности. Сначала проверьте резервную копию зашифрованного диска.
+
+Back up with Olo DiskBackup first.
+Создайте резервную копию с помощью Olo DiskBackup.
+
+Boot from a Fedora live USB and run:
+Загрузитесь с носителя Fedora Live USB и выполните команду:
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+one: У {n} узла нет 256-битного ключа PresharedKey. На обеих сторонах добавьте одинаковую строку PresharedKey в раздел [Peer].
+few: У {n} узлов нет 256-битного ключа PresharedKey. На обеих сторонах добавьте одинаковую строку PresharedKey в раздел [Peer].
+many: У {n} узлов нет 256-битного ключа PresharedKey. На обеих сторонах добавьте одинаковую строку PresharedKey в раздел [Peer].
+other: У {n} узла нет 256-битного ключа PresharedKey. На обеих сторонах добавьте одинаковую строку PresharedKey в раздел [Peer].
+
 Recommended OS-Level Upgrades
 Рекомендуемые обновления ОС
 
@@ -36426,6 +38229,66 @@ Discard your written answer?
 
 Keep Open
 Оставить открытым
+
+High video quality
+Высокое
+
+Medium video quality
+Среднее
+
+Low video quality
+Низкое
+
+Quality:
+Качество:
+
+MP4 Video
+Видео MP4
+
+Animated GIF
+Анимированный GIF
+
+Full Size
+Полный размер
+
+Three Quarters
+Три четверти
+
+Half Size
+Половина
+
+Quarter Size
+Четверть
+
+As Recorded
+Как в записи
+
+50 a Second
+50 в секунду
+
+60 a Second
+60 в секунду
+
+30 a Second
+30 в секунду
+
+24 a Second
+24 в секунду
+
+15 a Second
+15 в секунду
+
+10 a Second
+10 в секунду
+
+Frame rate:
+Кадров/с:
+
+Stop Editing
+Завершить правку
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+Завершить правку без экспорта? Изменения не экспортированы. Исходное видео осталось без изменений.
 
 Keep Editing
 Продолжить правку
@@ -38416,6 +40279,15 @@ Pinned account
 Token Manager is off for this agent
 Token Manager выключен для этого агента
 
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+При запуске для этого агента был отключён Token Manager. Из-за настроек прокси этой учётной записи Codex всё же может его использовать.
+
+Codex follows this account’s proxy settings.
+Codex использует настройки прокси этой учётной записи.
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+При запуске для этого агента был отключён Token Manager. Claude Code всё ещё может использовать прокси этой учётной записи, если в файле настроек не указано иное.
+
 Check program settings and API keys
 Проверьте настройки программы и ключи API
 
@@ -38577,6 +40449,15 @@ Cut off
 
 Cut off: start it again
 Отрезан: перезапустите его
+
+This agent is no longer available. Copy your edits before closing.
+Этот агент больше недоступен. Скопируйте свои изменения перед закрытием окна.
+
+Can’t start agents
+Не удаётся запустить агентов
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada не может создать сокеты для запуска агентов. Выполните «oa status» на узле, чтобы узнать, какие папки нужно проверить.
 
 {} cut off at logout
 {} уйдут при выходе
@@ -40513,6 +42394,15 @@ Speeds up typing and powers remote files, sync and activity.
 Temporary files
 Временные файлы
 
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+SSH отклонил настройку папки для временных файлов. Команды, запущенные без оболочки входа, могут по-прежнему использовать /tmp.
+
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+sudo отклонил настройку папки для временных файлов. Команды, запущенные через sudo, могут по-прежнему использовать /tmp.
+
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex сохранил изменения, но не смог перечитать настройки SSH. Если новые подключения по-прежнему используют прежнюю папку для временных файлов, перечитайте настройки SSH-сервера на хосте.
+
 Tweaks
 Тонкая настройка
 
@@ -40594,8 +42484,23 @@ Window titles
 Train Again…
 Повторить обучение…
 
+Access to sound devices was denied.
+Доступ к звуковым устройствам запрещён.
+
+Couldn’t read the list of sound devices.
+Не удалось прочитать список звуковых устройств.
+
 No sound server is running.
 Звуковой сервер не запущен.
+
+No input devices.
+Нет устройств ввода.
+
+No output devices.
+Нет устройств вывода.
+
+Sound plays nowhere until you choose a device.
+Звука не будет, пока вы не выберете устройство.
 
 Mouse defaults
 Настройки мыши по умолчанию
@@ -42985,6 +44890,9 @@ Not saved
 “{}” isn’t a folder.
 «{}» не является папкой.
 
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
+Диск не подтвердил сохранение. Перед отключением диска экспортируйте ещё одну копию.
+
 There isn’t enough room on the disk for “{}”.
 На диске недостаточно места для «{}».
 
@@ -43890,6 +45798,24 @@ There’s no record of where “{}” came from, so it can’t be put back: {}.
 
 There’s nothing at {}.
 По адресу {} ничего нет.
+
+There’s nothing at {} on {}.
+По адресу {} на хосте {} ничего нет.
+
+Couldn’t open {}: {}
+Не удалось открыть {}: {}
+
+Couldn’t open “{}”: {}
+Не удалось открыть «{}»: {}
+
+Permanently delete “{}” on {}? This cannot be undone.
+Удалить «{}» на хосте {} навсегда? Это действие нельзя отменить.
+
+Permanently delete {n} items on {}? This cannot be undone.
+one: Удалить {n} объект на хосте {} навсегда? Это действие нельзя отменить.
+few: Удалить {n} объекта на хосте {} навсегда? Это действие нельзя отменить.
+many: Удалить {n} объектов на хосте {} навсегда? Это действие нельзя отменить.
+other: Удалить {n} объекта на хосте {} навсегда? Это действие нельзя отменить.
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 Эти приложения выбирают 1024-битный обмен ключами Диффи-Хеллмана из Secret Service или работу без шифрования. Olo Secrets принимает и то и другое, чтобы они продолжали работать.
@@ -46618,6 +48544,9 @@ Agent finished
 Agent working
 Агент работает
 
+Can’t load panes
+Не удаётся загрузить панели
+
 Choose a floating layer.
 Выберите плавающий слой.
 
@@ -46674,6 +48603,9 @@ Couldn’t check the session’s programs. {}
 
 Couldn’t close the session.
 Не удалось закрыть сеанс.
+
+Couldn’t copy a reference.
+Не удалось скопировать ссылку.
 
 Couldn’t copy the dragged files.
 Не удалось скопировать перетаскиваемые файлы.
@@ -46743,6 +48675,9 @@ Insert in {}.
 
 Keep Session
 Оставить сеанс
+
+Loading panes…
+Загрузка панелей…
 
 Looking for names…
 Поиск имён…
@@ -47680,6 +49615,12 @@ Chrome has one window left. To open “{}” there, press A or click the preview
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 В одном из {} окон Chrome можно открыть ссылку «{}». Щёлкните по миниатюре или нажмите указанную на ней букву.
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+Не удалось открыть ссылку в этом окне. Выберите окно, чтобы повторить попытку, или нажмите «Создать окно».
+
+If you pick an Incognito window, the link opens in a regular one.
+Если выбрать окно в режиме инкогнито, ссылка откроется в обычном окне.
+
 Members
 Участники
 
@@ -47994,3 +49935,27 @@ This vault is no longer available. Check the vault list and try again.
 
 Passwords couldn’t sync these changes because two items have the same ID.
 Passwords не удалось синхронизировать эти изменения, так как у двух элементов одинаковый идентификатор.
+
+No SSH key available
+Нет доступных ключей SSH
+
+Start or unlock your SSH agent and check that it has a key for {}.
+Запустите или разблокируйте SSH-агент и проверьте, есть ли в нём ключ для {}.
+
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+Для работы с sudo учётной записи {} нужен пароль. Прежде чем что-либо менять, Rex войдёт в систему как {} с помощью ключа SSH.
+
+Lets apps ask Olo Passwords for logins and SSH keys.
+Приложения могут запрашивать у Olo Passwords данные для входа и ключи SSH.
+
+Olo couldn’t confirm whether {} received your typing.
+Olo не удалось подтвердить, получил ли {} введённый текст.
+
+Token Manager changed on the host. Check its status before trying again.
+Token Manager на хосте изменился. Проверьте его состояние перед повторной попыткой.
+
+Token Manager on this host is newer. Update Olo on this computer.
+На этом хосте установлена более новая версия Token Manager. Обновите Olo на этом компьютере.
+
+This version of Olo can’t manage Token Manager on this host.
+Эта версия Olo не может управлять Token Manager на этом хосте.

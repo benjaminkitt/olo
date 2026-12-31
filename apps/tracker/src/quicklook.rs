@@ -362,8 +362,6 @@ pub struct QuickLook {
     load: u64,
     /// The last rotation couldn't be saved.
     failed: Option<String>,
-    /// What the picture is ("JPEG image"), kept for the note as it turns.
-    what: String,
     /// Its preview has come (or failed): the window's size follows it.
     pub shown: bool,
     /// The display scale at the last fit. A full-screen window leaves
@@ -441,7 +439,6 @@ impl QuickLook {
             pending: None,
             load: u64::MAX,
             failed: None,
-            what: String::new(),
             shown: false,
             fitted_scale: None,
             awake: false,
@@ -583,7 +580,6 @@ impl QuickLook {
                 }
                 _ => reply(event),
             };
-            self.what = preview.note().split(", ").next().unwrap_or_default().to_owned();
             let path = self.entry.path.clone();
             let entry = picture.displayed;
             let Some((leaf, shown)) = entry else { return };
@@ -657,10 +653,9 @@ impl QuickLook {
             }
         }
         let turned = match event {
-            EditEvent::Shown { image, full, .. } => {
-                let note = format!("{}, {} × {}", self.what, full[0] as u32, full[1] as u32);
+            EditEvent::Shown { image, pixels, .. } => {
                 self.supersede(cx);
-                self.preview.update(cx, |p, cx| p.show_edited(image, full, note, cx));
+                self.preview.update(cx, |p, cx| p.show_edited(image, pixels, cx));
                 true
             }
             EditEvent::Saved { .. } => false,
@@ -959,7 +954,7 @@ impl View for QuickLook {
         let p = theme::palette();
         let label = match &self.opener {
             Some(app) => olo_kit::tr!("Open with {}", app),
-            None => "Open".into(),
+            None => olo_kit::words::tr("Open").into(),
         };
         // Pop out (to the Viewer) is a square button showing a window with
         // an arrow; rotate left and right are for pictures that can be
@@ -970,7 +965,7 @@ impl View for QuickLook {
         let rotate = self.shown && self.picture.is_some() && self.preview.read(cx).is_image();
         let note = match &self.failed {
             Some(why) => why.clone(),
-            None if self.busy() => "Rotating…".into(),
+            None if self.busy() => olo_kit::words::tr("Rotating…").into(),
             None => self.preview.read(cx).note(),
         };
         let preview = self.preview.read(cx);
@@ -1836,6 +1831,56 @@ mod tests {
             assert_eq!(result, image::imageops::rotate180(&pixels));
             assert!(!failed);
         }
+    }
+
+    #[test]
+    fn quick_look_translates_open_and_rotating_but_keeps_the_file_and_app_names() {
+        crate::test_language::in_language("de", || {
+            use olo_kit::lint;
+            let _lint = lint::Lint::new();
+            let dir = tempfile::tempdir().unwrap();
+            let folder = entry(dir.path().to_str().unwrap(), "Pictures", true, 0);
+            let path = dir.path().join("Open.png");
+            image::RgbaImage::new(3, 2).save(&path).unwrap();
+            let mut picture = entry(path.to_str().unwrap(), "Open.png", false, 1);
+            picture.kind = Kind::Image;
+            let (app, lookup) = std::sync::mpsc::channel();
+            let window = olo_kit::open_window(window_options("Quick Look".into()), move |cx| {
+                let mut q = QuickLook::new(1, folder, 1, cx);
+                q.opener_worker = LookupWorker::opener(cx.messenger(), move |_| lookup.recv_timeout(HANG_GUARD).ok());
+                q.retarget(1, picture, 2, cx);
+                q
+            });
+            lint::until_drawn(&window, "the picture", |q, cx| q.shown && q.picture.is_some() && q.preview.read(cx).shown_file().is_some());
+            let before = lint::nodes(&window);
+            let (done, wait) = std::sync::mpsc::channel();
+            window.update(move |q, cx| {
+                let to = cx.messenger();
+                q.turn(true, cx, move |event| {
+                    if matches!(event, EditEvent::Saved { .. }) {
+                        let _ = wait.recv_timeout(HANG_GUARD);
+                    }
+                    to.send(QuickMsg::Edited(2, event));
+                });
+            });
+            let (title, pending) = lint::drawn(&window, |cx| (cx.window_title().to_string(), olo_kit::agent::tree(cx).nodes));
+            app.send("Save".to_owned()).unwrap();
+            done.send(()).unwrap();
+            lint::until_drawn(&window, "the opener and the saved picture", |q, _| !q.opener_pending && !q.busy());
+            let ready = lint::nodes(&window);
+            window.close();
+            assert_eq!(title, "Open.png");
+            assert_eq!(image::image_dimensions(path).unwrap(), (2, 3));
+            assert!(ready.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Mit Save öffnen")));
+            let labels = pending.iter().filter_map(|n| Some((n.role.as_str(), n.name.as_deref()?))).collect::<Vec<_>>();
+            assert!(labels.contains(&("Button", "Öffnen")) && labels.contains(&("Label", "Wird gedreht …")), "{labels:?}");
+            for (nodes, expected) in [(&before, "PNG-Bild, 3 × 2"), (&ready, "PNG-Bild, 2 × 3")] {
+                for role in ["Label", "Image"] {
+                    let names: Vec<_> = nodes.iter().filter(|n| n.role == role).filter_map(|n| n.name.as_deref()).collect();
+                    assert!(names.contains(&expected), "missing {role} {expected:?} in {names:?}");
+                }
+            }
+        });
     }
 
     #[test]

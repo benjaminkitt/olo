@@ -210,8 +210,8 @@ fn said(undo: bool, name: Option<&str>) -> String {
 }
 
 /// Whether `k` is the profile's Undo (Some(false)) or Redo (Some(true)).
-pub(crate) fn pressed(k: &olo_interface::Keystroke) -> Option<bool> {
-    let is = |command: &str| olo_kit_base::keys::shortcut(command).is_some_and(|s| crate::keys::pressed(&s, k));
+pub(crate) fn pressed(k: &olo_interface::Keystroke, extra_control: bool) -> Option<bool> {
+    let is = |command: &str| crate::keys::binding(k, command, false, extra_control);
     if is("redo") {
         Some(true)
     } else if is("undo") {

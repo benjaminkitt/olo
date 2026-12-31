@@ -11,7 +11,7 @@ It asks Fedora's repositories for the newest kernel (--testing: those
 in updates-testing too; --release: that one), and where that isn't the
 running one it downloads its packages (kernel-core, kernel-modules-core,
 kernel-modules, kernel-modules-extra, kernel-devel: 230 MB) and unpacks
-them under /var/tmp/olo-kernel-next/RELEASE. Nothing is installed, no
+them in a new folder under TMPDIR or /var/tmp. Nothing is installed, no
 root is needed, and the running system isn't touched: the kernel runs
 only in a KVM guest (tools/dev/kvm-guest). --root DIR takes a tree
 unpacked before. The tree is removed at the end unless --keep.
@@ -63,7 +63,6 @@ GUEST = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/kvm-guest")]
 TARGET = os.path.abspath(os.environ.get("CARGO_TARGET_DIR") or os.path.join(ROOT, "target"))
 KBENCH = os.path.join(TARGET, "dev-opt/examples/kbench")
 PACKAGES = ["kernel-core", "kernel-modules-core", "kernel-modules", "kernel-modules-extra", "kernel-devel"]
-SCRATCH = "/var/tmp/olo-kernel-next"
 
 SETTINGS = r"""
 echo "started|$(cat /sys/kernel/debug/sched/preempt)"
@@ -116,9 +115,8 @@ def newest(testing):
     return max(found, key=lambda r: [(0, p) if isinstance(p, int) else (1, p) for p in key(r)])
 
 
-def fetch(release, testing):
-    """That kernel's packages, unpacked under SCRATCH/RELEASE; the tree."""
-    base = os.path.join(SCRATCH, release)
+def fetch(release, testing, base):
+    """Unpack the kernel under this run's folder."""
     rpms, tree = os.path.join(base, "rpms"), os.path.join(base, "root")
     os.makedirs(rpms, exist_ok=True)
     version = release.rsplit(".", 1)[0]
@@ -130,7 +128,6 @@ def fetch(release, testing):
     have = [f for f in os.listdir(rpms) if f.endswith(".rpm")]
     if got.returncode != 0 or len(have) < len(PACKAGES):
         sys.exit("kernel-next: the download failed:\n" + (got.stderr or got.stdout)[-1500:])
-    shutil.rmtree(tree, ignore_errors=True)
     os.makedirs(tree)
     for rpm in sorted(have):
         # (A package's files, as an archive, unpacked in the tree: its
@@ -274,19 +271,21 @@ def main():
     for package, needed in (("olo-system", KBENCH), ("olo-net", os.path.join(TARGET, "dev-opt/examples/tcp-flow"))):
         if not os.path.isfile(needed):
             sys.exit(f"kernel-next: no {needed}. Run `tools/dev/dev-build --profile release -p {package} --example {os.path.basename(needed)}`.")
-    ours = tree is None
-    if ours:
-        tree = fetch(release, testing)
-    if not os.path.isfile(os.path.join(tree, "lib/modules", release, "vmlinuz")):
-        sys.exit(f"kernel-next: no kernel {release} under {tree}")
-    print(f"\nKernel {release} (the running one is {running}), in a guest:\n", flush=True)
-    results = [settings(release, tree), bbr3(release, tree, quick), patch(release, tree), services(release, tree)]
-    if ours and not keep:
-        shutil.rmtree(os.path.join(SCRATCH, release), ignore_errors=True)
-        try:
-            os.rmdir(SCRATCH)
-        except OSError:
-            pass
+    scratch = None
+    try:
+        if tree is None:
+            scratch = runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))["check_root"]("kernel-next")
+            tree = fetch(release, testing, scratch)
+        if not os.path.isfile(os.path.join(tree, "lib/modules", release, "vmlinuz")):
+            sys.exit(f"kernel-next: no kernel {release} under {tree}")
+        print(f"\nKernel {release} (the running one is {running}), in a guest:\n", flush=True)
+        results = [settings(release, tree), bbr3(release, tree, quick), patch(release, tree), services(release, tree)]
+    finally:
+        if scratch:
+            if keep:
+                print(f"kernel-next: kept {scratch}")
+            else:
+                shutil.rmtree(scratch)
     good = all(results)
     print(f"\n{'Everything of Olo in the kernel works on ' + release if good else 'Something does not work on ' + release + ': see above'}.")
     return 0 if good else 1

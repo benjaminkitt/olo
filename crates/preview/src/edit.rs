@@ -109,6 +109,8 @@ pub enum EditEvent {
     /// The picture after the steps so far, ready to show.
     Shown {
         image: Image,
+        /// The edited dimensions in pixels, before rounding to display coordinates.
+        pixels: [u32; 2],
         full: [f32; 2],
         note: String,
         steps: usize,
@@ -585,7 +587,7 @@ fn work(mut path: PathBuf, shown: Option<Identity>, leaf: Option<Leaf>, from: mp
                 let max = load::MAX_ZOOMABLE;
                 let shown = if w.max(h) > max { img.resize(max, max, FilterType::Triangle).into_rgba8() } else { img.to_rgba8() };
                 let image = load::color_image(shown);
-                send(EditEvent::Shown { image, full: [w as f32, h as f32], note: format!("Edited image, {w} × {h}"), steps: ops.len(), source: Some(*source_id) });
+                send(EditEvent::Shown { image, pixels: [w, h], full: [w as f32, h as f32], note: format!("Edited image, {w} × {h}"), steps: ops.len(), source: Some(*source_id) });
             }
             Job::Copy(_, reply) => {
                 // PNG takes no floating point. Use the same eight bits per channel as the preview.

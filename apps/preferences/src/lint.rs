@@ -145,8 +145,10 @@ pub(super) fn click(window: &olo_kit::WindowHandle<PanelView>, role: &'static st
     for queued in rx.recv_timeout(HANG_GUARD).unwrap() {
         queued.recv_timeout(HANG_GUARD).unwrap();
     }
-    // The display acknowledges a click when queued. Read after the looper takes it.
-    olo_kit::lint::nodes(window)
+    // The display acknowledges an input event when it queues it. The
+    // looper can still be showing the previous frame, even after the
+    // handler invalidates the view. Read the tree after the next draw.
+    olo_kit::lint::drawn(window, |cx| olo_kit::agent::tree(cx).nodes)
 }
 
 #[test]
@@ -1106,6 +1108,37 @@ fn ui_lint_every_panel() {
         }
     }
     assert_clean("Preferences' panels", &found);
+}
+
+#[test]
+fn terminal_appearance_shows_translated_size_and_theme_names() {
+    use olo_kit::lint::{drawn, nodes, settle};
+    crate::test_language::in_language("fr", || {
+        let _lint = Lint::new();
+        let panel = Panel::Terminal;
+        let at = panel.section_called("Appearance").unwrap();
+        for lang in ["fr", "ru"] {
+            olo_kit::words::set(lang);
+            fresh();
+            let (w, h) = panel.design();
+            let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::at(panel, at, Settings::default(), cx));
+            settle(&window);
+            // Agents get the whole choice. The paint review keeps only its
+            // first 28 characters, but a shortened choice records its full text.
+            let fields = nodes(&window);
+            let (ink, cuts) = drawn(&window, |cx| (olo_kit::review::drawn_text(cx), cx.cut_texts()));
+            for key in ["Size:", "In light:", "In dark:"] {
+                let name = label_name(olo_kit::words::tr(key));
+                let field = fields.iter().find(|n| n.role == "ComboBox" && !n.offscreen && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("missing {lang} {name} in {fields:?}"));
+                let value = field.value.as_deref().unwrap();
+                let seen: Vec<_> =
+                    ink.iter().filter(|t| (field.y..field.y + field.height).contains(&t.baseline) && (field.x..field.x + field.width).contains(&t.left)).map(|t| t.label.as_str()).collect();
+                assert!(!cuts.iter().any(|(_, whole)| whole.as_str() == value), "{lang} {name} cuts off {value:?}, drew {seen:?}");
+                assert!(seen.iter().any(|s| value.starts_with(*s)), "{lang} {name} expected {value:?}, drew {seen:?}");
+            }
+            window.close();
+        }
+    });
 }
 
 #[ignore = "live: rendering, headless windows"]

@@ -2,10 +2,9 @@
 //! (connect, DHCP or their own addresses), the services' order, DNS of
 //! one's own, /etc/hosts, traffic shaping, and each interface's
 //! addresses. Talks to NetworkManager natively (`olo_system::network`)
-//! on a worker thread that reads its state every two seconds, scans now
-//! and then, and makes the changes, so the window never waits on it;
-//! what needs root goes through `olo-net-admin` (`admin.rs`), started
-//! through polkit once.
+//! on a worker. It refreshes on changes and requests Wi-Fi scans only
+//! while the Wi-Fi page is open. Privileged changes use the root helper
+//! started through polkit once.
 
 mod admin;
 mod dns;
@@ -20,6 +19,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, OnceLock,
+        atomic::{AtomicBool, Ordering},
         mpsc::{RecvTimeoutError, Sender, channel},
     },
     time::{Duration, Instant},
@@ -35,13 +35,27 @@ use olo_kit::{
 use olo_system::{
     hosts::{Host, HostsFile},
     netconf::NetConf,
-    network::{self as nm, Device, Enterprise, Kind, Network, Status},
+    network::{
+        self as nm, Device, Enterprise, Kind, Network, Status,
+        health::{Issue, Problem},
+    },
     shaping::{self, Shaping},
 };
 
 use crate::{Msg, PanelView, form::Ui, panel};
 
 enum Request {
+    Showing(Page),
+    Refresh,
+    Scan {
+        // A click belongs to the service shown on screen. Automatic
+        // scans use the worker's latest list.
+        owner: Option<String>,
+    },
+    Doctor {
+        id: String,
+        incident: String,
+    },
     Wireless(bool),
     Join(String, Network, Option<String>),
     JoinEnterprise(String, Network, Box<nm::Enterprise>),
@@ -54,6 +68,7 @@ enum Request {
         device: String,
         profile: String,
         ipv4: nm::Addressing,
+        identity: Option<nm::observed::WiredProfile>,
     },
     /// The services' order and DNS of one's own (root).
     Conf(NetConf),
@@ -98,14 +113,16 @@ pub(crate) struct Extra {
     /// Each wired link's connection (its path, its saved connection) and
     /// that one's IPv4 settings.
     pub ipv4: Vec<(String, Option<String>, nm::Addressing)>,
+    /// Received and sent bytes, sampled with the other link information.
+    pub traffic: Vec<(String, (u64, u64))>,
     /// The VPNs saved, and whether each is up.
     pub vpns: Vec<nm::Vpn>,
     /// The hotspot this computer makes, if it's on.
     pub hotspot: Option<nm::Hotspot>,
 }
 
-fn read_extra(status: Option<&Status>) -> Extra {
-    let devices: Vec<&Device> = status.map(|s| s.devices.iter().collect()).unwrap_or_default();
+fn read_extra(status: &Status, profiles: &nm::observed::Profiles) -> Extra {
+    let devices = &status.devices;
     Extra {
         conf: NetConf::read(),
         hosts: Some(HostsFile::read().map(|(f, text)| (f.hosts(), text)).map_err(|e| e.to_string())),
@@ -114,26 +131,14 @@ fn read_extra(status: Option<&Status>) -> Extra {
             .iter()
             .filter(|d| d.kind == Kind::Ethernet)
             .map(|d| {
-                let profile = nm::profile_of(&d.path).ok().flatten();
-                let ipv4 = profile.as_deref().and_then(|p| nm::profile_addressing(p).ok()).unwrap_or_default();
+                let profile = status.health.device(&d.path).and_then(|d| d.profile.clone()).or_else(|| profiles.profile_of(&d.path).ok().flatten());
+                let ipv4 = profile.as_deref().and_then(|p| profiles.addressing(p).ok()).unwrap_or_default();
                 (d.path.clone(), profile, ipv4)
             })
             .collect(),
-        vpns: nm::vpns().unwrap_or_default(),
-        hotspot: nm::hotspot().ok().flatten(),
-    }
-}
-
-/// What the links are, as far as what [`Extra`] reads follows them: each
-/// device's state and connection, and the connections up (VPNs too).
-fn links_key(status: &Option<Result<Status, String>>) -> Vec<(String, u32, Option<String>)> {
-    match status {
-        Some(Ok(s)) => {
-            let mut key: Vec<_> = s.devices.iter().map(|d| (d.path.clone(), d.state, d.connection.clone())).collect();
-            key.extend(nm::active_connections().unwrap_or_default().into_iter().map(|a| (a, 0, None)));
-            key
-        }
-        _ => Vec::new(),
+        traffic: devices.iter().filter(|d| d.kind == Kind::Ethernet).filter_map(|d| nm::traffic(&d.interface).map(|pair| (d.interface.clone(), pair))).collect(),
+        vpns: profiles.vpns().unwrap_or_default(),
+        hotspot: profiles.hotspot().ok().flatten(),
     }
 }
 
@@ -141,7 +146,9 @@ fn links_key(status: &Option<Result<Status, String>>) -> Vec<(String, u32, Optio
 struct Shared {
     /// None until first read; Err when NetworkManager isn't there.
     status: Option<Result<Status, String>>,
+    unavailable: Option<Problem>,
     extra: Extra,
+    scan: ScanState,
     busy: bool,
     error: Option<String>,
     /// What the last change did, when there's something to say.
@@ -156,6 +163,30 @@ struct Link {
 /// How often to ask the Wi-Fi adapter for a fresh look around.
 const SCAN_EVERY: Duration = Duration::from_secs(30);
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum ScanState {
+    #[default]
+    Ready,
+    Scanning,
+    Failed,
+}
+
+struct Scan {
+    // RequestScan acknowledges the request. LastScan tells us when
+    // each adapter's results are ready, even if the list is unchanged.
+    waiting: Vec<(String, Option<i64>)>,
+    deadline: Instant,
+    refused: bool,
+}
+
+fn radios(status: &Status) -> impl Iterator<Item = (String, Option<i64>)> + '_ {
+    status
+        .devices
+        .iter()
+        .filter(|d| status.wireless_enabled && status.wireless_hardware && d.kind == Kind::Wifi)
+        .map(|d| (d.path.clone(), status.health.device(&d.path).and_then(|link| link.last_scan)))
+}
+
 /// NetworkManager's worker (one for the app), telling the windows
 /// through `proxy` when anything changes.
 fn link(proxy: olo_kit::Proxy) -> &'static Link {
@@ -167,6 +198,7 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
         }
         let (tx, rx) = channel::<Request>();
         let sh = shared.clone();
+        let notify = tx.clone();
         std::thread::Builder::new()
             .name("network".into())
             .spawn(move || {
@@ -174,145 +206,315 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                 if fake_networks() {
                     return fake_worker(&sh, &wake, &rx);
                 }
-                let mut scanned: Option<Instant> = None;
-                let mut admin = admin::Admin::default();
-                let mut links: Option<Vec<(String, u32, Option<String>)>> = None;
-                loop {
-                    let status = nm::status().map_err(|e| e.to_string());
-                    if let Ok(s) = &status
-                        && s.wireless_enabled
-                        && scanned.is_none_or(|t| t.elapsed() > SCAN_EVERY)
-                    {
-                        for d in s.devices.iter().filter(|d| d.kind == Kind::Wifi) {
-                            let _ = nm::scan(&d.path);
-                        }
-                        scanned = Some(Instant::now());
-                    }
-                    let status = Some(status);
-                    // What the other tabs show, as the links change.
-                    let key = links_key(&status);
-                    let extra = (links.as_ref() != Some(&key)).then(|| read_extra(status.as_ref().and_then(|s| s.as_ref().ok())));
-                    links = Some(key);
-                    let changed = {
-                        let mut s = sh.lock().unwrap();
-                        let extra_changed = extra.is_some_and(|e| std::mem::replace(&mut s.extra, e) != s.extra);
-                        (std::mem::replace(&mut s.status, status.clone()) != status) | extra_changed
-                    };
-                    if changed {
-                        wake();
-                    }
-                    let req = match rx.recv_timeout(Duration::from_secs(2)) {
-                        Ok(r) => r,
-                        Err(RecvTimeoutError::Timeout) => continue,
-                        Err(RecvTimeoutError::Disconnected) => break,
-                    };
-                    if matches!(req, Request::EndAdmin) {
-                        admin.end();
-                        continue;
-                    }
-                    {
-                        let mut s = sh.lock().unwrap();
-                        s.busy = true;
-                        s.done = None;
-                    }
-                    wake();
-                    let mut done = None;
-                    // The root helper's own words, when it said no.
-                    let mut said: Option<String> = None;
-                    // (The same error as the other requests', large or not.)
-                    #[allow(clippy::result_large_err)]
-                    let mut ask = |request: serde_json::Value| {
-                        admin.ask(&request).map_err(|e| {
-                            said = Some(e.clone());
-                            (olo_system::Error::Failure(e), "")
-                        })
-                    };
-                    let r = match req {
-                        Request::EndAdmin => Ok(()),
-                        Request::VpnUp(p) => nm::vpn_up(&p).map_err(|e| (e, tr("The VPN couldn’t be connected."))),
-                        Request::Deactivate(a) => nm::deactivate(&a).map_err(|e| (e, tr("It couldn’t be disconnected."))),
-                        Request::Delete(p) => nm::delete_profile(&p).map_err(|e| (e, tr("The VPN couldn’t be removed."))),
-                        Request::ImportWireguard(path) => {
-                            let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                            done = Some(olo_kit::tr!("“{}” is imported.", name));
-                            match std::fs::read_to_string(&path) {
-                                Ok(text) => nm::import_wireguard(&name, &text).map_err(|e| {
-                                    said = Some(match &e {
-                                        olo_system::Error::Failure(why) => olo_kit::tr!("It isn’t a WireGuard configuration: {}.", why),
-                                        _ => olo_kit::words::tr("The VPN couldn’t be saved.").to_owned(),
-                                    });
-                                    (e, "")
-                                }),
-                                Err(e) => Err((olo_system::Error::Failure(e.to_string()), olo_kit::words::tr_keyed("The file couldn't be read.", "The file couldn’t be read."))),
+                // Coalesce notifications until the worker starts its next read.
+                // A change during that read must trigger another one.
+                let pending = Arc::new(AtomicBool::new(false));
+                let queued = pending.clone();
+                std::thread::Builder::new()
+                    .name("network-settings".into())
+                    .spawn(move || {
+                        let changed = move || {
+                            if !queued.swap(true, Ordering::AcqRel) {
+                                let _ = notify.send(Request::Refresh);
                             }
+                        };
+                        if let Err(e) = nm::follow_settings(changed.clone(), std::thread::sleep, |_| changed()) {
+                            tracing::warn!("NetworkManager settings: {e}");
+                            changed();
                         }
-                        Request::StartHotspot { device, ssid, password } => nm::start_hotspot(&device, &ssid, &password).map_err(|e| (e, tr("The hotspot couldn’t be started."))),
-                        Request::Connect(dev) => nm::connect(&dev).map_err(|e| (e, tr("The link couldn’t be connected."))),
-                        Request::Addressing { device, profile, ipv4 } => {
-                            // As this account, as NetworkManager lets it; else
-                            // as root.
-                            let own = nm::update_profile(&profile, |s| nm::set_addressing_in(s, &ipv4)).and_then(|_| nm::reapply(&device));
-                            match own {
-                                Err(olo_system::Error::MethodError(name, ..)) if name.as_str().ends_with("PermissionDenied") => {
-                                    ask(serde_json::json!({ "profile": { "profile": profile, "ipv4": ipv4, "device": device } }))
-                                }
-                                r => r.map_err(|e| (e, tr("The connection couldn’t be changed."))),
-                            }
-                        }
-                        Request::Conf(c) => {
-                            done = Some(tr("Applied.").to_owned());
-                            ask(serde_json::json!({ "conf": c }))
-                        }
-                        Request::Hosts { text, was } => {
-                            done = Some(olo_kit::words::tr("Saved to /etc/hosts.").to_owned());
-                            ask(serde_json::json!({ "hosts": { "text": text, "was": was } }))
-                        }
-                        Request::Shape { interface, shaping } => {
-                            done = Some(if shaping.is_on() { olo_kit::tr!("Shaping {}.", interface) } else { olo_kit::tr!("{} isn’t shaped.", interface) });
-                            ask(serde_json::json!({ "shape": { "interface": interface, "shaping": shaping } }))
-                        }
-                        Request::Wireless(on) => nm::set_wireless_enabled(on).map_err(|e| (e, tr("Wi-Fi couldn’t be turned on or off."))),
-                        Request::Join(dev, net, mut pw) => {
-                            let r = nm::join(&dev, &net, pw.as_deref()).map_err(|e| (e, tr("The network couldn’t be joined.")));
-                            if let Some(pw) = pw.as_mut() {
-                                // SAFETY: zero bytes keep the string valid UTF-8.
-                                unsafe { pw.as_bytes_mut().fill(0) };
-                            }
-                            r
-                        }
-                        Request::JoinEnterprise(dev, net, mut e) => {
-                            let r = nm::join_enterprise(&dev, &net, &e).map_err(|e| (e, tr("The network couldn’t be joined.")));
-                            for secret in [&mut e.password, &mut e.key_password] {
-                                // SAFETY: zero bytes keep the string valid UTF-8.
-                                unsafe { secret.as_bytes_mut().fill(0) };
-                            }
-                            r
-                        }
-                        Request::Disconnect(dev) => nm::disconnect(&dev).map_err(|e| (e, tr("The network couldn’t be left."))),
-                        Request::Forget(ssid) => nm::forget(&ssid).map_err(|e| (e, tr("The network couldn’t be forgotten."))),
-                    };
-                    let ok = r.is_ok();
-                    let error = r.err().map(|(e, what)| {
-                        tracing::warn!("NetworkManager: {e}");
-                        said.take().unwrap_or_else(|| what.to_owned())
-                    });
-                    // What the change changed, read at once.
-                    let status = nm::status().map_err(|e| e.to_string());
-                    let extra = read_extra(status.as_ref().ok());
-                    let mut s = sh.lock().unwrap();
-                    s.busy = false;
-                    s.error = error;
-                    s.done = done.filter(|_| ok);
-                    s.extra = extra;
-                    s.status = Some(status);
-                    links = Some(links_key(&s.status));
-                    drop(s);
-                    wake();
-                }
+                    })
+                    .expect("network settings thread");
+
+                work(rx, &pending, &sh, wake, nm::observed::request_scan, || {
+                    let status = nm::status()?;
+                    let extra = read_extra(&status, &nm::observed::Profiles::for_status(&status)?);
+                    Ok((status, extra))
+                });
             })
             .expect("thread");
         Link { shared, tx }
     })
+}
+
+fn work(
+    rx: std::sync::mpsc::Receiver<Request>,
+    pending: &AtomicBool,
+    sh: &Mutex<Shared>,
+    wake: impl Fn(),
+    mut start_scan: impl FnMut(&str, &str) -> olo_system::Result<()>,
+    mut read: impl FnMut() -> olo_system::Result<(Status, Extra)>,
+) {
+    let mut admin = admin::Admin::default();
+    let mut showing = None;
+    let mut manager: Option<String> = None;
+    let mut targets: Vec<(String, Option<i64>)> = Vec::new();
+    let mut scan: Option<Scan> = None;
+    let mut scan_at = Instant::now();
+    // The subscription sends an initial wake once signals are registered.
+    // Start reading when both that wake and the first page have arrived.
+    let mut listening = false;
+    let mut retry: Option<(Instant, usize)> = None;
+    let mut result = None;
+    loop {
+        // A pending status read takes precedence over scanning the previous
+        // radios. Closing the panel or receiving a signal interrupts the wait.
+        let next = retry.map(|(at, _)| at).or_else(|| scan.as_ref().map(|s| s.deadline)).or_else(|| (showing == Some(Page::Wifi) && manager.is_some() && !targets.is_empty()).then_some(scan_at));
+        let request = if let Some(next) = next {
+            match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                Ok(req) => Some(req),
+                // One final read if the completion signal never arrived.
+                Err(RecvTimeoutError::Timeout) if retry.is_some() || scan.is_some() => None,
+                Err(RecvTimeoutError::Timeout) => Some(Request::Scan { owner: None }),
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            let Ok(req) = rx.recv() else { break };
+            Some(req)
+        };
+        match request {
+            None => {} // Retry a missed status read or finish a scan.
+            Some(Request::Scan { owner: requested }) => {
+                let Some(owner) = manager.as_deref() else { continue };
+                if showing != Some(Page::Wifi) || targets.is_empty() {
+                    continue;
+                }
+                // A refresh ahead of the click can finish the automatic
+                // scan or replace the service before we reach this request.
+                if let Some(selected) = requested
+                    && (selected != owner || sh.lock().unwrap().scan != ScanState::Scanning)
+                {
+                    continue;
+                }
+                // A click during an automatic scan follows that scan.
+                if scan.is_some() {
+                    continue;
+                }
+                let mut waiting = Vec::new();
+                let mut refused = false;
+                for (path, stamp) in &targets {
+                    if start_scan(owner, path).is_err() {
+                        refused = true;
+                    } else {
+                        waiting.push((path.clone(), *stamp));
+                    }
+                }
+                let now = Instant::now();
+                scan_at = now + SCAN_EVERY;
+                if !waiting.is_empty() {
+                    scan = Some(Scan { waiting, deadline: now + Duration::from_secs(15), refused });
+                    continue;
+                }
+                let mut s = sh.lock().unwrap();
+                if s.scan == ScanState::Scanning {
+                    s.scan = ScanState::Failed;
+                    drop(s);
+                    wake();
+                }
+                continue;
+            }
+            Some(Request::EndAdmin) => {
+                showing = None;
+                scan = None;
+                manager = None;
+                targets.clear();
+                retry = None;
+                result = None;
+                *sh.lock().unwrap() = Shared::default();
+                admin.end();
+                continue;
+            }
+            Some(Request::Showing(page)) => {
+                if showing.replace(page).is_some() || !listening {
+                    continue;
+                }
+            }
+            Some(Request::Refresh) => {
+                listening = true;
+                pending.store(false, Ordering::Release);
+                if showing.is_none() {
+                    continue;
+                }
+            }
+            Some(Request::Doctor { id, incident }) => {
+                let current = {
+                    let s = sh.lock().unwrap();
+                    let health = s.status.as_ref().and_then(|r| r.as_ref().ok()).map(|v| &v.health);
+                    health.into_iter().flat_map(|h| &h.problems).chain(&s.unavailable).any(|p| p.current && p.id == id && p.incident == incident)
+                };
+                if current && let Err(e) = olo_xdg::open::spawn_app(&["olo-doctor".into(), "--network".into(), id.into()], "olo.doctor") {
+                    tracing::warn!("olo-doctor: {e}");
+                    sh.lock().unwrap().error = Some(tr("Olo Doctor couldn’t open.").to_owned());
+                    wake();
+                }
+                continue;
+            }
+            Some(req) => {
+                {
+                    let mut s = sh.lock().unwrap();
+                    s.busy = true;
+                    s.done = None;
+                }
+                wake();
+                // Retry only the read. Keep the outcome, never the command.
+                result = Some(change(req, &mut admin));
+            }
+        }
+
+        let (status, extra, unavailable) = match read() {
+            Ok((status, extra)) => (Ok(status), extra, None),
+            Err(error) => {
+                let failures = retry.map_or(1, |(_, failures)| failures + 1);
+                if showing.is_some()
+                    && let Some(delay) = nm::retry_after(&error, failures)
+                {
+                    retry = Some((Instant::now() + delay, failures));
+                    continue;
+                }
+                let missing = nm::health::unavailable().problems.into_iter().find(|p| p.current && p.issue == Issue::ManagerUnavailable);
+                (Err(error.to_string()), Extra::default(), missing)
+            }
+        };
+        retry = None;
+        let old_manager = manager.take();
+        targets.clear();
+        if let Ok(status) = &status {
+            manager.clone_from(&status.owner);
+            targets.extend(radios(status));
+        }
+        let mut s = sh.lock().unwrap();
+        let before = s.scan;
+        if targets.is_empty() || manager != old_manager {
+            s.scan = ScanState::Ready;
+            scan = None;
+        } else if let Some(active) = &mut scan {
+            active.waiting.retain(|(path, before)| {
+                let Some((_, stamp)) = targets.iter().find(|(device, _)| device == path) else {
+                    active.refused = true;
+                    return false;
+                };
+                // A missing or older reading is no evidence of a new scan.
+                !stamp.is_some_and(|now| now >= 0 && before.is_none_or(|old| now > old))
+            });
+            if active.waiting.is_empty() || Instant::now() >= active.deadline {
+                let failed = active.refused || !active.waiting.is_empty();
+                if !failed || s.scan == ScanState::Scanning {
+                    s.scan = if failed { ScanState::Failed } else { ScanState::Ready };
+                }
+                scan = None;
+            }
+        }
+        if let Some((error, done)) = result.take() {
+            s.busy = false;
+            s.error = error;
+            s.done = done;
+        } else if before == s.scan && s.status.as_ref() == Some(&status) && s.extra == extra && s.unavailable == unavailable {
+            continue;
+        }
+        s.status = Some(status);
+        s.extra = extra;
+        s.unavailable = unavailable;
+        drop(s);
+        wake();
+    }
+}
+
+fn change(req: Request, admin: &mut admin::Admin) -> (Option<String>, Option<String>) {
+    let mut done = None;
+    // The root helper's own words, when it said no.
+    let mut said: Option<String> = None;
+    // (The same error as the other requests', large or not.)
+    #[allow(clippy::result_large_err)]
+    let mut ask = |request: serde_json::Value| {
+        admin.ask(&request).map_err(|e| {
+            said = Some(match (request.get("checked_profile"), e.as_str()) {
+                (Some(_), nm::observed::WIRED_CHANGED) => tr(nm::observed::WIRED_CHANGED).to_owned(),
+                (Some(_), nm::observed::MANAGER_CHANGED) => tr("The connection couldn’t be changed.").to_owned(),
+                _ => e.clone(),
+            });
+            (olo_system::Error::Failure(e), "")
+        })
+    };
+    let r = match req {
+        Request::EndAdmin | Request::Showing(_) | Request::Refresh | Request::Scan { .. } | Request::Doctor { .. } => unreachable!(),
+        Request::VpnUp(p) => nm::vpn_up(&p).map_err(|e| (e, tr("The VPN couldn’t be connected."))),
+        Request::Deactivate(a) => nm::deactivate(&a).map_err(|e| (e, tr("It couldn’t be disconnected."))),
+        Request::Delete(p) => nm::delete_profile(&p).map_err(|e| (e, tr("The VPN couldn’t be removed."))),
+        Request::ImportWireguard(path) => {
+            let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            done = Some(olo_kit::tr!("“{}” is imported.", name));
+            match std::fs::read_to_string(&path) {
+                Ok(text) => nm::import_wireguard(&name, &text).map_err(|e| {
+                    said = Some(match &e {
+                        olo_system::Error::Failure(why) => olo_kit::tr!("It isn’t a WireGuard configuration: {}.", why),
+                        _ => olo_kit::words::tr("The VPN couldn’t be saved.").to_owned(),
+                    });
+                    (e, "")
+                }),
+                Err(e) => Err((olo_system::Error::Failure(e.to_string()), olo_kit::words::tr_keyed("The file couldn't be read.", "The file couldn’t be read."))),
+            }
+        }
+        Request::StartHotspot { device, ssid, password } => nm::start_hotspot(&device, &ssid, &password).map_err(|e| (e, tr("The hotspot couldn’t be started."))),
+        Request::Connect(dev) => nm::connect(&dev).map_err(|e| (e, tr("The link couldn’t be connected."))),
+        Request::Addressing { device, profile, ipv4, identity } => {
+            // NetworkManager decides whether the account can make this change.
+            let own = match &identity {
+                Some(target) => target.apply(&device, &profile, &ipv4),
+                None => nm::update_profile(&profile, |s| nm::set_addressing_in(s, &ipv4)).and_then(|_| nm::reapply(&device)),
+            };
+            match own {
+                Err(olo_system::Error::MethodError(name, ..)) if name.as_str().ends_with("PermissionDenied") => {
+                    // A distinct request keeps an older helper from ignoring the identity.
+                    if let Some(identity) = identity {
+                        ask(serde_json::json!({ "checked_profile": { "profile": profile, "ipv4": ipv4, "device": device, "identity": identity } }))
+                    } else {
+                        ask(serde_json::json!({ "profile": { "profile": profile, "ipv4": ipv4, "device": device } }))
+                    }
+                }
+                r => r.map_err(|e| {
+                    let detail =
+                        if matches!(&e, olo_system::Error::Failure(msg) if msg == nm::observed::WIRED_CHANGED) { nm::observed::WIRED_CHANGED } else { "The connection couldn’t be changed." };
+                    (e, tr(detail))
+                }),
+            }
+        }
+        Request::Conf(c) => {
+            done = Some(tr("Applied.").to_owned());
+            ask(serde_json::json!({ "conf": c }))
+        }
+        Request::Hosts { text, was } => {
+            done = Some(olo_kit::words::tr("Saved to /etc/hosts.").to_owned());
+            ask(serde_json::json!({ "hosts": { "text": text, "was": was } }))
+        }
+        Request::Shape { interface, shaping } => {
+            done = Some(if shaping.is_on() { olo_kit::tr!("Shaping {}.", interface) } else { olo_kit::tr!("{} isn’t shaped.", interface) });
+            ask(serde_json::json!({ "shape": { "interface": interface, "shaping": shaping } }))
+        }
+        Request::Wireless(on) => nm::set_wireless_enabled(on).map_err(|e| (e, tr("Wi-Fi couldn’t be turned on or off."))),
+        Request::Join(dev, net, mut pw) => {
+            let r = nm::join(&dev, &net, pw.as_deref()).map_err(|e| (e, tr("The network couldn’t be joined.")));
+            if let Some(pw) = pw.as_mut() {
+                // SAFETY: zero bytes keep the string valid UTF-8.
+                unsafe { pw.as_bytes_mut().fill(0) };
+            }
+            r
+        }
+        Request::JoinEnterprise(dev, net, mut e) => {
+            let r = nm::join_enterprise(&dev, &net, &e).map_err(|e| (e, tr("The network couldn’t be joined.")));
+            for secret in [&mut e.password, &mut e.key_password] {
+                // SAFETY: zero bytes keep the string valid UTF-8.
+                unsafe { secret.as_bytes_mut().fill(0) };
+            }
+            r
+        }
+        Request::Disconnect(dev) => nm::disconnect(&dev).map_err(|e| (e, tr("The network couldn’t be left."))),
+        Request::Forget(ssid) => nm::forget(&ssid).map_err(|e| (e, tr("The network couldn’t be forgotten."))),
+    };
+    let ok = r.is_ok();
+    let error = r.err().map(|(e, what)| {
+        tracing::warn!("NetworkManager: {e}");
+        said.take().unwrap_or_else(|| what.to_owned())
+    });
+    (error, done.filter(|_| ok))
 }
 
 /// `OLO_FAKE_NETWORKS=1` (debug builds): made-up Wi-Fi networks, so
@@ -327,8 +529,20 @@ fn fake_networks() -> bool {
 }
 
 fn fake_status() -> Status {
-    let net = |ssid: &str, strength, secure, enterprise| Network { ssid: ssid.into(), strength, secure, enterprise, key_mgmt: "wpa-psk", ap: format!("/ap/{ssid}"), active: false, known: false };
+    let net = |ssid: &str, strength, secure, enterprise| Network {
+        ssid: ssid.into(),
+        strength,
+        secure,
+        enterprise,
+        key_mgmt: "wpa-psk",
+        device: "/fake/wlan0".into(),
+        ap: format!("/ap/{ssid}"),
+        active: false,
+        known: false,
+    };
     Status {
+        owner: Some(":1.42".into()),
+        health: Arc::default(),
         wireless_enabled: true,
         wireless_hardware: true,
         devices: vec![Device {
@@ -377,6 +591,10 @@ fn fake_worker(sh: &Arc<Mutex<Shared>>, wake: &dyn Fn(), rx: &std::sync::mpsc::R
                 status.wireless_enabled = on;
                 None
             }
+            Request::Scan { .. } => {
+                sh.lock().unwrap().scan = ScanState::Ready;
+                None
+            }
             _ => None,
         };
         if let Some(ssid) = joined {
@@ -396,7 +614,8 @@ pub struct State {
     /// The selected network's name (the list reorders as signals change).
     selected: Option<String>,
     password: Child<TextField>,
-    device: usize,
+    device: Option<String>,
+    showing: Option<Page>,
     link: &'static Link,
     eth: ethernet::Edit,
     order: order::Edit,
@@ -467,6 +686,66 @@ fn rows(ui: &mut Ui, divider: f32, rows: &[(&str, String)]) {
     ui.add(div().flex().flex_col().gap(px(m::STACK)).children(lines));
 }
 
+fn doctor(link: &'static Link, problem: &Problem) -> impl Fn(&ClickEvent, &mut WindowCx) + 'static {
+    let (id, incident) = (problem.id.clone(), problem.incident.clone());
+    move |_, _| {
+        let _ = link.tx.send(Request::Doctor { id: id.clone(), incident: incident.clone() });
+    }
+}
+
+fn issue_name(issue: Issue) -> &'static str {
+    match issue {
+        Issue::SelfConflict | Issue::Duplicate | Issue::Conflict => tr("Address conflict"),
+        Issue::NoAddress => tr("No IP address"),
+        Issue::MissingRoute => tr("No default route"),
+        Issue::Dns => tr("DNS problem"),
+        Issue::RepeatedLoss => tr("Repeated connection loss"),
+        Issue::Limited => tr("Limited connectivity"),
+        Issue::ManagerUnavailable => tr("NetworkManager is unavailable"),
+    }
+}
+
+fn explanation(p: &Problem) -> String {
+    use nm::health::{Adapter, Confidence};
+    let Some(local) = &p.local else { return issue_name(p.issue).to_owned() };
+    let name = |adapter| match adapter {
+        Adapter::Ethernet => tr("Ethernet"),
+        Adapter::Wifi => tr("Wi-Fi"),
+    };
+    let link = olo_kit::tr!("{} ({})", name(local.adapter), local.interface);
+    if let (Issue::SelfConflict, Confidence::Confirmed, Some(peer)) = (p.issue, p.confidence, &p.peer) {
+        let other = olo_kit::tr!("{} ({})", name(peer.adapter), peer.interface);
+        return olo_kit::tr!("{} answered requests for the IP address of {}.", other, link);
+    }
+    match p.issue {
+        Issue::Duplicate if p.confidence == Confidence::Confirmed => olo_kit::tr!("Another device is using the IP address of {}.", link),
+        Issue::Conflict | Issue::Duplicate | Issue::SelfConflict => olo_kit::tr!("NetworkManager reported an address conflict on {}.", link),
+        Issue::NoAddress => olo_kit::tr!("{} didn’t get an IP address.", link),
+        Issue::MissingRoute if p.dhcp => olo_kit::tr!("{} got an address from DHCP but has no default route.", link),
+        Issue::MissingRoute => olo_kit::tr!("{} has no default route.", link),
+        Issue::Dns => olo_kit::tr!("Check the DNS settings for {}.", link),
+        Issue::RepeatedLoss => olo_kit::tr!("{} has repeatedly lost its default route.", link),
+        Issue::Limited => olo_kit::tr!("{} has limited internet access.", link),
+        Issue::ManagerUnavailable => issue_name(p.issue).to_owned(),
+    }
+}
+
+fn problem_row(ui: &mut Ui, link: &'static Link, problem: &Problem) {
+    problem_note(ui, link, problem, explanation(problem));
+}
+
+fn problem_note(ui: &mut Ui, link: &'static Link, problem: &Problem, text: String) {
+    ui.add(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(m::SPACING))
+            .child(div().min_w(px(0.0)).flex_1().child(StringView::new(text).wrap(true)))
+            .child(Button::new("Open Doctor…").on_click(doctor(link, problem))),
+    );
+}
+
 /// A link behind a captive portal (`nm::Portal`): its sign-in page a
 /// click away (Open Sign-In Page, and the page itself when the network
 /// names it: NetworkManager's check address isn't worth showing). Opened
@@ -508,7 +787,8 @@ impl State {
             list: ListModel::new(false),
             selected: None,
             password,
-            device: 0,
+            device: None,
+            showing: None,
             link: link(olo_kit::proxy()),
             eth: ethernet::Edit::new(cx),
             order: order::Edit::new(cx),
@@ -541,9 +821,9 @@ impl State {
             (sh.status.clone(), sh.busy)
         };
         let Some(Ok(status)) = status else { return };
-        let Some(dev) = status.devices.iter().find(|d| d.kind == Kind::Wifi) else { return };
         let Some(net) = self.selected.as_ref().and_then(|s| status.networks.iter().find(|n| n.ssid == *s)).cloned() else { return };
-        if busy || net.active {
+        let Some(dev) = status.devices.iter().find(|d| d.kind == Kind::Wifi && d.path == net.device) else { return };
+        if busy || net.active || !status.wireless_enabled || !status.wireless_hardware {
             return;
         }
         let needs_password = net.secure && !net.known && !net.enterprise;
@@ -571,18 +851,34 @@ fn state_of(v: &mut PanelView) -> Option<&mut State> {
 
 pub fn ui(ui: &mut Ui, st: &mut State, section: Page) {
     ui.small_notes(true);
-    let (status, extra, busy, error, done) = {
+    if st.showing != Some(section) {
+        st.showing = Some(section);
+        let _ = st.link.tx.send(Request::Showing(section));
+    }
+    let (status, extra, busy, error, done, unavailable, scan) = {
         let sh = st.link.shared.lock().unwrap();
-        (sh.status.clone(), sh.extra.clone(), sh.busy, sh.error.clone(), sh.done.clone())
+        (sh.status.clone(), sh.extra.clone(), sh.busy, sh.error.clone(), sh.done.clone(), sh.unavailable.clone(), sh.scan)
     };
     let status = match status {
         None => return ui.add(EmptyState::new("Looking for network devices…").icon("network-prefs")),
-        Some(Err(_)) => return ui.add(EmptyState::new("NetworkManager isn’t running.").icon("network-prefs")),
+        Some(Err(_)) => {
+            st.eth.leave(ui.cx);
+            let mut state = if let Some(p) = unavailable {
+                EmptyState::new("NetworkManager is unavailable").action("Open Doctor…", doctor(st.link, &p))
+            } else {
+                EmptyState::new(olo_kit::tr!("Couldn’t read {}’s settings", "NetworkManager"))
+            }
+            .icon("network-prefs");
+            if let Some(e) = error {
+                state = state.detail(e);
+            }
+            return ui.add(state);
+        }
         Some(Ok(s)) => s,
     };
     match section {
         Page::Wifi => {
-            wifi(ui, st, &status, busy);
+            wifi(ui, st, &status, busy, scan);
             hotspot(ui, st, &status, &extra, busy);
         }
         Page::Ethernet => ethernet::ui(ui, st, &status, &extra, busy),
@@ -604,12 +900,15 @@ pub fn ui(ui: &mut Ui, st: &mut State, section: Page) {
 
 // ---- Wi-Fi ---------------------------------------------------------------------
 
-fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool) {
+fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool, scan: ScanState) {
     let link = st.link;
-    let Some(dev) = status.devices.iter().find(|d| d.kind == Kind::Wifi).cloned() else {
+    // A newly attached adapter can precede the one we’re using.
+    let current = status.devices.iter().filter(|d| d.kind == Kind::Wifi).min_by_key(|d| (status.health.primary.as_ref() != Some(&d.path), !d.connected()));
+    let Some(dev) = current else {
         ui.note("There’s no Wi-Fi adapter.");
         return;
     };
+    let problem = status.health.problem(&dev.path);
     let text = if !status.wireless_hardware {
         olo_kit::words::tr("Turned off by the hardware switch.").to_owned()
     } else if !status.wireless_enabled {
@@ -620,14 +919,17 @@ fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool) {
             olo_kit::words::tr("Making a hotspot (below)").to_owned()
         } else if behind {
             olo_kit::tr!("Connected to “{}”: {}", name, olo_kit::words::tr(SIGN_IN_NEEDED))
+        } else if status.health.fallback(&dev.path) {
+            olo_kit::tr!("{} · {}", olo_kit::tr!("Connected to “{}”", name), tr("Available as a fallback"))
         } else {
             olo_kit::tr!("Connected to “{}”", name)
         }
-    } else if dev.state == 120 || (dev.state == 30 && dev.failure().is_some()) {
+    } else if problem.is_none() && (dev.state == 120 || (dev.state == 30 && dev.failure().is_some())) {
         olo_kit::words::tr(dev.failure().unwrap_or("Couldn’t connect")).to_owned()
     } else {
         olo_kit::words::tr(dev.state_text()).to_owned()
     };
+    let owner = status.owner.clone();
     ui.add(
         div()
             .flex()
@@ -639,12 +941,39 @@ fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool) {
             .child(CheckBox::new("Wi-Fi", status.wireless_enabled).height(m::CONTROL_HEIGHT).enabled(status.wireless_hardware && !busy).on_toggle(move |on, _| {
                 let _ = link.tx.send(Request::Wireless(*on));
             }))
-            .child(StringView::new(text).dim(true)),
+            .child(div().min_w(px(0.0)).flex_1().child(StringView::new(text).dim(true).wrap(true)))
+            .child(
+                Button::new(
+                    if scan == ScanState::Scanning { olo_kit::words::tr_keyed("Scanning for Wi-Fi networks…", "Scanning…") } else { olo_kit::words::tr_keyed("Rescan Wi-Fi networks", "Rescan") }
+                        .to_owned(),
+                )
+                .enabled(status.wireless_hardware && status.wireless_enabled && status.owner.is_some() && !busy && scan != ScanState::Scanning)
+                .on_click(move |_, cx| {
+                    // Give immediate feedback even if the worker is still
+                    // reading saved connections or waiting for a scan reply.
+                    let mut s = link.shared.lock().unwrap();
+                    let Some(Ok(current)) = &s.status else { return };
+                    if s.busy || s.scan == ScanState::Scanning || current.owner != owner || radios(current).next().is_none() {
+                        return;
+                    }
+                    s.scan = if link.tx.send(Request::Scan { owner: owner.clone() }).is_ok() { ScanState::Scanning } else { ScanState::Failed };
+                    drop(s);
+                    cx.invalidate_owner();
+                }),
+            ),
     );
+    if scan == ScanState::Failed {
+        ui.problem_note("Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.");
+    }
     if let Some(p) = status.portal.as_ref().filter(|p| p.device == dev.path) {
         ui.add(portal_line(p));
+    } else if status.wireless_enabled
+        && status.wireless_hardware
+        && let Some(problem) = problem
+    {
+        problem_row(ui, link, problem);
     }
-    if !status.wireless_enabled {
+    if !status.wireless_enabled || !status.wireless_hardware {
         return;
     }
 
@@ -710,7 +1039,7 @@ fn wifi(ui: &mut Ui, st: &mut State, status: &Status, busy: bool) {
     }
     let mut row: Vec<Element> = Vec::new();
     if net.active {
-        let path = dev.path.clone();
+        let path = net.device.clone();
         row.push(
             Button::new("Disconnect")
                 .enabled(!busy)
@@ -760,7 +1089,7 @@ fn host_name() -> String {
 /// network of its own (WPA2), or, while it is, what it's called and Stop.
 fn hotspot(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: bool) {
     let Some(dev) = status.devices.iter().find(|d| d.kind == Kind::Wifi).cloned() else { return };
-    if !status.wireless_enabled {
+    if !status.wireless_enabled || !status.wireless_hardware {
         return;
     }
     let link = st.link;
@@ -1044,8 +1373,12 @@ fn bars(g: &mut Painter, r: Bounds<Pixels>, strength: u8, color: Hsla) {
 // ---- Details -------------------------------------------------------------------
 
 fn interface_name(d: &Device) -> SharedString {
-    let kind = if d.kind == Kind::Wifi { "Wi-Fi" } else { "Ethernet" };
-    olo_kit::tr!("{} ({})", d.interface, olo_kit::words::tr(kind)).into()
+    let kind = match d.kind {
+        Kind::Wifi => "Wi-Fi",
+        Kind::Ethernet => "Ethernet",
+        Kind::Other => return d.interface.clone().into(),
+    };
+    olo_kit::tr!("{} ({})", d.interface, tr(kind)).into()
 }
 
 fn details(ui: &mut Ui, st: &mut State, status: &Status) {
@@ -1054,29 +1387,109 @@ fn details(ui: &mut Ui, st: &mut State, status: &Status) {
         return;
     }
     let names: Vec<SharedString> = status.devices.iter().map(interface_name).collect();
-    st.device = st.device.min(names.len() - 1);
-    // (On the 4-point grid, as Ethernet's.)
-    const DIVIDER: f32 = 132.0;
-    let pick = ui.on_view(|v, i: &usize, cx| {
+    let paths: Vec<_> = status.devices.iter().map(|d| d.path.clone()).collect();
+    let index = paths.iter().position(|path| Some(path) == st.device.as_ref()).unwrap_or(0);
+    let d = &status.devices[index];
+    st.device = Some(d.path.clone());
+    let pick = ui.on_view(move |v, i: &usize, cx| {
         if let Some(st) = state_of(v) {
-            st.device = *i;
+            st.device = paths.get(*i).cloned();
         }
         cx.notify();
     });
-    ui.add(MenuField::new("network-device", names, st.device).label("Interface:").divider(DIVIDER).on_change(pick));
+
+    let mut info = vec![("Status:", tr(d.state_text()).to_owned()), ("Connection:", d.connection.clone().unwrap_or_else(|| tr("None").to_owned()))];
+    let mut families = Vec::new();
+    if let Some(observed) = status.health.device(&d.path) {
+        info.push(("Current MAC address:", observed.current_mac.clone().unwrap_or_else(|| tr("Unknown").to_owned())));
+        if let Some(mac) = &observed.permanent_mac
+            && !observed.current_mac.as_ref().is_some_and(|current| current.eq_ignore_ascii_case(mac))
+        {
+            info.push(("Permanent MAC address:", mac.clone()));
+        }
+        families.push(("IPv4", family_info(&observed.v4, true, ui.s.clock.twenty_four_hour)));
+        families.push(("IPv6", family_info(&observed.v6, false, ui.s.clock.twenty_four_hour)));
+    } else {
+        // A legacy hardware address may be permanent even when Wi-Fi uses another one.
+        let none = || tr("None").to_owned();
+        info.extend([
+            ("IP address:", if d.addresses.is_empty() { none() } else { d.addresses.join(", ") }),
+            ("Router:", d.gateway.clone().unwrap_or_else(none)),
+            ("DNS servers:", if d.dns.is_empty() { none() } else { d.dns.join(", ") }),
+            ("Hardware address:", if d.hw_address.is_empty() { none() } else { d.hw_address.clone() }),
+        ]);
+    }
+    info.push(("Speed:", d.speed.map_or_else(|| tr("Unknown").to_owned(), nm::speed_text)));
+
+    let mut labels = vec!["Interface:"];
+    labels.extend(info.iter().chain(families.iter().flat_map(|(_, rows)| rows)).map(|(label, _)| *label));
+    let divider = olo_kit::widgets::divider_for(&labels).max(132.0);
+    ui.add(MenuField::new("network-device", names, index).label("Interface:").divider(divider).on_change(pick));
     ui.add(separator());
-    let d: &Device = &status.devices[st.device];
-    let none = olo_kit::words::tr("None").to_owned();
-    let rows_of = [
-        ("Status:", olo_kit::words::tr(d.state_text()).to_owned()),
-        ("Connection:", d.connection.clone().unwrap_or_else(|| none.clone())),
-        ("IP address:", if d.addresses.is_empty() { none.clone() } else { d.addresses.join(", ") }),
-        ("Router:", d.gateway.clone().unwrap_or_else(|| none.clone())),
-        ("DNS servers:", if d.dns.is_empty() { none.clone() } else { d.dns.join(", ") }),
-        ("Hardware address:", if d.hw_address.is_empty() { none.clone() } else { d.hw_address.clone() }),
-        ("Speed:", d.speed.map_or_else(|| olo_kit::words::tr("Unknown").to_owned(), nm::speed_text)),
-    ];
-    rows(ui, DIVIDER, &rows_of);
+    detail_rows(ui, divider, info);
+    for (family, rows) in families {
+        ui.bbox(family, |ui| detail_rows(ui, divider, rows));
+    }
+}
+
+fn detail_rows(ui: &mut Ui, divider: f32, rows: Vec<(&'static str, String)>) {
+    let lines = rows.into_iter().map(|(label, value)| {
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .child(div().w(px(divider)).flex_shrink_0().child(StringView::new(label).wrap(true)))
+            .child(div().min_w(px(0.0)).flex_1().child(StringView::new(value).wrap(true)))
+    });
+    ui.add(div().flex().flex_col().gap(px(m::TIGHT)).children(lines));
+}
+
+/// Each value comes from this family. A router or a configured route metric
+/// alone says nothing about whether a default route is present.
+fn family_info(f: &nm::observed::Family, ipv4: bool, h24: bool) -> Vec<(&'static str, String)> {
+    let missing = |known| if known { tr("None").to_owned() } else { tr("Unknown").to_owned() };
+    let assignment = match f.method.as_deref() {
+        Some("disabled") => tr("Off"),
+        Some("ignore") => tr("Not managed"),
+        Some("manual") => tr("Manually"),
+        Some("link-local") => tr("Link-Local Only"),
+        Some("shared") => tr("Shared"),
+        Some("dhcp") => tr("Using DHCP"),
+        Some("auto") if ipv4 => tr("Using DHCP"),
+        _ if f.dhcp == Some(true) => tr("Using DHCP"),
+        Some("auto") => tr("Automatically"),
+        _ => tr("Unknown"),
+    };
+    let mut rows = vec![("Address assignment:", assignment.to_owned())];
+    if let Some(expiry) = f.expiry.filter(|&t| t > 0 && jiff::Timestamp::from_second(t).is_ok()) {
+        rows.push(("Lease expires:", olo_kit::when::full(expiry, h24)));
+    }
+    if f.method.as_deref() == Some("disabled") && f.addresses.is_empty() && f.default != Some(true) && f.dns.is_empty() {
+        return rows;
+    }
+    let access = match f.connectivity {
+        Some(1) => tr("None"),
+        Some(2) => tr("Sign-in required"),
+        Some(3) => tr("Limited"),
+        Some(4) => tr("Full"),
+        _ => tr("Unknown"),
+    };
+    let default = match f.default {
+        Some(true) => tr("Yes"),
+        Some(false) => tr("No"),
+        None => tr("Unknown"),
+    };
+    rows.extend([
+        ("IP address:", if f.addresses.is_empty() { missing(f.addresses_known) } else { f.addresses.join(", ") }),
+        ("Router:", f.gateway.clone().unwrap_or_else(|| missing(f.gateway_known))),
+        ("DNS servers:", if f.dns.is_empty() { missing(f.dns_known) } else { f.dns.join(", ") }),
+        ("Internet access:", access.to_owned()),
+        ("Default route:", default.to_owned()),
+    ]);
+    if f.default == Some(true) {
+        rows.push(("Route priority:", f.metric.map_or_else(|| tr("Unknown").to_owned(), |priority| priority.to_string())));
+    }
+    rows
 }
 
 #[cfg(test)]
@@ -1084,9 +1497,10 @@ mod tests {
     use super::*;
     use olo_kit::lint::{HANG_GUARD, own_program_with};
 
+    mod health;
+
     /// A wired link and an empty hosts file. These tabs never submit the edits.
     fn network_fields(section: &str) -> olo_kit::WindowHandle<PanelView> {
-        use crate::Panel;
         static WIRED: OnceLock<Link> = OnceLock::new();
         let link = WIRED.get_or_init(|| {
             let mut status = fake_status();
@@ -1097,6 +1511,11 @@ mod tests {
             extra.ipv4.push((wired.path.clone(), Some("/fake/profile".into()), nm::Addressing::default()));
             Link { shared: Arc::new(Mutex::new(Shared { status: Some(Ok(status)), extra, ..Shared::default() })), tx: channel().0 }
         });
+        network_window(section, link)
+    }
+
+    fn network_window(section: &str, link: &'static Link) -> olo_kit::WindowHandle<PanelView> {
+        use crate::Panel;
         crate::set_for_tests(crate::lint::fresh_prefs());
         let panel = Panel::Network;
         let at = panel.sections().iter().position(|s| s.name == section).unwrap();
@@ -1222,7 +1641,7 @@ mod tests {
             let _ = tx.send(());
         }));
         let path = || "/org/freedesktop/NetworkManager/Devices/1".to_owned();
-        let net = || Network { ssid: "Studio".into(), strength: 80, secure: true, enterprise: false, key_mgmt: "wpa-psk", ap: "/ap/1".into(), active: false, known: false };
+        let net = || Network { ssid: "Studio".into(), strength: 80, secure: true, enterprise: false, key_mgmt: "wpa-psk", device: path(), ap: "/ap/1".into(), active: false, known: false };
         for (request, said) in [
             (Request::Wireless(true), "Das WLAN konnte nicht ein- oder ausgeschaltet werden."),
             (Request::Join(path(), net(), None), "Dem Netzwerk konnte nicht beigetreten werden."),
@@ -1235,7 +1654,7 @@ mod tests {
             (Request::ImportWireguard("/nonexistent/office.conf".into()), "Die Datei konnte nicht gelesen werden."),
             (Request::StartHotspot { device: path(), ssid: "Studio".into(), password: "correct horse".into() }, "Der Hotspot konnte nicht gestartet werden."),
             (Request::Connect(path()), "Die Leitung konnte nicht verbunden werden."),
-            (Request::Addressing { device: path(), profile: path(), ipv4: Default::default() }, "Die Verbindung konnte nicht geändert werden."),
+            (Request::Addressing { device: path(), profile: path(), identity: None, ipv4: Default::default() }, "Die Verbindung konnte nicht geändert werden."),
         ] {
             link.shared.lock().unwrap().error = None;
             link.tx.send(request).unwrap();

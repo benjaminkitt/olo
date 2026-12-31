@@ -217,6 +217,8 @@ pub struct Calls {
     ssh_picture_gate: Arc<SshPictureGate>,
     #[cfg(test)]
     reply_limit: std::sync::OnceLock<usize>,
+    #[cfg(test)]
+    quic_elapsed: std::sync::OnceLock<Duration>,
 }
 
 impl Calls {
@@ -245,6 +247,8 @@ impl Default for Calls {
             ssh_picture_gate: Arc::new(SshPictureGate::default()),
             #[cfg(test)]
             reply_limit: Default::default(),
+            #[cfg(test)]
+            quic_elapsed: Default::default(),
         }
     }
 }
@@ -739,9 +743,6 @@ impl ArmadaConn {
     }
 
     fn call_reply_until(&self, request: Request, deadline: Option<Instant>, dial: Option<&SignIn>) -> Result<RpcReply, String> {
-        // (Waited past what the daemon may hold it, on every road: a pin's run asked for now
-        // is answered once it ends, at its deadline. Over QUIC no bound is the app's: the
-        // host's server waits `Request::answered_within`, which holds it too.)
         let held = request.held_before_answer();
         let daemon_wire = self.daemon_wire();
         match self {
@@ -759,11 +760,20 @@ impl ArmadaConn {
                 local_unix_call_by_deadline(sock_path, format!("{line}\n").as_bytes(), abs_deadline, dial)
             }
             Self::RemoteQuic { rt, conn, token, user, next_id, .. } => {
+                // A live connection can carry a stream that never answers.
+                // Give the whole call the bridge's budget unless the caller
+                // set a deadline, including the extra time for a wait or pin run.
+                let deadline = deadline.unwrap_or_else(|| {
+                    let wait = request.answered_within();
+                    #[cfg(test)]
+                    let wait = wait.saturating_sub(next_id.quic_elapsed.get().copied().unwrap_or_default());
+                    Instant::now() + wait
+                });
                 let id = next_id.sequence.fetch_add(1, Ordering::Relaxed);
                 let env = RpcEnvelope { id, caller: CallerContext { user: Some(user.clone()), ..Default::default() }, request };
                 rt.block_on(during_dial(
                     dial,
-                    until(deadline, async {
+                    until(Some(deadline), async {
                         use tokio::io::{AsyncBufReadExt as _, BufReader as TokioBufReader};
                         let (mut send, recv) = conn.open_bi().await.map_err(|e| format!("QUIC open_bi: {e}"))?;
                         let body = env.line_for_daemon(olo_armada_proto::WIRE_LEVEL, daemon_wire).map_err(|e| e.to_string())?;
@@ -1842,13 +1852,24 @@ impl LocalStop<'_> {
 fn local_stream_until(sock_path: &Path, first: String, stop: Option<LocalStop<'_>>) -> Result<std::os::unix::net::UnixStream, String> {
     #[cfg(test)]
     test_roads::socket(sock_path, "a stream from the daemon");
-    let deadline = Instant::now() + ANSWER_WAIT;
+    start_local_stream(sock_path, first.as_bytes(), Instant::now() + ANSWER_WAIT, stop)
+}
+
+/// A binary request to a local service. Connect and send within one deadline,
+/// then return a blocking stream so the caller can set its own reply timeout.
+#[cfg(unix)]
+pub(super) fn local_request(sock_path: &Path, first: &[u8], deadline: Instant) -> Result<std::os::unix::net::UnixStream, String> {
+    start_local_stream(sock_path, first, deadline, None)
+}
+
+#[cfg(unix)]
+fn start_local_stream(sock_path: &Path, first: &[u8], deadline: Instant, stop: Option<LocalStop<'_>>) -> Result<std::os::unix::net::UnixStream, String> {
     let mut stream = connect_unix_by_deadline(sock_path, deadline, stop)?;
     let _watch = match stop {
         Some(LocalStop::Dial(d)) => Some(d.watch(&stream)?),
         _ => None,
     };
-    write_local(&mut stream, first.as_bytes(), deadline, stop)?;
+    write_local(&mut stream, first, deadline, stop)?;
     stream.set_nonblocking(false).map_err(|e| e.to_string())?;
     Ok(stream)
 }
@@ -2587,13 +2608,17 @@ impl RpcPipe {
     /// Enqueues `request` on the ordered pipe without waiting for earlier answers. Returns
     /// the envelope's `id` so the caller matches replies in order.
     pub fn send(&self, request: Request) -> Result<u64, String> {
+        self.send_with_receipt(request, None)
+    }
+
+    fn send_with_receipt(&self, request: Request, notice_receipt: Option<Vec<u64>>) -> Result<u64, String> {
         let (user, next_id) = match &*self.conn {
             #[cfg(unix)]
             ArmadaConn::LocalUnix { user, next_id, .. } => (user, next_id),
             ArmadaConn::RemoteQuic { user, next_id, .. } | ArmadaConn::RemoteSshStdio { user, next_id, .. } => (user, next_id),
         };
         let id = next_id.sequence.fetch_add(1, Ordering::Relaxed);
-        let env = RpcEnvelope { id, caller: CallerContext { user: Some(user.clone()), ..Default::default() }, request };
+        let env = RpcEnvelope { id, caller: CallerContext { user: Some(user.clone()), notice_receipt, ..Default::default() }, request };
         let mut body = env.line_for_daemon(olo_armada_proto::WIRE_LEVEL, self.conn.daemon_wire()).map_err(|e| e.to_string())?;
         body.push('\n');
         let ok = match &self.tx {
@@ -4886,7 +4911,9 @@ mod tests {
             let mut folder = None;
             if olo_kit::lint::own_program_with(TEST, |child| {
                 let dir = folder.insert(crate::test_dir::TestDir::new("no-ssh-home"));
-                child.env_clear().current_dir(&**dir).env("TMPDIR", &**dir);
+                // Keep the same scratch parent in both programs so the child
+                // recognizes its private working folder after clearing HOME.
+                child.env_clear().current_dir(&**dir).env("TMPDIR", dir.parent().unwrap());
                 if let Some(home) = value {
                     child.env("HOME", home);
                 }
@@ -4921,7 +4948,7 @@ mod tests {
         let mut folder = None;
         if olo_kit::lint::own_program_with(TEST, |child| {
             let dir = folder.insert(crate::test_dir::TestDir::new("ssh-full"));
-            child.env_clear().current_dir(&**dir).env("HOME", &**dir).env("TMPDIR", &**dir);
+            child.env_clear().current_dir(&**dir).env("HOME", &**dir).env("TMPDIR", dir.parent().unwrap());
         })
         .is_some()
         {
@@ -4951,7 +4978,7 @@ mod tests {
         let mut folder = None;
         if olo_kit::lint::own_program_with(TEST, |child| {
             let home = folder.insert(crate::test_dir::TestDir::new("host-policy"));
-            child.env_clear().current_dir(&**home).env("HOME", &**home).env("TMPDIR", &**home);
+            child.env_clear().current_dir(&**home).env("HOME", &**home).env("TMPDIR", home.parent().unwrap());
         })
         .is_some()
         {
@@ -6654,6 +6681,46 @@ pub(crate) mod test_rpc {
     }
 
     #[test]
+    fn a_quic_call_times_out_without_replaying_or_cutting_off_a_pin_update() {
+        let host = MockRpcController::new();
+        let conn = quic_conn(host.clone());
+        // Leave a second on an ordinary call. A pin run has its own
+        // extra time, even while another stream on this connection stalls.
+        let resume = Request::TreeRestore {
+            selector: olo_armada_proto::TargetSelector { tree_id: "t".into(), handles: vec!["a".into()], ..Default::default() },
+            swap_account: Default::default(),
+            stagger_ms: Some(2_000),
+            message: None,
+        };
+        conn.calls().quic_elapsed.set(resume.answered_within() - Duration::from_secs(1)).unwrap();
+        let update = Request::PinSource { tree_id: "t".into(), name: "build".into(), ask: olo_armada_proto::pin_source::SourceAsk::Run, expected_created_at: None, expected_set_at: None };
+        host.set_hold_replies(true);
+        std::thread::scope(|scope| {
+            // The hang guard releases both replies even on the old client.
+            let (release, done) = std::sync::mpsc::channel::<()>();
+            let peer = &host;
+            scope.spawn(move || {
+                let _ = done.recv_timeout(Duration::from_secs(6));
+                peer.set_hold_replies(false);
+            });
+            let run = scope.spawn(|| conn.call_reply(update));
+            host.wait_until("the pin update", ANSWER_WAIT, |p| p.envelopes.load(Ordering::SeqCst) == 1);
+            let result = conn.call_reply(resume);
+            let _ = release.send(());
+            assert!(run.join().unwrap().expect("the pin update was still within its deadline").ok);
+            assert!(unanswered(&result.expect_err("waited for the test host to release its late reply")));
+        });
+
+        // A late success belongs to the timed-out stream alone. The next
+        // call must see its own refusal and the host must see exactly three calls.
+        host.set_refusal(Some("not_found"));
+        let reply = conn.call_reply_within(Request::DaemonStatus, ANSWER_WAIT).unwrap();
+        assert_eq!(reply.error_code.as_deref(), Some("not_found"));
+        assert_eq!(host.envelopes.load(Ordering::SeqCst), 3);
+        assert_eq!(host.streams_opened.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
     fn call_reply_routes_bounded_rpcs_over_navigation_line_and_keeps_waits_off_line() {
         // Predicate check: fast bounded RPCs use NavigationLine; long/blocking/lifecycle RPCs stay off-line.
         assert!(ArmadaConn::use_navigation_line(&Request::TreeList));
@@ -6836,8 +6903,8 @@ pub(crate) mod test_rpc {
         assert!(!ArmadaConn::use_navigation_line(&Request::ScreenAssign { screen_id: "s1".into(), agent_handle: None }));
         assert!(!ArmadaConn::use_navigation_line(&Request::PinRemove { tree_id: "t".into(), name: "p".into() }));
         assert!(!ArmadaConn::use_navigation_line(&Request::Approve { tree_id: "t".into(), handle: "a".into(), approval_id: "id".into(), choice_index: 1, allow_mode_change: false, reason: None }));
-        assert!(ArmadaConn::use_navigation_line(&Request::ReminderAdd { tree_id: "t".into(), handle: "a".into(), text: "ping".into(), give_now: false, place: None }));
-        assert!(!ArmadaConn::use_navigation_line(&Request::ReminderAdd { tree_id: "t".into(), handle: "a".into(), text: "ping".into(), give_now: true, place: None }));
+        assert!(ArmadaConn::use_navigation_line(&Request::ReminderAdd { agent_id: None, tree_id: "t".into(), handle: "a".into(), text: "ping".into(), give_now: false, place: None }));
+        assert!(!ArmadaConn::use_navigation_line(&Request::ReminderAdd { agent_id: None, tree_id: "t".into(), handle: "a".into(), text: "ping".into(), give_now: true, place: None }));
 
         // The server holds each callback or probe until the test releases it.
         let (add_seen_tx, add_seen_rx) = std::sync::mpsc::channel();

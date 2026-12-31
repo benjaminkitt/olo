@@ -62,10 +62,16 @@ fn dialog_width() -> f32 {
 /// The heading and rule used between groups of fields in Armada dialogs.
 pub(super) fn group_title(label: impl Into<SharedString>) -> Element {
     let title = olo_kit::words::of(label);
-    let width = f32::from(style::text_width(title.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD))).ceil();
-    div().w_full().flex().flex_row().items_center().gap(px(m::SPACING))
+    let width = f32::from(style::text_width(title.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD))).ceil() + 1.0;
+    div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(m::SPACING))
         .child(div().w(px(width)).min_w_0().child(StringView::new(title).bold(true).cut(true)))
-        .child(div().flex_1().min_w_0().child(crate::shell::rule())).into_element()
+        .child(div().flex_1().min_w_0().child(crate::shell::rule()))
+        .into_element()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +123,7 @@ pub enum ManageHostsMsg {
     /// The wizard for the host selected, Take Back ticked: the passwordless sudo an earlier
     /// Set Up gave its agents' account.
     TakeBackSudo,
+    WizardAdded(Box<HostEntry>, LocalUserConfig),
     WizardSaved(Box<HostEntry>, LocalUserConfig),
     OpenDeprovisionWizard,
     WizardDeprovisioned(String),
@@ -656,7 +663,7 @@ impl View for ManageHostsDialog {
                     false,
                     self.settings_held,
                     Arc::new(move |entry, updated_user| {
-                        messenger.send(ManageHostsMsg::WizardSaved(Box::new(entry), updated_user));
+                        messenger.send(ManageHostsMsg::WizardAdded(Box::new(entry), updated_user));
                     }),
                 );
             }
@@ -673,8 +680,9 @@ impl View for ManageHostsDialog {
                     HostSetupWizard::open_for(host, user, self.settings_held, saved);
                 }
             }
+            ManageHostsMsg::WizardAdded(entry, user) => self.message(ManageHostsMsg::WizardSaved(Box::new((*entry).for_add(&self.hosts)), user), cx),
             ManageHostsMsg::WizardSaved(entry, updated_user) => {
-                let entry = *entry;
+                let entry = (*entry).after_setup(&self.hosts);
                 // Setup may finish while an identity edit is still open.
                 for (field, old, new) in [
                     (&self.handle, &self.saved.handle, &updated_user.handle),
@@ -686,7 +694,7 @@ impl View for ManageHostsDialog {
                     }
                 }
                 self.saved = updated_user.clone();
-                if let Some(existing) = self.hosts.iter_mut().find(|h| h.id == entry.id || (entry.is_local() && h.is_local())) {
+                if let Some(existing) = self.hosts.iter_mut().find(|h| h.id == entry.id) {
                     *existing = entry.clone();
                 } else {
                     self.hosts.push(entry.clone());
@@ -751,12 +759,7 @@ impl View for ManageHostsDialog {
                 self.edit_label.focus(cx);
                 cx.invalidate();
             }
-            ManageHostsMsg::ChooseKeyFile => {
-                let to = cx.messenger();
-                crate::host_setup::choose_key_file(move |path| {
-                    to.send(ManageHostsMsg::KeyFileChosen(path));
-                });
-            }
+            ManageHostsMsg::ChooseKeyFile => crate::host_setup::choose_key_file(cx, self.edit_key_file.read(cx).text(), ManageHostsMsg::KeyFileChosen),
             ManageHostsMsg::KeyFileChosen(path) => {
                 self.edit_key_file.update(cx, |f, cx| f.set_text(path, cx));
                 self.error = None;
@@ -954,6 +957,77 @@ mod tests {
             agents_sudo_kept: false,
             containers_declined: false,
         }
+    }
+
+    #[test]
+    fn adding_this_computer_preserves_another_entry_named_local() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("add-local");
+        for existing in [host("local", "remote"), crate::heard_while_listed::local("local", &dir.join("other.sock"))] {
+            let (sent, saved) = std::sync::mpsc::channel();
+            let window = ManageHostsDialog::open(
+                vec![existing.clone()],
+                HostsConnection::default(),
+                LocalUserConfig::default(),
+                Default::default(),
+                Arc::new(move |entries, id, _, change| {
+                    if matches!(change, Change::Connect) {
+                        sent.send((entries, id.unwrap())).unwrap();
+                    }
+                }),
+            );
+            let mut added = None;
+            for _ in 0..2 {
+                let entry = HostEntry { address: "local".into(), ..host("local", "Studio") };
+                ask(&window, move |dialog, cx| dialog.message(ManageHostsMsg::WizardAdded(Box::new(entry), LocalUserConfig::default()), cx));
+                let (entries, id) = saved.recv_timeout(crate::projects::test_host::WAIT).unwrap();
+                assert_eq!(entries.len(), 2);
+                assert_eq!(entries[0], existing);
+                assert_ne!(id, existing.id);
+                assert_eq!(entries[1].id, id);
+                assert!(entries[1].is_local() && entries[1].socket_path.is_none());
+                if let Some(previous) = added.replace(id.clone()) {
+                    assert_eq!(id, previous);
+                }
+            }
+            window.close();
+        }
+    }
+
+    #[test]
+    fn setting_up_the_second_local_host_keeps_its_socket_and_the_first_entry() {
+        use crate::heard_while_listed::local;
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("saved-sockets");
+        let first = local("one", &dir.join("one.sock"));
+        let second = local("two", &dir.join("two.sock"));
+        let (sent, saved) = std::sync::mpsc::channel();
+        let window = ManageHostsDialog::open(
+            vec![first.clone(), second.clone()],
+            HostsConnection { active_host_id: Some(first.id.clone()), ..Default::default() },
+            LocalUserConfig::default(),
+            Default::default(),
+            Arc::new(move |entries, id, _, change| {
+                if matches!(change, Change::Connect) {
+                    sent.send((entries, id)).unwrap();
+                }
+            }),
+        );
+        // Setup currently returns no override. A result that names a
+        // different socket must retain the explicit choice.
+        let mut expected = second;
+        expected.label = "Studio".into();
+        for path in [None, Some(dir.join("other.sock").display().to_string())] {
+            let result = HostEntry { socket_path: path.clone(), ..expected.clone() };
+            ask(&window, move |dialog, cx| dialog.message(ManageHostsMsg::WizardSaved(Box::new(result), LocalUserConfig::default()), cx));
+            if path.is_some() {
+                expected.socket_path = path;
+            }
+            let (entries, id) = saved.recv_timeout(crate::projects::test_host::WAIT).unwrap();
+            assert_eq!(id.as_ref(), Some(&expected.id));
+            assert_eq!(entries, [first.clone(), expected.clone()]);
+        }
+        window.close();
     }
 
     #[test]

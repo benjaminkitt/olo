@@ -68,10 +68,17 @@ const TAKEN: &str = ".taken-";
 /// which of two copies follows a sign-in across an upgrade, never both, and
 /// never neither: one the new copy didn't take (a copy from before that
 /// ignores them) is ended by the one that handed it over (Astra's second
-/// review, 2026-11-28, #31).
-pub fn take(dir: &Path, id: &str) -> bool {
+/// review, 2026-11-28, #31). An I/O error leaves ownership uncertain.
+pub fn take(dir: &Path, id: &str) -> std::io::Result<bool> {
     use std::os::unix::fs::OpenOptionsExt as _;
-    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(dir.join(format!("{TAKEN}{id}"))).is_ok()
+    let path = dir.join(format!("{TAKEN}{id}"));
+    match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        // A prior claimant still owns its marker if the disk became read-only.
+        Err(_) if path.symlink_metadata().is_ok_and(|m| m.is_file()) => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 /// How long a sign-in's program, asked to end (cancelled, timed out), is
@@ -237,7 +244,7 @@ fn private(dir: &Path) -> Result<&Path, String> {
 /// separate sign-in's files are (beneath `dir`, through no link, a plain
 /// file opened without waiting).
 fn small(dir: &Path, name: &str, most: usize) -> Option<Vec<u8>> {
-    import::read_beneath(dir, &dir.join(name), most)
+    import::read_beneath(dir, &dir.join(name), most).ok().flatten()
 }
 
 /// Token Manager's program as `olo-pool-sign-in DIR`, in Terminal: the
@@ -341,7 +348,7 @@ fn launch(dir: &Path) -> String {
 /// the directory before it was looked for (Neon's third review,
 /// 2026-11-29, #8).
 fn still_to_begin(dir: &Path) -> bool {
-    !dir.join(CANCELLED).exists() && dir.join(SPEC).exists() && private(dir).is_ok()
+    dir.join(CANCELLED).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) && dir.join(SPEC).exists() && private(dir).is_ok()
 }
 
 /// Asked to stop waiting for a sign-in (Cancel, or another begun): said at
@@ -405,9 +412,15 @@ impl Cancel {
         self.handed.load(Ordering::SeqCst)
     }
 
-    /// The wait ended with its program still running (it couldn't be
-    /// ended): its directory is left as it is (Astra's review, #13: what
-    /// it wrote after would land in one removed).
+    /// Stop following a sign-in without deleting a folder whose handover
+    /// could not be verified.
+    pub fn cancel_and_keep(&self) {
+        self.running.store(true, Ordering::SeqCst);
+        self.cancel();
+    }
+
+    /// The directory must stay because the program might still use it or
+    /// because an upgrade could not verify who took the sign-in.
     pub fn left_running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
     }
@@ -489,10 +502,9 @@ impl Watched {
                 if folder == Some(dir) && (name == LAUNCHED.as_bytes() || name == ENDED.as_bytes()) && m & (libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO) != 0 {
                     seen.launcher = true;
                 }
-                // (Written whole: closed after writing, or renamed into
-                // place. One made, or half written, is still being written.)
-                if folder == Some(file_dir) && name == file.as_bytes() && m & (libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO) != 0 {
-                    seen.whole = true;
+                if folder == Some(file_dir) && name == file.as_bytes() {
+                    seen.created |= m & libc::IN_CREATE != 0;
+                    seen.whole |= m & (libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO) != 0;
                 }
                 if m & libc::IN_IGNORED != 0 {
                     self.folders.retain(|(w, _)| *w != ev.wd);
@@ -511,6 +523,8 @@ struct Seen {
     rearm: bool,
     /// The launcher said who it is, or why the client couldn't begin.
     launcher: bool,
+    /// A pipe or link may have no writer to close it.
+    created: bool,
     /// The sign-in's file written whole.
     whole: bool,
     /// Events were lost (the queue overflowed).
@@ -566,15 +580,21 @@ fn launcher_change(pid: i32, start: u64) -> Option<Launched> {
 /// pidfd for it, if it's still the one that said so), ended or never
 /// begun, or not begun yet.
 fn launcher(dir: &Path) -> Launched {
-    if let Some(why) = small(dir, ENDED, 4096) {
-        return Launched::Ended(Some(String::from_utf8_lossy(&why).trim().to_owned()).filter(|w| !w.is_empty()));
+    match import::read_beneath(dir, &dir.join(ENDED), 4096) {
+        Ok(Some(why)) => return Launched::Ended(Some(String::from_utf8_lossy(&why).trim().to_owned()).filter(|w| !w.is_empty())),
+        Ok(None) => {}
+        Err(_) => return Launched::Unsure,
     }
-    let Some(said) = small(dir, LAUNCHED, 64) else { return Launched::NotYet };
+    let said = match import::read_beneath(dir, &dir.join(LAUNCHED), 64) {
+        Ok(Some(said)) => said,
+        Ok(None) => return Launched::NotYet,
+        Err(_) => return Launched::Unsure,
+    };
     let said = std::str::from_utf8(&said).ok().and_then(|s| {
         let (pid, start) = s.trim().split_once(' ')?;
         Some((pid.parse::<i32>().ok()?, start.parse::<u64>().ok()?))
     });
-    let Some((pid, start)) = said.filter(|(pid, _)| *pid > 0) else { return Launched::Ended(None) };
+    let Some((pid, start)) = said.filter(|(pid, _)| *pid > 0) else { return Launched::Unsure };
     if let Some(change) = launcher_change(pid, start) {
         return change;
     }
@@ -727,6 +747,16 @@ pub struct Watch {
     checked: Option<std::sync::mpsc::Sender<()>>,
 }
 
+// Publish the stop before checking for a late launcher. Even if an
+// identified client ends, a failed publication cannot rule out a late start.
+fn stop(dir: &Path, launched: &mut Launched) -> bool {
+    let marked = mark(dir, CANCELLED, b"").is_ok();
+    if matches!(launched, Launched::NotYet) {
+        *launched = launcher(dir);
+    }
+    end(launched) && marked
+}
+
 impl Watch {
     /// `p`'s sign-in in `dir` watched: the directory and the folders down
     /// to its file's (those not made yet as they are), and its program as
@@ -788,11 +818,7 @@ impl Watch {
         // client yet never does (`CANCELLED`), then what it began ended; or,
         // where that can't be, its directory kept (`left_running`).
         let given_up = |launched: &mut Launched| {
-            let _ = mark(&dir, CANCELLED, b"");
-            if matches!(launched, Launched::NotYet) {
-                *launched = launcher(&dir);
-            }
-            if !end(launched) {
+            if !stop(&dir, launched) {
                 cancel.running.store(true, Ordering::SeqCst);
             }
         };
@@ -872,6 +898,13 @@ impl Watch {
                 if (seen.launcher || seen.lost) && matches!(self.launched, Launched::NotYet | Launched::Unsure) {
                     self.launched = launcher(&dir);
                 }
+                if seen.created
+                    && !seen.whole
+                    && let Err(e) = import::check_created_file(&dir, &self.file_dir.join(self.file))
+                {
+                    given_up(&mut self.launched);
+                    return Some(Err(e));
+                }
                 if seen.whole {
                     match import::read_separate(p, &dir) {
                         Ok(found) => return Some(Ok(found)),
@@ -924,8 +957,7 @@ pub fn wait(p: Provider, dir: &Path, cancel: &Cancel, until: Instant) -> Option<
     match Watch::new(p, dir) {
         Ok(w) => w.wait(cancel, until),
         Err(e) => {
-            let _ = mark(dir, CANCELLED, b"");
-            if !end(&launcher(dir)) {
+            if !stop(dir, &mut Launched::NotYet) {
                 cancel.running.store(true, Ordering::SeqCst);
             }
             Some(Err(e))
@@ -940,8 +972,7 @@ pub fn wait(p: Provider, dir: &Path, cancel: &Cancel, until: Instant) -> Option<
 /// can't be told apart, or can't be ended, keeps its directory (and is
 /// said), never removed under it.
 pub fn retire(dir: &Path) -> Result<(), String> {
-    let _ = mark(dir, CANCELLED, b"");
-    if !end(&launcher(dir)) {
+    if !stop(dir, &mut Launched::NotYet) {
         return Err(format!("{}: a sign-in’s program couldn’t be ended, so its folder is kept", dir.display()));
     }
     import::discard(dir);
@@ -1309,6 +1340,58 @@ mod tests {
         let said = rx.recv_timeout(HANG_GUARD).expect("the malformed sign-in should end its program").unwrap().unwrap_err();
         assert!(said.contains("API key"), "{said}");
         assert_eq!(std::os::unix::process::ExitStatusExt::signal(&child.wait().unwrap()), Some(libc::SIGTERM), "its program left running");
+    }
+
+    #[test]
+    fn a_new_pipe_or_link_ends_the_sign_in_wait_without_a_writer() {
+        for pipe in [true, false] {
+            let (_s, dir) = private_dir("new-file");
+            let mut watch = Watch::new(Provider::Claude, &dir).unwrap();
+            let (tx, checked) = std::sync::mpsc::channel();
+            watch.checked = Some(tx);
+            let cancel = Arc::new(Cancel::default());
+            let stop = cancel.clone();
+            let answer = background(move || watch.wait(&stop, Instant::now() + SIGN_IN_WAIT));
+            std::fs::write(dir.join("unrelated"), "").unwrap();
+            checked.recv_timeout(HANG_GUARD).expect("the watcher did not enter its wait");
+            let file = dir.join(".credentials.json");
+            if pipe {
+                let path = std::ffi::CString::new(file.as_os_str().as_encoded_bytes()).unwrap();
+                // SAFETY: a NUL-terminated name in the test's private directory.
+                assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+            } else {
+                std::os::unix::fs::symlink("unrelated", file).unwrap();
+            }
+            let result = answer.recv_timeout(Duration::from_secs(3));
+            if result.is_err() {
+                cancel.cancel();
+                let _ = answer.recv_timeout(HANG_GUARD);
+            }
+            assert!(matches!(result, Ok(Some(Err(_)))), "the sign-in kept waiting for a non-file to close");
+            assert!(!cancel.left_running());
+        }
+    }
+
+    #[test]
+    fn cancel_preserves_the_folder_if_the_launch_record_is_unreadable() {
+        let (_s, dir) = private_dir("launch-unreadable");
+        let watch = Watch::new(Provider::Claude, &dir).unwrap();
+        std::fs::create_dir(dir.join(LAUNCHED)).unwrap();
+        let cancel = Cancel::default();
+        cancel.cancel();
+        assert!(watch.wait(&cancel, Instant::now() + SIGN_IN_WAIT).is_none());
+        assert!(cancel.left_running(), "a failed read was taken for a launcher that never began");
+    }
+
+    #[test]
+    fn cancel_preserves_the_folder_if_the_stop_marker_cannot_be_published() {
+        let (_s, dir) = private_dir("cancel-unwritable");
+        let watch = Watch::new(Provider::Claude, &dir).unwrap();
+        std::fs::create_dir(dir.join(CANCELLED)).unwrap();
+        let cancel = Cancel::default();
+        cancel.cancel();
+        assert!(watch.wait(&cancel, Instant::now() + SIGN_IN_WAIT).is_none());
+        assert!(cancel.left_running(), "a late launcher could still use the folder");
     }
 
     /// A file there that will never be read (a folder where the sign-in's

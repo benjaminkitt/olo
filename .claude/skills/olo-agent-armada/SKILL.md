@@ -13,7 +13,7 @@ run alongside Rex.
 
 This guide describes Armada's commands. Follow the current project's
 rules for who may use them. When developing Olo itself, follow the
-checkout's `CLAUDE.md`. The lead uses at most eight concurrent native
+checkout's `CLAUDE.md`. The lead uses at most 16 concurrent native
 subagents in the current harness. Keep one checkout and leave
 Rust commands, larger tests, staging and local commits to the lead.
 Do not start extra Armada agents to work on Olo.
@@ -343,7 +343,7 @@ oa send <TREE_ID> --tag builders --pin "Use the sample orders in fixtures/orders
 # it set itself, or one on an agent below it, never a person's, nor its lead's on itself; a
 # person any. A reminder is never given as the harness's own command, a "/" line too.
 # `give` gives one now; --now and the words in either order; words that begin "--" in a
-# file (--file PATH). (`oa send --pin` and `oa inbox --unpin` still work, under the same
+# file (--file PATH). (`oa send --pin` and `oa inbox unpin` still work, under the same
 # rules.)
 oa reminder add <TREE_ID> <HANDLE> ("Use sample orders." | --file PATH) [--now]
 oa reminder list <TREE_ID> <HANDLE> [--json]
@@ -400,8 +400,11 @@ oa inbox <TREE_ID> <HANDLE> --id <ID> [--json]
 # a person reads it in the app, beside their message bar and in Activity, and nothing is
 # typed into any terminal; an agent is given it as a message, "[Reply from the agent
 # TREE/HANDLE to your message ID, …]". ID is the id in the message's line, or its beginning.
-# You can answer only a message given to you. There is no answer line under a reply, a
-# reminder, Keep It Going, a pin press or comment, the daemon's own notices or news.
+# You can answer messages sent to you, including ones you find with `oa wait` while
+# working. Reading one with `oa inbox TREE HANDLE --id ID` leaves it queued. Once you
+# reply, Armada skips that message at the next prompt. A person's slash command still
+# needs to reach the prompt. Replies, reminders, Keep It Going, pin presses or comments,
+# the daemon's own notices and news have no answer line.
 # If your turn ends with a person's message unanswered, the daemon tells you once. If your
 # next turn ends with no reply either, the app shows that turn's last words under the
 # message, marked "last words in its terminal". A person can answer those words: you are
@@ -651,7 +654,13 @@ stands now (`answered`, "answered by sam", `removed`, `running again`). What is 
 is listed however long ago it was asked. `--kind message` lists every message: people's, agents'
 replies to them, and those between agents, which only this kind lists. A person's request is recorded as theirs; yours never is,
 whatever handle your envelope names.
-You read it too (an agent has no marks: nothing in your list is "new"):
+People and the project lead can read the whole project. You can read your own activity
+and that of agents below you. If you reuse an agent's handle, its file, job and pin
+details stay with the original agent ID. If Armada has only the old handle, you can
+read those details while you hold that handle. Your parent gets no access from the
+name alone. The same rule applies to job details in `oa watch`.
+Agents have no read marks, so nothing in your list is marked "new".
+
 ```bash
 oa activity <TREE_ID>                       # newest first: the lead sees the tree's, you yours and your agents'
 oa activity <TREE_ID> --kind wants --kind job --json   # file, pin, wants, agent, job, message, people
@@ -1246,10 +1255,11 @@ oa agy status --json
 oa agy login                                               # Prints Google OAuth URL, prompts for authorization code
 # (Or from the desktop app: Providers tab -> per-harness Token Manager toggles & Switch… buttons, or Armada → Sign In / Change Antigravity Account…)
 
-# Agent Screens on the host: real, headless Olo desktops (Olo's Agent Screens), each a session of
-# its own drawn in software, with Chrome. The person sets them up once from the app's Agent Screens
-# tab, watches a screen live there and can take it over (your actions are then refused until they
-# hand it back: wait with `olo-screen wait NAME --free`).
+# Start a screen in your own run. If the host has no separate bundle,
+# Armada can use Olo Desktop's tools when they keep each agent's screens separate.
+# For setup or a live view, open the project's Agent Screens tab.
+# Wait for the person to hand control back with `olo-screen wait NAME --free`.
+# Leave the account screens in the standalone Agent Screens app alone.
 oa screen start qa-chrome [--width 1280 --height 800]      # a screen of your own, in your run (`qa-chrome@RUN`)
 oa screen start qa-chrome --assign billing                 # one for an agent below you, in its run
 oa screen list --json                                      # each screen you may act on, with its screen_id
@@ -1259,10 +1269,10 @@ oa screen fill <NAME> <ITEM_ID> [username|password] --window <ID> --name "Passwo
 oa screen paste-secret <TREE_ID> <HANDLE> <NAME> "op://Vault/Item/password" --window <ID> --match "PasswordInput:Password"   # a person's, on the host
 oa screen stop <SCREEN>...                                 # if one stop fails, oa tries the rest
 # See the olo-screens skill and `olo-screen --help`.
-# If Agent Screens was set up after this agent started, its PATH may lack olo-screen.
-# On a standard installation, use the full path in the commands below. For example,
-# "$HOME/.local/share/olo/desktop/bin/olo-screen" tree qa-chrome
-# If the daemon uses OLO_HOST_DESKTOP, use bin/olo-screen under that folder.
+# If Agent Screens became available after you started, your PATH may lack olo-screen.
+# Use the program from the installation the host reports. The separate bundle uses
+# "$HOME/.local/share/olo/desktop/bin/olo-screen" or "$OLO_HOST_DESKTOP/bin/olo-screen".
+# If Olo Desktop supplies the tools, use "$HOME/.local/bin/olo-screen".
 olo-screen run qa-chrome olo-chrome https://staging.example.com
 olo-screen tree qa-chrome                                  # what is on it, as text: read this first
 olo-screen click qa-chrome --role Button --name "Sign in"

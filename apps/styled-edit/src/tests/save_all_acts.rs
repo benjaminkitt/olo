@@ -321,6 +321,50 @@ fn pasting_text_has_its_own_undo_and_redo() {
 }
 
 #[test]
+fn typing_across_a_save_keeps_the_saved_revision_reachable() {
+    if !own_program("typing_across_a_save_keeps_the_saved_revision_reachable") {
+        return;
+    }
+    let app = App::start();
+    let path = app.file("Notes.txt", "Ready");
+    let window = opened(&path);
+    on(&window, |d, _| d.editor.select(d.doc.text(), 5..5));
+    let insert = |s: &'static str| olo_kit::lint::drawn(&window, move |cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert(s.into())));
+    let step = |command: &'static str| {
+        on(&window, move |d, cx| {
+            assert!(d.command(command, cx));
+            (d.doc.text().to_owned(), d.may_run("save"))
+        })
+    };
+
+    insert("A");
+    let release = hold_next(&window);
+    on(&window, |d, cx| assert!(d.command("save", cx)));
+    insert("B");
+    release.send(()).unwrap();
+    settled(&window, "saving the first letter");
+    assert_eq!(text_in(&path), "ReadyA");
+    assert_eq!(on(&window, |d, _| (d.doc.text().to_owned(), d.may_run("save"))), ("ReadyAB".into(), true));
+    assert_eq!(step("undo"), ("ReadyA".into(), false));
+    assert_eq!(step("undo"), ("Ready".into(), true));
+    assert_eq!(step("redo"), ("ReadyA".into(), false));
+    assert!(on(&window, |d, cx| d.close_requested(cx)), "Close asked to save the file already on disk");
+
+    // Save an earlier revision while the user moves forward again.
+    step("undo");
+    let release = hold_next(&window);
+    on(&window, |d, cx| assert!(d.command("save", cx)));
+    step("redo");
+    release.send(()).unwrap();
+    settled(&window, "saving after Undo");
+    assert_eq!(text_in(&path), "Ready");
+    assert!(on(&window, |d, _| d.may_run("save")));
+    assert_eq!(step("undo"), ("Ready".into(), false));
+    close_what_is_left();
+    app.quit_done();
+}
+
+#[test]
 fn undo_back_to_a_new_document_keeps_only_real_unsaved_changes() {
     if !own_program("undo_back_to_a_new_document_keeps_only_real_unsaved_changes") {
         return;
@@ -335,7 +379,7 @@ fn undo_back_to_a_new_document_keeps_only_real_unsaved_changes() {
     let header = new_document("");
     on(&header, |d, _| {
         d.doc.page = Some(doc::Page { header: ["Notes".into(), String::new(), String::new()], ..Default::default() });
-        d.doc.generation += 1;
+        d.doc.layout_changed();
     });
     let (go, done) = hold_import();
     to_hub(ToHub::Import(app.file("Empty.md", "")));
@@ -896,7 +940,7 @@ fn quit_holds_save_as_errors_from_clean_documents_until_ok() {
         let generation = on(&window, move |d, _| {
             assert!(!d.doc.edited());
             let generation = d.doc.generation;
-            d.work = Work::Writing { to, generation, after: After::Nothing };
+            d.work = Work::Writing { to, generation, revision: d.doc.revision_for_save(), after: After::Nothing };
             generation
         });
         replies.push((window, DocMsg::Saved(generation, path, Box::new(outcome))));
@@ -1371,8 +1415,8 @@ fn dont_save_closes_nothing_that_changed_since_the_question() {
     assert_eq!(app.act_ended(), "ended");
 
     // One document's question on Quit, another window changed under it.
-    on(&second, |d, _| d.doc.saved_generation = d.doc.generation);
-    on(&third, |d, _| d.doc.saved_generation = d.doc.generation);
+    on(&second, |d, _| d.doc.saved_revision = Some(d.doc.revision_for_save()));
+    on(&third, |d, _| d.doc.saved_revision = Some(d.doc.revision_for_save()));
     to_hub(ToHub::Quit);
     app.asked_about("Notes.md", &olo_kit::tr!("Save changes to “{}” before quitting?", "Notes.md"));
     on(&third, |d, _| typed(d, " again"));

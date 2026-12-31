@@ -1490,6 +1490,27 @@ impl View for Month {
     }
 }
 
+// Open the first window in a fresh program. Earlier windows in this
+// suite can initialize the palette before the test chooses a language.
+#[test]
+fn the_first_lint_window_uses_its_chosen_language() {
+    use olo_kit::{lint, review, words};
+    if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        child.env("OLO_LANGUAGE", "fr");
+    })
+    .is_some()
+    {
+        return;
+    }
+    let _lint = Lint::new();
+    assert_eq!(words::current().code, "fr");
+    words::set("de");
+    let window = olo_kit::open_window(WindowOptions::new("Month", 520., 320.), |_| Month);
+    let text = lint::drawn(&window, review::drawn_text);
+    window.close();
+    assert!(text.iter().any(|line| line.label == "Heute"), "the first window drew {text:?}");
+}
+
 #[test]
 fn ui_lint_a_month_and_its_arrows_are_clean() {
     use olo_kit::widgets::month;
@@ -1646,6 +1667,107 @@ impl View for Searches {
 
     fn body(&mut self, _: &mut Cx<Self>) -> Element {
         div().size_full().p(px(m::WINDOW_INSET)).child(div().w(px(200.0)).child(&self.search))
+    }
+}
+
+#[test]
+fn a_short_window_shows_and_takes_the_last_search_suggestion() {
+    use olo_kit::{lint, point, search};
+    struct Filter(Child<search::SearchField>, f32);
+    impl View for Filter {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            div().size_full().relative().child(div().absolute().top(px(self.1)).right(px(m::WINDOW_INSET)).w(px(200.)).child(&self.0))
+        }
+    }
+    #[derive(Clone, Copy)]
+    enum By {
+        Click,
+        FirstPage,
+        ScrollButtons,
+        Wheel,
+        Keys,
+    }
+    let _lint = Lint::new();
+    // The same room as OS Updates, Activity Monitor and Armada's two filter positions.
+    for (height, top, by) in [(198., 16., By::Click), (162., 16., By::FirstPage), (162., 16., By::ScrollButtons), (223., 94., By::Wheel), (223., 94., By::Keys), (270., 230., By::Click)] {
+        let window = olo_kit::open_window(WindowOptions::new("Searches", 346., height), move |cx| {
+            let search = search::search_field(cx, "Search");
+            let repos = (1..=8).fold(search::Facet::new("repo", "Repository"), |f, i| f.value(format!("studio-{i}"), format!("Studio {i}"), Some(i)));
+            search.update(cx, |s, cx| s.set_facets(std::rc::Rc::new(vec![repos]), cx));
+            Filter(search, top)
+        });
+        let field = lint::drawn(&window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "TextInput").unwrap().bounds);
+        let click = |at| lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::HANG_GUARD).unwrap();
+        let key = |key: &'static str| lint::drawn(&window, move |cx| cx.headless_key(key)).recv_timeout(lint::HANG_GUARD).unwrap();
+        click(field.center());
+        window.update(|view, cx| view.0.update(cx, |s, cx| s.set_text("repo:", cx)));
+        let rows = || {
+            lint::drawn(&window, move |cx| {
+                let size = cx.viewport_size();
+                let rows: Vec<_> = cx.agent_nodes().into_iter().filter(|n| n.role == "MenuItem").collect();
+                assert!(!rows.is_empty(), "no search suggestions at {height}");
+                assert!(rows.windows(2).all(|pair| pair[0].bounds.bottom() <= pair[1].bounds.top() + px(0.01)));
+                for row in &rows {
+                    let b = row.bounds;
+                    assert!(b.left() >= px(0.) && b.right() <= size.width && b.top() >= px(0.) && b.bottom() <= size.height, "{row:?} in {size:?}");
+                    assert!(b.size.height >= px(m::LABEL_ROW - 0.5));
+                    assert!(if top > 200. { b.bottom() <= field.top() } else { b.top() >= field.bottom() });
+                }
+                rows
+            })
+        };
+        let initial = rows();
+        assert_eq!(initial[0].name.as_ref().map(|s| &s[..]), Some("Studio 1 1"));
+        if matches!(by, By::Click) {
+            assert_eq!(initial.len(), 8);
+        } else {
+            assert!(initial.len() < 8);
+        }
+        match by {
+            By::Click | By::FirstPage => {}
+            By::ScrollButtons => {
+                for _ in initial.len()..8 {
+                    let at = lint::drawn(&window, |cx| {
+                        cx.agent_nodes().into_iter().find(|n| n.role == "Button" && n.name.as_ref().map(|s| &s[..]) == Some(olo_kit::words::tr("Scroll Down"))).unwrap().bounds.center()
+                    });
+                    click(at);
+                }
+            }
+            By::Wheel => {
+                let at = initial[0].bounds.center();
+                lint::drawn(&window, move |cx| cx.headless_wheel(at, point(px(0.), px(180.)))).recv_timeout(lint::HANG_GUARD).unwrap();
+            }
+            By::Keys => {
+                for _ in 0..8 {
+                    key("down");
+                }
+                assert_eq!(rows().last().unwrap().selected, Some(true));
+                for _ in 0..7 {
+                    key("up");
+                }
+                let first = rows();
+                assert_eq!(first[0].name.as_ref().map(|s| &s[..]), Some("Studio 1 1"));
+                assert_eq!(first[0].selected, Some(true));
+                for _ in 0..7 {
+                    key("down");
+                }
+            }
+        }
+        let visible = rows();
+        let last = visible.last().unwrap();
+        let index = if matches!(by, By::FirstPage) { initial.len() } else { 8 };
+        assert_eq!(&last.name.as_ref().unwrap()[..], format!("Studio {index} {index}"));
+        if matches!(by, By::Keys) {
+            assert_eq!(last.selected, Some(true));
+            key("tab");
+        } else {
+            click(last.bounds.center());
+        }
+        let text = lint::drawn(&window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "TextInput").unwrap().value.unwrap());
+        window.close();
+        assert_eq!(text.trim(), format!("repo:studio-{index}"));
     }
 }
 
@@ -2986,6 +3108,7 @@ fn ui_lint_a_menu_is_reviewed_when_asked_and_only_then() {
 #[derive(Default)]
 struct TakesFiles {
     got: Vec<std::path::PathBuf>,
+    moved: bool,
 }
 
 impl View for TakesFiles {
@@ -2993,8 +3116,10 @@ impl View for TakesFiles {
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
         use olo_kit::InteractiveElement as _;
-        let takes = div().w(px(100.0)).h_full().on_drop(cx.listener(|v: &mut TakesFiles, paths: &olo_kit::ExternalPaths, _| v.got.extend(paths.paths().iter().cloned())));
-        div().size_full().flex().flex_row().child(takes).child(div().w(px(100.0)).h_full())
+        let takes = div().id("files").w(px(100.0)).h_full().on_drop(cx.listener(|v: &mut TakesFiles, paths: &olo_kit::ExternalPaths, _| v.got.extend(paths.paths().iter().cloned())));
+        let other = div().id("other").w(px(100.0)).h_full();
+        let row = div().size_full().flex().flex_row();
+        if self.moved { row.child(other.on_drop(|_, _| panic!("the next receiver got the previous drop"))).child(takes) } else { row.child(takes).child(other) }
     }
 }
 
@@ -3031,24 +3156,29 @@ fn ui_lint_a_picture_dropped_by_its_contents_is_handed_over_as_a_file() {
     let drop_at = |x: f32| {
         let at = point(px(x), px(50.0));
         let types = vec!["text/x-moz-url".to_owned(), "application/octet-stream;name=\"sun.png\"".to_owned(), "text/html".to_owned(), "text/plain;charset=utf-8".to_owned()];
-        let events = [
-            FileDropEvent::Offered { offer: DropOffer { types, copy: true, ..Default::default() }, position: at },
-            FileDropEvent::Entered { position: at, paths: Default::default() },
-            FileDropEvent::Pending { position: at },
-            FileDropEvent::Contents { position: at, name: "sun.png".into(), data: PICTURE.to_vec() },
-        ];
-        for event in events {
-            let told = ask(&window, move |_, cx| cx.headless_drop(event));
-            told.recv_timeout(std::time::Duration::from_secs(10)).expect("the window is told it");
+        let (released, send) = FileDropEvent::receiving(at, "sun.png".into());
+        let offer = DropOffer { types, copy: true, ..Default::default() };
+        for event in [FileDropEvent::Offered { offer, position: at }, FileDropEvent::Pending { position: at }, released] {
+            ask(&window, move |_, cx| cx.headless_drop(event)).recv_timeout(std::time::Duration::from_secs(10)).expect("drag queued");
         }
-        ask(&window, |_, _| ());
+        assert!(ask(&window, |_, cx| cx.drop_offer().is_none()), "the drag waited for the picture's bytes");
+        send
     };
     // Where nothing takes files: nothing saved, nothing handed over.
-    drop_at(150.0);
+    assert!(drop_at(150.0).send(PICTURE.to_vec().into()).is_err());
     assert!(ask(&window, |v, _| v.got.is_empty()), "handed a file where nothing takes files");
     assert!(std::fs::read_dir(&dropped).map_or(true, |mut d| d.next().is_none()), "saved where nothing takes files");
-    // On what takes files: handed over once it's saved (on a worker), as a file.
-    drop_at(50.0);
+    // The bar changes places before the source sends the picture.
+    // By then another picture is over the new receiver.
+    let send = drop_at(50.0);
+    ask(&window, |v, cx| {
+        v.moved = true;
+        cx.invalidate();
+    });
+    let offer = DropOffer { types: vec![r#"application/octet-stream;name="moon.png""#.into()], copy: true, ..Default::default() };
+    let event = FileDropEvent::Offered { offer, position: point(px(50.), px(50.)) };
+    ask(&window, move |_, cx| cx.headless_drop(event)).recv_timeout(std::time::Duration::from_secs(10)).expect("second drag queued");
+    send.send(PICTURE.to_vec().into()).expect("the original receiver still takes the picture");
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let got = loop {
         let got = ask(&window, |v, _| v.got.clone());
@@ -3060,6 +3190,7 @@ fn ui_lint_a_picture_dropped_by_its_contents_is_handed_over_as_a_file() {
     assert_eq!(got.len(), 1, "handed {got:?}");
     assert!(got[0].starts_with(&dropped) && got[0].file_name().is_some_and(|n| n == "sun.png"), "handed {got:?}");
     assert_eq!(std::fs::read(&got[0]).expect("the file handed over"), PICTURE);
+    assert!(ask(&window, |_, cx| cx.drop_offer().is_some_and(|o| o.has(r#"application/octet-stream;name="moon.png""#))), "the first picture ended the second drag");
     window.close();
 }
 

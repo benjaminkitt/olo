@@ -431,12 +431,37 @@ fn change_account(shared: &Arc<Shared>, change: AccountChange, confirmation: Opt
         // They leave them here if the response has no `taken` list.
         Err(ChangeError::TransferUncertain) => return json!({"transfer_uncertain": true}),
         Err(ref why @ ChangeError::Confirm(ref need)) => json!({"error": why.to_string(), "confirm_reset": need}),
-        Err(ChangeError::Refused(why)) => json!({"error": why}),
+        Err(why @ (ChangeError::Refused(_) | ChangeError::HandingOver | ChangeError::Claiming(_))) => json!({"error": why.to_string()}),
     };
     if taking {
         refusal["not_taken"] = true.into();
     }
     refusal
+}
+
+#[derive(Serialize)]
+struct GiveReply<'a> {
+    ok: bool,
+    accounts: &'a [Synced],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    receipt: Option<&'a str>,
+}
+
+// Both readers count the JSON bytes before the newline. Stop counting
+// at the limit without keeping another copy of any account data.
+fn fits_reply(accounts: &[Synced], receipt: Option<&str>) -> bool {
+    struct Remaining(usize);
+    impl std::io::Write for Remaining {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.checked_sub(bytes.len()).ok_or(std::io::ErrorKind::WriteZero)?;
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    serde_json::to_writer(Remaining(MOST_SAID), &GiveReply { ok: true, accounts, receipt }).is_ok()
 }
 
 /// Answers one asking (public for tests over the wire). `Watch`, `Stop`
@@ -516,11 +541,10 @@ pub fn answer(shared: &Arc<Shared>, ask: Ask) -> Value {
             let s = shared.clone();
             match shared.wait(async move {
                 let receipt = for_sync.then(crate::store::new_uuid);
-                let accounts = s.give_for_sync(&ids, &to, receipt.as_deref()).await?;
+                let accounts = s.give_for_sync(&ids, &to, receipt.as_deref(), fits_reply).await?;
                 Ok::<_, String>((accounts, receipt))
             }) {
-                Some(Ok((accounts, Some(receipt)))) => json!({"ok": true, "accounts": accounts, "receipt": receipt}),
-                Some(Ok((accounts, None))) => json!({"ok": true, "accounts": accounts}),
+                Some(Ok((accounts, receipt))) => json!(GiveReply { ok: true, accounts: &accounts, receipt: receipt.as_deref() }),
                 Some(Err(why)) => failed(why),
                 None => failed(/* words */ "Token Manager didn’t answer in time; nothing was given.".into()),
             }
@@ -611,7 +635,7 @@ fn hand_over(shared: &Arc<Shared>) -> Result<u32, HandOverError> {
         while shared.drain.busy() {
             std::thread::sleep(Duration::from_millis(250));
         }
-        shared.drain.finished();
+        finish_handover(&shared.drain, std::io::stderr());
         if kept {
             std::process::exit(0);
         }
@@ -620,6 +644,14 @@ fn hand_over(shared: &Arc<Shared>) -> Result<u32, HandOverError> {
         std::process::exit(0);
     });
     Ok(child.id())
+}
+
+// The standalone host has no tracing subscriber. Report the whole
+// handover once, after the pool and pipe locks have been released.
+fn finish_handover(drain: &crate::drain::Drain, mut warnings: impl Write) {
+    if !drain.finished() {
+        let _ = writeln!(warnings, "olo-pool-host: the handover lost updates. Usage totals or quota limits may be out of date.");
+    }
 }
 
 /// Listens on [`socket`] and answers whoever manages the pool, on a

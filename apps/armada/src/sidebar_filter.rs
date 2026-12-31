@@ -1718,7 +1718,9 @@ mod tests {
                 None,
             ),
             ("resumed another", Box::new(move |a| a.state = state(serde_json::json!({"kind": "resume_mismatch", "expected": "a", "actual": "b"}))), Says::Error, StatusMark::Error, None),
-            ("failed", Box::new(|a| a.state = AgentState::Exited { code: 1 }), Says::Error, StatusMark::Error, None),
+            ("failed", Box::new(|a| a.state = AgentState::Exited { code: 1 }), Says::Error, StatusMark::Error, Some(olo_kit::tr!("Exited ({})", 1))),
+            ("missing status", Box::new(|a| a.state = AgentState::Exited { code: -1 }), Says::Error, StatusMark::Error, Some(tr("Exited").into())),
+            ("hangup", Box::new(|a| a.state = AgentState::Exited { code: 129 }), Says::Error, StatusMark::Error, Some(olo_kit::tr!("Exited ({})", 129))),
             ("cut off", Box::new(|a| a.cut_off = Some("gone".into())), Says::Error, StatusMark::Error, Some(tr("Cut off from the daemon: start it again").into())),
             (
                 "account held",
@@ -1740,6 +1742,20 @@ mod tests {
                 Says::None,
                 StatusMark::Busy,
                 Some(format!("{} · billing endpoints", tr("pausing"))),
+            ),
+            (
+                "drained",
+                Box::new(|a| (a.state, a.status_note) = (AgentState::Draining { acked: true, requested_at: 0 }, Some("billing endpoints".into()))),
+                Says::None,
+                StatusMark::Off,
+                Some(format!("{} · billing endpoints", tr("drained"))),
+            ),
+            (
+                "draining",
+                Box::new(|a| (a.state, a.status_note) = (AgentState::Draining { acked: false, requested_at: 0 }, Some("billing endpoints".into()))),
+                Says::None,
+                StatusMark::Busy,
+                Some(format!("{} · billing endpoints", tr("draining"))),
             ),
             (
                 "approval counted down",
@@ -1899,6 +1915,7 @@ mod tests {
         let mut agents: Vec<AgentView> = [
             ("slow", serde_json::json!({ "kind": "slow_response_menu", "options": [], "raised_at": 0 })),
             ("held", serde_json::json!({ "kind": "paused", "acked": true })),
+            ("ready", serde_json::json!({ "kind": "draining", "acked": true, "requested_at": 0 })),
             ("busy", serde_json::json!({ "kind": "working" })),
         ]
         .into_iter()
@@ -1918,11 +1935,79 @@ mod tests {
         });
         ask(&window, |_, _| ());
         let nodes = olo_kit::lint::nodes(&window);
-        for said in [format!("slow: {}", olo_kit::words::tr("Its menu needs you: slow response")), format!("held: {} · 14 of 22 done", olo_kit::words::tr("paused")), "busy: 14 of 22 done".to_owned()]
-        {
+        for said in [
+            format!("slow: {}", olo_kit::words::tr("Its menu needs you: slow response")),
+            format!("held: {} · 14 of 22 done", olo_kit::words::tr("paused")),
+            format!("ready: {} · 14 of 22 done", olo_kit::words::tr("drained")),
+            "busy: 14 of 22 done".to_owned(),
+        ] {
             assert!(nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(&said)), "no ship says {said:?}: {:?}", nodes.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>());
         }
         window.close();
+    }
+
+    /// A message to the second ship passes below both captions. At some
+    /// window heights the crane reaches across the start of that passage.
+    #[test]
+    fn a_message_in_fleet_clears_the_crane_and_its_crate() {
+        let _lint = olo_kit::lint::Lint::new();
+        let mut hits = Vec::new();
+        for (height, folded, two_lines) in [(238., true, false), (246., false, true), (246., false, false)] {
+            let mut lead = make_agent("lead", None, CliKind::Claude, AgentState::Idle);
+            lead.role = Some("lead".into());
+            if two_lines {
+                lead.status_note = Some("Checking the billing endpoints and the receipts from the last payment".into());
+            }
+            let api = make_agent("api", Some("lead"), CliKind::Claude, AgentState::Idle);
+            let window = olo_kit::open_window(WindowOptions::new("Fleet", 1060., height), move |cx| {
+                let mut app = app_with_agents(vec![lead, api], None, cx);
+                app.side_pane.set_collapsed(folded);
+                app.side_pane.show_rest();
+                app.tab = MainTab::Board;
+                app.board_pane.view = crate::board::BoardView::Fleet;
+                app.jobs.push(
+                    serde_json::from_value(serde_json::json!({
+                        "job_id": "check", "tree_id": "t", "name": "check", "command": [], "cwd": "/var/tmp", "status": "running", "created_at": 1
+                    }))
+                    .unwrap(),
+                );
+                app
+            });
+            ask(&window, |app, cx| {
+                app.fleet_event(
+                    &olo_armada_proto::ArmadaEvent {
+                        seq: 1,
+                        ts: 0,
+                        tree_id: "t".into(),
+                        agent_id: None,
+                        handle: Some("api".into()),
+                        kind: olo_armada_proto::EventKind::PeerMessage,
+                        summary: String::new(),
+                        payload: serde_json::json!({"by_person": "zoe"}),
+                        last_message: None,
+                    },
+                    cx,
+                );
+            });
+            let quay = olo_kit::lint::drawn(&window, olo_kit::review::drawn_fills).into_iter().map(|f| f.rect).find(|r| r.width() == 56. && r.height() > 100.).expect("the strip of land");
+            let name = format!("{}: ", olo_kit::words::tr("Jobs"));
+            let crane = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Button" && n.name.as_deref().is_some_and(|s| s.starts_with(&name))).unwrap();
+            let path = ask(&window, |app, _| app.board_pane.fleet.message_path.take());
+            window.close();
+            let first = *path.first().expect("a message from shore");
+            // The jib extends 30% of the crane's width over the water. The crate
+            // extends half as far again. Leave room for the 10 pt lamp on the line.
+            let reach = quay.right() + 0.45 * crane.width;
+            let y = crane.y + 0.5 * crane.height;
+            let crosses = |p: &olo_kit::Point<Pixels>| (f32::from(p.y) - y).abs() < 0.15 * crane.width + 5.;
+            if path.iter().any(|p| crosses(p) && f32::from(p.x) < reach + 5.) {
+                hits.push((quay.height(), first, reach, y));
+            }
+            if !crosses(&first) {
+                assert!(f32::from(first.x) <= quay.right() + 3., "a clear passage should start at the quay");
+            }
+        }
+        assert!(hits.is_empty(), "messages crossed the crane (height, start, reach, y): {hits:?}");
     }
 
     /// A paused agent says so first, in its row and on its ship in Fleet, whatever else it

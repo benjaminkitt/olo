@@ -184,9 +184,9 @@ impl UnlockWays {
     pub fn sentence(&self) -> Option<String> {
         match (self.finger, self.face) {
             (false, false) => None,
-            (true, false) => Some(olo_kit::words::tr("Or use Touch ID to allow.").to_owned()),
+            (true, false) => Some(olo_kit::words::tr("You can also use Touch ID to approve the command.").to_owned()),
             (false, true) => Some(olo_kit::words::tr("Or look at the camera.").to_owned()),
-            (true, true) => Some(olo_kit::words::tr("Or use Touch ID or camera.").to_owned()),
+            (true, true) => Some(olo_kit::words::tr("You can also use Touch ID or look at the camera.").to_owned()),
         }
     }
 }

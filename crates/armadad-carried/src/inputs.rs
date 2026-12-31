@@ -36,6 +36,8 @@ pub const WATCHED: &[&str] = &[
     "crates/rex-vt/build.rs",
     "crates/screen-fill-wire/src",
     "crates/screen-fill-wire/Cargo.toml",
+    "crates/screen-runtime/src",
+    "crates/screen-runtime/Cargo.toml",
     "crates/ssh-sign/src",
     "crates/ssh-sign/Cargo.toml",
     "crates/sync/src",

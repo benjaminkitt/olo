@@ -119,7 +119,7 @@ SSH鍵 1個
 1アカウント
 
 1 action
-1 件の操作
+1件の操作
 
 1 couldn’t be cloned
 1件クローンできませんでした
@@ -131,13 +131,13 @@ SSH鍵 1個
 1 エクステント
 
 1 ended job it asked for: its record and its log
-このエージェントが依頼した終了済みのジョブ 1 件：記録とログ
+このエージェントが依頼した終了済みのジョブ 1件：記録とログ
 
 1 failed
-1 件失敗
+1件失敗
 
 1 file on its pins: it goes (the pins stay)
-このエージェントのピンにあるファイル 1 件：削除されます（ピンは残ります）
+このエージェントのピンにあるファイル 1件：削除されます（ピンは残ります）
 
 1 hour
 1時間
@@ -146,16 +146,16 @@ SSH鍵 1個
 1時間前
 
 1 message it was never given, shown in Activity as not delivered
-このエージェントに届かなかったメッセージ 1 件。アクティビティに「届きませんでした」と表示されます
+このエージェントに届かなかったメッセージ 1件。アクティビティに「届きませんでした」と表示されます
 
 1 minute
 1分
 
 1 needs you
-1 件の対応待ち
+1件の対応待ち
 
 1 of its pins stops updating itself: its source goes (the pin stays, as it is)
-このエージェントのピン 1 件は自動で更新されなくなります：ソースが削除されます（ピンは今のまま残ります）
+このエージェントのピン 1件は自動で更新されなくなります：ソースが削除されます（ピンは今のまま残ります）
 
 1 request running
 実行中のリクエスト 1件
@@ -167,7 +167,7 @@ SSH鍵 1個
 1 画面
 
 1 screen is running on this host: {}. It reloads when Agent Screens is updated. Its windows come back, but work in progress on the screen can be lost, and an agent using it is interrupted.
-このホストでは 1 つの画面が稼働中です: {}。エージェント画面を更新すると、その画面は再読み込みされます。ウィンドウは戻りますが、作業中の内容が失われることがあり、使用中のエージェントの作業は中断されます。
+このホストでは 1つの画面が稼働中です: {}。エージェント画面を更新すると、その画面は再読み込みされます。ウィンドウは戻りますが、作業中の内容が失われることがあり、使用中のエージェントの作業は中断されます。
 
 1 second
 1秒
@@ -179,7 +179,7 @@ SSH鍵 1個
 1個のセッション（{}）が{}に戻りました。
 
 1 time
-1 回
+1回
 
 1. Authenticate with {}
 1. {} で認証
@@ -461,13 +461,13 @@ A Vault is a project’s: launch a lead agent to make this host’s first projec
 保管庫はプロジェクトのものです。リードエージェントを起動して、このホストの最初のプロジェクトを作ってください。
 
 A Vault item can have up to 100 attachments.
-保管庫の 1 項目に付けられる添付項目は 100 個までです。
+保管庫の 1項目に付けられる添付項目は 100個までです。
 
 The item list exceeds 64 MB. Nothing was imported.
 項目のリストが 64 MB を超えています。何もインポートされませんでした。
 
 A Vault item’s attachments can hold up to 64 MB in all.
-保管庫の 1 項目の添付項目は、合計 64 MB までです。
+保管庫の 1項目の添付項目は、合計 64 MB までです。
 
 A WireGuard file (from the server, or wg-quick's) is kept with its keys; its DNS servers are asked alone while it's connected.
 サーバーまたはwg-quickのWireGuard設定ファイルを鍵と一緒に保存します。接続中はその設定のDNSサーバーだけを使います。
@@ -680,7 +680,7 @@ A project’s name can’t hold a control character.
 プロジェクト名に制御文字は使えません。
 
 A project’s name is at most {} letters.
-プロジェクト名は {} 文字以内で入力してください。
+プロジェクト名は {}文字以内で入力してください。
 
 A recording is already in progress.\n\nOlo makes one recording at a time. To start another, first choose Stop Recording in the Record… menu.
 すでに録画中です。\n\nOloが一度に行う録画は1つだけです。別の録画を始めるには、まず「録画…」メニューで「録画を停止」を選んでください。
@@ -734,7 +734,7 @@ A small program of Olo’s, put on each host by Olo Rex Client, sends what you t
 Olo Rex ClientがOloの小さなプログラムを各ホストに置き、入力をその場で順番どおりに送ります。「ホスト」の各ホストのページに、そのホストにあるかどうかが表示されます。
 
 A synced account’s sign-in moves to {}: its Token Manager keeps and renews it from then on, and this computer’s stops using it, because only one Token Manager can renew a sign-in. To use an account here again, sign in here again.
-同期したアカウントのサインインは{}に移ります。以後はその Token Manager が保持・更新し、このコンピューターの Token Manager は使わなくなります（サインインを更新できるのは 1 つの Token Manager だけです）。ここで再び使うには、ここでもう一度サインインしてください。
+同期したアカウントのサインインは{}に移ります。以後はその Token Manager が保持・更新し、このコンピューターの Token Manager は使わなくなります（サインインを更新できるのは 1つの Token Manager だけです）。ここで再び使うには、ここでもう一度サインインしてください。
 
 A temporary upload item changed.
 アップロードの一時項目が変わりました。
@@ -832,6 +832,9 @@ Accept
 Access
 アクセス
 
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
+Passwordsがロックされるか、最後の使用から10分経つとアクセスできなくなります。許可の有効期間は最長12時間です。
+
 Account
 アカウント
 
@@ -866,7 +869,7 @@ Actions
 操作
 
 Actions a Minute
-1 分あたりの操作
+1分あたりの操作
 
 Activity
 アクティビティ
@@ -1191,6 +1194,9 @@ Agent Screens
 
 Agent Screens Aren’t Set Up on This Computer
 このコンピューターではエージェント画面が未設定です
+
+This release has no Agent Screens installer for {}.
+このリリースには {} 用のエージェント画面のインストーラーがありません。
 
 Agent Screens Aren’t Set Up on {}
 {} にエージェント画面が設定されていません
@@ -1552,6 +1558,12 @@ Allow {} to sign in to your hosts with your SSH keys?
 Allow {}’s programs to keep running
 {} のプログラムの継続実行を許可
 
+Allow “{}” to sign in with your SSH keys?
+「{}」がSSH鍵を使ってサインインすることを許可しますか？
+
+Allow “{}” to use your passwords?
+「{}」にパスワードの使用を許可しますか？
+
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 「{}」に{}{}の使用を許可しますか？「常に許可」を選ぶと、「ファイル」▸「許可したアプリ…」で取り消すまでアクセスできます。
 
@@ -1595,7 +1607,7 @@ Also from the Deskbar: click the cup.
 Deskbarのカップをクリックしても操作できます。
 
 Also give Brush to the {} accounts already on {}
-既存の {} 個のアカウントにも {} で Brush を設定
+既存の {}個のアカウントにも {} で Brush を設定
 
 Also give Brush to {}, the account already on {}
 既存のアカウント {} にも {} で Brush を設定
@@ -1820,10 +1832,10 @@ An application is keeping the display awake.
 アプリがディスプレイのスリープを一時的に停止しています。
 
 An attachment can hold up to 8 MB.
-添付項目は 1 つ 8 MB までです。
+添付項目は 1つ 8 MB までです。
 
 An attachment needs a name of one line, up to 255 characters.
-添付項目には、255 文字以内で 1 行の名前が必要です。
+添付項目には、255文字以内で 1行の名前が必要です。
 
 An earlier Set Up gave olo-agent-armada passwordless sudo here, as its record on the host says: while it has it, every agent on this host can be root, with no sandbox.
 ホスト上の記録によると、以前の設定がここで olo-agent-armada にパスワードなしの sudo を与えました。それがある間は、サンドボックスがないので、このホストのどのエージェントも root になれます。
@@ -2326,8 +2338,8 @@ Ask about the weather…
 Ask about your calendars
 カレンダーについて質問
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-表示中のカレンダーについて質問できます。アシスタントには過去1か月から今後4か月までの予定を渡します。予定の下書きも作れます。保存するまでは追加されません。
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+カレンダーについてここで質問できます。アシスタントには、表示中のカレンダーにある 1 か月前から 4 か月先までの予定が渡されます。新しい予定や変更を提案できますが、提案カードのボタンを押すまで何も保存されません。
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 スタンドアップ、バーンダウン、そのほか最新に保てるものをエージェントに頼むと、ここにピン留めされます（oa pin set）。ピン上で押したものは、それを作ったエージェントに伝えられます。
@@ -2870,10 +2882,10 @@ Import it to restore {}.
 このバックアップを読み込むと、{}を復元できます。
 
 {n} passwords and sign-ins
-other: パスワードとログイン情報 {n} 件
+other: パスワードとログイン情報 {n}件
 
 {n} files appeared after Backup saved your settings. The earlier backup can’t restore their previous contents.
-other: 設定のバックアップ後に {n} 個のファイルが作成されました。以前のバックアップからは、これらのファイルの元の内容を復元できません。
+other: 設定のバックアップ後に {n}個のファイルが作成されました。以前のバックアップからは、これらのファイルの元の内容を復元できません。
 
 Backup Service Stopped
 バックアップサービスは停止中です
@@ -3610,6 +3622,21 @@ Changing…
 Charging resumes below {}%.
 残量が{}%を下回ると充電を再開します。
 
+Loading messages…
+メッセージを読み込み中…
+
+No messages here yet.
+まだメッセージはありません。
+
+Chat List
+チャット一覧
+
+Scroll to Newest
+最新のメッセージに移動
+
+Cancel Reply
+返信をキャンセル
+
 Chat
 チャット
 
@@ -3839,10 +3866,10 @@ Choose how they look and sound in Notifications.
 見た目とサウンドは「通知」で設定できます。
 
 Choose one item alone to preview it.
-プレビューするには項目を 1 つだけ選択してください。
+プレビューするには項目を 1つだけ選択してください。
 
 Choose one item alone to see its fields.
-フィールドを見るには項目を 1 つだけ選択してください。
+フィールドを見るには項目を 1つだけ選択してください。
 
 Choose the accounts of this computer’s Token Manager to sync.
 同期する、このコンピューターのToken Managerのアカウントを選んでください。
@@ -4160,7 +4187,7 @@ Close All
 すべて閉じる
 
 Close All from {}
-{}のウィンドウをすべて閉じる
+{}の通知をすべて閉じる
 
 Close File Manager
 ファイルマネージャを閉じる
@@ -5098,6 +5125,9 @@ Couldn’t read this item’s fields
 Couldn’t read your password store: {}
 パスワード保管場所を読めませんでした: {}
 
+Couldn’t read {}’s settings
+{} の設定を読み取れませんでした
+
 Couldn’t read “{}”: {}.
 「{}」を読めませんでした：{}。
 
@@ -5200,6 +5230,12 @@ Couldn’t write the shared copy: {}
 Couldn’t {}
 「{}」を実行できませんでした
 
+Couldn’t apply “{}” on {}
+{1} に「{0}」を適用できませんでした
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+GitHub から Brush をダウンロードできませんでした。何もインストールされていません。
+
 Couldn’t {} on {}
 {1}で「{0}」を実行できませんでした
 
@@ -5223,6 +5259,9 @@ Cover
 
 Crate
 Crate
+
+Create
+作成
 
 Create Link
 リンクを作成
@@ -5567,13 +5606,13 @@ Delete to the line’s start
 行の先頭まで削除
 
 Delete {n} Screens
-other: 画面 {n} 個を削除
+other: 画面 {n}個を削除
 
 Delete {n} Screens…
-other: 画面 {n} 個を削除…
+other: 画面 {n}個を削除…
 
 Delete {n} screens?
-other: 画面 {n} 個を削除しますか？
+other: 画面 {n}個を削除しますか？
 
 Delete {} ({}) for good? They won’t go to the Trash, and this can’t be undone.
 {}（{}）を完全に削除しますか？ ゴミ箱には入らず、削除は取り消せません。
@@ -5588,7 +5627,7 @@ Delete {} chats? Their messages go from this account{}. This can’t be undone.
 {}件のチャットを削除しますか？ このアカウント{}からメッセージが消えます。削除は取り消せません。
 
 Delete {} of {} Screens…
-画面 {} 個を削除（全 {} 個中）…
+画面 {}個を削除（全 {}個中）…
 
 Delete “{}” ({}) for good? It won’t go to the Trash, and this can’t be undone.
 「{}」（{}）を完全に削除しますか？ ゴミ箱には入らず、削除は取り消せません。
@@ -5621,7 +5660,7 @@ Deleted the vault “{}”.
 保管庫「{}」を削除しました。
 
 Deleted {n} screens.
-other: 画面 {n} 個を削除しました。
+other: 画面 {n}個を削除しました。
 
 Deleted:
 削除日時:
@@ -5741,7 +5780,7 @@ Deskbar shows: {}
 Deskbarの表示：{}
 
 Deskbar stopped. Olo tried five times to restart it. In Services, select Deskbar to see its log or start it again.
-Deskbar が停止しました。Olo は 5 回再起動を試みました。「サービス」で Deskbar を選ぶと、ログを確認したり、もう一度起動したりできます。
+Deskbar が停止しました。Olo は 5回再起動を試みました。「サービス」で Deskbar を選ぶと、ログを確認したり、もう一度起動したりできます。
 
 Deskbar:
 Deskbar:
@@ -5825,7 +5864,7 @@ No agents are scheduled to restart.
 再起動を予定しているエージェントはありません。
 
 {n} agents are scheduled to restart.
-other: {n} 個のエージェントが再起動する予定です。
+other: {n}個のエージェントが再起動する予定です。
 
 The host couldn’t confirm how sign-in ended. Check the connection and try again.
 ホストでサインインの結果を確認できませんでした。接続を確認してもう一度お試しください。
@@ -5855,7 +5894,7 @@ Sign-in canceled. Existing {} account unchanged.
 サインインをキャンセルしました。現在の {} アカウントに変更はありません。
 
 {} sign-in timed out after 10 minutes.
-{} へのサインインは 10 分でタイムアウトしました。
+{} へのサインインは 10分でタイムアウトしました。
 
 {} sign-in exited before completing (exit {}).
 {} へのサインインが途中で終了しました（終了コード {}）。
@@ -5912,7 +5951,7 @@ Authorization code cannot be empty.
 認証コードを入力してください。
 
 Authorization code must be a single line without control characters.
-認証コードは制御文字を含まない 1 行で入力してください。
+認証コードは制御文字を含まない 1行で入力してください。
 
 {} sign-in has ended. Start a new sign-in.
 {} へのサインインが終了しました。もう一度サインインしてください。
@@ -6001,6 +6040,12 @@ Disk Usage
 Disk:
 ディスク:
 
+Backup Key
+鍵
+
+DiskBackup needs this key to read the backups.
+DiskBackupでバックアップを読み取るために必要な鍵です。
+
 DiskBackup
 DiskBackup
 
@@ -6075,6 +6120,9 @@ Disks
 
 Disks plugged in
 接続中のディスク
+
+Dismiss Item
+項目を却下
 
 Dismiss {n} Items
 other: {n}件を却下
@@ -6310,6 +6358,72 @@ Drive
 Drive Setup
 Drive Setup
 
+{} partitions
+{} パーティション
+
+No partitions
+パーティションなし
+
+Free space
+空き領域
+
+Encrypted (LUKS)
+暗号化済み (LUKS)
+
+RAID member
+RAID メンバー
+
+Optical drive
+光学ドライブ
+
+SD card
+SD カード
+
+USB drive
+USB ドライブ
+
+Removable drive
+リムーバブルドライブ
+
+Hard disk
+ハードディスク
+
+Solid-state drive
+SSD
+
+Disk image
+ディスクイメージ
+
+Disk image “{}”
+ディスクイメージ「{}」
+
+healthy
+正常
+
+Failing. Back up your files now.
+故障の兆候があります。今すぐファイルをバックアップしてください。
+
+{n} hours of use
+other: 使用時間 {n} 時間
+
+holds the running system
+起動中のシステムを格納
+
+mounted at {}
+{} にマウント済み
+
+locked
+ロック中
+
+not mounted
+未マウント
+
+nearly full
+空き容量が残りわずか
+
+{} free. Choose {} to use it.
+{} の空き領域があります。使用するには「{}」を選択してください。
+
 Drive {}:
 ドライブ {}:
 
@@ -6404,7 +6518,7 @@ Each Network’s Own
 各ネットワークの設定
 
 Each SSH Key item can contain only one key.
-1 つの「SSH 鍵」項目に保存できる鍵は 1 つだけです。
+1つの「SSH 鍵」項目に保存できる鍵は 1つだけです。
 
 Each above everything else, as it started (rtkit)
 すべて起動時の最優先設定を維持（rtkit）
@@ -6431,7 +6545,13 @@ Each command acts on every job selected that it can. Choose one alone to see its
 各コマンドは、選択したジョブのうち実行できるものすべてに働きます。出力を見るには1件だけ選んでください。
 
 Each command acts on every screen selected that it can. Choose one alone to watch it.
-各コマンドは、選択した画面のうち実行できるものすべてに働きます。画面を見るには 1 つだけ選んでください。
+各コマンドは、選択した画面のうち実行できるものすべてに働きます。画面を見るには 1つだけ選んでください。
+
+Each core
+各コア
+
+Each core now
+各コアの現在の使用率
 
 Each core ({})
 各コア（{}）
@@ -6865,6 +6985,27 @@ Environment variables to remove · {}
 Erase All Backups…
 すべて消去…
 
+Validate Fully
+完全に検証
+
+Delete Backups
+バックアップを削除
+
+Erase All Backups
+すべてのバックアップを消去
+
+Erase All
+すべて消去
+
+(up to {})
+（最大 {}）
+
+A fresh backup starts right after, copying everything again.
+直後に新しいバックアップが始まり、すべてが再びコピーされます。
+
+The next backup (when you click {}) copies everything again.
+「{}」をクリックすると、次のバックアップですべてが再びコピーされます。
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 {}にあるバックアップをすべて消去しますか？ 別のコンピューターのバックアップも含め、全ファイルのすべての版を削除し、容量を解放します。{} この操作は取り消せません。
 
@@ -7028,10 +7169,10 @@ Every step ran.
 すべての手順を実行しました。
 
 Every terminal on this computer will keep its newest {n} lines. Older lines are removed for everyone who uses it.
-other: このコンピューターのすべてのターミナルは最新の {n} 行だけを残します。それより古い行は、使っている全員から削除されます。
+other: このコンピューターのすべてのターミナルは最新の {n}行だけを残します。それより古い行は、使っている全員から削除されます。
 
 Every terminal on this host will keep its newest {n} lines. Older lines are removed for everyone who uses it.
-other: このホストのすべてのターミナルは最新の {n} 行だけを残します。それより古い行は、使っている全員から削除されます。
+other: このホストのすべてのターミナルは最新の {n}行だけを残します。それより古い行は、使っている全員から削除されます。
 
 Every week
 毎週
@@ -7152,6 +7293,18 @@ Export Video
 
 Export Video…
 動画を書き出す…
+
+Olo can’t edit this video.\n\n{}
+Olo でこの動画を編集できません。\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+動画をトリムできませんでした。\n\n{}
+
+Exported “{}”.
+「{}」を書き出しました。
+
+Done Cropping
+切り抜きを完了
 
 Export canceled.
 書き出しをキャンセルしました。
@@ -7491,6 +7644,18 @@ Find your phone
 
 Find:
 検索:
+
+Case-sensitive
+大文字と小文字を区別
+
+Whole words only
+単語全体に一致
+
+Wrap-around search
+端まで来たら折り返して検索
+
+Search backward
+逆方向に検索
 
 Finding the server…
 サーバーを検索中…
@@ -7934,10 +8099,10 @@ From its next start, {}’s requests go to {}’s Token Manager, which has no {}
 次回の起動から、{}のリクエストは{}の Token Manager に送られますが、有効な{}アカウントがありません。アカウントが有効になるまで失敗します。
 
 From now on, files unused for {} days are removed from ~/tmp, whoever’s they are.
-今後、{} 日間使われていないファイルは、誰のものであっても ~/tmp から削除されます。
+今後、{}日間使われていないファイルは、誰のものであっても ~/tmp から削除されます。
 
 From now on, files unused for {} days are removed from ~/tmp.
-今後、{} 日間使われていないファイルは ~/tmp から削除されます。
+今後、{}日間使われていないファイルは ~/tmp から削除されます。
 
 From the network
 ネットワークから取得
@@ -8126,7 +8291,7 @@ Gives Claude Code and Codex there your accounts, this computer on or off.
 このコンピューターの電源にかかわらず、リモートのClaude CodeとCodexにアカウントを提供します。
 
 Gives {} subordinate ids (65,536, in /etc/subuid and /etc/subgid), which podman maps a container’s users to.
-{} にサブID（65,536 個、/etc/subuid と /etc/subgid に記載）を割り当てます。podman はコンテナのユーザーをこれに対応付けます。
+{} にサブID（65,536個、/etc/subuid と /etc/subgid に記載）を割り当てます。podman はコンテナのユーザーをこれに対応付けます。
 
 Giving the sign-in to {}…
 サインインを{}に渡しています…
@@ -8705,7 +8870,7 @@ Keep less scrollback on {}?
 {} のスクロール履歴を減らしますか？
 
 Keep {n} Lines
-other: {n} 行を残す
+other: {n}行を残す
 
 Kept for {} until it runs again
 {}が次に動くまで保管しています
@@ -8780,7 +8945,7 @@ If nothing shows on the touchpad, your shirt doesn’t reach it: press Space to 
 タッチパッドに何も表示されなければ、袖は触れていません。スペースキーでこの手順をスキップできます。
 
 If the machine loses power, up to a minute of what was just written can be lost.
-電源が切れると、直前の最大 1 分間に書き込んだデータが失われることがあります。
+電源が切れると、直前の最大 1分間に書き込んだデータが失われることがあります。
 
 If you wait, Agent Screens updates by itself when the screens have stopped.
 待つと、画面が停止した時点でエージェント画面が自動で更新されます。
@@ -8809,6 +8974,15 @@ Ignored ({})
 Image
 画像
 
+{} image, {} × {}
+{}画像、{} × {}
+
+SVG drawing, {} × {}
+SVG図形、{} × {}
+
+Edited image, {} × {}
+編集済みの画像、{} × {}
+
 Immediately
 すぐに
 
@@ -8831,7 +9005,7 @@ Import into the Vault
 保管庫に読み込む
 
 Import {n} Items
-other: {n} 項目を読み込む
+other: {n}項目を読み込む
 
 Imported items stay in your password store.
 取り込んだ項目はパスワードストアにも残ります。
@@ -9278,7 +9452,7 @@ The security key plugged in can be used
 接続したセキュリティキーを使用できます
 
 The {} security keys plugged in can be used
-接続した {} 個のセキュリティキーを使用できます
+接続した {}個のセキュリティキーを使用できます
 
 A touch can approve requests from sudo, {} and the lock screen ({}).
 タッチして sudo、{}、ロック画面からのリクエストを承認できます（{}）。
@@ -9345,6 +9519,363 @@ Installed, but its service isn’t running.
 
 Installing
 インストール中
+
+The host needs newer system libraries ({}). Update its operating system.
+ホストには新しいバージョンのシステムライブラリ（{}）が必要です。ホストの OS を更新してください。
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+ホストにライブラリ（{}）がありません。root でインストールしてから「{}」をクリックしてください。
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+ホストにソフトウェアレンダラーがありません。Mesa の EGL ライブラリとドライバーを root でインストールしてから「{}」をクリックしてください。
+
+{n} screens are running ({}).
+other: 画面 {n}個が実行中です（{}）。
+
+Preparing Chrome
+Chrome を準備中
+
+Downloading an emoji font
+絵文字フォントをダウンロード中
+
+Downloading Chrome
+Chrome をダウンロード中
+
+Unpacking Chrome
+Chrome を展開中
+
+A screen is still running. Stop it below, then try again.
+実行中の画面があります。下の一覧で停止してから、もう一度お試しください。
+
+Screens are still running. Stop them below, then try again.
+実行中の画面があります。下の一覧ですべて停止してから、もう一度お試しください。
+
+Couldn’t stop {}
+{} を停止できませんでした
+
+it’s no longer running.
+すでに停止しています。
+
+the host didn’t give a reason.
+ホストから理由が返されませんでした。
+
+Installing the typing helper
+入力ヘルパーをインストール中
+
+Checking for Olo releases
+Olo のリリースを確認中
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+エージェント画面をインストールする前に、「Rex」タブで入力ヘルパーを更新してください。
+
+Stop the running screens ({}) before updating.
+更新する前に実行中の画面（{}）を停止してください。
+
+You set up this forward.
+この転送はご自身で設定しました。
+
+The olo forward command set this up.
+この転送は olo forward コマンドで設定されました。
+
+Opening a link set up this forward.
+リンクを開いたときにこの転送が設定されました。
+
+Rex restores it after a restart. Stop removes it.
+Rex を再起動すると復元されます。「停止」で削除できます。
+
+It ends when its session closes.
+セッションを閉じると終了します。
+
+It ends when you stop it or close Rex.
+転送を停止するか Rex を閉じると終了します。
+
+This port is on this computer. Click Open to view it in your browser.
+このポートはこのコンピュータにあります。「開く」をクリックするとブラウザで表示できます。
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+このポートは {} にあります。「開く」をクリックすると、このコンピュータに転送してブラウザで表示できます。
+
+This forward ends when you stop it or its session closes.
+この転送は停止するかセッションを閉じると終了します。
+
+Forward expired
+転送の有効期限が切れました
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+ローカル通信が停止しました。Rex はリスナーが閉じたことを確認できませんでした。ホストを確認してください。
+
+Sync conflict on {}
+{} で同期が競合しました
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex は競合したファイルのコピーを「{}」として保存しました。
+
+Rex saved {n} conflict copies in “{}”.
+other: Rex は競合したファイルのコピーを {n}件「{}」に保存しました。
+
+This forward closes after {n} minutes, even with active connections.
+other: 接続中でも {n}分後にこの転送が終了します。
+
+This forward closes after {n} minutes without connections.
+other: 接続がない状態が {n}分続くとこの転送が終了します。
+
+This forward closes after {n} seconds, even with active connections.
+other: 接続中でも {n}秒後にこの転送が終了します。
+
+This forward closes after {n} seconds without connections.
+other: 接続がない状態が {n}秒続くとこの転送が終了します。
+
+Claim Banked Reset…
+予備のリセットを使用…
+
+Claim Reset
+リセットを使用
+
+Sign In Again with Link…
+リンクで再度サインイン…
+
+A .repo file’s address
+.repo ファイルのアドレス
+
+A Copr project
+Copr プロジェクト
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+Fedora が配布できないコーデックやドライバー用の RPM Fusion
+
+Mute notifications
+通知をミュート
+
+Pin in chat list
+チャット一覧に固定
+
+Replace all occurrences
+一致するすべての箇所を置換
+
+Rule for Control
+コントロールのルール
+
+Inspect an otalk app or layer without installing it.
+otalk アプリやレイヤーをインストールせずに調べます。
+
+No package
+パッケージなし
+
+Open Package…
+パッケージを開く…
+
+Open a package to inspect its source and requested access.
+パッケージを開くと、ソースコードと要求されるアクセス権を確認できます。
+
+Save the original package, including its source and assets.
+ソースコードや素材を含む元のパッケージを保存します。
+
+otalk access
+otalk のアクセス権
+
+Claim one of {}’s banked resets now?
+{} の予備のリセットを今すぐ 1回使用しますか？
+
+Claim one of {}’s banked resets now (expires {})?
+{} の予備のリセットを今すぐ 1回使用しますか（{} まで有効）？
+
+This refills the quota immediately and uses one banked reset.
+利用枠がすぐに回復し、予備のリセットを 1回消費します。
+
+Replace All
+すべて置換
+
+Change App
+アプリを変更
+
+Change Game
+ゲームを変更
+
+Edit Source…
+ソースコードを編集…
+
+Show Rules…
+ルールを表示…
+
+Manage Layers…
+レイヤーを管理…
+
+Ask for a Change…
+変更を依頼…
+
+Review Access…
+アクセス権を確認…
+
+otalk Packages
+otalk パッケージ
+
+Open Package
+パッケージを開く
+
+Save Package Copy
+パッケージのコピーを保存
+
+Check Feature
+機能を確認
+
+Try Copy
+コピーを試す
+
+Check the package
+パッケージを確認
+
+Reading package…
+パッケージを読み込み中…
+
+No changes applied.
+変更は適用されませんでした。
+
+Saving copy…
+コピーを保存中…
+
+Copy saved.
+コピーを保存しました。
+
+Checking the package…
+パッケージを確認中…
+
+Stopped waiting.
+待機を中止しました。
+
+Allow for 15 Minutes
+15分間許可
+
+Allow for an Hour
+1時間許可
+
+Allow for 24 Hours
+24時間許可
+
+Deny Access
+アクセスを拒否
+
+Revoke Access
+アクセス権を取り消す
+
+Apply Mapping
+対応付けを適用
+
+Couldn’t open the agent picker
+エージェントの選択画面を開けませんでした
+
+Open Private Preview
+非公開プレビューを開く
+
+Remove Backup Service
+バックアップサービスを削除
+
+Run Command on This Computer
+このコンピューターでコマンドを実行
+
+A session on {} wants to run this command.
+ホスト {} のセッションがこのコマンドの実行を求めています。
+
+Run Command
+コマンドを実行
+
+Or look at the camera.
+またはカメラを見てください。
+
+You can also use Touch ID or look at the camera.
+Touch ID を使うか、カメラを見ることもできます。
+
+You can also use Touch ID to approve the command.
+Touch ID でコマンドを承認することもできます。
+
+Enter
+入る
+
+A text value is required.
+テキストを入力してください。
+
+Enter Key Mode
+キーモードに入る
+
+Check the list to see which changes took effect.
+どの変更が反映されたか一覧で確認してください。
+
+“{}” has an older typing helper. Click to open “{}”.
+「{}」の入力ヘルパーは古いバージョンです。クリックすると「{}」が開きます。
+
+Olo’s skill for agents is up to date on “{}”.
+「{}」のエージェント用 Olo スキルは最新です。
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+「{}」のエージェント用 Olo スキルに更新があります。クリックするとアカウント設定が開きます。
+
+Olo’s typing helper is up to date on “{}”.
+「{}」の Olo 入力ヘルパーは最新です。
+
+The typing helper on “{}” has an update. Click to open “{}”.
+「{}」の入力ヘルパーに更新があります。クリックすると「{}」が開きます。
+
+{n} members
+other: メンバー {n}人
+
+{n} subscribers
+other: 登録者 {n}人
+
+Add This Computer’s {} Sign-In
+このコンピュータの {} のサインインを追加
+
+Use This Computer’s {} Sign-In
+このコンピュータの {} のサインインを使用
+
+Add {} Sign-In from {}
+{1} の {0} のサインインを追加
+
+Use {} Sign-In from {}
+{1} の {0} のサインインを使用
+
+channel
+チャンネル
+
+group
+グループ
+
+bot
+ボット
+
+Listed publisher
+記載された発行元
+
+Host versions
+ホストのバージョン
+
+App versions
+アプリのバージョン
+
+{} through {}
+{} から {} まで
+
+Requires {} version {} or later
+{} のバージョン {} 以降が必要です
+
+Requires layer {}
+レイヤー {} が必要です
+
+Access declared in source
+ソースコードで宣言されたアクセス権
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo はアクセス権の宣言を読み取れませんでした。このアプリを試す前にソースコードを確認してください。
+
+Access listed by the publisher
+発行元が記載したアクセス権
+
+Review {} at line {}
+{1}行目の {0} を確認
+
+Results
+結果
+
+Package contents
+パッケージの内容
 
 Installing Olo
 Olo をインストール中
@@ -9923,7 +10454,7 @@ Remove the olo-agent-armada account, its home and the Vault
 olo-agent-armada アカウント、ホームディレクトリ、保管庫を削除
 
 Remove {} Vault items?
-保管庫から {} 件の項目を削除しますか？
+保管庫から {}件の項目を削除しますか？
 
 Removed the selected Vault items.
 選択した項目を保管庫から削除しました。
@@ -10004,10 +10535,10 @@ Scrollback on This Host
 このホストのスクロール履歴
 
 Scrollback on this computer is now {n} lines.
-other: このコンピューターのスクロール履歴が {n} 行になりました。
+other: このコンピューターのスクロール履歴が {n}行になりました。
 
 Scrollback on {} is now {n} lines.
-other: {} のスクロール履歴が {n} 行になりました。
+other: {} のスクロール履歴が {n}行になりました。
 
 Select an item above to see its fields here.
 上の項目を選ぶと、そのフィールドをここに表示します。
@@ -10045,6 +10576,33 @@ Show Pins
 Show in Activity
 アクティビティで表示
 
+{} · transcript
+{} · 会話記録
+
+Filter Activity
+アクティビティを絞り込む
+
+Group Activity
+アクティビティをグループ化
+
+Dismiss Error
+エラーを閉じる
+
+Minimize Floating Terminal
+フローティングターミナルを最小化
+
+Close Floating Terminal
+フローティングターミナルを閉じる
+
+No command waiting for approval.
+承認待ちのコマンドはありません。
+
+Couldn’t open {}
+{} を開けませんでした
+
+Close:
+閉じるタイミング：
+
 Show in {}
 {}で表示
 
@@ -10052,10 +10610,10 @@ Show the pin
 ピンを表示
 
 Show {n} More
-other: ほか {n} 件を表示
+other: ほか {n}件を表示
 
 Show {n} More Lines
-other: ほか {n} 行を表示
+other: ほか {n}行を表示
 
 Start Recording
 録画を開始
@@ -10334,43 +10892,43 @@ Update the Service
 サービスを更新
 
 {n} Lines
-other: {n} 行
+other: {n}行
 
 {n} changed
-other: {n} 件の変更
+other: {n}件の変更
 
 {n} comments
-other: {n} 件のコメント
+other: {n}件のコメント
 
 {n} interrupted downloads
 other: 中断されたダウンロード{n}件
 
 {n} matches
-other: {n} 件の一致
+other: {n}件の一致
 
 {n} messages in this thread
-other: このやり取りのメッセージ {n} 件
+other: このやり取りのメッセージ {n}件
 
 {n} new
-other: {n} 件の新着
+other: {n}件の新着
 
 {n} new comments
-other: {n} 件の新しいコメント
+other: {n}件の新しいコメント
 
 {n} new replies
-other: 新しい返信 {n} 件
+other: 新しい返信 {n}件
 
 {n} new replies out of sight
-other: 見えていない新しい返信 {n} 件
+other: 見えていない新しい返信 {n}件
 
 {n} pins changed since you last looked
-other: 前回確認してから {n} 件のピンに変更あり
+other: 前回確認してから {n}件のピンに変更あり
 
 {n} playing and shown on TVs. Click to pause or stop them.
 other: テレビで{n}件再生・表示中です。クリックで一時停止または停止。
 
 {n} updating
-other: {n} 件を更新中
+other: {n}件を更新中
 
 {} are in the middle of a step. Each reads this when its step ends.
 {}は作業の途中です。それぞれ作業が終わると読みます。
@@ -10379,7 +10937,7 @@ other: {n} 件を更新中
 {}がコメントを削除しました · {}
 
 {} found
-{} 件見つかりました
+{}件見つかりました
 
 {} from {} replaces {}, which is removed.
 {1} の {0} が {2} を置き換えます。置き換えられるパッケージは削除されます。
@@ -10714,6 +11272,15 @@ Keep It Going enabled.
 Keep It Going in “{}”
 「{}」で作業を続けさせる
 
+the coding agent
+コーディングエージェント
+
+Terminal sends this message to {} in “{}” after a pause.
+「{1}」での操作がしばらく途切れると、Terminal は{0}にこのメッセージを送ります。
+
+Leave this blank to use “{}” from {}.
+空欄にすると、{1} の「{0}」を使います。
+
 Keep It Going says
 作業を続けるときの指示
 
@@ -10730,10 +11297,10 @@ Keep It Going: said {} in a row, waiting for {} to work
 作業を続けさせる：連続{}送信、{}が作業するのを待っています
 
 Keep It Going: said {} times in a row, waiting for the agent to work
-作業を続けさせる: 連続で {} 回伝え、エージェントが作業するのを待っています
+作業を続けさせる: 連続で {}回伝え、エージェントが作業するのを待っています
 
 Keep It Going: said {} times this session, the most
-作業を続けさせる: このセッションで {} 回伝えました（上限）
+作業を続けさせる: このセッションで {}回伝えました（上限）
 
 Keep It Going’s words
 「作業を続けさせる」の文言
@@ -11042,19 +11609,19 @@ Last
 最後
 
 Last 10 Minutes
-過去 10 分
+過去 10分
 
 Last 30 days
 過去30日
 
 Last 5 Minutes
-過去 5 分
+過去 5分
 
 Last 7 days
 過去7日
 
 Last Hour
-過去 1 時間
+過去 1時間
 
 Last Page
 最後のページ
@@ -11201,19 +11768,19 @@ other: {n}件の配列
 other: {n}件の配列。検索ではまれな配列も見つかります。
 
 {} ended jobs it asked for: their records and their logs
-このエージェントが依頼した終了済みのジョブ {} 件：記録とログ
+このエージェントが依頼した終了済みのジョブ {}件：記録とログ
 
 {} files on its pins: they go (the pins stay)
-このエージェントのピンにあるファイル {} 件：削除されます（ピンは残ります）
+このエージェントのピンにあるファイル {}件：削除されます（ピンは残ります）
 
 {} is in the middle of a step
 {}は作業の途中です
 
 {} messages it was never given, shown in Activity as not delivered
-このエージェントに届かなかったメッセージ {} 件。アクティビティに「届きませんでした」と表示されます
+このエージェントに届かなかったメッセージ {}件。アクティビティに「届きませんでした」と表示されます
 
 {} of its pins stop updating themselves: their sources go (the pins stay, as they are)
-このエージェントのピン {} 件は自動で更新されなくなります：ソースが削除されます（ピンは今のまま残ります）
+このエージェントのピン {}件は自動で更新されなくなります：ソースが削除されます（ピンは今のまま残ります）
 
 {} replied
 {}が返信しました
@@ -11225,7 +11792,7 @@ other: {n}件の配列。検索ではまれな配列も見つかります。
 {}がメッセージを送りました
 
 {} sent {n} replies
-other: {}が返信を {n} 件送りました
+other: {}が返信を {n}件送りました
 
 Message from {} to {}
 {}から{}へ
@@ -11549,13 +12116,13 @@ Line
 行
 
 Line {}, Column {}
-{} 行、{} 列
+{}行、{}列
 
 {n} words
-other: {n} 語
+other: {n}語
 
 {} of {n} words
-other: {n} 語中 {} 語
+other: {n}語中 {}語
 
 Latin-1 (saved as UTF-8)
 Latin-1（UTF-8 で保存）
@@ -11735,10 +12302,10 @@ Olo's keyring isn't opened by your login yet
 ログイン時に Olo のキーリングがまだ開きません
 
 The keyring is open now. The next time olo-secrets starts, it will ask for your login password once so it can unlock the keyring at login.
-キーリングは現在開いています。次回の起動時に olo-secrets がログインパスワードを 1 回尋ねます。その後はログイン時にキーリングを解除できます。
+キーリングは現在開いています。次回の起動時に olo-secrets がログインパスワードを 1回尋ねます。その後はログイン時にキーリングを解除できます。
 
 Olo's keyring has two login keyrings
-ログイン用のキーリングが 2 つあります
+ログイン用のキーリングが 2つあります
 
 gh reads “login” and can miss a token saved in “Login”. Olo restarts olo-secrets to merge the keyrings. Apps keep running and the newest copy of each secret is kept.
 gh は「login」を読み取るため、「Login」に保存したトークンが見つからないことがあります。Olo は olo-secrets を再起動してキーリングを統合します。アプリは動作を続け、各シークレットの最新版が残ります。
@@ -11747,19 +12314,19 @@ Merge Them
 統合
 
 Programs' secrets are in one login keyring
-アプリのシークレットは 1 つのログインキーリングにあります
+アプリのシークレットは 1つのログインキーリングにあります
 
 Olo merged the login keyrings at startup.
 Olo は起動時にログインキーリングを統合しました。
 
 Olo kept the newest copy of each duplicate ({}).
-Olo は重複した各項目の最新版を残しました（{} 件）。
+Olo は重複した各項目の最新版を残しました（{}件）。
 
 Olo applied the GNOME Keyring schema at startup.
 Olo は起動時に GNOME Keyring のスキーマを適用しました。
 
 Olo stores app secrets in a single keyring, as GNOME Keyring does.
-Olo は GNOME Keyring と同じようにアプリのシークレットを 1 つのキーリングに保存します。
+Olo は GNOME Keyring と同じようにアプリのシークレットを 1つのキーリングに保存します。
 
 Login Keyring
 ログインキーリング
@@ -11780,13 +12347,13 @@ Debug
 デバッグ
 
 {n} lines
-other: {n} 行
+other: {n}行
 
 {n} warnings
-other: 警告 {n} 件
+other: 警告 {n}件
 
 {n} errors
-other: エラー {n} 件
+other: エラー {n}件
 
 Logs
 Logs
@@ -11832,6 +12399,9 @@ Looking at both hosts
 
 Looking at its disk…
 ディスクを確認中…
+
+This host uses the Agent Screens tools from Olo Desktop.
+このホストでは Olo Desktop のエージェント画面用ツールを使います。
 
 Looking at the Host’s Screens
 ホストの画面を確認中
@@ -11994,6 +12564,9 @@ Magic Keyboard with Touch ID and Numeric Keypad
 
 Magic Trackpad
 Magic Trackpad
+
+The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}
+メッセージは移動しましたが、Mail ですべての Gmail ラベルを復元することはできませんでした。\n\n{}
 
 Mail
 Mail
@@ -12880,6 +13453,498 @@ Neither kind of Rex server is in use on {}. Start one of them:
 Network
 ネットワーク
 
+{} answered the address check
+{} がアドレスの確認に応答しました
+
+Address conflict
+アドレスの競合
+
+Affected address: {}
+競合したアドレス: {}
+
+Another device is using the address assigned to {}. Reconnecting may get a different address.
+{} に割り当てられたアドレスを別の機器が使用しています。再接続すると別のアドレスが割り当てられる場合があります。
+
+Another device is using the address configured for {}. Check the static address with your network administrator.
+{} に設定したアドレスを別の機器が使用しています。固定アドレスをネットワーク管理者に確認してください。
+
+Apply each network change separately.
+ネットワークの変更は1件ずつ適用してください。
+
+Change the ARP settings only for {} and {}? Doctor leaves both adapters enabled and saves these settings for future connections.
+{} と {} の ARP 設定だけを変更しますか？Doctor は両方のアダプターを有効にしたまま、次回以降の接続用に設定を保存します。
+
+Confirmed
+確認済み
+
+Current MAC address: {}
+現在の MAC アドレス: {}
+
+DNS problem
+DNS の問題
+
+Diagnosis: {}
+診断結果: {}
+
+Doctor can reconnect this adapter to request a DHCP lease. This can interrupt transfers and remote sessions.
+Doctor はこのアダプターを再接続して DHCP リースを要求できます。転送やリモートセッションが中断する場合があります。
+
+Doctor can start NetworkManager for this session.
+Doctor はこのセッションで NetworkManager を起動できます。
+
+Doctor couldn’t check this network problem. Click Check Again to retry.
+Doctor はこのネットワークの問題を確認できませんでした。「再確認」をクリックしてください。
+
+Doctor couldn’t contact NetworkManager. Check which service manages this computer’s connections.
+Doctor は NetworkManager と通信できませんでした。このコンピューターの接続を管理しているサービスを確認してください。
+
+Doctor couldn’t verify the connection after requesting a new lease.
+Doctor は新しいリースを要求した後、接続を確認できませんでした。
+
+Doctor made the change but couldn’t update the Undo history.
+Doctor は設定を変更しましたが、元に戻すための履歴を更新できませんでした。
+
+Doctor removed its ARP rule and kept later changes.
+Doctor は追加した ARP ルールを削除し、その後の変更は残しました。
+
+Doctor started NetworkManager but couldn’t verify its status.
+Doctor は NetworkManager を起動しましたが、状態を確認できませんでした。
+
+Doctor stopped NetworkManager.
+Doctor は NetworkManager を停止しました。
+
+Doctor will set arp_ignore to 1 and arp_announce to 2 on these two adapters. It keeps stricter settings and leaves address conflict detection on.
+Doctor は両方のアダプターで arp_ignore を 1、arp_announce を 2 に設定します。より厳しい設定は維持し、アドレスの競合検出は有効にしたままにします。
+
+Ethernet is interfering with Wi-Fi
+Ethernet が Wi-Fi に干渉しています
+
+Fix…
+修正…
+
+IP addresses: {}
+IP アドレス: {}
+
+Likely
+可能性が高い
+
+Limited connectivity
+接続が制限されています
+
+Name lookups failed on {}. Check the DNS settings for this connection.
+{} で名前解決に失敗しました。この接続の DNS 設定を確認してください。
+
+NetworkManager event: {}
+NetworkManager のイベント: {}
+
+NetworkManager is running.
+NetworkManager は実行中です。
+
+NetworkManager is unavailable
+NetworkManager を利用できません
+
+NetworkManager reported an address conflict on {}. Doctor couldn’t identify the other device.
+NetworkManager が {} でアドレスの競合を報告しました。Doctor は相手の機器を特定できませんでした。
+
+NetworkManager reports limited internet access on {}.
+NetworkManager によると、{} のインターネット接続は制限されています。
+
+No IP address
+IP アドレスなし
+
+No default route
+デフォルトルートなし
+
+Olo couldn’t restore every network setting. Check the adapters before trying again.
+Olo は一部のネットワーク設定を復元できませんでした。アダプターを確認してから再試行してください。
+
+Olo couldn’t verify the network repair files. Check them before trying again.
+Olo はネットワーク修復用のファイルを検証できませんでした。ファイルを確認してから再試行してください。
+
+Permanent MAC address: {}
+固有の MAC アドレス: {}
+
+Reconnect {} to request a new DHCP lease? This can interrupt transfers and disconnect remote sessions.
+{} を再接続して新しい DHCP リースを要求しますか？転送が中断し、リモートセッションが切断される場合があります。
+
+Reconnect…
+再接続…
+
+Renewing the connection
+接続を更新中
+
+Repeated connection loss
+接続が繰り返し切れています
+
+Restore the previous ARP settings? Doctor will leave later changes alone.
+以前の ARP 設定に戻しますか？Doctor はその後に変更された設定を維持します。
+
+Restoring the adapters’ previous ARP settings
+アダプターの ARP 設定を復元中
+
+Route priority: {}
+ルートの優先度: {}
+
+Router: {}
+ルーター: {}
+
+Start NetworkManager? It may activate network connections automatically.
+NetworkManager を起動しますか？ネットワークに自動接続する場合があります。
+
+Start NetworkManager…
+NetworkManager を起動…
+
+Starting NetworkManager
+NetworkManager を起動中
+
+Stop NetworkManager? This can interrupt transfers and disconnect remote sessions.
+NetworkManager を停止しますか？転送が中断し、リモートセッションが切断される場合があります。
+
+Stopping NetworkManager
+NetworkManager を停止中
+
+The ARP settings are in effect. Doctor couldn’t verify the connection.
+ARP 設定は有効です。Doctor は接続を確認できませんでした。
+
+The ARP settings are in effect. The connection has recovered.
+ARP 設定は有効です。接続が復旧しました。
+
+The ARP settings are in effect. The connection hasn’t recovered yet.
+ARP 設定は有効です。接続はまだ復旧していません。
+
+The adapters or their settings changed. Check the network again.
+アダプターまたは設定が変わりました。ネットワークをもう一度確認してください。
+
+The connection has recovered.
+接続が復旧しました。
+
+The connection isn’t ready yet. Click Check Again to see if it has recovered.
+接続の準備ができていません。「再確認」をクリックして復旧したかどうかを確認してください。
+
+The network administrator has already set these options. Review them before making changes.
+ネットワーク管理者が設定済みです。内容を確認してから変更してください。
+
+The network changed. Click Check Again before trying this repair.
+ネットワークが変わりました。修復の前に「再確認」をクリックしてください。
+
+The network repair was canceled.
+ネットワークの修復をキャンセルしました。
+
+This computer uses NetworkManager, but the service isn’t running.
+このコンピューターは NetworkManager を使用しますが、サービスが停止しています。
+
+This network problem is no longer listed.
+このネットワークの問題は一覧から消えました。
+
+Two adapters are answering for one address
+2つのアダプターが同じアドレスに応答しています
+
+Uncertain
+不確か
+
+Undo restores only ARP settings that still match Doctor’s changes.
+「元に戻す」は、Doctor が変更してから変わっていない ARP 設定だけを復元します。
+
+Undo restores {}.
+「元に戻す」で {} を復元します。
+
+Undo removes {}.
+「元に戻す」で {} を削除します。
+
+Undo installs {}.
+「元に戻す」で {} をインストールします。
+
+Undo creates the folder {}.
+「元に戻す」でフォルダー {} を作成します。
+
+Undo removes {} if the folder is empty.
+「元に戻す」を選ぶと、フォルダー {} が空の場合に限り削除されます。
+
+Undo sets {} to {}.
+「元に戻す」で {} を {} に設定します。
+
+Undo starts {}.
+「元に戻す」で {} を起動します。
+
+Undo stops {}.
+「元に戻す」で {} を停止します。
+
+Undo enables {}.
+「元に戻す」で {} を有効にします。
+
+Undo disables {}.
+「元に戻す」で {} を無効にします。
+
+Undo restarts {}.
+「元に戻す」で {} を再起動します。
+
+Undo reloads the systemd settings for {}.
+「元に戻す」で {} の systemd 設定を再読み込みします。
+
+Undo makes {} the default boot target.
+「元に戻す」で {} を既定の起動ターゲットに設定します。
+
+Undo reloads the NetworkManager settings.
+「元に戻す」で NetworkManager の設定を再読み込みします。
+
+Undo reloads the session bus settings.
+「元に戻す」でセッションバスの設定を再読み込みします。
+
+Undo restores {} for this session.
+「元に戻す」でこのセッションの {} を復元します。
+
+Undo disables copy-on-write for {}.
+「元に戻す」で {} のコピーオンライトを無効にします。
+
+Undo restores copy-on-write for {}.
+「元に戻す」で {} のコピーオンライトを再び有効にします。
+
+Undo adds {} to the kernel command line.
+「元に戻す」でカーネルのコマンドラインに {} を追加します。
+
+Undo removes {} from the kernel command line.
+「元に戻す」でカーネルのコマンドラインから {} を削除します。
+
+Undo sets the login shell for {} to {}.
+「元に戻す」で {} のログインシェルを {} に設定します。
+
+Undo rebuilds the startup images.
+「元に戻す」で起動イメージを再作成します。
+
+Undo moves running programs off CPUs {}.
+「元に戻す」で実行中のプログラムを CPU {} から別の CPU に移します。
+
+Undo lets programs use CPUs {} again.
+「元に戻す」でプログラムが CPU {} を再び使えるようになります。
+
+Undo sets the system crypto policy to {}.
+「元に戻す」でシステムの暗号ポリシーを {} に設定します。
+
+Undo restores the OpenSSH server settings.
+「元に戻す」で OpenSSH サーバーの設定を復元します。
+
+Undo restores the OpenSSH client settings.
+「元に戻す」で OpenSSH クライアントの設定を復元します。
+
+Undo lets the window server for account {} set priorities at the next sign-in.
+「元に戻す」を選ぶと、次回のサインインからアカウント {} のウィンドウサーバーが優先度を設定できるようになります。
+
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+「元に戻す」を選ぶと、次回のサインインからアカウント {} のウィンドウサーバーは優先度を設定できなくなります。
+
+Doctor couldn’t save the previous contents of {}.
+Doctor は {} の変更前の内容を保存できませんでした。
+
+Doctor couldn’t save all the previous contents of {}.
+Doctor は {} の変更前の内容を一部しか保存できませんでした。
+
+Doctor couldn’t read the previous value of {}.
+Doctor は {} の変更前の値を読み取れませんでした。
+
+Doctor couldn’t tell whether {} used copy-on-write.
+Doctor は {} でコピーオンライトが使われていたかどうかを確認できませんでした。
+
+The previous boot target is unknown.
+変更前の起動ターゲットは不明です。
+
+A session variable stays set until you sign out.
+セッション変数はサインアウトするまで設定されたままです。
+
+The previous login shell for {} is unknown.
+{} の変更前のログインシェルは不明です。
+
+Undo can’t roll back package updates.
+「元に戻す」ではパッケージを更新前の状態に戻せません。
+
+PackageKit and the dnf service stay installed.
+PackageKit と dnf サービスはインストールされたままです。
+
+PackageKit stays installed.
+PackageKit はインストールされたままです。
+
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+「元に戻す」を選んでもリポジトリ {} は残ります。リリースパッケージは「OSアップデート」で削除できます。
+
+The Thunderbolt device stays authorized. Use {} to revoke access.
+Thunderbolt デバイスは承認されたままです。アクセスを取り消すには {} を使ってください。
+
+The SELinux labels stay in place.
+SELinux のラベルはそのまま残ります。
+
+The new system accounts remain on the computer.
+新しいシステムアカウントはこのコンピューターに残ります。
+
+Undo can’t restore the saved build {}.
+「元に戻す」では保存済みのビルド {} を復元できません。
+
+Swap returns at startup if it’s listed in {}.
+{} にスワップの設定があれば、次回の起動時にスワップが再び有効になります。
+
+Doctor couldn’t read the previous system crypto policy.
+Doctor は変更前のシステムの暗号ポリシーを読み取れませんでした。
+
+Undo stops NetworkManager only if this is still the service Doctor started.
+「元に戻す」は、Doctor が起動した NetworkManager が引き続き動作している場合に限り、そのサービスを停止します。
+
+Updating the two adapters’ ARP settings
+両方のアダプターの ARP 設定を更新中
+
+Wi-Fi is interfering with Ethernet
+Wi-Fi が Ethernet に干渉しています
+
+{} answered an address check for {}. This can prevent {} from reaching its router.
+{} が {} 宛てのアドレス確認に応答しました。そのため、{} がルーターに接続できない場合があります。
+
+{} didn’t receive an address from the DHCP server.
+{} は DHCP サーバーからアドレスを取得できませんでした。
+
+{} has lost its default route several times.
+{} はデフォルトルートを何度も失っています。
+
+{} has no default route. Check the router address and routes for this connection.
+{} にデフォルトルートがありません。この接続のルーターのアドレスとルートを確認してください。
+
+{} has no usable IP address. Check its connection settings.
+{} に使用できる IP アドレスがありません。接続設定を確認してください。
+
+{} interface: {}
+{} インターフェース: {}
+
+{} lost its default route several times. The route is back now.
+{} はデフォルトルートを何度も失いました。現在は復旧しています。
+
+{} received a DHCP lease but has no default route to the router.
+{} は DHCP リースを取得しましたが、ルーターへのデフォルトルートがありません。
+
+Olo prefers services in the order shown. The checkmark shows which service is in use.
+Olo は表示順にサービスを優先します。使用中のサービスにはチェックマークが付きます。
+
+Open Doctor…
+Doctor を開く…
+
+Olo Doctor couldn’t open.
+Olo Doctor を開けませんでした。
+
+Available as a fallback
+予備の接続として利用可能
+
+{} answered requests for the IP address of {}.
+{} が {} の IP アドレスへの要求に応答しました。
+
+Another device is using the IP address of {}.
+別の機器が {} の IP アドレスを使用しています。
+
+NetworkManager reported an address conflict on {}.
+NetworkManager が {} でアドレスの競合を報告しました。
+
+{} didn’t get an IP address.
+{} は IP アドレスを取得できませんでした。
+
+{} got an address from DHCP but has no default route.
+{} は DHCP でアドレスを取得しましたが、デフォルトルートがありません。
+
+{} has no default route.
+{} にデフォルトルートがありません。
+
+Check the DNS settings for {}.
+{} の DNS 設定を確認してください。
+
+{} has repeatedly lost its default route.
+{} はデフォルトルートを繰り返し失っています。
+
+{} has limited internet access.
+{} のインターネット接続は制限されています。
+
+Current MAC address:
+現在の MAC アドレス:
+
+Permanent MAC address:
+固有の MAC アドレス:
+
+Address assignment:
+アドレスの割り当て:
+
+Lease expires:
+リース期限:
+
+Internet access:
+インターネット接続:
+
+Default route:
+デフォルトルート:
+
+Route priority:
+ルートの優先度:
+
+IPv4
+IPv4
+
+IPv6
+IPv6
+
+Another adapter on this computer answered for this IP address.
+このコンピューターの別のアダプターがこの IP アドレスに応答しました。
+
+Another device is using this IP address.
+別の機器がこの IP アドレスを使用しています。
+
+The adapter received an IP address but no default route.
+アダプターは IP アドレスを取得しましたが、デフォルトルートがありません。
+
+Doctor can reconnect this adapter to request a new address.
+Doctor はこのアダプターを再接続して新しいアドレスを要求できます。
+
+Doctor can help you start NetworkManager.
+Doctor で NetworkManager を起動できます。
+
+Invalid network finding.
+ネットワークの検出結果が無効です。
+
+The connection or its diagnosis changed. Check Network again.
+接続または診断結果が変わりました。「ネットワーク」をもう一度確認してください。
+
+The network changed. Check it again before continuing.
+ネットワークが変わりました。もう一度確認してから続けてください。
+
+NetworkManager did not confirm the change.
+NetworkManager から変更の確認がありませんでした。
+
+NetworkManager did not renew this connection.
+NetworkManager はこの接続を更新しませんでした。
+
+NetworkManager did not confirm the connection in time. Check Network again.
+NetworkManager から時間内に接続の確認がありませんでした。「ネットワーク」をもう一度確認してください。
+
+Doctor stopped waiting. NetworkManager may still finish connecting.
+Doctor は待機を終了しました。この後、NetworkManager が接続を完了する場合があります。
+
+NetworkManager started but did not respond. Doctor stopped it again.
+NetworkManager が起動後に応答しなかったため、Doctor がサービスを再び停止しました。
+
+NetworkManager did not respond. Check the service before continuing.
+NetworkManager が応答しませんでした。サービスを確認してから続けてください。
+
+Started NetworkManager
+NetworkManager を起動しました
+
+Updated the adapters’ ARP settings
+アダプターの ARP 設定を更新しました
+
+The Ethernet adapter or its connection changed.
+Ethernet アダプターまたはその接続が変わりました。
+
+Adapters at the time of repair: {} and {}
+修復時のアダプター: {} と {}
+
+Updated ARP settings for {} and {}
+{} と {} の ARP 設定を更新しました
+
+The DHCP lease lists a router. The route may be disappearing while the connection stays active.
+DHCP リースにはルーターが指定されています。接続が有効なままルートが失われている可能性があります。
+
+Olo is using {}. {} has no default route.
+Olo は {} を使用しています。{} にデフォルトルートがありません。
+
 Network name
 ネットワーク名
 
@@ -13028,7 +14093,7 @@ Scroll Right
 右にスクロール
 
 {n} child tabs
-other: 子タブ {n} 個
+other: 子タブ {n}個
 
 New Tab
 新しいタブ
@@ -13116,6 +14181,9 @@ Olo は {} のフォルダー（{}）を使うよう Worktrunk を設定でき�
 
 Use Terminal's Place
 ターミナルの場所を使う
+
+New Worktree
+新しいワークツリー
 
 New Worktree…
 新しいワークツリー…
@@ -13451,7 +14519,7 @@ No agents
 エージェントなし
 
 No agents in this project.
-このプロジェクトにエージェントはいません。
+エージェントがいません。
 
 The host didn’t confirm the message to {} ({}): it may not have been sent, and what you wrote is back in its draft.
 {} へのメッセージについてホストの確認が得られませんでした（{}）。送信されていない可能性があります。書いた内容は下書きに戻してあります。
@@ -15035,7 +16103,7 @@ Once set up, each of these can stand for your password wherever it’s asked: in
 設定すると、いずれもパスワードを求められる場所でパスワードの代わりに使えます。Passwords、Terminalのsudo、管理者の承認に使え、顔や指ではロック画面とログイン画面でも使えます。最初に使った方法が有効になります。
 
 One Rex server run as the rex account, for the people in its group. Setting it up needs root.
-rex グループのメンバーが、rex アカウントで動く 1 台の Rex サーバーを共有します。設定には root 権限が必要です。
+rex グループのメンバーが、rex アカウントで動く 1台の Rex サーバーを共有します。設定には root 権限が必要です。
 
 One a day for:
 1日1件の保存期間:
@@ -15447,6 +16515,12 @@ Other Programs
 
 Other Updates
 その他の更新
+
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+同じセッションの他のコマンドも、パスワードを読み取り、SSH鍵を使ってサインインできます。
+
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
+この端末の他のコマンドも、パスワードを読み取り、SSH鍵を使ってサインインできます。
 
 Other releases:
 その他のリリース：
@@ -15938,10 +17012,10 @@ Passwords’ password is used now: try again.
 Passwordsのパスワードで、もう一度お試しください。
 
 Past Month
-過去 1 か月
+過去 1か月
 
 Past Week
-過去 1 週間
+過去 1週間
 
 Paste
 貼り付け
@@ -16048,6 +17122,18 @@ Phone Settings…
 Phone number:
 電話番号:
 
+Reply to this group on your phone.
+このグループにはスマートフォンで返信してください。
+
+Unknown sender
+不明な送信者
+
+Group: {}
+グループ：{}
+
+Group conversation
+グループチャット
+
 Pi
 Pi
 
@@ -16095,6 +17181,9 @@ Pinch to zoom
 
 Pink
 ピンク
+
+Pinned
+固定済み
 
 Pins
 ピン
@@ -16529,7 +17618,7 @@ Provider
 プロバイダ
 
 Provider busy · retry {}s
-プロバイダーが混雑中 · {} 秒後に再試行
+プロバイダーが混雑中 · {}秒後に再試行
 
 Provider:
 提供元:
@@ -16583,7 +17672,7 @@ Putting {} in the agent’s folder…
 {} をエージェントのフォルダーに置いています…
 
 Putting {} of {} in the agent’s folder: {}…
-{1} 件中 {0} 件目をエージェントのフォルダーに置いています：{2}…
+{1}件中 {0}件目をエージェントのフォルダーに置いています：{2}…
 
 Python
 Python
@@ -16635,6 +17724,9 @@ Quota Left
 
 Quota unavailable
 残りの利用枠を取得できません
+
+Quotas
+利用枠
 
 Quotas:
 利用枠:
@@ -16704,6 +17796,24 @@ Reaches:
 
 React
 リアクション
+
+Love reaction
+大好き
+
+Like reaction
+いいね
+
+Dislike reaction
+よくないね
+
+Laugh reaction
+笑い
+
+Emphasize reaction
+強調
+
+Question reaction
+質問
 
 Read
 既読
@@ -17171,7 +18281,7 @@ Remove brush
 brush を削除
 
 Remove files unused for {} days from ~/tmp
-{} 日間使われていないファイルを ~/tmp から削除
+{}日間使われていないファイルを ~/tmp から削除
 
 Remove from Group
 グループから外す
@@ -17213,7 +18323,7 @@ Remove this reminder?
 このリマインダーを削除しますか？
 
 Remove {n} files from the host?
-other: ホストから {n} 個のファイルを削除しますか？
+other: ホストから {n}個のファイルを削除しますか？
 
 Remove {}
 「{}」を取り除く
@@ -17332,6 +18442,9 @@ Rename Tab
 Rename Tab…
 タブ名を変更…
 
+Rename Worktree
+ワークツリー名を変更
+
 Rename Worktree…
 ワークツリー名を変更…
 
@@ -17383,6 +18496,12 @@ Replaced by a newer one
 Replace…
 置換…
 
+{} wrote:
+{}さんのメール：
+
+On {}, {} wrote:
+{0}、{1}さんのメール：
+
 Reply
 返信
 
@@ -17418,6 +18537,12 @@ Requests per Minute
 
 Rescan
 再スキャン
+
+Rescan Wi-Fi networks
+再検索
+
+Scanning for Wi-Fi networks…
+検索中…
 
 Reset
 リセット
@@ -17887,6 +19012,9 @@ Rotate Left
 Rotate Right
 右に回転
 
+Rotating…
+回転中…
+
 Rotate the tiles
 タイルを回転
 
@@ -17978,7 +19106,7 @@ Runs command directly.
 コマンドを直接実行します。
 
 Runs every {} s
-{} 秒ごとに実行
+{}秒ごとに実行
 
 Runs on
 実行先
@@ -18167,16 +19295,16 @@ Save photos and videos as the preview shows them
 プレビューのとおりに写真とビデオを保存
 
 Save the {n} files of this list not saved yet.
-other: このリストでまだ保存していない {n} 個のファイルを保存します。
+other: このリストでまだ保存していない {n}個のファイルを保存します。
 
 Save the {n} files of this pin not saved yet.
-other: このピンでまだ保存していない {n} 個のファイルを保存します。
+other: このピンでまだ保存していない {n}個のファイルを保存します。
 
 Save to Downloads ▸ Olo Agent Armada, checked against what the agent sent.
 ダウンロード ▸ Olo Agent Armada に保存し、エージェントが送ったものと照合します。
 
 Save {n} Files
-other: {n} 個のファイルを保存
+other: {n}個のファイルを保存
 
 Saved as {}
 {} として保存済み
@@ -18242,7 +19370,7 @@ Saving the video…
 ビデオを保存中…
 
 Saving {} of {}: {}…
-{1} 件中 {0} 件目を保存中：{2}…
+{1}件中 {0}件目を保存中：{2}…
 
 Saving {}…
 {} を保存中…
@@ -18315,6 +19443,9 @@ Screen is blank.
 
 Screen name is too long (at most {} bytes).
 画面名が長すぎます（最大 {} バイト）。
+
+Screen status is unavailable. Select the screen again to retry.
+画面の状態を取得できません。画面を再選択して再試行してください。
 
 Screens
 画面
@@ -18411,6 +19542,9 @@ No rows match.
 
 Only the first {} of {} are shown and searched.
 全{1}のうち、先頭の{0}行のみが表示と検索の対象です。
+
+Global search
+グローバル検索
 
 Searching…
 検索中…
@@ -18516,6 +19650,9 @@ Select an item above to preview its file, pin, question, job or words here.
 
 Select an item to read it whole.
 項目を選ぶと全文を読めます。
+
+Select an update to read about it: its versions, what changed, what it needs.
+更新を選ぶと、バージョン、変更内容、必要なパッケージを確認できます。
 
 Select an update to read about it: its versions, why it came out, what changed.
 更新を選ぶと、バージョン、リリース理由、変更内容を確認できます。
@@ -18842,10 +19979,10 @@ Set-up turned lingering on for the agents’ account, which is kept; turning it 
 設定で、残しておくエージェント用アカウントの lingering をオンにしました。オフに戻すと元の状態になります。ただし、Olo Rex または Token Manager がそのアカウントで動いている場合は除きます。
 
 Sets the open-files limit to {} for olo-agent-armada’s programs (olo-armadad and everything it starts: agents, jobs, terminals) and raises the kernel’s file-watch limits to their maximum. Set Up writes files of its own so the limits last across restarts. Nothing is restarted. The kernel and the running olo-armadad get the new limits now, and so does everything olo-armadad starts from now on. Programs already running keep their limits until they next start. Sign-ins as olo-agent-armada get them from the next sign-in, and its containers after the host next restarts.
-olo-agent-armada のプログラム（olo-armadad と、それが起動するすべて：エージェント、ジョブ、ターミナル）のオープンファイル数の上限を {} 個にし、カーネルのファイル監視の上限を最大まで引き上げます。上限が再起動後も保たれるよう、設定は専用のファイルを書きます。何も再起動しません。カーネルと実行中の olo-armadad には新しい上限がすぐに適用され、olo-armadad がこれから起動するすべてにも適用されます。すでに実行中のプログラムは、次に起動するまで従来の上限のままです。olo-agent-armada としてのサインインには次回のサインインから、アカウントのコンテナーにはホストの次回の再起動後に適用されます。
+olo-agent-armada のプログラム（olo-armadad と、それが起動するすべて：エージェント、ジョブ、ターミナル）のオープンファイル数の上限を {}個にし、カーネルのファイル監視の上限を最大まで引き上げます。上限が再起動後も保たれるよう、設定は専用のファイルを書きます。何も再起動しません。カーネルと実行中の olo-armadad には新しい上限がすぐに適用され、olo-armadad がこれから起動するすべてにも適用されます。すでに実行中のプログラムは、次に起動するまで従来の上限のままです。olo-agent-armada としてのサインインには次回のサインインから、アカウントのコンテナーにはホストの次回の再起動後に適用されます。
 
 Sets the open-files limit to {} for the programs of your account {} (olo-armadad and everything it starts: agents, jobs, terminals) and raises the kernel’s file-watch limits to their maximum. Set Up writes files of its own so the limits last across restarts. Nothing is restarted. The kernel and the running olo-armadad get the new limits now, and so does everything olo-armadad starts from now on. Programs already running keep their limits until they next start. Your sign-ins get them from the next sign-in, and your containers after the host next restarts.
-アカウント {1} のプログラム（olo-armadad と、それが起動するすべて：エージェント、ジョブ、ターミナル）のオープンファイル数の上限を {0} 個にし、カーネルのファイル監視の上限を最大まで引き上げます。上限が再起動後も保たれるよう、設定は専用のファイルを書きます。何も再起動しません。カーネルと実行中の olo-armadad には新しい上限がすぐに適用され、olo-armadad がこれから起動するすべてにも適用されます。すでに実行中のプログラムは、次に起動するまで従来の上限のままです。ご自身のサインインには次回のサインインから、コンテナーにはホストの次回の再起動後に適用されます。
+アカウント {1} のプログラム（olo-armadad と、それが起動するすべて：エージェント、ジョブ、ターミナル）のオープンファイル数の上限を {0}個にし、カーネルのファイル監視の上限を最大まで引き上げます。上限が再起動後も保たれるよう、設定は専用のファイルを書きます。何も再起動しません。カーネルと実行中の olo-armadad には新しい上限がすぐに適用され、olo-armadad がこれから起動するすべてにも適用されます。すでに実行中のプログラムは、次に起動するまで従来の上限のままです。ご自身のサインインには次回のサインインから、コンテナーにはホストの次回の再起動後に適用されます。
 
 Setting
 設定
@@ -18991,6 +20128,84 @@ Show
 Show Agent
 エージェントを表示
 
+Show Transcript
+会話記録を表示
+
+Show Terminal
+ターミナルを表示
+
+Show Screen
+画面を表示
+
+Open in Agent Screens
+エージェント画面で開く
+
+Show Controlling Agent
+操作中のエージェントを表示
+
+All states
+すべての状態
+
+All types
+すべての種類
+
+Standalone
+単独
+
+Cancel Invitation
+招待を取り消す
+
+Filter agents & screens…
+エージェントと画面を絞り込む…
+
+Group by Session
+セッション別
+
+Group by Priority
+優先度別
+
+Show in Sidebar
+サイドバーに表示
+
+{} of {} shown
+全{1}件中{0}件を表示
+
+No agents or screens match “{}”.
+「{}」に一致するエージェントや画面はありません。
+
+No matching agents or screens.
+一致するエージェントや画面はありません。
+
+No screens running
+実行中の画面はありません
+
+Screens appear here when an agent opens one.
+エージェントが画面を開くと、ここに表示されます。
+
+Loading transcript…
+会話記録を読み込み中…
+
+Transcript unavailable
+会話記録を表示できません
+
+Waiting for the agent’s first turn…
+エージェントの最初の応答を待っています…
+
+Showing the latest 1 MB of a long transcript.
+長い会話記録のうち、末尾の 1 MB を表示しています。
+
+Thinking
+思考中
+
+Jump to Live
+最新へ
+
+Jump to End
+末尾へ
+
+Paused · {n} new
+other: 一時停止中 · 新着{n}件
+
 Show Agent Tree
 エージェントツリーを表示
 
@@ -19050,6 +20265,18 @@ Show Folder
 
 Show Hidden Files
 隠しファイルを表示する
+
+Show Navigator
+ナビゲーションバーを表示
+
+Show Host in Olo Rex Client
+Olo Rex Client でホストを表示
+
+Open Rex
+Rex を開く
+
+A path: /…, ~/…, rex://host/… or a name here
+パス（/…、~/…、rex://host/…）またはこの場所の名前
 
 Show Idle Panes in Activity
 待機中のペインをアクティビティに表示
@@ -19370,7 +20597,7 @@ Since this host was updated {}, every agent of this project can use what is here
 このホストが {} にアップデートされてから、このプロジェクトのどのエージェントもここにあるものを使えます。
 
 Since this host was updated {}, every agent of this project can use what is here: 1 item only its lead could use before, an SSH key every agent can now sign in with.
-このホストが {} にアップデートされてから、このプロジェクトのどのエージェントもここにあるものを使えます。以前はリードだけが使えた 1 項目で、どのエージェントもサインインに使えるようになった SSH 鍵です。
+このホストが {} にアップデートされてから、このプロジェクトのどのエージェントもここにあるものを使えます。以前はリードだけが使えた 1項目で、どのエージェントもサインインに使えるようになった SSH 鍵です。
 
 Since this host was updated {}, every agent of this project can use what is here: {} only its lead could use before, {} every agent can now sign in with.
 このホストが {} にアップデートされてから、このプロジェクトのどのエージェントもここにあるものを使えます。以前はリードだけが使えた {}、そのうちどのエージェントもサインインに使えるようになった {}。
@@ -19993,6 +21220,48 @@ Stop Screen…
 Stop Sharing
 共有を停止
 
+Stop Subagents…
+サブエージェントを停止…
+
+Stop {}…
+{}を停止…
+
+Stop {}?
+{}を停止しますか？
+
+{n} subagents
+other: {n} サブエージェント
+
+{n} more commands are waiting.
+other: ほかに{n}件のコマンドが待機中です。
+
+{n} commands
+other: {n} コマンド
+
+{}, and {}
+{}、{}
+
+This interrupts {}. Its tab will close.
+{}を中断し、対応するタブを閉じます。
+
+This interrupts {}.
+{}を中断します。
+
+Their tabs will close.
+対応するタブを閉じます。
+
+Stop Command
+コマンドを停止
+
+Stop Commands
+コマンドを停止
+
+Stop Subagents
+サブエージェントを停止
+
+Stop Subagents and Commands
+サブエージェントとコマンドを停止
+
 Stop Subagent
 サブエージェントを停止
 
@@ -20042,13 +21311,13 @@ Stop the upload: what came of it is taken away on the host.
 アップロードを停止します。届いた分はホストから取り除かれます。
 
 Stop {n} Screens
-other: 画面 {n} 個を停止
+other: 画面 {n}個を停止
 
 Stop {} before updating Agent Screens.
 エージェント画面を更新する前に {} を停止してください。
 
 Stop {} of {} Screens
-画面 {} 個を停止（全 {} 個中）
+画面 {}個を停止（全 {}個中）
 
 {} wasn’t started. Choose its conversation first.
 {} を起動しませんでした。先に会話を選んでください。
@@ -20072,7 +21341,7 @@ The agent’s programs close and unsaved work is lost. Start Screen opens the sc
 エージェントのプログラムが閉じ、未保存の作業は失われます。「画面を開始」で履歴とともに画面を開き直せます。
 
 Stop {n} screens?
-other: {n} 個の画面を停止しますか？
+other: {n}個の画面を停止しますか？
 
 The agent list is out of date.
 エージェント一覧は最新ではありません。
@@ -20090,7 +21359,7 @@ The agents’ programs close and unsaved work is lost. Start Screen opens each s
 {} と {} は履歴を読み取れないため、引き続き実行されます。
 
 {} and {} more will keep running because their histories can’t be read.
-{} と他の {} 個の画面は履歴を読み取れないため、引き続き実行されます。
+{} と他の {}個の画面は履歴を読み取れないため、引き続き実行されます。
 
 {} will keep running because its session start time is unknown.
 {} はセッションの開始時刻が不明なため、引き続き実行されます。
@@ -20126,7 +21395,7 @@ Stopped with it: Rex, agents, services, timers and crontab (SSH stays up).
 Rex、エージェント、サービス、タイマー、crontab も停止します。SSH は接続を維持します。
 
 Stopped {n} screens.
-other: 画面 {n} 個を停止しました。
+other: 画面 {n}個を停止しました。
 
 Stopped · {}
 停止 · {}
@@ -20704,6 +21973,9 @@ That host’s Rex server can’t be looked after from here: it isn’t reached o
 That is the official Olo repository.
 これはOloの公式リポジトリです。
 
+Use the full phone number, including the country code.
+国番号を含む電話番号を入力してください。
+
 That isn't a telephone number or an address.
 電話番号またはアドレスを入力してください。
 
@@ -20998,6 +22270,9 @@ The connection to the host ended first.
 The connection to this host ended.
 このホストへの接続が終了しました。
 
+The connection to the Rex server closed.
+Rex サーバーとの接続が終了しました。
+
 The copy is no longer available. Copy the picture again.
 コピーした内容はもう使えません。画像をもう一度コピーしてください。
 
@@ -21242,7 +22517,7 @@ The first look is two minutes after it starts.
 最初の確認は起動の2分後に行います。
 
 The first {} folders of more. Type a path to go further in.
-多数あるフォルダの最初の {} 個です。パスを入力して先へ進んでください。
+多数あるフォルダの最初の {}個です。パスを入力して先へ進んでください。
 
 The folder can’t be written to.
 フォルダーに書き込めません。
@@ -21341,7 +22616,7 @@ The host release changed. Check Agent Screens again.
 ホストのリリースが変わりました。エージェント画面をもう一度確認してください。
 
 The host said nothing for {} seconds.
-ホストから {} 秒間応答がありません。
+ホストから {}秒間応答がありません。
 
 The host sent an unexpected upload answer. Start the upload again.
 ホストから予期しない応答がありました。アップロードをやり直してください。
@@ -21395,7 +22670,7 @@ The key stopped waiting with no touch, and is blinking again: touch {} now.
 タッチの待ち時間が過ぎ、ランプが再び点滅しています。今すぐ{}に触れてください。
 
 The key this app signs in to the host with isn’t one OpenSSH public key (ed25519, RSA, ECDSA or a security key’s) on one line, so Set Up writes nothing of it. Choose such a key for this host, then try again.
-このアプリがホストへのサインインに使うキーは、1 行に 1 つの OpenSSH 公開鍵（ed25519、RSA、ECDSA、またはセキュリティキーのもの）ではないため、設定はその何も書き込みません。このホストにそのようなキーを選んでから、もう一度お試しください。
+このアプリがホストへのサインインに使うキーは、1行に 1つの OpenSSH 公開鍵（ed25519、RSA、ECDSA、またはセキュリティキーのもの）ではないため、設定はその何も書き込みません。このホストにそのようなキーを選んでから、もう一度お試しください。
 
 The key to DiskBackup’s backups: without it they can’t be read. DiskBackup keeps a copy in this computer’s keyring; on another computer, it reads it from here.
 DiskBackupのバックアップを読み取るための鍵です。このコンピューターのキーリングにはコピーがあります。別のコンピューターではここから鍵を取得します。
@@ -21508,6 +22783,78 @@ The most powerful (the processor)
 The most powerful ({})
 最も高性能（{}）
 
+Olo’s helper has no build for a host
+一方のホストに対応する Olo ヘルパーがありません
+
+Olo’s helper couldn’t be put on a host
+一方のホストに Olo ヘルパーをインストールできませんでした
+
+The new host couldn’t be looked at
+新しいホストを確認できませんでした
+
+The old host couldn’t be looked at
+元のホストを確認できませんでした
+
+The old host couldn’t be measured
+元のホストで必要な容量を計算できませんでした
+
+The old host isn’t connected
+元のホストに接続していません
+
+Its sessions couldn’t be read
+元のホストのセッションを読み取れませんでした
+
+rsync isn’t ready on the old host
+元のホストで rsync の準備ができていません
+
+rsync isn’t ready on the new host
+新しいホストで rsync の準備ができていません
+
+The move’s key couldn’t be made
+移動用の鍵を作成できませんでした
+
+The move’s key couldn’t be let in
+移動用の鍵を許可できませんでした
+
+The new host’s key isn’t known
+新しいホストの鍵が不明です
+
+The old host can’t reach the new one
+元のホストから新しいホストに接続できません
+
+The new host’s own files couldn’t be kept aside
+新しいホストのファイルを退避できませんでした
+
+The copy didn’t start
+コピーを開始できませんでした
+
+The copy didn’t finish
+コピーが完了しませんでした
+
+Something on the old host wouldn’t stop
+元のホストで停止できないものがありました
+
+The old host couldn’t be stopped
+元のホストを停止できませんでした
+
+The last copy didn’t start
+最後のコピーを開始できませんでした
+
+The last copy didn’t finish
+最後のコピーが完了しませんでした
+
+The new host isn’t connected
+新しいホストに接続していません
+
+A session couldn’t be made again
+セッションを再作成できませんでした
+
+Rex closed in the middle of the move
+移動中に Rex が終了しました
+
+Rex closed before the move was done
+移動が完了する前に Rex が終了しました
+
 The move didn’t finish, and {} is stopped
 移動は完了せず、{}は停止しています
 
@@ -21560,7 +22907,7 @@ The oldest was changed today.
 最も古いものは今日変更されました。
 
 The oldest was last changed {n} days ago.
-other: 最も古いものは {n} 日前に最後に変更されました。
+other: 最も古いものは {n}日前に最後に変更されました。
 
 The one installed on this computer
 このコンピューターにインストール済みのもの
@@ -22081,6 +23428,12 @@ This account’s realtime priority limit is {}. With rtkit, a program ends when 
 This action exceeded the host’s size limit and can’t be shown here.
 この操作はホストのサイズ上限を超えたため、ここでは表示できません。
 
+This approval also covers other commands in the same session.
+この許可は同じセッションの他のコマンドにも適用されます。
+
+This approval also covers other commands in this terminal.
+この許可はこの端末の他のコマンドにも適用されます。
+
 This backup was made by a newer Olo.
 このバックアップは新しいバージョンのOloで作成されています。
 
@@ -22294,8 +23647,20 @@ This host’s daemon is older than archiving jobs: update Olo there.
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
 このホストのデーモンはジョブ表示より古いバージョンです。ここでジョブの出力を見るには、ホストのOloをアップデートしてください。
 
-This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.
-このホストのデーモンはこのアプリより古いため、フォルダを一覧できません。ホスト… ▸ ホストを設定 でアップデートするか、フォルダのパスを入力してください。
+This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.
+このホストの Armada はバージョンが古いため、フォルダーの一覧を表示できません。{} を選んで Armada を更新するか、フォルダーのパスを入力してください。
+
+Use a separate admin account on this host’s SSH address.
+このホストの SSH アドレスで別の管理者アカウントを使ってください。
+
+Choose the SSH agent or Olo Passwords.
+SSH エージェントまたは Olo Passwords を選んでください。
+
+cannot connect to {}: invalid socket path
+{} に接続できません：ソケットのパスが無効です
+
+the daemon closed its socket
+デーモンがソケットを閉じました。
 
 This host’s daemon names who holds it, not what each runs or since when: update Olo there for more.
 このホストのデーモンは保持者を示しますが、それぞれが実行している内容や開始時刻は示しません。詳しく見るにはホストのOloをアップデートしてください。
@@ -22303,17 +23668,17 @@ This host’s daemon names who holds it, not what each runs or since when: updat
 This host’s kernel refused the new file-watch limits, as it does inside a container.
 コンテナー内と同じく、このホストのカーネルは新しいファイル監視の上限を拒否しました。
 
-This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.
-このホストの olo-armadad は古く、{} を削除すると何がなくなるかを示せません。ここでエージェントを削除するには更新してください（Hosts…、Update…）。
+This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.
+このホストの Armada はバージョンが古いため、{} を取り除くと何が削除されるかを表示できません。{} を選んで Armada を更新してください。
 
-This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
-このホストの olo-armadad は古く、ファイルを受け付けません。ファイルを貼り付けるには更新してください（Hosts…、Update…）。
+Choose {} to update Armada before pasting files on this host.
+このホストにファイルを貼り付ける前に、{} を選んで Armada を更新してください。
 
 This is the recommended profile for this touchpad.
 このタッチパッドに推奨されるプロファイルです。
 
 This is your own account: systemd writes one link in it, {}/.config/systemd/user/sockets.target.wants/podman.socket.
-これはあなた自身のアカウントです。systemd はその中にリンクを 1 つ書き込みます：{}/.config/systemd/user/sockets.target.wants/podman.socket
+これはあなた自身のアカウントです。systemd はその中にリンクを 1つ書き込みます：{}/.config/systemd/user/sockets.target.wants/podman.socket
 
 This isn’t an Olo backup.
 Oloのバックアップではありません。
@@ -22343,7 +23708,7 @@ The keyboard’s backlight can’t be changed while a remote device is connected
 リモートのデバイスが接続している間は、キーボードのバックライトを変更できません。
 
 This message had {n} files attached; only its words are filled in.
-other: このメッセージには {n} 個のファイルが添付されていました。本文のみ入力されます。
+other: このメッセージには {n}個のファイルが添付されていました。本文のみ入力されます。
 
 This page is from a sign-in that is no longer waited for. Close it, and begin again in Token Manager.
 このページは、すでに待機されていないサインインのものです。閉じて、Token Managerでやり直してください。
@@ -22409,7 +23774,7 @@ This upload exceeds 16 TiB. Upload the files in smaller groups.
 アップロードが 16 TiB を超えています。ファイルを小分けにしてアップロードしてください。
 
 This upload has more than 100,000 items. Upload the folder in smaller groups.
-項目が 100,000 件を超えています。フォルダを小分けにしてアップロードしてください。
+項目が 100,000件を超えています。フォルダを小分けにしてアップロードしてください。
 
 This upload has more than 32 MiB of path names. Upload the folder in smaller groups.
 パス名の合計が 32 MiB を超えています。フォルダを小分けにしてアップロードしてください。
@@ -22423,8 +23788,8 @@ This will {} and {}.
 This will {}.
 実行内容：{}。
 
-They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
-メモリが不足すると動作が遅くなります。すでに動作中のプログラムは、次に起動するまで今のメモリを保持します。
+Background programs slow down when memory runs short. When a program changes groups, new allocations count toward its new group. Existing memory counts toward the original group until freed.
+メモリが不足すると、バックグラウンドのプログラムの動作が遅くなります。プログラムが別のグループに移ると、その後に割り当てられたメモリは新しいグループの使用量に含まれます。それまでに割り当てられた分は、解放されるまで元のグループの使用量に含まれます。
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 Passwordsがロックされるまで、または最後の使用から10分後まで、それらの端末はあなたの鍵を使えます。鍵自体はこのコンピュータに残ります。
@@ -22649,7 +24014,7 @@ Token Manager could not hand over while requests were in flight and was left run
 進行中のリクエストがあったため Token Manager を引き継げず、そのまま稼働を続けました。完了後にアップデートを押してください。
 
 Token Manager couldn’t save {} ({}). It will try again in 30 seconds.
-Token Manager は {} を保存できませんでした（{}）。30 秒後にもう一度試します。
+Token Manager は {} を保存できませんでした（{}）。30秒後にもう一度試します。
 
 Token Manager couldn’t be opened: {}
 Token Manager を開けませんでした: {}
@@ -23144,7 +24509,7 @@ Trained on {} of your touches, it did worse than Olo’s untrained model on the 
 {}回のタッチで学習しましたが、テスト用の{}回ではOlo標準のモデルより精度が低かったため、変更を保存しませんでした。普段どおりに手を置いて、もう一度学習してください。
 
 Transient {} capacity (retrying in {}s) — {}
-{} の容量が一時的に不足しています（{} 秒後に再試行）— {}
+{} の容量が一時的に不足しています（{}秒後に再試行）— {}
 
 Transient {} capacity (retrying) — {}
 {} の容量が一時的に不足しています（再試行中）— {}
@@ -23163,6 +24528,24 @@ Tree
 
 Tried with this kernel
 このカーネルでの検証
+
+{} kept
+{}を保持
+
+1× (Normal)
+1×（標準）
+
+Trim Start
+トリム開始位置
+
+Trim End
+トリム終了位置
+
+Timeline
+タイムライン
+
+Mark: {}
+マーク：{}
 
 Trim
 トリム
@@ -23315,7 +24698,7 @@ Twelve exercises, then a try
 12種類の練習後にテストします
 
 Two fields in this item have the same ID.
-この項目に同じ ID のフィールドが 2 つあります。
+この項目に同じ ID のフィールドが 2つあります。
 
 Two fingers
 2本指
@@ -23324,7 +24707,7 @@ Two fingers:
 2本指:
 
 Two sections in this item have the same ID.
-この項目に同じ ID のセクションが 2 つあります。
+この項目に同じ ID のセクションが 2つあります。
 
 Two upgrades are ready: a new build of Olo ({}{}), and {} from GitHub, made {} ({} to download). Which do you want? Your windows stay open either way.
 更新が2つあります。Oloの新しいビルド（{}{}）と、GitHubの{}（作成：{}、ダウンロード：{}）です。どちらをインストールしますか？ どちらでもウィンドウは開いたままです。
@@ -23785,6 +25168,12 @@ Update Olo on “{}” to stop a screen from here.
 Update Olo on “{}” to take control.
 操作を引き継ぐには、「{}」の Olo をアップデートしてください。
 
+Update Only {}…
+{}だけ更新…
+
+Update Only {n} Packages…
+other: {n}個のパッケージだけ更新…
+
 Update Only This…
 この項目だけ更新…
 
@@ -23996,7 +25385,7 @@ Uploading is backing up; downloading is restoring, and tidying. A limit holds at
 バックアップではアップロード、復元と整理ではダウンロードを使います。速度制限は実行中のバックアップにもすぐに適用されます。
 
 Uploading {} of {}: {}…
-{1} 件中 {0} 件目をアップロード中：{2}…
+{1}件中 {0}件目をアップロード中：{2}…
 
 Uploading {} over SSH…
 SSH 経由で {} をアップロード中…
@@ -24060,6 +25449,9 @@ Use Mine
 
 Use Music Quality
 音楽用の音質を使う
+
+Couldn’t switch to music quality.
+音楽用の音質に切り替えられませんでした。
 
 Use Olo’s typing helper on hosts
 ホストでOlo入力ヘルパーを使用
@@ -24224,7 +25616,7 @@ Validate
 検証
 
 Validate {}
-{} 件を検証
+{}件を検証
 
 Restore to:
 復元先：
@@ -24263,7 +25655,7 @@ Connect a Google account in Preferences ▸ Integrations ▸ Google first, allow
 先に環境設定 ▸ 連携 ▸ Google で Google アカウントを接続し、Google Drive へのアクセスを許可してください。アカウントがここに自動で表示されます。
 
 One connected Google account wasn’t allowed Google Drive: sign in again in Integrations and allow it.
-接続中の Google アカウントのうち 1 件で Google Drive へのアクセスが許可されていません。「連携」でログインし直し、アクセスを許可してください。
+接続中の Google アカウントのうち 1件で Google Drive へのアクセスが許可されていません。「連携」でログインし直し、アクセスを許可してください。
 
 Your connected Google accounts weren’t allowed Google Drive: sign in again in Integrations and allow it.
 接続中の Google アカウントで Google Drive へのアクセスが許可されていません。「連携」でログインし直し、アクセスを許可してください。
@@ -24275,7 +25667,7 @@ Copies {}’s files, compressed and encrypted, straight to your cloud storage an
 DiskBackup は {} のファイルを圧縮、暗号化してクラウドストレージに直接コピーします。どのファイルでも復元できるように古いバージョンも残します。
 
 Your home folder on {} is backed up every hour, leaving out what can be downloaded or built again. Once set up, you can change any of it.
-{} のホームフォルダを 1 時間ごとにバックアップします。再ダウンロードや再ビルドが可能なファイルは除外します。設定は後から変更できます。
+{} のホームフォルダを 1時間ごとにバックアップします。再ダウンロードや再ビルドが可能なファイルは除外します。設定は後から変更できます。
 
 Your backups are encrypted before they leave {}, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
 バックアップは {} から送信される前に暗号化されます。鍵はまだ Passwords に保存されていません。どのコンピューターでも復元できるよう保存してください。
@@ -24899,7 +26291,7 @@ When no large piece is free, Intel’s driver takes smaller ones and windows kee
 大きな空き領域がないときは、Intelドライバーが小さな領域を使うので、ウィンドウの描画は止まりません（Oloのolo_gpu_pagesモジュール）。
 
 When on, programs on this host, its agents included, can sign in with your keys through the terminals you type in, while you’re connected. Passwords on this computer asks you first; once you allow it, they can use your keys until Passwords locks, or for 10 minutes after their last use. Off for a new host.
-オンにすると、接続中は、このホスト上のプログラム（エージェントを含む）が、あなたが入力しているターミナルを通じてあなたの鍵でサインインできます。このコンピューターの Passwords が最初に確認します。許可すると、Passwords がロックされるまで、または最後に使ってから 10 分間、鍵を使えます。新しいホストではオフです。
+オンにすると、接続中は、このホスト上のプログラム（エージェントを含む）が、あなたが入力しているターミナルを通じてあなたの鍵でサインインできます。このコンピューターの Passwords が最初に確認します。許可すると、Passwords がロックされるまで、または最後に使ってから 10分間、鍵を使えます。新しいホストではオフです。
 
 When pressed:
 押したとき:
@@ -24978,6 +26370,9 @@ Why misses missed
 
 Wi-Fi
 Wi-Fi
+
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
+Wi-Fiネットワークの一覧を更新できませんでした。しばらくしてからもう一度お試しください。
 
 Wi-Fi couldn’t be turned on or off.
 Wi-Fiをオンまたはオフにできませんでした。
@@ -25127,7 +26522,7 @@ With this on, a program woken while the processors are busy runs at once instead
 オンにすると、すべてのCPUが使用中でも、起床したプログラムがカーネルの次のティックまで最大1ミリ秒待たずにすぐに実行されます（full preemption）。
 
 With {n} files attached
-other: {n} 件のファイルを添付
+other: {n}件のファイルを添付
 
 Withdrawn by {}
 {}が取り消しました
@@ -25139,7 +26534,7 @@ Without sudo, Set Up can’t raise this host’s limits on open files and file w
 sudo がないため、設定はこのホストのオープンファイル数とファイル監視の上限を引き上げられません。ここのエージェントは、このホストが与える上限で起動します。
 
 Without sudo, Set Up can’t raise this host’s limits on open files and file watches. Agents here start with {} open files, and can watch as many files as this host allows.
-sudo がないため、設定はこのホストのオープンファイル数とファイル監視の上限を引き上げられません。ここのエージェントはオープンファイル {} 個で起動し、このホストが許す数だけファイルを監視できます。
+sudo がないため、設定はこのホストのオープンファイル数とファイル監視の上限を引き上げられません。ここのエージェントはオープンファイル {}個で起動し、このホストが許す数だけファイルを監視できます。
 
 Word Document…
 Word書類…
@@ -25241,7 +26636,7 @@ Up to {} can be waiting.
 最大 {} のデータが待機する場合があります。
 
 Olo installs a rule that limits the write buffer to {} per removable disk when you connect it.
-Olo はリムーバブルディスクの接続時に書き込みバッファを 1 台あたり {} に制限するルールをインストールします。
+Olo はリムーバブルディスクの接続時に書き込みバッファを 1台あたり {} に制限するルールをインストールします。
 
 Olo also applies the limit to removable disks already connected.
 Olo は接続済みのリムーバブルディスクにも上限を適用します。
@@ -25425,6 +26820,9 @@ Your agents and repositories:
 
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 バックアップは送信前に、このコンピューターだけが持つ鍵で暗号化します。ほかのコンピューターでも読めるよう、鍵をPasswordsにも保存してください。
+
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+バックアップはこのコンピューターから送信される前に暗号化されます。鍵はまだ Passwords に保存されていません。どのコンピューターでも復元できるよう保存してください。
 
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 バックアップは送信前に暗号化します。鍵はPasswordsに「DiskBackup Key」として保存されており、どのコンピューターでも復元できます。
@@ -25621,6 +27019,9 @@ Zoom to 50%
 Zoom vertically
 縦方向にズーム
 
+Zoomed
+ズーム中
+
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 
@@ -25649,7 +27050,7 @@ a kernel thread
 カーネルスレッド
 
 a minute ago
-1 分前
+1分前
 
 a program on a host isn’t run from here
 ホストのプログラムはここからは実行しません
@@ -25694,7 +27095,7 @@ all day
 終日
 
 an hour ago
-1 時間前
+1時間前
 
 an update came with this Olo
 この Olo にアップデートが付いてきました
@@ -26144,16 +27545,16 @@ invalid SSH private key from op://: {}
 op:// のSSH秘密鍵が無効です：{}
 
 is cut off at line {} column {}
-{} 行目 {} 列目で途切れています
+{}行目 {}列目で途切れています
 
 isn’t JSON at line {} column {}
-{} 行目 {} 列目が JSON ではありません
+{}行目 {}列目が JSON ではありません
 
 isn’t a record Token Manager keeps, at line {} column {}
-{} 行目 {} 列目が Token Manager の記録の形式ではありません
+{}行目 {}列目が Token Manager の記録の形式ではありません
 
 isn’t text at line {} column {}
-{} 行目 {} 列目がテキストではありません
+{}行目 {}列目がテキストではありません
 
 it can’t be read as a PNG or a JPEG
 PNG としても JPEG としても読み取れません
@@ -26426,16 +27827,16 @@ misses, the last 24 hours
 過去24時間のキャッシュミス
 
 more than {} files in ~/.ssh Set Up didn’t look in
-設定が確認しなかった ~/.ssh 内の {} 個を超えるファイル
+設定が確認しなかった ~/.ssh 内の {}個を超えるファイル
 
 more than {} other private keys in ~/.ssh
-~/.ssh 内の {} 個を超えるほかの秘密鍵
+~/.ssh 内の {}個を超えるほかの秘密鍵
 
 more than {} packages
-{} 個を超えるパッケージ
+{}個を超えるパッケージ
 
 more than {} private keys in ~/.ssh
-~/.ssh 内の {} 個を超える秘密鍵
+~/.ssh 内の {}個を超える秘密鍵
 
 ms
 ms
@@ -26690,7 +28091,7 @@ on {} at {}
 {}の{}
 
 once
-1 回
+1回
 
 one a day for ever
 毎日1件を無期限に保存
@@ -26748,6 +28149,15 @@ opが「{}」を削除しました。
 
 op moved “{}” to the Archive.
 opが「{}」をアーカイブに移動しました。
+
+With no account chosen, Passwords keeps its items only on this computer.
+アカウントを選択しない場合、Passwords はこのコンピューターにのみ項目を保存します。
+
+op’s Restore of “{}”
+op による「{}」の復元
+
+op restored “{}” from the Archive.
+op が「{}」をアーカイブから復元しました。
 
 op moved “{}” to {}.
 opが「{}」を{}に移動しました。
@@ -26840,7 +28250,7 @@ reinstall {n} packages
 other: {n}個のパッケージを再インストール
 
 remote command timed out after {}s
-リモートコマンドが {} 秒でタイムアウトしました
+リモートコマンドが {}秒でタイムアウトしました
 
 remove {n} packages
 other: {n}個のパッケージを削除
@@ -26873,7 +28283,7 @@ scx_lavd, made for a computer someone is sitting at: what it judges is being wai
 scx_lavdは対話的な利用に向けたスケジューラーです。応答を待たれていると判断した処理を先に動かし、その合間にビルドなどを実行します。プログラムの優先度はあまり重視しません。高負荷時の測定では、ウィンドウサーバーのCPU待ち時間がカーネル標準の3倍になりました。LAVDが停止した場合はカーネル標準に自動で戻ります。
 
 server rejected all {} key(s) offered by SSH agent
-SSHエージェントが提示した鍵（{} 個）をサーバーがすべて拒否しました
+SSHエージェントが提示した鍵（{}個）をサーバーがすべて拒否しました
 
 server rejected key {}
 サーバーが鍵 {} を拒否しました
@@ -26999,7 +28409,7 @@ the built-in display
 内蔵ディスプレイ
 
 the command didn’t end in {} s
-コマンドが {} 秒以内に終わりませんでした
+コマンドが {}秒以内に終わりませんでした
 
 the command on the host was cut off before it finished
 ホスト上のコマンドが完了する前に途切れました
@@ -27050,7 +28460,7 @@ the host said nothing for {} seconds
 ホストが{}秒間何も応答しませんでした
 
 the host sent nothing for {} seconds
-ホストから {} 秒間何も届きませんでした
+ホストから {}秒間何も届きませんでした
 
 the host stopped sending it ({} of {})
 ホストが送信を止めました（{1} 中 {0}）
@@ -27077,7 +28487,7 @@ the host’s key couldn’t be read: {}
 ホストの鍵を読めませんでした: {}
 
 the host’s {} didn’t answer in {} s
-ホストの {} が {} 秒以内に応答しませんでした
+ホストの {} が {}秒以内に応答しませんでした
 
 the key in the keyring is damaged
 キーリングの鍵が破損しています
@@ -27096,6 +28506,12 @@ the last 24 hours
 
 the last backup didn’t finish ({})
 前回のバックアップが完了しませんでした（{}）
+
+Over {}
+{}
+
+{} · over {}
+{} · {}
 
 the last {n} hours
 other: 過去{n}時間
@@ -27176,10 +28592,10 @@ the ~/.ssh of its own an older build gave it (ssh)
 以前のバージョンが作ったこのエージェント専用の ~/.ssh（ssh）
 
 the ~/.ssh of its own an older build gave it, with 1 private key (ssh)
-以前のバージョンが作ったこのエージェント専用の ~/.ssh（秘密鍵 1 個を含む）（ssh）
+以前のバージョンが作ったこのエージェント専用の ~/.ssh（秘密鍵 1個を含む）（ssh）
 
 the ~/.ssh of its own an older build gave it, with {} private keys (ssh)
-以前のバージョンが作ったこのエージェント専用の ~/.ssh（秘密鍵 {} 個を含む）（ssh）
+以前のバージョンが作ったこのエージェント専用の ~/.ssh（秘密鍵 {}個を含む）（ssh）
 
 the {} didn’t get going: {}
 {}が起動しませんでした：{}
@@ -27473,7 +28889,7 @@ other: バックグラウンドプロセス{n}件の優先度を下げました
 other: {n}件の予定が見つかりました
 
 {n} Items Are Incomplete
-other: {n} 項目が不完全です
+other: {n}項目が不完全です
 
 {n} Items Selected
 other: {n}件を選択中
@@ -27488,10 +28904,10 @@ other: ほか{n}件をカレンダーで表示…
 other: SSH鍵 {n}個
 
 {n} SSH keys use weak legacy algorithms
-other: 古くて弱いアルゴリズムの SSH 鍵が {n} 個あります
+other: 古くて弱いアルゴリズムの SSH 鍵が {n}個あります
 
 {n} Screens Selected
-other: {n} 個の画面を選択中
+other: {n}個の画面を選択中
 
 {n} Token Manager accounts can’t serve
 other: Token Managerの{n}個のアカウントが使えません
@@ -27509,7 +28925,7 @@ other: {n}個のアカウントを追加しました。
 other: {n}個のアカウントを更新しました。
 
 {n} actions
-other: {n} 件の操作
+other: {n}件の操作
 
 {n} agent screens are running. Click to watch them.
 other: エージェント画面が{n}個動作中です。クリックすると様子を見られます。
@@ -27533,7 +28949,7 @@ other: エージェント{n}件のソケットがログインのランタイム�
 other: アーカイブ済みの{n}件はコピー対象外です
 
 {n} are new.
-other: {n} 件が新着です。
+other: {n}件が新着です。
 
 {n} backups
 other: {n}件のバックアップ
@@ -27542,28 +28958,28 @@ other: {n}件のバックアップ
 other: {n}件のバックアップを選択しました。
 
 {n} banked resets
-other: 予備のリセット {n} 回
+other: 予備のリセット {n}回
 
 {n} blocked
-other: ブロック中 {n} 件
+other: ブロック中 {n}件
 
 {n} blocks
-other: {n} 個のブロック
+other: {n}個のブロック
 
 {n} can’t sign in
 other: サインインできない {n}件
 
 {n} changes
-other: {n} 件の変更
+other: {n}件の変更
 
 {n} cloned
 other: {n}件クローン済み
 
 {n} coming up
-other: 今後の予定 {n} 件
+other: 今後の予定 {n}件
 
 {n} conflict copies
-other: 競合コピー {n} 件
+other: 競合コピー {n}件
 
 {n} conversations
 other: {n}件の会話
@@ -27572,7 +28988,7 @@ other: {n}件の会話
 other: {n}件失敗
 
 {n} critical problems
-other: 重大な問題 {n} 件
+other: 重大な問題 {n}件
 
 {n} days
 other: {n}日
@@ -27581,22 +28997,22 @@ other: {n}日
 other: {n}日前
 
 {n} decisions for you
-other: あなたの判断待ち {n} 件
+other: あなたの判断待ち {n}件
 
 {n} due today
-other: 今日が期限 {n} 件
+other: 今日が期限 {n}件
 
 {n} earlier steps completed — click Try Again to re-inspect the host and remove what remains.
-other: 前の手順が {n} 件完了しました — 「再試行」をクリックすると、ホストを調べ直して残っているものを削除します。
+other: 前の手順が {n}件完了しました — 「再試行」をクリックすると、ホストを調べ直して残っているものを削除します。
 
 {n} earlier steps completed — click Try Again to re-inspect the host and resume from what remains.
-other: 前の手順が {n} 件完了しました — 「再試行」をクリックすると、ホストを調べ直して残りから再開します。
+other: 前の手順が {n}件完了しました — 「再試行」をクリックすると、ホストを調べ直して残りから再開します。
 
 {n} events
 other: {n}件の予定
 
 {n} failed
-other: {n} 件失敗
+other: {n}件失敗
 
 {n} files
 other: {n}個のファイル
@@ -27605,13 +29021,13 @@ other: {n}個のファイル
 other: {n}個のファイルを読み取れませんでした。
 
 {n} files in ~/.ssh Set Up didn’t look in
-other: 設定が確認しなかった ~/.ssh 内のファイル {n} 個
+other: 設定が確認しなかった ~/.ssh 内のファイル {n}個
 
 {n} files removed from the host.
-other: ホストから {n} 個のファイルを削除しました。
+other: ホストから {n}個のファイルを削除しました。
 
 {n} files removed from {}’s folder.
-other: {} のフォルダーから {n} 個のファイルを削除しました。
+other: {} のフォルダーから {n}個のファイルを削除しました。
 
 {n} files to copy
 other: コピー対象 {n}ファイル
@@ -27644,7 +29060,7 @@ other: {n}時間
 other: {n}時間前
 
 {n} in other projects
-other: ほかのプロジェクトに {n} 個
+other: ほかのプロジェクトに {n}個
 
 {n} board items
 other: {n}件
@@ -27653,10 +29069,10 @@ other: {n}件
 other: {n}件
 
 {n} items archived: they are under Archived.
-other: {n} 件をアーカイブしました。「アーカイブ済み」にあります。
+other: {n}件をアーカイブしました。「アーカイブ済み」にあります。
 
 {n} items back in Activity.
-other: {n} 件をアクティビティに戻しました。
+other: {n}件をアクティビティに戻しました。
 
 {n} items found
 other: {n}件見つかりました
@@ -27665,7 +29081,7 @@ other: {n}件見つかりました
 other: これまでに{n}件見つかりました
 
 {n} items in Activity you haven’t seen
-other: アクティビティに未確認の項目が {n} 件あります
+other: アクティビティに未確認の項目が {n}件あります
 
 {n} items taken out.
 other: {n}件取り除きました。
@@ -27686,10 +29102,10 @@ other: 保持{n}件
 other: {n}個のロック
 
 {n} messages are held behind an unknown screen.
-other: 不明な画面の後ろで {n} 件のメッセージが保留されています。
+other: 不明な画面の後ろで {n}件のメッセージが保留されています。
 
 {n} messages were held behind an unknown screen.
-other: 不明な画面の後ろで {n} 件のメッセージが保留されていました。
+other: 不明な画面の後ろで {n}件のメッセージが保留されていました。
 
 {n} minutes
 other: {n}分
@@ -27698,10 +29114,10 @@ other: {n}分
 other: {n}分前
 
 {n} more
-other: ほか {n} 個
+other: ほか {n}個
 
 {n} more lines aren’t shown: it isn’t offered to copy.
-other: あと {n} 行は表示されていません。コピーはできません。
+other: あと {n}行は表示されていません。コピーはできません。
 
 {n} more waiting
 other: ほか{n}件待機中
@@ -27710,10 +29126,10 @@ other: ほか{n}件待機中
 other: {n} 確認待ち
 
 {n} new items in Activity
-other: アクティビティに新しい項目が {n} 件
+other: アクティビティに新しい項目が {n}件
 
 {n} new items on Agent Pins
-other: エージェントのピンに新しい項目が {n} 件あります
+other: エージェントのピンに新しい項目が {n}件あります
 
 {n} notifications
 other: 通知{n}件
@@ -27746,25 +29162,25 @@ other: {n}件の通知を消去しました
 other: Fedora {}の更新が{n}件あります。先に「更新」でインストールしてください。
 
 {n} of them SSH keys
-other: うち {n} 件は SSH 鍵
+other: うち {n}件は SSH 鍵
 
 {n} of them are being controlled: each can be stopped once it is handed back.
-other: そのうち {n} 個は誰かが操作中です。返されると停止できます。
+other: そのうち {n}個は誰かが操作中です。返されると停止できます。
 
 {n} other private keys in ~/.ssh
-other: ~/.ssh 内のほかの秘密鍵 {n} 個
+other: ~/.ssh 内のほかの秘密鍵 {n}個
 
 {n} other projects need you
-other: 他の {n} 件のプロジェクトが対応を待っています
+other: 他の {n}件のプロジェクトが対応を待っています
 
 {n} other screens
-other: ほかの画面 {n} 個
+other: ほかの画面 {n}個
 
 {n} overdue
-other: 期限超過 {n} 件
+other: 期限超過 {n}件
 
 {n} packages
-other: パッケージ {n} 個
+other: パッケージ {n}個
 
 {n} packs as sent, by their checksums
 other: {n}個のパックが送信時のチェックサムと一致
@@ -27776,25 +29192,28 @@ other: {n}個のペイン
 other: 固定{n}件
 
 {n} pins
-other: {n} 件のピン
+other: {n}件のピン
 
 {n} pins ask you to look at them
-other: {n} 件のピンが確認を求めています
+other: {n}件のピンが確認を求めています
 
 {n} pins wait for you
-other: {n} 件のピンがあなたを待っています
+other: {n}件のピンがあなたを待っています
 
 {n} pins wait for your answer
-other: {n} 件のピンが回答を待っています
+other: {n}件のピンが回答を待っています
+
+{n} ports
+other: {n}個のポート
 
 {n} ports forwarded here.
 other: {n}個のポートをここに転送中。
 
 {n} private keys in ~/.ssh
-other: ~/.ssh 内の秘密鍵 {n} 個
+other: ~/.ssh 内の秘密鍵 {n}個
 
 {n} problems
-other: 問題 {n} 件
+other: 問題 {n}件
 
 {n} problems reading 1Password…
 other: 1Passwordの読み込み時に{n}件の問題…
@@ -27812,10 +29231,10 @@ other: 持ち込まれたプログラム{n}個
 other: {n}個のプログラムがサインインできません
 
 {n} recommendations
-other: 推奨事項 {n} 件
+other: 推奨事項 {n}件
 
 {n} requests
-other: リクエスト {n} 件
+other: リクエスト {n}件
 
 {n} running
 other: {n} 実行中
@@ -27830,13 +29249,13 @@ other: {n}画面を共有中です。クリックで共有を停止。
 other: {n} 画面
 
 {n} screens are in other projects.
-other: ほかのプロジェクトに {n} 個の画面があります。
+other: ほかのプロジェクトに {n}個の画面があります。
 
 {n} screens in other projects
-other: 別のプロジェクトの画面 {n} 個
+other: 別のプロジェクトの画面 {n}個
 
 {n} screens reloaded.
-other: {n} 個の画面を再読み込みしました。
+other: {n}個の画面を再読み込みしました。
 
 {n} screens shown on TVs. Click to pause or stop them.
 other: テレビに{n}画面を表示中です。クリックで一時停止または停止。
@@ -27866,7 +29285,7 @@ other: 操作を許可した共有を含め{n}件の共有中です。クリッ�
 other: {n}枠
 
 {n} stopped screens are hidden. Choose Show Stopped to list them.
-other: 停止中の画面 {n} 件が非表示です。「停止中を表示」を選ぶと表示されます。
+other: 停止中の画面 {n}件が非表示です。「停止中を表示」を選ぶと表示されます。
 
 {n} stopped, hidden
 other: {n} 停止中・非表示
@@ -27875,7 +29294,7 @@ other: {n} 停止中・非表示
 other: {n} 停止中・非表示。
 
 {n} suggestions
-other: 提案 {n} 件
+other: 提案 {n}件
 
 {n} sync changes to review
 other: 確認が必要な同期の変更{n}件
@@ -27890,10 +29309,19 @@ other: {n}回
 other: 今後{n}件
 
 {n} to do
-other: 未完了 {n} 件
+other: 未完了 {n}件
 
 {n} to-dos
-other: タスク {n} 件
+other: タスク {n}件
+
+unknown sender
+不明な送信者
+
+mentioned
+メンションあり
+
+muted
+通知をミュート中
 
 {n} unread
 other: 未読{n}件
@@ -27923,7 +29351,7 @@ other: {n} 作業中
 {}（AV1とVP9）
 
 {} (and {} more)
-{} (ほか {} 件)
+{} (ほか {}件)
 
 {} (as it comes)
 {}（標準）
@@ -28097,22 +29525,22 @@ other: {n} 作業中
 {}ほか{}件
 
 {} and {} more couldn’t be put back in the Trash. Look in “{}”.
-ゴミ箱に戻せませんでした: {}、ほかに {} 件。「{}」を確認してください。
+ゴミ箱に戻せませんでした: {}、ほかに {}件。「{}」を確認してください。
 
 {} and {} of time
 {}{}
 
 {} and {} more stayed in the Trash.
-ゴミ箱に残りました: {}、ほかに {} 件
+ゴミ箱に残りました: {}、ほかに {}件
 
 {} and {} others
 {}ほか{}人
 
 {} answered with another key than the one this computer knows for it (now {}; the one known is on line {} of {}). Someone may be between you and the host, or the host was reinstalled. Nothing was sent to it. If it was reinstalled, forget the old key with: ssh-keygen -R {}
-{} は、このコンピュータが知っている鍵とは別の鍵で応答しました（現在 {}、既知の鍵は {} 行目、{} 内）。あなたとホストの間に誰かがいるか、ホストが再インストールされた可能性があります。何も送っていません。再インストールされた場合は、次のコマンドで古い鍵を消してください: ssh-keygen -R {}
+{} は、このコンピュータが知っている鍵とは別の鍵で応答しました（現在 {}、既知の鍵は {}行目、{} 内）。あなたとホストの間に誰かがいるか、ホストが再インストールされた可能性があります。何も送っていません。再インストールされた場合は、次のコマンドで古い鍵を消してください: ssh-keygen -R {}
 
 {} answered with a key that is revoked on this computer ({}; revoked on line {} of {}). Nothing was sent to it. The key is refused while that line is there.
-{} が、このコンピューターで失効している鍵で応答しました（{}、失効の記録は {} 行目、ファイルは {}）。ホストには何も送信していません。この行が残っている間は鍵が拒否されます。
+{} が、このコンピューターで失効している鍵で応答しました（{}、失効の記録は {}行目、ファイルは {}）。ホストには何も送信していません。この行が残っている間は鍵が拒否されます。
 
 {} answered {} (not a speed test server?)
 {}の応答：{}（速度測定サーバーか確認してください）
@@ -28223,10 +29651,10 @@ other: 直近1分に開始したジェスチャー{n}回（スワイプ、ピン
 {} がピン「{}」を変更しました
 
 {} changed the pin “{}” {} times
-{} がピン「{}」を {} 回変更しました
+{} がピン「{}」を {}回変更しました
 
 {} checked · {} passed
-確認 {} 件 · 合格 {} 件
+確認 {}件 · 合格 {}件
 
 {} chose the conversation {} resumes
 {} が {} の再開する会話を選びました
@@ -28283,7 +29711,7 @@ other: 直近1分に開始したジェスチャー{n}回（スワイプ、ピン
 {}はサインインを受け取れませんでした（{}）。そちらでは何も変更されていません。もう一度サインインしてください。
 
 {} critical
-重大 {} 件
+重大 {}件
 
 {} d
 {}日
@@ -28358,7 +29786,7 @@ other: 直近1分に開始したジェスチャー{n}回（スワイプ、ピン
 {} に失敗しました: {}。再試行するにはアップデートを押してください。
 
 {} files at once is more than Olo Agent Armada pastes ({} at most).
-一度に {} 個のファイルは、Olo Agent Armada が貼り付けられる数（最大 {} 個）を超えています。
+一度に {}個のファイルは、Olo Agent Armada が貼り付けられる数（最大 {}個）を超えています。
 
 {} for each
 それぞれ{}
@@ -28451,7 +29879,7 @@ Armadaが読み込んだ後に{}が変更されました。読み込むにはArm
 {}時間前
 
 {} ignored
-無視 {} 件
+無視 {}件
 
 {} in
 入力 {}
@@ -28552,11 +29980,17 @@ Passwordsの{}で、Passwordsがロックされるまで元に戻せます。
 {} is busy: it gets this once it’s free.
 {} は取り込み中です。空き次第受け取ります。
 
-{} is connected but plays no sound: {}.
-{}は接続されていますが、音が出ません：{}。
+{} is connected, but sound is turned off.
+{}は接続されていますが、音声出力がオフです。
+
+{} is connected, but Bluetooth audio is unavailable.
+{}は接続されていますが、Bluetooth オーディオを利用できません。
+
+{} is connected, but audio playback didn’t start.
+{}は接続されていますが、音声の再生が始まりませんでした。
 
 {} is cut off (line {}, column {}).
-{} は途中で切れています（{} 行目、{} 列目）。
+{} は途中で切れています（{}行目、{}列目）。
 
 {} is cut off from the daemon
 {} はサービスとの接続を失いました
@@ -28733,10 +30167,10 @@ sudo がコマンドを拒否しました
 {}が見つかりません（ディスクが外れていませんか？）
 
 {} isn’t JSON (line {}, column {}).
-{} は JSON ではありません（{} 行目、{} 列目）。
+{} は JSON ではありません（{}行目、{}列目）。
 
 {} isn’t TOML (line {}, column {}).
-{} は TOML ではありません（{} 行目、{} 列目）。
+{} は TOML ではありません（{}行目、{}列目）。
 
 {} isn’t an agent of this project: this goes to its lead, {}.
 {}はこのプロジェクトのエージェントではありません。これはリードエージェントの{}に届きます。
@@ -28769,7 +30203,7 @@ sudo がコマンドを拒否しました
 {}はサインインしておらず、{}が使っています：一覧の下の「サインイン…」を選んでください。
 
 {} isn’t text (line {}, column {}).
-{} はテキストではありません（{} 行目、{} 列目）。
+{} はテキストではありません（{}行目、{}列目）。
 
 {} items in it, {} unpacked
 全{}項目、展開後{}
@@ -28874,7 +30308,7 @@ sudo がコマンドを拒否しました
 現在：{}、推奨：{}
 
 {} of 1 agent running
-エージェント 1 個中 {} 個が実行中
+エージェント 1個中 {}個が実行中
 
 {} of Olo’s {} words are in {} so far; the rest stay in English.
 Oloの全{1}項目のうち{0}項目を{2}で利用できます。残りは英語で表示されます。
@@ -28910,7 +30344,7 @@ Oloの全{1}項目のうち{0}項目を{2}で利用できます。残りは英�
 {1}件中{0}件の予定が見つかりました
 
 {} of {} agents running
-エージェント {1} 個中 {0} 個が実行中
+エージェント {1}個中 {0}個が実行中
 
 {} of {} cloned
 {1}件中{0}件クローン済み
@@ -28952,7 +30386,7 @@ Oloの全{1}項目のうち{0}項目を{2}で利用できます。残りは英�
 {1}件中{0}件準備完了
 
 {} of {} running
-{1} 個中 {0} 個が実行中
+{1}個中 {0}個が実行中
 
 {} of {} selected
 選択 {} / {}
@@ -28985,7 +30419,7 @@ Oloの全{1}項目のうち{0}項目を{2}で利用できます。残りは英�
 {}件開いています
 
 {} open files
-オープンファイル {} 個
+オープンファイル {}個
 
 {} out
 出力 {}
@@ -29069,7 +30503,7 @@ other: 直近1分に{n}回押下
 {}の応答：
 
 {} screens are running on this host: {}. Each one reloads when Agent Screens is updated. Its windows come back, but work in progress on a screen can be lost, and an agent using one is interrupted.
-このホストでは {} 個の画面が稼働中です: {}。エージェント画面を更新すると、それぞれ再読み込みされます。ウィンドウは戻りますが、作業中の内容が失われることがあり、画面を使用中のエージェントの作業は中断されます。
+このホストでは {}個の画面が稼働中です: {}。エージェント画面を更新すると、それぞれ再読み込みされます。ウィンドウは戻りますが、作業中の内容が失われることがあり、画面を使用中のエージェントの作業は中断されます。
 
 {} selected
 {} を選択中
@@ -29090,7 +30524,7 @@ other: 直近1分に{n}回押下
 {}個のセッション（{}）が{}に戻りました。
 
 {} set scrollback on this host to {n} lines.
-other: {} がこのホストのスクロール履歴を {n} 行に設定しました。
+other: {} がこのホストのスクロール履歴を {n}行に設定しました。
 
 {} shared with this screen
 この画面と{}件共有中
@@ -29225,7 +30659,7 @@ other: 直近1分の報告{n}件
 {}件の更新を選択
 
 {} upload names are already taken.
-アップロードする名前のうち {} 件はすでに使われています。
+アップロードする名前のうち {}件はすでに使われています。
 
 {} used its own sign-in. It was paused in Token Manager.
 {} は自身のサインイン情報を使いました。Token Manager での利用が一時停止中でした。
@@ -29798,10 +31232,10 @@ olo-agent-armada の ~/.ssh/authorized_keys が {} MiB を超えているか、�
 ~/tmp は別のアカウントのものです
 
 ~/tmp holds over {n} files now, a person’s perhaps.
-other: ~/tmp には現在 {n} 個を超えるファイルがあります。人のものかもしれません。
+other: ~/tmp には現在 {n}個を超えるファイルがあります。人のものかもしれません。
 
 ~/tmp holds {n} files now, a person’s perhaps.
-other: ~/tmp には現在 {n} 個のファイルがあります。人のものかもしれません。
+other: ~/tmp には現在 {n}個のファイルがあります。人のものかもしれません。
 
 ~/tmp is a link, which isn’t followed
 ~/tmp はリンクなので、たどりません
@@ -29855,7 +31289,7 @@ other: ~/tmp には現在 {n} 個のファイルがあります。人のもの�
 「{}」
 
 “{}” already has a lead, {}: a project has one. For another lead, make another project.
-「{}」にはすでにリード {} がいます。リードは 1 プロジェクトに 1 つです。別のリードには別のプロジェクトを作成してください。
+「{}」にはすでにリード {} がいます。リードは 1 プロジェクトに 1つです。別のリードには別のプロジェクトを作成してください。
 
 “{}” and {n} more are still running in them, and stop.
 other: 「{}」とほか{n}個のプログラムがまだ実行中です。閉じると終了します。
@@ -30158,10 +31592,10 @@ other: このウィンドウで「{}」とほか{n}個のプログラムが実�
 「{}」のフォルダーは {} になりました。すでに実行中のエージェントは今の場所のままです。
 
 … ({} earlier lines omitted)
-…（前の {} 行は省略）
+…（前の {}行は省略）
 
 … and {n} more lines
-other: … ほか {n} 行
+other: … ほか {n}行
 
 ↑↓ choose an app.
 ↑↓でアプリを選択します。
@@ -30191,7 +31625,7 @@ Focus the field on the screen, then check it here.
 画面でフィールドにフォーカスを移してから、ここで確認してください。
 
 Sent {} characters to the checked window.
-確認したウィンドウに {} 文字を送信しました。
+確認したウィンドウに {}文字を送信しました。
 
 The screen stopped answering. The last character may have reached the window.
 画面から応答がなくなりました。最後の文字はウィンドウに届いた可能性があります。
@@ -30499,8 +31933,194 @@ Demo (made up)
 A made-up place
 架空の場所
 
+A made-up forecast, for trying Weather out without a key.
+APIキーなしでWeatherを試せる架空の予報です。
+
+The phone service usually starts when you sign in. Open Olo Doctor to check what happened.
+電話サービスは通常、サインイン時に起動します。Olo Doctor を開いて状況を確認してください。
+
+No phone connected
+電話が接続されていません
+
+Connect an iPhone or Android phone to read and reply to messages. Olo can also offer texted codes when you sign in.
+iPhone または Android スマートフォンを接続すると、メッセージを読んだり返信したりできます。サインイン時には、SMS で届いたコードを Olo が候補に表示できます。
+
+Connect a Phone…
+電話を接続…
+
+No such contact
+連絡先が見つかりません
+
+No conversation chosen
+会話が選択されていません
+
+Show List
+一覧を表示
+
+No archived conversations.
+アーカイブした会話はありません。
+
+No conversations match your search.
+検索に一致する会話はありません。
+
+Your messages appear here when your phone connects.
+携帯電話が接続されると、ここにメッセージが表示されます。
+
+No contacts match your search. To send a message, enter a phone number or email address.
+一致する連絡先はありません。メッセージを送るには、電話番号またはメールアドレスを入力してください。
+
+Your phone has no contacts.
+携帯電話に連絡先がありません。
+
+On your iPhone, turn on “Sync Contacts” for this computer in Bluetooth settings. You can also enter a number above.
+iPhoneのBluetooth設定でこのコンピュータの「連絡先を同期」をオンにしてください。上の欄に電話番号を入力することもできます。
+
+Your contacts appear here when your phone shares them. You can also enter a number above.
+携帯電話で連絡先を共有すると、ここに表示されます。上の欄に電話番号を入力することもできます。
+
+Message {}
+{}にメッセージを送る
+
+Not in Contacts
+連絡先に未登録
+
+Choose a conversation from the list, or start one with New.
+リストから会話を選ぶか、「新規」で会話を始めてください。
+
+Give a Key…
+APIキーを入力…
+
+Add a town, an airfield or a set of coordinates. Each place shows its local time.
+町や飛行場、緯度と経度を追加してください。各地点の現地時刻が表示されます。
+
+The forecast can’t be fetched
+天気予報を取得できません
+
+Olo couldn’t find any displays.
+Olo でディスプレイが見つかりませんでした。
+
+Activity will show running processes, their commands and the resources they use.
+「アクティビティ」には実行中のプロセスとそのコマンド、使用中のリソースが表示されます。
+
+Add an Account…
+アカウントを追加…
+
+Can’t see the disks
+ディスクを確認できません
+
+Connect a Google or Fastmail account (or any CalDAV server), and its calendars show here, all together.
+Google や Fastmail のアカウント、または CalDAV サーバーに接続すると、すべてのカレンダーがここにまとめて表示されます。
+
+Kache lists each crate as the build starts compiling it.
+ビルド中に各クレートのコンパイルが始まると、Kache がそのクレートを一覧に追加します。
+
+Loading contacts…
+連絡先を読み込み中…
+
+Looking for AirPods…
+AirPods を検索中…
+
+Monitoring is off
+監視はオフです
+
+No AirPods are paired with this computer.
+このコンピューターとペアリングされた AirPods はありません。
+
+No builds yet
+ビルドはまだありません
+
+Nothing on
+予定はありません
+
+Open Activity Monitor on your desktop to read live data.
+リアルタイムのデータを見るには、デスクトップで「アクティビティモニタ」を開いてください。
+
+Open the case near this computer, press and hold its button until the light flashes white, then pair them in Bluetooth.
+このコンピューターの近くでケースを開き、ランプが白く点滅するまでケースのボタンを押し続けます。次に Bluetooth で AirPods をペアリングしてください。
+
+Reading activity…
+アクティビティを読み込み中…
+
+Start Monitoring…
+監視を開始…
+
+Telegram isn’t set up yet
+Telegram はまだ設定されていません
+
+In Preferences ▸ Integrations, enter the API ID and API hash from my.telegram.org. Then sign in with a code or scan a QR code.
+my.telegram.org で取得した API ID と APIハッシュを「環境設定 ▸ 連携」に入力してください。次に、コードを入力するか QRコードをスキャンしてサインインしてください。
+
+Not signed in to Telegram
+Telegram にサインインしていません
+
+Open Telegram in Preferences ▸ Integrations. Sign in with a code or scan a QR code.
+「環境設定 ▸ 連携」で Telegram を開き、コードを入力するか QRコードをスキャンしてサインインしてください。
+
+Activity (otalk)
+アクティビティ (otalk)
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+このウィンドウに動作状況をリアルタイムで表示しますか？「アクティビティ」は、お使いのアカウントで読み取れるプロセス、開いているファイル、環境変数を確認できます。
+
+Start Monitoring
+監視を開始
+
+Full access lets Activity inspect and change other users’ processes.
+フルアクセスを許可すると、「アクティビティ」はほかのユーザーのプロセスを確認したり変更したりできます。
+
+The disk service (UDisks) isn’t running.
+ディスクサービス（UDisks）が動作していません。
+
+Olo can’t reach the system message bus to ask about disks.
+Olo はシステムバスに接続できないため、ディスク情報を取得できません。
+
+Conversation Awareness: lower the sound when you speak
+会話感知で話し始めると音量を下げる
+
+Personalized Volume: adjust the sound to your surroundings
+パーソナライズされた音量で周囲に合わせて音量を調整
+
+Noise Cancellation with one AirPod in
+片方の AirPod だけでノイズキャンセリング
+
+Volume Swipe: slide on a stem to change the volume
+軸の部分を上下にスワイプして音量を調整
+
+Charging case sounds
+充電ケースのサウンド
+
+Closed
+閉じています
+
+Charging case
+充電ケース
+
 Prepare the Upgrade to Fedora {}…
 Fedora {} へのアップグレードを準備…
+
+No screens
+画面なし
+
+{} (no screens)
+{}（画面なし）
+
+Unarchive Screen
+画面のアーカイブを解除
+
+Start {n} Screens
+other: 画面 {n}個を開始
+
+Archive {n} Screens
+other: 画面 {n}個をアーカイブ
+
+Unarchive {n} Screens
+other: 画面 {n}個のアーカイブを解除
+
+Stop {n} Screens…
+other: 画面 {n}個を停止…
+
+New Screen On
+新規画面の作成先
 
 New Screen on This Computer…
 このコンピュータに新規画面を作成…
@@ -30524,10 +32144,10 @@ Search: words, vault:, kind:, shared:
 検索: 検索語、vault:、kind:、shared:
 
 {} of {} shared with every screen
-{} 件 / {} 件をすべての画面と共有
+{}件 / {}件をすべての画面と共有
 
 {} of {} shared with this screen
-{} 件 / {} 件をこの画面と共有
+{}件 / {}件をこの画面と共有
 
 {}: {}, {} to {}
 {}: {}、{}〜{}
@@ -30563,16 +32183,16 @@ New Package
 新規パッケージ
 
 Updated {n}
-other: {n} 件を更新
+other: {n}件を更新
 
 Installed {n}
-other: {n} 件をインストール
+other: {n}件をインストール
 
 Removed {n}
-other: {n} 件を削除
+other: {n}件を削除
 
 Downgraded {n}
-other: {n} 件をダウングレード
+other: {n}件をダウングレード
 
 Reinstall {n} packages
 other: {n}個のパッケージを再インストール
@@ -30581,7 +32201,7 @@ Reinstall {}
 {} を再インストール
 
 Reinstalled {n}
-other: {n} 件を再インストール
+other: {n}件を再インストール
 
 New moon
 新月
@@ -30614,7 +32234,7 @@ Update {}
 {} を更新
 
 Update {} {}
-{} 件の{}を更新
+{}件の{}を更新
 
 Function Keys
 ファンクションキー
@@ -30746,7 +32366,7 @@ Show Selected
 選択した項目を表示
 
 Show All {}
-全 {} 件を表示
+全 {}件を表示
 
 Show Last Tab
 最後のタブを表示
@@ -30794,7 +32414,7 @@ This window is being shared.
 このウィンドウは共有中です。
 
 Bundle {n} Tabs
-other: {n} 個のタブを束ねる
+other: {n}個のタブを束ねる
 
 The tabs changed. Open the menu again.
 タブが変更されました。メニューを開き直してください。
@@ -31217,7 +32837,7 @@ Check for system updates automatically
 システムの更新を自動的に確認する
 
 cachy-update checks daily. If OS Updates also checks automatically, you may get two notices. You can still run cachy-update in Terminal if you turn off its checks.
-cachy-update は毎日更新を確認します。「OSアップデート」でも自動確認すると、通知が 2 件届くことがあります。自動確認をオフにしても、ターミナルで cachy-update を実行できます。
+cachy-update は毎日更新を確認します。「OSアップデート」でも自動確認すると、通知が 2件届くことがあります。自動確認をオフにしても、ターミナルで cachy-update を実行できます。
 
 Automatic checks are off for cachy-update. You can still run it in Terminal.
 cachy-update の自動確認はオフです。ターミナルで実行できます。
@@ -31334,7 +32954,7 @@ use of Token Manager
 Token Manager を使う
 
 {n} sections
-other: {n} 個のセクション
+other: {n}個のセクション
 
 {} answered {}’s approval
 {} が {} の承認リクエストに回答しました
@@ -31680,6 +33300,12 @@ Security Update
 
 All Inboxes
 すべての受信箱
+
+Unread Messages
+未読メッセージ
+
+Broadcast
+チャンネルへの投稿
 
 Unread
 未読
@@ -32492,7 +34118,7 @@ ends {}
 {} まで
 
 {} min left
-残り {} 分
+残り {}分
 
 Update Olo to choose a password manager and unlock with the screen.
 Olo を更新すると、パスワードマネージャーを選んで画面と一緒にロックを解除できます。
@@ -33158,16 +34784,16 @@ Applied.
 適用しました。
 
 Fix {} {}
-{} 件の{}を修正
+{}件の{}を修正
 
 Fix {}
-{} 件の修正
+{}件の修正
 
 Apply {} {}
-{} 件の{}を適用
+{}件の{}を適用
 
 Apply {}
-{} 件の適用
+{}件の適用
 
 Sharing expired for Vault item {}.
 保管庫の項目 {} の共有期限が切れました。
@@ -33190,8 +34816,8 @@ Agent Screens will update to {} when the running screens stop.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 エージェント画面を {} にアップデートできませんでした（{}）。Olo Agent Armada で「アップデート」を押して再試行してください。
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-{} への更新後、エージェント画面が見つかりません。Olo Agent Armada で「エージェント画面を設定」を選んでください。
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+{} への更新後、エージェント画面が見つかりません。Olo Agent Armada の「エージェント画面」タブを確認してください。
 
 Agent Screens is newer than {}. Keep the installed release.
 エージェント画面は {} より新しいバージョンです。インストール済みのバージョンをそのままお使いください。
@@ -33431,13 +35057,13 @@ Its provider refused the sign-in.
 `{}` は起動中です。先にエージェントを停止してください（oa stop {} {}）。
 
 one of its jobs hasn’t ended: {}: cancel it (oa job cancel {}) or wait for its end
-ジョブが 1 件終了していません（{}）。oa job cancel {} でキャンセルするか、終了するまでお待ちください。
+ジョブが 1件終了していません（{}）。oa job cancel {} でキャンセルするか、終了するまでお待ちください。
 
 the host said no more
 ホストからの追加情報はありません
 
 {} of its jobs haven’t ended: {}: cancel them (oa job cancel ID) or wait for their end
-ジョブが {} 件終了していません（{}）。oa job cancel ID で 1 件ずつキャンセルするか、終了するまでお待ちください。
+ジョブが {}件終了していません（{}）。oa job cancel ID で 1件ずつキャンセルするか、終了するまでお待ちください。
 
 Restored from {}
 {} の内容を復元しました
@@ -33671,7 +35297,7 @@ These commands started before the upgrade and will finish normally. New commands
 アップグレード前に開始したコマンドはそのまま完了します。次のコマンドからインストール済みのバージョンを使います。
 
 Olo programs still running an older version ({})
-古いバージョンで動作中の Olo プログラム（{} 件）
+古いバージョンで動作中の Olo プログラム（{}件）
 
 The upgrade replaced these programs. Quit them so the session can start the installed versions.
 アップグレードでこれらのプログラムが置き換わりました。いったん終了すると、セッションがインストール済みのバージョンを起動できます。
@@ -33840,6 +35466,21 @@ It plays as the computer starts from a copy of its own ({}) that an upgrade does
 
 Olo's start-up chime is an older version
 Oloの起動音のプログラムが古くなっています
+
+Olo can’t play the chime at boot
+起動時にOloの起動音を再生できません
+
+The program at {} is missing or can’t run.
+{} にあるプログラムが見つからないか、実行できません。
+
+Doctor can replace it with the copy from your Olo installation.
+Doctor でインストール済みの Olo に含まれるコピーに置き換えられます。
+
+Doctor needs a working copy of {} to repair it.
+修復には正常に動作する {} のコピーが必要です。
+
+Repair the Chime
+起動音を修復
 
 Olo's chime plays as the computer starts
 起動時にOloの起動音が鳴ります
@@ -34031,7 +35672,7 @@ Thunderbolt devices are let in
 Thunderbolt デバイスは許可されています
 
 All connected Thunderbolt devices are allowed ({}).
-接続中の Thunderbolt デバイスはすべて許可されています（{} 台）。
+接続中の Thunderbolt デバイスはすべて許可されています（{}台）。
 
 {} is plugged in but not allowed
 {} の接続はまだ許可されていません
@@ -34748,7 +36389,7 @@ Armada can’t read the usage output from Antigravity {} yet.
 Armada はまだ Antigravity {} の使用状況を読み取れません。
 
 Antigravity took more than 30 seconds on both quota checks.
-Antigravity の使用枠の確認に 2 回とも 30 秒以上かかりました。
+Antigravity の使用枠の確認に 2回とも 30秒以上かかりました。
 
 Armada couldn’t tell how much quota {} has left.
 Armada は {} の使用枠の残りを確認できませんでした。
@@ -35075,7 +36716,7 @@ Guard the Keys
 キーを保護
 
 Repeated events from a laptop’s embedded controller can delay brightness keys, charging updates and USB-C detection. One ThinkPad P1 reported its charger 23 times a second. Olo builds olo_ec_storm for this kernel and loads it at every start. The module counts repeats while it handles the first event so other events can get through.
-ノートパソコンの組み込みコントローラーが同じイベントを繰り返し通知すると、輝度キーの反応や充電表示の更新、USB-C の検出が遅れることがあります。ある ThinkPad P1 では充電器の通知が毎秒 23 回届きました。Olo はこのカーネル用に olo_ec_storm をビルドし、起動のたびに読み込みます。このモジュールは最初のイベントの処理中に届く同じイベントを数えるだけにして、ほかのイベントを通します。
+ノートパソコンの組み込みコントローラーが同じイベントを繰り返し通知すると、輝度キーの反応や充電表示の更新、USB-C の検出が遅れることがあります。ある ThinkPad P1 では充電器の通知が毎秒 23回届きました。Olo はこのカーネル用に olo_ec_storm をビルドし、起動のたびに読み込みます。このモジュールは最初のイベントの処理中に届く同じイベントを数えるだけにして、ほかのイベントを通します。
 
 TCP sends with BBRv3
 TCP は BBRv3 で送信します
@@ -35194,6 +36835,99 @@ DSA（1024 ビット）
 SSH Key Rotation
 SSH 鍵の更新
 
+Optional passphrase
+パスフレーズ（任意）
+
+Filename
+ファイル名
+
+Generating…
+生成中…
+
+Generate Ed25519 Key
+Ed25519 鍵を生成
+
+Copied Public Key
+公開鍵をコピーしました
+
+Copy Public Key
+公開鍵をコピー
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+WireGuard の耐量子事前共有鍵
+
+No WireGuard tunnels missing PresharedKey were detected.
+PresharedKey がない WireGuard トンネルは見つかりませんでした。
+
+Generate 256-Bit Pre-Shared Key
+256 ビットの事前共有鍵を生成
+
+Copied (Clears in 45 s)
+コピー済み（45秒後に消去）
+
+Copy Secret PSK
+秘密の PSK をコピー
+
+Disk Encryption (LUKS → AES-256-XTS)
+ディスクの暗号化（LUKS → AES-256-XTS）
+
+Open DiskBackup
+DiskBackup を開く
+
+New SSH key filename
+新しい SSH 鍵のファイル名
+
+SSH key comment
+SSH 鍵のコメント
+
+Passphrase (optional)
+パスフレーズ（任意）
+
+No manual key or tunnel migrations are required.
+鍵やトンネルを手動で移行する必要はありません。
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+~/.ssh に弱い DSA 鍵や 3072 ビット未満の RSA 鍵は見つかりませんでした。
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+この公開鍵を GitHub とリモートサーバーに追加してください。ログインできることを確認してから、古い弱い鍵を廃止してください。
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+このコンピューターと接続先の WireGuard ピアの両方で、[Peer] セクションにこの行をそのまま貼り付けてください。
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+~/.ssh にある弱い RSA/DSA SSH 鍵、事前共有鍵のない WireGuard トンネル、128 ビットの LUKS ボリュームは見つかりませんでした。必要なら、以下で新しい Ed25519 SSH 鍵または WireGuard 用の 256 ビットの事前共有鍵を生成できます。
+
+{n} weak local SSH keys
+other: 弱いローカル SSH 鍵{n}件
+
+{n} WireGuard tunnels without a pre-shared key
+other: 事前共有鍵のない WireGuard トンネル{n}件
+
+{n} 128-bit LUKS volumes
+other: 128 ビットの LUKS ボリューム{n}件
+
+~/.ssh/config classical-only KexAlgorithms override
+~/.ssh/config の KexAlgorithms が従来の方式のみを許可
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• ~/.ssh/config に `{}` が設定されています。この行を削除するか、先頭に `{}` を追加してください。
+
+Saved to {} ({})
+{} に保存しました（{}）
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+暗号化ディスクを 128 ビットから 256 ビットの AES-XTS（512 ビットの XTS 鍵 + Argon2id）に移行する前に、バックアップを検証し、慎重に作業してください。
+
+Back up with Olo DiskBackup first.
+まず Olo DiskBackup でバックアップを作成してください。
+
+Boot from a Fedora live USB and run:
+Fedora のライブ USB から起動し、次のコマンドを実行してください。
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+other: {n}件のピアに 256 ビットの PresharedKey がありません。両端の [Peer] セクションに同じ PresharedKey の行を追加してください。
+
 Recommended OS-Level Upgrades
 推奨する OS の更新
 
@@ -35275,6 +37009,66 @@ Discard your written answer?
 Keep Open
 開いたままにする
 
+High video quality
+高
+
+Medium video quality
+中
+
+Low video quality
+低
+
+Quality:
+画質：
+
+MP4 Video
+MP4 動画
+
+Animated GIF
+アニメーション GIF
+
+Full Size
+フルサイズ
+
+Three Quarters
+4分の3
+
+Half Size
+半分
+
+Quarter Size
+4分の1
+
+As Recorded
+録画時と同じ
+
+50 a Second
+毎秒50フレーム
+
+60 a Second
+毎秒60フレーム
+
+30 a Second
+毎秒30フレーム
+
+24 a Second
+毎秒24フレーム
+
+15 a Second
+毎秒15フレーム
+
+10 a Second
+毎秒10フレーム
+
+Frame rate:
+フレーム/秒：
+
+Stop Editing
+編集を終了
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+書き出さずに編集を終了しますか？変更内容は書き出されていません。元のビデオに変更はありません。
+
 Keep Editing
 編集を続ける
 
@@ -35288,7 +37082,7 @@ Send Answer
 {} / {} セル、{} / {} バイト
 
 Use one line within both limits, without spaces at either end.
-両方の上限内で、先頭と末尾に空白を入れずに 1 行で入力してください。
+両方の上限内で、先頭と末尾に空白を入れずに 1行で入力してください。
 
 Review
 確認
@@ -35759,7 +37553,7 @@ Choose a browser engine
 ブラウザエンジンを選択
 
 Choose a folder with up to {} files.
-ファイル数が {} 個以下のフォルダを選んでください。
+ファイル数が {}個以下のフォルダを選んでください。
 
 Choose a passkey in Passwords to sign in.
 サインインするには Passwords でパスキーを選んでください。
@@ -35789,7 +37583,7 @@ Choose the account you want to use.
 使用するアカウントを選んでください。
 
 Choose up to {} files at a time.
-一度に選べるファイルは {} 個までです。
+一度に選べるファイルは {}個までです。
 
 Chromium
 Chromium
@@ -35969,7 +37763,7 @@ Finish on your phone.
 スマートフォンで操作を完了してください。
 
 Free memory after 20 minutes in the background
-バックグラウンドで 20 分経過後にメモリを解放
+バックグラウンドで 20分経過後にメモリを解放
 
 From your last session
 前回のセッションから
@@ -35999,10 +37793,10 @@ Hardware acceleration
 ハードウェアアクセラレーション
 
 Hidden for {} min
-非表示から {} 分
+非表示から {}分
 
 Hidden for {} s
-非表示から {} 秒
+非表示から {}秒
 
 High resolution · 256 MiB
 高解像度 · 256 MiB
@@ -36032,7 +37826,7 @@ Large Text
 大きな文字
 
 Last hour
-過去 1 時間
+過去 1時間
 
 Leave Page
 ページを離れる
@@ -36560,7 +38354,7 @@ The security key rejected that PIN. Try again.
 セキュリティキーの PIN が違います。もう一度入力してください。
 
 The selection contains {n} files. Browser skips hidden files and links.
-other: 選択したファイルは {n} 個です。Browser は隠しファイルとシンボリックリンクを除外します。
+other: 選択したファイルは {n}個です。Browser は隠しファイルとシンボリックリンクを除外します。
 
 These files are no longer downloading.
 これらのファイルのダウンロードは終了しました。
@@ -36698,13 +38492,13 @@ You stopped this page.
 other: {n} ノード
 
 {n} requests blocked
-other: {n} 件のリクエストをブロック
+other: {n}件のリクエストをブロック
 
 {n} tabs
-other: {n} 個のタブ
+other: {n}個のタブ
 
 {n} tabs. Select a tab to load its page.
-other: {n} 個のタブ。タブを選択するとページが読み込まれます。
+other: {n}個のタブ。タブを選択するとページが読み込まれます。
 
 MCPs & Skills
 MCPとスキル
@@ -37243,6 +39037,15 @@ Pinned account
 Token Manager is off for this agent
 このエージェントでは Token Manager がオフです
 
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+起動時、このエージェントでは Token Manager がオフでした。このアカウントのプロキシ設定により、Codex が引き続き使用する場合があります。
+
+Codex follows this account’s proxy settings.
+Codex はこのアカウントのプロキシ設定に従います。
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+起動時、このエージェントでは Token Manager がオフでした。設定ファイルで別の指定がない限り、Claude Code がこのアカウントのプロキシを引き続き使う場合があります。
+
 Check program settings and API keys
 プログラムの設定と API キーを確認してください
 
@@ -37340,16 +39143,16 @@ Armada finished the account handoff.
 Armada がアカウントの引き継ぎを完了しました。
 
 {n} Account Pool faults
-other: アカウントプールのエラー {n} 件
+other: アカウントプールのエラー {n}件
 
 {} of {} paused
-{1} 件中 {0} 件が一時停止中
+{1}件中 {0}件が一時停止中
 
 {n} handoffs are missing
-other: 引き継ぎが {n} 件ありません
+other: 引き継ぎが {n}件ありません
 
 5 hours
-5 時間
+5時間
 
 {} is waiting for quota.
 {} は利用枠の回復待ちです。
@@ -37399,11 +39202,20 @@ Cut off
 Cut off: start it again
 切り離されました：再起動してください
 
+This agent is no longer available. Copy your edits before closing.
+このエージェントは利用できなくなりました。閉じる前に編集内容をコピーしてください。
+
+Can’t start agents
+エージェントを起動できません
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada はエージェントの起動に必要なソケットを作成できません。ホストで「oa status」を実行し、確認が必要なフォルダを調べてください。
+
 {} cut off at logout
-{} 件がログアウトで切断
+{}件がログアウトで切断
 
 {} disconnected
-{} 件切断済み
+{}件切断済み
 
 Decision
 判断待ち
@@ -37964,7 +39776,7 @@ Setting a goal replaces the current one.
 新しい目標を設定すると現在の目標が置き換わります。
 
 Enter one line of up to 512 bytes. Avoid goal commands.
-512 バイト以内の 1 行で入力してください。目標の操作コマンドは使えません。
+512 バイト以内の 1行で入力してください。目標の操作コマンドは使えません。
 
 Last request
 前回のリクエスト
@@ -38396,7 +40208,7 @@ Choose an unprivileged host account.
 特権のないホストアカウントを選んでください。
 
 Choose one script for the start command.
-起動コマンド用のスクリプトを 1 つ選んでください。
+起動コマンド用のスクリプトを 1つ選んでください。
 
 Choose settings supported by this program.
 このプログラムが対応する設定を選んでください。
@@ -38558,7 +40370,7 @@ Installer command
 インストールコマンド
 
 Keep the arguments on one line.
-引数は 1 行で入力してください。
+引数は 1行で入力してください。
 
 Leave blank for automatic detection. Changes apply the next time an agent starts or resumes.
 自動検出するには空欄にします。次回エージェントの起動時または再開時に反映されます。
@@ -38843,7 +40655,7 @@ Use DiskBackup’s Google Cloud project for {}. Keep the same client so DiskBack
 {} の設定には DiskBackup の Google Cloud プロジェクトを使用してください。DiskBackup が引き続きバックアップを参照できるように、同じクライアントを使用してください。
 
 Enable the Gmail and CalDAV APIs. In Data Access, keep the Drive scope and add these two scopes.
-Gmail API と CalDAV API を有効にします。「データアクセス」で Drive のスコープを残し、次の 2 つのスコープを追加します。
+Gmail API と CalDAV API を有効にします。「データアクセス」で Drive のスコープを残し、次の 2つのスコープを追加します。
 
 Olo couldn’t load DiskBackup’s Google Drive client. Cancel and check the account again.
 DiskBackup の Google Drive クライアントを読み込めませんでした。キャンセルして、もう一度アカウントを確認してください。
@@ -39038,7 +40850,7 @@ Select the projects for this shared entry.
 この項目を共有するプロジェクトを選択してください。
 
 Start the skill name with a letter or digit. Use up to 64 ASCII letters, digits, hyphens or underscores.
-スキル名は英字か数字で始め、半角英数字、ハイフン、アンダースコアを使って 64 文字以内で入力してください。
+スキル名は英字か数字で始め、半角英数字、ハイフン、アンダースコアを使って 64文字以内で入力してください。
 
 The skill or its projects changed. Refresh the skill list and try again.
 スキルまたはそのプロジェクトが変更されました。スキル一覧を更新して、もう一度お試しください。
@@ -39212,7 +41024,7 @@ Last sync
 前回の同期
 
 Lets each pane have its own session; SSH’s default is ten per connection.
-各ペインにセッションを割り当てます。SSH の既定は接続ごとに 10 件です。
+各ペインにセッションを割り当てます。SSH の既定は接続ごとに 10件です。
 
 Lets xdg-open, notify-send, op and clipboard commands act here.
 xdg-open、notify-send、op、クリップボードのコマンドをここで実行します。
@@ -39316,6 +41128,15 @@ Speeds up typing and powers remote files, sync and activity.
 Temporary files
 一時ファイル
 
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+SSH が一時フォルダの設定を拒否しました。ログインシェルを使わずに実行するコマンドは、引き続き /tmp を使う場合があります。
+
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+sudo が一時フォルダの設定を拒否しました。sudo で実行するコマンドは、引き続き /tmp を使う場合があります。
+
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex は変更を保存しましたが、SSH を再読み込みできませんでした。新しい接続でも以前の一時フォルダが使われる場合は、ホストの SSH サーバーを再読み込みしてください。
+
 Tweaks
 詳細設定
 
@@ -39344,13 +41165,13 @@ on disk
 ディスク上
 
 {n} forwarded ports
-other: 転送ポート {n} 件
+other: 転送ポート {n}件
 
 {} of {} settings to change
-変更 {} 件（計 {} 件）
+変更 {}件（計 {}件）
 
 {} settings to change
-{} 件の設定を変更
+{}件の設定を変更
 
 {} tabs
 {} 個のタブ
@@ -39394,8 +41215,23 @@ Window titles
 Train Again…
 再学習…
 
+Access to sound devices was denied.
+オーディオ機器へのアクセスが拒否されました。
+
+Couldn’t read the list of sound devices.
+オーディオ機器の一覧を読み取れませんでした。
+
 No sound server is running.
 サウンドサーバーが実行されていません。
+
+No input devices.
+入力機器がありません。
+
+No output devices.
+出力機器がありません。
+
+Sound plays nowhere until you choose a device.
+機器を選択するまで音は出ません。
 
 Mouse defaults
 マウスの既定値
@@ -39404,7 +41240,7 @@ Recommended for it: {}.
 推奨値：{}。
 
 {} characters
-{} 文字
+{}文字
 
 Choose On or Scheduled to adjust warmth.
 色の暖かさを調整するには「オン」または「スケジュール済み」を選びます。
@@ -40175,13 +42011,13 @@ other: {n}プロセス
 {} の使用量
 
 {} hours, {} times
-{} 時間、{} 回
+{}時間、{}回
 
 {} read, {} written
 読み取り {}、書き込み {}
 
 {} urgent
-緊急 {} 件
+緊急 {}件
 
 {} voluntary, {} forced
 自発 {}、強制 {}
@@ -40286,7 +42122,7 @@ Approve Once
 今回のみ許可
 
 Approved one signature for {} on {} {}.
-{} に {} {} への署名を 1 回許可しました。
+{} に {} {} への署名を 1回許可しました。
 
 Ask Before Signing
 署名前に確認
@@ -40382,7 +42218,7 @@ This signing request was answered or canceled.
 この署名依頼は回答済みか取り消されています。
 
 {n} signing requests
-other: {n} 件の署名依頼
+other: {n}件の署名依頼
 
 {} on {} · Run {}
 {} · ホスト {} · 実行 {}
@@ -40481,7 +42317,7 @@ You don’t have permission to open the items they point to.
 これらのリンク先を開く権限がありません。
 
 “{}” and {} other links can’t be opened.
-「{}」とほか {} 件のリンクを開けません。
+「{}」とほか {}件のリンクを開けません。
 
 “{}” and “{}” can’t be opened.
 「{}」と「{}」を開けません。
@@ -41018,7 +42854,7 @@ Olo’s settings and state folders overlap ({} is inside {}), so Backup can’t 
 Olo の設定フォルダーと状態フォルダーが重なっているため（{} が {} の中にあります）、バックアップはファイルを区別できません。ファイルの読み込みも書き込みも行っていません。
 
 Two paths reach the same protected file or folder ({} is the same as {}), so Backup can’t tell them apart. Nothing was written.
-2 つのパスが同じ保護対象のファイルまたはフォルダーを指しているため（{} は {} と同じです）、バックアップはそれらを区別できません。何も書き込まれていません。
+2つのパスが同じ保護対象のファイルまたはフォルダーを指しているため（{} は {} と同じです）、バックアップはそれらを区別できません。何も書き込まれていません。
 
 The styles of “{}” couldn’t be read.
 「{}」のスタイルを読み込めませんでした。
@@ -41300,10 +43136,10 @@ Olo saved the command shortcuts from the backup’s settings in “commands.json
 Olo はバックアップの設定に含まれるコマンドのショートカットを「commands.json」に保存しました。
 
 1 of the backup’s files was already written here.
-バックアップのファイル 1 件がすでにここへ書き込まれました。
+バックアップのファイル 1件がすでにここへ書き込まれました。
 
 {} of the backup’s files were already written here.
-バックアップのファイル {} 件がすでにここへ書き込まれました。
+バックアップのファイル {}件がすでにここへ書き込まれました。
 
 It was new here.
 これはここでは新しいファイルでした。
@@ -41312,10 +43148,10 @@ All of them were new here.
 いずれもここでは新しいファイルでした。
 
 1 of them was new here.
-そのうち 1 件は新しいファイルでした。
+そのうち 1件は新しいファイルでした。
 
 {} of them were new here.
-そのうち {} 件は新しいファイルでした。
+そのうち {}件は新しいファイルでした。
 
 The backup’s desktop settings are saved on disk, and the running desktop may save its own settings over them.
 バックアップのデスクトップ設定はディスクに保存されていますが、実行中のデスクトップが自身の設定で上書きする場合があります。
@@ -41330,13 +43166,13 @@ Import it to put back the file that was replaced.
 そのファイルをインポートすると置き換えられたファイルを戻せます。
 
 Import it to put back the {} files that were replaced.
-そのファイルをインポートすると置き換えられた {} 件のファイルを戻せます。
+そのファイルをインポートすると置き換えられた {}件のファイルを戻せます。
 
 Import it to put back Token Manager and the file that was replaced.
 そのファイルをインポートすると Token Manager と置き換えられたファイルを戻せます。
 
 Import it to put back Token Manager and the {} files that were replaced.
-そのファイルをインポートすると Token Manager と置き換えられた {} 件のファイルを戻せます。
+そのファイルをインポートすると Token Manager と置き換えられた {}件のファイルを戻せます。
 
 The file that was new here stays.
 ここで新しく追加されたファイルはそのまま残ります。
@@ -41585,85 +43421,85 @@ Your changes will be lost if you don’t save them.
 保存しないと変更内容は失われます。
 
 Save changes to {n} documents before quitting?
-other: 終了する前に {n} 件のドキュメントの変更を保存しますか？
+other: 終了する前に {n}件のドキュメントの変更を保存しますか？
 
 Save changes to {n} documents before closing?
-other: 閉じる前に {n} 件のドキュメントの変更を保存しますか？
+other: 閉じる前に {n}件のドキュメントの変更を保存しますか？
 
 Save changes to {n} files before quitting?
-other: 終了する前に {n} 件のファイルの変更を保存しますか？
+other: 終了する前に {n}件のファイルの変更を保存しますか？
 
 Save changes to {n} files before closing?
-other: 閉じる前に {n} 件のファイルの変更を保存しますか？
+other: 閉じる前に {n}件のファイルの変更を保存しますか？
 
 Save {n} messages as drafts before quitting?
-other: 終了する前に {n} 件のメッセージを下書きとして保存しますか？
+other: 終了する前に {n}件のメッセージを下書きとして保存しますか？
 
 Save {n} messages as drafts before closing?
-other: 閉じる前に {n} 件のメッセージを下書きとして保存しますか？
+other: 閉じる前に {n}件のメッセージを下書きとして保存しますか？
 
 Save changes to {n} documents before logging out?
-other: ログアウトする前に {n} 件のドキュメントの変更を保存しますか？
+other: ログアウトする前に {n}件のドキュメントの変更を保存しますか？
 
 Save changes to {n} documents before restarting?
-other: 再起動する前に {n} 件のドキュメントの変更を保存しますか？
+other: 再起動する前に {n}件のドキュメントの変更を保存しますか？
 
 Save changes to {n} documents before shutting down?
-other: システム終了する前に {n} 件のドキュメントの変更を保存しますか？
+other: システム終了する前に {n}件のドキュメントの変更を保存しますか？
 
 Save changes to {n} files before logging out?
-other: ログアウトする前に {n} 件のファイルの変更を保存しますか？
+other: ログアウトする前に {n}件のファイルの変更を保存しますか？
 
 Save changes to {n} files before restarting?
-other: 再起動する前に {n} 件のファイルの変更を保存しますか？
+other: 再起動する前に {n}件のファイルの変更を保存しますか？
 
 Save changes to {n} files before shutting down?
-other: システム終了する前に {n} 件のファイルの変更を保存しますか？
+other: システム終了する前に {n}件のファイルの変更を保存しますか？
 
 Save {n} messages as drafts before logging out?
-other: ログアウトする前に {n} 件のメッセージを下書きとして保存しますか？
+other: ログアウトする前に {n}件のメッセージを下書きとして保存しますか？
 
 Save {n} messages as drafts before restarting?
-other: 再起動する前に {n} 件のメッセージを下書きとして保存しますか？
+other: 再起動する前に {n}件のメッセージを下書きとして保存しますか？
 
 Save {n} messages as drafts before shutting down?
-other: システム終了する前に {n} 件のメッセージを下書きとして保存しますか？
+other: システム終了する前に {n}件のメッセージを下書きとして保存しますか？
 
 Messages you don’t save will be lost.
 保存しないメッセージは失われます。
 
 The {n} that were never saved go to {} under the names shown.
-other: 一度も保存されていない {n} 件は、表示された名前で {} に保存されます。
+other: 一度も保存されていない {n}件は、表示された名前で {} に保存されます。
 
 “{0}” can’t be found, so the {n} that were never saved go to {1} under the names shown.
-other: 「{0}」が見つからないため、一度も保存されていない {n} 件は表示された名前で {1} に保存されます。
+other: 「{0}」が見つからないため、一度も保存されていない {n}件は表示された名前で {1} に保存されます。
 
 Saving {n} documents…
-other: {n} 件のドキュメントを保存中…
+other: {n}件のドキュメントを保存中…
 
 Saving {n} files…
-other: {n} 件のファイルを保存中…
+other: {n}件のファイルを保存中…
 
 Saving {n} messages as drafts…
-other: {n} 件のメッセージを下書きとして保存中…
+other: {n}件のメッセージを下書きとして保存中…
 
 {n} documents couldn’t be saved.
-other: {n} 件のドキュメントを保存できませんでした。
+other: {n}件のドキュメントを保存できませんでした。
 
 {n} files couldn’t be saved.
-other: {n} 件のファイルを保存できませんでした。
+other: {n}件のファイルを保存できませんでした。
 
 {n} messages couldn’t be saved as drafts.
-other: {n} 件のメッセージを下書きとして保存できませんでした。
+other: {n}件のメッセージを下書きとして保存できませんでした。
 
 The other {n} documents were saved.
-other: ほかの {n} 件のドキュメントは保存されました。
+other: ほかの {n}件のドキュメントは保存されました。
 
 The other {n} files were saved.
-other: ほかの {n} 件のファイルは保存されました。
+other: ほかの {n}件のファイルは保存されました。
 
 The other {n} messages were saved as drafts.
-other: ほかの {n} 件のメッセージは下書きとして保存されました。
+other: ほかの {n}件のメッセージは下書きとして保存されました。
 
 {} is still open, and nothing was closed.
 {} は開いたままで、何も閉じられていません。
@@ -41688,6 +43524,9 @@ Not saved
 
 “{}” isn’t a folder.
 「{}」はフォルダーではありません。
+
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
+ディスクへの保存を確認できませんでした。ディスクを取り外す前に、もう一度エクスポートしてください。
 
 There isn’t enough room on the disk for “{}”.
 ディスクに「{}」を保存する空き容量がありません。
@@ -41969,7 +43808,7 @@ Save couldn’t find out whether “{}” already exists in this folder, so noth
 「{}」がこのフォルダーにすでに存在するかどうかを確認できなかったため、何も保存されませんでした。別の名前か別のフォルダーを選択してください。
 
 StyledEdit can’t save {n} documents in their own files, so they are saved beside the originals under the names shown.
-other: StyledEditは {n} 件のドキュメントを元のファイルに保存できないため、元のファイルの横に、表示された名前で保存します。
+other: StyledEditは {n}件のドキュメントを元のファイルに保存できないため、元のファイルの横に、表示された名前で保存します。
 
 StyledEdit can’t tell whether “{}” changed outside this window.
 StyledEditは、「{}」がこのウィンドウの外で変更されたかどうかを判断できません。
@@ -42131,7 +43970,7 @@ Answer before sign-in for {} instead of {}?
 サインイン前の応答を {} に切り替えますか？（現在は {}）
 
 Only one person’s Remote Desktop can answer before sign-in on this computer. {}’s will stop.
-このコンピューターでサインイン前に応答できるのは、1 人のリモートデスクトップだけです。{} の応答は止まります。
+このコンピューターでサインイン前に応答できるのは、1人のリモートデスクトップだけです。{} の応答は止まります。
 
 Switch
 切り替え
@@ -42176,7 +44015,7 @@ The change could not be saved.
 変更を保存できませんでした。
 
 {n} failed sign-ins
-other: サインイン失敗 {n} 回
+other: サインイン失敗 {n}回
 
 Refused: someone else is signed in
 拒否: 別の人がサインインしています
@@ -42185,7 +44024,7 @@ Did not sign in
 サインインしませんでした
 
 Less than a minute
-1 分未満
+1分未満
 
 Connected now
 接続中
@@ -42197,7 +44036,7 @@ Recent Connections
 最近の接続
 
 {n} this week
-other: 今週 {n} 件
+other: 今週 {n}件
 
 Lasted
 時間
@@ -42224,13 +44063,13 @@ Remote Desktop Preferences…
 {}、{} 経由。
 
 {n} remote sessions since you locked
-other: ロックしてからのリモートセッション {n} 件
+other: ロックしてからのリモートセッション {n}件
 
 {}.
 {}。
 
 {}, from {}. It was refused for 10 minutes.
-{}、{} から。この接続元は 10 分間拒否されました。
+{}、{} から。この接続元は 10分間拒否されました。
 
 {} was connected from {} to {}
 {} が {} から {} まで接続していました
@@ -42500,7 +44339,7 @@ Nothing was replaced, because this folder is on another disk than the host’s T
 このフォルダーはホストのゴミ箱とは別のディスクにあるため、何も置き換えませんでした。代わりに「両方を残す」を選んでください。
 
 That’s more than {} items at once. Choose fewer.
-一度に {} 件を超えています。選ぶ数を減らしてください。
+一度に {}件を超えています。選ぶ数を減らしてください。
 
 The Trash on this host can’t be made: {}.
 このホストのゴミ箱を作れません：{}。
@@ -42565,14 +44404,29 @@ There’s no record of where “{}” came from, so it can’t be put back: {}.
 There’s nothing at {}.
 {} には何もありません。
 
+There’s nothing at {} on {}.
+ホスト {1} に {0} はありません。
+
+Couldn’t open {}: {}
+{} を開けませんでした。{}
+
+Couldn’t open “{}”: {}
+「{}」を開けませんでした。{}
+
+Permanently delete “{}” on {}? This cannot be undone.
+{1} から「{0}」を完全に削除しますか？この操作は取り消せません。
+
+Permanently delete {n} items on {}? This cannot be undone.
+other: {n}件の項目を {} から完全に削除しますか？この操作は取り消せません。
+
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 これらのアプリは、Secret Service の 1024 ビット Diffie-Hellman 鍵交換か、暗号化なしを選びます。Olo Secrets は、アプリが引き続き動作するように両方を受け入れます。
 
 This download has more than 100,000 items. Download fewer at a time.
-このダウンロードの項目は 100,000 件を超えています。数を減らしてダウンロードしてください。
+このダウンロードの項目は 100,000件を超えています。数を減らしてダウンロードしてください。
 
 This download has more than 128 folder levels. Download a folder farther down.
-このダウンロードのフォルダーは 128 階層を超えています。もっと下のフォルダーをダウンロードしてください。
+このダウンロードのフォルダーは 128階層を超えています。もっと下のフォルダーをダウンロードしてください。
 
 This download has more than 32 MiB of names. Download fewer at a time.
 このダウンロードの名前は合計 32 MiB を超えています。数を減らしてダウンロードしてください。
@@ -42674,10 +44528,10 @@ Operation not permitted
 「{}」には別のディスクのフォルダーが含まれているため、ここからは削除しません。
 
 “{}” holds folders nested more than 128 deep.
-「{}」には 128 階層を超えるフォルダーが含まれています。
+「{}」には 128階層を超えるフォルダーが含まれています。
 
 “{}” holds folders nested more than 256 deep, so it isn’t removed from here.
-「{}」には 256 階層を超えるフォルダーが含まれているため、ここからは削除しません。
+「{}」には 256階層を超えるフォルダーが含まれているため、ここからは削除しません。
 
 “{}” is in the Trash already.
 「{}」はすでにゴミ箱にあります。
@@ -42692,7 +44546,7 @@ Operation not permitted
 「{}」は元の項目ではなくなっているため、そのままにしました。
 
 The first {} items found. Type more to narrow the search.
-見つかった最初の {} 項目です。さらに入力すると絞り込めます。
+見つかった最初の {}項目です。さらに入力すると絞り込めます。
 
 The names of these items are too long to send together. Choose fewer.
 これらの項目の名前は長すぎて一度に送れません。選ぶ数を減らしてください。
@@ -43436,7 +45290,7 @@ Open forwards
 有効な転送
 
 Open shared sessions: {}.
-開いている共有セッションは {} 件です。
+開いている共有セッションは {}件です。
 
 Optional JSON object
 JSON オブジェクト（任意）
@@ -44192,7 +46046,7 @@ Your workspace is ready
 ワークスペースの準備ができました
 
 {} more streams
-ほか {} 本のストリーム
+ほか {}本のストリーム
 
 “{}” and “{}” connect to the same Rex server.
 「{}」と「{}」は同じ Rex サーバーに接続します。
@@ -44744,7 +46598,7 @@ Choose a regular configuration file up to 2 MiB.
 2 MiB 以下の通常の設定ファイルを選んでください。
 
 Choose a single iTerm2 profile or set its default profile.
-iTerm2 のプロファイルを 1 つ選ぶか、デフォルトのプロファイルを指定してください。
+iTerm2 のプロファイルを 1つ選ぶか、デフォルトのプロファイルを指定してください。
 
 Choose a {} TOML file. Rex reads literal settings and skips commands.
 {} の TOML ファイルを選んでください。Rex は直接指定された値だけを読み取り、コマンドは無視します。
@@ -44810,7 +46664,7 @@ Looking for local agents…
 ローカルエージェントを検索中…
 
 More than one Rex session is named “otalk”. Rename one before starting an agent.
-「otalk」という Rex セッションが複数あります。エージェントを起動する前に 1 つの名前を変更してください。
+「otalk」という Rex セッションが複数あります。エージェントを起動する前に 1つの名前を変更してください。
 
 No local agents are running.
 実行中のローカルエージェントはありません。
@@ -45125,7 +46979,7 @@ The submission changed. Restart the preview.
 提出された内容が変わりました。プレビューを再起動してください。
 
 Use a one-line title of 1 to 100 bytes.
-タイトルは 1 行、1〜100 バイトで入力してください。
+タイトルは 1行、1〜100 バイトで入力してください。
 
 Use up to 24 KiB of plain text with line breaks for the otalk request.
 otalk のリクエストは改行を含む 24 KiB 以下のプレーンテキストで入力してください。
@@ -45280,6 +47134,9 @@ Agent finished
 Agent working
 エージェントが作業中です
 
+Can’t load panes
+ペインを読み込めません
+
 Choose a floating layer.
 フローティングレイヤーを選んでください。
 
@@ -45308,16 +47165,16 @@ Close Session
 セッションを閉じる
 
 Closed {} of {}. {}
-{1} 件中 {0} 件を閉じました。{2}
+{1}件中 {0}件を閉じました。{2}
 
 Confirmed {} of {} tabs at the destination. {} Check both sessions before trying again.
-移動先で {1} 個中 {0} 個のタブを確認しました。{2}再試行する前に両方のセッションを確認してください。
+移動先で {1}個中 {0}個のタブを確認しました。{2}再試行する前に両方のセッションを確認してください。
 
 Copied to the clipboard.
 クリップボードにコピーしました。
 
 Copied {} of {} items. {}
-{1} 項目中 {0} 項目をコピーしました。{2}
+{1}項目中 {0}項目をコピーしました。{2}
 
 Copy Mode closed.
 コピーモードを終了しました。
@@ -45336,6 +47193,9 @@ Couldn’t check the session’s programs. {}
 
 Couldn’t close the session.
 セッションを閉じられませんでした。
+
+Couldn’t copy a reference.
+参照をコピーできませんでした。
 
 Couldn’t copy the dragged files.
 ドラッグしたファイルをコピーできませんでした。
@@ -45406,6 +47266,9 @@ Insert in {}.
 Keep Session
 セッションを残す
 
+Loading panes…
+ペインを読み込み中…
+
 Looking for names…
 名前を検索中…
 
@@ -45443,10 +47306,10 @@ Rex Diagnostics…
 Rexの診断…
 
 Rex confirmed {} of {} closes. Check what is still open before trying again.
-Rex が {1} 件中 {0} 件の終了を確認しました。再試行する前に、まだ開いている項目を確認してください。
+Rex が {1}件中 {0}件の終了を確認しました。再試行する前に、まだ開いている項目を確認してください。
 
 Rex confirmed {} of {} closes. Check what is still open before trying again. Use Undo Close to restore the last one.
-Rex が {1} 件中 {0} 件の終了を確認しました。再試行する前に、まだ開いている項目を確認してください。最後に閉じた項目を復元するには「閉じた項目を開き直す」を選んでください。
+Rex が {1}件中 {0}件の終了を確認しました。再試行する前に、まだ開いている項目を確認してください。最後に閉じた項目を復元するには「閉じた項目を開き直す」を選んでください。
 
 Rex could not verify the latest move.
 Rex は直前の移動を確認できませんでした。
@@ -45461,7 +47324,7 @@ Rex server {}
 Rexサーバー {}
 
 Running programs ({})  {}
-実行中のプログラム（{} 件）  {}
+実行中のプログラム（{}件）  {}
 
 Save {} from {} in this folder.
 {1} の {0} をこのフォルダに保存します。
@@ -45662,10 +47525,10 @@ Upload to {} in {}.
 「{2}」の「{1}」で「{0}」を実行しますか？
 
 {} keyboard diagnostics
-キーボードの診断 {} 件
+キーボードの診断 {}件
 
 {} sessions, {} tabs, {} panes
-セッション {} 件、タブ {} 個、ペイン {} 個
+セッション {}件、タブ {}個、ペイン {}個
 
 Accepts anonymous connections
 匿名接続を許可
@@ -45935,10 +47798,10 @@ Select a terminal to paste text.
 テキストをペーストする端末を選択してください。
 
 Select one file or folder without path patterns.
-パスのパターンを含まないファイルまたはフォルダを 1 つ選択してください。
+パスのパターンを含まないファイルまたはフォルダを 1つ選択してください。
 
 Select one file or folder.
-ファイルまたはフォルダを 1 つ選択してください。
+ファイルまたはフォルダを 1つ選択してください。
 
 That file path can’t be opened here.
 このファイルパスはここでは開けません。
@@ -46091,7 +47954,7 @@ This pane isn’t available yet.
 このペインはまだ利用できません。
 
 This server can insert only one file at a time.
-このサーバーでは一度に 1 つしかファイルを挿入できません。
+このサーバーでは一度に 1つしかファイルを挿入できません。
 
 This server can only accept files on its own host.
 このサーバーは自身のホスト上のファイルだけを受け付けます。
@@ -46100,7 +47963,7 @@ This server can’t receive file contents.
 このサーバーではファイルの内容を受け取れません。
 
 Two dragged items have the same name.
-ドラッグした 2 つの項目の名前が同じです。
+ドラッグした 2つの項目の名前が同じです。
 
 You don’t have permission to read that folder.
 このフォルダを読み取る権限がありません。
@@ -46124,7 +47987,7 @@ The theme must contain UTF-8 text.
 テーマには UTF-8 のテキストが必要です。
 
 You can keep up to {} custom themes. Delete one before adding another.
-カスタムテーマは {} 個まで保存できます。追加する前に 1 つ削除してください。
+カスタムテーマは {}個まで保存できます。追加する前に 1つ削除してください。
 
 no Ghostty theme color entries found
 Ghostty テーマの色が見つかりません。
@@ -46157,7 +48020,7 @@ Checking selected files…
 選択したファイルを確認中…
 
 Choose up to {} different files.
-異なるファイルを {} 個まで選んでください。
+異なるファイルを {}個まで選んでください。
 
 Finish entering the password before previewing links.
 リンクをプレビューする前にパスワードの入力を完了してください。
@@ -46274,7 +48137,7 @@ Enter a whole number of seconds from 0 to 600.
 秒数を 0 から 600 までの整数で入力してください。
 
 This server uses a fixed Undo Close limit of about 60 seconds.
-このサーバーで閉じた項目を開き直せる時間は約 60 秒に固定されています。
+このサーバーで閉じた項目を開き直せる時間は約 60秒に固定されています。
 
 Undo Close is off.
 「閉じた項目を開き直す」はオフです。
@@ -46337,10 +48200,16 @@ Chrome has no open windows. “{}” will open in a new one.
 Chrome のウィンドウはすべて閉じています。「{}」は新しいウィンドウで開きます。
 
 Chrome has one window left. To open “{}” there, press A or click the preview.
-Chrome のウィンドウが 1 つだけ開いています。「{}」をそこで開くには、A キーを押すか、プレビューをクリックしてください。
+Chrome のウィンドウが 1つだけ開いています。「{}」をそこで開くには、A キーを押すか、プレビューをクリックしてください。
 
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
-Chrome のウィンドウが {} 個開いています。「{}」を開くには、プレビューをクリックするか、表示された文字のキーを押してください。
+Chrome のウィンドウが {}個開いています。「{}」を開くには、プレビューをクリックするか、表示された文字のキーを押してください。
+
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+そのウィンドウでリンクを開けませんでした。ウィンドウを選んでもう一度試すか、「新しいウィンドウ」を選んでください。
+
+If you pick an Incognito window, the link opens in a regular one.
+シークレットウィンドウを選ぶと、リンクは通常のウィンドウで開きます。
 
 Members
 メンバー
@@ -46397,13 +48266,13 @@ Olo Rex Client sets this as {}:
 Olo Rex Client は {} として次の値を設定します:
 
 Olo Rex Client sets these {} settings as {}:
-Olo Rex Client は {1} として次の {0} 件の設定を変更します:
+Olo Rex Client は {1} として次の {0}件の設定を変更します:
 
 Olo Rex Client sets this back as {}:
 Olo Rex Client は {} として次の値を元に戻します:
 
 Olo Rex Client sets these {} settings back as {}:
-Olo Rex Client は {1} として次の {0} 件の設定を元に戻します:
+Olo Rex Client は {1} として次の {0}件の設定を元に戻します:
 
 Olo Rex Client sets these back as {}:
 Olo Rex Client は {} として次の値を元に戻します:
@@ -46625,7 +48494,7 @@ The reset request or account changed. Review the account and try again.
 リセット申請またはアカウントが変更されました。アカウントを確認してから、もう一度お試しください。
 
 Sync one account at a time when several have unanswered reset requests.
-未回答のリセット申請があるアカウントが複数ある場合は、1 つずつ同期してください。
+未回答のリセット申請があるアカウントが複数ある場合は、1つずつ同期してください。
 
 Remove “{}” and discard its unanswered reset request?
 「{}」を削除し、未回答のリセット申請を破棄しますか？
@@ -46655,4 +48524,28 @@ This vault is no longer available. Check the vault list and try again.
 この保管庫は利用できなくなりました。保管庫の一覧を確認してから、もう一度お試しください。
 
 Passwords couldn’t sync these changes because two items have the same ID.
-2 つの項目の ID が同じため、Passwords はこれらの変更を同期できませんでした。
+2つの項目の ID が同じため、Passwords はこれらの変更を同期できませんでした。
+
+No SSH key available
+利用できる SSH 鍵がありません
+
+Start or unlock your SSH agent and check that it has a key for {}.
+SSH エージェントを起動するかロックを解除して、{} 用の鍵があるか確認してください。
+
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+{} が sudo を使うにはパスワードが必要です。変更を加える前に、Rex は SSH 鍵を使って {} としてサインインします。
+
+Lets apps ask Olo Passwords for logins and SSH keys.
+アプリは Olo Passwords にログイン情報や SSH 鍵を要求できます。
+
+Olo couldn’t confirm whether {} received your typing.
+Olo は入力した内容が {} に届いたか確認できませんでした。
+
+Token Manager changed on the host. Check its status before trying again.
+ホスト上の Token Manager が変更されました。状態を確認してから、もう一度お試しください。
+
+Token Manager on this host is newer. Update Olo on this computer.
+このホストの Token Manager のほうが新しいバージョンです。このコンピューターの Olo を更新してください。
+
+This version of Olo can’t manage Token Manager on this host.
+このバージョンの Olo では、このホストの Token Manager を管理できません。

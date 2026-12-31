@@ -125,6 +125,8 @@ pub enum HostThing {
 #[serde(rename_all = "snake_case")]
 pub enum HostOp {
     Install,
+    /// Start an existing Token Manager without installing a program.
+    Start,
     Update,
     Remove,
 }
@@ -246,6 +248,13 @@ pub struct PoolStands {
     pub accounts: Option<usize>,
     /// Turned off there: its clients pass through.
     pub off: bool,
+    /// Rex compares the host and desktop releases when both are known.
+    /// Older clients send only the build and protocol checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_available: Option<bool>,
+    /// Why Rex cannot start or update this host's Token Manager.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
 }
 
 impl PoolStands {
@@ -253,7 +262,7 @@ impl PoolStands {
     /// (`carried`: this Olo carries the pool's program for hosts at all,
     /// [`Carries::pool`]).
     pub fn behind(&self, carried: bool) -> bool {
-        self.installed && carried && !(self.current && self.speaks)
+        self.installed && self.running && self.unavailable.is_none() && carried && self.update_available.unwrap_or(!(self.current && self.speaks))
     }
 }
 
@@ -450,6 +459,9 @@ pub struct ScreensThere {
     pub helper_follow: bool,
     /// Olo's version there; none: not there.
     pub installed: Option<String>,
+    /// Olo Desktop updates these tools. Older hosts have a separate bundle.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub desktop_managed: bool,
     /// When the release it was put from was made (its commit's time):
     /// by this, whether this Olo is newer.
     pub committed: Option<u64>,
@@ -594,6 +606,10 @@ pub struct Shown {
     /// Where an agent's screen opens there is being changed (to the
     /// host's own, `true`): shown as chosen until the host has answered.
     pub screens_default: Option<bool>,
+    /// A failed default choice and the host's explanation. Retrying
+    /// this choice must never install a bundle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screens_default_failed: Option<(bool, String)>,
     /// What is being done to which of the host's screens now.
     pub screen_doing: Vec<(String, ScreenDo)>,
     /// What couldn't be done to one of them last: its name, what wasn't
@@ -643,7 +659,13 @@ pub enum Stage {
     /// Signing in as root and asking how the server stands.
     Looking,
     /// Root there took none of the keys offered: which to offer.
-    RootKey { keys: Vec<AgentKey>, chosen: usize },
+    RootKey {
+        keys: Vec<AgentKey>,
+        chosen: usize,
+        /// Only offer Open Passwords when Rex identified its SSH agent.
+        #[serde(default)]
+        olo_agent: bool,
+    },
     /// How it stands is shown.
     Shown,
     /// `action` put to the person: what it runs, what it costs.
@@ -752,11 +774,11 @@ impl ScreensThere {
     pub fn lacking(&self) -> Option<String> {
         use olo_kit::tr;
         if !self.older.is_empty() {
-            Some(tr!("The host’s system is older than Olo’s programs need ({}). Only a newer system there cures it.", self.older.join(", ")).to_string())
+            Some(tr!("The host needs newer system libraries ({}). Update its operating system.", self.older.join(", ")).to_string())
         } else if !self.missing.is_empty() {
-            Some(tr!("Missing on the host: {}. Install them there (needs root), then Check Again.", self.missing.join(", ")).to_string())
+            Some(tr!("The host is missing libraries ({}). Install them as root, then click “{}”.", self.missing.join(", "), tr!("Check Again")))
         } else if !self.software {
-            Some(olo_kit::words::tr("The host has no software renderer (Mesa’s EGL and its drivers). Install them there (needs root), then Check Again.").to_string())
+            Some(tr!("The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.", tr!("Check Again")))
         } else {
             None
         }
@@ -764,11 +786,11 @@ impl ScreensThere {
 
     /// The screens that run there now, in a sentence; none: none do.
     pub fn running_said(&self) -> Option<String> {
-        match self.running.as_slice() {
-            [] => None,
-            [one] => Some(olo_kit::tr!("1 screen running: {}.", one).to_string()),
-            many => Some(olo_kit::tr!("{} screens running: {}.", many.len(), many.join(", ")).to_string()),
+        if self.running.is_empty() {
+            return None;
         }
+        let text = olo_kit::words::count(self.running.len() as u64, "1 screen is running ({}).", "{n} screens are running ({}).");
+        Some(olo_kit::words::fill(&text, &[&self.running.join(", ")]))
     }
 
     /// The version there and this Olo's, where this one is the later
@@ -790,7 +812,8 @@ impl ScreensThere {
         if let Some(chrome) = &self.chrome {
             parts.push(format!("Chrome {}", chrome.split('.').next().unwrap_or(chrome)));
         }
-        if self.bytes > 0 {
+        // A live switch to the desktop can precede the next size report.
+        if !self.desktop_managed && self.bytes > 0 {
             parts.push(olo_kit::files::format_size(self.bytes));
         }
         Some(parts.join(", "))

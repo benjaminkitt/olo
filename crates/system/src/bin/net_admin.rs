@@ -44,6 +44,7 @@ enum Request {
     Hosts { text: String, was: String },
     Shape { interface: String, shaping: Shaping },
     Profile { profile: String, ipv4: Addressing, device: Option<String> },
+    CheckedProfile { profile: String, ipv4: Addressing, device: String, identity: network::observed::WiredProfile },
 }
 
 fn conf(c: &NetConf) -> Result<(), String> {
@@ -109,6 +110,7 @@ fn serve() -> i32 {
             Ok(Request::Conf(c)) => conf(&c),
             Ok(Request::Hosts { text, was }) => hosts(&text, &was),
             Ok(Request::Shape { interface, shaping }) => shape(&interface, &shaping),
+            Ok(Request::CheckedProfile { profile, ipv4, device, identity }) => identity.apply(&device, &profile, &ipv4).map_err(|e| e.to_string()),
             Ok(Request::Profile { profile: p, ipv4, device }) => profile(&p, &ipv4, device.as_deref()),
         };
         let answer = match r {

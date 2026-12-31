@@ -1498,7 +1498,8 @@ impl ArmadaApp {
         let (name, value): (SharedString, SharedString) = (words.clone().into(), said.into());
         let read = canvas(move |g, b| g.agent(olo_kit::agent::Node { value: Some(value.clone()), ..olo_kit::agent::Node::label(name.clone(), b) })).absolute().inset_0();
         let words = if latest { StringView::new(words).lines(2) } else { StringView::new(words).wrap(true) };
-        view = view.child(div().w_full().pl(px(NAME_AT)).child(div().relative().w_full().child(read).child(words.unlabelled())));
+        let gap = if menu { m::TIGHT } else { 2.0 };
+        view = view.child(div().w_full().pl(px(NAME_AT)).pt(px(gap)).child(div().relative().w_full().child(read).child(words.unlabelled())));
         if !receipts.is_empty() {
             let mut lines = div().flex().flex_col().w_full().pl(px(NAME_AT)).pt(px(3.0));
             for (state, said) in receipts {
@@ -1686,7 +1687,7 @@ fn comment_head(head: Head) -> Element {
         let baseline = style::baseline_at(g, y, style::PLAIN_SIZE);
         let quiet = style::secondary_text(&p);
         let small = style::ui_font(FontWeight::NORMAL);
-        let mut right = b.right() - px(if head.menu { MENU_MARK } else { 0.0 });
+        let mut right = b.right() - px(if head.menu { MENU_MARK + m::TIGHT } else { 0.0 });
         if head.new {
             style::dot(g, point(right - px(NEW_DOT / 2.0), y), NEW_DOT, style::c(slate));
             right -= px(NEW_ROOM);

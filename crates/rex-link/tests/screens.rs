@@ -311,6 +311,68 @@ fn olo_is_not_removed_under_a_running_screen() {
     assert!(out(&host.helper(&["remove"])).contains("nothing to take off"));
 }
 
+#[test]
+fn a_local_desktop_supplies_screens_without_becoming_an_install_target() {
+    let host = Host::with_desktop("local-desktop", "home/.local".as_ref());
+    host.with_olo("[]");
+    let bin = host.prefix().join("bin");
+    let tool = bin.join("olo-screen");
+    let program = "#!/bin/sh\nOLO_TEST_SCREEN_CAPS=screens-state,lifecycle-lock,control-lock\necho \"$@\"\n";
+    std::fs::write(&tool, program).unwrap();
+    for name in ["olo-session", "olo-app-server", "olo-chrome"] {
+        std::fs::copy(&tool, bin.join(name)).unwrap();
+    }
+    let run = |args: &[&str]| host.command(Path::new(HELPER)).env_remove("OLO_HOST_DESKTOP").env("OLO_ALLOW_TEST_SCREEN_CAPS", "1").arg("screen").args(args).output().unwrap();
+    let view = run(&["tree", "demo"]);
+    assert!(view.status.success(), "{}", err(&view));
+    assert_eq!(out(&view).trim(), "tree demo");
+    assert!(out(&run(&["--protocol"])).contains("screens-state"));
+    let status: serde_json::Value = serde_json::from_slice(&run(&["status"]).stdout).unwrap();
+    assert_eq!(status["installed"], "9-test");
+    assert_eq!(status["desktop_managed"], true);
+    assert_eq!(status["bytes"], 0, "never count the whole account as a removable bundle");
+    let remove = run(&["remove"]);
+    assert!(remove.status.success() && out(&remove).contains("uses Olo Desktop"));
+    assert_eq!(std::fs::read_to_string(&tool).unwrap(), program);
+    // Watch without restarting the helper. A bundle at the very same
+    // release changes who can update it, even when the version stays put.
+    let mut watch = Session(
+        host.command(Path::new(HELPER)).env_remove("OLO_HOST_DESKTOP").env("OLO_ALLOW_TEST_SCREEN_CAPS", "1").args(["screen", "follow"]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap(),
+    );
+    let events = live_and_follow::follow_event_channel(watch.0.stdout.take().unwrap());
+    let expect = |desktop, version: Option<&str>| {
+        use olo_rex_link::screen_wire::FollowEvent;
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            let event = events.recv_timeout(until.saturating_duration_since(Instant::now())).expect("the ownership change was not published").expect("follow exited");
+            if let FollowEvent::Snapshot { status, .. } | FollowEvent::Status { status } = event
+                && (status.desktop_managed, status.installed.as_deref()) == (desktop, version)
+            {
+                break;
+            }
+        }
+    };
+    expect(true, Some("9-test"));
+    let managed = host.prefix().join("share/olo/desktop");
+    std::fs::create_dir(&managed).unwrap();
+    assert!(!run(&["tree", "demo"]).status.success(), "never mask a partially installed bundle");
+    expect(false, None);
+    std::fs::create_dir_all(managed.join("share/olo")).unwrap();
+    std::fs::create_dir(managed.join("bin")).unwrap();
+    std::fs::copy(&tool, managed.join("bin/olo-screen")).unwrap();
+    std::fs::write(managed.join("share/olo/version"), "9-test\n").unwrap();
+    expect(false, Some("9-test"));
+    std::fs::remove_dir_all(&managed).unwrap();
+    expect(true, Some("9-test"));
+    let other = host.command(Path::new(HELPER)).env("OLO_HOST_DESKTOP", host.dir.join("explicit")).args(["screen", "tree", "demo"]).output().unwrap();
+    assert!(!other.status.success(), "an explicit empty prefix must stay empty");
+    std::fs::write(&tool, "#!/bin/sh\necho unisolated\n").unwrap();
+    assert!(!run(&["tree", "demo"]).status.success());
+    expect(false, None);
+    std::fs::write(&tool, program).unwrap();
+    expect(true, Some("9-test"));
+}
+
 /// `olo screen` on a host: the desktop's unless told (`--on`, then
 /// `OLO_SCREENS_ON`, then the host's default), with `--on` and its word
 /// taken out of what is passed on either way; what puts Olo here and
@@ -765,6 +827,37 @@ fn output_within(mut command: Command, guard: Duration) -> Output {
     }
     let [stdout, stderr, _] = got;
     Output { status: child.wait().unwrap(), stdout, stderr }
+}
+
+#[test]
+fn the_host_installer_leaves_the_desktop_and_other_account_files_alone() {
+    let host = Host::with_desktop("local-desktop", "home/.local".as_ref());
+    host.with_olo("[]");
+    let tool = host.prefix().join("bin/olo-screen");
+    let before = std::fs::read(&tool).unwrap();
+    let keep = host.prefix().join("share/document");
+    std::fs::write(&keep, "keep me").unwrap();
+
+    let alias = host.dir.join("desktop");
+    std::os::unix::fs::symlink(host.prefix(), &alias).unwrap();
+    let version = "2026.12.14-cccccccc";
+    let dl = host.dir.join("dl");
+    fork_archive(&dl, version);
+    let archive = dl.join(format!("olo-{version}-{}.tar.zst", olo_release::arch()));
+    for target in [&host.prefix(), &alias] {
+        for action in ["install", "remove"] {
+            let mut command = host.command(Path::new(HELPER));
+            command.env("OLO_HOST_DESKTOP", target).args(["screen", action]);
+            if action == "install" {
+                command.args(["--no-chrome", "--no-emoji-font", "--from"]).arg(&archive);
+            }
+            let output = output_within(command, INSTALL_HANG_GUARD);
+            assert_eq!(output.status.code(), Some(1), "{action} in {target:?}: {}", err(&output));
+            assert!(target.exists());
+            assert_eq!(std::fs::read(&tool).unwrap(), before);
+            assert_eq!(std::fs::read_to_string(&keep).unwrap(), "keep me");
+        }
+    }
 }
 
 /// A release archive of Olo's form (`olo/` with `VERSION`, an
@@ -1737,6 +1830,16 @@ write_fixture_owner() {
                         subscribers.lock().unwrap().push(clone);
                     }
                 }
+                Some("outputs") => {
+                    // A failed display snapshot must not stall the first
+                    // frame or break the existing event subscription.
+                    // The test sends events through a clone of this socket.
+                    // Serialize the reply with those writes, one line at a time.
+                    let _order = subscribers.lock().unwrap();
+                    if stream.write_all(b"{\"type\":\"error\",\"message\":\"unknown request\"}\n").is_err() {
+                        break;
+                    }
+                }
                 Some("screenshot") => {
                     let Some(path) = req["path"].as_str() else { break };
                     screenshots.fetch_add(1, Ordering::SeqCst);
@@ -1901,7 +2004,7 @@ write_fixture_owner() {
         rx
     }
 
-    fn follow_event_channel(stdout: std::process::ChildStdout) -> std::sync::mpsc::Receiver<Option<FollowEvent>> {
+    pub(super) fn follow_event_channel(stdout: std::process::ChildStdout) -> std::sync::mpsc::Receiver<Option<FollowEvent>> {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut reader = BufReader::new(stdout);
@@ -2680,6 +2783,47 @@ write_fixture_owner() {
         let received = server.received_inputs();
         assert_eq!(received.iter().filter(|e| e["type"] == "wheel" && e["dx"] == 1).count(), 0, "a prefix of a malformed request reached the screen");
         assert_eq!(received, valid);
+    }
+
+    #[test]
+    fn a_change_of_scale_reaches_the_viewer_without_a_new_picture() {
+        use olo_rex_link::screen_wire::{MSG_STATUS, decode_server_msg};
+        use std::io::Read as _;
+
+        let (_fixture, dir) = super::scratch::new("screen-scale");
+        let rt = dir.join("run");
+        std::fs::create_dir_all(&rt).unwrap();
+        let sock = rt.join("qa.sock");
+        let mut stub = SessionStub::start("qa");
+        let server = FakeAppServer::start_in(&mut stub, sock.clone(), 128, 64, make_rgba(128, 64, 3));
+        write_screen_json(&rt, "qa", stub.pid(), &sock, 128, 64);
+        let mut child = super::Session(spawn_stream(&dir, "qa"));
+        let mut stdout = child.0.stdout.take().unwrap();
+        let (send, recv) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            assert!(matches!(read_server_msg(&mut stdout), Ok(Some(ServerMsg::Frame { .. }))));
+            send.send(None).unwrap();
+            let mut header = [0; 5];
+            stdout.read_exact(&mut header).unwrap();
+            assert_eq!(header[0], MSG_STATUS);
+            let length = u32::from_le_bytes(header[1..].try_into().unwrap()) as usize;
+            assert!(length < 1024);
+            let mut body = vec![0; length];
+            stdout.read_exact(&mut body).unwrap();
+            // A viewer that predates the scale field sees a normal status.
+            assert!(matches!(decode_server_msg(MSG_STATUS, &body), Ok(ServerMsg::Status(s)) if !s.error && !s.reconnecting));
+            let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            send.send(status["output_scale"].as_f64()).unwrap();
+        });
+        assert_eq!(recv.recv_timeout(Duration::from_secs(10)).unwrap(), None);
+        server.wait_subscriber(Duration::from_secs(5));
+        let update = serde_json::json!({"type":"event","event":{"type":"outputs_changed","outputs":[
+            {"name":"mirror","mirror_of":"HEADLESS-1","scale":2.0},{"name":"HEADLESS-1","scale":1.5}
+        ]}});
+        writeln!(&mut server.subscribers.lock().unwrap()[0], "{update}").unwrap();
+        assert_eq!(recv.recv_timeout(Duration::from_secs(5)).unwrap(), Some(1.5));
+        drop(child.0.stdin.take());
+        assert!(wait_child_timeout(&mut child.0, Duration::from_secs(10)).success());
     }
 
     #[test]

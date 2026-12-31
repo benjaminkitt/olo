@@ -286,6 +286,10 @@ impl ArmadaEngine {
                 };
                 let of = EntryOf { reply_to: Some(to.id.clone()), thread: Some(to.thread.clone()), ..Default::default() };
                 let receipt = self.tell(caller, &ag, &text, &envelope, &of, across.as_ref(), None)?;
+                if to.given_at.is_none() {
+                    self.mark_kept(&to.tree_id, &to.handle);
+                    self.messages_changed(&to.tree_id, &to.handle);
+                }
                 Ok(ResponseData::Replied { to: to.from, msg_id: receipt.msg_id.clone(), receipt: Some(receipt) })
             }
             Party::Unknown => Err(no_such_message()),
@@ -301,6 +305,8 @@ impl ArmadaEngine {
         };
         let (id, event) = self.db.keep_reply(me, &person, to, text, told).map_err(|e| e.refusal())?;
         self.broadcast(ServerPush::Event(event));
+        // Even an earlier delivery can have a reminder still queued.
+        self.mark_kept(tree, handle);
         self.messages_changed(tree, handle);
         Ok(ResponseData::Replied { to: Party::Person { name: person, known_by: None }, msg_id: id, receipt: None })
     }

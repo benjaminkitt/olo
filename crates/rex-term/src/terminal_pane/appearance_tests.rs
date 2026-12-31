@@ -306,3 +306,28 @@ fn kitty_one_pixel_placements_align_the_sprite_and_its_clip() {
         }
     }
 }
+
+#[test]
+fn a_block_cursor_keeps_the_suggestion_legible_and_covers_the_whole_wide_letter() {
+    let mut term = GhosttyTerminal::new(24, 4).unwrap();
+    let mut state = olo_rex_vt::RenderState::new().unwrap();
+    let mut frame = crate::frame::Frame::new();
+    let theme = themes::from_olo_terminal(olo_theme::Palette::light().terminal_in(olo_theme::ThemeMode::Light));
+    term.apply_theme(&theme).unwrap();
+    term.vt_write("$ git \x1b[2mstatus\x1b[0m\r\n$ git 界Z".as_bytes());
+    for (line, column) in [(1, 7), (2, 7), (2, 8)] {
+        term.vt_write(format!("\x1b[{line};{column}H").as_bytes());
+        frame.capture(&mut state, &term).unwrap();
+        let (colors, cursor) = frame.header.as_ref().unwrap();
+        let (x, y) = cursor.viewport_pos.unwrap();
+        let cell = &frame.rows[&frame.order[y as usize]].row.cells[x as usize];
+        if line == 1 {
+            assert!(cell.style.faint);
+        }
+        let rect = Bounds::new(point(px(f32::from(x) * 9.), px(f32::from(y) * 19.)), size(px(9.), px(19.)));
+        let block = block::Block::new(rect, cell.wide, colors.cursor.or(theme.cursor).unwrap(), colors.background, settings::MINIMUM_CONTRAST, CursorLook::default());
+        assert_eq!(block.fill.background, olo_kit::solid_background(hsla(colors.cursor.or(theme.cursor).unwrap())));
+        assert_eq!(block.ink, hsla(colors.background));
+        assert_eq!((block.fill.bounds.left(), block.fill.bounds.right()), (px(54.), px(if line == 1 { 63. } else { 72. })));
+    }
+}

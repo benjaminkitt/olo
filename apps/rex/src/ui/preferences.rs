@@ -80,6 +80,15 @@ fn change(edit: Edit) -> ProviderRun {
     ProviderRun::pending(async move { receive.await.map_err(|_| "The preferences writer stopped.".to_owned())? })
 }
 
+/// Toggle the saved header preference in order with edits from Preferences.
+pub(super) fn toggle_headers() -> ProviderRun {
+    change(Box::new(|model| {
+        let id = "client.setting.interface.panes.headers";
+        let value = if model.text(id) == "always_show" { "hidden" } else { "always_show" };
+        Ok((model.apply(id, &json!({"value": value}))?, Value::Null))
+    }))
+}
+
 pub(crate) fn sidebar_changed() {
     panel::refresh();
     broadcast_msg(WinMsg::Redraw);
@@ -258,7 +267,7 @@ impl RexWindow {
     fn focus_sidebar_filter(&mut self, cx: &mut olo_kit::Cx<Self>) -> ProviderRun {
         let sessions = the_hub().state.lock().unwrap_or_else(|e| e.into_inner()).settings.sidebar_mode == SidebarMode::Sessions;
         if sessions && self.session_search_field.is_none() {
-            let field = widgets::text_field(cx, |f| f.name("Filter Sidebar").hint(olo_kit::words::tr("Filter Sidebar")));
+            let field = widgets::text_field(cx, |f| f.name("Filter Sidebar").hint("Filter Sidebar"));
             cx.subscribe(&field, |window: &mut RexWindow, event: &TextFieldEvent, cx| {
                 if matches!(event, TextFieldEvent::Changed) {
                     window.sidebar_scroll.set_offset(cx, Default::default());

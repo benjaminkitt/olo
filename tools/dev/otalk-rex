@@ -5,6 +5,8 @@ Build olo-otalk, olo-rex, app_server, olo-bus and olo-fakesound in dev.
 For --client, build olo-deskbar beside the desktop programs too.
 Add olo-session for --client-case reload, quick-reload or sessions. Run sessions
 alone to check navigation and sidebar restoration with duplicate names.
+Use --fixture-only --brush-launch BRUSH HELPER to start a command through
+olo-rex-link on a private account with brush as its login shell.
 Build olo-palette for --client-case providers. It checks the launcher,
 host commands, a keyboard change and the standalone Rex session index.
 Build olo-tracker for --client-case paths. It checks printed paths and their destination in another pane.
@@ -288,6 +290,25 @@ def fixture():
     check(len(windows) == len(AGENTS), "The scratch Rex tabs did not open.")
     check(tab(name) == (sid, result["window_id"], block), "Rex focused the wrong pane.")
     close_tab(sid, result["window_id"])
+    if os.environ.get("OT_REX_BRUSH_LAUNCH"):
+        # Starting the helper's child used to fail before it ran. Rex
+        # passed +m to brush when it requested interactive shell startup.
+        check(os.environ.get("OLO_REX_AGENTS_DIR") == "/work/agents" and (WORK / "rex.sock").is_socket(),
+              "The launch check needs a private Rex server and agents folder.")
+        helper = "/opt/olo-check/olo-rex-link"
+        env = dict(os.environ, REX_BLOCK=observations[0]["block"])
+
+        def agent(*args):
+            return subprocess.run([helper, "agent", "--server", ENDPOINT, *args], env=env, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, check=True, timeout=20).stdout
+
+        try:
+            child = json.loads(agent("start", "--command", "--name", "brush-child", "--json", "--", "/work/bin/claude"))
+            pid = harness(sid, child["block_id"], "claude")
+            check(child["parent_window_id"] == observations[0]["window"], "The child started in another tab.")
+            save_report("brush-child", dict(pid=pid, block=child["block_id"]))
+        finally:
+            agent("retire")
     check(not any(f.stat().st_size for f in (WORK / "logs").glob("*.input")), "Unexpected terminal input.")
     save_report("fixture", observations)
     print("Rex identified all five fake agents.")
@@ -5354,6 +5375,8 @@ def main():
     parser.add_argument("--server-bin", type=Path, help="use a trusted absolute path to a specific Linux Rex executable")
     parser.add_argument("--codex-bin", type=Path, help="read the skill list with this standalone Codex binary during the agents case")
     parser.add_argument("--fixture-only", action="store_true", help="check the scratch server and fake harnesses only")
+    parser.add_argument("--brush-launch", nargs=2, type=Path, metavar=("BRUSH", "HELPER"),
+                        help="check olo-rex-link child startup on a brush account in --fixture-only")
     parser.add_argument("--startup-only", action="store_true", help="check a pinned server's startup report in a fresh home")
     parser.add_argument("--identity-only", action="store_true", help="check whether the private peer returns an account, without recording it")
     parser.add_argument("--unlisted-user", action="store_true", help="omit the test user from /etc/passwd for --identity-only")
@@ -5368,6 +5391,9 @@ def main():
     parser.add_argument("--fractional", action="store_true", help="include 1.25× and 1.75× in --pictures")
     parser.add_argument("--compact", action="store_true", help="use the smallest request and picker windows")
     args = parser.parse_args()
+    if args.brush_launch and (not args.fixture_only or not all(
+            p.is_absolute() and p.is_file() and os.access(p, os.X_OK) for p in args.brush_launch)):
+        parser.error("--brush-launch needs --fixture-only and absolute paths to brush and olo-rex-link.")
     if args.startup_only:
         if args.client or args.fixture_only or args.identity_only or args.unlisted_user or not args.server_bin:
             parser.error("Use --startup-only with --server-bin and no other workflow.")
@@ -5469,7 +5495,9 @@ def sandbox(scratch, out, args, *, serve=False, files=None, worklist=None):
     # PID namespace, so the PID from Rex can identify a fake harness.
     uid, gid = os.getuid(), os.getgid()
     passwd = scratch / "passwd"
-    passwd.write_text("" if args.unlisted_user else f"tester:x:{uid}:{gid}:Tester:/work/home:/bin/bash\n")
+    brush = getattr(args, "brush_launch", None)
+    shell = "/usr/local/bin/brush" if brush else "/bin/bash"
+    passwd.write_text("" if args.unlisted_user else f"tester:x:{uid}:{gid}:Tester:/work/home:{shell}\n")
     work = scratch / "work"
     work.mkdir()
     for name in ("home", "run", "state", "tmp"):
@@ -5529,6 +5557,8 @@ def sandbox(scratch, out, args, *, serve=False, files=None, worklist=None):
         extra = drivers(args)
     for name in ["otalk-rex", "otalk", "tsession", "tsession-paths", "dev-build", *extra]:
         cmd += ["--ro-bind", ROOT / "tools/dev" / name, "/src/tools/dev/" + name]
+    if brush:
+        cmd += ["--ro-bind", brush[0].resolve(), shell, "--ro-bind", brush[1].resolve(), "/opt/olo-check/olo-rex-link"]
     if args.client_case == ["agents"] and args.codex_bin:
         cmd += ["--ro-bind", args.codex_bin.resolve(strict=True), "/opt/olo-check/codex"]
     if args.client_case == ["ssh"]:
@@ -5603,6 +5633,8 @@ def sandbox(scratch, out, args, *, serve=False, files=None, worklist=None):
                CARGO_TARGET_DIR="/target", TSESSION_TREE_ONLY="1", OLO_OTALK_EXTERNAL_REX="1")
     if args.previous_desktop_dir:
         env["OT_REX_EARLIER"] = "1"
+    if brush:
+        env.update(SHELL="/bin/bash", OT_REX_BRUSH_LAUNCH="1")
     if args.unlisted_user:
         env.update(SHELL="/bin/bash", OT_REX_UNLISTED_USER="1")
     env["OT_REX_OPTIONS"] = json.dumps({k: getattr(args, k) for k in ("client", "client_case", "migration_agent", "fixture_only", "identity_only", "startup_only", "theme", "scale", "pictures", "fractional", "compact")})

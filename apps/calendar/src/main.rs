@@ -675,7 +675,7 @@ impl Calendar {
             writing: 0,
             agenda_scroll: ScrollHandle::new(),
         };
-        v.place_hours(cx);
+        v.place_date(cx);
         v.wake_when_due(cx);
         // Started to show something (a reminder's Show, the window shut).
         if let Some((href, start, account)) = to_reveal(&std::env::args().skip(1).collect::<Vec<_>>()) {
@@ -702,10 +702,13 @@ impl Calendar {
         }
     }
 
-    /// The hours, the first time they show, start a little before the
-    /// working day (once they're laid out: there's nothing to scroll
-    /// before); after that they're where the person left them.
-    fn place_hours(&mut self, cx: &mut Cx<Self>) {
+    /// Show the chosen week in Month. Day and Week share the same
+    /// scroll position after the first visit.
+    fn place_date(&mut self, cx: &mut Cx<Self>) {
+        if self.settings.mode == Mode::Month {
+            month::reveal_week(self);
+            return;
+        }
         if self.hours_placed || !matches!(self.settings.mode, Mode::Day | Mode::Week) {
             return;
         }
@@ -1807,6 +1810,7 @@ impl Calendar {
         if day != self.cursor {
             self.cursor = day;
             self.mini = (day.year(), day.month());
+            self.place_date(cx);
             self.look(cx);
             cx.invalidate();
         }
@@ -1835,7 +1839,7 @@ impl Calendar {
         if self.can_view() && mode != self.settings.mode {
             self.settings.mode = mode;
             self.save();
-            self.place_hours(cx);
+            self.place_date(cx);
             self.look(cx);
             cx.invalidate();
         }
@@ -2478,6 +2482,7 @@ impl View for Calendar {
             c if c.starts_with("week-start:") => {
                 let Ok(day) = c[11..].parse::<u8>() else { return false };
                 self.settings.week_start = Some(day % 7);
+                self.place_date(cx);
                 self.save();
                 self.covered = None;
                 self.look(cx);
@@ -2503,6 +2508,7 @@ impl View for Calendar {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        cx.set_window_title(olo_kit::words::tr("Calendar"));
         view::body(self, cx)
     }
 

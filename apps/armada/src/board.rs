@@ -99,7 +99,9 @@ fn board_across(page_w: f32) -> usize {
 
 /// Dismiss's words, for `n` selected: a question follows for more than one.
 pub(crate) fn dismiss_label(n: usize) -> String {
-    olo_kit::words::count(n.max(1) as u64, "Dismiss Item", "Dismiss {n} Items…")
+    // The confirmation depends on how many entries were selected.
+    // Russian uses the same grammatical form for 1 and 21.
+    if n <= 1 { olo_kit::words::tr("Dismiss Item").to_owned() } else { olo_kit::words::count(n as u64, "Dismiss 1 Item…", "Dismiss {n} Items…") }
 }
 
 /// The board's sections in the order they are always shown: what waits on the person,
@@ -852,23 +854,25 @@ impl ArmadaApp {
             .iter()
             .map(|&s| f32::from(style::text_width(short_label(s), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + SECTION_LEFT + SECTION_RIGHT + 1.0)
             .fold(0.0, f32::max);
-        // Only the displayed column changes. The saved sort still uses “Item”.
-        let item_title = olo_kit::words::lookup("Board Item").map(SharedString::new).unwrap_or_else(|| "Item".into());
+        // The saved sort and column layout both use “Item” in every language.
+        let item = |width| {
+            let mut column = Column::new("Item", width);
+            if let Some(title) = olo_kit::words::lookup("Board Item") {
+                column.title = SharedString::new(title);
+            }
+            column
+        };
         let cols = if wide {
             let section = section.min(table_w - 122.0 - 84.0 - 88.0).max(96.0);
             let owner = owner_w(84.0, section + 88.0);
-            crate::fit_titles(
-                vec![Column::new(item_title, (table_w - section - 88.0 - owner).max(122.0)), Column::new("Section", section), Column::new("Owner", owner), Column::new("Updated", 88.0).right()],
-                0,
-                122.0,
-            )
+            crate::fit_titles(vec![item((table_w - section - 88.0 - owner).max(122.0)), Column::new("Section", section), Column::new("Owner", owner), Column::new("Updated", 88.0).right()], 0, 122.0)
         } else if table_w >= 300.0 {
             let section = section.min(table_w - 120.0 - 90.0).max(90.0);
             let owner = owner_w(90.0, section);
-            crate::fit_titles(vec![Column::new(item_title, (table_w - section - owner).max(120.0)), Column::new("Section", section), Column::new("Owner", owner)], 0, 120.0)
+            crate::fit_titles(vec![item((table_w - section - owner).max(120.0)), Column::new("Section", section), Column::new("Owner", owner)], 0, 120.0)
         } else {
             let section = section.min(table_w - 100.0).max(84.0);
-            crate::fit_titles(vec![Column::new(item_title, (table_w - section).max(100.0)), Column::new("Section", section)], 0, 100.0)
+            crate::fit_titles(vec![item((table_w - section).max(100.0)), Column::new("Section", section)], 0, 100.0)
         };
         let n_cols = cols.len();
         let rows = self.board.len();
@@ -1234,7 +1238,7 @@ mod tests {
             app.board = vec![entry("e1", BoardSection::Doing, "sam", "Check the proof", 2), entry("e2", BoardSection::Next, "sam", "Print the proof", 1)];
             cx.invalidate();
         });
-        for (height, heading, titles) in [(230.0, false, true), (250.0, true, true), (280.0, true, true)] {
+        for (height, heading, titles) in [(crate::MIN_HEIGHT, false, true), (230.0, false, true), (250.0, true, true), (280.0, true, true)] {
             let (nodes, _) = crate::projects::test_host::drawn_sized(&window, 1254.0, height, |nodes| nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some("Message")));
             let rows: Vec<_> = nodes.iter().filter(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.contains("the proof"))).collect();
             assert_eq!(rows.len(), 2);
@@ -1537,6 +1541,41 @@ mod tests {
             Some(ConfirmAction::DismissBoardEntries { ids }) => Some(ids.clone()),
             _ => None,
         }
+    }
+
+    #[test]
+    fn the_dismiss_menu_names_all_21_items_and_promises_a_question_only_for_several() {
+        let Some(language) = crate::projects::test_host::alone_in_each(&["ru", "ja"], "board::tests::the_dismiss_menu_names_all_21_items_and_promises_a_question_only_for_several") else {
+            return;
+        };
+        let _lint = olo_kit::lint::Lint::new();
+        let window = status_window(&local_conn(crate::test_dir::nowhere()), 1060.);
+        ask(&window, |app, cx| {
+            let items = (0..21).map(|i| entry(&format!("e{i}"), BoardSection::Doing, "a", &format!("Draft {i}"), i)).collect();
+            board_news(app, items, cx);
+        });
+        let label = || {
+            ask(&window, |app, cx| {
+                let menus = app.menus(cx);
+                let dismiss = menus.iter().find_map(|m| m.find_action("board.dismiss")).unwrap();
+                assert!(dismiss.enabled);
+                dismiss.label.to_string()
+            })
+        };
+        select_rows(&window, &[0]);
+        let single = label();
+        select_rows(&window, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
+        let several = label();
+        let asked = ask(&window, |app, cx| {
+            app.message(Msg::DismissSelectedBoardEntries, cx);
+            let ids = dismiss_asked(app);
+            app.message(Msg::CancelConfirm, cx);
+            ids
+        });
+        window.close();
+        assert_eq!(asked.unwrap().len(), 21);
+        let expected = if language == "ru" { ("Отклонить пункт", "Отклонить 21 пункт…") } else { ("項目を却下", "21件を却下…") };
+        assert_eq!((single.as_str(), several.as_str()), expected);
     }
 
     #[test]

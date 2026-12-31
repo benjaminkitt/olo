@@ -8,6 +8,142 @@ import unittest
 
 
 class WatcherTest(unittest.TestCase):
+    def test_failed_start_can_remove_only_its_own_guest(self):
+        import runpy
+        import shutil
+        import uuid
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        tool = Path(__file__).resolve().parents[1] / "dev/armada-vm"
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
+            with patch.dict(os.environ, OLO_ARMADA_VM_ROOT=tmp):
+                script = runpy.run_path(tool)
+            first, second = uuid.uuid4(), uuid.uuid4()
+            vm = Path(tmp) / "demo"
+
+            def fail_start(args, folder):
+                raise OSError("interrupted after claiming the name")
+
+            def remove(args, folder):
+                self.assertEqual(folder, vm)
+                shutil.rmtree(folder)
+
+            # Stop at the machine boundary. Only the private files and locks are real.
+            script["up"].__globals__.update(road=lambda: "direct", checked=lambda a: None,
+                                            up_direct=fail_start, stop_machine=remove)
+
+            def start(launch):
+                args = SimpleNamespace(name="demo", image="fedora44", disposable_disk=False,
+                                       ssh_port=2222, quic_port=4444, while_alive=None, launch_id=launch)
+                with self.assertRaises(OSError):
+                    script["up"](args)
+
+            def cleanup(launch):
+                script["down"](SimpleNamespace(name="demo", watch_fd=None, launch_id=launch))
+
+            start(None)
+            cleanup(first)  # The caller never got far enough to claim the name.
+            self.assertTrue(vm.is_dir())
+            cleanup(None)  # Explicit down still works with older guests.
+            self.assertFalse(vm.exists())
+
+            start(first)
+            cleanup(first)
+            self.assertFalse(vm.exists())
+            start(second)
+            cleanup(first)  # Late cleanup of the previous attempt.
+            self.assertTrue(vm.is_dir())
+            marker = vm / "launch-id"
+            for damaged in (b"", str(second).encode()[:-1], b"z" * 36, b"\xff" * 36):
+                marker.write_bytes(damaged)
+                cleanup(second)
+                self.assertTrue(vm.is_dir())
+            marker.write_text(str(second))
+            cleanup(second)
+            self.assertFalse(vm.exists())
+
+    def test_an_interrupted_claim_leaves_the_guest_name_available(self):
+        import io
+        import runpy
+        import uuid
+        from contextlib import redirect_stderr, redirect_stdout
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        tool = Path(__file__).resolve().parents[1] / "dev/armada-vm"
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
+            with patch.dict(os.environ, OLO_ARMADA_VM_ROOT=tmp):
+                script = runpy.run_path(tool)
+            vm = Path(tmp) / "demo"
+            a = SimpleNamespace(name="demo", image="fedora44", disposable_disk=True, ssh_port=2222,
+                                quic_port=4444, while_alive=None, watch_fd=None, launch_id=uuid.uuid4())
+            script["up"].__globals__.update(road=lambda: "direct", checked=lambda a: None,
+                                            up_direct=lambda a, folder: None, stop_machine=lambda *_: self.fail("wrong guest"),
+                                            running=lambda _: False, in_use=lambda _: False)
+            write = Path.write_text
+
+            def interrupted(path, value):
+                if path.name == "ssh-port":
+                    raise InterruptedError()
+                return write(path, value)
+
+            with patch.object(Path, "write_text", interrupted), self.assertRaises(InterruptedError):
+                script["up"](a)
+            script["down"](a)
+            self.assertFalse(vm.exists())
+
+            def competing(path, value):
+                if path.name == "quic-port":
+                    with redirect_stdout(io.StringIO()) as listing:
+                        script["listed"](None)
+                    self.assertEqual(listing.getvalue(), "")
+                    vm.mkdir()
+                return write(path, value)
+
+            # An older up can have made an empty directory after our first check.
+            with patch.object(Path, "write_text", competing), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as clash:
+                script["up"](a)
+            self.assertEqual(clash.exception.code, 3)
+            self.assertEqual(list(vm.iterdir()), [])
+            vm.rmdir()
+
+            other = SimpleNamespace(**vars(a))
+            other.launch_id = uuid.uuid4()
+            script["up"](other)
+            script["down"](a)
+            self.assertEqual({p.name: p.read_text() for p in vm.iterdir()},
+                             {"launch-id": str(other.launch_id), "disposable": "", "road": "direct", "ssh-port": "2222", "quic-port": "4444"})
+
+    def test_a_podman_collision_cannot_claim_an_existing_container(self):
+        import io
+        import runpy
+        import uuid
+        from contextlib import redirect_stderr
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        tool = Path(__file__).resolve().parents[1] / "dev/armada-vm"
+        with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR") or "/var/tmp") as tmp:
+            with patch.dict(os.environ, OLO_ARMADA_VM_ROOT=tmp):
+                script = runpy.run_path(tool)
+            a = SimpleNamespace(name="demo", image="fedora44", cpus=2, disk=20, share=[], packages="", attach=[],
+                                virtio_display=False, disposable_disk=True, ssh_port=2222, quic_port=4444,
+                                while_alive=None, watch_fd=None, launch_id=uuid.uuid4())
+
+            def inspect(*args, **kw):
+                self.assertEqual(args[:3], ("podman", "container", "exists"))
+                return SimpleNamespace(returncode=0 if args[3] == present else 1)
+
+            script["up"].__globals__.update(road=lambda: "podman", run=inspect,
+                                            provisioning=lambda: self.fail("a conflicting container reached provisioning"))
+            for present in ("olo-armada-vm-demo", f"olo-armada-vm-demo-{a.launch_id}"):
+                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as clash:
+                    script["up"](a)
+                self.assertEqual(clash.exception.code, 3)
+                script["down"](a)
+                self.assertFalse((Path(tmp) / "demo").exists())
+
     def test_only_the_watched_machine_goes_with_its_owner(self):
         # Run the watcher in the foreground so the test can wait for it.
         # The private guest folders have no machine, disk or pidfile.

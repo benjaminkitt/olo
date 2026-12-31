@@ -502,6 +502,12 @@
         <li><b>Upgrade from the tray.</b> Deskbar checks for new releases and offers an Upgrade button in the tray that installs the update and reloads the desktop in&nbsp;place.</li>
       </ol>
       <details class="more">
+        <summary>The installer closes before the license screen on Fedora 44</summary>
+        <p>If the terminal shows <code>LLVM ERROR</code> with <code>X86ISD::MGATHER</code>, update the graphics packages. Then run the installer again as your regular user.</p>
+<pre class="code"><span class="ln"><span class="p">$</span> sudo dnf upgrade mesa-vulkan-drivers mesa-dri-drivers llvm-libs &amp;&amp;</span>
+<span class="ln">    ./olo-installer-x86_64</span></pre>
+      </details>
+      <details class="more">
         <summary>Or run Olo Agent Armada standalone on any Linux Wayland desktop</summary>
         <p>No Olo Desktop required. Download the standalone Linux Wayland AppImage, plus the Linux host daemon (<code>olo-armadad</code>) and <code>oa</code> CLI:</p>
         <ul>

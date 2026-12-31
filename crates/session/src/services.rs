@@ -412,8 +412,8 @@ mod tests {
         // a test process would end of it.)
         // SAFETY: setting a signal's disposition.
         unsafe { libc::signal(libc::SIGIO, libc::SIG_IGN) };
-        let dir = std::env::temp_dir().join(format!("olo-session-services-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let scratch = crate::test_dir::with_limit("olo-session-services-", 107 - "/s.sock".len());
+        let dir = scratch.path();
         let path = dir.join("s.sock");
         let mut control = Control::bind(&path).expect("bound");
         let mut asker = UnixStream::connect(&path).unwrap();
@@ -451,7 +451,6 @@ mod tests {
         line.clear();
         assert!(std::io::BufRead::read_line(&mut reader, &mut line).is_err() || line.is_empty(), "sent again unchanged: {line}");
         control.remove();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

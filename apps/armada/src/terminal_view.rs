@@ -467,6 +467,20 @@ impl TerminalView {
         self.mouse_down(&window_tests::press(at, link_key), cx);
     }
 
+    #[cfg(test)]
+    pub(crate) fn hover_cell(&mut self, col: u16, row: u16, link_key: bool, cx: &mut Cx<Self>) {
+        let position = window_tests::cell(self, col, row);
+        let modifiers = olo_kit::Modifiers { platform: link_key, ..Default::default() };
+        self.pointer_moved(&MouseMoveEvent { position, pressed_button: None, modifiers }, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn show_path_at_cell(&mut self, col: u16, row: u16, cx: &mut Cx<Self>) {
+        let at = window_tests::cell(self, col, row);
+        assert!(self.menu_path(at));
+        self.show_menu_path(cx);
+    }
+
     /// What is told the colours the terminal is drawn in: when another terminal is
     /// shown, and when they change.
     pub fn on_colors(&mut self, told: OnColors) {
@@ -746,6 +760,9 @@ impl TerminalView {
         self.paths.forget();
         self.install(term, run.is_some(), cx);
         self.installed = Some(Instant::now());
+        if self.pastes.host.get() == pastes::HostScreen::Waiting {
+            self.pastes.host.set(pastes::HostScreen::Attached);
+        }
         self.run = run.map(str::to_owned);
         if held.is_some() {
             self.held = held;
@@ -960,6 +977,9 @@ impl TerminalView {
     /// `term` in place of the copy shown: another terminal, nothing typed into the last one
     /// waited for here, its colours this app's, and nothing kept of how the last was drawn.
     fn replace(&mut self, mut term: GhosttyTerminal) {
+        if self.pastes.host.get() == pastes::HostScreen::Attached {
+            self.pastes.host.set(pastes::HostScreen::Waiting);
+        }
         if self.held.take().is_some() {
             self.held_rev = self.held_rev.wrapping_add(1);
         }
@@ -1228,6 +1248,7 @@ impl TerminalView {
         } else {
             self.drawn.get_mut().term.vt_write(bytes);
         }
+        self.check_path_folder(cx);
         if self.selected.get() {
             self.selection_changed();
         }
@@ -1761,6 +1782,25 @@ impl TerminalView {
         // (Following the host, its size is asked, and the copy made it as the host is.)
         if self.follows_host {
             self.tell_size(cx);
+            // A wheel step starts from the line the person can see, even
+            // when a card hides the first few rows of the host's grid.
+            // As space returns, keep that line at the top of the pane.
+            let hidden = self.foot_left_out.get();
+            if hidden > 0 {
+                let shown = rows.saturating_sub((self.band(&metrics) / metrics.cell.1).round() as u16);
+                let keep = self.rows.saturating_sub(shown);
+                if keep < hidden {
+                    let drawn = self.drawn.get_mut();
+                    let at = drawn.term.scrollbar();
+                    let shift = u64::from(hidden).min(at.offset).saturating_sub(u64::from(keep));
+                    if shift > 0 && at.display_offset_from_bottom() > 0 {
+                        let _ = drawn.term.scroll_delta(shift as isize);
+                        drawn.frame_current = false;
+                        cx.invalidate();
+                    }
+                    self.foot_left_out.set(keep);
+                }
+            }
             return;
         }
         if (cols, rows) == (self.cols, self.rows) {
@@ -2187,6 +2227,11 @@ impl View for TerminalView {
                         Lock::Ended { .. } => "Terminal (nothing reads what is typed)",
                         _ => "Terminal",
                     };
+                    // An empty pane or preview can have the same project,
+                    // handle and run ID as the terminal on the previous host.
+                    if this.installed.is_none() && this.pastes.host.get() == pastes::HostScreen::Attached {
+                        this.pastes.host.set(pastes::HostScreen::Current);
+                    }
                     g.agent(agent::Node { role: "Terminal", name: Some(name.into()), bounds: b, focused, enabled: true, clickable: false, ..Default::default() });
                     if let Some((bounds, words)) = standing {
                         g.agent(agent::Node { role: "Label", name: Some(words.into()), bounds, enabled: true, ..Default::default() });

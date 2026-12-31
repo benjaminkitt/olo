@@ -327,8 +327,12 @@ impl crate::records::HostPage {
 pub enum HostDo {
     /// `thing` installed, updated, or removed on the host.
     Change(HostThing, HostOp),
-    /// Every outdated Olo component on the host updated at once.
+    /// Apply a Token Manager button only to the host that displayed it.
+    ChangePool { host_key: String, host_instance_id: u64, op: HostOp },
+    /// An older Preferences window sent the component list without a host.
     UpdateAll(Vec<HostThing>),
+    /// Update the components offered on this instance of the host.
+    UpdateAllOn { host_key: String, host_instance_id: u64, things: Vec<HostThing> },
     /// The host asked again what it has.
     Check,
     /// A host that isn't connected, connected to (Check Again, there).
@@ -562,6 +566,7 @@ pub fn thing_stands(host: &HostStands, shown: &Shown, thing: HostThing) -> Stand
     if let Some(op) = shown.doing(thing) {
         let word = match op {
             HostOp::Install => "Being installed…",
+            HostOp::Start => "Starting…",
             HostOp::Update => "Being updated…",
             HostOp::Remove => "Being removed…",
         };
@@ -570,9 +575,29 @@ pub fn thing_stands(host: &HostStands, shown: &Shown, thing: HostThing) -> Stand
     if !reached {
         return stands(Light::Off, "Not known");
     }
-    if let Some((op, said)) = shown.failed(thing) {
+    // The host may have switched from its own bundle to Olo Desktop
+    // since an install or removal failed. Its old retry no longer applies.
+    if thing == HostThing::Screens
+        && let Some(s) = host.screens.as_ref().filter(|s| s.desktop_managed)
+    {
+        let Some(summary) = s.summary() else { return stands(Light::Off, "Not installed") };
+        let why = s.lacking();
+        let state = if why.is_some() { stands(Light::Down, "Can’t run") } else { stands(Light::On, "Installed") };
+        return Stands { more: Some(summary), why, which: s.running_said().filter(|_| s.rows.is_empty()), keeps_note: true, ..state };
+    }
+    // The probe after a failure may already have found a different service state.
+    if let Some((op, said)) = shown.failed(thing)
+        && (thing != HostThing::Pool
+            || host.pool.as_ref().and_then(|answer| answer.as_ref().ok()).is_some_and(|pool| match op {
+                HostOp::Install => !pool.installed && host.carries.pool,
+                HostOp::Start => pool.installed && !pool.running && pool.unavailable.is_none(),
+                HostOp::Update => pool.behind(host.carries.pool),
+                HostOp::Remove => pool.installed,
+            }))
+    {
         let word = match op {
             HostOp::Install => "Couldn’t install",
+            HostOp::Start => "Couldn’t start",
             HostOp::Update => "Couldn’t update",
             HostOp::Remove => "Couldn’t remove",
         };
@@ -583,7 +608,7 @@ pub fn thing_stands(host: &HostStands, shown: &Shown, thing: HostThing) -> Stand
         // words, the host's last line in them.)
         if matches!(thing, HostThing::Screens | HostThing::Pool) {
             let said = said.trim();
-            let sentence = if said.ends_with(['.', '!', '?', '…']) { said.to_owned() } else { format!("{said}.") };
+            let sentence = if said.ends_with(['.', '!', '?', '…', '。', '！', '？', '।']) { said.to_owned() } else { format!("{said}.") };
             return Stands { why: Some(sentence), can: Some((op, true)), keeps_note: thing == HostThing::Screens, ..stands(Light::Down, word) };
         }
         return Stands { host_said: Some(said.to_owned()), there, behind: op == HostOp::Update, can: Some((op, true)), ..stands(Light::Down, word) };
@@ -634,10 +659,9 @@ pub fn thing_stands(host: &HostStands, shown: &Shown, thing: HostThing) -> Stand
                 Some(Err(why)) => Stands { why: Some(why.clone()), ..stands(Light::Down, "Couldn’t ask") },
                 Some(Ok(pool)) if !pool.installed && host.carries.pool => absent(stands(Light::Off, "Not installed")),
                 Some(Ok(pool)) if !pool.installed => stands(Light::Off, "Not installed"),
+                Some(Ok(pool)) if pool.unavailable.is_some() => Stands { why: pool.unavailable.clone(), ..stands(Light::Down, "Unavailable") },
+                Some(Ok(pool)) if !pool.running => Stands { can: Some((HostOp::Start, false)), ..stands(Light::Down, "Stopped") },
                 Some(Ok(pool)) if pool.behind(host.carries.pool) => Stands { more: accounts(pool), behind: true, ..stands(Light::Waiting, "Update available") },
-                // (Its service not answering: started again, its program
-                // put again if that doesn't do it.)
-                Some(Ok(pool)) if !pool.running => Stands { can: Some((HostOp::Install, true)), ..stands(Light::Down, "Stopped") },
                 Some(Ok(pool)) if pool.off => Stands { more: accounts(pool), ..stands(Light::Off, "Off") },
                 Some(Ok(pool)) => Stands { more: accounts(pool), ..stands(Light::On, "Running") },
             }
@@ -1598,13 +1622,13 @@ pub fn render_host_panel<V: crate::Holds>(
             actions.push(button("Permissions…", "host-bridge-permissions", HostDo::Permissions, true));
         } else if thing == HostThing::Pool {
             let pool = host.pool.as_ref().and_then(|p| p.as_ref().ok());
+            let change = |op| HostDo::ChangePool { host_key: shown.key.clone(), host_instance_id: shown.host_instance_id, op };
             match s.can {
                 _ if s.busy => {}
-                // (Stopped, nothing tried yet: its way on is Start.)
-                Some((op, true)) if shown.failed(thing).is_none() => actions.push(button("Start", "host-pool-start", HostDo::Change(HostThing::Pool, op), reached)),
-                Some((op, true)) => actions.push(button("Try Again", "host-pool-again", HostDo::Change(HostThing::Pool, op), reached)),
-                Some((HostOp::Install, false)) => actions.push(button("Install", "host-pool-install", HostDo::Change(HostThing::Pool, HostOp::Install), reached)),
-                _ if s.behind => actions.push(button("Update", "host-pool-update", HostDo::Change(HostThing::Pool, HostOp::Update), reached)),
+                Some((HostOp::Start, false)) => actions.push(button("Start", "host-pool-start", change(HostOp::Start), reached)),
+                Some((op, true)) => actions.push(button("Try Again", "host-pool-again", change(op), reached)),
+                Some((HostOp::Install, false)) => actions.push(button("Install", "host-pool-install", change(HostOp::Install), reached)),
+                _ if s.behind => actions.push(button("Update", "host-pool-update", change(HostOp::Update), reached)),
                 _ => {}
             }
             // (Its own window: its accounts, activity and service.)
@@ -1620,7 +1644,7 @@ pub fn render_host_panel<V: crate::Holds>(
                 Some((HostOp::Install, false)) => button("Install", &format!("host-{id}-install"), HostDo::Change(thing, HostOp::Install), true),
                 Some((HostOp::Update, false)) => button("Update", &format!("host-{id}-update"), HostDo::Change(thing, HostOp::Update), true),
                 Some((HostOp::Remove, false)) => button("Remove", &format!("host-{id}-remove"), HostDo::Change(thing, HostOp::Remove), true),
-                None => button(if s.there { "Remove" } else { "Install" }, &format!("host-{id}-wait"), HostDo::Check, false),
+                None | Some((HostOp::Start, false)) => button(if s.there { "Remove" } else { "Install" }, &format!("host-{id}-wait"), HostDo::Check, false),
             });
         }
         let (note, policy): (String, String) = if thing == HostThing::Helper && !host.helper_setting {
@@ -1653,7 +1677,8 @@ pub fn render_host_panel<V: crate::Holds>(
     };
     let mut head_row = head_of(host.name.clone(), if shown.checking { parts::busy_of(parts::LIGHT) } else { parts::light(parts::light_for(&host.conn)) }, state, &host.address);
     if !behind.is_empty() {
-        head_row = head_row.child(button("Update All", "host-update-all", HostDo::UpdateAll(behind.clone()), reached && !busy));
+        let action = HostDo::UpdateAllOn { host_key: shown.key.clone(), host_instance_id: shown.host_instance_id, things: behind };
+        head_row = head_row.child(button("Update All", "host-update-all", action, reached && !busy));
     }
     let head = if lead.section == 0 && !connected { head_row } else { head_row.child(again) };
 
@@ -1858,6 +1883,7 @@ pub fn render_host_panel<V: crate::Holds>(
     let screens = || {
         let scr_s = thing_stands(host, shown, HostThing::Screens);
         let olo_there = host.screens.as_ref().is_some_and(|s| s.installed.is_some());
+        let desktop_managed = host.screens.as_ref().is_some_and(|s| s.desktop_managed);
         let mut scr_actions = Vec::new();
         match scr_s.can {
             Some((op, true)) => scr_actions.push(button("Try Again", "host-screens-again", HostDo::Change(HostThing::Screens, op), reached)),
@@ -1877,8 +1903,8 @@ pub fn render_host_panel<V: crate::Holds>(
             // (Not known yet what is there, or being taken off: no button
             // that guesses it. Both reviewers, of a greyed Install beside
             // "Asking…" that became Remove as the host answered.)
-            None if host.screens.is_none() || scr_s.busy => {}
-            None => scr_actions.push(button(if olo_there { "Remove" } else { "Install" }, "host-screens-wait", HostDo::Check, false)),
+            None if desktop_managed || host.screens.is_none() || scr_s.busy => {}
+            None | Some((HostOp::Start, false)) => scr_actions.push(button(if olo_there { "Remove" } else { "Install" }, "host-screens-wait", HostDo::Check, false)),
         }
         // (What it does, then how it is updated, a line each, as the Rex
         // server's row says of itself; both sizes said where the choice is
@@ -1892,17 +1918,16 @@ pub fn render_host_panel<V: crate::Holds>(
         // (Filled in the neutral slate of every meter: the palette's blue
         // is a choice's, and this window's lights have green and amber.)
         let putting = host.screens_doing.as_ref().map(|(_, far)| olo_kit::widgets::StatusBar::new(*far).bar_height(8.0).color(style::neutral_bar(&olo_kit::theme::palette())).into_element());
-        let screens_block = block_with(
-            // ("Agent Screens": with "Screens on this host" two sections
-            // down, "Agent Screens on this host" read as the list's heading.)
-            "Agent Screens",
-            &scr_s,
-            scr_actions,
-            putting,
-            olo_kit::words::tr("Puts Olo and Chrome on this host so agents’ screens can run on it.").into(),
-            olo_kit::words::tr("Updates when you choose: a 600 MB download, 2.2 GB on the host.").into(),
-            Some("~/.local/share/olo/desktop"),
-        );
+        let (note, policy, path) = if desktop_managed {
+            (olo_kit::words::tr("This host uses the Agent Screens tools from Olo Desktop."), "", None)
+        } else {
+            (
+                olo_kit::words::tr("Puts Olo and Chrome on this host so agents’ screens can run on it."),
+                olo_kit::words::tr("Updates when you choose: a 600 MB download, 2.2 GB on the host."),
+                Some("~/.local/share/olo/desktop"),
+            )
+        };
+        let screens_block = block_with("Agent Screens", &scr_s, scr_actions, putting, note.into(), policy.into(), path);
         // Where screens open by default: one of two, as chosen there (shown
         // as chosen at the click, until the host has answered). The host's
         // own can't be chosen where a screen couldn't run there, and its
@@ -1916,6 +1941,7 @@ pub fn render_host_panel<V: crate::Holds>(
             Some(s) if !s.helper => "Needs the typing helper first.",
             // During installation the button says Cancel.
             Some(s) if s.installed.is_none() && host.screens_doing.is_some() => "You can choose this once Agent Screens are installed.",
+            Some(s) if s.installed.is_none() && desktop_managed => "Agent Screens can’t run on this host.",
             Some(s) if s.installed.is_none() => "Install Agent Screens above to choose this.",
             Some(s) if s.lacking().is_some() => "Agent Screens can’t run on this host.",
             _ => "Keeps working with this computer off.",
@@ -1932,6 +1958,19 @@ pub fn render_host_panel<V: crate::Holds>(
         // order, each flag with what it means: a reviewer's.)
         let option_inset = RadioButton::LABEL_INSET;
         let said = |words: &'static str| StringView::new(olo_kit::words::tr(words).to_string()).size(style::SMALL_SIZE).dim(true).height(style::line_row(style::SMALL_SIZE));
+        let default_failure = shown.screens_default_failed.as_ref().filter(|(asked, _)| *asked != on_host).map(|(asked, reason)| {
+            let p = olo_kit::theme::palette();
+            let red = style::c(olo_theme::readable(p.failure, p.panel_background, 5.5));
+            div()
+                .w_full()
+                .pt(px(m::TIGHT))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(m::SPACING))
+                .child(div().flex_1().min_w_0().child(StringView::new(olo_kit::tr!("Couldn’t save the setting: {}", reason)).color(red).wrap(true)))
+                .child(button("Try Again", "host-screens-default-again", HostDo::ScreensDefault(*asked), can_choose && (!*asked || could_run)))
+        });
         let where_block = div()
             .w_full()
             .flex()
@@ -1958,6 +1997,7 @@ pub fn render_host_panel<V: crate::Holds>(
                         .note(olo_kit::words::tr(host_note)),
                 ),
             )
+            .children(default_failure)
             .child(div().h(px(m::SPACING + 2.0)).flex_shrink_0())
             .child(
                 div()
@@ -2135,7 +2175,7 @@ mod tests {
         assert_eq!((said(&s), s.can), ((Light::On, "Installed", Some("Olo 2026.11.26, Chrome 158, 2.2 GB")), Some((HostOp::Remove, false))));
         assert_eq!((s.there, s.behind, s.which.clone()), (false, false, None), "not Remove All's, nor Update All's");
         h.screens = Some(ScreensThere { running: vec!["review".into()], ..all.clone() });
-        assert_eq!(of(&h, &shown).which.as_deref(), Some("1 screen running: review."));
+        assert_eq!(of(&h, &shown).which.as_deref(), Some("1 screen is running (review)."));
         // (Where the host listed its screens, the list under the line
         // says which run: once. The list's rows, running first as the
         // host's answer was read, each with what is being done to it.)
@@ -2157,7 +2197,28 @@ mod tests {
         h.this_olo = Some((300, "2026.11.27-0a1b2c3d".into()));
         let s = of(&h, &shown);
         assert_eq!((said(&s), s.can, s.behind), ((Light::Waiting, "Update available", Some("2026.11.26 → 2026.11.27")), Some((HostOp::Update, false)), false));
-        assert_eq!(s.which.as_deref(), Some("1 screen running: review. Update once they are stopped."));
+        assert_eq!(s.which.as_deref(), Some("1 screen is running (review). Update once they are stopped."));
+        // Preferences receives this field over the manage socket.
+        // A stale Retry for a host bundle must not act on Olo Desktop.
+        let mut page = serde_json::to_value(h.screens.as_ref().unwrap()).unwrap();
+        page["desktop_managed"] = serde_json::json!(true);
+        let mut desktop = h.clone();
+        desktop.screens = Some(serde_json::from_value(page).unwrap());
+        let s = of(&desktop, &shown);
+        assert_eq!((said(&s), s.can), ((Light::On, "Installed", Some("Olo 2026.11.26, Chrome 158")), None));
+        assert_eq!(s.which.as_deref(), Some("1 screen is running (review)."));
+        let failed = Shown { failed: vec![(HostThing::Screens, HostOp::Update, "timed out".into())], ..shown.clone() };
+        assert_eq!(of(&h, &failed).can, Some((HostOp::Update, true)));
+        assert_eq!(of(&desktop, &failed).can, None);
+        desktop.this_olo = None;
+        assert_eq!(of(&desktop, &shown).can, None);
+        let tools = desktop.screens.as_mut().unwrap();
+        tools.rows.push(row("review", true));
+        tools.missing.push("libgbm.so.1".into());
+        let s = of(&desktop, &shown);
+        assert_eq!((s.light, s.can), (Light::Down, None));
+        assert!(s.why.unwrap().contains("libgbm.so.1"));
+        assert_eq!(screen_lines(&desktop, &shown)[0].row.name, "review");
         // (The same release, or a host's later one: none.)
         h.this_olo = Some((200, "2026.11.26-c2a7db3c".into()));
         assert_eq!(said(&of(&h, &shown)).1, "Installed");
@@ -2188,6 +2249,9 @@ mod tests {
         shown.failed = vec![(HostThing::Screens, HostOp::Remove, "Still running: review. Stop it, then try again.".into())];
         let s = of(&h, &shown);
         assert_eq!((s.why.as_deref(), s.keeps_note), (Some("Still running: review. Stop it, then try again."), true));
+        let japanese = "実行中の画面があります。下の一覧ですべて停止してから、もう一度お試しください。";
+        shown.failed = vec![(HostThing::Screens, HostOp::Remove, japanese.into())];
+        assert_eq!(of(&h, &shown).why.as_deref(), Some(japanese));
         // The typing helper's own line says what runs through it, where Olo is there for screens.
         h.helper = HostHelper::Used;
         h.helper_current = Some(true);
@@ -2257,7 +2321,7 @@ mod tests {
         // Remove All… takes off: its accounts' sign-ins go with it),
         // from an older Olo, stopped, turned off.
         use crate::records::PoolStands;
-        let ours = PoolStands { installed: true, running: true, current: true, speaks: true, accounts: Some(2), off: false };
+        let ours = PoolStands { installed: true, running: true, current: true, speaks: true, accounts: Some(2), off: false, update_available: None, unavailable: None };
         let s = of(&h, &shown, HostThing::Pool);
         assert_eq!((said(&s), s.can, s.busy), ((Light::Waiting, "Asking…", None), None, true));
         h.pool = Some(Err("no route to host".into()));
@@ -2277,7 +2341,26 @@ mod tests {
         }
         h.pool = Some(Ok(PoolStands { running: false, accounts: None, ..ours.clone() }));
         let s = of(&h, &shown, HostThing::Pool);
-        assert_eq!((said(&s), s.can), ((Light::Down, "Stopped", None), Some((HostOp::Install, true))));
+        assert_eq!((said(&s), s.can), ((Light::Down, "Stopped", None), Some((HostOp::Start, false))));
+        let stale = Shown { failed: vec![(HostThing::Pool, HostOp::Update, "changed".into())], ..shown.clone() };
+        h.pool = Some(Ok(PoolStands { running: false, update_available: Some(true), ..ours.clone() }));
+        let stopped = of(&h, &stale, HostThing::Pool);
+        assert_eq!((stopped.can, stopped.behind), (Some((HostOp::Start, false)), false), "Update All must leave a stopped service alone");
+        let stale = Shown { failed: vec![(HostThing::Pool, HostOp::Start, "changed".into())], ..shown.clone() };
+        h.pool = Some(Ok(PoolStands { running: false, unavailable: Some("Newer program".into()), ..ours.clone() }));
+        let blocked = of(&h, &stale, HostThing::Pool);
+        assert_eq!((blocked.can, blocked.behind, blocked.why.as_deref()), (None, false, Some("Newer program")));
+        h.pool = Some(Ok(PoolStands::default()));
+        assert_eq!(of(&h, &stale, HostThing::Pool).can, h.carries.pool.then_some((HostOp::Install, false)));
+        // An older Rex sends only the build ID comparison. Newer Rex
+        // can tell Preferences that the host already has a newer release.
+        let mut report = serde_json::to_value(&ours).unwrap();
+        report["current"] = false.into();
+        h.pool = Some(Ok(serde_json::from_value(report.clone()).unwrap()));
+        assert!(of(&h, &shown, HostThing::Pool).behind);
+        report["update_available"] = false.into();
+        h.pool = Some(Ok(serde_json::from_value(report).unwrap()));
+        assert!(!of(&h, &shown, HostThing::Pool).behind);
         h.pool = Some(Ok(PoolStands { off: true, ..ours }));
         assert_eq!(said(&of(&h, &shown, HostThing::Pool)), (Light::Off, "Off", Some("2 accounts")));
 

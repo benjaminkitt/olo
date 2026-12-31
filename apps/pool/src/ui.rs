@@ -136,10 +136,9 @@ pub enum Msg {
     PowerSet(bool, Result<(), String>),
     /// Codex's own service restarted (its process), or why not.
     CodexRestarted(Result<i32, String>),
-    /// A separate sign-in carried from the copy before ended with nothing
-    /// to say (its directory wasn't one Token Manager began, or had gone):
-    /// no longer waited for (its token).
-    WaitEnded(Arc<signin::Cancel>),
+    /// A carried sign-in this copy won't follow. Report a failed
+    /// handover once even when several sign-ins were carried.
+    WaitEnded(Arc<signin::Cancel>, Option<Provider>),
     /// This copy handed over to the next (an upgrade): its sign-ins are
     /// that copy's now, let go here without ending or removing them.
     HandedOver,
@@ -191,10 +190,14 @@ pub enum Act {
     SetRecordAside,
     /// The pool's service started again.
     Restart,
+    /// Ask again after a connection failure without starting a stopped service.
+    CheckService,
     /// A host's service that isn't running, started.
     Start,
     /// The pool put on a host that has none.
     Install,
+    /// Update a running pool. The host can change after the button appears.
+    Update,
     /// Sync from Desktop… (a host's window alone).
     Sync,
     /// The pool taken off its host, its accounts' sign-ins with it (a
@@ -229,14 +232,6 @@ impl Of {
     pub fn place(&self) -> String {
         self.host.clone().unwrap_or_else(|| olo_kit::words::tr("This Computer").to_string())
     }
-
-    /// "This Computer’s", or "build’s".
-    pub fn places(&self) -> String {
-        match &self.host {
-            Some(host) => format!("{host}’s"),
-            None => olo_kit::words::tr("This Computer’s").to_string(),
-        }
-    }
 }
 
 /// How a pool's service stands.
@@ -253,6 +248,8 @@ pub enum Stands {
     /// A host whose pool is from an Olo before this one's, and speaks
     /// what this window can't: updated, it is shown.
     Outdated,
+    /// This Olo cannot manage the service or put a compatible build there.
+    Incompatible,
     /// A host that can't be reached now.
     Unreachable,
 }
@@ -271,6 +268,8 @@ pub struct Service {
     pub since: Option<i64>,
     /// Where its clients reach it (their proxy's port on loopback).
     pub port: u16,
+    /// This Olo carries a program for a host without Token Manager.
+    pub install: bool,
     /// A host's, running, with a newer program carried by this Olo than
     /// the one there: Update is offered.
     pub update: bool,
@@ -1056,6 +1055,8 @@ struct InPlayEntry {
     op: u64,
     carried: Carried,
     cancel: Arc<signin::Cancel>,
+    /// Accepted by the pool. Keep the folder until a save succeeds.
+    accepted: bool,
     /// Let go while frozen: removed once it's this copy's again.
     gone: bool,
 }
@@ -1174,9 +1175,20 @@ impl Open {
                 if e.gone || e.cancel.cancelled() {
                     return true;
                 }
-                if !signin::take(&e.carried.dir, id) {
-                    e.cancel.hand_over();
-                    return true;
+                match signin::take(&e.carried.dir, id) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        e.cancel.hand_over();
+                        return true;
+                    }
+                    Err(error) => {
+                        tracing::warn!(kind = ?error.kind(), "pool: could not verify the sign-in handover, keeping its folder");
+                        e.cancel.cancel_and_keep();
+                        if !e.carried.read {
+                            ours.push(e.op);
+                        }
+                        return true;
+                    }
                 }
                 e.cancel.cancel();
                 if e.carried.read {
@@ -1237,8 +1249,38 @@ impl Open {
             return false;
         }
         let at = in_play.entries.partition_point(|e| e.op < op);
-        in_play.entries.insert(at, InPlayEntry { op, carried, cancel, gone: false });
+        in_play.entries.insert(at, InPlayEntry { op, carried, cancel, accepted: false, gone: false });
         true
+    }
+
+    /// Called under the pool lock after all account checks pass.
+    /// The writer stays active until the import finishes, so a final
+    /// save cannot pass between accepting it and changing the account.
+    fn accept(&self, ops: &std::sync::Mutex<Ops>, op: u64, id: &str) -> bool {
+        if !ops.lock().unwrap().take(op, id) {
+            return false;
+        }
+        if let Some(entry) = self.in_play.lock().unwrap().entries.iter_mut().find(|e| e.op == op) {
+            entry.accepted = true;
+        }
+        true
+    }
+
+    /// A successful final save can finish before keep_taken retries.
+    /// Do not send that completed import to a second copy. An entry
+    /// merely read, or still waiting for a decision, must go with it.
+    fn saved_imports(&self) {
+        let mut done = Vec::new();
+        self.in_play.lock().unwrap().entries.retain(|entry| {
+            if !entry.accepted || entry.cancel.handed() || entry.cancel.left_running() {
+                return true;
+            }
+            done.push(entry.carried.dir.clone());
+            false
+        });
+        for dir in done {
+            import::discard_beneath(&dir, &self.root());
+        }
     }
 
     /// Sign-in `op` read: in play until it's in the vault, no longer timed.
@@ -1265,7 +1307,7 @@ impl Open {
             discard_later(self.root(), in_play.expired());
             let frozen = in_play.frozen();
             if let Some(i) = in_play.entries.iter().position(|e| e.op == op) {
-                if in_play.entries[i].cancel.handed() {
+                if in_play.entries[i].cancel.handed() || in_play.entries[i].cancel.left_running() {
                     return;
                 }
                 if frozen {
@@ -1435,6 +1477,7 @@ impl Hub {
                 detail: None,
                 since: Some(olo_token_pool::host::started()),
                 port: self.port(),
+                install: false,
                 update: false,
             }),
             restarting_codex: self.restarting_codex,
@@ -1618,11 +1661,12 @@ impl Hub {
                 // (Taken here, or by the copy before as it gave up waiting
                 // for this one: then its, and not followed here. Carried in
                 // place, by no copy beside this one: this one's.)
-                let ours = import::is_separate_beneath(&c.dir, &root) && id.as_deref().is_none_or(|id| signin::take(&c.dir, id));
+                let ours = if import::is_separate_beneath(&c.dir, &root) { id.as_deref().map_or(Ok(true), |id| signin::take(&c.dir, id)) } else { Ok(false) };
                 told.one();
-                if !ours {
+                if !matches!(ours, Ok(true)) {
                     open.forget(op);
-                    return proxy.send(Msg::WaitEnded(cancel));
+                    let warn = ours.is_err() && !told.warned.swap(true, Ordering::SeqCst);
+                    return proxy.send(Msg::WaitEnded(cancel, warn.then_some(c.provider)));
                 }
                 // (Read before the upgrade: what it wrote, at once, never
                 // another timed wait; where it can't be read now, said, and
@@ -1716,7 +1760,7 @@ impl Hub {
             a.plan = found.plan;
             a.org = found.org;
             a.separate = dir.is_some() || browser;
-            let (id, name, again) = match shared.take_sign_in_confirmed(aimed.as_deref(), a, found.credential, said, confirmation.as_ref(), |id| ops.lock().unwrap().take(op, id)) {
+            let (id, name, again) = match shared.take_sign_in_confirmed(aimed.as_deref(), a, found.credential, said, confirmation.as_ref(), |id| superseding.accept(&ops, op, id)) {
                 Ok(Some(taken)) => {
                     // (A separate sign-in for the same account begun before
                     // this one, still in play: superseded, and ended, never
@@ -1727,6 +1771,22 @@ impl Hub {
                 }
                 // (A newer sign-in for its account is its: nothing said.)
                 Ok(None) => return discard(&dir),
+                // While the account is busy or another copy starts, keep
+                // the private folder in the handover and retry this exact read.
+                Err(wait @ (ChangeError::HandingOver | ChangeError::Claiming(_))) if dir.is_some() => {
+                    let retry = proxy.clone();
+                    let resume = move || match confirmation {
+                        Some(ask) => retry.send(Msg::ReplaceConfirmed(Box::new(read), ask)),
+                        None => retry.send(Msg::SignedIn(Read { resumed: true, ..read })),
+                    };
+                    if let ChangeError::Claiming(id) = &wait {
+                        if !shared.resume_sign_in_after_claim(id, resume) {
+                            proxy.send(Msg::Taken(Taken { op, target, outcome: Err(wait.to_string()) }));
+                        }
+                        return;
+                    }
+                    return shared.resume_sign_in_on_failed_upgrade(resume);
+                }
                 Err(ChangeError::Confirm(ask)) if confirmation.is_none() && window.is_some() => {
                     let id = ask.account.clone();
                     if !ops.lock().unwrap().may_take(op, &id) {
@@ -1756,9 +1816,12 @@ impl Hub {
                 keep_taken(&shared, &id, || discard(&dir), said, || std::thread::sleep(Duration::from_secs(30)));
             });
         };
+        self.edit_account(job);
+    }
+
+    fn edit_account(&self, job: impl FnOnce() + Send + 'static) {
         if let Err(job) = self.adopt_tx.send(Box::new(job)) {
-            // (Its worker gone, a panic: taken in here, as before one was.)
-            tracing::warn!("pool: the worker that takes sign-ins in is gone");
+            tracing::warn!("pool: the account worker stopped");
             std::thread::spawn(job.0);
         }
     }
@@ -1815,9 +1878,14 @@ impl Hub {
     }
 
     fn remove_account(&mut self, id: &str, confirmation: Option<&ResetConfirmation>) {
-        let name = self.shared.snapshot().account(id).map(|a| a.name.clone()).unwrap_or_default();
-        match self.shared.remove_confirmed(id, confirmation) {
-            Ok(()) => self.set_note(Some((olo_kit::tr!("{} left Token Manager.", name).to_string(), false).into())),
+        match self.shared.prepare_removal(id, confirmation) {
+            Ok(remove) => {
+                let proxy = self.proxy.clone();
+                self.edit_account(move || {
+                    let done = remove().map(|name| olo_kit::tr!("{} left Token Manager.", name).to_string());
+                    proxy.send(Msg::Done(done.map_err(|e| e.to_string())));
+                });
+            }
             Err(ChangeError::Confirm(ask)) if confirmation.is_none() && self.win.is_some() => {
                 let proxy = self.proxy.clone();
                 ask_about_reset(self.win.as_ref().unwrap(), &self.shared, id, true, move |yes| {
@@ -1939,7 +2007,7 @@ impl Hub {
             Act::Restart => return self.proxy.send(Msg::Restart),
             // (A host's alone: this computer's pool is this app, started
             // and installed with Olo.)
-            Act::Start | Act::Install | Act::Sync | Act::Uninstall => return,
+            Act::CheckService | Act::Start | Act::Install | Act::Update | Act::Sync | Act::Uninstall => return,
         }
         self.tell();
     }
@@ -2238,9 +2306,16 @@ impl Hub {
                     Err(e) => (olo_kit::words::of_said(&e), true),
                 });
             }
-            Msg::WaitEnded(token) => {
+            Msg::WaitEnded(token, failed) => {
                 if self.waiting.as_ref().is_some_and(|w| Arc::ptr_eq(&w.cancel, &token)) {
                     self.waiting = None;
+                }
+                if let Some(provider) = failed {
+                    let reason = olo_kit::tr!("Token Manager couldn’t follow the {} sign-in.", signin::program(provider));
+                    let whole = format!("{} {}", reason, olo_kit::words::tr("Try again."));
+                    self.set_note(Some((failed_short(&whole), true).into()));
+                    let n = self.import_failed.as_ref().map_or(1, |(n, _)| n + 1);
+                    self.import_failed = Some((n, whole));
                 }
             }
             // Handed over: what's waited for, read or being taken in is the
@@ -2278,7 +2353,7 @@ fn demo_service() -> Option<Service> {
     let running = Service { stands: Stands::Running, since: Some(olo_token_pool::host::started()), port: 17892, ..Service::default() };
     Some(match std::env::var("OLO_POOL_DEMO_SERVICE").ok()?.as_str() {
         "stopped" => Service { stands: Stands::Stopped, detail: Some("olo-pool.service: Main process exited, code=exited, status=1/FAILURE".into()), ..Service::default() },
-        "none" => Service { stands: Stands::NotInstalled, ..Service::default() },
+        "none" => Service { stands: Stands::NotInstalled, install: true, ..Service::default() },
         "outdated" => Service { stands: Stands::Outdated, ..running },
         "unreachable" => Service { stands: Stands::Unreachable, detail: Some("ssh: connect to host build port 22: Connection timed out".into()), ..Service::default() },
         "update" => Service { update: true, ..running },
@@ -2304,13 +2379,17 @@ pub fn requested_tab(args: &[String]) -> Option<Tab> {
 }
 
 /// The Accounts menu (and Add Account…'s): the sign-in each client has on
-/// the pool's computer (`whose`: "This Computer’s", or a host's name's).
+/// the pool's computer.
 /// None begun while another is under way (`busy`): one at a time, its
 /// Cancel Sign-In in the footer (Opus's review, 2026-11-28).
-fn add_menu(whose: &str, busy: bool) -> Menu {
+fn add_menu(host: Option<&str>, busy: bool) -> Menu {
     let mut menu = Menu::new("Accounts");
     for p in PROVIDERS {
-        menu = menu.item(format!("Add {whose} {} Sign-In", p.client()), format!("import:{}", p.key())).enabled(!busy);
+        let label = match host {
+            Some(host) => olo_kit::tr!("Add {} Sign-In from {}", p.client(), host),
+            None => olo_kit::tr!("Add This Computer’s {} Sign-In", p.client()),
+        };
+        menu = menu.item(label, format!("import:{}", p.key())).enabled(!busy);
     }
     // (A sign-in of the pool's own, made in the browser: any account,
     // whichever one its client is signed in as.)
@@ -2403,16 +2482,23 @@ const WIDTH: f32 = 640.0;
 /// beside Deskbar (349 points of content), and a little more.
 const MIN_WIDTH: f32 = 346.0;
 
-/// The shortest it goes: as tall as a horizontal third of the smallest
-/// screen lets it be, 261 points with its tab and frame (the tiling area's
-/// 784, a third), so Machines' two columns have a host's whole row beside
-/// This Computer with "Use Token Manager" over its clients (at 220 the list had
-/// its first host's name line alone; Opus's third look, 2026-11-29, #2).
-const LEAST_TALL: f32 = 230.0;
+/// With the default gaps on a 1280 × 800 screen, horizontal thirds have
+/// frames 257, 254 and 257 points tall. The tab and frame take 31 points.
+const LEAST_TALL: f32 = 223.0;
 
 /// The room round the tab view, less in a narrow or short window.
 fn outer_pad(vp: olo_kit::Size<Pixels>) -> f32 {
     if f32::from(vp.height) < 340.0 || f32::from(vp.width) < 460.0 { 6.0 } else { 10.0 }
+}
+
+/// Keep the first account's name and address above a two-row footer.
+/// At the shortest height, use the space above and below the tabs first.
+/// Every tab keeps the same frame when the user switches pages.
+fn vertical_pad(vp: olo_kit::Size<Pixels>) -> f32 {
+    let first = 4.0 + BAND + ROW_PAD + m::CONTROL_HEIGHT + DETAIL_ROW;
+    let footer = 8.0 + 2.0 * m::CONTROL_HEIGHT + m::TIGHT;
+    let room = f32::from(vp.height) - olo_kit::menu::BAR_HEIGHT - widgets::TAB_HEIGHT - 2.0 * m::WINDOW_INSET;
+    ((room - first - footer) * 0.5).floor().clamp(2.0, outer_pad(vp))
 }
 
 /// How wide a tab's page is in a window `vp` big: inside the room round
@@ -2424,7 +2510,7 @@ fn page_width(vp: olo_kit::Size<Pixels>) -> f32 {
 /// How tall a tab's page is in a window `vp` big: under the menu bar,
 /// inside the room round the tab view, its tabs and its inset.
 fn page_height(vp: olo_kit::Size<Pixels>) -> f32 {
-    f32::from(vp.height) - olo_kit::menu::BAR_HEIGHT - 2.0 * outer_pad(vp) - widgets::TAB_HEIGHT - 2.0 * m::WINDOW_INSET
+    f32::from(vp.height) - olo_kit::menu::BAR_HEIGHT - 2.0 * vertical_pad(vp) - widgets::TAB_HEIGHT - 2.0 * m::WINDOW_INSET
 }
 
 /// Activity's Recent Requests at least, short: its heading and the
@@ -3984,7 +4070,7 @@ impl PoolWindow {
             .checked(self.never_credits())
             .enabled(loaded)
             .close_item();
-        let mut accounts = add_menu(&self.of.places(), self.signing_in() || !runs);
+        let mut accounts = add_menu(self.of.host.as_deref(), self.signing_in() || !runs);
         // (The page of the sign-in waited for, for another browser or a
         // private window: the one it opened in is signed in as one
         // account, and this may be for another.)
@@ -4022,9 +4108,12 @@ impl PoolWindow {
     }
 
     /// An account's menu; its sign-in not begun while another is under way
-    /// (`busy`, [`add_menu`]). `whose`: the pool's computer's ("This
-    /// Computer’s").
-    fn account_menu_items(a: &Account, whose: &str, busy: bool) -> Menu {
+    /// (`busy`, [`add_menu`]).
+    fn account_menu_items(a: &Account, host: Option<&str>, busy: bool) -> Menu {
+        let sign_in = match host {
+            Some(host) => olo_kit::tr!("Use {} Sign-In from {}", a.provider.client(), host),
+            None => olo_kit::tr!("Use This Computer’s {} Sign-In", a.provider.client()),
+        };
         Menu::new("Account")
             .item("Rename…", "rename")
             .item("Refresh Quota", "refresh")
@@ -4036,7 +4125,7 @@ impl PoolWindow {
             .enabled(!busy)
             .item("Sign In Again with Link…", "sign-in-link")
             .enabled(!busy)
-            .item(format!("Use {whose} {} Sign-In", a.provider.client()), "sign-in")
+            .item(sign_in, "sign-in")
             .enabled(!busy)
             .separator()
             .item("Remove Account…", "remove")
@@ -4678,11 +4767,14 @@ impl PoolWindow {
                 widgets::button_row().flex_1().child(Button::new("Cancel").on_click(cx.msg(WinMsg::Renamed(false)))).child(Button::new("Rename").default(true).on_click(cx.msg(WinMsg::Renamed(true)))),
             ));
         } else if self.resetting_credit.as_deref() == Some(account.id.as_str()) {
-            let when = account.credit().and_then(|c| c.expires_at).map(|e| format!(" (expires {})", clock(e))).unwrap_or_default();
+            let question = match account.credit().and_then(|c| c.expires_at).map(clock).filter(|time| !time.is_empty()) {
+                Some(time) => olo_kit::tr!("Claim one of {}’s banked resets now (expires {})?", account.name, time),
+                None => olo_kit::tr!("Claim one of {}’s banked resets now?", account.name),
+            };
             body = body.child(div().pt(px(4.0)).child(warning_confirm(
                 p,
-                format!("Claim one of {}’s banked resets now{when}?", account.name),
-                "Its quota refills immediately, and one banked reset is spent.".into(),
+                question,
+                olo_kit::words::tr("This refills the quota immediately and uses one banked reset.").into(),
                 None,
                 Button::new("Cancel").on_click(cx.msg(WinMsg::ResetCredit(None))),
                 Button::new("Claim Reset").on_click(cx.msg(WinMsg::ResetCredit(Some(account.id.clone())))),
@@ -5298,8 +5390,14 @@ impl PoolWindow {
             Stands::Running => return None,
             Stands::Checking => (olo_kit::words::tr("Checking…").to_string(), None),
             Stands::NotInstalled => {
-                (olo_kit::words::tr("Not installed").to_string(), Some(olo_kit::tr!("{} has no Token Manager of its own yet. Install puts one there; its accounts are its own.", place).to_string()))
+                let detail = if service.install {
+                    olo_kit::tr!("{} has no Token Manager of its own yet. Install puts one there; its accounts are its own.", place).to_string()
+                } else {
+                    olo_kit::words::tr("Olo has no Token Manager for that host.").to_string()
+                };
+                (olo_kit::words::tr("Not installed").to_string(), Some(detail))
             }
+            Stands::Incompatible => (olo_kit::words::tr("Unsupported").to_string(), service.detail.clone()),
             Stands::Outdated => (
                 olo_kit::words::tr("Needs updating").to_string(),
                 Some(service.detail.clone().unwrap_or_else(|| olo_kit::tr!("{}’s Token Manager is from an older Olo. Update it to see and manage it here.", place).to_string())),
@@ -5319,12 +5417,12 @@ impl PoolWindow {
         let service = &self.told.service;
         match service.stands {
             _ if service.doing.is_some() => None,
-            Stands::NotInstalled => Some(Button::new("Install").id("pool-install").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Install)))),
+            Stands::NotInstalled if service.install => Some(Button::new("Install").id("pool-install").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Install)))),
             Stands::Stopped => Some(Button::new("Start").id("pool-start").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Start)))),
-            Stands::Unreachable => Some(Button::new("Try Again").id("pool-start").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Start)))),
-            Stands::Outdated => Some(Button::new("Update").id("pool-update").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Install)))),
-            Stands::Running if service.update => Some(Button::new("Update").id("pool-update").on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Install)))),
-            Stands::Running | Stands::Checking => None,
+            Stands::Unreachable => Some(Button::new("Try Again").id("pool-start").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::CheckService)))),
+            Stands::Outdated => Some(Button::new("Update").id("pool-update").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Update)))),
+            Stands::Running if service.update => Some(Button::new("Update").id("pool-update").on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Update)))),
+            Stands::Running | Stands::Checking | Stands::NotInstalled | Stands::Incompatible => None,
         }
     }
 
@@ -5353,7 +5451,7 @@ impl PoolWindow {
         let (lamp, state, bad, brief, detail): (Option<Light>, String, bool, Option<String>, Option<String>) = match (&service.doing, service.stands, &pool.error) {
             (Some(doing), ..) => (None, doing.clone(), false, None, None),
             (None, Stands::Checking, _) => (None, olo_kit::words::tr("Checking…").to_string(), false, None, None),
-            (None, stands @ (Stands::NotInstalled | Stands::Outdated | Stands::Unreachable | Stands::Stopped), _) => {
+            (None, stands @ (Stands::NotInstalled | Stands::Outdated | Stands::Incompatible | Stands::Unreachable | Stands::Stopped), _) => {
                 let (state, detail) = self.away().unwrap_or_default();
                 let lamp = match stands {
                     Stands::NotInstalled => Light::Off,
@@ -5692,13 +5790,13 @@ impl View for PoolWindow {
             WinMsg::ClearPick => self.activity_picked = None,
             WinMsg::AddMenu(at) => {
                 let chosen = cx.msg_with(|command: &str| WinMsg::Account(String::new(), command.to_owned()));
-                menu::popup(cx, add_menu(&self.of.places(), self.signing_in()), at, Corner::BottomLeft, chosen);
+                menu::popup(cx, add_menu(self.of.host.as_deref(), self.signing_in()), at, Corner::BottomLeft, chosen);
                 return;
             }
             WinMsg::AccountMenu(id, at) => {
                 let pool = if demo_enabled() { demo_data().pool } else { self.shared.snapshot() };
                 let Some(a) = pool.account(&id).cloned() else { return };
-                let m = Self::account_menu_items(&a, &self.of.places(), self.signing_in());
+                let m = Self::account_menu_items(&a, self.of.host.as_deref(), self.signing_in());
                 let chosen = cx.msg_with(move |command: &str| WinMsg::Account(id.clone(), command.to_owned()));
                 menu::popup(cx, m, at, Corner::BottomLeft, chosen);
                 return;
@@ -5707,7 +5805,7 @@ impl View for PoolWindow {
                 self.selected_account = Some(id.clone());
                 let pool = if demo_enabled() { demo_data().pool } else { self.shared.snapshot() };
                 let Some(a) = pool.account(&id).cloned() else { return };
-                let m = Self::account_menu_items(&a, &self.of.places(), self.signing_in());
+                let m = Self::account_menu_items(&a, self.of.host.as_deref(), self.signing_in());
                 let chosen = cx.msg_with(move |command: &str| WinMsg::Account(id.clone(), command.to_owned()));
                 menu::context_menu(cx, m, pos, chosen);
                 return;
@@ -5840,7 +5938,7 @@ impl View for PoolWindow {
         let (pool, activity, running, uses) = self.snapshot();
         // (A host's service that isn't there to show: its tab says so.)
         let service = match self.told.service.stands {
-            Stands::Stopped | Stands::Unreachable => Some(Light::Down),
+            Stands::Stopped | Stands::Unreachable | Stands::Incompatible => Some(Light::Down),
             Stands::NotInstalled | Stands::Outdated => Some(Light::Waiting),
             Stands::Running | Stands::Checking => None,
         };
@@ -5859,7 +5957,7 @@ impl View for PoolWindow {
 
         let vp = cx.viewport_size();
         let bar = MenuBar::of(self, cx, |v, _| v.menus());
-        let mut content = div().flex_1().min_h_0().p(px(outer_pad(vp))).flex().flex_col().gap(px(10.0));
+        let mut content = div().flex_1().min_h_0().px(px(outer_pad(vp))).py(px(vertical_pad(vp))).flex().flex_col().gap(px(10.0));
         let mut alerts = Vec::new();
         if let Some(err) = pool.error.as_deref() {
             let port = if self.told.service.port != 0 { self.told.service.port } else { olo_token_pool::intercept::PORT };
@@ -5919,6 +6017,7 @@ pub fn start(app: &mut AppCx, hub: Hub, service: bool) {
     let thaw = flags.clone();
     let failed = shared.clone();
     let before_exec = shared.clone();
+    let before_state = flags.clone();
     let held = Arc::new(std::sync::Mutex::new(None));
     let resume = held.clone();
     olo_kit::on_upgrade_check(
@@ -5926,7 +6025,7 @@ pub fn start(app: &mut AppCx, hub: Hub, service: bool) {
             let lock = olo_token_pool::replacement::check(file, olo_token_pool::replacement::ACCOUNT_DESKTOP)?;
             // The kit can still try exec after a separate copy failed
             // to start. A claim in progress defers this attempt too.
-            *held.lock().unwrap() = Some(save_for_copy(&before_exec, Duration::ZERO)?);
+            *held.lock().unwrap() = Some(save_for_copy(&before_exec, &before_state, Duration::ZERO)?);
             Ok(lock)
         },
         move || {
@@ -5981,8 +6080,10 @@ const TOOK_ENV: &str = "OLO_POOL_TOOK";
 /// How long the copy is given to say it took the sign-ins in play.
 const TOOK_WITHIN: Duration = Duration::from_secs(10);
 
+type Pipe = (std::os::fd::OwnedFd, std::os::fd::OwnedFd);
+
 /// A pipe, each end closed on exec: (read, write).
-fn pipe() -> Option<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
+fn pipe() -> Option<Pipe> {
     use std::os::fd::FromRawFd as _;
     let mut fds = [0; 2];
     // SAFETY: pipe2 fills two descriptors, owned once each here.
@@ -6035,11 +6136,12 @@ fn took_from_before() -> Option<(std::os::fd::OwnedFd, String)> {
 struct TookTold {
     pipe: std::sync::Mutex<Option<std::os::fd::OwnedFd>>,
     left: std::sync::atomic::AtomicUsize,
+    warned: AtomicBool,
 }
 
 impl TookTold {
     fn new(pipe: Option<std::os::fd::OwnedFd>, left: usize) -> TookTold {
-        let told = TookTold { pipe: std::sync::Mutex::new(pipe), left: std::sync::atomic::AtomicUsize::new(left) };
+        let told = TookTold { pipe: std::sync::Mutex::new(pipe), left: std::sync::atomic::AtomicUsize::new(left), warned: AtomicBool::new(false) };
         if left == 0 {
             told.say();
         }
@@ -6102,7 +6204,7 @@ fn hand_over(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy) -> Handover 
     if !shared.drain.for_a_copy(&mut cmd) {
         return Handover::InPlace;
     }
-    hand_over_when_saved(shared, Duration::from_secs(120), |held| start_copy(shared, open, proxy, exe, cmd, held))
+    hand_over_when_saved(shared, open, Duration::from_secs(120), |held| start_copy(shared, open, proxy, exe, cmd, held))
 }
 
 struct SavedForCopy {
@@ -6110,20 +6212,41 @@ struct SavedForCopy {
     _claims: Vec<tokio::sync::OwnedMutexGuard<()>>,
 }
 
-fn save_for_copy(shared: &Arc<Shared>, within: Duration) -> std::io::Result<SavedForCopy> {
+fn save_for_copy(shared: &Arc<Shared>, open: &Open, within: Duration) -> std::io::Result<SavedForCopy> {
     let claims = shared.claims_closed(within).ok_or_else(|| std::io::Error::other("a reset claim is still under way"))?;
     let writers = shared.last_save(store::LOCK_WAIT.saturating_add(Duration::from_secs(5))).map_err(std::io::Error::other)?;
+    // No earlier import is still writing. The save succeeded, and the
+    // writer guard prevents a new import until the handover ends.
+    open.saved_imports();
     Ok(SavedForCopy { _writers: writers, _claims: claims })
 }
 
-fn hand_over_when_saved(shared: &Arc<Shared>, within: Duration, start: impl FnOnce(SavedForCopy) -> Handover) -> Handover {
-    match save_for_copy(shared, within) {
+fn hand_over_when_saved(shared: &Arc<Shared>, open: &Open, within: Duration, start: impl FnOnce(SavedForCopy) -> Handover) -> Handover {
+    match save_for_copy(shared, open, within) {
         Ok(held) => start(held),
         Err(e) => {
             tracing::warn!("keeping the running pool: {e}");
             Handover::Refused
         }
     }
+}
+
+// A separate copy needs a way to acknowledge the sign-ins it takes.
+// Without TOOK_ENV it would treat them as an in-place restart while
+// the old copy cancels them.
+fn copy_state(open: &Open, cmd: &mut std::process::Command, id: &str, make_pipe: fn() -> Option<Pipe>) -> Option<(String, Option<Pipe>)> {
+    let (state, signins) = open.freeze();
+    if !signins {
+        return Some((state, None));
+    }
+    let Some((r, w)) = make_pipe() else {
+        open.thaw();
+        return None;
+    };
+    let fd = std::os::fd::AsRawFd::as_raw_fd(&w);
+    cmd.env(TOOK_ENV, format!("{fd} {id}"));
+    olo_token_pool::drain::inherited_by(cmd, vec![fd]);
+    Some((state, Some((r, w))))
 }
 
 fn start_copy(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy, exe: olo_token_pool::replacement::Program, mut cmd: std::process::Command, held: SavedForCopy) -> Handover {
@@ -6138,20 +6261,13 @@ fn start_copy(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy, exe: olo_to
             cmd.env(olo_token_pool::drain::PREDECESSOR_ENV, std::process::id().to_string());
         }
     };
-    olo_kit::instance::close();
-    // (The windows' state, and the separate sign-ins in play as of now,
-    // after the claims' wait, held so until the copy has them: none begun,
-    // none let go meanwhile. The copy follows each on, `Hub::resume`.)
-    let (state, signins) = open.freeze();
-    // (Sign-ins carried: the copy says, on a pipe of its own, once it has
-    // taken each it will follow; `Open::handed_over`.)
-    let took = if signins { pipe() } else { None };
     let hand_over_id = format!("{}-{}", std::process::id(), olo_token_pool::model::now_ms());
-    if let Some((_, w)) = &took {
-        let fd = std::os::fd::AsRawFd::as_raw_fd(w);
-        cmd.env(TOOK_ENV, format!("{fd} {hand_over_id}"));
-        olo_token_pool::drain::inherited_by(&mut cmd, vec![fd]);
-    }
+    let Some((state, took)) = copy_state(open, &mut cmd, &hand_over_id, pipe) else {
+        shared.drain.finished();
+        tracing::warn!("pool: could not open the sign-in handover pipe, skipping the parallel restart");
+        return Handover::InPlace;
+    };
+    olo_kit::instance::close();
     olo_kit::restore::hand_over(&mut cmd, Some(&state));
     let given = cmd.get_envs().any(|(k, v)| k == olo_kit::restore::ENV && v.is_some());
     // (The state not kept for it, the copy would start without them, and
@@ -6189,15 +6305,15 @@ fn start_copy(shared: &Arc<Shared>, open: &Arc<Open>, proxy: &Proxy, exe: olo_to
         std::thread::sleep(Duration::from_millis(500));
         wait_to_finish(&weak, &open, &ending, Instant::now() + signin::ENDING + Duration::from_secs(3));
         olo_kit::restore::mark_waiting(false);
-        if let Some(s) = weak.upgrade() {
-            s.drain.finished();
+        if weak.upgrade().is_some_and(|s| !s.drain.finished()) {
+            tracing::warn!("pool: the handover lost updates. Usage totals or quota limits may be out of date.");
         }
         if kept {
-            tracing::info!("pool: finished; the new version has it all");
+            tracing::info!("pool: the retired copy is exiting");
             olo_kit::restore::mark_waiting(false);
             std::process::exit(0);
         }
-        tracing::info!("pool: finished; staying as the keeper of the new version");
+        tracing::info!("pool: becoming the keeper of the new version");
         let e = olo_xdg::exec_self(std::process::Command::new(exe.path()).env(KEEPER_ENV, "1").env_remove(KEPT_ENV));
         tracing::warn!("pool: couldn’t become the keeper ({e}); ending");
         std::process::exit(0);
@@ -6315,6 +6431,32 @@ mod tests {
     }
 
     #[test]
+    fn removing_an_account_never_deletes_a_sign_in_ahead_of_it_in_the_queue() {
+        let (proxy, rx) = listening();
+        let mut hub = a_hub(proxy);
+        let account = Account::new("row".into(), "Sample".into(), Provider::Claude);
+        let next = account.login + 1;
+        hub.shared.pool.lock().unwrap().saved.accounts.push(account);
+        let (release, wait) = std::sync::mpsc::channel();
+        let shared = hub.shared.clone();
+        hub.adopt_tx
+            .send(Box::new(move || {
+                wait.recv_timeout(Duration::from_secs(10)).unwrap();
+                if let Some(row) = shared.pool.lock().unwrap().account_mut("row") {
+                    row.login = next;
+                }
+            }))
+            .unwrap();
+        hub.act(Act::Remove("row".into()));
+        let still_here = hub.shared.snapshot().account("row").is_some();
+        release.send(()).unwrap();
+        assert!(still_here, "Remove raced an earlier sign-in");
+        hub.handle(rx.recv_timeout(Duration::from_secs(10)).expect("no removal result"));
+        assert_eq!(hub.shared.snapshot().account("row").map(|row| row.login), Some(next));
+        assert!(hub.note.as_ref().is_some_and(|n| n.error), "a stale removal looked successful");
+    }
+
+    #[test]
     fn removing_an_account_waits_for_a_decision_about_its_unanswered_reset() {
         use olo_kit::lint;
         with_reset_window(|hub, answers, answer| {
@@ -6335,6 +6477,7 @@ mod tests {
             hub.act(Act::Remove("acc-work".into()));
             answer("enter");
             hub.handle(answers.recv_timeout(lint::DRAWN_GUARD).unwrap());
+            hub.handle(answers.recv_timeout(lint::DRAWN_GUARD).expect("the removal did not finish"));
             assert!(hub.shared.snapshot().account("acc-work").is_none());
         });
     }
@@ -6379,10 +6522,35 @@ mod tests {
     }
 
     #[test]
+    fn desktop_handover_keeps_sign_ins_here_without_an_acknowledgment_pipe() {
+        let scratch = Scratch::new("sign-in-pipe");
+        let open = Open { root: Some(scratch.0.path().to_owned()), ..Open::default() };
+        let pending = scratch.sign_in("pending");
+        let read = scratch.sign_in("read");
+        std::fs::write(read.join("sample"), b"kept").unwrap();
+        let cancel = Arc::new(signin::Cancel::default());
+        assert!(open.begin(1, carried(&pending, "one", false), cancel.clone()));
+        assert!(open.begin(2, carried(&read, "two", true), Arc::default()));
+        let before = open.state();
+        let mut cmd = std::process::Command::new(scratch.0.path().join("never-launched"));
+        assert!(copy_state(&open, &mut cmd, "first", || None).is_none(), "two copies could take the same sign-in");
+        assert!(!cancel.cancelled() && pending.is_dir());
+        assert_eq!(std::fs::read(read.join("sample")).unwrap(), b"kept");
+        assert_eq!(open.state(), before);
+        assert!(open.begin(3, carried(&scratch.sign_in("next"), "three", false), Arc::default()), "the old copy stayed frozen");
+
+        let (state, channel) = copy_state(&open, &mut cmd, "retry", pipe).expect("a later upgrade should work");
+        assert_eq!(state, open.state());
+        let (_, w) = channel.expect("the new copy needs to acknowledge the sign-ins");
+        let expected = format!("{} retry", std::os::fd::AsRawFd::as_raw_fd(&w));
+        assert!(cmd.get_envs().any(|(k, v)| k == TOOK_ENV && v == Some(std::ffi::OsStr::new(&expected))));
+    }
+
+    #[test]
     fn desktop_handover_defers_an_upgrade_during_a_claim() {
         let shared = a_hub(listening().0).shared.clone();
         let _claim = shared.claims_closed(Duration::ZERO).unwrap();
-        let reply = hand_over_when_saved(&shared, Duration::ZERO, |_| panic!("a copy started during a reset claim"));
+        let reply = hand_over_when_saved(&shared, &Open::default(), Duration::ZERO, |_| panic!("a copy started during a reset claim"));
         assert!(matches!(reply, Handover::Refused));
         assert!(!shared.drain.retired());
     }
@@ -6399,7 +6567,7 @@ mod tests {
         let store = || Store::with_key(folder.join("pool.vault"), [7; 32]);
         let shared = Shared::new(Saved::default(), Some(store()), Upstreams::fake("http://127.0.0.1:9"), || {});
         shared.set_never_credits(true);
-        let reply = hand_over_when_saved(&shared, Duration::from_secs(75), |_| panic!("a copy started without the account settings"));
+        let reply = hand_over_when_saved(&shared, &Open::default(), Duration::from_secs(75), |_| panic!("a copy started without the account settings"));
         assert!(matches!(reply, Handover::Refused));
         assert!(!shared.drain.retired());
         std::fs::remove_file(&folder).unwrap();
@@ -6407,11 +6575,153 @@ mod tests {
         assert!(store().read().unwrap().never_credits);
     }
 
+    // A retry of an unanswered request is renewing the old sign-in.
+    // Keep the newly read Terminal sign-in until the provider answers.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_carried_sign_in_waits_while_an_unanswered_reset_renews() {
+        use olo_token_pool::{
+            model::{Credential, ResetCredit},
+            store::Saved,
+            upstream::Upstreams,
+        };
+        let within = Duration::from_secs(15);
+        let scratch = Scratch::new("carried-reset-");
+        let dir = scratch.sign_in("work");
+        let file = dir.join(".credentials.json");
+        std::fs::write(&file, r#"{"claudeAiOauth":{"accessToken":"fixture","refreshToken":"fixture-next"}}"#).unwrap();
+        std::fs::write(dir.join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"work@example.invalid","organizationUuid":"same"}}"#).unwrap();
+        let mut row = Account::new("work".into(), "Work".into(), Provider::Claude);
+        row.email = Some("work@example.invalid".into());
+        row.org = Some("same".into());
+        let pending = ("grant".to_owned(), "request".to_owned());
+        row.redeeming = Some(pending.clone());
+        row.credits.push(ResetCredit { id: "grant".into(), remaining: 1, usable: true, ..Default::default() });
+        let mut saved = Saved::default();
+        saved.accounts.push(row);
+        saved.credentials.insert("work".into(), Credential { access: "before".into(), refresh: Some("before-r".into()), expires_at: Some(now() - 1), account_id: None });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let shared = Shared::new(saved, None, Upstreams::fake(&format!("http://{}", listener.local_addr().unwrap())), || {});
+        shared.set_runtime(tokio::runtime::Handle::current());
+        let mut claim = Box::pin(shared.redeem("work"));
+        let (connection, _) = tokio::select! {
+            _ = &mut claim => panic!("the reset ended before renewal"),
+            r = tokio::time::timeout(within, listener.accept()) => r.expect("no renewal").unwrap(),
+        };
+        let (proxy, messages) = listening();
+        let mut hub = Hub::new(shared.clone(), 0, proxy);
+        hub.open = Arc::new(Open { root: Some(scratch.0.path().to_owned()), ..Open::default() });
+        hub.resume_beneath(vec![carried(&dir, "work", true)], hub.open.root(), None);
+        hub.handle(messages.recv_timeout(within).expect("no carried sign-in"));
+        let (done, wait) = std::sync::mpsc::channel();
+        hub.adopt_tx.send(Box::new(move || done.send(()).unwrap())).unwrap();
+        wait.recv_timeout(within).expect("the sign-in worker stopped");
+        assert!(file.is_file(), "a pending reset deleted the new sign-in before it was saved");
+
+        // The reset is unanswered. The same account can still sign in.
+        drop(connection);
+        assert!(tokio::time::timeout(within, claim).await.expect("renewal did not end").is_err());
+        hub.handle(messages.recv_timeout(within).expect("the sign-in did not resume"));
+        hub.handle(messages.recv_timeout(within).expect("the sign-in did not finish"));
+        let saved = shared.snapshot().saved;
+        assert_eq!(saved.accounts.len(), 1);
+        assert!(saved.accounts[0].separate);
+        assert_eq!(saved.accounts[0].redeeming.as_ref(), Some(&pending));
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_final_save_does_not_hand_a_completed_import_to_the_next_copy() {
+        use olo_token_pool::{
+            model::Credential,
+            store::{Saved, Store},
+            upstream::Upstreams,
+        };
+        let scratch = Scratch::new("completed-import");
+        let open = Open { root: Some(scratch.0.path().to_owned()), ..Open::default() };
+        let folder = scratch.0.path().join("vault");
+        std::fs::write(&folder, b"blocked").unwrap();
+        let store = || Store::with_key(folder.join("pool.vault"), [7; 32]);
+        let shared = Shared::new(Saved::default(), Some(store()), Upstreams::fake("http://127.0.0.1:0"), || {});
+        let ops = std::sync::Mutex::new(Ops::default());
+        let op = ops.lock().unwrap().begin(None);
+        let imported = scratch.sign_in("done");
+        std::fs::write(imported.join("sample"), b"keep until saved").unwrap();
+        assert!(open.begin(op, Carried { target: None, ..carried(&imported, "", true) }, Arc::default()));
+        let waiting = carried(&scratch.sign_in("waiting"), "later", false);
+        let held = carried(&scratch.sign_in("held"), "other", true);
+        assert!(open.begin(op + 1, waiting.clone(), Arc::default()));
+        assert!(open.begin(op + 2, held.clone(), Arc::default()));
+
+        // The import was accepted. Its cleanup is still waiting for the
+        // next save after a disk failure. No client or provider runs here.
+        let account = Account::new("sample".into(), "Sample".into(), Provider::Claude);
+        let empty = Credential { access: String::new(), refresh: None, expires_at: None, account_id: None };
+        let added = shared.take_sign_in(None, account, empty, SignedInAs::default(), |id| open.accept(&ops, op, id)).unwrap();
+        assert!(added.is_some());
+        let within = Duration::from_secs(15);
+        assert!(save_for_copy(&shared, &open, within).is_err());
+        assert!(imported.join("sample").is_file(), "the failed save lost the only copy");
+
+        // The upgrade's final save wins the race with that retry.
+        std::fs::remove_file(&folder).unwrap();
+        let _saved = save_for_copy(&shared, &open, within).unwrap();
+        assert_eq!(store().read().unwrap().accounts.len(), 1);
+        let state: serde_json::Value = serde_json::from_str(&open.freeze().0).unwrap();
+        assert_eq!(state["signins"], serde_json::json!([waiting.to_json(), held.to_json()]), "the next copy would import the same sign-in twice");
+        assert!(!imported.exists(), "the completed import left its private file behind");
+        assert!(waiting.dir.is_dir() && held.dir.is_dir());
+    }
+
+    // An older copy handed us a sign-in already read in Terminal. Its
+    // only copy is still in the private folder when the next upgrade
+    // finishes its last save but has yet to collect the window state.
+    #[test]
+    fn a_carried_sign_in_survives_the_last_save_before_the_next_upgrade() {
+        let scratch = Scratch::new("carried-sign-in");
+        let dir = scratch.sign_in("work");
+        let file = dir.join(".credentials.json");
+        std::fs::write(&file, r#"{"claudeAiOauth":{"accessToken":"fixture","refreshToken":"fixture-next"}}"#).unwrap();
+        let (proxy, messages) = listening();
+        let mut hub = a_hub(proxy);
+        hub.open = Arc::new(Open { root: Some(scratch.0.path().to_owned()), ..Open::default() });
+        let mut row = Account::new("work".into(), "Work".into(), Provider::Claude);
+        row.login = 1;
+        hub.shared.pool.lock().unwrap().saved.accounts.push(row);
+        let before = carried(&dir, "work", true);
+        hub.resume_beneath(vec![before.clone()], hub.open.root(), None);
+        let within = Duration::from_secs(15);
+        let read = messages.recv_timeout(within).expect("the carried sign-in was never read");
+        assert!(matches!(read.downcast_ref::<Msg>(), Some(Msg::SignedIn(read)) if read.found.is_ok()));
+
+        let saving = save_for_copy(&hub.shared, &hub.open, within).unwrap();
+        hub.handle(read);
+        // Let the worker finish trying to save this sign-in before
+        // handing over the private folder to the following copy.
+        let (done, wait) = std::sync::mpsc::channel();
+        hub.adopt_tx.send(Box::new(move || done.send(()).unwrap())).unwrap();
+        wait.recv_timeout(within).expect("the sign-in worker stopped");
+
+        let state: serde_json::Value = serde_json::from_str(&hub.open.freeze().0).unwrap();
+        assert!(file.is_file(), "a temporary refusal deleted the only copy of the sign-in");
+        assert_eq!(state["signins"], serde_json::json!([before.to_json()]));
+
+        // If the new program fails to start, the running copy still
+        // owns the private folder. Save the sign-in before deleting it.
+        hub.open.thaw();
+        drop(saving);
+        hub.handle(messages.recv_timeout(within).expect("the sign-in did not resume"));
+        hub.handle(messages.recv_timeout(within).expect("the resumed sign-in was never saved"));
+        let state = hub.shared.snapshot();
+        assert_eq!(state.saved.accounts.len(), 1);
+        assert!(state.account("work").unwrap().separate);
+        assert!(!file.exists());
+    }
+
     #[test]
     fn desktop_handover_holds_writes_until_the_copy_starts() {
         let shared = a_hub(listening().0).shared.clone();
         let within = Duration::from_secs(75);
-        let reply = hand_over_when_saved(&shared, within, |_held| {
+        let reply = hand_over_when_saved(&shared, &Open::default(), within, |_held| {
             assert!(shared.claims_closed(Duration::ZERO).is_none());
             assert!(shared.keep(within).is_err(), "a write passed the last save");
             Handover::InPlace
@@ -6559,7 +6869,7 @@ mod tests {
         let waiting = std::thread::spawn(move || follow(f, Some(watch), &o, &pr));
         let state: serde_json::Value = serde_json::from_str(&open.freeze().0).unwrap();
         // (The copy took it, as it does: `signin::take`.)
-        assert!(signin::take(&dir, "h1"));
+        assert!(signin::take(&dir, "h1").unwrap());
         open.handed_over("h1");
         waiting.join().unwrap();
         assert!(dir.is_dir(), "a handed-over sign-in's directory removed");
@@ -6619,6 +6929,56 @@ mod tests {
         hub.handle(Box::new(Msg::HandedOver));
         hub.open.hand_over_rest();
         assert!(hub.open.in_play.lock().unwrap().entries.iter().all(|e| e.cancel.handed()));
+        finish_waits(hub, rx);
+    }
+
+    #[test]
+    fn a_failed_sign_in_marker_leaves_the_old_copy_responsible_for_cancel() {
+        let scratch = Scratch::new("marker-failed");
+        let dir = scratch.sign_in("pending");
+        let read = scratch.sign_in("read");
+        std::fs::write(read.join("kept"), "test").unwrap();
+        let open = Arc::new(Open { root: Some(scratch.0.path().to_owned()), ..Open::default() });
+        let cancel = Arc::new(signin::Cancel::default());
+        assert!(open.begin(1, carried(&dir, "one", false), cancel.clone()));
+        assert!(open.begin(2, carried(&read, "two", true), Arc::default()));
+        let watch = signin::Watch::new(Provider::Claude, &dir).unwrap();
+        let _ = open.freeze();
+        // A name too long for one directory entry fails even as root.
+        let ending = open.handed_over(&"a".repeat(300));
+        assert_eq!(ending, [1], "the wait was handed to nobody");
+        let (proxy, _) = listening();
+        let f = Following { p: Provider::Claude, dir: dir.clone(), target: Some("one".into()), op: 1, cancel, until: Instant::now(), resumed: false };
+        follow(f, Some(watch), &open, &proxy);
+        assert!(dir.join(".cancelled").is_file(), "the launcher can still begin");
+        assert_eq!(std::fs::read(read.join("kept")).unwrap(), b"test");
+        assert!(!open.ending(&ending));
+
+        let claimed = scratch.sign_in("claimed");
+        let old = Open { root: Some(scratch.0.path().to_owned()), ..Open::default() };
+        let waiting = Arc::new(signin::Cancel::default());
+        assert!(old.begin(3, carried(&claimed, "three", false), waiting.clone()));
+        let _ = old.freeze();
+        assert!(signin::take(&claimed, "prior").unwrap());
+        assert!(old.handed_over("prior").is_empty());
+        assert!(waiting.handed() && claimed.is_dir(), "an earlier claimant lost its sign-in");
+    }
+
+    #[test]
+    fn a_failed_sign_in_marker_warns_the_new_copy_once() {
+        let scratch = Scratch::new("marker-warning");
+        let (proxy, rx) = listening();
+        let mut hub = a_hub(proxy);
+        let (r, w) = pipe().unwrap();
+        let dirs = [scratch.sign_in("pending"), scratch.sign_in("read")];
+        hub.resume_beneath(vec![carried(&dirs[0], "one", false), carried(&dirs[1], "two", true)], scratch.0.path().to_owned(), Some((w, "a".repeat(300))));
+        for _ in &dirs {
+            hub.handle(rx.recv_timeout(Duration::from_secs(10)).expect("the wait did not finish"));
+        }
+        drop(r);
+        assert!(hub.waiting.is_none() && in_play(&hub.open).is_empty());
+        assert!(dirs.iter().all(|d| d.is_dir()));
+        assert!(matches!(&hub.import_failed, Some((1, why)) if !why.is_empty()), "the new copy did not explain the failure once");
         finish_waits(hub, rx);
     }
 
@@ -6836,8 +7196,8 @@ mod tests {
         hub.resume_beneath(vec![carried(&theirs, "acc-1", false)], scratch.0.path().to_owned(), None);
         assert!(hub.waiting.is_some());
         let said = rx.recv_timeout(Duration::from_secs(10)).expect("nothing said").downcast::<Msg>().unwrap();
-        let Msg::WaitEnded(token) = *said else { panic!("not the wait's end") };
-        hub.handle(Box::new(Msg::WaitEnded(token)));
+        let Msg::WaitEnded(token, None) = *said else { panic!("not the wait's end") };
+        hub.handle(Box::new(Msg::WaitEnded(token, None)));
         assert!(hub.waiting.is_none(), "still waited for");
         assert!(theirs.is_dir(), "a directory not the pool's removed");
         assert!(in_play(&hub.open).is_empty());
@@ -6932,7 +7292,7 @@ mod tests {
 
     /// Activity, short and in one column: the chart over Recent Requests
     /// where both have their least (a quarter, 530 × 357, the plot tall
-    /// enough for its axes); shorter, down to the window's least of 220,
+    /// enough for its axes); shorter, down to the window's minimum,
     /// the table alone, its least inside the page. The gateway's
     /// "stopped" box and a chosen request's details are budgeted too.
     #[test]
@@ -7135,6 +7495,25 @@ mod tests {
         assert_eq!(Note::signed_in("Pat", true, false).text, "Pat is signed in again.");
         let plain: Note = ("Syncing 1 remote host…".to_owned(), false).into();
         assert_eq!(plain.name_len, 0);
+    }
+
+    #[test]
+    fn a_missing_host_program_only_offers_install_when_olo_carries_it() {
+        let mut lint = olo_kit::lint::Lint::new();
+        for tab in [Tab::Accounts, Tab::Service] {
+            for install in [false, true] {
+                let trees = lint.trees(&WindowOptions::new("Token Manager", 780., 720.), move |cx| {
+                    let shared = Shared::new(olo_token_pool::store::Saved::default(), None, olo_token_pool::upstream::Upstreams::fake("http://127.0.0.1:9"), || {});
+                    let of = Of { host: Some("Studio".into()), act: Rc::new(|_| {}) };
+                    let service = Service { stands: Stands::NotInstalled, install, ..Default::default() };
+                    PoolWindow::new(shared, of, Told { service, ..Default::default() }, tab, cx)
+                });
+                let nodes = &trees[0].1;
+                let button = nodes.iter().any(|node| node.role == "Button" && node.name.as_deref() == Some(olo_kit::words::tr("Install")));
+                let unavailable = nodes.iter().any(|node| node.name.as_deref() == Some(olo_kit::words::tr("Olo has no Token Manager for that host.")));
+                assert_eq!((button, unavailable), (install, !install), "{tab:?}");
+            }
+        }
     }
 
     #[test]

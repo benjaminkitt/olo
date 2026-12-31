@@ -39,11 +39,11 @@ const USAGE: &str = "usage: olo-phone [COMMAND]
   --status [--json]           the phone: paired, connected, its battery,
                               how many conversations and unread messages
   --conversations [--json]    the conversations, the latest first
-  --read WHO [--json]         one conversation's messages (WHO: its key,
-                              its name, or the number)
-  --send TO TEXT…             a message to a number, an address, or a
-                              conversation (its key or its name)
-  --mark-read WHO
+  --read WHO [--json]         read a conversation by key, name or number
+  --mark-read WHO             mark the conversation as read
+                              For groups, use the key from --conversations.
+  --send TO TEXT…             send to a number, address or direct conversation
+  --reply TO TEXT…            same as --send. Reply to groups on your phone.
   --contacts [QUERY] [--json] the phone's contacts
   --reconnect                 try the phone again now
   --call NUMBER|NAME          call through the phone, its sound here
@@ -63,6 +63,8 @@ const USAGE: &str = "usage: olo-phone [COMMAND]
                               agent-screens: give|ask|never
   (the session's service is olo-phoned)";
 
+const REPLY_ON_PHONE: &str = "Reply to this group on your phone.";
+
 fn main() -> ExitCode {
     olo_crash::install();
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
@@ -76,7 +78,6 @@ fn main() -> ExitCode {
     // one still running from then starts again so across an upgrade, for
     // the moment until the session ends it and starts olo-phoned.)
     if args.first().is_some_and(|a| a == "--service") {
-        olo_phone::upgrade_on_signal();
         olo_phone::service::run();
     }
     let json = args.iter().any(|a| a == "--json");
@@ -98,35 +99,69 @@ fn main() -> ExitCode {
                     0 => String::new(),
                     n => format!(" ({n} unread)"),
                 };
-                out!("{}{unread}  [{}]", t.name, t.key);
+                let group = if t.is_group() { " (group)" } else { "" };
+                out!("{}{group}{unread}  [{}]", t.name, t.key);
                 if let Some(m) = t.messages.last() {
-                    out!("    {}{}", if m.outgoing { "you: " } else { "" }, one_line(&m.text, 100));
+                    let preview = one_line(&m.text, 100);
+                    if m.outgoing || t.is_group() {
+                        out!("    {}: {preview}", sender(t, m));
+                    } else {
+                        out!("    {preview}");
+                    }
                 }
             }
             Ok(())
         }),
         "--read" if !arg(1).is_empty() => conversations(|all| {
-            let Some(t) = find(&all, &arg(1)) else { return Err(format!("no conversation “{}” (--conversations lists them)", arg(1))) };
+            let Some(t) = find(&all, &arg(1))? else { return Err(format!("no conversation “{}” (--conversations lists them)", arg(1))) };
             if json {
                 out!("{}", serde_json::to_string_pretty(t).unwrap_or_default());
                 return Ok(());
             }
-            out!("{} ({})", t.name, t.address);
+            if t.is_group() {
+                out!("{} (group)", t.name);
+                out!("{REPLY_ON_PHONE}");
+            } else {
+                out!("{} ({})", t.name, t.address);
+            }
             for m in &t.messages {
-                out!("{}  {}: {}", clock(m.at), if m.outgoing { "you" } else { t.name.as_str() }, m.text);
+                out!("{}  {}: {}", clock(m.at), sender(t, m), m.text);
             }
             Ok(())
         }),
         "--send" | "--reply" if !arg(2).is_empty() => {
-            // (A conversation's name stands for its key.)
-            let to = match ask(&Request::Conversations) {
-                Ok(r) => find(&r.conversations.unwrap_or_default(), &arg(1)).map_or_else(|| arg(1), |t| t.key.clone()),
-                Err(_) => arg(1),
-            };
-            done(ask(&Request::Send { to, text: rest(2) }))
+            let to = arg(1);
+            done(ask(&Request::Conversations).and_then(|r| {
+                let threads = r.conversations.unwrap_or_default();
+                let target = to.trim();
+                // A group label can include email addresses.
+                if olo_phone::group_target(&threads, target) {
+                    return Err(REPLY_ON_PHONE.into());
+                }
+                let address = if target.contains('@') || olo_system::phone::pbap::number(target).is_some() {
+                    target
+                } else {
+                    let Some(t) = find(&threads, target)? else { return Err(format!("no conversation “{target}”")) };
+                    let address = t.address.trim();
+                    if address.is_empty() {
+                        return Err("This conversation has no address.".into());
+                    }
+                    if olo_phone::group_target(&threads, address) {
+                        return Err(REPLY_ON_PHONE.into());
+                    }
+                    address
+                };
+                // An older service will interpret an address matching
+                // another conversation’s saved key as that recipient.
+                if olo_phone::needs_country_code(&threads, address, std::iter::empty()) {
+                    return Err("Use the full phone number, including the country code.".into());
+                }
+                let address = olo_system::phone::pbap::number(address).unwrap_or_else(|| address.to_owned());
+                ask(&Request::Send { to: address, text: rest(2) })
+            }))
         }
         "--mark-read" if !arg(1).is_empty() => conversations(|all| {
-            let Some(t) = find(&all, &arg(1)) else { return Err(format!("no conversation “{}”", arg(1))) };
+            let Some(t) = find(&all, &arg(1))? else { return Err(format!("no conversation “{}”", arg(1))) };
             ask(&Request::MarkRead { key: t.key.clone() }).map(|_| ())
         }),
         "--contacts" => match ask(&Request::Contacts { query: rest(1) }) {
@@ -148,14 +183,39 @@ fn main() -> ExitCode {
         // contact's name); the call ringing answered here; hung up.
         "--call" if !arg(1).is_empty() => {
             let who = args[1..].join(" ");
-            let number = match ask(&Request::Contacts { query: who.clone() }).ok().and_then(|r| r.contacts) {
-                Some(found) if !who.chars().any(|c| c.is_ascii_digit()) => match found.iter().find_map(|p| p.phones.first().cloned()) {
-                    Some(number) => number,
-                    None => return fail(&format!("no contact named {who} has a number")),
-                },
-                _ => who,
-            };
-            done(ask(&Request::Call { number }))
+            if who.trim().is_empty() {
+                return fail("No number to call.");
+            }
+            if olo_system::phone::pbap::number(&who).is_some() {
+                return done(ask(&Request::Call { number: who }));
+            }
+            // A group title can also match a contact. Check before
+            // replacing the requested name with that contact’s number.
+            done(ask(&Request::Conversations).and_then(|r| {
+                if olo_phone::group_target(&r.conversations.unwrap_or_default(), &who) {
+                    return Err("To call someone in this group, use their phone number.".into());
+                }
+                let number = if who.chars().any(|c| c.is_ascii_digit()) {
+                    who
+                } else {
+                    let people = ask(&Request::Contacts { query: who.clone() })?.contacts.unwrap_or_default();
+                    // Contacts searches by substring. An exact name wins,
+                    // but duplicate cards must agree on the full number.
+                    let query = who.trim().to_lowercase();
+                    let exact = |p: &phone::Person| p.name.trim().to_lowercase() == query;
+                    let has_exact = people.iter().any(exact);
+                    let mut numbers =
+                        people.into_iter().filter(|p| !has_exact || exact(p)).flat_map(|p| p.phones).filter(|n| !n.trim().is_empty()).map(|n| olo_system::phone::pbap::number(&n).unwrap_or(n));
+                    let Some(number) = numbers.next() else {
+                        return Err(format!("no contact named {who} has a number"));
+                    };
+                    if numbers.any(|n| n != number) {
+                        return Err(format!("more than one number matches “{who}”. Use a phone number from --contacts."));
+                    }
+                    number
+                };
+                ask(&Request::Call { number })
+            }))
         }
         "--answer" => done(ask(&Request::Answer)),
         "--hang-up" => done(ask(&Request::HangUp)),
@@ -302,14 +362,45 @@ fn conversations(with: impl FnOnce(Vec<Conversation>) -> Result<(), String>) -> 
     }
 }
 
-/// A conversation by its key, else by its name (any case), else by its
-/// number however it's written.
-fn find<'a>(all: &'a [Conversation], which: &str) -> Option<&'a Conversation> {
-    let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
-    all.iter()
-        .find(|t| t.key == which)
-        .or_else(|| all.iter().find(|t| t.name.eq_ignore_ascii_case(which)))
-        .or_else(|| all.iter().find(|t| digits(which).len() >= 5 && digits(&t.address).ends_with(&digits(which))))
+fn sender<'a>(t: &'a Conversation, message: &'a phone::Message) -> &'a str {
+    if message.outgoing {
+        "you"
+    } else if t.is_group() {
+        message.sender_label().unwrap_or("Unknown sender")
+    } else {
+        &t.name
+    }
+}
+
+/// Exact keys come first. Only a direct conversation can be found
+/// by name or address. A group's members can change over time.
+fn find<'a>(all: &'a [Conversation], which: &str) -> Result<Option<&'a Conversation>, String> {
+    let which = which.trim();
+    if which.is_empty() {
+        return Ok(None);
+    }
+    let unique = |matches: &dyn Fn(&Conversation) -> bool| {
+        let mut rows = all.iter().filter(|t| matches(t));
+        let first = rows.next();
+        if rows.next().is_some() {
+            return Err(format!("more than one conversation matches “{which}”. Use a key from --conversations."));
+        }
+        Ok(first)
+    };
+    if let Some(t) = unique(&|t| t.key == which)? {
+        return Ok(Some(t));
+    }
+    if Conversation::is_group_key(which) {
+        return Ok(None);
+    }
+    if olo_phone::group_target(all, which) {
+        return Err("To open a group, use its key from --conversations.".into());
+    }
+    if which.contains('@') || olo_system::phone::pbap::number(which).is_some() {
+        let key = olo_phone::conversation_key(all, which, std::iter::empty());
+        return unique(&|t| t.key == key);
+    }
+    unique(&|t| t.name.eq_ignore_ascii_case(which))
 }
 
 fn one_line(s: &str, most: usize) -> String {

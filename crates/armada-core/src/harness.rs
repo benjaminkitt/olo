@@ -980,8 +980,23 @@ pub(crate) fn codex_last_error(lines: &[&str]) -> Option<String> {
     if after.iter().any(|l| l.trim_start().starts_with(['›', '»', '•', '└', '─', '▸', '■'])) {
         return None;
     }
-    let words: Vec<&str> = std::iter::once(lines[at].trim_start_matches('■')).chain(after.iter().copied().take_while(|l| !l.trim().is_empty())).map(str::trim).collect();
-    Some(words.join(" "))
+    let mut words = lines[at].trim_start_matches('■').trim().to_owned();
+    for row in after.iter().map(|l| l.trim()).take_while(|l| !l.is_empty()) {
+        // Codex wraps its quota links after a slash, even after https://.
+        // A complete link ending in a slash still needs a space before the next word.
+        let wrapped = words.ends_with('/')
+            && words.split_whitespace().next_back().is_some_and(|part| {
+                let head = part.trim_start_matches('(');
+                ["https://chatgpt.com/explore/pro", "https://chatgpt.com/settings/usage"]
+                    .iter()
+                    .any(|url| url.strip_prefix(head).is_some_and(|tail| row.starts_with(tail) || row.ends_with('/') && tail.starts_with(row)))
+            });
+        if !wrapped {
+            words.push(' ');
+        }
+        words.push_str(row);
+    }
+    Some(words)
 }
 
 /// The moment "try again at 2:23 PM" names (`words`, lower case), the next such time from
@@ -1190,12 +1205,38 @@ pub(crate) fn codex_has_default_picker_keys(manifest: &AgentManifest, codex_home
 pub(crate) fn codex_picker_keys_in_start(manifest: &AgentManifest, codex_home: &Path, account: &CodexAccount, own: &Held) -> bool {
     // A home outside UTF-8 cannot be recorded in the manifest. The open
     // folder still has the exact path that Codex starts in.
-    codex_picker_keys_in(manifest, own.path(), codex_home, Some(account), Path::new(CODEX_SYSTEM_CONFIG), |path| own.is_file(By::Daemon, path), |by, path| own.read_to_string(by, path))
+    codex_picker_keys_in_folders(
+        manifest,
+        (own.path(), own.above_daemon()),
+        codex_home,
+        Some(account),
+        Path::new(CODEX_SYSTEM_CONFIG),
+        |path| own.is_file(By::Daemon, path),
+        |by, path| own.read_to_string(by, path),
+    )
 }
 
 fn codex_picker_keys_in(
     manifest: &AgentManifest,
     cwd: &Path,
+    codex_home: &Path,
+    account: Option<&CodexAccount>,
+    system_config: &Path,
+    is_file: impl Fn(&Path) -> bool,
+    read_config: impl FnMut(By, &Path) -> std::io::Result<String>,
+) -> bool {
+    let here = if cwd.is_relative() {
+        let Ok(dir) = std::env::current_dir() else { return false };
+        Some(dir)
+    } else {
+        None
+    };
+    codex_picker_keys_in_folders(manifest, (cwd, here.as_deref().and_then(Path::parent)), codex_home, account, system_config, is_file, read_config)
+}
+
+fn codex_picker_keys_in_folders(
+    manifest: &AgentManifest,
+    (cwd, above): (&Path, Option<&Path>),
     codex_home: &Path,
     account: Option<&CodexAccount>,
     system_config: &Path,
@@ -1234,8 +1275,17 @@ fn codex_picker_keys_in(
         return false;
     }
     // Codex loads project settings from its nearest project root through its cwd.
-    let root = cwd.ancestors().find(|dir| is_file(&dir.join(".git")) || is_file(&dir.join(".git/HEAD"))).unwrap_or(cwd);
-    cwd.ancestors().take_while(|dir| dir.starts_with(root)).all(|dir| file_allows(By::Daemon, &dir.join(".codex/config.toml")))
+    let folders = || cwd.ancestors().chain(above.into_iter().flat_map(Path::ancestors));
+    let root = folders().find(|dir| is_file(&dir.join(".git")) || is_file(&dir.join(".git/HEAD"))).unwrap_or(cwd);
+    for dir in folders() {
+        if !file_allows(By::Daemon, &dir.join(".codex/config.toml")) {
+            return false;
+        }
+        if dir == root {
+            break;
+        }
+    }
+    true
 }
 
 /// Codex's own approval policy where nothing says otherwise, outside its auto mode.
@@ -1556,10 +1606,81 @@ fn codex_rules_mark(rules: &str) -> String {
     sha2::Sha256::digest(setting.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Single-use options in a Codex entry. Leave the original words in
+/// place, including repeated settings, values and everything after --.
+#[derive(Default)]
+pub(crate) struct CodexOptions {
+    pub(crate) hook_trust: bool,
+    pub(crate) model_conflict: bool,
+    same_model: bool,
+    no_daemon: bool,
+    full_permissions: bool,
+    on_request: bool,
+}
+
+fn codex_options(manifest: &AgentManifest) -> CodexOptions {
+    let mut own = CodexOptions::default();
+    let mut words = manifest.flags.iter().map(String::as_str).take_while(|s| *s != "--");
+    while let Some(word) = words.next() {
+        let model = match word {
+            crate::codex_flag::BYPASS_HOOK_TRUST => {
+                own.hook_trust = true;
+                continue;
+            }
+            "--no-daemon" => {
+                own.no_daemon = true;
+                continue;
+            }
+            "--dangerously-bypass-approvals-and-sandbox" | "--yolo" => {
+                own.full_permissions = true;
+                continue;
+            }
+            "-aon-request" => {
+                own.on_request = true;
+                continue;
+            }
+            "-m" | "--model" => words.next(),
+            "-c"
+            | "--config"
+            | "-s"
+            | "--sandbox"
+            | "-a"
+            | "--ask-for-approval"
+            | "-p"
+            | "--profile"
+            | "-C"
+            | "--cd"
+            | "-i"
+            | "--image"
+            | "--enable"
+            | "--disable"
+            | "--add-dir"
+            | "--local-provider"
+            | "--remote"
+            | "--remote-auth-token-env" => {
+                words.next();
+                continue;
+            }
+            _ => word.strip_prefix("--model=").or_else(|| word.strip_prefix("-m").map(|s| s.strip_prefix('=').unwrap_or(s))),
+        };
+        if let (Some(value), Some(given)) = (model, given_model(manifest)) {
+            own.same_model |= value == given;
+            own.model_conflict |= value != given;
+        }
+    }
+    own
+}
+
 /// [`build_spawn_argv_with_fresh`], with the agent's rules given on its command line as
 /// `rules` says.
 pub fn build_spawn_argv_given(manifest: &AgentManifest, resume_id: Option<&str>, fresh_session_id: Option<&str>, rules: RulesArg<'_>) -> Vec<String> {
+    launch_arguments(manifest, resume_id, fresh_session_id, rules).0
+}
+
+/// The daemon adds Codex's hook switch later, once it knows the program supports it.
+pub(crate) fn launch_arguments(manifest: &AgentManifest, resume_id: Option<&str>, fresh_session_id: Option<&str>, rules: RulesArg<'_>) -> (Vec<String>, CodexOptions) {
     let mut argv = Vec::new();
+    let mut codex = CodexOptions::default();
     match manifest.cli {
         CliKind::Claude => {
             argv.push("claude".into());
@@ -1591,15 +1712,21 @@ pub fn build_spawn_argv_given(manifest: &AgentManifest, resume_id: Option<&str>,
             // (Never on the account's shared background server: one of its own, ending
             // with its screen. Its settings, its sandbox and its effort among them, are
             // [`codex_settings`]'s, after its manifest's flags.)
-            argv.push("--no-daemon".into());
-            if manifest.policy.ask_person && !manifest.policy.full_permissions && !flags_name_a_mode(manifest.cli, &manifest.flags) {
-                argv.extend(["-c".into(), "approvals_reviewer=\"user\"".into(), "-a".into(), "on-request".into()]);
+            codex = codex_options(manifest);
+            if !codex.no_daemon {
+                argv.push("--no-daemon".into());
             }
-            if manifest.policy.full_permissions {
+            if manifest.policy.ask_person && !manifest.policy.full_permissions && !flags_name_a_mode(manifest.cli, &manifest.flags) {
+                argv.extend(["-c".into(), "approvals_reviewer=\"user\"".into()]);
+                if !codex.on_request {
+                    argv.extend(["-a".into(), "on-request".into()]);
+                }
+            }
+            if manifest.policy.full_permissions && !codex.full_permissions {
                 argv.push("--dangerously-bypass-approvals-and-sandbox".into());
             }
             argv.extend(auto_mode(manifest).unwrap_or_default().iter().map(|f| (*f).to_owned()));
-            if let Some(m) = given_model(manifest) {
+            if let Some(m) = given_model(manifest).filter(|_| !codex.same_model) {
                 argv.extend(["-m".into(), m.to_owned()]);
             }
             argv.extend(manifest.flags.iter().cloned());
@@ -1652,7 +1779,7 @@ pub fn build_spawn_argv_given(manifest: &AgentManifest, resume_id: Option<&str>,
             }
         }
     }
-    argv
+    (argv, codex)
 }
 
 /// Encode a project working folder path the way Claude Code names `~/.claude/projects/<dir>`.
@@ -2410,14 +2537,18 @@ pub(crate) struct RestoreTurns {
     pub prompt: bool,
     pub current: RestoreReply,
     pub partial: bool,
-    // A later prompt may already follow the two requests we read.
+    // The next prompt starts at this offset. Leave it for the next reading.
     pub through: u64,
+    pub next_prompt: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RestoreStart {
     Current,
     Previous,
+    // Escape can leave a user row without an answer. A later Stop
+    // belongs to the prompt Claude actually answered.
+    AfterStop,
     // The screen showed work. Either the prompt or its reply can come first.
     Ongoing,
     // How many counted requests still lack their user row.
@@ -2555,8 +2686,9 @@ fn read_claude_page(mut file: &fs::File, range: std::ops::Range<u64>, mut at: Re
                 }
             }
             (RestoreStart::Ongoing, RestoreRow::Prompt) => at = RestoreStart::Previous,
-            (_, RestoreRow::Prompt) if turns.prompt => {
+            (_, RestoreRow::Prompt) if turns.prompt && (origin.1 != RestoreStart::AfterStop || turns.current.finished) => {
                 turns.through = row_start;
+                turns.next_prompt = true;
                 return Ok(turns);
             }
             (_, RestoreRow::Prompt) => {
@@ -3011,10 +3143,27 @@ pub fn classify_screen(cli: CliKind, screen_text: &str, prev_state: &AgentState)
     classify_screen_with_clock(cli, screen_text, prev_state, &now_ms)
 }
 
+/// Claude Code 2.1.358 can clip the keys below the window. Its safety
+/// warning starts under the last rule and may wrap across several rows.
+pub(crate) fn claude_auto_check_unavailable(screen: &str) -> bool {
+    let Some((_, panel)) = screen.rsplit_once("────") else { return false };
+    let mut words = panel.split_whitespace();
+    "Auto mode can't check actions in this session Auto mode's safety check runs on the server.".split_whitespace().all(|word| words.next() == Some(word))
+        && !panel.lines().any(|line| line.trim_start().starts_with(['❯', '●', '⎿', '✻']))
+}
+
 /// Read the clock only when a warning gives a relative reset.
 pub(crate) fn classify_screen_with_clock(cli: CliKind, screen_text: &str, prev_state: &AgentState, reset_clock: &dyn Fn() -> i64) -> (AgentState, bool) {
     if cli == CliKind::Codex && olo_agent_screen::codex_rate_limit_switch(screen_text).is_some() {
         return (AgentState::Working, false);
+    }
+    if cli == CliKind::Claude && claude_auto_check_unavailable(screen_text) {
+        let dialog = olo_armada_proto::CLAUDE_AUTO_CHECK_DIALOG;
+        if matches!(prev_state, AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(dialog)) {
+            return (prev_state.clone(), false);
+        }
+        let prompt = "Auto mode can't check actions in this session. A person can choose how to continue in Claude Code’s terminal.".to_owned();
+        return (AgentState::WaitingQuestion(QuestionBox { question_id: new_id(), prompt, options: Vec::new(), queued: false, raised_at: now_ms(), dialog: Some(dialog.into()) }), false);
     }
     // Pi starts on Trust and can also offer to trust the parent folder.
     // Only a person can choose in that menu. It has no numbered answers.
@@ -3344,7 +3493,13 @@ pub(crate) fn screen_output(cli: CliKind, screen: &str) -> &str {
     if cli != CliKind::Antigravity {
         return screen;
     }
-    let Some((top, _)) = olo_agent_screen::field_span(olo_agent_screen::Agent::Antigravity, screen) else { return screen };
+    agy_exchange(screen).1
+}
+
+/// The last submitted prompt and the output below it. Only count a
+/// prompt above the editor and separated from its answer by a blank row.
+pub(crate) fn agy_exchange(screen: &str) -> (Option<&str>, &str) {
+    let Some((top, _)) = olo_agent_screen::field_span(olo_agent_screen::Agent::Antigravity, screen) else { return (None, screen) };
     let end = screen.split_inclusive('\n').take(top).map(str::len).sum::<usize>();
     let mut output = screen[..end].trim_end();
     // Antigravity 1.5.26 shows this notice between the answer and the editor.
@@ -3356,23 +3511,29 @@ pub(crate) fn screen_output(cli: CliKind, screen: &str) -> &str {
     }
     // A submitted message follows a rule. The first blank line after
     // that message separates it from the reply. Keep quotes in the reply.
+    let mut prompt = None;
+    let mut submitted = 0;
     let mut answer = output;
     let mut after_rule = true;
     let mut message = false;
     let mut offset = 0;
     for row in output.split_inclusive('\n') {
+        let start = offset;
         offset += row.len();
         let row = row.trim_end();
         if after_rule && row.starts_with("> ") {
             message = true;
+            prompt = None;
+            submitted = start + 2;
             answer = "";
         } else if message && row.is_empty() {
             message = false;
+            prompt = Some(output[submitted..offset].trim());
             answer = &output[offset..];
         }
         after_rule = row.starts_with('─') && row.chars().all(|c| c == '─');
     }
-    answer
+    (prompt, answer)
 }
 
 /// Stop before Pi's input field. If only the bottom rule of a
@@ -4027,6 +4188,36 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_relative_agent_folder_keeps_its_project_keymap() {
+        // Model just the marker and the remapping. The file callbacks
+        // never read the machine's actual project or Codex settings.
+        let here = std::env::current_dir().unwrap();
+        let project = here.parent().expect("the test package has a parent");
+        let keys = project.join(".codex/config.toml");
+        let check = |cwd: &Path, marker: &Path| {
+            let manifest = AgentManifest::minimal("site", "builder", CliKind::Codex, cwd.to_string_lossy());
+            codex_picker_keys_in(
+                &manifest,
+                cwd,
+                Path::new("account"),
+                Some(&CodexAccount::NoFile),
+                Path::new("system"),
+                |p| here.join(p) == marker,
+                |_, p| {
+                    if here.join(p) == keys { Ok("[tui.keymap.list]\naccept = [\"2\"]\n".into()) } else { Err(std::io::ErrorKind::NotFound.into()) }
+                },
+            )
+        };
+        let cwd = Path::new("work");
+        for marker in [project.join(".git/HEAD"), project.join(".git")] {
+            assert!(!check(&here.join(cwd), &marker));
+            assert!(!check(cwd, &marker), "a remapped picker offered a default shortcut");
+        }
+        assert!(check(cwd, &here.join(".git/HEAD")), "read settings above the nearest project");
+        assert!(check(cwd, Path::new("absent")), "read an unmarked ancestor's settings");
+    }
+
+    #[test]
     fn codex_faster_model_guard_opens_only_its_config() {
         let dir = crate::engine::tests::short_test_dir("codex-keys");
         let home = dir.join("dana");
@@ -4110,6 +4301,31 @@ mod tests {
         assert!(too_old_for_auto(CliKind::Claude, claude).is_some_and(|said| said.starts_with("Claude Code on this host is too old for its auto mode") && said.contains("claude update")));
         assert!(too_old_for_auto(CliKind::Codex, codex).is_some_and(|said| said.contains("Full Permissions")));
         assert_eq!(too_old_for_auto(CliKind::Claude, "error: option '--model <model>' argument 'x' is invalid."), None);
+    }
+
+    #[test]
+    fn codex_launch_keeps_matching_model_and_permission_flags_once_on_resume() {
+        let mut m = AgentManifest::minimal("site", "api", CliKind::Codex, "/var/tmp/repo");
+        m.policy.full_permissions = true;
+        m.model = Some("atlas".into());
+        for (bypass, model) in [("--dangerously-bypass-approvals-and-sandbox", vec!["-m", "atlas"]), ("--yolo", vec!["--model=atlas"]), ("--yolo", vec!["-matlas"])] {
+            m.flags = [bypass, "--no-daemon"].into_iter().chain(model).map(str::to_owned).collect();
+            let args = build_spawn_argv(&m, Some("session"));
+            assert_eq!(&args[..3], ["codex", "resume", "session"]);
+            assert_eq!(args[3..], m.flags);
+        }
+        m.flags = ["--", "--no-daemon", "--yolo", "--model=elsewhere"].map(str::to_owned).to_vec();
+        let args = build_spawn_argv(&m, None);
+        assert_eq!(&args[..5], ["codex", "--no-daemon", "--dangerously-bypass-approvals-and-sandbox", "-m", "atlas"]);
+        assert_eq!(args[5..], m.flags);
+
+        m.policy.full_permissions = false;
+        m.policy.ask_person = true;
+        m.flags = vec!["-aon-request".into()];
+        let args = build_spawn_argv(&m, None);
+        assert_eq!(args.iter().filter(|s| matches!(s.as_str(), "-a" | "--ask-for-approval" | "-aon-request")).count(), 1);
+        assert!(args.iter().any(|s| s == "approvals_reviewer=\"user\""));
+        assert!(!args.iter().any(|s| s == "--dangerously-bypass-approvals-and-sandbox"));
     }
 
     #[test]
@@ -4804,7 +5020,17 @@ mod tests {
         let fixture = |name: &str| fs::read_to_string(format!("{}/../agent-screen/tests/fixtures/codex-0.174.0-{name}.txt", env!("CARGO_MANIFEST_DIR"))).unwrap();
         let (limit, _) = classify_screen(CliKind::Codex, &fixture("usage-limit"), &AgentState::Working);
         let AgentState::QuotaExhausted { reset_at: Some(at), detail, .. } = &limit else { panic!("{limit:?}") };
-        assert!(detail.starts_with("You’ve hit your usage limit.") && detail.ends_with("try again at 2:23 PM."), "{detail}");
+        assert_eq!(detail, "You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 2:23 PM.");
+        // Codex 0.180 wraps both links on a 36-column terminal.
+        let narrow = fixture("usage-limit")
+            .replace("chatgpt.com/explore/pro", "chatgpt.com/\nexplore/pro")
+            .replace("https://chatgpt.com/settings/\nusage", "https://\nchatgpt.com/settings/usage")
+            .replace("try again at", "try again\nat");
+        let (wrapped, _) = classify_screen(CliKind::Codex, &narrow, &AgentState::Working);
+        assert!(matches!(&wrapped, AgentState::QuotaExhausted { detail: d, .. } if d == detail), "{wrapped:?}");
+        let plain = fixture("usage-limit").replace("https://chatgpt.com/settings/\nusage to purchase more credits", "https://chatgpt.com/");
+        let (separate, _) = classify_screen(CliKind::Codex, &plain.replace("/ or try", "/\nor try"), &AgentState::Working);
+        assert!(matches!(&separate, AgentState::QuotaExhausted { detail, .. } if detail.contains("https://chatgpt.com/ or try again")), "{separate:?}");
         let mut tm: libc::tm = unsafe { std::mem::zeroed() };
         // SAFETY: localtime_r fills the zeroed `tm` we own.
         assert!(!unsafe { libc::localtime_r(&((at / 1000) as libc::time_t), &mut tm) }.is_null());

@@ -346,6 +346,7 @@ pub(crate) struct AltKeys {
 pub(crate) struct PhysicalKey {
     pub code: u32,
     pub alt_as_text: bool,
+    pub both_controls: bool,
     pub terminal_command: Option<(bool, bool)>,
 }
 
@@ -377,7 +378,7 @@ impl AltKeys {
                 // either side is reserved for shortcuts.
                 _ => compose.left && compose.right,
             };
-        PhysicalKey { code, alt_as_text, terminal_command: None }
+        PhysicalKey { code, alt_as_text, both_controls: false, terminal_command: None }
     }
 }
 
@@ -480,7 +481,7 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn set_input_region(&self, _region: Option<Vec<Bounds<Pixels>>>) {}
     /// Olo: where the window takes what's dragged over it now (None:
     /// nowhere), as its last frame found.
-    fn set_drop_accept(&self, _accept: Option<DropAccept>) {}
+    fn set_drop_accept(&self, _accept: Option<DropTarget>) {}
     /// Place the external pictures for this frame and hide any omitted ones.
     fn place_externals(&self, _places: &[ExternalPlacement]) {}
     /// Where it was last told its external pictures show
@@ -802,6 +803,14 @@ impl DropOffer {
     }
 }
 
+/// A view chooses its own action. An element with `on_drop` takes a
+/// copy of the file list or a named file sent by its contents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum DropTarget {
+    View(DropAccept),
+    Files(String),
+}
+
 /// Olo: where a window takes what is dragged over it, as a frame found
 /// ([`crate::Window::accept_drop`]): the part's name, the type, how.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -986,6 +995,7 @@ pub(crate) trait PlatformTextSystem: Send + Sync {
     /// holding the text system while it reads), so the first text in a
     /// face only the system has doesn't wait for it.
     fn preload_system_fonts(&self) {}
+    fn preload_fallbacks(&self, _primary: FontId, _chars: &[char]) {}
     fn all_font_names(&self) -> Vec<String>;
     fn monospaced_font_names(&self) -> Vec<String>;
     fn monospaced_font_styles(&self, family: &str) -> Result<crate::FontFamilyStyles>;

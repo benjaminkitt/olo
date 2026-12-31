@@ -13,32 +13,88 @@ use crate::engine::{ArmadaEngine, files};
 /// Where setting a host up installs the daemon.
 const INSTALLED_DAEMON: &str = "/usr/local/bin/olo-armadad";
 
-/// `config` (an `~/.ssh/config`'s text) without what an older build added to it for its keys'
-/// link: its `Include` of `olo-armada-keys.conf`, that file alone. Another file the line names
-/// stays, as does any other line (one that only mentions the name, a comment) and a file whose
-/// name merely ends the same (`team-olo-armada-keys.conf`): each was taken with it.
+/// Remove the Include an older Armada installed, preserving other paths and comments.
 pub fn without_old_keys_include(config: &str) -> String {
-    const OURS: &str = "olo-armada-keys.conf";
-    let ours = |word: &str| {
-        let path = word.trim_matches('"');
-        path == OURS || path.rsplit_once('/').is_some_and(|(_, file)| file == OURS)
-    };
-    let mut kept = String::with_capacity(config.len());
-    for line in config.lines() {
-        let mut words = line.split_whitespace();
-        if words.next().is_some_and(|w| w.eq_ignore_ascii_case("Include")) {
-            let named: Vec<&str> = words.collect();
-            if named.iter().any(|w| ours(w)) {
-                let others: Vec<&str> = named.into_iter().filter(|w| !ours(w)).collect();
-                if !others.is_empty() {
-                    let indent = &line[..line.len() - line.trim_start().len()];
-                    kept.push_str(&format!("{indent}Include {}\n", others.join(" ")));
-                }
-                continue;
-            }
+    without_old_keys_include_at(config, None)
+}
+
+/// Also recognize an absolute path to this account's old file.
+pub fn without_old_keys_include_at(config: &str, old: Option<&Path>) -> String {
+    const NAME: &str = "olo-armada-keys.conf";
+    // Keep the original spelling of every argument we leave behind.
+    // A line with an unfinished quote or escape is left alone.
+    fn rewrite(line: &str, old: Option<&Path>) -> Option<String> {
+        let body = line.trim_end_matches(['\r', '\n']);
+        let unindented = body.trim_start_matches([' ', '\t']);
+        let (keyword, after) = unindented.split_at_checked("Include".len())?;
+        if !keyword.eq_ignore_ascii_case("Include") || !after.starts_with([' ', '\t', '=']) {
+            return None;
         }
-        kept.push_str(line);
-        kept.push('\n');
+        let after = after.trim_start_matches([' ', '\t']);
+        let args = after.strip_prefix('=').unwrap_or(after).trim_start_matches([' ', '\t']);
+        let first = body.len() - args.len();
+        let mut end = first;
+        let mut kept = String::new();
+        let mut removed = false;
+        loop {
+            let rest = body[end..].trim_start_matches([' ', '\t']);
+            let start = body.len() - rest.len();
+            if rest.is_empty() || rest.starts_with('#') {
+                if !removed {
+                    return None;
+                }
+                if !kept.is_empty() {
+                    kept.push_str(&line[end..]);
+                } else if !rest.is_empty() {
+                    kept.push_str(&body[..body.len() - unindented.len()]);
+                    kept.push_str(&line[start..]);
+                }
+                return Some(kept);
+            }
+            let mut word = String::new();
+            let mut quote = None;
+            let mut chars = rest.char_indices();
+            let mut stop = body.len();
+            while let Some((pos, ch)) = chars.next() {
+                match ch {
+                    '\\' => word.push(chars.next()?.1),
+                    ch if Some(ch) == quote => quote = None,
+                    '"' | '\'' if quote.is_none() => quote = Some(ch),
+                    ' ' | '\t' if quote.is_none() => {
+                        stop = start + pos;
+                        break;
+                    }
+                    _ => word.push(ch),
+                }
+            }
+            if quote.is_some() {
+                return None;
+            }
+            let path = Path::new(&word);
+            if word == NAME || word == "./olo-armada-keys.conf" || word == "~/.ssh/olo-armada-keys.conf" || Some(path) == old {
+                removed = true;
+            } else {
+                kept.push_str(if kept.is_empty() { &body[..first] } else { &body[end..start] });
+                kept.push_str(&body[start..stop]);
+            }
+            end = stop;
+        }
+    }
+
+    let mut kept = String::with_capacity(config.len());
+    let mut lines = config.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        if line.contains(NAME)
+            && let Some(changed) = rewrite(line, old)
+        {
+            // The installer put one empty line after its header.
+            if changed.is_empty() && kept.is_empty() && matches!(lines.peek().copied(), Some("\n" | "\r\n")) {
+                lines.next();
+            }
+            kept.push_str(&changed);
+        } else {
+            kept.push_str(line);
+        }
     }
     kept
 }
@@ -685,16 +741,6 @@ impl ArmadaEngine {
         }
         env.extend(self.screens_state_env(agent));
         env
-    }
-
-    /// Screens given to agents by a build before v2026.12.07, which ran them as the
-    /// account's: nobody's now. (The sweep that ends that build's processes has ended them.)
-    pub fn forget_legacy_screens(&self) {
-        for mut screen in self.db.list_screens().unwrap_or_default() {
-            if screen.assigned_agent.take().is_some() {
-                let _ = self.db.upsert_screen(&screen);
-            }
-        }
     }
 
     /// Where the daemon's own executable is, run first in each run as its init

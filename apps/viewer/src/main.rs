@@ -183,7 +183,7 @@ pub(crate) enum DocMsg {
     EditPicturesFailed(u64, f32, String),
     EditPeaks(u64, f32, Result<Option<Vec<f32>>, String>),
     ExportProgress(u64, f32),
-    Exported(u64, Result<PathBuf, String>, video_edit::Edits),
+    Exported(u64, Result<(PathBuf, files::Identity), String>, video_edit::Edits),
     /// A file panel of this window's answered.
     Chosen(u64, Purpose, PathBuf, After),
     /// What Save All's act asks.
@@ -403,6 +403,14 @@ impl Drop for FileWatch {
     }
 }
 
+/// The compositor can still be answering F when the user presses
+/// Escape. Keep only the last choice until that answer arrives.
+struct FullScreenRequest {
+    sent: bool,
+    wanted: bool,
+    timeout: olo_kit::TimerId,
+}
+
 struct Doc {
     id: u64,
     shared: Arc<Shared>,
@@ -457,6 +465,7 @@ struct Doc {
     /// The window is full screen (as last drawn): its menu bar hidden,
     /// a picture or a video all there is.
     fullscreen: bool,
+    full_screen_request: Option<FullScreenRequest>,
     /// Presentation: still a window, with nothing in it but what it
     /// shows (no menu bar, no tool bar), for sharing the window as it is
     /// (in a call, on a television). A PDF is then a page at a time, as
@@ -975,6 +984,7 @@ impl Doc {
             saved_revision: 0,
             awake: false,
             fullscreen: false,
+            full_screen_request: None,
             presenting: shown.presenting,
             before_presenting: shown.before.map(|(w, h)| size(px(w), px(h))),
             start_page: shown.page,
@@ -1282,11 +1292,11 @@ impl Doc {
         let Some(e) = &mut self.edit else { return };
         e.editor.handle(&ev);
         match ev {
-            EditEvent::Shown { image, full, note, steps, source } => {
+            EditEvent::Shown { image, pixels, steps, source, .. } => {
                 if steps == e.editor.ops().len()
                     && let Content::Other(prev) = &self.content
                 {
-                    prev.update(cx, |p, cx| p.show_edited(image, full, note, cx));
+                    prev.update(cx, |p, cx| p.show_edited(image, pixels, cx));
                 }
                 // (What the edits are made on, as the editor read it, until
                 // a save here writes the file.)
@@ -2014,12 +2024,12 @@ impl Doc {
                     .item("Fit Page", "zoom-fit")
                     .checked(v.fit == Some(Fit::Page))
                     .separator()
-                    .item(if self.fullscreen { "Exit Full Screen" } else { "Enter Full Screen" }, "fullscreen")
+                    .item(if self.wants_full_screen(cx) { "Exit Full Screen" } else { "Enter Full Screen" }, "fullscreen")
                     .item("Presentation", "presentation")
                     .checked(self.presenting),
             );
         }
-        let full_screen = if self.fullscreen { "Exit Full Screen" } else { "Enter Full Screen" };
+        let full_screen = if self.wants_full_screen(cx) { "Exit Full Screen" } else { "Enter Full Screen" };
         // A picture that can't be shown keeps a picture's menus, what can't
         // be done greyed out (its menu bar dropped to File and Go, as if
         // it were another kind of file: Opus's look, 2026-11-28).
@@ -2233,6 +2243,62 @@ impl Doc {
         menus
     }
 
+    fn wants_full_screen(&self, cx: &WindowCx) -> bool {
+        self.full_screen_request.as_ref().map_or_else(|| cx.is_fullscreen(), |r| r.wanted)
+    }
+
+    fn request_full_screen(&mut self, wanted: bool, cx: &mut Cx<Self>) {
+        if let Some(request) = &mut self.full_screen_request {
+            request.wanted = wanted;
+            return;
+        }
+        // A compositor can decline a request without changing the
+        // window. In that case the next key starts from the actual state.
+        let timeout = cx.after_do(std::time::Duration::from_secs(3), |d, cx| {
+            d.full_screen_request = None;
+            if cx.is_fullscreen() {
+                d.presenting = false;
+            } else {
+                d.size_for_presentation(cx);
+            }
+            cx.invalidate();
+        });
+        self.full_screen_request = Some(FullScreenRequest { sent: wanted, wanted, timeout });
+        cx.toggle_fullscreen();
+    }
+
+    fn full_screen_state(&mut self, full: bool, cx: &mut Cx<Self>) {
+        let was_full = std::mem::replace(&mut self.fullscreen, full);
+        if let Some(request) = self.full_screen_request.take_if(|r| r.sent == full) {
+            cx.cancel(request.timeout);
+            if request.wanted != full {
+                self.request_full_screen(request.wanted, cx);
+                return;
+            }
+        }
+        if was_full && !full {
+            self.size_for_presentation(cx);
+        }
+    }
+
+    /// Fit one PDF page for Presentation. Keep the ordinary window
+    /// size through a switch to Full Screen and restore it on return.
+    fn size_for_presentation(&mut self, cx: &mut Cx<Self>) {
+        let Content::Pdf(v) = &self.content else { return };
+        if self.presenting {
+            let v = v.read(cx);
+            if let Some(g) = v.geoms.get(v.current_page) {
+                let had = self.before_presenting.unwrap_or_else(|| cx.viewport_size());
+                let (pw, ph) = g.size;
+                let k = (f32::from(had.width) / pw.max(1.0)).min(f32::from(had.height) / ph.max(1.0));
+                self.before_presenting = Some(had);
+                cx.resize_window(size(px((pw * k).round()), px((ph * k).round())));
+            }
+        } else if let Some(had) = self.before_presenting.take() {
+            cx.resize_window(had);
+        }
+    }
+
     fn run(&mut self, command: &str, cx: &mut Cx<Self>) {
         if self.shared.view_only && refused_in_a_look(command) {
             return;
@@ -2398,32 +2464,18 @@ impl Doc {
             // (Full screen is its own way of showing: Presentation, the
             // windowed one, ends as it begins.)
             self.presenting = false;
-            cx.toggle_fullscreen();
+            self.request_full_screen(!self.wants_full_screen(cx), cx);
             cx.invalidate();
             return;
         }
         if command == "presentation" {
             self.presenting = !self.presenting;
-            if self.presenting && cx.is_fullscreen() {
-                cx.toggle_fullscreen();
-            }
-            // A PDF's window takes its page's shape, as large as fits in
-            // the window as it was: what's shared is the page and nothing
-            // round it (no black bands). And its size back after. (A
-            // window in a tile keeps its tile: the page is fitted in it.)
-            if let Content::Pdf(v) = &self.content {
-                let v = v.read(cx);
-                if self.presenting {
-                    let had = cx.viewport_size();
-                    if let Some(g) = v.geoms.get(v.current_page) {
-                        let (pw, ph) = g.size;
-                        let k = (f32::from(had.width) / pw.max(1.0)).min(f32::from(had.height) / ph.max(1.0));
-                        self.before_presenting = Some(had);
-                        cx.resize_window(size(px((pw * k).round()), px((ph * k).round())));
-                    }
-                } else if let Some(had) = self.before_presenting.take() {
-                    cx.resize_window(had);
-                }
+            if self.full_screen_request.is_some() || cx.is_fullscreen() {
+                // The window still has the screen's size. Fit the page
+                // once app_server gives the window its own size back.
+                self.request_full_screen(false, cx);
+            } else {
+                self.size_for_presentation(cx);
             }
             cx.invalidate();
             return;
@@ -2689,7 +2741,7 @@ impl Doc {
         // A picture, a video or a PDF: F full screen and back, P
         // Presentation and back, Escape back from either.
         if plain && matches!(&self.content, Content::Pdf(_)) || plain && matches!(&self.content, Content::Other(p) if p.read(cx).is_image() || p.read(cx).is_video()) {
-            let full = cx.is_fullscreen();
+            let full = self.wants_full_screen(cx);
             // (P plays and pauses a video.)
             let p_free = !matches!(&self.content, Content::Other(p) if p.read(cx).is_video());
             let command = match key {
@@ -2700,10 +2752,21 @@ impl Doc {
                 _ => None,
             };
             if let Some(command) = command {
-                self.run(command, cx);
+                if !e.is_held || key == "escape" {
+                    self.run(command, cx);
+                }
                 cx.stop_propagation();
                 return;
             }
+        }
+        // Holding a menu shortcut should not switch modes on each repeat.
+        // Look up the command so a reassigned key behaves the same way.
+        if e.is_held
+            && (!plain || olo_protocol::shortcuts::assignable_alone(cx.physical_keycode().unwrap_or_else(|| olo_kit::keys::evdev(key))))
+            && matches!(olo_kit::menu::shortcut_command(cx, &e.keystroke).as_deref(), Some("fullscreen" | "presentation"))
+        {
+            cx.stop_propagation();
+            return;
         }
         match &self.content {
             // An arrow scrolls what's shown where it's larger than the
@@ -2983,7 +3046,7 @@ impl Doc {
     fn trim_bar(&self, prev: &Child<PreviewView>, cx: &Cx<Self>) -> Option<Element> {
         let (from, to) = prev.read(cx).trimming()?;
         let bw = m::BUTTON_MIN_WIDTH;
-        let kept = format!("{} kept", olo_preview::media::format_duration(to - from));
+        let kept = olo_kit::tr!("{} kept", olo_preview::media::format_duration(to - from));
         let p = theme::palette();
         Some(
             div()
@@ -3170,7 +3233,7 @@ impl View for Doc {
                     // The trimmed copy shown in this window.
                     Ok(path) => self.leave(After::Open(path), cx),
                     Err(e) if e == "cancelled" => {}
-                    Err(e) => self.error(format!("The video couldn’t be trimmed.\n\n{e}"), cx),
+                    Err(e) => self.error(olo_kit::tr!("The video couldn’t be trimmed.\n\n{}", e), cx),
                 }
                 self.settled(cx);
                 cx.invalidate();
@@ -3281,7 +3344,7 @@ impl View for Doc {
         // it, and the arrows and Space never reach it).
         self.focus.focus_if_none(cx);
         self.check_watch(cx);
-        self.fullscreen = cx.is_fullscreen();
+        self.full_screen_state(cx.is_fullscreen(), cx);
         // A PDF full screen or in Presentation is a page at a time.
         let show = self.fullscreen || self.presenting;
         if let Content::Pdf(v) = &self.content
@@ -3328,14 +3391,21 @@ impl View for Doc {
             }
             Content::Other(prev) => {
                 let mut area = div().relative().size_full();
-                // Editing a video: the editor's timeline and bar under it.
                 area = match editing {
                     Some((timeline, bar, crop)) => {
-                        let mut video = div().relative().flex_1().min_h_0().child(prev);
+                        let mut video = div().relative().flex_1().min_w_0().min_h_0().child(prev);
                         if let Some(crop) = crop {
                             video = video.child(crop);
                         }
-                        area.flex().flex_col().child(video).child(timeline).child(bar)
+                        // In a short tile the timeline and two rows of controls
+                        // would take the picture's place. Put them beside it.
+                        let fixed = olo_kit::menu::BAR_HEIGHT + olo_preview::kit::UNDER_VIDEO + video_edit::TIMELINE_H + 2.0 * video_edit::BAR_H;
+                        if !show && cx.viewport_size().height < px(fixed) {
+                            let panel = div().flex_1().min_w_0().flex().flex_col().child(timeline).child(bar);
+                            area.flex().gap(px(m::SPACING)).bg(style::c(p.panel_background)).child(video).child(panel)
+                        } else {
+                            area.flex().flex_col().child(video).child(timeline).child(bar)
+                        }
                     }
                     // Quick Look has its own footer. Viewer needs the same
                     // search limit next to the rows it can actually show.
@@ -4715,6 +4785,18 @@ mod key_tests {
         loaded(&window, "video-cut-first.mp4");
         olo_kit::lint::until_drawn(&window, "video duration", |d, cx| matches!(&d.content, Content::Other(p) if p.read(cx).duration().is_some_and(|n| n > 1.0)));
         edit_video(&window);
+        for scale in [2.0, 1.75, 1.5, 1.25, 1.0] {
+            olo_kit::lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+            olo_kit::lint::settle(&window);
+            let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_lines);
+            let row = |label: &str| {
+                let (_, baseline, _) = lines.iter().find(|(s, _, _)| s.contains(label)).unwrap_or_else(|| panic!("Missing {label} in {lines:?}"));
+                (baseline * scale).round() as i32
+            };
+            for label in ["Cut", "Add Mark", "Crop", " kept of ", "Export", "Done"] {
+                assert_eq!(row(label), row("Mute"), "{label} and Mute at {scale}×. {lines:?}");
+            }
+        }
         window.update(|d, cx| {
             d.video_edit.as_mut().expect("video editor").selection = Some((0.3, 0.9));
             d.run("edit-cut", cx);
@@ -5055,6 +5137,85 @@ mod key_tests {
     }
 
     #[test]
+    fn a_video_exposes_the_playback_and_edit_controls_in_the_window_language() {
+        use olo_kit::lint;
+        if !lint::own_program_in_own_state("key_tests::a_video_exposes_the_playback_and_edit_controls_in_the_window_language", |child| {
+            child.env("OLO_LANGUAGE", "it");
+        }) {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        olo_kit::words::set("it");
+        let dir = crate::test_dir::new("viewer-transport-");
+        let src = dir.path().join("Save.mp4");
+        video_fixture(&src);
+        let window = open(src, false);
+        loaded(&window, "Save.mp4");
+        window.update(|d, cx| {
+            d.run("speed-1.5", cx);
+            d.run("trim", cx);
+        });
+        let controls = || lint::drawn(&window, |cx| olo_kit::agent::tree(cx).nodes);
+        let handles = || {
+            let nodes = controls();
+            for (name, value) in [("Inizio del taglio", "0:00"), ("Fine del taglio", "0:02")] {
+                assert!(nodes.iter().any(|n| n.role == "Slider" && n.name.as_deref() == Some(name) && n.value.as_deref() == Some(value)), "Missing {name} at {value} in {nodes:?}");
+            }
+        };
+        handles();
+        let normal = lint::drawn(&window, |cx| cx.update_main_view(|d: &mut Doc, cx| d.menus(cx).iter().find_map(|m| m.find_action("speed-1")).unwrap().label.to_string()).unwrap());
+        let lines = lint::drawn(&window, olo_kit::review::drawn_lines);
+        assert!(normal == "1× (Normale)" && lines.iter().any(|(t, _, _)| t == "0:02 conservati"), "{normal:?} {lines:?}");
+        window.update(|d, cx| d.run("trim-cancel", cx));
+        edit_video(&window);
+        window.update(|d, cx| d.run("edit-add-mark", cx));
+        lint::settle(&window);
+        handles();
+        let nodes = controls();
+        for (role, name) in [("Slider", "Posizione"), ("Slider", "Sequenza temporale"), ("Button", "Segno: Mark 1"), ("Image", "Save")] {
+            assert!(nodes.iter().any(|n| n.role == role && n.name.as_deref() == Some(name)), "Missing {name} in {nodes:?}");
+        }
+        assert!(nodes.iter().any(|n| n.role == "Button" && matches!(n.name.as_deref(), Some("Riproduci" | "Pausa"))));
+        assert!(nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Velocità di riproduzione") && n.value.as_deref() == Some("1.5×")));
+        window.update(|_, cx| {
+            olo_kit::words::set("de");
+            cx.resize_window(size(px(630.), px(369.)));
+            cx.refresh();
+        });
+        lint::settle(&window);
+        let nodes = controls();
+        let button = |name: &str| nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(name) && n.enabled && !n.offscreen).unwrap();
+        let export = button("Exportieren …");
+        let done = button("Fertig");
+        let status = nodes.iter().find(|n| n.name.as_deref() == Some("0:02 von 0:02 behalten") && !n.offscreen).unwrap();
+        assert!(status.x + status.width <= export.x && export.x + export.width <= done.x && done.x + done.width <= 630.);
+        let lines = lint::drawn(&window, olo_kit::review::drawn_lines);
+        assert!(lines.iter().any(|(t, _, _)| t.starts_with("0:02") && t.ends_with('…')), "The kept duration should fit in a quarter tile. {lines:?}");
+        let mut missing = Vec::new();
+        for (width, height) in [(417., 769.), (1270., 236.)] {
+            window.update(move |_, cx| cx.resize_window(size(px(width), px(height))));
+            lint::settle(&window);
+            let nodes = controls();
+            for (role, name, min_width) in [
+                ("Image", "Save", 1.),
+                ("Slider", "Zeitleiste", 1.),
+                ("Button", "Ausschneiden", button("Ausschneiden").width),
+                ("CheckBox", "Stumm", 1.),
+                ("Button", "Exportieren …", export.width),
+                ("Button", "Fertig", done.width),
+            ] {
+                if !nodes.iter().any(|n| {
+                    n.role == role && n.name.as_deref() == Some(name) && n.enabled && !n.offscreen && n.width >= min_width && n.height > 0. && n.x + n.width <= width && n.y + n.height <= height
+                }) {
+                    missing.push((width, height, name));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "Missing from a third of the screen: {missing:?}");
+        window.close();
+    }
+
+    #[test]
     fn trim_regression_dragging_to_the_shortest_selection_keeps_trim_available() {
         use olo_kit::lint::{drawn, until_drawn};
         let _lint = olo_kit::lint::Lint::new();
@@ -5070,7 +5231,7 @@ mod key_tests {
         let [from, to] = drawn(&window, |cx| {
             let tree = olo_kit::agent::tree(cx);
             ["Trim Start", "Trim End"].map(|name| {
-                let handle = tree.nodes.iter().find(|n| n.role == "Slider" && n.name.as_deref() == Some(name)).unwrap();
+                let handle = tree.nodes.iter().find(|n| n.role == "Slider" && n.name.as_deref() == Some(olo_kit::words::tr(name))).unwrap();
                 point(px(handle.x + handle.width / 2.), px(handle.y + handle.height / 2.))
             })
         });
@@ -5222,6 +5383,47 @@ mod key_tests {
         window.update(|d, cx| d.run("save", cx));
         olo_kit::lint::until_drawn(&window, "saved the cropped picture", |d, cx| !d.dirty(cx) && !d.writes_pending());
         assert_eq!(image::image_dimensions(&path).unwrap(), (160, 100));
+        window.close();
+    }
+
+    #[test]
+    fn dragging_a_crop_keeps_the_video_paused_and_the_play_button_usable() {
+        use olo_kit::lint;
+        let _lint = lint::Lint::new();
+        let dir = crate::test_dir::new("viewer-crop-play-");
+        let path = dir.path().join("Trip.mp4");
+        video_fixture(&path);
+        let window = open(path, false);
+        loaded(&window, "Trip.mp4");
+        edit_video(&window);
+        // Opening the editor asks for a taller window. Tile that window
+        // before choosing a crop on the picture at its new size.
+        lint::settle(&window);
+        window.update(|_, cx| cx.resize_window(size(px(1270.), px(236.))));
+        lint::settle(&window);
+        lint::until_drawn(&window, "a picture in the horizontal third", |_, cx| {
+            cx.viewport_size() == size(px(1270.), px(236.)) && olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "Image" && n.width > 0. && n.height > 0.)
+        });
+        window.update(|d, cx| {
+            d.run("speed-0.25", cx);
+            d.run("edit-crop", cx);
+        });
+        lint::settle(&window);
+        let offers = |action| lint::nodes(&window).iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr(action)));
+        assert!(offers("Play"));
+        let frame = lint::nodes(&window).into_iter().find(|n| n.role == "Image").unwrap();
+        let at = |f: f32| point(px(frame.x + frame.width * f), px(frame.y + frame.height * f));
+        let (start, end) = (at(0.25), at(0.75));
+        ask(&window, Box::new(move |cx| cx.headless_button(start, MouseButton::Left, true)));
+        ask(&window, Box::new(move |cx| cx.headless_move(end, Some(MouseButton::Left), Default::default())));
+        ask(&window, Box::new(move |cx| cx.headless_button(end, MouseButton::Left, false)));
+        lint::settle(&window);
+        let has_crop = || lint::nodes(&window).iter().any(|n| n.name.as_deref() == Some("32 × 32"));
+        assert!(has_crop(), "No 32 × 32 crop on {frame:?}. Controls after the drag: {:?}", lint::nodes(&window));
+        assert!(offers("Play"), "choosing the crop started the video");
+        click_on(&window, "Button", olo_kit::words::tr("Play"));
+        lint::settle(&window);
+        assert!(offers("Pause") && has_crop());
         window.close();
     }
 
@@ -5922,9 +6124,21 @@ mod key_tests {
         let title = || olo_kit::lint::drawn(&window, |cx| cx.window_title().to_string());
         window.update(|d, cx| d.run("rotate-right", cx));
         assert_eq!(title(), "Hafen.png · Bearbeitet");
+        let image_names = |w: &olo_kit::WindowHandle<Doc>| olo_kit::lint::nodes(w).into_iter().filter(|n| n.role == "Image").filter_map(|n| n.name).collect::<Vec<_>>();
+        olo_kit::lint::until_drawn(&window, "the turned picture", |d, _| d.edit.as_ref().is_some_and(|e| !e.editor.busy));
+        let turned = image_names(&window);
         window.update(|d, cx| d.run("undo", cx));
         assert_eq!(title(), "Hafen.png");
         window.close();
+
+        let path = dir.path().join("Open.svg");
+        std::fs::write(&path, r#"<svg xmlns="http://www.w3.org/2000/svg" width="31" height="17"><rect width="31" height="17"/></svg>"#).unwrap();
+        let drawing = open(path, false);
+        loaded(&drawing, "Open.svg");
+        let names = image_names(&drawing);
+        assert_eq!(olo_kit::lint::drawn(&drawing, |cx| cx.window_title().to_string()), "Open.svg");
+        drawing.close();
+        assert!(turned.iter().any(|name| name == "Bearbeitetes Bild, 10 × 30") && names.iter().any(|name| name == "SVG-Zeichnung, 31 × 17"), "turned {turned:?}, drawing {names:?}");
     }
 
     /// A late answer from the worker of the PDF shown before (opened, a
@@ -6003,6 +6217,111 @@ mod key_tests {
         window.close();
         let holds = holding.iter().fold((0, 0), |(b, a), (nb, na)| (b + nb, a + na));
         assert_eq!(holds, (1, 0), "b.pdf's failed write, then a.pdf's, said after c.pdf is shown");
+    }
+
+    #[test]
+    fn holding_a_viewer_key_toggles_once_but_still_turns_pages() {
+        if olo_kit::lint::own_program(std::thread::current().name().unwrap()).is_some() {
+            return;
+        }
+        olo_kit::keys::use_command_profile(APP_ID);
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::new("viewer-key-repeat-");
+        let path = dir.path().join("Field notes.pdf");
+        pdf_of(&path, 3);
+        let window = open(path, false);
+        olo_kit::lint::until_drawn(&window, "the PDF", |d, cx| matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+        let hold = |stroke: &'static str| {
+            for is_held in [false, true] {
+                let event = KeyDownEvent { keystroke: olo_kit::Keystroke::parse(stroke).unwrap(), is_held };
+                ask(&window, Box::new(move |cx| cx.headless_key_event(event)));
+                olo_kit::lint::settle(&window);
+            }
+            ask(&window, Box::new(move |cx| cx.headless_key_event(olo_kit::KeyUpEvent { keystroke: olo_kit::Keystroke::parse(stroke).unwrap() })));
+        };
+        let size_now = || {
+            olo_kit::lint::settle(&window);
+            olo_kit::lint::drawn(&window, |cx| cx.viewport_size())
+        };
+        let normal = size(px(800.), px(560.));
+        window.update(move |_, cx| cx.resize_window(normal));
+        assert_eq!(size_now(), normal);
+        for enter in ["p", "ctrl-shift-p"] {
+            hold(enter);
+            assert_eq!(size_now(), size(px(420.), px(560.)), "{enter}");
+            hold("right");
+            assert!(olo_kit::lint::nodes(&window).iter().any(|n| n.role == "Page" && !n.offscreen && n.name.as_deref() == Some("Page 3")));
+            hold("left");
+            press(&window, enter);
+            assert_eq!(size_now(), normal, "{enter}");
+        }
+        // This display does not acknowledge Full Screen. The menu
+        // still shows whether Viewer has requested it.
+        let choice = || olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|d: &mut Doc, cx| d.menus(cx).iter().find_map(|m| m.find_action("fullscreen")).unwrap().label.to_string()).unwrap());
+        let enter = choice();
+        hold("f");
+        assert_ne!(choice(), enter);
+        window.close();
+    }
+
+    #[test]
+    fn a_second_full_screen_key_or_escape_cancels_the_pending_request() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::new("viewer-full-screen-");
+        let path = dir.path().join("Field notes.pdf");
+        pdf_of(&path, 1);
+        let window = open(path, false);
+        olo_kit::lint::until_drawn(&window, "the PDF", |d, cx| matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+        let choice = || olo_kit::lint::drawn(&window, |cx| cx.update_main_view(|d: &mut Doc, cx| d.menus(cx).iter().find_map(|m| m.find_action("fullscreen")).unwrap().label.to_string()).unwrap());
+        let enter = choice();
+        // No configure arrives between the two keys on a headless display.
+        for cancel in ["escape", "f"] {
+            press(&window, "f");
+            assert_ne!(choice(), enter);
+            press(&window, cancel);
+            assert_eq!(choice(), enter);
+            // The first request can still succeed after cancellation.
+            window.update(|d, cx| {
+                d.full_screen_state(true, cx);
+                cx.invalidate();
+            });
+            assert_eq!(choice(), enter);
+        }
+        window.close();
+    }
+
+    #[test]
+    fn a_pdf_keeps_its_window_size_through_presentation_and_full_screen() {
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::new("viewer-presentation-");
+        let path = dir.path().join("Field notes.pdf");
+        pdf_of(&path, 2);
+        let window = open(path, false);
+        olo_kit::lint::until_drawn(&window, "the PDF", |d, cx| matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+        let settled_size = || {
+            olo_kit::lint::settle(&window);
+            olo_kit::lint::drawn(&window, |cx| cx.viewport_size())
+        };
+        let original = size(px(800.), px(560.));
+        window.update(move |_, cx| cx.resize_window(original));
+        assert_eq!(settled_size(), original);
+        for full in [false, true] {
+            press(&window, "p");
+            assert_eq!(settled_size(), size(px(420.), px(560.)));
+            if full {
+                press(&window, "f");
+                // The headless display ignores Full Screen. Supply the
+                // last drawn state before it returns the windowed frame.
+                window.update(|d, cx| {
+                    d.full_screen_state(true, cx);
+                    cx.invalidate();
+                });
+            } else {
+                press(&window, "escape");
+            }
+            assert_eq!(settled_size(), original);
+        }
+        window.close();
     }
 
     /// A PDF of `pages` blank pages, 300 × 400 points each.

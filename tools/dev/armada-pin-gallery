@@ -30,7 +30,7 @@ no other owner and gives its agent nothing to do.
 
 The programs are ARMADA_BIN's (a build's folder), else the tree's dev build:
 `tools/dev/dev-build -p olo-armada -p olo-armadad` first. Sheets go to DIR (by default
-/var/tmp/olo-pin-gallery-sheets): BLOCK-SCALEx.png, and BLOCK.txt with what the app said
+a new folder named in the report): BLOCK-SCALEx.png, and BLOCK.txt with what the app said
 of each picture (what it cut or moved to fit, what its layout check found).
 
 --only BLOCK… draws those blocks' alone; --keep leaves the scratch folder (its path said)
@@ -47,6 +47,7 @@ FIXTURES = os.path.join(ROOT, "apps/armada/pin-gallery")
 KINDS = os.path.join(ROOT, "crates/armada-proto/kinds")
 BIN = os.environ.get("ARMADA_BIN", str(runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]()))
 TS = ["/usr/bin/python3", os.path.join(ROOT, "tools/dev/tsession")]
+PATHS = runpy.run_path(TS[1] + "-paths")
 TREE = "gallery"
 OWNER = "gallery-pins"
 ASKS = "gallery-asks"
@@ -215,17 +216,19 @@ class Run:
         self.keep = keep
         # (VAR=VAL for the app alone: a measurement's OLO_FRAME_PHASES.)
         self.app_env = list(app_env)
-        self.scratch = tempfile.mkdtemp(prefix="olo-pin-gallery.", dir="/var/tmp")
+        self.session = "pingallery"
+        self.scratch = PATHS["check_root"](self.session)
         self.home = os.path.join(self.scratch, "home")
         self.runtime = os.path.join(self.scratch, "rt")
         self.state = os.path.join(self.scratch, "state")
         for d in (self.home, self.runtime, self.state):
             os.makedirs(d, mode=0o700)
-        self.session = f"pingallery{os.getpid()}"
         # (The session's and the app's: the session's own runtime folder, where its display
         # is. The daemon's and oa's: the scratch home and a runtime folder of their own.)
         self.ts_env = {k: v for k, v in os.environ.items() if not k.startswith("OLO_ARMADA_") and k not in ("WAYLAND_DISPLAY", "OLO_SOCKET", "DISPLAY")}
-        self.ts_env.update(USER="dana", LOGNAME="dana")
+        self.ts_env.update(USER="dana", LOGNAME="dana", TSESSION_DIR=self.scratch)
+        address = "unix://" + os.path.join(self.scratch, "no-rex-server.sock")
+        self.ts_env.update(REX_SERVER=address, REX_SERVER_SOCKET=address, OLO_REX_AGENTS_DIR=os.path.join(self.scratch, "agents"))
         self.env = dict(self.ts_env, HOME=self.home, XDG_RUNTIME_DIR=self.runtime, OLO_ARMADA_STATE_DIR=self.state, OLO_ARMADA_SOCK=os.path.join(self.state, "armadad.sock"))
         self.daemon = None
         self.said = {}
@@ -377,11 +380,13 @@ class Run:
                 self.daemon.wait(10)
             except subprocess.TimeoutExpired:
                 self.daemon.kill()
-        self.ts("stop", self.session)
-        if self.keep:
-            print(f"armada-pin-gallery: kept {self.scratch}")
-        else:
-            shutil.rmtree(self.scratch, ignore_errors=True)
+        try:
+            self.ts("stop", self.session)
+        finally:
+            if self.keep:
+                print(f"armada-pin-gallery: kept {self.scratch}")
+            else:
+                shutil.rmtree(self.scratch, ignore_errors=True)
 
 
 def sheet(path, rows, columns, title, scale=1.0):
@@ -422,6 +427,9 @@ def gallery(only, scales, out, keep):
     faults = [f for block, case, fixture in chosen for f in shape_faults(f"{block}/{case}.json", fixture)]
     if faults:
         raise SystemExit("armada-pin-gallery: fixtures that aren't their block's shape:\n  " + "\n  ".join(faults))
+    if out is None:
+        out = PATHS["check_root"]("sheets")
+        print(f"armada-pin-gallery: output in {out}", flush=True)
     os.makedirs(out, exist_ok=True)
     run = Run(keep)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
@@ -487,7 +495,7 @@ def main(argv):
     if argv[:1] in (["-h"], ["--help"]):
         print(__doc__)
         return
-    only, scales, out, keep = [], ("1", "1.5", "2"), "/var/tmp/olo-pin-gallery-sheets", False
+    only, scales, out, keep = [], ("1", "1.5", "2"), None, False
     i = 0
     while i < len(argv):
         a = argv[i]

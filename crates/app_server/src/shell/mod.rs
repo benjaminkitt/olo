@@ -343,6 +343,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         // program's answer. One comparison when none is followed.)
         if self.felt.awaits_drawing()
             && let Some(client) = surface.client()
+            && self.felt.followed() == Some(&client.id())
+            && self.felt.window().is_none_or(|id| self.input_window(surface).is_some_and(|w| w.id() == id))
         {
             self.felt.drew(&client.id(), std::time::Instant::now());
         }

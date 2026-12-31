@@ -124,8 +124,8 @@ pub(super) fn check_harness_change(previous: &AgentManifest, new: &AgentManifest
 
 /// A job archived, and one not, as the jobs' indexes and their queries say it (the same
 /// words, or SQLite uses neither index).
-const JOB_ARCHIVED: &str = "json_extract(record_json, '$.archived_at') IS NOT NULL";
-const JOB_NOT_ARCHIVED: &str = "json_extract(record_json, '$.archived_at') IS NULL";
+const JOB_ARCHIVED: &str = "json_valid(record_json) AND json_extract(record_json, '$.archived_at') IS NOT NULL";
+const JOB_NOT_ARCHIVED: &str = "json_valid(record_json) AND json_extract(record_json, '$.archived_at') IS NULL";
 
 /// The one way a transaction of the crate begins (`every_transaction_begins_through_write_tx`
 /// reads the source for it): IMMEDIATE, the write lock taken as it begins, waited for up to
@@ -307,7 +307,8 @@ pub struct Db {
 }
 
 /// A socket reply holds at most 200 IDs. The rows stay unread on disk
-/// until the complete reply has been written. No lock spans that write.
+/// until the app confirms receipt, or the reply reaches a legacy
+/// client socket. No database lock spans the exchange.
 pub(crate) struct NoticeBatch<'a> {
     db: &'a Db,
     user: String,
@@ -340,6 +341,10 @@ impl NoticeBatch<'_> {
 
     pub(crate) fn matches(&self, items: &[QueuedNotification]) -> bool {
         !self.ids.is_empty() && self.ids.iter().copied().eq(items.iter().map(|item| item.id as i64))
+    }
+
+    pub(crate) fn received_by(&self, user: &str, ids: &[u64]) -> bool {
+        self.user == user && !self.ids.is_empty() && self.ids.iter().map(|id| *id as u64).eq(ids.iter().copied())
     }
 
     pub(crate) fn delivered(self) -> Result<(), DbError> {
@@ -501,6 +506,34 @@ fn spanned(ranges: &[(i64, i64)]) -> i64 {
     ranges.iter().map(|(lo, hi)| (hi - lo + 1).max(0)).sum()
 }
 
+/// Before December 7, a terminal could save its last screen lines in
+/// an exit event without saying what kind of process had ended. Record
+/// only the Activity classification while the original terminal ID
+/// still exists. Watch keeps the original event and its words.
+const TERMINAL_EXIT: &str = "terminal_exit";
+
+fn classify_terminal_exits(c: &Connection) -> rusqlite::Result<()> {
+    let mut terminals = c.prepare(
+        "SELECT tree_id, agent_id FROM agents
+         WHERE agent_id <> '' AND json_valid(manifest_json) AND json_valid(lineage_json) AND json_type(lineage_json) = 'object'
+           AND json_extract(manifest_json, '$.role') = ?1
+           AND json_extract(manifest_json, '$.cli') = 'command'
+           AND coalesce(json_type(lineage_json, '$.opened_by_person'), 'true') = 'true'",
+    )?;
+    let mut mark = c.prepare(
+        "UPDATE events INDEXED BY idx_events_agent_seq SET act = ?4, act_key = NULL
+         WHERE tree_id = ?1 AND agent_id = ?2 AND kind = ?3
+           AND (act IS NULL OR act = 'agent') AND json_valid(payload_json)
+           AND json_type(payload_json,'$.terminal') IS NULL",
+    )?;
+    let exit = serde_json::to_string(&EventKind::AgentExited).unwrap_or_default();
+    for pair in terminals.query_map(params![olo_armada_proto::TERMINAL_ROLE], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        let (tree, id) = pair?;
+        mark.execute(params![tree, id, exit, TERMINAL_EXIT])?;
+    }
+    Ok(())
+}
+
 /// The table of the words a search of Activity reads, made where there is none, and the
 /// events still to be given theirs ([`TEXT_TODO`]): every event of a database made before it
 /// (newest first, by a thread once the daemon answers: [`Db::fill_activity_text_step`]), and
@@ -529,6 +562,9 @@ fn init_activity_text(c: &Connection) -> Result<(Vec<(i64, i64)>, i64), DbError>
     let first: Option<i64> = tx.query_row("SELECT MIN(seq) FROM events", [], |r| r.get(0))?;
     let last: Option<i64> = tx.query_row("SELECT MAX(seq) FROM events", [], |r| r.get(0))?;
     let late = meta(FILL_LATE)?.and_then(|v| v.parse::<i64>().ok());
+    if late.is_some() || meta(FILL_NEXT)?.is_some() {
+        classify_terminal_exits(&tx)?;
+    }
     if late.is_some() {
         tx.execute("DELETE FROM daemon_meta WHERE key = ?1", params![FILL_LATE])?;
     }
@@ -613,11 +649,10 @@ fn run_after(before: Option<&RunStands>, handle: Option<&str>, payload: &serde_j
 
 /// What a reading for Activity carries from one step to the next: each pin's run as it stands
 /// ([`RunStands`]; read from the database where a step finds a pin it hasn't, as in a reading
-/// a later start goes on with), and the terminals, whose ends are no one's failure.
+/// a later start goes on with).
 #[derive(Default)]
 pub struct FillState {
     runs: HashMap<(String, String), RunStands>,
-    terminals: Option<HashSet<(String, String)>>,
 }
 
 /// Persisted encrypted Passwords Vault item row (metadata + XChaCha20-Poly1305 ciphertext).
@@ -677,6 +712,7 @@ impl Db {
         conn.pragma_update(None, "mmap_size", 67_108_864i64)?;
         conn.busy_timeout(BUSY_WAIT)?;
         init_schema(&conn)?;
+        identify_older_logs(&conn)?;
         let (text_todo, text_of) = init_activity_text(&conn)?;
         replies::init_messages(&conn)?;
         // (Where another connection held the write lock past BUSY_WAIT: said in the log, and
@@ -1586,21 +1622,41 @@ impl Db {
     /// Save the choice and the records it passed over together. A later move
     /// invalidates the choice, even if the agent returns to the same conversation.
     pub(super) fn update_agent_choice(&self, tree_id: &str, handle: &str, clears: Option<&str>, change: impl FnOnce(&mut StoredAgent) -> bool) -> Result<(StoredAgent, bool), DbError> {
+        self.update_agent_recording(tree_id, handle, clears, |agent, _| change(agent)).map(|(agent, changed, _)| (agent, changed))
+    }
+
+    /// Save a watcher's event and its complete message with the changed
+    /// agent. A refused event leaves the previous state for the next look.
+    pub(super) fn update_agent_recording(
+        &self,
+        tree_id: &str,
+        handle: &str,
+        clears: Option<&str>,
+        change: impl FnOnce(&mut StoredAgent, &mut Option<(NewEvent, Option<String>)>) -> bool,
+    ) -> Result<(StoredAgent, bool, Option<ArmadaEvent>), DbError> {
         let c = self.conn.lock().unwrap();
         let mut agent = read_agent(&c, tree_id, handle)?;
         let before = agent.lineage.conversation_since_ms;
         let claude = agent.manifest.cli == olo_armada_proto::CliKind::Claude;
-        let changed = change(&mut agent);
+        let mut report = None;
+        let changed = change(&mut agent, &mut report);
+        let mut event = None;
         if changed {
-            if claude && (clears.is_some() || before != agent.lineage.conversation_since_ms) {
+            let clear = claude && (clears.is_some() || before != agent.lineage.conversation_since_ms);
+            if clear || report.is_some() {
                 let tx = write_tx(&c)?;
-                let key = clear_choice_key(&agent.agent_id);
-                if let (Some(since), Some(records)) = (agent.lineage.conversation_since_ms, clears.filter(|s| !s.is_empty())) {
-                    tx.execute("INSERT OR REPLACE INTO daemon_meta(key, value) VALUES(?1, ?2)", params![key, format!("{since}:{records}")])?;
-                } else {
-                    tx.execute("DELETE FROM daemon_meta WHERE key = ?1", [key])?;
+                if clear {
+                    let key = clear_choice_key(&agent.agent_id);
+                    if let (Some(since), Some(records)) = (agent.lineage.conversation_since_ms, clears.filter(|s| !s.is_empty())) {
+                        tx.execute("INSERT OR REPLACE INTO daemon_meta(key, value) VALUES(?1, ?2)", params![key, format!("{since}:{records}")])?;
+                    } else {
+                        tx.execute("DELETE FROM daemon_meta WHERE key = ?1", [key])?;
+                    }
                 }
                 agent.updated_at = write_agent(&tx, &agent, self.save_time())?;
+                if let Some((new, words)) = report {
+                    event = Some(Self::write_new_event_words(&tx, new, words.as_deref())?);
+                }
                 tx.commit()?;
             } else {
                 agent.updated_at = write_agent(&c, &agent, self.save_time())?;
@@ -1608,7 +1664,11 @@ impl Db {
             self.sync_standing_approval(tree_id, handle, &agent.state);
             self.bump_agent_version(tree_id, handle);
         }
-        Ok((agent, changed))
+        drop(c);
+        if let Some(event) = &event {
+            self.event_appended(event);
+        }
+        Ok((agent, changed, event))
     }
 
     /// [`Self::update_agent_if`], with the event that tells of the change (`told`: its kind,
@@ -1876,7 +1936,11 @@ impl Db {
     /// `new` written on `c`, in whose transaction it stands or goes. What waits for it is told
     /// once that is committed ([`Self::event_appended`]).
     fn write_new_event(c: &Connection, new: NewEvent) -> Result<ArmadaEvent, DbError> {
-        Self::write_event(c, &new.tree_id, new.agent_id.as_deref(), new.handle.as_deref(), new.kind, new.summary, new.payload, new.last_message, None)
+        Self::write_new_event_words(c, new, None)
+    }
+
+    fn write_new_event_words(c: &Connection, new: NewEvent, words: Option<&str>) -> Result<ArmadaEvent, DbError> {
+        Self::write_event(c, &new.tree_id, new.agent_id.as_deref(), new.handle.as_deref(), new.kind, new.summary, new.payload, new.last_message, words)
     }
 
     /// Record a reminder only while the same approval and live PTY still stand.
@@ -2351,7 +2415,7 @@ impl Db {
             return Ok(HashMap::new());
         }
         let c = self.read_conn();
-        let mut stmt = c.prepare_cached(&format!("SELECT e.seq, {ACTIVITY_WRITER} FROM json_each(?2) j JOIN events e ON e.seq = j.value WHERE e.tree_id = ?1"))?;
+        let mut stmt = c.prepare_cached(&format!("SELECT e.seq, {ACTIVITY_WRITER} FROM json_each(?2) j CROSS JOIN events e ON e.seq = j.value WHERE e.tree_id = ?1"))?;
         let rows = stmt.query_map(params![tree, serde_json::to_string(seqs)?], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, Option<String>>(1)?)))?;
         let mut writers = HashMap::new();
         for row in rows {
@@ -2603,6 +2667,11 @@ impl Db {
         Ok(!done)
     }
 
+    pub(crate) fn was_terminal_exit(&self, tree: &str, seq: u64) -> Result<bool, DbError> {
+        let c = self.read_conn();
+        Ok(c.prepare_cached("SELECT 1 FROM events WHERE tree_id = ?1 AND seq = ?2 AND act = ?3")?.exists(params![tree, seq as i64, TERMINAL_EXIT])?)
+    }
+
     /// Events `seqs` of `tree_id`, whole (what a page shows of them). Read under the lock,
     /// made into events after it.
     pub fn events_by_seqs(&self, tree_id: &str, seqs: &[u64]) -> Result<Vec<ArmadaEvent>, DbError> {
@@ -2809,7 +2878,7 @@ impl Db {
         }
         let c = self.read_conn();
         let mut given: HashMap<String, Vec<i64>> = HashMap::new();
-        let mut of_pins = c.prepare_cached("SELECT e.act_key, e.seq FROM json_each(?1) j JOIN events e ON e.seq = j.value WHERE e.tree_id = ?2 AND e.act IN ('pin', 'pin_changed')")?;
+        let mut of_pins = c.prepare_cached("SELECT e.act_key, e.seq FROM json_each(?1) j CROSS JOIN events e ON e.seq = j.value WHERE e.tree_id = ?2 AND e.act IN ('pin', 'pin_changed')")?;
         for of in of_pins.query_map(params![serde_json::to_string(seqs)?, tree_id], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))? {
             let (name, seq) = of?;
             given.entry(name).or_default().push(seq);
@@ -2823,7 +2892,7 @@ impl Db {
         };
         let mut back = c.prepare_cached(&format!("{OF} AND seq <= ?3 ORDER BY seq DESC"))?;
         let mut on = c.prepare_cached(&format!("{OF} AND seq > ?3 ORDER BY seq"))?;
-        let mut taken: Vec<u64> = seqs.to_vec();
+        let mut taken: BTreeSet<u64> = seqs.iter().copied().collect();
         let mut past = HashMap::new();
         for counted in counted_to {
             let Some(given) = given.get(&counted.name) else { continue };
@@ -2844,7 +2913,7 @@ impl Db {
                 if shown {
                     (seen, last) = (seen.max(e.to.unwrap_or(0)), e.seq);
                     if e.change {
-                        taken.push(e.seq as u64);
+                        taken.insert(e.seq as u64);
                     }
                 } else if e.change {
                     next = Some(e.seq as u64);
@@ -2859,12 +2928,15 @@ impl Db {
                     }
                 }
             }
-            taken.retain(|&seq| seq as i64 <= last || !given.contains(&(seq as i64)));
+            // Reconsider only this pin's rows. A mark can name thousands of pins.
+            for &seq in given {
+                if seq > last {
+                    taken.remove(&(seq as u64));
+                }
+            }
             past.extend(next.map(|next| (counted.name.clone(), next)));
         }
-        taken.sort_unstable();
-        taken.dedup();
-        Ok((taken, past))
+        Ok((taken.into_iter().collect(), past))
     }
 
     /// What was done of pin `name` of `tree_id` written, in its order, each with the marks people
@@ -3262,6 +3334,11 @@ impl Db {
                 still_there(&tx, tree_id, handle, agent_id)?;
             }
             let item = Self::add_entry_in(&tx, tree_id, handle, body, envelope, pinned, kind, given, of)?;
+            // A person's follow-up also has a reply_to. Only a reply by
+            // the receiving agent takes the original out of its queue.
+            if let (Some(id), Some(writer)) = (&of.reply_to, &of.writer) {
+                replies::consume_answered(&tx, id, writer, item.created_at)?;
+            }
             // (Before it can be given: an agent that took it at once left no word that it had,
             // where the others' roads were still being tried. Nothing where the comment has
             // other words now, or none: those would reach the agent after the newer ones.)
@@ -3484,15 +3561,16 @@ impl Db {
         Ok(taken)
     }
 
-    /// Entries given by a road put back in the queue, where they were (what was handed
-    /// over wasn't taken: a typed line its hook never answered, a waiter ended first).
+    /// Return a failed handoff to its place in the queue. A message
+    /// answered in the meantime keeps its reply time and loses the
+    /// failed route, including when a daemon restart returns it.
     pub fn put_back(&self, ids: &[String]) -> Result<(), DbError> {
         if ids.is_empty() {
             return Ok(());
         }
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = write_tx(&c)?;
-        let mut stmt = tx.prepare_cached("UPDATE inbox SET delivered_at = NULL, via = NULL, handing = 0 WHERE id = ?1 AND (drain_notice = 0 OR handing = 1)")?;
+        let mut stmt = tx.prepare_cached("UPDATE inbox SET delivered_at = consumed_at, via = NULL, handing = 0 WHERE id = ?1 AND (drain_notice = 0 OR handing = 1)")?;
         let mut receipt = tx.prepare_cached("UPDATE pin_comment_receipts SET delivered_at = NULL WHERE msg_id = ?1")?;
         for id in ids {
             if stmt.execute(params![id])? > 0 {
@@ -3500,6 +3578,7 @@ impl Db {
             }
         }
         drop((stmt, receipt));
+        replies::retract_stale_reminders(&tx)?;
         tx.commit()?;
         self.bump_inbox_gen();
         Ok(())
@@ -3545,11 +3624,14 @@ impl Db {
     pub(crate) fn put_back_unconfirmed_except(&self, drafts: &[String]) -> Result<Vec<(String, String)>, DbError> {
         let drafts = serde_json::to_string(drafts)?;
         let c = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = write_tx(&c)?;
         let agents = {
-            let mut stmt = c.prepare("SELECT DISTINCT tree_id, agent_handle FROM inbox WHERE handing = 1 AND id NOT IN (SELECT value FROM json_each(?1))")?;
+            let mut stmt = tx.prepare("SELECT DISTINCT tree_id, agent_handle FROM inbox WHERE handing = 1 AND id NOT IN (SELECT value FROM json_each(?1))")?;
             stmt.query_map([&drafts], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()?
         };
-        c.execute("UPDATE inbox SET delivered_at = NULL, via = NULL, handing = 0 WHERE handing = 1 AND id NOT IN (SELECT value FROM json_each(?1))", [&drafts])?;
+        tx.execute("UPDATE inbox SET delivered_at = consumed_at, via = NULL, handing = 0 WHERE handing = 1 AND id NOT IN (SELECT value FROM json_each(?1))", [&drafts])?;
+        replies::retract_stale_reminders(&tx)?;
+        tx.commit()?;
         if !agents.is_empty() {
             self.bump_inbox_gen();
         }
@@ -3585,6 +3667,11 @@ impl Db {
         }
         found.sort_by_key(|i| i.created_at);
         Ok(found)
+    }
+
+    /// The recipient replied while the sender was waiting for a delivery receipt.
+    pub(crate) fn answered_in_queue(&self, id: &str) -> Result<bool, DbError> {
+        Ok(self.read_conn().prepare_cached("SELECT 1 FROM inbox WHERE id = ?1 AND consumed_at IS NOT NULL AND via IS NULL")?.exists([id])?)
     }
 
     /// Of `ids`, those still in `inbox` and not yet delivered or consumed.
@@ -4051,12 +4138,52 @@ impl Db {
 
     // ---- Jobs & Resource Slots ----
 
+    /// NULL identifies a job from an older build, an empty key a new
+    /// job whose file has yet to be opened. Keep this out of the wire record.
+    pub(crate) fn job_log_key(&self, id: &str) -> Result<Option<String>, DbError> {
+        Ok(self.conn.lock().unwrap().query_row("SELECT log_file FROM jobs WHERE job_id = ?1", params![id], |r| r.get(0))?)
+    }
+
+    pub(crate) fn owner_of_log(&self, key: &str) -> Result<Option<JobRecord>, DbError> {
+        let raw = self.conn.lock().unwrap().query_row("SELECT record_json FROM jobs WHERE log_file = ?1", params![key], |r| r.get::<_, String>(0)).optional()?;
+        Ok(raw.map(|raw| serde_json::from_str(&raw)).transpose()?)
+    }
+
+    /// Copy Log Path must not offer a name taken by a new job.
+    pub(crate) fn retire_log_name(&self, key: &str) -> Result<(), DbError> {
+        self.conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE jobs SET log_file = 'unavailable', record_json = json_remove(record_json, '$.output_path', '$.output_path_bytes') WHERE log_file = ?1", params![key])?;
+        Ok(())
+    }
+
+    pub(crate) fn bind_job_log(&self, id: &str, key: &str) -> Result<bool, DbError> {
+        Ok(self.conn.lock().unwrap().execute("UPDATE jobs SET log_file = ?2 WHERE job_id = ?1 AND (log_file IS NULL OR log_file = '' OR log_file = ?2)", params![id, key])? == 1)
+    }
+
+    /// An update must not overwrite the job's other state, such as a
+    /// cancellation saved while the terminal was handing over.
+    pub(crate) fn save_log_name(&self, job: &JobRecord) -> Result<(), DbError> {
+        self.conn.lock().unwrap().execute(
+            "UPDATE jobs SET record_json = json_set(record_json, '$.output_path', ?2, '$.output_path_bytes', json(?3)) WHERE job_id = ?1",
+            params![job.job_id, job.output_path, serde_json::to_string(&job.output_path_bytes)?],
+        )?;
+        Ok(())
+    }
+
+    fn remove_job_records(tx: &Transaction<'_>, ended: &[JobRecord]) -> Result<Vec<Option<String>>, DbError> {
+        let mut del = tx.prepare_cached("DELETE FROM jobs WHERE job_id = ?1 RETURNING log_file")?;
+        Ok(ended.iter().map(|job| del.query_row(params![job.job_id], |r| r.get(0))).collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn save_job(&self, job: &JobRecord) -> Result<(), DbError> {
         let record_json = serde_json::to_string(job)?;
         let c = self.conn.lock().unwrap();
         c.execute(
-            "INSERT INTO jobs(job_id, tree_id, record_json, updated_at) VALUES(?1, ?2, ?3, ?4)
-             ON CONFLICT(job_id) DO UPDATE SET record_json=excluded.record_json, updated_at=excluded.updated_at",
+            "INSERT INTO jobs(job_id, tree_id, record_json, updated_at, log_file) VALUES(?1, ?2, ?3, ?4, CASE WHEN json_extract(?3, '$.status') = 'queued' THEN '' END)
+             ON CONFLICT(job_id) DO UPDATE SET record_json = CASE WHEN jobs.log_file = 'unavailable'
+                THEN json_remove(excluded.record_json, '$.output_path', '$.output_path_bytes') ELSE excluded.record_json END, updated_at=excluded.updated_at",
             params![job.job_id, job.tree_id, record_json, now_ms()],
         )?;
         Ok(())
@@ -4129,7 +4256,8 @@ impl Db {
     /// A job not ended is never archived ([`Self::archive_jobs`]).
     pub fn list_jobs(&self, tree_id: &str, listed: olo_armada_proto::JobsListed) -> Result<Vec<JobRecord>, DbError> {
         use olo_armada_proto::JobsListed;
-        const NOT_ENDED: &str = "SELECT record_json, updated_at, rowid AS r FROM jobs WHERE tree_id = ?1 AND json_extract(record_json, '$.status') IN ('queued', 'running')";
+        const NOT_ENDED: &str =
+            "SELECT record_json, updated_at, rowid AS r FROM jobs WHERE tree_id = ?1 AND json_valid(record_json) AND json_extract(record_json, '$.status') IN ('queued', 'running')";
         let newest = |archived: bool| {
             let mark = if archived { JOB_ARCHIVED } else { JOB_NOT_ARCHIVED };
             format!("SELECT * FROM (SELECT record_json, updated_at, rowid AS r FROM jobs WHERE tree_id = ?1 AND {mark} ORDER BY updated_at DESC, rowid DESC LIMIT {})", olo_armada_proto::JOBS_LISTED)
@@ -4204,7 +4332,7 @@ impl Db {
     pub fn list_unfinished_jobs(&self) -> Result<Vec<JobRecord>, DbError> {
         let raw: Vec<String> = {
             let c = self.read_conn();
-            let mut stmt = c.prepare_cached("SELECT record_json FROM jobs WHERE json_extract(record_json, '$.status') IN ('queued', 'running')")?;
+            let mut stmt = c.prepare_cached("SELECT record_json FROM jobs WHERE json_valid(record_json) AND json_extract(record_json, '$.status') IN ('queued', 'running')")?;
             stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?
         };
         Ok(raw
@@ -4223,18 +4351,15 @@ impl Db {
             let mut stmt = tx.prepare_cached("SELECT record_json FROM jobs WHERE tree_id = ?1")?;
             stmt.query_map(params![tree_id], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?
         };
-        let ended: Vec<JobRecord> = raw
+        let mut ended: Vec<JobRecord> = raw
             .into_iter()
             .filter_map(|s| serde_json::from_str::<JobRecord>(&s).ok())
             .filter(|j| j.finished_at.is_some_and(|at| at < cutoff) && !matches!(j.status, olo_armada_proto::JobStatus::Queued | olo_armada_proto::JobStatus::Running))
             .collect();
-        if !ended.is_empty() {
-            let mut del = tx.prepare_cached("DELETE FROM jobs WHERE job_id = ?1")?;
-            for job in &ended {
-                del.execute(params![job.job_id])?;
-            }
-        }
+        let keys = Self::remove_job_records(&tx, &ended)?;
         tx.commit()?;
+        drop(c);
+        crate::jobs::keep_matching_logs(&mut ended, keys);
         Ok(ended)
     }
 
@@ -4285,16 +4410,16 @@ impl Db {
     pub fn prune_agent_and_ended_jobs(&self, tree_id: &str, handle: &str) -> Result<Result<Vec<JobRecord>, Vec<JobRecord>>, DbError> {
         let c = self.conn.lock().unwrap();
         let tx = write_tx(&c)?;
-        let (open, ended): (Vec<JobRecord>, Vec<JobRecord>) =
+        let (open, mut ended): (Vec<JobRecord>, Vec<JobRecord>) =
             jobs_asked_by(&tx, tree_id, handle)?.into_iter().partition(|j| matches!(j.status, olo_armada_proto::JobStatus::Queued | olo_armada_proto::JobStatus::Running));
         if !open.is_empty() {
             return Ok(Err(open));
         }
-        for job in &ended {
-            tx.execute("DELETE FROM jobs WHERE job_id = ?1", params![job.job_id])?;
-        }
+        let keys = Self::remove_job_records(&tx, &ended)?;
         forget_agent(&tx, tree_id, handle)?;
         tx.commit()?;
+        drop(c);
+        crate::jobs::keep_matching_logs(&mut ended, keys);
         self.pinned_inbox.lock().unwrap_or_else(|e| e.into_inner()).remove(&(tree_id.to_owned(), handle.to_owned()));
         self.standing_approvals.lock().unwrap_or_else(|e| e.into_inner()).remove(&(tree_id.to_owned(), handle.to_owned()));
         self.bump_tree_version();
@@ -4312,8 +4437,8 @@ impl Db {
             return Ok(false);
         }
         let n = c.execute(
-            "INSERT INTO jobs(job_id, tree_id, record_json, updated_at)
-             SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM agents WHERE tree_id = ?2 AND handle = ?5)",
+            "INSERT INTO jobs(job_id, tree_id, record_json, updated_at, log_file)
+             SELECT ?1, ?2, ?3, ?4, '' WHERE EXISTS (SELECT 1 FROM agents WHERE tree_id = ?2 AND handle = ?5)",
             params![job.job_id, job.tree_id, serde_json::to_string(job)?, now_ms(), handle],
         )?;
         Ok(n > 0)
@@ -4471,7 +4596,27 @@ impl Db {
 
     // ---- Remote Screens ----
 
+    /// The daemon has retired the incompatible runs. Detach their
+    /// screens and record completion in the same transaction. A rejected
+    /// write leaves both the assignments and the migration retryable.
+    pub fn finish_legacy_runs(&self, version: u32) -> Result<(), DbError> {
+        let c = self.conn.lock().unwrap();
+        let tx = write_tx(&c)?;
+        tx.execute(
+            "UPDATE screens SET info_json = json_set(info_json, '$.assigned_agent', NULL), updated_at = ?1
+             WHERE json_extract(info_json, '$.assigned_agent') IS NOT NULL
+               AND json_extract(info_json, '$.runtime') IS NULL AND json_extract(info_json, '$.tree_id') IS NULL",
+            [now_ms()],
+        )?;
+        tx.execute("INSERT INTO daemon_meta(key, value) VALUES('sandbox_version', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [version.to_string()])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn upsert_screen(&self, info: &RemoteScreenInfo) -> Result<(), DbError> {
+        // Only the current listing can tell us how the last launch ended.
+        let saved = info.restart_limit_reached.then(|| RemoteScreenInfo { restart_limit_reached: false, ..info.clone() });
+        let info = saved.as_ref().unwrap_or(info);
         let c = self.conn.lock().unwrap();
         c.execute(
             "INSERT INTO screens(screen_id, info_json, updated_at) VALUES(?1, ?2, ?3)
@@ -4848,6 +4993,7 @@ fn became_shared_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<olo_armada_proto:
 }
 
 struct SerializedAgent<'a> {
+    agent_id: &'a str,
     manifest: String,
     state: String,
     wait_state: String,
@@ -4863,6 +5009,7 @@ struct SerializedAgent<'a> {
 impl<'a> SerializedAgent<'a> {
     fn encode(agent: &'a StoredAgent) -> Result<Self, DbError> {
         Ok(Self {
+            agent_id: &agent.agent_id,
             manifest: serde_json::to_string(&agent.manifest)?,
             state: serde_json::to_string(&agent.state)?,
             wait_state: serde_json::to_string(&agent.wait_state)?,
@@ -4990,11 +5137,14 @@ fn read_agent(c: &Connection, tree_id: &str, handle: &str) -> Result<StoredAgent
 }
 
 fn write_agent_serialized(c: &Connection, agent: &SerializedAgent<'_>, now: i64) -> Result<i64, DbError> {
-    c.execute(
+    let changed = c.execute(
         "UPDATE agents SET manifest_json=?1, state_json=?2, wait_state_json=?3, status_note=?4, lineage_json=?5, usage_json=?6, resources_json=?7, last_message=?8, updated_at=?9
-         WHERE tree_id=?10 AND handle=?11",
-        params![agent.manifest, agent.state, agent.wait_state, agent.status_note, agent.lineage, agent.usage, agent.resources, agent.last_message, now, agent.tree_id, agent.handle,],
+         WHERE tree_id=?10 AND handle=?11 AND agent_id=?12 AND pruned=0",
+        params![agent.manifest, agent.state, agent.wait_state, agent.status_note, agent.lineage, agent.usage, agent.resources, agent.last_message, now, agent.tree_id, agent.handle, agent.agent_id],
     )?;
+    if changed != 1 {
+        return Err(DbError::AgentLeft);
+    }
     Ok(now)
 }
 
@@ -5214,8 +5364,79 @@ fn inbox_kind_str(kind: InboxKind) -> &'static str {
     }
 }
 
+/// Older builds saved only the name. Before the first new job can
+/// reuse it, identify the existing file for the last job to write it.
+/// Finish reading SQLite before looking up files or starting a write.
+fn identify_older_logs(c: &Connection) -> Result<(), DbError> {
+    let older = {
+        let mut stmt = c.prepare("SELECT record_json FROM jobs WHERE log_file IS NULL OR log_file = 'deferred'")?;
+        stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    if older.is_empty() {
+        return Ok(());
+    }
+    use olo_armada_proto::JobStatus;
+    let mut keys = Vec::<(String, String)>::new();
+    let mut latest = HashMap::<String, (usize, Option<i64>)>::new();
+    for json in older {
+        let Ok(job) = serde_json::from_str::<JobRecord>(&json) else { continue };
+        let pending = job.status == JobStatus::Queued || job.status == JobStatus::Running && job.pid.is_none() && job.end_unknown.is_none() && job.retries == 0;
+        let cancelled = job.status == JobStatus::Cancelled && job.started_at.is_none();
+        let mut key = if pending { String::new() } else { "unavailable".to_owned() };
+        if !pending
+            && !cancelled
+            && let Some(path) = crate::jobs::log_file_of(&job)
+        {
+            let Ok(meta) = path.symlink_metadata() else {
+                // Keep the name for another start if the volume is away.
+                keys.push((job.job_id, "deferred".to_owned()));
+                continue;
+            };
+            if !meta.is_file() {
+                keys.push((job.job_id, key));
+                continue;
+            }
+            let candidate = crate::jobs::log_key(&meta);
+            let index = keys.len();
+            let (winner, start) = latest.entry(candidate.clone()).or_insert((index, job.started_at));
+            if *winner == index || job.started_at.zip(*start).is_some_and(|(a, b)| a > b) {
+                if *winner != index {
+                    keys[*winner].1 = "unavailable".to_owned();
+                    *winner = index;
+                    *start = job.started_at;
+                }
+                key = candidate;
+            } else if job.started_at.zip(*start).is_none_or(|(a, b)| a == b) {
+                // Without a clear last writer, neither record owns the name.
+                keys[*winner].1 = "unavailable".to_owned();
+                if job.started_at.is_none() {
+                    *start = None;
+                }
+            }
+        }
+        keys.push((job.job_id, key));
+    }
+    let tx = write_tx(c)?;
+    for (id, mut key) in keys {
+        if key.contains(':') && tx.prepare_cached("SELECT 1 FROM jobs WHERE log_file = ?1")?.exists(params![key])? {
+            key = "unavailable".to_owned();
+        }
+        tx.execute(
+            "UPDATE jobs SET log_file = ?2, record_json = CASE WHEN ?2 = 'unavailable' THEN json_remove(record_json, '$.output_path', '$.output_path_bytes') ELSE record_json END
+                    WHERE job_id = ?1 AND (log_file IS NULL OR log_file = 'deferred')",
+            params![id, key],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 fn init_schema(c: &Connection) -> Result<(), rusqlite::Error> {
     init_tables(c)?;
+    if !c.prepare("SELECT 1 FROM pragma_table_info('jobs') WHERE name = 'log_file'")?.exists([])? {
+        c.execute_batch("ALTER TABLE jobs ADD COLUMN log_file TEXT")?;
+    }
+    c.execute_batch("CREATE INDEX IF NOT EXISTS jobs_by_log_file ON jobs(log_file)")?;
     // (Agent Pins' board and comments, kept beside the pins: a store from before has none.)
     pin_board::init(c)?;
     // An empty project key has always meant every project. Keep the original
@@ -5298,6 +5519,16 @@ fn init_schema(c: &Connection) -> Result<(), rusqlite::Error> {
     if !events_has {
         let tx = write_tx(c)?;
         tx.execute_batch("ALTER TABLE events ADD COLUMN act TEXT; ALTER TABLE events ADD COLUMN act_key TEXT; ALTER TABLE events ADD COLUMN act_n INTEGER; ALTER TABLE events ADD COLUMN act_from INTEGER; ALTER TABLE events ADD COLUMN act_by TEXT; ALTER TABLE events ADD COLUMN act_by_from INTEGER;")?;
+        // The first release with Activity also held each job at its start gate
+        // until its PID was saved. An older running job may already have run.
+        // Keep that distinction through a restart before the runner takes over.
+        tx.execute(
+            "UPDATE jobs SET record_json = json_set(record_json, '$.end_unknown', ?1)
+             WHERE CASE WHEN json_valid(record_json) THEN json_extract(record_json, '$.status') = 'running'
+               AND json_extract(record_json, '$.pid') IS NULL
+               AND json_extract(record_json, '$.end_unknown') IS NULL END",
+            ["without a recorded result. Check what ran before trying again"],
+        )?;
         // (Each its own: as one query, `MIN(seq), MAX(seq)`, SQLite read a whole index of the
         // events, 2 s on 1.35M; alone, each is a lookup.)
         let (first, end): (Option<i64>, Option<i64>) = tx.query_row("SELECT (SELECT MIN(seq) FROM events), (SELECT MAX(seq) FROM events)", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -5356,7 +5587,7 @@ fn init_schema(c: &Connection) -> Result<(), rusqlite::Error> {
     // 1.2 ms with them (median of 21, dev build, 2026-12-09).)
     c.execute_batch(
         "CREATE INDEX IF NOT EXISTS idx_jobs_tree_updated ON jobs(tree_id, updated_at);
-         CREATE INDEX IF NOT EXISTS idx_jobs_not_ended ON jobs(tree_id) WHERE json_extract(record_json, '$.status') IN ('queued', 'running');",
+         CREATE INDEX IF NOT EXISTS idx_jobs_not_ended ON jobs(tree_id) WHERE json_valid(record_json) AND json_extract(record_json, '$.status') IN ('queued', 'running');",
     )?;
     // (The archived and the rest, each the newest first by an index of its own, its words
     // `list_jobs`'s: archived first, the rest's newest 200 were read past every one.)
@@ -5449,16 +5680,8 @@ fn run_before(c: &Connection, tree: &str, name: &str, seq: i64) -> rusqlite::Res
 /// Events `lo` to `hi` of an older database made what they are to Activity, by
 /// [`activity_of`] as a new one's are; a pin's changes counted into their runs, and what a
 /// person did themselves marked seen; a message knows its event, as a new one does. A
-/// terminal's end is no failure: an older database says no terminal on the event, its agent's
-/// record does.
+/// terminal's recorded exit was classified before the older records were removed.
 fn fill_batch(c: &Connection, state: &mut FillState, lo: i64, hi: i64) -> rusqlite::Result<()> {
-    if state.terminals.is_none() {
-        let terminals = c
-            .prepare("SELECT tree_id, handle FROM agents WHERE json_valid(manifest_json) AND json_extract(manifest_json, '$.role') = ?1")?
-            .query_map(params![olo_armada_proto::TERMINAL_ROLE], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<Result<_, _>>()?;
-        state.terminals = Some(terminals);
-    }
     type Raw = (i64, String, Option<String>, String, String, i64, bool);
     let rows: Vec<Raw> =
         c.prepare_cached(&fill_candidates())?.query_map(params![lo, hi], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?.collect::<Result<_, _>>()?;
@@ -5472,9 +5695,6 @@ fn fill_batch(c: &Connection, state: &mut FillState, lo: i64, hi: i64) -> rusqli
     for (seq, tree, handle, kind, payload, ts, classified) in rows {
         let Ok(kind) = serde_json::from_str::<EventKind>(&kind) else { continue };
         let payload: serde_json::Value = serde_json::from_str(&payload).unwrap_or(serde_json::Value::Null);
-        if kind == EventKind::AgentExited && handle.as_ref().is_some_and(|h| state.terminals.as_ref().is_some_and(|t| t.contains(&(tree.clone(), h.clone())))) {
-            continue;
-        }
         let Some((act, key)) = activity_of(kind, handle.as_deref(), &payload) else { continue };
         let after = if act == act::PIN_CHANGED || act == act::PIN {
             let run = (tree.clone(), key.clone());
@@ -5626,11 +5846,12 @@ impl FindIn {
     }
 }
 
-/// What [`Db::count_activity_older`] counts an event `e` as: its act, a person's message and
-/// a reply to a person each apart from the rest of what people did.
+/// Keep messages and replies separate from other actions by people.
+/// Pin requests have different readers from other requests for attention.
 fn counted_as() -> String {
     format!(
-        "CASE WHEN e.act = 'people' AND e.act_key = '{}' THEN '{COUNT_WROTE}' WHEN e.act = 'people' AND substr(e.act_key, 1, {}) = '{}' THEN '{COUNT_REPLIED}' ELSE e.act END",
+        "CASE WHEN e.act = 'people' AND e.act_key = '{}' THEN '{COUNT_WROTE}' WHEN e.act = 'people' AND substr(e.act_key, 1, {}) = '{}' THEN '{COUNT_REPLIED}'
+         WHEN e.act = 'wants' AND e.act_key GLOB 'pin-ask:*' THEN '{COUNT_PIN_ASK}' ELSE e.act END",
         act::PERSONS_MESSAGE,
         act::REPLY_TO.len(),
         act::REPLY_TO
@@ -5640,6 +5861,7 @@ fn counted_as() -> String {
 /// A person's message to an agent, and an agent's reply to a person, in [`ActCounts`].
 pub const COUNT_WROTE: &str = "wrote";
 pub const COUNT_REPLIED: &str = "replied";
+pub const COUNT_PIN_ASK: &str = "pin_ask";
 
 /// A pin's changes in a row ([`Db::pin_run`]).
 #[derive(Clone, Debug)]
@@ -5804,6 +6026,7 @@ fn init_tables(c: &Connection) -> Result<(), rusqlite::Error> {
         );
         CREATE TABLE IF NOT EXISTS jobs (
             job_id TEXT PRIMARY KEY,
+            log_file TEXT,
             tree_id TEXT NOT NULL,
             record_json TEXT NOT NULL,
             updated_at INTEGER NOT NULL
@@ -6092,6 +6315,90 @@ impl Db {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_legacy_screen_change_and_its_version_commit_together() {
+        let dir = crate::engine::tests::short_test_dir("legacy-screens");
+        let db = Db::open(dir.join("state.db")).unwrap();
+        let screen: RemoteScreenInfo = serde_json::from_value(serde_json::json!({
+            "screen_id":"desk","name":"Workspace","width":1280,"height":800,"scale_pct":100,
+            "running":false,"created_at":1,"assigned_agent":"builder"
+        }))
+        .unwrap();
+        db.upsert_screen(&screen).unwrap();
+        let current = RemoteScreenInfo { screen_id: "current".into(), runtime: Some("/run/private".into()), tree_id: Some("shop".into()), ..screen };
+        db.upsert_screen(&current).unwrap();
+        let owner = |id: &str| db.list_screens().unwrap().into_iter().find(|s| s.screen_id == id).unwrap().assigned_agent;
+        db.with_conn(|c| {
+            c.execute_batch(
+                "CREATE TRIGGER reject_mark BEFORE INSERT ON daemon_meta WHEN NEW.key='sandbox_version'
+             BEGIN SELECT RAISE(ABORT,'refused'); END;",
+            )
+        })
+        .unwrap();
+        assert!(db.finish_legacy_runs(3).is_err());
+        assert_eq!(db.get_meta("sandbox_version").unwrap(), None);
+        assert_eq!(owner("desk").as_deref(), Some("builder"));
+        db.with_conn(|c| c.execute_batch("DROP TRIGGER reject_mark")).unwrap();
+        db.finish_legacy_runs(3).unwrap();
+        assert_eq!(db.get_meta("sandbox_version").unwrap().as_deref(), Some("3"));
+        assert!(owner("desk").is_none());
+        assert_eq!(owner("current").as_deref(), Some("builder"));
+    }
+
+    /// Looking at a pin or identifying the writer of its change should cost
+    /// the same with a long unrelated history in the same project.
+    #[test]
+    fn a_pin_mark_and_its_writer_skip_unrelated_events() {
+        use olo_armada_proto::activity::PinCounted;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering::Relaxed},
+        };
+
+        let dir = crate::engine::tests::short_test_dir("pin-lookup");
+        let db = Db::open(dir.join("marks.db")).unwrap();
+        let append = |name: &str, n: u64| {
+            let events = (1..=n)
+                .map(|to| PinEvent {
+                    kind: EventKind::PinChanged,
+                    agent_id: Some("writer".into()),
+                    handle: Some("builder".into()),
+                    summary: name.into(),
+                    payload: serde_json::json!({"name": name, "title": name, "count": 1}),
+                    to,
+                    marks: Vec::new(),
+                })
+                .collect();
+            db.append_pin_events("site", name, events).unwrap()
+        };
+        let seq = append("build", 1)[0].seq;
+        let steps = Arc::new(AtomicU64::new(0));
+        let counter = steps.clone();
+        db.with_conn(|c| {
+            c.progress_handler(
+                1,
+                Some(move || {
+                    counter.fetch_add(1, Relaxed);
+                    false
+                }),
+            )
+            .unwrap()
+        });
+        let cost = || {
+            steps.store(0, Relaxed);
+            let (seen, next) = db.pin_events_shown("site", "reader", &[seq], &[PinCounted { name: "build".into(), to: 1 }]).unwrap();
+            assert_eq!(seen, [seq]);
+            assert!(next.is_empty());
+            let mark = steps.swap(0, Relaxed);
+            assert_eq!(db.activity_writers("site", &[seq]).unwrap()[&seq], "writer");
+            (mark, steps.load(Relaxed))
+        };
+        let before = cost();
+        append("other", 500);
+        let after = cost();
+        assert!(after.0 <= 2 * before.0 + 100 && after.1 <= 2 * before.1 + 100, "SQLite steps for the mark and its writer grew from {before:?} to {after:?}");
+    }
+
     /// Every transaction of the crate begins through [`write_tx`], IMMEDIATE: one begun any
     /// other way (DEFERRED, as rusqlite's `transaction()` begins one) is refused at its first
     /// write, at once, while another connection writes, as the settle of the old tree of
@@ -6206,6 +6513,37 @@ mod tests {
         let after = db.upsert_agent(&manifest).unwrap();
         assert_ne!(after.agent_id, before.agent_id, "the old one's id was taken up");
         assert!(db.list_inbox("site", "qa", false).unwrap().is_empty(), "what was kept for the old one was the new one's");
+    }
+
+    /// A second writer can be an older daemon on a different socket. A
+    /// request already editing the old row must get no saved view to publish.
+    #[test]
+    fn a_late_change_cannot_follow_a_pruned_agents_name() {
+        let dir = crate::engine::tests::short_test_dir("db-test");
+        let path = dir.join("armada.db");
+        let first = Db::open(&path).unwrap();
+        let other = Db::open(&path).unwrap();
+        let manifest = AgentManifest::minimal("site", "qa", olo_armada_proto::CliKind::Command, "/");
+        for replace in [false, true] {
+            let before = other.upsert_agent(&manifest).unwrap();
+            let mut replacement = None;
+            let result = first.update_agent("site", "qa", |agent| {
+                assert_eq!(agent.agent_id, before.agent_id);
+                agent.status_note = Some("from the old run".into());
+                assert!(other.prune_agent("site", "qa").unwrap());
+                if replace {
+                    replacement = Some(other.upsert_agent(&manifest).unwrap());
+                }
+            });
+            assert!(matches!(result, Err(DbError::AgentLeft)), "a stale change was reported as saved");
+            if let Some(new) = replacement {
+                let kept = other.get_agent("site", "qa").unwrap();
+                assert_ne!(kept.agent_id, before.agent_id);
+                assert_eq!((kept.agent_id, kept.status_note, kept.updated_at), (new.agent_id, new.status_note, new.updated_at));
+            } else {
+                assert!(matches!(other.get_agent("site", "qa"), Err(DbError::NotFound(_))));
+            }
+        }
     }
 
     /// An agent's saves are told with times each later than every one before, in this run

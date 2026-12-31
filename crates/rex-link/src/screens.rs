@@ -211,10 +211,39 @@ fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
 
-/// Where Olo is on a host, for its screens (`OLO_HOST_DESKTOP`: another
-/// place, for Olo's own tests).
+/// Only the separate host bundle belongs to the installer.
+pub(crate) fn managed_prefix() -> PathBuf {
+    std::env::var_os("OLO_HOST_DESKTOP").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| olo_screen_runtime::managed_prefix(&home()))
+}
+
+/// Never count, scan or remove the rest of the account's .local folder.
+pub(crate) fn desktop_prefix(path: &Path) -> bool {
+    let local = home().join(".local");
+    path == local || matches!((local.metadata(), path.metadata()), (Ok(a), Ok(b)) if a.dev() == b.dev() && a.ino() == b.ino())
+}
+
+fn install_target() -> PathBuf {
+    let target = managed_prefix();
+    if desktop_prefix(&target) {
+        fail("Olo Desktop manages this folder. Choose a separate folder for the host bundle.");
+    }
+    target
+}
+
+/// The default location can use the desktop when the bundle is absent.
+pub(crate) fn desktop_candidate(managed: &Path) -> Option<PathBuf> {
+    let home = home();
+    (home.is_absolute() && managed == olo_screen_runtime::managed_prefix(&home)).then(|| home.join(".local"))
+}
+
+pub(crate) fn runtime_prefix(managed: &Path) -> PathBuf {
+    olo_screen_runtime::desktop(&home(), managed)
+        .filter(|local| program_contains_markers(&local.join("bin/olo-screen"), &[b"OLO_SCREENS_STATE"], "screens-state", None).unwrap_or(false))
+        .unwrap_or_else(|| managed.to_owned())
+}
+
 pub fn prefix() -> PathBuf {
-    std::env::var_os("OLO_HOST_DESKTOP").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home().join(".local/share/olo/desktop"))
+    runtime_prefix(&managed_prefix())
 }
 
 /// Where this host's default is kept: one word, `host` or `desktop`.
@@ -1390,38 +1419,6 @@ pub(crate) fn try_cleanup_stale_control(rt: &Path, name: &str) {
     unsafe { libc::flock(stable.as_raw_fd(), libc::LOCK_UN) };
 }
 
-/// Scan `file` ranges for every needle in `needles` without loading whole large binaries.
-fn file_contains_all_in_ranges(file: &std::fs::File, ranges: &[(u64, u64)], needles: &[&[u8]]) -> bool {
-    let overlap = needles.iter().map(|n| n.len()).max().unwrap_or(0);
-    let mut found = vec![false; needles.len()];
-    let mut buf = vec![0u8; 64 * 1024 + overlap];
-    for &(start, len) in ranges {
-        let mut pos = 0u64;
-        let mut carry = 0usize;
-        while pos < len {
-            let chunk = ((len - pos) as usize).min(64 * 1024);
-            let Ok(got) = file.read_at(&mut buf[carry..carry + chunk], start + pos) else { break };
-            if got == 0 {
-                break;
-            }
-            let hay = &buf[..carry + got];
-            for (i, needle) in needles.iter().enumerate() {
-                if !found[i] && hay.windows(needle.len()).any(|w| w == *needle) {
-                    found[i] = true;
-                }
-            }
-            if found.iter().all(|&f| f) {
-                return true;
-            }
-            let keep = (carry + got).min(overlap);
-            buf.copy_within(carry + got - keep..carry + got, 0);
-            carry = keep;
-            pos += got as u64;
-        }
-    }
-    found.iter().all(|&f| f)
-}
-
 /// True ONLY in unit tests (`cfg!(test)`) or when an integration test explicitly
 /// opts in via `OLO_ALLOW_TEST_SCREEN_CAPS=1`. Never enabled in production so
 /// non-ELF scripts cannot spoof capabilities and absent `bin/olo-screen` fails
@@ -1471,7 +1468,7 @@ fn program_contains_markers(program: &Path, elf_needles: &[&[u8]], script_cap: &
         if ranges.is_empty() {
             ranges.push((0, file_len.min(64 * 1024 * 1024)));
         }
-        return Ok(file_contains_all_in_ranges(&file, &ranges, elf_needles));
+        return olo_screen_runtime::program_markers(&file, &ranges, elf_needles).map(|found| found.into_iter().all(|seen| seen));
     }
     // Non-ELF script stand-ins are honored ONLY in tests (`allow_test_screen_caps()`).
     if !allow_test_screen_caps() {
@@ -3685,8 +3682,8 @@ fn releases_repo(given: Option<String>, prefix: &Path) -> Option<String> {
 }
 
 fn install(args: &[String]) -> ! {
-    let prefix = prefix();
-    if olo_release::arch() != "x86_64" && option(args, "--from").is_none() {
+    let prefix = install_target();
+    if !olo_rex_link::screen_wire::has_screen_installer(olo_release::arch()) && option(args, "--from").is_none() {
         fail(format_args!("Olo's releases are for x86_64; this host is {}", olo_release::arch()));
     }
     let ask = olo_release::Install { from: option(args, "--from"), tag: option(args, "--tag"), retire: Vec::new(), without: vec!["olo-wallpapers-".into()] };
@@ -4005,9 +4002,13 @@ fn running_screens() -> Result<Vec<String>, String> {
 }
 
 fn remove() -> ! {
-    let prefix = prefix();
+    let prefix = install_target();
     if !prefix.join("bin/olo-screen").is_file() {
-        println!("Olo isn't on this host: nothing to take off");
+        if self::prefix() != prefix {
+            println!("Agent Screens uses Olo Desktop. There is no separate host bundle to remove.");
+        } else {
+            println!("Olo isn't on this host: nothing to take off");
+        }
         std::process::exit(0);
     }
     // (Never under a screen that runs: its programs are these files. Nor
@@ -4066,8 +4067,15 @@ fn host_readiness_in(prefix_dir: &Path, installed: Option<&str>, dirs: &[PathBuf
     let mut older: BTreeMap<String, BTreeSet<String>> = Default::default();
     let mut defined: std::collections::HashMap<String, Option<Vec<String>>> = Default::default();
     let mut programs = 0;
-    for entry in std::fs::read_dir(prefix_dir.join("bin")).into_iter().flatten().flatten() {
-        let Some(program) = Linked::open(&entry.path()) else { continue };
+    // A desktop bin folder can also contain unrelated programs.
+    let bin = prefix_dir.join("bin");
+    let binaries: Vec<_> = if desktop_prefix(prefix_dir) {
+        olo_screen_runtime::PROGRAMS.iter().map(|name| bin.join(name)).collect()
+    } else {
+        std::fs::read_dir(bin).into_iter().flatten().flatten().map(|entry| entry.path()).collect()
+    };
+    for path in binaries {
+        let Some(program) = Linked::open(&path) else { continue };
         programs += 1;
         for library in program.needed() {
             if !has(&library) && !missing.contains(&library) {
@@ -4165,6 +4173,7 @@ fn status() -> serde_json::Value {
     let prefix = prefix();
     let (installed, committed) = read_installed_meta(&prefix);
     let installed_tag = read_installed_tag(&prefix);
+    let desktop_managed = desktop_prefix(&prefix);
     let readiness = host_readiness(&prefix, installed.as_deref());
     let chrome = std::fs::read_link(home().join(".local/share/olo/chrome/current")).ok().map(|p| p.to_string_lossy().into_owned());
     // (Looked for whatever is installed: a session outlasts the version
@@ -4180,7 +4189,8 @@ fn status() -> serde_json::Value {
         // (All of it: Olo, the Chrome it runs and the font put with it.
         // Olo's alone, 1.8 GB, stood beside "2.3 GB on the host" in the
         // window that had both.)
-        "bytes": if installed.is_some() { bytes_under(&prefix) + bytes_under(&home().join(".local/share/olo/chrome")) + bytes_under(&screens_fonts()) } else { 0 },
+        "desktop_managed": desktop_managed,
+        "bytes": if installed.is_some() && !desktop_managed { bytes_under(&prefix) + bytes_under(&home().join(".local/share/olo/chrome")) + bytes_under(&screens_fonts()) } else { 0 },
         "chrome": chrome,
         "missing": readiness.missing,
         "older": readiness.older,
@@ -5174,9 +5184,12 @@ wait
         let invocation = test_invocation::Invocation { marker: IN_SANDBOX, test, args: &["--exact", test, "--nocapture", "--test-threads", "1"] };
         if invocation.is_child() {
             let base = std::env::current_dir().unwrap();
-            assert!(root_unmapped_owner(Path::new("/var"), std::fs::metadata("/var").unwrap().uid()), "/var isn't the overflow user's here");
-            // (Only the system's own folders: another user's has that owner here too.)
-            assert!(!root_unmapped_owner(Path::new("/var/lib/someone"), std::fs::metadata("/var").unwrap().uid()), "any folder of the overflow user's was trusted");
+            // stay-home builds /var as the test user. Use the kernel's
+            // unmapped ID for both paths, regardless of who made /var.
+            let overflow = std::fs::read_to_string("/proc/sys/kernel/overflowuid").unwrap();
+            let owner = overflow.trim().parse().unwrap();
+            assert!(root_unmapped_owner(Path::new("/var"), owner), "an unmapped system folder was refused");
+            assert!(!root_unmapped_owner(Path::new("/var/lib/someone"), owner), "any folder of the overflow user was trusted");
             let made = TrustedTempDir::create(&base.join("views"), "stream-shot", "stream-");
             assert!(made.is_ok(), "no scratch folder in the sandbox: {:?}", made.err());
             let shared = base.join("shared");

@@ -524,6 +524,16 @@ impl JobsPane {
         (self.resizing, self.resize_wanted) = (None, None);
     }
 
+    /// Keep the last screen visible while reconnecting. A completed
+    /// snapshot on the old connection no longer takes input.
+    pub(crate) fn disconnected(&mut self, cx: &mut Cx<ArmadaApp>) {
+        if matches!(self.shown, Output::Live { .. }) {
+            self.reads.cancel();
+            self.sync.connected_again();
+            self.apply(Vec::new(), cx);
+        }
+    }
+
     /// A job without a terminal follows a separate log stream. Ask for it again
     /// even when the same row stays selected across the outage.
     pub(crate) fn reconnected(&mut self) {
@@ -1249,11 +1259,10 @@ impl ArmadaApp {
         self.jobs_changed(cx);
     }
 
-    /// Whether `job` can be cancelled: it runs or waits, and the listing holds it. The
-    /// host's listing has every job that runs or waits, so a held copy alone that says the
-    /// job runs is older or newer than the listing, and is no ground to stop anything.
+    /// Only a connected host can stop a job. Its listing includes all
+    /// running and queued jobs. A held copy alone can be out of date.
     fn can_cancel(&self, job: &JobRecord) -> bool {
-        active(job) && (self.jobs_pane.held.as_ref().is_none_or(|h| h.job_id != job.job_id) || self.jobs.iter().any(|j| j.job_id == job.job_id))
+        self.conn.is_some() && active(job) && (self.jobs_pane.held.as_ref().is_none_or(|h| h.job_id != job.job_id) || self.jobs.iter().any(|j| j.job_id == job.job_id))
     }
 
     pub(super) fn chosen_job(&self) -> Option<&JobRecord> {
@@ -2078,7 +2087,17 @@ impl ArmadaApp {
     /// Send input to the live terminal shown for this job.
     fn type_to_job(&mut self, bytes: Vec<u8>, typed: u64, keys: Vec<olo_armada_proto::PtyKey>) {
         let (Output::Live { job_id, tree_id, .. }, Some(pty_id)) = (&self.jobs_pane.shown, self.job_terminal_target()) else { return };
-        let write = PtyWrite { tree_id: tree_id.clone(), handle: olo_armada_proto::job_handle(job_id), bytes, typed: typed != 0, prediction: typed, pty_id: Some(pty_id.to_owned()), host: self.host_key(), keys, revoked: None };
+        let write = PtyWrite {
+            tree_id: tree_id.clone(),
+            handle: olo_armada_proto::job_handle(job_id),
+            bytes,
+            typed: typed != 0,
+            prediction: typed,
+            pty_id: Some(pty_id.to_owned()),
+            host: self.input_host(),
+            keys,
+            revoked: None,
+        };
         let _ = self.pty_tx.send(write);
     }
 

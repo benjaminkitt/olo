@@ -1246,9 +1246,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
     }
 
-    /// `surface`'s window, up from subsurfaces and pop-ups as
-    /// `pointer_misses` goes, marked in use. A layer has none.
     fn surface_reached(&self, surface: &crate::focus::WlSurface) {
+        if let Some(w) = self.input_window(surface) {
+            w.meta().in_use.set(true);
+        }
+    }
+
+    /// The window under a key or click, including its subsurfaces and popups.
+    pub(crate) fn input_window(&self, surface: &crate::focus::WlSurface) -> Option<crate::shell::WindowElement> {
         let mut s = surface.clone();
         for _ in 0..16 {
             if let Some(parent) = smithay::wayland::compositor::get_parent(&s) {
@@ -1259,9 +1264,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 break;
             }
         }
-        if let Some(w) = self.window_for_surface(&s) {
-            w.meta().in_use.set(true);
-        }
+        self.window_for_surface(&s)
     }
 
     /// A key or a button press handed to `surface`'s program is followed
@@ -1270,21 +1273,15 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         // Fork: a program that stops answering is asked about (fork/frozen.rs).
         crate::fork::frozen::touched(self, surface);
         let now = std::time::Instant::now();
-        if !self.felt.would_follow(now) {
+        if !self.felt.would_follow(now) || self.space.outputs().next().is_none() {
             return;
         }
         let Some(client) = surface.client() else { return };
         let now_us = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now().as_micros();
         let to_here = crate::felt::since_stamp(time.micros(), now_us);
-        let app = || {
-            let mut root = surface.clone();
-            while let Some(parent) = smithay::wayland::compositor::get_parent(&root) {
-                root = parent;
-            }
-            self.window_for_surface(&root).map(|w| w.app_id()).filter(|id| !id.is_empty()).unwrap_or_else(|| "a program".to_owned())
-        };
-        let app = app();
-        self.felt.pressed(what, client.id(), || app, to_here, now);
+        let window = self.input_window(surface);
+        let app = || window.as_ref().map(|w| w.app_id()).filter(|id| !id.is_empty()).unwrap_or_else(|| "a program".to_owned());
+        self.felt.pressed_in(what, client.id(), window.as_ref().map(|w| w.id()), app, to_here, now);
     }
 
     /// Only an input moving the pointer can tell a newly focused window
@@ -1297,14 +1294,22 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     }
 
     pub(crate) fn absolute_mouse_motion(&mut self, location: Point<f64, Logical>, time: InputTime) {
-        let action = self.entering_hot_corner(location);
         let pointer = self.pointer.clone();
         let under = self.surface_under(location);
-        self.input_motion(&pointer, under, MotionEvent { location, serial: SCOUNTER.next_serial(), time });
+        self.mouse_motion(&pointer, under, MotionEvent { location, serial: SCOUNTER.next_serial(), time });
+    }
+
+    /// Both absolute and relative devices can enter a waiting pointer
+    /// fence. Check the focus Smithay gave the move before firing a corner.
+    fn mouse_motion(&mut self, pointer: &PointerHandle<Self>, under: Option<(PointerFocusTarget, Point<f64, Logical>)>, event: MotionEvent) {
+        let location = event.location;
+        let action = self.entering_hot_corner(location);
+        self.input_motion(pointer, under, event);
         pointer.frame(self);
         self.overview_pointer();
         self.twitch_pointer();
         self.spring_pointer();
+        self.activate_pointer_constraint(pointer, location, None);
         self.finish_hot_corner(action);
     }
 
@@ -3299,27 +3304,7 @@ impl AnvilState<UdevData> {
         // this motion (a window just entered gets the pointer with this
         // motion, not the next).
         self.pointer_track.note(std::time::Duration::from_micros(evt.time().micros()), pointer_location);
-        let action = self.entering_hot_corner(pointer_location);
-        self.input_motion(&pointer, new_under.clone(), MotionEvent { location: pointer_location, serial, time: evt.time() });
-        pointer.frame(self);
-        self.overview_pointer();
-        self.twitch_pointer();
-        self.spring_pointer();
-
-        // If pointer is now in a constraint region, activate it
-        // TODO Anywhere else pointer is moved needs to do this
-        if let Some((under, surface_location)) = new_under.and_then(|(target, loc)| Some((target.wl_surface()?.into_owned(), loc))) {
-            with_pointer_constraint(&under, &pointer, |constraint| match constraint {
-                Some(constraint) if !constraint.is_active() => {
-                    let point = (pointer_location - surface_location).to_i32_round();
-                    if constraint.region().is_none_or(|region| region.contains(point)) {
-                        constraint.activate();
-                    }
-                }
-                _ => {}
-            });
-        }
-        self.finish_hot_corner(action);
+        self.mouse_motion(&pointer, new_under, MotionEvent { location: pointer_location, serial, time: evt.time() });
     }
 
     fn on_pointer_move_absolute<B: InputBackend>(&mut self, _dh: &DisplayHandle, evt: B::PointerMotionAbsoluteEvent) {

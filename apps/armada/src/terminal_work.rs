@@ -278,17 +278,20 @@ pub(super) fn read(conn: &Arc<ArmadaConn>, stop: &Stop, stream: Option<wire::Att
         return Ok(Err((reply.error_code.unwrap_or_default(), reply.error.unwrap_or_else(|| olo_kit::words::tr("daemon error").into()))));
     }
     let started = Instant::now();
+    // An ANSI replay depends on the host's grid for cursor moves and
+    // wrapping. Keep the previous size only if the reply gives none.
+    let size = |cols, rows| if cols == 0 || rows == 0 { grid } else { (cols, rows) };
     let (answer, over) = match reply.data {
-        Some(ResponseData::PtyPacked { snapshot, pty_id, seq, ended, .. }) if packed => {
+        Some(ResponseData::PtyPacked { snapshot, pty_id, seq, ended, cols, rows }) if packed => {
             let over = ended.then(|| pty_id.clone());
             match wire::unpack(&snapshot, olo_rex_vt::MAX_SNAPSHOT_BYTES) {
-                Some(bytes) => (decode.answer(pty_id, Some(seq), bytes, grid), over),
+                Some(bytes) => (decode.answer(pty_id, Some(seq), bytes, size(cols, rows)), over),
                 None => (AttachAnswer::Failed, over),
             }
         }
-        Some(ResponseData::PtyAttached { snapshot, pty_id, seq, ended, .. }) => {
+        Some(ResponseData::PtyAttached { snapshot, pty_id, seq, ended, cols, rows }) => {
             let over = ended.then(|| pty_id.clone());
-            (decode.answer(pty_id, seq, snapshot, grid), over)
+            (decode.answer(pty_id, seq, snapshot, size(cols, rows)), over)
         }
         _ => (AttachAnswer::Failed, None),
     };

@@ -476,7 +476,7 @@ pub struct Shell {
     /// A terminal window's screens.
     panes: Option<Child<Panes>>,
     /// A drop is over its screen (drawn round it).
-    dropping: bool,
+    dropping: Option<u64>,
 }
 
 impl Shell {
@@ -530,7 +530,7 @@ impl Shell {
         if field.is_none() {
             focus.focus(cx);
         }
-        Shell { id, focus, field, list: list.then(|| ListModel::new(false)), panes: None, dropping: false }
+        Shell { id, focus, field, list: list.then(|| ListModel::new(false)), panes: None, dropping: None }
     }
 
     /// What the field says, where Terminal reads it (`Cx::field_text`).
@@ -592,7 +592,7 @@ impl View for Shell {
         if active {
             terminal.git_front();
         } else if let Some(Win::Term(t)) = terminal.windows.get_mut(&self.id) {
-            t.tab_mut().mouse.cancel_link_press();
+            t.tab_mut().deactivated();
         }
         cx.invalidate();
     }
@@ -604,32 +604,23 @@ impl View for Shell {
     /// Files dropped on a screen are typed as their paths, text as if
     /// pasted.
     fn drop_over(&mut self, offer: Option<&DropOffer>, at: Point<Pixels>, cx: &mut ShellCx) -> Option<DropAccept> {
-        let over = offer.filter(|o| o.copy).and_then(|o| {
-            let mime = if o.types.iter().any(|t| t == "text/uri-list") {
-                Some("text/uri-list")
-            } else {
-                ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"].into_iter().find(|t| o.types.iter().any(|x| x == t))
-            }?;
-            terminal().screen_at(self.id, at).then(|| DropAccept { target: "screen".into(), mime: mime.into(), action: DragAction::Copy, allow_copy: false })
-        });
-        if self.dropping != over.is_some() {
-            self.dropping = over.is_some();
+        let over = offer.and_then(|offer| terminal().accept_drop(self.id, offer, at));
+        let dropping = over.as_ref().map(|(shell, _)| *shell);
+        if self.dropping != dropping {
+            self.dropping = dropping;
             if let Some(p) = &self.panes {
-                let on = self.dropping;
                 p.update(cx, |p, cx| {
-                    p.dropping = on;
+                    p.dropping = dropping;
                     cx.invalidate();
                 });
             }
         }
-        over
+        over.map(|(_, accept)| accept)
     }
 
     fn dropped(&mut self, d: Dropped, cx: &mut ShellCx) {
         self.drop_over(None, d.position, cx);
-        let paths = if d.mime == "text/uri-list" { d.paths() } else { Vec::new() };
-        let text = String::from_utf8_lossy(&d.data).into_owned();
-        terminal().dropped(&mut Cx, self.id, &paths, Some(&text));
+        terminal().dropped(&mut Cx, self.id, d);
     }
 
     fn save_state(&mut self, _: &mut ShellCx) -> Option<String> {
@@ -684,7 +675,7 @@ pub struct Panes {
     /// The keyboard is in the window's screen.
     focused: bool,
     /// A drop is over the screen.
-    dropping: bool,
+    dropping: Option<u64>,
     ime: Arc<Mutex<ImePosition>>,
     /// Whether there was a selection when the screens were last said:
     /// the window's menus are said again when that changes.
@@ -883,15 +874,8 @@ fn lerp(a: Hsla, b: Hsla, t: f32) -> Hsla {
 /// pane, the question it was about: an agent asks at its screen's foot.)
 fn auto_approve_box(screen: Bounds<Pixels>, shell: u64, left: u32) -> Element {
     let stop = on(move |t, _: &olo_kit::ClickEvent, _| t.auto_approve_stop(&mut Cx, shell));
-    let inset = px(m::SPACING);
-    div().absolute().left(screen.left()).top(screen.top()).w(screen.size.width).h(screen.size.height).child(
-        div().absolute().right(inset).top(inset).child(widgets::agent_marks::auto_approve_countdown(
-            left as u64,
-            f32::from(screen.size.width) < 480.0,
-            SharedString::from(format!("auto-approve-stop-{shell}")),
-            stop,
-        )),
-    )
+    let timer = widgets::agent_marks::auto_approve_in_pane(left as u64, f32::from(screen.size.width), format!("auto-approve-stop-{shell}"), stop);
+    div().absolute().left(screen.left()).top(screen.top()).w(screen.size.width).h(screen.size.height).child(timer)
 }
 
 /// A tab's icon: Terminal's, with the kit's marks of what its agent is
@@ -956,6 +940,20 @@ pub enum PaneEvent {
     Move(MouseMoveEvent),
     Up(MouseUpEvent),
     Wheel(ScrollWheelEvent),
+}
+
+impl crate::Tab {
+    /// A wheel can send arrow keys to the program. Ordinary scrollback
+    /// and motion smaller than a line leave an approval alone.
+    pub(crate) fn scroll_pane(&mut self, id: WindowId, hit: (&Metrics, Bounds<Pixels>, Point<Pixels>), dy: f32, phase: (olo_kit::ScrollKind, olo_kit::TouchPhase), mods: Mods) {
+        let (metrics, rect, position) = hit;
+        let before = self.session.input_serial();
+        {
+            let pane = self.pane.lock().unwrap_or_else(|e| e.into_inner());
+            self.mouse.wheel(&self.session, &pane, metrics, rect, position, dy, phase, mods);
+        }
+        self.typed_here(&mut Cx, id, before);
+    }
 }
 
 /// What a terminal window lays out.
@@ -1113,10 +1111,27 @@ impl Terminal {
         Some(Layout { strip, area, panes, rows })
     }
 
-    /// Whether `at` in window `id` is on a screen (for what's dropped).
-    pub(crate) fn screen_at(&self, id: WindowId, at: Point<Pixels>) -> bool {
-        let Some(Win::Term(t)) = self.windows.get(&id) else { return false };
-        t.tabs.iter().any(|tab| tab.pane.lock().unwrap_or_else(|e| e.into_inner()).bounds.get().contains(&at))
+    /// Hidden tabs retain their last painted bounds. Hit only the panes
+    /// in the current layout, including tiles without keyboard focus.
+    pub(crate) fn screen_at(&self, id: WindowId, at: Point<Pixels>) -> Option<u64> {
+        let Some(Win::Term(t)) = self.windows.get(&id) else { return None };
+        let hit = |tab: &crate::Tab| (tab.session.exited.is_none() && tab.pane.lock().unwrap_or_else(|e| e.into_inner()).bounds.get().contains(&at)).then_some(tab.session.id);
+        if t.tiled {
+            let rows = t.tile_rows();
+            if t.tiling_in(&rows) {
+                return rows.into_iter().flatten().find_map(|i| hit(&t.tabs[i]));
+            }
+        }
+        t.tabs.get(t.active).and_then(hit)
+    }
+
+    pub(crate) fn accept_drop(&self, id: WindowId, offer: &DropOffer, at: Point<Pixels>) -> Option<(u64, DropAccept)> {
+        if !offer.copy {
+            return None;
+        }
+        let mime = ["text/uri-list", "text/plain;charset=utf-8", "UTF8_STRING", "text/plain"].into_iter().find(|t| offer.has(t))?;
+        let shell = self.screen_at(id, at)?;
+        Some((shell, DropAccept { target: shell.to_string(), mime: mime.into(), action: DragAction::Copy, allow_copy: false }))
     }
 
     /// A terminal window: its menu bar, its strip, its screens (a view of
@@ -1266,7 +1281,7 @@ impl Terminal {
                 });
                 p
             }
-            None => sh.panes.insert(cx.new_view(|_| Panes { id, focused, dropping: false, ime: Arc::default(), selection: false })),
+            None => sh.panes.insert(cx.new_view(|_| Panes { id, focused, dropping: None, ime: Arc::default(), selection: false })),
         };
         let mut root = div()
             .size_full()
@@ -1368,7 +1383,7 @@ impl Terminal {
     /// when they're tiled, its scrollback's bar and Auto Approve's
     /// countdown; the pointer on each goes to Terminal with which shell
     /// it's over.
-    fn render_panes(&mut self, id: WindowId, focused: bool, dropping: bool, ime: &Arc<Mutex<ImePosition>>, cx: &mut olo_kit::Cx<Panes>) -> Element {
+    fn render_panes(&mut self, id: WindowId, focused: bool, dropping: Option<u64>, ime: &Arc<Mutex<ImePosition>>, cx: &mut olo_kit::Cx<Panes>) -> Element {
         // The desktop's look, when it's another: here too, not only in
         // the window's render (`render_term`), which may come after this
         // view's in the same refresh: the screens kept the look before
@@ -1417,7 +1432,7 @@ impl Terminal {
             });
             let dim = (several && !active).then(|| view::screen_colors(&tab.session, &scheme).0);
             let preedit = preedit.clone().filter(|_| active);
-            let dropping = dropping && active;
+            let dropping = dropping == Some(shell);
             let ime = ime.clone();
             let el = canvas(move |g, _| {
                 if let Some((title, icon, group)) = &head {
@@ -1682,8 +1697,7 @@ impl Terminal {
             }
             PaneEvent::Wheel(e) => {
                 let dy = f32::from(e.delta.pixel_delta(px(m.cell.1)).y);
-                let cache = pane.lock().unwrap_or_else(|e| e.into_inner());
-                tab.mouse.wheel(&tab.session, &cache, &m, rect, painted.unshift(e.position), dy, (e.kind, e.touch_phase), mods);
+                tab.scroll_pane(id, (&m, rect, painted.unshift(e.position)), dy, (e.kind, e.touch_phase), mods);
                 redraw = true;
             }
         }
@@ -1734,18 +1748,31 @@ impl Terminal {
     /// The clipboard's text into the shell showing in window `id`, once
     /// it's read (off the looper: `paste_item`).
     pub(crate) fn paste(&mut self, _: &mut Cx, id: WindowId) {
+        let Some(reply) = self.paste_reply(id) else { return };
         olo_kit::clipboard::paste_item(move |item| {
-            let Some(text) = item.and_then(|c| c.text()) else { return };
-            let mut t = terminal();
-            if let Some(Win::Term(w)) = t.windows.get_mut(&id) {
-                let tab = w.tab_mut();
-                let before = tab.session.input_serial();
-                view::paste(&tab.session, &text);
-                tab.typed_here(&mut Cx, id, before);
-                t.remember_soon(&mut Cx);
-                Cx.redraw_screens(id);
+            if let Some(text) = item.and_then(|c| c.text()) {
+                reply(&mut terminal(), &text);
             }
         });
+    }
+
+    pub(crate) fn paste_reply(&self, id: WindowId) -> Option<impl FnOnce(&mut Terminal, &str) + Send + use<>> {
+        let Some(Win::Term(w)) = self.windows.get(&id) else { return None };
+        if !w.focused {
+            return None;
+        }
+        let shell = w.tab().session.id;
+        let visit = w.tab().paste_visit;
+        Some(move |t: &mut Terminal, text: &str| {
+            let Some(Win::Term(w)) = t.windows.get_mut(&id) else { return };
+            let tab = w.tab();
+            if tab.session.id != shell || tab.paste_visit != visit || tab.session.exited.is_some() || text.is_empty() {
+                return;
+            }
+            w.tab_mut().paste_here(&mut Cx, id, text);
+            t.remember_soon(&mut Cx);
+            Cx.redraw_screens(id);
+        })
     }
 
     /// A divider in Tile All Tabs pressed: dragged, the rows (or the
@@ -1973,29 +2000,30 @@ impl Terminal {
         }))
     }
 
+    fn find_options(id: WindowId, s: &crate::find::Search) -> [CheckBox; 4] {
+        let check = |label: &'static str, on_now: bool, f: fn(&mut crate::find::Search, bool)| {
+            CheckBox::new(label, on_now).on_toggle(on(move |t, v: &bool, _| {
+                f(&mut t.search, *v);
+                Cx.redraw(id);
+            }))
+        };
+        let (case, words, wrap, back) = (s.case, s.words, s.wrap, s.backwards);
+        [
+            check("Case-sensitive", case, |s, v| s.case = v),
+            check("Whole words only", words, |s, v| s.words = v),
+            check("Wrap-around search", wrap, |s, v| s.wrap = v),
+            check("Search backward", back, |s, v| s.backwards = v),
+        ]
+    }
+
     /// The Find window for a terminal window.
     fn render_find(&mut self, sh: &mut Shell, cx: &mut ShellCx) -> Element {
         let id = sh.id;
         let Some(field) = &sh.field else { return div() };
         let s = &self.search;
         let ready = !field.read(cx).text().is_empty();
-        let check = |label: &str, on_now: bool, f: fn(&mut crate::find::Search, bool)| {
-            CheckBox::new(label.to_owned(), on_now).on_toggle(on(move |t, v: &bool, _| {
-                f(&mut t.search, *v);
-                Cx.redraw(id);
-            }))
-        };
-        let (case, words, wrap, back) = (s.case, s.words, s.wrap, s.backwards);
-        let col = div()
-            .flex()
-            .flex_col()
-            .gap(px(m::TIGHT))
-            .child(TextControl::new(cx, field).label("Find:").divider(40.0))
-            .child(div().h(px(m::SPACING - m::TIGHT)))
-            .child(check("Case-sensitive", case, |s, v| s.case = v))
-            .child(check("Whole words only", words, |s, v| s.words = v))
-            .child(check("Wrap-around search", wrap, |s, v| s.wrap = v))
-            .child(check("Search backward", back, |s, v| s.backwards = v));
+        let col =
+            div().flex().flex_col().gap(px(m::TIGHT)).child(TextControl::new(cx, field).label("Find:").divider(40.0)).child(div().h(px(m::SPACING - m::TIGHT))).children(Self::find_options(id, s));
         let row = widgets::button_row()
             .child(Button::new("Cancel").on_click(on(move |t, _: &olo_kit::ClickEvent, _| t.find_done(&mut Cx, id, false))))
             .child(Button::new("Find").default(true).enabled(ready).on_click(on(move |t, _: &olo_kit::ClickEvent, _| t.find_done(&mut Cx, id, true))));
@@ -2028,10 +2056,11 @@ impl Terminal {
         let ready = !name.read(cx).text().trim().is_empty();
         let look = self.look.clone();
         // The colours, as swatches; the chosen one on the selection.
-        let swatch = |b: Bounds<Pixels>, i: usize| Bounds { origin: point(b.left() + px(50.0 + i as f32 * (SWATCH + m::SPACING)), b.top()), size: size(px(SWATCH), px(SWATCH)) };
+        let divider = crate::group_divider();
+        let swatch = move |b: Bounds<Pixels>, i: usize| Bounds { origin: point(b.left() + px(divider + i as f32 * (SWATCH + m::SPACING)), b.top()), size: size(px(SWATCH), px(SWATCH)) };
         let swatches = canvas(move |g, b| {
             let p = theme::palette();
-            style::label(g, b.left(), b.center().y, style::Align::Left, "Color:", style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::c(p.panel_text));
+            style::label(g, b.left(), b.center().y, style::Align::Left, olo_kit::words::tr("Color:"), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL), style::c(p.panel_text));
             for i in 0..groups::COLORS {
                 let r = swatch(b, i);
                 if color == i {
@@ -2043,7 +2072,7 @@ impl Terminal {
                 g.paint_quad(fill(dot, groups::color(i, &look)).corner_radii(px(SWATCH / 2.0 - 3.0)));
                 g.agent(olo_kit::agent::Node {
                     role: "RadioButton",
-                    name: Some(groups::name(i, &look).into()),
+                    name: Some(olo_kit::words::tr(groups::name(i, &look)).into()),
                     bounds: r,
                     enabled: true,
                     clickable: true,
@@ -2052,7 +2081,7 @@ impl Terminal {
                 });
             }
         })
-        .paint_key(style::key(color))
+        .paint_key(style::key((color, olo_kit::words::current().code)))
         .h(px(SWATCH))
         .w_full()
         .on_mouse_down(
@@ -2073,7 +2102,7 @@ impl Terminal {
             .p(px(m::WINDOW_INSET))
             .flex()
             .flex_col()
-            .child(TextControl::new(cx, name).label("Name:").divider(50.0))
+            .child(TextControl::new(cx, name).label("Name:").divider(divider))
             .child(div().h(px(2.0 * m::SPACING)))
             .child(swatches)
             .child(div().flex_1())
@@ -2135,6 +2164,28 @@ impl Terminal {
 
 /// A group colour's swatch.
 pub const SWATCH: f32 = 22.0;
+
+#[cfg(test)]
+#[test]
+fn the_find_dialog_shows_the_selected_search_options_in_german() {
+    struct Options;
+    impl View for Options {
+        type Message = ();
+        fn body(&mut self, _: &mut olo_kit::Cx<Self>) -> Element {
+            div().flex().flex_col().children(Terminal::find_options(WindowId(1), &crate::find::Search::default()))
+        }
+    }
+    crate::test_language::in_language("de", || {
+        let _lint = olo_kit::lint::Lint::new();
+        let window = olo_kit::open_window(Terminal::find_dialog("Open".into()).kit_options(), |_| Options);
+        olo_kit::lint::settle(&window);
+        let nodes = olo_kit::lint::nodes(&window);
+        window.close();
+        assert!(nodes.iter().any(|n| n.role == "Window" && n.name.as_deref() == Some("Suchen")), "{nodes:?}");
+        let choices = nodes.iter().filter(|n| n.role == "CheckBox").map(|n| (n.name.as_deref().unwrap(), n.checked.unwrap())).collect::<Vec<_>>();
+        assert_eq!(choices, [("Groß- und Kleinschreibung beachten", false), ("Nur ganze Wörter", false), ("Suche am anderen Ende fortsetzen", true), ("Rückwärts suchen", true)]);
+    });
+}
 
 #[cfg(test)]
 mod tile_tests {

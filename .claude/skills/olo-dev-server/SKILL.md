@@ -7,7 +7,7 @@ description: Check a Linux host for Olo development, run focused builds and head
 
 Follow [Olo development](../olo-development/SKILL.md) in Armada, a plain
 terminal or Rex. Keep one checkout, one build location and one cache.
-The lead runs Rust commands one at a time and handles larger tests.
+The lead batches builds and verification once the team finishes its edits.
 Record host-specific findings in [AGENT-NOTES.md](../../../docs/AGENT-NOTES.md)
 without identifying the host or its users.
 

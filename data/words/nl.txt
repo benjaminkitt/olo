@@ -837,6 +837,9 @@ Accepteren
 Access
 Toegang
 
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
+De toegang vervalt zodra Passwords wordt vergrendeld of na 10 minuten zonder gebruik. De toegang geldt maximaal 12 uur.
+
 Account
 Account
 
@@ -1199,6 +1202,9 @@ Agentschermen
 Agent Screens Aren’t Set Up on This Computer
 Agentschermen zijn niet ingesteld op deze computer
 
+This release has no Agent Screens installer for {}.
+Deze versie bevat geen installatieprogramma voor agentschermen op {}.
+
 Agent Screens Aren’t Set Up on {}
 Agentschermen zijn niet ingesteld op {}
 
@@ -1558,6 +1564,12 @@ Mag {} zich met uw SSH-sleutels aanmelden op uw hosts?
 
 Allow {}’s programs to keep running
 Programma’s van {} laten doorlopen
+
+Allow “{}” to sign in with your SSH keys?
+Mag ‘{}’ zich met uw SSH-sleutels aanmelden?
+
+Allow “{}” to use your passwords?
+Mag ‘{}’ uw wachtwoorden gebruiken?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 Mag ‘{}’ {}{} gebruiken? Met Altijd geeft u bij elk verzoek toegang, totdat u dit intrekt via Bestand ▸ Toegestane apps….
@@ -2335,8 +2347,8 @@ Vraag iets over het weer…
 Ask about your calendars
 Vraag iets over uw agenda’s
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-Stel hier een vraag over uw agenda’s. De assistent krijgt de afspraken uit de zichtbare agenda’s van één maand terug tot vier maanden vooruit. Voorgestelde afspraken worden pas toegevoegd als u ze opslaat.
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+Stel hier vragen over je agenda’s. De assistent krijgt de afspraken uit de zichtbare agenda’s van een maand geleden tot vier maanden vooruit. De assistent kan nieuwe afspraken en wijzigingen voorstellen. Er wordt pas iets opgeslagen als je op de knop op de kaart van het voorstel drukt.
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 Vraag een agent om een standup, een burn-down of iets anders dat hij bij kan houden, en hij zet het hier vast (oa pin set). Wat u op een pin indrukt, wordt gezegd tegen de agent die hem maakte.
@@ -3628,6 +3640,21 @@ Wijzigen…
 
 Charging resumes below {}%.
 Opladen hervat onder {}%.
+
+Loading messages…
+Berichten laden…
+
+No messages here yet.
+Hier zijn nog geen berichten.
+
+Chat List
+Chatlijst
+
+Scroll to Newest
+Naar het nieuwste bericht
+
+Cancel Reply
+Antwoord annuleren
 
 Chat
 Chat
@@ -5140,6 +5167,9 @@ De velden van dit onderdeel konden niet worden gelezen
 Couldn’t read your password store: {}
 Je wachtwoordopslag kon niet worden gelezen: {}
 
+Couldn’t read {}’s settings
+De instellingen van {} konden niet worden gelezen
+
 Couldn’t read “{}”: {}.
 ‘{}’ kon niet worden gelezen: {}.
 
@@ -5242,6 +5272,12 @@ Gedeelde kopie schrijven mislukt: {}
 Couldn’t {}
 {} mislukt
 
+Couldn’t apply “{}” on {}
+‘{}’ kon niet worden toegepast op {}
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+Brush kon niet worden gedownload van GitHub. Er is niets geïnstalleerd.
+
 Couldn’t {} on {}
 {} op {} mislukt
 
@@ -5265,6 +5301,9 @@ Bewolkingsgraad
 
 Crate
 Crate
+
+Create
+Maken
 
 Create Link
 Koppeling maken
@@ -6054,6 +6093,12 @@ Disk Usage
 Disk:
 Schijf:
 
+Backup Key
+Sleutel
+
+DiskBackup needs this key to read the backups.
+DiskBackup heeft deze sleutel nodig om de back-ups te lezen.
+
 DiskBackup
 DiskBackup
 
@@ -6128,6 +6173,9 @@ Schijven
 
 Disks plugged in
 Aangesloten schijven
+
+Dismiss Item
+Item afhandelen
 
 Dismiss {n} Items
 one: 1 item afhandelen
@@ -6368,6 +6416,73 @@ Schijf
 Drive Setup
 Drive Setup
 
+{} partitions
+{}-partities
+
+No partitions
+Geen partities
+
+Free space
+Vrije ruimte
+
+Encrypted (LUKS)
+Versleuteld (LUKS)
+
+RAID member
+RAID-lid
+
+Optical drive
+Optisch station
+
+SD card
+SD-kaart
+
+USB drive
+USB-station
+
+Removable drive
+Verwisselbare schijf
+
+Hard disk
+Harde schijf
+
+Solid-state drive
+SSD
+
+Disk image
+Schijfkopie
+
+Disk image “{}”
+Schijfkopie ‘{}’
+
+healthy
+in orde
+
+Failing. Back up your files now.
+De schijf dreigt uit te vallen. Maak nu een back-up van je bestanden.
+
+{n} hours of use
+one: {n} uur in gebruik
+other: {n} uur in gebruik
+
+holds the running system
+bevat het actieve systeem
+
+mounted at {}
+aangekoppeld op {}
+
+locked
+vergrendeld
+
+not mounted
+niet aangekoppeld
+
+nearly full
+bijna vol
+
+{} free. Choose {} to use it.
+{} vrij. Kies ‘{}’ om deze ruimte te gebruiken.
+
 Drive {}:
 Schijf {}:
 
@@ -6490,6 +6605,12 @@ Elke opdracht werkt op elke geselecteerde job waarop hij kan werken. Kies er é�
 
 Each command acts on every screen selected that it can. Choose one alone to watch it.
 Elke opdracht werkt op elk geselecteerd scherm waarop ze van toepassing is. Kies er één om ernaar te kijken.
+
+Each core
+Elke kern
+
+Each core now
+Huidig gebruik per kern
 
 Each core ({})
 Elke kern ({})
@@ -6923,6 +7044,27 @@ Te verwijderen omgevingsvariabelen · {}
 Erase All Backups…
 Alles wissen…
 
+Validate Fully
+Volledig controleren
+
+Delete Backups
+Back-ups verwijderen
+
+Erase All Backups
+Alle back-ups wissen
+
+Erase All
+Alles wissen
+
+(up to {})
+(tot {})
+
+A fresh backup starts right after, copying everything again.
+Meteen daarna start een nieuwe back-up die alles opnieuw kopieert.
+
+The next backup (when you click {}) copies everything again.
+Als je op ‘{}’ klikt, wordt bij de volgende back-up alles opnieuw gekopieerd.
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 Alle back-ups in {} wissen? Alle versies van alle bestanden worden verwijderd, ook back-ups van andere computers op die plek. De ruimte komt vrij. {} Dit kan niet ongedaan worden gemaakt.
 
@@ -7216,6 +7358,18 @@ Video exporteren
 
 Export Video…
 Video exporteren…
+
+Olo can’t edit this video.\n\n{}
+Olo kan deze video niet bewerken.\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+De video kon niet worden bijgesneden.\n\n{}
+
+Exported “{}”.
+‘{}’ is geëxporteerd.
+
+Done Cropping
+Bijsnijden voltooien
 
 Export canceled.
 Export geannuleerd.
@@ -7558,6 +7712,18 @@ Zoek uw telefoon
 
 Find:
 Zoeken:
+
+Case-sensitive
+Hoofdlettergevoelig
+
+Whole words only
+Alleen hele woorden
+
+Wrap-around search
+Doorgaan aan het andere uiteinde
+
+Search backward
+Achteruit zoeken
 
 Finding the server…
 Server zoeken…
@@ -8877,6 +9043,15 @@ Genegeerd ({})
 Image
 Afbeelding
 
+{} image, {} × {}
+{}-afbeelding, {} × {}
+
+SVG drawing, {} × {}
+SVG-tekening, {} × {}
+
+Edited image, {} × {}
+Bewerkte afbeelding, {} × {}
+
 Immediately
 Onmiddellijk
 
@@ -9418,6 +9593,371 @@ Geïnstalleerd, maar de dienst draait niet.
 
 Installing
 Installeren
+
+The host needs newer system libraries ({}). Update its operating system.
+De host heeft nieuwere systeembibliotheken nodig ({}). Werk het besturingssysteem van de host bij.
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+Op de host ontbreken bibliotheken ({}). Installeer ze als root en klik op ‘{}’.
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+De host heeft geen softwarerenderer. Installeer de EGL-bibliotheek en stuurprogramma’s van Mesa als root en klik op ‘{}’.
+
+{n} screens are running ({}).
+one: Er is {n} scherm actief ({}).
+other: Er zijn {n} schermen actief ({}).
+
+Preparing Chrome
+Chrome voorbereiden
+
+Downloading an emoji font
+Een emojilettertype downloaden
+
+Downloading Chrome
+Chrome downloaden
+
+Unpacking Chrome
+Chrome uitpakken
+
+A screen is still running. Stop it below, then try again.
+Er is nog een scherm actief. Stop het hieronder en probeer het opnieuw.
+
+Screens are still running. Stop them below, then try again.
+Er zijn nog schermen actief. Stop ze hieronder en probeer het opnieuw.
+
+Couldn’t stop {}
+Kan {} niet stoppen
+
+it’s no longer running.
+het scherm is niet meer actief.
+
+the host didn’t give a reason.
+de host heeft geen reden opgegeven.
+
+Installing the typing helper
+Typhulp installeren
+
+Checking for Olo releases
+Zoeken naar versies van Olo
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+Werk de typhulp op het tabblad Rex bij voordat u Agentschermen installeert.
+
+Stop the running screens ({}) before updating.
+Stop de actieve schermen ({}) voordat u de update uitvoert.
+
+You set up this forward.
+U hebt deze doorsturing ingesteld.
+
+The olo forward command set this up.
+De opdracht olo forward heeft deze doorsturing ingesteld.
+
+Opening a link set up this forward.
+Deze doorsturing is ingesteld bij het openen van een link.
+
+Rex restores it after a restart. Stop removes it.
+Rex herstelt de doorsturing na een herstart. Met ‘Stoppen’ verwijdert u deze.
+
+It ends when its session closes.
+De doorsturing eindigt als de sessie sluit.
+
+It ends when you stop it or close Rex.
+De doorsturing eindigt als u deze stopt of Rex sluit.
+
+This port is on this computer. Click Open to view it in your browser.
+Deze poort staat op deze computer. Klik op ‘Openen’ om de poort in uw browser te bekijken.
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+Deze poort staat op {}. Klik op ‘Openen’ om de poort hierheen door te sturen en in uw browser te bekijken.
+
+This forward ends when you stop it or its session closes.
+De doorsturing eindigt als u deze stopt of de sessie sluit.
+
+Forward expired
+Doorsturing verlopen
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+Het lokale verkeer is gestopt. Controleer de host. Rex kon niet bevestigen dat de luisterpoort is gesloten.
+
+Sync conflict on {}
+Synchronisatieconflict op {}
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex heeft een kopie van het conflicterende bestand opgeslagen als ‘{}’.
+
+Rex saved {n} conflict copies in “{}”.
+one: Rex heeft {n} conflictkopie opgeslagen in ‘{}’.
+other: Rex heeft {n} conflictkopieën opgeslagen in ‘{}’.
+
+This forward closes after {n} minutes, even with active connections.
+one: Deze doorsturing stopt na {n} minuut, ook bij actieve verbindingen.
+other: Deze doorsturing stopt na {n} minuten, ook bij actieve verbindingen.
+
+This forward closes after {n} minutes without connections.
+one: Deze doorsturing stopt na {n} minuut zonder verbindingen.
+other: Deze doorsturing stopt na {n} minuten zonder verbindingen.
+
+This forward closes after {n} seconds, even with active connections.
+one: Deze doorsturing stopt na {n} seconde, ook bij actieve verbindingen.
+other: Deze doorsturing stopt na {n} seconden, ook bij actieve verbindingen.
+
+This forward closes after {n} seconds without connections.
+one: Deze doorsturing stopt na {n} seconde zonder verbindingen.
+other: Deze doorsturing stopt na {n} seconden zonder verbindingen.
+
+Claim Banked Reset…
+Bewaarde reset gebruiken…
+
+Claim Reset
+Reset gebruiken
+
+Sign In Again with Link…
+Opnieuw aanmelden met een link…
+
+A .repo file’s address
+Adres van een .repo-bestand
+
+A Copr project
+Een Copr-project
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+RPM Fusion voor codecs en stuurprogramma’s die Fedora niet kan leveren
+
+Mute notifications
+Meldingen dempen
+
+Pin in chat list
+Vastmaken in de chatlijst
+
+Replace all occurrences
+Alle treffers vervangen
+
+Rule for Control
+Regel voor bedieningselement
+
+Inspect an otalk app or layer without installing it.
+Bekijk een otalk-app of -laag zonder deze te installeren.
+
+No package
+Geen pakket
+
+Open Package…
+Pakket openen…
+
+Open a package to inspect its source and requested access.
+Open een pakket om de broncode en gevraagde toegangsrechten te bekijken.
+
+Save the original package, including its source and assets.
+Bewaar het oorspronkelijke pakket met de broncode en alle bijbehorende bestanden.
+
+otalk access
+Toegang voor otalk
+
+Claim one of {}’s banked resets now?
+Nu een bewaarde reset van {} gebruiken?
+
+Claim one of {}’s banked resets now (expires {})?
+Nu een bewaarde reset van {} gebruiken (geldig tot {})?
+
+This refills the quota immediately and uses one banked reset.
+Het quotum wordt direct aangevuld. Dit kost één bewaarde reset.
+
+Replace All
+Alles vervangen
+
+Change App
+App wijzigen
+
+Change Game
+Spel wijzigen
+
+Edit Source…
+Broncode bewerken…
+
+Show Rules…
+Regels tonen…
+
+Manage Layers…
+Lagen beheren…
+
+Ask for a Change…
+Wijziging aanvragen…
+
+Review Access…
+Toegang controleren…
+
+otalk Packages
+otalk-pakketten
+
+Open Package
+Pakket openen
+
+Save Package Copy
+Pakketkopie bewaren
+
+Check Feature
+Functie controleren
+
+Try Copy
+Kopie proberen
+
+Check the package
+Het pakket controleren
+
+Reading package…
+Pakket lezen…
+
+No changes applied.
+Geen wijzigingen toegepast.
+
+Saving copy…
+Kopie bewaren…
+
+Copy saved.
+Kopie bewaard.
+
+Checking the package…
+Pakket controleren…
+
+Stopped waiting.
+Wachten gestopt.
+
+Allow for 15 Minutes
+15 minuten toestaan
+
+Allow for an Hour
+Een uur toestaan
+
+Allow for 24 Hours
+24 uur toestaan
+
+Deny Access
+Toegang weigeren
+
+Revoke Access
+Toegang intrekken
+
+Apply Mapping
+Koppeling toepassen
+
+Couldn’t open the agent picker
+De agentkiezer kon niet worden geopend
+
+Open Private Preview
+Privévoorbeeld openen
+
+Remove Backup Service
+Back-upservice verwijderen
+
+Run Command on This Computer
+Opdracht uitvoeren op deze computer
+
+A session on {} wants to run this command.
+Een sessie op {} wil deze opdracht uitvoeren.
+
+Run Command
+Opdracht uitvoeren
+
+Or look at the camera.
+Of kijk naar de camera.
+
+You can also use Touch ID or look at the camera.
+U kunt ook Touch ID gebruiken of naar de camera kijken.
+
+You can also use Touch ID to approve the command.
+U kunt de opdracht ook met Touch ID goedkeuren.
+
+Enter
+Inschakelen
+
+A text value is required.
+Voer een tekstwaarde in.
+
+Enter Key Mode
+Toetsmodus inschakelen
+
+Check the list to see which changes took effect.
+Bekijk in de lijst welke wijzigingen zijn doorgevoerd.
+
+“{}” has an older typing helper. Click to open “{}”.
+‘{}’ heeft een oudere versie van de typhulp. Klik om ‘{}’ te openen.
+
+Olo’s skill for agents is up to date on “{}”.
+De Olo-vaardigheid voor agents is bijgewerkt op ‘{}’.
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+Er is een update voor de Olo-vaardigheid voor agents op ‘{}’. Klik om de accountinstellingen te openen.
+
+Olo’s typing helper is up to date on “{}”.
+De typhulp van Olo is bijgewerkt op ‘{}’.
+
+The typing helper on “{}” has an update. Click to open “{}”.
+Er is een update voor de typhulp op ‘{}’. Klik om ‘{}’ te openen.
+
+{n} members
+one: {n} lid
+other: {n} leden
+
+{n} subscribers
+one: {n} abonnee
+other: {n} abonnees
+
+Add This Computer’s {} Sign-In
+Aanmelding voor {} op deze computer toevoegen
+
+Use This Computer’s {} Sign-In
+Aanmelding voor {} op deze computer gebruiken
+
+Add {} Sign-In from {}
+Aanmelding voor {} van {} toevoegen
+
+Use {} Sign-In from {}
+Aanmelding voor {} van {} gebruiken
+
+channel
+kanaal
+
+group
+groep
+
+bot
+bot
+
+Listed publisher
+Vermelde uitgever
+
+Host versions
+Hostversies
+
+App versions
+Appversies
+
+{} through {}
+{} tot en met {}
+
+Requires {} version {} or later
+Vereist {} versie {} of hoger
+
+Requires layer {}
+Vereist laag {}
+
+Access declared in source
+In de broncode vermelde toegangsrechten
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo kon de opgegeven toegangsrechten niet lezen. Controleer de broncode voordat u deze app probeert.
+
+Access listed by the publisher
+Door de uitgever vermelde toegangsrechten
+
+Review {} at line {}
+Controleer {} op regel {}
+
+Results
+Resultaten
+
+Package contents
+Pakketinhoud
 
 Installing Olo
 Olo installeren
@@ -10120,6 +10660,33 @@ Pins tonen
 Show in Activity
 In Activiteit tonen
 
+{} · transcript
+{} · Transcript
+
+Filter Activity
+Activiteit filteren
+
+Group Activity
+Activiteit groeperen
+
+Dismiss Error
+Foutmelding sluiten
+
+Minimize Floating Terminal
+Zwevende terminal minimaliseren
+
+Close Floating Terminal
+Zwevende terminal sluiten
+
+No command waiting for approval.
+Er wacht geen opdracht op goedkeuring.
+
+Couldn’t open {}
+Kan {} niet openen
+
+Close:
+Sluiten:
+
 Show in {}
 In {} tonen
 
@@ -10806,6 +11373,15 @@ Door laten gaan ingeschakeld.
 
 Keep It Going in “{}”
 Door laten gaan in ‘{}’
+
+the coding agent
+de programmeeragent
+
+Terminal sends this message to {} in “{}” after a pause.
+Na een pauze stuurt Terminal dit bericht naar {} in ‘{}’.
+
+Leave this blank to use “{}” from {}.
+Laat dit veld leeg om ‘{}’ uit {} te gebruiken.
 
 Keep It Going says
 Bericht bij Door laten gaan
@@ -11934,6 +12510,9 @@ Beide hosts bekijken
 Looking at its disk…
 Schijf controleren…
 
+This host uses the Agent Screens tools from Olo Desktop.
+Deze host gebruikt de hulpmiddelen van Olo Desktop voor agentschermen.
+
 Looking at the Host’s Screens
 Schermen van de host bekijken
 
@@ -12095,6 +12674,9 @@ Magic Keyboard with Touch ID and Numeric Keypad
 
 Magic Trackpad
 Magic Trackpad
+
+The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}
+De berichten zijn verplaatst, maar Mail kon niet alle Gmail-labels herstellen.\n\n{}
 
 Mail
 Mail
@@ -12987,6 +13569,498 @@ Op {} is nog geen Rex-server actief. Start er een:
 Network
 Netwerk
 
+{} answered the address check
+{} heeft de adrescontrole beantwoord
+
+Address conflict
+Adresconflict
+
+Affected address: {}
+Betrokken adres: {}
+
+Another device is using the address assigned to {}. Reconnecting may get a different address.
+Een ander apparaat gebruikt het adres van {}. Opnieuw verbinden kan een ander adres opleveren.
+
+Another device is using the address configured for {}. Check the static address with your network administrator.
+Een ander apparaat gebruikt het adres dat voor {} is ingesteld. Controleer het vaste adres met de netwerkbeheerder.
+
+Apply each network change separately.
+Pas elke netwerkwijziging afzonderlijk toe.
+
+Change the ARP settings only for {} and {}? Doctor leaves both adapters enabled and saves these settings for future connections.
+Alleen de ARP-instellingen voor {} en {} wijzigen? Doctor laat beide adapters ingeschakeld en bewaart de instellingen voor volgende verbindingen.
+
+Confirmed
+Bevestigd
+
+Current MAC address: {}
+Huidig MAC-adres: {}
+
+DNS problem
+DNS-probleem
+
+Diagnosis: {}
+Diagnose: {}
+
+Doctor can reconnect this adapter to request a DHCP lease. This can interrupt transfers and remote sessions.
+Doctor kan deze adapter opnieuw verbinden om een DHCP-lease aan te vragen. Dit kan overdrachten en externe sessies onderbreken.
+
+Doctor can start NetworkManager for this session.
+Doctor kan NetworkManager voor deze sessie starten.
+
+Doctor couldn’t check this network problem. Click Check Again to retry.
+Doctor kon dit netwerkprobleem niet controleren. Klik op ‘Opnieuw controleren’.
+
+Doctor couldn’t contact NetworkManager. Check which service manages this computer’s connections.
+Doctor kon NetworkManager niet bereiken. Controleer welke dienst de verbindingen van deze computer beheert.
+
+Doctor couldn’t verify the connection after requesting a new lease.
+Doctor kon de verbinding na de aanvraag van een nieuwe lease niet controleren.
+
+Doctor made the change but couldn’t update the Undo history.
+Doctor heeft de wijziging toegepast, maar kon de geschiedenis voor ‘Ongedaan maken’ niet bijwerken.
+
+Doctor removed its ARP rule and kept later changes.
+Doctor heeft de eigen ARP-regel verwijderd en latere wijzigingen behouden.
+
+Doctor started NetworkManager but couldn’t verify its status.
+Doctor heeft NetworkManager gestart, maar kon de status niet controleren.
+
+Doctor stopped NetworkManager.
+Doctor heeft NetworkManager gestopt.
+
+Doctor will set arp_ignore to 1 and arp_announce to 2 on these two adapters. It keeps stricter settings and leaves address conflict detection on.
+Doctor stelt op beide adapters arp_ignore in op 1 en arp_announce op 2. Strengere instellingen blijven behouden en de detectie van adresconflicten blijft aan.
+
+Ethernet is interfering with Wi-Fi
+Ethernet verstoort Wifi
+
+Fix…
+Verhelpen…
+
+IP addresses: {}
+IP-adressen: {}
+
+Likely
+Waarschijnlijk
+
+Limited connectivity
+Beperkte verbinding
+
+Name lookups failed on {}. Check the DNS settings for this connection.
+Het omzetten van namen naar adressen is mislukt op {}. Controleer de DNS-instellingen van deze verbinding.
+
+NetworkManager event: {}
+NetworkManager-gebeurtenis: {}
+
+NetworkManager is running.
+NetworkManager draait.
+
+NetworkManager is unavailable
+NetworkManager niet beschikbaar
+
+NetworkManager reported an address conflict on {}. Doctor couldn’t identify the other device.
+NetworkManager meldde een adresconflict op {}. Doctor kon het andere apparaat niet identificeren.
+
+NetworkManager reports limited internet access on {}.
+NetworkManager meldt beperkte internettoegang via {}.
+
+No IP address
+Geen IP-adres
+
+No default route
+Geen standaardroute
+
+Olo couldn’t restore every network setting. Check the adapters before trying again.
+Olo kon niet alle netwerkinstellingen herstellen. Controleer de adapters voordat u het opnieuw probeert.
+
+Olo couldn’t verify the network repair files. Check them before trying again.
+Olo kon de bestanden voor netwerkherstel niet verifiëren. Controleer ze voordat u het opnieuw probeert.
+
+Permanent MAC address: {}
+Permanent MAC-adres: {}
+
+Reconnect {} to request a new DHCP lease? This can interrupt transfers and disconnect remote sessions.
+{} opnieuw verbinden om een nieuwe DHCP-lease aan te vragen? Dit kan overdrachten onderbreken en externe sessies verbreken.
+
+Reconnect…
+Opnieuw verbinden…
+
+Renewing the connection
+Verbinding vernieuwen
+
+Repeated connection loss
+Verbinding valt herhaaldelijk weg
+
+Restore the previous ARP settings? Doctor will leave later changes alone.
+Vorige ARP-instellingen herstellen? Doctor laat latere wijzigingen ongemoeid.
+
+Restoring the adapters’ previous ARP settings
+Vorige ARP-instellingen van de adapters herstellen
+
+Route priority: {}
+Routeprioriteit: {}
+
+Router: {}
+Router: {}
+
+Start NetworkManager? It may activate network connections automatically.
+NetworkManager starten? De dienst kan automatisch netwerkverbindingen activeren.
+
+Start NetworkManager…
+NetworkManager starten…
+
+Starting NetworkManager
+NetworkManager starten
+
+Stop NetworkManager? This can interrupt transfers and disconnect remote sessions.
+NetworkManager stoppen? Dit kan overdrachten onderbreken en externe sessies verbreken.
+
+Stopping NetworkManager
+NetworkManager stoppen
+
+The ARP settings are in effect. Doctor couldn’t verify the connection.
+De ARP-instellingen zijn actief. Doctor kon de verbinding niet controleren.
+
+The ARP settings are in effect. The connection has recovered.
+De ARP-instellingen zijn actief. De verbinding is hersteld.
+
+The ARP settings are in effect. The connection hasn’t recovered yet.
+De ARP-instellingen zijn actief. De verbinding is nog niet hersteld.
+
+The adapters or their settings changed. Check the network again.
+De adapters of hun instellingen zijn gewijzigd. Controleer het netwerk opnieuw.
+
+The connection has recovered.
+De verbinding is hersteld.
+
+The connection isn’t ready yet. Click Check Again to see if it has recovered.
+De verbinding is nog niet gereed. Klik op ‘Opnieuw controleren’ om te zien of de verbinding is hersteld.
+
+The network administrator has already set these options. Review them before making changes.
+De netwerkbeheerder heeft deze opties al ingesteld. Controleer ze voordat u iets wijzigt.
+
+The network changed. Click Check Again before trying this repair.
+Het netwerk is gewijzigd. Klik op ‘Opnieuw controleren’ voordat u dit herstel probeert.
+
+The network repair was canceled.
+Het netwerkherstel is geannuleerd.
+
+This computer uses NetworkManager, but the service isn’t running.
+Deze computer gebruikt NetworkManager, maar de dienst draait niet.
+
+This network problem is no longer listed.
+Dit netwerkprobleem staat niet meer in de lijst.
+
+Two adapters are answering for one address
+Twee adapters antwoorden voor hetzelfde adres
+
+Uncertain
+Onzeker
+
+Undo restores only ARP settings that still match Doctor’s changes.
+‘Ongedaan maken’ herstelt alleen de ARP-instellingen die sinds de wijziging door Doctor ongewijzigd zijn gebleven.
+
+Undo restores {}.
+‘Ongedaan maken’ herstelt {}.
+
+Undo removes {}.
+‘Ongedaan maken’ verwijdert {}.
+
+Undo installs {}.
+‘Ongedaan maken’ installeert {}.
+
+Undo creates the folder {}.
+‘Ongedaan maken’ maakt de map {} aan.
+
+Undo removes {} if the folder is empty.
+‘Ongedaan maken’ verwijdert de map {} als die leeg is.
+
+Undo sets {} to {}.
+‘Ongedaan maken’ stelt {} in op {}.
+
+Undo starts {}.
+‘Ongedaan maken’ start {}.
+
+Undo stops {}.
+‘Ongedaan maken’ stopt {}.
+
+Undo enables {}.
+‘Ongedaan maken’ schakelt {} in.
+
+Undo disables {}.
+‘Ongedaan maken’ schakelt {} uit.
+
+Undo restarts {}.
+‘Ongedaan maken’ start {} opnieuw.
+
+Undo reloads the systemd settings for {}.
+‘Ongedaan maken’ laadt de systemd-instellingen voor {} opnieuw.
+
+Undo makes {} the default boot target.
+‘Ongedaan maken’ stelt {} in als standaarddoel bij het opstarten.
+
+Undo reloads the NetworkManager settings.
+‘Ongedaan maken’ laadt de instellingen van NetworkManager opnieuw.
+
+Undo reloads the session bus settings.
+‘Ongedaan maken’ laadt de instellingen van de sessiebus opnieuw.
+
+Undo restores {} for this session.
+‘Ongedaan maken’ herstelt {} voor deze sessie.
+
+Undo disables copy-on-write for {}.
+‘Ongedaan maken’ schakelt kopiëren bij schrijven uit voor {}.
+
+Undo restores copy-on-write for {}.
+‘Ongedaan maken’ herstelt kopiëren bij schrijven voor {}.
+
+Undo adds {} to the kernel command line.
+‘Ongedaan maken’ voegt {} toe aan de opdrachtregel van de kernel.
+
+Undo removes {} from the kernel command line.
+‘Ongedaan maken’ verwijdert {} van de opdrachtregel van de kernel.
+
+Undo sets the login shell for {} to {}.
+‘Ongedaan maken’ stelt de aanmeldshell van {} in op {}.
+
+Undo rebuilds the startup images.
+‘Ongedaan maken’ maakt de opstartimages opnieuw aan.
+
+Undo moves running programs off CPUs {}.
+‘Ongedaan maken’ verplaatst actieve programma’s van CPU’s {} naar andere CPU’s.
+
+Undo lets programs use CPUs {} again.
+‘Ongedaan maken’ laat programma’s weer gebruikmaken van CPU’s {}.
+
+Undo sets the system crypto policy to {}.
+‘Ongedaan maken’ stelt het cryptobeleid van het systeem in op {}.
+
+Undo restores the OpenSSH server settings.
+‘Ongedaan maken’ herstelt de instellingen van de OpenSSH-server.
+
+Undo restores the OpenSSH client settings.
+‘Ongedaan maken’ herstelt de instellingen van de OpenSSH-client.
+
+Undo lets the window server for account {} set priorities at the next sign-in.
+Met ‘Ongedaan maken’ mag de vensterserver voor account {} vanaf de volgende aanmelding prioriteiten instellen.
+
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+Met ‘Ongedaan maken’ mag de vensterserver voor account {} vanaf de volgende aanmelding geen prioriteiten meer instellen.
+
+Doctor couldn’t save the previous contents of {}.
+Doctor kon de vorige inhoud van {} niet opslaan.
+
+Doctor couldn’t save all the previous contents of {}.
+Doctor kon de vorige inhoud van {} niet volledig opslaan.
+
+Doctor couldn’t read the previous value of {}.
+Doctor kon de vorige waarde van {} niet lezen.
+
+Doctor couldn’t tell whether {} used copy-on-write.
+Doctor kon niet vaststellen of kopiëren bij schrijven voor {} was ingeschakeld.
+
+The previous boot target is unknown.
+Het vorige opstartdoel is onbekend.
+
+A session variable stays set until you sign out.
+Een sessievariabele blijft ingesteld totdat u zich afmeldt.
+
+The previous login shell for {} is unknown.
+De vorige aanmeldshell van {} is onbekend.
+
+Undo can’t roll back package updates.
+‘Ongedaan maken’ kan pakketupdates niet terugdraaien.
+
+PackageKit and the dnf service stay installed.
+PackageKit en de dienst dnf blijven geïnstalleerd.
+
+PackageKit stays installed.
+PackageKit blijft geïnstalleerd.
+
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+‘Ongedaan maken’ behoudt de pakketbron {}. U kunt het bijbehorende releasepakket verwijderen via ‘Systeemupdates’.
+
+The Thunderbolt device stays authorized. Use {} to revoke access.
+Het Thunderbolt-apparaat blijft toegestaan. Gebruik {} om de toegang in te trekken.
+
+The SELinux labels stay in place.
+De SELinux-labels blijven behouden.
+
+The new system accounts remain on the computer.
+De nieuwe systeemaccounts blijven op de computer staan.
+
+Undo can’t restore the saved build {}.
+‘Ongedaan maken’ kan de opgeslagen versie {} niet herstellen.
+
+Swap returns at startup if it’s listed in {}.
+Het wisselgeheugen wordt bij het opstarten weer ingeschakeld als het in {} staat.
+
+Doctor couldn’t read the previous system crypto policy.
+Doctor kon het vorige cryptobeleid van het systeem niet lezen.
+
+Undo stops NetworkManager only if this is still the service Doctor started.
+‘Ongedaan maken’ stopt NetworkManager alleen als de door Doctor gestarte instantie nog draait.
+
+Updating the two adapters’ ARP settings
+ARP-instellingen van beide adapters bijwerken
+
+Wi-Fi is interfering with Ethernet
+Wifi verstoort Ethernet
+
+{} answered an address check for {}. This can prevent {} from reaching its router.
+{} heeft een adrescontrole voor {} beantwoord. Hierdoor kan {} de router mogelijk niet bereiken.
+
+{} didn’t receive an address from the DHCP server.
+{} heeft geen adres van de DHCP-server ontvangen.
+
+{} has lost its default route several times.
+{} heeft de standaardroute meerdere keren verloren.
+
+{} has no default route. Check the router address and routes for this connection.
+{} heeft geen standaardroute. Controleer het routeradres en de routes voor deze verbinding.
+
+{} has no usable IP address. Check its connection settings.
+{} heeft geen bruikbaar IP-adres. Controleer de verbindingsinstellingen.
+
+{} interface: {}
+{}-interface: {}
+
+{} lost its default route several times. The route is back now.
+{} heeft de standaardroute meerdere keren verloren. De route is nu weer beschikbaar.
+
+{} received a DHCP lease but has no default route to the router.
+{} heeft een DHCP-lease ontvangen, maar geen standaardroute naar de router.
+
+Olo prefers services in the order shown. The checkmark shows which service is in use.
+Olo geeft de diensten voorrang in de getoonde volgorde. Het vinkje geeft aan welke dienst in gebruik is.
+
+Open Doctor…
+Doctor openen…
+
+Olo Doctor couldn’t open.
+Olo Doctor kon niet worden geopend.
+
+Available as a fallback
+Als reserve beschikbaar
+
+{} answered requests for the IP address of {}.
+{} heeft verzoeken voor het IP-adres van {} beantwoord.
+
+Another device is using the IP address of {}.
+Een ander apparaat gebruikt het IP-adres van {}.
+
+NetworkManager reported an address conflict on {}.
+NetworkManager meldde een adresconflict op {}.
+
+{} didn’t get an IP address.
+{} heeft geen IP-adres gekregen.
+
+{} got an address from DHCP but has no default route.
+{} heeft via DHCP een adres gekregen, maar geen standaardroute.
+
+{} has no default route.
+{} heeft geen standaardroute.
+
+Check the DNS settings for {}.
+Controleer de DNS-instellingen van {}.
+
+{} has repeatedly lost its default route.
+{} is herhaaldelijk de standaardroute kwijtgeraakt.
+
+{} has limited internet access.
+{} heeft beperkte internettoegang.
+
+Current MAC address:
+Huidig MAC-adres:
+
+Permanent MAC address:
+Permanent MAC-adres:
+
+Address assignment:
+Adrestoewijzing:
+
+Lease expires:
+Lease verloopt:
+
+Internet access:
+Internettoegang:
+
+Default route:
+Standaardroute:
+
+Route priority:
+Routeprioriteit:
+
+IPv4
+IPv4
+
+IPv6
+IPv6
+
+Another adapter on this computer answered for this IP address.
+Een andere adapter op deze computer heeft voor dit IP-adres geantwoord.
+
+Another device is using this IP address.
+Een ander apparaat gebruikt dit IP-adres.
+
+The adapter received an IP address but no default route.
+De adapter heeft een IP-adres ontvangen, maar geen standaardroute.
+
+Doctor can reconnect this adapter to request a new address.
+Doctor kan deze adapter opnieuw verbinden om een nieuw adres aan te vragen.
+
+Doctor can help you start NetworkManager.
+Doctor kan u helpen NetworkManager te starten.
+
+Invalid network finding.
+Ongeldige netwerkdiagnose.
+
+The connection or its diagnosis changed. Check Network again.
+De verbinding of de diagnose is gewijzigd. Controleer ‘Netwerk’ opnieuw.
+
+The network changed. Check it again before continuing.
+Het netwerk is gewijzigd. Controleer het opnieuw voordat u doorgaat.
+
+NetworkManager did not confirm the change.
+NetworkManager heeft de wijziging niet bevestigd.
+
+NetworkManager did not renew this connection.
+NetworkManager heeft deze verbinding niet vernieuwd.
+
+NetworkManager did not confirm the connection in time. Check Network again.
+NetworkManager heeft de verbinding niet op tijd bevestigd. Controleer ‘Netwerk’ opnieuw.
+
+Doctor stopped waiting. NetworkManager may still finish connecting.
+Doctor wacht niet langer. NetworkManager kan de verbinding alsnog tot stand brengen.
+
+NetworkManager started but did not respond. Doctor stopped it again.
+NetworkManager is gestart, maar reageerde niet. Doctor heeft de dienst weer gestopt.
+
+NetworkManager did not respond. Check the service before continuing.
+NetworkManager reageerde niet. Controleer de dienst voordat u doorgaat.
+
+Started NetworkManager
+NetworkManager gestart
+
+Updated the adapters’ ARP settings
+ARP-instellingen van de adapters bijgewerkt
+
+The Ethernet adapter or its connection changed.
+De Ethernet-adapter of de verbinding ervan is gewijzigd.
+
+Adapters at the time of repair: {} and {}
+Adapters ten tijde van het herstel: {} en {}
+
+Updated ARP settings for {} and {}
+ARP-instellingen voor {} en {} bijgewerkt
+
+The DHCP lease lists a router. The route may be disappearing while the connection stays active.
+De DHCP-lease vermeldt een router. De route kan wegvallen terwijl de verbinding actief blijft.
+
+Olo is using {}. {} has no default route.
+Olo gebruikt {}. {} heeft geen standaardroute.
+
 Network name
 Netwerknaam
 
@@ -13224,6 +14298,9 @@ Olo kan Worktrunk instellen op de map uit {} ({}). De overige instellingen blijv
 
 Use Terminal's Place
 Terminal-map gebruiken
+
+New Worktree
+Nieuwe werkboom
 
 New Worktree…
 Nieuwe werkboom…
@@ -15567,6 +16644,12 @@ Andere programma’s
 Other Updates
 Overige updates
 
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+Andere opdrachten in dezelfde sessie kunnen uw wachtwoorden lezen en zich met uw SSH-sleutels aanmelden.
+
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
+Andere opdrachten in deze terminal kunnen uw wachtwoorden lezen en zich met uw SSH-sleutels aanmelden.
+
 Other releases:
 Andere versies:
 
@@ -16169,6 +17252,18 @@ Telefoon instellen…
 Phone number:
 Telefoonnummer:
 
+Reply to this group on your phone.
+Antwoord in deze groep via uw telefoon.
+
+Unknown sender
+Onbekende afzender
+
+Group: {}
+Groep: {}
+
+Group conversation
+Groepsgesprek
+
 Pi
 Pi
 
@@ -16216,6 +17311,9 @@ Knijpen om te zoomen
 
 Pink
 Roze
+
+Pinned
+Vastgemaakt
 
 Pins
 Pins
@@ -16757,6 +17855,9 @@ Resterend quotum
 Quota unavailable
 Quotum niet beschikbaar
 
+Quotas
+Quota
+
 Quotas:
 Quota:
 
@@ -16826,6 +17927,24 @@ Bereik:
 
 React
 Reageren
+
+Love reaction
+Geweldig
+
+Like reaction
+Leuk
+
+Dislike reaction
+Niet leuk
+
+Laugh reaction
+Lachen
+
+Emphasize reaction
+Benadrukken
+
+Question reaction
+Vraag stellen
 
 Read
 Gelezen
@@ -17456,6 +18575,9 @@ Tabblad hernoemen
 Rename Tab…
 Tabblad hernoemen…
 
+Rename Worktree
+Werkboom hernoemen
+
 Rename Worktree…
 Werkboom hernoemen…
 
@@ -17507,6 +18629,12 @@ Vervangen door een nieuwere
 Replace…
 Vervangen…
 
+{} wrote:
+{} schreef:
+
+On {}, {} wrote:
+Op {0} schreef {1}:
+
 Reply
 Antwoorden
 
@@ -17542,6 +18670,12 @@ Verzoeken per minuut
 
 Rescan
 Opnieuw scannen
+
+Rescan Wi-Fi networks
+Opnieuw zoeken
+
+Scanning for Wi-Fi networks…
+Zoeken…
 
 Reset
 Terugzetten
@@ -18011,6 +19145,9 @@ Linksom draaien
 Rotate Right
 Rechtsom draaien
 
+Rotating…
+Bezig met draaien…
+
 Rotate the tiles
 Tegels draaien
 
@@ -18444,6 +19581,9 @@ Het scherm is leeg.
 Screen name is too long (at most {} bytes).
 De schermnaam is te lang (maximaal {} bytes).
 
+Screen status is unavailable. Select the screen again to retry.
+Schermstatus niet beschikbaar. Selecteer het scherm opnieuw om het nog eens te proberen.
+
 Screens
 Schermen
 
@@ -18539,6 +19679,9 @@ Geen overeenkomende rijen.
 
 Only the first {} of {} are shown and searched.
 Van {1} worden alleen de eerste {0} getoond en doorzocht.
+
+Global search
+Globaal zoeken
 
 Searching…
 Bezig met zoeken…
@@ -18644,6 +19787,9 @@ Selecteer hierboven een onderdeel om bestand, pin, vraag, job of tekst hier te b
 
 Select an item to read it whole.
 Selecteer een item om het helemaal te lezen.
+
+Select an update to read about it: its versions, what changed, what it needs.
+Selecteer een update om de versies, wijzigingen en vereiste pakketten te bekijken.
 
 Select an update to read about it: its versions, why it came out, what changed.
 Selecteer een update voor de versies, de reden voor de uitgave en de wijzigingen.
@@ -19120,6 +20266,85 @@ Tonen
 Show Agent
 Agent tonen
 
+Show Transcript
+Transcript tonen
+
+Show Terminal
+Terminal tonen
+
+Show Screen
+Scherm tonen
+
+Open in Agent Screens
+Openen in Agentschermen
+
+Show Controlling Agent
+Besturende agent tonen
+
+All states
+Elke status
+
+All types
+Alle typen
+
+Standalone
+Zelfstandig
+
+Cancel Invitation
+Uitnodiging intrekken
+
+Filter agents & screens…
+Agenten en schermen filteren…
+
+Group by Session
+Per sessie
+
+Group by Priority
+Op prioriteit
+
+Show in Sidebar
+In zijbalk tonen
+
+{} of {} shown
+{} van {} getoond
+
+No agents or screens match “{}”.
+Geen agenten of schermen gevonden voor ‘{}’.
+
+No matching agents or screens.
+Geen overeenkomende agenten of schermen.
+
+No screens running
+Geen actieve schermen
+
+Screens appear here when an agent opens one.
+Schermen die een agent opent, verschijnen hier.
+
+Loading transcript…
+Transcript laden…
+
+Transcript unavailable
+Transcript niet beschikbaar
+
+Waiting for the agent’s first turn…
+Wachten op de eerste beurt van de agent…
+
+Showing the latest 1 MB of a long transcript.
+Alleen de laatste MB van het lange transcript is zichtbaar.
+
+Thinking
+Denkt na
+
+Jump to Live
+Naar live
+
+Jump to End
+Naar einde
+
+Paused · {n} new
+one: Gepauzeerd · {n} nieuw
+other: Gepauzeerd · {n} nieuw
+
 Show Agent Tree
 Agentboom tonen
 
@@ -19179,6 +20404,18 @@ Map tonen
 
 Show Hidden Files
 Verborgen bestanden tonen
+
+Show Navigator
+Navigatiebalk tonen
+
+Show Host in Olo Rex Client
+Host tonen in Olo Rex Client
+
+Open Rex
+Rex openen
+
+A path: /…, ~/…, rex://host/… or a name here
+Een pad: /…, ~/…, rex://host/… of een naam in deze map
 
 Show Idle Panes in Activity
 Inactieve panelen in Activiteit tonen
@@ -20124,6 +21361,51 @@ Scherm stoppen…
 Stop Sharing
 Delen stoppen
 
+Stop Subagents…
+Subagenten stoppen…
+
+Stop {}…
+{} stoppen…
+
+Stop {}?
+{} stoppen?
+
+{n} subagents
+one: {n} subagent
+other: {n} subagenten
+
+{n} more commands are waiting.
+one: Er wacht nog {n} opdracht.
+other: Er wachten nog {n} opdrachten.
+
+{n} commands
+one: {n} opdracht
+other: {n} opdrachten
+
+{}, and {}
+{} en {}
+
+This interrupts {}. Its tab will close.
+Rex onderbreekt {} en sluit het bijbehorende tabblad.
+
+This interrupts {}.
+Rex onderbreekt {}.
+
+Their tabs will close.
+De bijbehorende tabbladen worden gesloten.
+
+Stop Command
+Opdracht stoppen
+
+Stop Commands
+Opdrachten stoppen
+
+Stop Subagents
+Subagenten stoppen
+
+Stop Subagents and Commands
+Subagenten en opdrachten stoppen
+
 Stop Subagent
 Subagent stoppen
 
@@ -20838,6 +22120,9 @@ De Rex-server van die host kan niet vanaf hier worden beheerd: deze wordt niet a
 That is the official Olo repository.
 Dat is de officiële Olo-repository.
 
+Use the full phone number, including the country code.
+Voer het volledige telefoonnummer in, inclusief landcode.
+
 That isn't a telephone number or an address.
 Dit is geen telefoonnummer of adres.
 
@@ -21135,6 +22420,9 @@ De verbinding met de host eindigde eerst.
 
 The connection to this host ended.
 De verbinding met deze host is beëindigd.
+
+The connection to the Rex server closed.
+De verbinding met de Rex-server is verbroken.
 
 The copy is no longer available. Copy the picture again.
 De kopie is niet meer beschikbaar. Kopieer de afbeelding opnieuw.
@@ -21646,6 +22934,78 @@ De krachtigste (de processor)
 
 The most powerful ({})
 De krachtigste ({})
+
+Olo’s helper has no build for a host
+Voor een van de hosts is geen versie van de Olo-helper beschikbaar
+
+Olo’s helper couldn’t be put on a host
+De Olo-helper kon niet op een van de hosts worden geïnstalleerd
+
+The new host couldn’t be looked at
+De nieuwe host kon niet worden gecontroleerd
+
+The old host couldn’t be looked at
+De oude host kon niet worden gecontroleerd
+
+The old host couldn’t be measured
+De benodigde ruimte op de oude host kon niet worden bepaald
+
+The old host isn’t connected
+De oude host is niet verbonden
+
+Its sessions couldn’t be read
+De sessies van de oude host konden niet worden gelezen
+
+rsync isn’t ready on the old host
+rsync is niet klaar op de oude host
+
+rsync isn’t ready on the new host
+rsync is niet klaar op de nieuwe host
+
+The move’s key couldn’t be made
+De sleutel voor de verhuizing kon niet worden gemaakt
+
+The move’s key couldn’t be let in
+De sleutel voor de verhuizing kon niet worden goedgekeurd
+
+The new host’s key isn’t known
+De sleutel van de nieuwe host is onbekend
+
+The old host can’t reach the new one
+De oude host kan de nieuwe niet bereiken
+
+The new host’s own files couldn’t be kept aside
+De bestanden van de nieuwe host konden niet apart worden bewaard
+
+The copy didn’t start
+Het kopiëren is niet gestart
+
+The copy didn’t finish
+Het kopiëren is niet voltooid
+
+Something on the old host wouldn’t stop
+Niet alles op de oude host kon worden gestopt
+
+The old host couldn’t be stopped
+De oude host kon niet worden gestopt
+
+The last copy didn’t start
+De laatste kopie is niet gestart
+
+The last copy didn’t finish
+De laatste kopie is niet voltooid
+
+The new host isn’t connected
+De nieuwe host is niet verbonden
+
+A session couldn’t be made again
+Een sessie kon niet opnieuw worden gemaakt
+
+Rex closed in the middle of the move
+Rex is tijdens de verhuizing afgesloten
+
+Rex closed before the move was done
+Rex is afgesloten voordat de verhuizing klaar was
 
 The move didn’t finish, and {} is stopped
 De verhuizing is niet afgemaakt en {} is gestopt
@@ -22221,6 +23581,12 @@ De limiet voor realtimeprioriteit van dit account is {}. Met rtkit stopt een pro
 This action exceeded the host’s size limit and can’t be shown here.
 Deze actie overschrijdt de groottelimiet van de host en kan hier niet worden getoond.
 
+This approval also covers other commands in the same session.
+Deze toestemming geldt ook voor andere opdrachten in dezelfde sessie.
+
+This approval also covers other commands in this terminal.
+Deze toestemming geldt ook voor andere opdrachten in deze terminal.
+
 This backup was made by a newer Olo.
 Deze back-up is gemaakt met een nieuwere versie van Olo.
 
@@ -22445,8 +23811,20 @@ De daemon van deze host is ouder dan het archiveren van jobs: werk Olo daar bij.
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
 De daemon van deze host is ouder dan de jobweergave: werk Olo daar bij om hier de uitvoer van een job te zien.
 
-This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.
-De daemon van deze host is ouder dan deze app en kan geen mappen tonen. Werk hem bij met Hosts… ▸ Host instellen, of typ het pad van de map.
+This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.
+De oudere versie van Armada op deze host kan geen mappen weergeven. Kies {} om Armada bij te werken of typ het pad naar de map.
+
+Use a separate admin account on this host’s SSH address.
+Gebruik een apart beheerdersaccount op het SSH-adres van deze host.
+
+Choose the SSH agent or Olo Passwords.
+Kies de SSH-agent of Olo Passwords.
+
+cannot connect to {}: invalid socket path
+kan geen verbinding maken met {}: ongeldig socketpad
+
+the daemon closed its socket
+De daemon heeft zijn socket gesloten.
 
 This host’s daemon names who holds it, not what each runs or since when: update Olo there for more.
 De daemon van deze host zegt wie hem vasthoudt, maar niet wat elk uitvoert of sinds wanneer: werk Olo daar bij voor meer.
@@ -22454,11 +23832,11 @@ De daemon van deze host zegt wie hem vasthoudt, maar niet wat elk uitvoert of si
 This host’s kernel refused the new file-watch limits, as it does inside a container.
 De kernel van deze host weigerde de nieuwe limieten voor bestandsbewakingen, zoals hij dat in een container doet.
 
-This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.
-De olo-armadad van deze host is ouder en kan niet zeggen wat het verwijderen van {} meeneemt: werk hem bij (Hosts…, Update…) om hier agents te verwijderen.
+This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.
+De oudere versie van Armada op deze host kan niet tonen wat er verloren zou gaan als u {} verwijdert. Kies {} om Armada bij te werken.
 
-This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
-De olo-armadad van deze host is ouder en neemt geen bestanden aan: werk hem bij (Hosts…, Update…) om bestanden te plakken.
+Choose {} to update Armada before pasting files on this host.
+Kies {} om Armada bij te werken voordat u op deze host bestanden plakt.
 
 This is the recommended profile for this touchpad.
 Dit is het aanbevolen profiel voor dit touchpad.
@@ -22575,8 +23953,8 @@ Dit zal {} en {}.
 This will {}.
 Dit zal {}.
 
-They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
-Ze worden trager als het geheugen opraakt. Een programma dat al draait, houdt zijn geheugen tot het opnieuw start.
+Background programs slow down when memory runs short. When a program changes groups, new allocations count toward its new group. Existing memory counts toward the original group until freed.
+Achtergrondprogramma’s worden trager bij een tekort aan geheugen. Als een programma van groep wisselt, telt nieuw toegewezen geheugen mee voor de nieuwe groep. Eerder toegewezen geheugen blijft bij de oorspronkelijke groep meetellen tot het wordt vrijgegeven.
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 Die terminals kunnen uw sleutels dan gebruiken totdat Passwords vergrendelt of tot 10 minuten na het laatste gebruik. De sleutels zelf blijven op deze computer.
@@ -23316,6 +24694,24 @@ Boom
 Tried with this kernel
 Geprobeerd met deze kernel
 
+{} kept
+{} bewaard
+
+1× (Normal)
+1× (Normaal)
+
+Trim Start
+Begin van de uitsnede
+
+Trim End
+Einde van de uitsnede
+
+Timeline
+Tijdlijn
+
+Mark: {}
+Markering: {}
+
 Trim
 Bijsnijden
 
@@ -23937,6 +25333,13 @@ Werk Olo bij op ‘{}’ om een scherm van hieruit te stoppen.
 Update Olo on “{}” to take control.
 Werk Olo bij op ‘{}’ om de besturing over te nemen.
 
+Update Only {}…
+Alleen {} bijwerken…
+
+Update Only {n} Packages…
+one: Alleen {n} pakket bijwerken…
+other: Alleen {n} pakketten bijwerken…
+
 Update Only This…
 Alleen dit bijwerken…
 
@@ -24212,6 +25615,9 @@ Mijne gebruiken
 
 Use Music Quality
 Muziekkwaliteit gebruiken
+
+Couldn’t switch to music quality.
+Overschakelen naar muziekkwaliteit is mislukt.
 
 Use Olo’s typing helper on hosts
 Olo’s typhulp op hosts gebruiken
@@ -25131,6 +26537,9 @@ Oorzaken van cachemissers
 Wi-Fi
 Wifi
 
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
+De lijst met wifinetwerken kon niet worden ververst. Probeer het zo nog eens.
+
 Wi-Fi couldn’t be turned on or off.
 Wifi in- of uitschakelen is mislukt.
 
@@ -25579,6 +26988,9 @@ Uw agents en repository’s:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 Uw back-ups worden vóór verzending versleuteld met een sleutel die alleen op deze computer staat. Bewaar de sleutel ook in Passwords om de back-ups elders te kunnen lezen.
 
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+De back-ups worden versleuteld voordat ze deze computer verlaten. De sleutel staat nog niet in Passwords. Bewaar de sleutel daar om de back-ups op elke computer te kunnen herstellen.
+
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 Uw back-ups worden versleuteld voordat ze deze computer verlaten. De sleutel staat in Passwords als ‘DiskBackup Key’. Daarmee kunt u uw back-ups op elke computer herstellen.
 
@@ -25773,6 +27185,9 @@ Zoomen naar 50%
 
 Zoom vertically
 Verticaal zoomen
+
+Zoomed
+Ingezoomd
 
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
@@ -26918,6 +28333,15 @@ op heeft ‘{}’ verwijderd.
 op moved “{}” to the Archive.
 op heeft ‘{}’ naar het archief verplaatst.
 
+With no account chosen, Passwords keeps its items only on this computer.
+Als je geen account kiest, bewaart Passwords je onderdelen alleen op deze computer.
+
+op’s Restore of “{}”
+Herstel van ‘{}’ door op
+
+op restored “{}” from the Archive.
+op heeft ‘{}’ teruggezet uit het archief.
+
 op moved “{}” to {}.
 op heeft ‘{}’ naar {} verplaatst.
 
@@ -27267,6 +28691,12 @@ de afgelopen 24 uur
 
 the last backup didn’t finish ({})
 de laatste back-up is niet voltooid ({})
+
+Over {}
+Over {}
+
+{} · over {}
+{} · over {}
 
 the last {n} hours
 one: de afgelopen {n} uur
@@ -28070,6 +29500,10 @@ other: {n} pins wachten op u
 one: {n} pin wacht op uw antwoord
 other: {n} pins wachten op uw antwoord
 
+{n} ports
+one: {n} poort
+other: {n} poorten
+
 {n} ports forwarded here.
 one: {n} poort hierheen doorgestuurd.
 other: {n} poorten hierheen doorgestuurd.
@@ -28213,6 +29647,15 @@ other: {n} openstaand
 {n} to-dos
 one: {n} taak
 other: {n} taken
+
+unknown sender
+onbekende afzender
+
+mentioned
+u bent genoemd
+
+muted
+meldingen gedempt
 
 {n} unread
 one: {n} ongelezen
@@ -28878,8 +30321,14 @@ De geschiedenis en afbeeldingen van {} worden verwijderd. De Chrome-profielen en
 {} is busy: it gets this once it’s free.
 {} is bezig: het krijgt dit zodra het vrij is.
 
-{} is connected but plays no sound: {}.
-{} is verbonden maar speelt geen geluid af: {}.
+{} is connected, but sound is turned off.
+{} is verbonden, maar het geluid staat uit.
+
+{} is connected, but Bluetooth audio is unavailable.
+{} is verbonden, maar Bluetooth-audio is niet beschikbaar.
+
+{} is connected, but audio playback didn’t start.
+{} is verbonden, maar het afspelen van geluid is niet gestart.
 
 {} is cut off (line {}, column {}).
 {} is afgebroken (regel {}, kolom {}).
@@ -30836,8 +32285,198 @@ Demo (fictief)
 A made-up place
 Een fictieve plaats
 
+A made-up forecast, for trying Weather out without a key.
+Met deze fictieve voorspelling kunt u Weather zonder API-sleutel uitproberen.
+
+The phone service usually starts when you sign in. Open Olo Doctor to check what happened.
+De telefoondienst start normaal als je je aanmeldt. Open Olo Doctor om te zien wat er is gebeurd.
+
+No phone connected
+Geen telefoon verbonden
+
+Connect an iPhone or Android phone to read and reply to messages. Olo can also offer texted codes when you sign in.
+Verbind een iPhone of Android-telefoon om berichten te lezen en te beantwoorden. Olo kan bij het aanmelden ook codes uit sms-berichten aanbieden.
+
+Connect a Phone…
+Telefoon verbinden…
+
+No such contact
+Contact niet gevonden
+
+No conversation chosen
+Geen gesprek geselecteerd
+
+Show List
+Lijst tonen
+
+No archived conversations.
+Geen gearchiveerde gesprekken.
+
+No conversations match your search.
+Geen gesprekken gevonden voor deze zoekopdracht.
+
+Your messages appear here when your phone connects.
+Je berichten verschijnen hier zodra je telefoon verbinding maakt.
+
+No contacts match your search. To send a message, enter a phone number or email address.
+Geen contacten gevonden. Voer een telefoonnummer of e-mailadres in om een bericht te sturen.
+
+Your phone has no contacts.
+Er staan geen contacten op je telefoon.
+
+On your iPhone, turn on “Sync Contacts” for this computer in Bluetooth settings. You can also enter a number above.
+Schakel op je iPhone ‘Contacten synchroniseren’ in voor deze computer in de Bluetooth-instellingen. Je kunt hierboven ook een nummer invoeren.
+
+Your contacts appear here when your phone shares them. You can also enter a number above.
+Je contacten verschijnen hier zodra je telefoon ze deelt. Je kunt hierboven ook een nummer invoeren.
+
+Message {}
+Bericht sturen naar {}
+
+Not in Contacts
+Niet in Contacten
+
+Choose a conversation from the list, or start one with New.
+Kies een gesprek uit de lijst of start een gesprek met “Nieuw”.
+
+Give a Key…
+API-sleutel invoeren…
+
+Add a town, an airfield or a set of coordinates. Each place shows its local time.
+Voeg een plaats, een vliegveld of coördinaten toe. Elke locatie toont de plaatselijke tijd.
+
+The forecast can’t be fetched
+Kan de weersverwachting niet ophalen
+
+Olo couldn’t find any displays.
+Olo heeft geen beeldschermen gevonden.
+
+Activity will show running processes, their commands and the resources they use.
+Activiteitenweergave toont de actieve processen, hun opdrachten en de bronnen die ze gebruiken.
+
+Add an Account…
+Account toevoegen…
+
+Can’t see the disks
+Kan de schijven niet weergeven
+
+Connect a Google or Fastmail account (or any CalDAV server), and its calendars show here, all together.
+Koppel een Google- of Fastmail-account of een CalDAV-server om alle bijbehorende agenda’s hier te zien.
+
+Kache lists each crate as the build starts compiling it.
+Kache toont elke crate zodra de compilatie ervan begint.
+
+Loading contacts…
+Contacten laden…
+
+Looking for AirPods…
+AirPods zoeken…
+
+Monitoring is off
+Bewaking staat uit
+
+No AirPods are paired with this computer.
+Er zijn geen AirPods aan deze computer gekoppeld.
+
+No builds yet
+Nog geen builds
+
+Nothing on
+Geen afspraken
+
+Open Activity Monitor on your desktop to read live data.
+Open Activiteitenweergave op je bureaublad om actuele gegevens te zien.
+
+Open the case near this computer, press and hold its button until the light flashes white, then pair them in Bluetooth.
+Open het doosje in de buurt van deze computer. Houd de knop ingedrukt tot het lampje wit knippert. Koppel de AirPods daarna via Bluetooth.
+
+Reading activity…
+Activiteit uitlezen…
+
+Start Monitoring…
+Bewaking starten…
+
+Telegram isn’t set up yet
+Telegram is nog niet ingesteld
+
+In Preferences ▸ Integrations, enter the API ID and API hash from my.telegram.org. Then sign in with a code or scan a QR code.
+Voer in Voorkeuren ▸ Integraties de API-ID en API-hash van my.telegram.org in. Meld je daarna aan met een code of scan een QR-code.
+
+Not signed in to Telegram
+Niet aangemeld bij Telegram
+
+Open Telegram in Preferences ▸ Integrations. Sign in with a code or scan a QR code.
+Open Telegram in Voorkeuren ▸ Integraties. Meld je aan met een code of scan een QR-code.
+
+Activity (otalk)
+Activiteit (otalk)
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+Actuele activiteit in dit venster tonen? Activiteitenweergave kan processen, geopende bestanden en omgevingsvariabelen bekijken die je account mag lezen.
+
+Start Monitoring
+Bewaking starten
+
+Full access lets Activity inspect and change other users’ processes.
+Met volledige toegang kan Activiteitenweergave de processen van andere gebruikers bekijken en wijzigen.
+
+The disk service (UDisks) isn’t running.
+De schijfservice (UDisks) draait niet.
+
+Olo can’t reach the system message bus to ask about disks.
+Olo kan de systeembus niet bereiken om de schijven op te vragen.
+
+Conversation Awareness: lower the sound when you speak
+Gespreksdetectie verlaagt het volume als je praat
+
+Personalized Volume: adjust the sound to your surroundings
+Persoonlijk volume past zich aan je omgeving aan
+
+Noise Cancellation with one AirPod in
+Ruisonderdrukking met één AirPod in
+
+Volume Swipe: slide on a stem to change the volume
+Veeg over het steeltje om het volume te wijzigen
+
+Charging case sounds
+Geluiden van de oplaadcase
+
+Closed
+Gesloten
+
+Charging case
+Oplaadcase
+
 Prepare the Upgrade to Fedora {}…
 Upgrade naar Fedora {} voorbereiden…
+
+No screens
+Leeg
+
+{} (no screens)
+{} (geen schermen)
+
+Unarchive Screen
+Scherm dearchiveren
+
+Start {n} Screens
+one: {n} scherm starten
+other: {n} schermen starten
+
+Archive {n} Screens
+one: {n} scherm archiveren
+other: {n} schermen archiveren
+
+Unarchive {n} Screens
+one: {n} scherm dearchiveren
+other: {n} schermen dearchiveren
+
+Stop {n} Screens…
+one: {n} scherm stoppen…
+other: {n} schermen stoppen…
+
+New Screen On
+Nieuw scherm op
 
 New Screen on This Computer…
 Nieuw scherm op deze computer…
@@ -32035,6 +33674,12 @@ beveiligingsupdate
 
 All Inboxes
 Alle postvakken IN
+
+Unread Messages
+Ongelezen berichten
+
+Broadcast
+Kanaalbericht
 
 Unread
 Ongelezen
@@ -33558,8 +35203,8 @@ Agentschermen wordt bijgewerkt naar {} zodra de actieve schermen zijn gestopt.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 Agentschermen kon niet worden bijgewerkt naar {} ({}). Druk in Olo Agent Armada op ‘Bijwerken’ om het opnieuw te proberen.
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-Na de update naar {} ontbreekt Agentschermen. Kies ‘Agentschermen instellen’ in Olo Agent Armada.
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+Na de update naar {} ontbreken de agentschermen. Controleer het tabblad ‘Agentschermen’ in Olo Agent Armada.
 
 Agent Screens is newer than {}. Keep the installed release.
 Agentschermen is nieuwer dan {}. Behoud de geïnstalleerde versie.
@@ -34220,6 +35865,21 @@ Bij het opstarten wordt een aparte kopie ({}) gebruikt die een upgrade niet verv
 
 Olo's start-up chime is an older version
 Het opstartgeluid van Olo gebruikt een oudere versie
+
+Olo can’t play the chime at boot
+Olo kan het opstartgeluid niet afspelen
+
+The program at {} is missing or can’t run.
+Het programma op {} ontbreekt of kan niet worden uitgevoerd.
+
+Doctor can replace it with the copy from your Olo installation.
+Doctor kan het vervangen door de kopie uit uw Olo-installatie.
+
+Doctor needs a working copy of {} to repair it.
+Voor het herstel heeft Doctor een werkende kopie van {} nodig.
+
+Repair the Chime
+Opstartgeluid herstellen
 
 Olo's chime plays as the computer starts
 Het geluid van Olo klinkt bij het opstarten
@@ -35578,6 +37238,103 @@ DSA (1024 bits)
 SSH Key Rotation
 SSH-sleutels vervangen
 
+Optional passphrase
+Optionele wachtzin
+
+Filename
+Bestandsnaam
+
+Generating…
+Genereren…
+
+Generate Ed25519 Key
+Ed25519-sleutel genereren
+
+Copied Public Key
+Openbare sleutel gekopieerd
+
+Copy Public Key
+Openbare sleutel kopiëren
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+Kwantumbestendige vooraf gedeelde WireGuard-sleutels
+
+No WireGuard tunnels missing PresharedKey were detected.
+Geen WireGuard-tunnels zonder PresharedKey gevonden.
+
+Generate 256-Bit Pre-Shared Key
+Vooraf gedeelde 256-bitsleutel genereren
+
+Copied (Clears in 45 s)
+Gekopieerd (na 45 s gewist)
+
+Copy Secret PSK
+Geheime PSK kopiëren
+
+Disk Encryption (LUKS → AES-256-XTS)
+Schijfversleuteling (LUKS → AES-256-XTS)
+
+Open DiskBackup
+DiskBackup openen
+
+New SSH key filename
+Bestandsnaam van de nieuwe SSH-sleutel
+
+SSH key comment
+Opmerking bij de SSH-sleutel
+
+Passphrase (optional)
+Wachtzin (optioneel)
+
+No manual key or tunnel migrations are required.
+Er zijn geen sleutels of tunnels die je handmatig moet migreren.
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+In ~/.ssh zijn geen zwakke DSA-sleutels of RSA-sleutels van minder dan 3072 bits gevonden.
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+Voeg deze openbare sleutel toe aan GitHub en je externe servers. Controleer of je kunt inloggen en neem daarna de oude zwakke sleutel uit gebruik.
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+Plak deze regel ongewijzigd in de sectie [Peer] op deze computer en op de externe WireGuard-peer.
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+Er zijn geen zwakke RSA/DSA-sleutels voor SSH in ~/.ssh, WireGuard-tunnels zonder vooraf gedeelde sleutel of LUKS-volumes van 128 bits gevonden. Je kunt hieronder wel een nieuwe Ed25519-sleutel voor SSH of een vooraf gedeelde 256-bitsleutel voor WireGuard genereren.
+
+{n} weak local SSH keys
+one: {n} zwakke lokale SSH-sleutel
+other: {n} zwakke lokale SSH-sleutels
+
+{n} WireGuard tunnels without a pre-shared key
+one: {n} WireGuard-tunnel zonder vooraf gedeelde sleutel
+other: {n} WireGuard-tunnels zonder vooraf gedeelde sleutel
+
+{n} 128-bit LUKS volumes
+one: {n} LUKS-volume van 128 bits
+other: {n} LUKS-volumes van 128 bits
+
+~/.ssh/config classical-only KexAlgorithms override
+KexAlgorithms in ~/.ssh/config staat alleen klassieke algoritmen toe
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• In ~/.ssh/config staat `{}`. Verwijder deze regel of zet `{}` ervoor.
+
+Saved to {} ({})
+Opgeslagen in {} ({})
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+De overstap van 128 naar 256 bits AES-XTS op een versleutelde schijf (512-bits XTS-sleutel + Argon2id) vereist een gecontroleerde back-up. Ga voorzichtig te werk.
+
+Back up with Olo DiskBackup first.
+Maak eerst een back-up met Olo DiskBackup.
+
+Boot from a Fedora live USB and run:
+Start op vanaf een Fedora Live-USB-stick en voer deze opdracht uit:
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+one: {n} peer heeft geen PresharedKey van 256 bits. Voeg aan beide kanten dezelfde PresharedKey-regel toe onder [Peer].
+other: {n} peers hebben geen PresharedKey van 256 bits. Voeg aan beide kanten dezelfde PresharedKey-regel toe onder [Peer].
+
 Recommended OS-Level Upgrades
 Aanbevolen systeemupdates
 
@@ -35658,6 +37415,66 @@ Je geschreven antwoord weggooien?
 
 Keep Open
 Open laten
+
+High video quality
+Hoog
+
+Medium video quality
+Gemiddeld
+
+Low video quality
+Laag
+
+Quality:
+Kwaliteit:
+
+MP4 Video
+MP4-video
+
+Animated GIF
+Geanimeerde GIF
+
+Full Size
+Volledig formaat
+
+Three Quarters
+Driekwart
+
+Half Size
+Half formaat
+
+Quarter Size
+Kwart formaat
+
+As Recorded
+Zoals opgenomen
+
+50 a Second
+50 per seconde
+
+60 a Second
+60 per seconde
+
+30 a Second
+30 per seconde
+
+24 a Second
+24 per seconde
+
+15 a Second
+15 per seconde
+
+10 a Second
+10 per seconde
+
+Frame rate:
+Beelden/s:
+
+Stop Editing
+Stoppen met bewerken
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+Stoppen met bewerken zonder te exporteren? Uw wijzigingen zijn niet geëxporteerd. De oorspronkelijke video is ongewijzigd.
 
 Keep Editing
 Verder bewerken
@@ -37634,6 +39451,15 @@ Vastgezet account
 Token Manager is off for this agent
 Token Manager staat uit voor deze agent
 
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+Bij het starten stond Token Manager voor deze agent uit. Door de proxyinstellingen van dit account kan Codex er toch gebruik van maken.
+
+Codex follows this account’s proxy settings.
+Codex volgt de proxyinstellingen van dit account.
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+Bij het starten stond Token Manager voor deze agent uit. Claude Code kan de proxy van dit account nog steeds gebruiken, tenzij het instellingenbestand iets anders voorschrijft.
+
 Check program settings and API keys
 Controleer de programma-instellingen en API-sleutels
 
@@ -37791,6 +39617,15 @@ Verbinding verbroken
 
 Cut off: start it again
 Afgesneden: start opnieuw
+
+This agent is no longer available. Copy your edits before closing.
+Deze agent is niet meer beschikbaar. Kopieer uw wijzigingen voordat u het venster sluit.
+
+Can’t start agents
+Kan geen agenten starten
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada kan de sockets die nodig zijn om agenten te starten niet aanmaken. Voer ‘oa status’ uit op de host om te zien welke mappen u moet controleren.
 
 {} cut off at logout
 {} weg bij afmelden
@@ -39715,6 +41550,15 @@ Versnelt het typen en verzorgt externe bestanden, synchronisatie en activiteit.
 Temporary files
 Tijdelijke bestanden
 
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+SSH heeft de instelling voor de tijdelijke map geweigerd. Opdrachten zonder aanmeldshell gebruiken mogelijk nog steeds /tmp.
+
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+sudo heeft de instelling voor de tijdelijke map geweigerd. Opdrachten die je met sudo uitvoert, gebruiken mogelijk nog steeds /tmp.
+
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex heeft je wijzigingen opgeslagen, maar kon SSH niet opnieuw laden. Als nieuwe verbindingen nog de oude tijdelijke map gebruiken, laad dan de SSH-server van de host opnieuw.
+
 Tweaks
 Fijnafstemming
 
@@ -39794,8 +41638,23 @@ Venstertitels
 Train Again…
 Opnieuw trainen…
 
+Access to sound devices was denied.
+Toegang tot de geluidsapparaten is geweigerd.
+
+Couldn’t read the list of sound devices.
+De lijst met geluidsapparaten kon niet worden gelezen.
+
 No sound server is running.
 Er is geen geluidsserver actief.
+
+No input devices.
+Geen invoerapparaten.
+
+No output devices.
+Geen uitvoerapparaten.
+
+Sound plays nowhere until you choose a device.
+Je hoort pas geluid als je een apparaat kiest.
 
 Mouse defaults
 Standaardinstellingen voor de muis
@@ -42121,6 +43980,9 @@ Niet opgeslagen
 “{}” isn’t a folder.
 ‘{}’ is geen map.
 
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
+De schijf heeft het opslaan niet bevestigd. Exporteer nog een kopie voordat je de schijf loskoppelt.
+
 There isn’t enough room on the disk for “{}”.
 Er is niet genoeg ruimte op de schijf voor ‘{}’.
 
@@ -43006,6 +44868,22 @@ Er is niet geregistreerd waar ‘{}’ vandaan kwam, dus het kan niet worden ter
 
 There’s nothing at {}.
 Er is niets op {}.
+
+There’s nothing at {} on {}.
+Op het pad {} op {} staat niets.
+
+Couldn’t open {}: {}
+Kan {} niet openen: {}
+
+Couldn’t open “{}”: {}
+Kan ‘{}’ niet openen: {}
+
+Permanently delete “{}” on {}? This cannot be undone.
+‘{}’ op {} definitief verwijderen? Dit kan niet ongedaan worden gemaakt.
+
+Permanently delete {n} items on {}? This cannot be undone.
+one: {n} onderdeel op {} definitief verwijderen? Dit kan niet ongedaan worden gemaakt.
+other: {n} onderdelen op {} definitief verwijderen? Dit kan niet ongedaan worden gemaakt.
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 Deze apps kiezen de Diffie-Hellman-sleuteluitwisseling van 1024 bits van Secret Service of geen versleuteling. Olo Secrets accepteert beide, zodat ze blijven werken.
@@ -45726,6 +47604,9 @@ Agent is klaar
 Agent working
 Agent is bezig
 
+Can’t load panes
+Kan panelen niet laden
+
 Choose a floating layer.
 Kies een zwevende laag.
 
@@ -45782,6 +47663,9 @@ De programma’s van de sessie konden niet worden gecontroleerd. {}
 
 Couldn’t close the session.
 De sessie kon niet worden gesloten.
+
+Couldn’t copy a reference.
+De verwijzing kon niet worden gekopieerd.
 
 Couldn’t copy the dragged files.
 De versleepte bestanden konden niet worden gekopieerd.
@@ -45851,6 +47735,9 @@ Invoegen in {}.
 
 Keep Session
 Sessie behouden
+
+Loading panes…
+Panelen laden…
 
 Looking for names…
 Namen zoeken…
@@ -46788,6 +48675,12 @@ Er is nog één Chrome-venster open. Druk op A of klik op het voorbeeld om ‘{}
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Er zijn {} Chrome-vensters open. Klik op een voorbeeld of druk op de bijbehorende letter om ‘{}’ te openen.
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+De link kan niet in dat venster worden geopend. Kies een venster om het opnieuw te proberen of klik op Nieuw venster.
+
+If you pick an Incognito window, the link opens in a regular one.
+Als u een incognitovenster kiest, wordt de link in een gewoon venster geopend.
+
 Members
 Leden
 
@@ -47102,3 +48995,27 @@ Deze kluis is niet meer beschikbaar. Controleer de lijst met kluizen en probeer 
 
 Passwords couldn’t sync these changes because two items have the same ID.
 Passwords kon deze wijzigingen niet synchroniseren omdat twee onderdelen dezelfde ID hebben.
+
+No SSH key available
+Geen SSH-sleutel beschikbaar
+
+Start or unlock your SSH agent and check that it has a key for {}.
+Start of ontgrendel je SSH-agent en controleer of deze een sleutel voor {} heeft.
+
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+{} heeft een wachtwoord nodig voor sudo. Voordat Rex iets wijzigt, meldt het zich met een SSH-sleutel aan als {}.
+
+Lets apps ask Olo Passwords for logins and SSH keys.
+Laat apps inloggegevens en SSH-sleutels opvragen bij Olo Passwords.
+
+Olo couldn’t confirm whether {} received your typing.
+Olo kon niet bevestigen of {} heeft ontvangen wat je hebt getypt.
+
+Token Manager changed on the host. Check its status before trying again.
+Token Manager op de host is gewijzigd. Controleer de status voordat je het opnieuw probeert.
+
+Token Manager on this host is newer. Update Olo on this computer.
+Token Manager op deze host is nieuwer. Werk Olo op deze computer bij.
+
+This version of Olo can’t manage Token Manager on this host.
+Deze versie van Olo kan Token Manager op deze host niet beheren.

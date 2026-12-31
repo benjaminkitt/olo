@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Run Armada's local pool probe against a stand-in account. Needs app_server and olo-bus."""
+"""Check that test apps use their own Rex and Token Manager settings. Needs app_server and olo-bus."""
 import os
 from pathlib import Path
 import re
@@ -24,7 +24,9 @@ def check(root, explicit):
     env = dict(PATH="/usr/bin:/bin", HOME=str(account), TMPDIR=str(root), TSESSION_DIR=str(root),
                CARGO_TARGET_DIR=str(TARGET), XDG_STATE_HOME=str(state), XDG_DATA_HOME=str(account / "data"),
                XDG_CACHE_HOME=str(account / "cache"), OLO_ARMADA_POOL_SOCK=str(state / "olo/pool-host.sock"),
-               OLO_ARMADA_STATE_DIR=str(account / "armada"), OLO_ARMADA_SOCK=str(account / "daemon.sock"))
+               OLO_ARMADA_STATE_DIR=str(account / "armada"), OLO_ARMADA_SOCK=str(account / "daemon.sock"),
+               REX_SERVER="unix://" + str(account / "real.sock"), REX_SERVER_SOCKET=str(account / "real.sock"),
+               OLO_REX_AGENTS_DIR=str(account / "agents"))
 
     def ts(action, *args):
         return subprocess.check_output(["/usr/bin/python3", ROOT / "tools/dev/tsession", action, "sam", *args],
@@ -45,11 +47,14 @@ case "$HOME" in {shlex.quote(str(root))}/*) ;; *) exit 1;; esac
 if [ -S "$XDG_STATE_HOME/olo/pool-host.sock" ] || [ -S "$OLO_ARMADA_POOL_SOCK" ]; then
     echo "account socket visible"
 fi
+printf '%s\\n' "$REX_SERVER" "$REX_SERVER_SOCKET" "$OLO_REX_AGENTS_DIR" > {shlex.quote(str(root / "endpoints"))}
 {probe}
 """
     ts("start", "1280x800", "--owner", "none", *args)
     try:
-        said = ts("run", "/bin/sh", "-c", script)
+        override = root / "test server.sock"
+        args = [f"REX_SERVER_SOCKET={override}"] if explicit else []
+        said = ts("run", *args, "/bin/sh", "-c", script)
         try:
             fd = os.pidfd_open(int(said.split()[-1]))
         except ProcessLookupError:
@@ -63,6 +68,13 @@ fi
         assert log.strip() == "none", f"unexpected pool probe result: {log}"
         assert not (account / "called").exists()
         exported = dict(word.split("=", 1) for word in shlex.split(ts("env")) if word != "export")
+        server, socket_path, agents = (root / "endpoints").read_text().splitlines()
+        private = exported["REX_SERVER"]
+        assert private.startswith("unix://") and Path(private[7:]).is_relative_to(root / "desks/sam")
+        assert private == exported["REX_SERVER_SOCKET"]
+        assert server == ("unix://" + str(override) if explicit else private)
+        assert socket_path == (str(override) if explicit else private)
+        assert agents == exported["OLO_REX_AGENTS_DIR"] and Path(agents).is_relative_to(root / "desks/sam")
         actual = Path(exported["HOME"])
         assert actual.is_dir() and actual.is_relative_to(root) and actual != account
         if explicit:
@@ -76,4 +88,4 @@ fi
 for explicit in (False, True):
     with tempfile.TemporaryDirectory(dir=os.environ["TMPDIR"]) as tmp:
         check(Path(tmp), explicit)
-print("The default desktop and --home kept the local probe away from the account.")
+print("Both desktops used private Rex settings and kept the local pool probe away from the account.")

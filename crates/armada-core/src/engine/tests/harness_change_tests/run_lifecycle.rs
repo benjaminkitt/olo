@@ -302,13 +302,13 @@ fn an_effort_change_cannot_type_into_a_replacement_terminal() {
     let replacement = eng.ptys.get("site", BUILDER).unwrap();
     assert_ne!(original.pty_id, replacement.pty_id);
     replacement.write_input(b"new terminal\r".to_vec()).unwrap();
-    until("the replacement echoed input", 60, &|| replacement.active_bottom_text(20).contains("new terminal"));
-    assert!(!replacement.active_bottom_text(20).contains("/effort"), "the replacement got the earlier request");
+    until("the replacement echoed input", 60, &|| replacement.active_screen_text().contains("new terminal"));
+    assert!(!replacement.active_screen_text().contains("/effort"), "the replacement got the earlier request");
     assert_eq!(answer.error_code.as_deref(), Some("agent_changed"));
     assert_eq!(eng.db.get_agent("site", BUILDER).unwrap().manifest.effort, before);
     let fresh = operator(&eng, Request::VerbSetEffort { tree_id: "site".into(), handle: BUILDER.into(), effort: Effort::High });
     assert!(fresh.ok, "{fresh:?}");
-    until("the current terminal received the fresh effort request", 60, &|| replacement.active_bottom_text(20).contains("/effort high"));
+    until("the current terminal received the fresh effort request", 60, &|| replacement.active_screen_text().contains("/effort high"));
     assert_eq!(eng.db.get_agent("site", BUILDER).unwrap().manifest.effort, Some(Effort::High));
 }
 
@@ -653,6 +653,52 @@ fn an_antigravity_first_answer_excludes_the_account_prompt_and_mode_notice() {
     assert_eq!(words_told(&eng), ["ok", "● First line.\n> A quoted line.\nLast line."]);
 }
 
+/// Antigravity can finish an answer between two idle screens before it
+/// creates a conversation record. A redraw and a draft must stay quiet.
+#[test]
+fn antigravitys_screen_reports_a_fast_reply_before_its_record_exists() {
+    let (eng, dir) = test_engine();
+    let _stop = StopFixture(&eng);
+    let work = with_fake_claude(&eng, &dir, SHOWS, Default::default(), vec![]);
+    eng.agy_auth.override_cli(CliKind::Antigravity, dir.join("fake-claude"));
+    eng.db.update_agent("site", BUILDER, |a| a.manifest.cli = CliKind::Antigravity).unwrap();
+    let draw = |n: usize, request: &str, answer: &str, draft: &str| {
+        let field = AGY_AT_REST.replace("\n>\n", &format!("\n> {draft}\n"));
+        show(&work, n, &format!("────────────────────────────────────────\n> {request}\n\n  {answer}\n\n{field}"));
+    };
+    let input = |text: &str| {
+        let request = Request::PtyInput { tree_id: "site".into(), handle: BUILDER.into(), bytes: text.as_bytes().to_vec(), writer: None, seq: 0, typed: true, pty_id: None, keys: Vec::new() };
+        assert!(operator(&eng, request).ok);
+    };
+    draw(0, "Old question", "Old reply", "");
+    assert!(start(&eng, BUILDER).ok);
+    until("first prompt", 60, &|| state_of(&eng) == AgentState::Idle);
+    let mut held = hold_look(&eng);
+    let before = words_told(&eng);
+    input("Review fee");
+    draw(1, "Old question", "Old reply", "Review fee");
+    until("draft", 60, &|| visible(&eng, "> Review fee"));
+    held = next_look(&eng, held);
+    input("\r");
+    draw(2, "Old question", "Old reply", "");
+    until("empty editor", 60, &|| !visible(&eng, "> Review fee"));
+    held = next_look(&eng, held);
+    assert_eq!(words_told(&eng), before);
+    for (n, question) in [(3, "Review fee"), (4, "Review tax")] {
+        if n == 4 {
+            input("Review tax\r");
+        }
+        draw(n, question, "Ready.", "");
+        until("answer on screen", 60, &|| visible(&eng, question) && visible(&eng, "Ready."));
+        held = next_look(&eng, next_look(&eng, held));
+        let words = words_told(&eng);
+        assert_eq!(&words[before.len()..], vec!["Ready."; n - 2]);
+        let request = Request::Last { tree_id: "site".into(), handle: BUILDER.into() };
+        let Some(ResponseData::Last(last)) = operator(&eng, request).data else { panic!("no last answer") };
+        assert_eq!((last.words_from.as_deref(), last.words.as_deref()), (Some("screen"), Some("Ready.")));
+    }
+}
+
 #[test]
 fn antigravitys_first_short_turn_can_begin_after_the_startup_checks() {
     for later in [false, true] {
@@ -752,7 +798,7 @@ fn a_claude_answer_survives_a_refused_save() {
 const THINKING: &str = "✶ Thinking… (1s · esc to interrupt)\r\n\r\n────────────────────────────────────────\r\n❯ \r\n────────────────────────────────────────\r\n";
 
 fn visible(eng: &ArmadaEngine, text: &str) -> bool {
-    eng.ptys.get("site", BUILDER).unwrap().active_bottom_text(32).contains(text)
+    eng.ptys.get("site", BUILDER).unwrap().active_screen_text().contains(text)
 }
 
 fn pi_with_a_record(eng: &Arc<ArmadaEngine>, dir: &Path) -> (PathBuf, PathBuf) {
@@ -899,7 +945,7 @@ fn an_immediate_exit_after_a_codex_wait_is_saved_and_announced() {
     current(&eng, RECORDED);
     eng.hold_clock();
     eng.codex_server_hold_ms.store(3000, Ordering::Relaxed);
-    eng.runs_ended.lock().unwrap().insert(key(), eng.clock_at());
+    eng.runs_ended.lock().unwrap().insert(agent.agent_id.clone(), eng.clock_at());
     assert_eq!(state_of(&eng), AgentState::Stopped);
     eng.start_hold.hold(key());
     let start_gate = Release(&eng.start_hold);
@@ -932,7 +978,7 @@ fn codex_screen_answer(eng: &Arc<ArmadaEngine>, dir: &Path) -> (PathBuf, u64) {
     until("working", 60, &|| state_of(eng) == AgentState::Working);
     let before = events_of(eng, EventKind::AgentIdle).len();
     show(&work, 2, CODEX_AT_REST);
-    until("prompt drawn", 60, &|| eng.ptys.get("site", BUILDER).unwrap().active_bottom_text(32).contains("Ask Codex to do anything"));
+    until("prompt drawn", 60, &|| eng.ptys.get("site", BUILDER).unwrap().active_screen_text().contains("Ask Codex to do anything"));
     looked_at(eng);
     eng.turn_clock(3100);
     until("screen end", 60, &|| events_of(eng, EventKind::AgentIdle).len() > before);
@@ -1631,7 +1677,7 @@ mod queued_restore {
         append(&file, serde_json::json!({"type":"message","message":{"role":"assistant","stopReason":"stop","content":"First answer."}}));
         show(&work, 1, "\x1b[999;1HFirst answer.\r\n> ");
         until("Pi's first answer", 60, &|| {
-            let screen = eng.ptys.get("site", BUILDER).unwrap().active_bottom_text(32);
+            let screen = eng.ptys.get("site", BUILDER).unwrap().active_screen_text();
             screen.contains("First answer.") && screen.trim_end().ends_with('>')
         });
         let _done = next_look(&eng, next_look(&eng, held));
@@ -1991,6 +2037,83 @@ mod queued_restore {
 
     fn claude_answer(words: &str) -> serde_json::Value {
         serde_json::json!({"type":"assistant","message":{"role":"assistant","stop_reason":"end_turn","content":words}})
+    }
+
+    #[test]
+    fn a_short_claude_turn_between_idle_readings_keeps_its_reply_once() {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let work = claude_at_rest(&eng, &dir);
+        let record = crate::harness::claude_transcript(&eng.home_dir, &work.to_string_lossy(), RECORDED);
+        let mut held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        let agent = agent_caller(&eng, "site", BUILDER);
+        // A late row for the old prompt cannot answer the new request.
+        append(&record, claude_answer("Old reply."));
+        for n in 1..=2 {
+            // The program finishes before the watcher sees a busy screen.
+            let prompt = format!("Review {n}.");
+            hooked(&eng, &agent, CliKind::Claude, serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":RECORDED,"prompt":prompt}));
+            append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":prompt}}));
+            append(&record, claude_answer("Ready."));
+            hooked(&eng, &agent, CliKind::Claude, serde_json::json!({"hook_event_name":"Stop","session_id":RECORDED,"last_assistant_message":"Ready."}));
+            let shown = format!("❯ Review {n}.");
+            show(&work, n, &format!("{shown}\r\n{}", CLAUDE_IDLE.replace("Done.", "Ready.")));
+            until("Claude returned to its prompt", 60, &|| visible(&eng, &shown));
+            held = next_look(&eng, next_look(&eng, held));
+            assert_eq!(turn_counts(&eng), (steps + n as u64, events + n));
+            assert_eq!(words_told(&eng), vec!["Ready."; n]);
+        }
+    }
+
+    #[test]
+    fn two_short_claude_turns_before_one_read_keep_both_answers() {
+        adjacent_claude_turns(false, false);
+    }
+
+    #[test]
+    fn two_claude_answers_between_work_and_idle_reach_their_waiters() {
+        adjacent_claude_turns(true, false);
+    }
+
+    #[test]
+    fn a_canceled_claude_prompt_cannot_take_the_next_answer() {
+        for working in [false, true] {
+            adjacent_claude_turns(working, true);
+        }
+    }
+
+    fn adjacent_claude_turns(working: bool, canceled: bool) {
+        let (eng, dir) = test_engine();
+        let _stop = StopFixture(&eng);
+        let work = claude_at_rest(&eng, &dir);
+        let record = crate::harness::claude_transcript(&eng.home_dir, &work.to_string_lossy(), RECORDED);
+        let mut held = hold_look(&eng);
+        let (steps, events) = turn_counts(&eng);
+        let agent = agent_caller(&eng, "site", BUILDER);
+        for (prompt, reply) in [("First?", "First."), ("Second?", "Second.")] {
+            hooked(&eng, &agent, CliKind::Claude, serde_json::json!({"hook_event_name":"UserPromptSubmit","session_id":RECORDED,"prompt":prompt}));
+            append(&record, serde_json::json!({"type":"user","message":{"role":"user","content":prompt}}));
+            if working && prompt == "First?" {
+                show(&work, 1, THINKING);
+                until("work visible", 60, &|| visible(&eng, "Thinking"));
+                held = next_look(&eng, held);
+                assert_eq!(state_of(&eng), AgentState::Working);
+            }
+            // Escape restores the draft. Claude leaves the first user row
+            // in the file and reports Stop only for the resubmission.
+            if canceled && prompt == "First?" {
+                continue;
+            }
+            append(&record, claude_answer(reply));
+            hooked(&eng, &agent, CliKind::Claude, serde_json::json!({"hook_event_name":"Stop","session_id":RECORDED,"last_assistant_message":reply}));
+        }
+        show(&work, if working { 2 } else { 1 }, &CLAUDE_IDLE.replace("Done.", "Second."));
+        until("second response visible", 60, &|| visible(&eng, "Second."));
+        let _done = next_look(&eng, next_look(&eng, next_look(&eng, held)));
+        let expected: &[&str] = if canceled { &["Second."] } else { &["First.", "Second."] };
+        assert_eq!(words_told(&eng), expected);
+        assert_eq!(turn_counts(&eng), (steps + expected.len() as u64, events + expected.len()));
     }
 
     fn prompt_then_work(cli: CliKind) {

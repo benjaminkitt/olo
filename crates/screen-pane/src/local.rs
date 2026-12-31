@@ -895,7 +895,8 @@ fn fallback_after_frame_error(error: &FrameError, streamed: bool, generation: &C
 /// Show screen `name`'s frames live until the watch stops (true), or
 /// false at once if they can't come that way (pictures are taken then).
 /// A view that ends (the screen's app_server restarting) starts again.
-fn stream_live(screen: &WatchedScreen, on_event: &(dyn Fn(LiveEvent) + Send + Sync), modifiers: &[u64], watch: &LiveWatch) -> bool {
+fn stream_live(screen: &WatchedScreen, sink: &Arc<dyn Fn(LiveEvent) + Send + Sync>, modifiers: &[u64], watch: &Arc<LiveWatch>) -> bool {
+    let on_event = sink.as_ref();
     let name = &screen.name;
     let (stop, slot) = (&watch.stop, &watch.live);
     #[cfg(not(test))]
@@ -951,6 +952,12 @@ fn stream_live(screen: &WatchedScreen, on_event: &(dyn Fn(LiveEvent) + Send + Sy
                     if !watch.publish(CaptureEvent::Dmabuf(buffer), on_event, &generation) {
                         break;
                     }
+                    // Once the first buffer arrives, this watch stays on
+                    // dmabuf. The buffers carry pixel sizes only.
+                    if !streamed && let Err(e) = follow_display(screen.clone(), watch.clone(), sink.clone(), None) {
+                        watch.fail_closed(format!("couldn't follow screen {name}: {e}"), on_event);
+                        return true;
+                    }
                     streamed = true;
                     reported = None;
                 }
@@ -983,14 +990,13 @@ fn stream_live(screen: &WatchedScreen, on_event: &(dyn Fn(LiveEvent) + Send + Sy
     }
 }
 
-/// Mark `dirty` each time screen `name` draws something new, until
-/// `stop` (sleeping silently while `paused` even on older compositors without
-/// `EventKind::Painted`).
-fn follow_paints(screen: WatchedScreen, watch: Arc<LiveWatch>, on_event: Arc<dyn Fn(LiveEvent) + Send + Sync>, period: Duration) -> std::io::Result<JoinHandle<()>> {
+/// Follow the scale of this Agent Screen's single output. Only the
+/// picture fallback needs a wakeup for every new frame.
+fn follow_display(screen: WatchedScreen, watch: Arc<LiveWatch>, on_event: Arc<dyn Fn(LiveEvent) + Send + Sync>, period: Option<Duration>) -> std::io::Result<JoinHandle<()>> {
     spawn_live_worker("screen-events", move || {
         let mut previous = None;
         while watch.wait_for_events(previous.as_ref().map_or(Duration::ZERO, |_| LIVE_RETRY), previous.as_ref()) {
-            if previous.as_ref().is_some_and(CaptureGeneration::is_current) {
+            if period.is_some() && previous.as_ref().is_some_and(CaptureGeneration::is_current) {
                 // Keep pictures current between subscription attempts.
                 mark(&watch.dirty);
             }
@@ -1004,16 +1010,33 @@ fn follow_paints(screen: WatchedScreen, watch: Arc<LiveWatch>, on_event: Arc<dyn
             if watch.install_closer(&client, &watch.events, &generation).is_err() {
                 continue;
             }
-            match client.request(&Request::SubscribeTo { events: vec![EventKind::Painted] }) {
-                Ok(Reply::Ok) if generation.is_current() && client.clear_deadline().is_ok() => {
-                    // A frame may have changed while we had no subscription.
-                    mark(&watch.dirty);
+            let events = if period.is_some() { vec![EventKind::Painted, EventKind::Outputs] } else { vec![EventKind::Outputs] };
+            match client.request(&Request::SubscribeTo { events }) {
+                // Subscribe before taking the snapshot so a change during
+                // setup or resume can't fall between the two requests.
+                Ok(Reply::Ok) if generation.is_current() && client.send(&Request::Outputs).is_ok() && client.clear_deadline().is_ok() => {
+                    if period.is_some() {
+                        mark(&watch.dirty);
+                    }
+                    let mut last = None;
                     while let Ok(reply) = client.read() {
                         if !generation.is_current() {
                             break;
                         }
-                        if let Reply::Event { event: Event::Painted { .. } } = reply {
-                            mark(&watch.dirty);
+                        match reply {
+                            Reply::Outputs { outputs } | Reply::Event { event: Event::OutputsChanged { outputs } } => {
+                                let mut shown = outputs.iter().filter(|o| o.in_desktop());
+                                if let Some(output) = shown.next()
+                                    && shown.next().is_none()
+                                    && output.scale.is_finite()
+                                    && output.scale > 0.0
+                                    && last.replace(output.scale) != Some(output.scale)
+                                {
+                                    watch.publish(CaptureEvent::Scale(output.scale), on_event.as_ref(), &generation);
+                                }
+                            }
+                            Reply::Event { event: Event::Painted { .. } } if period.is_some() => mark(&watch.dirty),
+                            _ => {}
                         }
                     }
                 }
@@ -1021,6 +1044,7 @@ fn follow_paints(screen: WatchedScreen, watch: Arc<LiveWatch>, on_event: Arc<dyn
                     watch.events.lock().unwrap_or_else(|e| e.into_inner()).take();
                     drop(client);
                     // Older compositors explicitly reject the subscription.
+                    let Some(period) = period else { return };
                     while watch.wait_for_events(period, Some(&generation)) && generation.is_current() {
                         mark(&watch.dirty);
                     }
@@ -1212,10 +1236,10 @@ impl ScreenSource for LocalScreenSource {
                     Err(WatchError::Replaced) => return watch.retire(&screen.name, on_event.as_ref()),
                 }
             }
-            if !modifiers.is_empty() && stream_live(&screen, on_event.as_ref(), &modifiers, &watch) {
+            if !modifiers.is_empty() && stream_live(&screen, &on_event, &modifiers, &watch) {
                 return;
             }
-            let mut events_error = follow_paints(screen.clone(), watch.clone(), on_event.clone(), period).err().map(|e| format!("couldn't follow screen {}: {e}", screen.name));
+            let mut events_error = follow_display(screen.clone(), watch.clone(), on_event.clone(), Some(period)).err().map(|e| format!("couldn't follow screen {}: {e}", screen.name));
             let poll_for_pictures = events_error.is_some();
             // Keep capture activity out of the directory watched by screen inventory.
             let views = screens::dir().join("views");
@@ -1326,6 +1350,8 @@ impl ScreenSource for LocalScreenSource {
         let name = self.id.name.clone();
         let player = self.player.clone();
         let seg_cache = self.seg_cache.clone();
+        let failed: Arc<dyn Fn(HistoryEvent) + Send + Sync> = on_event.into();
+        let on_event = failed.clone();
         let spawned = std::thread::Builder::new().name("screen-history".into()).spawn(move || {
             let mut reader = history::Reader::default();
             let mut first = true;
@@ -1406,6 +1432,7 @@ impl ScreenSource for LocalScreenSource {
             watch
         } else {
             self.history_following.store(false, Ordering::Release);
+            failed(HistoryEvent::Failed(olo_kit::tr!("{}: {}", olo_kit::tr!("History"), olo_kit::tr!("Unavailable"))));
             None
         };
         Box::new(LocalHistoryHandle { watch, stop, following: self.history_following.clone() })
@@ -2159,7 +2186,7 @@ mod tests {
             let (mut peer, request) = next_view_request(&resumed, deadline).expect("both workers should reconnect");
             match request {
                 Request::SubscribeTo { events } => {
-                    assert_eq!(events, [EventKind::Painted]);
+                    assert_eq!(events, [EventKind::Painted, EventKind::Outputs]);
                     saw_subscription = true;
                 }
                 Request::Screenshot { path, .. } => {
@@ -2210,16 +2237,19 @@ mod tests {
         }
     }
 
-    fn recovered_subscription(listener: &UnixListener, absent: &str) -> BufReader<UnixStream> {
+    fn recovered_subscription(listener: &UnixListener, rx: &std::sync::mpsc::Receiver<LiveEvent>, absent: &str) -> BufReader<UnixStream> {
         let deadline = Instant::now() + LONG_ENOUGH;
         while let Some((mut peer, request)) = next_view_request(listener, deadline) {
             match request {
                 Request::Screenshot { path, .. } => {
                     fixture_pixels(Path::new(&path));
                     writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+                    // A picture can arrive before either subscription. Account
+                    // for its callback before checking the next display event.
+                    assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
                 }
                 Request::SubscribeTo { events } => {
-                    assert_eq!(events, [EventKind::Painted]);
+                    assert_eq!(events, [EventKind::Painted, EventKind::Outputs]);
                     return peer;
                 }
                 other => panic!("unexpected fixture request: {other:?}"),
@@ -2228,7 +2258,14 @@ mod tests {
         panic!("{absent}");
     }
 
-    fn draw_through_subscription(listener: &UnixListener, painted: &mut BufReader<UnixStream>, rx: &std::sync::mpsc::Receiver<LiveEvent>) {
+    fn start_painted_subscription(painted: &mut BufReader<UnixStream>) {
+        writeln!(painted.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+        let mut line = String::new();
+        painted.read_line(&mut line).unwrap();
+        assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), Request::Outputs);
+    }
+
+    fn draw_through_subscription(listener: &UnixListener, painted: &mut BufReader<UnixStream>, rx: &std::sync::mpsc::Receiver<LiveEvent>, displays: bool) {
         // Finish captures already requested during reconnect before sending the paint.
         let quiet = Duration::from_secs_f64(2.0 / FPS);
         while let Some((mut peer, request)) = next_view_request(listener, Instant::now() + quiet) {
@@ -2236,6 +2273,21 @@ mod tests {
             fixture_pixels(Path::new(&path));
             writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
             assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
+        }
+        if displays {
+            let display = |scale| {
+                serde_json::json!({"name":"HEADLESS-1","make":"Olo","model":"Headless","physical_size_mm":[0,0],
+                "modes":[], "current_mode":{"width":800,"height":600,"refresh":60000},"position":[0,0],"scale":scale})
+            };
+            for (reply, expected) in
+                [(serde_json::json!({"type":"outputs","outputs":[display(1.5)]}), 1.5), (serde_json::json!({"type":"event","event":{"type":"outputs_changed","outputs":[display(2.0)]}}), 2.0)]
+            {
+                writeln!(painted.get_mut(), "{reply}").unwrap();
+                assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Scale(s), .. } if s == expected));
+            }
+        } else {
+            // A refused snapshot must leave the paint subscription intact.
+            writeln!(painted.get_mut(), "{{\"type\":\"error\",\"message\":\"unknown request\"}}").unwrap();
         }
         writeln!(painted.get_mut(), "{}", serde_json::to_string(&Reply::Event { event: Event::Painted { output: "fixture".into() } }).unwrap()).unwrap();
         assert!(answer_view_picture(listener), "a paint on the recovered subscription did not request a picture");
@@ -2255,11 +2307,11 @@ mod tests {
         std::thread::sleep(2 * LIVE_RETRY);
 
         let listener = UnixListener::bind(&fixture.screen.olo_socket).unwrap();
-        let mut painted = recovered_subscription(&listener, "the event worker never connected once the socket appeared");
-        writeln!(painted.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+        let mut painted = recovered_subscription(&listener, &rx, "the event worker never connected once the socket appeared");
+        start_painted_subscription(&mut painted);
         assert!(answer_view_picture(&listener));
         assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
-        draw_through_subscription(&listener, &mut painted, &rx);
+        draw_through_subscription(&listener, &mut painted, &rx, false);
     }
 
     #[test]
@@ -2272,20 +2324,20 @@ mod tests {
         fixture.publish();
         let source = LocalScreenSource::from_running(&fixture.screen, None, None);
         let (mut watch, rx) = watch_events(&source, Vec::new());
-        let mut painted = recovered_subscription(&listener, "the first subscription never opened");
-        writeln!(painted.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+        let mut painted = recovered_subscription(&listener, &rx, "the first subscription never opened");
+        start_painted_subscription(&mut painted);
         drop(painted);
 
-        let mut painted = recovered_subscription(&listener, "the event worker never reconnected after EOF");
-        writeln!(painted.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+        let mut painted = recovered_subscription(&listener, &rx, "the event worker never reconnected after EOF");
+        start_painted_subscription(&mut painted);
         assert!(answer_view_picture(&listener));
         assert!(matches!(rx.recv_timeout(LONG_ENOUGH).unwrap(), LiveEvent::Capture { event: CaptureEvent::Rgba(_), .. }));
-        draw_through_subscription(&listener, &mut painted, &rx);
+        draw_through_subscription(&listener, &mut painted, &rx, true);
         watch.set_paused(true);
         assert_eq!(painted.read(&mut [0; 1]).unwrap(), 0);
         assert!(next_view_request(&listener, Instant::now() + 2 * LIVE_RETRY).is_none());
         watch.set_paused(false);
-        let _painted = recovered_subscription(&listener, "the event worker never reconnected on resume");
+        let _painted = recovered_subscription(&listener, &rx, "the event worker never reconnected on resume");
     }
 
     #[test]
@@ -2305,7 +2357,7 @@ mod tests {
             let Some((mut peer, request)) = next_view_request(&listener, deadline) else { break };
             match request {
                 Request::SubscribeTo { events } => {
-                    assert_eq!(events, [EventKind::Painted]);
+                    assert_eq!(events, [EventKind::Painted, EventKind::Outputs]);
                     subscriptions += 1;
                 }
                 Request::Screenshot { path, .. } => {
@@ -2322,7 +2374,7 @@ mod tests {
         assert!(subscriptions >= 3, "the fixture did not see repeated subscriptions");
         assert!(pixels.starts_with(&[1, 2, 3]), "handshake EOF left Live without fresh pictures: {pixels:?}");
 
-        let mut painted = recovered_subscription(&listener, "the next subscription never opened");
+        let mut painted = recovered_subscription(&listener, &rx, "the next subscription never opened");
         watch.set_paused(true);
         assert_eq!(painted.read(&mut [0; 1]).unwrap(), 0);
         let deadline = Instant::now() + 2 * LIVE_RETRY;
@@ -2333,7 +2385,7 @@ mod tests {
             assert!(next_view_request(&listener, deadline).is_none(), "the paused watch kept requesting pictures");
         }
         watch.set_paused(false);
-        let _painted = recovered_subscription(&listener, "the event worker never retried on resume");
+        let _painted = recovered_subscription(&listener, &rx, "the event worker never retried on resume");
     }
 
     #[test]
@@ -2659,7 +2711,8 @@ mod tests {
         let deadline = Instant::now() + crate::test_wait::HANG_GUARD;
         let alert = olo_kit::tr!("Agent Screens");
         loop {
-            let refused = olo_kit::ask_windows(Duration::from_secs(2), move |cx| {
+            // Once this query closes the alert, no later query can find it.
+            let refused = olo_kit::ask_windows(deadline.saturating_duration_since(Instant::now()), move |cx| {
                 let tree = olo_kit::agent::tree(cx);
                 if tree.title == alert && tree.nodes.iter().any(|n| n.name.as_deref().is_some_and(|name| name.contains("Someone else is controlling"))) {
                     cx.close_window();
@@ -2750,7 +2803,7 @@ mod tests {
                 if controlling() {
                     break false;
                 }
-                let refused = olo_kit::ask_windows(Duration::from_secs(2), move |cx| {
+                let refused = olo_kit::ask_windows(deadline.saturating_duration_since(Instant::now()), move |cx| {
                     let tree = olo_kit::agent::tree(cx);
                     if tree.title == title && tree.nodes.iter().any(|node| node.name.as_deref().is_some_and(|name| name.contains("fixture screenshot unavailable"))) {
                         cx.close_window();
@@ -3221,48 +3274,35 @@ mod tests {
         let sock_path = dir.join("olo.sock");
         let listener = UnixListener::bind(&sock_path).unwrap();
         let ctrl_path = rt.join("qa.control");
-        let (release_tx, release_rx) = channel::<()>();
-
-        let server = std::thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let mut writer = stream.try_clone().unwrap();
-            let mut reader = BufReader::new(stream);
-            let mut line = String::new();
-            let _ = reader.read_line(&mut line);
-            writeln!(writer, "{{\"type\":\"ok\"}}").unwrap();
-            writer.flush().unwrap();
-            line.clear();
-            // Hold the final key-up reply until the test releases the barrier!
-            let _ = reader.read_line(&mut line);
-            let _ = release_rx.recv();
-            writeln!(writer, "{{\"type\":\"ok\"}}").unwrap();
-            writer.flush().unwrap();
-        });
-
         let src = LocalScreenSource::from_stopped("qa", None, false, None);
         let lock = screens::try_acquire_control_in(&rt, "qa").unwrap();
         let pinned = PinnedSession::pin(std::process::id() as i32, sock_path);
-        src.begin_control_session(pinned, "wayland-test".into(), lock, Duration::from_secs(2), None).unwrap();
+        src.begin_control_session(pinned, "wayland-test".into(), lock, LONG_ENOUGH, None).unwrap();
 
-        // 1. Short timeout MUST return Err AND keep `pending_release` set in `ControlSlot`.
-        let err = src.finish_control_session_with_timeout(vec![SyntheticEvent::Key { key: 30, pressed: false }], true, Duration::from_millis(45)).unwrap_err();
+        // Start the release and give the first waiter no time to finish it.
+        let err = src.finish_control_session_with_timeout(vec![SyntheticEvent::Key { key: 30, pressed: false }], true, Duration::ZERO).unwrap_err();
         assert!(err.contains("Timed out"), "expected timeout error, got: {err}");
-        assert!(ctrl_path.is_file(), ".control lock must remain held while release worker is still blocked");
+        let (mut peer, request) = next_view_request(&listener, Instant::now() + LONG_ENOUGH).expect("no input request");
+        assert_eq!(request, Request::OwnInput);
+        writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+        let mut line = String::new();
+        peer.read_line(&mut line).unwrap();
+        assert_eq!(serde_json::from_str::<Request>(&line).unwrap(), Request::ReleaseInput);
 
-        // 2. A second waiter MUST still see the unfinished pending_release gate and return Err on timeout!
-        let err2 = src.finish_control_session_with_timeout(Vec::new(), true, Duration::from_millis(35)).unwrap_err();
-        assert!(err2.contains("Timed out"), "second waiter must still block on pending_release, got: {err2}");
+        // A second waiter still sees the outstanding release and the lease.
+        let err = src.finish_control_session_with_timeout(Vec::new(), true, Duration::ZERO).unwrap_err();
+        assert!(err.contains("Timed out"), "the second waiter missed the unfinished release: {err}");
+        assert!(ctrl_path.is_file(), "the lease was dropped before the release reply");
 
-        // 3. A reply can take longer than half a second and still arrive
-        // within the compositor's input timeout.
-        let delayed = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(650));
-            release_tx.send(()).unwrap();
-        });
-        let result = src.release_control_and_wait(Vec::new());
-        delayed.join().unwrap();
-        server.join().unwrap();
-        result.expect("release completes once the worker finishes");
+        // Stop used to give up after half a second even when the compositor
+        // still had time to answer. Hold the actual reply past that point.
+        let (finished, result) = channel();
+        let waiting = std::thread::spawn(move || finished.send(src.release_control_and_wait(Vec::new())).unwrap());
+        assert!(matches!(result.recv_timeout(Duration::from_millis(650)), Err(std::sync::mpsc::RecvTimeoutError::Timeout)));
+        assert!(ctrl_path.is_file(), "the lease was dropped while Stop waited");
+        writeln!(peer.get_mut(), "{{\"type\":\"ok\"}}").unwrap();
+        result.recv_timeout(LONG_ENOUGH).unwrap().expect("release completes once the worker finishes");
+        waiting.join().unwrap();
         assert!(!ctrl_path.exists(), ".control must be unlinked once pending release finishes");
     }
 

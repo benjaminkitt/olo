@@ -326,6 +326,12 @@ pub struct Request {
     pub usage: Usage,
 }
 
+impl Request {
+    pub(crate) fn local_day(&self) -> String {
+        chrono::DateTime::from_timestamp(self.at, 0).map_or_else(today, |t| t.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+    }
+}
+
 /// How many of an account's latest requests it keeps.
 pub const RECENT: usize = 25;
 
@@ -345,11 +351,14 @@ impl ResetCredit {
             // bucket or an ambiguous synthetic `model:*` / `quota` observation.
             return self.clears.contains(&w.name);
         }
-        // (Fable's week: `seven_day_overage_included` is a weekly limit,
-        // never a 5-hour one.)
-        let weekly = w.name.starts_with("seven_day") || w.name.ends_with("/seven_day");
-        let fable_week = weekly && (w.models.iter().any(|m| m == "fable") || w.name.contains("fable"));
-        (self.gives_back_weekly && w.name == "seven_day") || self.clears.iter().any(|c| *c == w.name || (fable_week && c == "seven_day_overage_included"))
+        self.clears_claude(&w.name, w.models.iter().any(|m| m == "fable"))
+    }
+
+    fn clears_claude(&self, meter: &str, fable: bool) -> bool {
+        // `seven_day_overage_included` is Fable's weekly limit.
+        let weekly = meter.starts_with("seven_day") || meter.ends_with("/seven_day");
+        let fable_week = weekly && (fable || meter.contains("fable"));
+        (self.gives_back_weekly && meter == "seven_day") || self.clears.iter().any(|c| c == meter || (fable_week && c == "seven_day_overage_included"))
     }
 
     /// Whether this credit can restore allowance for requests of `family`
@@ -542,7 +551,7 @@ pub struct ClearedScope {
 impl ClearedScope {
     // Claude's representative meter gets the refusal's exact deadline
     // in header_windows. Another shared meter can run out separately.
-    pub(crate) fn covers_account_hold(&self, a: &Account, credit: &ResetCredit) -> bool {
+    pub(crate) fn covers_account_hold(&self, a: &Account, credit: &ResetCredit, until: Option<i64>) -> bool {
         if !self.cleared_shared {
             return false;
         }
@@ -550,11 +559,23 @@ impl ClearedScope {
             return true;
         }
         let full = credit.clears.iter().any(|c| c == "five_hour") && (credit.gives_back_weekly || credit.clears.iter().any(|c| c == "seven_day"));
-        full || a.windows.iter().any(|w| w.is_shared() && w.resets_at == a.cooldown_until && credit.clears(a.provider, w))
+        full || a.windows.iter().any(|w| w.is_shared() && w.resets_at == until && credit.clears(a.provider, w))
     }
 
     pub(crate) fn covers_model(&self, family: &str) -> bool {
         self.cleared_models.iter().any(|scope| family_matches(scope, family))
+    }
+
+    pub(crate) fn covers_model_hold(&self, provider: Provider, windows: &[Window], credit: &ResetCredit, family: &str, until: i64) -> bool {
+        // A model can have both a five-hour and a weekly limit. Keep
+        // its refusal if the matching meter would survive this grant.
+        self.covers_model(family) && (provider != Provider::Claude || !windows.iter().any(|w| !w.is_shared() && w.applies_to(family) && w.resets_at == Some(until) && !credit.clears(provider, w)))
+    }
+
+    pub(crate) fn covers_model_paid(&self, provider: Provider, credit: &ResetCredit, family: &str, meter: &str) -> bool {
+        // The paid mark names the meter even if the latest usage report
+        // omits it. A different limit on the same model can reset separately.
+        if provider == Provider::Claude && !meter.is_empty() { credit.clears_claude(meter, family == "fable") } else { self.covers_model(family) }
     }
 
     pub(crate) fn covers_paid(&self, credit: &ResetCredit, meter: &str) -> bool {
@@ -896,11 +917,10 @@ impl Account {
             return true;
         }
         let scope = self.grant_scope(credit);
-        let covered = |key: &str| !family_matches(key, family) || scope.covers_model(key);
-        (self.cooldown_until.is_none_or(|t| t <= now) || scope.covers_account_hold(self, credit))
-            && self.model_cooldowns.iter().all(|(key, &t)| t <= now || covered(key))
+        (self.cooldown_until.is_none_or(|t| t <= now) || scope.covers_account_hold(self, credit, self.cooldown_until))
+            && self.model_cooldowns.iter().all(|(key, &t)| t <= now || !family_matches(key, family) || scope.covers_model_hold(self.provider, &self.windows, credit, key, t))
             && self.paid.as_ref().is_none_or(|p| p.until <= now || scope.covers_paid(credit, &p.meter))
-            && self.model_paid.iter().all(|(key, p)| p.until <= now || covered(key))
+            && self.model_paid.iter().all(|(key, p)| p.until <= now || !family_matches(key, family) || scope.covers_model_paid(self.provider, credit, key, &p.meter))
             && self
                 .bucket_refusals
                 .iter()
@@ -1015,18 +1035,24 @@ impl Account {
     }
 
     /// Count a finished request.
-    pub fn record(&mut self, usage: &Usage, today: &str, at: i64) {
+    pub fn record(&mut self, usage: &Usage, day: &str, at: i64) {
         self.total.add(usage);
-        if self.today.0 != today {
-            self.today = (today.to_owned(), Usage::default());
+        if self.today.0 != day {
+            // A previous copy can report yesterday's last turn after
+            // this one has already counted today's first.
+            if self.last_used.is_some_and(|latest| latest > at) {
+                return;
+            }
+            self.today = (day.to_owned(), Usage::default());
         }
         self.today.1.add(usage);
-        self.last_used = Some(at);
+        self.last_used = self.last_used.max(Some(at));
     }
 
     /// Keep a finished request in its strip.
     pub fn finished(&mut self, r: Request) {
-        self.recent.push_back(r);
+        let at = self.recent.partition_point(|old| old.at <= r.at);
+        self.recent.insert(at, r);
         while self.recent.len() > RECENT {
             self.recent.pop_front();
         }

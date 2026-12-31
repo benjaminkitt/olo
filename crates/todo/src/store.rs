@@ -89,11 +89,18 @@ pub fn hue_of(hex: &str) -> Option<Hue> {
     HEX.iter().min_by_key(|(_, c)| (r - i32::from(c[0])).pow(2) + (g - i32::from(c[1])).pow(2) + (b - i32::from(c[2])).pow(2)).map(|(h, _)| *h)
 }
 
-/// A file's name for a UID: what a path can't hold, as `_`.
+/// Keep a task or list visible and within one path component.
+fn visible_name(name: &str, fallback: &str) -> String {
+    let name = name.trim_start_matches('.');
+    if name.is_empty() {
+        return fallback.to_owned();
+    }
+    name.replace(|c: char| matches!(c, '/' | '\\') || c.is_control(), "_")
+}
+
+/// A file's name for a UID.
 pub fn file_name(uid: &str) -> String {
-    let safe: String = uid.chars().map(|c| if c == '/' || c == '\\' || c == '\0' || c.is_control() { '_' } else { c }).collect();
-    let safe = safe.trim_start_matches('.');
-    format!("{}.ics", if safe.is_empty() { "to-do" } else { safe })
+    format!("{}.ics", visible_name(uid, "to-do"))
 }
 
 /// Pin the name before opening it. Never wait for a FIFO or open a
@@ -271,13 +278,13 @@ pub fn change_list(root: &Path, was: Option<&List>, list: &List) -> io::Result<(
     Ok(())
 }
 
-/// A list's folder moved to the Trash (where Tracker puts it back from):
-/// where it went. (A place reserved for it alone: never over another, and an
-/// id that isn't one name — empty, "..", a slash — refused before a path is
-/// made from it.)
+/// Show the list title in the Trash. Undo and Restore use the original
+/// folder name in the Trash record.
 pub fn trash_list(root: &Path, id: &str) -> io::Result<PathBuf> {
-    olo_xdg::trash::check_name(id)?;
-    olo_xdg::trash::move_to_trash(&root.join(id))
+    use olo_xdg::{file::rename_new, trash};
+    let from = root.join(trash::check_name(id)?);
+    let name = visible_name(&read_text(&from.join("displayname")), id);
+    trash::move_to_trash_in(&trash::trash_dir(), &from, name, &from, || Ok(()), |src, dst| rename_new(src, dst).map_err(trash::Moved::Nowhere))
 }
 
 /// A list's folder brought back from where `trash_list` put it: never over a

@@ -17,10 +17,10 @@ headless session of its own at each scale and theme, its first window's
 content is shot once it has settled, and the two shots are compared:
 how many pixels differ by more than --tolerance (0: any difference) in
 any channel, and where. Differing shots and a picture of where they
-differ are kept in --out (/var/tmp/olo-kit-compare). Exits 1 if any
-differ.
+differ are kept in --out, or in a new folder named in the report.
+Exits 1 if any differ.
 """
-import json, os, subprocess, sys, time
+import json, os, runpy, subprocess, sys, time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 TSESSION = os.path.join(ROOT, "tools", "dev", "tsession")
@@ -42,7 +42,6 @@ def windows():
 
 
 def shot(program, args, scale, theme, size, settle, path, steps=(), env=(), title=None, then=None):
-    tsession("stop", NAME, check=False)
     tsession("start", NAME, size, f"--{theme}", "--scale", str(scale))
     try:
         tsession("run", NAME, *env, program, *args)
@@ -55,7 +54,7 @@ def shot(program, args, scale, theme, size, settle, path, steps=(), env=(), titl
                 break
             time.sleep(0.1)
         if not win:
-            sys.exit(f"{program}: no window after 20 s (see /var/tmp/olo-dev/{NAME}/)")
+            sys.exit(f"{program}: no window after 20 s")
         time.sleep(settle)
         win = pick(windows()) or win
         c = win["content"]
@@ -95,7 +94,7 @@ def shot(program, args, scale, theme, size, settle, path, steps=(), env=(), titl
         tsession("stop", NAME, check=False)
 
 
-def main():
+def main(folders):
     a = sys.argv[1:]
 
     def opt(name, default):
@@ -110,7 +109,7 @@ def main():
     themes = opt("--themes", "light,dark").split(",")
     size = opt("--size", "1000x800")
     then = opt("--then", None)
-    out = opt("--out", "/var/tmp/olo-kit-compare")
+    out = opt("--out", folders.work)
     tolerance = int(opt("--tolerance", "0"))
     settle = float(opt("--settle", "1.0"))
     steps = [w.strip() for w in opt("--do", "").split(";")]
@@ -154,8 +153,12 @@ def main():
             mask.save(where)
             print(f"DIFF {tag}: {count} pixels differ (most by {worst}) within {box}; see {po}, {pn}, {where}")
             bad += 1
+    if bad and out == folders.work:
+        folders.keep = True
+        print(f"Pictures in {out}")
     sys.exit(1 if bad else 0)
 
 
 if __name__ == "__main__":
-    main()
+    with runpy.run_path(TSESSION + "-paths")["check_folders"](NAME) as folders:
+        main(folders)

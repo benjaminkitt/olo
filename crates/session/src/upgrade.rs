@@ -1922,8 +1922,8 @@ mod tests {
 
     #[test]
     fn an_upgrade_asked_for_during_a_build_waits_for_it() {
-        let base = std::env::temp_dir().join(format!("olo-waiting-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let scratch = crate::test_dir::new("olo-waiting-");
+        let base = scratch.path().join("files");
         let (from, to) = (base.join("build"), base.join("bin"));
         std::fs::create_dir_all(&from).unwrap();
         std::fs::create_dir_all(&to).unwrap();
@@ -1967,13 +1967,12 @@ mod tests {
         assert!(done);
         w.last = None;
         assert!(!w.check());
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
     fn fonts_come_along() {
-        let base = std::env::temp_dir().join(format!("olo-fonts-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let scratch = crate::test_dir::new("olo-fonts-");
+        let base = scratch.path().join("files");
         let build = base.join("repo/target/release");
         std::fs::create_dir_all(&build).unwrap();
         std::fs::create_dir_all(base.join("repo/data/fonts")).unwrap();
@@ -1986,7 +1985,6 @@ mod tests {
         assert_eq!(std::fs::metadata(to.join("OFL.txt")).unwrap().permissions().mode() & 0o777, 0o644);
         // Nothing new: nothing copied.
         assert_eq!(sync_fonts(&build, &to).unwrap(), 0);
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -2016,8 +2014,8 @@ mod tests {
 
     #[test]
     fn icons_come_along() {
-        let base = std::env::temp_dir().join(format!("olo-icons-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let scratch = crate::test_dir::new("olo-icons-");
+        let base = scratch.path().join("files");
         let build = base.join("repo/target/release");
         std::fs::create_dir_all(&build).unwrap();
         std::fs::create_dir_all(base.join("repo/data/icons/svg")).unwrap();
@@ -2037,7 +2035,6 @@ mod tests {
         assert!(!to.join("src").exists() && !to.join("16").exists() && !to.join("manifest.txt").exists() && !to.join("svg/gone.svg").exists());
         // Nothing new: nothing copied.
         assert_eq!(sync_icons(&build, &to).unwrap(), 0);
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// The version just installed copies the build tree's data again only
@@ -2070,8 +2067,8 @@ mod tests {
 
     #[test]
     fn themes_come_along() {
-        let base = std::env::temp_dir().join(format!("olo-themes-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let scratch = crate::test_dir::new("olo-themes-");
+        let base = scratch.path().join("files");
         let build = base.join("repo/target/release");
         let theme = base.join("repo/data/themes/platinum");
         std::fs::create_dir_all(&build).unwrap();
@@ -2102,13 +2099,12 @@ mod tests {
         std::fs::remove_file(theme.join("icons/recolour.txt")).unwrap();
         assert_eq!(sync_themes(&build, &to).unwrap(), 1);
         assert!(!ours.join("icons/recolour.txt").exists());
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
     fn wallpapers_come_along_and_old_ones_go() {
-        let base = std::env::temp_dir().join(format!("olo-wallpapers-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let scratch = crate::test_dir::new("olo-wallpapers-");
+        let base = scratch.path().join("files");
         let build = base.join("repo/target/release");
         let pack = base.join("repo/data/wallpapers");
         std::fs::create_dir_all(&build).unwrap();
@@ -2131,12 +2127,12 @@ mod tests {
         std::fs::write(pack.join("4k/blueberry-union.webp"), "webp").unwrap();
         assert_eq!(sync_wallpapers(&build, &to).unwrap(), 2);
         assert!(to.join("4k/blueberry-union.webp").is_file() && !to.join("4k/blueberry-union.jpg").exists());
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
     fn finds_and_installs_newer_programs() {
-        let root = std::env::temp_dir().join(format!("olo-upgrade-test-{}", std::process::id()));
+        let scratch = crate::test_dir::new("olo-upgrade-test-");
+        let root = scratch.path().join("files");
         let (from, to) = (root.join("build"), root.join("bin"));
         std::fs::create_dir_all(&from).unwrap();
         std::fs::create_dir_all(&to).unwrap();
@@ -2153,28 +2149,25 @@ mod tests {
         // Fresh from the linker: wait.
         program(&from, "olo-a", 0);
         assert_eq!(newer(&from, &to), None);
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn old_programs_become_links_to_new_ones() {
-        let dir = std::env::temp_dir().join(format!("olo-links-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        program(&dir, "olo-deskbar", 10);
-        program(&dir, "tabula-deskbar", 100);
-        program(&dir, "olo-tracker", 10);
-        program(&dir, "tabula-gone", 100);
-        link_old_names(&dir);
+        let scratch = crate::test_dir::new("olo-links-test-");
+        let dir = scratch.path();
+        program(dir, "olo-deskbar", 10);
+        program(dir, "tabula-deskbar", 100);
+        program(dir, "olo-tracker", 10);
+        program(dir, "tabula-gone", 100);
+        link_old_names(dir);
         assert_eq!(std::fs::read_link(dir.join("tabula-deskbar")).unwrap(), Path::new("olo-deskbar"));
         assert_eq!(std::fs::read_to_string(dir.join("tabula-deskbar")).unwrap(), "olo-deskbar");
         // Only old names that were there; and an old program with no new
         // one stays.
         assert!(std::fs::symlink_metadata(dir.join("tabula-tracker")).is_err());
         assert!(std::fs::symlink_metadata(dir.join("tabula-gone")).unwrap().is_file());
-        link_old_names(&dir);
+        link_old_names(dir);
         assert_eq!(std::fs::read_link(dir.join("tabula-deskbar")).unwrap(), Path::new("olo-deskbar"));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A session back from installing a release: what it had heard, that
@@ -2182,7 +2175,8 @@ mod tests {
     /// of another release, or of none, is left as it is.
     #[test]
     fn what_was_heard_of_the_release_now_installed_is_no_longer_newer() {
-        let dir = std::env::temp_dir().join(format!("olo-upgrade-settle-{}", std::process::id()));
+        let scratch = crate::test_dir::new("olo-upgrade-settle-");
+        let dir = scratch.path().join("files");
         let (bin, share) = (dir.join("bin"), dir.join("share/olo"));
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(&share).unwrap();
@@ -2202,7 +2196,6 @@ mod tests {
         std::fs::remove_file(&heard).unwrap();
         settle_heard(&heard, &bin);
         assert!(!heard.exists());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The session's release watcher chooses official vs fork from `updates.json`,

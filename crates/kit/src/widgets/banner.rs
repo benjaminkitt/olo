@@ -365,6 +365,10 @@ fn card(tone: Tone, title: SharedString, detail: SharedString, actions: Option<E
         let p = theme::palette();
         style::fill_rect(g, b, style::c(tone.fill(&p)));
         style::frame_rect(g, b, tone.ink(&p));
+        // The mark shares the title's top inset. Wrapping the detail or
+        // adding a row of buttons below it leaves the mark in place.
+        let side = px(MARK + 2. * m::SPACING);
+        crate::review::band(g, Bounds::new(b.origin, olo_interface::size(side, side)));
         g.agent(agent::Node { role: "Alert", name: Some(name.clone()), value: Some(value.clone()), bounds: b, enabled: true, ..Default::default() });
     })
     .paint_key(style::key(("alert-card", tone, &title, &detail)))
@@ -402,15 +406,10 @@ fn card(tone: Tone, title: SharedString, detail: SharedString, actions: Option<E
     div().relative().w_full().child(back).child(row).into_element()
 }
 
-/// A countdown to something about to be done by itself, with Stop: a
-/// small raised panel of one line (`lead`, a mark saying what will be
-/// done, then `text`, "Auto Approve answers Yes in 12 s") and a small
-/// Stop button (`id`), for an app to set over the corner of what it is
-/// about (Terminal's tab, Rex's pane). Agents read it as a Status, its
-/// Stop a button. Redrawn by its app as the count goes; nothing of it
-/// runs by itself. (Its padding even all round, its edge the raised
-/// bevel in light and dark alike: it had a flat box with an outline in
-/// light and no edge in dark, Opus's review, 2026-11-24.)
+/// The app updates this countdown as it approaches a decision. The
+/// raised panel shows `lead` (a mark), `text` ("Yes in 12 s") and a Stop
+/// button. Stop moves below the words when space runs short. Agents
+/// read the countdown as a Status and Stop as a button.
 pub fn countdown_box(lead: Option<Element>, text: SharedString, id: SharedString, on_stop: impl Fn(&olo_interface::ClickEvent, &mut olo_interface::WindowCx) + 'static) -> Element {
     countdown_box_about(lead, text, None, None, id, on_stop)
 }
@@ -449,13 +448,16 @@ pub fn countdown_box_about(
     .paint_key(key)
     .absolute()
     .inset_0();
-    let stop = crate::widgets::Button::new("Stop").small().id(id).on_click(on_stop);
+    // A single line and its button share one height and baseline.
+    // With a second line, center the small button beside both lines.
+    let stop = crate::widgets::Button::new("Stop").id(id).on_click(on_stop);
+    let stop = if about.is_some() { stop.small() } else { stop.min_width(0.0) };
     let mut words = div().flex().flex_row().items_center().gap(px(m::MARK_GAP));
     if let Some(lead) = lead {
         words = words.child(lead);
     }
     let words = words.child(StringView::new(text));
-    // (Its parts' height: its words' row, the line under it, and Stop's, shorter.)
+    // Stop fits inside the height of the words and any detail below them.
     let parts = m::CONTROL_HEIGHT + if about.is_some() { m::LABEL_ROW } else { 0.0 };
     let words = match about {
         // (As wide as its words, to its most: a cut line is given its width.)
@@ -463,19 +465,111 @@ pub fn countdown_box_about(
             let width = f32::from(style::text_width(about.clone(), style::SMALL_SIZE, style::ui_font(olo_interface::FontWeight::NORMAL))).ceil().min(most);
             div().flex().flex_col().child(words).child(div().w(px(width)).child(StringView::new(about).small(true).dim(true).cut_words(true).height(m::LABEL_ROW))).into_element()
         }
-        None => words.into_element(),
+        None => words.flex_shrink_0().into_element(),
     };
-    let panel = div().relative().flex().flex_row().items_center().gap(px(m::LABEL_GAP)).child(back).child(words).child(stop);
+    // A program behind the countdown can act on a single mouse press.
+    use olo_interface::InteractiveElement as _;
+    let panel = div().relative().occlude().flex().flex_row().items_center().gap(px(m::LABEL_GAP)).child(back).child(words).child(stop);
     match row.filter(|r| *r >= 1.0) {
         // (The fewest rows that leave its parts 4 points at least above and below.)
         Some(row) => panel.px(px(m::TIGHT)).h(px(((parts + 8.0) / row).ceil() * row)).into_element(),
-        None => panel.p(px(m::TIGHT)).into_element(),
+        // Keep the decision and its time together when Stop needs a second line.
+        None => panel.min_w_0().flex_wrap().justify_end().gap_y(px(m::TIGHT)).p(px(m::TIGHT)).into_element(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pressing_stop_does_not_also_click_the_terminal() {
+        crate::test_language::in_language("ru", countdown_clicks);
+    }
+
+    fn countdown_clicks() {
+        use crate::lint::{DRAWN_GUARD, Lint, drawn, until_drawn};
+        use crate::widgets::agent_marks::{auto_answer_said, auto_approve_in_pane};
+        use olo_interface::{Cx, InteractiveElement as _, MouseButton, View};
+        use std::sync::mpsc;
+
+        struct Pane(mpsc::Sender<&'static str>);
+        impl View for Pane {
+            type Message = ();
+            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+                let (down, up, stop) = (self.0.clone(), self.0.clone(), self.0.clone());
+                let terminal = div().size_full().on_mouse_down(MouseButton::Left, move |_, _| down.send("press").unwrap()).on_mouse_up(MouseButton::Left, move |_, _| up.send("release").unwrap());
+                let timer = auto_approve_in_pane(15, f32::from(cx.viewport_size().width), "stop", move |_, _| stop.send("stop").unwrap());
+                div().relative().size_full().child(terminal).child(timer)
+            }
+        }
+
+        let _lint = Lint::new();
+        let (tx, rx) = mpsc::channel();
+        let window = crate::open_window(crate::WindowOptions::new("Countdown", 460., 200.), move |_| Pane(tx));
+        let words = auto_answer_said(15, true, true);
+        for scale in [1.25, 1.5, 1.75, 2., 1.] {
+            drawn(&window, move |cx| cx.set_headless_scale(scale));
+            until_drawn(&window, "the countdown to take the display scale", move |_, cx| cx.scale_factor() == scale && !cx.resize_pending() && !cx.commit_held());
+            let lines = drawn(&window, crate::review::drawn_lines);
+            let baseline = |text: &str| {
+                let (_, y, _) = lines.iter().find(|(s, ..)| s == text).unwrap_or_else(|| panic!("missing {text} in {lines:?}"));
+                (y * scale).round() as i32
+            };
+            assert_eq!(baseline(&words), baseline(crate::words::tr("Stop")), "at {scale}×");
+        }
+        // At Terminal's minimum width, the old box cut off the start of “Да”.
+        drawn(&window, |cx| cx.resize_window(olo_interface::size(px(200.), px(200.))));
+        until_drawn(&window, "the narrow terminal", |_, cx| cx.viewport_size().width == px(200.) && !cx.resize_pending() && !cx.commit_held());
+        let nodes = drawn(&window, |cx| crate::agent::tree(cx).nodes);
+        let timer = nodes.iter().find(|n| n.role == "Status" && n.name.as_deref() == Some(words.as_str())).unwrap();
+        let stop = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(crate::words::tr("Stop"))).unwrap();
+        let answer = nodes.iter().find(|n| n.role == "Label" && n.name.as_deref() == timer.name.as_deref()).unwrap();
+        assert!(answer.x >= timer.x && answer.x + answer.width <= timer.x + timer.width && answer.y + answer.height <= stop.y, "{answer:?} beside {stop:?}");
+        assert!(timer.x >= m::SPACING && timer.x + timer.width <= 200. - m::SPACING, "{timer:?}");
+        assert!(stop.x >= timer.x && stop.x + stop.width <= timer.x + timer.width && stop.y + stop.height <= timer.y + timer.height, "{stop:?} in {timer:?}");
+        for at in [point(px(stop.x + stop.width / 2.), px(stop.y + stop.height / 2.)), point(px(15.), px(150.))] {
+            drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(DRAWN_GUARD).unwrap();
+        }
+        drawn(&window, |_| ());
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["stop", "press", "release"]);
+        window.close();
+    }
+
+    #[test]
+    fn an_alerts_icon_is_judged_beside_the_words_above_its_actions() {
+        use crate::{
+            lint,
+            widgets::{Button, button_row},
+        };
+        use olo_interface::{Cx, View};
+        use olo_kit_base::layout_review::{Parts, review};
+
+        struct Warning;
+        impl View for Warning {
+            type Message = ();
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let actions = button_row().child(Button::new("OK"));
+                div().flex().flex_col().w_full().child(alert_card(Tone::Warning, "Temporary files", "The temporary folder setting was refused.", actions))
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let window = crate::open_window(crate::WindowOptions::new("Warning", 570., 160.), |_| Warning);
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+            lint::until_drawn(&window, "the warning icon", move |_, cx| cx.scale_factor() == scale && icons::bitmap("warning", (MARK * scale).round() as u32).is_some());
+            let mut card = lint::drawn(&window, crate::review::drawn_parts);
+            let off = |p: &Parts| review(p, 570., 160., scale).into_iter().filter(|f| f.kind == "off-centre").count();
+            let normal = off(&card);
+            // Move only the icon in the recorded picture.
+            let icon = card.icons.iter_mut().find(|i| i.whole && i.rect.height() == MARK).expect("complete warning icon");
+            icon.rect.min.y += 4.;
+            icon.rect.max.y += 4.;
+            assert_eq!((normal, off(&card)), (0, 1), "warning icon at {scale}×");
+        }
+        window.close();
+    }
 
     /// A banner's words read on its own fill in every look the kit is checked in (light,
     /// dark, night), whatever its tone (a note's and a warning's, and every tone's set

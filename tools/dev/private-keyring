@@ -7,41 +7,101 @@
 #   tools/dev/private-keyring stop
 set -e
 DIR=/var/tmp/olo-dev/keyring
+paths=$(dirname "$(realpath "$0")")/tsession-paths
 case "$1" in
-start)
-    "$0" stop >/dev/null 2>&1 || true
-    mkdir -p "$DIR/home/.local/share" "$DIR/run"
-    chmod 700 "$DIR/run"
-    export DBUS_SESSION_BUS_ADDRESS="unix:path=$DIR/bus" HOME="$DIR/home" \
-        XDG_DATA_HOME="$DIR/home/.local/share" XDG_RUNTIME_DIR="$DIR/run"
-    # Nothing it starts (the bus activating GNOME Keyring, gcr's prompter
-    # if no test prompter answers) may reach the person's display.
-    unset GNOME_KEYRING_CONTROL WAYLAND_DISPLAY DISPLAY
-    # A bus of its own: busd if installed (`cargo install busd --root
-    # /var/tmp/olo-dev/busd`), else dbus-daemon with the session's rules
-    # (dbus-broker needs a systemd user manager).
-    BUSD=${BUSD:-/var/tmp/olo-dev/busd/bin/busd}
-    if [ -x "$BUSD" ]; then
-        setsid "$BUSD" --address "unix:path=$DIR/bus" >"$DIR/bus.log" 2>&1 < /dev/null &
-        echo $! > "$DIR/bus.pid"
-    else
-        dbus-daemon --config-file=/usr/share/dbus-1/session.conf --address="unix:path=$DIR/bus" --fork --print-pid > "$DIR/bus.pid"
-    fi
-    for _ in $(seq 50); do [ -S "$DIR/bus" ] && break; sleep 0.1; done
-    printf test | gnome-keyring-daemon --unlock --components=secrets --daemonize > "$DIR/keyring.env"
-    # The daemon claims org.freedesktop.secrets a moment after it starts.
-    for _ in $(seq 50); do [ -S "$DIR/run/keyring/control" ] && break; sleep 0.1; done
-    sleep 0.5
-    echo "export DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"
-    ;;
-stop)
-    # Only daemons started for this directory (by their environment);
-    # never the real keyring.
-    for pid in $(pgrep -u "$(id -u)" -x gnome-keyring-d); do
-        tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -qx "XDG_RUNTIME_DIR=$DIR/run" && kill "$pid"
-    done
-    [ -f "$DIR/bus.pid" ] && kill "$(cat "$DIR/bus.pid")" 2>/dev/null || true
-    rm -rf "$DIR"
-    ;;
+start) mkdir -p "${DIR%/*}" ;;
+stop) [ -d "$DIR" ] || exit 0 ;;
 *) echo "usage: $0 start|stop" >&2; exit 2 ;;
 esac
+# Serialize setup and cleanup. Daemons must not inherit the lock.
+exec 9<"${DIR%/*}"
+flock -n 9 || { echo "private-keyring: another start or stop is in progress" >&2; exit 1; }
+
+cleanup() {
+    trap - EXIT
+    trap '' HUP INT TERM
+    # The working directory stays pinned even if someone replaces DIR.
+    /usr/bin/python3 -IB - "$paths" "$DIR" "$instance" $(pgrep -u "$(id -u)" -x gnome-keyring-d || true) <<'PY'
+import os, runpy, shutil, signal, sys
+from pathlib import Path
+
+paths, directory, instance, *pids = sys.argv[1:]
+pidfd_open = runpy.run_path(paths)["pidfd_open"]
+expected = {os.fsencode(f"XDG_RUNTIME_DIR={directory}/run"), f"OLO_TEST_KEYRING={instance}".encode()}
+bus = Path("bus.pid")
+if bus.is_file() and not bus.is_symlink():
+    pids.append(bus.read_text().strip())
+for pid in set(pids):
+    if not pid.isdecimal() or int(pid) < 1:
+        continue
+    try:
+        fd = pidfd_open(int(pid))
+        try:
+            env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+            if expected.issubset(env):
+                signal.pidfd_send_signal(fd, signal.SIGTERM)
+        finally:
+            os.close(fd)
+    except (OSError, OverflowError):
+        pass
+
+for path in Path(".").iterdir():
+    if not path.is_symlink() and path.is_dir():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+root = Path(directory)
+if root.exists() and os.path.samestat(root.lstat(), Path(".").stat()):
+    root.rmdir()
+PY
+}
+
+if [ "$1" = stop ]; then
+    [ ! -L "$DIR" ] && [ -O "$DIR" ] || exit 1
+    cd "$DIR"
+    [ -f instance ] && [ ! -L instance ] && read -r instance original < instance || exit 1
+    [ "$original" = "$(stat -c %d:%i .)" ] || exit 1
+    [[ "$instance" =~ ^[a-f0-9-]{36}$ ]] || exit 1
+    cleanup
+    exit
+fi
+
+# Resolve the caller's optional busd path before entering the test folder.
+case "${BUSD:-}" in "" | /*) ;; *) BUSD=$PWD/$BUSD ;; esac
+read -r instance < /proc/sys/kernel/random/uuid
+if ! mkdir -m 700 "$DIR"; then
+    echo "private-keyring: cannot reserve $DIR. Stop the previous test before starting another." >&2
+    exit 1
+fi
+cd "$DIR"
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+export OLO_TEST_KEYRING="$instance"
+echo "$instance $(stat -c %d:%i .)" > instance
+mkdir -p home/.local/share run
+chmod 700 run
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$DIR/bus" HOME="$DIR/home" \
+    XDG_DATA_HOME="$DIR/home/.local/share" XDG_RUNTIME_DIR="$DIR/run"
+# Nothing it starts (the bus activating GNOME Keyring, gcr's prompter
+# if no test prompter answers) may reach the person's display.
+unset GNOME_KEYRING_CONTROL WAYLAND_DISPLAY DISPLAY
+# A bus of its own: busd if installed (`cargo install busd --root
+# /var/tmp/olo-dev/busd`), else dbus-daemon with the session's rules
+# (dbus-broker needs a systemd user manager).
+BUSD=${BUSD:-/var/tmp/olo-dev/busd/bin/busd}
+if [ -x "$BUSD" ]; then
+    setsid "$BUSD" 9<&- --address "unix:path=$DIR/bus" >bus.log 2>&1 < /dev/null &
+    echo $! > bus.pid
+else
+    dbus-daemon 9<&- --config-file=/usr/share/dbus-1/session.conf --address="unix:path=$DIR/bus" --fork --print-pid > bus.pid
+fi
+for _ in $(seq 50); do [ -S "$DIR/bus" ] && break; sleep 0.1; done
+[ -S "$DIR/bus" ] || { echo "private-keyring: the test bus did not start" >&2; exit 1; }
+printf test | gnome-keyring-daemon 9<&- --unlock --components=secrets --daemonize > keyring.env
+# The daemon claims org.freedesktop.secrets a moment after it starts.
+for _ in $(seq 50); do [ -S "$DIR/run/keyring/control" ] && break; sleep 0.1; done
+[ -S "$DIR/run/keyring/control" ] || { echo "private-keyring: the test keyring did not start" >&2; exit 1; }
+sleep 0.5
+[ "$DIR" -ef . ] && [ ! -L "$DIR" ] || exit 1
+echo "export DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS"
+trap - EXIT HUP INT TERM

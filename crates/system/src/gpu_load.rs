@@ -6,7 +6,10 @@
 //! asleep (runtime-suspended, as a hybrid laptop's NVIDIA one is while
 //! nothing uses it) is shown asleep and never asked, which would wake it.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 /// What kind of GPU, and what it is read through.
 #[derive(Debug, Clone)]
@@ -102,8 +105,8 @@ fn name_of(device: &Path, kind: &Kind, driver: &str) -> String {
     }
 }
 
-/// NVIDIA's library, the process's one (`gpu_tuning`'s: started again
-/// at each ask until it starts once; None without NVIDIA's driver).
+/// The tuning follower's persistent handle. The sampler keeps its
+/// own reference so that it can let go of a failed device.
 pub fn nvml() -> Option<&'static nvml_wrapper::Nvml> {
     crate::gpu_tuning::nvml().ok()
 }
@@ -186,60 +189,230 @@ pub fn nvidia_now(device: &Path, bus: &str) -> Option<NvidiaNow> {
     nvidia_now_in(Path::new("/sys"), device, bus, ask_nvidia)
 }
 
-fn nvidia_now_in(sys: &Path, device: &Path, bus: &str, ask: impl FnOnce(&str) -> Option<Readings>) -> Option<NvidiaNow> {
-    use std::{collections::HashMap, sync::Mutex, time::Instant};
-    static LAST: Mutex<Option<HashMap<String, (Instant, NvidiaNow)>>> = Mutex::new(None);
-    static SLEPT: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
-    let mut slept = SLEPT.lock().unwrap_or_else(|e| e.into_inner());
-    let slept = slept.get_or_insert_with(HashMap::new);
-    // (Read once: what `asleep` and `failed` each read.)
-    let status = read(device.join("power/runtime_status"));
-    if status.trim() == "suspended" {
-        slept.insert(bus.to_owned(), Instant::now());
-    }
-    // (Only one that says it's awake is asked: not one that stopped
-    // answering, nor one going to sleep or waking, nor one whose state
-    // can't be read, nor any while its driver is being unloaded:
-    // `askable`.)
-    let active = status.trim() == "active" && !unloading(sys);
-    // Just woken: something has begun to use it, and what it does shows
-    // a moment after it wakes. Asked each time for a while, though it
-    // says it's idle (a recording begun on a sleeping card read as
-    // nothing for its first twenty seconds otherwise).
-    let just_woken = slept.get(bus).is_some_and(|at| at.elapsed() < JUST_WOKEN);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    let last = last.get_or_insert_with(HashMap::new);
-    // Idle when last asked: what it said then, until it's time to ask
-    // again (it may well be asleep by then).
-    if active
-        && !just_woken
-        && let Some((at, was)) = last.get(bus)
-        && was.total() < 1.0
-        && at.elapsed() < IDLE_ASK_EVERY
-    {
-        return Some(NvidiaNow { ..*was });
-    }
-    let readings = if active { ask(bus) } else { None };
-    let Some(now) = readings.and_then(Readings::sample) else {
-        // A failed sample ends both the idle period and any reason
-        // to query the card again for its list of processes.
-        if last.remove(bus).is_some() {
-            NVIDIA_BUSY.lock().unwrap_or_else(|e| e.into_inner()).remove(bus);
+// Activity Monitor and Deskbar can let go of a failed driver. The
+// tuning follower has its own, longer-lived reference to keep the clock.
+type Driver = std::sync::Arc<nvml_wrapper::Nvml>;
+
+// A replacement card can reuse both the PCI address and the sysfs path.
+type DeviceId = (u64, u64);
+
+fn device_id(device: &Path) -> Option<DeviceId> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(device).ok()?;
+    Some((meta.dev(), meta.ino()))
+}
+
+/// Keep the monitors while a worker is sampling these cards. A failed
+/// discovery in another panel says nothing about the cards still in use.
+/// Drop this on the worker, since the last reader shuts down its driver.
+#[derive(Default)]
+#[must_use]
+pub struct NvidiaReaders(Vec<String>);
+
+impl NvidiaReaders {
+    pub fn new(gpus: &[Probe]) -> Self {
+        let mut readers = Self::default();
+        for gpu in gpus {
+            if let Kind::Nvidia { bus } = &gpu.kind {
+                monitors().entry(bus.clone()).or_default().readers += 1;
+                readers.0.push(bus.clone());
+            }
         }
-        return None;
+        readers
+    }
+}
+
+impl Drop for NvidiaReaders {
+    fn drop(&mut self) {
+        for bus in &self.0 {
+            let retired = {
+                let mut cards = monitors();
+                let Some(card) = cards.get_mut(bus) else { continue };
+                card.readers -= 1;
+                if card.readers != 0 {
+                    continue;
+                }
+                // Invalidate outstanding process lookups, even when a
+                // new reader starts immediately at the same address.
+                let old = std::mem::take(card);
+                card.revision = old.revision.wrapping_add(1);
+                old
+            };
+            drop(retired);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Monitor {
+    readers: usize,
+    revision: u64,
+    device: Option<DeviceId>,
+    driver: Option<Driver>,
+    last: Option<(Instant, NvidiaNow)>,
+    slept: Option<Instant>,
+}
+
+impl Monitor {
+    fn busy(&self) -> bool {
+        self.last.is_some_and(|(_, sample)| sample.total() >= 1.0)
+    }
+}
+
+fn monitors() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, Monitor>> {
+    use std::{
+        collections::HashMap,
+        sync::{LazyLock, Mutex},
     };
-    NVIDIA_BUSY.lock().unwrap_or_else(|e| e.into_inner()).insert(bus.to_owned(), now.total() >= 1.0);
-    last.insert(bus.to_owned(), (Instant::now(), NvidiaNow { ..now }));
-    Some(now)
+    static CARDS: LazyLock<Mutex<HashMap<String, Monitor>>> = LazyLock::new(Default::default);
+    CARDS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Whether the NVIDIA GPU was busy when last asked ([`nvidia_now`]):
-/// only then are its users asked for (each question keeps it awake).
+#[derive(PartialEq)]
+enum State {
+    Active,
+    Asleep,
+    Changing,
+    Unavailable,
+}
+
+fn state(sys: &Path, device: &Path) -> State {
+    match read(device.join("power/runtime_status")).trim() {
+        "suspended" => State::Asleep,
+        "suspending" | "resuming" => State::Changing,
+        "active" if !unloading(sys) => State::Active,
+        _ => State::Unavailable,
+    }
+}
+
+/// A later sample can itself predate a power failure. Check the
+/// cached reading against the card without querying the driver again.
+fn after_overlap(sys: &Path, device: &Path, bus: &str, id: Option<DeviceId>) -> Option<NvidiaNow> {
+    let checked = Instant::now();
+    let status = if device_id(device) == id { state(sys, device) } else { State::Unavailable };
+    let mut cards = monitors();
+    let card = cards.get_mut(bus).filter(|card| card.device == id)?;
+    let (sampled, sample) = card.last?;
+    if status == State::Active {
+        return Some(sample);
+    }
+    // Do not clear a newer reading published during the sysfs check.
+    if sampled > checked {
+        return None;
+    }
+    card.last = None;
+    if status == State::Asleep {
+        card.slept = Some(checked);
+    }
+    let retired = if status == State::Unavailable { card.driver.take() } else { None };
+    drop(cards);
+    drop(retired);
+    None
+}
+
+fn nvidia_now_in(sys: &Path, device: &Path, bus: &str, ask: impl FnOnce(&str, &mut Option<Driver>) -> Option<Readings>) -> Option<NvidiaNow> {
+    // Reserve the order before touching sysfs. A worker returning late
+    // gets the newest reading for this card, including a missing sample.
+    let revision = {
+        let mut cards = monitors();
+        let card = cards.entry(bus.to_owned()).or_default();
+        card.revision = card.revision.wrapping_add(1);
+        card.revision
+    };
+    let id = device_id(device);
+    let status = if id.is_some() { state(sys, device) } else { State::Unavailable };
+    let (mut driver, retired) = {
+        let mut cards = monitors();
+        let card = cards.get_mut(bus)?;
+        if card.revision != revision {
+            drop(cards);
+            return after_overlap(sys, device, bus, id);
+        }
+        let mut retired = None;
+        if card.device != id {
+            retired = card.driver.take();
+            *card = Monitor { readers: card.readers, device: id, revision, ..Default::default() };
+        }
+        // A newly awakened GPU may take a moment to show its activity.
+        let just_woken = card.slept.is_some_and(|at| at.elapsed() < JUST_WOKEN);
+        if status == State::Active
+            && !just_woken
+            && let Some((at, was)) = card.last
+            // Repeated queries also keep a card with no engine counters awake.
+            && !card.busy()
+            && at.elapsed() < IDLE_ASK_EVERY
+        {
+            return Some(was);
+        }
+        (card.driver.clone(), retired)
+    };
+    // The last worker using a retired handle shuts down the library.
+    // No driver call, including close, runs under the shared lock.
+    drop(retired);
+    let now = if status == State::Active { ask(bus, &mut driver).and_then(Readings::sample) } else { None };
+    // A read can outlast a power transition or driver failure even
+    // when the card at this address has not changed.
+    let unchanged = status != State::Active || device_id(device) == id;
+    let status = if unchanged && now.is_some() { state(sys, device) } else { status };
+    let now = now.filter(|_| unchanged && status == State::Active);
+    let old = {
+        let mut cards = monitors();
+        let card = cards.get_mut(bus)?;
+        if card.revision != revision {
+            drop(cards);
+            return after_overlap(sys, device, bus, id);
+        }
+        card.last = now.map(|sample| (Instant::now(), sample));
+        match status {
+            State::Active if now.is_some() => std::mem::replace(&mut card.driver, driver),
+            State::Unavailable | State::Active => card.driver.take(),
+            State::Asleep => {
+                card.slept = Some(Instant::now());
+                None
+            }
+            State::Changing => None,
+        }
+    };
+    drop(old);
+    now
+}
+
+/// Whether the last sample found a busy card. Asking an idle GPU for
+/// its list of processes can keep it awake.
 pub fn nvidia_busy(bus: &str) -> bool {
-    NVIDIA_BUSY.lock().unwrap_or_else(|e| e.into_inner()).get(bus).copied().unwrap_or(false)
+    monitors().get(bus).is_some_and(Monitor::busy)
 }
 
-static NVIDIA_BUSY: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, bool>>> = std::sync::LazyLock::new(Default::default);
+pub(crate) fn nvidia_clients<T>(device: &Path, bus: &str, read: impl FnOnce(&nvml_wrapper::Device<'_>) -> Result<T, nvml_wrapper::error::NvmlError>) -> Option<T> {
+    let (revision, id, driver) = {
+        let cards = monitors();
+        let card = cards.get(bus).filter(|card| card.busy())?;
+        (card.revision, card.device, card.driver.clone()?)
+    };
+    crate::gpu_tuning::check_nvml().ok()?;
+    let status = if device_id(device) == id { state(Path::new("/sys"), device) } else { State::Unavailable };
+    let result = if status == State::Active {
+        driver.device_by_pci_bus_id(bus).and_then(|d| read(&d)).ok().filter(|_| device_id(device) == id && state(Path::new("/sys"), device) == State::Active)
+    } else {
+        None
+    };
+    let mut cards = monitors();
+    let card = cards.get_mut(bus)?;
+    if card.revision != revision {
+        return None;
+    }
+    if result.is_none() {
+        card.revision = card.revision.wrapping_add(1);
+        card.last = None;
+        if matches!(status, State::Active | State::Unavailable) {
+            card.driver = None;
+        }
+    }
+    // Keep our own reference until after unlocking, even on failure.
+    drop(cards);
+    drop(driver);
+    result
+}
 
 /// A device handle can outlive the card's ability to answer individual queries.
 #[derive(Default, PartialEq)]
@@ -261,9 +434,9 @@ impl Readings {
         }
         let (memory_used, memory_total) = self.memory.unwrap_or_default();
         Some(NvidiaNow {
-            busy: self.busy.unwrap_or_default(),
-            encode: self.encode.unwrap_or_default(),
-            decode: self.decode.unwrap_or_default(),
+            busy: self.busy.unwrap_or(f64::NAN),
+            encode: self.encode.unwrap_or(f64::NAN),
+            decode: self.decode.unwrap_or(f64::NAN),
             memory_used,
             memory_total,
             watts: self.watts.unwrap_or_default(),
@@ -273,18 +446,35 @@ impl Readings {
     }
 }
 
-fn ask_nvidia(bus: &str) -> Option<Readings> {
+/// A missing counter leaves the others usable. Losing the card or
+/// driver invalidates the whole reading and ends the remaining queries.
+pub(crate) fn nvml_counter<T>(result: Result<T, nvml_wrapper::error::NvmlError>) -> Result<Option<T>, nvml_wrapper::error::NvmlError> {
+    use nvml_wrapper::error::NvmlError;
+    match result {
+        Err(e @ (NvmlError::GpuLost | NvmlError::ResetRequired | NvmlError::Uninitialized)) => Err(e),
+        other => Ok(other.ok()),
+    }
+}
+
+fn ask_nvidia(bus: &str, driver: &mut Option<Driver>) -> Option<Readings> {
     use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor};
-    let d = nvml()?.device_by_pci_bus_id(bus).ok()?;
-    let memory = d.memory_info().ok().map(|m| (m.used, m.total));
+    let driver = match driver {
+        Some(existing) => {
+            crate::gpu_tuning::check_nvml().ok()?;
+            existing
+        }
+        slot @ None => slot.insert(Driver::new(crate::gpu_tuning::start_nvml().ok()?)),
+    };
+    let d = driver.device_by_pci_bus_id(bus).ok()?;
+    let memory = nvml_counter(d.memory_info()).ok()?.map(|m| (m.used, m.total));
     Some(Readings {
-        busy: d.utilization_rates().ok().map(|u| u.gpu as f64),
-        encode: d.encoder_utilization().ok().map(|u| u.utilization as f64),
-        decode: d.decoder_utilization().ok().map(|u| u.utilization as f64),
+        busy: nvml_counter(d.utilization_rates()).ok()?.map(|u| u.gpu as f64),
+        encode: nvml_counter(d.encoder_utilization()).ok()?.map(|u| u.utilization as f64),
+        decode: nvml_counter(d.decoder_utilization()).ok()?.map(|u| u.utilization as f64),
         memory,
-        watts: d.power_usage().ok().map(|mw| mw as f64 / 1000.0),
-        celsius: d.temperature(TemperatureSensor::Gpu).ok().map(|c| c as f64),
-        mhz: d.clock_info(Clock::Graphics).ok().map(|c| c as f64),
+        watts: nvml_counter(d.power_usage()).ok()?.map(|mw| mw as f64 / 1000.0),
+        celsius: nvml_counter(d.temperature(TemperatureSensor::Gpu)).ok()?.map(|c| c as f64),
+        mhz: nvml_counter(d.clock_info(Clock::Graphics)).ok()?.map(|c| c as f64),
     })
 }
 
@@ -346,6 +536,133 @@ mod tests {
     }
 
     #[test]
+    fn a_disappearing_card_stays_busy_only_until_its_last_sampler_stops() {
+        use super::{Kind, NvidiaReaders, Probe, Readings, find_in, nvidia_busy, nvidia_now_in};
+
+        let sys = crate::test_dir::new("gpu-readers-");
+        let bus = "00000000:fd:1c.1";
+        let device = sys.path().join("card");
+        std::fs::create_dir_all(device.join("power")).unwrap();
+        std::fs::write(device.join("power/runtime_status"), "active").unwrap();
+        let gpus = [Probe { device: device.clone(), kind: Kind::Nvidia { bus: bus.into() }, prefix: "gpu".into(), name: "Test".into(), driver: "nvidia".into() }];
+        let first = NvidiaReaders::new(&gpus);
+        let second = NvidiaReaders::new(&gpus);
+        let sample = nvidia_now_in(sys.path(), &device, bus, |_, _| Some(Readings { busy: Some(81.0), ..Default::default() }));
+        assert_eq!(sample.unwrap().total(), 81.0);
+        // An unrelated discovery cannot read its directory this time.
+        assert!(find_in(sys.path()).is_empty());
+        drop(first);
+        assert!(nvidia_busy(bus));
+        std::fs::remove_dir_all(device).unwrap();
+        drop(second);
+        assert!(!nvidia_busy(bus));
+    }
+
+    #[test]
+    fn an_earlier_driver_reply_cannot_replace_a_later_reading() {
+        use super::{Readings, nvidia_busy, nvidia_now_in};
+        use std::{sync::mpsc, time::Duration};
+
+        let sys = crate::test_dir::new("gpu-overlap-");
+        let device = sys.path().join("card");
+        std::fs::create_dir_all(device.join("power")).unwrap();
+        std::fs::write(device.join("power/runtime_status"), "active").unwrap();
+        let bus = "00000000:fd:1e.1";
+        let busy = || Some(Readings { encode: Some(78.0), ..Default::default() });
+        for latest_ok in [false, true] {
+            std::thread::scope(|scope| {
+                let (started, entered) = mpsc::channel();
+                let (resume, blocked) = mpsc::channel();
+                let (root, gpu) = (sys.path(), &device);
+                let earlier = scope.spawn(move || {
+                    nvidia_now_in(root, gpu, bus, |_, _| {
+                        started.send(()).unwrap();
+                        let _ = blocked.recv_timeout(Duration::from_secs(3));
+                        if latest_ok { None } else { busy() }
+                    })
+                });
+                entered.recv_timeout(Duration::from_secs(3)).unwrap();
+                let latest = nvidia_now_in(root, gpu, bus, |_, _| if latest_ok { busy() } else { None });
+                let _ = resume.send(());
+                assert_eq!(latest.is_some(), latest_ok);
+                assert_eq!(earlier.join().unwrap().map(|n| n.total()), latest.map(|n| n.total()));
+                assert_eq!(nvidia_busy(bus), latest_ok);
+            });
+        }
+    }
+
+    #[test]
+    fn a_power_failure_after_an_overlapping_sample_invalidates_its_cached_zero() {
+        use super::{Readings, nvidia_now_in};
+
+        let sys = crate::test_dir::new("gpu-overlap-error-");
+        let bus = "00000000:fd:1a.1";
+        let device = sys.path().join("card");
+        let power = device.join("power/runtime_status");
+        std::fs::create_dir_all(device.join("power")).unwrap();
+        std::fs::write(&power, "active").unwrap();
+        let sample = |busy| nvidia_now_in(sys.path(), &device, bus, |_, _| Some(Readings { busy: Some(busy), ..Default::default() })).unwrap().total();
+        let late = nvidia_now_in(sys.path(), &device, bus, |_, _| {
+            // A second reader finishes first, while the card still answers.
+            assert_eq!(sample(0.0), 0.0);
+            std::fs::write(&power, "error").unwrap();
+            Some(Readings { busy: Some(40.0), ..Default::default() })
+        });
+        assert!(late.is_none(), "the failed card appeared idle");
+        std::fs::write(&power, "active").unwrap();
+        assert_eq!(sample(81.0), 81.0, "the old zero survived recovery");
+    }
+
+    #[test]
+    fn a_deskbar_sleep_reading_retires_the_idle_value_before_wake() {
+        use super::{Kind, Probe, Readings, nvidia_now_in};
+        let sys = crate::test_dir::new("gpu-widget-wake-");
+        let bus = "00000000:fd:19.1";
+        let device = sys.path().join("card");
+        let power = device.join("power/runtime_status");
+        std::fs::create_dir_all(device.join("power")).unwrap();
+        let gpu = Probe { device: device.clone(), kind: Kind::Nvidia { bus: bus.into() }, prefix: "gpu".into(), name: "Card".into(), driver: "nvidia".into() };
+        let mut meter = crate::meters::Reader::with_gpu(gpu);
+        let sample = |busy| nvidia_now_in(sys.path(), &device, bus, |_, _| Some(Readings { busy: Some(busy), ..Default::default() })).unwrap().total();
+        std::fs::write(&power, "active").unwrap();
+        assert_eq!(sample(0.0), 0.0);
+        std::fs::write(&power, "suspended").unwrap();
+        let resting = meter.read(&olo_protocol::deskbar::Measure::Gpu { pci: None }).unwrap();
+        assert_eq!(resting.note.as_deref(), Some("asleep"));
+        std::fs::write(&power, "active").unwrap();
+        assert_eq!(sample(64.0), 64.0, "Deskbar kept the idle reading from before sleep");
+    }
+
+    #[test]
+    fn a_card_replaced_at_the_same_address_cannot_inherit_old_readings() {
+        use super::{Readings, nvidia_busy, nvidia_now_in};
+        let sys = crate::test_dir::new("gpu-replaced-");
+        let device = sys.path().join("card");
+        let add = || {
+            std::fs::create_dir_all(device.join("power")).unwrap();
+            std::fs::write(device.join("power/runtime_status"), "active").unwrap();
+        };
+        let bus = "00000000:fd:1d.1";
+        let value = |n| Some(Readings { busy: Some(n), ..Default::default() });
+        add();
+        assert_eq!(nvidia_now_in(sys.path(), &device, bus, |_, _| value(0.0)).unwrap().total(), 0.0);
+        std::fs::rename(&device, sys.path().join("first")).unwrap();
+        add();
+        assert_eq!(nvidia_now_in(sys.path(), &device, bus, |_, _| value(61.0)).unwrap().total(), 61.0);
+        for (retired, replace) in [("second", true), ("third", false)] {
+            let old = nvidia_now_in(sys.path(), &device, bus, |_, _| {
+                std::fs::rename(&device, sys.path().join(retired)).unwrap();
+                if replace {
+                    add();
+                }
+                value(85.0)
+            });
+            assert!(old.is_none());
+            assert!(!nvidia_busy(bus));
+        }
+    }
+
+    #[test]
     fn failed_nvidia_queries_do_not_count_as_an_idle_card() {
         use super::{Readings, nvidia_busy, nvidia_now_in};
 
@@ -354,7 +671,7 @@ mod tests {
         let device = sys.path().join(bus);
         std::fs::create_dir_all(device.join("power")).unwrap();
         std::fs::write(device.join("power/runtime_status"), "active\n").unwrap();
-        let read = |values| nvidia_now_in(sys.path(), &device, bus, |_| Some(values));
+        let read = |values| nvidia_now_in(sys.path(), &device, bus, |_, _| Some(values));
         let encoding = read(Readings { encode: Some(54.0), ..Default::default() }).unwrap();
         assert_eq!(encoding.total(), 54.0);
         assert!(nvidia_busy(bus));
@@ -362,14 +679,43 @@ mod tests {
         assert!(!nvidia_busy(bus));
         let idle = read(Readings { busy: Some(0.0), ..Default::default() }).unwrap();
         assert_eq!(idle.total(), 0.0);
-        assert_eq!(nvidia_now_in(sys.path(), &device, bus, |_| panic!("an idle card should be left alone")).unwrap().total(), 0.0);
+        assert_eq!(nvidia_now_in(sys.path(), &device, bus, |_, _| panic!("an idle card should be left alone")).unwrap().total(), 0.0);
         std::fs::write(device.join("power/runtime_status"), "error\n").unwrap();
-        assert!(nvidia_now_in(sys.path(), &device, bus, |_| panic!("a failed card should be left alone")).is_none());
+        assert!(nvidia_now_in(sys.path(), &device, bus, |_, _| panic!("a failed card should be left alone")).is_none());
         std::fs::write(device.join("power/runtime_status"), "active\n").unwrap();
         let resumed = read(Readings { decode: Some(32.0), memory: Some((256, 1024)), ..Default::default() }).unwrap();
         assert_eq!((resumed.total(), resumed.memory_used, resumed.memory_total), (32.0, 256, 1024));
-        assert!(nvidia_now_in(sys.path(), &device, bus, |_| None).is_none());
+        assert!(nvidia_now_in(sys.path(), &device, bus, |_, _| None).is_none());
         assert!(!nvidia_busy(bus));
+
+        // A driver can report memory without any engine counters.
+        let partial = read(Readings { memory: Some((192, 1024)), ..Default::default() }).unwrap();
+        assert_eq!((partial.memory_used, partial.memory_total), (192, 1024));
+        assert!(partial.total().is_nan(), "memory alone was reported as 0% activity");
+        let cached = nvidia_now_in(sys.path(), &device, bus, |_, _| panic!("kept an unmeasurable card awake")).unwrap();
+        assert!(cached.total().is_nan());
+    }
+
+    #[test]
+    fn a_card_lost_during_a_read_cannot_leave_a_cached_zero() {
+        use super::{Readings, nvidia_busy, nvidia_now_in};
+
+        let sys = crate::test_dir::new("gpu-lost-");
+        let bus = "00000000:fd:1b.1";
+        let device = sys.path().join(bus);
+        let power = device.join("power/runtime_status");
+        std::fs::create_dir_all(device.join("power")).unwrap();
+        std::fs::write(&power, "active").unwrap();
+        let stale = nvidia_now_in(sys.path(), &device, bus, |_, _| {
+            // Memory was read just before the card failed.
+            std::fs::write(&power, "error").unwrap();
+            Some(Readings { memory: Some((256, 1024)), ..Default::default() })
+        });
+        std::fs::write(&power, "active").unwrap();
+        let next = nvidia_now_in(sys.path(), &device, bus, |_, _| Some(Readings { encode: Some(74.0), ..Default::default() }));
+        assert!(stale.is_none(), "showed a failed card as idle");
+        assert_eq!(next.unwrap().total(), 74.0);
+        assert!(nvidia_busy(bus));
     }
 
     /// A failed, sleeping or unloading driver must never receive a query.
@@ -380,7 +726,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("power")).unwrap();
         let status = dir.join("power/runtime_status");
         let sys = dir.join("sys");
-        let no_query = || super::nvidia_now_in(&sys, dir, "00000000:ff:1f.7", |_| panic!("queried an unavailable driver"));
+        let no_query = || super::nvidia_now_in(&sys, dir, "00000000:ff:1f.7", |_, _| panic!("queried an unavailable driver"));
         for (said, asleep, failed) in [("active", false, false), ("suspended", true, false), ("error", false, true), ("suspending", false, false), ("resuming", false, false)] {
             std::fs::write(&status, format!("{said}\n")).unwrap();
             assert_eq!((super::asleep(dir), super::failed(dir)), (asleep, failed), "{said}");
@@ -422,11 +768,12 @@ mod tests {
         }) else {
             return eprintln!("no NVIDIA GPU here");
         };
+        let mut driver = None;
         for _ in 0..seconds {
             // (Asked every time, as `nvidia_now` asks a busy card: it
             // leaves an idle one alone for twenty seconds, which here
             // would be the whole watch.)
-            match Some(()).filter(|()| super::askable(&g.device)).and_then(|()| super::ask_nvidia(&bus)?.sample()) {
+            match Some(()).filter(|()| super::askable(&g.device)).and_then(|()| super::ask_nvidia(&bus, &mut driver)?.sample()) {
                 Some(n) => eprintln!("graphics {:3.0}%  encoder {:3.0}%  decoder {:3.0}%  as busy as {:3.0}%  ({:.0} W)", n.busy, n.encode, n.decode, n.total(), n.watts),
                 None => eprintln!("asleep (or its library doesn't answer)"),
             }

@@ -845,6 +845,38 @@ fn one_attach_waits_at_a_time_whatever_is_pushed_meanwhile() {
     window.close();
 }
 
+#[test]
+fn an_ansi_replay_places_text_on_the_hosts_last_line() {
+    let _lint = olo_kit::lint::Lint::new();
+    let mut copies = Vec::new();
+    for packed in [false, true] {
+        let (window, mut host, _dir) = window("term-replay", &["a"]);
+        if packed {
+            ask(&window, |app, _| {
+                let mut status = crate::projects::test_host::status(true);
+                status.helm_preview = olo_armada_proto::helm_preview::VERSION;
+                app.status = Some(status);
+            });
+        }
+        show(&window, "a");
+        assert_eq!(host.attaches(1), 1);
+        // The first cursor move stops at the host's last row. The
+        // second overwrites the same line. A taller copy shows both.
+        let bytes = b"\x1b[999;1Hold\x1b[19;1Hnew";
+        let answer = if packed {
+            ResponseData::PtyPacked { pty_id: "run".into(), snapshot: olo_armada_proto::helm_preview::pack(bytes), cols: 73, rows: 19, seq: 1, ended: false }
+        } else {
+            ResponseData::PtyAttached { pty_id: "run".into(), snapshot: bytes.to_vec(), cols: 73, rows: 19, seq: Some(1), ended: false }
+        };
+        host.answer(false, 0, Ok(ResponseData::Ok));
+        host.answer(true, 0, Ok(answer));
+        answered_all(&window);
+        copies.push(copy(&window));
+        window.close();
+    }
+    assert_eq!(copies, vec![("new".to_owned(), (73, 19)); 2]);
+}
+
 /// The host resizes before taking the snapshot. Even a resize corrected
 /// as soon as the snapshot arrives makes the program reflow twice.
 #[test]
@@ -1741,7 +1773,7 @@ fn nothing_typed_at_a_stopped_agents_last_screen_is_sent() {
 #[test]
 fn an_agent_started_again_after_a_gap_leaves_its_last_screen() {
     let _lint = olo_kit::lint::Lint::new();
-    for (news_first, says) in [(true, "a starts at"), (false, "a isn't running")] {
+    for news_first in [true, false] {
         let (window, mut host, _dir) = window("started-again", &["a"]);
         show(&window, "a");
         assert_eq!(host.attaches(1), 1);
@@ -1754,18 +1786,21 @@ fn an_agent_started_again_after_a_gap_leaves_its_last_screen() {
         push(&window, ServerPush::AgentUpdated(agent("a", AgentState::Stopped)));
         assert_eq!(copy(&window).0, "Ready");
 
-        if news_first {
+        let expected = if news_first {
             let mut waits = agent("a", AgentState::Starting);
-            waits.start_waits = Some(olo_armada_proto::StartWait { at_ms: 0, why: "Codex is busy".into() });
+            let wait = olo_armada_proto::StartWait { at_ms: 0, why: "Codex is busy".into() };
+            let at = crate::start_wait_time(&wait);
+            waits.start_waits = Some(wait);
             push(&window, ServerPush::AgentUpdated(waits));
+            olo_kit::tr!("{} starts at {}: {}.", "a", at, "Codex is busy")
         } else {
             push(&window, output("a", "p2", 1, b"Again"));
-        }
+            olo_kit::tr!("{} isn’t running. Start it to see its terminal.", "a")
+        };
         assert_eq!(host.attaches(3), 3, "news_first {news_first}: the next run was never asked for");
         host.answer(true, 2, Err("no_live_pty"));
         answered_all(&window);
-        let said = copy(&window).0;
-        assert!(said.starts_with(says), "news_first {news_first}: {said}");
+        assert_eq!(copy(&window).0, expected, "news_first {news_first}");
 
         let mut next = agent("a", AgentState::Working);
         next.pty_id = Some("p2".into());
@@ -1911,6 +1946,53 @@ mod clipboard {
         ask(w, |_, _| ());
     }
 
+    fn held_codex_line(parts: &[&'static str]) -> Vec<u8> {
+        let (w, mut host, _dir) = window("codex-return", &["a"]);
+        let (tx, writer) = mpsc::channel();
+        ask(&w, move |app, _| {
+            app.pty_tx = tx;
+            app.agents[0].cli = CliKind::Codex;
+            app.agents[0].has_pty = true;
+            app.agents[0].pty_id = Some("p1".into());
+            let key = app.agent_key("t", "a");
+            app.unlocked_terminals.insert(key);
+        });
+        hold_redraw(&w);
+        show(&w, "a");
+        assert_eq!(host.attaches(1), 1);
+        for &part in parts {
+            text(&w, part);
+        }
+        enter(&w);
+        assert!(writer.try_recv().is_err());
+        let line = "─".repeat(140);
+        host.snapshot(0, "p1", &format!("\x1b[?2004h{line}\r\n› Ask Codex to do anything\r\n{line}\r\n  GPT-5.5 default · ~/review\r\n  ← for agents · ? for shortcuts"), 1);
+        let write = writer.recv_timeout(WAIT).unwrap();
+        assert_eq!(write.keys.len(), 1);
+        assert_eq!(write.keys[0].key, "enter");
+        assert_eq!(write.keys[0].at as usize + 1, write.bytes.len());
+        w.close();
+        write.bytes
+    }
+
+    /// A burst without paste markers leaves Return in the Codex draft.
+    #[test]
+    fn a_line_typed_before_attach_still_submits_at_the_empty_codex_prompt() {
+        let _lint = olo_kit::lint::Lint::new();
+        assert_eq!(held_codex_line(&["Say ", "one plum."]), b"\x1b[200~Say one plum.\x1b[201~\r");
+        for word in ["continue", "続けて"] {
+            assert_eq!(held_codex_line(&[word]), format!("\x1b[200~{word}\x1b[201~\r").into_bytes());
+        }
+    }
+
+    #[test]
+    fn codex_shortcuts_stay_keys_when_the_terminal_arrives() {
+        let _lint = olo_kit::lint::Lint::new();
+        for input in ["?", "?one plum", "/", "!", "@", "$"] {
+            assert_eq!(held_codex_line(&[input]), format!("{input}\r").into_bytes());
+        }
+    }
+
     fn switched(live: bool, retry: bool) {
         let _lint = olo_kit::lint::Lint::new();
         let (w, mut host, _dir) = window("stale-paste", &["a", "b"]);
@@ -1955,6 +2037,58 @@ mod clipboard {
 
     #[test]
     fn a_late_paste_cannot_cross_a_failed_attach() { switched(false, true); }
+
+    #[test]
+    fn a_paste_during_a_host_switch_cannot_reach_the_unseen_terminal() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (w, mut first, dir) = window("host-paste", &["a"]);
+        let mut one = crate::heard_while_listed::local("one", &dir.join("d.sock"));
+        let sock_path = dir.join("second.sock");
+        let mut second = PtyHost::new(&sock_path);
+        let mut two = crate::heard_while_listed::local("two", &sock_path);
+        one.label = "Studio".into();
+        two.label = one.label.clone();
+        ask(&w, move |app, _| {
+            app.config.active_host_id = Some(one.id.clone());
+            app.connected_host_id = Some(one.id.clone());
+            app.connected_host = Some(one);
+        });
+        let writer = start(&w);
+        assert_eq!(first.attaches(1), 1);
+        first.snapshot(0, "a", "first", 1);
+        answered_all(&w);
+        assert_eq!(painted(&w), "first");
+        let old = read(&w);
+        // Both hosts list the same project, handle, agent ID and PTY ID.
+        let during = ask(&w, move |app, cx| {
+            let agents = app.agents.clone();
+            let user = app.conn.as_ref().unwrap().user().clone();
+            assert!(app.select_host(&two.id, cx));
+            app.conn = Some(Arc::new(ArmadaConn::LocalUnix { sock_path, user, next_id: Default::default(), wait: crate::transport::ANSWER_WAIT }));
+            app.connected_host_id = Some(two.id.clone());
+            app.connected_host = Some(two);
+            app.active_tree = Some("t".into());
+            app.agents = agents;
+            app.selected_agent = Some("a".into());
+            app.sync_terminal_for_selected(cx);
+            app.terminal.update(cx, |t, cx| t.text_reply(cx))
+        });
+        assert_eq!(second.attaches(1), 1);
+        let slow = read(&w);
+        during(Clipboard::Text("before the screen".into()));
+        enter(&w);
+        second.snapshot(0, "a", "second", 1);
+        answered_all(&w);
+        assert_eq!(painted(&w), "second");
+        old(Clipboard::Text("old".into()));
+        slow(Clipboard::Text("late".into()));
+        read(&w)(Clipboard::Text("visible".into()));
+        let sent = writer.recv_timeout(WAIT).unwrap();
+        assert_eq!(sent.bytes, b"visible");
+        assert_eq!(sent.host, ask(&w, |app, _| app.input_host()));
+        assert!(writer.try_recv().is_err());
+        w.close();
+    }
 
     #[test]
     fn a_late_file_offer_cannot_upload_to_another_host() {
@@ -2024,6 +2158,29 @@ mod clipboard {
             assert_eq!(writer.recv_timeout(WAIT).unwrap().bytes, b"next");
             w.close();
         }
+    }
+
+    #[test]
+    fn an_older_host_refuses_the_paste_and_names_the_update_command() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (w, mut host, _dir) = window("old-paste", &["a"]);
+        let writer = start(&w);
+        assert_eq!(host.attaches(1), 1);
+        host.snapshot(0, "a", "ready", 1);
+        answered_all(&w);
+        let reply = ask(&w, |app, cx| {
+            let mut status = crate::projects::test_host::status(true);
+            status.files = false;
+            app.status = Some(status);
+            let ticket = app.terminal.update(cx, |t, cx| t.reserve_paste(cx));
+            app.file_reply(ticket, cx).unwrap()
+        });
+        reply(Clipboard::Picture { mime: "image/png".into(), bytes: vec![4, 5] });
+        let (message, failed) = ask(&w, |app, _| app.toast.clone()).expect("the file was refused");
+        let menu = olo_kit::words::menu_path(&["Armada", "Set Up This Host Again…"]);
+        assert!(failed && message.contains(&menu), "{message}");
+        assert!(host.uploads.try_recv().is_err() && writer.try_recv().is_err());
+        w.close();
     }
 
     #[test]
@@ -3209,6 +3366,16 @@ fn a_jobs_terminal_is_unlocked_and_typed_into_only_while_its_copy_is_whole() {
     assert_eq!(host.attaches(6), 6, "a change missing asked nothing");
     assert!(answer_unlock(&window, 0), "the button asked nothing");
     wrong.unless(locked(), true, "asked before a change went missing, answered after");
+
+    host.snapshot(5, "p2", "$ kept", 10);
+    assert_eq!(job_copy_comes_to(&window, "$ kept"), "$ kept");
+    wrong.unless(lock_offers(&window), ["Unlock"; 4], "the last complete copy");
+    ask(&window, |app, cx| {
+        app.connected_host_id = Some("build".into());
+        app.connection_gone(1, None, cx);
+    });
+    assert_eq!(job_copy(&window).0, "$ kept", "keep the last screen while reconnecting");
+    wrong.unless(lock_offers(&window), greyed, "a disconnected job");
     window.close();
     assert!(wrong.0.is_empty(), "{:#?}", wrong.0);
 }

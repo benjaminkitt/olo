@@ -28,7 +28,7 @@ use smithay::{
         },
     },
     reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Buffer, Physical, Rectangle, Size, Transform},
+    utils::{Buffer, Logical, Physical, Rectangle, Size, Transform},
 };
 
 use crate::render::Exact;
@@ -146,17 +146,75 @@ fn key(scale: f64, peak: f32) -> Key {
     Key { drop: (DROP * scale).round() as i32, blur: (BLUR * scale).round() as i32, peak: peak.to_bits() }
 }
 
-/// Where the popup `surface` throws a shadow round (its surfaces' box,
-/// from its own top left), if it does: what it shows is all of it (its
-/// window geometry, if it says one, the whole surface), so the shadow
-/// falls round what's seen and not round a margin a toolkit draws its own
-/// shadow in. (Its box, not its window geometry: one that says none had
-/// an empty one, and no shadow: Astra's review, 2026-11-28.)
-pub fn casts(surface: &WlSurface) -> Option<smithay::utils::Rectangle<i32, smithay::utils::Logical>> {
-    use smithay::wayland::{compositor::with_states, shell::xdg::SurfaceCachedState};
-    let geometry = with_states(surface, |st| st.cached_state.get::<SurfaceCachedState>().current().geometry);
+/// Return the box that needs a compositor shadow. GTK can leave its
+/// margin out of the geometry. Firefox can report the whole buffer but
+/// leave a border outside the input region.
+pub fn casts(surface: &WlSurface) -> Option<Rectangle<i32, Logical>> {
+    use smithay::{
+        backend::renderer::utils::with_renderer_surface_state,
+        wayland::{
+            compositor::{SurfaceAttributes, with_states},
+            shell::xdg::SurfaceCachedState,
+        },
+    };
+
     let whole = smithay::desktop::utils::bbox_from_surface_tree(surface, (0, 0));
-    (!whole.is_empty() && geometry.is_none_or(|g| g == whole)).then_some(whole)
+    if whole.is_empty() {
+        return None;
+    }
+    let reaches_edge = with_states(surface, |st| {
+        if st.cached_state.get::<SurfaceCachedState>().current().geometry.is_some_and(|g| g != whole) {
+            return None;
+        }
+        let mut attrs = st.cached_state.get::<SurfaceAttributes>();
+        Some(attrs.current().input_region.as_ref().is_none_or(|region| input_at_edge(region, whole)))
+    })?;
+    if reaches_edge {
+        return Some(whole);
+    }
+
+    // An opaque tooltip can take no input at all. Smithay already
+    // splits the committed opaque region into disjoint rectangles.
+    let area = |rect: Rectangle<i32, Logical>| i64::from(rect.size.w) * i64::from(rect.size.h);
+    with_renderer_surface_state(surface, |st| {
+        let opaque = st.opaque_regions()?;
+        let covered: i64 = opaque.iter().filter_map(|rect| rect.intersection(whole)).map(area).sum();
+        (covered == area(whole)).then_some(whole)
+    })?
+}
+
+/// Rounded corners and holes in a menu don't make an outer margin.
+/// Only the last operation at each point of the perimeter matters.
+fn input_at_edge(region: &smithay::wayland::compositor::RegionAttributes, whole: Rectangle<i32, Logical>) -> bool {
+    use smithay::wayland::compositor::RectangleKind;
+    use std::borrow::Cow;
+
+    let (x, y, w, h) = (whole.loc.x, whole.loc.y, whole.size.w, whole.size.h);
+    // A rounded menu usually accepts input at the top center. This
+    // avoids splitting its edges for every cut at the corners.
+    if region.rects.len() > 1 && region.contains((x.saturating_add(w / 2), y)) {
+        return true;
+    }
+    let sides: [Rectangle<i32, Logical>; 4] = [
+        Rectangle::new((x, y).into(), (w, 1).into()),
+        Rectangle::new((x, y.saturating_add(h - 1)).into(), (w, 1).into()),
+        Rectangle::new((x, y).into(), (1, h).into()),
+        Rectangle::new((x.saturating_add(w - 1), y).into(), (1, h).into()),
+    ];
+    let mut left = Cow::Borrowed(&sides[..]);
+    for (kind, rect) in region.rects.iter().rev() {
+        if rect.is_empty() || !left.iter().any(|side| side.overlaps(*rect)) {
+            continue;
+        }
+        if matches!(kind, RectangleKind::Add) {
+            return true;
+        }
+        left = Cow::Owned(Rectangle::subtract_rects_many_in_place(left.into_owned(), [*rect]));
+        if left.is_empty() {
+            break;
+        }
+    }
+    false
 }
 
 /// The shadow of the popup `surface`, shown at `popup` (device pixels),

@@ -162,6 +162,8 @@ pub struct PdfView {
     shown: Size<f32>,
     turned: f32,
     turned_at: Option<std::time::Instant>,
+    /// Distance in the current finger sweep, until it turns a page.
+    swipe: Option<f32>,
     /// The scale the pages near the view are due an exact render for,
     /// once the zoom has stood still, and the timer that's out for it
     /// (`sharpen_soon`).
@@ -193,6 +195,9 @@ pub struct PdfView {
     anchor: Option<(Point<f32>, Point<f32>, f32)>,
     /// Scroll to the top of this page next frame.
     goto: Option<usize>,
+    /// Restore a page by number when the ordinary PDF window returns.
+    /// Its offset in the narrow Presentation window can be quite different.
+    returning_page: Option<(usize, Size<Pixels>)>,
     /// Bring this content range into view next frame.
     reveal: Option<(f32, f32)>,
     pub saving: bool,
@@ -288,6 +293,7 @@ impl PdfView {
             shown: size(0.0, 0.0),
             turned: 0.0,
             turned_at: None,
+            swipe: None,
             sharpen: None,
             zoom: 1.0,
             fit: Some(Fit::Width),
@@ -309,6 +315,7 @@ impl PdfView {
             offset: point(0.0, 0.0),
             anchor: None,
             goto: None,
+            returning_page: None,
             reveal: None,
             saving: false,
             origin: point(px(0.0), px(0.0)),
@@ -499,6 +506,7 @@ impl PdfView {
     /// the scroll itself, and what hears of it, `on_scroll`: at an end,
     /// nothing is drawn.)
     pub fn scroll_step(&mut self, across: bool, forward: bool, cx: &mut Cx<Self>) {
+        self.returning_page = None;
         let by = px(if forward { -40.0 } else { 40.0 });
         self.scroll.scroll_by(cx, if across { point(by, px(0.0)) } else { point(px(0.0), by) });
     }
@@ -943,6 +951,7 @@ impl PdfView {
     // ---- zoom and pages ----------------------------------------------------
 
     pub fn set_zoom(&mut self, z: f32, fit: Option<Fit>, cx: &mut Cx<Self>) {
+        self.returning_page = None;
         let z = z.clamp(MIN_ZOOM, MAX_ZOOM);
         // Keep the middle of the view where it is.
         let mid = point(self.view.width / 2.0, self.view.height / 2.0);
@@ -954,6 +963,7 @@ impl PdfView {
     }
 
     pub fn set_fit(&mut self, fit: Fit, cx: &mut Cx<Self>) {
+        self.returning_page = None;
         self.fit = Some(fit);
         cx.invalidate();
     }
@@ -982,6 +992,8 @@ impl PdfView {
         }
         self.end_editing(cx);
         self.show = on;
+        self.swipe = None;
+        self.returning_page = None;
         self.turned = 0.0;
         if on {
             self.before_show = Some((self.fit, self.zoom));
@@ -992,12 +1004,16 @@ impl PdfView {
                 (self.fit, self.zoom) = (fit, zoom);
             }
             self.goto = Some(self.current_page);
+            if self.fit.is_some() && cx.resize_pending() && !cx.held_state().held() {
+                self.returning_page = Some((self.current_page, cx.viewport_size()));
+            }
         }
         cx.invalidate();
     }
 
     pub fn go_to_page(&mut self, page: usize, cx: &mut Cx<Self>) {
         if !self.geoms.is_empty() {
+            self.returning_page = None;
             self.goto = Some(page.min(self.geoms.len() - 1));
             cx.invalidate();
         }
@@ -1252,30 +1268,47 @@ impl PdfView {
     }
 
     fn wheel(&mut self, e: &ScrollWheelEvent, cx: &mut Cx<Self>) {
+        self.returning_page = None;
         if self.show {
-            // A page at a time: a notch of the wheel, or a sweep of two
-            // fingers, is the next page or the one before, and one only.
-            // A notch comes eased in over several frames (48 points in
-            // all from a mouse, less from others), so it isn't counted
-            // out: the first of it turns the page, and nothing more
-            // does for a quarter of a second.
+            use olo_kit::{ScrollKind, TouchPhase};
+
             cx.stop_propagation();
-            if self.turned_at.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(250)) {
-                return;
-            }
-            if matches!(e.touch_phase, olo_kit::TouchPhase::Ended) {
+            if matches!(e.touch_phase, TouchPhase::Ended) {
                 self.turned = 0.0;
+                if e.kind == ScrollKind::Glide {
+                    self.swipe = None;
+                }
                 return;
             }
-            self.turned += match e.delta {
+            let distance = if e.kind == ScrollKind::Wheel {
+                // A mouse notch arrives in several smaller steps.
+                self.swipe = None;
+                if self.turned_at.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(250)) {
+                    return;
+                }
+                &mut self.turned
+            } else {
+                // The kit ends the finger motion and starts its glide
+                // separately. Only fresh finger contact starts a new turn.
+                if e.kind == ScrollKind::Fingers && matches!(e.touch_phase, TouchPhase::Started) {
+                    self.swipe = Some(0.0);
+                }
+                let Some(travel) = self.swipe.as_mut() else { return };
+                travel
+            };
+            *distance += match e.delta {
                 ScrollDelta::Pixels(p) => f32::from(p.y),
                 ScrollDelta::Lines(l) => l.y * 40.0,
             };
-            if self.turned.abs() >= 8.0 {
-                let back = self.turned > 0.0;
-                (self.turned, self.turned_at) = (0.0, Some(std::time::Instant::now()));
-                let to = if back { self.current_page.saturating_sub(1) } else { self.current_page + 1 };
-                self.go_to_page(to, cx);
+            if distance.abs() >= 8.0 {
+                let back = *distance > 0.0;
+                if e.kind == ScrollKind::Wheel {
+                    (self.turned, self.turned_at) = (0.0, Some(std::time::Instant::now()));
+                } else {
+                    self.swipe = None;
+                }
+                let page = self.goto.unwrap_or(self.current_page);
+                self.go_to_page(if back { page.saturating_sub(1) } else { page + 1 }, cx);
             }
             return;
         }
@@ -1492,10 +1525,14 @@ impl PdfView {
             self.current_page = i;
         }
         let near = Rect { x0: self.offset.x, y0: self.offset.y - self.view.height, x1: self.offset.x + self.view.width, y1: self.offset.y + 2.0 * self.view.height };
+        // The scroller still reports the old offset until layout. Keep
+        // the destination's image while it moves, including a pending
+        // resize when leaving Presentation.
+        let keep = self.goto.or_else(|| self.returning_page.map(|(page, _)| page));
         let far = Rect { x0: f32::MIN, y0: self.offset.y - 4.0 * self.view.height, x1: f32::MAX, y1: self.offset.y + 5.0 * self.view.height };
         let want = self.zoom * s;
         for (i, pr) in layout.iter().enumerate() {
-            if !pr.intersects(&far) {
+            if keep != Some(i) && !pr.intersects(&far) {
                 self.pages.remove(&i);
                 self.asked.remove(&i);
                 continue;
@@ -1827,12 +1864,14 @@ impl View for PdfView {
             self.offset = off;
         }
         let layout = self.layout();
-        if let Some(page) = self.goto.take()
+        if let Some(page) = self.goto
             && let Some(r) = layout.get(page)
         {
             self.scroll.set_offset_once_laid_out(cx, point(px(-self.offset.x), px(-(r.y0 - GAP).max(0.0))));
         }
         if let Some((top, bottom)) = self.reveal.take() {
+            self.goto = None;
+            self.returning_page = None;
             let (y0, h) = (self.offset.y, self.view.height);
             let y = if top < y0 {
                 top
@@ -1844,7 +1883,9 @@ impl View for PdfView {
             self.scroll.set_offset_once_laid_out(cx, point(px(-self.offset.x), px(-y.max(0.0))));
         }
         let content = self.content_size(&layout);
-        if self.settle(cx.scale_factor()) {
+        let changed = self.settle(cx.scale_factor());
+        self.goto = None;
+        if changed {
             cx.emit(Changed);
         }
         self.sharpen_soon(cx);
@@ -1960,7 +2001,12 @@ impl View for PdfView {
             .child(body);
         let bar = self.find.as_ref().map(|f| self.find_bar(f, cx));
         let sized = cx.listener(|v: &mut PdfView, b: &Bounds<Pixels>, cx| {
-            if (f32::from(b.size.width), f32::from(b.size.height)) != (v.view.width, v.view.height) {
+            // Recalculate the offset with the restored view's width.
+            if let Some((page, _)) = v.returning_page.take_if(|(_, old)| *old != cx.viewport_size()) {
+                v.current_page = page;
+                v.goto = Some(page);
+                cx.invalidate();
+            } else if (f32::from(b.size.width), f32::from(b.size.height)) != (v.view.width, v.view.height) {
                 cx.invalidate();
             }
         });
@@ -2345,6 +2391,125 @@ mod tests {
         // The first page: nothing before it.
         let l = super::show_layout(&geoms, 0.5, view, 0);
         assert_eq!((0..5).filter(|i| l[*i].intersects(&near)).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
+    fn a_finger_sweep_turns_one_page_even_when_it_glides() {
+        use olo_kit::{
+            ScrollKind::{Fingers, Glide},
+            TouchPhase::{Ended, Moved, Started},
+        };
+
+        let _lint = olo_kit::lint::Lint::new();
+        for count in [4, 2] {
+            let (tx, _worker) = std::sync::mpsc::channel();
+            let page = PageGeom { size: (480.0, 720.0), transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] };
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("PDF", 400.0, 600.0), move |cx| {
+                let mut v = PdfView::new(tx);
+                v.event(Event::Opened { geoms: vec![page; count], model: Model::default(), editable: false, source: None }, cx);
+                v.set_show(true, cx);
+                v
+            });
+            let expect = |name: &str| {
+                olo_kit::lint::settle(&window);
+                let page = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Page" && !n.offscreen && n.y <= 300.0 && n.y + n.height > 300.0).unwrap();
+                assert_eq!(page.name.as_deref(), Some(name));
+            };
+            let scroll = |events: &[(olo_kit::ScrollKind, olo_kit::TouchPhase, f32)]| {
+                let events = events.to_vec();
+                window.update(move |v, cx| {
+                    for (kind, touch_phase, dy) in events {
+                        let event = ScrollWheelEvent { kind, touch_phase, delta: ScrollDelta::Pixels(point(px(0.), px(dy))), ..Default::default() };
+                        v.wheel(&event, cx);
+                    }
+                });
+            };
+            expect("Page 1");
+            scroll(&[(Fingers, Ended, 0.0), (Fingers, Started, -4.0), (Fingers, Ended, 0.0)]);
+            expect("Page 1");
+            scroll(&[(Fingers, Started, -5.0), (Fingers, Moved, -5.0), (Fingers, Moved, -40.0), (Fingers, Ended, 0.0)]);
+            expect("Page 2");
+            scroll(&[(Glide, Started, -30.0), (Glide, Moved, -30.0), (Glide, Ended, 0.0)]);
+            expect("Page 2");
+            // Two distinct flicks can reach the window before its next frame.
+            for (dy, target) in [(-16.0, if count == 4 { "Page 4" } else { "Page 2" }), (16.0, if count == 4 { "Page 2" } else { "Page 1" })] {
+                scroll(&[(Fingers, Started, dy), (Fingers, Ended, 0.0), (Fingers, Started, dy), (Fingers, Ended, 0.0)]);
+                expect(target);
+            }
+            window.close();
+        }
+    }
+
+    #[test]
+    fn leaving_full_screen_reuses_the_rendered_page_while_the_scroll_moves() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (tx, worker) = std::sync::mpsc::channel();
+        // The third page fits the window at actual size. The first two
+        // put it well outside the original scroll position's cache.
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("PDF", 400.0, 300.0), move |cx| {
+            let mut v = PdfView::new(tx);
+            let page = |height| PageGeom { size: (400.0, height), transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] };
+            v.event(Event::Opened { geoms: vec![page(900.0), page(900.0), page(300.0)], model: Model::default(), editable: false, source: None }, cx);
+            v.set_zoom(1.0, None, cx);
+            v
+        });
+        olo_kit::lint::settle(&window);
+        window.update(|v, cx| {
+            v.set_show(true, cx);
+            v.go_to_page(2, cx);
+        });
+        olo_kit::lint::settle(&window);
+        let scale = worker
+            .try_iter()
+            .filter_map(|r| match r {
+                Request::Render { page: 2, scale } => Some(scale),
+                _ => None,
+            })
+            .last()
+            .expect("request for page three");
+        window.update(move |v, cx| {
+            let (w, h) = ((400.0 * scale).round() as u32, (300.0 * scale).round() as u32);
+            let pixels = image::RgbaImage::from_pixel(w, h, image::Rgba([44, 80, 140, 255]));
+            let image = Arc::new(olo_kit::RenderImage::new([image::Frame::new(pixels)]));
+            v.event(Event::Page { page: 2, scale, size: (w, h), tiles: vec![Tile { x: 0, y: 0, w, h, image }] }, cx);
+        });
+        olo_kit::lint::settle(&window);
+        window.update(|v, cx| v.set_show(false, cx));
+        olo_kit::lint::settle(&window);
+        let center = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Page" && !n.offscreen && n.y <= 150.0 && n.y + n.height > 150.0).unwrap();
+        assert_eq!(center.name.as_deref(), Some("Page 3"));
+        assert!(!worker.try_iter().any(|r| matches!(r, Request::Render { page: 2, .. })), "the worker had already supplied page three at this zoom");
+        window.close();
+    }
+
+    #[test]
+    fn leaving_presentation_keeps_the_page_when_fit_width_changes() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (tx, _worker) = std::sync::mpsc::channel();
+        let page = PageGeom { size: (480.0, 720.0), transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] };
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("PDF", 846.0, 534.0), move |cx| {
+            let mut v = PdfView::new(tx);
+            v.event(Event::Opened { geoms: vec![page; 2], model: Model::default(), editable: false, source: None }, cx);
+            v
+        });
+        let page_at_center = || {
+            olo_kit::lint::settle(&window);
+            olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Page" && !n.offscreen && n.y <= 267.0 && n.y + n.height > 267.0).unwrap().name
+        };
+        assert_eq!(page_at_center().as_deref(), Some("Page 1"));
+        window.update(|v, cx| {
+            cx.resize_window(size(px(356.0), px(534.0)));
+            v.set_show(true, cx);
+        });
+        olo_kit::lint::settle(&window);
+        window.update(|v, cx| v.go_to_page(1, cx));
+        assert_eq!(page_at_center().as_deref(), Some("Page 2"));
+        window.update(|v, cx| {
+            cx.resize_window(size(px(846.0), px(534.0)));
+            v.set_show(false, cx);
+        });
+        assert_eq!(page_at_center().as_deref(), Some("Page 2"));
+        window.close();
     }
 
     /// A page is rendered again for exactly the zoom it's shown at once

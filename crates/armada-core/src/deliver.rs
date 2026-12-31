@@ -1019,7 +1019,7 @@ impl ArmadaEngine {
     /// (Activity's where it failed, or is a person's to hear), and `oa job`'s to read.
     pub(crate) fn keep_job_end(&self, job: &olo_armada_proto::JobRecord) -> Option<OwnWords> {
         let handle = job.requested_by.as_deref().filter(|by| !by.starts_with('@'))?;
-        (!job.quiet && job.rerun_by.is_none()).then(|| self.keep_own_words(&job.tree_id, handle, &crate::jobs::end_words(job), InboxKind::JobEnded)).flatten()
+        (!job.quiet && job.rerun_by.is_none()).then(|| self.keep_own_words(&job.tree_id, handle, &self.jobs.end_words(job), InboxKind::JobEnded)).flatten()
     }
 
     /// The agent that asked for `job`, on a terminal, told that it may be waiting there for

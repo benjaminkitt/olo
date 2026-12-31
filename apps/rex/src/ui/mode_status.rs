@@ -40,7 +40,6 @@ fn badge(name: SharedString) -> Element {
     canvas(move |g, b| {
         let p = theme::palette();
         style::fill_rect(g, b, style::c(p.tab_focused));
-        style::raised(g, b, &p);
         let room = b.size.width - px(2. * m::TIGHT);
         style::label_fit_middle(g, b.center().x, b.center().y, style::Align::Center, name.clone(), style::SMALL_SIZE, font.clone(), style::c(p.tab_text_focused), room);
         g.agent(agent::Node { role: "Status", name: Some(name.clone()), bounds: b, enabled: true, ..Default::default() });

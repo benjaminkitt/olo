@@ -7,6 +7,8 @@
 //!
 //! ```text
 //! olo-portal --service            the session's backend (started by olo-session)
+//! olo-portal --activated          what D-Bus starts while the session's
+//!                                 backend isn't there yet: waits for it
 //! olo-portal --bus ADDRESS        serve on another D-Bus (a test's own)
 //! olo-portal capture-test OUT.png [OUTPUT]   write a frame of an output
 //! olo-portal stream-test [OUTPUT|-] [SECONDS] share one as a PipeWire
@@ -383,9 +385,43 @@ impl Portal {
     }
 }
 
+/// Bound the whole D-Bus activation, even when the session still lists
+/// a running backend but no longer answers the service watch.
+fn wait_for_portal() -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    use std::time::Duration;
+
+    // xdg-desktop-portal can activate us separately for each interface.
+    // After a timeout, let those calls check for a recovered owner without
+    // waiting another 20 seconds apiece. A new login has a different mark.
+    const LIMIT: Duration = Duration::from_secs(20);
+    let timeout = std::fs::symlink_metadata(olo_xdg::session::real_session_file())
+        .ok()
+        .filter(|m| m.is_file())
+        .map(|m| olo_xdg::runtime_dir().join(format!("olo-portal-timeout-{}-{}-{}", m.ino(), m.ctime(), m.ctime_nsec())));
+    let recent = timeout.as_ref().is_some_and(|path| std::fs::symlink_metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age < LIMIT));
+    // This helper exits with its answer. The desktop backend and the
+    // keyring prompt run in separate processes and keep their own waits.
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let _ = tx.send(olo_system::activated::wait_for(portal::NAME, "olo-portal"));
+    });
+    match rx.recv_timeout(if recent { Duration::from_millis(100) } else { LIMIT }) {
+        Ok(ready) => ready,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !recent => {
+            if let Some(path) = timeout {
+                let _ = olo_xdg::replace_file(&path, b"");
+            }
+            eprintln!("olo-portal: the session's portal did not connect in time");
+            false
+        }
+        Err(_) => false,
+    }
+}
+
 fn usage() -> std::process::ExitCode {
     eprintln!(
-        "usage: olo-portal --service | --bus ADDRESS | capture-test OUT.png [OUTPUT] | stream-test [OUTPUT|-] [SECONDS] | share-test OUT.png [--once|--restore] [--bus ADDRESS] [--hold SECS] [--types 1|2|3] [--dmabuf|--linear] | read-test NODE OUT.png [--hold SECS] [--dmabuf|--linear] | --stop SESSION"
+        "usage: olo-portal --service | --activated | --bus ADDRESS | capture-test OUT.png [OUTPUT] | stream-test [OUTPUT|-] [SECONDS] | share-test OUT.png [--once|--restore] [--bus ADDRESS] [--hold SECS] [--types 1|2|3] [--dmabuf|--linear] | read-test NODE OUT.png [--hold SECS] [--dmabuf|--linear] | --stop SESSION"
     );
     std::process::ExitCode::FAILURE
 }
@@ -473,6 +509,11 @@ fn main() -> std::process::ExitCode {
             return client::read_test(node, out, modifiers, hold).map_or_else(fail, |()| std::process::ExitCode::SUCCESS);
         }
         Some("--service") => None,
+        // What D-Bus starts while the session's backend doesn't have its
+        // name. (It may be started before there is a display.)
+        Some("--activated") if args.len() == 1 => {
+            return if wait_for_portal() { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE };
+        }
         // Deskbar's Stop Sharing, to the running service.
         Some("--stop") if args.len() == 2 => {
             return if instance::forward(APP_ID, &args) {
@@ -510,18 +551,17 @@ fn main() -> std::process::ExitCode {
         olo_kit::on_upgrade_failed(move || stayed.carry_on());
         std::thread::Builder::new()
             .name("portal-bus".into())
-            .spawn(move || match portal::serve(address.as_deref(), move |m| to_ui.lock().unwrap().send(m), grants) {
-                // Serve until the app exits.
-                Ok(conn) => {
-                    *slot.lock().unwrap() = Some(conn);
-                    loop {
-                        std::thread::park();
+            .spawn(move || {
+                match portal::start(address.as_deref(), move |m| to_ui.lock().unwrap().send(m), grants) {
+                    Ok(backend) => {
+                        *slot.lock().unwrap() = Some(backend.connection.clone());
+                        backend.wait();
+                        eprintln!("olo-portal: the session bus connection closed");
                     }
+                    Err(e) => eprintln!("olo-portal: can't serve {}: {e}", portal::NAME),
                 }
-                Err(e) => {
-                    eprintln!("olo-portal: can't serve {}: {e}", portal::NAME);
-                    std::process::exit(1);
-                }
+                // olo-session can now start a backend on the replacement bus.
+                std::process::exit(1);
             })
             .expect("thread");
     });

@@ -878,6 +878,73 @@ pub fn read_reply(stream: &UnixStream) -> Option<Response> {
     r
 }
 
+fn request_listener(path: &std::path::Path) -> std::io::Result<UnixListener> {
+    use rustix::net::{self, AddressFamily, SocketFlags, SocketType};
+
+    // A client can write before accept. Ask for sender credentials before listening.
+    let socket = net::socket_with(AddressFamily::UNIX, SocketType::STREAM, SocketFlags::CLOEXEC, None)?;
+    net::sockopt::set_socket_passcred(&socket, true)?;
+    net::bind(&socket, &net::SocketAddrUnix::new(path)?)?;
+    net::listen(&socket, libc::SOMAXCONN)?;
+    Ok(UnixListener::from(socket))
+}
+
+/// Check the connecting process on each read of the one JSON line.
+/// Only that client can receive a JSON parse error in reply.
+fn read_request(stream: &UnixStream, pid: i32) -> std::io::Result<serde_json::Result<Request>> {
+    use rustix::{
+        net::{self, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags},
+        process::{Pid, getuid},
+    };
+    use std::{
+        io::{ErrorKind, IoSliceMut},
+        mem::MaybeUninit,
+    };
+    use zeroize::Zeroizing;
+
+    let peer = Pid::from_raw(pid).ok_or(ErrorKind::PermissionDenied)?;
+    let uid = getuid();
+    net::sockopt::set_socket_passcred(stream, true)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut line = Zeroizing::new(vec![0u8; 8192]);
+    let mut used: usize = 0;
+    let length = loop {
+        if used == line.len() {
+            // Some requests carry a picture. Wipe the old allocation as we grow.
+            let len = used.checked_mul(2).ok_or(ErrorKind::OutOfMemory)?;
+            let mut next = Zeroizing::new(Vec::new());
+            next.try_reserve_exact(len).map_err(|_| ErrorKind::OutOfMemory)?;
+            next.extend_from_slice(&line);
+            next.resize(len, 0);
+            line = next;
+        }
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmCredentials(1))];
+        let mut ancillary = RecvAncillaryBuffer::new(&mut space);
+        let msg = match net::recvmsg(stream, &mut [IoSliceMut::new(&mut line[used..])], &mut ancillary, RecvFlags::CMSG_CLOEXEC) {
+            Err(rustix::io::Errno::INTR) => continue,
+            other => other?,
+        };
+        if msg.flags.intersects(ReturnFlags::TRUNC | ReturnFlags::CTRUNC) {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        if msg.bytes == 0 {
+            // read_line also accepted a final line terminated by EOF.
+            break used;
+        }
+        let mut parts = ancillary.drain();
+        if !matches!(parts.next(), Some(RecvAncillaryMessage::ScmCredentials(c)) if c.pid == peer && c.uid == uid) || parts.next().is_some() {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+        let end = used + msg.bytes;
+        if let Some(at) = line[used..end].iter().position(|&b| b == b'\n') {
+            break used + at + 1;
+        }
+        used = end;
+    };
+    let text = std::str::from_utf8(&line[..length]).map_err(|_| ErrorKind::InvalidData)?;
+    Ok(serde_json::from_str(text))
+}
+
 /// Serve requests: each goes to `deliver` (from a thread) as an
 /// [`Incoming`]. Fails if another Passwords already serves this display.
 pub fn serve(deliver: impl Fn(Incoming) + Send + Sync + 'static) -> std::io::Result<()> {
@@ -886,7 +953,7 @@ pub fn serve(deliver: impl Fn(Incoming) + Send + Sync + 'static) -> std::io::Res
         return Err(std::io::Error::new(std::io::ErrorKind::AddrInUse, "already served"));
     }
     let _ = std::fs::remove_file(&path);
-    let listener = UnixListener::bind(&path)?;
+    let listener = request_listener(&path)?;
     let deliver = std::sync::Arc::new(deliver);
     std::thread::Builder::new().name("keychain".into()).spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -901,14 +968,7 @@ pub fn serve(deliver: impl Fn(Incoming) + Send + Sync + 'static) -> std::io::Res
                         return;
                     }
                 };
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                let mut line = String::new();
-                let Ok(reader) = stream.try_clone() else { return };
-                if BufReader::new(reader).read_line(&mut line).is_err() {
-                    return;
-                }
-                let parsed = serde_json::from_str::<Request>(&line);
-                line.zeroize();
+                let Ok(parsed) = read_request(&stream, pid) else { return };
                 match parsed {
                     Ok(request) => deliver(Incoming { request, from, pid, exe, stream: Arc::new(stream), forwarded: None }),
                     Err(e) => Incoming { request: Request::Unlock, from, pid, exe, stream: Arc::new(stream), forwarded: None }.reply(Response::Error { message: e.to_string() }),
@@ -1173,6 +1233,33 @@ mod tests {
     fn service() {
         let scratch = super::test_dir::with_limit("keychain-test-", 107 - "/k.sock".len());
         let dir = scratch.path();
+        // A regular stream client writes no ancillary messages. Queue the
+        // first part before accept and cross several reads before the newline.
+        let path = dir.join("r.sock");
+        let listener = request_listener(&path).unwrap();
+        let url = format!("https://example.invalid/{}", "a".repeat(16384));
+        let line = serde_json::to_vec(&Request::Logins { url: url.clone() }).unwrap();
+        for same_client in [true, false] {
+            let mut client = UnixStream::connect(&path).unwrap();
+            client.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+            client.write_all(&line[..16]).unwrap();
+            let (reader, _) = listener.accept().unwrap();
+            client.write_all(&line[16..]).unwrap();
+            client.write_all(b"\n").unwrap();
+            let pid = rustix::net::sockopt::socket_peercred(&reader).unwrap().pid.as_raw_nonzero().get();
+            if same_client {
+                assert!(matches!(&read_request(&reader, pid).unwrap().unwrap(), Request::Logins { url: got } if got == &url));
+            } else {
+                assert!(matches!(read_request(&reader, i32::MAX), Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied));
+            }
+        }
+        // A final line without a newline was also accepted by the original reader.
+        let mut client = UnixStream::connect(&path).unwrap();
+        client.write_all(b"{\"type\":\"logins\",\"url\":\"https://example.invalid/\"}").unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        let (reader, _) = listener.accept().unwrap();
+        assert!(matches!(&read_request(&reader, std::process::id() as i32).unwrap().unwrap(), Request::Logins { url } if url == "https://example.invalid/"));
+
         // SAFETY: tests in this module don't read the environment concurrently.
         unsafe { std::env::set_var("OLO_KEYCHAIN_SOCKET", dir.join("k.sock")) };
         serve(|incoming| {

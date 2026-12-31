@@ -57,7 +57,12 @@ impl ArmadaEngine {
                 true
             })
         {
-            observed = change(&session, saved.manifest.model.as_deref(), effort, &mut wait_for_prompt);
+            let timeout = Duration::from_secs(5);
+            // A test that holds the engine clock can stop the picker between redraws.
+            // Keep a real deadline for the stand-in even while that clock is stopped.
+            #[cfg(test)]
+            let timeout = if self.clock_held.lock().unwrap_or_else(|e| e.into_inner()).is_some() { Duration::from_secs(75) } else { timeout };
+            observed = change(&session, saved.manifest.model.as_deref(), effort, &mut wait_for_prompt, timeout);
             self.with_run(&id, |run| {
                 run.codex_wait.after_effort = session.seq();
                 run.codex_wait.setting_effort = false;
@@ -201,10 +206,10 @@ fn current(screen: &str) -> Option<(String, Effort)> {
     Some((model, Effort::parse(&level)?))
 }
 
-fn change(session: &PtySession, configured: Option<&str>, target: Effort, wait_for_prompt: &mut bool) -> Option<(String, Effort)> {
+fn change(session: &PtySession, configured: Option<&str>, target: Effort, wait_for_prompt: &mut bool, timeout: Duration) -> Option<(String, Effort)> {
     let (tx, redraws) = mpsc::channel();
     session.subscribe(tx);
-    let mut picker = Picker { session, redraws, deadline: Instant::now() + Duration::from_secs(5), screen: session.input_screen()? };
+    let mut picker = Picker { session, redraws, deadline: Instant::now() + timeout, screen: session.input_screen()? };
     let (model, level) = current(&picker.screen.text)?;
     if configured.is_some_and(|name| !model.eq_ignore_ascii_case(name)) {
         return None;

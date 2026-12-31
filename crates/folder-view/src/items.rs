@@ -73,7 +73,7 @@ pub fn small(g: &Painter, e: &Entry) -> Option<crate::thumbs::Thumb> {
     }
     // (40 points at most: the icon box less room for its frame and
     // shadow, as an icon's art leaves.)
-    let thumb = crate::thumbs::of(&e.path, small_of(e)?, (crate::thumbs::THUMB * g.scale_factor()).round() as u32, g.scale_factor())?;
+    let thumb = crate::thumbs::of(e, small_of(e)?, (crate::thumbs::THUMB * g.scale_factor()).round() as u32, g.scale_factor())?;
     // Too thin to make out at this size, as drawn: its kind's icon instead.
     crate::thumbs::shows(thumb.size, thumb.whole, g.scale_factor()).then_some(thumb)
 }
@@ -671,7 +671,7 @@ where
         drag.types.insert(0, (t, data));
     }
     let n = d.paths.len();
-    let name = if n > 1 { format!("{n} items") } else { olo_kit_base::files::display_basename(OsStr::new(&d.name)) };
+    let name = if n > 1 { olo_kit::words::grouped_count(n as u64, "1 item", "{n} items") } else { olo_kit_base::files::display_basename(OsStr::new(&d.name)) };
     drag.icon = olo_kit::dnd::picture(cx, &d.icon, d.size, Some(&name), d.hotspot);
     *DRAGGING.lock().unwrap_or_else(|e| e.into_inner()) = Some((view, from));
     olo_kit::dnd::start(cx, drag, move |_| {
@@ -923,16 +923,17 @@ impl Rename {
         self.element_within(cx, l, origin, None)
     }
 
-    /// The same, its right edge at `right` at most (a list's cell: a
-    /// longer name scrolls in it).
+    /// Keep the field in its cell. Centered icon names have the same
+    /// room on both sides. A longer name scrolls inside the field.
     pub fn element_within(&self, cx: &WindowCx, l: &ItemLayout, origin: Point<Pixels>, right: Option<Pixels>) -> Element {
         use olo_kit::{IntoElement as _, ParentElement as _, Styled as _};
         let text = self.text(cx);
         let measure = if text.is_empty() { "M".to_owned() } else { text };
         let w = style::text_width(measure, style::PLAIN_SIZE, name_font(self.link));
         let f = l.field(w);
-        let f_right = right.map_or(f.right(), |r| f.right().min(r).max(f.left()));
-        let r = Bounds::from_corners(point(snap(f.left()), snap(f.top())), point(snap(f_right), snap(f.bottom())));
+        let left = right.filter(|_| l.centred).map_or(f.left(), |r| f.left().max(l.x - (r - l.x)));
+        let right = right.map_or(f.right(), |r| f.right().min(r).max(left));
+        let r = Bounds::from_corners(point(snap(left), snap(f.top())), point(snap(right), snap(f.bottom())));
         let frame = olo_kit::canvas(move |g, b| {
             let p = olo_kit::theme::palette();
             style::fill_rect(g, b, style::c(p.document_background));

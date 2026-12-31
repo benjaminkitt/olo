@@ -488,7 +488,8 @@ fn main() {
                 return;
             }
             if windows.len() >= 2 {
-                match choose::ask(pid, &link, windows) {
+                let argv = std::iter::once(chrome.clone().into_os_string()).chain(chrome_args(&args, on_screen()).into_iter().map(Into::into)).collect();
+                match choose::ask(pid, dir, argv, &link, windows) {
                     choose::Choice::Cancel | choose::Choice::Opened => return,
                     choose::Choice::NewWindow => args.insert(0, "--new-window".to_owned()),
                 }

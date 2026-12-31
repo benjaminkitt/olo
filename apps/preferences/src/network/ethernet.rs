@@ -16,9 +16,29 @@ use crate::{PanelView, form::Ui};
 // (On the 4-point grid: whole device pixels at every scale, so a menu's
 // text and a field's under it line up at 1.25× too.)
 const DIVIDER: f32 = 132.0;
+const ADDRESS_EXAMPLE: &str = "192.168.1.20/24";
+const ROUTER_EXAMPLE: &str = "192.168.1.1";
+
+#[derive(Clone, PartialEq, Eq)]
+struct Target {
+    path: String,
+    profile: Option<String>,
+    identity: Option<nm::observed::WiredProfile>,
+}
+
+/// Preserve unfinished entries too, including a partially typed address or MTU.
+struct Draft {
+    manual: bool,
+    address: String,
+    gateway: String,
+    dns: String,
+    ipv6: nm::Ipv6,
+    mtu: String,
+}
 
 pub struct Edit {
-    device: usize,
+    device: Option<String>,
+    drafts: std::collections::HashMap<nm::observed::WiredProfile, Draft>,
     manual: bool,
     address: Child<TextField>,
     gateway: Child<TextField>,
@@ -27,20 +47,71 @@ pub struct Edit {
     mtu: Child<TextField>,
     /// What the fields were filled from (the link, its connection's
     /// settings): filled again as that changes, not as it's typed in.
-    loaded: Option<(String, nm::Addressing)>,
+    loaded: Option<(Target, nm::Addressing)>,
 }
 
 impl Edit {
     pub fn new(cx: &mut Cx<PanelView>) -> Edit {
         Edit {
-            device: 0,
+            device: None,
+            drafts: Default::default(),
             manual: false,
-            address: field(cx, "192.168.1.20/24"),
-            gateway: field(cx, "192.168.1.1"),
+            address: field(cx, ADDRESS_EXAMPLE),
+            gateway: field(cx, ROUTER_EXAMPLE),
             dns: field(cx, "From the network"),
             ipv6: nm::Ipv6::Auto,
             mtu: field(cx, "Automatic"),
             loaded: None,
+        }
+    }
+
+    pub(super) fn leave(&mut self, cx: &WindowCx) {
+        if let Some((target, saved)) = self.loaded.take()
+            && let Some(identity) = target.identity
+            && self.edited(cx).as_ref().ok() != Some(&saved)
+        {
+            self.drafts.insert(
+                identity,
+                Draft {
+                    manual: self.manual,
+                    address: self.address.read(cx).text().to_owned(),
+                    gateway: self.gateway.read(cx).text().to_owned(),
+                    dns: self.dns.read(cx).text().to_owned(),
+                    ipv6: self.ipv6,
+                    mtu: self.mtu.read(cx).text().to_owned(),
+                },
+            );
+        }
+    }
+
+    fn show(&mut self, target: Target, saved: &nm::Addressing, d: &Device, cx: &mut WindowCx) {
+        if self.loaded.as_ref().is_some_and(|(was, _)| *was != target) {
+            self.leave(cx);
+        }
+        if self.loaded.as_ref().is_none_or(|(_, was)| was != saved && self.edited(cx).as_ref().ok() == Some(was)) {
+            let draft = target.identity.as_ref().and_then(|id| self.drafts.remove(id)).unwrap_or_else(|| Draft {
+                manual: saved.manual,
+                address: saved.address.clone(),
+                gateway: saved.gateway.clone(),
+                dns: saved.dns.join(", "),
+                ipv6: saved.ipv6,
+                mtu: if saved.mtu == 0 { String::new() } else { saved.mtu.to_string() },
+            });
+            self.manual = draft.manual;
+            self.ipv6 = draft.ipv6;
+            for (f, text) in [(&self.address, draft.address), (&self.gateway, draft.gateway), (&self.dns, draft.dns), (&self.mtu, draft.mtu)] {
+                f.update(cx, |f, cx| f.set_text(text, cx));
+            }
+        }
+        self.loaded = Some((target, saved.clone()));
+        // The disabled fields follow the lease, even if the saved profile did not change.
+        if !self.manual {
+            for (field, value) in [(&self.address, d.addresses.first()), (&self.gateway, d.gateway.as_ref())] {
+                let value = value.map(String::as_str).unwrap_or_default();
+                if field.read(cx).text() != value {
+                    field.update(cx, |f, cx| f.set_text(value.to_owned(), cx));
+                }
+            }
         }
     }
 
@@ -93,23 +164,27 @@ fn state_text(d: &Device, behind: bool) -> String {
 pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: bool) {
     let wired: Vec<Device> = status.devices.iter().filter(|d| d.kind == Kind::Ethernet).cloned().collect();
     if wired.is_empty() {
+        st.eth.leave(ui.cx);
         ui.add(olo_kit::widgets::EmptyState::new("No Ethernet adapter").icon("network-prefs").detail("Plug in a USB or Thunderbolt adapter to see its settings."));
         return;
     }
     let link = st.link;
     let e = &mut st.eth;
-    e.device = e.device.min(wired.len() - 1);
+    let index = wired.iter().position(|d| Some(&d.path) == e.device.as_ref()).unwrap_or(0);
+    e.device = Some(wired[index].path.clone());
+    let mut header = div().flex().flex_col().gap(px(m::STACK));
     if wired.len() > 1 {
         let names: Vec<SharedString> = wired.iter().map(|d| SharedString::from(d.interface.clone())).collect();
-        let pick = ui.on_view(|v, i: &usize, cx| {
+        let paths: Vec<_> = wired.iter().map(|d| d.path.clone()).collect();
+        let pick = ui.on_view(move |v, i: &usize, cx| {
             if let Some(st) = state_of(v) {
-                st.eth.device = *i;
+                st.eth.device = paths.get(*i).cloned();
             }
             cx.notify();
         });
-        ui.add(MenuField::new("ethernet-adapter", names, e.device).label("Adapter:").divider(DIVIDER).on_change(pick));
+        header = header.child(MenuField::new("ethernet-adapter", names, index).label("Adapter:").divider(DIVIDER).on_change(pick));
     }
-    let d = wired[e.device].clone();
+    let d = wired[index].clone();
     let path = d.path.clone();
     let action = if d.connected() || matches!(d.state, 40..=90) {
         Button::new("Disconnect").enabled(!busy).on_click(move |_, _| {
@@ -121,34 +196,29 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         })
     };
     let portal = status.portal.as_ref().filter(|p| p.device == d.path);
-    ui.add(super::labelled(
+    ui.add(header.child(super::labelled(
         DIVIDER,
         "Status:",
-        div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().child(StringView::new(state_text(&d, portal.is_some())))).child(action),
-    ));
+        div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w(px(0.0)).child(StringView::new(state_text(&d, portal.is_some())).wrap(true))).child(action),
+    )));
     if let Some(p) = portal {
         ui.add(super::labelled(DIVIDER, "", super::portal_line(p)));
+    } else if let Some(problem) = status.health.problem(&d.path) {
+        super::problem_row(ui, link, problem);
     }
 
     // The connection's IPv4 settings.
     let (profile, saved) = extra.ipv4.iter().find(|(p, ..)| *p == d.path).map(|(_, p, v)| (p.clone(), v.clone())).unwrap_or((None, nm::Addressing::default()));
-    let key = (d.path.clone(), saved.clone());
-    if e.loaded.as_ref() != Some(&key) {
-        // From DHCP: what it gave, to see (and start from, made one's own).
-        let (address, gateway) = if saved.manual { (saved.address.clone(), saved.gateway.clone()) } else { (d.addresses.first().cloned().unwrap_or_default(), d.gateway.clone().unwrap_or_default()) };
-        let dns = saved.dns.join(", ");
-        let mtu = if saved.mtu == 0 { String::new() } else { saved.mtu.to_string() };
-        e.manual = saved.manual;
-        e.ipv6 = saved.ipv6;
-        for (f, text) in [(&e.address, address), (&e.gateway, gateway), (&e.dns, dns), (&e.mtu, mtu)] {
-            f.update(ui.cx, |f, cx| f.set_text(text, cx));
-        }
-        e.loaded = Some(key);
-    }
+    let identity = profile.as_deref().and_then(|p| nm::observed::WiredProfile::find(&status.health.devices, &d.path, p));
+    let target = Target { path: d.path.clone(), profile: profile.clone(), identity };
+    e.show(target.clone(), &saved, &d, ui.cx);
     let manual = e.manual;
-    for f in [&e.address, &e.gateway] {
+    for (f, example) in [(&e.address, ADDRESS_EXAMPLE), (&e.gateway, ROUTER_EXAMPLE)] {
         if f.read(ui.cx).enabled() != manual {
-            f.update(ui.cx, |f, cx| f.set_enabled(manual, cx));
+            f.update(ui.cx, |f, cx| {
+                f.set_hint(if manual { example } else { "" }, cx);
+                f.set_enabled(manual, cx);
+            });
         }
     }
     let edited = e.edited(ui.cx);
@@ -208,10 +278,11 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         let (profile, device) = (profile.clone(), d.path.clone());
         let apply = ui.on_click_view(move |v, cx| {
             let Some(st) = state_of(v) else { return };
-            if let (Some(profile), Ok(ipv4)) = (profile.clone(), st.eth.edited(cx))
+            if st.eth.loaded.as_ref().is_some_and(|(current, _)| *current == target)
+                && let (Some(profile), Ok(ipv4)) = (profile.clone(), st.eth.edited(cx))
                 && ipv4.check().is_ok()
             {
-                let _ = st.link.tx.send(Request::Addressing { device: device.clone(), profile, ipv4 });
+                let _ = st.link.tx.send(Request::Addressing { device: device.clone(), profile, identity: target.identity.clone(), ipv4 });
             }
             cx.notify();
         });
@@ -227,6 +298,11 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         );
     });
     let none = "—".to_owned();
-    let traffic = nm::traffic(&d.interface).map(|(r, s)| olo_kit::tr!("{} received, {} sent", olo_kit::files::format_size(r), olo_kit::files::format_size(s))).unwrap_or_else(|| none.clone());
+    let traffic = extra
+        .traffic
+        .iter()
+        .find(|(interface, _)| interface == &d.interface)
+        .map(|&(_, (r, s))| olo_kit::tr!("{} received, {} sent", olo_kit::files::format_size(r), olo_kit::files::format_size(s)))
+        .unwrap_or_else(|| none.clone());
     super::rows(ui, DIVIDER, &[("Hardware address:", if d.hw_address.is_empty() { none.clone() } else { d.hw_address.clone() }), ("Interface:", d.interface.clone()), ("Traffic:", traffic)]);
 }

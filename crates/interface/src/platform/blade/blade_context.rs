@@ -1,3 +1,4 @@
+#[cfg(not(all(gles, target_os = "linux")))]
 use crate::util::ResultExt;
 use anyhow::Context as _;
 use blade_graphics as gpu;
@@ -41,12 +42,13 @@ impl BladeContext {
     /// Olo: the windows' atlas, for one drawn by an offscreen renderer
     /// (its glyphs and pictures are the windows').
     pub(crate) fn atlas(&self) -> Arc<dyn crate::PlatformAtlas> {
-        self.atlas.clone()
+        self.atlas.shared().clone()
     }
 
     /// Olo: made off the thread that will open the first window, with
     /// its shader compiled, while the app starts (the context ~4.4 ms and
     /// the shader ~3 ms went after the first window was asked for).
+    #[cfg(not(gles))]
     pub fn ahead() -> std::thread::JoinHandle<anyhow::Result<BladeContext>> {
         std::thread::spawn(|| {
             let context = BladeContext::new()?;
@@ -55,6 +57,17 @@ impl BladeContext {
         })
     }
 
+    #[cfg(all(gles, target_os = "linux"))]
+    pub(crate) fn wayland(connection: &wayland_client::Connection) -> anyhow::Result<Self> {
+        let backend = connection.backend();
+        let display = std::ptr::NonNull::new(backend.display_ptr().cast()).context("Wayland display missing")?;
+        let desc = gpu::ContextDesc { presentation: true, timing: super::gpu_timings(), ..Default::default() };
+        // SAFETY: EGL keeps the backend that owns this wl_display until
+        // its own context and display have both been released.
+        Self::from_device(unsafe { gpu::Context::init_wayland(desc, display, backend) })
+    }
+
+    #[cfg(not(all(gles, target_os = "linux")))]
     pub fn new() -> anyhow::Result<Self> {
         let device_id_forced = match std::env::var("ZED_DEVICE_ID") {
             Ok(val) => parse_pci_id(&val).context("Failed to parse device ID from `ZED_DEVICE_ID` environment variable").log_err(),
@@ -80,9 +93,13 @@ impl BladeContext {
                 ..Default::default()
             })
         };
+        Self::from_device(made)
+    }
+
+    fn from_device(made: Result<gpu::Context, gpu::NotSupportedError>) -> anyhow::Result<Self> {
         let gpu = Arc::new(made.map_err(|e| anyhow::anyhow!("{e:?}"))?);
         let atlas = Arc::new(super::BladeAtlas::new(&gpu));
-        let holds: Arc<dyn crate::PlatformAtlas> = atlas.clone();
+        let holds: Arc<dyn crate::PlatformAtlas> = atlas.shared().clone();
         crate::assets::holds_images(&holds);
         Ok(Self { gpu, pipelines: Arc::default(), atlas })
     }
@@ -93,6 +110,7 @@ impl BladeContext {
 /// thread waits for it, however late it is, so that the display thread
 /// never does. If no thread can be started, or the GPU can't be waited for,
 /// the memory is kept until the program ends (`keep`).
+#[cfg(not(gles))]
 pub(super) fn once_drawn(gpu: &Arc<gpu::Context>, last: Option<gpu::SyncPoint>, give_back: impl FnOnce(&gpu::Context) + Send + 'static) {
     let Some(last) = last else { return give_back(gpu) };
     match gpu.wait(&last, 0) {
@@ -123,6 +141,7 @@ pub(super) fn keep(gpu: &Arc<gpu::Context>) {
     std::mem::forget(Arc::clone(gpu));
 }
 
+#[cfg(any(test, not(all(gles, target_os = "linux"))))]
 fn parse_pci_id(id: &str) -> anyhow::Result<u32> {
     let mut id = id.trim();
 

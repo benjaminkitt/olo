@@ -106,6 +106,44 @@ struct SessionReads {
     revision: Option<u64>,
 }
 
+#[derive(Default, Clone)]
+struct WindowStarts {
+    /// Includes abandoned and unanswered starts. A late creation
+    /// event for either could otherwise identify the wrong tab.
+    unconfirmed: usize,
+    batch: Option<Arc<()>>,
+    creation: Option<WindowCreation>,
+    attached_owner: bool,
+}
+
+/// Rex names the client when it creates a block. A later
+/// owner change or a matching label cannot stand in for that event.
+#[derive(Clone)]
+struct WindowCreation {
+    revision: u64,
+    block: Option<String>,
+    window: Option<String>,
+    changed: bool,
+}
+
+impl WindowCreation {
+    fn confirmed(&self, session: &str, owner: &str, view: &Value) -> Option<Value> {
+        let window = self.window.as_deref()?;
+        let block = self.block.as_deref()?;
+        let inventory = olo_rex_link::agents::inventory::session(view, session).ok()?;
+        if inventory.revision != Some(self.revision) || inventory.blocks.get(block)?.as_str() != window {
+            return None;
+        }
+        let tab = view["windows"].as_array()?.iter().find(|w| w["window_id"] == window)?;
+        let [layer] = tab["layers"].as_array()?.as_slice() else { return None };
+        let [pane] = layer["blocks"].as_array()?.as_slice() else { return None };
+        if pane["block_id"] != block || pane["owner"] != owner || pane["flavor"] != "com.superlogical.terminal.shell" {
+            return None;
+        }
+        Some(json!({ "window_id": window, "block_ids": [block], "revision": self.revision }))
+    }
+}
+
 /// A session of the server, as last seen.
 #[derive(Default, Clone)]
 pub struct Sess {
@@ -116,6 +154,7 @@ pub struct Sess {
     /// Whether nothing has been said to change since it was read.
     pub(super) fresh: bool,
     reads: SessionReads,
+    starts: WindowStarts,
     /// Whether this connection follows it (its blocks' events, their
     /// streams).
     attached: bool,
@@ -125,6 +164,44 @@ impl Sess {
     pub(super) fn invalidate(&mut self) {
         self.fresh = false;
         self.reads.generation = None;
+    }
+
+    fn observe_creation(&mut self, owner: &str, kind: &str, payload: &Value) {
+        if kind == "client_disconnected" && payload["client_id"] == owner {
+            self.attached = false;
+            self.starts.attached_owner = false;
+            self.starts.creation = None;
+        }
+        let Some(creation) = self.starts.creation.as_mut() else { return };
+        match kind {
+            "block_owner_changed" if payload["reason"] == "create" => {
+                if let Some(block) = payload["block_id"].as_str()
+                    && !self.blocks.contains_key(block)
+                    && creation.block.is_none()
+                    && payload["owner"] == owner
+                {
+                    creation.block = Some(block.to_owned());
+                } else {
+                    self.starts.creation = None;
+                }
+            }
+            "window_created" => {
+                if let Some(window) = payload["window_id"].as_str()
+                    && !self.windows.contains(window)
+                    && creation.block.is_some()
+                    && creation.window.is_none()
+                {
+                    creation.window = Some(window.to_owned());
+                } else {
+                    self.starts.creation = None;
+                }
+            }
+            "session_view_changed" if payload["revision"].as_u64() == Some(creation.revision) && creation.window.is_some() => creation.changed = true,
+            "session_view_changed" => self.starts.creation = None,
+            "block_owner_changed" if payload["block_id"].as_str() == creation.block.as_deref() => self.starts.creation = None,
+            "window_closed" | "block_closed" => self.starts.creation = None,
+            _ => {}
+        }
     }
 
     fn has_anchor(&self, entry: &NativeSubagent) -> bool {
@@ -154,6 +231,7 @@ pub struct Reading {
     expected: Option<u64>,
     /// Whether a feedback survey covered this reading (preserved on cached reads).
     survey: bool,
+    feedback_draft: Option<String>,
     /// Monotonic sequence number of the live screen RPC that produced this reading.
     seq: u64,
 }
@@ -324,6 +402,9 @@ pub struct Live {
     /// Seen at work since it started (or since it was last typed to):
     /// really at work, not the word for an empty tab.
     seen_working: bool,
+    /// A real prompt or turn distinguishes this program from its
+    /// startup shell. Sending another message does not reset this.
+    saw_agent: bool,
     /// What it was given and has not yet been seen at work on
     /// (`state::Expected`): a rest meanwhile is the rest before that
     /// turn.
@@ -331,8 +412,8 @@ pub struct Live {
     /// The cursor of what the turn it is in, or last ended, answers.
     pub answers: Option<u64>,
     codex_prompt: Option<CodexPrompt>,
-    /// The failed turn that already received a bulk recovery message.
-    pub(super) recovered: Option<super::ops::Failure>,
+    /// A bulk retry waiting for Rex to confirm the write.
+    pub(super) retrying: Option<u64>,
     /// Its rest is kept back until then (`state::Rest::Kept`): read
     /// again at whatever it shows meanwhile, and when that time comes.
     held_until: Option<u64>,
@@ -399,6 +480,7 @@ pub struct Live {
     /// intervenes, a handover or a Return with no clear dismissal.
     /// A new question or a positive reading elsewhere clears the pause.
     list_skip: Option<ListSkip>,
+    list_menu: ListMenu,
     /// True for a child reconciled or adopted from a previous service until
     /// resolved on an ordered, conclusive live frame (standing box placed in
     /// `list_skip`, standing survey marked `Stays`, or positive `elsewhere`).
@@ -473,9 +555,12 @@ struct BoxNow {
     choice_count: usize,
     /// The last visible mark and the furthest choice the arrows sent
     /// by this approval can account for, even if several draw together.
-    selected: Option<usize>,
+    selected: Option<(usize, olo_agent_screen::ChoiceKind)>,
     arrow_to: Option<usize>,
     number: u64,
+    /// The first box number for this uninterrupted question. Adding
+    /// or removing choices can change the box key during an input RPC.
+    first_number: u64,
     service_gen: u64,
     incarnation: u32,
     answered: bool,
@@ -590,12 +675,58 @@ pub struct LookedBox {
 }
 
 impl LookedBox {
+    // A bare row can start below a blank line without changing any
+    // parsed label. Confirm the completed list afresh in that case.
+    fn transition_key(&self, ap: &olo_agent_screen::ApprovalPrompt) -> String {
+        let prefix = if ap.drawing_choice { "drawing" } else { "box" };
+        format!("{prefix}:{}", self.key)
+    }
+
     /// What its events are deduplicated by: `box:b{n}-{hash}`, with the
     /// hash they were told with (the build before's, for a box taken up
     /// by its key: a refresh of its event, its standing check and its
     /// first event here are the same box's, not another's).
     pub fn dedupe_key(&self) -> String {
         format!("box:b{}-{:08x}", self.number, self.dedupe_hash)
+    }
+}
+
+/// A command can explicitly answer the current box by its list.
+/// Only the service's own answer needs an unchanged menu.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ListReply {
+    Requested,
+    Automatic,
+}
+
+#[derive(Default)]
+struct ListMenu {
+    first: Option<(u64, u64)>,
+    changed: bool,
+    drawing: bool,
+}
+
+impl ListMenu {
+    fn observe(&mut self, agent: olo_agent_screen::Agent, ap: &olo_agent_screen::ApprovalPrompt) {
+        self.drawing = ap.drawing_choice || !ap.command_whole;
+        if self.drawing {
+            return;
+        }
+        let request = ap.request_key(agent);
+        let choices = ap.choices_key();
+        if let Some((previous, first)) = self.first
+            && previous == request
+        {
+            // Keep the pause even if the old labels come back.
+            self.changed |= first != choices;
+        } else {
+            self.first = Some((request, choices));
+            self.changed = false;
+        }
+    }
+
+    fn paused(&self) -> bool {
+        self.changed || self.drawing
     }
 }
 
@@ -609,7 +740,7 @@ struct ListSkip {
 /// An explicit input request that reached an open question. The
 /// server's reply determines whether this showing belongs to the user.
 pub(super) struct PendingKey {
-    number: u64,
+    first_number: u64,
     _held: tokio::sync::OwnedRwLockReadGuard<()>,
 }
 
@@ -704,6 +835,7 @@ impl Live {
                     retired_answered = true;
                 }
                 self.list_skip = None;
+                self.list_menu = ListMenu::default();
                 self.adopted_box = None;
                 if self.adopted_pending && self.survey == SurveyState::Idle {
                     self.adopted_pending = false;
@@ -739,17 +871,22 @@ impl Live {
                 _ => Some(now + u64::from(secs) * 1000),
             }
         };
+        // The same question can gain or lose an answer during a redraw.
+        // Compare the marked answer across layouts, since its row can
+        // change without a selection change. Remember a move even when
+        // the mark goes back before the next automatic key.
+        let selected = ap.selected_index.and_then(|i| ap.choices.get(i).map(|c| (i, c.kind)));
+        if let Some(prev) = self.box_now.filter(|prev| prev.prompt_hash == ph)
+            && let (Some((was, before)), Some((now, after))) = (prev.selected, selected)
+            && (before != after || prev.hash == what && was != now)
+            && !prev.arrow_to.is_some_and(|to| was != now && (was.min(to)..=was.max(to)).contains(&now))
+        {
+            self.list_skip = Some(ListSkip::from_box(prev));
+        }
         let cur = match self.box_now {
             Some(mut cur) if cur.hash == what => {
-                if let (Some(was), Some(now)) = (cur.selected, ap.selected_index)
-                    && was != now
-                {
-                    if !cur.arrow_to.is_some_and(|to| (was.min(to)..=was.max(to)).contains(&now)) {
-                        // The person can put the mark back before Return.
-                        // Remember the intervention for this whole question.
-                        self.list_skip = Some(ListSkip::from_box(cur));
-                    }
-                    cur.selected = Some(now);
+                if selected.is_some() && selected != cur.selected {
+                    cur.selected = selected;
                     self.box_now = Some(cur);
                 }
                 cur
@@ -780,9 +917,10 @@ impl Live {
                     hash: what,
                     prompt_hash: ph,
                     choice_count: choices,
-                    selected: ap.selected_index,
+                    selected,
                     arrow_to: None,
                     number,
+                    first_number: self.box_now.filter(|prev| prev.prompt_hash == ph).map_or(number, |prev| prev.first_number),
                     service_gen,
                     incarnation,
                     answered: false,
@@ -892,10 +1030,11 @@ impl Live {
             check_gen: 0,
             event_gen: 0,
             seen_working: false,
+            saw_agent: false,
             expects: None,
             answers: None,
             codex_prompt: None,
-            recovered: None,
+            retrying: None,
             held_until: None,
             poke: Arc::new(Notify::new()),
             output_notify: Arc::new(Notify::new()),
@@ -918,6 +1057,7 @@ impl Live {
             boxes: 0,
             last_elsewhere_box: 0,
             list_skip: None,
+            list_menu: ListMenu::default(),
             adopted_pending: false,
             read_seq: 0,
             accepted_seq: 0,
@@ -951,6 +1091,14 @@ impl Live {
             }
         }
         Some((id.to_owned(), Activity::of(record["state"].as_str().unwrap_or_default()), record["msg"].as_str().or_else(|| record["title"].as_str()).map(str::to_owned)))
+    }
+
+    /// Only a prompt at launch has no transcript length. A later send
+    /// records the length, even when the file is missing (zero).
+    fn blank_start_deadline(&self, expected: Option<u64>, out_seq: u64) -> Option<u64> {
+        let start = self.expects?;
+        (start.transcript_len.is_none() && Some(start.seq) == expected && !self.seen_working && self.out_seq == out_seq && matches!(self.activity().0, Activity::Idle | Activity::Blocked))
+            .then_some(start.until_ms)
     }
 
     fn activity(&self) -> (Activity, Option<String>) {
@@ -1238,11 +1386,23 @@ fn written_turn(entry: &NativeSubagent, info: Option<&Value>) -> Option<state::W
     })
 }
 
-/// Codex clears the previous answer at task_started. A message in
-/// an open turn belongs to that turn even during a quiet stream.
-fn file_turn_on(entry: &NativeSubagent, info: Option<&Value>, tx: Option<&str>, turn_ms: Option<u64>) -> bool {
-    let spoke = info.is_some_and(|v| v["last_message"].is_string());
-    state::turn_on(entry.cli, tx, turn_ms, to_unix_ms(entry.started_at).max(0) as u64, transcript_written_ms(entry, info), spoke, now_unix_ms(), turn_on_ms())
+/// Claude can report Done while its transcript still ends with a
+/// tool call or its result. Wait for the answer to this turn. An old
+/// call in a resumed conversation cannot hold the new tab open.
+fn file_turn_on(entry: &NativeSubagent, info: Option<&Value>, state: SubagentLiveState, reports: bool, tx: Option<&str>, turn_ms: Option<u64>) -> bool {
+    use olo_rex_link::agents::AgentCli;
+    if tx != Some("working") || !matches!(state, SubagentLiveState::Idle | SubagentLiveState::Done) {
+        return false;
+    }
+    let started = to_unix_ms(entry.started_at).max(0) as u64;
+    match entry.cli {
+        AgentCli::Claude => info.is_some_and(|v| v["awaiting_claude_answer"] == true) && turn_ms.unwrap_or_else(|| transcript_written_ms(entry, info)) >= started,
+        AgentCli::Codex if state == SubagentLiveState::Idle && !reports => {
+            let spoke = info.is_some_and(|v| v["last_message"].is_string());
+            state::turn_on(entry.cli, tx, turn_ms, started, transcript_written_ms(entry, info), spoke, now_unix_ms(), turn_on_ms())
+        }
+        _ => false,
+    }
 }
 
 /// How a child stands, by its screen (`cls`) settled with its
@@ -1264,18 +1424,13 @@ pub(super) fn standing(
     let tx = info.and_then(|v| v["transcript_state"].as_str()).filter(|_| its_turn);
     let tx_error = info.and_then(|v| v["transcript_error"].as_str()).filter(|_| its_turn);
     let (state, error, aborted) = olo_rex_link::agents::effective_state(cls, tx, tx_error, alive);
-    if expects.is_some()
-        && matches!(state, SubagentLiveState::Idle | SubagentLiveState::Done)
-        && matches!(
-            state::rest_now(now_unix_ms(), to_unix_ms(entry.started_at).max(0) as u64, false, cls.summary.as_deref() == Some(state::AT_PROMPT), expects, written_turn(entry, info)),
-            state::Rest::Kept { .. }
-        )
+    if expects.is_some() && matches!(state, SubagentLiveState::Idle | SubagentLiveState::Done) && matches!(state::rest_now(now_unix_ms(), expects, written_turn(entry, info)), state::Rest::Kept { .. })
     {
         return (SubagentLiveState::Working, None, false);
     }
     // (The file's own times last, and only where they are asked for: a
     // file is looked up for nobody else.)
-    if state == SubagentLiveState::Idle && !aborted && !reports && entry.cli == olo_rex_link::agents::AgentCli::Codex && tx == Some("working") && file_turn_on(entry, info, tx, turn_ms) {
+    if file_turn_on(entry, info, state, reports, tx, turn_ms) {
         return (SubagentLiveState::Working, None, false);
     }
     (state, error, aborted)
@@ -1315,6 +1470,9 @@ pub(super) enum TabPresence {
 pub struct Looked {
     pub cls: ScreenClassification,
     pub screen: String,
+    /// The feedback keys this reading recognized, including a known offer
+    /// whose input field is still being redrawn.
+    pub feedback_draft: Option<String>,
     pub last_output_at: u64,
     pub last_state_change_at: u64,
     pub pid: Option<i32>,
@@ -1754,6 +1912,39 @@ pub(super) fn hold_for_receipt_locked(st: &mut State, moved: Moved, wk: &str, ag
     token
 }
 
+/// A child ID can be reused after pruning. A pane can run another
+/// program later. Older desktops recorded the start in seconds.
+pub(super) fn same_start(a: &NativeSubagent, b: &NativeSubagent) -> bool {
+    a.id == b.id
+        && a.session_id == b.session_id
+        && a.window_id == b.window_id
+        && a.block_id == b.block_id
+        && a.cli == b.cli
+        && a.created_rev == b.created_rev
+        && to_unix_ms(a.started_at) == to_unix_ms(b.started_at)
+}
+
+// The saved PID can change as the service learns more. If one record
+// has ended and the other is live under a different PID, the same
+// second on a legacy clock cannot establish that this is a retry.
+fn same_import(a: &NativeSubagent, b: &NativeSubagent) -> bool {
+    same_start(a, b) && !(a.exited_at.is_some() != b.exited_at.is_some() && matches!((a.last_pid, b.last_pid), (Some(x), Some(y)) if x != y))
+}
+
+impl State {
+    pub(super) fn has_start(&self, entry: &NativeSubagent) -> bool {
+        self.reg.entries.iter().rev().find(|e| e.id == entry.id).is_some_and(|e| same_start(e, entry))
+    }
+
+    pub(super) fn stop_watching(&mut self, id: &str) {
+        if let Some(live) = self.live.remove(id) {
+            for task in live.tasks {
+                task.abort();
+            }
+        }
+    }
+}
+
 impl Service {
     /// The asker read the delivery `token` whole: its watermark stands
     /// (written by the caller, `write_now`, before the accounting that
@@ -1971,10 +2162,9 @@ fn later_helper(proc_root: &std::path::Path, pid: i32, release: Option<&str>, re
     let release = release.filter(|s| !s.is_empty());
     if req.proto <= PROTO
         && let Some(current) = release
+        && (req.proto < PROTO || release_order(req.release_tag.as_deref()?)? <= release_order(current)?)
     {
-        if req.proto < PROTO || release_order(req.release_tag.as_deref()?)? <= release_order(current)? {
-            return None;
-        }
+        return None;
     }
     let peer = proc_root.join(format!("{pid}/exe"));
     let theirs_at = std::fs::read_link(&peer).ok()?;
@@ -2041,13 +2231,13 @@ impl Service {
         let Some(live) = st.live.get(id) else { return Ok(None) };
         let Some(question) = live.box_now else { return Ok(None) };
         let held = live.input.clone().try_read_owned().map_err(|_| "an automatic approval is being sent. Check the pane before sending again".to_owned())?;
-        Ok(Some(PendingKey { number: question.number, _held: held }))
+        Ok(Some(PendingKey { first_number: question.first_number, _held: held }))
     }
 
     pub(super) fn accepted_key(&self, id: &str, input: Option<PendingKey>) {
         if let Some(input) = input
             && let Some(live) = self.lock().live.get_mut(id)
-            && let Some(current) = live.box_now.filter(|b| b.number == input.number)
+            && let Some(current) = live.box_now.filter(|b| b.first_number == input.first_number)
         {
             live.list_skip = Some(ListSkip::from_box(current));
         }
@@ -2158,7 +2348,7 @@ impl Service {
             }
             sess.reads.revision = inventory.reads.revision;
             sess.reads.accepted = order;
-            *sess = Sess { attached: sess.attached, reads: std::mem::take(&mut sess.reads), ..inventory };
+            *sess = Sess { attached: sess.attached, reads: std::mem::take(&mut sess.reads), starts: std::mem::take(&mut sess.starts), ..inventory };
             let answer = says(sess);
             // A tab can have closed without an event. Only an accepted
             // view can remove it and move its children.
@@ -2205,15 +2395,81 @@ impl Service {
 
     /// Follows a session (its blocks' events, and leave to open their
     /// streams), once.
-    async fn attach(&self, session: &str) -> Result<(), RexErr> {
+    pub(super) async fn attach(&self, session: &str) -> Result<(), RexErr> {
         if self.lock().sessions.entry(session.to_owned()).or_default().attached {
             return Ok(());
         }
-        self.rex.call("session.attach", json!({ "session_id": session })).await?;
+        let attached = self.rex.call("session.attach", json!({ "session_id": session })).await?;
         let mut st = self.lock();
         let Some(sess) = st.sessions.get_mut(session) else { return Err(RexErr::Protocol("the session closed while Rex was attaching".into())) };
         sess.attached = true;
+        sess.starts.attached_owner = self.rex.creation_owner.as_deref().is_some_and(|id| attached["client_id"] == id);
         Ok(())
+    }
+
+    /// Only one request on this connection can account for the
+    /// creation events. Concurrent starts proceed normally but each
+    /// needs its own reply. Recovery only reads the session.
+    pub(super) async fn create_window(&self, session: &str, payload: Value) -> Result<Value, RexErr> {
+        let Some(owner) = self.rex.creation_owner.as_deref() else { return self.rex.new_window(payload).await };
+        let batch = {
+            let mut st = self.lock();
+            let Some(sess) = st.sessions.get_mut(session) else { return Err(RexErr::Protocol("the session closed before the tab opened".into())) };
+            sess.starts.unconfirmed += 1;
+            sess.starts.creation = if sess.starts.unconfirmed == 1 && sess.fresh && sess.starts.attached_owner {
+                sess.reads.revision.and_then(|n| n.checked_add(1)).map(|revision| WindowCreation { revision, block: None, window: None, changed: false })
+            } else {
+                None
+            };
+            sess.starts.batch.get_or_insert_with(Default::default).clone()
+        };
+        let mut result = self.rex.new_window(payload).await;
+        let mut recovered = None;
+        if matches!(result, Err(RexErr::Timeout)) {
+            let witness = self.lock().sessions.get(session).and_then(|s| s.starts.creation.clone());
+            if let Some(witness) = witness
+                && witness.changed
+                && let Ok(view) = self.rex.call_within("session.view", json!({ "session_id": session }), Duration::from_secs(1)).await
+            {
+                recovered = witness.confirmed(session, owner, &view);
+            }
+        }
+        let mut st = self.lock();
+        let active = !st.retiring && !st.ending && !st.frozen;
+        if let Some(sess) = st.sessions.get_mut(session)
+            && sess.starts.batch.as_ref().is_some_and(|current| Arc::ptr_eq(current, &batch))
+        {
+            // The read can overlap another start, a move or a loss of
+            // ownership. Each invalidates the original observation.
+            if active
+                && sess.attached
+                && sess.starts.attached_owner
+                && let Some(proof) = &sess.starts.creation
+                && sess.reads.revision.is_some_and(|n| n <= proof.revision)
+                && let Some(created) = recovered
+            {
+                result = Ok(created);
+            }
+            sess.starts.creation = None;
+            if result.is_ok() {
+                sess.invalidate();
+            }
+            let confirmed = match &result {
+                Ok(created) => {
+                    created["window_id"].as_str().is_some_and(|w| !w.trim().is_empty())
+                        && created["block_ids"].as_array().is_some_and(|blocks| blocks.len() == 1 && blocks[0].as_str().is_some_and(|b| !b.trim().is_empty()))
+                        && created["revision"].as_u64().is_some()
+                }
+                Err(e) => e.rules_out_creation(),
+            };
+            if confirmed {
+                sess.starts.unconfirmed -= 1;
+                if sess.starts.unconfirmed == 0 {
+                    sess.starts.batch = None;
+                }
+            }
+        }
+        result
     }
 
     // ---- A child's screen ----
@@ -2245,8 +2501,17 @@ impl Service {
         last
     }
 
+    // The earlier offer alone is insufficient. A command tab can have
+    // returned to its shell, so require the keys to still be visible.
+    pub(super) fn redrawing_feedback(&self, id: &str, screen: &str) -> Option<String> {
+        if !screen.contains('0') || !self.lock().reg.feedback_drafts.contains(id) {
+            return None;
+        }
+        olo_agent_screen::trailing_feedback_keys(screen)
+    }
+
     pub async fn look_until(&self, entry: &NativeSubagent, fresh: bool, deadline: Option<tokio::time::Instant>) -> Looked {
-        let (reading, out_seq, activity, status_msg, rows, expected, start_expired) = {
+        let (reading, out_seq, activity, status_msg, rows, expected, start_expired, awaiting_agent) = {
             let st = self.lock();
             let alive = entry.exited_at.is_none() && st.reg.by_window(HOST, &entry.session_id, &entry.window_id).is_some();
             let Some(live) = st.live.get(&entry.id).filter(|_| alive) else {
@@ -2260,6 +2525,7 @@ impl Service {
                 return Looked {
                     cls,
                     screen: String::new(),
+                    feedback_draft: None,
                     last_output_at: out,
                     last_state_change_at: chg,
                     pid: entry.last_pid,
@@ -2280,6 +2546,7 @@ impl Service {
                 return Looked {
                     cls: exited(format!("exited (code {code})")),
                     screen: String::new(),
+                    feedback_draft: None,
                     last_output_at: live.last_output_at,
                     last_state_change_at: live.last_state_change_at,
                     pid: live.pid.or(entry.last_pid),
@@ -2303,7 +2570,7 @@ impl Service {
                     r.out_seq == live.out_seq
                         && r.activity == activity
                         && (activity != Activity::Error || r.status_msg == status_msg)
-                        && !(start_expired && r.cls.summary.as_deref() == Some(state::STARTING))
+                        && !(r.cls.summary.as_deref() == Some(state::STARTING) && (start_expired || live.blank_start_deadline(r.expected, r.out_seq).is_some_and(|until| now_unix_ms() >= until)))
                 })
             {
                 let survey_pending = match live.survey {
@@ -2315,6 +2582,7 @@ impl Service {
                 return Looked {
                     cls: read.cls.clone(),
                     screen: read.screen.clone(),
+                    feedback_draft: read.feedback_draft.clone(),
                     last_output_at: live.last_output_at,
                     last_state_change_at: live.last_state_change_at,
                     pid: live.pid.or(entry.last_pid),
@@ -2331,17 +2599,21 @@ impl Service {
                     pre_read_out_seq: read.out_seq,
                 };
             }
-            (live.read.clone(), live.out_seq, activity, status_msg, live.rows, live.expects.map(|x| x.seq), start_expired)
+            let awaiting_agent = !live.saw_agent && live.given == 0;
+            (live.read.clone(), live.out_seq, activity, status_msg, live.rows, live.expects.map(|x| x.seq), start_expired, awaiting_agent)
         };
         let mut survey = false;
         let mut live_read = false;
         let mut rpc_failed = false;
         let mut my_seq = 0u64;
-        let (cls, screen) = match self.screen_under_survey(entry, usize::from(rows), deadline, &mut survey).await {
+        let (mut cls, screen, draft) = match self.screen_under_survey(entry, usize::from(rows), deadline, &mut survey).await {
             Ok((screen, seq)) => {
                 live_read = true;
                 my_seq = seq;
-                let mut cls = classify_screen_rich(entry.cli, activity, &screen, true);
+                // While the field redraws, the offer's keys are still in
+                // front. Keep the complete screen for read and status.
+                let redraw = self.redrawing_feedback(&entry.id, &screen);
+                let mut cls = state::classify_live_screen(entry.cli, activity, redraw.as_deref().unwrap_or(&screen), awaiting_agent);
                 if start_expired && cls.summary.as_deref() == Some(state::STARTING) && olo_agent_screen::is_agy_signing_in(&screen) {
                     cls.state = SubagentLiveState::WaitingQuestion;
                     cls.summary = Some("Antigravity is still signing in. Check its tab.".into());
@@ -2355,17 +2627,17 @@ impl Service {
                 } else if cls.summary.is_none() {
                     cls.summary = status_msg.clone();
                 }
-                (cls, screen)
+                let draft = redraw.or_else(|| entry.cli.feedback_draft(&screen));
+                (cls, screen, draft)
             }
             // (Its tab is gone: the event that says so is on its way.)
-            Err(e) if e.gone() => (exited("tab closed".into()), String::new()),
+            Err(e) if e.gone() => (exited("tab closed".into()), String::new(), None),
             // (The server didn't say: as it last stood, or starting.)
             Err(_) => {
                 rpc_failed = true;
-                reading.map(|r| (r.cls, r.screen)).unwrap_or_else(|| (starting(), String::new()))
+                reading.map(|r| (r.cls, r.screen, r.feedback_draft)).unwrap_or_else(|| (starting(), String::new(), None))
             }
         };
-        let draft = entry.cli.feedback_draft(&screen);
         let mut st = self.lock();
         let (mut out, mut chg, mut pid, mut reports, mut expects) = (0, 0, entry.last_pid, false, None);
         let mut boxed = None;
@@ -2380,14 +2652,23 @@ impl Service {
             ordered = live_read && my_seq > live.accepted_seq;
             if ordered {
                 live.accepted_seq = my_seq;
-                if cls.state == SubagentLiveState::Working && cls.summary.as_deref() != Some(state::STARTING) {
-                    live.recovered = None;
+                live.saw_agent |= cls.in_turn || matches!(cls.state, SubagentLiveState::Idle | SubagentLiveState::Done | SubagentLiveState::Error);
+                // A failed read also looks like an empty tab. Only a fresh
+                // screen for the same startup prompt can ask for help.
+                if cls.state == SubagentLiveState::Working
+                    && cls.summary.as_deref() == Some(state::STARTING)
+                    && screen.trim().is_empty()
+                    && live.blank_start_deadline(expected, out_seq).is_some_and(|until| now_unix_ms() >= until)
+                    && live.activity().0 == activity
+                {
+                    cls.state = SubagentLiveState::WaitingQuestion;
+                    cls.summary = Some("Check the agent's tab. It is still blank after two minutes.".into());
                 }
                 // Recompute the child's current `out_seq` at the time this ordered
                 // reading is stored only if unchanged; keep the pre-RPC `out_seq`
                 // so any output arriving during the RPC invalidates the cache.
                 if cls.state != SubagentLiveState::Exited {
-                    live.read = Some(Reading { out_seq, activity, status_msg, cls: cls.clone(), screen: screen.clone(), expected, survey, seq: my_seq });
+                    live.read = Some(Reading { out_seq, activity, status_msg, cls: cls.clone(), screen: screen.clone(), expected, survey, feedback_draft: draft.clone(), seq: my_seq });
                 }
             }
             // Only an ordered live reading can take up expected work and advance
@@ -2405,6 +2686,9 @@ impl Service {
             }
             let elsewhere = is_positively_elsewhere(&cls) && !survey;
             boxed = if ordered {
+                if let (Some(agent), Some(ap)) = (entry.cli.screen_agent(), cls.approval.as_ref()) {
+                    live.list_menu.observe(agent, ap);
+                }
                 let (b, retired_answered) = live.box_after(cls.approval.as_ref(), elsewhere, service_gen, self.incarnation);
                 if retired_answered {
                     notify_state = Some(live.state_notify.clone());
@@ -2427,15 +2711,37 @@ impl Service {
         // (What it numbered, kept with the registry where it changed: a
         // new box, or one gone. Not its countdown, which is no box's.)
         let save = box_record.is_some_and(|rec| Self::box_recorded_locked(&mut st, &entry.id, rec));
+        // A background shell can keep reporting work across a failed
+        // turn and a blank redraw. Only Codex reports the turn itself.
+        let new_turn = ordered
+            && !st.frozen
+            && cls.state == SubagentLiveState::Working
+            && cls.summary.as_deref() != Some(state::STARTING)
+            && (cls.in_turn || (entry.cli == olo_rex_link::agents::AgentCli::Codex && !screen.trim().is_empty()));
+        if new_turn && let Some(live) = st.live.get_mut(&entry.id) {
+            live.retrying = None;
+        }
+        let retry_cleared = new_turn && st.reg.bulk_retries.remove(&entry.id).is_some();
         // A status request can see the field clear before the watcher's
         // next read. Only accepted frames can start or end a showing.
         let opened = ordered && !st.frozen && draft.is_some() && st.reg.feedback_drafts.insert(entry.id.clone());
-        let cleared = ordered && !st.frozen && draft.is_none() && !screen.trim().is_empty() && st.reg.feedback_drafts.remove(&entry.id);
+        // A redraw can leave only the previous answer or the report's
+        // keys on screen. Wait for a prompt, a turn or a different box.
+        let cleared = ordered
+            && !st.frozen
+            && draft.is_none()
+            && st.reg.feedback_drafts.contains(&entry.id)
+            && ((cls.in_turn && cls.state == SubagentLiveState::Working)
+                || cls.approval.is_some()
+                || cls.folder_trust.is_some()
+                || cls.recognized_question
+                || olo_agent_screen::at_prompt(olo_agent_screen::Agent::Claude, &screen))
+            && st.reg.feedback_drafts.remove(&entry.id);
         drop(st);
-        if opened && let Some(keys) = draft {
-            self.feedback_draft_seen(entry, &screen, &keys, cls.state);
+        if opened && let Some(keys) = draft.as_deref() {
+            self.feedback_draft_seen(entry, &screen, keys, cls.state);
         }
-        if save || cleared {
+        if save || cleared || retry_cleared {
             self.saved();
         }
         if let Some(n) = notify_state {
@@ -2445,6 +2751,7 @@ impl Service {
         Looked {
             cls,
             screen,
+            feedback_draft: draft,
             last_output_at: out,
             last_state_change_at: chg,
             pid,
@@ -2644,7 +2951,7 @@ impl Service {
             // (Never while a drafted feedback report is offered: the survey's
             // key is that box's key too, and nothing answers that box by itself.
             // Kept back, NOT marked Stays so it is still dismissed once the draft goes.)
-            if olo_agent_screen::feedback_draft(agent, &screen).is_some() {
+            if olo_agent_screen::feedback_draft(agent, &screen).is_some() || self.redrawing_feedback(&entry.id, &screen).is_some() {
                 break;
             }
             // Attempt to claim under the state lock.
@@ -2698,7 +3005,8 @@ impl Service {
             let mut claim = SurveyClaim { service: self, id: &entry.id, token, submitted: false };
             // Verify fresh screen immediately before dispatching `0`.
             let (now_screen, verify_seq) = self.read_screen_once(entry, rows, deadline).await?;
-            let found = olo_agent_screen::parse_survey(agent, &now_screen).filter(|_| olo_agent_screen::feedback_draft(agent, &now_screen).is_none());
+            let found = olo_agent_screen::parse_survey(agent, &now_screen)
+                .filter(|_| olo_agent_screen::feedback_draft(agent, &now_screen).is_none() && self.redrawing_feedback(&entry.id, &now_screen).is_none());
             screen = now_screen;
             rpc_seq = verify_seq;
             let Some(found) = found else {
@@ -3126,11 +3434,11 @@ impl Service {
 
     /// Reserve the next arrow on this question only. A replacement
     /// cannot inherit the expected movement or the old guard's cleanup.
-    pub(super) fn expect_arrow(&self, id: &str, number: u64, to: Option<usize>, by_list: bool) -> bool {
+    pub(super) fn expect_arrow(&self, id: &str, number: u64, to: Option<usize>, by_list: Option<ListReply>) -> bool {
         let mut st = self.lock();
         let Some(live) = st.live.get_mut(id) else { return false };
         let Some(current) = live.box_now.as_mut().filter(|b| b.number == number) else { return false };
-        if to.is_some() && (current.answered || by_list && live.list_skip.is_some()) {
+        if to.is_some() && (current.answered || by_list.is_some() && live.list_skip.is_some() || by_list == Some(ListReply::Automatic) && live.list_menu.paused()) {
             return false;
         }
         current.arrow_to = to;
@@ -3228,7 +3536,9 @@ impl Service {
                 if let Some(cur) = live.box_now
                     && cur.number == number
                 {
-                    if end != BoxEnd::Gone && live.last_elsewhere_box < number {
+                    if end == BoxEnd::Gone {
+                        live.list_menu = ListMenu::default();
+                    } else if live.last_elsewhere_box < number {
                         live.list_skip = Some(ListSkip::from_box(cur));
                     }
                     live.box_now = None;
@@ -3288,9 +3598,12 @@ impl Service {
 
     /// Checks `list_allows` under an already-held state lock (assuming
     /// `self.leave_of(id)` has loaded the child's leave list into `st.leave`).
-    pub(super) fn list_allows_locked(st: &State, id: &str, ap: &olo_agent_screen::ApprovalPrompt) -> Option<String> {
+    pub(super) fn list_allows_locked(st: &State, id: &str, ap: &olo_agent_screen::ApprovalPrompt, reply: ListReply) -> Option<String> {
         // (The parser's one word of whether the box shows all of what it
         // asks: folded, cut, or hanging on an operator, it is asked.)
+        if reply == ListReply::Automatic && (ap.drawing_choice || st.live.get(id).is_some_and(|live| live.list_menu.paused())) {
+            return None;
+        }
         if !ap.command_whole || st.live.get(id).and_then(|l| l.list_skip).is_some_and(|skip| skip.matches(ap)) {
             return None;
         }
@@ -3310,9 +3623,9 @@ impl Service {
     /// yes for this once. Asked when the list judges a box, and again as
     /// the answer is about to be written: a list taken away meanwhile
     /// (`mind NAME --approve-none`) allows nothing.
-    pub(super) fn list_allows(&self, id: &str, ap: &olo_agent_screen::ApprovalPrompt) -> Option<String> {
+    pub(super) fn list_allows(&self, id: &str, ap: &olo_agent_screen::ApprovalPrompt, reply: ListReply) -> Option<String> {
         let _ = self.leave_of(id)?;
-        Self::list_allows_locked(&self.lock(), id, ap)
+        Self::list_allows_locked(&self.lock(), id, ap, reply)
     }
 
     /// An approval as it is told (`approval_to_json`), labelled with the
@@ -3453,8 +3766,11 @@ impl Service {
                 if let Some(turn) = item.codex_turn {
                     v["codex_turn"] = Value::String(turn);
                 }
+                if item.awaiting_claude_answer {
+                    v["awaiting_claude_answer"] = Value::Bool(true);
+                }
                 let Some(id) = v["id"].as_str().map(str::to_owned) else { continue };
-                if !st.frozen {
+                if !st.frozen && entries.iter().find(|e| e.id == id).is_some_and(|entry| st.has_start(entry)) {
                     changed |= st.reg.update_discovered(&id, v["cli_session_id"].as_str(), v["session_confidence"].as_str(), v["transcript_path"].as_str(), v["pid"].as_i64().map(|p| p as i32));
                 }
                 map.insert(id, v);
@@ -3734,7 +4050,8 @@ impl Service {
     }
 
     /// A child's program ended (`code`), or its tab closed (none).
-    pub fn exit(self: &Arc<Self>, id: &str, code: Option<i32>) {
+    pub(super) fn exit(self: &Arc<Self>, expected: &NativeSubagent, code: Option<i32>) {
+        let id = expected.id.as_str();
         let last_reply;
         let moved: Vec<String>;
         let moved_tabs: Vec<String>;
@@ -3745,6 +4062,9 @@ impl Service {
             if st.frozen {
                 return;
             }
+            // A close reply or process event can follow an exit, a prune
+            // and another adoption. Check before touching even a pending exit.
+            let Some(entry) = st.reg.entries.iter().rev().find(|e| same_start(e, expected)).cloned() else { return };
             if let Some(live) = st.live.get_mut(id)
                 && !live.committed
             {
@@ -3768,7 +4088,6 @@ impl Service {
                 live.unconfirmed = false;
                 live.confirm_in_flight = None;
             }
-            let Some(entry) = st.reg.entries.iter().rev().find(|e| e.id == id).cloned() else { return };
             // A transcript can be resumed in another tab after exit.
             // Keep only what this worker had already confirmed.
             last_reply = st.reg.minder_of(id).filter(|m| m.is_shared_minder()).and_then(|_| {
@@ -3796,12 +4115,8 @@ impl Service {
             orphaned_minded = st.reg.minded_by(&entry.id).into_iter().map(|e| e.id.clone()).collect();
             if !st.reg.mark_exited_with_code(HOST, &entry.session_id, &entry.window_id, code) {
                 // (Said already; its tab closing after its program ended ends its watchers.)
-                if code.is_none()
-                    && let Some(live) = st.live.remove(id)
-                {
-                    for task in live.tasks {
-                        task.abort();
-                    }
+                if code.is_none() {
+                    st.stop_watching(id);
                 }
                 if let Some((out_n, st_n, sv_n)) = notifies {
                     out_n.notify_waiters();
@@ -3825,12 +4140,8 @@ impl Service {
                     timer.abort();
                 }
             }
-            if code.is_none()
-                && let Some(live) = st.live.remove(id)
-            {
-                for task in live.tasks {
-                    task.abort();
-                }
+            if code.is_none() {
+                st.stop_watching(id);
             }
             entry
         };
@@ -4380,7 +4691,7 @@ impl Service {
         // closed. Never as a state that held.
         if cls.state == SubagentLiveState::Exited {
             if matches!(self.anchor_presence(&entry).await, TabPresence::Gone) {
-                self.exit(id, None);
+                self.exit(&entry, None);
             }
             return;
         }
@@ -4393,7 +4704,7 @@ impl Service {
         // `live.last_key` from box 1. If this showing was already answered
         // and the child has not yet redrawn, do not re-trigger confirmation.)
         let (key, box_answered) = match (cls.approval.as_ref(), looked.boxed.as_ref()) {
-            (Some(_), Some(lb)) => (format!("box:{}", lb.key), lb.answered),
+            (Some(ap), Some(lb)) => (lb.transition_key(ap), lb.answered),
             // (A box the service doesn't hold as standing: the reading
             // came back out of its order, or the box was finished since.
             // Read afresh.)
@@ -4427,9 +4738,9 @@ impl Service {
             }
             return;
         }
-        let started_ms = to_unix_ms(entry.started_at).max(0) as u64;
-        let at_prompt = cls.summary.as_deref() == Some(state::AT_PROMPT);
         let mut look_again = None;
+        let starting = cls.state == SubagentLiveState::Working && cls.summary.as_deref() == Some(state::STARTING);
+        let blank_start = starting && looked.screen.trim().is_empty();
         // (A question told, and now a working indicator on the screen with no
         // box on it, a call beside the question at work: read again, with
         // its conversation's file, before Working is told in its place, as
@@ -4469,7 +4780,8 @@ impl Service {
                 live.unconfirmed = false;
                 live.confirm_in_flight = None;
             }
-            if cls.state != SubagentLiveState::Idle && !(cls.state == SubagentLiveState::Working && cls.summary.as_deref() == Some(state::STARTING)) {
+            // The request to check a blank tab is no evidence of work.
+            if cls.state != SubagentLiveState::Idle && !starting && !(cls.state == SubagentLiveState::WaitingQuestion && looked.screen.trim().is_empty()) {
                 live.seen_working = true;
             }
             if state::takes_up(cls.in_turn, read_expecting, live.expects)
@@ -4478,10 +4790,19 @@ impl Service {
                 live.answers = Some(given.cursor);
             }
             let kept = match cls.state {
-                SubagentLiveState::Working if entry.cli == olo_rex_link::agents::AgentCli::Agy && cls.summary.as_deref() == Some(state::STARTING) => {
-                    live.expects.map(|x| x.until_ms).filter(|until| *until > now_unix_ms())
+                SubagentLiveState::Working if blank_start => {
+                    let until = live.blank_start_deadline(read_expecting, looked.pre_read_out_seq);
+                    if until.is_some_and(|due| due <= now_unix_ms()) {
+                        // The deadline passed between the read and arming
+                        // the timer. The next look skips the cached frame.
+                        live.poke.notify_one();
+                        None
+                    } else {
+                        until
+                    }
                 }
-                SubagentLiveState::Idle | SubagentLiveState::Done => match state::rest_now(now_unix_ms(), started_ms, live.seen_working, at_prompt, live.expects, None) {
+                SubagentLiveState::Working if starting && entry.cli == olo_rex_link::agents::AgentCli::Agy => live.expects.map(|x| x.until_ms).filter(|until| *until > now_unix_ms()),
+                SubagentLiveState::Idle | SubagentLiveState::Done => match state::rest_now(now_unix_ms(), live.expects, None) {
                     state::Rest::Kept { until_ms } => Some(until_ms),
                     state::Rest::Told { .. } => None,
                 },
@@ -4518,7 +4839,7 @@ impl Service {
             live.last_state = Some(cls.state);
             live.last_key = Some(key.clone());
             live.check_gen = live.check_gen.wrapping_add(1);
-            if ((kept.is_some() && live.expects.is_none()) || cls.state == SubagentLiveState::Working) && !asked_still {
+            if cls.state == SubagentLiveState::Working && !asked_still {
                 live.unconfirmed = false;
                 live.confirm_in_flight = None;
                 None
@@ -4532,12 +4853,19 @@ impl Service {
             let (service, id) = (self.clone(), id.to_owned());
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(until_ms.saturating_sub(now_unix_ms()) + 150)).await;
-                if !service.lock().frozen {
-                    service.poke(&id);
+                let st = service.lock();
+                if !st.frozen
+                    && let Some(live) = st.live.get(&id)
+                    && (!blank_start || live.held_until == Some(until_ms))
+                {
+                    live.poke.notify_one();
                 }
             });
         }
-        if !(entry.cli == olo_rex_link::agents::AgentCli::Codex && matches!(cls.state, SubagentLiveState::Idle | SubagentLiveState::Done) && confirm_token.is_some()) && !asked_still {
+        let check_file = matches!(entry.cli, olo_rex_link::agents::AgentCli::Codex | olo_rex_link::agents::AgentCli::Claude)
+            && matches!(cls.state, SubagentLiveState::Idle | SubagentLiveState::Done)
+            && confirm_token.is_some();
+        if !check_file && !asked_still {
             self.tell(id, cls.state, cls.summary.clone());
         }
         // (A question come or gone: who waits on that looks at once.)
@@ -4594,7 +4922,7 @@ impl Service {
                 return;
             }
             let (again_box, again_key, again_answered) = match (again.cls.approval.as_ref(), again.boxed.as_ref()) {
-                (Some(_), Some(lb)) => (Some(lb.key.clone()), format!("box:{}", lb.key), lb.answered),
+                (Some(ap), Some(lb)) => (Some(lb.key.clone()), lb.transition_key(ap), lb.answered),
                 (Some(_), None) => {
                     drop(confirm_guard);
                     service.poke(&id);
@@ -4623,7 +4951,8 @@ impl Service {
             // A short turn can fit between screen reads. Its final
             // record can arrive after this idle prompt, with no other
             // output and no pending send to check again for an answer.
-            let watch_answer = again.cls.state == SubagentLiveState::Idle && (entry.cli != olo_rex_link::agents::AgentCli::Codex || !again.reports);
+            let watch_answer = (again.cls.state == SubagentLiveState::Idle && (entry.cli != olo_rex_link::agents::AgentCli::Codex || !again.reports))
+                || (again.cls.state == SubagentLiveState::Done && entry.cli == olo_rex_link::agents::AgentCli::Claude);
             let purpose = if watch_questions || watch_answer { Inspection::WatchFile } else { Inspection::State };
             let (inspected, rollout) = service.inspect_for(std::slice::from_ref(&entry), purpose).await;
             // (What took a while to read may have been overtaken.)
@@ -4652,13 +4981,13 @@ impl Service {
             let its_turn = state::of_the_turn_given(turn_ms, given);
             let tx = info.and_then(|v| v["transcript_state"].as_str()).filter(|_| its_turn);
             let (state, error, _) = olo_rex_link::agents::effective_state(&again.cls, tx, info.and_then(|v| v["transcript_error"].as_str()).filter(|_| its_turn), true);
-            let file_turn =
-                state == SubagentLiveState::Idle && !again.reports && entry.cli == olo_rex_link::agents::AgentCli::Codex && tx == Some("working") && file_turn_on(&entry, info, tx, turn_ms);
+            let file_turn = file_turn_on(&entry, info, state, again.reports, tx, turn_ms);
+            let codex_turn = file_turn && entry.cli == olo_rex_link::agents::AgentCli::Codex;
             let watched = if let Some(file) = rollout
                 && info.and_then(|v| v["transcript_path"].as_str()) == entry.transcript_path.as_deref()
                 && (matches!(state, SubagentLiveState::Idle | SubagentLiveState::Done) || watch_questions && matches!(state, SubagentLiveState::Working | SubagentLiveState::WaitingQuestion))
             {
-                let deadline = (file_turn && last_message.is_none()).then(|| transcript_written_ms(&entry, info).saturating_add(turn_on_ms()));
+                let deadline = (codex_turn && last_message.is_none()).then(|| transcript_written_ms(&entry, info).saturating_add(turn_on_ms()));
                 let mut st = service.lock();
                 if st.frozen {
                     return;
@@ -4714,7 +5043,7 @@ impl Service {
                         live.expects = None;
                     }
                     // Publish the evidence under the same generation check.
-                    service.tell_locked(&mut st, &id, SubagentLiveState::Working, None, true);
+                    service.tell_locked(&mut st, &id, SubagentLiveState::Working, None, codex_turn);
                 }
                 if !watched {
                     // No known path yet or no inotify slot available.
@@ -4733,7 +5062,7 @@ impl Service {
                     return;
                 }
                 let Some(live) = st.live.get_mut(&id) else { return };
-                match state::rest_now(now_unix_ms(), started_ms, live.seen_working, at_prompt, live.expects, written) {
+                match state::rest_now(now_unix_ms(), live.expects, written) {
                     state::Rest::Kept { until_ms } => {
                         live.held_until = Some(until_ms);
                         if !std::mem::replace(&mut live.relook, true) {
@@ -4769,7 +5098,7 @@ impl Service {
                 && !again.survey_pending
                 && let Some(ap) = &again.cls.approval
                 && let Some(box_key_for_list) = again_box.as_deref().filter(|bk| service.box_still_unanswered(&id, bk))
-                && let Some(asked) = service.list_allows(&id, ap)
+                && let Some(asked) = service.list_allows(&id, ap, ListReply::Automatic)
             {
                 // Track in-flight `--by-list` approval under `st.doing` so
                 // handover drain waits for it and retirement/freeze never lets
@@ -4802,7 +5131,7 @@ impl Service {
                 let _doing = DoingGuard { service: service.clone() };
                 let from = super::ops::Caller { session: Some(entry.session_id.clone()), window: None, window_from_block: false, block: None, child: None };
                 let args = vec![json!(id.clone()), json!("--once"), json!("--by-list"), json!("--box"), json!(box_key_for_list), json!("--json")];
-                let answered = service.approve(&json!({ "args": args }), &from).await;
+                let answered = service.approve_from(&json!({ "args": args }), &from, ListReply::Automatic).await;
                 if answered.ok {
                     if let Some(live) = service.lock().live.get_mut(&id) {
                         live.unconfirmed = false;
@@ -4904,6 +5233,9 @@ impl Service {
             (live.poke.clone(), live.output_notify.clone())
         };
         let id = entry.id.clone();
+        // A pruned program can leave one read in flight. Its notifications
+        // belong to that registration even when another takes the same ID.
+        let watcher = output_notify.clone();
 
         // Task 1: Stream reader (never blocks on `transition()`).
         let (svc_stream, ent_stream, out_n_stream, poke_stream) = (service.clone(), entry.clone(), output_notify.clone(), poke.clone());
@@ -4921,7 +5253,7 @@ impl Service {
                     // by the list where the view says the session is
                     // missing. `anchor_presence` is that rule. BUG-17.)
                     if matches!(svc_stream.anchor_presence(&ent_stream).await, TabPresence::Gone) {
-                        svc_stream.exit(&ent_stream.id, None);
+                        svc_stream.exit(&ent_stream, None);
                         return;
                     }
                     tokio::time::sleep(retry).await;
@@ -4934,7 +5266,7 @@ impl Service {
                     // (its data ticket's, generic) is no proof its tab went.)
                     Err(_) => {
                         if matches!(svc_stream.anchor_presence(&ent_stream).await, TabPresence::Gone) {
-                            svc_stream.exit(&ent_stream.id, None);
+                            svc_stream.exit(&ent_stream, None);
                             return;
                         }
                         if let Some(s) = svc_stream.lock().sessions.get_mut(&ent_stream.session_id) {
@@ -4947,7 +5279,7 @@ impl Service {
                 };
                 retry = Duration::from_millis(250);
                 // Mark stream connected and wake all waiters + initial transition.
-                if let Some(live) = svc_stream.lock().live.get_mut(&ent_stream.id) {
+                if let Some(live) = svc_stream.lock().live.get_mut(&ent_stream.id).filter(|l| Arc::ptr_eq(&l.output_notify, &out_n_stream)) {
                     live.stream_connected = true;
                     live.stream_gen = live.stream_gen.wrapping_add(1);
                     live.out_seq += 1;
@@ -4958,18 +5290,18 @@ impl Service {
                 loop {
                     match stream.next().await {
                         Said::Output(_) => {
-                            if let Some(live) = svc_stream.lock().live.get_mut(&ent_stream.id) {
+                            if let Some(live) = svc_stream.lock().live.get_mut(&ent_stream.id).filter(|l| Arc::ptr_eq(&l.output_notify, &out_n_stream)) {
                                 live.out_seq += 1;
                                 live.last_output_at = now_unix_ms();
                             }
                             out_n_stream.notify_waiters();
                         }
                         Said::Exited(code) => {
-                            svc_stream.exit(&ent_stream.id, Some(code));
+                            svc_stream.exit(&ent_stream, Some(code));
                             // (Its tab may stay: watched until it closes.)
                         }
                         Said::Resized { rows } => {
-                            if let Some(live) = svc_stream.lock().live.get_mut(&ent_stream.id) {
+                            if let Some(live) = svc_stream.lock().live.get_mut(&ent_stream.id).filter(|l| Arc::ptr_eq(&l.output_notify, &out_n_stream)) {
                                 live.rows = rows;
                                 live.read = None;
                                 live.out_seq += 1;
@@ -4977,7 +5309,7 @@ impl Service {
                             out_n_stream.notify_waiters();
                         }
                         Said::Closed => {
-                            if let Some(live) = svc_stream.lock().live.get_mut(&ent_stream.id) {
+                            if let Some(live) = svc_stream.lock().live.get_mut(&ent_stream.id).filter(|l| Arc::ptr_eq(&l.output_notify, &out_n_stream)) {
                                 live.stream_connected = false;
                                 live.stream_gen = live.stream_gen.wrapping_add(1);
                             }
@@ -4991,7 +5323,7 @@ impl Service {
                     }
                 }
                 if matches!(svc_stream.anchor_presence(&ent_stream).await, TabPresence::Gone) {
-                    svc_stream.exit(&ent_stream.id, None);
+                    svc_stream.exit(&ent_stream, None);
                     return;
                 }
                 tokio::time::sleep(retry).await;
@@ -5036,7 +5368,7 @@ impl Service {
             }
         });
 
-        if let Some(live) = self.lock().live.get_mut(&id) {
+        if let Some(live) = self.lock().live.get_mut(&id).filter(|l| Arc::ptr_eq(&l.output_notify, &watcher)) {
             live.tasks.push(stream_task.abort_handle());
             live.tasks.push(transition_task.abort_handle());
         } else {
@@ -5120,6 +5452,9 @@ impl Service {
         let exit_code = process.as_ref().ok().and_then(|p| p["last_exit"]["exit_code"].as_i64()).map(|c| c as i32);
         {
             let mut st = self.lock();
+            if !st.has_start(entry) {
+                return;
+            }
             let Some(live) = st.live.get_mut(&entry.id) else { return };
             if let Ok(p) = &process {
                 live.pid = p["child"]["pid"].as_i64().or_else(|| p["foreground"]["pid"].as_i64()).map(|p| p as i32).filter(|p| *p > 0).or(live.pid);
@@ -5140,7 +5475,7 @@ impl Service {
             }
         }
         if let Some(code) = exit_code {
-            self.exit(&entry.id, Some(code));
+            self.exit(entry, Some(code));
         }
     }
 
@@ -5179,6 +5514,12 @@ impl Service {
                     if !st.server_sessions.contains(&session) {
                         st.server_sessions.insert(session.clone());
                     }
+                    if kind != "block_event"
+                        && let Some(owner) = self.rex.creation_owner.as_deref()
+                        && let Some(sess) = st.sessions.get_mut(&session)
+                    {
+                        sess.observe_creation(owner, &kind, &payload);
+                    }
                 }
                 let child_of = |st: &State, window: Option<&str>, block: Option<&str>| {
                     st.reg
@@ -5186,11 +5527,11 @@ impl Service {
                         .iter()
                         .rev()
                         .find(|e| e.session_id == session && st.live.contains_key(&e.id) && (window.is_some_and(|w| e.window_id == w) || block.is_some_and(|b| e.block_id == b)))
-                        .map(|e| (e.id.clone(), e.cli))
+                        .cloned()
                 };
                 match kind.as_str() {
                     "window_closed" | "block_closed" => {
-                        let (id, closed) = {
+                        let (entry, closed) = {
                             let mut st = self.lock();
                             if let Some(sess) = st.sessions.get_mut(&session) {
                                 sess.invalidate();
@@ -5209,8 +5550,8 @@ impl Service {
                         if let Some((tab, children, tabs)) = closed {
                             self.tabs_closed((vec![tab], children, tabs));
                         }
-                        if let Some((id, _)) = id {
-                            self.exit(&id, None);
+                        if let Some(entry) = entry {
+                            self.exit(&entry, None);
                         }
                     }
                     "window_created" | "block_created" | "session_view_changed" | "active_window_changed" => {
@@ -5285,7 +5626,8 @@ impl Service {
                     }
                     "block_event" => {
                         let name = payload["event"].as_str().or_else(|| payload["name"].as_str()).unwrap_or_default();
-                        let Some((id, cli)) = child_of(&self.lock(), None, payload["block_id"].as_str()) else { return };
+                        let Some(entry) = child_of(&self.lock(), None, payload["block_id"].as_str()) else { return };
+                        let (id, cli) = (&entry.id, entry.cli);
                         let inner = if payload["payload"].is_null() { &payload["data"] } else { &payload["payload"] };
                         match name {
                             "program_status_changed" => {
@@ -5293,7 +5635,7 @@ impl Service {
                                 let said = Live::program_status(cli, name, &inner["record"]);
                                 let (before, after) = {
                                     let mut st = self.lock();
-                                    let Some(live) = st.live.get_mut(&id) else { return };
+                                    let Some(live) = st.live.get_mut(id) else { return };
                                     let before = live.activity();
                                     live.reported |= said.is_some();
                                     live.status_seq += 1;
@@ -5310,28 +5652,32 @@ impl Service {
                                 // A new error can replace the old one without any terminal output.
                                 // Other changes to the wording can wait for the next read.
                                 if before.0 != after.0 || (after.0 == Activity::Error && before.1 != after.1) {
-                                    self.poke(&id);
+                                    self.poke(id);
                                 }
                             }
                             "program_status_removed" => {
                                 let gone: Vec<&str> = inner["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-                                if let Some(live) = self.lock().live.get_mut(&id) {
+                                if let Some(live) = self.lock().live.get_mut(id) {
                                     live.statuses.retain(|(name, _, _)| !gone.contains(&name.as_str()));
                                     live.reported |= cli != olo_rex_link::agents::AgentCli::Codex || gone.iter().any(|id| matches!(*id, "" | "default" | "codex"));
                                     live.status_seq += 1;
                                 }
-                                self.poke(&id);
+                                self.poke(id);
                             }
                             "process_changed" => {
-                                let Some(entry) = self.lock().reg.entries.iter().rev().find(|e| e.id == id).cloned() else { return };
                                 let service = self.clone();
                                 tokio::spawn(async move {
                                     let Ok(p) = service.rex.terminal(&entry.session_id, &entry.block_id, "process", json!({})).await else { return };
-                                    if let Some(live) = service.lock().live.get_mut(&entry.id) {
+                                    {
+                                        let mut st = service.lock();
+                                        if !st.has_start(&entry) {
+                                            return;
+                                        }
+                                        let Some(live) = st.live.get_mut(&entry.id) else { return };
                                         live.pid = p["child"]["pid"].as_i64().or_else(|| p["foreground"]["pid"].as_i64()).map(|p| p as i32).filter(|p| *p > 0).or(live.pid);
                                     }
                                     match p["last_exit"]["exit_code"].as_i64() {
-                                        Some(code) => service.exit(&entry.id, Some(code as i32)),
+                                        Some(code) => service.exit(&entry, Some(code as i32)),
                                         None => service.poke(&entry.id),
                                     }
                                 });
@@ -5351,7 +5697,7 @@ impl Service {
                 if kind == "session_destroyed"
                     && let Some(session) = payload["session_id"].as_str()
                 {
-                    let (ids, tabs): (Vec<String>, Vec<String>) = {
+                    let (entries, tabs): (Vec<_>, Vec<String>) = {
                         let mut st = self.lock();
                         st.sessions.remove(session);
                         st.server_sessions.remove(session);
@@ -5361,7 +5707,7 @@ impl Service {
                         // (The tabs agents made in it went with it.)
                         let tabs = st.reg.tabs.iter().filter(|t| t.session_id == session).map(|t| t.id.clone()).collect();
                         st.reg.tabs.retain(|t| t.session_id != session);
-                        (st.reg.entries.iter().filter(|e| e.session_id == session && e.exited_at.is_none()).map(|e| e.id.clone()).collect(), tabs)
+                        (st.reg.entries.iter().filter(|e| e.session_id == session && e.exited_at.is_none()).cloned().collect(), tabs)
                     };
                     if !tabs.is_empty() {
                         for id in tabs {
@@ -5369,8 +5715,8 @@ impl Service {
                         }
                         self.saved();
                     }
-                    for id in ids {
-                        self.exit(&id, None);
+                    for entry in entries {
+                        self.exit(&entry, None);
                     }
                     // (With its last session gone, nothing is left to wait for.)
                     self.idle.notify_one();
@@ -5776,6 +6122,11 @@ impl Service {
                     let mut st = self.lock();
                     let mut live = Live::new();
                     live.adopted_pending = true;
+                    live.saw_agent = st.reg.turns.contains_key(&entry.id)
+                        || st
+                            .log
+                            .last_state_of(&entry.id)
+                            .is_some_and(|ev| matches!(ev.state, SubagentLiveState::Idle | SubagentLiveState::Done | SubagentLiveState::Error | SubagentLiveState::WaitingApproval));
                     // Restore the last confirmed box number and content hash for an adopted
                     // child so a still-open box #2+ keeps its original `box:b{n}-{hash}`
                     // dedupe identity across handover while minting a fresh generation key
@@ -5824,7 +6175,7 @@ impl Service {
                 self.watch_child(&entry);
             } else {
                 self.lock().live.insert(entry.id.clone(), Live::new());
-                self.exit(&entry.id, None);
+                self.exit(&entry, None);
             }
         }
         // Only anchored, live registry relationships identify commands
@@ -6182,10 +6533,10 @@ impl Service {
                     self.arm_empty_minder_if_idle(&mid, minder_reports());
                 }
                 if let Some(code) = deferred_code {
-                    self.exit(&entry.id, Some(code));
+                    self.exit(&entry, Some(code));
                 }
                 if deferred_tab_closed {
-                    self.exit(&entry.id, None);
+                    self.exit(&entry, None);
                 }
             }
             // (This path keeps its record, above.)
@@ -6210,10 +6561,10 @@ impl Service {
         }
         self.tell_entry(&entry.id);
         if let Some(code) = deferred_code {
-            self.exit(&entry.id, Some(code));
+            self.exit(&entry, Some(code));
         }
         if deferred_tab_closed {
-            self.exit(&entry.id, None);
+            self.exit(&entry, None);
         } else if deferred_code.is_none() {
             self.poke(&entry.id);
         }
@@ -6239,10 +6590,10 @@ impl Service {
             return false;
         };
         #[cfg(test)]
-        let proc_root = self.paths.dir.join("proc");
+        let proc_root = &self.paths.dir.join("proc");
         #[cfg(not(test))]
         let proc_root = std::path::Path::new("/proc");
-        if !self.rex.shares_proc_pids(&proc_root) {
+        if !self.rex.shares_proc_pids(proc_root) {
             return false;
         }
         let Ok(proc_cwd) = std::fs::read_link(proc_root.join(format!("{pid}/cwd"))) else {
@@ -6690,15 +7041,15 @@ impl Service {
     }
 
     pub(crate) async fn write_now_committing(self: &Arc<Self>, committing_ids: &[&str]) -> std::io::Result<()> {
-        self.write_with_commit(false, committing_ids, false).await
+        self.write_with_commit(false, committing_ids, false, &[]).await
     }
 
     pub(crate) async fn write_now(self: &Arc<Self>) -> std::io::Result<()> {
-        self.write_with_commit(false, &[], false).await
+        self.write_with_commit(false, &[], false, &[]).await
     }
 
     async fn final_save(self: &Arc<Self>) -> std::io::Result<()> {
-        self.write_with_commit(false, &[], true).await
+        self.write_with_commit(false, &[], true, &[]).await
     }
 
     /// The registry and outgoing event replies both pass this point
@@ -6725,7 +7076,7 @@ impl Service {
         }
         let tail = {
             let st = self.lock();
-            if repair || (meta.len() > 0 && last != [b'\n']) || (meta.len() == 0 && since != 0) || st.log.oldest_seq() > since.saturating_add(1) { None } else { Some(st.log.after_seq(since)) }
+            if repair || (meta.len() > 0 && last[0] != b'\n') || (meta.len() == 0 && since != 0) || st.log.oldest_seq() > since.saturating_add(1) { None } else { Some(st.log.after_seq(since)) }
         };
         let Some(tail) = tail else {
             // Keep only complete events from the bounded ring. Its
@@ -6852,14 +7203,14 @@ impl Service {
     /// gate with `OLO_REX_AGENTS_TEST_WRITER_DELAY_MS` or
     /// `OLO_REX_AGENTS_TEST_WRITER_BARRIER` when `OLO_REX_AGENTS_DIR` is set).
     async fn write(self: &Arc<Self>, the_writers: bool) -> std::io::Result<()> {
-        self.write_with_commit(the_writers, &[], false).await
+        self.write_with_commit(the_writers, &[], false, &[]).await
     }
 
     /// Snapshots committed registry state (plus any `committing_ids` explicitly
     /// being committed by this request, excluding all OTHER provisional entries
     /// so an unrelated writer can never publish a registration that later rolls
     /// back!) and persists `minder-state.json` then `registry.json`.
-    async fn write_with_commit(self: &Arc<Self>, the_writers: bool, committing_ids: &[&str], final_save: bool) -> std::io::Result<()> {
+    async fn write_with_commit(self: &Arc<Self>, the_writers: bool, committing_ids: &[&str], final_save: bool, adoption: &[NativeSubagent]) -> std::io::Result<()> {
         // (Its turn first, then the copy: what is written is what is
         // newest when the write before it has landed.)
         let held = self.write_lock.clone().lock_owned().await;
@@ -6910,6 +7261,15 @@ impl Service {
             let unfinished = if final_save { std::mem::take(&mut st.opening_starts) } else { HashMap::new() };
             (reg, ms, rec_ids, unfinished)
         };
+        // An older desktop may delete its only copy after our receipt.
+        // Check the actual snapshot. A prune can run while we wait for
+        // the writer, including during a repeated adoption.
+        if !adoption.is_empty() {
+            let saved: HashMap<_, _> = reg.entries.iter().map(|e| (e.id.as_str(), e)).collect();
+            if !adoption.iter().all(|entry| saved.get(entry.id.as_str()).is_some_and(|other| same_import(entry, other))) {
+                return Err(std::io::Error::other("the child records changed before they could be saved"));
+            }
+        }
         let commit_owned: Vec<String> = committing_ids.iter().map(|s| (*s).to_owned()).collect();
         let service = self.clone();
         let paths = self.paths.clone();
@@ -7147,7 +7507,10 @@ impl Service {
                 return Response::err("adopt", format!("invalid adopted child id `{}`: must be a single path component", entry.id), 2);
             }
             if let Some(prev) = deduped.iter().find(|e| e.id == entry.id || (e.session_id == entry.session_id && e.window_id == entry.window_id)) {
-                if prev.id == entry.id && prev.session_id == entry.session_id && prev.window_id == entry.window_id && prev.block_id == entry.block_id {
+                // Never discard evidence from a second record. In particular,
+                // a legacy record without a PID cannot stand in for both
+                // an exited program and a later live one.
+                if same_start(prev, &entry) && prev.last_pid == entry.last_pid && prev.exited_at.is_some() == entry.exited_at.is_some() {
                     continue;
                 }
                 return Response::err(
@@ -7162,7 +7525,7 @@ impl Service {
         let mut taken = 0usize;
         let mut ended_added: Vec<String> = Vec::new();
         let mut confirm_existing = false;
-        for mut entry in deduped {
+        for mut entry in deduped.iter().cloned() {
             entry.host_key = HOST.to_owned();
             entry.forget_guessed_session();
             // Imported records never carry minder privileges or assignments:
@@ -7177,8 +7540,7 @@ impl Service {
             // already-staged `ended_added`, and durable committed records (Astra #3 / #13 / Neon #6).
             enum DupOutcome {
                 New,
-                DurableDup,
-                UnsavedRecoveryDup,
+                Existing,
                 Conflict(String),
             }
             let dup_check = {
@@ -7186,7 +7548,7 @@ impl Service {
                 if st.reserved_ids.contains(&entry.id) {
                     DupOutcome::Conflict(format!("adopted entry `{}` conflicts with an in-flight start", entry.id))
                 } else if let Some(existing) = st.reg.entries.iter().find(|e| e.id == entry.id || (e.session_id == entry.session_id && e.window_id == entry.window_id)) {
-                    let exact = existing.id == entry.id && existing.session_id == entry.session_id && existing.window_id == entry.window_id && existing.block_id == entry.block_id;
+                    let exact = same_import(existing, &entry);
                     let other_provisional = st.provisional_ids.contains(&existing.id) && !ended_added.contains(&existing.id);
                     if other_provisional {
                         DupOutcome::Conflict(format!("adopted entry `{}` conflicts with an uncommitted in-flight registration", entry.id))
@@ -7195,33 +7557,18 @@ impl Service {
                             "conflicting existing record `{}` (tab {}/{}) for adopted entry `{}` (tab {}/{})",
                             existing.id, existing.session_id, existing.window_id, entry.id, entry.session_id, entry.window_id
                         ))
-                    } else if st.unsaved_recovery_ids.contains(&existing.id) {
-                        DupOutcome::UnsavedRecoveryDup
                     } else {
-                        DupOutcome::DurableDup
+                        DupOutcome::Existing
                     }
                 } else {
                     DupOutcome::New
                 }
             };
             match dup_check {
-                DupOutcome::DurableDup => {
+                DupOutcome::Existing => {
+                    // Include unsaved recovery records in this same
+                    // checked write before confirming them as duplicates.
                     confirm_existing = true;
-                    continue;
-                }
-                DupOutcome::UnsavedRecoveryDup => {
-                    // Astra #13: Never acknowledge a duplicate whose recovery
-                    // record is not yet durably saved on disk!
-                    if let Err(e) = self.write_now().await {
-                        if !ended_added.is_empty() {
-                            let mut st = self.lock();
-                            st.reg.entries.retain(|r| !ended_added.contains(&r.id));
-                            for id in &ended_added {
-                                st.provisional_ids.remove(id);
-                            }
-                        }
-                        return Response::err("adopt", format!("failed to persist existing recovery record `{}`: {e}", entry.id), 1);
-                    }
                     continue;
                 }
                 DupOutcome::New => {}
@@ -7284,9 +7631,11 @@ impl Service {
                 taken += 1;
             }
         }
-        if !ended_added.is_empty() || confirm_existing {
+        // A live import commits one child at a time. The first can
+        // exit and be pruned before the next child's commit.
+        if deduped.len() > 1 || !ended_added.is_empty() || confirm_existing {
             let commit_refs: Vec<&str> = ended_added.iter().map(String::as_str).collect();
-            if let Err(e) = self.write_now_committing(&commit_refs).await {
+            if let Err(e) = self.write_with_commit(false, &commit_refs, false, &deduped).await {
                 let mut st = self.lock();
                 st.reg.entries.retain(|r| !ended_added.contains(&r.id));
                 for id in &ended_added {
@@ -7294,7 +7643,7 @@ impl Service {
                 }
                 return Response::err("adopt", format!("failed to persist adopted child records: {e}"), 1);
             }
-            // Note: `write_now_committing` already removed `ended_added` from
+            // The commit already removed `ended_added` from
             // `provisional_ids` under `state` mutex BEFORE releasing `write_lock`.
             for id in &ended_added {
                 self.tell_entry(id);
@@ -9601,6 +9950,7 @@ mod box_tests {
                         welcome["api_revision"] = json!(max.min(hello["api_revision"].as_u64().unwrap()));
                         welcome["api_min_revision"] = json!(1);
                         welcome["api_server_revision"] = json!(max);
+                        welcome["client"]["id"] = json!("client:service");
                     }
                     if tx.send(Message::Text(welcome.to_string().into())).await.is_err() {
                         return;
@@ -9864,6 +10214,7 @@ mod box_tests {
                             { "window_id": "win-sa-w", "layers": [{ "blocks": [{ "block_id": "blk-sa-w" }] }] }
                         ] }),
                         "com.superlogical.terminal.format" => seen.lock().unwrap().clone(),
+                        "com.superlogical.terminal.program_status" => json!({"records":seen.lock().unwrap()["records"]}),
                         "com.superlogical.terminal.modes" if held.is_some() => json!({"modes":[{"name":"bracketed_paste","set":true}]}),
                         "com.superlogical.terminal.process" if after_write.is_some() => json!({ "foreground": { "pid": 2_000_000_001, "name": cli.binary() } }),
                         "com.superlogical.terminal.blob_read" => json!({ "id": 1, "total": 100, "data": "x", "eof": false }),
@@ -9976,6 +10327,104 @@ mod box_tests {
     }
 
     #[tokio::test]
+    async fn a_late_close_cannot_end_a_replacement_with_the_same_id() {
+        let closing = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let mock = spawn_mock_service(
+            "late-close",
+            Arc::new({
+                let (closing, release) = (closing.clone(), release.clone());
+                move |_, method, request| {
+                    let (closing, release) = (closing.clone(), release.clone());
+                    let close = method == "session.close_window";
+                    let view = method == "session.view" && request["session_id"] == "sess-2";
+                    Box::pin(async move {
+                        if close {
+                            closing.notify_one();
+                            release.notified().await;
+                        }
+                        if view {
+                            return Ok(json!({"session_id":"sess-2","windows":[{"window_id":"win-other","layers":[{"blocks":[{"block_id":"blk-other"}]}]}]}));
+                        }
+                        Ok(json!({}))
+                    })
+                }
+            }),
+        )
+        .await;
+        let service = &mock.service;
+        let mut worker = test_entry("sa-first", "first");
+        worker.cli = olo_rex_link::agents::AgentCli::Command;
+        {
+            let mut st = service.lock();
+            st.live.insert(worker.id.clone(), Live::new());
+            st.reg.register(worker.clone());
+        }
+        let caller = crate::agentd::ops::Caller { session: None, window: None, window_from_block: false, block: None, child: None };
+        let mut replacement = test_entry("other", "replacement");
+        replacement.cli = worker.cli;
+        replacement.session_id = "sess-2".into();
+        replacement.id = worker.id.clone();
+        let batch = json!({"agents":[replacement]});
+        let replace = async {
+            closing.notified().await;
+            service.exit(&worker, None);
+            let pruned = service.agent_op(&Request { op: "prune".into(), args: vec!["--all".into(), "--json".into()], ..Default::default() }, &caller).await;
+            assert_eq!(pruned.data["pruned"], 1, "{pruned:?}");
+            let answer = service.adopt(Some(&batch)).await;
+            assert!(answer.ok, "{answer:?}");
+            release.notify_one();
+        };
+        let close = service.stop_tabs(&worker, true, true, false);
+        let ((stopped, failed), ()) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(close, replace) }).await.expect("close and replacement");
+        assert_eq!(stopped, [worker.id]);
+        assert!(failed.is_empty(), "{failed:?}");
+        let duplicate = service.adopt(Some(&batch)).await;
+        assert!(duplicate.ok && duplicate.data["adopted"] == 0, "{duplicate:?}");
+        let saved = SubagentRegistry::read_from(&service.paths.registry).unwrap();
+        let [current] = saved.entries.as_slice() else { panic!("expected only the replacement") };
+        assert_eq!(current.block_id, replacement.block_id);
+        assert!(current.exited_at.is_none(), "the close belonged to the old tab");
+    }
+
+    #[tokio::test]
+    async fn the_same_pane_can_hold_two_different_starts() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Command, None).await;
+        let service = &target.mock.service;
+        let mut old = test_entry("sa-first", "first");
+        old.started_at = 1_700_000_000;
+        old.last_pid = Some(111);
+        old.exited_at = Some(1_700_000_001_000);
+        let mut later = old.clone();
+        later.started_at = 1_700_000_002_000;
+        later.exited_at = None;
+        let conflict = service.adopt(Some(&json!({"agents":[old, later]}))).await;
+        assert!(!conflict.ok && conflict.data["durable_ids"].is_null(), "{conflict:?}");
+        assert!(service.adopt(Some(&json!({"agents":[old]}))).await.ok);
+        let mut same = old.clone();
+        same.started_at *= 1000;
+        let retry = service.adopt(Some(&json!({"agents":[old, same]}))).await;
+        assert!(retry.ok && retry.data["adopted"] == 0, "{retry:?}");
+        assert_eq!(retry.data["durable_ids"], json!(["sa-first", "sa-first"]));
+        let other = service.adopt(Some(&json!({"agents":[later]}))).await;
+        assert!(!other.ok && other.data["durable_ids"].is_null(), "{other:?}");
+
+        // A second program may have started in the same second.
+        later.started_at = old.started_at;
+        later.last_pid = Some(222);
+        let mut without_pid = old.clone();
+        without_pid.last_pid = None;
+        for records in [json!([later]), json!([without_pid, later])] {
+            let answer = service.adopt(Some(&json!({"agents":records}))).await;
+            assert!(!answer.ok && answer.data["durable_ids"].is_null(), "{answer:?}");
+        }
+        old.started_at = 0;
+        later.started_at = 0;
+        let unknown = service.adopt(Some(&json!({"agents":[old, later]}))).await;
+        assert!(!unknown.ok && unknown.data["durable_ids"].is_null(), "{unknown:?}");
+    }
+
+    #[tokio::test]
     async fn an_adopted_codex_cannot_claim_another_tabs_thread_by_folder() {
         use olo_rex_link::agents::AgentCli;
         let target = MessageTarget::new(AgentCli::Command, None).await;
@@ -10008,6 +10457,89 @@ mod box_tests {
             assert_eq!(get("sibling").transcript_path, sibling.transcript_path);
         }
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "kept");
+    }
+
+    #[tokio::test]
+    async fn an_adoption_cannot_acknowledge_a_record_pruned_before_the_registry_write() {
+        for duplicate in [false, true] {
+            let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Command, None).await;
+            let service = &target.mock.service;
+            let mut old = test_entry("sa-old", "old");
+            old.exited_at = Some(now_unix_ms() as i64);
+            let batch = json!({"agents":[old]});
+            if duplicate {
+                assert!(service.adopt(Some(&batch)).await.ok);
+            }
+
+            // Queue the adoption behind an earlier registry writer. The
+            // user removes the record before the next snapshot is taken.
+            let writer = service.write_lock.lock().await;
+            let adopting = service.adopt(Some(&batch));
+            tokio::pin!(adopting);
+            tokio::select! {
+                biased;
+                answer = &mut adopting => panic!("unexpected early response: {answer:?}"),
+                _ = std::future::ready(()) => {}
+            }
+            let pruned = target.ask("prune", &["--all", "--json"]).await;
+            assert_eq!(pruned.data["pruned"], 1, "{pruned:?}");
+            drop(writer);
+            let answer = tokio::time::timeout(Duration::from_secs(5), adopting).await.unwrap();
+            assert!(!answer.ok && answer.data["durable_ids"].is_null(), "duplicate={duplicate}: {answer:?}");
+            service.write_now().await.unwrap();
+            let saved = SubagentRegistry::read_from(&service.paths.registry).unwrap();
+            assert!(!saved.entries.iter().any(|e| e.id == old.id));
+            assert!(service.adopt(Some(&batch)).await.ok, "an unconfirmed record should still be transferable");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_live_import_rechecks_earlier_children_before_acknowledging_the_batch() {
+        let mut first = test_entry("sa-first", "first");
+        first.cli = olo_rex_link::agents::AgentCli::Command;
+        let mut next = test_entry("sa-next", "next");
+        next.cli = first.cli;
+        next.session_id = "sess-2".into();
+        let second = Arc::new(Notify::new());
+        let resume = Arc::new(Notify::new());
+        let mock = spawn_mock_service(
+            "adopt-live",
+            Arc::new({
+                let (second, resume) = (second.clone(), resume.clone());
+                move |_, method, payload| {
+                    let (second, resume) = (second.clone(), resume.clone());
+                    let view = method == "session.view";
+                    let later = payload["session_id"] == "sess-2";
+                    Box::pin(async move {
+                        if !view {
+                            return Ok(json!({}));
+                        }
+                        if later {
+                            second.notify_one();
+                            resume.notified().await;
+                        }
+                        let (sid, win, block) = if later { ("sess-2", "win-sa-next", "blk-sa-next") } else { ("sess-1", "win-sa-first", "blk-sa-first") };
+                        Ok(json!({"session_id":sid,"windows":[{"window_id":win,"layers":[{"blocks":[{"block_id":block}]}]}]}))
+                    })
+                }
+            }),
+        )
+        .await;
+        let service = &mock.service;
+        let batch = json!({"agents":[first, next]});
+        let prune = async {
+            second.notified().await;
+            service.on_event(Event::Session { session: first.session_id.clone(), kind: "window_closed".into(), payload: json!({"window_id":first.window_id}) }).await;
+            let caller = crate::agentd::ops::Caller { session: None, window: None, window_from_block: false, block: None, child: None };
+            let pruned = service.agent_op(&Request { op: "prune".into(), args: vec!["--all".into(), "--json".into()], ..Default::default() }, &caller).await;
+            assert_eq!(pruned.data["pruned"], 1, "{pruned:?}");
+            resume.notify_one();
+        };
+        let (answer, ()) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(service.adopt(Some(&batch)), prune) }).await.expect("both live children reached the registry");
+        let saved = SubagentRegistry::read_from(&service.paths.registry).unwrap();
+        assert!(saved.entries.iter().any(|e| e.id == next.id));
+        assert!(!saved.entries.iter().any(|e| e.id == first.id));
+        assert!(!answer.ok && answer.data["durable_ids"].is_null(), "{answer:?}");
     }
 
     #[tokio::test]
@@ -10076,7 +10608,7 @@ mod box_tests {
         let mut done = service.event_of(&worker, SubagentLiveState::Done, None, "answer".into());
         done.last_message = Some("The fix is in patch.diff".into());
         service.record(done);
-        service.exit(&worker.id, None);
+        service.exit(&worker, None);
         let status = Request { op: "status".into(), args: vec![worker.id.clone(), "--json".into()], ..Default::default() };
         let first = service.agent_op(&status, &caller).await;
         assert_eq!(first.data["last_message"], "The fix is in patch.diff", "{first:?}");
@@ -10240,7 +10772,7 @@ mod box_tests {
         ask("second", "Which host?");
         let next = service.agent_op(&req, &caller).await;
         assert!(next.ok && next.data["summary"] == "Which host?", "{next:?}");
-        service.exit(&worker.id, None);
+        service.exit(&worker, None);
     }
 
     #[tokio::test]
@@ -10413,7 +10945,7 @@ mod box_tests {
                 () = repaint => unreachable!(),
             };
             assert!(answer.ok && answer.data["last_message"] == "Ready." && answer.data["answers"] == 0, "ticking={ticking} {answer:?}");
-            service.exit(&entry.id, None);
+            service.exit(&entry, None);
         }
     }
 
@@ -10465,7 +10997,7 @@ mod box_tests {
             assert!(last.ok && last.data["last_message"].as_str() == message && last.data["cursor"].as_u64() > Some(cursor), "{last:?}");
             cursor = last.data["cursor"].as_u64().unwrap();
         }
-        service.exit(&entry.id, None);
+        service.exit(&entry, None);
     }
 
     #[tokio::test]
@@ -10535,7 +11067,46 @@ mod box_tests {
         .await
         .expect("the follower never saw the turn end");
         assert!(snapshot().get("codex_turn").is_none());
-        service.exit(&entry.id, None);
+        service.exit(&entry, None);
+    }
+
+    #[tokio::test]
+    async fn a_claude_done_report_waits_for_the_answer_after_a_tool() {
+        use std::io::Write as _;
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        let file = service.paths.dir.join("answer.jsonl");
+        let prompt = json!({"type":"user","message":{"role":"user","content":"Check the port"}});
+        let progress = json!({"type":"assistant","message":{"id":"step","role":"assistant","stop_reason":"tool_use",
+            "content":[{"type":"text","text":"Checking the port."},{"type":"tool_use","id":"t1","name":"Read","input":{}}]}});
+        let result = json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"8080"}]}});
+        std::fs::write(&file, format!("{prompt}\n{progress}\n{result}\n")).unwrap();
+        let entry = {
+            let mut st = service.lock();
+            let worker = &mut st.reg.entries[0];
+            worker.transcript_path = Some(file.display().to_string());
+            worker.clone()
+        };
+        // The program reported Done before writing the final answer.
+        // The terminal stays at the same prompt through both watches.
+        target.screen.lock().unwrap()["records"] = json!([{"id":"claude","state":"done"}]);
+        service.learn(&entry).await;
+        service.watch_child(&entry);
+        service.poke(&entry.id);
+        let early = target.ask("watch", &["worker", "--since", "0", "--no-standing", "--on", "idle,done", "--timeout", "1", "--json"]).await;
+        assert_eq!(early.code, 124, "{early:?}");
+        let status = target.ask("status", &["worker", "--json"]).await;
+        assert!(status.ok && status.data["state"] == "working", "{status:?}");
+
+        let request = json!({"type":"api-request"});
+        writeln!(std::fs::OpenOptions::new().append(true).open(&file).unwrap(), "{request}").unwrap();
+        let pending = target.ask("status", &["worker", "--json"]).await;
+        assert!(pending.ok && pending.data["state"] == "working", "{pending:?}");
+        let answer = json!({"type":"assistant","message":{"id":"answer","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Port 8080."}]}});
+        writeln!(std::fs::OpenOptions::new().append(true).open(&file).unwrap(), "{answer}").unwrap();
+        let reply = target.ask("watch", &["worker", "--since", "0", "--no-standing", "--on", "idle,done", "--timeout", "3", "--json"]).await;
+        assert!(reply.ok && reply.data["state"] == "done" && reply.data["last_message"] == "Port 8080.", "{reply:?}");
+        service.exit(&entry, None);
     }
 
     #[tokio::test]
@@ -10585,7 +11156,7 @@ mod box_tests {
                 let next = target.ask("watch", &["worker", "--since", &sent.data["cursor"].to_string(), "--on", "done", "--timeout", "3", "--json"]).await;
                 assert!(next.ok && next.data["last_message"] == "Host checked." && next.data["answers"] == sent.data["cursor"], "{next:?}");
             }
-            service.exit(&entry.id, None);
+            service.exit(&entry, None);
         }
         assert!(missed.is_empty(), "{missed:?}");
     }
@@ -10649,6 +11220,241 @@ mod box_tests {
         service.expect_work(&entry, 7, Duration::ZERO, false);
         let reply = target.ask("watch", &["worker", "--on", "question", "--timeout", "2", "--json"]).await;
         assert!(reply.ok && reply.data["state"] == "waiting_question", "{reply:?}");
+    }
+
+    #[tokio::test]
+    async fn a_slow_launch_reports_its_first_prompt_instead_of_the_shell() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        // The tab predates the old fifteen-second limit. The only
+        // output is a login message from its shell.
+        service.lock().reg.entries[0].started_at = now_unix_ms() as i64 - 60_000;
+        let ready = target.screen.lock().unwrap().clone();
+        *target.screen.lock().unwrap() = json!({"content":"[systemd]\nFailed Units: 1\n  example.service\n"});
+        let pending = target.ask("status", &["worker", "--json"]).await;
+        service.transition("sa-w").await;
+        let early = target.ask("watch", &["worker", "--since", "0", "--on", "idle,done,question", "--timeout", "1", "--json"]).await;
+        assert_eq!(early.code, 124, "{early:?}");
+        assert!(pending.ok && pending.data["state"] == "working" && pending.data["summary"] == "starting", "{pending:?}");
+        let (Frame::Snapshot { agents, .. }, _) = service.snapshot() else { unreachable!() };
+        assert_eq!(agents[0].state, SubagentLiveState::Working);
+
+        *target.screen.lock().unwrap() = ready;
+        service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
+        service.transition("sa-w").await;
+        let idle = target.ask("watch", &["worker", "--since", "0", "--on", "idle", "--timeout", "3", "--json"]).await;
+        let status = target.ask("status", &["worker", "--json"]).await;
+        for reading in [idle, status] {
+            assert!(reading.ok && reading.data["state"] == "idle" && reading.data["summary"] == "at prompt" && reading.data["answers"].is_null(), "{reading:?}");
+        }
+        assert!(target.writes.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_turn_can_end_without_redrawing_the_input_field() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        *target.screen.lock().unwrap() = json!({"content":"✻ Thinking… (2s)\n────────────────────────\n❯ \n────────────────────────\n  esc to interrupt\n"});
+        service.transition("sa-w").await;
+        *target.screen.lock().unwrap() = json!({"content":"All checks passed.\n"});
+        service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
+        service.transition("sa-w").await;
+        let idle = target.ask("watch", &["worker", "--since", "0", "--on", "idle", "--timeout", "3", "--json"]).await;
+        assert!(idle.ok && idle.data["summary"] == "All checks passed.", "{idle:?}");
+    }
+
+    #[tokio::test]
+    async fn a_watch_reports_a_blank_prompted_tab_without_more_output() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let service = &target.mock.service;
+        let entry = service.lock().reg.entries[0].clone();
+        *target.screen.lock().unwrap() = json!({"content": "  \n\n "});
+        service.expect_work(&entry, 0, Duration::from_millis(500), false);
+        let initial = target.ask("status", &["worker", "--json"]).await;
+        assert!(initial.ok && initial.data["state"] == "working" && initial.data["summary"] == "starting", "{initial:?}");
+
+        // No more output or status requests. The watch needs an event.
+        service.watch_child(&entry);
+        service.poke(&entry.id);
+        let reply = target.ask("watch", &["worker", "--since", "0", "--no-standing", "--on", "question", "--timeout", "3", "--json"]).await;
+        assert!(reply.ok && reply.data["state"] == "waiting_question" && reply.data["summary"].as_str().is_some_and(|s| s.contains("blank")), "{reply:?}");
+        let status = target.ask("status", &["worker", "--json"]).await;
+        assert!(status.ok && status.data["running"] == true && status.data["state"] == "waiting_question" && status.data["answers"].is_null(), "{status:?}");
+
+        // A late turn can still answer the original prompt.
+        let file = service.paths.dir.join("late.jsonl");
+        let prompt = json!({"type":"user","message":{"role":"user","content":"Check the port"}});
+        let done = json!({"type":"assistant","message":{"id":"a","role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"Port checked."}]}});
+        std::fs::write(&file, format!("{prompt}\n{done}\n")).unwrap();
+        *target.screen.lock().unwrap() = json!({"content": "● Port checked.\n────────────────────────\n❯ \n────────────────────────\n"});
+        {
+            let mut st = service.lock();
+            st.reg.entries[0].transcript_path = Some(file.display().to_string());
+            st.live.get_mut(&entry.id).unwrap().out_seq += 1;
+        }
+        service.poke(&entry.id);
+        let answer = target.ask("watch", &["worker", "--since", &reply.data["cursor"].to_string(), "--on", "done", "--timeout", "3", "--json"]).await;
+        assert!(answer.ok && answer.data["answers"] == 0 && answer.data["last_message"] == "Port checked.", "{answer:?}");
+        assert!(target.writes.lock().unwrap().is_empty());
+        service.exit(&entry, None);
+    }
+
+    #[tokio::test]
+    async fn a_blank_tab_only_calls_for_help_while_starting_a_prompt() {
+        use olo_rex_link::agents::AgentCli;
+        const BUSY: &str = "✻ Thinking… (2s)\n────────────────────────\n❯ \n────────────────────────\n  esc to interrupt\n";
+        for (cli, expected, screen, state) in [
+            (AgentCli::Codex, Some(false), json!({"content": ""}), "waiting_question"),
+            (AgentCli::Agy, Some(false), json!({"content": "\n"}), "waiting_question"),
+            (AgentCli::Claude, None, json!({"content": ""}), "working"),
+            (AgentCli::Claude, Some(true), json!({"content": ""}), "working"),
+            (AgentCli::Claude, Some(false), json!({}), "working"),
+            (AgentCli::Claude, Some(false), json!({"content": BUSY}), "working"),
+        ] {
+            let target = MessageTarget::new(cli, None).await;
+            let service = &target.mock.service;
+            let entry = service.lock().reg.entries[0].clone();
+            *target.screen.lock().unwrap() = screen.clone();
+            if let Some(later_send) = expected {
+                service.expect_work(&entry, 0, Duration::ZERO, later_send);
+            }
+            let status = target.ask("status", &["worker", "--json"]).await;
+            assert!(status.ok && status.data["state"] == state, "{cli:?}, {expected:?}, {screen}: {status:?}");
+            if screen["content"] == BUSY {
+                assert_eq!(status.data["answers"], 0, "{status:?}");
+                *target.screen.lock().unwrap() = json!({"content": ""});
+                service.reset_edge(&entry, false);
+                let redraw = target.ask("status", &["worker", "--json"]).await;
+                assert!(redraw.ok && redraw.data["state"] == "working", "{redraw:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bulk_retry_counts_a_late_explanation_as_the_same_failed_codex_turn() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Codex, None).await;
+        let failed = json!({"type":"event_msg","payload":{"type":"task_failed","turn_id":"one"}});
+        let first = format!("{CODEX_START}\n{failed}\n");
+        let path = private_codex_rollout(&target, &first);
+        *target.screen.lock().unwrap() = json!({"content":"• Did it.\n\n› Ask Codex to do anything\n\n  GPT-6.2-Astra max · /work · Context 52% left\n"});
+        let retry = ["--all-errored", "Continue", "--json"];
+        let sent = target.ask("send", &retry).await;
+        assert_eq!(sent.data["count"], 1, "a failure with no message still needs a retry: {sent:?}");
+
+        let reason = json!({"type":"event_msg","payload":{"type":"error","turn_id":"one","message":"API Error: 529 Overloaded"}});
+        let explained = format!("{first}{reason}\n");
+        std::fs::write(&path, &explained).unwrap();
+        let current = target.ask("status", &["worker", "--json"]).await;
+        assert_eq!(current.data["error_status"], 529, "{current:?}");
+        let duplicate = target.ask("send", &retry).await;
+        assert_eq!(duplicate.data["count"], 0, "{duplicate:?}");
+        assert!(duplicate.data["sent"][0]["skipped"].is_string());
+
+        // A second turn with the same recorded timestamp and explanation
+        // still needs its own retry.
+        std::fs::write(&path, format!("{explained}{}", explained.replace("\"one\"", "\"two\""))).unwrap();
+        let next = target.ask("send", &retry).await;
+        assert_eq!(next.data["count"], 1, "{next:?}");
+        assert_eq!(target.writes.lock().unwrap().as_slice(), ["Continue", "Continue"]);
+    }
+
+    #[tokio::test]
+    async fn a_bulk_retry_leaves_a_persons_draft_alone_before_and_after_pasting() {
+        use olo_rex_link::agents::AgentCli;
+        let failed = |text: &str| format!("  ⎿  API Error: 529 Overloaded\n────────────────────────\n❯ {text}\n────────────────────────\n");
+        let working = "✻ Thinking… (2s)\n────────────────────────\n❯ \n────────────────────────\n  esc to interrupt\n";
+        let text = "Continue the review";
+        let retry = ["--all-errored", text, "--enter", "--json"];
+        for (before, pasted, writes) in
+            [("Try \"another approach\"", text, vec![]), ("", "Continue the review tomorrow", vec![text]), ("", "Try \"edit <filename>\"", vec![text]), ("", text, vec![text, "\r"])]
+        {
+            let target = MessageTarget::redrawing(AgentCli::Claude, None, vec![failed(pasted), working.into()]).await;
+            *target.screen.lock().unwrap() = json!({ "content": failed(before) });
+            let response = target.ask("send", &retry).await;
+            assert_eq!(target.writes.lock().unwrap().as_slice(), writes, "{before:?} {pasted:?}: {response:?}");
+            assert_eq!(response.ok, writes.len() == 2, "{response:?}");
+            assert_eq!(response.data["sent"][0]["submitted"], writes.len() == 2, "{response:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bulk_retry_survives_a_service_restart_until_the_next_failure() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let retry = ["--all-errored", "Continue", "--json"];
+        let service = &target.mock.service;
+        let failed = |status| json!({ "content": format!("  ⎿  API Error: {status}\n────────────────────────\n❯ \n────────────────────────\n") });
+        *target.screen.lock().unwrap() = failed(529);
+        service.lock().reg.entries[0].started_at = 1_700_000_000_000;
+        service.write_now().await.unwrap();
+        // Claude can leave a background shell running after a turn
+        // fails. Its working status predates the first retry.
+        service
+            .on_event(Event::Session {
+                session: "sess-1".into(),
+                kind: "block_event".into(),
+                payload: json!({"block_id":"blk-sa-w","event":"program_status_changed","payload":{"id":"claude","record":{"state":"working"}}}),
+            })
+            .await;
+        let first = target.ask("send", &retry).await;
+        assert_eq!(first.data["count"], 1, "{first:?}");
+        let saved = SubagentRegistry::read_from(&service.paths.registry).unwrap();
+        // A registry written on another host must identify the same failure.
+        assert_eq!(saved.bulk_retries.get("sa-w"), Some(&0xbf00_c946_5934_de39));
+        // A redraw exposes a blank pane to a reader. No new turn began.
+        *target.screen.lock().unwrap() = json!({"content":""});
+        assert!(target.ask("read", &["worker", "--json"]).await.ok);
+        service.write_now().await.unwrap();
+        *target.screen.lock().unwrap() = failed(529);
+        let restored = SubagentRegistry::read_from(&service.paths.registry).unwrap();
+        {
+            let mut st = service.lock();
+            st.live.clear();
+            st.reg = restored;
+        }
+        service.reconcile().await.unwrap();
+        let again = target.ask("send", &retry).await;
+        assert!(again.ok && again.data["count"] == 0 && again.data["sent"][0]["skipped"].is_string(), "{again:?}");
+        *target.screen.lock().unwrap() = failed(503);
+        service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
+        let next = target.ask("send", &retry).await;
+        assert_eq!(next.data["count"], 1, "{next:?}");
+        // Seeing the agent actually work permits another retry when
+        // that new turn fails with exactly the same words.
+        *target.screen.lock().unwrap() = json!({"content":"✻ Thinking… (2s)\n────────────────────────\n❯ \n────────────────────────\n  esc to interrupt\n"});
+        assert_eq!(target.ask("read", &["worker", "--json"]).await.data["state"], "working");
+        *target.screen.lock().unwrap() = failed(503);
+        assert_eq!(target.ask("read", &["worker", "--json"]).await.data["state"], "error");
+        let repeated = target.ask("send", &retry).await;
+        assert_eq!(repeated.data["count"], 1, "{repeated:?}");
+        assert_eq!(target.writes.lock().unwrap().as_slice(), ["Continue", "Continue", "Continue"]);
+    }
+
+    #[tokio::test]
+    async fn a_bulk_retry_reports_an_unsaved_receipt_without_pasting_twice() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+        let retry = ["--all-errored", "Continue", "--json"];
+        *target.screen.lock().unwrap() = json!({ "content": "  ⎿  API Error: 529 Overloaded\n────────────────────────\n❯ \n────────────────────────\n" });
+        let path = &target.mock.service.paths.registry;
+        std::fs::create_dir(path).unwrap();
+        let first = target.ask("send", &retry).await;
+        assert!(!first.ok && first.data["count"] == 1 && first.data["error"].is_string(), "{first:?}");
+        std::fs::remove_dir(path).unwrap();
+        let again = target.ask("send", &retry).await;
+        assert!(again.ok && again.data["count"] == 0, "{again:?}");
+        assert_eq!(target.writes.lock().unwrap().as_slice(), ["Continue"]);
+    }
+
+    #[tokio::test]
+    async fn a_bulk_retry_refused_by_rex_does_not_claim_the_failure() {
+        let held = Arc::new(HeldInput { refuse: true, ..Default::default() });
+        let target = MessageTarget::scripted(olo_rex_link::agents::AgentCli::Claude, None, Vec::new(), Some(held.clone())).await;
+        *target.screen.lock().unwrap() = json!({ "content": "  ⎿  API Error: 529 Overloaded\n────────────────────────\n❯ \n────────────────────────\n" });
+        for _ in 0..2 {
+            held.release.notify_one();
+            let response = tokio::time::timeout(Duration::from_secs(5), target.ask("send", &["--all-errored", "Continue", "--json"])).await.expect("the failed write");
+            assert!(!response.ok && response.data["sent"][0]["error"].as_str().is_some_and(|why| why.contains("write refused")), "{response:?}");
+        }
+        assert!(target.writes.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -10761,6 +11567,72 @@ mod box_tests {
     }
 
     #[tokio::test]
+    async fn a_background_list_leaves_an_edited_menu_to_the_caller() {
+        const PAIR: &str = " Bash command\n   echo 1\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n";
+        const DONE: &str = "● Done.\n────────────────────────\n❯ \n────────────────────────\n";
+        let edited = PAIR.replace("2. No", "2. No, cancel");
+        let partial = format!("{PAIR}   3.\n");
+        let next = PAIR.replace("echo 1", "echo 2");
+        // A complete edit still counts after the old labels return.
+        // A third row without a label only delays the original question.
+        for (redraw, ready) in [(vec![PAIR, edited.as_str()], None), (vec![PAIR, edited.as_str(), "", PAIR], Some(next.as_str())), (vec![PAIR, partial.as_str()], Some(PAIR))] {
+            let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, Some(DONE)).await;
+            let service = &target.mock.service;
+            service.set_leave("sa-w", "blocked").await.unwrap();
+            for frame in redraw {
+                *target.screen.lock().unwrap() = json!({ "content": frame });
+                let read = target.ask("read", &["worker", "--json"]).await;
+                assert_eq!(read.data["output"], frame, "{read:?}");
+            }
+            service.transition("sa-w").await;
+            let waiting = target.ask("watch", &["worker", "--since", "0", "--on", "approval", "--timeout", "3", "--json"]).await;
+            assert!(target.writes.lock().unwrap().is_empty(), "the service answered before the menu was ready");
+            assert_eq!(waiting.data["state"], "waiting_approval", "{waiting:?}");
+
+            let Some(ready) = ready else {
+                let key = waiting.data["approval"]["box"].as_str().expect("the edited question");
+                let reply = target.ask("approve", &["worker", "--by-list", "--box", key, "--once", "--json"]).await;
+                assert!(reply.ok, "{reply:?}");
+                assert_eq!(target.writes.lock().unwrap().as_slice(), ["\r"]);
+                continue;
+            };
+            *target.screen.lock().unwrap() = json!({ "content": ready });
+            let read = target.ask("read", &["worker", "--json"]).await;
+            assert_eq!(read.data["output"], ready);
+            service.transition("sa-w").await;
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while target.ask("mind", &["worker", "--json"]).await.data["answered"][0]["by"] != "list" {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the service should answer the complete, unchanged Yes and No without waiting for a footer");
+            assert_eq!(target.writes.lock().unwrap().as_slice(), ["\r"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_list_notices_a_different_answer_when_the_choices_change() {
+        const FULL: &str = " Bash command\n   echo ready\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for this command\n   3. No (esc)\n Esc to cancel\n";
+        const TWO: &str = " Bash command\n   echo ready\n Do you want to proceed?\n ❯ 1. Yes\n   2. No (esc)\n Esc to cancel\n";
+        const DONE: &str = "● Done.\n────────────────────────\n❯ \n────────────────────────\n";
+        for moved in [false, true] {
+            let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, Some(DONE)).await;
+            target.mock.service.set_leave("sa-w", "blocked").await.unwrap();
+            let short = if moved { TWO.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.") } else { TWO.to_owned() };
+            for frame in [FULL, short.as_str(), FULL] {
+                *target.screen.lock().unwrap() = json!({ "content": frame });
+                let seen = target.ask("read", &["worker", "--json"]).await;
+                assert_eq!(seen.data["state"], "waiting_approval", "{seen:?}");
+                assert_eq!(seen.data["output"], frame);
+            }
+            let reply = target.ask("approve", &["worker", "--by-list", "--once", "--json"]).await;
+            assert_eq!(reply.ok, !moved, "{reply:?}");
+            assert_eq!(target.writes.lock().unwrap().concat(), if moved { "" } else { "\r" });
+        }
+    }
+
+    #[tokio::test]
     async fn a_list_pauses_only_for_input_accepted_by_its_own_pane() {
         const QUESTION: &str = " Bash command\n   echo ready\n Do you want to proceed?\n ❯ 1. Yes\n   2. No (esc)\n Esc to cancel\n";
         const DONE: &str = "● Done.\n────────────────────────\n❯ \n────────────────────────\n";
@@ -10807,6 +11679,40 @@ mod box_tests {
             if args.contains(&"--paste") {
                 assert_eq!(keys[0], "\x1b[200~check it\x1b[201~");
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_accepted_key_pauses_the_same_question_across_a_redraw_before_the_reply() {
+        const FIRST: &str = " Bash command\n   echo ready\n Do you want to proceed?\n ❯ 1. Yes\n   2. No (esc)\n Esc to cancel\n";
+        const DONE: &str = "● Done.\n────────────────────────\n❯ \n────────────────────────\n";
+        let redrawn = FIRST.replace("2. No", "2. Yes, and don't ask again for this command\n   3. No");
+        for (accepted, dismissed) in [(true, false), (false, false), (true, true)] {
+            let held = Arc::new(HeldInput { refuse: !accepted, ..Default::default() });
+            let target = MessageTarget::scripted(olo_rex_link::agents::AgentCli::Claude, Some(DONE), Vec::new(), Some(held.clone())).await;
+            target.mock.service.set_leave("sa-w", "blocked").await.unwrap();
+            *target.screen.lock().unwrap() = json!({"content": FIRST});
+            let redraw = async {
+                held.arrived.notified().await;
+                // The input acknowledgment comes after the extra row. A
+                // return to the prompt in between makes this a new question.
+                if dismissed {
+                    *target.screen.lock().unwrap() = json!({"content": DONE});
+                    let seen = target.ask("read", &["worker", "--json"]).await;
+                    assert_eq!(seen.data["output"], DONE, "{seen:?}");
+                }
+                *target.screen.lock().unwrap() = json!({"content": redrawn});
+                let seen = target.ask("read", &["worker", "--json"]).await;
+                assert_eq!(seen.data["state"], "waiting_approval", "{seen:?}");
+                assert_eq!(seen.data["output"], redrawn);
+                held.release.notify_one();
+            };
+            let (sent, ()) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(target.ask("send", &["worker", "--force", "--key", "Right"]), redraw) }).await.unwrap();
+            assert_eq!(sent.ok, accepted, "{sent:?}");
+            let answer = target.ask("approve", &["worker", "--by-list", "--once", "--json"]).await;
+            let expected = !accepted || dismissed;
+            assert_eq!(answer.ok, expected, "accepted={accepted} dismissed={dismissed}: {answer:?}");
+            assert_eq!(target.writes.lock().unwrap().iter().any(|key| key == "\r"), expected);
         }
     }
 
@@ -10913,6 +11819,99 @@ mod box_tests {
         assert!(!sent.ok);
         let sent = target.ask("send", &["worker", "2 checks remain"]).await;
         assert!(!sent.ok && target.writes.lock().unwrap().len() == 1, "{sent:?}");
+        *target.screen.lock().unwrap() = json!({ "content": "$ " });
+        let sent = target.ask("send", &["worker", "--key", "x"]).await;
+        assert!(sent.ok, "{sent:?}");
+        assert_eq!(target.writes.lock().unwrap().as_slice(), ["x", "x"]);
+    }
+
+    #[tokio::test]
+    async fn verified_send_checks_every_visible_line_in_a_short_antigravity_pane() {
+        const IDLE: &str = "────────────────────────\n> Accept-edits mode: file edits auto-approved (shift+tab to cycle)\n────────────────────────\n? for shortcuts\n";
+        const WORKING: &str = "⣽  Generating...\n────────────────────────\n> \n────────────────────────\nesc to cancel\n";
+        // Pasting a second line pushed the upper rule off the screen.
+        let frame = "> Please check the logs.\n  Keep my comments.\n────────────────────────\n? for shortcuts\n";
+        let whole = "Please check the logs.\nKeep my comments.";
+        for body in ["Please check the logs.", whole] {
+            let target = MessageTarget::redrawing(olo_rex_link::agents::AgentCli::Agy, Some(WORKING), vec![frame.to_owned()]).await;
+            *target.screen.lock().unwrap() = json!({ "content": IDLE });
+            let result = target.ask("send", &["worker", body, "--paste", "--enter", "--json"]).await;
+            let typed = target.writes.lock().unwrap();
+            if body == whole {
+                assert_eq!(typed.as_slice(), [body, "\r"], "{result:?}");
+                assert!(result.ok && result.data["delivered"] == true, "{result:?}");
+            } else {
+                assert_eq!(typed.as_slice(), [body], "{result:?}");
+                assert!(!result.ok, "{result:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn send_never_submits_a_replacement_draft() {
+        let body = "Check the report before sharing the final copy";
+        let edited = "Check the report before adding the summary";
+        let field = |text: &str| format!("● Done.\n────────────────────────\n❯ {text}\n────────────────────────\n");
+        const WORKING: &str = "✻ Thinking… (3s)\n────────────────────────\n❯ \n────────────────────────\n  ⏸ manual mode on · esc to interrupt\n";
+        // Editing the draft before either Return must stop the send. Wrapping it must allow the retry.
+        let wrapped = field("Check the report before shar\n  ing the final copy");
+        for (frames, returns) in [(vec![field(body), field(edited)], 1), (vec![field(edited)], 0), (vec![field(body), wrapped], 2)] {
+            let target = MessageTarget::redrawing(olo_rex_link::agents::AgentCli::Claude, Some(WORKING), frames).await;
+            let result = target.ask("send", &["worker", body, "--paste", "--enter", "--json"]).await;
+            let typed = target.writes.lock().unwrap();
+            assert_eq!(typed.len(), 1 + returns, "{result:?} {typed:?}");
+            assert_eq!(typed.iter().filter(|s| s.as_str() == "\r").count(), returns);
+            if returns == 0 {
+                assert!(!result.ok, "{result:?}");
+            } else {
+                assert_eq!(result.data["delivered"], returns == 2, "{result:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn send_checks_the_whole_codex_draft_when_a_line_starts_with_a_prompt_mark() {
+        const IDLE: &str = "• Done.\n────────────────────────\n› \n────────────────────────\n  GPT-5.5 default · ~/work\n";
+        const WORKING: &str = "• Working (2s • esc to interrupt)\n────────────────────────\n› Implement {feature}\n────────────────────────\n  GPT-5.5 default · ~/work\n";
+        let frame = IDLE.replace("› ", "› Wait for my changes\n  › Please check the logs.");
+        let whole = "Wait for my changes\n› Please check the logs.";
+        for body in ["Please check the logs.", whole] {
+            let target = MessageTarget::redrawing(olo_rex_link::agents::AgentCli::Codex, Some(WORKING), vec![frame.clone()]).await;
+            *target.screen.lock().unwrap() = json!({ "content": IDLE });
+            let result = target.ask("send", &["worker", body, "--paste", "--enter", "--json"]).await;
+            let typed = target.writes.lock().unwrap();
+            if body == whole {
+                assert_eq!(typed.as_slice(), [body, "\r"], "{result:?}");
+                assert!(result.ok && result.data["delivered"] == true, "{result:?}");
+            } else {
+                assert_eq!(typed.as_slice(), [body], "{result:?}");
+                assert!(!result.ok, "{result:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_by_reference_never_submits_a_different_draft() {
+        const IDLE: &str = "● Done.\n────────────────────────\n❯ \n────────────────────────\n";
+        let field = |text: &str| IDLE.replace("❯ ", &format!("❯ {text}"));
+        let edited = field("[Message from another agent on this host. To answer it: olo agent tell 'block:blk-lead' \"…\"]\nSomeone else edited the message.");
+        for (before, frames, writes) in [
+            (field("Try \"another approach\""), vec![], 0),
+            (IDLE.to_owned(), vec![field("My own draft")], 1),
+            (IDLE.to_owned(), vec![field("Try \"edit <filename>\"")], 1),
+            (IDLE.to_owned(), vec![edited.clone()], 1),
+            (IDLE.to_owned(), vec![IDLE.to_owned(), edited], 2),
+        ] {
+            let target = MessageTarget::redrawing(olo_rex_link::agents::AgentCli::Claude, Some(IDLE), frames).await;
+            *target.screen.lock().unwrap() = json!({"content": before});
+            let result = target.ask("tell", &["block:blk-sa-w", "Please check the logs.", "--wait", "0"]).await;
+            let typed = target.writes.lock().unwrap();
+            assert_eq!(typed.len(), writes, "{result:?} {typed:?}");
+            assert_eq!(typed.iter().filter(|s| s.as_str() == "\r").count(), usize::from(writes == 2));
+            if writes < 2 {
+                assert!(!result.ok, "{result:?}");
+            }
+        }
     }
 
     #[tokio::test]
@@ -10922,6 +11921,41 @@ mod box_tests {
         let writes = target.writes.lock().unwrap();
         assert_eq!(writes.len(), 1, "{sent:?} {writes:?}");
         assert!(writes[0].contains("Please check the logs.") && !sent.ok);
+    }
+
+    #[tokio::test]
+    async fn a_message_by_reference_waits_for_a_known_feedback_offer_to_finish_redrawing() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, Some(DRAFT)).await;
+        *target.screen.lock().unwrap() = json!({ "content": DRAFT });
+        let shown = target.ask("status", &["worker", "--json"]).await;
+        assert!(shown.data["feedback_draft"].is_string(), "{shown:?}");
+        *target.screen.lock().unwrap() = json!({ "content": "● Done.\n  1 to review · 2 to send · 0 to dismiss\n" });
+        let sent = target.ask("tell", &["block:blk-sa-w", "Please check the logs.", "--wait", "0"]).await;
+        assert_eq!(sent.code, 3, "{sent:?}");
+        assert!(target.writes.lock().unwrap().is_empty(), "the offer received the message");
+    }
+
+    #[tokio::test]
+    async fn a_feedback_redraw_keeps_the_approval_or_survey_behind_it_off_the_keyboard() {
+        const QUESTION: &str = " Bash command\n   echo ready\n Do you want to proceed?\n ❯ 1. Yes\n   2. No (esc)\n Esc to cancel\n";
+        const SURVEY: &str = "● How is Claude doing this session? (optional)\n  1: Bad    2: Fine   3: Good   0: Dismiss\n";
+        for behind in [QUESTION, SURVEY] {
+            let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, None).await;
+            *target.screen.lock().unwrap() = json!({ "content": format!("{behind}{DRAFT}") });
+            let shown = target.ask("status", &["worker", "--json"]).await;
+            assert!(shown.data["feedback_draft"].is_string(), "{shown:?}");
+            *target.screen.lock().unwrap() = json!({ "content": format!("{behind}● Done.\n  1 to review · 2 to send · 0 to dismiss\n") });
+            target.mock.service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
+            // Read the same partial frame again from the cache.
+            for _ in 0..2 {
+                let during = target.ask("status", &["worker", "--json"]).await;
+                assert!(during.ok && during.data["approval"].is_null(), "{during:?}");
+                assert_eq!(during.data["feedback_draft"], shown.data["feedback_draft"]);
+            }
+            assert!(target.writes.lock().unwrap().is_empty(), "the survey dismissed the draft");
+            let sent = target.ask("send", &["worker", "--force", "--key", "2"]).await;
+            assert!(!sent.ok && target.writes.lock().unwrap().is_empty(), "{sent:?}");
+        }
     }
 
     #[tokio::test]
@@ -10943,10 +11977,30 @@ mod box_tests {
         service.reconcile().await.unwrap();
         service.transition("sa-w").await;
         assert_eq!(alerts(), 1, "the draft stayed open");
+        // The field can disappear for part of a redraw while the
+        // same offer remains open. A status read can see that frame.
+        let keys = json!({ "content": "● Done.\n  1 to review · 2 to send · 0 to dismiss\n" });
+        *target.screen.lock().unwrap() = keys.clone();
+        service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
+        let during = target.ask("status", &["worker", "--json"]).await;
+        assert!(during.ok && during.data["feedback_draft"].is_string(), "{during:?}");
+        let blocked = target.ask("send", &["worker", "--force", "--key", "2"]).await;
+        assert!(!blocked.ok && target.writes.lock().unwrap().is_empty(), "answered the report during a redraw: {blocked:?}");
+        *target.screen.lock().unwrap() = json!({ "content": DRAFT });
+        service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
+        service.transition("sa-w").await;
+        assert_eq!(alerts(), 1, "a partial redraw announced the same offer twice");
         *target.screen.lock().unwrap() = clear;
         service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
         let seen = target.ask("status", &["worker", "--json"]).await;
         assert!(seen.ok && seen.data["feedback_draft"].is_null(), "{seen:?}");
+        // Once the offer is gone, quoting the keys alone cannot reopen it.
+        *target.screen.lock().unwrap() = keys;
+        service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
+        let quoted = target.ask("status", &["worker", "--json"]).await;
+        assert!(quoted.ok && quoted.data["feedback_draft"].is_null(), "{quoted:?}");
+        assert_eq!(alerts(), 1);
+        assert!(target.writes.lock().unwrap().is_empty());
         *target.screen.lock().unwrap() = json!({ "content": DRAFT });
         service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
         service.transition("sa-w").await;
@@ -11461,6 +12515,45 @@ mod box_tests {
     }
 
     #[tokio::test]
+    async fn a_run_cannot_close_over_a_new_job_a_question_or_a_replacement() {
+        let prompt = "────────────────────\n>\n────────────────────\n? for shortcuts";
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Agy, None).await;
+        let service = &target.mock.service;
+        let caller = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-lead".into()), window_from_block: true, block: Some("block:blk-lead".into()), child: None };
+        service.lock().live.get_mut("sa-w").unwrap().answers = Some(7);
+        *target.screen.lock().unwrap() = json!({"content":prompt});
+        let before = target.ask("status", &["sa-w", "--json"]).await;
+        assert!(before.ok && before.data["answers"] == 7, "{before:?}");
+        let run = json!({"id":"sa-w","window_id":"win-sa-w","block_id":"blk-sa-w","started_at":before.data["started_at"],"answers":7});
+        let stop = Request { op: "stop".into(), session: "sess-1".into(), obj: Some(json!({"finish_run":run})), ..Default::default() };
+
+        *target.screen.lock().unwrap() = json!({"content":format!("{prompt} · 1 task(s) · /tasks")});
+        let job = service.agent_op(&stop, &caller).await;
+        assert!(!job.ok && job.data["waiting_on"] == "own_run", "{job:?}");
+        *target.screen.lock().unwrap() =
+            json!({"content":"────────────────────\nWhich port should I check?\n> 1. Port A\n  2. Port B\n  ↑/↓ Navigate · enter Select\n────────────────────\n? for shortcuts · 1 task(s) · /tasks"});
+        let question = service.agent_op(&stop, &caller).await;
+        assert_eq!(question.code, 3, "{question:?}");
+        assert_eq!(question.data["state"], "waiting_question");
+
+        *target.screen.lock().unwrap() = json!({"content":prompt});
+        service.lock().live.get_mut("sa-w").unwrap().answers = Some(8);
+        assert!(!service.agent_op(&stop, &caller).await.ok);
+        // The old ID now resolves by name to a live replacement.
+        {
+            let mut st = service.lock();
+            st.reg.entries.clear();
+            let new = test_entry("sa-next", "sa-w");
+            st.live.insert(new.id.clone(), Live::new());
+            st.reg.register(new);
+        }
+        let replacement = service.agent_op(&stop, &caller).await;
+        assert!(!replacement.ok);
+        assert!(service.lock().reg.entries[0].exited_at.is_none());
+        assert!(target.writes.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn window_inventory_must_prove_the_whole_window_gone_after_a_close_error() {
         let entry = test_entry("sa-close", "close");
         let view = |windows: Value| Ok(json!({ "session_id": entry.session_id, "windows": windows }));
@@ -11916,7 +13009,7 @@ mod box_tests {
         ev.event = "done".into();
         assert_eq!(mock.service.record(ev.clone()), seq_before);
         assert_eq!(mock.service.record_beside(ev), seq_before);
-        mock.service.exit(&worker1.id, Some(0));
+        mock.service.exit(&worker1, Some(0));
         assert!(mock.service.lock().reg.entries.iter().any(|e| e.id == worker1.id && e.exited_at.is_none()), "frozen service must not mutate reg on background exit");
     }
 
@@ -12332,13 +13425,14 @@ mod box_tests {
         // rests: nothing of it is in the log), and, from a service that wrote none,
         // by the cursor as it stood when the child was started.
         for (turns, expected) in [(Some(12u64), Some(12u64)), (None, Some(3))] {
-            let mut st = mock.service.lock();
-            st.live.clear();
-            st.sessions.clear();
-            st.reg.entries.clear();
-            st.reg.turns.clear();
-            st.log = olo_rex_link::agents::SubagentEventLog::with_start_seq(0);
-            drop(st);
+            {
+                let mut st = mock.service.lock();
+                st.live.clear();
+                st.sessions.clear();
+                st.reg.entries.clear();
+                st.reg.turns.clear();
+                st.log = olo_rex_link::agents::SubagentEventLog::with_start_seq(0);
+            }
             // (Three events of others, then the child started, then one more.)
             let other = test_entry("sa-o", "other");
             for i in 0..3 {
@@ -12426,6 +13520,42 @@ mod box_tests {
                 assert_eq!(notices, 1);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn claude_status_follows_the_banner_through_a_model_switch() {
+        use olo_rex_link::agents::AgentCli;
+        let target = MessageTarget::new(AgentCli::Claude, None).await;
+        // Claude Code 2.1.358 updates the banner after confirmation, before its
+        // next reply. The selected item in the menu is only a proposal.
+        let header = |model: &str| format!("\n ▐▛███▛█   Claude Code v2.1.358\n▝▜██████▀  {model} · API Usage Billing\n ▝▝   ▝▝   ~/review\n");
+        let before = header("Haiku 5.5");
+        let after = header("Opus 5.6");
+        let offer = "Switch model?\n  ❯ 1. Yes, switch to Opus 5.6\n    2. No, go back\n  enter to confirm · esc to cancel";
+        let command = "❯ /model opus\n  ⎿  Set model to Opus 5.6 and saved as your default for new sessions";
+        let footer = "────────────────────────\n❯ \n────────────────────────\n  private test";
+        for (frame, expected) in [
+            (json!({"content":format!("{before}\n● Done.\n{offer}")}), Some("Haiku 5.5")),
+            (json!({"content":format!("{after}\n● Done.\n{command}\n{footer}")}), Some("Opus 5.6")),
+            (json!({}), None),
+            (json!({"content":format!("Claude Code v2.1.358\n           Haiku 5.5 · API Usage Billing\n ▐▛███▛█   ~/review\n{footer}")}), Some("Haiku 5.5")),
+            (json!({"content":format!("● Here is the previous banner:\n{before}\n{command}\n{footer}")}), None),
+        ] {
+            *target.screen.lock().unwrap() = frame;
+            target.mock.service.lock().live.get_mut("sa-w").unwrap().out_seq += 1;
+            let status = target.ask("status", &["worker", "--json"]).await;
+            assert!(status.ok, "{status:?}");
+            assert_eq!(status.data["model_now"].as_str(), expected, "{status:?}");
+            assert_eq!(status.data["model"], "sonnet");
+            assert_eq!(status.data["effort"], "high");
+            assert!(status.data["effort_now"].is_null());
+            let plain = target.ask("status", &["worker"]).await;
+            let first = plain.stdout.lines().next().unwrap();
+            assert!(plain.ok && !first.contains("sonnet") && !first.contains("high"), "{plain:?}");
+            assert_eq!(first.contains("claude ("), expected.is_some());
+            assert!(expected.is_none_or(|name| first.contains(name)) && plain.stdout.contains("started with sonnet (effort=high)"), "{plain:?}");
+        }
+        assert!(target.writes.lock().unwrap().is_empty());
     }
 
     /// A Codex child that runs another model than it was started with is
@@ -12887,6 +14017,152 @@ mod box_tests {
     }
 
     #[tokio::test]
+    async fn two_missing_replies_need_the_creating_client_and_the_next_session_revision() {
+        for fault in
+            ["none", "unsent", "another creator", "moved", "no event", "new owner", "other attachment", "lost revision", "disconnect", "overlap", "abandoned", "earlier timeout", "server timeout"]
+        {
+            let competing = matches!(fault, "overlap" | "abandoned" | "earlier timeout" | "server timeout");
+            let opened = Arc::new(Notify::new());
+            let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+            let closes = Arc::new(AtomicUsize::new(0));
+            let mock = spawn_mock_revision(
+                "creation-events",
+                Some(26),
+                Arc::new({
+                    let (opened, sent, closes) = (opened.clone(), sent.clone(), closes.clone());
+                    move |_, method, payload| {
+                        let result = match method {
+                            "session.attach" => Ok(json!({ "client_id": if fault == "other attachment" { "client:other" } else { "client:service" } })),
+                            "session.new_window" => {
+                                let mut requests = sent.lock().unwrap();
+                                if requests.iter().all(|old| old["idempotency_key"] != payload["idempotency_key"]) {
+                                    opened.notify_one();
+                                }
+                                requests.push(payload.clone());
+                                if fault == "server timeout" && requests.len() == 1 { Err(("timeout", "the first tab is still opening".into())) } else { Err((DROP_REPLY, String::new())) }
+                            }
+                            "session.close_window" => {
+                                closes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                Ok(json!({}))
+                            }
+                            "session.view" => {
+                                let mut view = json!({"session_id":"sess-1","revision":7,"windows":[
+                                    {"window_id":"win-lead","layers":[{"blocks":[{"block_id":"block:lead"}]}]},
+                                    {"window_id":"unrelated","label":"worker","layers":[{"blocks":[{"block_id":"block:other"}]}]}
+                                ]});
+                                let requests = sent.lock().unwrap();
+                                if requests.first().is_some_and(|first| !competing || requests.iter().any(|r| r["idempotency_key"] != first["idempotency_key"])) {
+                                    view["revision"] = json!(if fault == "moved" { 9 } else { 8 });
+                                    let owner = if fault == "new owner" { "client:other" } else { "client:service" };
+                                    view["windows"].as_array_mut().unwrap().push(json!({
+                                        "window_id":"win-new","label":"worker","layers":[{"blocks":[
+                                            {"block_id":"block:new","flavor":"com.superlogical.terminal.shell","owner":owner}
+                                        ]}]
+                                    }));
+                                }
+                                Ok(view)
+                            }
+                            _ => Ok(json!({})),
+                        };
+                        Box::pin(async move { result })
+                    }
+                }),
+            )
+            .await;
+            let service = &mock.service;
+            let lead = crate::agentd::ops::Caller { session: Some("sess-1".into()), window: Some("win-lead".into()), window_from_block: true, block: Some("block:lead".into()), child: None };
+            let start = |name: &str| Request { op: "start".into(), args: ["--command", "--name", name, "--title", "worker", "--", "private-worker"].map(str::to_owned).to_vec(), ..Default::default() };
+            let events = async {
+                opened.notified().await;
+                let event = |kind: &str, payload| Event::Session { session: "sess-1".into(), kind: kind.into(), payload };
+                let owner = if fault == "another creator" { "client:other" } else { "client:service" };
+                if fault != "no event" {
+                    service.on_event(event("block_owner_changed", json!({"reason":"create","block_id":"block:new","owner":owner}))).await;
+                }
+                service.on_event(event("window_created", json!({"window_id":"win-new","label":"worker"}))).await;
+                if fault != "lost revision" {
+                    service.on_event(event("session_view_changed", json!({"revision":8}))).await;
+                }
+                if fault == "disconnect" {
+                    service.on_event(event("client_disconnected", json!({"client_id":"client:service"}))).await;
+                }
+            };
+            let (reply, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+                // The first task's creation can arrive while the second task
+                // waits. They use the same command, title, owner and session.
+                let first = start("first");
+                let earlier = if fault == "unsent" {
+                    // The command fits a service request but exceeds Rex's 1 MiB limit.
+                    // It cannot account for the next window on this connection.
+                    let mut large = start("large");
+                    large.args.extend(std::iter::repeat_n("x".repeat(64 * 1024), 16));
+                    let refused = service.agent_op(&large, &lead).await;
+                    assert!(!refused.ok && refused.code != 75 && sent.lock().unwrap().is_empty(), "{refused:?}");
+                    None
+                } else if fault == "server timeout" {
+                    let reply = service.agent_op(&first, &lead).await;
+                    assert!(!reply.ok && reply.code != 75, "{reply:?}");
+                    opened.notified().await;
+                    None
+                } else if competing {
+                    let mut task = Box::pin(service.agent_op(&first, &lead));
+                    tokio::select! {
+                        _ = opened.notified() => {}
+                        response = &mut task => panic!("the first launch never reached Rex: {response:?}"),
+                    }
+                    match fault {
+                        "overlap" => Some(task),
+                        "earlier timeout" => {
+                            assert!(!task.await.ok);
+                            None
+                        }
+                        _ => None, // Drop the pending call after Rex received it.
+                    }
+                } else {
+                    None
+                };
+                let next = start("worker");
+                let requests = async {
+                    let pending = service.agent_op(&next, &lead);
+                    if let Some(first) = earlier {
+                        let (a, b) = tokio::join!(first, pending);
+                        assert!(!a.ok && a.code != 75, "{a:?}");
+                        b
+                    } else {
+                        pending.await
+                    }
+                };
+                tokio::join!(requests, events)
+            })
+            .await
+            .expect("bounded tab recovery");
+            let requests = sent.lock().unwrap();
+            let mut batches = HashMap::<&str, Vec<&Value>>::new();
+            for request in requests.iter() {
+                batches.entry(request["idempotency_key"].as_str().unwrap()).or_default().push(request);
+            }
+            assert_eq!(batches.len(), if competing { 2 } else { 1 });
+            for batch in batches.values() {
+                if matches!(fault, "abandoned" | "server timeout") && batch[0] == &requests[0] && batch.len() == 1 {
+                    continue;
+                }
+                assert_eq!(batch.len(), 2, "{fault}: recovery may only read the inventory");
+                assert_eq!(batch[0], batch[1]);
+            }
+            assert_eq!(closes.load(std::sync::atomic::Ordering::SeqCst), 0);
+            if matches!(fault, "none" | "unsent") {
+                assert!(reply.ok && reply.data["window_id"] == "win-new" && reply.data["block_id"] == "block:new", "{reply:?}");
+                let saved = SubagentRegistry::read_from(&service.paths.registry).unwrap();
+                assert_eq!(saved.entries.len(), 1);
+                assert_eq!(saved.entries[0].id, reply.data["id"]);
+                assert_eq!(saved.entries[0].created_rev, 8);
+            } else {
+                assert!(!reply.ok && reply.code != 75 && service.lock().reg.entries.is_empty(), "{fault}: {reply:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn a_start_open_at_shutdown_survives_the_last_registry_save() {
         for (gate, registered) in [("session.attach", false), ("session.disown_block", false), ("com.superlogical.terminal.size", false), ("session.attach", true)] {
             let reached = Arc::new(Notify::new());
@@ -13274,10 +14550,80 @@ mod box_tests {
     }
 
     #[tokio::test]
+    async fn a_bare_reference_requires_one_live_pane_in_one_window() {
+        use crate::agentd::ops::Caller;
+        use std::sync::atomic::Ordering::SeqCst;
+        let mut wrong = Vec::new();
+        for (case, registered, expected) in [
+            ("unique", false, 2),
+            ("two sessions", false, 0),
+            ("two sessions", true, 0),
+            ("two spellings", false, 0),
+            ("incomplete", false, 0),
+            ("new window", true, 0),
+            ("moved after paste", false, 1),
+            ("feedback redraw", false, 0),
+        ] {
+            let formats = AtomicUsize::new(0);
+            let writes = Arc::new(AtomicUsize::new(0));
+            let seen = writes.clone();
+            let mock = spawn_mock_service(
+                "tell-local",
+                Arc::new(move |_, method, payload| {
+                    let typed = seen.load(SeqCst);
+                    let sid = payload["session_id"].as_str().unwrap_or_default();
+                    let answer = match method {
+                        "session.list" => json!({"sessions":[{"session_id":"sess-1"},{"session_id":"sess-2"}]}),
+                        "session.view" if sid == "sess-2" && case == "incomplete" => json!({"session_id":sid}),
+                        "session.view" => {
+                            let block = match (sid, case) {
+                                ("sess-2", "two spellings") => "block:blk-sa-w",
+                                ("sess-2", other) if other != "two sessions" => "unused",
+                                _ => "blk-sa-w",
+                            };
+                            let moved = case == "new window" || (case == "moved after paste" && typed > 0);
+                            let window = if moved { "new" } else { "win-sa-w" };
+                            json!({"session_id":sid,"windows":[{"window_id":window,"layers":[{"blocks":[{"block_id":block}]}]}]})
+                        }
+                        "com.superlogical.terminal.process" => json!({"foreground":{"pid":300,"name":"claude"}}),
+                        "com.superlogical.terminal.modes" => json!({"modes":[{"name":"bracketed_paste","set":true}]}),
+                        "com.superlogical.terminal.format" if case == "feedback redraw" => {
+                            // A shell-launched agent has no child record. The
+                            // first read by tell is what identifies the offer.
+                            let first = formats.fetch_add(1, SeqCst) == 0;
+                            json!({"content": if first || typed > 0 { DRAFT } else { "● Done.\n  1 to review · 2 to send · 0 to dismiss\n" }})
+                        }
+                        "com.superlogical.terminal.format" => json!({"content":"● Done.\n────────────────────────\n❯ \n────────────────────────\n"}),
+                        "com.superlogical.terminal.write" => {
+                            seen.fetch_add(1, SeqCst);
+                            json!({})
+                        }
+                        _ => json!({}),
+                    };
+                    Box::pin(async move { Ok(answer) })
+                }),
+            )
+            .await;
+            if registered {
+                mock.service.lock().reg.register(test_entry("sa-w", "worker"));
+            }
+            let from = Caller { session: Some("sess-1".into()), window: Some("parent".into()), window_from_block: true, block: Some("block:other".into()), child: None };
+            let wait = if case == "feedback redraw" { "1" } else { "0" };
+            let req = Request { op: "tell".into(), args: vec!["block:blk-sa-w".into(), "Review the note.".into(), "--wait".into(), wait.into()], ..Default::default() };
+            let result = mock.service.agent_op(&req, &from).await;
+            if writes.load(SeqCst) != expected || result.ok != (expected == 2) {
+                wrong.push((case, registered, writes.load(SeqCst), result.code));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    #[tokio::test]
     async fn a_routed_message_stays_in_its_window_and_never_replays_an_uncertain_write() {
         use crate::agentd::ops::Caller;
         let mut wrong = Vec::new();
         for (case, code, count) in [
+            ("same pid, different program", 69, 0),
             ("move during wait", 69, 0),
             ("move before Return", 1, 1),
             ("move before retry", 1, 2),
@@ -13335,7 +14681,7 @@ mod box_tests {
             )
             .await;
             let helper = Caller { session: None, window: None, window_from_block: false, block: None, child: None };
-            let req = Request {
+            let mut req = Request {
                 op: "tell-routed".into(),
                 obj: Some(json!({
                     "message":{"target":"rex-agent://dev-box/block:target","text":"Check this change","wait":2,"json":true},
@@ -13343,6 +14689,9 @@ mod box_tests {
                 })),
                 ..Default::default()
             };
+            if case == "same pid, different program" {
+                req.obj.as_mut().unwrap()["program"] = json!("codex");
+            }
             if case == "sender gone" {
                 let (mut sender, receiver) = UnixStream::pair().unwrap();
                 let serving = tokio::spawn(mock.service.clone().serve_one(receiver));
@@ -15183,10 +16532,10 @@ mod box_tests {
 
         // 7. Service::exit prunes watcher_seen for both exited child and exited child watcher (Neon #7):
         assert!(mock.service.lock().watcher_seen.keys().any(|(_, a)| a == "sa-a"));
-        mock.service.exit("sa-a", Some(0));
+        mock.service.exit(&child_a, Some(0));
         assert!(!mock.service.lock().watcher_seen.keys().any(|(_, a)| a == "sa-a"));
         assert!(mock.service.lock().watcher_seen.keys().any(|(w, _)| w == "child:sa-tm"));
-        mock.service.exit("sa-tm", Some(0));
+        mock.service.exit(&minder, Some(0));
         assert!(!mock.service.lock().watcher_seen.keys().any(|(w, _)| w == "child:sa-tm"));
     }
 
@@ -15808,7 +17157,7 @@ mod box_tests {
             let detached = st.watcher_seen.keys().filter(|(w, _)| !w.starts_with("child:")).count();
             assert!(detached <= MAX_DETACHED_WATCHER_SEEN, "detached watcher_seen must stay bounded at {MAX_DETACHED_WATCHER_SEEN}, got {detached}");
         }
-        mock.service.exit("sa-tm", Some(0));
+        mock.service.exit(&tm, Some(0));
         assert!(!mock.service.lock().watcher_seen.keys().any(|(w, _)| watcher_owner_child(w) == Some("sa-tm")), "exiting child must prune child:ID:label entries");
 
         // 11. Astra #21: persistent RPC error backs off exponentially instead of spinning 4x/sec!

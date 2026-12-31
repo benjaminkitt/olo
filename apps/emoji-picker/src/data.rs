@@ -38,9 +38,20 @@ pub struct Emoji {
     common: i32,
 }
 
+// The picker uses American spelling. Keep the CLDR names searchable
+// and the shortcodes exactly as supplied.
+fn american_name(name: &str) -> Option<&'static str> {
+    match name {
+        "chequered flag" => Some("checkered flag"),
+        "grey heart" => Some("gray heart"),
+        _ => None,
+    }
+}
+
 impl Emoji {
     pub fn name(&self) -> &'static str {
-        self.e.name()
+        let name = self.e.name();
+        american_name(name).unwrap_or(name)
     }
 
     /// As shown, in `tone` if it comes in tones.
@@ -107,11 +118,22 @@ fn group_of(g: emojis::Group) -> usize {
     }
 }
 
+fn candidates() -> impl Iterator<Item = &'static emojis::Emoji> {
+    emojis::iter().filter(|e| e.skin_tone().is_none_or(|t| t == emojis::SkinTone::Default))
+}
+
+/// The single characters fallback_check will shape. Search the system
+/// fonts for them together before checking each finished glyph.
+pub fn preload_fallbacks() {
+    let chars: Vec<_> = candidates().map(|e| e.as_str()).filter(|s| visible_codepoints(s) == 1).filter_map(|s| s.chars().next()).collect();
+    let font = olo_kit::style::ui_font(olo_kit::FontWeight::NORMAL);
+    olo_kit::text_system().preload_fallbacks(&font, &chars);
+}
+
 /// Every emoji `draws` says the font draws whole (off the UI thread:
 /// ~1,900 shaped).
 pub fn load(draws: impl Fn(&str) -> bool) -> Vec<Emoji> {
-    emojis::iter()
-        .filter(|e| e.skin_tone().is_none_or(|t| t == emojis::SkinTone::Default))
+    candidates()
         .filter_map(|e| {
             let group = group_of(e.group());
             if !draws(e.as_str()) {
@@ -127,6 +149,11 @@ pub fn load(draws: impl Fn(&str) -> bool) -> Vec<Emoji> {
             }
             for w in name.split([' ', ':', ',', '-']) {
                 add(&mut words, w);
+            }
+            if let Some(label) = american_name(e.name()) {
+                for w in label.split_whitespace() {
+                    add(&mut words, w);
+                }
             }
             let own = words.len();
             let cldr = emoji::lookup_by_glyph::lookup(e.as_str()).or_else(|| emoji::lookup_by_glyph::lookup(e.as_str().trim_end_matches('\u{fe0f}')));
@@ -242,27 +269,33 @@ impl Drawn {
         Drawn { known: true, colour: true, tones: true, icons: GROUPS.iter().map(|(_, icon)| Some((*icon).to_owned())).collect(), recent: "🕘".into() }
     }
 
-    /// As soon as the fonts are looked at, before the emoji are read: the
-    /// tabs whose icons can be drawn (`new` gives the rest theirs).
+    /// Show the available tab symbols while the emoji list loads.
     pub fn early(colour: bool, draws: impl Fn(&str) -> bool) -> Drawn {
-        Drawn::new(&[], colour, draws)
-    }
-
-    /// For `all` (those that can be drawn), by what `draws` says can be:
-    /// a tab's icon its group's own with the colour font, else a plain
-    /// one (`PLAIN_ICONS`), else the group's first that can be drawn.
-    pub fn new(all: &[Emoji], colour: bool, draws: impl Fn(&str) -> bool) -> Drawn {
         let icons = GROUPS
             .iter()
             .enumerate()
             .map(|(g, (_, icon))| {
                 let own = (colour && draws(icon)).then(|| (*icon).to_owned());
-                own.or_else(|| PLAIN_ICONS[g].iter().find(|i| draws(i)).map(|i| (*i).to_owned())).or_else(|| all.iter().find(|e| e.group == g).map(|e| e.e.as_str().to_owned()))
+                own.or_else(|| PLAIN_ICONS[g].iter().find(|i| draws(i)).map(|i| (*i).to_owned()))
             })
             .collect();
         let tones = emojis::get("✋").and_then(|h| h.with_skin_tone(emojis::SkinTone::Medium)).is_some_and(|h| draws(h.as_str()));
         let recent = ["🕘", "⏲", "★"].into_iter().find(|i| draws(i)).unwrap_or("★").to_owned();
         Drawn { known: true, colour, tones, icons, recent }
+    }
+
+    /// A plain flag can stand for Flags even when the font draws no
+    /// flag emoji. Offer a tab only if there is something to pick.
+    pub fn new(all: &[Emoji], colour: bool, draws: impl Fn(&str) -> bool) -> Drawn {
+        let mut drawn = Self::early(colour, draws);
+        for (g, icon) in drawn.icons.iter_mut().enumerate() {
+            if let Some(first) = all.iter().find(|e| e.group == g) {
+                icon.get_or_insert_with(|| first.e.as_str().to_owned());
+            } else {
+                *icon = None;
+            }
+        }
+        drawn
     }
 }
 
@@ -410,6 +443,14 @@ mod tests {
         let r = Recents::default();
         let first = |q: &str| search(&all, q, &r).first().map(|&i| all[i].e.as_str());
         assert_eq!(first("thumbs up"), Some("👍"));
+        for (shown, original, glyph, code) in [("checkered flag", "chequered flag", "🏁", "checkered_flag"), ("gray heart", "grey heart", "🩶", "grey_heart")] {
+            let shortcode = format!(":{code}:");
+            for query in [shown, original, shortcode.as_str()] {
+                let i = *search(&all, query, &r).first().unwrap_or_else(|| panic!("no match for {query}"));
+                let result = &all[i];
+                assert_eq!((result.name(), result.glyph(Tone::default()), result.shortcode()), (shown, glyph, Some(code)), "{query}");
+            }
+        }
         assert_eq!(first("tada"), Some("🎉"));
         assert_eq!(first(":joy:"), Some("😂"));
         assert_eq!(first("thmbs up"), Some("👍"));

@@ -412,6 +412,12 @@ impl Held {
         &self.path
     }
 
+    /// A saved relative folder's ancestors end at the daemon's folder.
+    /// Continue a project search above the same folder the start held.
+    pub(crate) fn above_daemon(&self) -> Option<&Path> {
+        self.turns.first().filter(|_| self.path.is_relative())?.full.parent()
+    }
+
     /// Whether `there` is what had the name `full` on the way.
     fn is(&self, full: &Path, there: &OwnedFd) -> bool {
         id_of(there).is_ok_and(|id| self.steps.get(full) == Some(&Step::There(id)))
@@ -543,6 +549,54 @@ pub struct Reading<'a> {
     /// Whether the account's connectors are given it (`account_mcp`): off, its start holds
     /// a folder's `.mcp.json` servers (Claude Code) and every plugin (Codex) off.
     pub connectors: bool,
+}
+
+/// Claude Code reads its proxy from user settings after the PTY starts.
+/// Recognize the same pair as Token Manager's client repair. Only the
+/// decision leaves this function, never the contents of the settings.
+pub(crate) fn claude_pool_proxy(cwd: &Held, home: &Path, manifest: &olo_armada_proto::AgentManifest) -> bool {
+    if manifest.cli != CliKind::Claude || manifest.policy.allow_token_pool {
+        return false;
+    }
+    let given = |name: &str| manifest.env.get(name).filter(|_| !manifest.env_strip.iter().any(|key| key == name));
+    if given("HTTPS_PROXY").is_some() || given("https_proxy").is_some() {
+        return false;
+    }
+    let sources =
+        manifest.flags.iter().enumerate().rev().find_map(|(i, flag)| if flag == "--setting-sources" { manifest.flags.get(i + 1).map(String::as_str) } else { flag.strip_prefix("--setting-sources=") });
+    if sources.is_some_and(|list| !list.split(',').any(|name| name.trim() == "user")) {
+        return false;
+    }
+    let dir = given("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map_or_else(|| home.join(".claude"), PathBuf::from);
+    let Ok(folder) = cwd.at(By::Run, &dir) else { return false };
+    let Ok(Some(bytes)) = read_at(&folder.there, "settings.json") else { return false };
+    let Ok(settings) = serde_json::from_slice::<Value>(&bytes) else { return false };
+    let env = &settings["env"];
+    env["HTTPS_PROXY"].as_str().and_then(|url| url.strip_prefix("http://127.0.0.1:")).is_some_and(|port| port.parse::<u16>().is_ok())
+        && env["NODE_EXTRA_CA_CERTS"].as_str().is_some_and(|name| name.ends_with("/olo/pool-ca.pem"))
+}
+
+/// Codex reads its own .env after Armada has prepared the PTY. Match the
+/// same unambiguous pair as Token Manager's repair for a paused Codex client.
+/// The launch record needs only the result, never values from the file.
+pub(crate) fn codex_pool_proxy(cwd: &Held, codex_home: &Path) -> bool {
+    let Ok(folder) = cwd.at(By::Run, codex_home) else { return false };
+    let Ok(Some(bytes)) = read_at(&folder.there, ".env") else { return false };
+    let Ok(text) = std::str::from_utf8(&bytes) else { return false };
+    let single = |name: &str| {
+        let mut entries = text.lines().filter_map(|line| {
+            let line = line.trim();
+            let (key, value) = line.strip_prefix("export ").unwrap_or(line).split_once('=')?;
+            (key.trim() == name).then(|| value.trim())
+        });
+        let value = entries.next()?;
+        if entries.next().is_some() {
+            return None;
+        }
+        Some(value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\''))).unwrap_or(value))
+    };
+    single("HTTPS_PROXY").and_then(|url| url.strip_prefix("http://127.0.0.1:")).is_some_and(|port| port.parse::<u16>().is_ok_and(|n| n != 0))
+        && single("SSL_CERT_FILE").is_some_and(|path| path.ends_with("/olo/pool-ca-bundle.pem"))
 }
 
 /// What `r`'s folder's settings (and Codex's, the account's) bring.

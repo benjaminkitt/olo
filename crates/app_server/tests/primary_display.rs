@@ -47,7 +47,7 @@ use fitted::olo_image_capture_source_manager_v1::OloImageCaptureSourceManagerV1 
 
 impl Server {
     fn configure(&self, name: &str, config: OutputConfig) {
-        self.ask(Request::ConfigureOutput { name: name.into(), config });
+        self.ask(Request::ConfigureOutput { mode_preview: None, name: name.into(), config });
     }
 
     fn screenshot(&self, name: &str, pointer: bool) -> Vec<u8> {
@@ -176,6 +176,7 @@ enum Share<'a> {
     CompareFitted,
     Cursor,
     CursorUntilRemoved(&'a dyn Fn()),
+    ResumeAsMirror(&'a str),
     RetryAfterBindFailure,
 }
 
@@ -236,6 +237,12 @@ fn share(server: &Server, name: &str, what: Share<'_>) -> (image::RgbaImage, Cur
         // session's first frame is due before the next turn.
         sync(&mut client);
         sync(&mut client);
+        if let Share::ResumeAsMirror(source) = what {
+            assert_eq!((client.captured, client.stopped), (None, false), "the share should wait while {name} is off");
+            server.configure(name, OutputConfig { enabled: Some(true), mirror: Some(source.into()), ..Default::default() });
+            sync(&mut client);
+            sync(&mut client);
+        }
         frame.destroy();
         client.captured.take()
     };
@@ -425,6 +432,18 @@ fn a_mirror_screenshot_has_the_source_workspace_colour() {
     assert!(server.screenshot("HEADLESS-2", false) != source);
     server.configure("HEADLESS-2", OutputConfig { mirror: Some("HEADLESS-1".into()), ..Default::default() });
     assert!(server.screenshot("HEADLESS-2", false) == source);
+}
+
+#[test]
+#[ignore = "live: a share requested on a switched-off display"]
+fn a_share_waits_for_the_display_to_light_and_shows_its_new_source() {
+    let server = Server::with_screens("1280x800,1280x800", &[]);
+    server.ask(Request::SwitchWorkspace { index: 1, output: Some("HEADLESS-2".into()) });
+    let source = server.screenshot("HEADLESS-1", false);
+    assert!(server.screenshot("HEADLESS-2", false) != source);
+    server.configure("HEADLESS-2", OutputConfig { enabled: Some(false), ..Default::default() });
+    let first = share(&server, "HEADLESS-2", Share::ResumeAsMirror("HEADLESS-1")).0;
+    assert!(first.as_raw() == &source[8..], "the first frame must show the mirror source");
 }
 
 #[test]

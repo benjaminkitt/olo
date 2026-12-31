@@ -104,6 +104,8 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
     /// ended; its own neighbours are let go of; and another resize of it
     /// may begin.
     pub(crate) fn put_down(&mut self, window: &WindowElement) {
+        // Minimize, closing and a null buffer all end the wait for this window.
+        self.felt.parked(window.id());
         self.snap_discard(window);
         self.auto_stop_moving(window);
         if window.meta().ghost.replace(false) {
@@ -546,7 +548,9 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
             data.glide_under(&self.window, new_location.to_i32_round());
         } else {
             data.follower_moved(&self.window, new_location.to_i32_round());
-            data.space.map_element(self.window.clone(), new_location.to_i32_round(), true);
+            // The press already chose the active window. An alert over
+            // the one being moved can still have the keyboard.
+            data.space.map_element(self.window.clone(), new_location.to_i32_round(), false);
         }
         if self.bundle_tab.is_some() {
             return;
@@ -674,7 +678,7 @@ impl<BackendData: Backend> PointerGrab<AnvilState<BackendData>> for PointerMoveS
                 return;
             }
             if let Some(at) = self.back_to {
-                data.space.map_element(self.window.clone(), at, true);
+                data.space.map_element(self.window.clone(), at, false);
             }
             if self.unzoomed {
                 data.zoom_window(&self.window);
@@ -817,7 +821,7 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchMoveSurfa
             data.glide_under(&self.window, new_location.to_i32_round());
         } else {
             data.follower_moved(&self.window, new_location.to_i32_round());
-            data.space.map_element(self.window.clone(), new_location.to_i32_round(), true);
+            data.space.map_element(self.window.clone(), new_location.to_i32_round(), false);
         }
     }
 
@@ -871,7 +875,7 @@ impl<BackendData: Backend> TouchGrab<AnvilState<BackendData>> for TouchMoveSurfa
         // the pointer's move, `PointerMoveSurfaceGrab::unset`).
         if cancelled {
             if let Some(at) = self.back_to {
-                data.space.map_element(self.window.clone(), at, true);
+                data.space.map_element(self.window.clone(), at, false);
             }
             if self.unzoomed {
                 data.zoom_window(&self.window);
@@ -1041,7 +1045,7 @@ fn end_resize<BackendData: Backend>(
         if edges.intersects(ResizeEdge::TOP) {
             location.y = initial.0.y + (initial.1.h - geometry.size.h);
         }
-        data.space.map_element(window.clone(), *location, true);
+        data.space.map_element(window.clone(), *location, false);
     }
     with_states(&window.wl_surface().unwrap(), |states| {
         let mut data = states.data_map.get::<RefCell<SurfaceData>>().unwrap().borrow_mut();

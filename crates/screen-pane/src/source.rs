@@ -280,6 +280,8 @@ pub struct PaneCapabilities {
     /// (`Running on this computer` when any remote host is listed, or
     /// `Running on <host>` for remote screens). `false` for local-only mode.
     pub show_location: bool,
+    /// Show why the window server stopped even when the screen list is hidden.
+    pub show_restart_limit: bool,
     /// The host uses a local connection, even when the screen has a host ID.
     pub on_this_computer: bool,
     /// How the Passwords tab renders for this screen.
@@ -305,6 +307,7 @@ impl PaneCapabilities {
             history_purge: true,
             host_disconnected: false,
             show_location: false,
+            show_restart_limit: false,
             on_this_computer: true,
             passwords: PasswordsMode::Local(name.into()),
         }
@@ -331,6 +334,7 @@ impl PaneCapabilities {
             history_purge: false,
             host_disconnected: false,
             show_location: true,
+            show_restart_limit: false,
             on_this_computer: false,
             passwords: PasswordsMode::Unavailable("Password sharing for remote host screens isn’t available yet.".into()),
         }
@@ -429,6 +433,8 @@ pub enum LiveEvent {
     Capture { generation: CaptureGeneration, event: CaptureEvent },
     /// Decoded RGBA frame from a stream.
     Rgba(Arc<Shot>),
+    /// Pixels per point on the output being streamed.
+    Scale(f64),
     /// Connection state or host status line change.
     Status(LiveStatus),
     /// Asynchronous control state update from the host (e.g. control refused
@@ -455,6 +461,7 @@ impl CaptureGeneration {
 pub enum CaptureEvent {
     Dmabuf(ExternalBuffer),
     Rgba(Arc<Shot>),
+    Scale(f64),
     Failed(String),
 }
 

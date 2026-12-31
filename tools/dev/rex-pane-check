@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Exercise the host pages in Preferences with Olo Rex Client's demo.
 
-    tools/dev/rex-pane-check [OUT]     # default /var/tmp/olo-rex-pane-check
+    tools/dev/rex-pane-check [OUT]     # prints the output folder
 
 Run this after changing Hosts, rex_live, the manage socket or the demo
 client's replies. The fixture pages in apps/preferences test layout alone.
@@ -14,21 +14,21 @@ Use the dev builds of olo-rex, olo-preferences and app_server. See
 """
 import json
 import os
+import runpy
 import signal
 import socket
 import subprocess
 import sys
-import tempfile
+import shutil
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 TS = ["/usr/bin/python3", f"{ROOT}/tools/dev/tsession"]
-out = sys.argv[1] if len(sys.argv) > 1 else "/var/tmp/olo-rex-pane-check"
-os.makedirs(out, exist_ok=True)
-private = tempfile.TemporaryDirectory(prefix="rex-pane-", dir="/var/tmp")
-os.environ["TSESSION_DIR"] = private.name
 NAME = "pane"
-RUNTIME = os.path.join(private.name, "run")
+paths = runpy.run_path(TS[1] + "-paths")
+out = sys.argv[1] if len(sys.argv) > 1 else paths["check_root"]("pane-shots")
+os.makedirs(out, exist_ok=True)
+print(f"rex-pane-check: output in {out}", flush=True)
 
 settings = os.path.join(out, "settings.json")
 json.dump({"rex": {"hosts": [
@@ -38,6 +38,10 @@ json.dump({"rex": {"hosts": [
     {"id": "staging", "label": "staging", "endpoint": "ssh://deploy@staging.example:2222"},
 ]}}, open(settings, "w"))
 
+
+private = paths["check_root"](NAME)
+os.environ["TSESSION_DIR"] = private
+RUNTIME = os.path.join(private, "run")
 
 def ts(*a, env=None):
     e = dict(os.environ)
@@ -159,7 +163,7 @@ def invoke(pid, command):
 
 
 def start_app():
-    home = os.path.join(private.name, "desks", NAME)
+    home = os.path.join(private, "desks", NAME)
     ts("run", NAME, "OLO_REX_DEMO=1", "OLO_REX_DEMO_HOSTS=states", "OLO_REX_DEMO_REPOS=1", f"REX_SERVER_SOCKET={home}/rex-demo.sock", "olo-rex")
     return wait(lambda: win("olo.rex"), 40)
 
@@ -332,6 +336,8 @@ except Exception as error:
     ts("shot", NAME, os.path.join(out, "failure.png"))
     sys.exit(1)
 finally:
-    ts("stop", NAME)
-    private.cleanup()
+    try:
+        ts("stop", NAME)
+    finally:
+        shutil.rmtree(private)
 print("PASS", flush=True)

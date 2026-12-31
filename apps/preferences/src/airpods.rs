@@ -16,7 +16,7 @@ use std::{
 };
 
 use olo_kit::{
-    Child, Cx, ParentElement as _, SharedString, Styled as _, WindowCx, div, metrics as m, px,
+    Child, Cx, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString, Styled as _, WindowCx, div, metrics as m, px,
     widgets::{BBox, Button, CheckBox, EmptyState, MenuField, RadioButton, Slider, StatusBar, StringView, TextControl, TextField, TextFieldEvent},
 };
 use olo_protocol::airpods::{self as ap, AirPods, AirPodsSettings, AirPodsState, BudMicrophone, Change, Charge, ListeningMode, MicrophoneChoice, Request};
@@ -24,7 +24,10 @@ use olo_sync::Mutex;
 
 use crate::{Msg, PanelView, form::Ui, panel};
 
+pub type MusicReply = Arc<OnceLock<Result<(), &'static str>>>;
+
 enum Job {
+    Music(String, MusicReply, olo_kit::Messenger<crate::PanelMsg>),
     Ask(Request),
     Save(AirPodsSettings),
 }
@@ -51,7 +54,7 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
         let shared: Arc<Mutex<Shared>> = Default::default();
         // Tests (the layout lint): a pair named as long as real ones get,
         // every setting known, and no service.
-        if cfg!(test) {
+        if cfg!(test) && std::env::var_os("OLO_TEST_AIRPODS").is_none() {
             let mut s = shared.lock().unwrap();
             (s.state, s.known) = (test_state(), true);
             drop(s);
@@ -84,6 +87,16 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
             .spawn(move || {
                 while let Ok(job) = rx.recv() {
                     let error = match job {
+                        Job::Music(address, answer, panel) => {
+                            let r = Request::Quality { address: Some(address), high: true };
+                            let _ = answer.set(match ap::ask(&r, Duration::from_secs(20)) {
+                                Ok(reply) if reply.ok => Ok(()),
+                                Ok(_) => Err("Couldn’t switch to music quality."),
+                                Err(_) => Err("The AirPods service isn’t running."),
+                            });
+                            panel.send(crate::PanelMsg::Redraw);
+                            continue;
+                        }
                         Job::Ask(r) => match ap::ask(&r, Duration::from_secs(20)) {
                             Ok(reply) if reply.ok => None,
                             Ok(reply) => reply.error,
@@ -181,7 +194,7 @@ fn state_of(v: &mut PanelView) -> Option<&mut State> {
 
 /// "82%", with "charging" when it is.
 fn percent(c: &Charge) -> String {
-    if c.charging { format!("{}%, charging", c.percent) } else { format!("{}%", c.percent) }
+    if c.charging { format!("{}%, {}", c.percent, olo_kit::words::tr("charging")) } else { format!("{}%", c.percent) }
 }
 
 /// The levels: a picture of each bud and the case with its bar under it
@@ -198,10 +211,16 @@ fn levels(ui: &mut Ui, a: &AirPods) {
             })
             .w_full()
             .h(px(48.0));
-            let bar = match c {
-                Some(c) => StatusBar::new(c.percent as f32 / 100.0).label(name).trailing(percent(&c)),
-                None => StatusBar::new(0.0).label(name).trailing(if name == "Case" { "Closed" } else { "—" }),
+            let label = if name == "Case" { SharedString::new(olo_kit::words::tr_keyed("Charging case", "Case")) } else { olo_kit::words::of(name) };
+            let (fraction, text): (f32, SharedString) = match c {
+                Some(c) => (c.percent as f32 / 100.0, percent(&c).into()),
+                None if name == "Case" => (0.0, olo_kit::words::of("Closed")),
+                None => (0.0, "—".into()),
             };
+            // A closed case and an empty battery both draw an empty bar.
+            let value = if c.is_none() && name != "Case" { olo_kit::words::of("Unavailable") } else { text.clone() };
+            let bar = StatusBar::new(fraction).label(label.clone()).trailing(text);
+            let bar = div().w_full().flex().flex_col().flex_shrink_0().agent("ProgressBar", label).agent_value(value).child(bar.into_element().agent_hidden());
             div().flex_1().min_w_0().flex().flex_col().gap(px(m::SPACING)).child(picture).child(bar)
         })
         .collect();
@@ -318,9 +337,9 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     let right = ui.collect(|ui| {
         ui.enabled_if(live, |ui| {
             let items = ui.collect(|ui| {
-                let check = |ui: &mut Ui, label: &str, on: Option<bool>, make: fn(bool) -> Change| {
+                let check = |ui: &mut Ui, label: &'static str, on: Option<bool>, make: fn(bool) -> Change| {
                     let ask = ask.clone();
-                    ui.add_mark(CheckBox::new(label.to_owned(), on.unwrap_or(false)).enabled(ui.enabled() && on.is_some()).on_toggle(move |v, _| ask(make(*v))));
+                    ui.add_mark(CheckBox::new(label, on.unwrap_or(false)).wrap().enabled(ui.enabled() && on.is_some()).on_toggle(move |v, _| ask(make(*v))));
                 };
                 if a.abilities.adaptive {
                     check(ui, "Conversation Awareness: lower the sound when you speak", s.conversation_awareness, Change::ConversationAwareness);
@@ -386,9 +405,9 @@ fn header(ui: &mut Ui, st: &mut State, state: &AirPodsState, a: &AirPods) {
     let usable = a.connected && a.linked;
     field.update(ui.cx, |f, cx| f.set_enabled(usable, cx));
     let status = match (a.connected, a.linked) {
-        (true, true) => "Connected".to_owned(),
-        (true, false) => "Connecting…".to_owned(),
-        _ => olo_kit::words::tr("Not connected").to_owned(),
+        (true, true) => olo_kit::words::tr("Connected"),
+        (true, false) => olo_kit::words::tr("Connecting…"),
+        _ => olo_kit::words::tr("Not connected"),
     };
     let address = Some(a.address.clone());
     let button = if a.connected {
@@ -461,6 +480,15 @@ pub fn current(_cx: &mut WindowCx) -> (AirPodsState, AirPodsSettings) {
     (s.state.clone(), s.settings.clone())
 }
 
+/// Return this reply to the Sound window that asked for it.
+pub fn use_music(address: String, panel: olo_kit::Messenger<crate::PanelMsg>) -> MusicReply {
+    let answer = MusicReply::default();
+    if link(olo_kit::proxy()).tx.send(Job::Music(address, answer.clone(), panel)).is_err() {
+        let _ = answer.set(Err("The AirPods service isn’t running."));
+    }
+    answer
+}
+
 /// Save Olo's AirPods settings (on the worker).
 pub fn save_settings(_cx: &mut WindowCx, settings: AirPodsSettings) {
     let link = link(olo_kit::proxy());
@@ -471,4 +499,50 @@ pub fn save_settings(_cx: &mut WindowCx, settings: AirPodsSettings) {
 /// Ask the AirPods service something (on the worker).
 pub fn ask(_cx: &mut WindowCx, request: Request) {
     let _ = link(olo_kit::proxy()).tx.send(Job::Ask(request));
+}
+
+#[test]
+fn paired_airpods_show_the_status_case_and_listening_controls_in_german() {
+    use olo_kit::{WindowOptions, lint, words::tr};
+
+    fn readings(nodes: &[olo_kit::commands::UiNode]) -> Vec<(&str, &str)> {
+        nodes.iter().filter(|n| n.role == "ProgressBar").map(|n| (n.name.as_deref().unwrap(), n.value.as_deref().unwrap())).collect()
+    }
+
+    crate::test_language::in_language("de", || {
+        let _lint = lint::Lint::new();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let panel = panel::Panel::AirPods;
+        let (w, h) = PanelView::design(panel);
+        let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| PanelView::new(panel, Default::default(), cx));
+        lint::settle(&window);
+        let nodes = lint::nodes(&window);
+        let named = |role: &str, text: &str| nodes.iter().any(|n| n.role == role && n.name.as_deref() == Some(text));
+        assert!(named("Label", &format!("{} · {}", test_state().devices[0].model, tr("Connected"))));
+        for label in [
+            "Conversation Awareness: lower the sound when you speak",
+            "Personalized Volume: adjust the sound to your surroundings",
+            "Noise Cancellation with one AirPod in",
+            "Volume Swipe: slide on a stem to change the volume",
+            "Charging case sounds",
+        ] {
+            assert_ne!(tr(label), label);
+            assert!(named("CheckBox", tr(label)), "{label}");
+        }
+        let charging = format!("100%, {}", tr("charging"));
+        assert!(lint::drawn(&window, olo_kit::review::drawn_text).iter().any(|text| text.label == charging));
+        assert_eq!(readings(&nodes), [(tr("Left"), "100%"), (tr("Right"), "9%"), (tr("Charging case"), charging.as_str())]);
+        window.update(|view, cx| {
+            let mut shared = state_of(view).unwrap().link.shared.lock().unwrap();
+            let pods = &mut shared.state.devices[0];
+            pods.left = Some(Charge { percent: 0, charging: false });
+            pods.right = None;
+            pods.case = None;
+            cx.notify();
+        });
+        lint::settle(&window);
+        assert_eq!(readings(&lint::nodes(&window)), [(tr("Left"), "0%"), (tr("Right"), tr("Unavailable")), (tr("Charging case"), tr("Closed"))]);
+        assert!(lint::drawn(&window, olo_kit::review::drawn_text).iter().any(|text| text.label == tr("Closed")));
+        window.close();
+    });
 }

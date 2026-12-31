@@ -242,6 +242,8 @@ pub struct Parts {
     /// Side panes' dividers, from the pane's edge: what is across one is
     /// another column of the window (a sidebar's rows beside a page).
     pub side_dividers: Vec<Rect>,
+    /// A separator beside a label marks a section heading in a form.
+    pub separators: Vec<Rect>,
     /// The controls (`Control`), from the agent tree.
     pub controls: Vec<Control>,
     /// Text a clip cut short.
@@ -952,13 +954,16 @@ fn crowded_lines(p: &Parts, ppp: f32, out: &mut Vec<Finding>) {
         for b in &lines[i + 1..] {
             let flat = a.width() > a.height() && b.width() > b.height();
             let upright = a.height() > a.width() && b.height() > b.width();
-            let (overlap, gap) = if flat {
-                (a.max.x.min(b.max.x) - a.min.x.max(b.min.x), (b.min.y - a.max.y).max(a.min.y - b.max.y))
+            let (overlap, end, start) = if flat {
+                (a.max.x.min(b.max.x) - a.min.x.max(b.min.x), a.max.y.min(b.max.y), a.min.y.max(b.min.y))
             } else if upright {
-                (a.max.y.min(b.max.y) - a.min.y.max(b.min.y), (b.min.x - a.max.x).max(a.min.x - b.max.x))
+                (a.max.y.min(b.max.y) - a.min.y.max(b.min.y), a.max.x.min(b.max.x), a.min.x.max(b.min.x))
             } else {
                 continue;
             };
+            // Count the pixels between snapped edges. At 1.25× a five-pixel
+            // gap can subtract to slightly less than four points.
+            let gap = if whole(end * ppp) && whole(start * ppp) { device_span(end, start, ppp) as f32 / ppp } else { start - end };
             let shorter = if flat { a.width().min(b.width()) } else { a.height().min(b.height()) };
             // (A scroll view's frame and its bars and rows inside it are
             // the kit's, drawn so.)
@@ -1653,8 +1658,19 @@ fn uneven_rows(p: &Parts, ppp: f32, out: &mut Vec<Finding>) {
         }
     }
     let rounding = 1.0 / ppp + 0.01;
-    for mut c in columns {
+    // A ruled heading starts a new section. Its height and the space
+    // above it can both differ from the rows in the form. Allow for
+    // StringView rounding its width up and snapping its text to pixels.
+    let heading = |t: &Text| {
+        p.separators.iter().any(|rule| {
+            let gap = rule.left() - t.rect.right();
+            (0.0..=crate::metrics::SPACING + 1.0 + rounding).contains(&gap) && rule.top() <= t.middle && t.middle <= rule.bottom()
+        })
+    };
+    for c in &mut columns {
         c.sort_by(|a, b| a.baseline.total_cmp(&b.baseline));
+    }
+    for c in columns.iter().flat_map(|c| c.split(|t| heading(t))) {
         let gaps: Vec<f32> = c.windows(2).map(|w| w[1].baseline - w[0].baseline).collect();
         if gaps.len() < 3 {
             continue;

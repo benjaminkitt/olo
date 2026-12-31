@@ -403,16 +403,16 @@ impl PqcWizard {
             let mut items = Vec::new();
             items.extend(audit.ssh_manual.iter().map(|item| of_said(&item.name)));
             if !audit.weak_ssh_keys.is_empty() {
-                items.push(format!("{} weak local SSH key(s)", audit.weak_ssh_keys.len()));
+                items.push(olo_kit::words::grouped_count(audit.weak_ssh_keys.len() as u64, "1 weak local SSH key", "{n} weak local SSH keys"));
             }
             if audit.user_ssh_kex_override.is_some() {
-                items.push("~/.ssh/config classical-only KexAlgorithms override".into());
+                items.push(olo_kit::words::tr("~/.ssh/config classical-only KexAlgorithms override").into());
             }
             if !audit.weak_wireguard.is_empty() {
-                items.push(format!("{} WireGuard tunnel(s) without a pre-shared key", audit.weak_wireguard.len()));
+                items.push(olo_kit::words::grouped_count(audit.weak_wireguard.len() as u64, "1 WireGuard tunnel without a pre-shared key", "{n} WireGuard tunnels without a pre-shared key"));
             }
             if !audit.weak_luks.is_empty() {
-                items.push(format!("{} 128-bit LUKS disk volume(s)", audit.weak_luks.len()));
+                items.push(olo_kit::words::grouped_count(audit.weak_luks.len() as u64, "1 128-bit LUKS volume", "{n} 128-bit LUKS volumes"));
             }
             col = col.child(panel().gap(px(m::TIGHT)).child(StringView::new("Check in step 2").bold(true).color(ink.text)).child(StringView::new(items.join(", ")).wrap(true).color(ink.dim)));
         }
@@ -475,12 +475,14 @@ impl PqcWizard {
             }
         }
         if let Some(line) = &audit.user_ssh_kex_override {
-            ssh_card = ssh_card.child(StringView::new(format!("• ~/.ssh/config sets `{line}` — remove this line or prepend `mlkem768x25519-sha256`.")).wrap(true).color(style::c(p.failure)));
+            ssh_card =
+                ssh_card.child(StringView::new(olo_kit::tr!("• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.", line, "mlkem768x25519-sha256")).wrap(true).color(style::c(p.failure)));
         }
+        let divider = olo_kit::widgets::divider_for(&["Filename", "Comment", "Passphrase"]).max(96.0);
         ssh_card = ssh_card
-            .child(div().pt(px(m::TIGHT)).child(TextControl::new(cx, &self.ssh_name).label("Filename").divider(96.0)))
-            .child(TextControl::new(cx, &self.ssh_comment).label("Comment").divider(96.0))
-            .child(TextControl::new(cx, &self.ssh_pass).label("Passphrase").divider(96.0));
+            .child(div().pt(px(m::TIGHT)).child(TextControl::new(cx, &self.ssh_name).label("Filename").divider(divider)))
+            .child(TextControl::new(cx, &self.ssh_comment).label("Comment").divider(divider))
+            .child(TextControl::new(cx, &self.ssh_pass).label("Passphrase").divider(divider));
         if let Some(err) = &self.ssh_error {
             ssh_card = ssh_card.child(StringView::new(err).wrap(true).color(style::c(p.failure)));
         }
@@ -505,7 +507,7 @@ impl PqcWizard {
                         .gap(px(m::MARK_GAP))
                         .pt(px(2.0))
                         .child(check_mark_box(green))
-                        .child(div().flex_1().min_w_0().child(StringView::new(format!("Saved to {} ({})", key.private_path.display(), key.fingerprint)).wrap(true).color(ink.text))),
+                        .child(div().flex_1().min_w_0().child(StringView::new(olo_kit::tr!("Saved to {} ({})", key.private_path.display(), key.fingerprint)).wrap(true).color(ink.text))),
                 )
                 .child(code_box(&key.public_openssh))
                 .child(StringView::new("Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.").wrap(true).color(ink.dim));
@@ -518,11 +520,12 @@ impl PqcWizard {
             wg_card = wg_card.child(StringView::new("No WireGuard tunnels missing PresharedKey were detected.").wrap(true).color(ink.dim));
         } else {
             for w in &audit.weak_wireguard {
-                wg_card = wg_card.child(
-                    StringView::new(format!("• {} ({}) — {} peer(s) without a 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.", w.name, w.path, w.peers_missing_psk))
-                        .wrap(true)
-                        .color(ink.text),
+                let peers = olo_kit::words::grouped_count(
+                    w.peers_missing_psk as u64,
+                    "1 peer has no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.",
+                    "{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.",
                 );
+                wg_card = wg_card.child(StringView::new(olo_kit::tr!("• {} ({}). {}", w.name, w.path, peers)).wrap(true).color(ink.text));
             }
         }
         if let Some(err) = &self.wg_error {
@@ -552,21 +555,20 @@ impl PqcWizard {
         if !audit.weak_luks.is_empty() {
             let mut luks_card = panel().gap(px(m::TIGHT)).child(StringView::new("Disk Encryption (LUKS → AES-256-XTS)").bold(true).color(ink.text));
             for l in &audit.weak_luks {
-                luks_card = luks_card.child(StringView::new(format!("• {} — {}", l.name, l.detail)).wrap(true).color(ink.text));
+                luks_card = luks_card.child(StringView::new(format!("• {} · {}", l.name, of_said(&l.detail))).wrap(true).color(ink.text));
             }
             luks_card = luks_card
                 .child(
-                    StringView::new("Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:\n1. Back up with Olo DiskBackup first.\n2. Boot from a Fedora live USB and run:\n   sudo cryptsetup reencrypt --cipher aes-xts-plain64 --key-size 512 --pbkdf argon2id /dev/<partition>")
-                        .wrap(true)
-                        .color(ink.dim),
+                    StringView::new(format!(
+                        "{}\n1. {}\n2. {}\n   sudo cryptsetup reencrypt --cipher aes-xts-plain64 --key-size 512 --pbkdf argon2id /dev/<partition>",
+                        olo_kit::words::tr("Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:"),
+                        olo_kit::words::tr("Back up with Olo DiskBackup first."),
+                        olo_kit::words::tr("Boot from a Fedora live USB and run:"),
+                    ))
+                    .wrap(true)
+                    .color(ink.dim),
                 )
-                .child(
-                    div().pt(px(m::TIGHT)).child(
-                        Button::new("Open DiskBackup")
-                            .id("pqc-open-backup")
-                            .on_click(cx.listener(|_, _: &ClickEvent, cx| cx.send(Msg::OpenDiskBackup))),
-                    ),
-                );
+                .child(div().pt(px(m::TIGHT)).child(Button::new("Open DiskBackup").id("pqc-open-backup").on_click(cx.listener(|_, _: &ClickEvent, cx| cx.send(Msg::OpenDiskBackup)))));
             col = col.child(luks_card);
         }
         col
@@ -931,14 +933,30 @@ mod tests {
     #[test]
     fn the_wizard_review_shows_the_key_and_protocol_in_the_windows_language() {
         demo_window(|window| {
+            let preview = labels(window);
+            assert!(preview.contains("1 schwacher lokaler SSH-Schlüssel"), "{preview}");
             window.messenger().send(Msg::GoTo(WizardStep::ManualItems));
             let keys = labels(window);
             assert!(keys.contains("Zusammenfassung ansehen") && keys.contains("RSA 2048 Bit"), "{keys}");
+            for label in ["Ed25519-Schlüssel erzeugen", "256-Bit-Schlüssel erzeugen", "Keine WireGuard-Tunnel ohne PresharedKey gefunden."] {
+                assert!(keys.contains(label), "{label} missing from {keys}");
+            }
             window.messenger().send(Msg::GoTo(WizardStep::Summary));
             let summary = labels(window);
             for text in ["Geschützte Bereiche", "Protokolle anderer Anbieter", "FIDO2-/WebAuthn-Passkeys", "RSA 2048 Bit"] {
                 assert!(summary.contains(text), "{text} missing from {summary}");
             }
+        });
+    }
+
+    #[test]
+    fn the_ssh_fields_line_up_with_a_longer_passphrase_label() {
+        demo_window(|window| {
+            olo_kit::words::set("ru");
+            window.messenger().send(Msg::GoTo(WizardStep::ManualItems));
+            let fields = lint::drawn(window, |cx| cx.agent_nodes().into_iter().filter(|n| matches!(n.role, "TextInput" | "PasswordInput")).map(|n| f32::from(n.bounds.origin.x)).collect::<Vec<_>>());
+            assert_eq!(fields.len(), 3);
+            assert!(fields.iter().all(|x| (x - fields[0]).abs() <= 0.5), "SSH field positions {fields:?}");
         });
     }
 

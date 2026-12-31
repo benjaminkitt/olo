@@ -561,6 +561,20 @@ pub enum FileDropEvent {
         /// Its bytes.
         data: Vec<u8>,
     },
+    /// The pointer was released. The bytes can arrive during a later drag.
+    #[doc(hidden)]
+    Receiving { position: Point<Pixels>, name: String, data: futures::future::Shared<futures::channel::oneshot::Receiver<std::sync::Arc<Vec<u8>>>> },
+}
+
+impl FileDropEvent {
+    /// Start a file transfer at the drop position. Dropping the sender
+    /// cancels this transfer without disturbing the next drag.
+    #[doc(hidden)]
+    pub fn receiving(position: Point<Pixels>, name: String) -> (Self, futures::channel::oneshot::Sender<std::sync::Arc<Vec<u8>>>) {
+        use futures::FutureExt as _;
+        let (send, data) = futures::channel::oneshot::channel();
+        (Self::Receiving { position, name, data: data.shared() }, send)
+    }
 }
 
 impl InputEvent for FileDropEvent {

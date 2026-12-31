@@ -304,8 +304,8 @@ mod tests {
 
     #[test]
     fn installs_for_the_agents_there_are() {
-        let home = std::env::temp_dir().join(format!("olo-skills-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
+        let scratch = crate::test_dir::new("olo-skills-");
+        let home = scratch.path().join("files");
         std::fs::create_dir_all(home.join(".claude")).unwrap();
         assert_eq!(skill_dirs(&home, None), [home.join(".claude/skills")]);
         // Antigravity alone reads `~/.agents/skills` too.
@@ -328,13 +328,12 @@ mod tests {
         std::fs::write(dir.join("SKILL.md"), "---\nname: mine\n---\n").unwrap();
         assert!(!install(&dir, text).unwrap());
         assert_eq!(std::fs::read_to_string(dir.join("SKILL.md")).unwrap(), "---\nname: mine\n---\n");
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
     fn old_skills_go_only_if_ours() {
-        let home = std::env::temp_dir().join(format!("olo-old-skills-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
+        let scratch = crate::test_dir::new("olo-old-skills-");
+        let home = scratch.path().join("files");
         let (ours, theirs) = (home.join("ours"), home.join("theirs"));
         std::fs::create_dir_all(&ours).unwrap();
         std::fs::create_dir_all(&theirs).unwrap();
@@ -345,6 +344,5 @@ mod tests {
         assert!(!retire(&theirs).unwrap());
         assert!(theirs.join("SKILL.md").is_file());
         assert!(!retire(&home.join("none")).unwrap());
-        let _ = std::fs::remove_dir_all(&home);
     }
 }

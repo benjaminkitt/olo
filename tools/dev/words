@@ -74,7 +74,9 @@ lints in the language (`OLO_LANGUAGE=fr tools/dev/panel-lint --no-fail-fast`;
 what runs past its room. See "Words in the person's language" in
 docs/HACKING.md.
 """
-import glob, os, re, subprocess, sys
+import glob, os, re, subprocess, sys, tempfile
+from contextlib import contextmanager
+from pathlib import Path
 from functools import cache
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -146,7 +148,9 @@ def missing(lang):
 
 # Literals handed to the kit's widgets (and `tr!`), the first string
 # argument after at most one plain one (`ui.check(id, "…")`).
-CALLS = (r"(?:Button::new|\.label|\.title|\.item|\.check|\.note|StringView::new|\.hint|\.tip|tr!|words::tr|words::of_text|words::of|en!|words::en|\.bbox|Track::\w+|Panel::plot|\.guide|\.caption|"
+# EmptyState actions show a button. Other .action calls can carry an internal ID.
+CALLS = (r'(?:EmptyState::new|\.(?:detail|action)(?=\(\s*"[A-Z])|'
+         r"Button::new|\.label|\.title|\.item|\.check|\.(?:problem_)?note|StringView::new|\.hint|\.tip|tr!|words::tr|words::of_text|words::of|en!|words::en|\.bbox|Track::\w+|Panel::plot|\.guide|\.caption|"
          r"Column::new|\.submenu|RadioButton::new|CheckBox::new|BBox::new|\.placeholder|\.heading|\.empty_text|\.empty|alert|alert_title|"
          r"\.choose|LinkButton::new|Menu::new|\.button|\.default_button|\.cancel_button|\.message|\.explain|\.radio|"
          r"\.group|\.section|ArrowButton::back|ArrowButton::on|\boff)")
@@ -291,7 +295,6 @@ def installer_keys():
 def self_test():
     """The gatherer on a tree of its own: a word handed to a widget through a helper (a
     closure's, a function's) is gathered; one a helper hands to no widget (an id) isn't."""
-    import tempfile
     global ROOT, WORDS
     producer_keys()  # Check the markers in the checkout too.
     kept = ROOT
@@ -300,6 +303,10 @@ def self_test():
         open(os.path.join(d, "apps/x/src/main.rs"), "w").write(
             "fn panel() {\n"
             '    words::tr_keyed("Mail Archive", "Archive");\n'
+            '    let empty = EmptyState::new("No chats").icon("phone").detail("Start a conversation.");\n'
+            '    empty.action("Connect a Phone…", connect);\n'
+            '    report.action("internal-id");\n'
+            '    ui.problem_note("Couldn’t refresh the list of Wi-Fi networks.");\n'
             "    let button = |label: &'static str, what: Do| {\n"
             "        let on = on.clone();\n"
             "        Button::new(label).on_click(move |_, cx| on(&what, cx))\n"
@@ -394,7 +401,8 @@ def self_test():
         finally:
             WORDS = words
     want = {"Undo Move", "Try Again", "Disk space", "Mail Archive", "Start…", "Olo Passwords has no SSH keys to offer", "Backup Service", "Start Service", "This file is no longer there."} | marked
-    never = {"not shown", "Archive", "internal", "not a producer", "example", "quoted", "fixture", "Lint Fixture"}
+    want.update({"No chats", "Start a conversation.", "Connect a Phone…", "Couldn’t refresh the list of Wi-Fi networks."})
+    never = {"internal-id", "not shown", "Archive", "internal", "not a producer", "example", "quoted", "fixture", "Lint Fixture"}
     missed, wrong = want - found, never & found
     if missed or wrong:
         sys.exit(f"words self-test: FAIL: missed {sorted(missed)}, gathered {sorted(wrong)}")
@@ -552,22 +560,52 @@ def a_word(s):
     return not re.search(r"[-:_./]", s) or s.endswith((":", "…", ".")) or s in ("Objective-C", "TCP/IP")
 
 
+@contextmanager
+def collected(run, *, unasked=False):
+    """Only a completed command replaces the last usable list."""
+    folder = Path(SCRATCH)
+    saved = folder / ("unasked.txt" if unasked else "seen.txt")
+    if not run:
+        if saved.exists():
+            yield saved.read_text()
+        elif unasked:
+            sys.exit("words: nothing written down (no lint run yet: leave out --no-lint)")
+        else:
+            # Older versions kept the two lints in separate files.
+            old = [folder / "seen-unit.txt", folder / "seen-live.txt"]
+            yield "\n".join(p.read_text() for p in old if p.exists())
+        return
+
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if k not in ("OLO_LANGUAGE", "OLO_WORDS_SEEN", "OLO_WORDS_UNSEEN")}
+    key = "OLO_WORDS_UNSEEN" if unasked else "OLO_WORDS_SEEN"
+    checks = [[sys.executable, os.path.join(ROOT, "tools/dev/ui-lint"), "--dev", "--no-cache"]]
+    if not unasked:
+        checks.insert(0, ["sh", os.path.join(ROOT, "tools/dev/panel-lint"), "--no-fail-fast"])
+    with tempfile.TemporaryDirectory(dir=folder) as work:
+        reports = []
+        for command in checks:
+            name = os.path.basename(command[1])
+            path = Path(work) / name
+            print(f"words: running tools/dev/{name}…", file=sys.stderr)
+            result = subprocess.run(command, cwd=ROOT, env={**env, key: str(path)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if result.returncode or not path.is_file():
+                sys.exit(f"words: {name} did not finish its word list (exit {result.returncode})")
+            reports.append(path.read_text())
+        text = "\n".join(reports)
+        yield text
+        pending = Path(work) / saved.name
+        pending.write_text(text)
+        os.replace(pending, saved)
+
+
 def gather(write, lints):
-    os.makedirs(SCRATCH, exist_ok=True)
-    unit, live = os.path.join(SCRATCH, "seen-unit.txt"), os.path.join(SCRATCH, "seen-live.txt")
-    if lints:
-        env = {k: v for k, v in os.environ.items() if k != "OLO_LANGUAGE"}
-        for path in (unit, live):
-            if os.path.exists(path):
-                os.remove(path)
-        print("words: the layout lint (tools/dev/panel-lint)…", file=sys.stderr)
-        subprocess.run(["sh", os.path.join(ROOT, "tools/dev/panel-lint"), "--no-fail-fast"], cwd=ROOT, env=dict(env, OLO_WORDS_SEEN=unit), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        print("words: the live lint (tools/dev/ui-lint, every app)…", file=sys.stderr)
-        subprocess.run([sys.executable, os.path.join(ROOT, "tools/dev/ui-lint"), "--dev", "--no-cache"], cwd=ROOT, env=dict(env, OLO_WORDS_SEEN=live), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    seen = set()
-    for path in (unit, live):
-        if os.path.exists(path):
-            seen |= {l.replace("\\n", "\n") for l in open(path).read().split("\n") if l}
+    with collected(lints) as text:
+        report_words(write, text)
+
+
+def report_words(write, text):
+    seen = {line.replace("\\n", "\n") for line in text.split("\n") if line}
     known = set(english())
     found, asked = in_code()
     # (A word only seen as the lints ran is one of Olo's if the code holds
@@ -588,19 +626,14 @@ def gather(write, lints):
 
 
 def unasked(lint):
-    os.makedirs(SCRATCH, exist_ok=True)
-    path = os.path.join(SCRATCH, "unasked.txt")
-    if lint:
-        if os.path.exists(path):
-            os.remove(path)
-        env = {k: v for k, v in os.environ.items() if k != "OLO_LANGUAGE"}
-        print("words: the live lint (tools/dev/ui-lint, every app), finding words never asked for…", file=sys.stderr)
-        subprocess.run([sys.executable, os.path.join(ROOT, "tools/dev/ui-lint"), "--dev", "--no-cache"], cwd=ROOT, env=dict(env, OLO_WORDS_UNSEEN=path), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if not os.path.exists(path):
-        sys.exit("words: nothing written down (no lint run yet: leave out --no-lint)")
+    with collected(lint, unasked=True) as text:
+        report_unasked(text)
+
+
+def report_unasked(lines):
     data = re.compile(r"^[\w.+-]+@[\w.-]+$|^[~/][^ ]*$|^[\w.-]+\.[a-z0-9]{1,5}$|^[\d\s.,:%°/+-]+[a-zA-Z]{0,3}$|^[0-9a-f:]{6,}$")
     by = {}
-    for line in open(path).read().split("\n"):
+    for line in lines.split("\n"):
         if "\t" not in line:
             continue
         program, text = line.split("\t", 1)

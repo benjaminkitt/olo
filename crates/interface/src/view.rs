@@ -93,6 +93,12 @@ pub trait View: Sized + 'static {
         false
     }
 
+    /// Whether a file is useful to this window's `on_drop` handlers.
+    /// A browser may supply only the name. Decide without opening it.
+    fn accepts_file_drop(&self, _path: &std::path::Path) -> bool {
+        true
+    }
+
     /// Something is dragged over the window, at `at` (asked as it comes,
     /// as it moves and as a modifier key changes; `offer` None: it left,
     /// or was dropped): the part that would take it there, as which of
@@ -159,6 +165,7 @@ pub(crate) trait AnyView: 'static {
     fn displays_changed(&mut self, id: ViewId, cx: &mut WindowCx);
     fn save_state(&mut self, id: ViewId, cx: &mut WindowCx) -> Option<String>;
     fn takes_drops(&self) -> bool;
+    fn accepts_file_drop(&self, path: &std::path::Path) -> bool;
     fn drop_over(&mut self, id: ViewId, offer: Option<&crate::DropOffer>, at: crate::Point<crate::Pixels>, cx: &mut WindowCx) -> Option<crate::DropAccept>;
     fn dropped(&mut self, id: ViewId, dropped: crate::Dropped, cx: &mut WindowCx);
     fn type_name(&self) -> &'static str;
@@ -203,6 +210,10 @@ impl<V: View> AnyView for V {
 
     fn takes_drops(&self) -> bool {
         View::takes_drops(self)
+    }
+
+    fn accepts_file_drop(&self, path: &std::path::Path) -> bool {
+        View::accepts_file_drop(self, path)
     }
 
     fn drop_over(&mut self, id: ViewId, offer: Option<&crate::DropOffer>, at: crate::Point<crate::Pixels>, cx: &mut WindowCx) -> Option<crate::DropAccept> {

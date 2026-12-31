@@ -200,6 +200,12 @@ fn startup_words(startup: StartupLanguage, settings: Option<&Settings>) -> Optio
     if !has_test_server() {
         return None;
     }
+    // The resident lint already chose its language at startup. Its
+    // first window can have selected another one before asking for colors.
+    #[cfg(feature = "lint")]
+    if crate::lint::resident() {
+        return None;
+    }
     Some(startup.prepare(settings.map_or("", |s| s.language.as_str())))
 }
 

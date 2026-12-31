@@ -15,7 +15,7 @@ Each note records what happened and how to avoid the same mistake.
 
 Use the [development skill](../.claude/skills/olo-development/SKILL.md)
 and the [project rules](../CLAUDE.md) in Armada, Rex and plain terminals.
-The lead works in one checkout with up to eight subagents at a time,
+The lead works in one checkout with up to 16 subagents at a time,
 all native to the lead's tool. Start new work on `main` by default.
 Stay on the current branch when continuing work there, or use a branch
 when the task calls for one. Agree on file ownership before editing.
@@ -23,8 +23,9 @@ when the task calls for one. Agree on file ownership before editing.
 Use Codex GPT-6.3 Astra at `max`, Claude Opus 5.6 at `max` or agy
 Gemini 4 Neon at `xhigh` in their respective tools. The lead chooses
 which parts of outside pull requests to integrate, delegates changes,
-reviews the resulting diff, builds, runs the larger checks and commits
-locally on the working branch. Internal work needs no pull request.
+reviews the combined diff, batches builds and verification after the
+team finishes its edits, and commits locally on the working branch.
+Internal work needs no pull request.
 
 Use `jato dev check`, `jato dev build`, `jato dev test`, `jato dev run`,
 `jato dev clippy` and `jato dev bench` during development. Add
@@ -66,6 +67,22 @@ describe the incidents in which they were used.
   directory, run the `executable` from the matching `compiler-artifact`
   whose `profile.test` is true. `tools/dev/stay-home` runs each test
   binary in an empty home by default. Pass `--populated` for a seeded home.
+
+- **Keep Jato’s build environment separate from a test’s private home.**
+  Give each test a private home and sockets through Cargo’s target
+  runner. Make the scratch directory private when you create it.
+  Restore the build shell’s usual file creation mask and `TMPDIR`
+  before starting Jato. On this host those were `0022` and `/var/tmp`.
+  A shell that kept `0077` for the build changed the cache lookups
+  across the dependency tree. The next run with the original mask
+  reused those dependencies without clearing the cache.
+
+  Restore the usual mask before applying a patch to the checkout,
+  too. A patch applied with `0077` replaced Phone’s source and 13
+  word catalogs with mode `0600` copies. Git showed no mode change,
+  but Jato reported a permissions change in `data/words/de.txt`.
+  Use `stat` to compare the affected files with their original modes.
+  Keep the private mask for disposable homes and test data.
 
 - **Keep the screenshot tools' Python paths local to the test.**
   On ben-pc, exporting `PYTHONPATH` and `LD_LIBRARY_PATH` for Pillow
@@ -197,6 +214,14 @@ describe the incidents in which they were used.
   Browser set open a page. Record the driver version and run
   [installed-check](../tools/browser/installed-check) before measuring
   launches. The software path needs the Wayland server library too.
+- **Check the driver if the installer closes before the license screen.**
+  On a fresh Fedora 44 Workstation guest with virtio-vga, the published
+  Olo 2026.12.29 installer picked llvmpipe and aborted with
+  `LLVM ERROR: Cannot select` on `X86ISD::MGATHER`. The guest had Mesa
+  26.0.3 and LLVM 22.1.1. In the guest, run
+  `sudo dnf upgrade mesa-vulkan-drivers mesa-dri-drivers llvm-libs`.
+  With Mesa 26.3.3 and LLVM 22.1.8 the same installer opened the
+  license screen. Run `./olo-installer-x86_64` as the regular user.
 - **Wait for the control that the Browser test will use.** The outer
   title can change before Browser has drawn its tab strip. With 20
   tabs open, a quick switch back to the second tab sometimes left
@@ -1039,6 +1064,23 @@ old time between showing the submitted text and reading the stored copy.
   running one, and a carried daemon older than the tree's build moves
   the sidebar, which the tiled lint found as ten errors that weren't
   the item's. Build the app and the daemon in the tree before a lint.
+
+### Test a dock handoff on an isolated bus (2026-12-30)
+
+Use `jato dev test -p olo-system --test nm_diagnostics`. Each case
+runs its own NetworkManager fixture and bus. The fixture needs both
+`OLO_NET_ROOT` and `OLO_NM_BUS` to supply sysfs and journal data. It can
+change the primary connection while both adapters stay active. Check the
+D-Bus owner, active connection and device. A gateway can stay visible
+after the default route disappears.
+
+Renewal acceptance is separate from recovery. In the test, an IPv6
+route remained usable while the IPv4 lease failed. Check that the
+requested family has a route again. Use a disposable offline guest for
+the installed rule and Undo. On Fedora, running the helper directly
+succeeded while NetworkManager's dispatcher was denied a directory
+metadata read. Keep this repair on the udev device event and check a
+real reconnect on that same device in the guest.
 
 ### "Still on the screen" is not "not done": press once, then wait
 
@@ -6462,10 +6504,12 @@ their host's"):
      socket by the one and its registry by the other: it came up on the
      live socket over an empty folder. **State is found from the home**
      now, and another home has another socket (`wire::Paths`).
-  5. Nothing in a test session kept Rex from the account's own Rex
-     server and service. **Every `tsession` now has `REX_SERVER_SOCKET`
-     at a socket nothing listens on and `OLO_REX_AGENTS_DIR` in its own
-     folder**; a test that needs a server gives its own to `run`.
+  5. A test could inherit the account's Rex server. The `rex`
+     command reads `REX_SERVER` and Olo reads `REX_SERVER_SOCKET`.
+     `tsession` sets both to a private address and keeps
+     `OLO_REX_AGENTS_DIR` in its own folder. To use a test server,
+     pass its socket path to `tsession run` as `REX_SERVER_SOCKET`.
+     `tools/dev/test-tsession-home` checks both clients’ settings.
   Put right by retiring the wrong service and asking once through the
   installed helper from the real environment (`~/.local/share/olo/
   rex-link/olo-rex-link-ID-ARCH agent retire`, then `… agent list`):
@@ -6907,8 +6951,9 @@ their host's"):
   `tui.py` stands in for the programs people type into (`box`: as
   Claude Code draws, the cursor hidden and a caret in reverse video,
   the whole of it redrawn in a synchronized update; `line`: as agy and
-  Codex draw, the terminal's own cursor in a composer). Its files are
-  under `REX_SLOW_DIR` (`/var/tmp/olo-rex-slow`). To freeze the link,
+  Codex draw, the terminal's own cursor in a composer). The rig prints
+  its new folder for pictures and logs. Set `REX_SLOW_DIR` to choose
+  the folder yourself. To freeze the link,
   stop the proxy it started (`os.killpg(r.procs[1].pid, SIGSTOP)`,
   then `SIGCONT`): its pid, never a name.
 - **Rigs run at once**: each with its own `REX_SLOW_DIR` and
@@ -6918,10 +6963,10 @@ their host's"):
   written as one job per look and scale (`script.py win-dark-1.75`)
   takes all its pictures in the time of one: fourteen in 13 s, seven
   minutes one after another (2026-11-24, on the dev server).
-- **A test session's apps read their settings from the session's own
-  folder**, `/var/tmp/olo-dev/NAME/config/olo/…`, not from the `--home`
-  given: a `rex.json` written under the home was never read, and two
-  runs meant to differ by a setting were the same run.
+- **A test session's apps read settings from the session folder.**
+  The slow-link rig reads `DESKS/NAME/config/olo/rex.json`, where
+  `DESKS` comes from `tsession-paths`. Two runs once used the same
+  settings because the script wrote the second file under `--home`.
 - **A script's children must not hold its output.** A server started
   with `Popen(..., start_new_session=True)` and the script's own
   stdout keeps a pipe the script is read through open after the script
@@ -7482,12 +7527,12 @@ their host's"):
   agent. The live cases leave a hold running that way, out of the shell
   tool's own wait (Codex's `exec_command` hands a long command back
   while it runs; Claude Code's Bash ends one at its time limit).
-- **The monitor reads an agent's whole screen, not its foot.**
-  `PtySession::active_bottom_text(rows)` hands the terminal an `enough`
-  that never says yes, so it reads on up to the screen's top whatever
-  `rows` asks (main since 2026-12-05). What looks for a harness's line
-  "near the bottom" in it must count from the end itself (the
-  compaction's line: its last 20 lines with words, `harness.rs`).
+- **Armada reads the whole active screen for classification.**
+  `PtySession::active_screen_text()` reads it once. A compaction
+  notice near the top can sit many blank rows above the prompt.
+  `harness.rs` checks the last 20 nonempty lines for that notice.
+  `active_bottom_text(rows)` counts physical rows, including blanks
+  and wrapped lines. It returns no text for zero.
 - **Codex 0.174 under a daemon, against `tools/dev/mock-openai`**: the
   daemon reads it idle at its prompt while its footer still says
   "Waiting for startup · esc cancel"; a message typed then stays in its
@@ -7905,29 +7950,20 @@ this one is, and what differs:
   under sudo the same. What is said of Ubuntu and ext4 below is the
   first one's; check which you are on (`/etc/os-release`, `stat -f -c
   %T /var/tmp`) before trusting either.
-- **The README's and the site's pictures are taken here too**
-  (`tools/dev/readme-shots`): an Agent Screen draws in software where
-  there is no render node (the tool sets what `tsession` sets), 3840 ×
-  2160, a whole desktop with Deskbar and Tracker's. From a release's
-  own build, no second workspace build: `OLO_SHOTS_BUILD=DIR` (a folder
-  of `/var/tmp/olo-release/target/release`'s programs, reflinked, with
-  dev builds of what you changed laid over), `OLO_SHOTS_OUT=DIR` to
-  look before anything in `docs/img` is replaced. The tool gives the
-  screen this tree's data (`OLO_DATA`: a build made elsewhere finds no
-  icons, wallpaper or fonts beside it, and its desktop is bare), a name
-  of its own for the desktop's disk (`OLO_TRACKER_DEMO_VOLUME`: the
-  disk's name is the computer's, which is nobody's to publish), and no
-  Rex server or agents service but its own. The desktop scene took
-  about a minute, all eighteen scenes (31 pictures) about twenty. Three
-  things a server lacks that a picture shows the want of: an emoji
-  font (every emoji a box: `OLO_SHOTS_EMOJI_FONT`, the file out of
-  `dnf download google-noto-color-emoji-fonts` unpacked with `rpm2cpio
-  | cpio -idm`, nothing installed); a person (Deskbar on an agent's
-  screen shows no live widgets, by design: `OLO_DESKBAR_DEMO_PERSON=1`,
-  which the tool sets); accounts (Integrations' Google accounts are a
-  made-up file taken for signed in, `OLO_PREFS_DEMO_GOOGLE=signed`).
-  `place(w, x, y)` with no size gives a window the size it had when it
-  opened, not the one it has: pass its frame's (`tuck`).
+- **The sample desktop.** See the
+  [screenshot instructions](HACKING.md#readme-and-website-screenshots).
+  The private Fedora guest needed `/usr/share` in `XDG_DATA_DIRS` for
+  the software Vulkan driver. A missing driver could leave the screen
+  without a Wayland surface. A slow compositor could restart and still
+  return a valid single-color picture. Check the subject windows after
+  the capture. Open the Terminal preferences on `--tab "Coding Agents"`
+  and check a control on that page. The title alone also matches General.
+  With the sample disk and Deskbar, Tracker shows 142 GB free. Its
+  download checks still use the real free space. A window's saved
+  frame can be stale after it resizes. Read its current dimensions
+  with `frame_of` before placing another window next to it. The
+  `OLO_SHOTS_EMOJI_FONT` option supplies an emoji font on servers
+  without one. Integrations uses `OLO_PREFS_DEMO_GOOGLE=signed`.
 - **Ubuntu 26.04 in a VM** (the first: 32 processors, 125 GB): `setup.sh` is
   Fedora's (dnf), so what Olo needs came from apt: Mesa's software
   Vulkan (`mesa-vulkan-drivers`, lavapipe), Python's imaging
@@ -10380,6 +10416,12 @@ For launchers that need built binaries to survive subsequent dev
 commands, use `jato dev build --export-executables DIR -p PKG` (without
 `--message-format`) or `tools/dev/dev-build`, or follow the
 [cache guidance](HACKING.md#keeping-dev-builds-warm).
+
+In a mixed build with a Kit example, use `--bins --example list` to
+keep the desktop programs and the example in one export. With Jato
+0.23.3 a switch to `--message-format=json` caused unrelated compiler
+cache misses. The named example now stays in the shared build and
+`dev-build` puts it under `examples/` in the reported directory.
 
 In a mixed build with `-p olo-airplay`, check the first line from
 `tools/dev/dev-build`. AirPlay requires `show`, which its default

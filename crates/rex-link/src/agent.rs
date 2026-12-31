@@ -395,6 +395,9 @@ pub(crate) struct InspectItemResult {
     /// Only the host's event log uses the turn identity.
     #[serde(skip)]
     pub(crate) codex_turn: Option<String>,
+    /// Claude's text before a tool call can appear before its answer.
+    #[serde(skip)]
+    pub(crate) awaiting_claude_answer: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     transcript_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -655,9 +658,11 @@ fn find_background_shells(cli: &str, agent_pid: i32, codex_home: &Path, by_ppid:
     out
 }
 
+type AgentProcess<'a> = (&'a Proc, Vec<String>, Vec<(i32, u64)>);
+
 /// Follow the pane's agent through its launchers. A nested invocation of
 /// the same agent can hold a newer session lock of its own.
-fn find_agent_proc<'a>(item: &InspectItemRequest, by_pid: &HashMap<i32, &'a Proc>, by_ppid: &HashMap<i32, Vec<&'a Proc>>) -> Option<(&'a Proc, Vec<String>, Vec<(i32, u64)>)> {
+fn find_agent_proc<'a>(item: &InspectItemRequest, by_pid: &HashMap<i32, &'a Proc>, by_ppid: &HashMap<i32, Vec<&'a Proc>>) -> Option<AgentProcess<'a>> {
     if item.shell_pid > 0 {
         let root = *by_pid.get(&item.shell_pid)?;
         let mut selected = None;
@@ -794,11 +799,12 @@ fn resolve_session_and_transcript(
 
     // 3. Explicit CLI argv session id (`--resume`, `--session-id`, `--conversation`), skipping if forked!
     let is_fork_argv = args.iter().any(|a| a == "--fork-session" || a == "fork");
-    if sid.is_none() && !is_fork_argv {
-        if let Some(a_sid) = argv_session(cli, args) {
-            sid = Some(a_sid);
-            confidence = "argv";
-        }
+    if sid.is_none()
+        && !is_fork_argv
+        && let Some(a_sid) = argv_session(cli, args)
+    {
+        sid = Some(a_sid);
+        confidence = "argv";
     }
 
     // 4. Caller-known session ID (when not superseded by surer record/open evidence).
@@ -865,6 +871,7 @@ struct TranscriptInspection {
     /// is read of the file.
     turn_started_ms: Option<u64>,
     codex_turn: Option<String>,
+    awaiting_claude_answer: bool,
 }
 
 /// A time as the agents write it in their files ("2026-11-27T13:04:34.832Z",
@@ -1077,7 +1084,8 @@ fn inspect_claude_with_cursor(path: &Path, cursor: &mut TranscriptCursor) -> Tra
     // When the last turn began: the time on the person's last message
     // (not on what a tool gave back, which is written as theirs too, nor
     // on what Claude Code writes of itself in their name).
-    let turn_started_ms = parsed.iter().rev().find(|v| claude_turn_start(v)).and_then(|v| v["timestamp"].as_str()).and_then(iso_ms);
+    let turn_start = parsed.iter().rposition(claude_turn_start);
+    let turn_started_ms = turn_start.and_then(|at| parsed[at]["timestamp"].as_str()).and_then(iso_ms);
 
     // Determine tail state, error, and any uncompleted pending tool_use by scanning backwards.
     // (What tools gave back, a line of its own, is passed over to the calls
@@ -1223,8 +1231,12 @@ fn inspect_claude_with_cursor(path: &Path, cursor: &mut TranscriptCursor) -> Tra
     parts.reverse();
     let last_message = (!parts.is_empty()).then(|| parts.join("\n"));
 
+    // An API request or a partial response can follow the tool result
+    // before the final record. Only look back through the current turn.
+    let awaiting_claude_answer =
+        state == "working" && parsed[turn_start.unwrap_or(0)..].iter().rev().any(|v| v["type"] == "assistant" && v.pointer("/message/stop_reason").and_then(Value::as_str) == Some("tool_use"));
     let pending_tool = pending_tools.first().cloned();
-    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms, codex_turn: None }
+    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms, codex_turn: None, awaiting_claude_answer }
 }
 
 fn extract_claude_text(v: &Value) -> Option<String> {
@@ -1364,7 +1376,7 @@ fn inspect_agy_watching(path: &Path, before_read: impl FnOnce(&Path)) -> Transcr
     }
 
     let pending_tool = pending_tools.first().cloned();
-    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms: None, codex_turn: None }
+    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms: None, codex_turn: None, awaiting_claude_answer: false }
 }
 
 /// A queued prompt can begin before Rex sees the preceding turn rest.
@@ -1482,12 +1494,13 @@ fn inspect_codex_with_cursor(path: &Path, cursor: &mut TranscriptCursor) -> Tran
             {
                 completed_calls.insert(cid.to_owned());
             }
-            if p["type"].as_str() == Some("message") && p["role"].as_str() == Some("assistant") {
-                if let Some(arr) = p["content"].as_array() {
-                    let texts: Vec<&str> = arr.iter().filter_map(|c| c["text"].as_str()).collect();
-                    if !texts.is_empty() {
-                        last_message = Some(texts.join("\n"));
-                    }
+            if p["type"].as_str() == Some("message")
+                && p["role"].as_str() == Some("assistant")
+                && let Some(arr) = p["content"].as_array()
+            {
+                let texts: Vec<&str> = arr.iter().filter_map(|c| c["text"].as_str()).collect();
+                if !texts.is_empty() {
+                    last_message = Some(texts.join("\n"));
                 }
             }
         } else if v["type"].as_str() == Some("event_msg") {
@@ -1596,7 +1609,7 @@ fn inspect_codex_with_cursor(path: &Path, cursor: &mut TranscriptCursor) -> Tran
 
     let pending_tool = pending_tools.first().cloned();
     let codex_turn = codex_turn.filter(|id| !id.is_empty() && id.len() <= 256).map(str::to_owned);
-    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms, codex_turn }
+    TranscriptInspection { state, last_message, error, pending_tool, pending_tools, turn_started_ms, codex_turn, awaiting_claude_answer: false }
 }
 
 fn run_inspect() -> i32 {
@@ -1669,7 +1682,16 @@ fn read_transcript(cli: &str, path: Option<&Path>) -> TranscriptInspection {
         ("claude", Some(p)) => inspect_claude_transcript(p),
         ("agy", Some(p)) => inspect_agy_transcript(p),
         ("codex", Some(p)) => inspect_codex_transcript(p),
-        _ => TranscriptInspection { state: "unknown", last_message: None, error: None, pending_tool: None, pending_tools: Vec::new(), turn_started_ms: None, codex_turn: None },
+        _ => TranscriptInspection {
+            state: "unknown",
+            last_message: None,
+            error: None,
+            pending_tool: None,
+            pending_tools: Vec::new(),
+            turn_started_ms: None,
+            codex_turn: None,
+            awaiting_claude_answer: false,
+        },
     }
 }
 
@@ -1802,6 +1824,7 @@ fn inspect_processes(
             transcript_state: p_item.inspected.state,
             turn_started_ms: p_item.inspected.turn_started_ms,
             codex_turn: p_item.inspected.codex_turn,
+            awaiting_claude_answer: p_item.inspected.awaiting_claude_answer,
             transcript_error: p_item.inspected.error,
             pending_tool: p_item.inspected.pending_tool,
             pending_tools: p_item.inspected.pending_tools,
@@ -2094,7 +2117,7 @@ mod tests {
         let cfg = dir.join(".claude.json");
         std::fs::write(&cfg, r#"{"numStartups":42,"projects":{"/existing":{"hasTrustDialogAccepted":true,"allowedTools":["Read"]}}}"#).unwrap();
         let repo = dir.join("repo").display().to_string();
-        let trusted = trust_claude_paths(&cfg, &[repo.clone()]).unwrap();
+        let trusted = trust_claude_paths(&cfg, std::slice::from_ref(&repo)).unwrap();
         assert!(trusted.contains(&repo));
         let parsed: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
         assert_eq!(parsed["numStartups"], 42);

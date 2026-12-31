@@ -104,6 +104,41 @@ impl KeysChannel {
 /// on the desktop's agent): one past them is answered nothing, at once.
 const MAX_ANSWERING: usize = 8;
 
+/// A prompt can outlive the connection that opened it. Count the
+/// desktop's work for the same host until its answerer returns.
+pub fn for_host(host: &crate::config::HostEntry, answer: Answerer) -> Answerer {
+    use std::collections::HashMap;
+    use std::sync::LazyLock;
+
+    static ACTIVE: LazyLock<Mutex<HashMap<Arc<crate::InputHost>, usize>>> = LazyLock::new(Default::default);
+    struct Pending<'a>(&'a crate::InputHost);
+    impl Drop for Pending<'_> {
+        fn drop(&mut self) {
+            let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(count) = active.get_mut(self.0) {
+                *count -= 1;
+                if *count == 0 {
+                    active.remove(self.0);
+                }
+            }
+        }
+    }
+
+    let host = Arc::new(crate::InputHost::of(host));
+    Arc::new(move |terminal, msg| {
+        let _pending = {
+            let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+            let count = active.entry(host.clone()).or_default();
+            if *count >= MAX_ANSWERING {
+                return None;
+            }
+            *count += 1;
+            Pending(&host)
+        };
+        answer(terminal, msg)
+    })
+}
+
 /// How long the host's daemon has to say the channel is open (one from before keys
 /// channels, or a bridge of one, never says: the channel is closed), and an answer to be
 /// written to it.
@@ -124,6 +159,8 @@ fn serve(reading: UnixStream, out: Arc<Mutex<UnixStream>>, answer: Answerer) -> 
     let cut = reading.try_clone().ok();
     let mut reader = BufReader::new(reading);
     let mut first = true;
+    // Keep the per-channel worker limit through the reply write too.
+    // A slow reader must not build up a queue of writers.
     let answering = Arc::new(AtomicUsize::new(0));
     let ended = Arc::new(AtomicBool::new(false));
     // (Whatever ends it: what is still being answered then is never written.)
@@ -233,13 +270,15 @@ fn desktop_agent(msg: &[u8]) -> Option<Vec<u8>> {
 
 /// `msg` put to the SSH agent listening at `socket`; its reply.
 pub(crate) fn agent_at(socket: &std::path::Path, msg: &[u8]) -> Option<Vec<u8>> {
-    let mut agent = UnixStream::connect(socket).ok()?;
-    // (Its person may be asked first: a minute, as ssh itself would wait.)
-    agent.set_read_timeout(Some(std::time::Duration::from_secs(60))).ok()?;
-    agent.set_write_timeout(Some(WRITE_WAIT)).ok()?;
+    agent_at_until(socket, msg, std::time::Instant::now() + WRITE_WAIT)
+}
+
+fn agent_at_until(socket: &std::path::Path, msg: &[u8], deadline: std::time::Instant) -> Option<Vec<u8>> {
     let mut framed = (msg.len() as u32).to_be_bytes().to_vec();
     framed.extend_from_slice(msg);
-    agent.write_all(&framed).ok()?;
+    let mut agent = crate::transport::local_request(socket, &framed, deadline).ok()?;
+    // The person may need a minute to answer after the request arrives.
+    agent.set_read_timeout(Some(std::time::Duration::from_secs(60))).ok()?;
     let mut len = [0u8; 4];
     agent.read_exact(&mut len).ok()?;
     let len = u32::from_be_bytes(len) as usize;
@@ -254,6 +293,53 @@ pub(crate) fn agent_at(socket: &std::path::Path, msg: &[u8]) -> Option<Vec<u8>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reconnected_host_keeps_its_pending_requests_without_blocking_another_host() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        const LIMIT: Duration = Duration::from_secs(10);
+        let (entered, waiting) = mpsc::channel();
+        let (returned, finished) = mpsc::channel();
+        let blocked: Answerer = Arc::new(move |_, _| {
+            let (release, resume) = mpsc::channel();
+            entered.send(release).ok()?;
+            resume.recv_timeout(LIMIT).ok()?;
+            Some(Vec::new())
+        });
+        let immediate: Answerer = Arc::new(|_, _| Some(Vec::new()));
+        let dir = crate::test_dir::TestDir::new("desktop-slots");
+        let host = crate::heard_while_listed::local("work", &dir.join("first.sock"));
+        std::thread::scope(|scope| {
+            let first = for_host(&host, blocked);
+            for _ in 0..8 {
+                let (request, returned) = (first.clone(), returned.clone());
+                scope.spawn(move || {
+                    let _ = request("pending", &[]);
+                    let _ = returned.send(());
+                });
+            }
+            let mut pending: Vec<_> = (0..8).map(|_| waiting.recv_timeout(LIMIT).unwrap()).collect();
+            drop(first);
+
+            let other = crate::heard_while_listed::local("work", &dir.join("second.sock"));
+            let other = for_host(&other, immediate.clone());
+            assert!(other("independent", &[]).is_some());
+            for _ in 0..2 {
+                let again = for_host(&host, immediate.clone());
+                assert!(again("reconnected", &[]).is_none());
+            }
+
+            pending.pop().unwrap().send(()).unwrap();
+            finished.recv_timeout(LIMIT).unwrap();
+            let again = for_host(&host, immediate);
+            assert!(again("one slot open", &[]).is_some());
+            for release in pending {
+                release.send(()).unwrap();
+            }
+        });
+    }
 
     /// A host that asks more at once than this desktop answers is told nothing for the
     /// rest, at once: each ask started a thread, and a prompt of Passwords', with no end.
@@ -294,6 +380,27 @@ mod tests {
             assert!(serde_json::from_str::<KeysAnswer>(&line).unwrap().answer.is_some());
         }
         assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 8);
+    }
+
+    #[test]
+    fn a_full_local_listener_does_not_hold_a_desktop_reply() {
+        use std::os::fd::AsRawFd as _;
+        use std::time::{Duration, Instant};
+
+        let dir = crate::test_dir::TestDir::new("busy-desktop");
+        let socket = dir.join("busy.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        // SAFETY: this test owns the listener. One pending connection fills its queue.
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+        let _queued = UnixStream::connect(&socket).unwrap();
+        let (done, answer) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let _ = done.send(agent_at_until(&socket, &[], Instant::now() + Duration::from_millis(120)));
+        });
+        let result = answer.recv_timeout(Duration::from_secs(3));
+        drop(listener);
+        worker.join().unwrap();
+        assert_eq!(result, Ok(None), "the desktop waited for a local service to accept the connection");
     }
 
     /// An SSH agent of the desktop's (as 1Password's would be) answers what a host's

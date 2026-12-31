@@ -9,7 +9,7 @@ and apps").
   tools/dev/readme-shots [SCENE...]     (default: every scene)
   tools/dev/readme-shots --list         the scenes
 
-An Agent Screen of its own (`olo-screen start readme --size 3840x2160
+An Agent Screen of its own (`olo-screen start readme --size 1920x1080
 --scale 2`: a whole headless Olo desktop, Deskbar and Tracker's desktop
 included), from this tree's dev build (olo-screen, so
 the screen runs the build's app_server and apps), with a runtime folder
@@ -29,22 +29,19 @@ run the following command.
 
   tools/dev/dev-build -p olo-screen -p olo-session -p app_server -p olo-wlproxy -p olo-bus -p olo-portal -p olo-notifications -p olo-deskbar -p olo-tracker
 
-Run the script with /usr/bin/python3 (it has PIL).
+Use /usr/bin/python3 with Pillow and install Bubblewrap. The driver
+runs the requested build with its own network, process list, home,
+runtime and temporary files. The worker can reach the selected build,
+Olo data, system libraries, fonts and tools. It writes pictures in a
+private folder. Once all the screens close, the driver replaces each
+finished PNG in the output folder. Concurrent runs need separate
+output folders.
 
-What the pictures show is nobody's: each app runs on its demo (Rex's
-hosts and agents, Token Manager's accounts, Calendar's and To-Do's month,
-Phone's people, Telegram's chats, Weather's place, the Speed Test's
-line, Doctor's findings, Kache's builds, the Installer's computer), the
-Google accounts in Integrations are made up and taken for signed in
-(`OLO_GOOGLE_ACCOUNTS`' file in the sample home, `OLO_PREFS_DEMO_GOOGLE=
-signed`), and the desktop's disk has a name of the pictures' own
-(`OLO_TRACKER_DEMO_VOLUME`). Deskbar is as a person's
-(`OLO_DESKBAR_DEMO_PERSON=1`: on an agent's screen it shows no live
-widgets). A picture of windows alone is cropped to them and a margin of
-wallpaper (`shot_of`), clear of the desktop's icons and Deskbar. Apps
-that can only show this computer's own (Activity Monitor's processes
-and hardware, the Log Viewer's journal, OS Updates' packages) have no
-picture.
+The apps use sample accounts, files and contacts. Deskbar shows
+sample readings and the same date and time as Calendar. Tracker shows
+one disk with the name in `OLO_TRACKER_DEMO_VOLUME` and 142 GiB free.
+A window picture includes a margin of wallpaper. The driver skips
+apps that show real processes, system logs or installed packages.
 
 The website's scene, `website-apps`, is run only when named, and only
 with OLO_SHOTS_OUT: each app with a demo alone on it, its window below
@@ -75,7 +72,9 @@ import runpy
 import json
 import os
 import shutil
+import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -86,7 +85,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 # where tools/publish-release.sh built it, so no second workspace build
 # is made for pictures). Where they go: docs/img, or OLO_SHOTS_OUT (to
 # look at them before any replaces one that is there).
-RELEASE = os.environ.get("OLO_SHOTS_BUILD") or str(runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]())
+RELEASE = os.path.abspath(os.environ.get("OLO_SHOTS_BUILD") or runpy.run_path(os.path.join(ROOT, "tools/dev/dev-build"))["bin_dir"]())
 OUT = os.environ.get("OLO_SHOTS_OUT") or os.path.join(ROOT, "docs/img")
 # Each scene in its other mode (the website's pictures in both), never
 # over docs/img's own.
@@ -104,9 +103,7 @@ def window_size(default):
     return WINDOW or default
 
 
-WORK = "/var/tmp/olo-readme-shots"
-HOME = os.path.join(WORK, "home")
-RUN = os.path.join(WORK, "run")
+PATHS = runpy.run_path(os.path.join(ROOT, "tools/dev/tsession-paths"))
 NAME = "readme"
 SIZE, SCALE = (3840, 2160), 2
 # The screen in points.
@@ -114,17 +111,46 @@ W, H = int(SIZE[0] / SCALE), int(SIZE[1] / SCALE)
 
 # The screen's environment, once started (`olo-screen env`).
 SCREEN_ENV = {}
+OWNED = {}
+STARTED = {}
 
 
-def env_for_screens(run_dir=RUN):
-    """olo-screen's environment: this tree's build first, the sample home,
-    a runtime folder of the shots' own; nothing of the person's session."""
-    env = dict(os.environ, XDG_RUNTIME_DIR=run_dir, HOME=HOME, PATH=RELEASE + ":" + os.environ.get("PATH", ""))
+def check_owned(path):
+    if not os.path.samestat(os.fstat(OWNED[path]), os.stat(path, follow_symlinks=False)):
+        raise RuntimeError(f"{path} was replaced")
+
+
+def fixture_env(run_dir=None):
+    """Start each child with the sample home's paths and no inherited settings."""
+    return {
+        "HOME": HOME,
+        "LANG": "C.UTF-8",
+        "PATH": "/usr/bin:/bin",
+        "TMPDIR": WORK,
+        "XDG_RUNTIME_DIR": run_dir or RUN,
+        "XDG_CACHE_HOME": os.path.join(HOME, ".cache"),
+        "XDG_CONFIG_HOME": os.path.join(HOME, ".config"),
+        "XDG_DATA_HOME": os.path.join(HOME, ".local", "share"),
+        "XDG_STATE_HOME": os.path.join(HOME, ".local", "state"),
+        "XDG_CONFIG_DIRS": os.path.join(WORK, "xdg-config"),
+        # The worker mounts /usr read-only. Vulkan finds its driver
+        # descriptions here. No user data directory enters the search.
+        "XDG_DATA_DIRS": os.path.join(WORK, "xdg-data") + os.pathsep + "/usr/share",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_ATTR_NOSYSTEM": "1",
+    }
+
+
+def env_for_screens(run_dir=None):
+    env = fixture_env(run_dir)
+    env["PATH"] = RELEASE + ":" + env["PATH"]
     # Nor the host's Rex server and agents service: a Rex on the screen
     # finds no server and keeps its agents in the shots' own folder (as
     # every tsession: a build of the tree served the live socket once,
     # 2026-11-26).
-    env.update(REX_SERVER_SOCKET="unix://" + os.path.join(WORK, "no-rex-server.sock"), OLO_REX_AGENTS_DIR=os.path.join(WORK, "rex-agents"))
+    address = "unix://" + os.path.join(WORK, "no-rex-server.sock")
+    env.update(REX_SERVER=address, REX_SERVER_SOCKET=address, OLO_REX_AGENTS_DIR=os.path.join(WORK, "rex-agents"))
     # Nor the computer's Token Manager (as every tsession: port 0 is no pool
     # to who asks, and any free port to a pool started on the screen).
     env.update(OLO_POOL_PORT="0", OLO_POOL_PROXY_PORT="0")
@@ -139,10 +165,6 @@ def env_for_screens(run_dir=RUN):
     # of a person's desktop.
     env.update(OLO_DESKBAR_DEMO_PERSON="1")
     env.update(software())
-    # (Nor the person's coding agents' settings: Terminal's settings for
-    # agents write hooks where these point.)
-    for k in ("WAYLAND_DISPLAY", "OLO_SOCKET", "OLO_SESSION", "OLO_SESSION_PID", "OLO_REAL_SESSION", "OLO_SCREEN", "DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
-        env.pop(k, None)
     return env
 
 
@@ -170,15 +192,26 @@ def software():
     sys.exit("readme-shots: no GPU here and no Mesa EGL to draw in software with (mesa's EGL vendor file)")
 
 
-def screen(*args, run_dir=RUN, name=NAME, check=False):
+def screen(*args, run_dir=None, name=NAME, check=False):
     """`olo-screen ARGS` on the shots' screen (NAME is put after the verb)."""
     argv = [os.path.join(RELEASE, "olo-screen"), args[0]]
     if args[0] not in ("list",):
         argv.append(name)
     argv += [str(a) for a in args[1:]]
-    r = subprocess.run(argv, env=env_for_screens(run_dir), capture_output=True, text=True, timeout=120)
-    if check and r.returncode:
+    runtime = run_dir or RUN
+    for path in (WORK, HOME, runtime):
+        check_owned(path)
+    if args[0] == "start":
+        # An interrupted start may already have launched its screen.
+        STARTED[name] = runtime
+    if args[0] == "stop" and STARTED.get(name) != runtime:
+        raise RuntimeError(f"this run did not start {name} here")
+    timeout = 30 if args[0] == "stop" else 120
+    r = subprocess.run(argv, cwd=WORK, env=env_for_screens(runtime), capture_output=True, text=True, timeout=timeout)
+    if r.returncode and (check or args[0] in ("start", "stop", "env", "run")):
         sys.exit(f"olo-screen {' '.join(argv[1:])}: {r.stderr or r.stdout}")
+    if args[0] == "stop":
+        del STARTED[name]
     return r.stdout
 
 
@@ -244,18 +277,34 @@ def place(w, x, y, width=None, height=None):
     ipc({"type": "place", "id": w["id"], "frame": {"x": int(x), "y": int(y), "width": int(width or f["width"]), "height": int(height or f["height"])}})
 
 
+def end_on_screen(pid, names=()):
+    """Keep the same process from the socket check through SIGTERM."""
+    display_socket = SCREEN_ENV.get("OLO_SOCKET")
+    if not display_socket or not pid:
+        return
+    try:
+        fd = PATHS["pidfd_open"](pid)
+        try:
+            if names:
+                with open(f"/proc/{pid}/comm", "rb") as f:
+                    if f.read().strip() not in names:
+                        return
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                if os.fsencode(f"OLO_SOCKET={display_socket}") in f.read().split(b"\0"):
+                    signal.pidfd_send_signal(fd, signal.SIGTERM)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
 def close_all():
     for w in windows():
         ipc({"type": "close", "id": w["id"]})
     time.sleep(1.5)
     # (One that asks before it closes: ended by its process, the screen's own.)
     for w in windows():
-        try:
-            env = open(f"/proc/{w['pid']}/environ", "rb").read()
-        except OSError:
-            continue
-        if f"OLO_SOCKET={SCREEN_ENV['OLO_SOCKET']}".encode() in env.split(b"\0"):
-            os.kill(w["pid"], 15)
+        end_on_screen(w["pid"])
     time.sleep(1)
 
 
@@ -289,7 +338,7 @@ def widgets(ws):
     settings(lambda s: s.__setitem__("deskbar", {"widgets": ws}))
 
 
-def grab(name, crop=None):
+def grab(name, crop=None, *, required=()):
     """The screen (or `crop`, in points) as a PIL picture, device pixels."""
     from PIL import Image
 
@@ -302,7 +351,18 @@ def grab(name, crop=None):
     said = screen(*args, check=True)
     if not os.path.exists(png):
         sys.exit(f"olo-screen look wrote no picture for {name}: {said.strip()[:300]}")
-    return Image.open(png).convert("RGB")
+    with Image.open(png) as saved:
+        image = saved.convert("RGB")
+    # A restarting desktop can return its plain background as a valid PNG.
+    # Recheck the subjects too, since a wallpaper can have many colors.
+    if image.getcolors(1):
+        sys.exit(f"{name} contains only one color. Check the screen's log.")
+    if required:
+        present = {(w["id"], w["pid"], w["app_id"]) for w in windows()}
+        for w in required:
+            if (w["id"], w["pid"], w["app_id"]) not in present:
+                sys.exit(f"{name} lost the window for {w['app_id']}.")
+    return image
 
 
 def save(im, name, width=None):
@@ -315,14 +375,11 @@ def save(im, name, width=None):
         im = im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
     path = os.path.join(OUT, f"{name}.png")
     im.save(path, optimize=True)
-    old = os.path.join(OUT, f"{name}.jpg")
-    if os.path.exists(old):
-        os.remove(old)
     print(f"{os.path.relpath(path, ROOT)} ({im.width}×{im.height}, {os.path.getsize(path) // 1024} KB)")
 
 
-def shot(name, crop=None, width=None):
-    save(grab(name, crop), name, width)
+def shot(name, crop=None, width=None, *, required=()):
+    save(grab(name, crop, required=required), name, width)
 
 
 def settle(seconds=2.5):
@@ -341,6 +398,7 @@ DESKBAR_WIDGETS = [
 
 # Olo's own wallpaper for the desktop pictures (its dark version in dark mode).
 DESKTOP_WALLPAPER = "pack:olo-orbit"
+SAMPLE_NOW = "2026-11-18T10:30"
 
 
 def terminal(*cmd, workdir=None):
@@ -380,9 +438,7 @@ def desktop_windows():
 
 
 def scene_tracker():
-    """Tracker: the Pictures folder as icons, the home folder under it,
-    and Quick Look on a tall picture beside them (Quick Look sizes itself
-    for what it shows: a wide one would cover both)."""
+    """Show Pictures beside a portrait in Quick Look, with Home in the next tab."""
     close_all()
     widgets(DESKBAR_WIDGETS)
     look("light", wallpaper=DESKTOP_WALLPAPER)
@@ -391,7 +447,7 @@ def scene_tracker():
     place(home, 110, 690, 860, 350)
     run("olo-tracker", os.path.join(HOME, "Pictures"))
     pics = wait_for(by_app("olo.tracker", "Pictures"))
-    place(pics, 70, 90, 900, 330)
+    place(pics, 70, 90, 850, 330)
     settle(2)
     screen("invoke", "view-icons", "--window", pics["id"])
     settle(1.5)
@@ -407,6 +463,9 @@ def scene_tracker():
     poster = wait_for(by_app("olo.tracker", "Poster.jpg"))
     tuck(poster)
     settle(2)
+    folder = frame_of(pics)
+    if folder["x"] + folder["width"] > frame_of(poster)["x"]:
+        raise RuntimeError("Quick Look covers the Pictures window")
     both_looks("olo-tracker", lambda n: shot_of(n, pics, poster))
 
 
@@ -415,24 +474,25 @@ def scene_features():
     close_all()
     widgets(DESKBAR_WIDGETS)
     look("light", wallpaper=DESKTOP_WALLPAPER)
-    calc = desktop_windows()[3]
+    subjects = desktop_windows()
+    calc = subjects[3]
     settle(2)
     # The palette (⌘Space).
     key("Cmd+Space")
     settle(1.5)
     type_text("term")
     settle(1.5)
-    shot("olo-palette")
+    shot("olo-palette", required=subjects)
     look("dark", wallpaper=DESKTOP_WALLPAPER)
     settle(3)
-    shot("olo-palette-dark")
+    shot("olo-palette-dark", required=subjects)
     look("light", wallpaper=DESKTOP_WALLPAPER)
     settle(3)
     key("Esc")
     settle(1)
     ipc({"type": "overview", "show": True})
     settle(2.5)
-    shot("olo-overview")
+    shot("olo-overview", required=subjects)
     ipc({"type": "overview", "show": False})
     settle(1)
     # (The calculator floats over a tiled workspace: closed, so the
@@ -441,7 +501,7 @@ def scene_features():
     settle(1)
     ipc({"type": "set_windowing_mode", "mode": "auto_tiling"})
     settle(3)
-    shot("olo-tiling")
+    shot("olo-tiling", required=subjects[:3])
     ipc({"type": "set_windowing_mode", "mode": "standard"})
     settle(1)
 
@@ -466,10 +526,10 @@ def scene_apps():
     # A chat open (the demo's: nobody's).
     screen("click", "--window", tg["id"], "--role", "ListItem", "--name", "Design Crew")
     settle(3)
-    shot("olo-viewer-telegram")
+    shot("olo-viewer-telegram", required=(viewer, tg))
     look("dark", wallpaper=DESKTOP_WALLPAPER)
     settle(3)
-    shot("olo-viewer-telegram-dark")
+    shot("olo-viewer-telegram-dark", required=(viewer, tg))
     look("light", wallpaper=DESKTOP_WALLPAPER)
 
 
@@ -482,7 +542,7 @@ def scene_styled_edit():
     edit = wait_for(by_app("olo.styled-edit"))
     place(edit, 260, 90, 1200, 900)
     settle(3)
-    shot("olo-styled-edit")
+    shot("olo-styled-edit", required=(edit,))
 
 
 def scene_preferences():
@@ -506,22 +566,22 @@ def scene_preferences():
 
 def scene_installer():
     """Olo's Installer, on a made-up stock Fedora (`OLO_SETUP_DEMO`:
-    Begin installs nothing): one full-screen program, its licence agreed
+    Begin installs nothing): one full-screen program, its license agreed
     to, ready to begin. The picture is the screen's middle, the window
     and the ground round it."""
     close_all()
     widgets([])
     look("light", wallpaper=DESKTOP_WALLPAPER)
     run("olo-installer", env={"OLO_SETUP_DEMO": "done"})
-    wait_for(by_app("olo.installer"))
+    installer = wait_for(by_app("olo.installer"))
     settle(3)
     screen("click", "--role", "Button", "--name", "Agree")
     settle(3)
     # Its window is drawn in one surface that covers the screen: found as
-    # what isn't the ground's colour, and the picture cut 16:10 round it.
+    # what isn't the ground's color, and the picture cut 16:10 round it.
     from PIL import ImageChops, Image
 
-    full = grab("olo-installer")
+    full = grab("olo-installer", required=(installer,))
     ground = Image.new("RGB", full.size, full.getpixel((8, 8)))
     x0, y0, x1, y1 = ImageChops.difference(full, ground).getbbox()
     cw = min(full.width, max(round((x1 - x0) * 1.9), 1920))
@@ -537,9 +597,7 @@ def scene_agents():
     only this demo's screen is listed (not the shots' own, nor the
     computer's agents')."""
     agents_run = os.path.join(WORK, "run-agents")
-    os.makedirs(agents_run, mode=0o700, exist_ok=True)
     research = lambda *a: screen(*a, run_dir=agents_run, name="research")
-    research("stop")
     print(research("start", "--size", "1280x800").strip()[:200])
     research("run", "olo-styled-edit", os.path.join(HOME, "Documents", "Welcome.md"))
     time.sleep(6)
@@ -554,7 +612,7 @@ def scene_agents():
     viewer = wait_for(lambda w: w["app_id"] == "olo.screen")
     place(viewer, 60, 60, *window_size((1560, 980)))
     settle(7)
-    shot("olo-agent-screens")
+    shot("olo-agent-screens", required=(viewer,))
     research("stop")
 
 
@@ -565,7 +623,8 @@ def scene_agents():
 # shows what Terminal's hook tells an agent as it starts there (the real
 # words), and waits. Nothing of any agent's own interface is drawn.
 STAND_IN = r"""#!/bin/bash
-olo-terminal --tab-title "$*" >/dev/null 2>&1
+PATH=/usr/bin:/bin
+"$OLO_SHOTS_BUILD/olo-terminal" --tab-title "$*" >/dev/null 2>&1
 clear
 if [ -n "$ASKS" ]; then
     # Asking leave to go on, as an agent does (the words Auto Approve
@@ -578,7 +637,7 @@ if [ -n "$ASKS" ]; then
     exec sleep 100000
 fi
 printf '\n\e[2m  What Olo Terminal tells a coding agent as it starts in this tab (the home folder written ~):\e[0m\n\n'
-printf '{"session_id":"shots-%s","cwd":"%s","hook_event_name":"SessionStart"}' "$$" "$PWD" | olo-terminal --agent-context | sed "s|$HOME|~|g" | fold -s -w 104 | sed 's/^/  /'
+printf '{"session_id":"shots-%s","cwd":"%s","hook_event_name":"SessionStart"}' "$$" "$PWD" | "$OLO_SHOTS_BUILD/olo-terminal" --agent-context | sed "s|$HOME|~|g" | fold -s -w 104 | sed 's/^/  /'
 exec -a "$(basename "$0")" sleep 100000 2>/dev/null || sleep 100000
 """
 
@@ -590,11 +649,17 @@ def agents_world():
     src = os.path.join(HOME, "src")
     shutil.rmtree(src, ignore_errors=True)
     shutil.rmtree(os.path.join(HOME, "worktrees"), ignore_errors=True)
-    git = lambda d, *a: subprocess.run(["/usr/bin/git", "-C", d, "-c", "user.name=Mira", "-c", "user.email=mira@example.com", *a], check=True, capture_output=True)
+
+    def git(d, *args):
+        subprocess.run(
+            ["/usr/bin/git", "-C", d, "-c", "core.hooksPath=/dev/null", "-c", "user.name=Mira", "-c", "user.email=mira@example.com", *args],
+            cwd=WORK, env=fixture_env(), check=True, capture_output=True, timeout=30,
+        )
+
     for repo in ("shop-web", "shop-api"):
         d = os.path.join(src, repo)
         os.makedirs(d)
-        git(d, "init", "-q", "-b", "main")
+        git(d, "init", "--template=", "-q", "-b", "main")
         with open(os.path.join(d, "README.md"), "w") as f:
             f.write(f"# {repo}\n")
         git(d, "add", ".")
@@ -639,16 +704,22 @@ def command_like(start):
     return next((m["command"] for m in menu_items() if m["command"].startswith(start)), None)
 
 
+def agent_tab(bin, folder, *, tab=True):
+    # A running Terminal receives the command for each new tab. Give
+    # each shell only the stand-ins to find, even if one goes missing.
+    run("olo-terminal", *(["--tab"] if tab else []), "-w", folder, "-e", "/usr/bin/env",
+        f"PATH={bin}", f"OLO_SHOTS_BUILD={RELEASE}", "PS1=\\W \\$ ", "/bin/bash", "--norc", "--noprofile", "-i")
+
+
 def agents_terminal(src, bin, folders, frame):
     """A Terminal with a tab in each of `folders`, plain shells whose
     prompt is the folder's name, the stand-ins on their PATH."""
-    shell = ["bash", "--norc", "--noprofile", "-i"]
-    run("olo-terminal", "-w", folders[0], "-e", *shell, env={"PS1": "\\W \\$ ", "HOME": HOME, "PATH": f"{bin}:{RELEASE}:/usr/bin:/bin"})
+    agent_tab(bin, folders[0], tab=False)
     term = wait_for(by_app("olo.terminal"))
     place(term, *frame)
     settle(2)
     for folder in folders[1:]:
-        run("olo-terminal", "--tab", "-w", folder, "-e", *shell)
+        agent_tab(bin, folder)
         settle(2)
     activate(term)
     return term
@@ -663,7 +734,7 @@ def scene_terminal_agents():
     look("light", wallpaper=DESKTOP_WALLPAPER)
     src, bin = agents_world()
     refunds = os.path.join(HOME, "worktrees", "shop-api", "refunds")
-    agents_terminal(src, bin, [os.path.join(src, "shop-web"), os.path.join(src, "shop-api"), refunds], (250, 150, 980, 520))
+    term = agents_terminal(src, bin, [os.path.join(src, "shop-web"), os.path.join(src, "shop-api"), refunds], (250, 150, 980, 520))
     # The group, named by the person: the first tab starts it, the others join.
     screen("invoke", "tab:0")
     settle(0.6)
@@ -685,7 +756,7 @@ def scene_terminal_agents():
         type_text(words + "\n")
         settle(3.5)
     settle(3)
-    shot("olo-terminal-agents", crop=AGENTS_CROP)
+    shot("olo-terminal-agents", crop=AGENTS_CROP, required=(term,))
 
     # A tab's menu, Keep It Going's own open beside it.
     x, y, w, h = where("Tab", "Add the refunds endpoint")
@@ -695,7 +766,7 @@ def scene_terminal_agents():
         screen("move", at[0] + at[2] // 2, at[1] + at[3] // 2)
         settle(1.5)
     debug("menu-open")
-    shot("olo-terminal-agent-menu", crop=AGENTS_CROP)
+    shot("olo-terminal-agent-menu", crop=AGENTS_CROP, required=(term,))
     key("Escape", "Escape")
     settle(1)
 
@@ -707,13 +778,13 @@ def scene_terminal_agents():
     type_text("refunds-export")
     settle(2)
     debug("worktree")
-    shot("olo-terminal-worktree", crop=AGENTS_CROP)
-    key("Escape")
+    shot("olo-terminal-worktree", crop=AGENTS_CROP, required=(term, dialog))
+    screen("click", "--window", dialog["id"], "--role", "Button", "--name", "Cancel", check=True)
     settle(1)
 
     # An agent asking leave to go on, and Auto Approve counting down to
     # its Yes: turned on from the tab's menu, as the person does.
-    run("olo-terminal", "--tab", "-w", os.path.join(src, "shop-web"), "-e", "bash", "--norc", "--noprofile", "-i")
+    agent_tab(bin, os.path.join(src, "shop-web"))
     settle(2.5)
     type_text(' ASKS=1 claude "Run the tests"\n')
     settle(3)
@@ -723,20 +794,20 @@ def scene_terminal_agents():
     screen("click", "--role", "MenuItem", "--name", "Auto Approve")
     settle(4)
     debug("auto-approve")
-    shot("olo-terminal-auto-approve", crop=AGENTS_CROP)
+    shot("olo-terminal-auto-approve", crop=AGENTS_CROP, required=(term,))
 
-    # Preferences ▸ Terminal: what agents are told, what Keep It Going
-    # says, where worktrees go. (The stand-ins ended first: a Terminal
-    # with programs running asks before it closes.)
+    # Terminal asks before closing a tab with a running program.
     end_stand_ins()
     close_all()
-    run("olo-preferences", "terminal")
+    run("olo-preferences", "terminal", "--tab", "Coding Agents")
     prefs = wait_for(by_app("olo.preferences"))
     place(prefs, 300, 140)
     settle(3)
     f = next(w for w in windows() if w["id"] == prefs["id"])["frame"]
     debug("prefs")
-    shot("olo-terminal-agent-prefs", crop=(f["x"] - 70, f["y"] - 60, f["width"] + 140, f["height"] + 120))
+    if "Tell coding agents about the repositories" not in screen("tree", "--window", prefs["id"], check=True):
+        sys.exit("Terminal Preferences did not open on Coding Agents.")
+    shot("olo-terminal-agent-prefs", crop=(f["x"] - 70, f["y"] - 60, f["width"] + 140, f["height"] + 120), required=(prefs,))
     settings(lambda s: s["terminal"].update(agent_context=False, agent_titles=False))
 
 
@@ -748,13 +819,8 @@ AGENTS_CROP = (190, 90, 1100, 640)
 def end_stand_ins():
     """The coding agents' stand-ins on the screen, ended (by pid: what has
     this screen's socket and one of their names)."""
-    mine = f"OLO_SOCKET={SCREEN_ENV['OLO_SOCKET']}".encode()
     for pid in filter(str.isdigit, os.listdir("/proc")):
-        try:
-            if open(f"/proc/{pid}/comm").read().strip() in ("claude", "codex", "sleep") and mine in open(f"/proc/{pid}/environ", "rb").read().split(b"\0"):
-                os.kill(int(pid), 15)
-        except OSError:
-            pass
+        end_on_screen(int(pid), (b"claude", b"codex", b"sleep"))
     time.sleep(1.5)
 
 
@@ -794,7 +860,7 @@ def shot_of(name, *ws, pad=44, width=None):
     fs = [frame_of(w) for w in ws]
     x0, y0 = max(0, min(f["x"] for f in fs) - pad), max(0, min(f["y"] for f in fs) - pad)
     x1, y1 = min(CLEAR, max(f["x"] + f["width"] for f in fs) + pad), min(H, max(f["y"] + f["height"] for f in fs) + pad)
-    shot(name, crop=(x0, y0, x1 - x0, y1 - y0), width=width)
+    shot(name, crop=(x0, y0, x1 - x0, y1 - y0), width=width, required=ws)
 
 
 def tuck(w, right=CLEAR - 44, bottom=None):
@@ -866,8 +932,8 @@ def scene_calendar_todo():
     close_all()
     widgets([])
     look("light", wallpaper=DESKTOP_WALLPAPER)
-    cal = one("olo.calendar", "olo-calendar", env={"OLO_CALENDAR_DEMO": "1"}, at=(40, 70), size=(900, 600))
-    todo = one("olo.todo", "olo-todo", env={"OLO_TODO_DEMO": "1", "OLO_TODO_DIR": os.path.join(WORK, "todo")}, at=(560, 380), size=(930, 620))
+    cal = one("olo.calendar", "olo-calendar", env={"OLO_CALENDAR_DEMO": "1", "OLO_CALENDAR_NOW": SAMPLE_NOW}, at=(40, 70), size=(900, 600))
+    todo = one("olo.todo", "olo-todo", env={"OLO_TODO_DEMO": "1", "OLO_TODO_NOW": SAMPLE_NOW, "OLO_TODO_DIR": os.path.join(WORK, "todo")}, at=(560, 380), size=(930, 620))
     settle(5)
     screen("click", "--window", cal["id"], "--role", "Tab", "--name", "Week")
     tuck(todo)
@@ -971,11 +1037,11 @@ def scene_rex_host():
 
 def scene_desktop():
     """The desktop: Rex on its demo's agents, Tracker with a picture's
-    preview, Calendar, and Deskbar with its live widgets."""
+    preview, Calendar, and Deskbar with sample readings."""
     close_all()
     widgets(DESKBAR_WIDGETS)
     look("light", wallpaper=DESKTOP_WALLPAPER)
-    cal = one("olo.calendar", "olo-calendar", env={"OLO_CALENDAR_DEMO": "1"}, at=(1084, 480), size=(730, 560))
+    cal = one("olo.calendar", "olo-calendar", env={"OLO_CALENDAR_DEMO": "1", "OLO_CALENDAR_NOW": SAMPLE_NOW}, at=(1084, 480), size=(730, 560))
     run("olo-tracker", HOME)
     tracker = wait_for(by_app("olo.tracker", "Home"))
     place(tracker, 40, 710, 800, 330)
@@ -987,7 +1053,7 @@ def scene_desktop():
     key("Right")
     settle(1.5)
     activate(rex)
-    both_looks("olo-desktop", lambda n: shot(n))
+    both_looks("olo-desktop", lambda n: shot(n, required=(cal, tracker, rex)))
 
 
 SIX_THEMES = [("classic", "light"), ("platinum", "light"), ("beos", "light"), ("amiga", "light"), ("aqua", "light"), ("tokyo-night", "dark")]
@@ -1000,12 +1066,12 @@ def scene_themes():
     close_all()
     widgets(DESKBAR_WIDGETS)
     look("light")
-    desktop_windows()
+    subjects = desktop_windows()
     tiles = []
     for icons, mode in SIX_THEMES:
         look(mode, icons)
         settle(4)
-        tiles.append(grab(f"theme-{icons}-{mode}").resize((SIZE[0] // 3, SIZE[1] // 3), Image.LANCZOS))
+        tiles.append(grab(f"theme-{icons}-{mode}", required=subjects).resize((SIZE[0] // 3, SIZE[1] // 3), Image.LANCZOS))
     gap = 12
     tw, th = SIZE[0] // 3, SIZE[1] // 3
     sheet = Image.new("RGB", (3 * tw + 2 * gap, 2 * th + gap), (128, 128, 128))
@@ -1030,7 +1096,7 @@ def website_app_shot(name, w):
         f = next((x for x in windows() if x["id"] == w["id"]), w)
         fr, tab = f["frame"], f.get("tab_frame")
         top = tab["y"] + tab["height"] if tab else fr["y"]
-        shot(f"{name}-{mode}", crop=(fr["x"], top, fr["width"], fr["y"] + fr["height"] - top))
+        shot(f"{name}-{mode}", crop=(fr["x"], top, fr["width"], fr["y"] + fr["height"] - top), required=(w,))
 
     for mode in ("light", "dark"):
         look(mode, wallpaper=DESKTOP_WALLPAPER)
@@ -1062,9 +1128,7 @@ def website_app(name):
         settle(3)
     elif name == "agent-screens":
         agents_run = os.path.join(WORK, "run-agents")
-        os.makedirs(agents_run, mode=0o700, exist_ok=True)
         research = lambda *a: screen(*a, run_dir=agents_run, name="research")
-        research("stop")
         research("start", "--size", "1280x800")
         research("run", "olo-styled-edit", os.path.join(HOME, "Documents", "Welcome.md"))
         time.sleep(6)
@@ -1106,12 +1170,12 @@ def website_app(name):
         type_text("1000/120\n")
         settle(1)
     elif name == "calendar":
-        w = demo("olo.calendar", "olo-calendar", OLO_CALENDAR_DEMO="1")
+        w = demo("olo.calendar", "olo-calendar", OLO_CALENDAR_DEMO="1", OLO_CALENDAR_NOW=SAMPLE_NOW)
         settle(5)
         screen("click", "--window", w["id"], "--role", "Tab", "--name", "Week")
         settle(2)
     elif name == "todo":
-        w = demo("olo.todo", "olo-todo", OLO_TODO_DEMO="1", OLO_TODO_DIR=os.path.join(WORK, "todo"))
+        w = demo("olo.todo", "olo-todo", OLO_TODO_DEMO="1", OLO_TODO_NOW=SAMPLE_NOW, OLO_TODO_DIR=os.path.join(WORK, "todo"))
         settle(5)
         screen("click", "--window", w["id"], "--role", "ListItem", "--name", "Call Ann about the trip")
         settle(1.5)
@@ -1202,9 +1266,7 @@ SCENES = {
 
 
 def start():
-    shutil.rmtree(WORK, ignore_errors=True)
-    os.makedirs(RUN, mode=0o700)
-    subprocess.run([os.path.join(ROOT, "tools/dev/fixture-home"), HOME], check=True, capture_output=True, env=dict(os.environ, PATH="/usr/bin:" + os.environ.get("PATH", "")))
+    subprocess.run([os.path.join(ROOT, "tools/dev/fixture-home"), HOME], cwd=WORK, env=fixture_env(), check=True, capture_output=True, timeout=30)
     # A document to show, and some of Olo's own pictures to show in it.
     with open(os.path.join(HOME, "Documents", "Welcome.md"), "w") as f:
         f.write(WELCOME)
@@ -1236,7 +1298,7 @@ def start():
         fonts = os.path.join(HOME, ".local", "share", "fonts")
         os.makedirs(fonts, exist_ok=True)
         shutil.copy(emoji, fonts)
-    elif "emoji" not in subprocess.run(["fc-list"], capture_output=True, text=True).stdout.lower():
+    elif "emoji" not in subprocess.run(["fc-list"], cwd=WORK, env=fixture_env(), capture_output=True, text=True, timeout=30).stdout.lower():
         print("readme-shots: this computer has no emoji font: emoji will be boxes (OLO_SHOTS_EMOJI_FONT=FILE gives the screen one)", file=sys.stderr)
     # (`--size` is in points.)
     out = screen("start", "--size", f"{W}x{H}", "--scale", str(SCALE), check=True)
@@ -1244,24 +1306,267 @@ def start():
     SCREEN_ENV.update(dict(line.split("=", 1) for line in screen("env").replace("export ", "").split("\n") if "=" in line))
     for k, v in list(SCREEN_ENV.items()):
         SCREEN_ENV[k] = v.strip().strip("'\"")
-    if "OLO_SOCKET" not in SCREEN_ENV:
-        sys.exit(f"the screen's environment has no OLO_SOCKET: {SCREEN_ENV}")
+    if not SCREEN_ENV.get("OLO_SOCKET"):
+        sys.exit("The sample screen did not report its window server socket.")
     time.sleep(6)
     # Nothing locks, blanks or sleeps the screen while the scenes run.
     settings(lambda s: s.update(power=dict(s.get("power", {}), display_off_minutes=0, sleep_minutes=0, lock_on_display_off=False), screen_saver=dict(s.get("screen_saver", {}), enabled=False, lock=False)))
 
 
 def stop():
-    screen("stop")
-    # `olo-screen stop` can leave processes behind (docs/AGENT-NOTES.md):
-    # end, by pid, what still has this screen's socket.
-    mine = f"OLO_SOCKET={SCREEN_ENV.get('OLO_SOCKET', '-')}".encode()
-    for pid in filter(str.isdigit, os.listdir("/proc")):
+    failures = []
+    for name, runtime in reversed(list(STARTED.items())):
         try:
-            if mine in open(f"/proc/{pid}/environ", "rb").read().split(b"\0"):
-                os.kill(int(pid), 15)
-        except OSError:
-            pass
+            screen("stop", name=name, run_dir=runtime)
+        except (Exception, SystemExit) as error:
+            failures.append(f"could not stop {name}: {error}")
+    # Programs can outlive the screen. End only those with its socket.
+    if SCREEN_ENV.get("OLO_SOCKET"):
+        try:
+            check_owned(WORK)
+            check_owned(RUN)
+            for pid in filter(str.isdigit, os.listdir("/proc")):
+                end_on_screen(int(pid))
+        except (OSError, RuntimeError) as error:
+            failures.append(str(error))
+    return failures
+
+
+def remove_work():
+    for path in OWNED:
+        check_owned(path)
+    # A replacement of WORK must never become the root of the removal.
+    # A directory opened before setup may still list the empty folder.
+    folder = os.open(".", os.O_DIRECTORY, dir_fd=OWNED[WORK])
+    try:
+        for name in os.listdir(folder):
+            if stat.S_ISDIR(os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode):
+                shutil.rmtree(name, dir_fd=folder)
+            else:
+                os.unlink(name, dir_fd=folder)
+    finally:
+        os.close(folder)
+    check_owned(WORK)
+    os.rmdir(WORK)
+
+
+def capture(wanted):
+    global WORK, HOME, RUN
+    WORK = None
+    ready = capturing = finished = False
+    interrupted = None
+    previous = {}
+
+    def interrupt(signum, _):
+        nonlocal interrupted
+        # Finish registration first. Once cleanup starts, a second
+        # signal must not interrupt either screen's stop.
+        if interrupted is None:
+            interrupted = signum
+            if capturing:
+                raise SystemExit(128 + signum)
+
+    try:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            previous[sig] = signal.signal(sig, interrupt)
+        WORK = PATHS["check_root"](NAME, max_bytes=56)
+        HOME = os.path.join(WORK, "home")
+        RUN = os.path.join(WORK, "run")
+        for path in (WORK, HOME, RUN, os.path.join(WORK, "run-agents")):
+            if path != WORK:
+                os.mkdir(path, 0o700)
+            OWNED[path] = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+        ready = capturing = True
+        if interrupted:
+            raise SystemExit(128 + interrupted)
+        start()
+        for s in wanted:
+            print(f"== {s}")
+            SCENES[s]()
+        finished = True
+    finally:
+        capturing = False
+        failures = []
+        try:
+            if ready:
+                failures = stop()
+                # Keep the guest's launch logs when a scene failed.
+                if finished and not failures and not os.environ.get("OLO_SHOTS_KEEP"):
+                    try:
+                        remove_work()
+                    except (OSError, RuntimeError) as error:
+                        failures.append(str(error))
+            for failure in failures:
+                print(f"readme-shots: {failure}", file=sys.stderr)
+            if WORK and (not finished or failures or os.environ.get("OLO_SHOTS_KEEP")):
+                print(f"readme-shots: kept {WORK}", file=sys.stderr)
+        finally:
+            for fd in OWNED.values():
+                os.close(fd)
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+    # A capture error has already propagated with its original traceback.
+    if interrupted:
+        raise SystemExit(128 + interrupted)
+    if failures:
+        raise SystemExit(1)
+
+
+def isolated(wanted):
+    """Give all the sample desktops a private process list, network and filesystem."""
+    import fcntl
+    from pathlib import Path
+
+    if "website-apps" in wanted and not os.environ.get("OLO_SHOTS_OUT"):
+        sys.exit("website-apps needs OLO_SHOTS_OUT for the website pictures.")
+    if not os.path.isfile("/usr/bin/bwrap"):
+        sys.exit("Install bubblewrap to keep the screenshot desktop separate from the running desktop.")
+    interrupted = None
+    waiting = False
+    previous = {}
+
+    def check_signal():
+        if interrupted is not None:
+            raise SystemExit(128 + interrupted)
+
+    def interrupt(signum, _):
+        nonlocal interrupted
+        if interrupted is None:
+            interrupted = signal.Signals(signum)
+            # subprocess.run kills the wrapper on an exception. Its
+            # private PID namespace then loses the worker and children.
+            if waiting:
+                check_signal()
+
+    global WORK
+    output = os.open(OUT, os.O_DIRECTORY)
+    try:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            previous[sig] = signal.signal(sig, interrupt)
+        try:
+            fcntl.flock(output, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(f"Another capture is writing pictures in {OUT}.")
+        WORK = PATHS["check_root"](NAME, max_bytes=56)
+        OWNED[WORK] = os.open(WORK, os.O_DIRECTORY | os.O_NOFOLLOW)
+        root = Path(WORK)
+        try:
+            cmd = ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session",
+                   "--proc", "/proc", "--dev", "/dev", "--ro-bind", "/usr", "/usr",
+                   "--ro-bind", RELEASE, "/programs", "--ro-bind", os.path.join(ROOT, "data"), "/olo/data"]
+            for name in ("bin", "lib", "lib64", "sbin", "etc/fonts", "etc/ld.so.cache", "etc/os-release"):
+                cmd.extend(["--ro-bind-try", "/" + name, "/" + name])
+            for script in ("readme-shots", "tsession-paths", "fixture-home"):
+                cmd.extend(["--ro-bind", os.path.join(ROOT, "tools/dev", script), "/olo/tools/dev/" + script])
+            for directory, where in (("home", "/home/sam"), ("run", "/run/sam"), ("tmp", "/tmp"),
+                                     ("work", "/var/tmp"), ("pictures", "/pictures")):
+                (root / directory).mkdir(mode=0o700)
+                cmd.extend(["--bind", root / directory, where])
+            pictures = root / "pictures"
+            OWNED[pictures] = os.open(pictures, os.O_DIRECTORY | os.O_NOFOLLOW)
+            uid, gid = os.getuid(), os.getgid()
+            for name, contents in (
+                ("passwd", f"sam:x:{uid}:{gid}:Sam:/home/sam:/bin/bash\n"),
+                ("group", f"sam:x:{gid}:\n"), ("hosts", "127.0.0.1 localhost\n"),
+                ("machine-id", "0123456789abcdef0123456789abcdef\n"),
+            ):
+                (root / name).write_text(contents)
+                cmd.extend(["--ro-bind", root / name, "/etc/" + name])
+            env = dict(HOME="/home/sam", LOGNAME="sam", USER="sam", PATH="/usr/bin:/bin", LANG="C.UTF-8",
+                       XDG_RUNTIME_DIR="/run/sam", TMPDIR="/var/tmp", OLO_SHOTS_BUILD="/programs", OLO_SHOTS_OUT="/pictures")
+            for key in ("OLO_SHOTS_WINDOW", "OLO_SHOTS_FLIP", "OLO_SHOTS_APPS", "OLO_SHOTS_SOFTWARE", "OLO_SHOTS_DEBUG", "OLO_SHOTS_KEEP"):
+                if key in os.environ:
+                    env[key] = os.environ[key]
+            if font := os.environ.get("OLO_SHOTS_EMOJI_FONT"):
+                env["OLO_SHOTS_EMOJI_FONT"] = "/emoji" + Path(font).suffix
+                cmd.extend(["--ro-bind", os.path.abspath(font), env["OLO_SHOTS_EMOJI_FONT"]])
+            if env.get("OLO_SHOTS_SOFTWARE") != "1" and os.path.isdir("/dev/dri"):
+                cmd.extend(["--dev-bind", "/dev/dri", "/dev/dri"])
+            # Only the worker sees /pictures. Copy complete images to the
+            # requested directory after every scene and both stops succeed.
+            worker = "import runpy, sys\nrunpy.run_path('/olo/tools/dev/readme-shots')['capture'](sys.argv[1:])"
+            cmd.extend(["--chdir", "/olo", "--remount-ro", "/", "--", "/usr/bin/python3", "-IB", "-c", worker, *wanted])
+            count = sum(len(WEBSITE_APPS) if scene == "website-apps" else 1 for scene in wanted)
+            waiting = True
+            try:
+                check_signal()
+                status = subprocess.run(cmd, cwd=root, stdin=subprocess.DEVNULL, env=env, start_new_session=True, timeout=600 * count).returncode
+            finally:
+                waiting = False
+            check_signal()
+            if status:
+                raise SystemExit(status if status > 0 else 128 - status)
+            check_owned(WORK)
+            check_owned(pictures)
+            if not os.path.samestat(os.fstat(output), os.stat(OUT)):
+                sys.exit(f"The output folder changed during capture: {OUT}")
+            install_pictures(pictures, output, check_signal)
+            check_signal()
+        except BaseException:
+            print(f"readme-shots: kept {WORK}", file=sys.stderr)
+            raise
+        else:
+            if os.environ.get("OLO_SHOTS_KEEP"):
+                print(f"readme-shots: kept {WORK}", file=sys.stderr)
+            else:
+                remove_work()
+        finally:
+            if (fd := OWNED.pop(root / "pictures", None)) is not None:
+                os.close(fd)
+            os.close(OWNED.pop(WORK))
+    finally:
+        os.close(output)
+        if interrupted is not None:
+            print(f"readme-shots: received {interrupted.name}", file=sys.stderr)
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    check_signal()
+
+
+def install_pictures(folder, output, check_signal):
+    """Finish every copy before replacing any of the previous pictures."""
+    import re
+    import secrets
+
+    if not stat.S_ISDIR(folder.lstat().st_mode):
+        sys.exit("The capture folder was replaced.")
+    pictures = list(folder.iterdir())
+    for image in pictures:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.png", image.name) or not stat.S_ISREG(image.lstat().st_mode):
+            sys.exit(f"Unexpected file in the capture folder: {image.name}")
+        # Check every destination before replacing the first image.
+        names = [image.name]
+        if not os.environ.get("OLO_SHOTS_OUT"):
+            names.append(image.stem + ".jpg")
+        for name in names:
+            try:
+                entry = os.stat(name, dir_fd=output, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(entry.st_mode):
+                sys.exit(f"Expected a regular picture file: {name}")
+    staged = []
+    try:
+        for image in pictures:
+            temp = ".capture-" + secrets.token_hex(12)
+            fd = os.open(temp, os.O_WRONLY | os.O_EXCL | os.O_CREAT, 0o666, dir_fd=output)
+            staged.append((temp, image))
+            with os.fdopen(fd, "wb") as target, image.open("rb") as source:
+                shutil.copyfileobj(source, target)
+            check_signal()
+        # Finish this short sequence of renames even if interrupted.
+        while staged:
+            temp, image = staged[-1]
+            os.replace(temp, image.name, src_dir_fd=output, dst_dir_fd=output)
+            staged.pop()
+            if not os.environ.get("OLO_SHOTS_OUT"):
+                try:
+                    os.unlink(image.stem + ".jpg", dir_fd=output)
+                except FileNotFoundError:
+                    pass
+    finally:
+        for temp, _ in staged:
+            os.unlink(temp, dir_fd=output)
 
 
 WELCOME = """# Welcome to Olo
@@ -1273,7 +1578,7 @@ A desktop in the spirit of **BeOS**, written in Rust for Wayland.
 - **Tracker**, spatial folders with columns, lists and icons
 - **Deskbar**, with live widgets for the processor, network and memory
 - **StyledEdit**, **Terminal**, **DeskCalc** and the **Viewer**
-- Light, dark and night modes, five looks and twenty-three colour schemes
+- Light, dark and night modes, five looks and twenty-three color schemes
 
 ## Shortcuts
 
@@ -1296,11 +1601,4 @@ if __name__ == "__main__":
     unknown = [s for s in wanted if s not in SCENES]
     if unknown:
         sys.exit(f"no scene {unknown}; the scenes: {', '.join(SCENES)}")
-    start()
-    try:
-        for s in wanted:
-            print(f"== {s}")
-            SCENES[s]()
-    finally:
-        # (OLO_SHOTS_KEEP: the work folder's pictures are looked at after.)
-        stop()
+    isolated(wanted)

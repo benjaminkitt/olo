@@ -329,6 +329,8 @@ struct Signal {
 pub struct Fleet {
     hover: Option<Spot>,
     flows: Vec<Flow>,
+    #[cfg(test)]
+    pub(crate) message_path: RefCell<Vec<Point<Pixels>>>,
     tick: Option<olo_kit::TimerId>,
     /// The latest of what passed, the newest first: when, and what.
     signals: VecDeque<Signal>,
@@ -1164,13 +1166,12 @@ impl ArmadaApp {
             let own = |section: BoardSection| self.board.iter().find(|e| e.section == section && e.owner.as_deref() == Some(agent.handle.as_str())).map(|e| e.text.clone());
             let (doing, decision, blocked) = (own(BoardSection::Doing), own(BoardSection::DecisionsForOwner), own(BoardSection::BlockedOn).is_some());
             // (What its row in the tree says in amber or red is said first, whatever its note.
-            // Then what needs the person: its decision for them. Paused, or its box about to
-            // be answered for it, comes before what auto mode refused it this turn and its
-            // note, as its row has it.)
+            // A decision for the person comes next. Show a pause, a drain or an automatic
+            // answer before the agent's own note, as in the tree.)
             let under = match (&agent.status_note, doing, &decision) {
                 _ if row_attention(agent) != AttentionSeverity::None => agent_subline_in(agent, project_root),
                 (_, _, Some(decision)) => decision.clone(),
-                _ if matches!(agent.state, AgentState::Paused { .. }) || auto_approving(agent) => agent_subline_in(agent, project_root),
+                _ if matches!(agent.state, AgentState::Paused { .. } | AgentState::Draining { .. }) || auto_approving(agent) => agent_subline_in(agent, project_root),
                 _ if live && agent.refused.is_some() => agent.refused.as_ref().map(crate::refused_line).unwrap_or_default(),
                 (Some(note), _, _) if !note.trim().is_empty() && live => note.trim().to_owned(),
                 (_, Some(doing), _) if live => doing,
@@ -1778,12 +1779,24 @@ impl ArmadaApp {
                     // Where there is no room under the words, over the row, half way between
                     // the rings and what is above them (5 points over the rings, it was set
                     // against the chosen one's).
-                    let x0 = f32::from(shore.x);
+                    // The crane stands last on the strip. Where its jib or crate reaches
+                    // across this passage, leave room for the lamp and the outline.
+                    let start = |y: f32| {
+                        if let Some(crane) = placed.last()
+                            && let Look::Crane { busy, jib } = crane.look
+                        {
+                            let clearance = crane.len * if busy { 0.15 } else { 0.08 } + 6.0;
+                            if (f32::from(crane.at.y) - y).abs() < clearance {
+                                return f32::from(crane.at.x) + jib + clearance;
+                            }
+                        }
+                        f32::from(shore.x)
+                    };
                     // (What is on the water: the harbour strip's vault, pool and crane stand
                     // at heights of their own, and counted as a row below, sent this over.)
                     let same_row = |p: &&Placed| !p.on_land() && (p.at.y - to.at.y).abs() < px(1.0);
                     if !placed.iter().filter(same_row).any(|p| p.at.x < to.at.x) {
-                        return Some((vec![straight(pt(x0, ty), stern)], fade));
+                        return Some((vec![straight(pt(start(ty), ty), stern)], fade));
                     }
                     let bottom_of = |j: usize| captions[j].as_ref().map_or(f32::from(placed[j].at.y) + placed[j].ring().1 + RING_OUT, |c| f32::from(c.bounds.bottom()));
                     let row_words = (0..placed.len()).filter(|&j| same_row(&&placed[j])).map(bottom_of).fold(ty, f32::max);
@@ -1797,6 +1810,7 @@ impl ArmadaApp {
                         let ceiling = (0..placed.len()).filter(|&j| !placed[j].on_land() && placed[j].at.y < to.at.y - px(1.0)).map(bottom_of).fold(f32::from(inner.top()), f32::max);
                         ((ceiling + placed.iter().filter(same_row).map(ring_top).fold(ty, f32::min)) / 2.0, 1.0)
                     };
+                    let x0 = start(band);
                     let r = 10.0f32.min((ty - band).abs() / 2.0).min((x - x0) / 2.0).min((f32::from(stern.x) - x) / 2.0).max(0.0);
                     let turn = pt(x - r, band);
                     let rise_end = pt(x, ty - turn_dir * r);
@@ -1829,6 +1843,10 @@ impl ArmadaApp {
             for (flow, computed) in fleet.flows.iter().zip(&flow_ways) {
                 if let Some((pieces, fade, _)) = computed {
                     let ends: Vec<&Spot> = [&flow.from, &flow.to].into_iter().filter_map(|e| if let End::Spot(s) = e { Some(s) } else { None }).collect();
+                    #[cfg(test)]
+                    if flow.from == End::Shore {
+                        fleet.message_path.replace(flattened(pieces));
+                    }
                     dashed_way(g, pieces, tie.opacity(0.9 * *fade), 1.5, &keep(&ends));
                 }
             }

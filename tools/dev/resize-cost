@@ -4,28 +4,30 @@
 
   resize-cost NAME LABEL ROUNDS APP_ID CMD [ARGS…]
 
-In test session NAME (started already, on the GPU as the person's
-programs draw: `TSESSION_GPU=1 tsession start NAME 3456x2234 --home
-/var/tmp/olo-bench/home`, the benchmark's home), closes what's
-open, starts CMD under perf, lets it settle (SETTLE seconds, 14), then
+In the running test session NAME, resize-cost closes open windows,
+starts CMD under perf, lets it settle (SETTLE seconds, 14), then
 drags its window's corner as tools/dev/bench's "live resize" does,
 ROUNDS times over (36 steps each, STEP_MS apart, 45: long enough that
 every step is drawn, so two builds draw the same number of frames; at
 16.7 a build that skips frames looks cheaper than it is), and prints
 what the resize's own seconds cost a step.
 
-Use the same TSESSION_DIR as the benchmark. When set, its olo-bench/home
-and desks/prf/bus replace the default paths in these examples.
+Set TSESSION_DIR before running the benchmark so both builds can use
+the same sample files.
 
-  resize-cost prf old 6 olo.tracker /var/tmp/me/olo-tracker.before /var/tmp/olo-bench/home/Big
-  resize-cost prf new 6 olo.tracker target/release/olo-tracker /var/tmp/olo-bench/home/Big
+  export TSESSION_DIR=$(mktemp -d /var/tmp/olo-profile.XXXXXXXX)
+  tools/dev/bench --apps tracker --scales 1
+  home="$TSESSION_DIR/olo-bench/home"
+  TSESSION_GPU=1 tools/dev/tsession start prf 3456x2234 --home "$home"
+  resize-cost prf old 6 olo.tracker /var/tmp/me/olo-tracker.before "$home/Big"
+  resize-cost prf new 6 olo.tracker target/release/olo-tracker "$home/Big"
 
 A program whose window another command opens (Notifications' history,
 asked of its daemon) takes that command in THEN, run in the session two
 seconds after the program starts:
 
-  THEN="target/release/olo-notifications --bus unix:path=/var/tmp/olo-dev/prf/bus --history" \
-    resize-cost prf new 6 olo.notifications target/release/olo-notifications --bus unix:path=/var/tmp/olo-dev/prf/bus
+  THEN="target/release/olo-notifications --bus unix:path=$TSESSION_DIR/desks/prf/bus --history" \
+    resize-cost prf new 6 olo.notifications target/release/olo-notifications --bus unix:path=$TSESSION_DIR/desks/prf/bus
 
 (The old build: a copy of the program from before the change,
 `cp --reflink=always` into /var/tmp.) Compare builds in turn (old, new,

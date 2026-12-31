@@ -727,6 +727,8 @@ pub struct Activity {
     pub settings: Settings,
     control: sample::Control,
     pub sources: Vec<Source>,
+    /// Keep the original labels when switching back from a translation.
+    source_names: Vec<String>,
     /// Each source's samples, (time, value), oldest first.
     pub history: Vec<Rc<VecDeque<(f64, f64)>>>,
     by_key: HashMap<String, usize>,
@@ -749,6 +751,9 @@ pub struct Activity {
     /// menu, the buttons under it and the Process menu act on.
     pub selected: Vec<Id>,
     pub collapsed: HashSet<Id>,
+    /// Carry the selection and folds across a reload until the first
+    /// process list can confirm which processes are still running.
+    saved_processes: Option<String>,
     pub rows_cache: processes::RowsCache,
     /// The process list's filters, for the processes of a generation, in a language.
     pub facets: Option<MadeFacets>,
@@ -827,6 +832,7 @@ impl Activity {
             settings: shared.settings,
             control,
             sources: Vec::new(),
+            source_names: Vec::new(),
             history: Vec::new(),
             by_key: HashMap::new(),
             map_local: Vec::new(),
@@ -843,6 +849,7 @@ impl Activity {
             list: ListModel::new(true),
             selected: Vec::new(),
             collapsed: HashSet::new(),
+            saved_processes: None,
             rows_cache: Default::default(),
             facets: None,
             reveal_selected: false,
@@ -939,11 +946,14 @@ impl Activity {
 
     fn take_sources(&mut self, sources: Vec<Source>, from_helper: bool) {
         let mut map = Vec::with_capacity(sources.len());
-        for s in sources {
+        for mut s in sources {
             let i = match self.by_key.get(&s.key) {
                 Some(&i) => i,
                 None => {
                     self.by_key.insert(s.key.clone(), self.sources.len());
+                    let name = s.name.clone();
+                    s.show_name(&name);
+                    self.source_names.push(name);
                     self.sources.push(s);
                     self.history.push(Default::default());
                     self.sources.len() - 1
@@ -995,6 +1005,14 @@ impl Activity {
             }
         }
         if let Some(list) = s.processes {
+            if let Some(saved) = self.saved_processes.take()
+                && let Ok((selected, collapsed)) = serde_json::from_str::<(Vec<Id>, HashSet<Id>)>(&saved)
+            {
+                let live: HashSet<_> = list.iter().map(Proc::id).filter(|id| id.is_known()).collect();
+                self.collapsed = collapsed.intersection(&live).copied().collect();
+                self.selected = selected.into_iter().filter(|id| live.contains(id)).collect();
+                self.reveal_selected = !self.selected.is_empty();
+            }
             let top = |f: &dyn Fn(&Proc) -> f64| {
                 let mut v: Vec<(Id, String, f64)> = list.iter().map(|p| (p.id(), p.name.clone(), f(p))).filter(|(_, _, x)| *x > 0.0).collect();
                 v.sort_by(|a, b| b.2.total_cmp(&a.2));
@@ -1080,26 +1098,6 @@ impl Activity {
 
     pub fn act_all(&mut self, actions: Vec<Action>, cx: &mut Cx<Self>) {
         act_all(self.route, self.access, actions, cx);
-    }
-
-    /// The processes an action on the chosen ones reaches: those chosen
-    /// and still running, and in Tree, a collapsed one's children with
-    /// it (its row stands for them).
-    pub fn chosen(&self) -> Vec<Id> {
-        let mut out: Vec<Id> = self.selected.iter().copied().filter(|&id| self.proc(id).is_some()).collect();
-        if self.settings.tree {
-            // A collapsed row stands for everything under it.
-            let mut stack: Vec<Id> = out.iter().copied().filter(|id| self.collapsed.contains(id)).collect();
-            while let Some(parent) = stack.pop() {
-                for p in &self.processes {
-                    if p.ppid == parent.pid && p.pid != parent.pid && !out.contains(&p.id()) {
-                        out.push(p.id());
-                        stack.push(p.id());
-                    }
-                }
-            }
-        }
-        out
     }
 
     /// The nice values of `ids` (those still running).
@@ -1286,8 +1284,7 @@ impl Activity {
             return self.tune(name, cx);
         }
         if let Some(ids) = ids("select:") {
-            self.selected = ids;
-            self.reveal_selected = true;
+            self.reveal_processes(ids, cx);
             return self.set_section(Section::Processes, cx);
         }
         let in_processes = self.settings.section == Section::Processes;
@@ -1550,7 +1547,7 @@ impl View for Activity {
             return None;
         }
         self.store_now();
-        Some(String::new())
+        self.saved_processes.clone().or_else(|| serde_json::to_string(&(&self.selected, &self.collapsed)).ok())
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
@@ -1560,7 +1557,13 @@ impl View for Activity {
         let language = olo_kit::words::current().code;
         if self.language != language {
             self.language = language;
+            if self.route == Route::Standalone {
+                cx.set_window_title(olo_kit::words::tr("Activity Monitor"));
+            }
             self.sidebar_width = 0.;
+            for (source, original) in self.sources.iter_mut().zip(&self.source_names) {
+                source.show_name(original);
+            }
             self.search.update(cx, |s, cx| {
                 s.field().update(cx, |f, cx| {
                     f.set_name(PROCESS_HINT, cx);
@@ -1576,7 +1579,6 @@ impl View for Activity {
         if !available && self.browser.is_none() {
             self.settings.section = Section::Overview;
         }
-        let bar = self.browser.is_none().then(|| MenuBar::of(self, cx, |v, _| v.menus()));
         let (sidebar, width) = self.sidebar(&sections, cx);
         let content = if self.sources.is_empty() {
             div().into_any_element()
@@ -1587,6 +1589,8 @@ impl View for Activity {
         } else {
             sections::view(self, self.settings.section, width, sidebar.is_some(), cx)
         };
+        // Build the Process menu after the list has updated its selection.
+        let bar = self.browser.is_none().then(|| MenuBar::of(self, cx, |v, _| v.menus()));
         let mut row = div().flex_1().min_h_0().flex().flex_row().gap(px(m::SPACING)).px(px(m::WINDOW_INSET)).pt(px(m::SPACING)).pb(px(m::WINDOW_INSET));
         let mut column = div().flex_1().min_w_0().h_full().flex().flex_col().gap(px(m::SPACING));
         if let Some(sidebar) = sidebar {
@@ -1779,7 +1783,12 @@ impl Hub {
         let Some(pollers) = self.pollers.take() else { return };
         let (shared, control, sources) = (self.shared.clone(), self.control.clone(), self.sources.clone());
         let options = WindowOptions::new("Activity Monitor", 900.0, 620.0).min_size(MIN_WIDTH, MIN_HEIGHT).keep_size("main");
-        self.main = Some(olo_kit::open_window(options, move |cx| Activity::new(shared, control, sources, pollers, cx)));
+        let saved = olo_kit::restored_state();
+        self.main = Some(olo_kit::open_window(options, move |cx| {
+            let mut activity = Activity::new(shared, control, sources, pollers, cx);
+            activity.saved_processes = saved;
+            activity
+        }));
     }
 
     fn to_main(&self, msg: Msg) {

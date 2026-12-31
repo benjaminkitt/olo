@@ -791,7 +791,7 @@ elif what == "tracker":
         def app_nodes(pid, title_prefix=None):
             s = socklib.socket(socklib.AF_UNIX); s.settimeout(4)
             try:
-                s.connect(f"/run/user/{os.getuid()}/olo-menus-{pid}.sock")
+                s.connect(f"{RUNTIME}/olo-menus-{pid}.sock")
                 s.sendall(b'{"tree":true}\n')
                 t = json.loads(s.makefile().readline() or "[]")
             except (OSError, ValueError):
@@ -815,7 +815,7 @@ elif what == "tracker":
         def app_invoke(pid, cmd):
             s = socklib.socket(socklib.AF_UNIX); s.settimeout(6)
             try:
-                s.connect(f"/run/user/{os.getuid()}/olo-menus-{pid}.sock")
+                s.connect(f"{RUNTIME}/olo-menus-{pid}.sock")
                 s.sendall((json.dumps({"invoke": cmd}) + "\n").encode())
                 return json.loads(s.makefile().readline() or "null")
             except (OSError, ValueError) as e:
@@ -951,10 +951,10 @@ elif what == "run":
         check("denied: exits 126 without running command", d and d.returncode == 126 and "should-not-run" not in d.stdout and "denied" in d.stderr, d and (d.returncode, d.stdout, d.stderr))
 
         # 3. Asked & Allowed -> runs on desktop with --cwd, clean env (no FAR_SECRET_LEAK), exact exit status!
-        cwd_dir = "/var/tmp/olo-rex-slow/run-cwd"
+        cwd_dir = f"{D}/run-cwd"
         os.makedirs(cwd_dir, exist_ok=True)
         def run_allow():
-            res_box["allow"] = far_run_cmd(f"run --cwd {cwd_dir} -- sh -c 'pwd; echo leak=${{FAR_SECRET_LEAK:-clean}}; echo err_line >&2; exit 7'")
+            res_box["allow"] = far_run_cmd(f"run --cwd {shlex.quote(cwd_dir)} -- sh -c 'pwd; echo leak=${{FAR_SECRET_LEAK:-clean}}; echo err_line >&2; exit 7'")
         t = threading.Thread(target=run_allow, daemon=True); t.start()
         click_alert_btn(r, "Allow")
         t.join(timeout=15)
@@ -966,10 +966,10 @@ elif what == "run":
         )
 
         # 4. Long command streamed live & cancelled on SIGINT -> desktop child dies cleanly!
-        marker = "/var/tmp/olo-rex-slow/run-cancel-pid"
+        marker = f"{D}/run-cancel-pid"
         if os.path.exists(marker): os.remove(marker)
         proc = subprocess.Popen(
-            ["sh", "-c", f"{olo_cmd} run -- sh -c 'echo $$ > {marker}; echo tick1; sleep 30'"],
+            ["sh", "-c", f"{olo_cmd} run -- sh -c 'echo $$ > \"$1\"; echo tick1; sleep 30' sh {shlex.quote(marker)}"],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             start_new_session=True,
         )
@@ -1050,12 +1050,58 @@ elif what == "pool":
             print("     its row, pictured:", r.shot("pool-row"), flush=True)
             status = there()
             check("the pool on the far host says it is its own, and this build's", '"hosted":true' in status and '"version":3' in status and '"accounts":[]' in status, status[-160:])
-            # Put there again while it runs (an update's path: the hand-over): another process answers, the same pool.
-            was = r.far.ran('pgrep -u "$(id -u)" -f "$HOME/.local/share/olo/pool/[o]lo-pool-host serve" | sort -n | tr "\\n" " "').strip()
+            # Handover starts the next owner through /proc/self/fd. Read the PID and executable
+            # from the rig's own socket, since the process name can change across that handover.
+            import socket, struct
+            def owner():
+                try:
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                        sock.settimeout(3)
+                        sock.connect(f"{D}/state/olo/pool-host.sock")
+                        pid, _, _ = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+                        sock.sendall(b'{"do":"status","if_current":true}\n')
+                        with sock.makefile("rb") as reply:
+                            return pid, json.loads(reply.readline(65536))["executable"]
+                except (OSError, ValueError, KeyError):
+                    return None
+
+            # Dev builds compare the linked build ID. Give the running fixture a previous ID
+            # so Update has to put the carried executable back and change the live owner.
+            folder = f"{r.far.home}/.local/share/olo/pool"
+            link = f"{folder}/olo-pool-host"
+            build = os.readlink(link)
+            was = owner()
+            if not was or not build.startswith("olo-pool-host-") or "/" in build:
+                raise RuntimeError("the rig did not install a linked Token Manager")
+            # Turn the service itself off. A stopped owner's stale Update must leave
+            # the program in place until an explicit Start uses the existing link.
+            stopped = r.far.ran("""echo '{"do":"stop"}' | "$HOME/.local/share/olo/pool/olo-pool-host" ctl""")
+            if '"stopping":true' not in stopped or not r.wait(lambda: not os.path.exists(f"{D}/state/olo/pool-host.sock"), 15):
+                raise RuntimeError("the private host's Token Manager did not stop")
             r.invoke("host.update:far:pool")
-            handed = r.wait(lambda: (lambda now: now if now and now != was else None)(r.far.ran('pgrep -u "$(id -u)" -f "$HOME/.local/share/olo/pool/[o]lo-pool-host serve" | sort -n | tr "\\n" " "').strip()), 60, every=0.5)
+            idle = r.wait(lambda: (line() or "").startswith("Stopped"), 30)
+            check("Update left the stopped service alone", idle and not owner() and os.readlink(link) == build, line())
+            r.invoke("host.start:far:pool")
+            started = r.wait(owner, 30)
+            running = r.wait(lambda: (line() or "").startswith("Running"), 30)
+            check("Start used the same installation", started and started[0] != was[0] and started[1] == was[1] and running and os.readlink(link) == build, started)
+            if not started:
+                raise RuntimeError("the private host's Token Manager did not start")
+            was = started
+            previous = "olo-pool-host-previous"
+            os.rename(f"{folder}/{build}", f"{folder}/{previous}")
+            os.symlink(previous, f"{link}.next")
+            os.replace(f"{link}.next", link)
+            r.invoke("host.update:far:pool")
+            def successor():
+                now = owner()
+                if now and now[0] != was[0] and now[1] != was[1] and os.readlink(link) == build:
+                    file = os.stat(link)
+                    if now[1] == [file.st_dev, file.st_ino]:
+                        return now
+            handed = r.wait(successor, 60, every=0.5)
             again = r.wait(lambda: (lambda l: l if l and l.startswith("Running") else None)(line()), 60, every=0.5)
-            check("put there again while it runs: handed over to a copy, still running", handed and again and '"hosted":true' in there(), {"before": was, "after": handed, "row": again or line()})
+            check("the carried Token Manager took over the running service", handed and again and '"hosted":true' in there(), {"before": was, "after": handed, "row": again or line()})
             # Its own window, opened from Rex (the commands that follow are that window's: it is in front).
             r.invoke("host.pool:far")
             window = r.wait(lambda: next((w for w in r.windows() if str(w.get("title", "")).startswith("Token Manager on")), None), 20)
@@ -1236,7 +1282,7 @@ echo "Installed {name} {version}"
                   {"row": rows().get("Agent sessions"), "s1": (s1 or "")[:120], "same time": same_time, "old one there": os.path.exists(f"{project_there}/s3.jsonl")})
             # A turn added to the 30 MB transcript here: copied again, the host's helper keeping it in step, only the
             # new line goes (written in place there: the same file), not the transcript again.
-            engine = "Rex: sessions copied by the engine" in open(f"/var/tmp/olo-dev/{r.name}/olo-rex.log", errors="replace").read()
+            engine = "Rex: sessions copied by the engine" in open(f"{DESKS}/{r.name}/olo-rex.log", errors="replace").read()
             inode = os.stat(f"{project_there}/s2.jsonl").st_ino
             with open(f"{project_here}/s2.jsonl", "a") as f: f.write(json.dumps({"n": "one more", "text": "y" * 200}) + "\n")
             r.invoke("host.sessions.days:7")
@@ -1535,7 +1581,7 @@ elif what == "quic":
     import re, subprocess
     def run(env, label):
         with Rig("shell", delay=0, far=True, env=["RUST_LOG=info", *env]) as r:
-            log = f"/var/tmp/olo-dev/{r.name}/olo-rex.log"
+            log = f"{DESKS}/{r.name}/olo-rex.log"
             said = lambda: re.sub(r"\x1b\[[0-9;]*m", "", open(log, errors="replace").read())
             linked = r.wait(lambda: next((l for l in said().splitlines() if "link over UDP" in l or "own link (UDP)" in l), None), 25)
             mark = f"quic{int(time.time()) % 100000}"
@@ -1568,7 +1614,7 @@ elif what == "behind":
             elif time.monotonic() - since >= 4.0: break
         shot = r.shot("behind")
         print(f"{rate:,} bytes a second, {lines} lines: the far link was quiet again {since - t0:.1f} s after the flood began ({last['down'] - b0['down']:,} bytes came down); pictured in {shot}", flush=True)
-    said = subprocess.run(["grep", "-a", "-E", "caught up|catching", f"/var/tmp/olo-dev/{r.name}/olo-rex.log"], capture_output=True, text=True).stdout
+    said = subprocess.run(["grep", "-a", "-E", "caught up|catching", f"{DESKS}/{r.name}/olo-rex.log"], capture_output=True, text=True).stdout
     print(re.sub(r"(block|session):[0-9a-f-]+", r"\1:…", re.sub(r"\x1b\[[0-9;]*m", "", said))[-600:] or "(the app said nothing of catching up)")
 elif what == "connect":
     import re

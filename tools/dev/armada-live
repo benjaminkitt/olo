@@ -529,6 +529,9 @@ class Run:
             HOME=str(HOME),
             OLO_ARMADA_STATE_DIR=str(self.state),
             OLO_ARMADA_SOCK=str(self.sock),
+            REX_SERVER=f"unix://{self.runtime}/no-rex-server.sock",
+            REX_SERVER_SOCKET=str(self.runtime / "no-rex-server.sock"),
+            OLO_REX_AGENTS_DIR=str(self.runtime / "rex-agents"),
             OLO_ARMADA_TEMP_ROOT=str(self.temp),
             XDG_RUNTIME_DIR=str(self.runtime),
         )
@@ -6222,11 +6225,26 @@ class PersonsApp:
         w = self.window()
         env = dict(kv.split(b"=", 1) for kv in pathlib.Path(f"/proc/{w['pid']}/environ").read_bytes().split(b"\0") if b"=" in kv)
         home = pathlib.Path(os.fsdecode(env.get(b"HOME", b"")))
-        cfg = env.get(b"XDG_CONFIG_HOME")
-        dirs = (pathlib.Path(os.fsdecode(cfg)) if cfg else home / ".config") / "user-dirs.dirs"
-        said = re.search(r'^XDG_DOWNLOAD_DIR="?([^"\n]+)"?', dirs.read_text(), re.M) if dirs.is_file() else None
-        named = pathlib.Path(said.group(1).replace("$HOME", str(home))) if said else None
-        return named if named and named.is_dir() else home / "Downloads"
+        cfg = pathlib.Path(os.fsdecode(env.get(b"XDG_CONFIG_HOME", b"")))
+        dirs = (cfg if cfg.is_absolute() else home / ".config") / "user-dirs.dirs"
+        # Match olo_xdg::user_dir_in. An unreadable, oversized or invalid
+        # UTF-8 file leaves Downloads in its usual place.
+        fallback = home / "Downloads"
+        try:
+            if not dirs.is_file():
+                return fallback
+            limit = 128 * 1024
+            with os.fdopen(os.open(dirs, os.O_RDONLY | os.O_NONBLOCK), "rb") as f:
+                raw = f.read(limit + 1)
+            if len(raw) > limit:
+                return fallback
+            key = "XDG_DOWNLOAD_DIR="
+            value = next((line[len(key):] for line in map(str.strip, raw.decode().split("\n")) if line.startswith(key)), "")
+            value = value.strip().strip('"')
+            named = home / value[5:].lstrip("/") if value.startswith("$HOME") else pathlib.Path(value)
+            return named if named.is_absolute() and named != home and named.is_dir() else fallback
+        except (OSError, UnicodeDecodeError):
+            return fallback
 
 
 @contextlib.contextmanager
@@ -7692,6 +7710,8 @@ def run_cases(args):
             break
         except FileExistsError:
             continue
+    else:
+        raise SystemExit("armada-live: all 99 run names for this second are taken")
     say(f"armada-live {name}: {len(wanted)} cases; records in {run.dir}")
     if any(n in wanted and "claude" in hs and args.harness in (None, "claude") for n, hs, _, _ in CASES):
         run.claude_way = ClaudeWay()

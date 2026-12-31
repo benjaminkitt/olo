@@ -17,8 +17,11 @@
 //! chosen (the one used last, first); New Window, in a new one; Escape or
 //! Cancel, nowhere. The window chosen is brought forward
 //! (`Request::Activate`). Olo's extension opens a tab in the focused
-//! window once app_server confirms the pick is in front. If the pick
-//! fails, the picker refreshes the list and asks again.
+//! window once app_server confirms the pick is in front. In a Chrome
+//! without the extension (the one installed on the computer), the link is
+//! handed to Chrome instead, which opens it in the window in front. If the
+//! pick fails, the picker says so, refreshes the list in the order it had
+//! and asks again.
 
 use std::{
     collections::HashMap,
@@ -31,7 +34,7 @@ use olo_capture::{
     thumbnails::{self, Live},
 };
 use olo_kit::{
-    ClickEvent, Cx, Element, InteractiveElement as _, KeyDownEvent, ParentElement as _, RenderImage, SharedString, Styled as _, View, WindowOptions, div, metrics as m, px,
+    ClickEvent, Cx, Element, InteractiveElement as _, IntoElement as _, KeyDownEvent, ParentElement as _, RenderImage, SharedString, Styled as _, View, WindowOptions, div, metrics as m, px,
     widgets::{
         AlertFrame, Button, Thumbnail, ThumbnailPicker,
         alert::{alert_title, button_row, paragraph},
@@ -49,6 +52,15 @@ pub enum Choice {
     Cancel,
 }
 
+/// The browser that owned the windows shown in the picker.
+/// A failed choice must never start another copy of Chrome.
+#[derive(Clone)]
+struct Browser {
+    pid: u32,
+    dir: std::path::PathBuf,
+    argv: Vec<std::ffi::OsString>,
+}
+
 /// The app ids Chrome's browser windows have (its channels', Chromium's).
 const BROWSERS: &[&str] = &["google-chrome", "google-chrome-beta", "google-chrome-unstable", "chromium", "chromium-browser"];
 
@@ -62,7 +74,8 @@ const COLUMNS: usize = 3;
 /// window. (A file isn't asked about: the extension can't open one in a
 /// tab, so the window chosen couldn't be honoured.)
 pub fn link_of(args: &[String]) -> Option<&str> {
-    if args.iter().any(|a| matches!(a.as_str(), "--new-window" | "--incognito" | "--app") || a.starts_with("--app=")) {
+    // Only Chrome knows which windows belong to a requested profile.
+    if args.iter().any(|a| matches!(a.split('=').next(), Some("--profile-directory" | "--new-window" | "--incognito" | "--guest" | "--app" | "--app-id"))) {
         return None;
     }
     let mut links = args.iter().filter(|a| !a.starts_with('-'));
@@ -135,30 +148,55 @@ fn is_front(client: &mut Client, id: u64) -> bool {
 /// it has the focus in (only what tells two windows alike apart).
 const CHROME_TAKES: Duration = Duration::from_millis(150);
 
-fn open_picked(pid: u32, link: &str, window: &WindowInfo) -> bool {
+/// Bring `window` forward and have its profile's extension open `link` in
+/// it. None if that failed.
+fn open_picked(dir: &std::path::Path, pid: u32, link: &str, window: &WindowInfo, extension: bool, hand_over: impl FnOnce() -> bool) -> Option<Choice> {
     if !bring_forward(window.id) {
-        return false;
+        return None;
     }
     let (width, height) = window.content.as_ref().map_or((0, 0), |c| (c.width, c.height));
     let exact = serde_json::json!({ "title": short_title(&window.title), "width": width, "height": height, "picked": "match" });
     let focused = serde_json::json!({ "picked": "focused" });
-    let hosts = profile_hosts(&crate::host::hosts_dir(), pid);
-    let Ok(mut app_server) = Client::connect() else { return false };
+    let hosts = profile_hosts(dir, pid);
+    let mut app_server = Client::connect().ok()?;
     for request in [exact, focused] {
         for host in &hosts {
             if !is_front(&mut app_server, window.id) {
-                return false;
+                return None;
             }
             let Some(ticket) = ask_host(host, &request, Duration::from_secs(2)).and_then(|a| a["ticket"].as_str().map(str::to_owned)) else { continue };
             if !is_front(&mut app_server, window.id) {
-                return false;
+                return None;
             }
             // The ticket belongs to this host and Chrome window. A refused
             // or unconfirmed commit returns to the picker.
-            return ask_host(host, &serde_json::json!({ "ticket": ticket, "url": link }), Duration::from_secs(2)).is_some_and(|a| a["ok"] == true);
+            return ask_host(host, &serde_json::json!({ "ticket": ticket, "url": link }), Duration::from_secs(2)).is_some_and(|a| a["ok"] == true).then_some(Choice::Opened);
         }
     }
-    false
+    // If the host disappeared, refresh the picker first. The person
+    // needs to see the Incognito warning before choosing without it.
+    (!extension && hosts.is_empty() && bring_forward_again(&mut app_server, window.id) && profile_hosts(dir, pid).is_empty() && hand_over()).then_some(Choice::Opened)
+}
+
+/// Bring window `id`, which is in front, forward once more, from behind the
+/// picker. After Chrome opened a link in a window that stayed behind, it can
+/// miss the next one that comes forward, and it would open the link in the
+/// window used before. Recheck focus once more at handoff.
+fn bring_forward_again(client: &mut Client, id: u64) -> bool {
+    let Ok(Reply::Windows { windows }) = client.request(&Request::ListWindows) else { return false };
+    if !windows.iter().any(|w| w.id == id && w.focused) {
+        return false;
+    }
+    let Some(picker) = windows.iter().find(|w| w.pid == i32::try_from(std::process::id()).ok()) else { return false };
+    bring_forward(picker.id) && bring_forward(id)
+}
+
+/// `now`, in the order the windows had in `before` (new ones last), so the
+/// previews stay where they were.
+fn in_order(before: &[WindowInfo], mut now: Vec<WindowInfo>) -> Vec<WindowInfo> {
+    let positions: HashMap<_, _> = before.iter().enumerate().map(|(i, w)| (w.id, i)).collect();
+    now.sort_by_cached_key(|w| positions.get(&w.id).copied().unwrap_or(usize::MAX));
+    now
 }
 
 /// Have Chrome (its browser process `pid`) open `link` in a new tab of
@@ -269,13 +307,15 @@ fn match_window_emails(windows: &[WindowInfo], profiles: &[crate::host::ProfileW
 
 /// Ask which of `windows` to open `link` in, in a dialog that's this
 /// program's only window: the answer once it's gone.
-pub fn ask(pid: u32, link: &str, windows: Vec<WindowInfo>) -> Choice {
+pub fn ask(pid: u32, dir: &std::path::Path, argv: Vec<std::ffi::OsString>, link: &str, windows: Vec<WindowInfo>) -> Choice {
+    let extension = !profile_hosts(&crate::host::hosts_dir(), pid).is_empty();
+    let browser = Browser { pid, dir: dir.into(), argv };
     let out = Arc::new(Mutex::new(Choice::Cancel));
     let (answer, link) = (out.clone(), link.to_owned());
     olo_kit::run(crate::APP_ID, move |_| {
         olo_kit::open_window(WindowOptions::alert("Open Link", picker_width(windows.len()), m::LABEL_ROW), move |cx| {
             cx.activate_window();
-            Chooser::new(pid, link, windows, answer, 0, cx)
+            Chooser::new(browser, link, windows, answer, 0, extension, cx)
         });
     });
     out.lock().unwrap().clone()
@@ -302,17 +342,17 @@ pub enum ChooserMsg {
     Thumb { generation: u64, id: u64, image: Arc<RenderImage> },
     /// Signed-in Google account emails resolved for Chrome windows.
     Emails { generation: u64, emails: HashMap<u64, String> },
-    /// The request opened a tab, or the picker needs the current windows.
-    Picked(Result<(), Vec<WindowInfo>>),
+    /// A failed pick carries the attempted window ID and the refreshed list.
+    Picked(Result<Choice, (u64, Vec<WindowInfo>, bool)>),
 }
 
 struct Chooser {
-    pid: u32,
+    browser: Browser,
     link: String,
     windows: Vec<WindowInfo>,
     pictures: HashMap<u64, Arc<RenderImage>>,
     emails: HashMap<u64, String>,
-    selected: usize,
+    selected: Option<usize>,
     answer: Arc<Mutex<Choice>>,
     /// The pictures' size in device pixels, and the worker making them.
     pixels: (u32, u32),
@@ -322,10 +362,15 @@ struct Chooser {
     looking: bool,
     generation: u64,
     opening: bool,
+    /// Whether the last pick failed.
+    failed: bool,
+    /// Whether an extension of Olo's can be asked to open the link.
+    extension: bool,
 }
 
 impl Chooser {
-    fn new(pid: u32, link: String, windows: Vec<WindowInfo>, answer: Arc<Mutex<Choice>>, generation: u64, cx: &mut Cx<Self>) -> Chooser {
+    fn new(browser: Browser, link: String, windows: Vec<WindowInfo>, answer: Arc<Mutex<Choice>>, generation: u64, extension: bool, cx: &mut Cx<Self>) -> Chooser {
+        let pid = browser.pid;
         let s = cx.scale_factor();
         let pixels = ((PICTURE.0 * s).round() as u32, (PICTURE.1 * s).round() as u32);
         let live = (!windows.is_empty()).then(|| {
@@ -349,7 +394,8 @@ impl Chooser {
             });
             live
         });
-        Chooser { pid, link, windows, pictures: HashMap::new(), emails: HashMap::new(), selected: 0, answer, pixels, live, looking: true, generation, opening: false }
+        let selected = (!windows.is_empty()).then_some(0);
+        Chooser { browser, link, windows, pictures: HashMap::new(), emails: HashMap::new(), selected, answer, pixels, live, looking: true, generation, opening: false, failed: false, extension }
     }
 
     /// Answered: the window goes (and with it the program, which then acts
@@ -368,11 +414,15 @@ impl Chooser {
             return;
         }
         let Some(window) = self.windows.get(i).cloned() else { return };
-        let (pid, link, to_ui) = (self.pid, self.link.clone(), cx.messenger());
+        self.selected = Some(i);
+        let browser = self.browser.clone();
+        let (pid, link, extension, to_ui) = (browser.pid, self.link.clone(), self.extension, cx.messenger());
         self.opening = std::thread::Builder::new()
             .name("chrome-open-picked".into())
             .spawn(move || {
-                let result = if open_picked(pid, &link, &window) { Ok(()) } else { Err(windows(Some(pid))) };
+                let hand_over = || crate::singleton::hand_over_pick(&browser.dir, &browser.argv, pid, || windows(Some(pid)).iter().any(|w| w.id == window.id && w.focused));
+                let dir = crate::host::hosts_dir();
+                let result = open_picked(&dir, pid, &link, &window, extension, hand_over).ok_or_else(|| (window.id, windows(Some(pid)), !profile_hosts(&dir, pid).is_empty()));
                 to_ui.send(ChooserMsg::Picked(result));
             })
             .is_ok();
@@ -382,6 +432,9 @@ impl Chooser {
     /// What the dialog says of the link: the address shortened (a long one
     /// to its start and its site).
     fn said(&self) -> String {
+        if self.failed && !self.windows.is_empty() {
+            return olo_kit::tr!("The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.").to_owned();
+        }
         let mut shown: String = self.link.chars().take(80).collect();
         if self.link.chars().count() > 80 {
             shown.push('…');
@@ -409,11 +462,15 @@ impl View for Chooser {
             ChooserMsg::Emails { generation, emails } if generation == self.generation => {
                 self.emails = emails;
             }
-            ChooserMsg::Picked(Ok(())) => self.finish(Choice::Opened, cx),
-            ChooserMsg::Picked(Err(windows)) => {
+            ChooserMsg::Picked(Ok(choice)) => self.finish(choice, cx),
+            ChooserMsg::Picked(Err((picked, windows, extension))) => {
+                let windows = in_order(&self.windows, windows);
+                let selected = windows.iter().position(|w| w.id == picked);
+                let pictures = windows.iter().filter_map(|w| self.pictures.remove(&w.id).map(|image| (w.id, image))).collect();
                 let width = picker_width(windows.len());
                 let height = cx.viewport_size().height;
-                *self = Self::new(self.pid, self.link.clone(), windows, self.answer.clone(), self.generation + 1, cx);
+                *self = Self::new(self.browser.clone(), self.link.clone(), windows, self.answer.clone(), self.generation + 1, extension, cx);
+                (self.pictures, self.selected, self.failed) = (pictures, selected, true);
                 cx.resize_window(olo_kit::size(px(width), height));
                 cx.activate_window();
             }
@@ -445,9 +502,13 @@ impl View for Chooser {
         }
         let empty = self.windows.is_empty();
         let cancel = Button::new("Cancel").enabled(!self.opening).on_click(cx.listener(|c: &mut Chooser, _: &ClickEvent, cx| c.finish(Choice::Cancel, cx)));
-        let new_window = Button::new("New Window").default(empty).enabled(!self.opening).on_click(cx.listener(|c: &mut Chooser, _: &ClickEvent, cx| c.finish(Choice::NewWindow, cx)));
+        let new_window = Button::new("New Window").default(empty && !self.failed).enabled(!self.opening).on_click(cx.listener(|c: &mut Chooser, _: &ClickEvent, cx| c.finish(Choice::NewWindow, cx)));
         let heading = if empty { olo_kit::tr!("Open the Link in a New Window?") } else { olo_kit::tr!("Which Window Should Open the Link?") };
-        let frame = AlertFrame::new("google-chrome").child(alert_title(heading)).child(div().mt(px(m::TIGHT)).child(paragraph(self.said())));
+        let mut frame = AlertFrame::new("google-chrome").child(alert_title(heading)).child(div().mt(px(m::TIGHT)).child(paragraph(self.said())));
+        if !empty && !self.extension {
+            // (Nothing Chrome tells app_server of a window says it's private.)
+            frame = frame.child(div().mt(px(m::TIGHT)).child(paragraph(olo_kit::tr!("If you pick an Incognito window, the link opens in a regular one."))));
+        }
         let root = div().size_full().on_window_key_down(cx.listener(|c: &mut Chooser, e: &KeyDownEvent, cx| {
             let k = &e.keystroke;
             if c.opening || k.modifiers.modified() {
@@ -477,19 +538,39 @@ impl View for Chooser {
             })
             .collect();
         let k = self.windows.len().clamp(1, COLUMNS);
-        let grid = ThumbnailPicker::new("windows", items, Some(self.selected))
+        let mut grid = ThumbnailPicker::new("windows", items, self.selected)
             .picture_size(PICTURE.0, PICTURE.1)
             .width(grid_width(k))
             .click_opens()
             .on_select(cx.listener(|c: &mut Chooser, i: &usize, cx| {
-                c.selected = *i;
-                cx.invalidate();
+                if !c.opening {
+                    c.selected = Some(*i);
+                    cx.invalidate();
+                }
             }))
-            .on_open(cx.listener(|c: &mut Chooser, i: &usize, cx| c.open_in(*i, cx)));
-        // (Return opens it in the one chosen: the default button.)
-        let open = Button::new("Open").default(true).enabled(!self.opening).on_click(cx.listener(|c: &mut Chooser, _: &ClickEvent, cx| {
-            let i = c.selected;
-            c.open_in(i, cx);
+            .on_open(cx.listener(|c: &mut Chooser, i: &usize, cx| c.open_in(*i, cx)))
+            .into_element();
+        // When a window closes, Return must never open its neighbor.
+        // Give the grid a starting point on the first arrow press.
+        let selected = self.selected.is_some();
+        if !selected {
+            grid = grid.on_key_down(cx.listener(|c: &mut Chooser, e: &KeyDownEvent, cx| {
+                if c.opening || c.selected.is_some() || c.windows.is_empty() {
+                    return;
+                }
+                c.selected = Some(match e.keystroke.key.as_str() {
+                    "right" | "down" => 0,
+                    "left" | "up" => c.windows.len() - 1,
+                    _ => return,
+                });
+                cx.stop_propagation();
+                cx.invalidate();
+            }));
+        }
+        let open = Button::new("Open").default(selected).enabled(selected && !self.opening).on_click(cx.listener(|c: &mut Chooser, _: &ClickEvent, cx| {
+            if let Some(i) = c.selected {
+                c.open_in(i, cx);
+            }
         }));
         root.child(frame.child(div().h(px(m::SPACING * 2.0))).child(grid).child(div().h(px(m::SPACING * 2.0))).child(div().flex_1()).child(buttons.child(open)))
     }
@@ -542,8 +623,9 @@ mod tests {
             let options = WindowOptions::alert("Open Link", picker_width(count), m::LABEL_ROW);
             let picker = olo_kit::open_window(options, move |cx| {
                 // Supply the tiles without starting captures or contacting Chrome.
-                let mut c = Chooser::new(700, "https://example.org/".into(), Vec::new(), Arc::new(Mutex::new(Choice::Cancel)), 0, cx);
+                let mut c = Chooser::new(Browser { pid: 700, dir: Default::default(), argv: vec![] }, "https://example.org/".into(), Vec::new(), Arc::new(Mutex::new(Choice::Cancel)), 0, true, cx);
                 c.windows = (0..count).map(|i| window(i as u64, "google-chrome", "Docs - Google Chrome", 700, None)).collect();
+                c.selected = (count > 0).then_some(0);
                 c
             });
             settle(&picker);
@@ -600,12 +682,168 @@ mod tests {
         assert!(!open_in_window_at(&dir.join("none"), 700, "https://example.org/a", &window));
     }
 
+    /// A pick without an extension can leave the link to Chrome only
+    /// after the picker has shown the warning.
+    #[test]
+    fn a_pick_with_no_extension_leaves_the_link_to_chrome() {
+        use std::io::{BufRead as _, BufReader, Write as _};
+        let mut scratch = None;
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(crate::test_dir::with_limit("pick-", 107 - "/700-1.sock".len())).path();
+            child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home).env("OLO_SOCKET", home.join("olo.sock"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let dir = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+        // Stands in for app_server: window 2 never comes forward. Window 9
+        // is the picker's.
+        let listener = std::os::unix::net::UnixListener::bind(dir.join("olo.sock")).unwrap();
+        let front = Arc::new(Mutex::new(0));
+        let raised = Arc::new(Mutex::new(Vec::new()));
+        let order = raised.clone();
+        std::thread::spawn(move || {
+            for peer in listener.incoming().flatten() {
+                let (front, raised) = (front.clone(), raised.clone());
+                std::thread::spawn(move || {
+                    for line in BufReader::new(&peer).lines().map_while(Result::ok) {
+                        let reply = match serde_json::from_str::<Request>(&line).unwrap() {
+                            Request::Activate { id } => {
+                                raised.lock().unwrap().push(id);
+                                if id != 2 {
+                                    *front.lock().unwrap() = id;
+                                }
+                                Reply::Ok
+                            }
+                            Request::ListWindows => {
+                                let picker = window(9, crate::APP_ID, "Open Link", std::process::id() as i32, None);
+                                let mut windows = vec![window(1, "google-chrome", "Inbox", 700, None), window(2, "google-chrome", "Docs", 700, None), picker];
+                                windows.iter_mut().for_each(|w| w.focused = w.id == *front.lock().unwrap());
+                                Reply::Windows { windows }
+                            }
+                            other => panic!("unexpected {other:?}"),
+                        };
+                        if writeln!(&peer, "{}", serde_json::to_string(&reply).unwrap()).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let pick = |id, extension| open_picked(&dir, 700, "https://example.org/", &window(id, "google-chrome", "Inbox", 700, None), extension, || true);
+        assert_eq!(pick(1, false), Some(Choice::Opened));
+        assert_eq!(*order.lock().unwrap(), [1, 9, 1], "forward twice, so that Chrome notices");
+        assert_eq!(pick(2, false), None, "it stayed behind");
+        drop(std::os::unix::net::UnixListener::bind(dir.join("700-0.sock")).unwrap());
+        assert_eq!(pick(1, true), None, "the host ended after the picker opened");
+        assert!(!dir.join("700-0.sock").exists());
+        assert_eq!(pick(1, false), Some(Choice::Opened), "the refreshed picker warned about Incognito");
+        let host = std::os::unix::net::UnixListener::bind(dir.join("700-1.sock")).unwrap();
+        std::thread::spawn(move || {
+            for peer in host.incoming().flatten() {
+                let mut ask = String::new();
+                BufReader::new(&peer).read_line(&mut ask).unwrap();
+                let _ = writeln!(&peer, "{}", serde_json::json!({ "ticket": null }));
+            }
+        });
+        assert_eq!(pick(1, true), None, "a window the extension can't see, such as an Incognito one");
+    }
+
+    #[test]
+    fn a_failed_pick_keeps_the_same_window_until_it_closes() {
+        use std::{
+            io::{BufRead as _, BufReader, Write as _},
+            os::unix::net::UnixListener,
+        };
+
+        use olo_kit::lint::{DRAWN_GUARD, Lint, drawn, nodes, own_program_with, settle, until_drawn};
+
+        let mut scratch = None;
+        if own_program_with(std::thread::current().name().unwrap(), |child| {
+            let home = scratch.insert(crate::test_dir::with_limit("retry-", 107 - "/olo-chrome-hosts/700-1.sock".len())).path();
+            child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home).env("OLO_SOCKET", home.join("olo.sock"));
+            child.env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data")).env("OLO_LANGUAGE", "de");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = Lint::new();
+        let pages = |ids: &[u64]| ids.iter().map(|&id| window(id, "google-chrome", &id.to_string(), 700, None)).collect::<Vec<_>>();
+        let listener = UnixListener::bind(std::env::var_os("OLO_SOCKET").unwrap()).unwrap();
+        let (send, attempts) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut lists = [pages(&[1, 2, 3, 4]), pages(&[1, 2, 3]), pages(&[2, 3]), pages(&[])].into_iter();
+            for peer in listener.incoming().flatten() {
+                let Some(Ok(line)) = BufReader::new(&peer).lines().next() else { continue };
+                let reply = match serde_json::from_str::<Request>(&line).unwrap() {
+                    Request::Activate { id } => {
+                        send.send(id).unwrap();
+                        Reply::Error { message: "could not activate".into() }
+                    }
+                    Request::ListWindows => Reply::Windows { windows: lists.next().unwrap() },
+                    other => panic!("unexpected {other:?}"),
+                };
+                writeln!(&peer, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+            }
+        });
+
+        // The host leaves after the picker first draws.
+        let path = crate::host::hosts_dir().join("700-1.sock");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let host = UnixListener::bind(&path).unwrap();
+        let picker = olo_kit::open_window(WindowOptions::alert("Open Link", picker_width(3), m::LABEL_ROW), move |cx| {
+            Chooser::new(Browser { pid: 700, dir: Default::default(), argv: vec![] }, "https://example.org/".into(), pages(&[4, 3, 2]), Arc::new(Mutex::new(Choice::Cancel)), 0, true, cx)
+        });
+        settle(&picker);
+        assert!(!nodes(&picker).iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains("Inkognitofenster"))));
+        std::fs::remove_file(path).unwrap();
+        drop(host);
+        let key = |k: &'static str| drawn(&picker, move |cx| cx.headless_key(k)).recv_timeout(DRAWN_GUARD).unwrap();
+        let refresh = |step: u64, id: u64| {
+            assert_eq!(attempts.recv_timeout(DRAWN_GUARD).unwrap(), id);
+            until_drawn(&picker, "the refreshed windows", move |c, _| c.generation == step);
+            settle(&picker);
+            nodes(&picker)
+        };
+        key("b");
+        let ui = refresh(1, 3);
+        let text = ui.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>().join(" ");
+        assert!(text.contains("Inkognitofenster") && text.contains("Der Link konnte"), "{text}");
+        let tiles: Vec<_> = ui.iter().filter(|n| n.role == "RadioButton").collect();
+        assert_eq!(tiles.iter().map(|t| t.name.as_deref().unwrap()).collect::<Vec<_>>(), ["4", "3", "2", "1"]);
+        assert_eq!(tiles[1].selected, Some(true));
+        let last = tiles[3];
+        let at = olo_kit::point(px(last.x + last.width / 2.0), px(last.y + last.height / 2.0));
+        drawn(&picker, move |cx| cx.headless_click(at)).recv_timeout(DRAWN_GUARD).unwrap();
+        let ui = refresh(2, 1);
+        assert!(ui.iter().any(|n| n.role == "RadioButton" && n.name.as_deref() == Some("1") && n.selected == Some(true)));
+        key("enter");
+        let ui = refresh(3, 1);
+        assert!(ui.iter().filter(|n| n.role == "RadioButton").all(|n| n.selected == Some(false)));
+        assert!(ui.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Öffnen") && !n.enabled));
+        key("enter");
+        key("up");
+        settle(&picker);
+        assert!(nodes(&picker).iter().any(|n| n.role == "RadioButton" && n.name.as_deref() == Some("2") && n.selected == Some(true)));
+        key("left");
+        settle(&picker);
+        key("enter");
+        let ui = refresh(4, 3);
+        assert!(!ui.iter().any(|n| n.role == "RadioButton"));
+        picker.close();
+    }
+
     #[test]
     fn the_link_and_the_windows() {
         assert_eq!(link_of(&["https://example.com".into()]), Some("https://example.com"));
         assert_eq!(link_of(&["--ozone-platform=wayland".into(), "https://example.com".into()]), Some("https://example.com"));
         assert_eq!(link_of(&["--new-window".into(), "https://example.com".into()]), None);
         assert_eq!(link_of(&[]), None);
+        for explicit in ["--profile-directory=Work", "--guest", "--incognito"] {
+            assert_eq!(link_of(&[explicit.into(), "https://example.com".into()]), None, "{explicit}");
+        }
         assert_eq!(link_of(&["file:///tmp/a.html".into()]), None, "a file goes to Chrome as it is");
         assert_eq!(link_of(&["/home/me/a.html".into()]), None);
         assert_eq!(link_of(&["https://a.example".into(), "https://b.example".into()]), None);

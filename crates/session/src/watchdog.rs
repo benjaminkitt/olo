@@ -152,8 +152,14 @@ impl Watchdog {
         Watchdog { epoch, answered, pid: 0, since: epoch, aborted: None, asleep: asleep(), said_held: false }
     }
 
-    /// Check on app_server `pid` (0: none running); ends it if it's stuck.
-    pub fn check(&mut self, pid: i32) {
+    pub(super) fn answered_after(&self, at: Instant) -> bool {
+        let answered = self.epoch + Duration::from_millis(self.answered.load(Ordering::Relaxed));
+        self.pid > 0 && self.aborted.is_none() && answered > at.max(self.since)
+    }
+
+    /// Report a timeout so the session can check its own listener
+    /// before asking app_server to dump core.
+    pub fn timeout(&mut self, pid: i32) -> Option<Duration> {
         let now = Instant::now();
         if pid != self.pid {
             self.pid = pid;
@@ -171,7 +177,7 @@ impl Watchdog {
         }
         self.asleep = self.asleep.max(slept);
         if pid <= 0 {
-            return;
+            return None;
         }
         if let Some(at) = self.aborted {
             if now.duration_since(at) > DUMP {
@@ -180,7 +186,7 @@ impl Watchdog {
                 unsafe { libc::kill(pid, libc::SIGKILL) };
                 self.aborted = Some(now);
             }
-            return;
+            return None;
         }
         let answered = self.epoch + Duration::from_millis(self.answered.load(Ordering::Relaxed));
         let quiet = now.duration_since(answered.max(self.since));
@@ -194,17 +200,23 @@ impl Watchdog {
                 self.said_held = true;
             }
             self.since = now;
-            return;
+            return None;
         }
         if answered > self.since {
             self.said_held = false;
         }
-        if quiet > HANG {
-            crate::log(format!("app_server {pid} has not answered for {}s; ending it (it will be restarted)", quiet.as_secs()));
-            // SAFETY: as above.
-            unsafe { libc::kill(pid, libc::SIGABRT) };
-            self.aborted = Some(now);
+        (quiet > HANG).then_some(quiet)
+    }
+
+    pub fn abort(&mut self, quiet: Duration) {
+        let pid = self.pid;
+        if pid <= 0 {
+            return;
         }
+        crate::log(format!("app_server {pid} has not answered for {}s; ending it (it will be restarted)", quiet.as_secs()));
+        // SAFETY: the session just checked its own unreaped child.
+        unsafe { libc::kill(pid, libc::SIGABRT) };
+        self.aborted = Some(Instant::now());
     }
 }
 

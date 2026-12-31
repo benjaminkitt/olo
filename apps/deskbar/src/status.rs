@@ -72,6 +72,7 @@ const WIFI_HOLD: u32 = 4;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bluetooth {
     pub adapter: String,
+    pub adapter_address: String,
     pub powered: bool,
     /// Its hardware doesn't do what BlueZ says
     /// (`olo_system::bluetooth::Adapter::not_answering`).
@@ -93,7 +94,7 @@ impl Bluetooth {
     fn of(s: olo_system::bluetooth::Status) -> Option<Bluetooth> {
         let adapter = s.adapter?;
         let devices = s.devices.into_iter().filter(|d| d.paired).map(|d| BluetoothDevice { path: d.path, address: d.address, name: d.name, connected: d.connected, battery: d.battery }).collect();
-        Some(Bluetooth { not_answering: adapter.not_answering(), adapter: adapter.path, powered: adapter.powered, devices })
+        Some(Bluetooth { not_answering: adapter.not_answering(), adapter: adapter.path, adapter_address: adapter.address, powered: adapter.powered, devices })
     }
 
     pub fn connected(&self) -> impl Iterator<Item = &BluetoothDevice> {
@@ -112,7 +113,13 @@ impl Bluetooth {
         let pods = BluetoothDevice { address: "AA:BB:CC:DD:EE:FF".into(), ..device(1, "AirPods Pro", true, None) };
         let mouse = if demo == "long-name" { "Travel Mouse of the Upstairs Reading Room by the North Window" } else { "Travel Mouse" };
         let devices = vec![pods, device(2, "Studio Headphones", true, Some(80)), device(3, mouse, false, None)];
-        Bluetooth { adapter: "/demo".into(), powered: demo != "off", not_answering: demo == "not-answering", devices: if demo == "unpaired" { Vec::new() } else { devices } }
+        Bluetooth {
+            adapter: "/demo".into(),
+            adapter_address: String::new(),
+            powered: demo != "off",
+            not_answering: demo == "not-answering",
+            devices: if demo == "unpaired" { Vec::new() } else { devices },
+        }
     }
 }
 
@@ -167,8 +174,12 @@ pub struct Status {
     pub bluetooth: Option<Bluetooth>,
     /// What carries the default route, of the links.
     pub primary: Option<olo_system::network::Kind>,
+    /// A secondary link might serve only a local network. Describe it
+    /// as standing by only when it has a working route to the internet.
+    pub fallback: Option<olo_system::network::Kind>,
     /// A network that wants its sign-in page first (a captive portal).
     pub portal: Option<olo_system::network::Portal>,
+    pub network: crate::network::Warnings,
     pub volume: Option<Volume>,
     /// Every output and input, for the speaker's menu.
     pub sound: Option<audio::Devices>,
@@ -378,11 +389,11 @@ enum Ask {
 static ASKS: OnceLock<Sender<Ask>> = OnceLock::new();
 
 impl Supervisor {
-    fn start<F: Fn(Status) + Send + 'static>(settings: PathBuf, state: PathBuf, shared: Arc<Shared<F>>) -> std::io::Result<Sender<Ask>> {
+    fn start<F: Fn(Status) + Send + 'static>(settings: PathBuf, read: impl Fn(&std::path::Path) -> Self + Send + 'static, shared: Arc<Shared<F>>) -> std::io::Result<Sender<Ask>> {
         let (asks, asked) = channel();
         // The first status update queues Ask::Read along with later
         // changes. Opening performance.json can wait for a mounted home.
-        std::thread::Builder::new().name("deskbar-supervisor".into()).spawn(move || Self::follow(asked, &settings, &state, &shared))?;
+        std::thread::Builder::new().name("deskbar-supervisor".into()).spawn(move || Self::follow(asked, &settings, read, &shared))?;
         Ok(asks)
     }
 
@@ -419,8 +430,12 @@ impl Supervisor {
     /// now. No click will be carried out any more then, so it counts as read
     /// after all of them.
     fn changed(asks: &Sender<Ask>, settings: &std::path::Path, state: &std::path::Path) -> Option<Supervisor> {
+        asks.send(Ask::Read).is_err().then(|| Supervisor { turns: u64::MAX, ..Self::from_files(settings, state) })
+    }
+
+    fn from_files(settings: &std::path::Path, state: &std::path::Path) -> Self {
         use olo_protocol::performance::{PerformanceSettings, SupervisorState};
-        asks.send(Ask::Read).is_err().then(|| Supervisor { turns: u64::MAX, ..Supervisor::read(PerformanceSettings::read_from(settings), &SupervisorState::load_from(state)) })
+        Self::read(PerformanceSettings::read_from(settings), &SupervisorState::load_from(state))
     }
 
     /// This was read before the last click on the one `shown` was carried
@@ -431,10 +446,9 @@ impl Supervisor {
         }
     }
 
-    /// Do what is asked, in turn, with the settings at `settings` and the
-    /// state at `state`, and publish the supervisor as it is after each.
-    fn follow<F: Fn(Status)>(asked: impl IntoIterator<Item = Ask>, settings: &std::path::Path, state: &std::path::Path, shared: &Shared<F>) {
-        use olo_protocol::performance::{PerformanceSettings, SupervisorState};
+    /// Read the settings and state on the worker, after each queued change.
+    fn follow<F: Fn(Status)>(asked: impl IntoIterator<Item = Ask>, settings: &std::path::Path, read: impl Fn(&std::path::Path) -> Self, shared: &Shared<F>) {
+        use olo_protocol::performance::PerformanceSettings;
         let mut turned = 0;
         for ask in asked {
             if let Ask::Turn { on, turns } = ask {
@@ -443,7 +457,7 @@ impl Supervisor {
                     tracing::warn!("supervisor settings: {e}");
                 }
             }
-            let now = Supervisor { turns: turned, ..Supervisor::read(PerformanceSettings::read_from(settings), &SupervisorState::load_from(state)) };
+            let now = Supervisor { turns: turned, ..read(settings) };
             publish(shared, |s| s.supervisor = Some(now));
         }
     }
@@ -599,13 +613,19 @@ type Shared<F> = Mutex<(Status, Option<Status>, F)>;
 /// The links as NetworkManager last said, with their addresses and rates,
 /// for their menus: kept out of [`Status`], since a Wi-Fi rate changes
 /// every few seconds and the tray doesn't draw it.
-fn links_cell() -> &'static Mutex<olo_system::network::Links> {
-    static LINKS: OnceLock<Mutex<olo_system::network::Links>> = OnceLock::new();
+type TrayLinks = (olo_system::network::Links, crate::network::Warnings);
+
+fn links_cell() -> &'static Mutex<TrayLinks> {
+    static LINKS: OnceLock<Mutex<TrayLinks>> = OnceLock::new();
     LINKS.get_or_init(Default::default)
 }
 
-pub fn links() -> olo_system::network::Links {
+pub fn links() -> TrayLinks {
     links_cell().lock().unwrap().clone()
+}
+
+pub fn warnings() -> crate::network::Warnings {
+    links_cell().lock().unwrap().1.clone()
 }
 
 /// Read the status file before taking the tray lock. A read error leaves
@@ -653,7 +673,9 @@ impl Status {
             wired,
             bluetooth,
             primary,
+            fallback,
             portal,
+            network,
             volume,
             sound,
             upgrade,
@@ -712,11 +734,27 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
     let on_bluetooth = shared.clone();
     watch_bluetooth(move |b| publish(&on_bluetooth, |s| s.bluetooth = b));
     let on_links = shared.clone();
-    if let Err(e) = olo_system::network::watch_links(move |l| {
+    // A Doctor preference and a link change can arrive together.
+    // Serialize the worker reads without holding either tray lock.
+    let network = Mutex::new(crate::network::Watch::default());
+    let update_links = Arc::new(move |next: Option<olo_system::network::Links>| {
+        let mut network = network.lock().unwrap();
+        let recheck = next.is_none();
+        let l = next.unwrap_or_else(|| links_cell().lock().unwrap().0.clone());
+        let warnings = network.read(&l, recheck, olo_system::network::health::ignored);
         let wifi = l.wifi.as_ref().map(|w| (w.ssid.clone(), w.strength));
         let wired = l.wired.as_ref().map(|d| Wired { speed: d.speed });
         let (primary, portal) = (l.primary, l.portal.clone());
-        *links_cell().lock().unwrap() = l;
+        let fallback = l.wired.iter().chain(&l.wifi_device).find(|d| l.health.fallback(&d.path)).map(|d| d.kind);
+        let changed = {
+            let mut links = links_cell().lock().unwrap();
+            let changed = links.1 != warnings;
+            *links = (l, warnings.clone());
+            changed
+        };
+        if changed {
+            network.announce();
+        }
         publish(&on_links, |s| {
             s.wifi = wifi.map(|(ssid, strength)| {
                 // (Of the same network: another's starts afresh.)
@@ -725,10 +763,22 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
             });
             s.wired = wired;
             s.primary = primary;
+            s.fallback = fallback;
             s.portal = portal;
+            s.network = warnings;
         });
-    }) {
-        tracing::debug!("NetworkManager: {e}");
+    });
+    // NetworkManager can claim its bus name before its devices answer.
+    // Waiting for it must not delay the other tray services.
+    let network_changed = update_links.clone();
+    let follow = move || {
+        let failed = |e: &zbus::Error| tracing::debug!("NetworkManager: {e}");
+        if let Err(e) = olo_system::network::follow_links(move |l| network_changed(Some(l)), std::thread::sleep, failed) {
+            tracing::debug!("NetworkManager: {e}");
+        }
+    };
+    if let Err(e) = std::thread::Builder::new().name("deskbar-links".into()).spawn(follow) {
+        tracing::warn!("couldn't follow network changes: {e}");
     }
     let (notes, screens, upgrades, sharing) = (NotificationState::path(), olo_kit::moving::screens_dir(), upgrade_path(), olo_protocol::SharingState::path());
     // On a fresh login, watch the inventory itself from the first screen.
@@ -750,7 +800,8 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
     let paired = olo_protocol::airplay::pairings_path();
     let installed = olo_xdg::find_program("olo-supervisor").is_some();
     let asks = if installed {
-        match Supervisor::start(perf.clone(), supervising.clone(), shared.clone()) {
+        let state = supervising.clone();
+        match Supervisor::start(perf.clone(), move |settings| Supervisor::from_files(settings, &state), shared.clone()) {
             Ok(asks) => {
                 let _ = ASKS.set(asks.clone());
                 Some(asks)
@@ -844,7 +895,8 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
     let on_change = read.clone();
     // Agent Screens follow the services that run in the real session
     // across logins. DiskBackup follows its own visibility setting.
-    let mut followed = vec![notes, screens, upgrades, sharing, perf, voice, recording, backup_settings.clone(), airplay, paired];
+    let ignore = olo_system::network::health::ignore_path();
+    let mut followed = vec![ignore.clone(), notes, screens, upgrades, sharing, perf, voice, recording, backup_settings.clone(), airplay, paired];
     let service_change = read.clone();
     let services = watch_services(vec![(supervising, installed), (pods, true), (phone, true), (doctor, true), (remote, here)], live, move |paths| service_change(paths));
     let backup_following = Arc::new(Mutex::new(backup_shown_by(&olo_protocol::diskbackup::Settings::load())));
@@ -852,7 +904,11 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
     followed.extend(backup_followed.then_some(backup_state));
     let kept: Arc<OnceLock<olo_kit::watch::Watch>> = Arc::new(OnceLock::new());
     let (again, following) = (kept.clone(), backup_following.clone());
+    let ignored = update_links.clone();
     let watch = olo_kit::watch::watch(followed, move |changed| {
+        if changed.contains(&ignore) {
+            ignored(None);
+        }
         if changed.contains(&backup_settings)
             && let Some(w) = again.get()
         {
@@ -870,6 +926,7 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
     }
     std::mem::forget((kept, services));
     // Read after subscribing so the first change cannot slip past us.
+    update_links(None);
     read(&[]);
     // A screen whose session ended without a word (killed) leaves its
     // file behind: looked at now and then while there are any.
@@ -914,12 +971,30 @@ unsafe extern "C" {
     fn tzset();
 }
 
+/// Keep the clock and its menu on Calendar's sample date and local time.
+pub fn clock_now() -> i64 {
+    if crate::desktop() != crate::Desktop::Picture {
+        return crate::now_secs() as i64;
+    }
+    // SAFETY: mktime writes to our local tm. It determines daylight saving.
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        tm.tm_year = 2026 - 1900;
+        tm.tm_mon = 11 - 1;
+        tm.tm_mday = 18;
+        tm.tm_hour = 10;
+        tm.tm_min = 30;
+        tm.tm_isdst = -1;
+        libc::mktime(&mut tm) as i64
+    }
+}
+
 fn local_now() -> libc::tm {
     // SAFETY: localtime_r writes into the zeroed struct we own.
     unsafe {
         // Pick up a time zone changed since the last tick.
         tzset();
-        let t = libc::time(std::ptr::null_mut());
+        let t = clock_now() as libc::time_t;
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&t, &mut tm);
         tm
@@ -1167,6 +1242,12 @@ pub fn draw_bluetooth(g: &mut Painter, r: Bounds<Pixels>, p: &Palette, on: bool,
             disc(g, (x, cy), 1.25, if connected { ink(p) } else { dim(p, selected) });
         }
     }
+}
+
+/// Keep the warning legible even on the secondary link.
+pub fn draw_link_warning(g: &mut Painter, r: Bounds<Pixels>, p: &Palette) {
+    let amber = olo_kit::widgets::WARNING_AMBER;
+    style::corner_count(g, r.right() + px(3.0), r.top() - px(1.5), "!", c(amber), style::ink_on(amber), c(p.panel_background));
 }
 
 /// An Ethernet port, as on the machine's side: its opening in a hairline
@@ -1888,42 +1969,38 @@ mod tests {
 
     #[test]
     fn deskbar_starts_while_the_supervisor_waits_for_settings() {
-        use std::io::Write as _;
-        use std::os::unix::fs::OpenOptionsExt as _;
-
         let dir = crate::test_dir::new("supervisor-start-");
         let settings = dir.path().join("performance.json");
         let state = dir.path().join("state.json");
-        let path = std::ffi::CString::new(settings.as_os_str().as_encoded_bytes()).unwrap();
-        // SAFETY: path is a terminated name in the private test directory.
-        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        std::fs::write(&settings, br#"{"enabled":true}"#).unwrap();
+        // A pipe is refused immediately. Hold a real settings read to
+        // simulate a slow home folder without depending on a filesystem.
+        let (reading, blocked) = channel();
+        let (release, wait) = channel();
         let (ready, started) = channel();
         let (send, received) = channel();
         let shared = Arc::new(Mutex::new((Status::default(), None::<Status>, move |s: Status| {
             let _ = send.send(s);
         })));
-        let first = settings.clone();
+        let first = settings;
         let caller = std::thread::spawn(move || {
-            let asks = Supervisor::start(first.clone(), state.clone(), shared).unwrap();
+            let source = state.clone();
+            let read = move |path: &std::path::Path| {
+                reading.send(()).unwrap();
+                wait.recv_timeout(Duration::from_secs(10)).expect("the settings read was never released");
+                Supervisor::from_files(path, &source)
+            };
+            let asks = Supervisor::start(first.clone(), read, shared).unwrap();
             Supervisor::changed(&asks, &first, &state);
             let _ = ready.send(asks);
         });
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        let mut writer = loop {
-            match std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&settings) {
-                Ok(file) => break file,
-                Err(e) if e.raw_os_error() == Some(libc::ENXIO) && std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-                Err(e) => panic!("waiting for the supervisor's settings reader: {e}"),
-            }
-        };
+        blocked.recv_timeout(Duration::from_secs(10)).expect("the worker never tried to read the settings");
         let running = started.recv_timeout(Duration::from_secs(4));
-        std::fs::remove_file(&settings).unwrap();
-        writer.write_all(br#"{"enabled":false}"#).unwrap();
-        drop(writer);
+        release.send(()).unwrap();
         caller.join().unwrap();
         let _worker = running.expect("the first settings read held up Deskbar");
         let status = received.recv_timeout(Duration::from_secs(10)).expect("the supervisor never published its first reading");
-        assert!(!status.supervisor.unwrap().on);
+        assert!(status.supervisor.unwrap().on);
     }
 
     /// A damaged settings file is no choice of the person's: the tray and
@@ -1964,7 +2041,7 @@ mod tests {
         for _ in 0..2 {
             shown.turn_by(Some(&asks));
         }
-        Supervisor::follow(asked.try_iter(), &path, &state, &shared);
+        Supervisor::follow(asked.try_iter(), &path, |p| Supervisor::from_files(p, &state), &shared);
         let mut seen = Vec::new();
         for mut now in std::mem::take(&mut *sent.lock().unwrap()) {
             now.keep_turned(&shown);
@@ -1978,7 +2055,7 @@ mod tests {
             PerformanceSettings::change_in(&path, |s| s.enabled = false).unwrap();
             Ask::Read
         });
-        Supervisor::follow(asked.try_iter().chain(edited), &path, &state, &shared);
+        Supervisor::follow(asked.try_iter().chain(edited), &path, |p| Supervisor::from_files(p, &state), &shared);
         for mut now in std::mem::take(&mut *sent.lock().unwrap()) {
             now.keep_turned(&shown);
             shown = now;
@@ -1988,7 +2065,7 @@ mod tests {
         std::fs::write(&path, "{").unwrap();
         shown.turn_by(Some(&asks));
         assert!(shown.on);
-        Supervisor::follow(asked.try_iter(), &path, &state, &shared);
+        Supervisor::follow(asked.try_iter(), &path, |p| Supervisor::from_files(p, &state), &shared);
         let mut now = sent.lock().unwrap().pop().expect("what came of the click");
         now.keep_turned(&shown);
         assert!(!now.on);

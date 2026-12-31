@@ -43,6 +43,8 @@ pub enum RexErr {
     },
     Closed(String),
     Timeout,
+    /// This request exceeded the advertised limit before it entered the send queue.
+    RequestTooLarge(String),
     Protocol(String),
 }
 
@@ -52,12 +54,19 @@ impl std::fmt::Display for RexErr {
             Self::Api { code, message } => write!(f, "{message} ({code})"),
             Self::Closed(why) => write!(f, "the Rex server's connection ended: {why}"),
             Self::Timeout => f.write_str("the Rex server didn't answer in time"),
+            Self::RequestTooLarge(what) => f.write_str(what),
             Self::Protocol(what) => write!(f, "the Rex server said something unexpected: {what}"),
         }
     }
 }
 
 impl RexErr {
+    /// The size limit is checked before sending. For window creation,
+    /// `request` maps the server's ambiguous timeout to `Timeout`.
+    pub(super) fn rules_out_creation(&self) -> bool {
+        matches!(self, Self::RequestTooLarge(_) | Self::Api { .. })
+    }
+
     /// Whether the server said the thing asked about is gone (a closed
     /// tab, an ended session).
     pub fn gone(&self) -> bool {
@@ -113,6 +122,8 @@ pub struct Rex {
     max_message: usize,
     control_pid: Option<i32>,
     keyed_creation: bool,
+    /// The public owner ID in creation events on this connection.
+    pub(super) creation_owner: Option<String>,
     pub(super) answer_within: Duration,
 }
 
@@ -171,11 +182,12 @@ impl Rex {
         let max_message = welcome["limits"]["max_message_bytes"].as_u64().unwrap_or(1 << 20) as usize;
         let keyed_creation =
             welcome["api_revision"].as_u64() == Some(26) && welcome["api_min_revision"].as_u64().is_none_or(|n| n <= 26) && welcome["api_server_revision"].as_u64().is_none_or(|n| n >= 26);
+        let creation_owner = welcome["client"]["id"].as_str().filter(|id| keyed_creation && !id.trim().is_empty()).map(str::to_owned);
         let control_pid = ws.get_ref().peer_cred().ok().and_then(|peer| peer.pid()).filter(|pid| *pid > 0);
         let (tx, rx) = mpsc::unbounded_channel();
         let (events_tx, events) = mpsc::unbounded_channel();
         tokio::spawn(run(ws, rx, events_tx));
-        Ok((Arc::new(Self { tx, next: AtomicU64::new(1), socket: socket.to_owned(), max_message, control_pid, keyed_creation, answer_within: ANSWER_WITHIN }), events))
+        Ok((Arc::new(Self { tx, next: AtomicU64::new(1), socket: socket.to_owned(), max_message, control_pid, keyed_creation, creation_owner, answer_within: ANSWER_WITHIN }), events))
     }
 
     /// A PID reported by Rex is a local procfs index only if the
@@ -243,7 +255,7 @@ impl Rex {
         match answer {
             Ok(created) => Ok(created),
             Err(error) => match pending.await {
-                Err(RexErr::Api { .. }) => Err(error),
+                Err(other) if other.rules_out_creation() => Err(error),
                 other => other,
             },
         }
@@ -253,7 +265,7 @@ impl Rex {
         let id = self.next.fetch_add(1, Ordering::Relaxed).to_string();
         let body = if payload.is_null() { json!({ "type": "request", "id": id, "method": method }) } else { json!({ "type": "request", "id": id, "method": method, "payload": payload }) }.to_string();
         if body.len() > self.max_message {
-            return Err(RexErr::Protocol(format!("{method}: a request of {} bytes, more than the server takes ({})", body.len(), self.max_message)));
+            return Err(RexErr::RequestTooLarge(format!("{method} needs {} bytes. Rex accepts at most {}.", body.len(), self.max_message)));
         }
         let (reply, answer) = oneshot::channel();
         self.tx.send(Out::Call { id: id.clone(), body, reply, send_by }).map_err(|_| RexErr::Closed("the connection's loop ended".into()))?;
@@ -261,7 +273,12 @@ impl Rex {
         match tokio::time::timeout(within, answer).await {
             Ok(received) => {
                 pending.id = None;
-                received.map_err(|_| RexErr::Closed("the connection's loop ended".into()))?
+                match received.map_err(|_| RexErr::Closed("the connection's loop ended".into()))? {
+                    // Rex can time out while the creation is still in flight.
+                    // Treat either timed-out reply as an unresolved launch.
+                    Err(RexErr::Api { code, .. }) if method == "session.new_window" && code == "timeout" => Err(RexErr::Timeout),
+                    other => other,
+                }
             }
             Err(_) => Err(RexErr::Timeout),
         }

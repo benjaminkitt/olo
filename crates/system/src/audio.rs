@@ -77,6 +77,10 @@ struct Conn {
 impl Conn {
     fn connect() -> Result<Conn> {
         let path = socket_path().ok_or_else(|| ProtocolError::Invalid("no sound server".into()))?;
+        Self::at(&path)
+    }
+
+    fn at(path: &Path) -> Result<Conn> {
         let stream = UnixStream::connect(path)?;
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
         let mut c = Conn { sock: BufReader::new(stream), version: protocol::MAX_VERSION, seq: 0 };
@@ -129,13 +133,22 @@ impl Conn {
         let default_in = server.default_source_name.map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let sinks: protocol::SinkInfoList = self.request(&Command::GetSinkInfoList)?;
         let sources: protocol::SourceInfoList = self.request(&Command::GetSourceInfoList)?;
-        let device = |name: &CString, description: &Option<CString>, cvolume: &ChannelVolume, muted: bool, default: &str, props: &protocol::Props| {
+        // Some servers list outputs and inputs without supporting the
+        // card query. Keep the devices and their own Bluetooth metadata.
+        let cards = match self.request::<protocol::CardInfoList>(&Command::GetCardInfoList) {
+            Ok(cards) => cards,
+            Err(ProtocolError::ServerError(protocol::PulseError::NotSupported)) => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        let device = |name: &CString, description: &Option<CString>, cvolume: &ChannelVolume, muted: bool, default: &str, props: &protocol::Props, card: Option<&protocol::CardInfo>| {
+            let bluetooth = bluetooth(props, card);
             let name = name.to_string_lossy().into_owned();
             Device {
-                private: bluetooth(props).is_some() || prop(props, "device.form_factor").is_some_and(|f| matches!(f.as_str(), "headphone" | "headset" | "handset" | "hands-free" | "earpiece")),
-                bluetooth: bluetooth(props),
+                private: bluetooth.is_some() || prop(props, "device.form_factor").is_some_and(|f| matches!(f.as_str(), "headphone" | "headset" | "handset" | "hands-free" | "earpiece")),
+                bluetooth,
                 description: description.as_ref().map(|d| tidy_description(&d.to_string_lossy())).filter(|d| !d.is_empty()).unwrap_or_else(|| name.clone()),
                 is_default: name == default,
+                input_unavailable: false,
                 volume: Volume { level: level(cvolume), muted },
                 channels: cvolume.channels().len().max(1),
                 name,
@@ -144,7 +157,8 @@ impl Conn {
         let outputs: Vec<Device> = sinks
             .iter()
             .map(|s| {
-                let mut d = device(&s.name, &s.description, &s.cvolume, s.muted, &default_out, &s.props);
+                let card = s.card_index.and_then(|index| cards.iter().find(|c| c.index == index));
+                let mut d = device(&s.name, &s.description, &s.cvolume, s.muted, &default_out, &s.props, card);
                 // What the active port is: headphones in the jack are
                 // private however the card is described.
                 use protocol::port_info::PortType;
@@ -155,22 +169,39 @@ impl Conn {
             })
             .collect();
         // A sink's monitor isn't a microphone.
-        let inputs = sources.iter().filter(|s| s.monitor_of_sink_index.is_none()).map(|s| device(&s.name, &s.description, &s.cvolume, s.muted, &default_in, &s.props)).collect();
+        let inputs: Vec<Device> = sources
+            .iter()
+            .filter(|s| s.monitor_of_sink_index.is_none())
+            .map(|s| {
+                let mut d = device(&s.name, &s.description, &s.cvolume, s.muted, &default_in, &s.props, None);
+                d.input_unavailable = s.ports.get(s.active_port).is_some_and(|p| p.available == protocol::port_info::PortAvailable::No);
+                d
+            })
+            .collect();
         // Bluetooth devices connected with nothing playing through them.
-        let cards: protocol::CardInfoList = self.request(&Command::GetCardInfoList)?;
-        let silent = unplayable(
-            &outputs,
-            cards.iter().filter_map(|k| {
-                Some(SilentCard {
-                    card: k.name.to_string_lossy().into_owned(),
-                    description: prop(&k.props, "device.description").unwrap_or_default(),
-                    address: prop(&k.props, "api.bluez5.address")?,
-                    active: k.active_profile.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
-                    profiles: k.profiles.iter().filter(|p| p.available != 0).map(|p| p.name.to_string_lossy().into_owned()).collect(),
-                    plays: k.profiles.iter().any(|p| plays(&p.name.to_string_lossy())),
-                })
-            }),
-        );
+        let mut silent = unplayable(&outputs, &cards);
+        // Olo creates the AirPods microphone over a separate link. It can
+        // arrive without a Bluetooth audio card or before the card lists a
+        // playback profile. A phone sending audio here needs no output.
+        for input in &inputs {
+            let Some(node) = input.name.strip_prefix("airpods_mic.") else { continue };
+            let Some(bt) = &input.bluetooth else { continue };
+            let address = &bt.address;
+            if address.len() != 17
+                || !address.split(':').all(|part| part.len() == 2 && part.as_bytes().iter().all(u8::is_ascii_hexdigit))
+                || !node.eq_ignore_ascii_case(&address.replace(':', "_"))
+                || outputs.iter().any(|o| o.bluetooth.as_ref().is_some_and(|b| b.address.eq_ignore_ascii_case(address)))
+                || silent.iter().any(|u| u.address.eq_ignore_ascii_case(address))
+            {
+                continue;
+            }
+            let card = cards.iter().find(|k| prop(&k.props, "api.bluez5.address").is_some_and(|a| a.eq_ignore_ascii_case(address)));
+            let description = card
+                .and_then(|k| prop(&k.props, "device.description"))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| input.description.strip_suffix(" Microphone").unwrap_or(&input.description).to_owned());
+            silent.push(Unplayable { card: card.map(|k| k.name.to_string_lossy().into_owned()).unwrap_or_default(), description, address: address.clone(), why: Silence::NoWay, profile: None });
+        }
         Ok(Devices { outputs, inputs, no_output: false, unplayable: silent })
     }
 }
@@ -287,8 +318,18 @@ fn prop(props: &protocol::Props, key: &str) -> Option<String> {
 }
 
 /// How a Bluetooth device's sound is carried (PipeWire's properties).
-fn bluetooth(props: &protocol::Props) -> Option<Bluetooth> {
-    Some(Bluetooth { address: prop(props, "api.bluez5.address")?, codec: prop(props, "api.bluez5.codec").unwrap_or_default(), profile: prop(props, "api.bluez5.profile").unwrap_or_default() })
+fn bluetooth(props: &protocol::Props, card: Option<&protocol::CardInfo>) -> Option<Bluetooth> {
+    // A sink can leave its address on the card. Its own address takes
+    // precedence if the card changed between the two server replies.
+    let card_address = card.and_then(|card| prop(&card.props, "api.bluez5.address"));
+    // A blank address still identifies a private Bluetooth output.
+    // Use the linked card's address when it has one.
+    let address = prop(props, "api.bluez5.address").filter(|a| card_address.is_none() || !a.trim().is_empty()).or_else(|| card_address.clone())?;
+    // A sink may carry its own address but leave the profile on
+    // the card. Ignore a card whose address no longer matches.
+    let matched = card.filter(|_| card_address.is_some_and(|a| a.eq_ignore_ascii_case(&address)));
+    let profile = prop(props, "api.bluez5.profile").filter(|p| !p.is_empty()).or_else(|| Some(matched?.active_profile.as_ref()?.to_string_lossy().into_owned())).unwrap_or_default();
+    Some(Bluetooth { address, codec: prop(props, "api.bluez5.codec").unwrap_or_default(), profile })
 }
 
 /// The name one of Olo's own sources is listed by in other programs (the
@@ -354,6 +395,9 @@ pub struct Device {
     pub volume: Volume,
     pub channels: usize,
     pub is_default: bool,
+    /// Only true when the sound server says the active input port is
+    /// unavailable. Some microphones have no ports or no jack detection.
+    pub input_unavailable: bool,
     /// A Bluetooth device's address and how its sound is carried.
     pub bluetooth: Option<Bluetooth>,
     /// Heard (or hearing) only by the person: headphones, a headset, an
@@ -425,11 +469,30 @@ pub fn cards() -> Result<Vec<Card>> {
 /// Switch card `card` to `profile` ("a2dp-sink", "headset-head-unit").
 pub fn set_card_profile(card: &str, profile: &str) -> Result<()> {
     let bad = |e: std::ffi::NulError| ProtocolError::Invalid(e.to_string());
-    Conn::connect()?.ack(&Command::SetCardProfile(protocol::SetCardProfileParams {
-        card_index: None,
-        card_name: Some(CString::new(card).map_err(bad)?),
-        profile_name: CString::new(profile).map_err(bad)?,
-    }))
+    Conn::connect()?.set_profile(CString::new(card).map_err(bad)?, CString::new(profile).map_err(bad)?)
+}
+
+/// Switch a Bluetooth headset to music quality or calls.
+pub fn set_headset_quality(address: &str, high: bool) -> std::result::Result<(), String> {
+    Conn::connect().map_err(|e| e.to_string())?.set_headset_quality(address, high)
+}
+
+impl Conn {
+    fn set_profile(&mut self, card: CString, profile: CString) -> Result<()> {
+        self.ack(&Command::SetCardProfile(protocol::SetCardProfileParams { card_index: None, card_name: Some(card), profile_name: profile }))
+    }
+
+    fn set_headset_quality(&mut self, address: &str, high: bool) -> std::result::Result<(), String> {
+        let cards: protocol::CardInfoList = self.request(&Command::GetCardInfoList).map_err(|e| e.to_string())?;
+        let card = cards.into_iter().find(|c| prop(&c.props, "api.bluez5.address").is_some_and(|a| a.eq_ignore_ascii_case(address))).ok_or("Their sound isn't connected.")?;
+        let requested = if high { Playback::Music } else { Playback::Calls };
+        let profile = card.profiles.into_iter().find(|p| p.available != 0 && playback_kind(p) == Some(requested) && (high || p.num_sources > 0)).ok_or(if high {
+            "They can't play at music quality now."
+        } else {
+            "Their microphone isn't available."
+        })?;
+        self.set_profile(card.name, profile.name).map_err(|e| e.to_string())
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -443,11 +506,10 @@ pub struct Devices {
     pub unplayable: Vec<Unplayable>,
 }
 
-/// A Bluetooth device the sound server has (its card) with no output, and
-/// why.
+/// A Bluetooth playback device with no output and the reason it is missing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Unplayable {
-    /// The card's name (what [`set_card_profile`] takes).
+    /// The card name for [`set_card_profile`], empty if there is no card.
     pub card: String,
     /// "AirPods Pro".
     pub description: String,
@@ -482,40 +544,50 @@ impl Silence {
     }
 }
 
-/// A Bluetooth card as `unplayable` judges it.
-struct SilentCard {
-    card: String,
-    description: String,
-    address: String,
-    active: String,
-    /// Its profiles available now.
-    profiles: Vec<String>,
-    /// Whether it has a profile that plays at all, available now or not
-    /// (a phone sending its sound here has none: it isn't missing one).
-    plays: bool,
+/// Prefer music when either profile can restart playback.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Playback {
+    Music,
+    Calls,
 }
 
-/// A profile that plays sound through a device: music's (A2DP) or a
-/// call's (HFP/HSP).
-fn plays(profile: &str) -> bool {
-    profile.starts_with("a2dp-sink") || profile.starts_with("headset-head-unit")
+fn playback_kind(profile: &protocol::CardProfileInfo) -> Option<Playback> {
+    if profile.num_sinks == 0 {
+        return None;
+    }
+    let name = profile.name.as_bytes();
+    if name.starts_with(b"a2dp-sink") || name.starts_with(b"a2dp_sink") {
+        Some(Playback::Music)
+    } else if name.starts_with(b"headset-head-unit") || name.starts_with(b"headset_head_unit") {
+        Some(Playback::Calls)
+    } else {
+        None
+    }
 }
 
-/// The Bluetooth cards among `cards` with no output among `outputs` (by
-/// address), each with why and the profile that would play through it.
-fn unplayable(outputs: &[Device], cards: impl Iterator<Item = SilentCard>) -> Vec<Unplayable> {
+/// Explain Bluetooth playback cards that have no output. A phone
+/// sending audio to this computer needs no output of its own.
+fn unplayable(outputs: &[Device], cards: &[protocol::CardInfo]) -> Vec<Unplayable> {
     cards
-        .filter(|c| c.plays && !outputs.iter().any(|o| o.bluetooth.as_ref().is_some_and(|b| b.address.eq_ignore_ascii_case(&c.address))))
-        .map(|c| {
-            let playing = |prefix: &str| c.profiles.iter().find(|p| p.starts_with(prefix)).cloned();
-            let profile = playing("a2dp-sink").or_else(|| playing("headset-head-unit"));
-            let why = match (&profile, c.active.as_str()) {
+        .iter()
+        .filter_map(|card| {
+            let address = prop(&card.props, "api.bluez5.address")?;
+            if outputs.iter().any(|o| o.bluetooth.as_ref().is_some_and(|b| b.address.eq_ignore_ascii_case(&address))) {
+                return None;
+            }
+            // Prefer music over calls. Keep the server's spelling for
+            // SetCardProfile, including any codec suffix.
+            let mut playback = card.profiles.iter().filter_map(|p| Some((playback_kind(p)?, p))).peekable();
+            playback.peek()?;
+            let profile = playback.filter(|(_, p)| p.available != 0).min_by_key(|(rank, _)| *rank).map(|(_, p)| p.name.to_string_lossy().into_owned());
+            let active = card.active_profile.as_ref().map(|p| p.to_string_lossy()).unwrap_or_default();
+            let why = match (&profile, active.as_ref()) {
                 (None, _) => Silence::NoWay,
                 (Some(_), "off" | "") => Silence::Off,
                 (Some(_), _) => Silence::NotStarted,
             };
-            let description = if c.description.is_empty() { c.address.clone() } else { c.description };
-            Unplayable { card: c.card, description, address: c.address, why, profile }
+            let description = prop(&card.props, "device.description").filter(|d| !d.is_empty()).unwrap_or_else(|| address.clone());
+            Some(Unplayable { card: card.name.to_string_lossy().into_owned(), description, address, why, profile })
         })
         .collect()
 }
@@ -626,9 +698,31 @@ pub fn watch_devices(mut changed: impl FnMut(Option<Devices>)) -> ! {
 }
 
 /// [`watch_devices`], as the sound server has them ([`devices_raw`]).
-pub fn watch_devices_raw(mut changed: impl FnMut(Option<Devices>)) -> ! {
-    let mut last: Option<Option<Devices>> = None;
-    let mut report = |d: Option<Devices>| {
+pub fn watch_devices_raw(changed: impl FnMut(Option<Devices>)) -> ! {
+    watch_inventory(|list| list.ok(), changed)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceListError {
+    NoServer,
+    AccessDenied,
+    Unavailable,
+}
+
+pub type DeviceList = std::result::Result<Devices, DeviceListError>;
+
+/// Like [`watch_devices`], with the reason a list is unavailable.
+pub fn watch_device_list(mut changed: impl FnMut(DeviceList)) -> ! {
+    watch_inventory(|list| list, move |list| changed(list.map(Devices::presented)))
+}
+
+// Compare what each observer sees. For observers that only know None,
+// changing from one error to another is still the same missing list.
+fn watch_inventory<T: Clone + PartialEq>(project: impl Fn(DeviceList) -> T, mut changed: impl FnMut(T)) -> ! {
+    use std::io::ErrorKind;
+    let mut last = None;
+    let mut report = |list| {
+        let d = project(list);
         if last.as_ref() != Some(&d) {
             last = Some(d.clone());
             changed(d);
@@ -636,23 +730,29 @@ pub fn watch_devices_raw(mut changed: impl FnMut(Option<Devices>)) -> ! {
     };
     loop {
         let r: Result<()> = (|| {
-            let mut query = Conn::connect()?;
-            let mut events = Conn::connect()?;
+            let path = socket_path().ok_or_else(|| std::io::Error::from(ErrorKind::NotFound))?;
+            let mut query = Conn::at(&path)?;
+            let mut events = Conn::at(&path)?;
             // (Cards too: a Bluetooth device's profile turned on or off.)
             events.subscribe(SubscriptionMask::SINK | SubscriptionMask::SOURCE | SubscriptionMask::SERVER | SubscriptionMask::CARD)?;
-            report(Some(query.devices()?));
+            report(Ok(query.devices()?));
             loop {
                 let (_, cmd) = protocol::read_command_message(&mut events.sock, events.version)?;
                 if let Command::SubscribeEvent(_) = cmd {
                     std::thread::sleep(Duration::from_millis(30));
-                    report(Some(query.devices()?));
+                    report(Ok(query.devices()?));
                 }
             }
         })();
         if let Err(e) = r {
             tracing::debug!("sound server: {e}");
+            report(Err(match e {
+                ProtocolError::ServerError(protocol::PulseError::AccessDenied) => DeviceListError::AccessDenied,
+                ProtocolError::Io(e) if e.kind() == ErrorKind::PermissionDenied => DeviceListError::AccessDenied,
+                ProtocolError::Io(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => DeviceListError::NoServer,
+                _ => DeviceListError::Unavailable,
+            }));
         }
-        report(None);
         std::thread::sleep(Duration::from_secs(3));
     }
 }
@@ -742,6 +842,145 @@ fn watch_once(report: &mut impl FnMut(Option<Volume>)) -> Result<()> {
 #[cfg(test)]
 mod tests {
 
+    // Feed a private connection a complete device listing. Version 33
+    // carries the availability of a port without the newer grouping data.
+    fn microphone_list(version: u16, sources: protocol::SourceInfoList, stale_port: bool) -> Devices {
+        device_list(version, vec![], sources, vec![], stale_port)
+    }
+
+    fn device_list(version: u16, sinks: protocol::SinkInfoList, sources: protocol::SourceInfoList, cards: protocol::CardInfoList, stale_port: bool) -> Devices {
+        let server = protocol::ServerInfo { default_source_name: Some(c"jack".to_owned()), ..Default::default() };
+        let mut bytes = Vec::new();
+        protocol::write_reply_message(&mut bytes, 1, &server, version).unwrap();
+        protocol::write_reply_message(&mut bytes, 2, &sinks, version).unwrap();
+        protocol::write_reply_message(&mut bytes, 3, &sources, version).unwrap();
+        if stale_port {
+            // Only the active name, after the list of port names.
+            let pos = bytes.windows(6).rposition(|s| s == b"plug-0").unwrap();
+            bytes[pos..pos + 6].copy_from_slice(b"absent");
+        }
+        protocol::write_reply_message(&mut bytes, 4, &cards, version).unwrap();
+        read_devices(version, &bytes).unwrap()
+    }
+
+    fn read_devices(version: u16, bytes: &[u8]) -> Result<Devices> {
+        use std::io::Write as _;
+        let (query, mut peer) = UnixStream::pair().unwrap();
+        for socket in [&query, &peer] {
+            socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+        }
+        peer.write_all(bytes).unwrap();
+        peer.shutdown(std::net::Shutdown::Write).unwrap();
+        Conn { sock: BufReader::new(query), version, seq: 0 }.devices()
+    }
+
+    fn microphone(name: &str, active_port: usize, ports: &[protocol::port_info::PortAvailable]) -> protocol::SourceInfo {
+        use protocol::port_info::{PortDirection, PortInfo, PortType};
+        let ports = ports
+            .iter()
+            .enumerate()
+            .map(|(i, &available)| PortInfo {
+                name: CString::new(format!("plug-{i}")).unwrap(),
+                description: None,
+                port_type: PortType::Mic,
+                dir: PortDirection::Output,
+                priority: 1,
+                available,
+                availability_group: None,
+            })
+            .collect();
+        protocol::SourceInfo { name: CString::new(name).unwrap(), cvolume: ChannelVolume::norm(1), active_port, ports, ..Default::default() }
+    }
+
+    #[test]
+    fn a_server_without_card_listing_keeps_its_default_output_and_microphone() {
+        use protocol::PulseError::{AccessDenied, NotSupported};
+
+        let version = protocol::MAX_VERSION;
+        let server = protocol::ServerInfo { default_sink_name: Some(c"speaker".to_owned()), default_source_name: Some(c"mic".to_owned()), ..Default::default() };
+        let mut speaker = protocol::SinkInfo { name: c"speaker".to_owned(), card_index: Some(7), cvolume: ChannelVolume::norm(2), ..Default::default() };
+        speaker.props.set_bytes(c"api.bluez5.address", "02:00:00:00:A1:07\0");
+        let mut replies = Vec::new();
+        protocol::write_reply_message(&mut replies, 1, &server, version).unwrap();
+        protocol::write_reply_message(&mut replies, 2, &vec![speaker], version).unwrap();
+        let rejected = |bytes: &[u8], seq, reason| {
+            let mut bytes = bytes.to_vec();
+            protocol::write_error(&mut bytes, seq, &reason).unwrap();
+            read_devices(version, &bytes)
+        };
+        assert!(matches!(rejected(&replies, 3, NotSupported), Err(ProtocolError::ServerError(NotSupported))));
+        protocol::write_reply_message(&mut replies, 3, &vec![microphone("mic", 0, &[])], version).unwrap();
+        assert!(matches!(read_devices(version, &replies), Err(ProtocolError::Io(_))));
+        assert!(matches!(rejected(&replies, 4, AccessDenied), Err(ProtocolError::ServerError(AccessDenied))));
+
+        let devices = rejected(&replies, 4, NotSupported).unwrap();
+        let output = devices.default_device(Kind::Output).unwrap();
+        assert_eq!(output.name, "speaker");
+        assert_eq!(output.bluetooth.as_ref().unwrap().address, "02:00:00:00:A1:07");
+        assert_eq!(devices.default_device(Kind::Input).unwrap().name, "mic");
+        assert!(devices.unplayable.is_empty());
+    }
+
+    #[test]
+    fn airpods_without_a_playback_card_still_explain_the_missing_output() {
+        let source = |name: &str| {
+            let mut mic = microphone(name, 0, &[]);
+            mic.props.set_bytes(c"api.bluez5.address", "02:00:00:00:a1:01\0");
+            mic.description = Some(c"AirPods Pro Microphone".into());
+            mic
+        };
+        let unrelated = vec![source("phone"), source("airpods_mic.02_00_00_00_A2_02")];
+        assert!(microphone_list(33, unrelated, false).unplayable.is_empty());
+
+        let devices = microphone_list(33, vec![source("airpods_mic.02_00_00_00_A1_01")], false);
+        assert!(devices.outputs.is_empty());
+        assert_eq!(devices.inputs.len(), 1);
+        let [row] = devices.unplayable.as_slice() else { panic!("expected one AirPods explanation, got {:?}", devices.unplayable) };
+        assert_eq!(row.description, "AirPods Pro");
+        assert_eq!(row.why, Silence::NoWay);
+        assert!(row.profile.is_none());
+    }
+
+    #[test]
+    fn microphone_ports_report_an_unplugged_jack_and_notice_it_returning() {
+        use protocol::port_info::PortAvailable::{No, Unknown, Yes};
+        let list = |port| {
+            microphone_list(
+                33,
+                vec![
+                    microphone("jack", 0, &[port, Yes]),
+                    microphone("unknown", 0, &[Unknown]),
+                    microphone("built-in", 0, &[]),
+                    microphone("other", 1, &[No, Yes]),
+                    protocol::SourceInfo { monitor_of_sink_index: Some(1), ..microphone("monitor", 0, &[]) },
+                ],
+                false,
+            )
+        };
+        let out = list(No);
+        assert_eq!(out.inputs.iter().map(|i| (i.name.as_str(), i.input_unavailable)).collect::<Vec<_>>(), [("jack", true), ("unknown", false), ("built-in", false), ("other", false)]);
+        assert_eq!(out.default_device(Kind::Input).unwrap().name, "jack");
+        let plugged = list(Yes);
+        assert!(!plugged.inputs[0].input_unavailable);
+        assert_ne!(out, plugged, "the watcher would miss a port change");
+        assert!(!microphone_list(23, vec![microphone("jack", 0, &[No])], false).inputs[0].input_unavailable);
+    }
+
+    #[test]
+    fn microphone_ports_do_not_guess_the_first_port_when_none_is_active() {
+        use protocol::port_info::PortAvailable::No;
+        let listing = microphone_list(33, vec![microphone("jack", 1, &[No])], false);
+        assert!(!listing.inputs[0].input_unavailable);
+    }
+
+    #[test]
+    fn microphone_ports_do_not_guess_the_first_port_when_the_active_name_is_unknown() {
+        use protocol::port_info::PortAvailable::No;
+        let listing = microphone_list(33, vec![microphone("jack", 0, &[No])], true);
+        assert!(!listing.inputs[0].input_unavailable);
+    }
+
     // Private socket pairs start at the end of authentication. The event
     // peer accepts Subscribe or stays silent until the client gives up.
     fn subscription(answer: bool) -> (Result<Streams>, std::thread::JoinHandle<()>, UnixStream) {
@@ -807,43 +1046,126 @@ mod tests {
         result.unwrap();
     }
 
-    /// A Bluetooth card with no output: said why (off, no way, not
-    /// started), with the profile that plays (music's before a call's);
-    /// one with an output isn't.
+    fn card(index: u32, active: &str, profiles: &[(&str, u32, u32)]) -> protocol::CardInfo {
+        let mut props = protocol::Props::new();
+        props.set_bytes(c"api.bluez5.address", format!("02:00:00:00:A1:{index:02}\0"));
+        protocol::CardInfo {
+            index,
+            name: CString::new(format!("bluez_card.{index}")).unwrap(),
+            props,
+            active_profile: Some(CString::new(active).unwrap()),
+            profiles: profiles
+                .iter()
+                .map(|&(name, num_sinks, available)| protocol::CardProfileInfo { name: CString::new(name).unwrap(), num_sinks, available, description: None, priority: 0, num_sources: 0 })
+                .collect(),
+            owner_module_index: None,
+            driver: None,
+            ports: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn changing_headset_quality_keeps_playback_and_requires_a_microphone_for_calls() {
+        use std::io::BufRead as _;
+
+        for (high, available, expected) in [(true, 1, Some("a2dp-sink-aac")), (false, 1, Some("headset-head-unit-msbc")), (true, 0, None), (false, 0, None)] {
+            let mut pair = card(
+                2,
+                if high { "headset-head-unit-msbc" } else { "a2dp-sink-aac" },
+                &[
+                    ("a2dp-source", 0, 1),
+                    ("a2dp_sink", 0, 1),
+                    ("headset-audio-gateway", 1, 1),
+                    ("headset_head_unit", 1, 1),
+                    ("a2dp-sink-aac", 1, if high { available } else { 1 }),
+                    ("headset-head-unit-msbc", 1, if high { 1 } else { available }),
+                ],
+            );
+            for p in &mut pair.profiles {
+                p.num_sources = u32::from(matches!(p.name.as_bytes(), b"a2dp-source" | b"headset-audio-gateway" | b"headset-head-unit-msbc"));
+            }
+            let cards = vec![card(1, "off", &[("a2dp-sink", 1, 1)]), pair];
+            let (query, mut peer) = UnixStream::pair().unwrap();
+            for socket in [&query, &peer] {
+                socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+            }
+            let version = protocol::MAX_VERSION;
+            protocol::write_reply_message(&mut peer, 1, &cards, version).unwrap();
+            if expected.is_some() {
+                protocol::write_ack_message(&mut peer, 2).unwrap();
+            }
+            peer.shutdown(std::net::Shutdown::Write).unwrap();
+            let result = Conn { sock: BufReader::new(query), version, seq: 0 }.set_headset_quality("02:00:00:00:a1:02", high);
+            let mut peer = BufReader::new(peer);
+            assert!(matches!(protocol::read_command_message(&mut peer, version).unwrap().1, Command::GetCardInfoList));
+            if let Some(expected) = expected {
+                result.unwrap();
+                let Command::SetCardProfile(change) = protocol::read_command_message(&mut peer, version).unwrap().1 else { panic!("expected a profile switch") };
+                assert_eq!(change.card_name.as_deref(), Some(c"bluez_card.2"));
+                assert_eq!(change.profile_name.as_bytes(), expected.as_bytes());
+            } else {
+                assert!(result.is_err());
+                assert!(peer.fill_buf().unwrap().is_empty(), "no usable profile, so the working one must stay selected");
+            }
+        }
+    }
+
     #[test]
     fn bluetooth_cards_with_no_output() {
-        let card = |address: &str, active: &str, profiles: &[&str]| SilentCard {
-            card: format!("bluez_card.{address}"),
-            description: "AirPods Pro".into(),
-            address: address.into(),
-            active: active.into(),
-            profiles: profiles.iter().map(|p| p.to_string()).collect(),
-            plays: true,
+        let music = [("a2dp-sink", 1, 1)];
+        let cards = vec![
+            card(1, "a2dp-sink", &music),
+            card(2, "off", &[("headset-head-unit", 1, 1), ("a2dp-sink-aac", 1, 1)]),
+            card(3, "off", &[("a2dp-sink", 1, 0)]),
+            card(4, "headset-head-unit", &[("headset-head-unit", 1, 1)]),
+            card(5, "a2dp-source", &[("a2dp-source", 0, 1), ("audio-gateway", 0, 1)]),
+            card(6, "off", &[("a2dp-sink", 0, 1), ("headset_head_unit", 1, 1)]),
+            card(7, "off", &[("headset_head_unit", 1, 1), ("a2dp_sink", 1, 1)]),
+            card(8, "a2dp-sink", &music),
+            card(9, "a2dp-sink", &music),
+            card(10, "a2dp-sink", &music),
+        ];
+        // The first sink has only a card index. The second has an
+        // explicit address that disagrees with its card index.
+        let output = |index, card_index| protocol::SinkInfo {
+            index,
+            card_index: Some(card_index),
+            name: CString::new(format!("output{index}")).unwrap(),
+            cvolume: ChannelVolume::norm(2),
+            ..Default::default()
         };
-        // A phone sending its sound here: nothing to play through.
-        let phone = SilentCard { plays: false, ..card("EE:EE", "a2dp-source", &["a2dp-source", "audio-gateway"]) };
-        let playing = Device {
-            name: "bluez_output.AA_AA".into(),
-            description: "AirPods".into(),
-            volume: Volume { level: 0.5, muted: false },
-            channels: 2,
-            is_default: true,
-            bluetooth: Some(Bluetooth { address: "AA:AA".into(), ..Bluetooth::default() }),
-            private: true,
-        };
-        let got = unplayable(
-            std::slice::from_ref(&playing),
-            vec![
-                card("aa:aa", "a2dp-sink", &["a2dp-sink"]),
-                card("BB:BB", "off", &["headset-head-unit", "a2dp-sink-aac", "off"]),
-                card("CC:CC", "off", &["off"]),
-                card("DD:DD", "headset-head-unit", &["headset-head-unit"]),
-                phone,
+        let mut explicit = output(4, 2);
+        explicit.props.set_bytes(c"api.bluez5.address", "02:00:00:00:a1:08\0");
+        let mut mic = microphone("airpods_mic.02_00_00_00_A1_01", 0, &[]);
+        mic.props.set_bytes(c"api.bluez5.address", "02:00:00:00:a1:01\0");
+        let mut matching = output(5, 9);
+        matching.props.set_bytes(c"api.bluez5.address", "02:00:00:00:a1:09\0");
+        let mut blank = output(6, 10);
+        blank.props.set_bytes(c"api.bluez5.address", "   \0");
+        let mut unlinked = output(7, 99);
+        unlinked.props.set_bytes(c"api.bluez5.address", "\0");
+        let devices = device_list(33, vec![output(2, 1), explicit, matching, blank, unlinked], vec![mic], cards, false);
+        let said: Vec<_> = devices.unplayable.iter().map(|u| (u.card.as_str(), u.why, u.profile.as_deref())).collect();
+        assert_eq!(
+            said,
+            [
+                ("bluez_card.2", Silence::Off, Some("a2dp-sink-aac")),
+                ("bluez_card.3", Silence::NoWay, None),
+                ("bluez_card.4", Silence::NotStarted, Some("headset-head-unit")),
+                ("bluez_card.6", Silence::Off, Some("headset_head_unit")),
+                ("bluez_card.7", Silence::Off, Some("a2dp_sink")),
             ]
-            .into_iter(),
         );
-        let said: Vec<(&str, Silence, Option<&str>)> = got.iter().map(|u| (u.address.as_str(), u.why, u.profile.as_deref())).collect();
-        assert_eq!(said, [("BB:BB", Silence::Off, Some("a2dp-sink-aac")), ("CC:CC", Silence::NoWay, None), ("DD:DD", Silence::NotStarted, Some("headset-head-unit"))]);
+        let first = &devices.outputs[0];
+        assert!(first.private);
+        let bt = first.bluetooth.as_ref().unwrap();
+        assert_eq!(bt.address, "02:00:00:00:A1:01");
+        assert!(bt.high_quality());
+        assert!(devices.outputs[1].bluetooth.as_ref().unwrap().profile.is_empty(), "a different card uses this index");
+        assert!(devices.outputs[2].bluetooth.as_ref().unwrap().high_quality(), "the matching card supplies the music profile");
+        assert_eq!(devices.outputs[3].bluetooth.as_ref().unwrap().address, "02:00:00:00:A1:10");
+        assert!(devices.outputs[4].private, "a missing card does not make the Bluetooth output public");
     }
 
     use super::*;

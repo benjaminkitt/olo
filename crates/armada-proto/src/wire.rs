@@ -325,6 +325,9 @@ pub struct DaemonStatus {
     /// The host can preview and apply a harness or model change.
     #[serde(default)]
     pub change_harness: bool,
+    /// Checks the agent ID when Advanced saves settings or adds a reminder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub advanced_by_id: bool,
     /// It takes files both ways ([`crate::files`]): a person's put in an agent's folder,
     /// and an agent's to the people of its tree. (None from a daemon older:
     /// the app asks it for neither.)
@@ -463,6 +466,9 @@ pub struct DaemonStatus {
     /// How many waits it holds now (`oa wait`); none from a daemon before them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits_held: Option<u32>,
+    /// Why this daemon cannot create sockets for new runs. Only the operator receives details.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_sockets_refused: Option<String>,
     /// Agents whose sockets are in a login's runtime folder (made there by a build from
     /// before 2026-12-08; no run since is put in one): where the account doesn't linger,
     /// they go with its last login, and those agents with them.
@@ -635,6 +641,9 @@ pub struct HostPiecesStatus {
     /// Whether the installed `olo-screen` isolates each agent's screens (`OLO_SCREENS_STATE`).
     #[serde(default)]
     pub screens_isolate: bool,
+    /// Olo Desktop supplies and updates these tools independently of Armada.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub screens_desktop_managed: bool,
     /// Token Manager under `~/.local/share/olo/pool`.
     pub pool: HostPieceInfo,
     /// Host helper (`olo-rex-link`) under `~/.local/share/olo/rex-link`.
@@ -644,6 +653,9 @@ pub struct HostPiecesStatus {
     /// Every piece currently behind, held, missing its helper, or failed.
     #[serde(default)]
     pub pending_updates: Vec<PendingPieceUpdate>,
+    /// The app can send [`Request::HostHelperReady`] once the host helper answers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_refresh_helper: bool,
     /// The daemon can install Agent Screens with a person's confirmation while screens run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub can_update_running_screens: bool,
@@ -746,11 +758,12 @@ fn none_skipped(n: &u32) -> bool {
 }
 
 impl DaemonStatus {
-    /// What a person is to be told of the agents' sockets, in words, each a line: where they
-    /// will be lost when the account's last login ends (and the line to run), and agents cut
-    /// off. (Names no account: `$(id -un)` is the one asking.)
+    /// Warnings for the operator about new sockets, sockets lost at logout and agents cut off.
     pub fn sockets_said(&self) -> Vec<String> {
         let mut said = Vec::new();
+        if let Some(why) = &self.agent_sockets_refused {
+            said.push(why.clone());
+        }
         if self.sockets_in_logins > 0 && self.lingers == Some(false) {
             let line = LINGER_LINE;
             said.push(if self.sockets_in_logins == 1 {
@@ -1010,6 +1023,11 @@ pub struct CallerContext {
     /// checks and version probes can skip the extra socket request.
     #[serde(default, skip_serializing_if = "is_false")]
     pub include_token_pool: bool,
+    /// On a persistent stream an empty list asks Hello to reserve the
+    /// notices. Send their IDs in order with the next DaemonStatus on
+    /// the same stream to confirm receipt. Older daemons ignore this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice_receipt: Option<Vec<u64>>,
     #[serde(default)]
     pub user: Option<UserIdentity>,
     /// Live harness session ID inspected by `oa` from the calling process/harness.
@@ -1281,6 +1299,9 @@ pub enum Request {
     /// Re-inspect all host pieces and retry any failed or pending automatic catch-up
     /// (operator-only; answered [`ResponseData::HostPieces`]).
     HostSyncRetry,
+    /// The app reached the host helper. Check a missing helper without retrying
+    /// a failed update. Send only when [`HostPiecesStatus::can_refresh_helper`].
+    HostHelperReady,
     /// A person confirmed updating Agent Screens even if the host still has running screens.
     HostScreensUpdate {
         expected_release_version: String,
@@ -1707,9 +1728,13 @@ pub enum Request {
     /// to a box the harness keeps (`AgentPolicy`) are set here too, each within its bounds,
     /// refused in words outside them. `kept_prompt: Yes` is a person's alone: an agent may
     /// set No or Leave. A daemon from before ignores these four: its view says none of them.
+    #[serde(alias = "agent_set_advanced_by_id")]
     AgentSetAdvanced {
         tree_id: String,
         handle: String,
+        /// The agent the editor opened. Older callers omit this.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         keep_going_message: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1774,9 +1799,13 @@ pub enum Request {
     /// of who set them, each time it compacts its context. `give_now`: given at once too,
     /// as a message (what `Send { pin: true }` does). Who set it is the connection's, as a
     /// message's. Answered [`ResponseData::Reminder`].
+    #[serde(alias = "reminder_add_by_id")]
     ReminderAdd {
         tree_id: String,
         handle: String,
+        /// The agent the editor opened. Older callers omit this.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_id: Option<String>,
         text: String,
         #[serde(default)]
         give_now: bool,
@@ -2977,7 +3006,9 @@ impl RpcEnvelope {
     }
 
     /// This envelope as sent for a reader of wire `level` (a bridge passes on its client's).
-    /// Serializes directly without building an intermediate `serde_json::Value` DOM.
+    /// Most requests go straight to the serializer. A saved draft names a method
+    /// that older daemons reject. A socket can change hands after the last status,
+    /// and an older daemon would silently ignore the ID on the original method.
     pub fn line_at(&self, level: u32) -> Result<String, serde_json::Error> {
         #[derive(Serialize)]
         struct WireEnvelope<'a> {
@@ -2986,7 +3017,15 @@ impl RpcEnvelope {
             request: &'a Request,
             wire: u32,
         }
-        serde_json::to_string(&WireEnvelope { id: self.id, caller: &self.caller, request: &self.request, wire: level })
+        let envelope = WireEnvelope { id: self.id, caller: &self.caller, request: &self.request, wire: level };
+        let method = match &self.request {
+            Request::AgentSetAdvanced { agent_id: Some(_), .. } => "agent_set_advanced_by_id",
+            Request::ReminderAdd { agent_id: Some(_), .. } => "reminder_add_by_id",
+            _ => return serde_json::to_string(&envelope),
+        };
+        let mut value = serde_json::to_value(envelope)?;
+        value["request"]["method"] = method.into();
+        serde_json::to_string(&value)
     }
 
     /// Serializes this envelope for a daemon known to speak `daemon_wire`: when `daemon_wire`
@@ -3635,6 +3674,48 @@ where
     }
 
     deserializer.deserialize_any(Visitor)
+}
+
+#[cfg(test)]
+mod advanced_wire_tests {
+    use super::*;
+
+    #[test]
+    fn an_older_host_can_read_the_original_commands_but_not_an_id_bound_save() {
+        #[derive(Deserialize)]
+        #[serde(tag = "method", content = "params", rename_all = "snake_case")]
+        enum OldRequest {
+            AgentSetAdvanced(serde_json::Value),
+            ReminderAdd(serde_json::Value),
+        }
+
+        for (method, field) in [("agent_set_advanced", "keep_going_message"), ("reminder_add", "text")] {
+            let mut params = serde_json::json!({"tree_id":"t", "handle":"sam"});
+            params[field] = "First draft".into();
+            for guarded in [false, true] {
+                if guarded {
+                    params["agent_id"] = "original".into();
+                }
+                let request: Request = serde_json::from_value(serde_json::json!({"method": method, "params": params})).unwrap();
+                let sent = RpcEnvelope { id: 17, caller: CallerContext::default(), request };
+                for daemon_wire in [0, WIRE_LEVEL] {
+                    let line = sent.line_for_daemon(WIRE_LEVEL, daemon_wire).unwrap();
+                    let body = serde_json::from_str::<serde_json::Value>(&line).unwrap()["request"].clone();
+                    match serde_json::from_value::<OldRequest>(body) {
+                        Ok(OldRequest::AgentSetAdvanced(p) | OldRequest::ReminderAdd(p)) => {
+                            assert!(!guarded, "an older host could apply the draft by name");
+                            assert_eq!(p[field], "First draft");
+                        }
+                        Err(_) => assert!(guarded, "the original command was lost"),
+                    }
+                    let (received, level) = RpcEnvelope::from_line(&line).unwrap();
+                    assert_eq!((received.id, level), (sent.id, WIRE_LEVEL));
+                    assert_eq!(serde_json::to_value(&received.request).unwrap(), serde_json::to_value(&sent.request).unwrap());
+                    assert_eq!(received.line_at(level).unwrap(), line, "the bridge changed the request");
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

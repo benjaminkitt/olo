@@ -224,12 +224,21 @@ fn refusal(what: &str, e: &io::Error) -> Refusal {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn acts_on_a_child() {
-        let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        use std::{
+            os::unix::process::ExitStatusExt as _,
+            process::{Command, Stdio},
+            time::Instant,
+        };
+        let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
         let pid = child.id() as i32;
         let process = Id::now(pid);
         // Lowered from where it starts (ours: cargo, kept long busy, may run
@@ -241,14 +250,15 @@ mod tests {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
         let close = stat.rfind(')').unwrap();
         assert_eq!(stat[close + 1..].split_whitespace().nth(16), Some(low.to_string().as_str()));
-        Action::Affinity { process, cores: vec![0] }.run().unwrap();
-        assert_eq!(crate::details::affinity(pid), Some(vec![0]));
+        let cpu = olo_system::cores::affinity(pid).unwrap()[0];
+        Action::Affinity { process, cores: vec![cpu] }.run().unwrap();
+        assert_eq!(crate::details::affinity(pid), Some(vec![cpu]));
         Action::Limit { process, resource: "nofile".into(), soft: Some(64), hard: Some(128) }.run().unwrap();
         // A lower priority can't be raised back without full access.
         let back = Action::Nice { process, nice: base - 5 }.run();
         assert!(back.is_err_and(|r| r.needs_access));
         Action::Signal { process, signal: libc::SIGKILL }.run().unwrap();
-        child.wait().unwrap();
+        assert_eq!(test_child::wait(&mut child, Instant::now() + olo_kit::lint::HANG_GUARD).signal(), Some(libc::SIGKILL));
         assert!(Action::Signal { process, signal: libc::SIGTERM }.run().is_err_and(|r| !r.needs_access));
     }
 

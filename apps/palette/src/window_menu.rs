@@ -146,10 +146,19 @@ pub struct Owner {
     /// enabled.
     pub close: Option<(String, Option<String>, bool)>,
     pub quit: Option<(String, Option<String>, bool)>,
+    quit_shortcut: Option<bool>,
     authoring: Option<Authoring>,
 }
 
 impl Owner {
+    fn with_menus(mut self, menus: &commands::Menus) -> Self {
+        let find = |command: &str| menus.entries.iter().find(|e| e.command == command && e.path.len() == 1).map(|e| (e.label.clone(), e.keys.clone(), e.enabled));
+        self.close = find("close");
+        self.quit = find("quit");
+        self.quit_shortcut = menus.quit_shortcut;
+        self
+    }
+
     /// Leave the window's own Close and Quit in place.
     fn remove_disabled_authoring(&mut self, otalk: bool) -> bool {
         !otalk && self.authoring.take().is_some()
@@ -158,13 +167,13 @@ impl Owner {
 
 // The same scoped reply supplies Close, Quit and any otalk commands.
 // Never ask the focused window if this one has no menu.
-fn scoped_menus(pid: u32, surface: u32, app_id: &str, reply: commands::InWindow<commands::Menus>) -> (Vec<commands::Entry>, Option<Authoring>) {
+fn scoped_menus(pid: u32, surface: u32, app_id: &str, reply: commands::InWindow<commands::Menus>) -> (commands::Menus, Option<Authoring>) {
     let commands::InWindow::Done(menus) = reply else { return Default::default() };
     if menus.app_id != app_id {
         return Default::default();
     }
     let authoring = Authoring::from_entries(pid, surface, app_id, &menus.entries);
-    (menus.entries, authoring)
+    (menus, authoring)
 }
 
 fn owner_name(w: &WindowInfo) -> String {
@@ -278,12 +287,10 @@ pub fn learn(ask: Ask, proxy: Proxy) {
         let (all_workspaces, scratch) = (w.all_workspaces, w.scratch);
         let (own, authoring) = match pid.zip(surface) {
             Some((pid, surface)) if Authoring::supports(&w.app_id) => scoped_menus(pid, surface, &w.app_id, commands::menus_window(pid, surface)),
-            Some((pid, surface)) => (commands::menus_in(pid, surface).map(|m| m.entries).unwrap_or_default(), None),
+            Some((pid, surface)) => (commands::menus_in(pid, surface).unwrap_or_default(), None),
             None => Default::default(),
         };
-        let find = |command: &str| own.iter().find(|e| e.command == command && e.path.len() == 1).map(|e| (e.label.clone(), e.keys.clone(), e.enabled));
-        let name = owner_name(&w);
-        let app = Owner { pid, surface, app_id: w.app_id.clone(), name, close: find("close"), quit: find("quit"), authoring };
+        let app = Owner { pid, surface, app_id: w.app_id.clone(), name: owner_name(&w), authoring, ..Default::default() }.with_menus(&own);
         let screens = (w.kept && olo_kit::moving::menus_offer()).then(olo_kit::moving::screens);
         let airplay = olo_protocol::airplay::paired();
         let tabs = if grouped { tabs(&mut c, &ask) } else { None };
@@ -348,7 +355,15 @@ fn quit_label(f: &Facts, own: Option<&str>) -> (olo_kit::SharedString, Option<St
         Some(label) if label != "Quit" && label != olo_kit::words::tr("Quit") => (label.to_owned().into(), None),
         // (A literal: the menu has it in the person's words.)
         _ if f.app.name.is_empty() => ("Quit".into(), None),
-        _ => (olo_kit::tr!("Quit {}", f.app.name).into(), Some(format!("Quit {}", f.app.name))),
+        _ => {
+            // An installed program or an otalk window can have the same
+            // name as one of our apps. Leave its own spelling alone.
+            let name = match olo_xdg::apps::our_app(&f.app.app_id) {
+                Some((name, _)) if name == f.app.name.as_str() => olo_kit::words::tr(name),
+                _ => f.app.name.as_str(),
+            };
+            (olo_kit::tr!("Quit {}", name).into(), Some(format!("Quit {}", f.app.name)))
+        }
     }
 }
 
@@ -623,6 +638,9 @@ pub fn build(f: &Facts) -> Menu {
     };
     match &f.app.quit {
         Some((label, keys, enabled)) => item(m, quit_label(f, Some(label)), "app-quit", keys.clone(), *enabled),
+        // A dialog can take its app's Quit shortcut even with no menu
+        // of its own. Keep the profile key unless the app says otherwise.
+        None if f.app.quit_shortcut == Some(false) => item(m, quit_label(f, None), "quit-all", None, true),
         None => item(m, quit_label(f, None), "quit-all", app_keys(f, "quit"), true),
     }
 }
@@ -1107,6 +1125,30 @@ mod tests {
     }
 
     #[test]
+    fn quit_stays_clickable_when_the_app_has_no_quit_shortcut() {
+        // Each window has no Quit item of its own. An older app does
+        // not say whether another window supplied the shortcut.
+        for (reply, key) in [
+            (serde_json::json!({"app_id":"olo.deskcalc","entries":[],"quit_shortcut":false}), None),
+            (serde_json::json!({"app_id":"olo.styled-edit","entries":[],"quit_shortcut":true}), Some("⌘Q")),
+            (serde_json::json!({"app_id":"older","entries":[]}), Some("⌘Q")),
+        ] {
+            let menus: commands::Menus = serde_json::from_value(reply).unwrap();
+            let app = Owner { app_id: menus.app_id.clone(), ..Default::default() }.with_menus(&menus);
+            let menu = build(&Facts { app, ..Default::default() });
+            assert!(
+                matches!(
+                    menu.items.as_slice(),
+                    [.., menu::MenuItem::Action(close), menu::MenuItem::Action(quit)]
+                    if close.command == "close" && close.enabled && close.keys.as_ref().is_some_and(|k| k.as_str() == "⌘W")
+                        && quit.command == "quit-all" && quit.enabled && quit.keys.as_ref().map(|k| k.as_str()) == key
+                ),
+                "{menus:?}"
+            );
+        }
+    }
+
+    #[test]
     fn close_others_and_close_all_send_one_request_for_the_selected_tabs() {
         let requests = requests_from(|c| {
             for (window, command) in [(3, "close-others"), (3, "close-all"), (2, "close-all"), (3, "hide-others")] {
@@ -1140,13 +1182,13 @@ mod tests {
         for reply in [
             InWindow::Unscoped,
             InWindow::Unanswered,
-            InWindow::Done(commands::Menus { app_id: id.into(), entries: vec![] }),
-            InWindow::Done(commands::Menus { app_id: "olo.other".into(), entries: vec![ask.clone()] }),
+            InWindow::Done(commands::Menus { app_id: id.into(), entries: vec![], ..Default::default() }),
+            InWindow::Done(commands::Menus { app_id: "olo.other".into(), entries: vec![ask.clone()], ..Default::default() }),
         ] {
-            let (entries, actions) = scoped(reply);
-            assert!(entries.is_empty() && actions.is_none());
+            let (menus, actions) = scoped(reply);
+            assert!(menus.entries.is_empty() && actions.is_none());
         }
-        let (_, authoring) = scoped(InWindow::Done(commands::Menus { app_id: id.into(), entries: vec![ask] }));
+        let (_, authoring) = scoped(InWindow::Done(commands::Menus { app_id: id.into(), entries: vec![ask], ..Default::default() }));
         let app = Owner { app_id: id.into(), pid: Some(42), surface: Some(9), name: "Hours".into(), authoring, ..Default::default() };
         let menu = build(&Facts { app: app.clone(), title: "Hours".into(), ..Default::default() });
         assert!(matches!(
@@ -1237,6 +1279,23 @@ mod tests {
             airplay: vec![olo_protocol::airplay::Paired { device_id: "AA:BB:CC:DD:EE:FF".into(), name: "Front Room".into(), ..Default::default() }],
             capture: Some(true),
         }
+    }
+
+    #[test]
+    fn quit_translates_the_name_of_olo_preferences_only_for_that_app() {
+        test_language::in_language("de", || {
+            for (id, label) in [("olo.preferences", "Einstellungen beenden"), ("org.example.Preferences", "Preferences beenden")] {
+                let app = Owner { app_id: id.into(), name: "Preferences".into(), quit_shortcut: Some(false), ..Default::default() };
+                let menu = build(&Facts { app, ..Default::default() });
+                let Some(menu::MenuItem::Action(quit)) = menu.items.last() else { panic!("missing Quit for {id}") };
+                assert_eq!(quit.label.as_str(), label);
+                assert_eq!(quit.english.as_str(), "Quit Preferences");
+                assert_eq!(quit.command.as_str(), "quit-all");
+            }
+            let app = Owner { app_id: "olo.preferences".into(), name: "Preferences".into(), quit: Some(("Änderungen sichern und beenden".into(), None, true)), ..Default::default() };
+            let menu = build(&Facts { app, ..Default::default() });
+            assert!(matches!(menu.items.last(), Some(menu::MenuItem::Action(a)) if a.label == "Änderungen sichern und beenden" && a.command == "app-quit"));
+        });
     }
 
     #[test]
@@ -1599,6 +1658,7 @@ mod tests {
                 name: "Terminal".into(),
                 close: Some(("Close Tab".into(), Some("⌘W".into()), true)),
                 quit: Some(("Quit".into(), Some("⌘Q".into()), true)),
+                quit_shortcut: Some(false),
                 authoring: None,
             },
             ..facts.clone()

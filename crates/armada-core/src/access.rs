@@ -99,6 +99,13 @@ pub enum Who {
     Agent(Box<StoredAgent>),
 }
 
+impl Who {
+    /// Without an original ID, an old handle identifies only its current namesake.
+    pub(super) fn named_in_history(&self, handle: Option<&str>) -> bool {
+        matches!(self, Self::Agent(me) if handle == Some(me.manifest.handle.as_str()))
+    }
+}
+
 /// Of `agents`, project `tree`'s, the one its record names as its lead, where that one can
 /// lead: a harness agent, not a read-only fork (a fork made the lead too, whatever its
 /// parent). The daemon's first word on who leads a project ([`ArmadaEngine::tree_owner`],
@@ -775,6 +782,7 @@ impl ArmadaEngine {
             | Request::FsMakeFolder { .. }
             | Request::PathLimitsRemove
             | Request::HostSyncRetry
+            | Request::HostHelperReady
             | Request::HostScreensUpdate { .. }
             | Request::VaultAllowSsh { .. }
             | Request::VaultSigningGrant { .. }
@@ -869,10 +877,8 @@ impl ArmadaEngine {
         }
     }
 
-    /// A job's event as `who` sees it: where it may not read the job ([`Self::may_read_job`]),
-    /// its payload as `oa job show` gives it ([`crate::jobs::job_as_seen`]) and its line
-    /// without its log's path (an older build's too: its payload is the job, or names it).
-    /// One that says no job is said as no one's.
+    /// Everyone in the project can see a job's status. For its details,
+    /// fall back to the handle only when the lookup succeeds without an ID.
     fn job_event_as_seen(&self, who: &Who, e: &mut olo_armada_proto::ArmadaEvent, visible: Option<bool>) {
         use olo_armada_proto::{EventKind, JobRecord};
         let job = serde_json::from_value::<JobRecord>(e.payload.clone()).ok().or_else(|| e.payload.get("job_id").and_then(|v| v.as_str()).and_then(|id| self.db.get_job(id).ok().flatten()));
@@ -881,7 +887,7 @@ impl ArmadaEngine {
             e.summary = "a job's event".into();
             return;
         };
-        if job.tree_id == e.tree_id && visible.unwrap_or_else(|| self.may_read_job(who, &job)) {
+        if job.tree_id == e.tree_id && visible.unwrap_or_else(|| who.named_in_history(job.requested_by.as_deref())) {
             return;
         }
         let seen = crate::jobs::job_as_seen(job, false);

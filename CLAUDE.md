@@ -26,9 +26,9 @@ the day-to-day steps.
   the same checkout. Never give helpers separate worktrees, branches,
   build folders or caches.
 - The lead decides what needs doing, divides the work and integrates
-  it. Use up to **eight concurrent subagents** through the current
-  harness's native subagent mechanism. Use only as many as the work
-  needs. Each helper uses the model and effort for that harness.
+  it. Use up to **16 concurrent subagents** in the current session.
+  For a large backlog, give all 16 independent work when possible.
+  Use the tool's native subagents and the model and effort below.
 
   | Lead's harness | Subagent model | Effort |
   | --- | --- | --- |
@@ -57,11 +57,19 @@ the day-to-day steps.
 
 ### Builds and tests
 
-The lead owns the build queue and larger test runs. Run **one Rust
-command at a time** in the shared checkout. Group related edits before
-building to avoid competing for CPU and disk. Helpers can do small
-noncompiling checks on their work. Leave Rust commands and anything
-that could start a build to the lead.
+**Finish the edits together, then build and verify the batch.** Helpers
+write fixes and regression tests in parallel in the shared checkout.
+Each reports the affected packages, test names and any special setup.
+While edits are underway, use noncompiling checks and reproduce bugs
+with existing binaries. Give each live QA worker a separate private
+Agent Screen and disposable data.
+
+The lead reviews the combined diff, resolves overlaps and runs the Rust
+commands. Group compatible packages in one Jato invocation with multiple
+`-p` arguments. Build the affected programs together and share those
+executables for the live checks. Split runs only where features, profiles,
+targets or test setup require it. Group corrections before rebuilding.
+Verify the exact changes in each commit and push.
 
 Use Jato 0.23 or later. Check `jato --version` on each host. Start with
 the smallest check that answers the question. Keep the project's lock

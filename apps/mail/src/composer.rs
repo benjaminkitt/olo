@@ -1393,13 +1393,17 @@ impl View for Composer {
         // The text: as tall as the window lets it be, scrolling past that. (The room above
         // and below its lines is the well's, not in what scrolls: a line scrolled up past
         // the top left its feet showing in it.)
+        let wide = button_width("Save Draft", false).max(button_width("Send", false));
+        // The Send ring uses one margin on each side and the row has a trailing inset.
+        let actions = button_width("Attach File…", false) + 2.0 * wide + 3.0 * (m::SPACING + DEFAULT_RING);
+        let separate = f32::from(cx.viewport_size().width).floor() <= actions + 2.0 * m::WINDOW_INSET;
         let focused = self.text.read(cx).is_focused();
         // Only the well knows how much space is left below the text.
         // The field and scroll bar take their own clicks first.
         col = col.child(
             div()
                 .flex_1()
-                .min_h(px(80.0))
+                .min_h(px(if separate && self.copies { 2.0 * m::CONTROL_HEIGHT } else { 80.0 }))
                 .on_mouse_down(
                     olo_kit::MouseButton::Left,
                     cx.listener(|v: &mut Composer, _: &olo_kit::MouseDownEvent, cx| {
@@ -1448,7 +1452,6 @@ impl View for Composer {
         } else if let Some(note) = &self.note {
             col = col.child(StringView::new(note.clone()).wrap(true).dim(true));
         }
-        let wide = button_width("Save Draft", false).max(button_width("Send", false));
         let status = match self.busy {
             Some(Busy::Sending) => olo_kit::words::tr("Sending…").to_owned(),
             Some(Busy::Saving) => olo_kit::words::tr("Saving…").to_owned(),
@@ -1457,15 +1460,16 @@ impl View for Composer {
         let free = self.busy.is_none() && self.from.is_some();
         // (Inset by the default ring's width: its outer edge on the
         // content's edge, where the fields end.)
-        let buttons = div()
-            .w_full()
-            .pr(px(DEFAULT_RING))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(m::SPACING))
-            .child(Button::new("Attach File…").id("attach").enabled(!sending).on_click(cx.listener(|v: &mut Composer, _: &ClickEvent, cx| v.attach(cx))))
-            .child(div().flex_1().min_w_0().child(StringView::new(status).dim(true).cut(true)))
+        let attach = Button::new("Attach File…").id("attach").enabled(!sending).on_click(cx.listener(|v: &mut Composer, _: &ClickEvent, cx| v.attach(cx)));
+        let status = div().flex_1().min_w_0().child(StringView::new(status).dim(true).cut(true));
+        let mut buttons = div().w_full().pr(px(DEFAULT_RING)).flex().flex_row().items_center().gap(px(m::SPACING));
+        if separate {
+            col = col.child(div().w_full().flex().flex_row().items_center().gap(px(m::SPACING)).child(attach).child(status));
+            buttons = buttons.justify_end();
+        } else {
+            buttons = buttons.child(attach).child(status);
+        }
+        let buttons = buttons
             .child(Button::new("Save Draft").id("save-draft").min_width(wide).enabled(self.busy.is_none()).on_click(cx.listener(|v: &mut Composer, _: &ClickEvent, cx| v.save_draft(cx))))
             .child({
                 // (Its face the status bar's well while it's being sent.)

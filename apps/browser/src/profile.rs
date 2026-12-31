@@ -288,7 +288,9 @@ impl Profile {
         let olo_kit::ExternalLayouts { mut modifiers, mut gpu, bitmap_only } = olo_kit::external_layouts(u32::from_le_bytes(*b"XR24"));
         // A list from an unnamed device cannot establish that the engine
         // would render on the compositor's GPU.
-        if bitmap_only || gpu.is_none() || modifiers.is_empty() {
+        // Ladybird still probes Vulkan on a software launch. Keep the
+        // device for the driver's filter even when it cannot read XR24.
+        if bitmap_only || gpu.is_none() || (backend != Backend::Ladybird && modifiers.is_empty()) {
             gpu = None;
             modifiers.clear();
         }

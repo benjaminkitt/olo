@@ -988,7 +988,7 @@ fn activity_line(item: &ActivityItem, wording: &olo_armada_proto::activity::Acti
             if screens.is_empty() { line } else { tr!("{} · {}", line, screens.join(", ")) }
         }
         W::HostFailed { target, reason } if reason == olo_armada_proto::release::SCREENS_MISSING => {
-            tr!("Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.", release_name(target))
+            tr!("Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.", release_name(target))
         }
         W::HostFailed { target, reason } if reason == olo_armada_proto::release::SCREENS_NEWER => {
             tr!("Agent Screens is newer than {}. Keep the installed release.", release_name(target))
@@ -1207,7 +1207,14 @@ fn display_line(item: &mut ActivityItem, translate: bool) -> Option<String> {
     // Markdown and a job from an older host has the current spelling.
     let ours = matches!(item.wording.as_deref(), Some(W::Account { .. } | W::Message { .. } | W::Replied { .. } | W::ChangedAccent { .. } | W::RemovedAccent { .. }))
         || (item.kind == ActivityKind::Job && item.line.ends_with(" was cancelled"));
-    let line = if translate || ours { translated_activity(item) } else { None };
+    let line = if translate || ours {
+        translated_activity(item)
+    } else if matches!(item.target, ActivityTarget::HostUpdate) && matches!(item.wording.as_deref(), Some(W::HostFailed { reason, .. }) if reason == olo_armada_proto::release::SCREENS_MISSING) {
+        // Older hosts named a button some hosts lack. Keep the original failure details.
+        item.line.strip_suffix(". Choose Set Up Agent Screens in Olo Agent Armada.").map(|failure| format!("{failure}. Check the Agent Screens tab in Olo Agent Armada."))
+    } else {
+        None
+    };
     let line = line.or_else(|| if translate && item.kind == ActivityKind::Agent { codex_menu(None, &item.line).map(str::to_owned) } else { None })?;
     (line != item.line).then(|| std::mem::replace(&mut item.line, line))
 }
@@ -2558,13 +2565,17 @@ impl ArmadaApp {
                     self.tell_advanced(&agent.tree_id, &agent.handle, crate::advanced::AdvancedMsg::Conversation(crate::advanced::ConversationMsg::Show));
                 }
             }
-            ActivityTarget::HostUpdate => {
-                if let Some(action) = self.host_update_banner().and_then(|b| b.action) {
-                    self.message(Msg::RunUpdateAction(action), cx);
-                } else {
-                    self.message(Msg::SelectTab(MainTab::Screens.index()), cx);
+            ActivityTarget::HostUpdate => match self.host_update_banner().and_then(|b| b.action) {
+                // (Opening what happened doesn't replace Token Manager: Providers has the same Update.)
+                Some(crate::update_bar::UpdateAction::UpdateTokenManager { .. }) => self.message(Msg::SelectTab(MainTab::TokenPool.index()), cx),
+                Some(crate::update_bar::UpdateAction::RetryHostSync)
+                    if self.status.as_ref().and_then(|s| s.host_pieces.as_ref()).is_some_and(|p| matches!(p.helper.sync, olo_armada_proto::PieceSyncState::NeedsHelper)) =>
+                {
+                    self.message(Msg::SelectTab(MainTab::Screens.index()), cx)
                 }
-            }
+                Some(action) => self.message(Msg::RunUpdateAction(action), cx),
+                None => self.message(Msg::SelectTab(MainTab::Screens.index()), cx),
+            },
             ActivityTarget::Unknown => {}
         }
         cx.invalidate();
@@ -3550,12 +3561,15 @@ fn files_alone(files: Vec<Delivery>, shown: &Shown) -> ActivityPage {
 /// item with the number it came with, whichever page brought it.
 fn counted_in<'a>(items: impl IntoIterator<Item = &'a ActivityItem>) -> Vec<PinCounted> {
     let mut all: Vec<PinCounted> = Vec::new();
+    // Keep the order the pins first appeared in, even across pages.
+    let mut index = std::collections::HashMap::new();
     for item in items {
         let (ActivityTarget::Pin { name }, Some(to)) = (&item.target, item.counted_to) else { continue };
-        match all.iter_mut().find(|c| &c.name == name) {
-            Some(c) => c.to = c.to.max(to),
-            None => all.push(PinCounted { name: name.clone(), to }),
-        }
+        let at = *index.entry(name.as_str()).or_insert_with(|| {
+            all.push(PinCounted { name: name.clone(), to });
+            all.len() - 1
+        });
+        all[at].to = all[at].to.max(to);
     }
     all
 }
@@ -3706,7 +3720,7 @@ pub(crate) mod tests {
         let settings = |keys: &[&str]| W::ChangedSettings { handle: agent(), settings: keys.iter().map(|k| k.to_string()).collect() };
         let mut cases = vec![
             (
-                "Agent Screens is missing after the update to v2026.12.10. Choose Set Up Agent Screens in Olo Agent Armada.",
+                "Agent Screens is missing after the update to v2026.12.10. Check the Agent Screens tab in Olo Agent Armada.",
                 W::HostFailed { target: "v2026.12.10".into(), reason: "the helper ended without leaving Agent Screens in place (no bin/olo-screen)".into() },
             ),
             ("dana pressed “Send” on the pin “Notes”", W::Pressed { action: "Send".into(), title: "Notes".into() }),
@@ -4659,6 +4673,7 @@ pub(crate) mod tests {
             })
         };
         let rows = || ask(&window, |app, _| app.activity.items.iter().map(|i| (i.seq, i.seen)).collect::<Vec<_>>());
+        activity_marks::upgrade_due();
         assert!(!activity_marks::hold_upgrade(), "nothing is on its way");
         archives();
         ask(&window, |_, cx| cx.headless_active(true));
@@ -5108,9 +5123,11 @@ pub(crate) mod tests {
         let asked = serve(&sock, move |request| {
             Ok(match request {
                 Request::ActivityList { before_seq: None, .. } => {
-                    ResponseData::Activity(ActivityPage { total: 2, unseen: 2, more: true, items: vec![row(10, "build", 3)], marked: true, ..ActivityPage::default() })
+                    ResponseData::Activity(ActivityPage { total: 4, unseen: 4, more: true, items: vec![row(10, "print", 3), row(9, "build", 9)], marked: true, ..ActivityPage::default() })
                 }
-                Request::ActivityList { .. } => ResponseData::Activity(ActivityPage { total: 2, unseen: 2, items: vec![row(5, "print", 9)], marked: true, ..ActivityPage::default() }),
+                Request::ActivityList { .. } => {
+                    ResponseData::Activity(ActivityPage { total: 4, unseen: 4, items: vec![row(5, "build", 4), row(2, "print", 7)], marked: true, ..ActivityPage::default() })
+                }
                 _ => ResponseData::Ok,
             })
         });
@@ -5128,7 +5145,7 @@ pub(crate) mod tests {
             (app.connecting, app.conn, app.status) = (false, Some(conn), Some(status));
             (app.active_tree, app.activity.tree_id, app.tab) = (Some("t".into()), Some("t".into()), MainTab::Board);
         });
-        for (past, listed) in [(false, 1), (true, 2)] {
+        for (past, listed) in [(false, 2), (true, 4)] {
             ask(&window, move |app, cx| app.activity_ask(past, cx));
             let until = std::time::Instant::now() + WAIT;
             while ask(&window, |app, _| app.activity.items.len()) != listed {
@@ -5147,12 +5164,13 @@ pub(crate) mod tests {
         };
         let seen = marked();
         ask(&window, |app, cx| {
-            app.activity.selected = [5, 10].into();
+            app.activity.selected = [2, 5, 9, 10].into();
             assert!(app.command("activity.archive", cx));
         });
         let archived = marked();
         window.close();
-        let both = (vec![10, 5], vec![("build".to_owned(), 3), ("print".to_owned(), 9)]);
+        // One count per pin, as far as either page reached, in first appearance order.
+        let both = (vec![10, 9, 5, 2], vec![("print".to_owned(), 7), ("build".to_owned(), 9)]);
         assert_eq!((seen, archived), (both.clone(), both));
     }
 
@@ -5319,7 +5337,16 @@ pub(crate) mod tests {
                 host.activity_search = true;
                 app.status = Some(host);
                 let job = |n, line: &str| ActivityItem { kind: ActivityKind::Job, line: line.into(), seen: true, ..item(n) };
-                app.activity_took(ActivityPage { items: vec![job(2, "job Green passed")], more: true, ..Default::default() }, false, cx);
+                let missing = ActivityItem {
+                    kind: ActivityKind::WantsYou,
+                    target: ActivityTarget::HostUpdate,
+                    wording: Some(Box::new(olo_armada_proto::activity::ActivityWording::HostFailed { target: "Green".into(), reason: olo_armada_proto::release::SCREENS_MISSING.into() })),
+                    line: "Agent Screens update to Green failed: EIO. Choose Set Up Agent Screens in Olo Agent Armada.".into(),
+                    seen: true,
+                    ..item(4)
+                };
+                let literal = ActivityItem { line: "Green. Choose Set Up Agent Screens in Olo Agent Armada.".into(), seen: true, ..item(3) };
+                app.activity_took(ActivityPage { items: vec![missing, literal, job(2, "job Green passed")], more: true, ..Default::default() }, false, cx);
                 app.activity_took(ActivityPage { items: vec![job(1, "job Green-2 passed")], ..Default::default() }, true, cx);
                 app.activity.query = "Green".into();
                 app.activity.search.update(cx, |s, cx| s.set_text("Green", cx));
@@ -5334,7 +5361,12 @@ pub(crate) mod tests {
                 ask(&window, |_, cx| cx.invalidate());
                 olo_kit::lint::settle(&window);
                 let nodes = olo_kit::lint::nodes(&window);
-                for line in rows {
+                let guidance = if language == "de" {
+                    "Nach dem Update auf Green fehlen die Agenten-Bildschirme. Prüfen Sie in Olo Agent Armada den Tab „Agenten-Bildschirme“."
+                } else {
+                    "Agent Screens update to Green failed: EIO. Check the Agent Screens tab in Olo Agent Armada."
+                };
+                for line in rows.into_iter().chain([guidance, "Green. Choose Set Up Agent Screens in Olo Agent Armada."]) {
                     assert!(nodes.iter().any(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.starts_with(line))), "missing {line}");
                 }
                 for hint in ["Filter…", "Search: words, kind:, by:"] {
@@ -6207,31 +6239,39 @@ pub(crate) mod tests {
     fn a_saved_activity_row_opens_its_local_copy_while_reconnecting() {
         use crate::{
             picture_window::saved_io_test,
-            projects::test_host::{WAIT, ask},
+            projects::test_host::{WAIT, ask, drawn_until},
             saving::test_open,
         };
+        let Some(home) = crate::pins::pin_files::tests::in_a_home_of_its_own("activity_tab::tests::a_saved_activity_row_opens_its_local_copy_while_reconnecting") else { return };
         let _lint = olo_kit::lint::Lint::new();
-        let dir = crate::test_dir::TestDir::new("activity-open-reconnecting");
-        let sock = dir.join("files.sock");
-        let gets = serve_activity_host(&sock, |_| Ok(ResponseData::Ok), Default::default(), Default::default());
+        let sock = home.join("files.sock");
+        let remote = b"text only on the host";
+        let gets = serve_activity_host(&sock, |_| Ok(ResponseData::Ok), [("a".into(), remote.to_vec())].into_iter().collect(), Default::default());
         let conn = file_control_conn(sock);
-        let path = dir.join("saved.txt");
+        let path = home.join("saved.txt");
         std::fs::write(&path, b"a").unwrap();
         let opened = test_open::watch(path.clone());
-        let app = file_control_window(vec![file_control_row(1, "a", "a.txt", b"a")], conn.clone(), &Saved::default().writer(), &[("a", &path)]);
+        let app = file_control_window(vec![file_control_row(1, "a", "a.txt", remote)], conn.clone(), &Saved::default().writer(), &[("a", &path)]);
         ask(&app, |app, cx| {
+            app.tab = MainTab::Activity;
+            // Keep the preview's own file request separate from Open.
+            assert!(app.command("preview", cx));
+            assert!(app.activity.split.collapsed());
             app.conn = None;
             app.connecting = true;
-            app.tab = MainTab::Activity;
             app.activity_select(1, cx);
             let actions = app.activity_item_menu(Menu::new("Item"), ItemPlace::Bar).entries("olo.armada");
             assert!(actions.entries.iter().any(|row| row.command == "activity.visit" && row.enabled));
             app.activity_message(ActivityMsg::Opened(0), cx);
         });
-        assert!(!opened.recv_timeout(Duration::from_secs(10)).expect("the retained row did not reach the local opener during reconnect"));
+        assert!(!opened.recv_timeout(WAIT).expect("the retained row did not reach the local opener during reconnect"));
 
         std::fs::remove_file(&path).unwrap();
-        let (entered, release) = saved_io_test::hold(path);
+        let folder = save_folder(&ask(&app, |app, _| app.saves_under()));
+        assert!(folder.starts_with(&home));
+        let download = folder.join("a.txt");
+        let opens = [test_open::watch(path.clone()), test_open::watch(download.clone())];
+        let (entered, release) = saved_io_test::hold(path.clone());
         ask(&app, |app, cx| app.activity_message(ActivityMsg::Opened(0), cx));
         entered.recv_timeout(WAIT).unwrap();
         ask(&app, move |app, _| {
@@ -6240,9 +6280,22 @@ pub(crate) mod tests {
         });
         release.send(()).unwrap();
         olo_kit::lint::until_drawn(&app, "the local-only open to report the missing file", |app, _| app.activity_saved_path("a").is_none());
-        assert!(!ask(&app, |app, _| app.activity_save_busy()));
+        let no_save_or_open = || {
+            assert!(ask(&app, |app, _| !app.activity_save_busy() && app.activity_saved_path("a").is_none()));
+            assert!(!path.exists() && !folder.exists());
+            assert!(opens.iter().all(|o| o.try_recv().is_err()), "opened a file after its local copy went away");
+        };
+        no_save_or_open();
         assert!(gets.try_recv().is_err(), "reconnecting granted a host download to a local-only open");
+
+        // Show Preview reads the host's text without saving or opening it.
+        ask(&app, |app, cx| assert!(app.command("preview", cx)));
+        drawn_until(&app, |nodes| nodes.iter().any(|n| n.value.as_deref().is_some_and(|s| s.contains("text only on the host"))).then_some(())).unwrap();
+        assert_eq!(gets.try_iter().collect::<Vec<_>>(), ["a"]);
+        no_save_or_open();
         app.close();
+        test_open::unwatch(&path);
+        test_open::unwatch(&download);
     }
 
     fn preview_fifo(path: &Path) {

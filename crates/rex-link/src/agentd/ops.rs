@@ -15,7 +15,7 @@ use olo_rex_link::agents::{
 };
 use serde_json::{Value, json};
 
-use super::service::{HOST, Service, tail_of};
+use super::service::{HOST, ListReply, Service, same_start, tail_of};
 
 /// Whether an agent that now stands as `now` says still stands as the
 /// event `last` said of it: the same box instance or question (by its key),
@@ -116,16 +116,46 @@ pub struct Caller {
 
 /// What the parent saw when it asked to retry a failed turn.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Failure {
+struct Failure {
     began: Option<u64>,
+    codex_turn: Option<String>,
     why: Option<String>,
 }
 
 impl Failure {
+    // The registry survives compiler and architecture changes. Use
+    // FNV-1a as in agents::wire, with little-endian 64-bit lengths and
+    // times. A missing field has length u64::MAX, an empty one zero.
+    fn retry_key(&self, entry: &NativeSubagent) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        let mut field = |bytes: Option<&[u8]>| {
+            let len = bytes.map_or(u64::MAX, |b| b.len() as u64);
+            for &b in len.to_le_bytes().iter().chain(bytes.unwrap_or_default()) {
+                h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+            }
+        };
+        field(Some(entry.session_id.as_bytes()));
+        field(Some(entry.block_id.as_bytes()));
+        field(Some(&entry.started_at.to_le_bytes()));
+        // Codex can explain a failure after it reports task_failed.
+        // The same turn can acquire new words while a retry is in flight.
+        if let Some(turn) = &self.codex_turn {
+            field(Some(b"codex-turn"));
+            field(Some(turn.as_bytes()));
+        } else {
+            field(self.began.map(u64::to_le_bytes).as_ref().map(|time| time.as_slice()));
+            field(self.why.as_deref().map(str::as_bytes));
+        }
+        h
+    }
+
     fn current(entry: &NativeSubagent, looked: &super::service::Looked, info: Option<&Value>) -> Option<Self> {
         let (state, error, _) = super::service::standing(entry, &looked.cls, info, true, (looked.reports, looked.expects));
-        (state == SubagentLiveState::Error)
-            .then(|| Self { began: info.and_then(|v| v["turn_started_ms"].as_u64()), why: error_words(state, error, &looked.screen).or_else(|| looked.cls.summary.clone()) })
+        (state == SubagentLiveState::Error).then(|| Self {
+            began: info.and_then(|v| v["turn_started_ms"].as_u64()),
+            codex_turn: info.filter(|v| v["transcript_state"] == "error").and_then(|v| v["codex_turn"].as_str()).map(str::to_owned),
+            why: error_words(state, error, &looked.screen).or_else(|| looked.cls.summary.clone()),
+        })
     }
 }
 
@@ -146,6 +176,12 @@ fn raw_of(req: &Request) -> Value {
 
 fn args_of(raw: &Value) -> Option<Vec<String>> {
     raw.get("args").and_then(Value::as_array).map(|a| a.iter().map(|x| x.as_str().map(str::to_owned).unwrap_or_else(|| x.to_string())).collect())
+}
+
+// Closing the tab can also kill a dev server. It appears in
+// background_shells even though it does not set waiting_on to own_run.
+pub(super) fn no_run_tasks(info: &Value) -> bool {
+    (info["waiting_on"].is_null() || info["waiting_on"] == "someone") && info.get("own_tasks").is_none_or(|n| n.as_u64() == Some(0)) && info["background_shells"].as_array().is_some_and(Vec::is_empty)
 }
 
 fn dialog_up(cls: &ScreenClassification) -> bool {
@@ -221,7 +257,14 @@ fn extract_input_field(screen: &str) -> Option<(String, bool)> {
             break;
         }
     }
+    // In a short Antigravity pane the upper rule can scroll away. Keep
+    // the continuation rows too. A quoted > can start an indented row.
+    let bare = prompt_at.is_none();
+    if bare {
+        prompt_at = lines.iter().enumerate().rev().take(28).filter(|(_, line)| line.trim_start().starts_with('>')).min_by_key(|(_, line)| line.len() - line.trim_start().len()).map(|(i, _)| i);
+    }
     if let Some(idx) = prompt_at {
+        let clipped = bare && lines[idx + 1..].iter().any(|line| is_rule(line));
         let mut parts = Vec::new();
         let mut pasted = false;
         for (off, raw) in lines[idx..].iter().take(80).enumerate() {
@@ -229,9 +272,12 @@ fn extract_input_field(screen: &str) -> Option<(String, bool)> {
             if t.is_empty() {
                 continue;
             }
+            if off > 0 && is_rule(t) {
+                break;
+            }
             if off > 0
-                && (is_rule(t)
-                    || t.starts_with('?')
+                && !clipped
+                && (t.starts_with('?')
                     || t.starts_with("← ")
                     || t.contains("for shortcuts")
                     || t.contains("esc to interrupt")
@@ -249,13 +295,6 @@ fn extract_input_field(screen: &str) -> Option<(String, bool)> {
             }
         }
         let joined = parts.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
-        return Some((joined, pasted));
-    }
-    // 3. Bare `> text` prompt line (without rules) as fallback for minimal stand-ins:
-    if let Some(raw) = lines.iter().rev().take(28).find(|l| l.trim().starts_with('>')) {
-        let piece = strip_prompt_prefix(raw.trim());
-        let pasted = piece.contains("[Pasted text #");
-        let joined = piece.split_whitespace().collect::<Vec<_>>().join(" ");
         return Some((joined, pasted));
     }
     None
@@ -309,50 +348,52 @@ fn is_exact_cli_placeholder(field: &str, pasted: bool) -> bool {
         || (low.starts_with("try \"") && low.ends_with('"'))
 }
 
-fn classify_input_field(screen: &str, body: &str) -> FieldState {
-    let Some((field, pasted)) = extract_input_field(screen) else {
-        return FieldState::Undrawn;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MessageStep {
+    BeforePaste,
+    BeforeReturn,
+    AfterReturn,
+}
+
+/// Check the whole message before pressing Return. A reference can share
+/// its sender line with another message, and an edited draft can start
+/// with the same words. A collapsed paste cannot justify a second Return.
+fn message_field(agent: olo_agent_screen::Agent, screen: &str, message: &str, paste: bool, step: MessageStep) -> FieldState {
+    // A hint can mean the prompt is ready. After a paste, words that
+    // look like a hint may be a new draft. Never submit them for the user.
+    let allow_hint = step != MessageStep::BeforeReturn;
+    let field = if let Some(field) = olo_agent_screen::field_text(agent, screen) {
+        if field.is_empty() || (allow_hint && olo_agent_screen::field_empty(agent, screen)) {
+            return FieldState::VisibleCleared;
+        }
+        field
+    } else {
+        let Some((field, marker)) = extract_input_field(screen) else { return FieldState::Undrawn };
+        if allow_hint && is_exact_cli_placeholder(&field, marker) && !field.starts_with("Try \"") {
+            return FieldState::VisibleCleared;
+        }
+        field
     };
-    if is_exact_cli_placeholder(&field, pasted) {
-        return FieldState::VisibleCleared;
-    }
-    let body_norm = body.split_whitespace().collect::<Vec<_>>().join(" ");
-    let first_line_norm = body.lines().map(str::trim).find(|s| !s.is_empty()).map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default();
-    if body_norm.is_empty() {
-        return FieldState::VisibleDifferentDraft;
-    }
-    // Claude collapses multi-line / long pastes into `[Pasted text #N +M lines]`:
-    // match ONLY when `body` itself is multi-line or long (never treating an
-    // unrelated collapsed paste as matching a short single-line message!).
-    if pasted {
-        let is_collapsible = body.lines().count() > 1 || body.len() >= 120;
-        return if is_collapsible { FieldState::VisibleHasDraft } else { FieldState::VisibleDifferentDraft };
-    }
-    // Exact whole-field match (always valid, including short `<4`-char `"yes"`).
-    if field == body_norm {
-        return FieldState::VisibleHasDraft;
-    }
-    // Wrapped/multi-line draft whose first line starts the visible field
-    // (require >= 12 chars so a short word like `"yes"` inside someone else's
-    // `"yes please review the PR"` NEVER authorizes an automatic retry Enter!).
-    if !first_line_norm.is_empty() && body_norm.chars().count() >= 12 {
-        if field == first_line_norm || field.starts_with(&first_line_norm) {
+    if !message.is_empty() {
+        // A hard wrap may divide a long reference in the middle of a word.
+        let mut rest = message.trim();
+        if field.lines().all(|line| {
+            let Some(tail) = rest.strip_prefix(line.trim()) else { return false };
+            rest = tail.trim_start();
+            true
+        }) && rest.is_empty()
+            || field.split_whitespace().eq(message.split_whitespace())
+        {
             return FieldState::VisibleHasDraft;
         }
-        if first_line_norm.chars().count() > 24 {
-            let prefix: String = first_line_norm.chars().take(24).collect();
-            if field.starts_with(&prefix) {
-                return FieldState::VisibleHasDraft;
+        if paste && let Some(marker) = field.strip_prefix("[Pasted text #").and_then(|text| text.strip_suffix(']')) {
+            let (number, extra) = marker.split_once(" +").unwrap_or((marker, "0 lines"));
+            if number.parse::<u32>().is_ok() && extra.strip_suffix(" lines").or_else(|| extra.strip_suffix(" line")).is_some_and(|n| n.parse::<u32>().is_ok()) {
+                return FieldState::Undrawn;
             }
         }
     }
     FieldState::VisibleDifferentDraft
-}
-
-/// Whether `body` is positively sitting unsubmitted in the agent's visible input box.
-#[cfg(test)]
-fn still_typed(screen: &str, body: &str) -> bool {
-    classify_input_field(screen, body) == FieldState::VisibleHasDraft
 }
 
 /// True ONLY when the active input field is demonstrably empty or holds an
@@ -2063,7 +2104,7 @@ impl Service {
         if !routed && to.host.is_some() {
             return err("this reference needs the connected Olo desktop. Use block:ID only for a pane on this server".into(), 69);
         }
-        let stale = || err("the receiving pane or its agent changed. Copy its reference again in Rex Activity".into(), 69);
+        let stale = || err("the receiving pane or its agent changed. Copy the pane’s reference again in Olo Rex Client.".into(), 69);
         let child = {
             let st = self.lock();
             let mut entries = st.reg.entries.iter().filter(|e| e.exited_at.is_none() && same_block(&e.block_id, &to.block));
@@ -2073,28 +2114,37 @@ impl Service {
             }
             first
         };
-        let (session, block) = if routed {
+        let (session, window, block) = if routed {
             let (Some(sid), Some(wid), Some(bid)) = (raw["session"].as_str(), raw["window"].as_str(), raw["block"].as_str()) else { return stale() };
-            if !same_block(bid, &to.block) || child.as_ref().is_some_and(|e| e.session_id != sid || e.window_id != wid) {
+            if !same_block(bid, &to.block) {
                 return stale();
             }
             if !self.tell_window(sid, wid, bid).await {
                 return stale();
             }
-            (sid.to_owned(), bid.to_owned())
-        } else if let Some(e) = &child {
-            (e.session_id.clone(), e.block_id.clone())
+            (sid.to_owned(), wid.to_owned(), bid.to_owned())
         } else {
+            // A bare address has no session. A cached match, even a registered
+            // child, cannot rule out a second match or a move since the last view.
             let mut found = None;
-            for candidate in [to.block.clone(), to.block.trim_start_matches("block:").to_owned()] {
-                if let Some(session) = self.session_of_block(&candidate).await {
-                    found = Some((session, candidate));
-                    break;
+            let Ok(sessions) = self.session_ids().await else { return stale() };
+            for sid in sessions {
+                let Ok(view) = self.read_inventory(&sid).await else { return stale() };
+                for (block, window) in view.blocks {
+                    if same_block(&block, &to.block) {
+                        if found.is_some() {
+                            return err("more than one pane has that block ID on this Rex server".into(), 69);
+                        }
+                        found = Some((sid.clone(), window, block));
+                    }
                 }
             }
             let Some(at) = found else { return err(format!("there is no pane `{}` on this Rex server", to.block), 1) };
             at
         };
+        if child.as_ref().is_some_and(|e| e.session_id != session || e.window_id != window) {
+            return stale();
+        }
         if !routed && caller.block.as_deref().is_some_and(|mine| same_block(mine, &block)) {
             return err("that reference is your own pane's".into(), 2);
         }
@@ -2105,10 +2155,16 @@ impl Service {
         if child.as_ref().and_then(|e| e.cli.screen_agent()).is_some_and(|kind| kind != program.1) || (routed && raw["pid"].as_u64() != Some(u64::from(program.0))) {
             return stale();
         }
+        // Desktops from before this check send only the PID.
+        if routed && let Some(expected) = raw.get("program") {
+            if expected.as_str().and_then(AgentCli::parse).and_then(AgentCli::screen_agent) != Some(program.1) {
+                return stale();
+            }
+        }
         let agent = Some(program.1);
         // A pane can move while we wait for the field to clear, even
         // when its foreground process stays the same.
-        let still_here = || async { self.tell_program(&session, &block).await == Some(program) && (!routed || self.tell_window(&session, raw["window"].as_str().unwrap_or_default(), &block).await) };
+        let still_here = || async { self.tell_program(&session, &block).await == Some(program) && self.tell_window(&session, &window, &block).await };
         let write_failed = |e: super::rex::RexErr, action: &str| {
             if matches!(&e, super::rex::RexErr::Api { code, .. } if code != "timeout") {
                 err(format!("Rex refused to {action} in `{name}`'s pane. {e}"), 1)
@@ -2147,8 +2203,14 @@ impl Service {
             .terminal(&session, &block, "modes", json!({}))
             .await
             .is_ok_and(|m| m["modes"].as_array().into_iter().flatten().any(|mode| mode["name"] == "bracketed_paste" && mode["set"].as_bool().unwrap_or(false)));
-        let blocked = |screen: &str| {
-            if olo_agent_screen::feedback_draft(agent.unwrap_or(olo_agent_screen::Agent::Claude), screen).is_some() {
+        // A shell-launched agent may have no registry entry. Keep an
+        // offer seen by this request while its keys remain at the foot.
+        let mut offered = false;
+        let mut blocked = |screen: &str| {
+            offered = olo_agent_screen::feedback_draft(program.1, screen).is_some()
+                || offered && olo_agent_screen::trailing_feedback_keys(screen).is_some()
+                || child.as_ref().is_some_and(|e| self.redrawing_feedback(&e.id, screen).is_some());
+            if offered {
                 Some("shows a feedback draft")
             } else if agent.is_some_and(|a| olo_agent_screen::classify(a, screen) == olo_agent_screen::State::Blocked) {
                 Some("is asking a question")
@@ -2162,7 +2224,8 @@ impl Service {
                 Ok(screen) => screen,
                 Err(e) => return err(format!("couldn't read `{name}`'s pane: {e}"), 1),
             };
-            let busy = blocked(&screen).or_else(|| (agent.is_some() && classify_input_field(&screen, "") == FieldState::VisibleDifferentDraft).then_some("has words in its input field already"));
+            let busy = blocked(&screen)
+                .or_else(|| (message_field(program.1, &screen, "", false, MessageStep::BeforePaste) == FieldState::VisibleDifferentDraft).then_some("has words in its input field already"));
             match busy {
                 None => break,
                 Some(why) if tokio::time::Instant::now() >= until => {
@@ -2189,6 +2252,9 @@ impl Service {
         if let Some(why) = blocked(&screen) {
             return err(format!("`{name}` {why}. The message was typed but Return wasn't pressed."), 1);
         }
+        if message_field(program.1, &screen, &message, paste, MessageStep::BeforeReturn) == FieldState::VisibleDifferentDraft {
+            return err(format!("The draft in `{name}` changed after the paste. Return wasn't pressed."), 1);
+        }
         if !still_here().await {
             return err("the pane or program changed after the paste. Return wasn't pressed".into(), 1);
         }
@@ -2207,7 +2273,7 @@ impl Service {
                 if blocked(&screen).is_some() {
                     break;
                 }
-                match classify_input_field(&screen, &message) {
+                match message_field(program.1, &screen, &message, paste, MessageStep::AfterReturn) {
                     FieldState::VisibleCleared => {
                         delivered = Some(true);
                         break;
@@ -2224,7 +2290,8 @@ impl Service {
                             }
                         }
                     }
-                    FieldState::VisibleDifferentDraft | FieldState::Undrawn => {}
+                    FieldState::VisibleDifferentDraft => break,
+                    FieldState::Undrawn => {}
                 }
             }
         }
@@ -2477,7 +2544,8 @@ impl Service {
         }
         let path_prepend = inherited_path_prepend(&spec.desktop, &req.inherit, explicit_path);
         let argv = launch.wrap_with_env_isolation(raw_argv.clone());
-        let mut opts = json!({ "command": argv, "interactive": true, "exit": { "on_completion": spec.close_on_exit } });
+        let interactive = tokio::task::spawn_blocking(interactive_startup).await.unwrap_or(true);
+        let mut opts = json!({ "command": argv, "interactive": interactive, "exit": { "on_completion": spec.close_on_exit } });
         if let Some(dir) = &cwd {
             opts["cwd"] = json!(dir);
         }
@@ -2497,6 +2565,14 @@ impl Service {
                 opts["size"]["cell_height_px"] = json!(h);
             }
         }
+        // attach_all announces new tabs but doesn't say who made
+        // them. Follow this session before opening the child's tab so
+        // Rex reports its creating client even if the reply is lost.
+        if self.rex.creation_owner.is_some()
+            && let Err(e) = self.attach(&sid).await
+        {
+            return err(format!("Rex couldn't follow the session ({e}). No tab was opened."), 1);
+        }
         // (When its tab was asked for: its program is up, and can have
         // begun its turn, before the server has answered; and nothing
         // of its is from before this. Capture the monotonic instant for
@@ -2510,8 +2586,7 @@ impl Service {
             }
         }
         let created = match self
-            .rex
-            .new_window(json!({ "session_id": sid, "window_label": title, "focus": spec.focus, "layout": { "block": { "flavor": "com.superlogical.terminal.shell", "options": opts } } }))
+            .create_window(&sid, json!({ "session_id": sid, "window_label": title, "focus": spec.focus, "layout": { "block": { "flavor": "com.superlogical.terminal.shell", "options": opts } } }))
             .await
         {
             Ok(created) => created,
@@ -2928,10 +3003,11 @@ impl Service {
         let mut payload = summary_json(&entry, state, said.as_deref(), 1, 0);
         payload["minder"] = json!(self.lock().reg.minder_of(&entry.id).map(|m| m.id.clone()));
         // (The turn it is in, or last ended: the cursor of what it answers.)
-        let (answers, live_pid) = {
+        let (answers, live_pid, current_screen) = {
             let st = self.lock();
             let live = st.live.get(&entry.id);
-            (live.and_then(|l| l.answers), live.and_then(|l| l.pid))
+            let current = live.is_some_and(|l| l.exit_code.is_none() && l.accepted_seq == looked.seq && l.out_seq == looked.pre_read_out_seq);
+            (live.and_then(|l| l.answers), live.and_then(|l| l.pid), current && !looked.rpc_failed)
         };
         payload["answers"] = json!(answers);
         if let Some(p) = live_pid.or(entry.last_pid).or(looked.pid) {
@@ -2940,8 +3016,7 @@ impl Service {
         payload["running"] = json!(state != SubagentLiveState::Exited);
         // (A feedback survey that wouldn't be set aside: what is read may be under it.)
         payload["survey"] = json!(looked.survey);
-        // (Claude Code's offer to send a feedback report it drafted, where it shows: its line, as drawn.)
-        payload["feedback_draft"] = json!(entry.cli.feedback_draft(&screen));
+        payload["feedback_draft"] = json!(looked.feedback_draft);
         payload["exit_code"] = json!(entry.exit_code);
         payload["aborted"] = json!(aborted);
         payload["last_message"] = json!(last_message);
@@ -3027,6 +3102,14 @@ impl Service {
             payload["model_now"] = json!(model);
             payload["effort_now"] = json!(effort);
             payload["model_changed"] = json!(super::service::model_differs(&entry, &screen).is_some());
+        } else if entry.cli == AgentCli::Claude
+            && alive
+            && current_screen
+            && let Some(name) = olo_agent_screen::claude_model_now(&screen)
+        {
+            // The banner shows a display name. It supplies neither a model ID
+            // to compare with a launch alias nor the current effort.
+            payload["model_now"] = json!(name);
         }
         payload["cursor"] = json!(self.cursor());
         payload["tail"] = json!(tail);
@@ -3034,7 +3117,9 @@ impl Service {
         let stdout = if as_json {
             format!("{payload}\n")
         } else {
-            let what = if entry.cli.is_agent() {
+            let what = if entry.cli == AgentCli::Claude {
+                payload["model_now"].as_str().map_or_else(|| entry.cli.binary().to_owned(), |name| format!("{} ({name})", entry.cli.binary()))
+            } else if entry.cli.is_agent() {
                 let model = payload["model_now"].as_str().unwrap_or(&entry.model);
                 let effort = payload["effort_now"].as_str().unwrap_or(&entry.effort);
                 if effort.is_empty() { format!("{} ({model})", entry.cli.binary()) } else { format!("{} ({model}, effort={effort})", entry.cli.binary()) }
@@ -3042,7 +3127,7 @@ impl Service {
                 "command".to_owned()
             };
             let mut s = format!("{}  {}  {}  state={}\n", entry.id, entry.display_title(), what, state.as_str());
-            if payload["model_changed"] == true {
+            if entry.cli == AgentCli::Claude || payload["model_changed"] == true {
                 s.push_str(&format!("started with {} (effort={})\n", entry.model, entry.effort));
             }
             if let Some(sid) = entry.effective_session_id() {
@@ -4553,7 +4638,7 @@ impl Service {
                                     && let Some(ref wk) = watcher_key
                                 {
                                     let list_would_auto = state == SubagentLiveState::WaitingApproval
-                                        && now.cls.approval.as_ref().is_some_and(|ap| self.list_allows(&entry.id, ap).is_some())
+                                        && now.cls.approval.as_ref().is_some_and(|ap| self.list_allows(&entry.id, ap, ListReply::Automatic).is_some())
                                         && !now.survey
                                         && !now.survey_pending;
                                     let mut guard_opt: Option<WatcherSeenGuard> = None;
@@ -4742,6 +4827,7 @@ impl Service {
         let inspected = self.inspect(&targets).await;
         let mut sent = Vec::new();
         let mut all_went = true;
+        let mut save_retries = false;
         for target in &targets {
             let id = &target.id;
             let name = target.name.as_deref().unwrap_or_default();
@@ -4759,15 +4845,28 @@ impl Service {
             }
             let (kind, status) = olo_rex_link::agents::state::error_cause(failed.why.as_deref().unwrap_or_default());
             let went = answer.ok && (!enter || answer.data["delivered"] == true);
+            // Even a failed Return can leave the paste in the field.
+            save_retries |= answer.ok || self.lock().reg.bulk_retries.get(id) == Some(&failed.retry_key(target));
             all_went &= went;
             sent.push(json!({
                 "id": id, "name": name, "was": failed.why, "error_kind": kind, "error_status": status,
-                "ok": went, "delivered": answer.data["delivered"], "submitted": enter, "cursor": answer.data["cursor"],
+                "ok": went, "delivered": answer.data["delivered"], "submitted": enter && answer.ok, "cursor": answer.data["cursor"],
                 "error": (!went).then(|| if answer.ok { "sent, but delivery could not be confirmed".to_owned() } else { answer.stderr.trim().to_owned() }),
             }));
         }
         let count = sent.iter().filter(|one| one["skipped"].is_null() && one["ok"] == true).count();
-        let data = json!({ "ok": all_went, "count": count, "sent": sent });
+        // Confirm the batch on disk before reporting success. The next
+        // service needs to know which failures already received input.
+        let mut stderr = String::new();
+        if save_retries && let Err(e) = self.write_now().await {
+            self.saved();
+            all_went = false;
+            stderr = format!("The agents service couldn't save the retry record. Check the tabs before retrying. {e}\n");
+        }
+        let mut data = json!({ "ok": all_went, "count": count, "sent": sent });
+        if !stderr.is_empty() {
+            data["error"] = json!(stderr.trim());
+        }
         let mut stdout = String::new();
         if as_json {
             stdout = format!("{data}\n");
@@ -4780,7 +4879,7 @@ impl Service {
                 stdout.push_str(&format!("{who}: {result}\n"));
             }
         }
-        Response { ok: all_went, stdout, stderr: String::new(), data, code: i32::from(!all_went) }
+        Response { ok: all_went, stdout, stderr, data, code: i32::from(!all_went) }
     }
 
     async fn send(self: &Arc<Self>, req: &Request, raw: &Value, caller: &Caller, recovery: Option<(&NativeSubagent, &Failure)>) -> Response {
@@ -4904,6 +5003,9 @@ impl Service {
         }
         if before.cls.state == SubagentLiveState::Exited {
             return err(format!("subagent `{}` has already exited", entry.id), 1);
+        }
+        if self.redrawing_feedback(&entry.id, &before.screen).is_some() {
+            return err(format!("Claude Code is redrawing the feedback draft in `{}`. Nothing was sent.", entry.id), 1);
         }
         let mut minder_send_gen: Option<u64> = None;
         if let Some(me) = as_minder {
@@ -5029,7 +5131,7 @@ impl Service {
             if recheck.cls.state == SubagentLiveState::Exited {
                 return Err(format!("refusing to send to `{}`: child exited {phase}; nothing more was sent", entry.id));
             }
-            if entry.cli.feedback_draft(&recheck.screen).is_some() {
+            if entry.cli.feedback_draft(&recheck.screen).is_some() || self.redrawing_feedback(&entry.id, &recheck.screen).is_some() {
                 return Err(format!("refusing to send to `{}`: Claude Code's feedback draft appeared {phase}; nothing more was sent", entry.id));
             }
             if as_minder.is_some() {
@@ -5055,7 +5157,7 @@ impl Service {
             if !recheck.is_fresh_ordered() {
                 return Err(format!("refusing to send to `{}`: screen unreadable {phase}; nothing more was sent", entry.id));
             }
-            if entry.cli.feedback_draft(&recheck.screen).is_some() {
+            if entry.cli.feedback_draft(&recheck.screen).is_some() || self.redrawing_feedback(&entry.id, &recheck.screen).is_some() {
                 return Err(format!("refusing to send to `{}`: Claude Code's feedback draft appeared {phase}; nothing more was sent", entry.id));
             }
             Ok(())
@@ -5092,7 +5194,7 @@ impl Service {
                 }
             }
         }
-        if let Some((_, failed)) = recovery {
+        let retry_key = if let Some((_, failed)) = recovery {
             // The first failure may already have cleared while other
             // children were being told. Check both sources again, then
             // reserve this turn before yielding to a concurrent request.
@@ -5105,22 +5207,42 @@ impl Service {
             if Failure::current(&entry, &now, inspected.get(&entry.id)).as_ref() != Some(failed) {
                 return skip("no longer at the same error");
             }
-            if !input_field_is_empty_or_placeholder(&now.screen) {
+            if !entry.cli.screen_agent().is_some_and(|agent| olo_agent_screen::field_empty(agent, &now.screen)) {
                 return err(format!("`{}` has no empty input field", entry.id), 1);
             }
             let mut st = self.lock();
             if !Self::can_recover(&st, caller, &entry) {
                 return skip("no longer a child of this tab");
             }
+            let key = failed.retry_key(&entry);
+            if st.reg.bulk_retries.get(&entry.id) == Some(&key) {
+                return skip("already tried to send a message for this error");
+            }
             let Some(live) = st.live.get_mut(&entry.id) else { return skip("exited") };
             if live.read_seq != now.seq || live.out_seq != now.pre_read_out_seq {
                 return err(format!("`{}` changed while checking its error", entry.id), TRY_AGAIN);
             }
-            if live.recovered.as_ref() == Some(failed) {
-                return skip("already sent a message for this error");
+            if live.retrying.is_some() {
+                return skip("a retry is in progress");
             }
-            live.recovered = Some(failed.clone());
-        }
+            live.retrying = Some(key);
+            Some(key)
+        } else {
+            None
+        };
+        let finish_retry = |attempted: bool| {
+            let Some(key) = retry_key else { return };
+            let mut st = self.lock();
+            if let Some(live) = st.live.get_mut(&entry.id).filter(|l| l.retrying == Some(key)) {
+                live.retrying = None;
+                if attempted {
+                    st.reg.bulk_retries.insert(entry.id.clone(), key);
+                }
+            }
+        };
+        let draft = |screen: &str, step| entry.cli.screen_agent().map_or(FieldState::Undrawn, |agent| message_field(agent, screen, &body, use_paste, step));
+        // A bulk retry requires the agent's own field to be readable.
+        let retry_text = |screen: &str| entry.cli.screen_agent().and_then(|a| olo_agent_screen::field_text(a, screen)).is_some_and(|field| field.split_whitespace().eq(body.split_whitespace()));
         // (From before the typing: a watch from this cursor has what follows it.)
         let pre_cursor = self.cursor();
         self.reset_edge(&entry, !spec.body.is_empty());
@@ -5135,10 +5257,15 @@ impl Service {
 
         let (rex, to) = (&self.rex, &entry);
         let write = |data: String| async move {
-            let pending = self.pending_key(&to.id)?;
-            rex.write(&to.session_id, &to.block_id, &data).await.map_err(|e| e.to_string())?;
+            let pending = self.pending_key(&to.id).map_err(|why| (why, false))?;
+            rex.write(&to.session_id, &to.block_id, &data).await.map_err(|e| {
+                // A lost reply can mean the paste arrived. An explicit
+                // refusal leaves the failure available for another try.
+                let uncertain = !matches!(&e, super::rex::RexErr::Api { code, .. } if code != "timeout");
+                (e.to_string(), uncertain)
+            })?;
             self.accepted_key(&to.id, pending);
-            Ok::<(), String>(())
+            Ok::<(), (String, bool)>(())
         };
         let mut total = 0usize;
         let mut slept_before_enter = false;
@@ -5146,15 +5273,18 @@ impl Service {
         let mut wrote_before_post = false;
         if !body.is_empty() {
             if !minder_still_ok() || survey_blocks_write() {
+                finish_retry(false);
                 return err("rules, minder assignment, or survey state changed before sending; nothing was sent".into(), 1);
             }
             // As a paste where the program takes pastes (its keys are
             // then not keys); what would end a paste early is taken out.
             let chunk = if use_paste { format!("\x1b[200~{body}\x1b[201~") } else { body.clone() };
             total += chunk.len();
-            if let Err(e) = write(chunk).await {
+            if let Err((e, uncertain)) = write(chunk).await {
+                finish_retry(uncertain);
                 return err(e, 1);
             }
+            finish_retry(true);
             wrote_before_post = true;
             if spec.enter {
                 // (Apart from the paste, scaled slightly for longer pastes so it isn't taken into it.)
@@ -5178,12 +5308,20 @@ impl Service {
                 } else if let Err(msg) = check_feedback_draft_only(&recheck, "before Enter") {
                     return err(msg, 1);
                 }
+                let changed = if retry_key.is_some() {
+                    !retry_text(&recheck.screen) && !entry.cli.screen_agent().and_then(|a| olo_agent_screen::field_text(a, &recheck.screen)).is_some_and(|field| field.is_empty())
+                } else {
+                    spec.verify_delivery && draft(&recheck.screen, MessageStep::BeforeReturn) == FieldState::VisibleDifferentDraft
+                };
+                if changed {
+                    return err(format!("The draft in `{}` changed or couldn't be read. Return wasn't pressed.", entry.id), 1);
+                }
                 if !minder_still_ok() || survey_blocks_write() {
                     return err("rules, minder assignment, or survey state changed before Enter; stopped without submitting".into(), 1);
                 }
             }
             total += 1;
-            if let Err(e) = write("\r".into()).await {
+            if let Err((e, _)) = write("\r".into()).await {
                 return err(e, 1);
             }
             wrote_before_post = true;
@@ -5227,19 +5365,14 @@ impl Service {
                 }
             }
             total += key.len();
-            if let Err(e) = write(key.clone()).await {
+            if let Err((e, _)) = write(key.clone()).await {
                 return err(e, 1);
             }
         }
         self.poke(&entry.id);
 
-        // That a message sent whole with `--enter` was taken: fresh ordered
-        // screen evidence that a dialog is up, OR the agent is genuinely
-        // Working (NOT blank `Working("starting")`!) with no unsubmitted draft
-        // in its input box (`!still_typed`), OR non-blank screen output changed
-        // and the draft is gone. Enter once more ONLY when `spec.enter` is true
-        // and the draft still sits in the field at 800 ms (checked in the main
-        // loop body so continuous spinner output can never starve `retry_at`).
+        // Look for a new dialog or activity with a visibly cleared field.
+        // Retry Return once if the whole message is still there after 800 ms.
         let mut delivered = true;
         if spec.verify_delivery && spec.enter && !body.is_empty() && entry.cli.is_agent() {
             delivered = false;
@@ -5248,9 +5381,9 @@ impl Service {
             let mut retried = false;
             let is_delivered = |now: &super::service::Looked| -> bool {
                 let genuinely_working = now.cls.state == SubagentLiveState::Working && now.cls.in_turn && now.cls.summary.as_deref() != Some(olo_rex_link::agents::state::STARTING);
-                // Neon #4 / Astra #15: Require `FieldState::VisibleCleared`
-                // (never treat an undrawn/absent input box as cleared!).
-                let field_cleared = classify_input_field(&now.screen, &body) == FieldState::VisibleCleared;
+                // Use the same field for delivery and retry. An older
+                // prompt in the output cannot say what the new one holds.
+                let field_cleared = draft(&now.screen, MessageStep::AfterReturn) == FieldState::VisibleCleared;
                 now.is_fresh_ordered() && (dialog_up(&now.cls) || (genuinely_working && field_cleared) || (now.last_output_at > before.last_output_at && now.screen != before.screen && field_cleared))
             };
             let notifies = self.child_notifies(&entry.id);
@@ -5290,7 +5423,8 @@ impl Service {
                         && minder_still_ok()
                         && !survey_blocks_write()
                         && check_foreground(&check, "before retry Enter").is_ok()
-                        && classify_input_field(&check.screen, &body) == FieldState::VisibleHasDraft
+                        && (retry_key.is_none() || retry_text(&check.screen))
+                        && draft(&check.screen, MessageStep::AfterReturn) == FieldState::VisibleHasDraft
                     {
                         last_out = self.out_seq(&entry.id);
                         last_sgen = self.stream_gen(&entry.id);
@@ -5429,6 +5563,10 @@ impl Service {
     // ---- approve ----
 
     pub(super) async fn approve(self: &Arc<Self>, raw: &Value, caller: &Caller) -> Response {
+        self.approve_from(raw, caller, ListReply::Requested).await
+    }
+
+    pub(super) async fn approve_from(self: &Arc<Self>, raw: &Value, caller: &Caller, reply: ListReply) -> Response {
         let err = |msg: String, code: i32| Response::err("approve", msg, code);
         let spec = match ApproveSpec::parse(Some(raw)) {
             Ok(s) => s,
@@ -5587,7 +5725,7 @@ impl Service {
         // LATEST `cur` prompt (so list revocation OR newly appeared folded lines
         // aborts immediately during navigation!).
         let grant_holds = |cur_ap: &olo_agent_screen::ApprovalPrompt| -> bool {
-            if spec.by_list && self.list_allows(&entry.id, cur_ap).is_none() {
+            if spec.by_list && self.list_allows(&entry.id, cur_ap, reply).is_none() {
                 return false;
             }
             let Some(me) = as_minder else { return true };
@@ -5635,7 +5773,7 @@ impl Service {
             }
             impl Drop for NavigatingGuard<'_> {
                 fn drop(&mut self) {
-                    self.service.expect_arrow(self.id, self.number, None, false);
+                    self.service.expect_arrow(self.id, self.number, None, None);
                 }
             }
             let _nav_guard = NavigatingGuard { service: self, id: &entry.id, number: standing_box.number };
@@ -5752,7 +5890,7 @@ impl Service {
                 }
                 let out_before_arrow = self.out_seq(&entry.id);
                 let next = start + dir * ((step as isize).max(best_along) + 1);
-                if !self.expect_arrow(&entry.id, standing_box.number, Some(next as usize), spec.by_list) {
+                if !self.expect_arrow(&entry.id, standing_box.number, Some(next as usize), spec.by_list.then_some(reply)) {
                     return err("the approval changed before the next arrow. Nothing more was pressed".into(), 1);
                 }
                 if let Err(e) = write(if delta > 0 { "\x1b[B" } else { "\x1b[A" }).await {
@@ -5932,7 +6070,7 @@ impl Service {
             if entry.cli.is_agent() && st.live.get(&entry.id).is_some_and(|l| l.survey_active_locked()) {
                 return err("a feedback survey is covering the foreground before confirmation; nothing was answered".into(), 1);
             }
-            if spec.by_list && Self::list_allows_locked(&st, &entry.id, &verified_ap).is_none() {
+            if spec.by_list && Self::list_allows_locked(&st, &entry.id, &verified_ap, reply).is_none() {
                 return err("its list no longer allows what it asks: nothing was answered".into(), 1);
             }
             if let Some(me) = as_minder {
@@ -6211,7 +6349,65 @@ impl Service {
         rows.next().is_none().then(|| row.clone())
     }
 
+    // Only the command that started a one-shot run asks for this kind
+    // of stop. Recheck the original tab, turn, screen and jobs before
+    // closing. A service without this check sees no ordinary stop target.
+    async fn finish_run(self: &Arc<Self>, run: &Value, caller: &Caller) -> Response {
+        let changed = || Response::err("stop", "the original turn could not be verified. The tab is still open.", 1);
+        let (Some(id), Some(turn)) = (run["id"].as_str(), run["answers"].as_u64()) else { return changed() };
+        let same = |e: &NativeSubagent| {
+            e.id == id && e.exited_at.is_none() && e.cli.is_agent() && run["block_id"] == e.block_id && run["window_id"] == e.window_id && run["started_at"] == to_unix_ms(e.started_at)
+        };
+        let Some(entry) = self.resolve(caller, id).ok().filter(&same) else { return changed() };
+        let looked = self.look_ordered(&entry, None).await;
+        if !looked.is_fresh_ordered() {
+            return changed();
+        }
+        let inspected = self.inspect_status(&entry).await;
+        let info = inspected.get(id);
+        let (state, _, _) = super::service::standing(&entry, &looked.cls, info, true, (looked.reports, looked.expects));
+        if self.refresh(&entry.session_id).await.is_err() {
+            return changed();
+        }
+        let Some(current) = self.stop_window(&entry.session_id, &entry.window_id).filter(same) else { return changed() };
+        {
+            let st = self.lock();
+            let Some(live) = st.live.get(id) else { return changed() };
+            let Some(tab) = st.sessions.get(&entry.session_id) else { return changed() };
+            if !tab.fresh
+                || tab.blocks.get(&entry.block_id) != Some(&entry.window_id)
+                || tab.blocks.values().filter(|w| **w == entry.window_id).count() != 1
+                || live.answers != Some(turn)
+                || live.read_seq != looked.seq
+                || live.out_seq != looked.pre_read_out_seq
+            {
+                return changed();
+            }
+        }
+        if matches!(state, SubagentLiveState::WaitingQuestion | SubagentLiveState::WaitingApproval) {
+            let data = json!({"state":state.as_str(), "summary":super::service::summary_of(state, &looked.cls, info), "answers":turn});
+            return Response { data, ..Response::err("stop", "the agent is waiting for an answer", 3) };
+        }
+        let Some(info) = info else { return changed() };
+        let footer_task = entry.cli == AgentCli::Agy && olo_rex_link::agents::state::agy_tasks(&looked.screen) > 0;
+        if footer_task || !no_run_tasks(info) {
+            let waiting = if footer_task { Some("own_run") } else { info["waiting_on"].as_str() };
+            return Response { data: json!({"waiting_on":waiting}), ..Response::err("stop", "a job is still running", 1) };
+        }
+        if info["alive"] != true || !matches!(state, SubagentLiveState::Idle | SubagentLiveState::Done | SubagentLiveState::Error) || looked.expects.is_some() || looked.survey || looked.survey_pending
+        {
+            return changed();
+        }
+        self.stop_entry(current, true, false, false, true, None).await
+    }
+
     async fn stop(self: &Arc<Self>, req: &Request, raw: &Value, caller: &Caller) -> Response {
+        if let Some(run) = raw.get("finish_run") {
+            if !req.args.is_empty() || raw.as_object().is_none_or(|obj| obj.keys().any(|k| !matches!(k.as_str(), "finish_run" | "cwd"))) {
+                return Response::err("stop", "a run cannot include a second target or file operation", 2);
+            }
+            return self.finish_run(run, caller).await;
+        }
         let exact = raw.get("exact_window");
         if exact.is_some() {
             if caller.child.is_some() || req.session.trim().is_empty() || caller.session.as_deref() != Some(req.session.as_str()) {
@@ -6351,13 +6547,9 @@ impl Service {
         if entry.cli_session_id.is_none() || entry.transcript_path.is_none() {
             let _ = self.inspect(std::slice::from_ref(&entry)).await;
         }
-        let entry = if exact.is_some() {
-            let Some(current) = self.stop_window(&req.session, &target).filter(|e| !e.tab && e.id == entry.id && e.block_id == entry.block_id) else {
-                return Response::err("stop", "the agent in the selected window changed", 1);
-            };
-            current
-        } else {
-            self.entry(&entry.id).unwrap_or(entry)
+        let current = if exact.is_some() { self.stop_window(&req.session, &target) } else { self.entry(&entry.id) };
+        let Some(entry) = current.filter(|e| !e.tab && same_start(e, &entry)) else {
+            return Response::err("stop", "the agent in the selected window changed", 1);
         };
 
         // All it showed, saved on this host before it is closed.
@@ -6387,6 +6579,10 @@ impl Service {
             None => None,
         };
 
+        self.stop_entry(entry, force, tree, keep_tab, as_json, saved).await
+    }
+
+    async fn stop_entry(self: &Arc<Self>, entry: NativeSubagent, force: bool, tree: bool, keep_tab: bool, as_json: bool, saved: Option<String>) -> Response {
         // Each tab's own program, as it runs now (by its process and
         // when that started: its number given to another later isn't
         // it): what "stopped" must mean when this answers.
@@ -6506,6 +6702,10 @@ impl Service {
             let st = self.lock();
             let mut held = Vec::new();
             for target in targets {
+                if !st.has_start(target) {
+                    let failed = json!({ "id": target.id, "name": target.name, "window_id": target.window_id, "error": "the agent in the selected window changed" });
+                    return (Vec::new(), vec![failed]);
+                }
                 let Some(live) = st.live.get(&target.id) else { continue };
                 let Ok(guard) = live.branch.clone().try_write_owned() else {
                     let failed = json!({ "id": target.id, "name": target.name, "window_id": target.window_id, "error": "the tab is closing or starting a child" });
@@ -6541,13 +6741,13 @@ impl Service {
             match self.rex.call("session.close_window", json!({ "session_id": t.session_id, "window_id": t.window_id })).await {
                 Ok(_) => {
                     // (Said now: the server's own word of it follows, and says nothing new.)
-                    self.exit(&t.id, None);
+                    self.exit(t, None);
                     stopped.push(t.id.clone());
                 }
                 Err(e) => {
                     match self.window_presence(t).await {
                         super::service::TabPresence::Gone => {
-                            self.exit(&t.id, None);
+                            self.exit(t, None);
                             stopped.push(t.id.clone());
                         }
                         presence => {
@@ -6656,7 +6856,7 @@ impl Service {
             let others = exited.len() - gone.len();
             st.reg.entries.retain(|e| !gone.contains(&e.id));
             for id in &gone {
-                st.live.remove(id);
+                st.stop_watching(id);
                 st.watcher_seen.retain(|(w, a), _| a != id && super::service::watcher_owner_child(w) != Some(id.as_str()));
             }
             (gone, others)
@@ -6693,6 +6893,15 @@ impl Service {
         }
         Response::ok(format!("Focused {} ({}).\n", entry.id, entry.display_title()), json!({ "ok": true, "id": entry.id, "name": entry.name, "window_id": entry.window_id }))
     }
+}
+
+/// Rex runs a command through the account's login shell. Its interactive
+/// startup passes `+m`, which brush 0.5 rejects before starting the program.
+/// Keep the login profile and the caller's PATH in either case.
+fn interactive_startup() -> bool {
+    // SAFETY: geteuid takes no arguments and cannot fail.
+    let (_, _, shell) = crate::procs::account(unsafe { libc::geteuid() });
+    Path::new(&shell).file_name().is_none_or(|name| name != "brush")
 }
 
 /// Computes `opts["path_prepend"]` for `session.new_window`:
@@ -6914,6 +7123,7 @@ mod ops_tests {
         let make_looked = |screen: &str, state: SubagentLiveState, ordered: bool| super::super::service::Looked {
             cls: ScreenClassification { state, summary: None, approval: None, folder_trust: None, api_error: None, usage: None, in_turn: false, recognized_question: false, approval_fragment: false },
             screen: screen.to_owned(),
+            feedback_draft: None,
             last_output_at: 1,
             last_state_change_at: 1,
             pid: None,
@@ -6966,56 +7176,43 @@ mod ops_tests {
     }
 
     #[test]
-    fn paste_settle_scales_and_still_typed_handles_tall_drafts_vs_echoed_submissions() {
+    fn paste_settle_scales_and_delivery_distinguishes_drafts_from_echoed_submissions() {
         assert_eq!(paste_settle_delay(50), Duration::from_millis(80));
         assert_eq!(paste_settle_delay(4096), Duration::from_millis(160));
         assert_eq!(paste_settle_delay(50_000), Duration::from_millis(350));
 
         let rule = "─".repeat(50);
-        // 1. Tall 35-line unsubmitted draft (>29 lines, Neon #4) inside ruled input box IS VisibleHasDraft!
-        let mut tall_draft = format!("● Previous output\n{rule}\n❯ First line of tall prompt\n");
+        let draft = |screen: &str, body: &str| message_field(olo_agent_screen::Agent::Claude, screen, body, true, MessageStep::AfterReturn);
+        let mut body = String::from("First line of tall prompt");
         for i in 2..=35 {
-            tall_draft.push_str(&format!("  line {i} of pasted prompt\n"));
+            body.push_str(&format!("\n  line {i} of pasted prompt"));
         }
-        tall_draft.push_str(&format!("{rule}\n  ? for shortcuts\n"));
-        assert_eq!(classify_input_field(&tall_draft, "First line of tall prompt"), FieldState::VisibleHasDraft);
-        assert!(still_typed(&tall_draft, "First line of tall prompt"));
+        let tall_draft = format!("● Previous output\n{rule}\n❯ {body}\n{rule}\n  ? for shortcuts\n");
+        assert_eq!(draft(&tall_draft, &body), FieldState::VisibleHasDraft);
+        assert_eq!(draft(&tall_draft, "First line of tall prompt"), FieldState::VisibleDifferentDraft);
+        assert_eq!(draft("✻ Thinking… (4s)\n  Working on task\n", "Fix bug"), FieldState::Undrawn);
 
-        // 1b. Neon #4 / Astra #15: Undrawn field during repaint is `Undrawn`, NEVER `VisibleCleared`!
-        let undrawn_repaint = "✻ Thinking… (4s)\n  Working on task\n";
-        assert_eq!(classify_input_field(undrawn_repaint, "Fix bug"), FieldState::Undrawn);
-
-        // 1c. Astra #15: Short `"yes"` does NOT match unrelated `"yes please review the PR"` or unrelated `[Pasted text #`!
         let other_draft = format!("{rule}\n❯ yes please review the PR\n{rule}\n");
-        assert_eq!(classify_input_field(&other_draft, "yes"), FieldState::VisibleDifferentDraft);
-        let unrelated_paste = format!("{rule}\n❯ [Pasted text #1 +5 lines]\n{rule}\n");
-        assert_eq!(classify_input_field(&unrelated_paste, "yes"), FieldState::VisibleDifferentDraft);
-
-        // 2. Same prompt AFTER submission (echoed above spinner, input box now empty `❯ `) MUST return false!
+        assert_eq!(draft(&other_draft, "yes"), FieldState::VisibleDifferentDraft);
         let submitted_working = format!("❯ First line of tall prompt\n  line 2\n✻ Thinking… (2s)\n{rule}\n❯ \n{rule}\n  ⏸ manual mode on · esc to interrupt\n");
-        assert!(!still_typed(&submitted_working, "First line of tall prompt"));
-
-        // 3. Working agent with an UNSUBMITTED draft still sitting inside the ruled input box MUST return true!
+        assert_eq!(draft(&submitted_working, "First line of tall prompt"), FieldState::VisibleCleared);
         let working_with_draft = format!("✻ Thinking… (2s)\n{rule}\n❯ Queued unsubmitted draft\n  second line\n{rule}\n  ⏸ manual mode on · esc to interrupt\n");
-        assert!(still_typed(&working_with_draft, "Queued unsubmitted draft"));
-
-        // 4. N4 / A22: Short (<4 char) message ("yes"), leading blank line, wrapped long first line,
-        //    and Claude's collapsed `[Pasted text #1 +5 lines]` MUST ALL return `still_typed == true`!
+        assert_eq!(draft(&working_with_draft, "Queued unsubmitted draft\nsecond line"), FieldState::VisibleHasDraft);
         let short_draft = format!("{rule}\n❯ yes\n{rule}\n  ? for shortcuts\n");
-        assert!(still_typed(&short_draft, "yes"));
+        assert_eq!(draft(&short_draft, "yes"), FieldState::VisibleHasDraft);
         let leading_blank_draft = format!("{rule}\n❯ Run tests now\n{rule}\n");
-        assert!(still_typed(&leading_blank_draft, "\n\nRun tests now"));
-        let wrapped_draft = format!("{rule}\n❯ Please inspect why the auth middleware rejects\n  valid refresh tokens and add a regression test.\n{rule}\n");
-        assert!(still_typed(&wrapped_draft, "Please inspect why the auth middleware rejects valid refresh tokens and add a regression test."));
+        assert_eq!(draft(&leading_blank_draft, "\n\nRun tests now"), FieldState::VisibleHasDraft);
+        let wrapped_draft = format!("{rule}\n❯ Please inspect why the auth middle\n  ware rejects valid refresh tokens.\n{rule}\n");
+        assert_eq!(draft(&wrapped_draft, "Please inspect why the auth middleware rejects valid refresh tokens."), FieldState::VisibleHasDraft);
         let collapsed_paste = format!("✻ Thinking… (2s)\n{rule}\n❯ [Pasted text #1 +5 lines]\n{rule}\n");
-        assert!(still_typed(&collapsed_paste, "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6"));
+        assert_eq!(draft(&collapsed_paste, "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6"), FieldState::Undrawn);
 
-        // 5. Unruled Codex screen: tall unsubmitted draft returns true, echoed submitted message above empty prompt returns false!
+        let codex = |screen: &str, body: &str| message_field(olo_agent_screen::Agent::Codex, screen, body, false, MessageStep::AfterReturn);
         let codex_draft = "› Fix the parser\n  line 2\n  > quoted block\n  line 4\n  line 5\n  line 6\n  line 7\n  line 8\n";
-        assert!(still_typed(codex_draft, "Fix the parser"));
+        assert_eq!(codex(codex_draft, "Fix the parser\nline 2\n> quoted block\nline 4\nline 5\nline 6\nline 7\nline 8"), FieldState::VisibleHasDraft);
         let codex_submitted =
             "› Fix the parser\n• Working (2s • esc to interrupt)\n› Ask Codex to do anything\n\n  gpt-5.4-codex high · /var/tmp/work · Fix the parser\n  ← for agents · ? for shortcuts\n";
-        assert!(!still_typed(codex_submitted, "Fix the parser"));
+        assert_ne!(codex(codex_submitted, "Fix the parser"), FieldState::VisibleHasDraft);
         assert!(input_field_is_empty_or_placeholder(codex_submitted));
         assert_eq!(extract_input_field(codex_submitted), Some(("Ask Codex to do anything".into(), false)));
 

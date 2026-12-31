@@ -597,8 +597,6 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// Layer surfaces that came before any display (`new_layer_surface`),
     /// put on the main one when it comes (`displays_changed`).
     pub homeless_layers: Vec<smithay::desktop::LayerSurface>,
-    /// The windows Show Desktop hid (shown again by its next press).
-    pub desktop_shown: Vec<WindowElement>,
     /// How the windows were before the last arrangement (Tile All,
     /// Cascade, Fan Out, an app's Show All), for Undo Window Arrangement.
     pub arranged: Vec<crate::shell::tiling::Placed>,
@@ -903,20 +901,42 @@ impl<BackendData: Backend> KeyboardShortcutsInhibitHandler for AnvilState<Backen
     }
 }
 
-impl<BackendData: Backend> PointerConstraintsHandler for AnvilState<BackendData> {
-    fn new_constraint(&mut self, surface: &WlSurface, pointer: &PointerHandle<Self>) {
-        // XXX region
-        let Some(current_focus) = pointer.current_focus() else {
+impl<BackendData: Backend> AnvilState<BackendData> {
+    /// A window can ask for a lock or fence before the pointer enters
+    /// its surface or the region it specified within that surface.
+    pub(crate) fn activate_pointer_constraint(&mut self, pointer: &PointerHandle<Self>, location: Point<f64, Logical>, requested: Option<&WlSurface>) {
+        let Some((PointerFocusTarget::WlSurface(surface), origin)) = pointer.current_focus_at() else {
+            self.pointer_constrained = false;
             return;
         };
-        if current_focus.wl_surface().as_deref() == Some(surface) {
-            with_pointer_constraint(surface, pointer, |constraint| {
-                constraint.unwrap().activate();
-            });
+        if requested.is_some_and(|s| s != &surface) {
+            return;
         }
+        self.pointer_constrained = with_pointer_constraint(&surface, pointer, |constraint| {
+            let Some(constraint) = constraint else { return false };
+            if constraint.is_active() {
+                return true;
+            }
+            if constraint.region().is_some_and(|r| !r.contains((location - origin).to_i32_round())) {
+                return false;
+            }
+            constraint.activate();
+            true
+        });
+    }
+}
+
+impl<BackendData: Backend> PointerConstraintsHandler for AnvilState<BackendData> {
+    fn new_constraint(&mut self, surface: &WlSurface, pointer: &PointerHandle<Self>) {
+        self.activate_pointer_constraint(pointer, pointer.current_location(), Some(surface));
     }
 
     fn remove_constraint(&mut self, _surface: &WlSurface, pointer: &PointerHandle<Self>, constraint_remove: ConstraintRemove) {
+        // Dropping a pending request on another surface leaves the active one alone.
+        if matches!(&constraint_remove, ConstraintRemove::Destroyed(c) if !c.is_active()) {
+            return;
+        }
+        self.pointer_constrained = false;
         // Clear cursor_position_hint to prevent a oneshot PointerLocked constraint
         // from causing this function to be called again during PointerLeave and
         // unexpectedly changing the cursor position.
@@ -1229,6 +1249,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             return false;
         }
         let Some(choice) = self.launches.choice else { return false };
+        // Tracker can own the desktop long before it opens a folder.
+        // When its layer has the keyboard, the first folder continues
+        // that interaction on the same Wayland connection.
+        if let Some(KeyboardFocusTarget::LayerSurface(layer)) = self.seat.get_keyboard().and_then(|k| k.current_focus())
+            && layer.wl_surface().client().is_some_and(|owner| owner.id() == client.id())
+        {
+            return false;
+        }
         let child = self.launches.bind(state, || launch_pid(client, &self.display_handle));
         child.map_or(state.connected.0, |child| child.issued) < choice
     }
@@ -1711,6 +1739,7 @@ impl<BackendData: Backend> OutputCaptureSourceHandler for AnvilState<BackendData
     }
 
     fn output_source_created(&mut self, source: ImageCaptureSource, output: &Output) {
+        crate::capture::attach_source(&source, output);
         source.user_data().insert_if_missing(|| output.downgrade());
     }
 }
@@ -1775,12 +1804,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             let (window, scale) = self.capture_window(*id)?;
             return Some(window.content_size().to_f64().to_physical(scale).to_i32_round());
         }
-        // A workspace's picture is its display's size.
-        if let Some(output) = crate::capture::workspace_output(source) {
-            return crate::capture::size(&output);
+        if !crate::capture::still_attached(source) {
+            return None;
         }
-        let output = source.user_data().get::<smithay::output::WeakOutput>()?.upgrade()?;
-        crate::capture::size(&output)
+        // A source can outlive the output global, and other users can
+        // still hold the old Output after a replacement takes its name.
+        let output = crate::capture::workspace_output(source).or_else(|| source.user_data().get::<smithay::output::WeakOutput>()?.upgrade())?;
+        self.displays_here().find(|o| *o == &output).and_then(crate::capture::size)
     }
 }
 
@@ -1828,11 +1858,11 @@ impl<BackendData: Backend> ImageCopyCaptureHandler for AnvilState<BackendData> {
     /// The cursor on a screen, apart (the portal's cursor as metadata);
     /// a window's has none.
     fn cursor_capture_constraints(&mut self, source: &ImageCaptureSource, _pointer: &smithay::reexports::wayland_server::protocol::wl_pointer::WlPointer) -> Option<BufferConstraints> {
-        if source.user_data().get::<crate::capture::WindowSource>().is_some() {
+        if !crate::capture::still_attached(source) {
             return None;
         }
         let output = source.user_data().get::<smithay::output::WeakOutput>()?.upgrade()?;
-        Some(crate::capture::cursor_constraints(&output))
+        self.displays_here().find(|o| *o == &output).map(crate::capture::cursor_constraints)
     }
 
     fn new_cursor_session(&mut self, session: smithay::wayland::image_copy_capture::CursorSession) {
@@ -1963,7 +1993,10 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             &dh,
             smithay::reexports::wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration_manager::Mode::Server,
         );
-        let xdg_shell_state = XdgShellState::new::<Self>(&dh);
+        // A client drawing its own frame needs its own menu. The one
+        // Olo opens on a title tab is not available through show_window_menu.
+        use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::WmCapabilities;
+        let xdg_shell_state = XdgShellState::new_with_capabilities::<Self>(&dh, [WmCapabilities::Fullscreen, WmCapabilities::Maximize, WmCapabilities::Minimize]);
         let presentation_state = PresentationState::new::<Self>(&dh, clock.id() as u32);
         let fractional_scale_manager_state = FractionalScaleManagerState::new::<Self>(&dh);
         let xdg_foreign_state = XdgForeignState::new::<Self>(&dh);
@@ -2246,7 +2279,6 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             lid_hidden: Vec::new(),
             displays_off: Vec::new(),
             homeless_layers: Vec::new(),
-            desktop_shown: Vec::new(),
             arranged: Vec::new(),
             arranged_among: Vec::new(),
             arrangement: None,
@@ -2738,17 +2770,20 @@ pub struct SurfaceDmabufFeedback {
 }
 
 #[profiling::function]
-/// A frame of `output` was drawn: if the program whose drawing is
-/// followed to the display (`felt`) shows there (a window of its, or a
-/// layer of its: Deskbar's, a menu's), its drawing is in that frame.
+/// Follow the input to a display showing the window that received it.
+/// For a layer such as Deskbar, track the client as before.
 pub fn felt_framed(felt: &mut crate::felt::Felt<smithay::reexports::wayland_server::backend::ClientId>, space: &Space<WindowElement>, output: &Output) {
     if !felt.awaits_frame() {
         return;
     }
-    let Some(client) = felt.followed().cloned() else { return };
-    let its = |surface: &WlSurface| surface.client().is_some_and(|c| c.id() == client);
-    let there = space.elements().any(|w| w.wl_surface().is_some_and(|s| its(&s)) && space.outputs_for_element(w).contains(output))
-        || smithay::desktop::layer_map_for_output(output).layers().any(|l| its(l.wl_surface()));
+    let there = if let Some(id) = felt.window() {
+        space.elements().any(|w| w.id() == id && space.outputs_for_element(w).contains(output))
+    } else {
+        let Some(client) = felt.followed().cloned() else { return };
+        let its = |surface: &WlSurface| surface.client().is_some_and(|c| c.id() == client);
+        space.elements().any(|w| w.wl_surface().is_some_and(|s| its(&s)) && space.outputs_for_element(w).contains(output))
+            || smithay::desktop::layer_map_for_output(output).layers().any(|l| its(l.wl_surface()))
+    };
     if there {
         felt.framed(&output.name());
     }

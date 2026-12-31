@@ -534,6 +534,9 @@ pub struct FolderWin {
     pub error: Option<String>,
     /// The item whose name is being edited in place.
     pub editing: Option<Rename>,
+    edit_row: Option<usize>,
+    // Leave the view where the person scrolled until the next edit.
+    pub(super) name_changed: bool,
     /// A click on an already-selected item's name starts editing it after
     /// a moment, unless a double-click (open) follows.
     pub pending_edit: Option<(PathBuf, Instant)>,
@@ -701,6 +704,8 @@ impl FolderWin {
             dirty: false,
             error: None,
             editing: None,
+            edit_row: None,
+            name_changed: false,
             pending_edit: None,
             panes: Vec::new(),
             active: 0,
@@ -1394,7 +1399,7 @@ impl FolderWin {
             let gen_for_space = self.root_generation;
             let to = self.loader.to.clone();
             std::thread::spawn(move || {
-                let free_bytes = fs::fs_space(&dir_for_space).map(|(f, _)| f);
+                let free_bytes = fs::folder_free_bytes(&dir_for_space);
                 to.send(FolderMsg::FreeSpace { path: dir_for_space, generation: Some(gen_for_space), seq: None, free_bytes });
             });
         }
@@ -2339,7 +2344,10 @@ impl FolderWin {
         }
         // A selection made in code (Show in Tracker, a new item, one put
         // back after a reload): into view, with some of what's around it.
-        if let Some(row) = self.take_show() {
+        let reveal = self.take_show();
+        if let Some(row) = reveal
+            && self.editing.is_none()
+        {
             let around = ((f32::from(self.scroll.bounds().size.height) / cell.1 / 2.0).floor() - 1.0).max(0.0);
             self.reveal_icon(row, around, cx);
         }
@@ -2353,7 +2361,14 @@ impl FolderWin {
             let e = &self.entries[i];
             let c = Bounds { origin: point(px(inset_x + (i % cols) as f32 * cell.0), px(inset + (i / cols) as f32 * cell.1)), size: size(px(cell.0), px(cell.1)) };
             let l = items::layout_item(c, &e.shown().name, look, e.is_link);
-            Some(r.element(cx, &l, Point::default()))
+            if reveal == Some(i) || self.name_changed {
+                // A resize can add rows before the scroller knows its new
+                // limits. Reveal the name after layout. A whole icon can
+                // be taller than the view.
+                let field = l.field(px(0.0));
+                self.scroll.reveal_in_middle(cx, field.top() - px(m::TIGHT), field.bottom() + px(m::TIGHT));
+            }
+            Some(r.element_within(cx, &l, Point::default(), Some(c.right() - px(1.0))))
         });
         let ground = theme::palette().document_background;
         // The items a row of the grid at a time, each row drawn again only
@@ -2425,7 +2440,7 @@ impl FolderWin {
         // column's) the header marks nothing; else the column the rows are
         // in order by, and its way (`header_sort`).
         let sort = header_sort(self.sort);
-        let reveal = self.take_show();
+        let reveal = self.take_show().or(self.edit_row.filter(|_| self.name_changed));
         // The window's selection is the list's.
         {
             let mut st = self.list_model.state_mut();
@@ -2457,7 +2472,13 @@ impl FolderWin {
             let inset = px(m::CELL_INSET - m::TIGHT);
             let name = Bounds { origin: point(inset, px(0.0)), size: size(cell.size.width - inset, cell.size.height) };
             let l = items::layout_item(name, &e.shown().name, items::Look::Mini, e.is_link);
-            Some((row, r.element_within(cx, &l, Point::default(), Some(cell.size.width - px(1.0)))))
+            let scroll = self.list_model.scroll();
+            let visible = scroll.bounds().size.width;
+            let width = if visible > px(0.0) { cell.size.width.min(visible) } else { cell.size.width };
+            if reveal == Some(row) {
+                scroll.reveal_across(cx, cell.left(), cell.left() + width);
+            }
+            Some((row, r.element_within(cx, &l, Point::default(), Some(width - px(1.0)))))
         });
         // What something dragged over it would go into: a folder's row
         // framed, or the rows outlined (the folder shown), as the other
@@ -2540,7 +2561,8 @@ impl FolderWin {
             list
         };
         match field {
-            Some((row, field)) => list.over_cell(row, 0, field).into_any_element(),
+            // Sorting, moving a column or scrolling leaves the name field in charge of typing.
+            Some((row, field)) => list.over_cell(row, 0, field).into_any_element().keeps_focus(),
             None => list.into_any_element(),
         }
     }
@@ -3182,7 +3204,7 @@ impl FolderWin {
         let seq = self.free_refresh_seq;
         let to = self.loader.to.clone();
         std::thread::spawn(move || {
-            let free_bytes = fs::fs_space(&dir).map(|(f, _)| f);
+            let free_bytes = fs::folder_free_bytes(&dir);
             to.send(FolderMsg::FreeSpace { path: dir, generation: Some(target_gen), seq: Some(seq), free_bytes });
         });
     }
@@ -3566,11 +3588,17 @@ impl FolderWin {
                 if !selected.is_empty()
                     && let Some(rp) = fs::rex_path(&dir)
                 {
-                    let what = match selected.as_slice() {
-                        [one] => format!("“{}”", fs::leaf_name(one)),
-                        many => format!("{} items", many.len()),
+                    let msg = match selected.as_slice() {
+                        [one] => olo_kit::tr!("Permanently delete “{}” on {}? This cannot be undone.", fs::leaf_name(one), rp.host),
+                        many => {
+                            let warning = olo_kit::words::grouped_count(
+                                many.len() as u64,
+                                "Permanently delete 1 item on {}? This cannot be undone.",
+                                "Permanently delete {n} items on {}? This cannot be undone.",
+                            );
+                            olo_kit::words::fill(&warning, &[&rp.host])
+                        }
                     };
-                    let msg = olo_kit::tr!("Permanently delete {} on {}? This cannot be undone.", what, rp.host);
                     let id = self.id;
                     let _ = open_alert(cx, "Delete", "trash-full", &msg, &["Cancel", "Delete"], move |choice, _| {
                         if *choice == Some(1) {
@@ -3622,13 +3650,17 @@ impl FolderWin {
                 });
                 return;
             }
-            "select-all" => {
+            "select-all" | "invert" => {
                 let (entries, list) = self.begin_active_selection();
-                list.select_all(entries.len());
-            }
-            "invert" => {
-                let (entries, list) = self.begin_active_selection();
-                list.invert(entries.len());
+                if cmd == "select-all" {
+                    list.select_all(entries.len());
+                } else {
+                    list.invert(entries.len());
+                }
+                if self.view == ViewMode::Columns {
+                    self.follow(self.active);
+                    self.record_location();
+                }
             }
             "view-icons" => self.set_view(ViewMode::Icons),
             "view-mini" => self.set_view(ViewMode::MiniIcons),
@@ -4165,7 +4197,29 @@ impl View for FolderWin {
         }
         self.surface = cx.surface_id().or(self.surface);
         let vs = cx.viewport_size();
-        self.size = (f32::from(vs.width).round() as u32, f32::from(vs.height).round() as u32);
+        let size = (f32::from(vs.width).round() as u32, f32::from(vs.height).round() as u32);
+        // When a resize or new files move the editor, reveal it once the
+        // scrollers know their new limits. Leave manual scrolling alone.
+        let previous = self.edit_row;
+        self.edit_row = self.editing.as_ref().and_then(|edit| {
+            let (entries, list) = self.current();
+            list.cursor().filter(|&row| entries.get(row).is_some_and(|entry| entry.path == edit.path))
+        });
+        if let (Some(edit), Some(row)) = (&self.editing, self.edit_row)
+            && (size != self.size || previous.is_some_and(|before| before != row))
+        {
+            let field = edit.field.downgrade();
+            let owner = cx.view_ref();
+            cx.after_flush(move |cx| {
+                owner.update(cx, move |v, cx| {
+                    if v.editing.as_ref().is_some_and(|r| r.field.downgrade() == field) && v.current().1.cursor() == Some(row) {
+                        v.reveal_name(row);
+                        cx.invalidate();
+                    }
+                });
+            });
+        }
+        self.size = size;
         let loc = self.location();
         if !self.path_said || self.shown_loc != loc {
             self.path_said = true;
@@ -4210,8 +4264,14 @@ impl View for FolderWin {
             (None, ViewMode::Columns) => self.columns_view(cx),
             (None, _) => self.icon_view(cx),
         };
+        self.name_changed = false;
         use olo_kit::NavigationDirection;
         let mut root = div().size_full().flex().flex_col().track_focus(&self.focus);
+        // A scroll bar press would otherwise give the folder the keyboard.
+        // Clicking a row or the Navigator moves focus explicitly.
+        if self.editing.is_some() {
+            root = root.keeps_focus();
+        }
         // Make the content focus target a tab stop in Icon / Column views while
         // the inline Navigator address field is open so Tab and Shift+Tab leave
         // it cleanly (List View's ListView is already a tab stop).
@@ -4828,6 +4888,56 @@ mod tests {
     }
 
     #[test]
+    fn sorting_and_moving_a_column_keep_typing_in_the_name_field() {
+        use super::{FolderWin, ViewMode};
+        use olo_kit::{MouseButton, lint};
+
+        // Clicking a heading saves the folder's sort order.
+        if !lint::own_program_in_own_state(std::thread::current().name().unwrap(), |_| {}) {
+            return;
+        }
+        olo_kit::words::set("en");
+        let _lint = lint::Lint::new();
+        let dir = crate::test_dir::new("folder-rename-");
+        let path = dir.path().to_owned();
+        let target = path.join("Zeta.txt");
+        std::fs::write(path.join("Alpha.txt"), "A").unwrap();
+        std::fs::write(&target, "Z").unwrap();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Files", 600., 320.), move |cx| FolderWin::new(1, path, ViewMode::List, false, cx));
+        lint::until_drawn(&window, "the two files", |v, _| !v.loading && v.entries.len() == 2);
+        window.update(move |v, cx| {
+            v.edit_name(&target, cx);
+            cx.invalidate();
+        });
+        let find = |role: &'static str, name: &'static str| {
+            lint::drawn(&window, move |cx| cx.agent_nodes().into_iter().find(|n| n.role == role && n.name.as_deref().is_some_and(|s| s.starts_with(name))).unwrap().bounds.center())
+        };
+        let typed = |key: &'static str| {
+            lint::drawn(&window, move |cx| cx.headless_key(key)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+            lint::drawn(&window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "TextInput" && n.focused).and_then(|n| n.value).map(|value| value.to_string()))
+        };
+        let name = find("ColumnHeader", "Name");
+        assert_eq!(typed("p->p").as_deref(), Some("p.txt"));
+        lint::drawn(&window, move |cx| cx.headless_click(name)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        lint::settle(&window);
+        // If the list gets the keyboard, “a” selects Alpha and saves the partial name.
+        assert_eq!(typed("a->a").as_deref(), Some("pa.txt"));
+
+        let across = find("ColumnHeader", "Modified");
+        let left = MouseButton::Left;
+        lint::drawn(&window, move |cx| cx.headless_button(name, left, true)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        lint::drawn(&window, move |cx| cx.headless_move(across, Some(left), Default::default())).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        lint::drawn(&window, move |cx| cx.headless_button(across, left, false)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        assert!(find("ColumnHeader", "Name").x > name.x);
+        assert_eq!(typed("d->d").as_deref(), Some("pad.txt"));
+
+        let path = find("Button", "Path: ");
+        lint::drawn(&window, move |cx| cx.headless_click(path)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        assert_eq!(typed("z->z").as_deref(), Some("z"));
+        window.close();
+    }
+
+    #[test]
     fn a_narrow_folder_list_ends_the_date_before_the_scroll_bar() {
         use olo_kit::{lint, px, size};
         crate::test_language::in_language("en", || {
@@ -4951,6 +5061,32 @@ mod tests {
                 assert!(words.contains(&"1 von 1 ausgewählt"), "{width} pt: {words:?}");
                 assert_eq!(words.iter().any(|text| text.ends_with(" frei")), show_free, "{width} pt: {words:?}");
             }
+        });
+    }
+
+    #[test]
+    fn a_missing_remote_address_translates_the_notice_and_keeps_the_path_and_host() {
+        use super::{AddressOutcome, FolderMsg, FolderWin};
+        use olo_kit::View as _;
+
+        crate::test_language::in_language("de", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let dir = crate::test_dir::new("missing-address-");
+            let root = dir.path().to_owned();
+            let tree = lint.tree_after(
+                &olo_kit::WindowOptions::new("Files", 620.0, 320.0),
+                move |cx| FolderWin::new(1, root.clone(), crate::ViewMode::List, false, cx),
+                |view, cx| {
+                    view.begin_path_edit(cx);
+                    let menus = view.menus(cx, false, &crate::places(), &crate::undo_names());
+                    let navigator = menus.iter().find_map(|m| m.find_action("navigator")).unwrap();
+                    assert_eq!((navigator.label.as_str(), navigator.checked), ("Navigationsleiste anzeigen", view.navigator_visible()));
+                    let outcome = AddressOutcome::MissingRemote { host: "Open".into(), resolved: "/Save".into() };
+                    view.message(FolderMsg::AddressResolved { edit_gen: view.path_edit_gen, hidden: view.hidden, outcome }, cx);
+                },
+            );
+            let words: Vec<_> = tree.iter().filter_map(|n| n.name.as_deref()).collect();
+            assert!(words.contains(&"Unter /Save auf Open ist nichts."), "{words:?}");
         });
     }
 

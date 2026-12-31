@@ -54,14 +54,21 @@ struct Notice {
 }
 
 impl Notice {
-    fn read(g: &BlockRuntime) -> Option<Self> {
+    // Keep the physical key on the wire for earlier desktops. The
+    // local timer uses the VT's original lines from this same reading.
+    fn read(g: &BlockRuntime) -> Option<(Self, u64)> {
         if !g.input_ready || !g.data_connected || g.has_ended() {
             return None;
         }
         let pid = g.agent_pid()?;
-        let (agent, screen) = g.agent_screen();
-        let ask = olo_agent_screen::approvable_for(agent?, &screen)?;
-        Some(Self { question: format!("{:016x}", ask.key), pid })
+        let (agent, screen, rows) = g.approval_screen();
+        let agent = agent?;
+        let key = olo_agent_screen::approvable_for(agent, &screen)?.key;
+        let wire = match rows {
+            Some(rows) => olo_agent_screen::approvable_for(agent, &rows)?.key,
+            None => key,
+        };
+        Some((Self { question: format!("{wire:016x}"), pid }, key))
     }
 }
 
@@ -82,7 +89,8 @@ impl Target {
         let (owner, epoch, pending) = {
             let g = block.lock().unwrap_or_else(|e| e.into_inner());
             let pending = g.watch.pending.as_ref().filter(|p| !p.stopped)?;
-            if !help_of(&key).auto_approve || notice.question != format!("{:016x}", pending.key) || g.agent_pid() != Some(notice.pid) {
+            let (shown, local) = Notice::read(&g)?;
+            if !help_of(&key).auto_approve || notice.question != shown.question || pending.key != local || shown.pid != notice.pid {
                 return None;
             }
             (g.frame.owner, g.input_epoch, pending.clone())
@@ -100,7 +108,7 @@ impl Target {
             || g.input_epoch != self.epoch
             || g.agent_pid() != Some(self.pid)
             || g.watch.pending.as_ref() != Some(&self.pending)
-            || !Notice::read(&g).is_some_and(|now| now.question == format!("{:016x}", self.pending.key))
+            || !Notice::read(&g).is_some_and(|(_, local)| local == self.pending.key)
         {
             return false;
         }
@@ -154,6 +162,12 @@ impl RexHubInner {
     /// Only a deliberate key, paste or press reaches this path. Connecting,
     /// reading, resizing and moving a pointer never send a notice.
     pub(in crate::hub) fn tell_input(self: &Arc<Self>, key: &BlockKey) {
+        self.tell_peers(key, None);
+    }
+
+    /// Stop names the pane, question and process the person stopped.
+    /// An input notice received from a peer never comes back through here.
+    pub(in crate::hub) fn tell_peers(self: &Arc<Self>, key: &BlockKey, stopped: Option<StoppedQuestion<'_>>) {
         let (source, block) = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let Some(source) = Source::capture(&st, &key.host_key) else { return };
@@ -165,7 +179,12 @@ impl RexHubInner {
             if g.agent_activity != AgentActivity::Blocked && g.watch.pending.is_none() && !g.guess_wanted {
                 return;
             }
-            let Some(notice) = Notice::read(&g) else { return };
+            let Some((notice, local)) = Notice::read(&g) else { return };
+            if let Some(stop) = stopped
+                && (!Arc::ptr_eq(stop.block, &block) || notice.pid != stop.pid || local != stop.key)
+            {
+                return;
+            }
             if g.notice_sent.as_ref().is_some_and(|(question, at)| question == &notice.question && at.elapsed() < Duration::from_millis(250)) {
                 return;
             }

@@ -17,6 +17,8 @@ mod activity;
 mod agent;
 #[cfg(feature = "agents")]
 mod agentd;
+#[cfg(all(feature = "agents", feature = "screens"))]
+mod armada_screen_follows;
 mod context;
 #[cfg(test)]
 #[path = "../tests/support/scratch.rs"]
@@ -180,6 +182,17 @@ fn main() {
     // (`screen`: Agent Screens of this host's own: Olo put here, and its
     // `olo-screen` run.)
     if args.first().is_some_and(|a| a == "screen") {
+        #[cfg(all(feature = "agents", feature = "screens"))]
+        if let [_, follow, option, helper] = args.as_slice()
+            && follow == "follow"
+            && option == "--armada-runs"
+        {
+            if let Err(error) = armada_screen_follows::run(helper) {
+                eprintln!("olo screen follow: {error}");
+                std::process::exit(1);
+            }
+            return;
+        }
         #[cfg(feature = "screens")]
         screens::run(args.split_off(1));
         #[cfg(not(feature = "screens"))]

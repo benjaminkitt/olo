@@ -47,7 +47,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use olo_rex_link::screen_wire::{
-    ClientMsg, MAX_CLIENT_PAYLOAD, MAX_DIM, MAX_FRAME_PIXELS, MAX_SERVER_PAYLOAD, MSG_FRAME, ServerMsg, StreamStatus, decode_client_msg, encode_server_msg, validate_client_header,
+    ClientMsg, MAX_CLIENT_PAYLOAD, MAX_DIM, MAX_FRAME_PIXELS, MAX_SERVER_PAYLOAD, MSG_FRAME, MSG_STATUS, ServerMsg, StreamStatus, decode_client_msg, encode_server_msg, validate_client_header,
 };
 use olo_screen_codec::{DeltaEncoder, Frame, TileEncoding, tiles::encode_delta};
 use serde_json::{Value, json};
@@ -463,11 +463,22 @@ impl Shared {
     /// message exceeds wire limits so callers can report a typed size error.
     fn send_server_res(&self, msg: &ServerMsg) -> io::Result<()> {
         let (tag, payload) = encode_server_msg(msg)?;
+        self.send_payload(tag, &payload, None)
+    }
+
+    fn send_payload(&self, tag: u8, payload: &[u8], epoch: Option<u64>) -> io::Result<()> {
         let mut frame = Vec::with_capacity(5 + payload.len());
         frame.push(tag);
         frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
-        frame.extend_from_slice(&payload);
+        frame.extend_from_slice(payload);
         let _guard = self.stdout_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(epoch) = epoch {
+            let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            // Capture can fail while its old subscription still answers.
+            if state.paint_gen != epoch || state.paint_broken_gen == epoch {
+                return Ok(());
+            }
+        }
         write_all_cancellable(1, &frame, &[CancelFd::Readable(self.stop_rd.raw())])
     }
 
@@ -650,7 +661,7 @@ fn spawn_paint_follower(shared: Arc<Shared>, socket_path: PathBuf, epoch: u64) {
             mark_paint_broken(&shared, epoch);
             return;
         };
-        if writer.write_all(b"{\"type\":\"subscribe_to\",\"events\":[\"painted\"]}\n").is_err() {
+        if writer.write_all(b"{\"type\":\"subscribe_to\",\"events\":[\"painted\",\"outputs\"]}\n").is_err() {
             mark_paint_broken(&shared, epoch);
             return;
         }
@@ -671,6 +682,13 @@ fn spawn_paint_follower(shared: Arc<Shared>, socket_path: PathBuf, epoch: u64) {
             shared.trigger_stop();
             return;
         }
+        // Take the snapshot on this same verified connection after
+        // subscribing. A later scale change can leave every pixel intact.
+        if writer.write_all(b"{\"type\":\"outputs\"}\n").is_err() {
+            mark_paint_broken(&shared, epoch);
+            return;
+        }
+        let mut last_scale = None;
         // Handshake succeeded: clear read timeout so the idle paint follower
         // sleeps indefinitely with zero wakeups.
         let _ = reader.get_ref().set_read_timeout(None);
@@ -705,6 +723,16 @@ fn spawn_paint_follower(shared: Arc<Shared>, socket_path: PathBuf, epoch: u64) {
                         }
                         s.dirty = true;
                         shared.cvar.notify_all();
+                    } else if let Some(scale) = output_scale(&line)
+                        && last_scale.replace(scale) != Some(scale)
+                    {
+                        // Older viewers treat an empty status as ready and
+                        // ignore the extra field. No new packet type is needed.
+                        let status = json!({"message":"","output_scale":scale}).to_string();
+                        if shared.send_payload(MSG_STATUS, status.as_bytes(), Some(epoch)).is_err() {
+                            shared.trigger_stop();
+                            return;
+                        }
                     }
                 }
             }
@@ -725,6 +753,19 @@ fn mark_paint_broken(shared: &Shared, epoch: u64) {
         s.paint_broken_gen = epoch;
         shared.cvar.notify_all();
     }
+}
+
+/// An Agent Screen has one output of its own. Mirrors share its pixels.
+fn output_scale(line: &str) -> Option<f64> {
+    let reply: Value = serde_json::from_str(line).ok()?;
+    let outputs = match reply["type"].as_str()? {
+        "outputs" => &reply["outputs"],
+        "event" if reply["event"]["type"] == "outputs_changed" => &reply["event"]["outputs"],
+        _ => return None,
+    };
+    let mut shown = outputs.as_array()?.iter().filter(|o| o["off"] != true && o["mirror_of"].is_null());
+    let scale = shown.next()?["scale"].as_f64()?;
+    (shown.next().is_none() && (0.5..=8.0).contains(&scale)).then_some(scale)
 }
 
 fn is_painted_event(line: &[u8]) -> bool {
@@ -1504,26 +1545,22 @@ fn wait_for_reconnect(shared: &Shared, name: &str, session_pid: i32, session_pid
         if shared.is_stopped() || pidfd_exited(session_pidfd) {
             return None;
         }
-        let now = Instant::now();
-        if now >= deadline {
+        // The socket may still accept connections while the compositor
+        // ends every subscription. Pace those retries too. A paint or
+        // an input acknowledgment shouldn't shorten the wait.
+        let wait = RECONNECT_STEP.min(deadline.checked_duration_since(Instant::now())?);
+        let state = shared.state.lock().unwrap_or_else(|e| e.into_inner());
+        let (state, _) = shared.cvar.wait_timeout_while(state, wait, |s| !s.stop).unwrap_or_else(|e| e.into_inner());
+        if state.stop || pidfd_exited(session_pidfd) {
             return None;
         }
-        let rem = deadline - now;
+        drop(state);
+        let rem = deadline.checked_duration_since(Instant::now())?;
         if let Some(screen) = find_same_session_screen(name, session_pid, session_pidfd)
             && IpcConn::connect_verified_cancellable(&screen.olo_socket, session_pid, name, rem.min(Duration::from_secs(1)), Some(shared.stop_rd.raw())).is_ok()
         {
             return Some(screen);
         }
-        let now = Instant::now();
-        if now >= deadline {
-            return None;
-        }
-        let wait = RECONNECT_STEP.min(deadline - now);
-        let s = shared.state.lock().unwrap_or_else(|e| e.into_inner());
-        if s.stop {
-            return None;
-        }
-        let _ = shared.cvar.wait_timeout(s, wait);
     }
 }
 

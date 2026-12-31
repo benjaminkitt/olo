@@ -18,7 +18,7 @@ asking() { pad; printf "● Bash(touch $1.txt)\n%s\n Bash command\n Tip: auto mo
 idle() { pad; printf '● Done with this part.\n✻ Crunched for 2s\n%s\n❯ \n%s\n  ⏸ manual mode on · ? for shortcuts\n' "$RULE" "$RULE"; }
 full_screen; asks_for_the_mouse
 working; sleep 3
-ask() { question "$1" 4 1 '❯' 2; }
+ask() { question "$1" 4 1 '❯' 2 click-no; }
 ask one
 # (`two`: a second question, of another command, for what is tried at a question beside its answer.)
 if [ "${2:-}" = two ]; then working; sleep 1; ask two; fi

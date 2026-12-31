@@ -276,7 +276,7 @@ impl Output {
     /// same choice and why), unless the person chose otherwise
     /// (`crate::set_display_text_rendering`). `OLO_TEXT_RENDERING`
     /// (`hinted`, `unhinted`, `rgb`, `bgr`) says otherwise, for tests.
-    pub fn text_rendering(&self, lcd_possible: bool) -> crate::TextRendering {
+    pub fn text_rendering(&self, lcd_possible: bool, surface_scale: f32) -> crate::TextRendering {
         use crate::{SubpixelLayout, TextRendering};
         use olo_protocol::panels::{self, Subpixel, TextMode};
         let chosen = std::env::var("OLO_TEXT_RENDERING")
@@ -312,7 +312,9 @@ impl Output {
                 _ => Subpixel::Unknown,
             };
             let ppi = panels::ppi(self.bounds.size.width.0, self.physical_mm.width);
-            match panels::text_mode(ppi, f64::from(self.scale), subpixel, rotation).0 {
+            // Without physical dimensions the policy uses the actual
+            // surface scale. wl_output rounds 1.25, 1.5 and 1.75 up to 2.
+            match panels::text_mode(ppi, f64::from(surface_scale), subpixel, rotation).0 {
                 TextMode::Hinted | TextMode::Auto => TextRendering::Hinted,
                 TextMode::Unhinted => TextRendering::Unhinted,
                 TextMode::Subpixel(Subpixel::Bgr) => TextRendering::Subpixel(SubpixelLayout::Bgr),
@@ -461,6 +463,8 @@ pub(crate) struct WaylandClientState {
     mouse_focused_window: Option<WaylandWindowStatePtr>,
     keyboard_focused_window: Option<WaylandWindowStatePtr>,
     alt_keys: crate::platform::AltKeys,
+    /// Left and right Control. XKB combines them into one modifier.
+    controls: [bool; 2],
     /// Serial, key and the Control and Shift states before translation.
     terminal_command: Option<(u32, u32, bool, bool)>,
     loop_handle: LoopHandle<'static, WaylandClientStatePtr>,
@@ -521,20 +525,12 @@ pub struct DragState {
     data_offer: Option<wl_data_offer::WlDataOffer>,
     window: Option<WaylandWindowStatePtr>,
     position: Point<Pixels>,
-    /// Olo: what's offered (its types and what its source allows), the
-    /// enter's serial, whether it's our own drag out, and where the
-    /// window takes it (None: the platform's own way, files copied;
-    /// Some(None): nowhere).
+    /// The view or file receiver under the pointer has to accept the drag.
     types: Vec<String>,
-    source_actions: DndAction,
     selected_action: Option<crate::DragAction>,
     serial: u32,
     from_us: bool,
-    accept: Option<Option<crate::DropAccept>>,
-    /// Olo: the type of a file by its contents (a picture out of a web
-    /// page) taken the platform's way, read where it is dropped for what
-    /// takes files there (`crate::dropped`).
-    contents: Option<String>,
+    accept: Option<crate::platform::DropTarget>,
 }
 
 /// Olo: a surface showing a drag's picture, from shared memory: the
@@ -952,35 +948,32 @@ impl WaylandClientStatePtr {
 
     /// Olo: where window `surface` takes what's dragged over it (None:
     /// nowhere), told to the compositor (the drop's type and action).
-    pub fn set_drop_accept(&self, surface: &ObjectId, accept: Option<crate::DropAccept>) {
+    pub fn set_drop_accept(&self, surface: &ObjectId, accept: Option<crate::platform::DropTarget>) {
         let client = self.get_client();
         let mut state = client.borrow_mut();
         let ours = state.drag.window.as_ref().is_some_and(|w| w.surface().id() == *surface);
         let Some(offer) = state.drag.data_offer.clone().filter(|_| ours) else {
             return;
         };
-        let serial = state.drag.serial;
-        match &accept {
-            Some(a) => {
-                offer.accept(serial, Some(a.mime.clone()));
-                if offer.version() >= 3 {
-                    let action = match a.action {
-                        crate::DragAction::Copy => DndAction::Copy,
-                        crate::DragAction::Move => DndAction::Move,
-                        crate::DragAction::Ask => DndAction::Ask,
-                    };
-                    let allowed = if a.allow_copy { action | DndAction::Copy } else { action };
-                    offer.set_actions(allowed, action);
-                }
+        use crate::platform::DropTarget;
+        let (mime, action, allow_copy) = match &accept {
+            Some(DropTarget::View(a)) => {
+                let action = match a.action {
+                    crate::DragAction::Copy => DndAction::Copy,
+                    crate::DragAction::Move => DndAction::Move,
+                    crate::DragAction::Ask => DndAction::Ask,
+                };
+                (Some(a.mime.clone()), action, a.allow_copy)
             }
-            None => {
-                offer.accept(serial, None);
-                if offer.version() >= 3 {
-                    offer.set_actions(DndAction::empty(), DndAction::empty());
-                }
-            }
+            Some(DropTarget::Files(mime)) => (Some(mime.clone()), DndAction::Copy, false),
+            None => (None, DndAction::empty(), false),
+        };
+        offer.accept(state.drag.serial, mime);
+        if offer.version() >= 3 {
+            let allowed = if allow_copy { action | DndAction::Copy } else { action };
+            offer.set_actions(allowed, action);
         }
-        state.drag.accept = Some(accept);
+        state.drag.accept = accept;
     }
 
     pub fn get_serial(&self, kind: SerialKind) -> u32 {
@@ -1182,6 +1175,7 @@ impl WaylandClientStatePtr {
             state.repeat.current_id += 1;
             state.repeat.current_keycode = None;
             state.alt_keys = Default::default();
+            state.controls = [false; 2];
         }
         // (Olo: an app with no windows left decides itself whether it
         // ends: olo-kit quits unless it stays resident, as an agent does.)
@@ -1351,7 +1345,11 @@ impl WaylandClient {
             serial_tracker: SerialTracker::new(),
             globals,
             gpu_context: None,
+            #[cfg(not(gles))]
             gpu_context_ahead: Some(BladeContext::ahead()),
+            // Create EGL on this display thread when the first window opens.
+            #[cfg(gles)]
+            gpu_context_ahead: None,
             session_lock: None,
             connection: conn.clone(),
             wl_seat: seat,
@@ -1381,18 +1379,7 @@ impl WaylandClient {
             keyboard_layout: LinuxKeyboardLayout::new(UNKNOWN_KEYBOARD_LAYOUT_NAME),
             keymap_state: None,
             compose_state: None,
-            drag: DragState {
-                data_offer: None,
-                window: None,
-                position: Point::default(),
-                types: Vec::new(),
-                source_actions: DndAction::empty(),
-                selected_action: None,
-                serial: 0,
-                from_us: false,
-                accept: None,
-                contents: None,
-            },
+            drag: DragState { data_offer: None, window: None, position: Point::default(), types: Vec::new(), selected_action: None, serial: 0, from_us: false, accept: None },
             drag_out: None,
             click: ClickState { last_click: Instant::now(), last_mouse_button: None, last_location: Point::default(), current_count: 0 },
             repeat: KeyRepeat { characters_per_second: 16, delay: Duration::from_millis(500), current_id: 0, current_keycode: None, current_keystroke: None },
@@ -1413,6 +1400,7 @@ impl WaylandClient {
             mouse_focused_window: None,
             keyboard_focused_window: None,
             alt_keys: Default::default(),
+            controls: [false; 2],
             terminal_command: None,
             loop_handle: handle.clone(),
             enter_token: None,
@@ -1637,7 +1625,10 @@ impl LinuxClient for WaylandClient {
             let ahead = state.gpu_context_ahead.take().and_then(|t| t.join().ok()).and_then(|made| made.map_err(|e| log::warn!("the GPU context made ahead failed ({e}); again")).ok());
             state.gpu_context = Some(match ahead {
                 Some(context) => context,
+                #[cfg(not(gles))]
                 None => BladeContext::new()?,
+                #[cfg(gles)]
+                None => BladeContext::wayland(&state.connection)?,
             });
         }
         // Olo: a window nothing shows, drawn into a picture (no surface:
@@ -2592,6 +2583,8 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
             wl_keyboard::Event::Enter { surface, keys, .. } => {
                 state.terminal_command = None;
                 state.alt_keys = crate::platform::AltKeys::from_enter(&keys);
+                let held = |code: u32| keys.as_chunks::<4>().0.contains(&code.to_ne_bytes());
+                state.controls = [held(29), held(97)];
                 // (Olo: a key held before this window had the keyboard
                 // doesn't repeat into it.)
                 state.repeat.current_id += 1;
@@ -2610,6 +2603,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 state.keyboard_focused_window = None;
                 state.terminal_command = None;
                 state.alt_keys = Default::default();
+                state.controls = [false; 2];
                 state.enter_token.take();
                 crate::platform::RIGHT_CONTROL.store(false, std::sync::atomic::Ordering::Relaxed);
                 // Prevent keyboard events from repeating after opening e.g. a file chooser and closing it quickly
@@ -2658,7 +2652,13 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                 };
 
                 if key_state != wl_keyboard::KeyState::Repeated {
-                    state.alt_keys.update(key, key_state == wl_keyboard::KeyState::Pressed);
+                    let down = key_state == wl_keyboard::KeyState::Pressed;
+                    state.alt_keys.update(key, down);
+                    match key {
+                        29 => state.controls[0] = down,
+                        97 => state.controls[1] = down,
+                        _ => {}
+                    }
                 }
                 let Some(keymap_state) = state.keymap_state.as_ref() else { return };
                 let keycode = Keycode::from(key + MIN_KEYCODE);
@@ -2679,6 +2679,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                         let mods = keystroke.modifiers;
                         let compose_alt = if mods.alt { focused_window.alt_composition() } else { Default::default() };
                         let mut physical = state.alt_keys.key(key, mods, compose_alt);
+                        physical.both_controls = state.controls == [true; 2] && !focused_window.captures_keyboard();
                         physical.terminal_command = command.map(|(_, _, control, shift)| (control, shift));
                         let chord = mods.control || mods.platform || mods.alt && !physical.alt_as_text;
                         if !chord && let Some(mut compose) = state.compose_state.take() {
@@ -2779,7 +2780,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                             state.repeat.current_keystroke = None;
                             press
                         } else {
-                            crate::platform::PhysicalKey { code: key, alt_as_text: false, terminal_command: None }
+                            crate::platform::PhysicalKey { code: key, alt_as_text: false, both_controls: false, terminal_command: None }
                         };
 
                         drop(state);
@@ -3221,6 +3222,9 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                     Some(out) => out.types.iter().map(|(t, _)| t.clone()).collect(),
                     None => state.data_offers.iter().find(|o| o.inner.id() == data_offer.id()).map(|o| o.mime_types().to_vec()).unwrap_or_default(),
                 };
+                // The drag owns its offer until the last read finishes. A new
+                // selection or drag must not destroy it from the clipboard list.
+                state.data_offers.retain(|o| o.inner.id() != data_offer.id());
                 let source_actions = match &state.drag_out {
                     Some(out) => out.allowed,
                     None => state.offer_actions.get(&data_offer.id()).copied().unwrap_or(DndAction::Copy),
@@ -3229,28 +3233,25 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                 state.drag.window = Some(drag_window.clone());
                 state.drag.position = position;
                 state.drag.types = types.clone();
-                state.drag.source_actions = source_actions;
                 state.drag.selected_action = None;
                 state.drag.serial = serial;
                 state.drag.from_us = from_us;
                 state.drag.accept = None;
-                state.drag.contents = None;
                 let mut offer = crate::DropOffer {
-                    types: types.clone(),
+                    types,
                     copy: source_actions.contains(DndAction::Copy),
                     move_: source_actions.contains(DndAction::Move),
                     ask: source_actions.contains(DndAction::Ask),
                     from_us,
                     paths: Vec::new(),
                 };
-                // Our own drag out isn't taken back the platform's way
-                // (an app dragged out of Deskbar onto its own row); a
-                // window that takes drops itself decides.
-                if from_us {
-                    data_offer.accept(serial, None);
-                    if data_offer.version() >= 3 {
-                        data_offer.set_actions(DndAction::empty(), DndAction::empty());
-                    }
+                // Wait for the window to find a target before advertising
+                // an action. The file list can be read during negotiation.
+                data_offer.accept(serial, None);
+                if data_offer.version() >= 3 {
+                    data_offer.set_actions(DndAction::empty(), DndAction::empty());
+                }
+                if from_us || !offer.has(FILE_LIST_MIME_TYPE) {
                     if let Some(out) = &state.drag_out {
                         offer.paths = out.types.iter().find(|(t, _)| t == FILE_LIST_MIME_TYPE).and_then(|(_, data)| local_uri_paths(data).ok()).map(Iterator::collect).unwrap_or_default();
                     }
@@ -3258,55 +3259,34 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                     drag_window.handle_input(PlatformInput::FileDrop(FileDropEvent::Offered { offer, position }));
                     return;
                 }
-                if !types.iter().any(|t| t == FILE_LIST_MIME_TYPE) {
-                    // A file by its contents (a picture out of a web
-                    // page, from Chrome): taken the platform's way, as
-                    // files are, copied, and read where it's dropped for
-                    // what takes files there (`crate::dropped`); a window
-                    // that decides decides over it.
-                    let contents = crate::dropped::contents_type(&types).filter(|_| offer.copy).cloned();
-                    if let Some(mime) = &contents {
-                        data_offer.accept(serial, Some(mime.clone()));
-                        if data_offer.version() >= 3 {
-                            data_offer.set_actions(DndAction::Copy, DndAction::Copy);
-                        }
-                        state.drag.contents = contents.clone();
-                    } else {
-                        // Not files: refused the platform's way (text
-                        // from other programs), offered to a window that
-                        // decides.
-                        data_offer.accept(serial, None);
-                    }
-                    drop(state);
-                    drag_window.handle_input(PlatformInput::FileDrop(FileDropEvent::Offered { offer, position }));
-                    // (Over the window as files are: what would take it
-                    // is hovered, and can show it.)
-                    if contents.is_some() {
-                        drag_window.handle_input(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths: crate::ExternalPaths::default() }));
-                    }
-                    return;
-                }
 
-                const ACTIONS: DndAction = DndAction::Copy;
-                data_offer.set_actions(ACTIONS, ACTIONS);
-
+                // A browser may include a web address with the picture.
+                // Offer the bytes immediately. A local file list, if one
+                // arrives before release, takes precedence.
+                let picture = offer.copy && crate::dropped::contents_type(&offer.types).is_some();
                 let pipe = Pipe::new().unwrap();
                 data_offer.receive(FILE_LIST_MIME_TYPE.to_string(), unsafe { BorrowedFd::borrow_raw(pipe.write.as_raw_fd()) });
                 let fd = pipe.read;
                 drop(pipe.write);
 
                 let read_task = state.common.background_executor.spawn(async {
-                    let buffer = unsafe { read_fd(fd)? };
+                    let buffer = read_fd(fd)?;
                     let paths: SmallVec<[_; 2]> = local_uri_paths(&buffer)?.collect();
                     anyhow::Ok(paths)
                 });
 
                 let this = this.clone();
+                let immediate = picture.then(|| {
+                    let mut preview = offer.clone();
+                    preview.types.retain(|t| t != FILE_LIST_MIME_TYPE);
+                    (drag_window.clone(), preview)
+                });
                 state
                     .common
                     .foreground_executor
                     .spawn(async move {
                         let paths = match read_task.await {
+                            Ok(paths) if picture && paths.is_empty() => return,
                             Ok(paths) => paths,
                             Err(err) => {
                                 log::error!("error reading drag and drop pipe: {err:?}");
@@ -3331,6 +3311,10 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                         drag_window.handle_input(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths: crate::ExternalPaths(paths) }));
                     })
                     .detach();
+                if let Some((window, offer)) = immediate {
+                    drop(state);
+                    window.handle_input(PlatformInput::FileDrop(FileDropEvent::Offered { offer, position }));
+                }
             }
             wl_data_device::Event::Motion { x, y, .. } => {
                 let Some(drag_window) = state.drag.window.clone() else {
@@ -3353,7 +3337,6 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                 }
                 state.drag.window = None;
                 state.drag.accept = None;
-                state.drag.contents = None;
 
                 let input = PlatformInput::FileDrop(FileDropEvent::Exited {});
                 drop(state);
@@ -3370,8 +3353,9 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                 state.drag.window = None;
                 // Olo: a window that takes drops itself: what it took,
                 // read (our own drag's from what we gave), then handed it.
-                match state.drag.accept.take() {
-                    Some(Some(accept)) => {
+                use crate::platform::DropTarget;
+                let mime = match state.drag.accept.take() {
+                    Some(DropTarget::View(accept)) => {
                         let (types, from_us, position) = (std::mem::take(&mut state.drag.types), state.drag.from_us, state.drag.position);
                         let mime = accept.mime.clone();
                         let chosen = state.drag.selected_action.take();
@@ -3393,7 +3377,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                         data_offer.receive(mime, unsafe { BorrowedFd::borrow_raw(pipe.write.as_raw_fd()) });
                         let fd = pipe.read;
                         drop(pipe.write);
-                        let read = state.common.background_executor.spawn(async move { unsafe { read_fd(fd) } });
+                        let read = state.common.background_executor.spawn(async move { read_fd(fd) });
                         state
                             .common
                             .foreground_executor
@@ -3408,31 +3392,23 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                             .detach();
                         return;
                     }
-                    Some(None) => {
+                    Some(DropTarget::Files(mime)) => mime,
+                    None => {
                         data_offer.destroy();
                         drop(state);
                         drag_window.handle_input(PlatformInput::FileDrop(FileDropEvent::Exited));
                         return;
                     }
-                    None => {}
-                }
-                if state.drag.from_us {
-                    data_offer.destroy();
-                    drop(state);
-                    drag_window.handle_input(PlatformInput::FileDrop(FileDropEvent::Exited));
-                    return;
-                }
-                // A file by its contents, taken the platform's way: read
-                // off the looper, then handed to the window, which saves
-                // it for what takes files there.
-                if let Some(mime) = state.drag.contents.take() {
+                };
+                if mime != FILE_LIST_MIME_TYPE {
                     let position = state.drag.position;
                     let name = crate::dropped::named_file(&mime).unwrap_or_default();
+                    let (released, send) = FileDropEvent::receiving(position, name);
                     let pipe = Pipe::new().unwrap();
                     data_offer.receive(mime, unsafe { BorrowedFd::borrow_raw(pipe.write.as_raw_fd()) });
                     let fd = pipe.read;
                     drop(pipe.write);
-                    let read = state.common.background_executor.spawn(async move { unsafe { read_fd(fd) } });
+                    let read = state.common.background_executor.spawn(async move { read_fd(fd) });
                     state
                         .common
                         .foreground_executor
@@ -3442,20 +3418,22 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                 data_offer.finish();
                             }
                             data_offer.destroy();
-                            let event = match data {
-                                Ok(data) if !data.is_empty() => FileDropEvent::Contents { position, name, data },
-                                Ok(_) => FileDropEvent::Exited,
-                                Err(err) => {
-                                    log::error!("error reading a file dropped by its contents: {err:?}");
-                                    FileDropEvent::Exited
+                            match data {
+                                Ok(data) if !data.is_empty() => {
+                                    let _ = send.send(std::sync::Arc::new(data));
                                 }
-                            };
-                            drag_window.handle_input(PlatformInput::FileDrop(event));
+                                Ok(_) => {}
+                                Err(err) => log::error!("error reading a file dropped by its contents: {err:?}"),
+                            }
                         })
                         .detach();
+                    drop(state);
+                    drag_window.handle_input(PlatformInput::FileDrop(released));
                     return;
                 }
-                data_offer.finish();
+                if data_offer.version() >= 3 {
+                    data_offer.finish();
+                }
                 data_offer.destroy();
 
                 let input = PlatformInput::FileDrop(FileDropEvent::Submit { position: state.drag.position });
@@ -3490,14 +3468,6 @@ impl Dispatch<wl_data_offer::WlDataOffer, ()> for WaylandClientStatePtr {
             return;
         }
         if let wl_data_offer::Event::Offer { mime_type } = event {
-            // Drag and drop
-            if mime_type == FILE_LIST_MIME_TYPE {
-                let serial = state.serial_tracker.get(SerialKind::DataDevice);
-                let mime_type = mime_type.clone();
-                data_offer.accept(serial, Some(mime_type));
-            }
-
-            // Clipboard
             if let Some(offer) = state.data_offers.iter_mut().find(|wrapper| wrapper.inner.id() == data_offer.id()) {
                 offer.add_mime_type(mime_type);
             }

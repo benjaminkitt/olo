@@ -837,6 +837,9 @@ Accept
 Access
 पहुँच
 
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
+Passwords लॉक होने पर या 10 मिनट तक इस्तेमाल न करने पर पहुँच समाप्त हो जाती है। यह अधिकतम 12 घंटे तक रहती है।
+
 Account
 खाता
 
@@ -1199,6 +1202,9 @@ Agent Screens
 Agent Screens Aren’t Set Up on This Computer
 इस कंप्यूटर पर एजेंट स्क्रीन सेट नहीं हैं
 
+This release has no Agent Screens installer for {}.
+इस रिलीज़ में {} के लिए एजेंट स्क्रीन का इंस्टॉलर नहीं है।
+
 Agent Screens Aren’t Set Up on {}
 {} पर एजेंट स्क्रीन सेट अप नहीं हैं
 
@@ -1558,6 +1564,12 @@ Allow {} to sign in to your hosts with your SSH keys?
 
 Allow {}’s programs to keep running
 {} के प्रोग्राम चलते रहने दें
+
+Allow “{}” to sign in with your SSH keys?
+“{}” को आपकी SSH कुंजियों से लॉगिन करने दें?
+
+Allow “{}” to use your passwords?
+“{}” को आपके पासवर्ड इस्तेमाल करने दें?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 “{0}” को {1}{2} का इस्तेमाल करने दें? “हमेशा” चुनने पर उसे हर बार अनुमति मिलेगी। फ़ाइल ▸ अनुमत ऐप… में इसे वापस ले सकते हैं।
@@ -2335,8 +2347,8 @@ Ask about the weather…
 Ask about your calendars
 अपने कैलेंडर के बारे में पूछें
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-यहाँ अपने कैलेंडर के बारे में पूछें। सहायक दिखाए जा रहे कैलेंडर में पिछले एक महीने से अगले चार महीनों तक के कार्यक्रम देख सकता है। वह नया कार्यक्रम तैयार कर सकता है, लेकिन उसे आपके सहेजने पर ही जोड़ा जाएगा।
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+यहाँ अपने कैलेंडर के बारे में पूछें। सहायक को आपके दिखाए गए कैलेंडर के पिछले एक महीने और अगले चार महीनों के इवेंट मिलते हैं। वह नए इवेंट और बदलाव सुझा सकता है। जब तक आप सुझाव के कार्ड पर बटन नहीं दबाते, कुछ भी सहेजा नहीं जाता।
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 किसी एजेंट से स्टैंडअप, बर्न-डाउन या कुछ भी ऐसा माँगें जिसे वह अद्यतन रख सके, और वह उसे यहाँ पिन कर देगा (oa pin set)। पिन पर आप जो दबाते हैं, वह उसे बनाने वाले एजेंट को बताया जाता है।
@@ -3629,6 +3641,21 @@ Changing…
 Charging resumes below {}%.
 {}% से कम होने पर चार्जिंग फिर शुरू होगी।
 
+Loading messages…
+संदेश लोड हो रहे हैं…
+
+No messages here yet.
+यहाँ अभी कोई संदेश नहीं है।
+
+Chat List
+चैट सूची
+
+Scroll to Newest
+सबसे नए संदेश पर जाएँ
+
+Cancel Reply
+जवाब रद्द करें
+
 Chat
 चैट
 
@@ -4196,7 +4223,7 @@ Close All
 सभी बंद करें
 
 Close All from {}
-{} की सभी विंडो बंद करें
+{} की सभी सूचनाएँ बंद करें
 
 Close File Manager
 फ़ाइल मैनेजर बंद करें
@@ -5140,6 +5167,9 @@ Couldn’t read this item’s fields
 Couldn’t read your password store: {}
 आपका पासवर्ड भंडार पढ़ा नहीं जा सका: {}
 
+Couldn’t read {}’s settings
+{} की सेटिंग पढ़ी नहीं जा सकी
+
 Couldn’t read “{}”: {}.
 “{}” पढ़ा नहीं जा सका: {}।
 
@@ -5242,6 +5272,12 @@ Couldn’t write the shared copy: {}
 Couldn’t {}
 {} नहीं हो सका
 
+Couldn’t apply “{}” on {}
+{1} पर “{0}” लागू नहीं हो सका
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+GitHub से Brush डाउनलोड नहीं हो सका। कुछ भी इंस्टॉल नहीं हुआ।
+
 Couldn’t {} on {}
 {1} पर {0} नहीं हो सका
 
@@ -5265,6 +5301,9 @@ Cover
 
 Crate
 Crate
+
+Create
+बनाएँ
 
 Create Link
 लिंक बनाएँ
@@ -6054,6 +6093,12 @@ Disk Usage
 Disk:
 डिस्क:
 
+Backup Key
+कुंजी
+
+DiskBackup needs this key to read the backups.
+बैकअप पढ़ने के लिए DiskBackup को इस कुंजी की ज़रूरत है।
+
 DiskBackup
 DiskBackup
 
@@ -6128,6 +6173,9 @@ Disks
 
 Disks plugged in
 जुड़ी हुई डिस्क
+
+Dismiss Item
+आइटम हटाएँ
 
 Dismiss {n} Items
 one: {n} आइटम हटाएँ
@@ -6368,6 +6416,73 @@ Drive
 Drive Setup
 Drive Setup
 
+{} partitions
+{} पार्टिशन
+
+No partitions
+कोई पार्टिशन नहीं
+
+Free space
+खाली जगह
+
+Encrypted (LUKS)
+एन्क्रिप्टेड (LUKS)
+
+RAID member
+RAID सदस्य
+
+Optical drive
+ऑप्टिकल ड्राइव
+
+SD card
+SD कार्ड
+
+USB drive
+USB ड्राइव
+
+Removable drive
+हटाने योग्य ड्राइव
+
+Hard disk
+हार्ड डिस्क
+
+Solid-state drive
+SSD
+
+Disk image
+डिस्क इमेज
+
+Disk image “{}”
+डिस्क इमेज “{}”
+
+healthy
+ठीक है
+
+Failing. Back up your files now.
+डिस्क खराब हो रही है। अभी अपनी फ़ाइलों का बैकअप लें।
+
+{n} hours of use
+one: {n} घंटे का उपयोग
+other: {n} घंटों का उपयोग
+
+holds the running system
+मौजूदा सिस्टम इस पर चल रहा है
+
+mounted at {}
+{} पर माउंट है
+
+locked
+लॉक है
+
+not mounted
+माउंट नहीं है
+
+nearly full
+लगभग भरा है
+
+{} free. Choose {} to use it.
+{} जगह खाली है। इसका उपयोग करने के लिए “{}” चुनें।
+
 Drive {}:
 ड्राइव {}:
 
@@ -6490,6 +6605,12 @@ Each command acts on every job selected that it can. Choose one alone to see its
 
 Each command acts on every screen selected that it can. Choose one alone to watch it.
 हर कमांड चुनी गई उन सभी स्क्रीन पर काम करता है जिन पर वह लागू होता है। किसी स्क्रीन को देखने के लिए केवल एक चुनें।
+
+Each core
+हर कोर
+
+Each core now
+हर कोर का मौजूदा उपयोग
 
 Each core ({})
 हर कोर ({})
@@ -6923,6 +7044,27 @@ Environment variables to remove · {}
 Erase All Backups…
 सभी बैकअप मिटाएँ…
 
+Validate Fully
+पूरी जाँच करें
+
+Delete Backups
+बैकअप मिटाएँ
+
+Erase All Backups
+सभी बैकअप मिटाएँ
+
+Erase All
+सब मिटाएँ
+
+(up to {})
+({} तक)
+
+A fresh backup starts right after, copying everything again.
+इसके तुरंत बाद नया बैकअप शुरू होगा और सब कुछ दोबारा कॉपी होगा।
+
+The next backup (when you click {}) copies everything again.
+“{}” पर क्लिक करने पर अगले बैकअप में सब कुछ दोबारा कॉपी होगा।
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 {} के सभी बैकअप मिटाएँ? वहाँ रखी हर फ़ाइल का हर संस्करण और दूसरे कंप्यूटरों के बैकअप भी मिट जाएँगे। जगह खाली हो जाएगी। {} इसे पलटा नहीं जा सकता।
 
@@ -7216,6 +7358,18 @@ Export Video
 
 Export Video…
 वीडियो निर्यात करें…
+
+Olo can’t edit this video.\n\n{}
+Olo इस वीडियो को संपादित नहीं कर सकता।\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+वीडियो की काट-छाँट नहीं हो सकी।\n\n{}
+
+Exported “{}”.
+“{}” निर्यात हो गया।
+
+Done Cropping
+क्रॉप लागू करें
 
 Export canceled.
 निर्यात रद्द हुआ।
@@ -7558,6 +7712,18 @@ Find your phone
 
 Find:
 खोजें:
+
+Case-sensitive
+बड़े और छोटे अक्षरों में अंतर करें
+
+Whole words only
+सिर्फ़ पूरे शब्द
+
+Wrap-around search
+दूसरे छोर से खोज जारी रखें
+
+Search backward
+पीछे की ओर खोजें
 
 Finding the server…
 सर्वर खोज रहे हैं…
@@ -8877,6 +9043,15 @@ Ignored ({})
 Image
 छवि
 
+{} image, {} × {}
+{} चित्र, {} × {}
+
+SVG drawing, {} × {}
+SVG आरेख, {} × {}
+
+Edited image, {} × {}
+संपादित चित्र, {} × {}
+
 Immediately
 तुरंत
 
@@ -9418,6 +9593,371 @@ Installed, but its service isn’t running.
 
 Installing
 इंस्टॉल हो रहा है
+
+The host needs newer system libraries ({}). Update its operating system.
+होस्ट को नई सिस्टम लाइब्रेरी चाहिए ({}). उसका ऑपरेटिंग सिस्टम अपडेट करें।
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+होस्ट पर कुछ लाइब्रेरी नहीं हैं ({})। उन्हें root के रूप में इंस्टॉल करें, फिर “{}” पर क्लिक करें।
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+होस्ट पर सॉफ़्टवेयर रेंडरर नहीं है। Mesa की EGL लाइब्रेरी और ड्राइवर root के रूप में इंस्टॉल करें, फिर “{}” पर क्लिक करें।
+
+{n} screens are running ({}).
+one: {n} स्क्रीन चल रही है ({})।
+other: {n} स्क्रीन चल रही हैं ({})।
+
+Preparing Chrome
+Chrome तैयार किया जा रहा है
+
+Downloading an emoji font
+इमोजी फ़ॉन्ट डाउनलोड हो रहा है
+
+Downloading Chrome
+Chrome डाउनलोड हो रहा है
+
+Unpacking Chrome
+Chrome निकाला जा रहा है
+
+A screen is still running. Stop it below, then try again.
+एक स्क्रीन अब भी चल रही है। उसे नीचे रोकें और फिर कोशिश करें।
+
+Screens are still running. Stop them below, then try again.
+कुछ स्क्रीन अब भी चल रही हैं। उन्हें नीचे रोकें और फिर कोशिश करें।
+
+Couldn’t stop {}
+{} को रोका नहीं जा सका
+
+it’s no longer running.
+यह अब नहीं चल रही है।
+
+the host didn’t give a reason.
+होस्ट ने वजह नहीं बताई।
+
+Installing the typing helper
+टाइपिंग सहायक इंस्टॉल हो रहा है
+
+Checking for Olo releases
+Olo के रिलीज़ खोजे जा रहे हैं
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+एजेंट स्क्रीन इंस्टॉल करने से पहले Rex टैब में टाइपिंग सहायक अपडेट करें।
+
+Stop the running screens ({}) before updating.
+अपडेट करने से पहले चल रही स्क्रीन ({}) रोकें।
+
+You set up this forward.
+आपने यह पोर्ट फ़ॉरवर्डिंग सेट की थी।
+
+The olo forward command set this up.
+olo forward कमांड ने यह पोर्ट फ़ॉरवर्डिंग सेट की थी।
+
+Opening a link set up this forward.
+लिंक खोलने पर यह पोर्ट फ़ॉरवर्डिंग सेट हुई थी।
+
+Rex restores it after a restart. Stop removes it.
+Rex दोबारा शुरू होने पर इसे बहाल करता है। “रोकें” इसे हटा देता है।
+
+It ends when its session closes.
+सत्र बंद होने पर यह खत्म हो जाती है।
+
+It ends when you stop it or close Rex.
+इसे रोकने या Rex बंद करने पर यह खत्म हो जाती है।
+
+This port is on this computer. Click Open to view it in your browser.
+यह पोर्ट इसी कंप्यूटर पर है। इसे ब्राउज़र में देखने के लिए “खोलें” पर क्लिक करें।
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+यह पोर्ट {} पर है। इसे यहाँ फ़ॉरवर्ड करने और ब्राउज़र में देखने के लिए “खोलें” पर क्लिक करें।
+
+This forward ends when you stop it or its session closes.
+यह फ़ॉरवर्डिंग आपके रोकने या सत्र बंद होने पर खत्म हो जाती है।
+
+Forward expired
+फ़ॉरवर्डिंग का समय पूरा हुआ
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+स्थानीय ट्रैफ़िक रुक गया है। होस्ट की जाँच करें। Rex पुष्टि नहीं कर सका कि लिसनर बंद हो गया है।
+
+Sync conflict on {}
+{} पर सिंक में टकराव
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex ने टकराव वाली फ़ाइल की एक कॉपी “{}” नाम से सहेजी है।
+
+Rex saved {n} conflict copies in “{}”.
+one: Rex ने “{0}” में टकराव वाली {n} कॉपी सहेजी है।
+other: Rex ने “{0}” में टकराव वाली {n} कॉपियाँ सहेजी हैं।
+
+This forward closes after {n} minutes, even with active connections.
+one: कनेक्शन चालू होने पर भी यह फ़ॉरवर्डिंग {n} मिनट बाद बंद हो जाती है।
+other: कनेक्शन चालू होने पर भी यह फ़ॉरवर्डिंग {n} मिनट बाद बंद हो जाती है।
+
+This forward closes after {n} minutes without connections.
+one: {n} मिनट तक कोई कनेक्शन न होने पर यह फ़ॉरवर्डिंग बंद हो जाती है।
+other: {n} मिनट तक कोई कनेक्शन न होने पर यह फ़ॉरवर्डिंग बंद हो जाती है।
+
+This forward closes after {n} seconds, even with active connections.
+one: कनेक्शन चालू होने पर भी यह फ़ॉरवर्डिंग {n} सेकंड बाद बंद हो जाती है।
+other: कनेक्शन चालू होने पर भी यह फ़ॉरवर्डिंग {n} सेकंड बाद बंद हो जाती है।
+
+This forward closes after {n} seconds without connections.
+one: {n} सेकंड तक कोई कनेक्शन न होने पर यह फ़ॉरवर्डिंग बंद हो जाती है।
+other: {n} सेकंड तक कोई कनेक्शन न होने पर यह फ़ॉरवर्डिंग बंद हो जाती है।
+
+Claim Banked Reset…
+संचित रीसेट इस्तेमाल करें…
+
+Claim Reset
+रीसेट इस्तेमाल करें
+
+Sign In Again with Link…
+लिंक से फिर साइन इन करें…
+
+A .repo file’s address
+.repo फ़ाइल का पता
+
+A Copr project
+Copr प्रोजेक्ट
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+उन कोडेक और ड्राइवर के लिए RPM Fusion जिन्हें Fedora वितरित नहीं कर सकता
+
+Mute notifications
+सूचनाएँ म्यूट करें
+
+Pin in chat list
+चैट सूची में पिन करें
+
+Replace all occurrences
+जहाँ भी मिले वहाँ बदलें
+
+Rule for Control
+कंट्रोल का नियम
+
+Inspect an otalk app or layer without installing it.
+otalk ऐप या लेयर को इंस्टॉल किए बिना जाँचें।
+
+No package
+कोई पैकेज नहीं
+
+Open Package…
+पैकेज खोलें…
+
+Open a package to inspect its source and requested access.
+सोर्स कोड और माँगी गई अनुमतियाँ देखने के लिए पैकेज खोलें।
+
+Save the original package, including its source and assets.
+सोर्स कोड और संसाधनों समेत मूल पैकेज सहेजें।
+
+otalk access
+otalk का ऐक्सेस
+
+Claim one of {}’s banked resets now?
+अभी {} का एक संचित रीसेट इस्तेमाल करें?
+
+Claim one of {}’s banked resets now (expires {})?
+अभी {} का एक संचित रीसेट इस्तेमाल करें (समय सीमा {})?
+
+This refills the quota immediately and uses one banked reset.
+इससे कोटा तुरंत फिर से भर जाता है और एक संचित रीसेट खर्च होता है।
+
+Replace All
+सभी बदलें
+
+Change App
+ऐप बदलें
+
+Change Game
+गेम बदलें
+
+Edit Source…
+सोर्स कोड संपादित करें…
+
+Show Rules…
+नियम दिखाएँ…
+
+Manage Layers…
+लेयर प्रबंधित करें…
+
+Ask for a Change…
+बदलाव का अनुरोध करें…
+
+Review Access…
+ऐक्सेस की समीक्षा करें…
+
+otalk Packages
+otalk पैकेज
+
+Open Package
+पैकेज खोलें
+
+Save Package Copy
+पैकेज की कॉपी सहेजें
+
+Check Feature
+फ़ीचर जाँचें
+
+Try Copy
+कॉपी आज़माएँ
+
+Check the package
+पैकेज जाँचें
+
+Reading package…
+पैकेज पढ़ा जा रहा है…
+
+No changes applied.
+कोई बदलाव लागू नहीं हुआ।
+
+Saving copy…
+कॉपी सहेजी जा रही है…
+
+Copy saved.
+कॉपी सहेज ली गई।
+
+Checking the package…
+पैकेज की जाँच हो रही है…
+
+Stopped waiting.
+इंतज़ार बंद किया गया।
+
+Allow for 15 Minutes
+15 मिनट के लिए अनुमति दें
+
+Allow for an Hour
+एक घंटे के लिए अनुमति दें
+
+Allow for 24 Hours
+24 घंटे के लिए अनुमति दें
+
+Deny Access
+ऐक्सेस न दें
+
+Revoke Access
+ऐक्सेस वापस लें
+
+Apply Mapping
+मैपिंग लागू करें
+
+Couldn’t open the agent picker
+एजेंट चुनने की विंडो नहीं खुल सकी
+
+Open Private Preview
+निजी प्रीव्यू खोलें
+
+Remove Backup Service
+बैकअप सेवा हटाएँ
+
+Run Command on This Computer
+इस कंप्यूटर पर कमांड चलाएँ
+
+A session on {} wants to run this command.
+होस्ट {} के एक सत्र ने यह कमांड चलाने की अनुमति माँगी है।
+
+Run Command
+कमांड चलाएँ
+
+Or look at the camera.
+या कैमरे की ओर देखें।
+
+You can also use Touch ID or look at the camera.
+आप Touch ID का इस्तेमाल भी कर सकते हैं या कैमरे की ओर देख सकते हैं।
+
+You can also use Touch ID to approve the command.
+कमांड की अनुमति देने के लिए आप Touch ID का इस्तेमाल भी कर सकते हैं।
+
+Enter
+प्रवेश करें
+
+A text value is required.
+टेक्स्ट मान दर्ज करें।
+
+Enter Key Mode
+कुंजी मोड में जाएँ
+
+Check the list to see which changes took effect.
+सूची में देखें कि कौन से बदलाव लागू हुए।
+
+“{}” has an older typing helper. Click to open “{}”.
+“{}” पर पुराना टाइपिंग सहायक है। “{}” खोलने के लिए क्लिक करें।
+
+Olo’s skill for agents is up to date on “{}”.
+“{}” पर एजेंटों के लिए Olo की स्किल अप-टू-डेट है।
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+“{}” पर एजेंटों के लिए Olo की स्किल का अपडेट है। खाता सेटिंग खोलने के लिए क्लिक करें।
+
+Olo’s typing helper is up to date on “{}”.
+“{}” पर Olo का टाइपिंग सहायक अप-टू-डेट है।
+
+The typing helper on “{}” has an update. Click to open “{}”.
+“{}” पर टाइपिंग सहायक का अपडेट है। “{}” खोलने के लिए क्लिक करें।
+
+{n} members
+one: {n} सदस्य
+other: {n} सदस्य
+
+{n} subscribers
+one: {n} सब्सक्राइबर
+other: {n} सब्सक्राइबर
+
+Add This Computer’s {} Sign-In
+इस कंप्यूटर का {} साइन-इन जोड़ें
+
+Use This Computer’s {} Sign-In
+इस कंप्यूटर का {} साइन-इन इस्तेमाल करें
+
+Add {} Sign-In from {}
+{1} से {0} का साइन-इन जोड़ें
+
+Use {} Sign-In from {}
+{1} से {0} का साइन-इन इस्तेमाल करें
+
+channel
+चैनल
+
+group
+ग्रुप
+
+bot
+बॉट
+
+Listed publisher
+सूची में दिया गया प्रकाशक
+
+Host versions
+होस्ट के संस्करण
+
+App versions
+ऐप के संस्करण
+
+{} through {}
+{} से {} तक
+
+Requires {} version {} or later
+{} का संस्करण {} या इसके बाद का संस्करण चाहिए
+
+Requires layer {}
+लेयर {} चाहिए
+
+Access declared in source
+सोर्स कोड में घोषित अनुमतियाँ
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo घोषित अनुमतियाँ नहीं पढ़ सका। ऐप आज़माने से पहले सोर्स कोड की समीक्षा करें।
+
+Access listed by the publisher
+प्रकाशक की बताई अनुमतियाँ
+
+Review {} at line {}
+पंक्ति {1} में {0} की समीक्षा करें
+
+Results
+नतीजे
+
+Package contents
+पैकेज की सामग्री
 
 Installing Olo
 Olo इंस्टॉल हो रहा है
@@ -10120,6 +10660,33 @@ Show Pins
 Show in Activity
 गतिविधि में दिखाएँ
 
+{} · transcript
+{} · बातचीत का रिकॉर्ड
+
+Filter Activity
+गतिविधि फ़िल्टर करें
+
+Group Activity
+गतिविधि का समूह बनाएँ
+
+Dismiss Error
+त्रुटि हटाएँ
+
+Minimize Floating Terminal
+फ़्लोटिंग टर्मिनल छोटा करें
+
+Close Floating Terminal
+फ़्लोटिंग टर्मिनल बंद करें
+
+No command waiting for approval.
+कोई कमांड मंज़ूरी के इंतज़ार में नहीं है।
+
+Couldn’t open {}
+{} नहीं खोला जा सका
+
+Close:
+बंद करें:
+
 Show in {}
 {} में दिखाएँ
 
@@ -10806,6 +11373,15 @@ Keep It Going enabled.
 
 Keep It Going in “{}”
 “{}” में काम जारी रखें
+
+the coding agent
+कोडिंग एजेंट
+
+Terminal sends this message to {} in “{}” after a pause.
+कुछ समय तक कोई गतिविधि न होने पर Terminal “{1}” में {0} को यह संदेश भेजता है।
+
+Leave this blank to use “{}” from {}.
+{1} में तय किए गए “{0}” का इस्तेमाल करने के लिए यह फ़ील्ड खाली छोड़ें।
 
 Keep It Going says
 काम जारी रखने का संदेश
@@ -11934,6 +12510,9 @@ Looking at both hosts
 Looking at its disk…
 डिस्क देख रहे हैं…
 
+This host uses the Agent Screens tools from Olo Desktop.
+यह होस्ट Olo Desktop के एजेंट स्क्रीन टूल का इस्तेमाल करता है।
+
 Looking at the Host’s Screens
 होस्ट की स्क्रीन देखी जा रही हैं
 
@@ -12095,6 +12674,9 @@ Magic Keyboard with Touch ID and Numeric Keypad
 
 Magic Trackpad
 Magic Trackpad
+
+The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}
+संदेश ले जाए गए, लेकिन Mail सभी Gmail लेबल बहाल नहीं कर सका।\n\n{}
 
 Mail
 Mail
@@ -12987,6 +13569,498 @@ Neither kind of Rex server is in use on {}. Start one of them:
 Network
 नेटवर्क
 
+{} answered the address check
+{} ने पते की जाँच का जवाब दिया
+
+Address conflict
+पते का टकराव
+
+Affected address: {}
+प्रभावित पता: {}
+
+Another device is using the address assigned to {}. Reconnecting may get a different address.
+कोई दूसरा डिवाइस {} को मिले पते का इस्तेमाल कर रहा है। फिर से जुड़ने पर कोई दूसरा पता मिल सकता है।
+
+Another device is using the address configured for {}. Check the static address with your network administrator.
+कोई दूसरा डिवाइस {} के लिए तय पते का इस्तेमाल कर रहा है। अपने नेटवर्क व्यवस्थापक से स्थिर पते की पुष्टि करें।
+
+Apply each network change separately.
+नेटवर्क में एक बार में एक ही बदलाव लागू करें।
+
+Change the ARP settings only for {} and {}? Doctor leaves both adapters enabled and saves these settings for future connections.
+सिर्फ़ {} और {} की ARP सेटिंग बदलें? Doctor दोनों अडैप्टर चालू रखेगा और अगली बार जुड़ने के लिए ये सेटिंग सहेज लेगा।
+
+Confirmed
+पुष्टि हुई
+
+Current MAC address: {}
+मौजूदा MAC पता: {}
+
+DNS problem
+DNS की समस्या
+
+Diagnosis: {}
+निदान: {}
+
+Doctor can reconnect this adapter to request a DHCP lease. This can interrupt transfers and remote sessions.
+Doctor इस अडैप्टर को फिर से जोड़कर DHCP लीज़ माँग सकता है। इससे डेटा ट्रांसफ़र और रिमोट सत्र बीच में रुक सकते हैं।
+
+Doctor can start NetworkManager for this session.
+Doctor इस सत्र के लिए NetworkManager शुरू कर सकता है।
+
+Doctor couldn’t check this network problem. Click Check Again to retry.
+Doctor नेटवर्क की इस समस्या की जाँच नहीं कर सका। दोबारा कोशिश करने के लिए “फिर जाँचें” पर क्लिक करें।
+
+Doctor couldn’t contact NetworkManager. Check which service manages this computer’s connections.
+Doctor का NetworkManager से संपर्क नहीं हुआ। जाँचें कि कौन सी सेवा इस कंप्यूटर के कनेक्शन सँभालती है।
+
+Doctor couldn’t verify the connection after requesting a new lease.
+नई लीज़ माँगने के बाद Doctor कनेक्शन की पुष्टि नहीं कर सका।
+
+Doctor made the change but couldn’t update the Undo history.
+Doctor ने बदलाव लागू कर दिया, लेकिन उसे पूर्ववत करने का रिकॉर्ड अपडेट नहीं कर सका।
+
+Doctor removed its ARP rule and kept later changes.
+Doctor ने अपना ARP नियम हटा दिया और बाद में किए गए बदलाव बरकरार रखे।
+
+Doctor started NetworkManager but couldn’t verify its status.
+Doctor ने NetworkManager शुरू किया, लेकिन उसकी स्थिति की पुष्टि नहीं कर सका।
+
+Doctor stopped NetworkManager.
+Doctor ने NetworkManager रोक दिया।
+
+Doctor will set arp_ignore to 1 and arp_announce to 2 on these two adapters. It keeps stricter settings and leaves address conflict detection on.
+Doctor इन दोनों अडैप्टर पर arp_ignore का मान 1 और arp_announce का मान 2 करेगा। ज़्यादा सख़्त सेटिंग बनी रहेंगी और पते के टकराव की जाँच चालू रहेगी।
+
+Ethernet is interfering with Wi-Fi
+Ethernet से Wi-Fi में बाधा आ रही है
+
+Fix…
+ठीक करें…
+
+IP addresses: {}
+IP पते: {}
+
+Likely
+संभावित
+
+Limited connectivity
+सीमित कनेक्टिविटी
+
+Name lookups failed on {}. Check the DNS settings for this connection.
+{} पर नामों से पते नहीं मिल सके। इस कनेक्शन की DNS सेटिंग जाँचें।
+
+NetworkManager event: {}
+NetworkManager की घटना: {}
+
+NetworkManager is running.
+NetworkManager चल रहा है।
+
+NetworkManager is unavailable
+NetworkManager उपलब्ध नहीं है
+
+NetworkManager reported an address conflict on {}. Doctor couldn’t identify the other device.
+NetworkManager ने {} पर पते के टकराव की सूचना दी। Doctor दूसरे डिवाइस की पहचान नहीं कर सका।
+
+NetworkManager reports limited internet access on {}.
+NetworkManager के अनुसार {} पर इंटरनेट की सुविधा सीमित है।
+
+No IP address
+IP पता नहीं है
+
+No default route
+डिफ़ॉल्ट रूट नहीं है
+
+Olo couldn’t restore every network setting. Check the adapters before trying again.
+Olo नेटवर्क की सभी सेटिंग बहाल नहीं कर सका। फिर कोशिश करने से पहले अडैप्टर जाँचें।
+
+Olo couldn’t verify the network repair files. Check them before trying again.
+Olo नेटवर्क की मरम्मत वाली फ़ाइलों की पुष्टि नहीं कर सका। फिर कोशिश करने से पहले इन फ़ाइलों को जाँचें।
+
+Permanent MAC address: {}
+स्थायी MAC पता: {}
+
+Reconnect {} to request a new DHCP lease? This can interrupt transfers and disconnect remote sessions.
+नई DHCP लीज़ माँगने के लिए {} को फिर से जोड़ें? इससे डेटा ट्रांसफ़र रुक सकता है और रिमोट सत्रों का कनेक्शन टूट सकता है।
+
+Reconnect…
+फिर जुड़ें…
+
+Renewing the connection
+कनेक्शन का नवीनीकरण हो रहा है
+
+Repeated connection loss
+बार-बार कनेक्शन टूटना
+
+Restore the previous ARP settings? Doctor will leave later changes alone.
+पिछली ARP सेटिंग बहाल करें? Doctor बाद में किए गए बदलावों को वैसा ही रहने देगा।
+
+Restoring the adapters’ previous ARP settings
+अडैप्टर की पिछली ARP सेटिंग बहाल हो रही हैं
+
+Route priority: {}
+रूट की प्राथमिकता: {}
+
+Router: {}
+राउटर: {}
+
+Start NetworkManager? It may activate network connections automatically.
+NetworkManager शुरू करें? यह नेटवर्क कनेक्शन अपने आप चालू कर सकता है।
+
+Start NetworkManager…
+NetworkManager शुरू करें…
+
+Starting NetworkManager
+NetworkManager शुरू हो रहा है
+
+Stop NetworkManager? This can interrupt transfers and disconnect remote sessions.
+NetworkManager रोकें? इससे डेटा ट्रांसफ़र रुक सकता है और रिमोट सत्रों का कनेक्शन टूट सकता है।
+
+Stopping NetworkManager
+NetworkManager रुक रहा है
+
+The ARP settings are in effect. Doctor couldn’t verify the connection.
+ARP सेटिंग लागू हो गई हैं। Doctor कनेक्शन की पुष्टि नहीं कर सका।
+
+The ARP settings are in effect. The connection has recovered.
+ARP सेटिंग लागू हो गई हैं। कनेक्शन बहाल हो गया है।
+
+The ARP settings are in effect. The connection hasn’t recovered yet.
+ARP सेटिंग लागू हो गई हैं। कनेक्शन अभी बहाल नहीं हुआ है।
+
+The adapters or their settings changed. Check the network again.
+अडैप्टर या उनकी सेटिंग बदल गई हैं। नेटवर्क फिर से जाँचें।
+
+The connection has recovered.
+कनेक्शन बहाल हो गया है।
+
+The connection isn’t ready yet. Click Check Again to see if it has recovered.
+कनेक्शन अभी तैयार नहीं है। कनेक्शन बहाल हुआ या नहीं, यह जानने के लिए “फिर जाँचें” पर क्लिक करें।
+
+The network administrator has already set these options. Review them before making changes.
+नेटवर्क व्यवस्थापक ने ये विकल्प पहले ही तय कर दिए हैं। बदलाव करने से पहले इन्हें देख लें।
+
+The network changed. Click Check Again before trying this repair.
+नेटवर्क बदल गया है। मरम्मत की कोशिश करने से पहले “फिर जाँचें” पर क्लिक करें।
+
+The network repair was canceled.
+नेटवर्क की मरम्मत रद्द कर दी गई।
+
+This computer uses NetworkManager, but the service isn’t running.
+इस कंप्यूटर पर NetworkManager का इस्तेमाल होता है, लेकिन यह सेवा अभी नहीं चल रही है।
+
+This network problem is no longer listed.
+नेटवर्क की यह समस्या अब सूची में नहीं है।
+
+Two adapters are answering for one address
+दो अडैप्टर एक ही पते के लिए जवाब दे रहे हैं
+
+Uncertain
+अनिश्चित
+
+Undo restores only ARP settings that still match Doctor’s changes.
+“पूर्ववत करें” सिर्फ़ वही ARP सेटिंग बहाल करता है जो Doctor के बदलाव के बाद नहीं बदली हैं।
+
+Undo restores {}.
+“पूर्ववत करें” चुनने पर {} बहाल हो जाएगा।
+
+Undo removes {}.
+“पूर्ववत करें” चुनने पर {} हट जाएगा।
+
+Undo installs {}.
+“पूर्ववत करें” चुनने पर {} इंस्टॉल हो जाएगा।
+
+Undo creates the folder {}.
+“पूर्ववत करें” चुनने पर {} फ़ोल्डर बन जाएगा।
+
+Undo removes {} if the folder is empty.
+“पूर्ववत करें” से {} फ़ोल्डर तभी हटेगा जब वह खाली हो।
+
+Undo sets {} to {}.
+“पूर्ववत करें” चुनने पर {} का मान {} हो जाएगा।
+
+Undo starts {}.
+“पूर्ववत करें” चुनने पर {} शुरू हो जाएगा।
+
+Undo stops {}.
+“पूर्ववत करें” चुनने पर {} रुक जाएगा।
+
+Undo enables {}.
+“पूर्ववत करें” चुनने पर {} चालू हो जाएगा।
+
+Undo disables {}.
+“पूर्ववत करें” चुनने पर {} बंद हो जाएगा।
+
+Undo restarts {}.
+“पूर्ववत करें” चुनने पर {} रीस्टार्ट हो जाएगा।
+
+Undo reloads the systemd settings for {}.
+“पूर्ववत करें” चुनने पर {} की systemd सेटिंग फिर से लोड होंगी।
+
+Undo makes {} the default boot target.
+“पूर्ववत करें” चुनने पर {} डिफ़ॉल्ट बूट लक्ष्य बन जाएगा।
+
+Undo reloads the NetworkManager settings.
+“पूर्ववत करें” चुनने पर NetworkManager की सेटिंग फिर से लोड होंगी।
+
+Undo reloads the session bus settings.
+“पूर्ववत करें” चुनने पर सत्र बस की सेटिंग फिर से लोड होंगी।
+
+Undo restores {} for this session.
+“पूर्ववत करें” चुनने पर इस सत्र के लिए {} बहाल हो जाएगा।
+
+Undo disables copy-on-write for {}.
+“पूर्ववत करें” चुनने पर {} के लिए कॉपी-ऑन-राइट बंद हो जाएगा।
+
+Undo restores copy-on-write for {}.
+“पूर्ववत करें” चुनने पर {} के लिए कॉपी-ऑन-राइट फिर से चालू हो जाएगा।
+
+Undo adds {} to the kernel command line.
+“पूर्ववत करें” चुनने पर कर्नेल की कमांड लाइन में {} जुड़ जाएगा।
+
+Undo removes {} from the kernel command line.
+“पूर्ववत करें” चुनने पर कर्नेल की कमांड लाइन से {} हट जाएगा।
+
+Undo sets the login shell for {} to {}.
+“पूर्ववत करें” चुनने पर {} का लॉगिन शेल {} हो जाएगा।
+
+Undo rebuilds the startup images.
+“पूर्ववत करें” चुनने पर बूट इमेज फिर से बनेंगी।
+
+Undo moves running programs off CPUs {}.
+“पूर्ववत करें” चुनने पर CPU {} पर चल रहे प्रोग्राम दूसरे CPU पर चले जाएँगे।
+
+Undo lets programs use CPUs {} again.
+“पूर्ववत करें” चुनने पर प्रोग्राम फिर से CPU {} का इस्तेमाल कर सकेंगे।
+
+Undo sets the system crypto policy to {}.
+“पूर्ववत करें” चुनने पर सिस्टम की क्रिप्टो नीति {} हो जाएगी।
+
+Undo restores the OpenSSH server settings.
+“पूर्ववत करें” चुनने पर OpenSSH सर्वर की सेटिंग बहाल हो जाएँगी।
+
+Undo restores the OpenSSH client settings.
+“पूर्ववत करें” चुनने पर OpenSSH क्लाइंट की सेटिंग बहाल हो जाएँगी।
+
+Undo lets the window server for account {} set priorities at the next sign-in.
+“पूर्ववत करें” चुनने पर अगले लॉगिन से खाता {} का विंडो सर्वर प्राथमिकता तय कर सकेगा।
+
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+“पूर्ववत करें” चुनने पर अगले लॉगिन से खाता {} के विंडो सर्वर को प्राथमिकता तय करने की अनुमति नहीं रहेगी।
+
+Doctor couldn’t save the previous contents of {}.
+Doctor {} की पिछली सामग्री सहेज नहीं सका।
+
+Doctor couldn’t save all the previous contents of {}.
+Doctor {} की पूरी पिछली सामग्री सहेज नहीं सका।
+
+Doctor couldn’t read the previous value of {}.
+Doctor {} का पिछला मान पढ़ नहीं सका।
+
+Doctor couldn’t tell whether {} used copy-on-write.
+Doctor पता नहीं लगा सका कि {} के लिए कॉपी-ऑन-राइट चालू था या नहीं।
+
+The previous boot target is unknown.
+पिछला बूट लक्ष्य पता नहीं है।
+
+A session variable stays set until you sign out.
+लॉगआउट करने तक एक सत्र चर का मान सेट रहेगा।
+
+The previous login shell for {} is unknown.
+{} का पिछला लॉगिन शेल पता नहीं है।
+
+Undo can’t roll back package updates.
+“पूर्ववत करें” से पैकेज अपडेट वापस नहीं लिए जा सकते।
+
+PackageKit and the dnf service stay installed.
+PackageKit और dnf सेवा इंस्टॉल रहेंगे।
+
+PackageKit stays installed.
+PackageKit इंस्टॉल रहेगा।
+
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+“पूर्ववत करें” चुनने के बाद भी {} सॉफ़्टवेयर स्रोत बना रहेगा। इसका रिलीज़ पैकेज आप “सिस्टम अपडेट” में हटा सकते हैं।
+
+The Thunderbolt device stays authorized. Use {} to revoke access.
+Thunderbolt डिवाइस को मिली अनुमति बनी रहेगी। अनुमति वापस लेने के लिए {} का इस्तेमाल करें।
+
+The SELinux labels stay in place.
+SELinux लेबल बने रहेंगे।
+
+The new system accounts remain on the computer.
+नए सिस्टम खाते इस कंप्यूटर पर बने रहेंगे।
+
+Undo can’t restore the saved build {}.
+“पूर्ववत करें” से सहेजा गया बिल्ड {} बहाल नहीं किया जा सकता।
+
+Swap returns at startup if it’s listed in {}.
+अगर {} में स्वैप दर्ज है, तो अगली बार कंप्यूटर शुरू होने पर यह फिर से चालू हो जाएगा।
+
+Doctor couldn’t read the previous system crypto policy.
+Doctor सिस्टम की पिछली क्रिप्टो नीति पढ़ नहीं सका।
+
+Undo stops NetworkManager only if this is still the service Doctor started.
+“पूर्ववत करें” NetworkManager को तभी रोकता है जब Doctor का शुरू किया हुआ प्रोग्राम अब भी चल रहा हो।
+
+Updating the two adapters’ ARP settings
+दोनों अडैप्टर की ARP सेटिंग अपडेट हो रही हैं
+
+Wi-Fi is interfering with Ethernet
+Wi-Fi से Ethernet में बाधा आ रही है
+
+{} answered an address check for {}. This can prevent {} from reaching its router.
+{} ने {} के पते की जाँच का जवाब दिया। इससे {} को अपने राउटर से जुड़ने में दिक्कत हो सकती है।
+
+{} didn’t receive an address from the DHCP server.
+{} को DHCP सर्वर से पता नहीं मिला।
+
+{} has lost its default route several times.
+{} का डिफ़ॉल्ट रूट कई बार हट गया।
+
+{} has no default route. Check the router address and routes for this connection.
+{} का कोई डिफ़ॉल्ट रूट नहीं है। इस कनेक्शन के राउटर का पता और रूट जाँचें।
+
+{} has no usable IP address. Check its connection settings.
+{} के पास इस्तेमाल करने लायक कोई IP पता नहीं है। इसकी कनेक्शन सेटिंग जाँचें।
+
+{} interface: {}
+{} इंटरफ़ेस: {}
+
+{} lost its default route several times. The route is back now.
+{} का डिफ़ॉल्ट रूट कई बार हट गया। अब वह बहाल हो गया है।
+
+{} received a DHCP lease but has no default route to the router.
+{} को DHCP लीज़ मिली, लेकिन राउटर तक पहुँचने का कोई डिफ़ॉल्ट रूट नहीं है।
+
+Olo prefers services in the order shown. The checkmark shows which service is in use.
+Olo सेवाओं को दिखाए गए क्रम में प्राथमिकता देता है। सही का निशान बताता है कि कौन सी सेवा इस्तेमाल हो रही है।
+
+Open Doctor…
+Doctor खोलें…
+
+Olo Doctor couldn’t open.
+Olo Doctor नहीं खुल सका।
+
+Available as a fallback
+वैकल्पिक कनेक्शन के तौर पर उपलब्ध
+
+{} answered requests for the IP address of {}.
+{} ने {} के IP पते के लिए आए अनुरोधों का जवाब दिया।
+
+Another device is using the IP address of {}.
+कोई दूसरा डिवाइस {} का IP पता इस्तेमाल कर रहा है।
+
+NetworkManager reported an address conflict on {}.
+NetworkManager ने {} पर पते के टकराव की सूचना दी।
+
+{} didn’t get an IP address.
+{} को IP पता नहीं मिला।
+
+{} got an address from DHCP but has no default route.
+{} को DHCP से पता मिला, लेकिन कोई डिफ़ॉल्ट रूट नहीं है।
+
+{} has no default route.
+{} का कोई डिफ़ॉल्ट रूट नहीं है।
+
+Check the DNS settings for {}.
+{} की DNS सेटिंग जाँचें।
+
+{} has repeatedly lost its default route.
+{} का डिफ़ॉल्ट रूट बार-बार हट गया।
+
+{} has limited internet access.
+{} पर इंटरनेट की सुविधा सीमित है।
+
+Current MAC address:
+मौजूदा MAC पता:
+
+Permanent MAC address:
+स्थायी MAC पता:
+
+Address assignment:
+पते का आवंटन:
+
+Lease expires:
+लीज़ की समाप्ति:
+
+Internet access:
+इंटरनेट की सुविधा:
+
+Default route:
+डिफ़ॉल्ट रूट:
+
+Route priority:
+रूट की प्राथमिकता:
+
+IPv4
+IPv4
+
+IPv6
+IPv6
+
+Another adapter on this computer answered for this IP address.
+इस कंप्यूटर के दूसरे अडैप्टर ने इस IP पते के लिए जवाब दिया।
+
+Another device is using this IP address.
+कोई दूसरा डिवाइस इस IP पते का इस्तेमाल कर रहा है।
+
+The adapter received an IP address but no default route.
+अडैप्टर को IP पता मिला लेकिन डिफ़ॉल्ट रूट नहीं मिला।
+
+Doctor can reconnect this adapter to request a new address.
+Doctor इस अडैप्टर को फिर से जोड़कर नया पता माँग सकता है।
+
+Doctor can help you start NetworkManager.
+Doctor आपको NetworkManager शुरू करने में मदद कर सकता है।
+
+Invalid network finding.
+नेटवर्क की जाँच का नतीजा मान्य नहीं है।
+
+The connection or its diagnosis changed. Check Network again.
+कनेक्शन या उसका निदान बदल गया है। “नेटवर्क” फिर से जाँचें।
+
+The network changed. Check it again before continuing.
+नेटवर्क बदल गया है। आगे बढ़ने से पहले इसे फिर से जाँचें।
+
+NetworkManager did not confirm the change.
+NetworkManager ने बदलाव की पुष्टि नहीं की।
+
+NetworkManager did not renew this connection.
+NetworkManager ने इस कनेक्शन का नवीनीकरण नहीं किया।
+
+NetworkManager did not confirm the connection in time. Check Network again.
+NetworkManager ने समय पर कनेक्शन की पुष्टि नहीं की। “नेटवर्क” फिर से जाँचें।
+
+Doctor stopped waiting. NetworkManager may still finish connecting.
+Doctor ने इंतज़ार करना बंद कर दिया है। NetworkManager अब भी कनेक्शन स्थापित कर सकता है।
+
+NetworkManager started but did not respond. Doctor stopped it again.
+NetworkManager शुरू हुआ लेकिन उसने जवाब नहीं दिया। Doctor ने उसे फिर से रोक दिया।
+
+NetworkManager did not respond. Check the service before continuing.
+NetworkManager ने जवाब नहीं दिया। आगे बढ़ने से पहले सेवा जाँचें।
+
+Started NetworkManager
+NetworkManager शुरू किया गया
+
+Updated the adapters’ ARP settings
+अडैप्टर की ARP सेटिंग अपडेट की गईं
+
+The Ethernet adapter or its connection changed.
+Ethernet अडैप्टर या उसका कनेक्शन बदल गया है।
+
+Adapters at the time of repair: {} and {}
+मरम्मत के समय के अडैप्टर: {} और {}
+
+Updated ARP settings for {} and {}
+{} और {} की ARP सेटिंग अपडेट की गईं
+
+The DHCP lease lists a router. The route may be disappearing while the connection stays active.
+DHCP लीज़ में एक राउटर दिया गया है। हो सकता है कि कनेक्शन चालू रहते हुए भी रूट हट रहा हो।
+
+Olo is using {}. {} has no default route.
+Olo {} का इस्तेमाल कर रहा है। {} का कोई डिफ़ॉल्ट रूट नहीं है।
+
 Network name
 नेटवर्क नाम
 
@@ -13224,6 +14298,9 @@ Olo, Worktrunk को {} का फ़ोल्डर इस्तेमाल �
 
 Use Terminal's Place
 Terminal का फ़ोल्डर इस्तेमाल करें
+
+New Worktree
+नई वर्कट्री
 
 New Worktree…
 नई वर्कट्री…
@@ -15567,6 +16644,12 @@ Other Programs
 Other Updates
 अन्य अपडेट
 
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+इसी सत्र के अन्य कमांड आपके पासवर्ड पढ़ सकते हैं और आपकी SSH कुंजियों से लॉगिन कर सकते हैं।
+
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
+इस टर्मिनल के अन्य कमांड आपके पासवर्ड पढ़ सकते हैं और आपकी SSH कुंजियों से लॉगिन कर सकते हैं।
+
 Other releases:
 अन्य संस्करण:
 
@@ -16169,6 +17252,18 @@ Phone Settings…
 Phone number:
 फ़ोन नंबर:
 
+Reply to this group on your phone.
+इस समूह को अपने फ़ोन से जवाब दें।
+
+Unknown sender
+अनजान प्रेषक
+
+Group: {}
+समूह: {}
+
+Group conversation
+समूह में बातचीत
+
 Pi
 Pi
 
@@ -16216,6 +17311,9 @@ Pinch to zoom
 
 Pink
 गुलाबी
+
+Pinned
+पिन की गई
 
 Pins
 पिन
@@ -16757,6 +17855,9 @@ Quota Left
 Quota unavailable
 कोटा उपलब्ध नहीं है
 
+Quotas
+कोटा
+
 Quotas:
 कोटा:
 
@@ -16826,6 +17927,24 @@ Reaches:
 
 React
 प्रतिक्रिया दें
+
+Love reaction
+बहुत पसंद है
+
+Like reaction
+पसंद है
+
+Dislike reaction
+पसंद नहीं है
+
+Laugh reaction
+हँसी
+
+Emphasize reaction
+ज़ोर दें
+
+Question reaction
+सवाल पूछें
 
 Read
 पढ़ें
@@ -17456,6 +18575,9 @@ Rename Tab
 Rename Tab…
 टैब का नाम बदलें…
 
+Rename Worktree
+वर्कट्री का नाम बदलें
+
 Rename Worktree…
 वर्कट्री का नाम बदलें…
 
@@ -17507,6 +18629,12 @@ Replaced by a newer one
 Replace…
 बदलें…
 
+{} wrote:
+{} ने लिखा:
+
+On {}, {} wrote:
+{0} पर {1} ने लिखा:
+
 Reply
 जवाब दें
 
@@ -17542,6 +18670,12 @@ Requests per Minute
 
 Rescan
 फिर स्कैन करें
+
+Rescan Wi-Fi networks
+फिर खोजें
+
+Scanning for Wi-Fi networks…
+खोजा जा रहा है…
 
 Reset
 रीसेट करें
@@ -18011,6 +19145,9 @@ Rotate Left
 Rotate Right
 दाएँ घुमाएँ
 
+Rotating…
+घुमाया जा रहा है…
+
 Rotate the tiles
 टाइलें घुमाएँ
 
@@ -18444,6 +19581,9 @@ Screen is blank.
 Screen name is too long (at most {} bytes).
 स्क्रीन का नाम बहुत लंबा है (अधिकतम {} बाइट)।
 
+Screen status is unavailable. Select the screen again to retry.
+स्क्रीन की स्थिति उपलब्ध नहीं है। फिर कोशिश करने के लिए स्क्रीन दोबारा चुनें।
+
 Screens
 स्क्रीन
 
@@ -18539,6 +19679,9 @@ No rows match.
 
 Only the first {} of {} are shown and searched.
 {1} में से सिर्फ़ पहली {0} पंक्तियाँ दिखाई जाती हैं और खोजी जाती हैं।
+
+Global search
+वैश्विक खोज
 
 Searching…
 खोजा जा रहा है…
@@ -18644,6 +19787,9 @@ Select an item above to preview its file, pin, question, job or words here.
 
 Select an item to read it whole.
 पूरा पढ़ने के लिए कोई आइटम चुनें।
+
+Select an update to read about it: its versions, what changed, what it needs.
+संस्करण, बदलाव और ज़रूरी पैकेज देखने के लिए कोई अपडेट चुनें।
 
 Select an update to read about it: its versions, why it came out, what changed.
 संस्करण, जारी होने का कारण और बदलाव देखने के लिए अपडेट चुनें।
@@ -19120,6 +20266,85 @@ Show
 Show Agent
 एजेंट दिखाएँ
 
+Show Transcript
+बातचीत का रिकॉर्ड दिखाएँ
+
+Show Terminal
+टर्मिनल दिखाएँ
+
+Show Screen
+स्क्रीन दिखाएँ
+
+Open in Agent Screens
+एजेंट स्क्रीन में खोलें
+
+Show Controlling Agent
+नियंत्रण करने वाला एजेंट दिखाएँ
+
+All states
+सभी स्थितियाँ
+
+All types
+सभी प्रकार
+
+Standalone
+स्वतंत्र
+
+Cancel Invitation
+निमंत्रण रद्द करें
+
+Filter agents & screens…
+एजेंट और स्क्रीन फ़िल्टर करें…
+
+Group by Session
+सत्र के अनुसार
+
+Group by Priority
+प्राथमिकता के अनुसार
+
+Show in Sidebar
+साइडबार में दिखाएँ
+
+{} of {} shown
+{1} में से {0} दिख रहे हैं
+
+No agents or screens match “{}”.
+“{}” से मेल खाने वाला कोई एजेंट या स्क्रीन नहीं है।
+
+No matching agents or screens.
+कोई एजेंट या स्क्रीन मेल नहीं खाती।
+
+No screens running
+कोई स्क्रीन नहीं चल रही है
+
+Screens appear here when an agent opens one.
+जब कोई एजेंट स्क्रीन खोलेगा, तो वह यहाँ दिखेगी।
+
+Loading transcript…
+बातचीत का रिकॉर्ड लोड हो रहा है…
+
+Transcript unavailable
+बातचीत का रिकॉर्ड उपलब्ध नहीं है
+
+Waiting for the agent’s first turn…
+एजेंट की पहली बारी का इंतज़ार है…
+
+Showing the latest 1 MB of a long transcript.
+लंबे रिकॉर्ड का सिर्फ़ आखिरी 1 MB दिख रहा है।
+
+Thinking
+विचार जारी है
+
+Jump to Live
+लाइव पर जाएँ
+
+Jump to End
+अंत पर जाएँ
+
+Paused · {n} new
+one: रुका हुआ · {n} नई प्रविष्टि
+other: रुका हुआ · {n} नई प्रविष्टियाँ
+
 Show Agent Tree
 एजेंट ट्री दिखाएँ
 
@@ -19179,6 +20404,18 @@ Show Folder
 
 Show Hidden Files
 छिपी फ़ाइलें दिखाएँ
+
+Show Navigator
+नेविगेशन बार दिखाएँ
+
+Show Host in Olo Rex Client
+Olo Rex Client में होस्ट दिखाएँ
+
+Open Rex
+Rex खोलें
+
+A path: /…, ~/…, rex://host/… or a name here
+पथ: /…, ~/…, rex://host/… या यहाँ का कोई नाम
 
 Show Idle Panes in Activity
 गतिविधि में निष्क्रिय पैनल दिखाएँ
@@ -20124,6 +21361,51 @@ Stop Screen…
 Stop Sharing
 साझा करना बंद करें
 
+Stop Subagents…
+सब-एजेंट रोकें…
+
+Stop {}…
+{} रोकें…
+
+Stop {}?
+{} रोकें?
+
+{n} subagents
+one: {n} सब-एजेंट
+other: {n} सब-एजेंट
+
+{n} more commands are waiting.
+one: {n} और कमांड इंतज़ार में है।
+other: {n} और कमांड इंतज़ार में हैं।
+
+{n} commands
+one: {n} कमांड
+other: {n} कमांड
+
+{}, and {}
+{} और {}
+
+This interrupts {}. Its tab will close.
+Rex {} को रोक देगा और उसका टैब बंद कर देगा।
+
+This interrupts {}.
+Rex {} को रोक देगा।
+
+Their tabs will close.
+उनके टैब बंद हो जाएँगे।
+
+Stop Command
+कमांड रोकें
+
+Stop Commands
+कमांड रोकें
+
+Stop Subagents
+सब-एजेंट रोकें
+
+Stop Subagents and Commands
+सब-एजेंट और कमांड रोकें
+
 Stop Subagent
 सब-एजेंट रोकें
 
@@ -20838,6 +22120,9 @@ That host’s Rex server can’t be looked after from here: it isn’t reached o
 That is the official Olo repository.
 यह Olo की आधिकारिक रिपॉज़िटरी है।
 
+Use the full phone number, including the country code.
+देश के कोड समेत पूरा फ़ोन नंबर डालें।
+
 That isn't a telephone number or an address.
 यह फ़ोन नंबर या पता नहीं है।
 
@@ -21135,6 +22420,9 @@ The connection to the host ended first.
 
 The connection to this host ended.
 इस होस्ट से कनेक्शन समाप्त हो गया।
+
+The connection to the Rex server closed.
+Rex सर्वर से कनेक्शन बंद हो गया।
 
 The copy is no longer available. Copy the picture again.
 कॉपी अब उपलब्ध नहीं है। तस्वीर फिर से कॉपी करें।
@@ -21646,6 +22934,78 @@ The most powerful (the processor)
 
 The most powerful ({})
 सबसे शक्तिशाली ({})
+
+Olo’s helper has no build for a host
+एक होस्ट के लिए Olo सहायक का कोई संस्करण नहीं है
+
+Olo’s helper couldn’t be put on a host
+एक होस्ट पर Olo सहायक इंस्टॉल नहीं किया जा सका
+
+The new host couldn’t be looked at
+नए होस्ट की जाँच नहीं हो सकी
+
+The old host couldn’t be looked at
+पुराने होस्ट की जाँच नहीं हो सकी
+
+The old host couldn’t be measured
+पुराने होस्ट पर ज़रूरी जगह का पता नहीं चल सका
+
+The old host isn’t connected
+पुराना होस्ट कनेक्ट नहीं है
+
+Its sessions couldn’t be read
+पुराने होस्ट के सत्र पढ़े नहीं जा सके
+
+rsync isn’t ready on the old host
+पुराने होस्ट पर rsync तैयार नहीं है
+
+rsync isn’t ready on the new host
+नए होस्ट पर rsync तैयार नहीं है
+
+The move’s key couldn’t be made
+खाता ले जाने की कुंजी नहीं बन सकी
+
+The move’s key couldn’t be let in
+खाता ले जाने की कुंजी को अनुमति नहीं मिल सकी
+
+The new host’s key isn’t known
+नए होस्ट की कुंजी अज्ञात है
+
+The old host can’t reach the new one
+पुराना होस्ट नए होस्ट से संपर्क नहीं कर सकता
+
+The new host’s own files couldn’t be kept aside
+नए होस्ट की फ़ाइलें अलग नहीं रखी जा सकीं
+
+The copy didn’t start
+कॉपी शुरू नहीं हुई
+
+The copy didn’t finish
+कॉपी पूरी नहीं हुई
+
+Something on the old host wouldn’t stop
+पुराने होस्ट पर सब कुछ रोका नहीं जा सका
+
+The old host couldn’t be stopped
+पुराना होस्ट रोका नहीं जा सका
+
+The last copy didn’t start
+आखिरी कॉपी शुरू नहीं हुई
+
+The last copy didn’t finish
+आखिरी कॉपी पूरी नहीं हुई
+
+The new host isn’t connected
+नया होस्ट कनेक्ट नहीं है
+
+A session couldn’t be made again
+एक सत्र फिर से नहीं बनाया जा सका
+
+Rex closed in the middle of the move
+खाता ले जाते समय Rex बंद हो गया
+
+Rex closed before the move was done
+खाता ले जाने का काम पूरा होने से पहले Rex बंद हो गया
 
 The move didn’t finish, and {} is stopped
 ले जाना पूरा नहीं हुआ, और {} रुका हुआ है
@@ -22221,6 +23581,12 @@ This account’s realtime priority limit is {}. With rtkit, a program ends when 
 This action exceeded the host’s size limit and can’t be shown here.
 यह कार्रवाई होस्ट की आकार सीमा से बड़ी है और यहाँ नहीं दिखाई जा सकती।
 
+This approval also covers other commands in the same session.
+यह अनुमति इसी सत्र के अन्य कमांड पर भी लागू होती है।
+
+This approval also covers other commands in this terminal.
+यह अनुमति इस टर्मिनल के अन्य कमांड पर भी लागू होती है।
+
 This backup was made by a newer Olo.
 यह बैकअप Olo के नए संस्करण में बनाया गया था।
 
@@ -22445,8 +23811,20 @@ This host’s daemon is older than archiving jobs: update Olo there.
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
 इस होस्ट का डेमन जॉब दृश्य से पुराना है: यहाँ जॉब का आउटपुट देखने के लिए वहाँ Olo अपडेट करें।
 
-This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.
-इस होस्ट का डेमन इस ऐप से पुराना है और फ़ोल्डर नहीं दिखा सकता। इसे होस्ट… ▸ होस्ट सेट अप करें से अपडेट करें, या फ़ोल्डर का पाथ टाइप करें।
+This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.
+इस होस्ट पर Armada का पुराना संस्करण फ़ोल्डर की सूची नहीं दिखा सकता। Armada अपडेट करने के लिए {} चुनें या फ़ोल्डर का पथ लिखें।
+
+Use a separate admin account on this host’s SSH address.
+इस होस्ट के SSH पते पर अलग व्यवस्थापक खाते का इस्तेमाल करें।
+
+Choose the SSH agent or Olo Passwords.
+SSH एजेंट या Olo Passwords चुनें।
+
+cannot connect to {}: invalid socket path
+{} से कनेक्ट नहीं हो सका: सॉकेट का पथ अमान्य है
+
+the daemon closed its socket
+डेमन ने अपना सॉकेट बंद कर दिया।
 
 This host’s daemon names who holds it, not what each runs or since when: update Olo there for more.
 इस होस्ट का डेमन केवल बताता है कि इसे किसने पकड़ा है, यह नहीं कि हर एक क्या चला रहा है या कब से: और देखने के लिए वहाँ Olo अपडेट करें।
@@ -22454,11 +23832,11 @@ This host’s daemon names who holds it, not what each runs or since when: updat
 This host’s kernel refused the new file-watch limits, as it does inside a container.
 इस होस्ट के कर्नेल ने फ़ाइल निगरानी की नई सीमाएँ अस्वीकार कर दीं, जैसा वह कंटेनर के अंदर करता है।
 
-This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.
-इस होस्ट का olo-armadad पुराना है और यह नहीं बता सकता कि {} को हटाने से क्या-क्या हटेगा: यहाँ एजेंट हटाने के लिए इसे अपडेट करें (Hosts…, Update…)।
+This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.
+इस होस्ट पर Armada का पुराना संस्करण यह नहीं दिखा सकता कि {} को हटाने से क्या मिटेगा। Armada अपडेट करने के लिए {} चुनें।
 
-This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
-इस होस्ट का olo-armadad पुराना है और फ़ाइलें नहीं लेता: फ़ाइलें चिपकाने के लिए इसे अपडेट करें (Hosts…, Update…)।
+Choose {} to update Armada before pasting files on this host.
+इस होस्ट पर फ़ाइलें पेस्ट करने से पहले Armada अपडेट करने के लिए {} चुनें।
 
 This is the recommended profile for this touchpad.
 इस टचपैड के लिए यही प्रोफ़ाइल सुझाई गई है।
@@ -22575,8 +23953,8 @@ This will {} and {}.
 This will {}.
 इससे {} होगा।
 
-They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
-मेमोरी कम पड़ने पर वे धीमे हो जाते हैं। पहले से चल रहा प्रोग्राम फिर शुरू होने तक अपनी मेमोरी रखता है।
+Background programs slow down when memory runs short. When a program changes groups, new allocations count toward its new group. Existing memory counts toward the original group until freed.
+मेमोरी कम पड़ने पर पृष्ठभूमि प्रोग्राम धीमे हो जाते हैं। जब कोई प्रोग्राम दूसरे समूह में जाता है, तो उसके बाद मिलने वाली मेमोरी नए समूह के खाते में जुड़ती है। पहले से मिली मेमोरी खाली होने तक पुराने समूह के खाते में रहती है।
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 तब वे टर्मिनल Passwords लॉक होने तक या आख़िरी उपयोग के 10 मिनट बाद तक आपकी कुंजियाँ इस्तेमाल कर सकेंगे। कुंजियाँ इसी कंप्यूटर पर रहती हैं।
@@ -23316,6 +24694,24 @@ Tree
 Tried with this kernel
 इस कर्नेल के साथ आज़माया गया
 
+{} kept
+{} रखा गया
+
+1× (Normal)
+1× (सामान्य)
+
+Trim Start
+कट की शुरुआत
+
+Trim End
+कट का अंत
+
+Timeline
+टाइमलाइन
+
+Mark: {}
+निशान: {}
+
 Trim
 काट-छाँट
 
@@ -23937,6 +25333,13 @@ Update Olo on “{}” to stop a screen from here.
 Update Olo on “{}” to take control.
 नियंत्रण लेने के लिए “{}” पर Olo अपडेट करें।
 
+Update Only {}…
+सिर्फ़ {} को अपडेट करें…
+
+Update Only {n} Packages…
+one: सिर्फ़ {n} पैकेज अपडेट करें…
+other: सिर्फ़ {n} पैकेज अपडेट करें…
+
 Update Only This…
 सिर्फ़ इसे अपडेट करें…
 
@@ -24212,6 +25615,9 @@ Use Mine
 
 Use Music Quality
 संगीत की गुणवत्ता इस्तेमाल करें
+
+Couldn’t switch to music quality.
+संगीत की गुणवत्ता पर स्विच नहीं किया जा सका।
 
 Use Olo’s typing helper on hosts
 होस्ट पर Olo का टाइपिंग सहायक इस्तेमाल करें
@@ -25131,6 +26537,9 @@ Why misses missed
 Wi-Fi
 Wi-Fi
 
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
+Wi-Fi नेटवर्क की सूची ताज़ा नहीं की जा सकी। थोड़ी देर में फिर कोशिश करें।
+
 Wi-Fi couldn’t be turned on or off.
 Wi-Fi चालू या बंद नहीं हो सका।
 
@@ -25579,6 +26988,9 @@ Your agents and repositories:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 बैकअप इस कंप्यूटर से बाहर जाने से पहले एन्क्रिप्ट होते हैं। कुंजी अभी सिर्फ़ इसी कंप्यूटर पर है। दूसरे कंप्यूटर पर पढ़ने के लिए इसे Passwords में भी रखें।
 
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+इस कंप्यूटर से भेजने से पहले बैकअप एन्क्रिप्ट किए जाते हैं। कुंजी अभी Passwords में नहीं है। इसे वहाँ सहेजें ताकि आप किसी भी कंप्यूटर पर बैकअप बहाल कर सकें।
+
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 बैकअप इस कंप्यूटर से बाहर जाने से पहले एन्क्रिप्ट होते हैं। कुंजी Passwords में “DiskBackup Key” के नाम से रखी है। इसके साथ किसी भी कंप्यूटर पर बहाली कर सकते हैं।
 
@@ -25773,6 +27185,9 @@ Zoom to 50%
 
 Zoom vertically
 लंबवत ज़ूम करें
+
+Zoomed
+ज़ूम किया गया
 
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
@@ -26918,6 +28333,15 @@ op ने “{}” मिटाया।
 op moved “{}” to the Archive.
 op ने “{}” को संग्रह में भेजा।
 
+With no account chosen, Passwords keeps its items only on this computer.
+कोई खाता नहीं चुनने पर Passwords आपके आइटम सिर्फ़ इस कंप्यूटर पर रखता है।
+
+op’s Restore of “{}”
+op से “{}” की बहाली
+
+op restored “{}” from the Archive.
+op ने “{}” को संग्रह से वापस लाया।
+
 op moved “{}” to {}.
 op ने “{}” को {} में भेजा।
 
@@ -27267,6 +28691,12 @@ the last 24 hours
 
 the last backup didn’t finish ({})
 पिछला बैकअप पूरा नहीं हुआ ({})
+
+Over {}
+{}
+
+{} · over {}
+{} · {}
 
 the last {n} hours
 one: पिछले {n} घंटे
@@ -28070,6 +29500,10 @@ other: {n} पिन आपकी प्रतीक्षा कर रहे �
 one: {n} पिन आपके उत्तर की प्रतीक्षा कर रहा है
 other: {n} पिन आपके उत्तर की प्रतीक्षा कर रहे हैं
 
+{n} ports
+one: {n} पोर्ट
+other: {n} पोर्ट
+
 {n} ports forwarded here.
 one: {n} पोर्ट यहाँ फ़ॉरवर्ड है।
 other: {n} पोर्ट यहाँ फ़ॉरवर्ड हैं।
@@ -28213,6 +29647,15 @@ other: {n} कार्य बाकी
 {n} to-dos
 one: {n} कार्य
 other: {n} कार्य
+
+unknown sender
+अनजान प्रेषक
+
+mentioned
+आपका ज़िक्र हुआ है
+
+muted
+सूचनाएँ म्यूट हैं
 
 {n} unread
 one: {n} अपठित
@@ -28878,8 +30321,14 @@ Passwords में {} से इसे Passwords लॉक होने तक 
 {} is busy: it gets this once it’s free.
 {} व्यस्त है: खाली होते ही उसे यह मिलेगा।
 
-{} is connected but plays no sound: {}.
-{} कनेक्ट है लेकिन आवाज़ नहीं आ रही: {}।
+{} is connected, but sound is turned off.
+{} कनेक्ट है, लेकिन आवाज़ बंद है।
+
+{} is connected, but Bluetooth audio is unavailable.
+{} कनेक्ट है, लेकिन Bluetooth ऑडियो उपलब्ध नहीं है।
+
+{} is connected, but audio playback didn’t start.
+{} कनेक्ट है, लेकिन ऑडियो चलना शुरू नहीं हुआ।
 
 {} is cut off (line {}, column {}).
 {} अधूरी है (पंक्ति {}, स्तंभ {})।
@@ -30836,8 +32285,198 @@ Demo (made up)
 A made-up place
 एक काल्पनिक जगह
 
+A made-up forecast, for trying Weather out without a key.
+इस काल्पनिक पूर्वानुमान से आप API कुंजी के बिना Weather आज़मा सकते हैं।
+
+The phone service usually starts when you sign in. Open Olo Doctor to check what happened.
+फ़ोन सेवा आम तौर पर लॉगिन करते ही शुरू होती है। क्या हुआ, यह जानने के लिए Olo Doctor खोलें।
+
+No phone connected
+कोई फ़ोन कनेक्ट नहीं है
+
+Connect an iPhone or Android phone to read and reply to messages. Olo can also offer texted codes when you sign in.
+संदेश पढ़ने और उनके जवाब देने के लिए iPhone या Android फ़ोन कनेक्ट करें। लॉगिन करते समय Olo आपको SMS से मिले कोड भी सुझा सकता है।
+
+Connect a Phone…
+फ़ोन कनेक्ट करें…
+
+No such contact
+यह संपर्क नहीं मिला
+
+No conversation chosen
+कोई बातचीत नहीं चुनी गई
+
+Show List
+सूची दिखाएँ
+
+No archived conversations.
+कोई बातचीत संग्रहित नहीं है।
+
+No conversations match your search.
+आपकी खोज से मेल खाती कोई बातचीत नहीं मिली।
+
+Your messages appear here when your phone connects.
+फ़ोन कनेक्ट होते ही आपके संदेश यहाँ दिखेंगे।
+
+No contacts match your search. To send a message, enter a phone number or email address.
+आपकी खोज से मेल खाता कोई संपर्क नहीं मिला। संदेश भेजने के लिए फ़ोन नंबर या ईमेल पता दर्ज करें।
+
+Your phone has no contacts.
+आपके फ़ोन में कोई संपर्क नहीं है।
+
+On your iPhone, turn on “Sync Contacts” for this computer in Bluetooth settings. You can also enter a number above.
+अपने iPhone की Bluetooth सेटिंग में इस कंप्यूटर के लिए “संपर्क सिंक करें” चालू करें। आप ऊपर कोई नंबर भी दर्ज कर सकते हैं।
+
+Your contacts appear here when your phone shares them. You can also enter a number above.
+फ़ोन से संपर्क शेयर होने पर वे यहाँ दिखेंगे। आप ऊपर कोई नंबर भी दर्ज कर सकते हैं।
+
+Message {}
+{} को संदेश भेजें
+
+Not in Contacts
+संपर्कों में नहीं है
+
+Choose a conversation from the list, or start one with New.
+सूची से कोई बातचीत चुनें या “नया” पर क्लिक करके बातचीत शुरू करें।
+
+Give a Key…
+API कुंजी दें…
+
+Add a town, an airfield or a set of coordinates. Each place shows its local time.
+शहर, हवाई पट्टी या निर्देशांक जोड़ें। हर जगह का स्थानीय समय दिखेगा।
+
+The forecast can’t be fetched
+मौसम का पूर्वानुमान नहीं मिल सका
+
+Olo couldn’t find any displays.
+Olo को कोई डिस्प्ले नहीं मिला।
+
+Activity will show running processes, their commands and the resources they use.
+“गतिविधि” में चल रही प्रक्रियाएँ, उनके कमांड और उनके इस्तेमाल किए जा रहे संसाधन दिखेंगे।
+
+Add an Account…
+खाता जोड़ें…
+
+Can’t see the disks
+डिस्क नहीं दिख रही हैं
+
+Connect a Google or Fastmail account (or any CalDAV server), and its calendars show here, all together.
+Google या Fastmail खाता या कोई भी CalDAV सर्वर कनेक्ट करें। उसके सभी कैलेंडर यहाँ एक साथ दिखेंगे।
+
+Kache lists each crate as the build starts compiling it.
+बिल्ड के दौरान हर क्रेट का संकलन शुरू होते ही Kache उसे यहाँ दिखाता है।
+
+Loading contacts…
+संपर्क लोड हो रहे हैं…
+
+Looking for AirPods…
+AirPods खोजे जा रहे हैं…
+
+Monitoring is off
+निगरानी बंद है
+
+No AirPods are paired with this computer.
+इस कंप्यूटर से कोई AirPods पेयर नहीं है।
+
+No builds yet
+अभी कोई बिल्ड नहीं है
+
+Nothing on
+कोई इवेंट नहीं है
+
+Open Activity Monitor on your desktop to read live data.
+लाइव डेटा देखने के लिए अपने डेस्कटॉप पर “गतिविधि मॉनिटर” खोलें।
+
+Open the case near this computer, press and hold its button until the light flashes white, then pair them in Bluetooth.
+इस कंप्यूटर के पास केस खोलें। सफ़ेद बत्ती झपकने तक केस का बटन दबाए रखें। फिर Bluetooth में AirPods पेयर करें।
+
+Reading activity…
+गतिविधि पढ़ी जा रही है…
+
+Start Monitoring…
+निगरानी शुरू करें…
+
+Telegram isn’t set up yet
+Telegram का सेटअप अभी बाकी है
+
+In Preferences ▸ Integrations, enter the API ID and API hash from my.telegram.org. Then sign in with a code or scan a QR code.
+“वरीयताएँ ▸ एकीकरण” में my.telegram.org से मिले API ID और API हैश दर्ज करें। फिर कोड डालकर या QR कोड स्कैन करके लॉगिन करें।
+
+Not signed in to Telegram
+आपने Telegram में लॉगिन नहीं किया है
+
+Open Telegram in Preferences ▸ Integrations. Sign in with a code or scan a QR code.
+“वरीयताएँ ▸ एकीकरण” में Telegram खोलें। कोड डालकर या QR कोड स्कैन करके लॉगिन करें।
+
+Activity (otalk)
+गतिविधि (otalk)
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+क्या इस विंडो में लाइव गतिविधि दिखाएँ? “गतिविधि” उन प्रक्रियाओं, खुली फ़ाइलों और एनवायरनमेंट वेरिएबल को देख सकती है जिन्हें आपका खाता पढ़ सकता है।
+
+Start Monitoring
+निगरानी शुरू करें
+
+Full access lets Activity inspect and change other users’ processes.
+पूरी पहुँच मिलने पर “गतिविधि” दूसरे उपयोगकर्ताओं की प्रक्रियाएँ देख और बदल सकती है।
+
+The disk service (UDisks) isn’t running.
+डिस्क सेवा (UDisks) नहीं चल रही है।
+
+Olo can’t reach the system message bus to ask about disks.
+डिस्क की जानकारी पाने के लिए Olo सिस्टम बस से संपर्क नहीं कर पा रहा है।
+
+Conversation Awareness: lower the sound when you speak
+बातचीत की पहचान करके बोलते समय आवाज़ कम करें
+
+Personalized Volume: adjust the sound to your surroundings
+आसपास के शोर के हिसाब से आवाज़ अपने आप बदलें
+
+Noise Cancellation with one AirPod in
+एक ही AirPod पहनने पर भी शोर निरस्तीकरण
+
+Volume Swipe: slide on a stem to change the volume
+आवाज़ बदलने के लिए डंडी पर उँगली ऊपर या नीचे सरकाएँ
+
+Charging case sounds
+चार्जिंग केस की आवाज़ें
+
+Closed
+बंद
+
+Charging case
+चार्जिंग केस
+
 Prepare the Upgrade to Fedora {}…
 Fedora {} का अपग्रेड तैयार करें…
+
+No screens
+कोई स्क्रीन नहीं
+
+{} (no screens)
+{} (कोई स्क्रीन नहीं)
+
+Unarchive Screen
+स्क्रीन को संग्रह से निकालें
+
+Start {n} Screens
+one: {n} स्क्रीन शुरू करें
+other: {n} स्क्रीन शुरू करें
+
+Archive {n} Screens
+one: {n} स्क्रीन संग्रहित करें
+other: {n} स्क्रीन संग्रहित करें
+
+Unarchive {n} Screens
+one: {n} स्क्रीन को संग्रह से निकालें
+other: {n} स्क्रीन को संग्रह से निकालें
+
+Stop {n} Screens…
+one: {n} स्क्रीन रोकें…
+other: {n} स्क्रीन रोकें…
+
+New Screen On
+नई स्क्रीन की जगह
 
 New Screen on This Computer…
 इस कंप्यूटर पर नई स्क्रीन…
@@ -32035,6 +33674,12 @@ Security Update
 
 All Inboxes
 सभी इनबॉक्स
+
+Unread Messages
+बिना पढ़े संदेश
+
+Broadcast
+चैनल पोस्ट
 
 Unread
 बिना पढ़े
@@ -33558,8 +35203,8 @@ Agent Screens will update to {} when the running screens stop.
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 एजेंट स्क्रीन को {} पर अपडेट नहीं किया जा सका ({})। फिर से कोशिश करने के लिए Olo Agent Armada में “अपडेट” दबाएँ।
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-{} पर अपडेट के बाद एजेंट स्क्रीन नहीं मिली। Olo Agent Armada में “एजेंट स्क्रीन सेट अप करें” चुनें।
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+{} पर अपडेट के बाद एजेंट स्क्रीन नहीं मिली। Olo Agent Armada में “एजेंट स्क्रीन” टैब देखें।
 
 Agent Screens is newer than {}. Keep the installed release.
 एजेंट स्क्रीन का संस्करण {} से नया है। इंस्टॉल किया गया संस्करण रखें।
@@ -34220,6 +35865,21 @@ It plays as the computer starts from a copy of its own ({}) that an upgrade does
 
 Olo's start-up chime is an older version
 Olo की आरंभ धुन का प्रोग्राम पुराना है
+
+Olo can’t play the chime at boot
+कंप्यूटर चालू होने पर Olo की धुन नहीं बज सकती
+
+The program at {} is missing or can’t run.
+{} पर प्रोग्राम नहीं है या चल नहीं सकता।
+
+Doctor can replace it with the copy from your Olo installation.
+Doctor इसकी जगह आपके Olo इंस्टॉलेशन की कॉपी रख सकता है।
+
+Doctor needs a working copy of {} to repair it.
+इसे सुधारने के लिए Doctor को {} की सही काम करने वाली कॉपी चाहिए।
+
+Repair the Chime
+धुन सुधारें
 
 Olo's chime plays as the computer starts
 चालू होने पर Olo की धुन बजती है
@@ -35578,6 +37238,103 @@ DSA (1024 बिट)
 SSH Key Rotation
 SSH कुंजियाँ बदलें
 
+Optional passphrase
+वैकल्पिक पासफ़्रेज़
+
+Filename
+फ़ाइल का नाम
+
+Generating…
+बन रही है…
+
+Generate Ed25519 Key
+Ed25519 कुंजी बनाएँ
+
+Copied Public Key
+सार्वजनिक कुंजी कॉपी हुई
+
+Copy Public Key
+सार्वजनिक कुंजी कॉपी करें
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+WireGuard की क्वांटम-रोधी पूर्व-साझा कुंजियाँ
+
+No WireGuard tunnels missing PresharedKey were detected.
+PresharedKey के बिना कोई WireGuard टनल नहीं मिली।
+
+Generate 256-Bit Pre-Shared Key
+256-बिट की पूर्व-साझा कुंजी बनाएँ
+
+Copied (Clears in 45 s)
+कॉपी हुई (45 सेकंड में मिटेगी)
+
+Copy Secret PSK
+गुप्त PSK कॉपी करें
+
+Disk Encryption (LUKS → AES-256-XTS)
+डिस्क एन्क्रिप्शन (LUKS → AES-256-XTS)
+
+Open DiskBackup
+DiskBackup खोलें
+
+New SSH key filename
+नई SSH कुंजी की फ़ाइल का नाम
+
+SSH key comment
+SSH कुंजी की टिप्पणी
+
+Passphrase (optional)
+पासफ़्रेज़ (वैकल्पिक)
+
+No manual key or tunnel migrations are required.
+आपको कोई कुंजी या टनल हाथ से माइग्रेट नहीं करनी है।
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+~/.ssh में कोई कमज़ोर DSA कुंजी या 3072 बिट से छोटी RSA कुंजी नहीं मिली।
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+यह सार्वजनिक कुंजी GitHub और अपने रिमोट सर्वर पर जोड़ें। जाँचें कि आप लॉगिन कर सकते हैं, फिर पुरानी कमज़ोर कुंजी का इस्तेमाल बंद करें।
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+इस कंप्यूटर और रिमोट WireGuard पीयर, दोनों के [Peer] सेक्शन में यह पंक्ति बिना बदलाव के चिपकाएँ।
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+~/.ssh में कोई कमज़ोर RSA/DSA SSH कुंजी, बिना पूर्व-साझा कुंजी वाली WireGuard टनल या 128-बिट LUKS वॉल्यूम नहीं मिला। आप चाहें तो नीचे नई Ed25519 SSH कुंजी या WireGuard के लिए 256-बिट की पूर्व-साझा कुंजी बना सकते हैं।
+
+{n} weak local SSH keys
+one: {n} कमज़ोर स्थानीय SSH कुंजी
+other: {n} कमज़ोर स्थानीय SSH कुंजियाँ
+
+{n} WireGuard tunnels without a pre-shared key
+one: बिना पूर्व-साझा कुंजी वाली {n} WireGuard टनल
+other: बिना पूर्व-साझा कुंजी वाली {n} WireGuard टनल
+
+{n} 128-bit LUKS volumes
+one: {n} 128-बिट LUKS वॉल्यूम
+other: {n} 128-बिट LUKS वॉल्यूम
+
+~/.ssh/config classical-only KexAlgorithms override
+~/.ssh/config में KexAlgorithms सिर्फ़ पारंपरिक एल्गोरिदम की अनुमति देता है
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• ~/.ssh/config में `{}` सेट है। यह पंक्ति हटाएँ या शुरुआत में `{}` जोड़ें।
+
+Saved to {} ({})
+{} में सहेजा गया ({})
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+एन्क्रिप्ट की गई डिस्क को 128-बिट से 256-बिट AES-XTS (512-बिट XTS कुंजी + Argon2id) में बदलने से पहले बैकअप की जाँच करें और सावधानी से आगे बढ़ें।
+
+Back up with Olo DiskBackup first.
+पहले Olo DiskBackup से बैकअप लें।
+
+Boot from a Fedora live USB and run:
+Fedora लाइव USB से बूट करके यह कमांड चलाएँ:
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+one: {n} पीयर के पास 256-बिट PresharedKey नहीं है। दोनों सिरों पर [Peer] के तहत एक ही PresharedKey पंक्ति जोड़ें।
+other: {n} पीयर के पास 256-बिट PresharedKey नहीं है। दोनों सिरों पर [Peer] के तहत एक ही PresharedKey पंक्ति जोड़ें।
+
 Recommended OS-Level Upgrades
 सिस्टम के सुझाए गए अपडेट
 
@@ -35658,6 +37415,66 @@ Discard your written answer?
 
 Keep Open
 खुला रखें
+
+High video quality
+उच्च
+
+Medium video quality
+मध्यम
+
+Low video quality
+निम्न
+
+Quality:
+गुणवत्ता:
+
+MP4 Video
+MP4 वीडियो
+
+Animated GIF
+ऐनिमेटेड GIF
+
+Full Size
+पूरा आकार
+
+Three Quarters
+तीन चौथाई
+
+Half Size
+आधा आकार
+
+Quarter Size
+चौथाई आकार
+
+As Recorded
+रिकॉर्डिंग के अनुसार
+
+50 a Second
+50 प्रति सेकंड
+
+60 a Second
+60 प्रति सेकंड
+
+30 a Second
+30 प्रति सेकंड
+
+24 a Second
+24 प्रति सेकंड
+
+15 a Second
+15 प्रति सेकंड
+
+10 a Second
+10 प्रति सेकंड
+
+Frame rate:
+फ़्रेम दर:
+
+Stop Editing
+संपादन रोकें
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+बिना निर्यात किए संपादन रोकें? आपके बदलाव निर्यात नहीं हुए हैं। मूल वीडियो में कोई बदलाव नहीं हुआ है।
 
 Keep Editing
 लिखना जारी रखें
@@ -37634,6 +39451,15 @@ Pinned account
 Token Manager is off for this agent
 इस एजेंट के लिए Token Manager बंद है
 
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+शुरुआत में इस एजेंट के लिए Token Manager बंद था। इस खाते की प्रॉक्सी सेटिंग के कारण Codex अब भी इसका इस्तेमाल कर सकता है।
+
+Codex follows this account’s proxy settings.
+Codex इस खाते की प्रॉक्सी सेटिंग का पालन करता है।
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+शुरुआत में इस एजेंट के लिए Token Manager बंद था। अगर सेटिंग फ़ाइल इस खाते की प्रॉक्सी सेटिंग नहीं बदलती, तो Claude Code अब भी उस प्रॉक्सी का इस्तेमाल कर सकता है।
+
 Check program settings and API keys
 प्रोग्राम की सेटिंग और API कुंजियाँ जाँचें
 
@@ -37791,6 +39617,15 @@ Cut off
 
 Cut off: start it again
 कटा हुआ: इसे फिर से शुरू करें
+
+This agent is no longer available. Copy your edits before closing.
+यह एजेंट अब उपलब्ध नहीं है। विंडो बंद करने से पहले अपने बदलाव कॉपी कर लें।
+
+Can’t start agents
+एजेंट शुरू नहीं हो सकते
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada एजेंट शुरू करने के लिए ज़रूरी सॉकेट नहीं बना सकता। किन फ़ोल्डर की जाँच करनी है, यह देखने के लिए होस्ट पर “oa status” चलाएँ।
 
 {} cut off at logout
 {} लॉग आउट पर कटेंगे
@@ -39715,6 +41550,15 @@ Speeds up typing and powers remote files, sync and activity.
 Temporary files
 अस्थायी फ़ाइलें
 
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+SSH ने अस्थायी फ़ोल्डर की सेटिंग अस्वीकार कर दी। लॉगिन शेल के बिना चलने वाले कमांड अब भी /tmp का इस्तेमाल कर सकते हैं।
+
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+sudo ने अस्थायी फ़ोल्डर की सेटिंग अस्वीकार कर दी। sudo से चलने वाले कमांड अब भी /tmp का इस्तेमाल कर सकते हैं।
+
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex ने आपके बदलाव सहेज लिए, लेकिन SSH को फिर से लोड नहीं कर सका। अगर नए कनेक्शन अब भी पुराने अस्थायी फ़ोल्डर का इस्तेमाल करते हैं, तो होस्ट के SSH सर्वर को फिर से लोड करें।
+
 Tweaks
 उन्नत सेटिंग
 
@@ -39794,8 +41638,23 @@ Window titles
 Train Again…
 फिर से प्रशिक्षित करें…
 
+Access to sound devices was denied.
+ऑडियो डिवाइस की अनुमति नहीं मिली।
+
+Couldn’t read the list of sound devices.
+ऑडियो डिवाइस की सूची नहीं पढ़ी जा सकी।
+
 No sound server is running.
 कोई ध्वनि सर्वर नहीं चल रहा है।
+
+No input devices.
+कोई इनपुट डिवाइस नहीं है।
+
+No output devices.
+कोई आउटपुट डिवाइस नहीं है।
+
+Sound plays nowhere until you choose a device.
+डिवाइस चुनने तक आवाज़ नहीं आएगी।
 
 Mouse defaults
 माउस की डिफ़ॉल्ट सेटिंग
@@ -42121,6 +43980,9 @@ Not saved
 “{}” isn’t a folder.
 “{}” कोई फ़ोल्डर नहीं है।
 
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
+डिस्क ने सहेजने की पुष्टि नहीं की। डिस्क को हटाने से पहले एक और प्रति निर्यात करें।
+
 There isn’t enough room on the disk for “{}”.
 डिस्क पर “{}” के लिए पर्याप्त जगह नहीं है।
 
@@ -43006,6 +44868,22 @@ There’s no record of where “{}” came from, so it can’t be put back: {}.
 
 There’s nothing at {}.
 {} पर कुछ नहीं है।
+
+There’s nothing at {} on {}.
+होस्ट {1} पर {0} पथ में कुछ नहीं है।
+
+Couldn’t open {}: {}
+{} नहीं खोला जा सका। {}
+
+Couldn’t open “{}”: {}
+“{}” नहीं खोला जा सका। {}
+
+Permanently delete “{}” on {}? This cannot be undone.
+“{}” को {} से हमेशा के लिए मिटाएँ? इसे पूर्ववत नहीं कर सकते।
+
+Permanently delete {n} items on {}? This cannot be undone.
+one: {n} आइटम को {} से हमेशा के लिए मिटाएँ? इसे पूर्ववत नहीं कर सकते।
+other: {n} आइटम को {} से हमेशा के लिए मिटाएँ? इसे पूर्ववत नहीं कर सकते।
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 ये ऐप Secret Service का 1024-बिट Diffie-Hellman कुंजी विनिमय चुनते हैं या कोई एन्क्रिप्शन नहीं। Olo Secrets दोनों स्वीकार करता है ताकि ये काम करते रहें।
@@ -45726,6 +47604,9 @@ Agent finished
 Agent working
 एजेंट काम कर रहा है
 
+Can’t load panes
+पैनल लोड नहीं हो पा रहे हैं
+
 Choose a floating layer.
 फ़्लोटिंग लेयर चुनें।
 
@@ -45782,6 +47663,9 @@ Couldn’t check the session’s programs. {}
 
 Couldn’t close the session.
 सत्र बंद नहीं हो सका।
+
+Couldn’t copy a reference.
+संदर्भ कॉपी नहीं हो सका।
 
 Couldn’t copy the dragged files.
 खींची गई फ़ाइलें कॉपी नहीं हो सकीं।
@@ -45851,6 +47735,9 @@ Insert in {}.
 
 Keep Session
 सत्र खुला रखें
+
+Loading panes…
+पैनल लोड हो रहे हैं…
 
 Looking for names…
 नाम खोज रहे हैं…
@@ -46788,6 +48675,12 @@ Chrome की एक ही विंडो खुली है। उसमे�
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome की {} विंडो खुली हैं। “{}” खोलने के लिए किसी प्रीव्यू पर क्लिक करें या उस पर दिख रहा अक्षर दबाएँ।
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+उस विंडो में लिंक नहीं खुल सका। फिर से कोशिश करने के लिए कोई विंडो चुनें या नई विंडो पर क्लिक करें।
+
+If you pick an Incognito window, the link opens in a regular one.
+गुप्त विंडो चुनने पर लिंक सामान्य विंडो में खुलता है।
+
 Members
 सदस्य
 
@@ -47102,3 +48995,27 @@ This vault is no longer available. Check the vault list and try again.
 
 Passwords couldn’t sync these changes because two items have the same ID.
 दो आइटम की आईडी एक जैसी है, इसलिए Passwords इन बदलावों को सिंक नहीं कर सका।
+
+No SSH key available
+कोई SSH कुंजी उपलब्ध नहीं है
+
+Start or unlock your SSH agent and check that it has a key for {}.
+अपना SSH एजेंट शुरू करें या उसका लॉक खोलें और जाँचें कि उसके पास {} के लिए कुंजी है।
+
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+{} को sudo इस्तेमाल करने के लिए पासवर्ड चाहिए। कोई भी बदलाव करने से पहले Rex, SSH कुंजी से {} के रूप में साइन इन करेगा।
+
+Lets apps ask Olo Passwords for logins and SSH keys.
+ऐप्स को Olo Passwords से लॉगिन और SSH कुंजियाँ माँगने देता है।
+
+Olo couldn’t confirm whether {} received your typing.
+Olo इसकी पुष्टि नहीं कर सका कि {} को आपका टाइप किया हुआ पाठ मिला या नहीं।
+
+Token Manager changed on the host. Check its status before trying again.
+होस्ट पर Token Manager बदल गया है। फिर से कोशिश करने से पहले उसकी स्थिति जाँचें।
+
+Token Manager on this host is newer. Update Olo on this computer.
+इस होस्ट पर Token Manager का नया संस्करण है। इस कंप्यूटर पर Olo अपडेट करें।
+
+This version of Olo can’t manage Token Manager on this host.
+Olo का यह संस्करण इस होस्ट पर Token Manager को प्रबंधित नहीं कर सकता।

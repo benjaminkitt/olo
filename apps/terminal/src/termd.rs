@@ -1934,10 +1934,22 @@ mod tests {
         let spawn = wire::Spawn { cwd: None, command: None, restore: None, grid: wire::Grid { cols: 80, rows: 24, cell_w: 8, cell_h: 16 } };
         for removed in [false, true] {
             let current = ready(if removed { &gone } else { &literal }, None);
+            let (daemon, mut term) = current.daemon();
+            let mut feeder = super::io::Feeder::default();
+            feeder.feed(&mut term, &daemon, b"\x1b]7;file:///var/tmp/other\x07", &mut Vec::new());
             if removed {
                 fs::remove_dir(&gone).unwrap();
             }
             assert_eq!(cwd(&current), literal, "both procfs links must have the same spelling");
+            let replay = super::replay_of(&mut term, None, &daemon);
+            assert_eq!(current.attached(&replay, &current.shared()).as_deref(), Some(Path::new("/var/tmp/other")));
+            // Neither ambiguous name can substitute for the directory handle.
+            for name in [&gone, &literal] {
+                let report = format!("\x1b]7;file://{}\x07", name.display());
+                feeder.feed(&mut term, &daemon, report.as_bytes(), &mut Vec::new());
+                let replay = super::replay_of(&mut term, None, &daemon);
+                assert_eq!(current.attached(&replay, &current.shared()), None);
+            }
             let shared = current.shared();
             let mut frame = wire::Frame::json(wire::SPAWN, 7, &spawn);
             frame.fd = shared.pin_ambiguous_cwd(current.pid);
@@ -2005,6 +2017,17 @@ mod tests {
                 let replay = super::replay_of(&mut term, None, &daemon);
                 assert_eq!(shell.attached(&replay, &shell.shared()).as_ref(), Some(expected), "sync={sync}, directory_last={directory_last}");
             }
+        }
+        // Changing the pointer in the same frame leaves the folder
+        // title alone, including the space at the end of the name.
+        let spaced = format!("\x1b]2;{}@{}:{}\x07", here.user, here.host, last.display());
+        for pointer in ["", "\x1b]22;pointer\x07"] {
+            let (daemon, mut term) = shell.daemon();
+            let mut feed = super::io::Feeder::default();
+            let frame = format!("\x1b[?2026h{spaced}{pointer}\x1b[?2026l");
+            feed.feed(&mut term, &daemon, frame.as_bytes(), &mut Vec::new());
+            let replay = super::replay_of(&mut term, None, &daemon);
+            assert_eq!(shell.attached(&replay, &shell.shared()).as_ref(), Some(&last), "pointer={pointer:?}");
         }
         // A later title from this shell still counts. A report from a
         // different host cannot supersede it, even on timeout.

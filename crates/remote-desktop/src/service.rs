@@ -30,7 +30,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use ironrdp_server::{PendingSession, RdpServer, ServerError, ServerEvent};
+use ironrdp_server::{PendingSession, RdpServer, ServerError};
 use olo_greet::remote::{self as login, FromLogin, RemoteDevice, ToLogin};
 use olo_kit_base::restore::UpgradeMarker;
 use olo_protocol::remote_desktop::{self as rd, CantListen, CantStart, Connected, Connection, Device, Listening, Network, Present, Recent, Refusal, Settings, State, Status};
@@ -669,7 +669,11 @@ async fn attach_before_sign_in(world: &Arc<World>, session: &Arc<Session>, id: u
         Attach::Desktop { socket, display: Some(display) }
     } else {
         let (path, device) = (world.login.clone(), session.device());
-        match tokio::task::spawn_blocking(move || ask_login(&path, &device)).await.unwrap_or_else(|e| LoginScreen::Failed(e.to_string())) {
+        let answer = tokio::task::spawn_blocking(move || ask_login(&path, &device)).await.unwrap_or_else(|e| LoginScreen::Failed(e.to_string()));
+        if session.stopping() {
+            return;
+        }
+        match answer {
             LoginScreen::Attached(stream, app_server) => {
                 follow_login(stream, Arc::clone(session), id, done.clone());
                 Attach::LoginScreen { app_server, runtime: world.runtime.clone() }
@@ -1474,7 +1478,7 @@ impl Service {
         let (address, network, name, session) = (c.address, c.connected.network.clone(), c.connected.name.clone(), Arc::clone(&c.session));
         for _ in 0..told {
             if self.wrong(address, network.clone(), Some(name.clone())) {
-                session.send(ServerEvent::Quit("five wrong passwords at the lock screen".into()));
+                session.disconnect("five wrong passwords at the lock screen");
                 break;
             }
         }
@@ -1663,7 +1667,7 @@ impl Service {
 
     fn disconnect(&mut self) {
         if let Some(c) = &self.current {
-            c.session.send(ServerEvent::Quit("disconnected at this computer".into()));
+            c.session.disconnect("disconnected at this computer");
         }
     }
 
@@ -1706,7 +1710,7 @@ impl Service {
                 if let Some(c) = self.current.as_ref().filter(|c| c.id == id) {
                     let (address, network, name, session) = (c.address, c.connected.network.clone(), c.connected.name.clone(), Arc::clone(&c.session));
                     if self.wrong(address, network, Some(name)) {
-                        session.send(ServerEvent::Quit("five wrong passwords at the login screen".into()));
+                        session.disconnect("five wrong passwords at the login screen");
                     }
                 }
             }
@@ -1842,7 +1846,7 @@ impl Service {
     /// this one gets the session.
     async fn begin(&mut self, peer: SocketAddr, network: Network, session: Arc<Session>, mut server: Box<RdpServer>, pending: Box<PendingSession>) {
         let before = self.current.take().map(|c| {
-            c.session.send(ServerEvent::EvictedByOtherConnection);
+            c.session.evict();
             c.ended
         });
         let id = self.new_id();
@@ -1911,18 +1915,51 @@ impl Service {
         tokio::task::spawn_local(async move {
             // app_server takes one remote session at a time: the device
             // before goes first, or this one is turned away.
-            let free = match before {
-                Some(mut before) => tokio::time::timeout(TAKEOVER_GUARD, before.wait_for(|e| *e)).await.is_ok_and(|r| r.is_ok()),
-                None => true,
+            let prepare = async {
+                let free = match before {
+                    Some(mut before) => tokio::time::timeout(TAKEOVER_GUARD, before.wait_for(|e| *e)).await.is_ok_and(|r| r.is_ok()),
+                    None => true,
+                };
+                if session.stopping() {
+                    return;
+                }
+                if !free {
+                    eprintln!("olo-remote-desktop: the device before didn't give the computer back: the next one is turned away");
+                    turned_away(&world.recent, id);
+                    *session.attach.lock().unwrap() = Some(Attach::Denied);
+                } else if world.mode == Mode::Unit {
+                    attach_before_sign_in(&world, &session, id, &done).await;
+                }
             };
-            if !free {
-                eprintln!("olo-remote-desktop: the device before didn't give the computer back: the next one is turned away");
-                turned_away(&world.recent, id);
-                *session.attach.lock().unwrap() = Some(Attach::Denied);
-            } else if world.mode == Mode::Unit {
-                attach_before_sign_in(&world, &session, id, &done).await;
+            tokio::pin!(prepare);
+            tokio::select! {
+                biased;
+                _ = session.stopped() => {
+                    // Release the client at once. Keep the handoff in order
+                    // even if a third device arrived while this one waited.
+                    drop(pending);
+                    prepare.await;
+                    return;
+                }
+                () = &mut prepare => {}
             }
-            let _ = server.run_connection_session(*pending).await;
+            {
+                // IronRDP reads Shutdown only after finalization. Before
+                // Enter, dropping this future closes the pending connection.
+                // Once Enter starts, let app_server give the computer back.
+                let opened = session.open.subscribe();
+                let running = server.run_connection_session(*pending);
+                tokio::pin!(running);
+                tokio::select! {
+                    biased;
+                    _ = session.stopped() => {
+                        if *session.conducting.borrow() || opened.has_changed().unwrap_or(false) {
+                            let _ = running.await;
+                        }
+                    }
+                    _ = &mut running => {}
+                }
+            }
             session.stop();
             // (Not cut short: the session's task bounds its own wait, and
             // cuts off a socket app_server doesn't close. Only then is the

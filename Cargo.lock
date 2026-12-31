@@ -8115,6 +8115,7 @@ dependencies = [
  "chrono",
  "image",
  "libc",
+ "olo-agent-screen",
  "olo-armada-core",
  "olo-armada-proto",
  "olo-armadad-carried",
@@ -8180,6 +8181,7 @@ dependencies = [
  "olo-pqc",
  "olo-rex-vt",
  "olo-screen-fill-wire",
+ "olo-screen-runtime",
  "olo-ssh-sign",
  "olo-sync",
  "olo-watch",
@@ -8267,6 +8269,7 @@ dependencies = [
  "olo-sync",
  "olo-watch",
  "quinn",
+ "rustix 1.1.5",
  "rustls",
  "serde",
  "serde_json",
@@ -8794,6 +8797,7 @@ dependencies = [
 name = "olo-drive-setup"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "olo-crash",
  "olo-kit",
  "olo-system",
@@ -9259,6 +9263,7 @@ dependencies = [
  "olo-screen-codec",
  "olo-xdg",
  "psl",
+ "rustix 1.1.5",
  "serde",
  "serde_json",
  "tempfile",
@@ -9798,6 +9803,7 @@ dependencies = [
  "gbm 0.18.0",
  "libc",
  "memmap2",
+ "olo-bus",
  "olo-capture",
  "olo-crash",
  "olo-images",
@@ -9806,6 +9812,7 @@ dependencies = [
  "olo-print",
  "olo-protocol",
  "olo-sync",
+ "olo-system",
  "olo-theme",
  "olo-xdg",
  "pipewire",
@@ -9926,6 +9933,7 @@ dependencies = [
  "olo-kit",
  "olo-kit-base",
  "olo-ocr",
+ "olo-protocol",
  "olo-richtext",
  "olo-sync",
  "olo-syntax",
@@ -10047,7 +10055,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
- "signal-hook 0.3.18",
  "sspi",
  "tempfile",
  "tokio",
@@ -10188,6 +10195,7 @@ dependencies = [
  "olo-rex-client",
  "olo-rex-sync",
  "olo-screen-codec",
+ "olo-screen-runtime",
  "quinn",
  "regex",
  "russh",
@@ -10369,6 +10377,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "olo-screen-runtime"
+version = "0.1.0"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "olo-screensaver"
 version = "0.1.0"
 dependencies = [
@@ -10452,6 +10467,7 @@ name = "olo-session"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "olo-bus",
  "olo-crash",
  "olo-kit-base",
  "olo-protocol",
@@ -10460,6 +10476,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "zbus",
 ]
 
 [[package]]

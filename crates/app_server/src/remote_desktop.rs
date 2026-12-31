@@ -770,10 +770,7 @@ impl<B: Backend + 'static> AnvilState<B> {
                 self.space.unmap_output(o);
             }
             crate::render::set_mirror_source(o, None);
-            o.leave_all();
-            if let Some(id) = o.user_data().get::<OutputGlobal>().and_then(|g| g.0.borrow_mut().take()) {
-                self.display_handle.remove_global::<Self>(id);
-            }
+            OutputGlobal::withdraw(o, &self.display_handle, &self.handle);
         }
         self.mirrors.retain(|o| !others.contains(o));
         self.space.refresh();

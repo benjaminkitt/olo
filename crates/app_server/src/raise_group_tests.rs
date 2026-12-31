@@ -464,6 +464,39 @@ fn active(rig: &Rig, id: u64) -> bool {
 }
 
 #[test]
+fn dragging_the_document_keeps_its_alerts_tab_active() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::dragging_the_document_keeps_its_alerts_tab_active", || {
+        use olo_protocol::SyntheticEvent as Input;
+        let mut rig = Rig::start();
+        let mut app = Program::connect(&mut rig, "olo.test.editor", false);
+        let (document, alert) = (app.surface(), app.surface());
+        let editor = app.make(&mut rig, document);
+        app.heard.sizes.push((app.heard.surfaces[alert].clone(), (128, 72)));
+        app.begin_alert(&mut rig, alert, Some(document));
+        let question = app.drawn(&mut rig, alert);
+        tick(&mut rig);
+        let before = frame(&rig, editor);
+        let tab = listed(&mut rig, editor).tab_frame.expect("a document tab");
+        let (x, y) = (f64::from(tab.x + tab.width / 2), f64::from(tab.y + tab.height / 2));
+        assert_eq!((focused(&rig), active(&rig, question), active(&rig, editor)), (Some(question), true, false));
+        for event in [
+            Input::Move { x, y },
+            Input::Button { button: 0x110, pressed: true },
+            Input::Move { x: x + 30.0, y: y + 10.0 },
+            Input::Move { x: x + 60.0, y: y + 20.0 },
+            Input::Button { button: 0x110, pressed: false },
+        ] {
+            assert!(rig.state.synthetic_input(event));
+            app.sync(&mut rig);
+        }
+        tick(&mut rig);
+        assert_ne!(frame(&rig, editor).loc, before.loc, "the drag must move the document");
+        assert_eq!((top(&rig, 1), focused(&rig)), (vec![question], Some(question)));
+        assert_eq!((active(&rig, question), active(&rig, editor)), (true, false), "the highlighted tab should match the window receiving keys");
+    });
+}
+
+#[test]
 fn the_active_tab_dims_while_the_palette_has_the_keyboard() {
     isolated("input_handler::touch_input_tests::raise_group_tests::the_active_tab_dims_while_the_palette_has_the_keyboard", || {
         let mut rig = Rig::start();
@@ -547,6 +580,38 @@ fn an_app_alert_stays_over_its_document_as_the_file_panel_closes() {
 }
 
 #[test]
+fn a_late_dialog_stays_behind_the_window_that_took_the_keyboard() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::a_late_dialog_stays_behind_the_window_that_took_the_keyboard", || {
+        let mut rig = Rig::start();
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", true);
+        let mut service = Program::connect(&mut rig, "olo.test.service", true);
+        let document = editor.surface();
+        let owner = editor.make(&mut rig, document);
+        editor.heard.hold = true;
+        for named in [true, false] {
+            let dialog = editor.surface();
+            let late = editor.begin_alert(&mut rig, dialog, named.then_some(document));
+            assert_eq!(focused(&rig), Some(late));
+            let prompt = service.surface();
+            service.begin_alert(&mut rig, prompt, None);
+            let front = service.drawn(&mut rig, prompt);
+            editor.entered(&mut rig);
+            editor.draw(&mut rig, dialog);
+            tick(&mut rig);
+            assert_eq!((top(&rig, 3), focused(&rig)), (vec![front, late, owner], Some(front)));
+            assert!(active(&rig, front) && !active(&rig, late));
+            assert!(editor.entered(&mut rig).is_empty());
+
+            rig.request_ok(Request::Activate { id: late });
+            assert_eq!((top(&rig, 1), focused(&rig), active(&rig, late)), (vec![late], Some(late), true));
+            assert_eq!(editor.entered(&mut rig), [dialog], "the activated dialog must receive the keyboard before it closes");
+            service.close(&mut rig, prompt);
+            editor.close(&mut rig, dialog);
+        }
+    });
+}
+
+#[test]
 fn activating_a_parent_and_closing_a_sibling_keep_typing_in_the_front_alert() {
     isolated("input_handler::touch_input_tests::raise_group_tests::activating_a_parent_and_closing_a_sibling_keep_typing_in_the_front_alert", || {
         let mut rig = Rig::start();
@@ -611,6 +676,95 @@ fn showing_the_desktop_never_gives_the_keyboard_to_a_window_behind_another() {
         rig.request_ok(toggle());
         assert_eq!((front(&rig), focused(&rig)), (vec![typing, behind], Some(typing)));
         assert_eq!((hiding, editor.entered(&mut rig)), (vec![], vec![1]), "only the second window should get the keyboard back");
+    });
+}
+
+#[test]
+fn showing_the_desktop_keeps_a_separate_stack_for_each_workspace() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::showing_the_desktop_keeps_a_separate_stack_for_each_workspace", || {
+        let mut rig = Rig::start();
+        rig.state.settings.tiling.ungrouped_apps.push("olo.test.editor".into());
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        let (behind, typing, away, moved) = (editor.open(&mut rig), editor.open(&mut rig), editor.open(&mut rig), editor.open(&mut rig));
+        rig.request_ok(Request::MoveToWorkspace { id: away, index: 1, output: None });
+        let toggle = || Request::RunShortcut { id: "show-desktop".into(), window: None, output: None };
+        rig.request_ok(toggle());
+        rig.request_ok(Request::MoveToWorkspace { id: moved, index: 1, output: None });
+        rig.request_ok(Request::SwitchWorkspace { index: 1, output: None });
+        assert_eq!(front(&rig), vec![away]);
+        rig.request_ok(toggle());
+        assert_eq!((rig.state.workspace(), front(&rig), focused(&rig)), (1, vec![], None));
+        rig.request_ok(Request::SwitchWorkspace { index: 0, output: None });
+        rig.request_ok(toggle());
+        assert_eq!((front(&rig), focused(&rig)), (vec![typing, behind], Some(typing)));
+        rig.request_ok(Request::SwitchWorkspace { index: 1, output: None });
+        assert!(front(&rig).is_empty());
+        rig.request_ok(toggle());
+        assert_eq!((front(&rig), focused(&rig)), (vec![away], Some(away)));
+        assert!(listed(&mut rig, moved).minimized);
+    });
+}
+
+#[test]
+fn showing_the_desktop_restores_the_order_after_a_canceled_preview() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::showing_the_desktop_restores_the_order_after_a_canceled_preview", || {
+        let mut rig = Rig::start();
+        let mut other = Program::connect(&mut rig, "olo.test.other", false);
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        let (behind, typing) = (other.open(&mut rig), editor.open(&mut rig));
+        let toggle = || Request::RunShortcut { id: "show-desktop".into(), window: None, output: None };
+        rig.request_ok(toggle());
+        // Preview the lower window last, so it goes back at the end of
+        // the parked list. Escape must leave the original stack intact.
+        rig.state.twitch_step(true, false, false);
+        if focused(&rig) != Some(behind) {
+            rig.state.twitch_step(true, false, false);
+        }
+        assert_eq!(focused(&rig), Some(behind));
+        rig.state.twitch_cancel();
+        assert!(front(&rig).is_empty());
+        rig.request_ok(toggle());
+        assert_eq!((front(&rig), focused(&rig)), (vec![typing, behind], Some(typing)));
+    });
+}
+
+#[test]
+fn showing_the_desktop_does_not_hide_or_focus_the_other_display() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::showing_the_desktop_does_not_hide_or_focus_the_other_display", || {
+        let mut rig = Rig::start();
+        rig.state.settings.tiling.ungrouped_apps.push("olo.test.editor".into());
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        let (other, typing) = (editor.open(&mut rig), editor.open(&mut rig));
+        rig.request_ok(Request::MoveToWorkspace { id: other, index: 0, output: Some("DSI-2".into()) });
+        rig.request_ok(Request::Activate { id: typing });
+        assert_eq!(listed(&mut rig, typing).output.as_deref(), Some("DSI-1"));
+        editor.entered(&mut rig);
+        let toggle = || Request::RunShortcut { id: "show-desktop".into(), window: None, output: None };
+        rig.request_ok(toggle());
+        assert_eq!((front(&rig), focused(&rig)), (vec![other], None));
+        rig.request_ok(toggle());
+        assert_eq!((front(&rig), focused(&rig)), (vec![typing, other], Some(typing)));
+        assert_eq!(editor.entered(&mut rig), vec![1]);
+    });
+}
+
+#[test]
+fn showing_the_desktop_leaves_manually_minimized_windows_alone() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::showing_the_desktop_leaves_manually_minimized_windows_alone", || {
+        let mut rig = Rig::start();
+        rig.state.settings.tiling.ungrouped_apps.push("olo.test.editor".into());
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        let (old, kept, manual, closing) = (editor.open(&mut rig), editor.open(&mut rig), editor.open(&mut rig), editor.open(&mut rig));
+        rig.request_ok(Request::Minimize { id: old });
+        let toggle = || Request::RunShortcut { id: "show-desktop".into(), window: None, output: None };
+        rig.request_ok(toggle());
+        assert!(listed(&mut rig, closing).minimized);
+        editor.close(&mut rig, 3);
+        rig.request_ok(Request::Activate { id: manual });
+        rig.request_ok(Request::Minimize { id: manual });
+        rig.request_ok(toggle());
+        assert_eq!((front(&rig), focused(&rig)), (vec![kept], Some(kept)));
+        assert!(listed(&mut rig, old).minimized && listed(&mut rig, manual).minimized);
     });
 }
 
@@ -713,6 +867,55 @@ fn a_new_olo_program_opening_after_a_switch_keeps_the_users_choice() {
 }
 
 #[test]
+fn the_first_folder_opened_from_the_desktop_gets_the_keyboard_after_a_workspace_choice() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::the_first_folder_opened_from_the_desktop_gets_the_keyboard_after_a_workspace_choice", || {
+        use super::{
+            Client, Window,
+            zwlr_layer_shell_v1::Layer,
+            zwlr_layer_surface_v1::{Anchor, KeyboardInteractivity},
+        };
+        use olo_protocol::SyntheticEvent as Input;
+
+        let mut rig = Rig::start();
+        let (server, peer) = UnixStream::pair().unwrap();
+        rig.state.display_handle.insert_client(server, std::sync::Arc::new(ClientState { ours: true.into(), ..ClientState::default() })).unwrap();
+        let connection = Connection::from_socket(peer).unwrap();
+        let mut queue = connection.new_event_queue();
+        let qh = queue.handle();
+        let mut client = Client::default();
+        let _registry = connection.display().get_registry(&qh, ());
+        let mut sync = |rig: &mut Rig, client: &mut Client| Window::roundtrip(rig, &connection, &mut queue, client);
+        sync(&mut rig, &mut client);
+        client.keyboard = Some(client.seat.as_ref().unwrap().get_keyboard(&qh, ()));
+        let desktop = client.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let layer = client.layers.as_ref().unwrap().get_layer_surface(&desktop, None, Layer::Background, "desktop".into(), &qh, desktop.clone());
+        layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+        desktop.commit();
+        sync(&mut rig, &mut client);
+        sync(&mut rig, &mut client);
+
+        let mut late = Program::connect(&mut rig, "olo.test.late", true);
+        rig.state.run_shortcut(Shortcut::Workspace(0), None);
+        for event in [Input::Move { x: 24.0, y: 80.0 }, Input::Button { button: 0x110, pressed: true }, Input::Button { button: 0x110, pressed: false }] {
+            assert!(rig.state.synthetic_input(event));
+        }
+        late.open(&mut rig);
+        sync(&mut rig, &mut client);
+        assert_eq!(client.command_focus.as_ref(), Some(&desktop), "another program took the desktop's keyboard");
+
+        let home = client.compositor.as_ref().unwrap().create_surface(&qh, ());
+        let xdg = client.shell.as_ref().unwrap().get_xdg_surface(&home, &qh, home.clone());
+        let folder = xdg.get_toplevel(&qh, ());
+        folder.set_app_id("olo.test.tracker".into());
+        home.commit();
+        sync(&mut rig, &mut client);
+        sync(&mut rig, &mut client);
+        assert_eq!(client.command_focus.as_ref(), Some(&home));
+    });
+}
+
+#[test]
 fn the_group_is_ready_on_the_first_frame_back_on_its_workspace() {
     isolated("input_handler::touch_input_tests::raise_group_tests::the_group_is_ready_on_the_first_frame_back_on_its_workspace", || {
         let mut rig = Rig::start();
@@ -732,6 +935,80 @@ fn the_group_is_ready_on_the_first_frame_back_on_its_workspace() {
         let groups = (listed(&mut rig, a).group, listed(&mut rig, b).group);
         assert_eq!((stayed, groups.0.is_some(), groups.0 == groups.1), (1, true, true));
         assert_eq!(focused(&rig), Some(b));
+    });
+}
+
+#[test]
+fn an_editor_moved_to_another_workspace_joins_the_tabs_at_their_tile() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::an_editor_moved_to_another_workspace_joins_the_tabs_at_their_tile", || {
+        use olo_protocol::Tile;
+        // The shortcut follows the window at once. Deskbar can leave it
+        // parked until the user switches to the destination workspace.
+        for (source, residents, follow) in [(1, 1, true), (2, 1, true), (3, 2, true), (1, 1, false), (2, 1, false)] {
+            let mut rig = Rig::start();
+            let mut app = Program::connect(&mut rig, "olo.test.editor", false);
+            app.heard.follow = true;
+            for _ in 0..source + residents {
+                app.open(&mut rig);
+                tick(&mut rig);
+            }
+            let mut press = |rig: &mut Rig, shortcut| {
+                rig.state.run_shortcut(shortcut, None);
+                for id in front(rig) {
+                    let w = window(rig, id);
+                    rig.state.glide_finish(&w);
+                }
+                // Resume tabs on the new workspace before the client
+                // receives its configure and commits at the new size.
+                tick(rig);
+                app.sync(rig);
+                app.sync(rig);
+                tick(rig);
+            };
+            press(&mut rig, Shortcut::Tile(Tile::Left));
+            for i in 0..residents {
+                if i > 0 {
+                    press(&mut rig, Shortcut::Workspace(0));
+                }
+                press(&mut rig, Shortcut::WindowToWorkspace(1));
+            }
+            press(&mut rig, Shortcut::Tile(if residents == 1 { Tile::Right } else { Tile::Bottom }));
+            let resident = focused(&rig).unwrap();
+            let destination = listed(&mut rig, resident);
+            assert!(destination.part.is_some());
+            assert_eq!(front(&rig).len(), residents);
+
+            press(&mut rig, Shortcut::Workspace(0));
+            let moving = focused(&rig).unwrap();
+            assert_eq!(front(&rig).len(), source);
+            let original = listed(&mut rig, moving);
+            assert_ne!(original.part, destination.part);
+            if follow {
+                press(&mut rig, Shortcut::WindowToWorkspace(1));
+            } else {
+                rig.request_ok(Request::MoveToWorkspace { id: moving, index: 1, output: None });
+                tick(&mut rig);
+                press(&mut rig, Shortcut::Workspace(1));
+            }
+            let joined = listed(&mut rig, moving);
+            assert_eq!((joined.workspace, focused(&rig), tabs(&rig, moving).len()), (1, Some(moving), residents + 1));
+            let check = |rig: &mut Rig, step| {
+                let now = listed(rig, resident);
+                assert_eq!((now.frame, now.part), (destination.frame, destination.part), "{source} to {residents}, follow={follow}, {step}");
+            };
+            check(&mut rig, "join");
+            assert_eq!((joined.frame, joined.part), (destination.frame, destination.part));
+            press(&mut rig, Shortcut::UndoArrangement);
+            assert_eq!(listed(&mut rig, moving).workspace, 0);
+            check(&mut rig, "undo");
+            press(&mut rig, Shortcut::Workspace(0));
+            let back = listed(&mut rig, moving);
+            assert_eq!((back.frame, back.part), (original.frame, original.part));
+            press(&mut rig, Shortcut::Workspace(1));
+            press(&mut rig, Shortcut::RedoArrangement);
+            check(&mut rig, "redo");
+            assert_eq!(listed(&mut rig, moving).part, destination.part);
+        }
     });
 }
 
@@ -1498,6 +1775,60 @@ fn a_dialog_shown_before_its_parents_display_returns_follows_unless_moved() {
         assert_eq!(frame(&rig, moved), kept);
         assert_eq!((top(&rig, 1), focused(&rig)), (vec![front], Some(front)));
         assert_eq!(frame(&rig, waiting).loc, crate::layout::over_parent(frame(&rig, document), frame(&rig, waiting).size));
+    });
+}
+
+#[test]
+fn an_alert_follows_its_tiled_parent_but_a_repositioned_panel_stays_put() {
+    isolated("input_handler::touch_input_tests::raise_group_tests::an_alert_follows_its_tiled_parent_but_a_repositioned_panel_stays_put", || {
+        let mut rig = Rig::start();
+        rig.state.plug_display("DSI-2", false).unwrap();
+        let mut editor = Program::connect(&mut rig, "olo.test.editor", false);
+        editor.heard.follow = true;
+        let (parent, panel, alert) = (editor.surface(), editor.surface(), editor.surface());
+        let id = editor.make(&mut rig, parent);
+        for n in [panel, alert] {
+            editor.heard.sizes.push((editor.heard.surfaces[n].clone(), (128, 72)));
+        }
+        editor.begin_child(&mut rig, panel, Some(parent));
+        let moved = editor.drawn(&mut rig, panel);
+        let size = frame(&rig, moved).size;
+        rig.request_ok(Request::Place { id: moved, frame: olo_protocol::Frame { x: 23, y: 33, width: size.w, height: size.h } });
+        let panel_window = window(&rig, moved);
+        rig.state.glide_finish(&panel_window);
+        editor.sync(&mut rig);
+        let kept = frame(&rig, moved);
+        editor.begin_alert(&mut rig, alert, Some(parent));
+        let question = editor.drawn(&mut rig, alert);
+        let owner = window(&rig, id);
+        let mut seen = Vec::new();
+        let mut expected = Vec::new();
+        let mut inspect = |rig: &mut Rig, label| {
+            rig.state.glide_finish(&owner);
+            // The parent receives its configure, then app_server receives its new buffer.
+            editor.sync(rig);
+            editor.sync(rig);
+            tick(rig);
+            let p = frame(rig, id);
+            let a = frame(rig, question);
+            assert_eq!(frame(rig, moved), kept, "the panel moved at {label}");
+            assert_eq!(focused(rig), Some(question), "the alert lost focus at {label}");
+            seen.push((label, a.loc));
+            expected.push((label, crate::layout::over_parent(p, a.size)));
+            p
+        };
+        let first = inspect(&mut rig, "open");
+        let tile = |x| Request::Arrange { windows: vec![olo_protocol::Placement { id, x, y: 0.0, w: 0.5, h: 1.0 }] };
+        rig.request_ok(tile(0.0));
+        let left = inspect(&mut rig, "left");
+        rig.request_ok(tile(0.5));
+        let right = inspect(&mut rig, "right");
+        assert!(right.loc.x > first.loc.x && right.loc.x > left.loc.x);
+        // Before the refit the old dialog would be off the right side of the screen.
+        rig.request_ok(Request::ConfigureOutput { mode_preview: None, name: "DSI-1".into(), config: olo_protocol::OutputConfig { scale: Some(1.5), ..Default::default() } });
+        let scaled = inspect(&mut rig, "scale");
+        assert!(scaled.size.w < right.size.w, "scale refit {right:?} to {scaled:?}, dialog moves {seen:?}, expected {expected:?}");
+        assert_eq!(seen, expected);
     });
 }
 
@@ -2702,6 +3033,14 @@ fn unmapping_the_bundles_keyboard_owner_hands_off_to_its_drawn_tab() {
         program.unmap(&mut rig, 0);
         assert!(owner.meta().no_buffer.get());
         assert_eq!(focused(&rig), Some(surviving), "the bundle did not hand the keyboard to its drawn tab");
+        // Try the app Overview before a paint has updated the stack.
+        use olo_protocol::SyntheticEvent as S;
+        rig.state.synthetic_input(S::SwipeBegin { fingers: 3 });
+        rig.state.synthetic_input(S::SwipeMove { dx: 0.0, dy: 40.0, ms: None });
+        let preview = rig.state.overview_info();
+        rig.state.synthetic_input(S::SwipeEnd { cancelled: true, ms: None });
+        assert_eq!(preview.app, Some(window(&rig, surviving).app_id()));
+        assert_eq!(preview.windows.iter().map(|w| w.id).collect::<Vec<_>>(), [surviving]);
         tick(&mut rig);
         assert_eq!(focused(&rig), Some(surviving), "the bundle frame took the keyboard back");
     });
@@ -5006,8 +5345,9 @@ fn after_a_restart_a_dialog_back_before_its_window_gives_it_the_keyboard() {
             app.drawn(&mut rig, doc);
             rig.request_ok(Request::Activate { id: o });
             app.draw(&mut rig, dialog);
-            app.drawn(&mut rig, dialog);
-            assert_eq!(focused(&rig), Some(o), "{case}: the dialog took the keyboard from the program the person went to");
+            let dialog = app.drawn(&mut rig, dialog);
+            assert_eq!((top(&rig, 1), focused(&rig)), (vec![o], Some(o)), "{case}");
+            assert!(active(&rig, o) && !active(&rig, dialog), "{case}");
             app.quit(&mut rig);
 
             let case = "a dialog opened as its app starts, put away with another window before it draws";

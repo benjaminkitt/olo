@@ -6,6 +6,46 @@ mod bounded_child;
 mod test_invocation;
 
 #[test]
+fn a_host_reports_lost_handover_records_once_without_account_details() {
+    use crate::drain::{Drain, HANDOVER_BYTES};
+
+    let line = r#"{"late":"seen","id":"private-account","at":1,"windows":[]}"#;
+    let oversized = json!({"late":"seen","id":"private-account","at":2,"windows":[],"model_cooldown":["x".repeat(HANDOVER_BYTES),300]}).to_string();
+    for (full, closed) in [(false, false), (true, false), (false, true)] {
+        let old = Drain::default();
+        let mut reader = Some(old.finishing().unwrap());
+        old.retire();
+        if closed {
+            drop(reader.take());
+        }
+        if full {
+            assert!(!old.tell(&oversized));
+        }
+        // Even a later successful write must not hide a lost update.
+        assert_eq!(old.tell(line), !closed);
+        assert_eq!(old.tell(line), !closed);
+        let mut warnings = Vec::new();
+        finish_handover(&old, &mut warnings);
+        let warnings = String::from_utf8(warnings).unwrap();
+        assert_eq!(warnings.lines().count(), usize::from(full || closed), "full={full}, closed={closed}");
+        assert!(!warnings.contains("private-account"));
+    }
+
+    // An accepted long record goes through the writer thread. It
+    // can discover a broken reader after the caller was told yes.
+    let old = Drain::default();
+    drop(old.finishing().unwrap());
+    old.retire();
+    let queued = json!({"late":"seen","id":"private-account","at":3,"windows":[],"model_cooldown":["x".repeat(libc::PIPE_BUF),300]}).to_string();
+    assert!(old.tell(&queued));
+    let mut warnings = Vec::new();
+    finish_handover(&old, &mut warnings);
+    let warnings = String::from_utf8(warnings).unwrap();
+    assert_eq!(warnings.lines().count(), 1, "the queued record never reached a reader");
+    assert!(!warnings.contains("private-account"));
+}
+
+#[test]
 fn a_failed_stop_keeps_the_control_socket_open() {
     // A mistaken exit(0) in the listener must fail this test.
     if std::env::var_os("OLO_TEST_FAILED_STOP").is_none() {

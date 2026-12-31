@@ -59,8 +59,14 @@ impl Daemon {
     /// [`Self::start`], its state folder `state` and its runtime folder `runtime` where given
     /// (each made, private, if it isn't there).
     fn start_in(name: &str, open_state: bool, state: Option<PathBuf>, runtime: Option<PathBuf>) -> Daemon {
-        use std::os::unix::fs::PermissionsExt as _;
+        let mut daemon = Self::spawn_in(name, open_state, state, runtime, None);
+        daemon.answers();
+        daemon
+    }
+
+    fn spawn_in(name: &str, open_state: bool, state: Option<PathBuf>, runtime: Option<PathBuf>, socket: Option<&Path>) -> Daemon {
         use std::os::unix::fs::DirBuilderExt as _;
+        use std::os::unix::fs::PermissionsExt as _;
         let dir = test_dir::TestDir::new(&format!("whose-{name}"));
         let home = dir.join("home");
         let state = state.unwrap_or_else(|| home.join(".local/state/olo-armada"));
@@ -72,9 +78,16 @@ impl Daemon {
             std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_olo-armadad"), dir.join("bin/oa")).unwrap();
-        let sock = state.join("armadad.sock");
-        let child = Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
-            .arg("daemon")
+        let mut command = Command::new(env!("CARGO_BIN_EXE_olo-armadad"));
+        command.arg("daemon");
+        let sock = match socket {
+            Some(path) => {
+                command.arg("--sock").arg(path);
+                path.to_owned()
+            }
+            None => state.join("armadad.sock"),
+        };
+        let child = command
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &home)
@@ -87,9 +100,7 @@ impl Daemon {
             .stderr(std::fs::File::create(dir.join("daemon.log")).unwrap())
             .spawn()
             .unwrap();
-        let mut daemon = Daemon { child, dir, home, sock };
-        daemon.answers();
-        daemon
+        Daemon { child, dir, home, sock }
     }
 
     /// Waits till it answers on its socket.
@@ -346,6 +357,30 @@ fn wait_for_view(daemon: &Daemon, what: &str, ready: impl Fn(&olo_armada_proto::
     }
 }
 
+/// A completed failed start is still readable, even on another upgrade.
+/// No running shell can redraw its own diagnostic in the new daemon.
+#[test]
+fn a_failed_shell_keeps_its_screen_through_two_updates() {
+    use olo_armada_proto::{AgentState, ResponseData};
+
+    let mut daemon = Daemon::start("failed-shell", false);
+    daemon.run("failed", "printf '%s %s\\n' startup failed; exit 7", true);
+    let exited = |view: &olo_armada_proto::AgentView| matches!(view.state, AgentState::Exited { code: 7 });
+    let first = wait_for_view(&daemon, "failed shell", exited);
+    let check = |daemon: &Daemon| {
+        let row = wait_for_view(daemon, "retained shell", exited);
+        assert_eq!((&row.agent_id, &row.pty_id), (&first.agent_id, &first.pty_id));
+        assert!(row.has_pty && row.pid.is_none());
+        let read = daemon.ask(Request::AgentRead { tree_id: "t".into(), handle: "failed".into(), lines: 10, raw: true }).unwrap();
+        assert!(matches!(read.data, Some(ResponseData::ReadOutput { text, .. }) if text.contains("startup failed")));
+    };
+    check(&daemon);
+    daemon.hand_over();
+    check(&daemon);
+    daemon.hand_over();
+    check(&daemon);
+}
+
 /// A Codex prompt can look idle during a tool call. The new build must
 /// remember the turn it saw start, and let it end while a job still runs.
 #[test]
@@ -575,7 +610,13 @@ fn an_agents_open_job_wait_gets_the_end_across_an_update() {
     written(&daemon.dir, "kim.sock");
     daemon.run("sam", r#"
         mkfifo gate pipe-gate
-        tty=$(oa job run t tty -- sh -c 'touch tty-started; read line < gate; exit 17' | awk 'NR==1 {print $2}')
+        tty=$(oa job run t tty -- sh -c '
+            touch tty-started
+            read line < gate
+            oa job list t > job-list 2>&1; echo "exit=$?" >> job-list
+            oa list > agent-list 2>&1; echo "exit=$?" >> agent-list
+            exit 17
+        ' | awk 'NR==1 {print $2}')
         pipe=$(oa job run t pipe --no-tty --slot build --lock check -- env OLO_ARMADA_SOCK="$OLO_ARMADA_SOCK" sh -c '
             echo "before $$"
             echo $$ > pipe-started
@@ -638,6 +679,15 @@ fn an_agents_open_job_wait_gets_the_end_across_an_update() {
     assert!(tty.contains("exit=17"), "{tty}");
     assert!(pipe.contains("exit=23\n"), "{pipe}");
     assert_eq!(daemon.said("log"), format!("before {shell}\nafter {shell}\nexit=0\n"));
+    // No agent socket was given to the terminal job. The job command
+    // reaches the operator socket. The ordinary command stops locally.
+    let job = daemon.said("job-list");
+    let ordinary = daemon.said("agent-list");
+    assert!(job.contains("not_yours") && job.contains("exit=1"), "{job}");
+    assert!(!ordinary.contains("not_yours") && ordinary.contains("exit=2"), "{ordinary}");
+    for refusal in [&job, &ordinary] {
+        assert!(refusal.contains("agent `t/sam`") && refusal.contains("jobs do not inherit") && refusal.contains("OLO_ARMADA_SOCK"), "{refusal}");
+    }
     assert!(daemon.said("own").contains("exit=0"));
     for file in ["people", "other"] {
         let refusal = daemon.said(file);
@@ -1206,6 +1256,90 @@ fn a_runs_sockets_made_again_answer_it_alone_and_nothing_put_in_their_place() {
     assert!(!said.contains("\"cut_off\""), "{said}");
 }
 
+#[test]
+fn a_custom_socket_keeps_the_users_file_and_folder_permissions() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = test_dir::TestDir::new("operator");
+    let folder = dir.join("shared");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o750)).unwrap();
+    let path = folder.join("notes");
+    let notes = "Keep my changes.\n";
+    std::fs::write(&path, notes).unwrap();
+    let mut refused = Daemon::spawn_in("occupied", false, None, None, Some(&path));
+    let by = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = refused.child.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(1), "{}", refused.log_tail());
+            break;
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), notes);
+        assert!(Instant::now() < by, "the daemon did not refuse an occupied path");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&folder), 0o750);
+    let sock = folder.join("desk.sock");
+    drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
+    let mut daemon = Daemon::spawn_in("custom", false, None, None, Some(&sock));
+    daemon.answers();
+    assert_eq!(mode(&sock), 0o600);
+    assert_eq!(mode(&folder), 0o750);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), notes);
+}
+
+/// Two daemons on the same database disagree about the host's settings
+/// and can save changes to an agent the other has already removed.
+#[test]
+fn a_state_folder_has_one_daemon_even_after_an_update() {
+    let state = test_dir::TestDir::new("one-owner");
+    let mut first = Daemon::start_in("owner", false, Some(state.clone()), None);
+    // A pool socket can share this folder. Its account lock is independent.
+    let accounts = std::fs::File::open(&*state).unwrap();
+    accounts.try_lock_shared().unwrap();
+    let alias = first.dir.join("same-state");
+    std::os::unix::fs::symlink(&*state, &alias).unwrap();
+    let other = first.dir.join("other.sock");
+    for (i, dir) in [state.as_path(), alias.as_path()].into_iter().enumerate() {
+        let mut second = Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
+            .args(["daemon", "--state-dir"])
+            .arg(dir)
+            .arg("--sock")
+            .arg(&other)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &first.home)
+            .env("USER", "olo-test")
+            .env("XDG_RUNTIME_DIR", first.dir.join("rt"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let by = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = second.try_wait().unwrap() {
+                assert_eq!(status.code(), Some(1));
+                break;
+            }
+            if other.exists() || Instant::now() >= by {
+                let _ = second.kill();
+                let _ = second.wait();
+                panic!("a second daemon started or waited on the same state");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!other.exists());
+        assert!(first.ask(Request::DaemonStatus).is_some_and(|r| r.ok));
+        if i == 0 {
+            first.hand_over();
+        }
+    }
+    drop(first);
+    let next = Daemon::start_in("successor", false, Some(state.clone()), None);
+    assert!(next.ask(Request::DaemonStatus).is_some_and(|r| r.ok));
+}
+
 /// A second daemon of the account's given the same runtime folder (a scratch daemon on a
 /// state folder of its own) takes its own folder for its agents' sockets, and removes none of
 /// the first's runs as it starts: the first's agent is answered on its own socket after.
@@ -1242,8 +1376,13 @@ fn runtime_of(base: &Path, len: usize) -> PathBuf {
 /// to a screen's, a home of more than about 31 bytes started no agent at all.)
 #[test]
 fn a_folder_too_long_for_an_agents_sockets_starts_no_agent_in_words() {
+    let warnings = |daemon: &Daemon| match daemon.ask(Request::DaemonStatus).and_then(|r| r.data) {
+        Some(olo_armada_proto::ResponseData::DaemonStatus(status)) => status.sockets_said(),
+        _ => panic!("The daemon did not answer the status request"),
+    };
     let base = test_dir::TestDir::new("edge");
     let fits = Daemon::start_in("edge81", false, None, Some(runtime_of(&base, 81)));
+    assert!(warnings(&fits).is_empty(), "the longest usable path caused a warning");
     let d = fits.dir.clone();
     fits.run("a", &format!("echo \"$OLO_ARMADA_SOCK\" > {d}/a.sock; {}; sleep 600", oa_into(&d, "a-own", "whoami"), d = d.display()), false);
     let sock = written(&d, "a.sock");
@@ -1253,12 +1392,16 @@ fn a_folder_too_long_for_an_agents_sockets_starts_no_agent_in_words() {
 
     let state = base.join(format!("state-{}", "y".repeat(82usize.saturating_sub(base.as_os_str().len() + 11))));
     let long = Daemon::start_in("edge82", false, Some(state), Some(runtime_of(&base, 82)));
+    let before = warnings(&long);
+    assert!(
+        before.len() == 1 && before[0].contains("108") && before[0].contains("107") && before[0].contains("OLO_ARMADA_STATE_DIR") && before[0].contains("XDG_RUNTIME_DIR"),
+        "status before any agent started: {before:?}"
+    );
     long.in_project();
     let mut m = AgentManifest::minimal("t", "a", CliKind::Command, long.dir.to_str().unwrap());
     m.flags = vec!["/bin/sh".into(), "-c".into(), "sleep 600".into()];
     let made = long.ask(Request::AgentUpsert { manifest: m, start_now: true }).expect("the daemon answers");
-    let said = format!("{:?}", made.error);
-    assert!(!made.ok && said.contains("no agent can be started: its sockets would be in") && said.contains("OLO_ARMADA_STATE_DIR") && said.contains("XDG_RUNTIME_DIR"), "{said}");
+    assert!(!made.ok && made.error.as_ref().is_some_and(|error| error.contains(before[0].as_str())), "{made:?}");
     assert!(long.ask(Request::DaemonStatus).is_some_and(|r| r.ok), "the daemon stopped answering");
 }
 

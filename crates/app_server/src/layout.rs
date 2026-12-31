@@ -1229,7 +1229,26 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
         // Where it was let go, on its own: not into its app's group.
         *window.meta().grouping.borrow_mut() = crate::shell::groups::Grouping::Alone;
-        self.space.map_element(window, want, true);
+        self.space.relocate_element(&window, want);
+    }
+
+    /// `new_toplevel` already put the window in the stack and chose the
+    /// active tab. A first buffer only tells us where the dialog fits.
+    /// Raising it again can cover another program's prompt while that
+    /// prompt still receives the keys.
+    fn position_dialog(&mut self, window: &WindowElement, to: Point<i32, smithay::utils::Logical>) {
+        self.space.relocate_element(window, to);
+        if !crate::shell::groups::is_alert(window) {
+            return;
+        }
+        // Focus and auto-tiling can already have lifted an undrawn alert
+        // over a tile. Keep it behind until it or its parent comes forward.
+        if let Some(front) = self.focused_window().or_else(|| self.focused_bundle()).filter(|w| w != window) {
+            window.meta().kept_back.set(true);
+            if self.space.elements().position(|w| w == window) > self.space.elements().position(|w| *w == front) {
+                self.stack_under(window, &front);
+            }
+        }
     }
 
     /// Place a parentless alert over the document that had the keyboard
@@ -1257,7 +1276,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         {
             let g = smithay::desktop::space::SpaceElement::geometry(window);
             if let Some(at) = self.child_frame(doc, g.size) {
-                self.space.map_element(window.clone(), at.frame.loc - g.loc, true);
+                self.position_dialog(window, at.frame.loc - g.loc);
                 return;
             }
         }
@@ -1265,11 +1284,8 @@ impl<B: Backend + 'static> AnvilState<B> {
     }
 
     /// `window` in the middle of the display the pointer is on, kept off
-    /// what Deskbar keeps for itself: in front and active, as a new
-    /// window is, unless it is quiet (a later window of an act not raised
-    /// yet, or one of an act superseded, `RaiseGroups::quiet`), which
-    /// stays where it is among the others, under the window with the
-    /// keyboard.
+    /// what Deskbar keeps for itself. A quiet window opens directly
+    /// under the window with the keyboard.
     fn place_in_display_middle(&mut self, window: &WindowElement) {
         let (Some(loc), Some(g)) = (self.space.element_location(window), self.space.element_geometry(window)) else { return };
         let at = self.pointer.current_location();
@@ -1282,7 +1298,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         *window.meta().grouping.borrow_mut() = crate::shell::groups::Grouping::Alone;
         let to = loc + Point::from((x - g.loc.x, y - g.loc.y));
         if !self.quiet(window) {
-            self.space.map_element(window.clone(), to, true);
+            self.position_dialog(window, to);
             return;
         }
         self.space.relocate_element(window, to);
@@ -1338,8 +1354,10 @@ impl<B: Backend + 'static> AnvilState<B> {
         if family_back
             && let Some(focused) = self.focused_window()
             && focused != *alert
-            && self.is_or_over(focused, &root)
-            && self.alert_over(&root).as_ref() == Some(alert)
+            && self.is_or_over(focused.clone(), &root)
+            // Restoring focus can lift an older sibling over the new
+            // alert while it waits for its first buffer.
+            && self.alert_over(&root).is_some_and(|front| front == *alert || (front == focused && focused.id() < alert.id()))
         {
             self.focus_window(alert);
         }
@@ -1530,7 +1548,24 @@ impl<B: Backend + 'static> AnvilState<B> {
             x = x.min(out.loc.x + out.size.w - size.w - MARGIN).max(out.loc.x);
             y = y.min(out.loc.y + out.size.h - size.h - MARGIN).max(out.loc.y);
         }
-        Some(Centred::placed(Centre::Parent, smithay::utils::Rectangle::new((x, y).into(), size), over.x))
+        let frame = smithay::utils::Rectangle::new((x, y).into(), size);
+        Some(Centred { over: Some(pg), ..Centred::placed(Centre::Parent, frame, over.x) })
+    }
+
+    /// A tile, a zoom or a new display scale can move the parent without
+    /// changing this dialog’s size. Leave a dialog moved by hand alone.
+    pub(crate) fn follow_parent_frame(&mut self, child: &WindowElement, parent: &WindowElement) {
+        let Some(Centred { over: Some(was), frame, .. }) = child.meta().centred.get() else { return };
+        if child.meta().move_in_hand.get() || self.parent_frame(parent) == Some(was) {
+            return;
+        }
+        if self.space.element_geometry(child).is_some_and(|g| g.loc != frame.loc) {
+            child.meta().centred.set(None);
+            return;
+        }
+        if let Some(surface) = child.wl_surface() {
+            self.place_over_parent_as(&surface, false);
+        }
     }
 
     /// Where `parent` is, or, put away, where it comes back: the frame its
@@ -1724,8 +1759,8 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
-    /// [`Self::place_over_parent`]; `raise`: as it first shows, raised and
-    /// made active unless it is quiet (`RaiseGroups::quiet`: then directly
+    /// [`Self::place_over_parent`]. On first showing (`raise`), keep the
+    /// opening order unless it is quiet (`RaiseGroups::quiet`: then directly
     /// over its parent, without the keyboard, wherever that is among the
     /// others, and kept back, `WindowMeta::kept_back`); else (placed
     /// again) only moved, where it is among the others and as active as
@@ -1764,7 +1799,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             None => window.meta().saved_location.set(to),
             Some(_) if !parent_shows => self.space.relocate_element(&window, to),
             Some(_) if raise && (!quiet || takes_it) => {
-                self.space.map_element(window.clone(), to, true);
+                self.position_dialog(&window, to);
                 if takes_it {
                     info!(window = window.id(), "a superseded act's window over the window with the keyboard: it takes it");
                     self.focus_window(&window);
@@ -1934,6 +1969,9 @@ impl<B: Backend + 'static> AnvilState<B> {
         // (A display plugged in or a lid opened while a remote device has
         // the session stays out of the layout, dark.)
         self.remote_hide_others();
+        if self.space.outputs().next().is_none() {
+            self.felt.no_display();
+        }
         self.sync_lid_panel();
         self.sync_lid_inhibit();
         // A display sliding under a swipe that is gone, hidden by the lid

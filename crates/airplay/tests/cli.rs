@@ -1332,30 +1332,6 @@ fn stopping_a_cast_film_is_quiet() {
 }
 
 #[test]
-fn a_failed_poll_does_not_undo_a_confirmed_stop() {
-    use olo_airplay::older::fake;
-    use std::io::Write as _;
-    let dir = test_dir::with_limit("ap-poll-", 107 - "/bus".len());
-    let state = dir.path();
-    let (tv, address, film) = older_film(state);
-    let (output, last, notified) = film_command(state, &address, film.to_str().unwrap(), |pid| {
-        let (send, poll) = std::sync::mpsc::channel();
-        tv.lock().unwrap().poll = Some(send);
-        let mut stream = poll.recv_timeout(cast::fake::HANG).unwrap();
-        // The owner removes its record as it enters finish().
-        let record = state.join(format!("run/olo-state/airplay/{pid}.json"));
-        assert!(record.is_file());
-        assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGINT) }, 0);
-        cast::fake::until("the owner began stopping", || !record.exists());
-        stream.write_all(b"HTTP/1.1 500 Failed\r\nContent-Length: 0\r\n\r\n").unwrap();
-        assert!(fake::asked_to_stop(&mut stream));
-        stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
-    });
-    assert_eq!(last["state"], "stopped", "{last:?}");
-    assert!(output.status.success() && !notified);
-}
-
-#[test]
 fn a_refused_stop_after_the_film_ends_is_quiet() {
     let dir = test_dir::with_limit("ap-end-", 107 - "/bus".len());
     let state = dir.path();

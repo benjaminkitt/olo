@@ -205,6 +205,12 @@ pub enum AdvancedMsg {
     PoolChanged(Box<(PoolStatus, Vec<ProviderConfigInfo>)>),
     /// The agent as the main window was last told it.
     Agent(Box<AgentView>),
+    /// The original agent left the list or the host refused its ID.
+    AgentLeft,
+    /// A fresh connection confirmed the same agent, or the host's capabilities changed.
+    Host(Arc<ArmadaConn>, bool),
+    Disconnected,
+    Received(std::sync::Weak<ArmadaConn>, Box<AdvancedMsg>),
     /// The daemon said the agent's reminders changed: they are read again.
     RemindersChanged,
     Choose(usize),
@@ -268,7 +274,7 @@ pub struct AdvancedWindow {
     editing_from: String,
     /// The reminder whose removal is being asked.
     removing: Option<String>,
-    nudge: Child<TextField>,
+    pub(super) nudge: Child<TextField>,
     nudge_scroll: ScrollHandle,
     /// The words the nudge's field was given (what Revert goes back to); whether they
     /// changed elsewhere as the person wrote.
@@ -280,6 +286,11 @@ pub struct AdvancedWindow {
     busy: bool,
     /// The daemon has none of this window's requests: "Update Olo on HOST".
     older: bool,
+    /// A host that understands the agent ID checks it while saving.
+    by_id: bool,
+    disconnected: bool,
+    /// The editor now holds only the person's unsaved text.
+    detached: bool,
     /// What became of the last thing done, and whether that is a failure.
     said: Option<(String, bool)>,
     /// What [`Self::said`] says of an unanswered call, and the transport's own words for it
@@ -292,7 +303,7 @@ pub struct AdvancedWindow {
 
 impl AdvancedWindow {
     /// The window for `agent`, on the host `host_label` names.
-    pub fn open(conn: Arc<ArmadaConn>, host_label: crate::HostName, agent: AgentView, pool: PoolStatus, providers: Vec<ProviderConfigInfo>) -> WindowHandle<AdvancedWindow> {
+    pub fn open(conn: Arc<ArmadaConn>, host_label: crate::HostName, agent: AgentView, pool: PoolStatus, providers: Vec<ProviderConfigInfo>, by_id: bool) -> WindowHandle<AdvancedWindow> {
         let title = olo_kit::tr!("{} — Advanced", agent.handle).to_owned();
         // (As wide as the Reminders footer's buttons need, in the language they show.)
         let sections = sections_w();
@@ -300,10 +311,10 @@ impl AdvancedWindow {
         // (Never narrower than Add Reminder… needs, in the language shown, either.)
         let least = LEAST_W.max((2.0 * m::WINDOW_INSET + reminder_buttons_w(1)).ceil());
         let opts = WindowOptions::new(title, wide, WELL_H).min_size(least, WELL_H).dialog().child();
-        olo_kit::open_window(opts, move |cx| Self::new(conn, host_label, agent, pool, providers, cx))
+        olo_kit::open_window(opts, move |cx| Self::new(conn, host_label, agent, pool, providers, by_id, cx))
     }
 
-    fn new(conn: Arc<ArmadaConn>, host_label: crate::HostName, agent: AgentView, pool: PoolStatus, providers: Vec<ProviderConfigInfo>, cx: &mut Cx<Self>) -> Self {
+    fn new(conn: Arc<ArmadaConn>, host_label: crate::HostName, agent: AgentView, pool: PoolStatus, providers: Vec<ProviderConfigInfo>, by_id: bool, cx: &mut Cx<Self>) -> Self {
         let editor_scroll = ScrollHandle::new();
         let editor = cx.new_view(|_| TextField::new().name("Reminder").multiline(false).scrolled_by(&editor_scroll));
         let nudge_scroll = ScrollHandle::new();
@@ -350,6 +361,9 @@ impl AdvancedWindow {
             model_other,
             busy: false,
             older: false,
+            by_id: by_id && !agent.agent_id.is_empty(),
+            disconnected: false,
+            detached: false,
             said: None,
             said_tip: None,
             conversation: Default::default(),
@@ -378,13 +392,18 @@ impl AdvancedWindow {
         let conn = self.conn.clone();
         let messenger = cx.messenger();
         olo_kit::app_kit::pool::run(move || {
+            let deliver = |message| messenger.send(AdvancedMsg::Received(Arc::downgrade(&conn), Box::new(message)));
             let got = match conn.call_reply(request) {
                 Ok(reply) if reply.ok => Ok(Box::new(reply.data.unwrap_or(ResponseData::Ok))),
+                Ok(reply) if reply.error_code.as_deref() == Some("agent_left") => {
+                    deliver(AdvancedMsg::AgentLeft);
+                    return;
+                }
                 Ok(reply) if is_older(&reply) => Err(Failure::Older),
                 Ok(reply) => Err(Failure::Said(reply.error.unwrap_or_else(|| olo_kit::words::tr("The daemon refused.").into()))),
                 Err(e) => Err(Failure::Unanswered(e)),
             };
-            messenger.send(AdvancedMsg::Answered(asked, got));
+            deliver(AdvancedMsg::Answered(asked, got));
         })
         .detach();
         cx.invalidate();
@@ -409,6 +428,7 @@ impl AdvancedWindow {
 
     fn request(&self, set: Set) -> Request {
         Request::AgentSetAdvanced {
+            agent_id: self.by_id.then(|| self.agent.agent_id.clone()),
             tree_id: self.agent.tree_id.clone(),
             handle: self.agent.handle.clone(),
             keep_going_message: set.keep_going_message,
@@ -495,6 +515,26 @@ impl AdvancedWindow {
         self.nudge.read(cx).text().trim() != self.nudge_from.trim()
     }
 
+    fn read_only(&self) -> bool {
+        self.disconnected || self.detached
+    }
+
+    fn has_draft(&self, cx: &Cx<Self>) -> bool {
+        self.nudge.read(cx).text() != self.nudge_from
+            || (self.editing.is_some() && self.editor.read(cx).text() != self.editing_from)
+            || (self.other_chosen() && self.model_other.read(cx).text() != self.agent.model.as_deref().unwrap_or_default())
+    }
+
+    fn detach(&mut self, cx: &mut Cx<Self>) {
+        if !self.has_draft(cx) {
+            cx.close_window();
+            return;
+        }
+        self.detached = true;
+        self.removing = None;
+        cx.invalidate();
+    }
+
     /// The agent as the main window was told it last: what isn't being written follows it.
     fn take_agent(&mut self, agent: AgentView, cx: &mut Cx<Self>) {
         if agent.older_than(&self.agent) {
@@ -556,7 +596,7 @@ impl AdvancedWindow {
         let p = theme::palette();
         let handle = self.agent.handle.clone();
         let mut pane = div().w_full().flex().flex_col().gap(px(m::SPACING)).child(StringView::new(olo_kit::tr!("{} gets these reminders each time it shortens its context.", handle)).wrap(true));
-        let can = !self.older && !self.busy;
+        let can = !self.older && !self.busy && !self.read_only();
 
         if let Some(id) = &self.editing {
             let focused = self.editor.read(cx).is_focused();
@@ -572,7 +612,7 @@ impl AdvancedWindow {
                     }),
                 )),
             ));
-            let empty = self.editor.read(cx).text().trim().is_empty();
+            let save = can && (id.is_some() || self.by_id) && !self.editor.read(cx).text().trim().is_empty();
             let buttons = div()
                 .flex()
                 .flex_row()
@@ -580,8 +620,8 @@ impl AdvancedWindow {
                 .justify_end()
                 .gap(px(m::TIGHT))
                 .w_full()
-                .child(Button::new(olo_kit::tr!("Cancel")).on_click(cx.msg(AdvancedMsg::CancelEdit)))
-                .child(Button::new(olo_kit::tr!("Save Reminder")).default(true).enabled(can && !empty).on_click(cx.msg(AdvancedMsg::SaveReminder)));
+                .child(Button::new(olo_kit::tr!("Cancel")).enabled(!self.read_only()).on_click(cx.msg(AdvancedMsg::CancelEdit)))
+                .child(Button::new(olo_kit::tr!("Save Reminder")).default(save).enabled(save).on_click(cx.msg(AdvancedMsg::SaveReminder)));
             return pane.child(StringView::new(title).bold(true)).child(well).child(buttons).into_element();
         }
 
@@ -682,7 +722,7 @@ impl AdvancedWindow {
             (Some(_), Some(by)) => olo_kit::tr!("Set by {}, and given under a line saying whose words they are.", by.said()).to_owned(),
             (Some(_), None) => olo_kit::tr!("Set before Olo kept who set them.").to_owned(),
         };
-        let can = !self.older && !self.busy;
+        let can = !self.older && !self.busy && !self.read_only();
         // (Its wait and its most in a row, as Rex's in Preferences; an older daemon's agent
         // has neither to choose: the menus say what it does, off, and the words why.)
         let div_x = divider_for(&[olo_kit::tr!("Send after:"), olo_kit::tr!("In a row, at most:")]);
@@ -732,7 +772,7 @@ impl AdvancedWindow {
                 CheckBox::new(olo_kit::tr!("Keep {} going when it stops with work left", handle), self.agent.keep_going)
                     .height(m::CONTROL_HEIGHT)
                     .wrap()
-                    .enabled(!self.busy)
+                    .enabled(!self.busy && !self.read_only())
                     .on_toggle(cx.msg_with(|on: &bool| AdvancedMsg::KeepGoing(*on))),
             )
             .child(menus.0)
@@ -757,14 +797,14 @@ impl AdvancedWindow {
         // (Nothing of Pi's is Auto Approve's: the daemon refuses it, and the line below says
         // why. `CliKind::auto_approve_answers`.)
         let answers = self.agent.cli.auto_approve_answers();
-        let can = !self.older && !self.busy && answers;
+        let can = !self.older && !self.busy && !self.read_only() && answers;
         let claude = self.agent.cli == CliKind::Claude;
         let div_x = divider_for(&["Answer after:", "If a person must decide:"]);
         let mut pane = div().w_full().flex().flex_col().gap(px(m::STACK)).child(group_title("Automatic answers")).child(
             CheckBox::new(olo_kit::tr!("Automatically answer eligible prompts with Yes"), self.agent.auto_approve)
                 .height(m::CONTROL_HEIGHT)
                 .wrap()
-                .enabled(!self.busy && answers)
+                .enabled(!self.busy && !self.read_only() && answers)
                 .on_toggle(cx.msg_with(|on: &bool| AdvancedMsg::AutoApprove(*on))),
         );
         match self.agent.auto_approve_after_secs {
@@ -853,21 +893,10 @@ impl AdvancedWindow {
         // (The harness's own names, as the launch dialog lists them.)
         let options: Vec<SharedString> = presets.iter().map(|(label, _)| SharedString::from(*label)).collect();
         let div_x = divider_for(&[olo_kit::tr!("Model:"), olo_kit::tr!("Model ID:")]);
-        let can = !self.older && !self.busy;
-        let mut pane = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(m::SPACING))
-            .child(group_title("Next start"))
-            .child(
-                MenuField::new("advanced-model", options, self.model_idx)
-                    .label(olo_kit::tr!("Model:"))
-                    .divider(div_x)
-                    .width(width)
-                    .enabled(can)
-                    .on_change(cx.msg_with(|i: &usize| AdvancedMsg::Model(*i))),
-            );
+        let can = !self.older && !self.busy && !self.read_only();
+        let mut pane = div().w_full().flex().flex_col().gap(px(m::SPACING)).child(group_title("Next start")).child(
+            MenuField::new("advanced-model", options, self.model_idx).label(olo_kit::tr!("Model:")).divider(div_x).width(width).enabled(can).on_change(cx.msg_with(|i: &usize| AdvancedMsg::Model(*i))),
+        );
         if self.other_chosen() {
             let typed = self.model_other.read(cx).text().trim().to_owned();
             let new = !typed.is_empty() && Some(typed.as_str()) != self.agent.model.as_deref();
@@ -879,7 +908,7 @@ impl AdvancedWindow {
                     .gap(px(m::TIGHT))
                     .w_full()
                     .child(div().flex_1().min_w_0().child(TextControl::new(cx, &self.model_other).label(olo_kit::tr!("Model ID:")).divider(div_x)))
-                    .child(Button::new(olo_kit::tr!("Set Model")).height(m::CONTROL_HEIGHT).enabled(can && new).on_click(cx.msg(AdvancedMsg::SetOtherModel))),
+                    .child(Button::new(olo_kit::tr!("Set Model")).height(m::CONTROL_HEIGHT).enabled(can && new && self.by_id).on_click(cx.msg(AdvancedMsg::SetOtherModel))),
             );
         }
         // (The box is the agent's own leave, kept with it, changeable whether or not the
@@ -887,12 +916,20 @@ impl AdvancedWindow {
         // when both say so. Greyed, a person couldn't take the leave back before lending
         // that harness's accounts; the words say what its next start does, and why. They
         // said the pool was used on a host where none ran: the lead's live run, 2026-12-08.)
-        let pool_said = if self.agent.allow_token_pool { self.pool_message(false) } else { olo_kit::tr!("{} starts with its own sign-in.", handle) };
+        let pool_said = if self.agent.allow_token_pool {
+            self.pool_message(false)
+        } else if self.agent.cli == CliKind::Claude && self.agent.lineage.started_with.as_ref().is_some_and(|with| with.claude_pool_file) {
+            olo_kit::words::tr(olo_armada_proto::CLAUDE_POOL_WARNING).to_owned()
+        } else if self.agent.cli == CliKind::Codex && self.agent.account_hold.is_none() {
+            olo_kit::tr!("Codex follows this account’s proxy settings.").to_owned()
+        } else {
+            olo_kit::tr!("{} starts with its own sign-in.", handle)
+        };
         pane = pane.child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.0))
+                .gap(px(m::TIGHT))
                 .w_full()
                 .child(CheckBox::new(olo_kit::tr!("Use Token Manager"), self.agent.allow_token_pool).height(m::CONTROL_HEIGHT).enabled(can).on_toggle(cx.msg_with(|on: &bool| AdvancedMsg::Pool(*on))))
                 .child(div().pl(px(m::MARK_SIZE + m::MARK_GAP)).child(StringView::new(pool_said).size(style::SMALL_SIZE).dim(true).wrap(true))),
@@ -987,7 +1024,53 @@ impl View for AdvancedWindow {
     type Message = AdvancedMsg;
 
     fn message(&mut self, msg: AdvancedMsg, cx: &mut Cx<Self>) {
+        if self.read_only()
+            && !matches!(msg, AdvancedMsg::Choose(_) | AdvancedMsg::Close | AdvancedMsg::NudgeTyped | AdvancedMsg::EditorTyped | AdvancedMsg::OtherTyped)
+            && (self.detached || !matches!(msg, AdvancedMsg::Host(..) | AdvancedMsg::AgentLeft | AdvancedMsg::PoolChanged(_)))
+        {
+            return;
+        }
+        // A delayed reply can arrive before the main window learns of a removal.
+        let target = match &msg {
+            AdvancedMsg::Agent(view) => Some(view.as_ref()),
+            AdvancedMsg::Answered(_, Ok(data)) => match data.as_ref() {
+                ResponseData::Agent(view) => Some(view),
+                _ => None,
+            },
+            _ => None,
+        };
+        if target.is_some_and(|view| view.agent_id != self.agent.agent_id || view.tree_id != self.agent.tree_id || view.handle != self.agent.handle) {
+            return self.detach(cx);
+        }
+        if !self.by_id && (matches!(msg, AdvancedMsg::SaveNudge | AdvancedMsg::SetOtherModel) || (matches!(msg, AdvancedMsg::SaveReminder) && matches!(self.editing, Some(None)))) {
+            return;
+        }
         match msg {
+            AdvancedMsg::AgentLeft => self.detach(cx),
+            AdvancedMsg::Received(from, reply) => {
+                if from.upgrade().is_some_and(|conn| Arc::ptr_eq(&conn, &self.conn)) {
+                    self.message(*reply, cx);
+                }
+            }
+            AdvancedMsg::Disconnected => {
+                self.disconnected = true;
+                self.by_id = false;
+                self.busy = false;
+                self.removing = None;
+                cx.invalidate();
+            }
+            AdvancedMsg::Host(conn, by_id) => {
+                self.conn = conn;
+                self.by_id = by_id && !self.agent.agent_id.is_empty();
+                if self.by_id {
+                    self.older = false;
+                }
+                if std::mem::take(&mut self.disconnected) {
+                    self.read_reminders(cx);
+                    self.resume_conversations(cx);
+                }
+                cx.invalidate();
+            }
             // (Each is news from the host: what was said of its silence goes, as the main
             // window's line goes. It stayed red after the host had taken the request and
             // told the agent's new setting: the lead's live run, 2026-12-08.)
@@ -1003,7 +1086,9 @@ impl View for AdvancedWindow {
                 self.read_reminders(cx);
             }
             AdvancedMsg::PoolChanged(told) => {
-                self.host_heard(cx);
+                if !self.disconnected {
+                    self.host_heard(cx);
+                }
                 (self.pool, self.providers) = *told;
                 cx.invalidate();
             }
@@ -1014,10 +1099,12 @@ impl View for AdvancedWindow {
                     // (A question left is put away: what is being written is kept.)
                     self.removing = None;
                     // (Shown again: a listing that failed is asked again.)
-                    if self.section == Section::Conversation {
-                        self.conversation.ask_again();
+                    if !self.read_only() {
+                        if self.section == Section::Conversation {
+                            self.conversation.ask_again();
+                        }
+                        self.conversation_shown(cx);
                     }
-                    self.conversation_shown(cx);
                     cx.invalidate();
                 }
             }
@@ -1135,7 +1222,7 @@ impl View for AdvancedWindow {
                 let (tree_id, handle) = (self.agent.tree_id.clone(), self.agent.handle.clone());
                 match self.editing.clone() {
                     Some(Some(item_id)) => self.ask(Asked::Edit, Request::ReminderEdit { tree_id, handle, item_id, text }, cx),
-                    Some(None) => self.ask(Asked::Add, Request::ReminderAdd { tree_id, handle, text, give_now: false, place: Some(PLACE.into()) }, cx),
+                    Some(None) => self.ask(Asked::Add, Request::ReminderAdd { tree_id, handle, agent_id: Some(self.agent.agent_id.clone()), text, give_now: false, place: Some(PLACE.into()) }, cx),
                     None => {}
                 }
             }
@@ -1147,7 +1234,7 @@ impl View for AdvancedWindow {
             }
             AdvancedMsg::RowMenu(row, at) => {
                 self.list.state_mut().select(row);
-                let can = !self.older && !self.busy;
+                let can = !self.older && !self.busy && !self.read_only();
                 let menu = olo_kit::Menu::new("Reminder")
                     .item(olo_kit::tr!("Edit Reminder…"), "edit")
                     .enabled(can)
@@ -1249,7 +1336,7 @@ impl View for AdvancedWindow {
             }
             AdvancedMsg::SetOtherModel => {
                 let model = self.model_other.read(cx).text().trim().to_owned();
-                if !model.is_empty() && !self.busy {
+                if !model.is_empty() && !self.busy && !self.read_only() {
                     self.set_advanced(Asked::Model, Set { model: Some(model), ..Set::default() }, cx);
                 }
             }
@@ -1307,7 +1394,11 @@ impl View for AdvancedWindow {
 
         // The footer: what became of the last thing done, and Close.
         let mut said = div().flex_1().min_w_0();
-        if self.older {
+        if self.detached {
+            said = said.child(StringView::new(olo_kit::tr!("This agent is no longer available. Copy your edits before closing.")).wrap(true));
+        } else if self.disconnected {
+            said = said.child(StringView::new(olo_kit::tr!("Not connected to olo-armadad.")).wrap(true));
+        } else if self.older || (!self.by_id && self.has_draft(cx)) {
             said = said.child(
                 StringView::new(match self.host_label.in_sentence() {
                     Some(host) => olo_kit::tr!("Update Olo on {} to change these here.", host),
@@ -1330,13 +1421,13 @@ impl View for AdvancedWindow {
         let mut footer = div().w_full().px(px(m::WINDOW_INSET)).py(px(m::SPACING)).flex().flex_row().items_center().gap(px(m::SPACING)).child(said);
         if self.section == Section::KeepGoing {
             let typed = self.nudge_typed(cx);
-            let save = !self.older && !self.busy && typed;
+            let save = self.by_id && !self.older && !self.busy && !self.read_only() && typed;
             close_default = !save;
             footer = footer
-                .child(Button::new("Revert").enabled(typed || self.nudge_elsewhere).on_click(cx.msg(AdvancedMsg::RevertNudge)))
+                .child(Button::new("Revert").enabled(!self.read_only() && (typed || self.nudge_elsewhere)).on_click(cx.msg(AdvancedMsg::RevertNudge)))
                 .child(Button::new("Save").default(save).enabled(save).on_click(cx.msg(AdvancedMsg::SaveNudge)));
         }
-        footer = footer.child(Button::new("Close").default(close_default).on_click(cx.msg(AdvancedMsg::Close)));
+        footer = footer.child(Button::new("Close").default(close_default && !self.read_only() && (self.by_id || !self.has_draft(cx))).on_click(cx.msg(AdvancedMsg::Close)));
 
         let body = div()
             .w_full()
@@ -1349,6 +1440,9 @@ impl View for AdvancedWindow {
                 match e.keystroke.key.as_str() {
                     "escape" => {
                         cx.stop_propagation();
+                        if v.read_only() {
+                            return;
+                        }
                         if v.editing.is_some() {
                             v.message(AdvancedMsg::CancelEdit, cx);
                         } else if v.removing.is_some() {

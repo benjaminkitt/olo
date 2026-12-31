@@ -837,6 +837,9 @@ Aceptar
 Access
 Acceso
 
+Access ends when Passwords locks or after 10 minutes without use. It lasts at most 12 hours.
+El acceso termina cuando Passwords se bloquea o tras 10 minutos sin uso. Dura como máximo 12 horas.
+
 Account
 Cuenta
 
@@ -1199,6 +1202,9 @@ Pantallas de agentes
 Agent Screens Aren’t Set Up on This Computer
 Las pantallas de agentes no están configuradas en este ordenador
 
+This release has no Agent Screens installer for {}.
+Esta versión no incluye un instalador de pantallas de agentes para {}.
+
 Agent Screens Aren’t Set Up on {}
 Las pantallas de agentes no están configuradas en {}
 
@@ -1558,6 +1564,12 @@ Allow {} to sign in to your hosts with your SSH keys?
 
 Allow {}’s programs to keep running
 Permitir que los programas de {} sigan ejecutándose
+
+Allow “{}” to sign in with your SSH keys?
+¿Permitir que «{}» inicie sesión con tus claves SSH?
+
+Allow “{}” to use your passwords?
+¿Permitir que «{}» use tus contraseñas?
 
 Allow “{}” to use {}{}? Always lets it have it whenever it asks, until you take it back (File ▸ Apps Allowed…).
 ¿Permitir que «{}» use {}{}? Siempre se lo deja usar cada vez que lo pida, hasta que lo retires (Archivo ▸ Apps permitidas…).
@@ -2335,8 +2347,8 @@ Pregunta por el tiempo…
 Ask about your calendars
 Pregunta por tus calendarios
 
-Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can draft events; nothing is added until you save it.
-Pregunta aquí por tus calendarios: el asistente recibe los eventos de los que muestras, un mes atrás y cuatro adelante. Puede preparar eventos; no se añade nada hasta que lo guardes.
+Ask about your calendars here: the assistant is given the events of the ones you show, a month back and four months on. It can propose new events and changes; nothing is written until you press the button on its card.
+Pregunta aquí por tus calendarios. El asistente recibe los eventos de los calendarios que muestras, desde hace un mes hasta dentro de cuatro meses. Puede proponer nuevos eventos y cambios. No se guarda nada hasta que pulses el botón de la tarjeta correspondiente.
 
 Ask an agent for a standup, a burn-down or anything else it can keep up to date, and it pins it here (oa pin set). What you press on a pin is said to the agent that made it.
 Pide a un agente un standup, un burn-down o cualquier otra cosa que pueda mantener al día, y la fija aquí (oa pin set). Lo que pulses en un pin se le dice al agente que lo hizo.
@@ -3628,6 +3640,21 @@ Cambiando…
 
 Charging resumes below {}%.
 La carga se reanuda por debajo del {} %.
+
+Loading messages…
+Cargando mensajes…
+
+No messages here yet.
+Aún no hay mensajes aquí.
+
+Chat List
+Lista de chats
+
+Scroll to Newest
+Ir al mensaje más reciente
+
+Cancel Reply
+Cancelar respuesta
 
 Chat
 Chat
@@ -5140,6 +5167,9 @@ No se pudieron leer los campos de este elemento
 Couldn’t read your password store: {}
 No se pudo leer tu almacén de contraseñas: {}
 
+Couldn’t read {}’s settings
+No se pudo leer la configuración de {}
+
 Couldn’t read “{}”: {}.
 No se pudo leer «{}»: {}.
 
@@ -5242,6 +5272,12 @@ No se pudo escribir la copia compartida: {}
 Couldn’t {}
 No se pudo {}
 
+Couldn’t apply “{}” on {}
+No se pudo aplicar «{}» en {}
+
+Brush couldn’t be downloaded from GitHub; nothing was installed.
+No se pudo descargar Brush de GitHub. No se instaló nada.
+
 Couldn’t {} on {}
 No se pudo {} en {}
 
@@ -5265,6 +5301,9 @@ Cobertura
 
 Crate
 Crate
+
+Create
+Crear
 
 Create Link
 Crear enlace
@@ -6054,6 +6093,12 @@ Disk Usage
 Disk:
 Disco:
 
+Backup Key
+Clave
+
+DiskBackup needs this key to read the backups.
+DiskBackup necesita esta clave para leer las copias de seguridad.
+
 DiskBackup
 DiskBackup
 
@@ -6128,6 +6173,9 @@ Discos
 
 Disks plugged in
 Discos conectados
+
+Dismiss Item
+Descartar elemento
 
 Dismiss {n} Items
 one: Descartar 1 elemento
@@ -6368,6 +6416,73 @@ Unidad
 Drive Setup
 Drive Setup
 
+{} partitions
+Particiones {}
+
+No partitions
+Sin particiones
+
+Free space
+Espacio libre
+
+Encrypted (LUKS)
+Cifrado (LUKS)
+
+RAID member
+Miembro de RAID
+
+Optical drive
+Unidad óptica
+
+SD card
+Tarjeta SD
+
+USB drive
+Unidad USB
+
+Removable drive
+Unidad extraíble
+
+Hard disk
+Disco duro
+
+Solid-state drive
+SSD
+
+Disk image
+Imagen de disco
+
+Disk image “{}”
+Imagen de disco «{}»
+
+healthy
+en buen estado
+
+Failing. Back up your files now.
+El disco está fallando. Haz una copia de seguridad de tus archivos ahora.
+
+{n} hours of use
+one: {n} hora de uso
+other: {n} horas de uso
+
+holds the running system
+contiene el sistema en uso
+
+mounted at {}
+montado en {}
+
+locked
+bloqueado
+
+not mounted
+sin montar
+
+nearly full
+casi lleno
+
+{} free. Choose {} to use it.
+Hay {} de espacio libre. Elige «{}» para usarlo.
+
 Drive {}:
 Unidad {}:
 
@@ -6490,6 +6605,12 @@ Cada comando actúa sobre cada trabajo seleccionado al que puede aplicarse. Elig
 
 Each command acts on every screen selected that it can. Choose one alone to watch it.
 Cada orden actúa sobre todas las pantallas seleccionadas a las que se aplica. Elige una sola para verla.
+
+Each core
+Cada núcleo
+
+Each core now
+Uso actual por núcleo
 
 Each core ({})
 Cada núcleo ({})
@@ -6923,6 +7044,27 @@ Variables de entorno que se eliminarán · {}
 Erase All Backups…
 Borrar las copias…
 
+Validate Fully
+Validar por completo
+
+Delete Backups
+Eliminar copias
+
+Erase All Backups
+Borrar todas las copias
+
+Erase All
+Borrar todo
+
+(up to {})
+(hasta {})
+
+A fresh backup starts right after, copying everything again.
+Justo después se inicia una copia de seguridad nueva y se vuelve a copiar todo.
+
+The next backup (when you click {}) copies everything again.
+Al hacer clic en «{}», la siguiente copia de seguridad volverá a copiarlo todo.
+
 Erase every backup in {}? Every version of every file kept there goes (another computer’s backups there too), and the space is freed. {} It can’t be undone.
 ¿Borrar todas las copias en {}? Desaparece cada versión de cada archivo guardado allí (también las copias de otros ordenadores) y se libera el espacio. {} No se puede deshacer.
 
@@ -7216,6 +7358,18 @@ Exportar vídeo
 
 Export Video…
 Exportar vídeo…
+
+Olo can’t edit this video.\n\n{}
+Olo no puede editar este vídeo.\n\n{}
+
+The video couldn’t be trimmed.\n\n{}
+No se pudo recortar el vídeo.\n\n{}
+
+Exported “{}”.
+Se ha exportado «{}».
+
+Done Cropping
+Aplicar recorte
 
 Export canceled.
 Exportación cancelada.
@@ -7558,6 +7712,18 @@ Busca tu teléfono
 
 Find:
 Buscar:
+
+Case-sensitive
+Distinguir mayúsculas y minúsculas
+
+Whole words only
+Solo palabras completas
+
+Wrap-around search
+Continuar en el otro extremo
+
+Search backward
+Buscar hacia atrás
 
 Finding the server…
 Buscando el servidor…
@@ -8877,6 +9043,15 @@ Ignorados ({})
 Image
 Imagen
 
+{} image, {} × {}
+Imagen {}, {} × {}
+
+SVG drawing, {} × {}
+Dibujo SVG, {} × {}
+
+Edited image, {} × {}
+Imagen editada, {} × {}
+
 Immediately
 Inmediatamente
 
@@ -9418,6 +9593,371 @@ Instalado, pero su servicio no está en marcha.
 
 Installing
 Instalando
+
+The host needs newer system libraries ({}). Update its operating system.
+El host necesita bibliotecas del sistema más recientes ({}). Actualiza su sistema operativo.
+
+The host is missing libraries ({}). Install them as root, then click “{}”.
+Faltan bibliotecas en el host ({}). Instálalas como root y haz clic en «{}».
+
+The host has no software renderer. Install Mesa’s EGL library and drivers as root, then click “{}”.
+El host no tiene un renderizador por software. Instala la biblioteca EGL y los controladores de Mesa como root y haz clic en «{}».
+
+{n} screens are running ({}).
+one: Hay {n} pantalla en ejecución ({}).
+other: Hay {n} pantallas en ejecución ({}).
+
+Preparing Chrome
+Preparando Chrome
+
+Downloading an emoji font
+Descargando una fuente de emojis
+
+Downloading Chrome
+Descargando Chrome
+
+Unpacking Chrome
+Descomprimiendo Chrome
+
+A screen is still running. Stop it below, then try again.
+Una pantalla sigue en ejecución. Detenla abajo y vuelve a intentarlo.
+
+Screens are still running. Stop them below, then try again.
+Hay pantallas en ejecución. Detenlas abajo y vuelve a intentarlo.
+
+Couldn’t stop {}
+No se pudo detener {}
+
+it’s no longer running.
+ya no está en ejecución.
+
+the host didn’t give a reason.
+el host no indicó el motivo.
+
+Installing the typing helper
+Instalando el asistente de escritura
+
+Checking for Olo releases
+Buscando versiones de Olo
+
+Update the typing helper on the Rex tab before installing Agent Screens.
+Actualiza el asistente de escritura en la pestaña Rex antes de instalar Pantallas de agentes.
+
+Stop the running screens ({}) before updating.
+Antes de actualizar, detén las pantallas en ejecución ({}).
+
+You set up this forward.
+Has configurado este reenvío.
+
+The olo forward command set this up.
+El comando olo forward configuró este reenvío.
+
+Opening a link set up this forward.
+Este reenvío se configuró al abrir un enlace.
+
+Rex restores it after a restart. Stop removes it.
+Rex lo restaura al reiniciarse. «Detener» lo elimina.
+
+It ends when its session closes.
+Termina cuando se cierra su sesión.
+
+It ends when you stop it or close Rex.
+Termina cuando lo detienes o cierras Rex.
+
+This port is on this computer. Click Open to view it in your browser.
+Este puerto está en este equipo. Haz clic en «Abrir» para verlo en el navegador.
+
+This port is on {}. Click Open to forward it here and view it in your browser.
+Este puerto está en {}. Haz clic en «Abrir» para reenviarlo aquí y verlo en el navegador.
+
+This forward ends when you stop it or its session closes.
+Este reenvío termina cuando lo detienes o se cierra su sesión.
+
+Forward expired
+El reenvío ha caducado
+
+Local traffic stopped. Check the host because Rex couldn’t confirm that the listener closed.
+El tráfico local se ha detenido. Comprueba el host. Rex no pudo confirmar que se cerrara el puerto de escucha.
+
+Sync conflict on {}
+Conflicto de sincronización en {}
+
+Rex saved a copy of the conflicting file as “{}”.
+Rex guardó una copia del archivo en conflicto como «{}».
+
+Rex saved {n} conflict copies in “{}”.
+one: Rex guardó {n} copia en conflicto en «{}».
+other: Rex guardó {n} copias en conflicto en «{}».
+
+This forward closes after {n} minutes, even with active connections.
+one: Este reenvío se cierra al cabo de {n} minuto, incluso con conexiones activas.
+other: Este reenvío se cierra al cabo de {n} minutos, incluso con conexiones activas.
+
+This forward closes after {n} minutes without connections.
+one: Este reenvío se cierra tras {n} minuto sin conexiones.
+other: Este reenvío se cierra tras {n} minutos sin conexiones.
+
+This forward closes after {n} seconds, even with active connections.
+one: Este reenvío se cierra al cabo de {n} segundo, incluso con conexiones activas.
+other: Este reenvío se cierra al cabo de {n} segundos, incluso con conexiones activas.
+
+This forward closes after {n} seconds without connections.
+one: Este reenvío se cierra tras {n} segundo sin conexiones.
+other: Este reenvío se cierra tras {n} segundos sin conexiones.
+
+Claim Banked Reset…
+Usar un reinicio guardado…
+
+Claim Reset
+Usar reinicio
+
+Sign In Again with Link…
+Volver a iniciar sesión con un enlace…
+
+A .repo file’s address
+Dirección de un archivo .repo
+
+A Copr project
+Un proyecto de Copr
+
+RPM Fusion: what Fedora can’t ship (codecs, drivers)
+RPM Fusion para códecs y controladores que Fedora no puede distribuir
+
+Mute notifications
+Silenciar notificaciones
+
+Pin in chat list
+Fijar en la lista de chats
+
+Replace all occurrences
+Reemplazar todas las coincidencias
+
+Rule for Control
+Regla del control
+
+Inspect an otalk app or layer without installing it.
+Inspecciona una aplicación o capa de otalk sin instalarla.
+
+No package
+Sin paquete
+
+Open Package…
+Abrir paquete…
+
+Open a package to inspect its source and requested access.
+Abre un paquete para revisar su código fuente y los permisos que solicita.
+
+Save the original package, including its source and assets.
+Guarda el paquete original, incluido el código fuente y los recursos.
+
+otalk access
+Acceso de otalk
+
+Claim one of {}’s banked resets now?
+¿Usar ahora un reinicio guardado de {}?
+
+Claim one of {}’s banked resets now (expires {})?
+¿Usar ahora un reinicio guardado de {} (caduca a las {})?
+
+This refills the quota immediately and uses one banked reset.
+La cuota se repone de inmediato y se consume un reinicio guardado.
+
+Replace All
+Reemplazar todo
+
+Change App
+Cambiar aplicación
+
+Change Game
+Cambiar juego
+
+Edit Source…
+Editar código fuente…
+
+Show Rules…
+Mostrar reglas…
+
+Manage Layers…
+Gestionar capas…
+
+Ask for a Change…
+Solicitar un cambio…
+
+Review Access…
+Revisar acceso…
+
+otalk Packages
+Paquetes de otalk
+
+Open Package
+Abrir paquete
+
+Save Package Copy
+Guardar copia del paquete
+
+Check Feature
+Comprobar función
+
+Try Copy
+Probar copia
+
+Check the package
+Comprobar el paquete
+
+Reading package…
+Leyendo paquete…
+
+No changes applied.
+No se aplicó ningún cambio.
+
+Saving copy…
+Guardando copia…
+
+Copy saved.
+Copia guardada.
+
+Checking the package…
+Comprobando el paquete…
+
+Stopped waiting.
+Se dejó de esperar.
+
+Allow for 15 Minutes
+Permitir durante 15 minutos
+
+Allow for an Hour
+Permitir durante una hora
+
+Allow for 24 Hours
+Permitir durante 24 horas
+
+Deny Access
+Denegar acceso
+
+Revoke Access
+Revocar acceso
+
+Apply Mapping
+Aplicar asignación
+
+Couldn’t open the agent picker
+No se pudo abrir el selector de agentes
+
+Open Private Preview
+Abrir vista previa privada
+
+Remove Backup Service
+Eliminar servicio de copias de seguridad
+
+Run Command on This Computer
+Ejecutar comando en este ordenador
+
+A session on {} wants to run this command.
+Una sesión en {} quiere ejecutar este comando.
+
+Run Command
+Ejecutar comando
+
+Or look at the camera.
+O mira a la cámara.
+
+You can also use Touch ID or look at the camera.
+También puedes usar Touch ID o mirar a la cámara.
+
+You can also use Touch ID to approve the command.
+También puedes usar Touch ID para aprobar el comando.
+
+Enter
+Entrar
+
+A text value is required.
+Introduce un valor de texto.
+
+Enter Key Mode
+Entrar en modo de teclas
+
+Check the list to see which changes took effect.
+Consulta la lista para ver qué cambios surtieron efecto.
+
+“{}” has an older typing helper. Click to open “{}”.
+«{}» tiene un asistente de escritura antiguo. Haz clic para abrir «{}».
+
+Olo’s skill for agents is up to date on “{}”.
+La habilidad de Olo para agentes está al día en «{}».
+
+Olo’s skill for agents on “{}” has an update. Click to open the account settings.
+Hay una actualización de la habilidad de Olo para agentes en «{}». Haz clic para abrir los ajustes de la cuenta.
+
+Olo’s typing helper is up to date on “{}”.
+El asistente de escritura de Olo está al día en «{}».
+
+The typing helper on “{}” has an update. Click to open “{}”.
+Hay una actualización del asistente de escritura en «{}». Haz clic para abrir «{}».
+
+{n} members
+one: {n} miembro
+other: {n} miembros
+
+{n} subscribers
+one: {n} suscriptor
+other: {n} suscriptores
+
+Add This Computer’s {} Sign-In
+Añadir el inicio de sesión de {} de este equipo
+
+Use This Computer’s {} Sign-In
+Usar el inicio de sesión de {} de este equipo
+
+Add {} Sign-In from {}
+Añadir el inicio de sesión de {} de {}
+
+Use {} Sign-In from {}
+Usar el inicio de sesión de {} de {}
+
+channel
+canal
+
+group
+grupo
+
+bot
+bot
+
+Listed publisher
+Editor indicado
+
+Host versions
+Versiones del host
+
+App versions
+Versiones de la aplicación
+
+{} through {}
+de {} a {}, ambas incluidas
+
+Requires {} version {} or later
+Requiere {} en la versión {} o posterior
+
+Requires layer {}
+Requiere la capa {}
+
+Access declared in source
+Permisos declarados en el código fuente
+
+Olo couldn’t read the access declarations. Review the source before trying this app.
+Olo no pudo leer los permisos declarados. Revisa el código fuente antes de probar esta aplicación.
+
+Access listed by the publisher
+Permisos indicados por el editor
+
+Review {} at line {}
+Revisar {} en la línea {}
+
+Results
+Resultados
+
+Package contents
+Contenido del paquete
 
 Installing Olo
 Instalando Olo
@@ -10120,6 +10660,33 @@ Mostrar pines
 Show in Activity
 Mostrar en Actividad
 
+{} · transcript
+{} · Transcripción
+
+Filter Activity
+Filtrar actividad
+
+Group Activity
+Agrupar actividad
+
+Dismiss Error
+Ocultar error
+
+Minimize Floating Terminal
+Minimizar terminal flotante
+
+Close Floating Terminal
+Cerrar terminal flotante
+
+No command waiting for approval.
+No hay comandos pendientes de aprobación.
+
+Couldn’t open {}
+No se pudo abrir {}
+
+Close:
+Cerrar:
+
 Show in {}
 Mostrar en {}
 
@@ -10806,6 +11373,15 @@ Que siga activado.
 
 Keep It Going in “{}”
 Que siga en «{}»
+
+the coding agent
+un agente de programación
+
+Terminal sends this message to {} in “{}” after a pause.
+Tras una pausa, Terminal envía este mensaje a {} en «{}».
+
+Leave this blank to use “{}” from {}.
+Deja este campo en blanco para usar «{}» de {}.
 
 Keep It Going says
 «Sigue adelante» dice
@@ -11934,6 +12510,9 @@ Revisando ambos hosts
 Looking at its disk…
 Mirando su disco…
 
+This host uses the Agent Screens tools from Olo Desktop.
+Este host usa las herramientas de pantallas de agentes de Olo Desktop.
+
 Looking at the Host’s Screens
 Mirando las pantallas del host
 
@@ -12095,6 +12674,9 @@ Magic Keyboard con Touch ID y teclado numérico
 
 Magic Trackpad
 Magic Trackpad
+
+The messages moved, but Mail couldn’t restore every Gmail label.\n\n{}
+Los mensajes se han movido, pero Mail no ha podido restaurar todas las etiquetas de Gmail.\n\n{}
 
 Mail
 Mail
@@ -12987,6 +13569,498 @@ No se está usando ningún tipo de servidor Rex en {}. Inicia uno de ellos:
 Network
 Red
 
+{} answered the address check
+{} respondió a la comprobación de la dirección
+
+Address conflict
+Conflicto de direcciones
+
+Affected address: {}
+Dirección afectada: {}
+
+Another device is using the address assigned to {}. Reconnecting may get a different address.
+Otro dispositivo usa la dirección asignada a {}. Al reconectar, el adaptador podría obtener otra.
+
+Another device is using the address configured for {}. Check the static address with your network administrator.
+Otro dispositivo usa la dirección configurada para {}. Consulta la dirección fija con quien administra la red.
+
+Apply each network change separately.
+Aplica cada cambio de red por separado.
+
+Change the ARP settings only for {} and {}? Doctor leaves both adapters enabled and saves these settings for future connections.
+¿Cambiar los ajustes de ARP solo en {} y {}? Doctor mantendrá activos ambos adaptadores y guardará los ajustes para próximas conexiones.
+
+Confirmed
+Confirmado
+
+Current MAC address: {}
+Dirección MAC actual: {}
+
+DNS problem
+Problema de DNS
+
+Diagnosis: {}
+Diagnóstico: {}
+
+Doctor can reconnect this adapter to request a DHCP lease. This can interrupt transfers and remote sessions.
+Doctor puede reconectar este adaptador para solicitar una concesión DHCP. Esto puede interrumpir las transferencias y las sesiones remotas.
+
+Doctor can start NetworkManager for this session.
+Doctor puede iniciar NetworkManager para esta sesión.
+
+Doctor couldn’t check this network problem. Click Check Again to retry.
+Doctor no pudo comprobar este problema de red. Haz clic en «Comprobar de nuevo».
+
+Doctor couldn’t contact NetworkManager. Check which service manages this computer’s connections.
+Doctor no pudo comunicarse con NetworkManager. Comprueba qué servicio administra las conexiones de este equipo.
+
+Doctor couldn’t verify the connection after requesting a new lease.
+Doctor no pudo comprobar la conexión tras solicitar otra concesión.
+
+Doctor made the change but couldn’t update the Undo history.
+Doctor aplicó el cambio pero no pudo actualizar el historial de deshacer.
+
+Doctor removed its ARP rule and kept later changes.
+Doctor eliminó su regla de ARP y conservó los cambios posteriores.
+
+Doctor started NetworkManager but couldn’t verify its status.
+Doctor inició NetworkManager pero no pudo comprobar su estado.
+
+Doctor stopped NetworkManager.
+Doctor detuvo NetworkManager.
+
+Doctor will set arp_ignore to 1 and arp_announce to 2 on these two adapters. It keeps stricter settings and leaves address conflict detection on.
+Doctor establecerá arp_ignore en 1 y arp_announce en 2 en ambos adaptadores. Conservará los ajustes más estrictos y mantendrá activa la detección de conflictos de direcciones.
+
+Ethernet is interfering with Wi-Fi
+Ethernet interfiere con la red Wi-Fi
+
+Fix…
+Arreglar…
+
+IP addresses: {}
+Direcciones IP: {}
+
+Likely
+Probable
+
+Limited connectivity
+Conectividad limitada
+
+Name lookups failed on {}. Check the DNS settings for this connection.
+Falló la resolución de nombres en {}. Comprueba los ajustes de DNS de esta conexión.
+
+NetworkManager event: {}
+Evento de NetworkManager: {}
+
+NetworkManager is running.
+NetworkManager está en ejecución.
+
+NetworkManager is unavailable
+NetworkManager no está disponible
+
+NetworkManager reported an address conflict on {}. Doctor couldn’t identify the other device.
+NetworkManager detectó un conflicto de direcciones en {}. Doctor no pudo identificar el otro dispositivo.
+
+NetworkManager reports limited internet access on {}.
+NetworkManager indica que el acceso a internet es limitado en {}.
+
+No IP address
+Sin dirección IP
+
+No default route
+Sin ruta predeterminada
+
+Olo couldn’t restore every network setting. Check the adapters before trying again.
+Olo no pudo restaurar todos los ajustes de red. Comprueba los adaptadores antes de volver a intentarlo.
+
+Olo couldn’t verify the network repair files. Check them before trying again.
+Olo no pudo verificar los archivos de reparación de la red. Revísalos antes de volver a intentarlo.
+
+Permanent MAC address: {}
+Dirección MAC permanente: {}
+
+Reconnect {} to request a new DHCP lease? This can interrupt transfers and disconnect remote sessions.
+¿Reconectar {} para solicitar una nueva concesión DHCP? Esto puede interrumpir las transferencias y desconectar las sesiones remotas.
+
+Reconnect…
+Reconectar…
+
+Renewing the connection
+Renovando la conexión
+
+Repeated connection loss
+Cortes de conexión frecuentes
+
+Restore the previous ARP settings? Doctor will leave later changes alone.
+¿Restaurar los ajustes de ARP anteriores? Doctor respetará los cambios posteriores.
+
+Restoring the adapters’ previous ARP settings
+Restaurando los ajustes de ARP anteriores de los adaptadores
+
+Route priority: {}
+Prioridad de la ruta: {}
+
+Router: {}
+Router: {}
+
+Start NetworkManager? It may activate network connections automatically.
+¿Iniciar NetworkManager? Puede activar conexiones de red automáticamente.
+
+Start NetworkManager…
+Iniciar NetworkManager…
+
+Starting NetworkManager
+Iniciando NetworkManager
+
+Stop NetworkManager? This can interrupt transfers and disconnect remote sessions.
+¿Detener NetworkManager? Esto puede interrumpir las transferencias y desconectar las sesiones remotas.
+
+Stopping NetworkManager
+Deteniendo NetworkManager
+
+The ARP settings are in effect. Doctor couldn’t verify the connection.
+Los ajustes de ARP están activos. Doctor no pudo comprobar la conexión.
+
+The ARP settings are in effect. The connection has recovered.
+Los ajustes de ARP están activos. Se ha restablecido la conexión.
+
+The ARP settings are in effect. The connection hasn’t recovered yet.
+Los ajustes de ARP están activos. La conexión aún no se ha restablecido.
+
+The adapters or their settings changed. Check the network again.
+Han cambiado los adaptadores o sus ajustes. Comprueba la red de nuevo.
+
+The connection has recovered.
+Se ha restablecido la conexión.
+
+The connection isn’t ready yet. Click Check Again to see if it has recovered.
+La conexión aún no está lista. Haz clic en «Comprobar de nuevo» para ver si se ha restablecido.
+
+The network administrator has already set these options. Review them before making changes.
+Quien administra la red ya configuró estas opciones. Revísalas antes de cambiarlas.
+
+The network changed. Click Check Again before trying this repair.
+La red ha cambiado. Haz clic en «Comprobar de nuevo» antes de intentar la reparación.
+
+The network repair was canceled.
+Se canceló la reparación de la red.
+
+This computer uses NetworkManager, but the service isn’t running.
+Este equipo usa NetworkManager pero el servicio no está en ejecución.
+
+This network problem is no longer listed.
+Este problema de red ya no aparece en la lista.
+
+Two adapters are answering for one address
+Dos adaptadores responden a la misma dirección
+
+Uncertain
+Incierto
+
+Undo restores only ARP settings that still match Doctor’s changes.
+«Deshacer» solo restaura los ajustes de ARP que no hayan cambiado desde que Doctor los modificó.
+
+Undo restores {}.
+«Deshacer» restaura {}.
+
+Undo removes {}.
+«Deshacer» elimina {}.
+
+Undo installs {}.
+«Deshacer» instala {}.
+
+Undo creates the folder {}.
+«Deshacer» crea la carpeta {}.
+
+Undo removes {} if the folder is empty.
+«Deshacer» elimina la carpeta {} si está vacía.
+
+Undo sets {} to {}.
+«Deshacer» cambia el valor de {} a {}.
+
+Undo starts {}.
+«Deshacer» inicia {}.
+
+Undo stops {}.
+«Deshacer» detiene {}.
+
+Undo enables {}.
+«Deshacer» activa {}.
+
+Undo disables {}.
+«Deshacer» desactiva {}.
+
+Undo restarts {}.
+«Deshacer» reinicia {}.
+
+Undo reloads the systemd settings for {}.
+«Deshacer» vuelve a cargar la configuración de systemd para {}.
+
+Undo makes {} the default boot target.
+«Deshacer» establece {} como destino de arranque predeterminado.
+
+Undo reloads the NetworkManager settings.
+«Deshacer» vuelve a cargar la configuración de NetworkManager.
+
+Undo reloads the session bus settings.
+«Deshacer» vuelve a cargar la configuración del bus de sesión.
+
+Undo restores {} for this session.
+«Deshacer» restaura {} para esta sesión.
+
+Undo disables copy-on-write for {}.
+«Deshacer» desactiva copy-on-write para {}.
+
+Undo restores copy-on-write for {}.
+«Deshacer» restaura copy-on-write para {}.
+
+Undo adds {} to the kernel command line.
+«Deshacer» añade {} a la línea de comandos del kernel.
+
+Undo removes {} from the kernel command line.
+«Deshacer» elimina {} de la línea de comandos del kernel.
+
+Undo sets the login shell for {} to {}.
+«Deshacer» cambia el intérprete de inicio de sesión de {} a {}.
+
+Undo rebuilds the startup images.
+«Deshacer» vuelve a crear las imágenes de arranque.
+
+Undo moves running programs off CPUs {}.
+«Deshacer» mueve los programas en ejecución a otras CPU para liberar las CPU {}.
+
+Undo lets programs use CPUs {} again.
+«Deshacer» permite que los programas vuelvan a usar las CPU {}.
+
+Undo sets the system crypto policy to {}.
+«Deshacer» cambia la política criptográfica del sistema a {}.
+
+Undo restores the OpenSSH server settings.
+«Deshacer» restaura la configuración del servidor OpenSSH.
+
+Undo restores the OpenSSH client settings.
+«Deshacer» restaura la configuración del cliente OpenSSH.
+
+Undo lets the window server for account {} set priorities at the next sign-in.
+«Deshacer» permite que el servidor de ventanas de la cuenta {} ajuste las prioridades en el próximo inicio de sesión.
+
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+«Deshacer» revoca el permiso del servidor de ventanas de la cuenta {} para ajustar las prioridades en el próximo inicio de sesión.
+
+Doctor couldn’t save the previous contents of {}.
+Doctor no pudo guardar el contenido anterior de {}.
+
+Doctor couldn’t save all the previous contents of {}.
+Doctor no pudo guardar todo el contenido anterior de {}.
+
+Doctor couldn’t read the previous value of {}.
+Doctor no pudo leer el valor anterior de {}.
+
+Doctor couldn’t tell whether {} used copy-on-write.
+Doctor no pudo determinar si {} usaba copy-on-write.
+
+The previous boot target is unknown.
+Se desconoce el destino de arranque anterior.
+
+A session variable stays set until you sign out.
+Una variable de sesión mantiene su valor hasta que cierres sesión.
+
+The previous login shell for {} is unknown.
+Se desconoce el intérprete de inicio de sesión anterior de {}.
+
+Undo can’t roll back package updates.
+«Deshacer» no puede revertir las actualizaciones de paquetes.
+
+PackageKit and the dnf service stay installed.
+PackageKit y el servicio de dnf siguen instalados.
+
+PackageKit stays installed.
+PackageKit sigue instalado.
+
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+«Deshacer» conserva el repositorio {}. Puedes eliminar su paquete de versión en Actualizaciones del sistema.
+
+The Thunderbolt device stays authorized. Use {} to revoke access.
+El dispositivo Thunderbolt sigue autorizado. Usa {} para revocar el acceso.
+
+The SELinux labels stay in place.
+Las etiquetas de SELinux se conservan.
+
+The new system accounts remain on the computer.
+Las nuevas cuentas del sistema permanecen en el equipo.
+
+Undo can’t restore the saved build {}.
+«Deshacer» no puede restaurar la compilación guardada {}.
+
+Swap returns at startup if it’s listed in {}.
+La memoria de intercambio se reactiva al arrancar si figura en {}.
+
+Doctor couldn’t read the previous system crypto policy.
+Doctor no pudo leer la política criptográfica anterior del sistema.
+
+Undo stops NetworkManager only if this is still the service Doctor started.
+«Deshacer» solo detiene NetworkManager si sigue siendo la instancia que inició Doctor.
+
+Updating the two adapters’ ARP settings
+Actualizando los ajustes de ARP de ambos adaptadores
+
+Wi-Fi is interfering with Ethernet
+La red Wi-Fi interfiere con Ethernet
+
+{} answered an address check for {}. This can prevent {} from reaching its router.
+{} respondió a una comprobación de dirección para {}. Esto puede impedir que {} se comunique con su router.
+
+{} didn’t receive an address from the DHCP server.
+{} no recibió una dirección del servidor DHCP.
+
+{} has lost its default route several times.
+{} ha perdido la ruta predeterminada varias veces.
+
+{} has no default route. Check the router address and routes for this connection.
+{} no tiene ruta predeterminada. Comprueba la dirección del router y las rutas de esta conexión.
+
+{} has no usable IP address. Check its connection settings.
+{} no tiene una dirección IP utilizable. Comprueba los ajustes de la conexión.
+
+{} interface: {}
+Interfaz de {}: {}
+
+{} lost its default route several times. The route is back now.
+{} perdió la ruta predeterminada varias veces. La ruta vuelve a estar disponible.
+
+{} received a DHCP lease but has no default route to the router.
+{} recibió una concesión DHCP pero no tiene ruta predeterminada al router.
+
+Olo prefers services in the order shown. The checkmark shows which service is in use.
+Olo da prioridad a los servicios en el orden indicado. La marca señala el que está en uso.
+
+Open Doctor…
+Abrir Doctor…
+
+Olo Doctor couldn’t open.
+No se pudo abrir Olo Doctor.
+
+Available as a fallback
+Disponible como alternativa
+
+{} answered requests for the IP address of {}.
+{} respondió a solicitudes para la dirección IP de {}.
+
+Another device is using the IP address of {}.
+Otro dispositivo usa la dirección IP de {}.
+
+NetworkManager reported an address conflict on {}.
+NetworkManager detectó un conflicto de direcciones en {}.
+
+{} didn’t get an IP address.
+{} no obtuvo una dirección IP.
+
+{} got an address from DHCP but has no default route.
+{} obtuvo una dirección por DHCP pero no tiene ruta predeterminada.
+
+{} has no default route.
+{} no tiene ruta predeterminada.
+
+Check the DNS settings for {}.
+Comprueba los ajustes de DNS de {}.
+
+{} has repeatedly lost its default route.
+{} ha perdido la ruta predeterminada repetidamente.
+
+{} has limited internet access.
+{} tiene acceso limitado a internet.
+
+Current MAC address:
+Dirección MAC actual:
+
+Permanent MAC address:
+Dirección MAC permanente:
+
+Address assignment:
+Asignación de dirección:
+
+Lease expires:
+Fin de la concesión:
+
+Internet access:
+Acceso a internet:
+
+Default route:
+Ruta predeterminada:
+
+Route priority:
+Prioridad de la ruta:
+
+IPv4
+IPv4
+
+IPv6
+IPv6
+
+Another adapter on this computer answered for this IP address.
+Otro adaptador de este equipo respondió por esta dirección IP.
+
+Another device is using this IP address.
+Otro dispositivo usa esta dirección IP.
+
+The adapter received an IP address but no default route.
+El adaptador recibió una dirección IP pero ninguna ruta predeterminada.
+
+Doctor can reconnect this adapter to request a new address.
+Doctor puede reconectar este adaptador para solicitar otra dirección.
+
+Doctor can help you start NetworkManager.
+Doctor puede ayudarte a iniciar NetworkManager.
+
+Invalid network finding.
+El resultado del diagnóstico de red no es válido.
+
+The connection or its diagnosis changed. Check Network again.
+La conexión o su diagnóstico ha cambiado. Vuelve a comprobar «Red».
+
+The network changed. Check it again before continuing.
+La red ha cambiado. Compruébala de nuevo antes de continuar.
+
+NetworkManager did not confirm the change.
+NetworkManager no confirmó el cambio.
+
+NetworkManager did not renew this connection.
+NetworkManager no renovó esta conexión.
+
+NetworkManager did not confirm the connection in time. Check Network again.
+NetworkManager no confirmó la conexión a tiempo. Vuelve a comprobar «Red».
+
+Doctor stopped waiting. NetworkManager may still finish connecting.
+Doctor dejó de esperar. NetworkManager todavía puede establecer la conexión.
+
+NetworkManager started but did not respond. Doctor stopped it again.
+NetworkManager se inició pero no respondió. Doctor volvió a detenerlo.
+
+NetworkManager did not respond. Check the service before continuing.
+NetworkManager no respondió. Comprueba el servicio antes de continuar.
+
+Started NetworkManager
+Se inició NetworkManager
+
+Updated the adapters’ ARP settings
+Se actualizaron los ajustes de ARP de los adaptadores
+
+The Ethernet adapter or its connection changed.
+Ha cambiado el adaptador Ethernet o su conexión.
+
+Adapters at the time of repair: {} and {}
+Adaptadores en el momento de la reparación: {} y {}
+
+Updated ARP settings for {} and {}
+Se actualizaron los ajustes de ARP de {} y {}
+
+The DHCP lease lists a router. The route may be disappearing while the connection stays active.
+La concesión DHCP indica un router. Es posible que se pierda la ruta aunque la conexión siga activa.
+
+Olo is using {}. {} has no default route.
+Olo está usando {}. {} no tiene ruta predeterminada.
+
 Network name
 Nombre de la red
 
@@ -13224,6 +14298,9 @@ Olo puede configurar Worktrunk para usar la carpeta de {} ({}). Los demás ajust
 
 Use Terminal's Place
 Usar la carpeta de Terminal
+
+New Worktree
+Nuevo worktree
 
 New Worktree…
 Nuevo worktree…
@@ -15567,6 +16644,12 @@ Otros programas
 Other Updates
 Otras actualizaciones
 
+Other commands in the same session can read your passwords and sign in with your SSH keys.
+Otros comandos de la misma sesión pueden leer tus contraseñas e iniciar sesión con tus claves SSH.
+
+Other commands in this terminal can read your passwords and sign in with your SSH keys.
+Otros comandos de este terminal pueden leer tus contraseñas e iniciar sesión con tus claves SSH.
+
 Other releases:
 Otras versiones:
 
@@ -16169,6 +17252,18 @@ Ajustes del teléfono…
 Phone number:
 Número de teléfono:
 
+Reply to this group on your phone.
+Responde a este grupo desde tu teléfono.
+
+Unknown sender
+Remitente desconocido
+
+Group: {}
+Grupo: {}
+
+Group conversation
+Conversación de grupo
+
 Pi
 Pi
 
@@ -16216,6 +17311,9 @@ Pellizcar para ampliar
 
 Pink
 Rosa
+
+Pinned
+Fijadas
 
 Pins
 Pines
@@ -16757,6 +17855,9 @@ Cuota restante
 Quota unavailable
 Cuota no disponible
 
+Quotas
+Cuotas
+
 Quotas:
 Cuotas:
 
@@ -16826,6 +17927,24 @@ Alcanza:
 
 React
 Reaccionar
+
+Love reaction
+Me encanta
+
+Like reaction
+Me gusta
+
+Dislike reaction
+No me gusta
+
+Laugh reaction
+Me divierte
+
+Emphasize reaction
+Destacar
+
+Question reaction
+Preguntar
 
 Read
 Leído
@@ -17456,6 +18575,9 @@ Renombrar pestaña
 Rename Tab…
 Renombrar pestaña…
 
+Rename Worktree
+Renombrar worktree
+
 Rename Worktree…
 Renombrar worktree…
 
@@ -17507,6 +18629,12 @@ Sustituida por una más nueva
 Replace…
 Reemplazar…
 
+{} wrote:
+{} escribió:
+
+On {}, {} wrote:
+El {0}, {1} escribió:
+
 Reply
 Responder
 
@@ -17542,6 +18670,12 @@ Solicitudes por minuto
 
 Rescan
 Volver a analizar
+
+Rescan Wi-Fi networks
+Volver a buscar
+
+Scanning for Wi-Fi networks…
+Buscando…
 
 Reset
 Restablecer
@@ -18011,6 +19145,9 @@ Girar a la izquierda
 Rotate Right
 Girar a la derecha
 
+Rotating…
+Girando…
+
 Rotate the tiles
 Rotar el mosaico
 
@@ -18444,6 +19581,9 @@ La pantalla está en blanco.
 Screen name is too long (at most {} bytes).
 El nombre de la pantalla es demasiado largo (máximo de {} bytes).
 
+Screen status is unavailable. Select the screen again to retry.
+Estado de la pantalla no disponible. Vuelve a seleccionarla para reintentar.
+
 Screens
 Pantallas
 
@@ -18539,6 +19679,9 @@ Tabla {}, {}
 
 Only the first {} of {} are shown and searched.
 De {1}, solo se muestran y se buscan las primeras {0}.
+
+Global search
+Búsqueda global
 
 Searching…
 Buscando…
@@ -18644,6 +19787,9 @@ Selecciona un elemento arriba para previsualizar aquí su archivo, pin, pregunta
 
 Select an item to read it whole.
 Selecciona un elemento para leerlo entero.
+
+Select an update to read about it: its versions, what changed, what it needs.
+Selecciona una actualización para ver las versiones, los cambios y los paquetes necesarios.
 
 Select an update to read about it: its versions, why it came out, what changed.
 Selecciona una actualización para leer sobre ella: sus versiones, por qué salió, qué cambió.
@@ -19120,6 +20266,85 @@ Mostrar
 Show Agent
 Mostrar agente
 
+Show Transcript
+Mostrar transcripción
+
+Show Terminal
+Mostrar terminal
+
+Show Screen
+Mostrar pantalla
+
+Open in Agent Screens
+Abrir en Pantallas de agentes
+
+Show Controlling Agent
+Mostrar agente que controla la pantalla
+
+All states
+Estado: todos
+
+All types
+Tipo: todos
+
+Standalone
+Independiente
+
+Cancel Invitation
+Cancelar invitación
+
+Filter agents & screens…
+Filtrar agentes y pantallas…
+
+Group by Session
+Por sesión
+
+Group by Priority
+Por prioridad
+
+Show in Sidebar
+Mostrar en barra lateral
+
+{} of {} shown
+Se muestran {} de {}
+
+No agents or screens match “{}”.
+Ningún agente ni pantalla coincide con «{}».
+
+No matching agents or screens.
+No hay agentes ni pantallas que coincidan.
+
+No screens running
+No hay pantallas activas
+
+Screens appear here when an agent opens one.
+Cuando un agente abra una pantalla, aparecerá aquí.
+
+Loading transcript…
+Cargando transcripción…
+
+Transcript unavailable
+Transcripción no disponible
+
+Waiting for the agent’s first turn…
+Esperando el primer turno del agente…
+
+Showing the latest 1 MB of a long transcript.
+Solo se muestra el último MB de la transcripción.
+
+Thinking
+Pensando
+
+Jump to Live
+Ir al directo
+
+Jump to End
+Ir al final
+
+Paused · {n} new
+one: En pausa · {n} novedad
+other: En pausa · {n} novedades
+
 Show Agent Tree
 Mostrar el árbol de agentes
 
@@ -19179,6 +20404,18 @@ Mostrar carpeta
 
 Show Hidden Files
 Mostrar archivos ocultos
+
+Show Navigator
+Mostrar barra de navegación
+
+Show Host in Olo Rex Client
+Mostrar host en Olo Rex Client
+
+Open Rex
+Abrir Rex
+
+A path: /…, ~/…, rex://host/… or a name here
+Una ruta: /…, ~/…, rex://host/… o un nombre de aquí
 
 Show Idle Panes in Activity
 Mostrar paneles en reposo en Actividad
@@ -20124,6 +21361,51 @@ Detener pantalla…
 Stop Sharing
 Dejar de compartir
 
+Stop Subagents…
+Detener subagentes…
+
+Stop {}…
+Detener {}…
+
+Stop {}?
+¿Detener {}?
+
+{n} subagents
+one: {n} subagente
+other: {n} subagentes
+
+{n} more commands are waiting.
+one: Hay {n} comando más en espera.
+other: Hay {n} comandos más en espera.
+
+{n} commands
+one: {n} comando
+other: {n} comandos
+
+{}, and {}
+{} y {}
+
+This interrupts {}. Its tab will close.
+Rex interrumpirá {} y cerrará su pestaña.
+
+This interrupts {}.
+Rex interrumpirá {}.
+
+Their tabs will close.
+Se cerrarán las pestañas correspondientes.
+
+Stop Command
+Detener comando
+
+Stop Commands
+Detener comandos
+
+Stop Subagents
+Detener subagentes
+
+Stop Subagents and Commands
+Detener subagentes y comandos
+
 Stop Subagent
 Detener subagente
 
@@ -20838,6 +22120,9 @@ El servidor Rex de ese host no se puede gestionar desde aquí: no se accede a é
 That is the official Olo repository.
 Ese es el repositorio oficial de Olo.
 
+Use the full phone number, including the country code.
+Escribe el número de teléfono completo, incluido el código de país.
+
 That isn't a telephone number or an address.
 Eso no es un número de teléfono ni una dirección.
 
@@ -21135,6 +22420,9 @@ La conexión con el host terminó antes.
 
 The connection to this host ended.
 La conexión con este host terminó.
+
+The connection to the Rex server closed.
+Se cerró la conexión con el servidor de Rex.
 
 The copy is no longer available. Copy the picture again.
 La copia ya no está disponible. Vuelve a copiar la imagen.
@@ -21646,6 +22934,78 @@ La más potente (el procesador)
 
 The most powerful ({})
 La más potente ({})
+
+Olo’s helper has no build for a host
+No hay una versión del asistente de Olo para uno de los hosts
+
+Olo’s helper couldn’t be put on a host
+No se pudo instalar el asistente de Olo en uno de los hosts
+
+The new host couldn’t be looked at
+No se pudo comprobar el host nuevo
+
+The old host couldn’t be looked at
+No se pudo comprobar el host anterior
+
+The old host couldn’t be measured
+No se pudo calcular el espacio necesario en el host anterior
+
+The old host isn’t connected
+El host anterior no está conectado
+
+Its sessions couldn’t be read
+No se pudieron leer las sesiones del host anterior
+
+rsync isn’t ready on the old host
+rsync no está listo en el host anterior
+
+rsync isn’t ready on the new host
+rsync no está listo en el host nuevo
+
+The move’s key couldn’t be made
+No se pudo crear la clave del traslado
+
+The move’s key couldn’t be let in
+No se pudo autorizar la clave del traslado
+
+The new host’s key isn’t known
+Se desconoce la clave del host nuevo
+
+The old host can’t reach the new one
+El host anterior no puede acceder al nuevo
+
+The new host’s own files couldn’t be kept aside
+No se pudieron guardar aparte los archivos del host nuevo
+
+The copy didn’t start
+La copia no se inició
+
+The copy didn’t finish
+La copia no terminó
+
+Something on the old host wouldn’t stop
+No se pudo detener todo en el host anterior
+
+The old host couldn’t be stopped
+No se pudo detener el host anterior
+
+The last copy didn’t start
+La última copia no se inició
+
+The last copy didn’t finish
+La última copia no terminó
+
+The new host isn’t connected
+El host nuevo no está conectado
+
+A session couldn’t be made again
+No se pudo volver a crear una sesión
+
+Rex closed in the middle of the move
+Rex se cerró durante el traslado
+
+Rex closed before the move was done
+Rex se cerró antes de terminar el traslado
 
 The move didn’t finish, and {} is stopped
 El traslado no terminó y {} está detenido
@@ -22221,6 +23581,12 @@ El límite de prioridad en tiempo real de esta cuenta es {}. Con rtkit, un progr
 This action exceeded the host’s size limit and can’t be shown here.
 La acción superó el límite de tamaño del equipo y no se puede mostrar aquí.
 
+This approval also covers other commands in the same session.
+Esta autorización también se aplica a otros comandos de la misma sesión.
+
+This approval also covers other commands in this terminal.
+Esta autorización también se aplica a otros comandos de este terminal.
+
 This backup was made by a newer Olo.
 Esta copia la hizo un Olo más nuevo.
 
@@ -22445,8 +23811,20 @@ El daemon de este host es anterior al archivado de trabajos: actualiza Olo allí
 This host’s daemon is older than the Jobs view: update Olo there to see a job’s output here.
 El daemon de este host es anterior a la vista de trabajos: actualiza Olo allí para ver aquí la salida de un trabajo.
 
-This host’s daemon is older than this app and can’t list folders. Update it with Hosts… ▸ Set Up Host, or type the folder’s path.
-El daemon de este host es más antiguo que esta app y no puede listar carpetas. Actualízalo con Hosts… ▸ Configurar host, o escribe la ruta de la carpeta.
+This host’s older version of Armada can’t list folders. Choose {} to update Armada or type the folder’s path.
+La versión anterior de Armada de este equipo no puede mostrar las carpetas. Elige {} para actualizar Armada o escribe la ruta de la carpeta.
+
+Use a separate admin account on this host’s SSH address.
+Usa otra cuenta de administrador en la dirección SSH de este equipo.
+
+Choose the SSH agent or Olo Passwords.
+Elige el agente SSH u Olo Passwords.
+
+cannot connect to {}: invalid socket path
+no se pudo conectar a {}: la ruta del socket no es válida
+
+the daemon closed its socket
+El servicio cerró su socket.
 
 This host’s daemon names who holds it, not what each runs or since when: update Olo there for more.
 El daemon de este host dice quién lo retiene, pero no qué ejecuta cada uno ni desde cuándo: actualiza Olo allí para ver más.
@@ -22454,11 +23832,11 @@ El daemon de este host dice quién lo retiene, pero no qué ejecuta cada uno ni 
 This host’s kernel refused the new file-watch limits, as it does inside a container.
 El kernel de este host rechazó los nuevos límites de vigilancia de archivos, como hace dentro de un contenedor.
 
-This host’s olo-armadad is older, and can’t say what removing {} takes away: update it (Hosts…, Update…) to remove agents here.
-El olo-armadad de este host es más antiguo y no puede decir qué se lleva quitar a {}: actualízalo (Hosts…, Update…) para quitar agentes aquí.
+This host’s older version of Armada can’t list what removing {} would delete. Choose {} to update Armada.
+La versión anterior de Armada de este equipo no puede indicar qué se borraría al eliminar a {}. Elige {} para actualizar Armada.
 
-This host’s olo-armadad is older, and takes no files: update it (Hosts…, Update…) to paste files.
-El olo-armadad de este host es más antiguo y no acepta archivos: actualízalo (Hosts…, Update…) para pegar archivos.
+Choose {} to update Armada before pasting files on this host.
+Elige {} para actualizar Armada antes de pegar archivos en este equipo.
 
 This is the recommended profile for this touchpad.
 Este es el perfil recomendado para este touchpad.
@@ -22575,8 +23953,8 @@ Esto va a {} y {}.
 This will {}.
 Esto va a {}.
 
-They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
-Van más despacio cuando escasea la memoria. Un programa ya abierto conserva la suya hasta que se reinicie.
+Background programs slow down when memory runs short. When a program changes groups, new allocations count toward its new group. Existing memory counts toward the original group until freed.
+Los programas en segundo plano se ralentizan cuando escasea la memoria. Si un programa cambia de grupo, la memoria que se le asigne a partir de entonces se atribuye al nuevo grupo. La memoria que ya usaba sigue contando para el grupo original hasta que se libera.
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 Esas terminales podrán usar tus claves hasta que Passwords se bloquee o hasta 10 minutos después del último uso. Las claves no salen de este ordenador.
@@ -23316,6 +24694,24 @@ Tree
 Tried with this kernel
 Probado con este núcleo
 
+{} kept
+Se conserva {}
+
+1× (Normal)
+1× (Normal)
+
+Trim Start
+Inicio del recorte
+
+Trim End
+Fin del recorte
+
+Timeline
+Línea de tiempo
+
+Mark: {}
+Marca: {}
+
 Trim
 Recortar
 
@@ -23937,6 +25333,13 @@ Actualiza Olo en «{}» para detener una pantalla desde aquí.
 Update Olo on “{}” to take control.
 Actualiza Olo en «{}» para tomar el control.
 
+Update Only {}…
+Actualizar solo {}…
+
+Update Only {n} Packages…
+one: Actualizar solo {n} paquete…
+other: Actualizar solo {n} paquetes…
+
 Update Only This…
 Actualizar solo esto…
 
@@ -24212,6 +25615,9 @@ Usar la mía
 
 Use Music Quality
 Usar calidad de música
+
+Couldn’t switch to music quality.
+No se pudo cambiar a calidad de música.
 
 Use Olo’s typing helper on hosts
 Usar el asistente de escritura de Olo en hosts
@@ -25131,6 +26537,9 @@ Por qué fallaron los fallos
 Wi-Fi
 Wi-Fi
 
+Couldn’t refresh the list of Wi-Fi networks. Try again in a moment.
+No se pudo actualizar la lista de redes Wi-Fi. Vuelve a intentarlo en un momento.
+
 Wi-Fi couldn’t be turned on or off.
 No se pudo activar o desactivar el Wi-Fi.
 
@@ -25579,6 +26988,9 @@ Tus agentes y repositorios:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 Tus copias se cifran antes de salir de este ordenador, con una clave que solo tiene este ordenador. Guárdala también en Passwords o no se podrán leer en ningún otro sitio.
 
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+Las copias se cifran antes de salir de este ordenador. La clave aún no está en Passwords. Guárdala allí para poder restaurar las copias en cualquier equipo.
+
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 Tus copias se cifran antes de salir de este ordenador. Su clave se guarda en Passwords («DiskBackup Key»): con ella se pueden restaurar en cualquier ordenador.
 
@@ -25773,6 +27185,9 @@ Ajustar el zoom al 50 %
 
 Zoom vertically
 Zoom vertical
+
+Zoomed
+Ampliado
 
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
@@ -26918,6 +28333,15 @@ op eliminó «{}».
 op moved “{}” to the Archive.
 op movió «{}» al Archivo.
 
+With no account chosen, Passwords keeps its items only on this computer.
+Si no eliges una cuenta, Passwords guarda tus elementos solo en este equipo.
+
+op’s Restore of “{}”
+Restauración de «{}» por op
+
+op restored “{}” from the Archive.
+op restauró «{}» desde el Archivo.
+
 op moved “{}” to {}.
 op movió «{}» a {}.
 
@@ -27267,6 +28691,12 @@ las últimas 24 horas
 
 the last backup didn’t finish ({})
 la última copia no terminó ({})
+
+Over {}
+Durante {}
+
+{} · over {}
+{} · durante {}
 
 the last {n} hours
 one: la última hora
@@ -28070,6 +29500,10 @@ other: {n} pines te esperan
 one: {n} pin espera tu respuesta
 other: {n} pines esperan tu respuesta
 
+{n} ports
+one: {n} puerto
+other: {n} puertos
+
 {n} ports forwarded here.
 one: {n} puerto reenviado aquí.
 other: {n} puertos reenviados aquí.
@@ -28213,6 +29647,15 @@ other: {n} pendientes
 {n} to-dos
 one: {n} tarea
 other: {n} tareas
+
+unknown sender
+remitente desconocido
+
+mentioned
+te mencionaron
+
+muted
+notificaciones silenciadas
 
 {n} unread
 one: {n} sin leer
@@ -28878,8 +30321,14 @@ Instalando {} ({}, {} %). Olo pasa a ella cuando termine: tus ventanas siguen ab
 {} is busy: it gets this once it’s free.
 {} está ocupado: lo recibirá en cuanto quede libre.
 
-{} is connected but plays no sound: {}.
-{} está conectado pero no suena: {}.
+{} is connected, but sound is turned off.
+{} está conectado, pero el sonido está desactivado.
+
+{} is connected, but Bluetooth audio is unavailable.
+{} está conectado, pero el audio Bluetooth no está disponible.
+
+{} is connected, but audio playback didn’t start.
+{} está conectado, pero no se inició la reproducción de audio.
 
 {} is cut off (line {}, column {}).
 {} está cortado (línea {}, columna {}).
@@ -30836,8 +32285,198 @@ Demostración (ficticia)
 A made-up place
 Un lugar ficticio
 
+A made-up forecast, for trying Weather out without a key.
+Con este pronóstico ficticio puedes probar Weather sin una clave de API.
+
+The phone service usually starts when you sign in. Open Olo Doctor to check what happened.
+El servicio de telefonía suele iniciarse al iniciar sesión. Abre Olo Doctor para ver qué ha pasado.
+
+No phone connected
+Ningún teléfono conectado
+
+Connect an iPhone or Android phone to read and reply to messages. Olo can also offer texted codes when you sign in.
+Conecta un iPhone o un teléfono Android para leer mensajes y responderlos. Olo también puede ofrecerte los códigos recibidos por SMS al iniciar sesión.
+
+Connect a Phone…
+Conectar un teléfono…
+
+No such contact
+Contacto no encontrado
+
+No conversation chosen
+Ninguna conversación seleccionada
+
+Show List
+Mostrar lista
+
+No archived conversations.
+No hay conversaciones archivadas.
+
+No conversations match your search.
+Ninguna conversación coincide con tu búsqueda.
+
+Your messages appear here when your phone connects.
+Tus mensajes aparecerán aquí cuando se conecte el teléfono.
+
+No contacts match your search. To send a message, enter a phone number or email address.
+Ningún contacto coincide con tu búsqueda. Para enviar un mensaje, escribe un número de teléfono o una dirección de correo.
+
+Your phone has no contacts.
+El teléfono no tiene contactos.
+
+On your iPhone, turn on “Sync Contacts” for this computer in Bluetooth settings. You can also enter a number above.
+En el iPhone, activa «Sincronizar contactos» para este equipo en los ajustes de Bluetooth. También puedes escribir un número arriba.
+
+Your contacts appear here when your phone shares them. You can also enter a number above.
+Tus contactos aparecerán aquí cuando el teléfono los comparta. También puedes escribir un número arriba.
+
+Message {}
+Enviar mensaje a {}
+
+Not in Contacts
+No está en Contactos
+
+Choose a conversation from the list, or start one with New.
+Elige una conversación de la lista o pulsa «Nuevo» para iniciar otra.
+
+Give a Key…
+Introducir clave de API…
+
+Add a town, an airfield or a set of coordinates. Each place shows its local time.
+Añade una localidad, un aeródromo o unas coordenadas. Cada lugar muestra su hora local.
+
+The forecast can’t be fetched
+No se pudo obtener la previsión
+
+Olo couldn’t find any displays.
+Olo no ha encontrado ninguna pantalla.
+
+Activity will show running processes, their commands and the resources they use.
+El Monitor de actividad mostrará los procesos en ejecución, sus comandos y los recursos que usan.
+
+Add an Account…
+Añadir cuenta…
+
+Can’t see the disks
+No se ven los discos
+
+Connect a Google or Fastmail account (or any CalDAV server), and its calendars show here, all together.
+Conecta una cuenta de Google o Fastmail o un servidor CalDAV para ver aquí todos sus calendarios.
+
+Kache lists each crate as the build starts compiling it.
+Kache muestra cada crate al empezar a compilarse.
+
+Loading contacts…
+Cargando contactos…
+
+Looking for AirPods…
+Buscando AirPods…
+
+Monitoring is off
+La supervisión está desactivada
+
+No AirPods are paired with this computer.
+No hay AirPods enlazados con este equipo.
+
+No builds yet
+Aún no hay compilaciones
+
+Nothing on
+No hay eventos
+
+Open Activity Monitor on your desktop to read live data.
+Abre el Monitor de actividad en tu escritorio para ver los datos en directo.
+
+Open the case near this computer, press and hold its button until the light flashes white, then pair them in Bluetooth.
+Abre el estuche cerca de este equipo. Mantén pulsado el botón del estuche hasta que la luz parpadee en blanco. Después, enlaza los AirPods en Bluetooth.
+
+Reading activity…
+Leyendo la actividad…
+
+Start Monitoring…
+Iniciar supervisión…
+
+Telegram isn’t set up yet
+Telegram aún no está configurado
+
+In Preferences ▸ Integrations, enter the API ID and API hash from my.telegram.org. Then sign in with a code or scan a QR code.
+En Preferencias ▸ Integraciones, introduce el ID de API y el hash de API de my.telegram.org. Luego inicia sesión con un código o escanea un código QR.
+
+Not signed in to Telegram
+No has iniciado sesión en Telegram
+
+Open Telegram in Preferences ▸ Integrations. Sign in with a code or scan a QR code.
+Abre Telegram en Preferencias ▸ Integraciones. Inicia sesión con un código o escanea un código QR.
+
+Activity (otalk)
+Actividad (otalk)
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+¿Mostrar la actividad en directo en esta ventana? El Monitor de actividad puede consultar los procesos, archivos abiertos y variables de entorno que tu cuenta tenga permiso para leer.
+
+Start Monitoring
+Iniciar supervisión
+
+Full access lets Activity inspect and change other users’ processes.
+Con acceso total, el Monitor de actividad puede consultar y modificar los procesos de otros usuarios.
+
+The disk service (UDisks) isn’t running.
+El servicio de discos (UDisks) no está en ejecución.
+
+Olo can’t reach the system message bus to ask about disks.
+Olo no puede acceder al bus del sistema para consultar los discos.
+
+Conversation Awareness: lower the sound when you speak
+Detección de conversación para bajar el volumen al hablar
+
+Personalized Volume: adjust the sound to your surroundings
+Volumen personalizado según el entorno
+
+Noise Cancellation with one AirPod in
+Cancelación de ruido con un solo AirPod puesto
+
+Volume Swipe: slide on a stem to change the volume
+Deslizar el dedo por la parte alargada para ajustar el volumen
+
+Charging case sounds
+Sonidos del estuche de carga
+
+Closed
+Cerrado
+
+Charging case
+Estuche de carga
+
 Prepare the Upgrade to Fedora {}…
 Preparar la actualización a Fedora {}…
+
+No screens
+Sin pantallas
+
+{} (no screens)
+{} (sin pantallas)
+
+Unarchive Screen
+Desarchivar pantalla
+
+Start {n} Screens
+one: Iniciar {n} pantalla
+other: Iniciar {n} pantallas
+
+Archive {n} Screens
+one: Archivar {n} pantalla
+other: Archivar {n} pantallas
+
+Unarchive {n} Screens
+one: Desarchivar {n} pantalla
+other: Desarchivar {n} pantallas
+
+Stop {n} Screens…
+one: Detener {n} pantalla…
+other: Detener {n} pantallas…
+
+New Screen On
+Nueva pantalla en
 
 New Screen on This Computer…
 Nueva pantalla en este equipo…
@@ -32035,6 +33674,12 @@ actualización de seguridad
 
 All Inboxes
 Todas las entradas
+
+Unread Messages
+Mensajes sin leer
+
+Broadcast
+Publicación en el canal
 
 Unread
 Sin leer
@@ -33558,8 +35203,8 @@ Las Pantallas de agentes se actualizarán a {} cuando se detengan las pantallas 
 Agent Screens could not update to {} ({}). Press Update in Olo Agent Armada to try again.
 No se han podido actualizar las Pantallas de agentes a {} ({}). Pulse «Actualizar» en Olo Agent Armada para volver a intentarlo.
 
-Agent Screens is missing after the update to {}. Choose Set Up Agent Screens in Olo Agent Armada.
-Faltan las Pantallas de agentes tras actualizar a {}. Elija «Configurar pantallas de agentes» en Olo Agent Armada.
+Agent Screens is missing after the update to {}. Check the Agent Screens tab in Olo Agent Armada.
+Faltan las pantallas de agentes tras actualizar a {}. Consulte la pestaña «Pantallas de agentes» en Olo Agent Armada.
 
 Agent Screens is newer than {}. Keep the installed release.
 La versión de Pantallas de agentes es más reciente que {}. Conserve la versión instalada.
@@ -34220,6 +35865,21 @@ El arranque usa una copia propia ({}) que las actualizaciones no sustituyen y {}
 
 Olo's start-up chime is an older version
 El sonido de inicio de Olo usa una versión anterior
+
+Olo can’t play the chime at boot
+Olo no puede reproducir el sonido de arranque
+
+The program at {} is missing or can’t run.
+El programa en {} no está o no se puede ejecutar.
+
+Doctor can replace it with the copy from your Olo installation.
+Doctor puede sustituirlo por la copia de tu instalación de Olo.
+
+Doctor needs a working copy of {} to repair it.
+Para repararlo, Doctor necesita una copia de {} que funcione.
+
+Repair the Chime
+Reparar el sonido de arranque
 
 Olo's chime plays as the computer starts
 El sonido de Olo se reproduce al arrancar
@@ -35578,6 +37238,103 @@ DSA (1024 bits)
 SSH Key Rotation
 Rotación de claves SSH
 
+Optional passphrase
+Frase de contraseña opcional
+
+Filename
+Archivo
+
+Generating…
+Generando…
+
+Generate Ed25519 Key
+Generar clave Ed25519
+
+Copied Public Key
+Clave pública copiada
+
+Copy Public Key
+Copiar clave pública
+
+WireGuard Quantum-Resistant Pre-Shared Keys
+Claves precompartidas poscuánticas de WireGuard
+
+No WireGuard tunnels missing PresharedKey were detected.
+No se encontraron túneles de WireGuard sin PresharedKey.
+
+Generate 256-Bit Pre-Shared Key
+Generar clave precompartida de 256 bits
+
+Copied (Clears in 45 s)
+Copiada (se borra en 45 s)
+
+Copy Secret PSK
+Copiar PSK secreta
+
+Disk Encryption (LUKS → AES-256-XTS)
+Cifrado de disco (LUKS → AES-256-XTS)
+
+Open DiskBackup
+Abrir DiskBackup
+
+New SSH key filename
+Nombre del archivo de la nueva clave SSH
+
+SSH key comment
+Comentario de la clave SSH
+
+Passphrase (optional)
+Frase de contraseña (opcional)
+
+No manual key or tunnel migrations are required.
+No tienes que migrar claves ni túneles a mano.
+
+No weak DSA or RSA < 3072-bit keys were found in ~/.ssh.
+No se encontraron claves DSA débiles ni claves RSA de menos de 3072 bits en ~/.ssh.
+
+Add this public key to GitHub and your remote servers, verify login, then retire the old weak key.
+Añade esta clave pública a GitHub y a tus servidores remotos. Comprueba que puedes iniciar sesión y luego retira la clave débil anterior.
+
+Paste this exact line into the [Peer] section on both this computer and the remote WireGuard peer.
+Pega esta línea sin cambios en la sección [Peer] tanto en este equipo como en el otro extremo del túnel de WireGuard.
+
+No weak RSA/DSA SSH keys in ~/.ssh, WireGuard tunnels without pre-shared keys, or 128-bit LUKS volumes were found. You can still generate a fresh Ed25519 SSH key or 256-bit WireGuard pre-shared key below if you want one.
+No se encontraron claves SSH RSA/DSA débiles en ~/.ssh, túneles de WireGuard sin clave precompartida ni volúmenes LUKS de 128 bits. Si quieres, abajo puedes generar una nueva clave SSH Ed25519 o una clave precompartida de 256 bits para WireGuard.
+
+{n} weak local SSH keys
+one: {n} clave SSH local débil
+other: {n} claves SSH locales débiles
+
+{n} WireGuard tunnels without a pre-shared key
+one: {n} túnel de WireGuard sin clave precompartida
+other: {n} túneles de WireGuard sin clave precompartida
+
+{n} 128-bit LUKS volumes
+one: {n} volumen LUKS de 128 bits
+other: {n} volúmenes LUKS de 128 bits
+
+~/.ssh/config classical-only KexAlgorithms override
+KexAlgorithms en ~/.ssh/config solo permite algoritmos clásicos
+
+• ~/.ssh/config sets `{}`. Remove this line or prepend `{}`.
+• En ~/.ssh/config figura `{}`. Elimina esta línea o antepón `{}`.
+
+Saved to {} ({})
+Guardado en {} ({})
+
+Upgrading an encrypted disk from 128-bit to 256-bit AES-XTS (512-bit XTS key + Argon2id) must be done carefully after a verified backup:
+Para pasar un disco cifrado de AES-XTS de 128 a 256 bits (clave XTS de 512 bits + Argon2id), procede con cuidado y verifica antes la copia de seguridad.
+
+Back up with Olo DiskBackup first.
+Haz primero una copia de seguridad con Olo DiskBackup.
+
+Boot from a Fedora live USB and run:
+Arranca desde un USB de Fedora en modo live y ejecuta:
+
+{n} peers have no 256-bit PresharedKey. Add the same PresharedKey line under [Peer] on both ends.
+one: {n} par no tiene una PresharedKey de 256 bits. Añade la misma línea PresharedKey en [Peer] en ambos extremos.
+other: {n} pares no tienen una PresharedKey de 256 bits. Añade la misma línea PresharedKey en [Peer] en ambos extremos.
+
 Recommended OS-Level Upgrades
 Actualizaciones recomendadas del sistema
 
@@ -35658,6 +37415,66 @@ Discard your written answer?
 
 Keep Open
 Mantener abierta
+
+High video quality
+Alta
+
+Medium video quality
+Media
+
+Low video quality
+Baja
+
+Quality:
+Calidad:
+
+MP4 Video
+Vídeo MP4
+
+Animated GIF
+GIF animado
+
+Full Size
+Tamaño completo
+
+Three Quarters
+Tres cuartos
+
+Half Size
+Mitad
+
+Quarter Size
+Un cuarto
+
+As Recorded
+Como se grabó
+
+50 a Second
+50 por segundo
+
+60 a Second
+60 por segundo
+
+30 a Second
+30 por segundo
+
+24 a Second
+24 por segundo
+
+15 a Second
+15 por segundo
+
+10 a Second
+10 por segundo
+
+Frame rate:
+Fotogramas/s:
+
+Stop Editing
+Dejar de editar
+
+Stop editing without exporting? Your edits haven’t been exported. The original video is unchanged.
+¿Dejar de editar sin exportar? No se han exportado tus cambios. El vídeo original sigue intacto.
 
 Keep Editing
 Seguir editando
@@ -37634,6 +39451,15 @@ Cuenta fijada
 Token Manager is off for this agent
 Token Manager está desactivado para este agente
 
+Token Manager was off for this agent at launch. Codex may still use it through this account’s proxy settings.
+Al iniciarse, este agente tenía Token Manager desactivado. Codex aún podría usarlo por la configuración del proxy de esta cuenta.
+
+Codex follows this account’s proxy settings.
+Codex usa la configuración del proxy de esta cuenta.
+
+Token Manager was off for this agent at launch. Claude Code may still use this account’s proxy unless the settings file overrides it.
+Al iniciarse, este agente tenía Token Manager desactivado. Claude Code aún podría usar el proxy de esta cuenta, salvo que el archivo de ajustes indique otra cosa.
+
 Check program settings and API keys
 Comprobar los ajustes del programa y las claves de API
 
@@ -37791,6 +39617,15 @@ Sin conexión
 
 Cut off: start it again
 Aislado: vuelve a iniciarlo
+
+This agent is no longer available. Copy your edits before closing.
+Este agente ya no está disponible. Copie sus cambios antes de cerrar la ventana.
+
+Can’t start agents
+No se pueden iniciar agentes
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada no puede crear los sockets que los agentes necesitan para iniciarse. Ejecute «oa status» en el host para ver qué carpetas debe comprobar.
 
 {} cut off at logout
 {} caen al salir
@@ -39715,6 +41550,15 @@ Agiliza la escritura y permite acceder a archivos, sincronizar y ver la activida
 Temporary files
 Archivos temporales
 
+SSH rejected the temporary folder setting. Commands without a login shell may still use /tmp.
+SSH rechazó la configuración de la carpeta temporal. Los comandos que se ejecutan sin un intérprete de inicio de sesión podrían seguir usando /tmp.
+
+sudo rejected the temporary folder setting. Commands run with sudo may still use /tmp.
+sudo rechazó la configuración de la carpeta temporal. Los comandos que se ejecutan con sudo podrían seguir usando /tmp.
+
+Rex saved your changes but couldn’t reload SSH. If new connections still use the old temporary folder, reload the host’s SSH server.
+Rex guardó los cambios, pero no pudo recargar SSH. Si las conexiones nuevas siguen usando la carpeta temporal anterior, vuelve a cargar el servidor SSH del equipo.
+
 Tweaks
 Ajustes avanzados
 
@@ -39794,8 +41638,23 @@ Títulos de ventana
 Train Again…
 Volver a entrenar…
 
+Access to sound devices was denied.
+Se denegó el acceso a los dispositivos de sonido.
+
+Couldn’t read the list of sound devices.
+No se pudo leer la lista de dispositivos de sonido.
+
 No sound server is running.
 No hay ningún servidor de sonido en ejecución.
+
+No input devices.
+No hay dispositivos de entrada.
+
+No output devices.
+No hay dispositivos de salida.
+
+Sound plays nowhere until you choose a device.
+No se oirá nada hasta que elijas un dispositivo.
 
 Mouse defaults
 Ajustes predeterminados del ratón
@@ -42121,6 +43980,9 @@ Sin guardar
 “{}” isn’t a folder.
 «{}» no es una carpeta.
 
+The disk didn’t confirm the save. Export another copy before disconnecting the disk.
+El disco no confirmó que se guardara la copia. Exporta otra copia antes de desconectarlo.
+
 There isn’t enough room on the disk for “{}”.
 No hay suficiente espacio en el disco para «{}».
 
@@ -43006,6 +44868,22 @@ No hay registro de dónde estaba «{}», así que no se puede devolver a su siti
 
 There’s nothing at {}.
 No hay nada en {}.
+
+There’s nothing at {} on {}.
+No hay nada en la ruta {} de {}.
+
+Couldn’t open {}: {}
+No se pudo abrir {}: {}
+
+Couldn’t open “{}”: {}
+No se pudo abrir «{}»: {}
+
+Permanently delete “{}” on {}? This cannot be undone.
+¿Eliminar «{}» de forma permanente en {}? No se puede deshacer.
+
+Permanently delete {n} items on {}? This cannot be undone.
+one: ¿Eliminar {n} elemento de forma permanente en {}? No se puede deshacer.
+other: ¿Eliminar {n} elementos de forma permanente en {}? No se puede deshacer.
 
 These apps choose the Secret Service’s 1024-bit Diffie-Hellman key exchange or no encryption. Olo Secrets accepts both so that they keep working.
 Estas apps eligen el intercambio de claves Diffie-Hellman de 1024 bits de Secret Service o ningún cifrado. Olo Secrets acepta ambos para que sigan funcionando.
@@ -45726,6 +47604,9 @@ El agente ha terminado
 Agent working
 El agente está trabajando
 
+Can’t load panes
+No se pueden cargar los paneles
+
 Choose a floating layer.
 Elige una capa flotante.
 
@@ -45782,6 +47663,9 @@ No se pudieron comprobar los programas de la sesión. {}
 
 Couldn’t close the session.
 No se pudo cerrar la sesión.
+
+Couldn’t copy a reference.
+No se pudo copiar la referencia.
 
 Couldn’t copy the dragged files.
 No se pudieron copiar los archivos arrastrados.
@@ -45851,6 +47735,9 @@ Insertar en {}.
 
 Keep Session
 Mantener sesión
+
+Loading panes…
+Cargando paneles…
 
 Looking for names…
 Buscando nombres…
@@ -46788,6 +48675,12 @@ Solo queda una ventana de Chrome. Para abrir «{}» en ella, pulsa A o haz clic 
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome tiene {} ventanas abiertas. Para abrir «{}», haz clic en una vista previa o pulsa la letra que muestra.
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+No se pudo abrir el enlace en esa ventana. Elige una ventana para volver a intentarlo o haz clic en Nueva ventana.
+
+If you pick an Incognito window, the link opens in a regular one.
+Si eliges una ventana de incógnito, el enlace se abre en una ventana normal.
+
 Members
 Miembros
 
@@ -47102,3 +48995,27 @@ Esta bóveda ya no está disponible. Revisa la lista de bóvedas y vuelve a inte
 
 Passwords couldn’t sync these changes because two items have the same ID.
 Passwords no pudo sincronizar estos cambios porque dos elementos tienen el mismo identificador.
+
+No SSH key available
+No hay ninguna clave SSH disponible
+
+Start or unlock your SSH agent and check that it has a key for {}.
+Inicia o desbloquea el agente SSH y comprueba que tenga una clave para {}.
+
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+{} necesita una contraseña para usar sudo. Antes de hacer cambios, Rex iniciará sesión como {} con una clave SSH.
+
+Lets apps ask Olo Passwords for logins and SSH keys.
+Permite que las apps soliciten datos de acceso y claves SSH a Olo Passwords.
+
+Olo couldn’t confirm whether {} received your typing.
+Olo no pudo confirmar si {} recibió lo que escribiste.
+
+Token Manager changed on the host. Check its status before trying again.
+Token Manager ha cambiado en el host. Revisa su estado antes de volver a intentarlo.
+
+Token Manager on this host is newer. Update Olo on this computer.
+El Token Manager de este host es más reciente. Actualiza Olo en este equipo.
+
+This version of Olo can’t manage Token Manager on this host.
+Esta versión de Olo no puede gestionar Token Manager en este host.

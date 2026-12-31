@@ -34,6 +34,25 @@ use olo_token_pool::replacement::ACCOUNT_HOST;
 #[unsafe(link_section = ".olo.accounts")]
 static ACCOUNTS: [u8; ACCOUNT_HOST.len()] = *ACCOUNT_HOST;
 
+// The installer holds this directory open across the owner probe,
+// link change, handover and any rollback. A duplicate shares the lock
+// with its shell until the last descriptor closes.
+fn lock_pool_update(fd: std::os::fd::RawFd) -> std::io::Result<()> {
+    use std::os::fd::FromRawFd as _;
+    // SAFETY: fcntl checks the inherited descriptor and returns a new one.
+    let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
+    if copy < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the successful duplication above transferred ownership here.
+    let dir = unsafe { std::fs::File::from_raw_fd(copy) };
+    if !dir.metadata()?.is_dir() {
+        return Err(std::io::Error::other("the update folder is missing"));
+    }
+    dir.try_lock()?;
+    Ok(())
+}
+
 fn main() -> std::process::ExitCode {
     std::hint::black_box(&ACCOUNTS);
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -57,6 +76,9 @@ fn main() -> std::process::ExitCode {
             if std::io::stdin().take(host::MOST_SAID as u64 + 1).read_to_string(&mut line).is_err() || line.len() > host::MOST_SAID {
                 eprintln!("olo-pool-host: what was asked is longer than an asking is");
                 return std::process::ExitCode::FAILURE;
+            }
+            if args.get(1).is_some_and(|arg| arg == "--lock-pool-update") && (!matches!(line.trim(), host::OWNER_PROBE | host::READY_PROBE) || lock_pool_update(9).is_err()) {
+                return std::process::ExitCode::from(7);
             }
             match host::ask_here(&line) {
                 Ok(said) => {
@@ -455,6 +477,19 @@ mod test_child;
 #[cfg(test)]
 #[path = "../../../../tools/dev/test_dir.rs"]
 mod test_dir;
+
+#[test]
+fn a_pool_update_holds_the_directory_until_the_installers_shell_leaves() {
+    use std::os::fd::AsRawFd as _;
+    let home = test_dir::new("pool-update-");
+    let shell = std::fs::File::open(home.path()).unwrap();
+    let next = std::fs::File::open(home.path()).unwrap();
+    lock_pool_update(shell.as_raw_fd()).unwrap();
+    // The first ctl has returned. Its shell still has the folder open.
+    assert!(next.try_lock().is_err(), "another copy could change the link");
+    drop(shell);
+    next.try_lock().expect("an interrupted update left the folder locked");
+}
 
 #[test]
 fn service_stop_reaches_the_unit_when_no_host_answers() {

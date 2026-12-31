@@ -573,7 +573,7 @@ fn op_displays(f: &mut Fuzz, _: &Wins, _: &[u64]) -> Step {
         }
     }
     f.log(&format!("display {name}: {what} {}", serde_json::to_string(&cfg).unwrap_or_default()));
-    f.req(Request::ConfigureOutput { name, config: cfg })?;
+    f.req(Request::ConfigureOutput { mode_preview: None, name, config: cfg })?;
     let after = f.settle()?;
     f.check_sane(&after)
 }

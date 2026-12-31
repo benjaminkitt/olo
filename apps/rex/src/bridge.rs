@@ -1972,6 +1972,11 @@ mod present_tests {
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+
+#[cfg(test)]
 mod commands_tests {
     use super::*;
 
@@ -2079,10 +2084,11 @@ mod commands_tests {
         std::fs::write(shims.join("olo.lua"), SKILL_LUA).unwrap();
         std::os::unix::fs::symlink("olo-desktop-command", shims.join("op")).unwrap();
         // (`rex`: says what the desktop would have been sent of the input, and answers REX_STATUS.)
-        // (And waits REX_WAITS seconds first, where it is to be cut off meanwhile.)
+        // For the interruption case stdout is a socket. Tell the test the
+        // request arrived and wait for its reply, however late it comes.
         exec(
             &dir.join("rex"),
-            "#!/bin/sh\nprintf 'sent: ' >> \"$LOG\"; [ -n \"$OLO_BRIDGE_STDIN\" ] && cat \"$OLO_BRIDGE_STDIN\" >> \"$LOG\"; echo >> \"$LOG\"; [ -n \"$REX_WAITS\" ] && sleep \"$REX_WAITS\"; exit ${REX_STATUS:-0}\n",
+            "#!/bin/sh\nprintf 'sent: ' >> \"$LOG\"; [ -n \"$OLO_BRIDGE_STDIN\" ] && cat \"$OLO_BRIDGE_STDIN\" >> \"$LOG\"; echo >> \"$LOG\"; if [ \"$REX_WAITS\" = reply ]; then printf '?'; read -r answer <&1; fi; exit ${REX_STATUS:-0}\n",
         );
         exec(&own.join("op"), "#!/bin/sh\nprintf 'own op %s: ' \"$*\" >> \"$LOG\"; cat >> \"$LOG\"; echo >> \"$LOG\"\n");
         let log = dir.join("log");
@@ -2130,8 +2136,10 @@ mod commands_tests {
         // While the desktop is asked, nothing of the input has a name on disk; and cut off there by a
         // kill no trap sees (all of it at once, as a session that is closed for good), nothing is left
         // and the host's own op isn't run.
-        use std::io::Write as _;
-        use std::os::unix::process::CommandExt as _;
+        use std::io::{Read as _, Write as _};
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixStream;
+        use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
         let _ = std::fs::remove_file(&log);
         let stand_in = |args: &[&str]| {
             let mut c = std::process::Command::new(shims.join("op"));
@@ -2149,17 +2157,25 @@ mod commands_tests {
             c
         };
         let logged = || std::fs::read_to_string(&log).unwrap_or_default();
-        let mut cut = stand_in(&["inject"]).env("REX_WAITS", "30").spawn().unwrap();
+        let (mut observer, desktop) = UnixStream::pair().unwrap();
+        observer.set_read_timeout(Some(olo_kit::lint::HANG_GUARD)).unwrap();
+        let mut cut = stand_in(&["inject"]).env("REX_WAITS", "reply").stdout(OwnedFd::from(desktop)).spawn().unwrap();
         cut.stdin.take().unwrap().write_all(template.as_bytes()).unwrap();
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !logged().contains("sent: user") && std::time::Instant::now() < until {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        assert!(logged().contains("sent: user"), "the desktop was sent it: {}", logged());
-        assert!(left().is_empty(), "no copy of the input has a name while the desktop is asked: {:?}", left());
-        let killed = std::process::Command::new("kill").args(["-KILL", &format!("-{}", cut.id())]).status().unwrap();
-        assert!(killed.success(), "the run was cut off");
-        assert!(!cut.wait().unwrap().success(), "and ended by that, not by itself");
+        let mut marker = [0];
+        let ready = observer.read_exact(&mut marker);
+        let sent = logged();
+        let during = left();
+        // SAFETY: process_group(0) made our child the group leader. It
+        // has not been reaped, so another process cannot reuse its PID.
+        let killed = unsafe { libc::killpg(cut.id() as libc::pid_t, libc::SIGKILL) };
+        drop(observer);
+        let status = cut.wait().unwrap();
+        ready.expect("the desktop never received the request");
+        assert_eq!(marker, *b"?");
+        assert_eq!(sent, format!("sent: {template}\n"));
+        assert!(during.is_empty(), "no copy of the input has a name while the desktop is asked: {during:?}");
+        assert_eq!(killed, 0, "the run was cut off");
+        assert_eq!(status.signal(), Some(libc::SIGKILL), "the run ended by itself");
         assert!(left().is_empty(), "cut off: {:?}", left());
         assert!(!logged().contains("own op"), "and the host's own op isn't run");
 
@@ -2169,11 +2185,7 @@ mod commands_tests {
         let mut look = stand_in(&["item", "get", "Production - DB"]).spawn().unwrap();
         let held_open = look.stdin.take().unwrap();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let mut ended = None;
-        while ended.is_none() && std::time::Instant::now() < until {
-            ended = look.try_wait().unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        let ended = test_child::wait_until(&mut look, until);
         if ended.is_none() {
             let _ = std::process::Command::new("kill").args(["-KILL", &format!("-{}", look.id())]).status();
             let _ = look.wait();

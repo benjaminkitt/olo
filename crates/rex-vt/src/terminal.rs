@@ -355,6 +355,30 @@ impl GhosttyTerminal {
         unsafe { ffi::ghostty_terminal_reset(self.raw()) };
     }
 
+    /// The terminal's last directory report, empty until it has one.
+    /// OSC 7 reports a URI. The caller must check its host before use.
+    pub fn reported_directory(&self, limit: usize) -> Result<String, VtError> {
+        let _access = self.lock();
+        let mut pwd = ffi::GhosttyString::default();
+        // SAFETY: PWD writes a GhosttyString. The terminal stays locked
+        // until we have copied the borrowed bytes.
+        unsafe {
+            check(ffi::ghostty_terminal_get(self.raw(), ffi::GHOSTTY_TERMINAL_DATA_PWD, ptr::from_mut(&mut pwd).cast()))?;
+        }
+        if pwd.len == 0 {
+            return Ok(String::new());
+        }
+        if pwd.len > limit {
+            return Err(VtError::LimitExceeded);
+        }
+        if pwd.ptr.is_null() {
+            return Err(VtError::InvalidValue);
+        }
+        // SAFETY: the nonempty report remains borrowed under the lock.
+        let bytes = unsafe { slice::from_raw_parts(pwd.ptr, pwd.len) };
+        std::str::from_utf8(bytes).map(str::to_owned).map_err(|_| VtError::InvalidValue)
+    }
+
     /// Current `(cols, rows)`.
     pub fn size(&self) -> (u16, u16) {
         let _access = self.lock();
@@ -509,8 +533,7 @@ impl GhosttyTerminal {
             return self.scroll_to_top();
         }
         let _access = self.shared().change();
-        let mut behavior = ffi::GhosttyTerminalScrollViewport::default();
-        behavior.tag = ffi::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA;
+        let mut behavior = ffi::GhosttyTerminalScrollViewport { tag: ffi::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA, ..Default::default() };
         behavior.value.delta = delta;
         // SAFETY: The viewport tag selects the initialized union field (or no field) in this by-value argument.
         check(unsafe { ffi::ghostty_terminal_scroll_viewport(self.raw(), behavior) })
@@ -527,24 +550,21 @@ impl GhosttyTerminal {
 
     pub fn scroll_to_top(&mut self) -> Result<(), VtError> {
         let _access = self.shared().change();
-        let mut behavior = ffi::GhosttyTerminalScrollViewport::default();
-        behavior.tag = ffi::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_TOP;
+        let behavior = ffi::GhosttyTerminalScrollViewport { tag: ffi::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_TOP, ..Default::default() };
         // SAFETY: The viewport tag selects the initialized union field (or no field) in this by-value argument.
         check(unsafe { ffi::ghostty_terminal_scroll_viewport(self.raw(), behavior) })
     }
 
     pub fn scroll_to_bottom(&mut self) -> Result<(), VtError> {
         let _access = self.shared().change();
-        let mut behavior = ffi::GhosttyTerminalScrollViewport::default();
-        behavior.tag = ffi::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM;
+        let behavior = ffi::GhosttyTerminalScrollViewport { tag: ffi::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM, ..Default::default() };
         // SAFETY: The viewport tag selects the initialized union field (or no field) in this by-value argument.
         check(unsafe { ffi::ghostty_terminal_scroll_viewport(self.raw(), behavior) })
     }
 
     pub fn scroll_to_row(&mut self, row: usize) -> Result<(), VtError> {
         let _access = self.shared().change();
-        let mut behavior = ffi::GhosttyTerminalScrollViewport::default();
-        behavior.tag = ffi::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW;
+        let mut behavior = ffi::GhosttyTerminalScrollViewport { tag: ffi::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW, ..Default::default() };
         behavior.value.row = row;
         // SAFETY: The viewport tag selects the initialized union field (or no field) in this by-value argument.
         check(unsafe { ffi::ghostty_terminal_scroll_viewport(self.raw(), behavior) })
@@ -553,8 +573,7 @@ impl GhosttyTerminal {
     /// Jump forward/backward by `delta_prompts` OSC 133 semantic prompts.
     pub fn scroll_prompt_delta(&mut self, delta_prompts: isize) -> Result<(), VtError> {
         let _access = self.shared().change();
-        let mut behavior = ffi::GhosttyTerminalScrollViewport::default();
-        behavior.tag = ffi::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT;
+        let mut behavior = ffi::GhosttyTerminalScrollViewport { tag: ffi::GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT, ..Default::default() };
         behavior.value.delta_prompt = delta_prompts;
         // SAFETY: The viewport tag selects the initialized union field (or no field) in this by-value argument.
         check(unsafe { ffi::ghostty_terminal_scroll_viewport(self.raw(), behavior) })
@@ -563,8 +582,7 @@ impl GhosttyTerminal {
     /// Look up the OSC 8 hyperlink URI at viewport `(col, row)`, if any.
     pub fn hyperlink_at_viewport(&self, col: u16, row: u32) -> Option<String> {
         let _access = self.lock();
-        let mut pt = ffi::GhosttyPoint::default();
-        pt.tag = ffi::GHOSTTY_POINT_TAG_VIEWPORT;
+        let mut pt = ffi::GhosttyPoint { tag: ffi::GHOSTTY_POINT_TAG_VIEWPORT, ..Default::default() };
         pt.value.coordinate = ffi::GhosttyPointCoordinate { x: col, y: row };
         let mut gref = ffi::GhosttyGridRef::default();
         // SAFETY: The VIEWPORT tag selects coordinate; the output is used only on success under this lock.
@@ -663,8 +681,7 @@ impl GhosttyTerminal {
     /// Select the word under viewport `(col, row)`.
     pub fn select_word_at_viewport(&mut self, col: u16, row: u32) -> Result<bool, VtError> {
         let _access = self.shared().change();
-        let mut pt = ffi::GhosttyPoint::default();
-        pt.tag = ffi::GHOSTTY_POINT_TAG_VIEWPORT;
+        let mut pt = ffi::GhosttyPoint { tag: ffi::GHOSTTY_POINT_TAG_VIEWPORT, ..Default::default() };
         pt.value.coordinate = ffi::GhosttyPointCoordinate { x: col, y: row };
         let mut gref = ffi::GhosttyGridRef::default();
         // SAFETY: The VIEWPORT tag selects coordinate; the output is used only on success under this lock.
@@ -689,8 +706,7 @@ impl GhosttyTerminal {
     /// Select the logical line under viewport `(col, row)`.
     pub fn select_line_at_viewport(&mut self, col: u16, row: u32) -> Result<bool, VtError> {
         let _access = self.shared().change();
-        let mut pt = ffi::GhosttyPoint::default();
-        pt.tag = ffi::GHOSTTY_POINT_TAG_VIEWPORT;
+        let mut pt = ffi::GhosttyPoint { tag: ffi::GHOSTTY_POINT_TAG_VIEWPORT, ..Default::default() };
         pt.value.coordinate = ffi::GhosttyPointCoordinate { x: col, y: row };
         let mut gref = ffi::GhosttyGridRef::default();
         // SAFETY: The VIEWPORT tag selects coordinate; the output is used only on success under this lock.
@@ -721,8 +737,7 @@ impl GhosttyTerminal {
     /// Select the semantic OSC 133 command output block containing viewport `(col, row)`.
     pub fn select_output_at_viewport(&mut self, col: u16, row: u32) -> Result<bool, VtError> {
         let _access = self.shared().change();
-        let mut pt = ffi::GhosttyPoint::default();
-        pt.tag = ffi::GHOSTTY_POINT_TAG_VIEWPORT;
+        let mut pt = ffi::GhosttyPoint { tag: ffi::GHOSTTY_POINT_TAG_VIEWPORT, ..Default::default() };
         pt.value.coordinate = ffi::GhosttyPointCoordinate { x: col, y: row };
         let mut gref = ffi::GhosttyGridRef::default();
         // SAFETY: The VIEWPORT tag selects coordinate; the output is used only on success under this lock.
@@ -978,15 +993,15 @@ impl GhosttyTerminal {
             ffi::GHOSTTY_KITTY_IMAGE_FORMAT_RGBA => raw.to_vec(),
             ffi::GHOSTTY_KITTY_IMAGE_FORMAT_RGB => {
                 let mut out = Vec::with_capacity(len);
-                for ch in raw.chunks_exact(3) {
-                    out.extend_from_slice(&[ch[0], ch[1], ch[2], 255]);
+                for &[red, green, blue] in raw.as_chunks::<3>().0 {
+                    out.extend_from_slice(&[red, green, blue, 255]);
                 }
                 out
             }
             ffi::GHOSTTY_KITTY_IMAGE_FORMAT_GRAY_ALPHA => {
                 let mut out = Vec::with_capacity(len);
-                for ch in raw.chunks_exact(2) {
-                    out.extend_from_slice(&[ch[0], ch[0], ch[0], ch[1]]);
+                for &[gray, alpha] in raw.as_chunks::<2>().0 {
+                    out.extend_from_slice(&[gray, gray, gray, alpha]);
                 }
                 out
             }
@@ -1208,6 +1223,21 @@ impl GhosttyTerminal {
             check(ffi::ghostty_terminal_get(self.raw(), ffi::GHOSTTY_TERMINAL_DATA_CURSOR_VISIBLE, ptr::from_mut(&mut visible).cast::<c_void>())).ok()?;
         }
         visible.then_some((x, y))
+    }
+
+    /// Read the last physical rows of the active screen, joining only
+    /// continuations recorded by the terminal. Keep hard line breaks
+    /// and exclude scrollback even when the viewport is in history.
+    pub fn active_bottom_lines(&self, rows: u16) -> Result<String, VtError> {
+        let _access = self.lock();
+        let (cols, height) = self.size_locked();
+        if rows == 0 || height == 0 {
+            return Ok(String::new());
+        }
+        let start = (0, u32::from(height.saturating_sub(rows)));
+        let end = (cols.checked_sub(1).ok_or(VtError::InvalidValue)?, u32::from(height - 1));
+        let selection = self.selection_locked(ffi::GHOSTTY_POINT_TAG_ACTIVE, start, end, false)?;
+        self.format_inner(FormatKind::Plain, true, true, Some(&selection))
     }
 
     /// The active screen's last rows as text, a line each, from the

@@ -34,8 +34,9 @@ use olo_kit::{
     style::{self, Align, c},
     theme,
     widgets::charts,
+    words::tr,
 };
-use olo_protocol::deskbar::{Look, MAX_SPAN_S, Measure, Place, Size, Spot as BarSpot, Widget};
+use olo_protocol::deskbar::{Look, MAX_SPAN_S, Measure, Place, PoolView, Size, Spot as BarSpot, Widget};
 use olo_system::{
     meters::{self, Reader, Reading, Unit},
     procs::{Rank, Sampler},
@@ -218,53 +219,13 @@ impl Shown {
         let p = theme::palette();
         let w = &self.widget;
         let (first, second) = colors(self, &p);
-        let described = meters::describe(&w.measure, sources);
-        let (title, rest) = match described.split_once(": ") {
-            Some((t, rest)) => (t.to_owned(), rest.to_owned()),
-            // (By what it measures: its own name, if any, goes above.)
-            None => (w.default_label(), described.clone()),
-        };
-        // ("CPU, each core": "Each core" under "CPU".)
-        let rest = rest.strip_prefix(&format!("{title}, ")).map(str::to_owned).or_else(|| (rest != title).then_some(rest)).unwrap_or_default();
-        let mut caption: String = rest.chars().take(1).flat_map(char::to_uppercase).chain(rest.chars().skip(1)).collect();
-        let pool = matches!(w.measure, Measure::Pool { .. });
-        // (Over its span, for what it draws as a graph.)
-        let span = match w.span_s.clamp(1, MAX_SPAN_S) {
-            s if s % 3600 == 0 => olo_kit::words::count(u64::from(s / 3600), "the last hour", "the last {n} hours"),
-            s if s % 60 == 0 => olo_kit::words::count(u64::from(s / 60), "the last minute", "the last {n} minutes"),
-            s => olo_kit::words::count(u64::from(s), "the last second", "the last {n} seconds"),
-        };
-        if !pool && !matches!(w.measure, Measure::Space { .. }) {
-            caption = if caption.is_empty() { format!("Over {span}") } else { format!("{caption} · over {span}") };
-        }
-        // A Token Manager widget's: the provider, what's left, and which
-        // accounts and quotas, in Token Manager ("Claude", "38% left",
-        // "Token Manager · each account · 5-hour and Weekly").
+        let (title, caption) = card_heading(w, sources);
+        // The account answering is named below the value.
         let mut value = self.value.clone();
-        let mut title = title;
-        if let Measure::Pool { provider, quotas, view, .. } = &w.measure {
-            title = olo_protocol::pool::provider_name(provider);
-            let accounts = match view {
-                olo_protocol::deskbar::PoolView::Together => "every account together",
-                olo_protocol::deskbar::PoolView::Each => "each account",
-                olo_protocol::deskbar::PoolView::Serving => "the account answering now",
-            };
-            let which = match quotas.as_slice() {
-                [] => olo_kit::words::tr("what holds it back").to_owned(),
-                [q] => q.clone(),
-                [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-            };
-            caption = olo_kit::tr!("Token Manager · {} · {}", accounts, which);
-            if *view == olo_protocol::deskbar::PoolView::Together {
-                caption = format!("{caption} · over {span}");
-            }
-            // (The account answering is said under it: "12% left", not
-            // "Work Max: 12% left".)
-            if *view == olo_protocol::deskbar::PoolView::Serving
-                && let Some((_, v)) = value.split_once(": ")
-            {
-                value = v.to_owned();
-            }
+        if matches!(w.measure, Measure::Pool { view: PoolView::Serving, .. })
+            && let Some((_, v)) = value.split_once(": ")
+        {
+            value = v.to_owned();
         }
         // (What's left in the colour of how much: green, to orange, to
         // red.)
@@ -272,15 +233,6 @@ impl Shown {
             (Measure::Pool { .. }, Some(left)) => Some(c(charts::usage_colour(&p, 1.0 - left as f32))),
             _ => None,
         };
-        // Its own name as the title, what it measures leading what's
-        // under it ("Build box", "CPU · Each core · over the last minute").
-        if let Some(name) = w.own_name() {
-            // (Read on from it: "CPU · over the last minute"; Token Manager's
-            // name kept as it is.)
-            let rest: String = if pool { caption.clone() } else { caption.chars().take(1).flat_map(char::to_lowercase).chain(caption.chars().skip(1)).collect() };
-            caption = if rest.is_empty() { title } else { format!("{title} · {rest}") };
-            title = name.to_owned();
-        }
         let mut card = Card::new(title).value(value, value_colour);
         if !caption.is_empty() {
             card = card.caption(caption);
@@ -293,7 +245,7 @@ impl Shown {
         };
         if let Measure::Pool { used, view, .. } = &w.measure {
             // (All the accounts as one: what's been left over its span.)
-            if *view == olo_protocol::deskbar::PoolView::Together {
+            if *view == PoolView::Together {
                 card = card.part(drawing(Look::Graph, 48.0, None, range.clone().unwrap_or_default()));
             }
             if !r.summary.is_empty() {
@@ -304,7 +256,8 @@ impl Shown {
                     .rows
                     .iter()
                     .map(|d| {
-                        let mut row = Row::new(d.name.clone(), d.value.clone()).strong(d.live);
+                        let name = if *view == PoolView::Serving { quota_name(&d.name) } else { &d.name };
+                        let mut row = Row::new(name.to_owned(), d.value.clone()).strong(d.live);
                         if let Some(level) = d.level {
                             let use_of = if *used { level } else { 1.0 - level };
                             row = row.level(level as f32, Some(c(charts::usage_colour(&p, use_of as f32))));
@@ -320,7 +273,7 @@ impl Shown {
                         row
                     })
                     .collect();
-                let heading = if *view == olo_protocol::deskbar::PoolView::Serving { "Quotas" } else { "Accounts" };
+                let heading = if *view == PoolView::Serving { tr("Quotas") } else { tr("Accounts") };
                 card = card.part(Part::Rows { heading: Some(heading.into()), rows });
             }
             if let Some(note) = &r.note {
@@ -337,11 +290,28 @@ impl Shown {
         let cores = matches!(w.measure, Measure::Cpu { cores: true });
         if cores && r.values.len() > 1 {
             let each = r.values.iter().map(|v| percent(*v)).collect::<Vec<_>>().join(", ");
-            card = card.part(drawing(Look::Bars, 32.0, Some("Each core now"), each));
+            card = card.part(drawing(Look::Bars, 32.0, Some(tr("Each core now")), each));
         }
         // Each series against its colour (down and up, reads and writes).
         if r.values.len() > 1 && !cores {
-            let rows = r.names.iter().zip(&r.values).enumerate().map(|(i, (name, v))| Row::new(name.clone(), meters::unit_text(r.unit, *v)).swatch(if i == 0 { first } else { second })).collect();
+            let rows = r
+                .names
+                .iter()
+                .zip(&r.values)
+                .enumerate()
+                .map(|(i, (name, v))| {
+                    let series = match (&w.measure, name.as_str()) {
+                        (Measure::Network { .. }, "Down") => tr("Received"),
+                        (Measure::Network { .. }, "Up") => tr("Sent"),
+                        (Measure::Disk { .. }, "Read") => tr("Reads"),
+                        (Measure::Disk { .. }, "Write") => tr("Writes"),
+                        (Measure::Memory { .. }, "Memory") => tr("Memory"),
+                        (Measure::Memory { .. }, "Swap") => tr("Swap"),
+                        _ => name.as_str(),
+                    };
+                    Row::new(series.to_owned(), meters::unit_text(r.unit, *v)).swatch(if i == 0 { first } else { second })
+                })
+                .collect();
             card = card.part(Part::Rows { heading: None, rows });
         }
         if let Some(note) = r.note.as_ref().filter(|_| !r.values.is_empty()) {
@@ -406,6 +376,113 @@ impl Shown {
     }
 }
 
+/// Token Manager translates its two standard windows. Other names come from the provider.
+fn quota_name(name: &str) -> &str {
+    match name {
+        "5-hour" => tr("5-hour"),
+        "Weekly" => tr("Weekly"),
+        _ => name,
+    }
+}
+
+/// Build the card from the selected measure. A device name can contain
+/// punctuation or match a catalog entry and must keep its spelling.
+fn card_heading(w: &Widget, sources: &meters::Sources) -> (String, String) {
+    let device = |list: &[(String, String)], key: &str| list.iter().find(|(k, _)| k == key).map_or_else(|| key.to_owned(), |(_, n)| n.clone());
+    let mut title = match &w.measure {
+        Measure::Pool { provider, .. } => olo_protocol::pool::provider_name(provider),
+        Measure::Power => tr("Battery power").to_owned(),
+        Measure::Memory { swap: true } => olo_kit::tr!("{} and {}", tr("Memory"), olo_kit::words::mid_sentence(tr("Swap"))),
+        m => tr(m.kind_name()).to_owned(),
+    };
+    let mut caption = match &w.measure {
+        Measure::Cpu { cores: true } => tr("Each core").to_owned(),
+        Measure::Gpu { pci: Some(pci) } => device(&sources.gpus, pci),
+        Measure::Gpu { pci: None } => sources.gpus.first().map(|(_, n)| n.clone()).unwrap_or_default(),
+        Measure::Disk { device: disk, read, write } => {
+            let name = disk.as_ref().map_or_else(|| tr("Every disk").to_owned(), |d| device(&sources.disks, d));
+            match (read, write) {
+                (true, false) => format!("{name} · {}", tr("Reads")),
+                (false, true) => format!("{name} · {}", tr("Writes")),
+                _ => name,
+            }
+        }
+        Measure::Space { mount } => device(&sources.volumes, mount),
+        Measure::Network { interface, down, up } => {
+            let name = interface.as_ref().map_or_else(|| tr("Every interface").to_owned(), |i| device(&sources.interfaces, i));
+            match (down, up) {
+                (true, false) => format!("{name} · {}", tr("Received")),
+                (false, true) => format!("{name} · {}", tr("Sent")),
+                _ => name,
+            }
+        }
+        Measure::Temperature { sensor: None } => tr("The processor").to_owned(),
+        Measure::Temperature { sensor: Some(s) } => device(&sources.sensors, s),
+        Measure::Pool { quotas, view, .. } => {
+            let accounts = olo_kit::words::mid_sentence(tr(view.name()));
+            let which = match quotas.as_slice() {
+                [] => tr("what holds it back").to_owned(),
+                [q] => quota_name(q).to_owned(),
+                [rest @ .., last] => olo_kit::tr!("{} and {}", rest.iter().map(|q| quota_name(q)).collect::<Vec<_>>().join(", "), quota_name(last)),
+            };
+            olo_kit::tr!("Token Manager · {} · {}", accounts, which)
+        }
+        _ => String::new(),
+    };
+    if let Some(name) = w.own_name() {
+        caption = if caption.is_empty() { title } else { format!("{title} · {caption}") };
+        title = name.to_owned();
+    }
+    if !matches!(w.measure, Measure::Space { .. } | Measure::Pool { view: PoolView::Each | PoolView::Serving, .. }) {
+        let span = match w.span_s.clamp(1, MAX_SPAN_S) {
+            s if s % 3600 == 0 => olo_kit::words::count(u64::from(s / 3600), "the last hour", "the last {n} hours"),
+            s if s % 60 == 0 => olo_kit::words::count(u64::from(s / 60), "the last minute", "the last {n} minutes"),
+            s => olo_kit::words::count(u64::from(s), "the last second", "the last {n} seconds"),
+        };
+        caption = if caption.is_empty() { olo_kit::tr!("Over {}", span) } else { olo_kit::tr!("{} · over {}", caption, span) };
+    }
+    (title, caption)
+}
+
+/// The README desktop shows a minute of activity on an eight-core computer.
+/// The processor graph ends at the mean of the eight tray bars.
+fn picture(w: &Widget) -> VecDeque<(f64, Reading)> {
+    // Every four seconds. CPU %, down and up in KB/s, memory % and °C.
+    const HISTORY: &[(u16, u16, u16, u16, u16)] = &[
+        (13, 130, 40, 38, 50),
+        (19, 240, 35, 38, 50),
+        (16, 310, 60, 39, 50),
+        (42, 1800, 410, 40, 51),
+        (48, 2240, 380, 42, 53),
+        (34, 1310, 440, 43, 54),
+        (19, 760, 80, 42, 54),
+        (12, 320, 50, 41, 53),
+        (24, 280, 110, 41, 52),
+        (15, 210, 75, 40, 52),
+        (17, 530, 90, 40, 52),
+        (32, 970, 150, 40, 53),
+        (38, 820, 175, 42, 54),
+        (21, 580, 60, 43, 55),
+        (23, 710, 120, 42, 54),
+        (27, 1200, 240, 42, 54),
+    ];
+    let mut readings = VecDeque::new();
+    for (i, &(cpu, down, up, memory, temp)) in HISTORY.iter().rev().enumerate() {
+        let (values, names, unit) = match w.measure {
+            Measure::Cpu { cores: true } if i == 0 => (vec![22., 17., 44., 35., 12., 28., 21., 37.], (1..=8).map(|i| format!("Core {i}")).collect(), Unit::Percent),
+            Measure::Cpu { .. } => (vec![f64::from(cpu)], vec!["CPU".into()], Unit::Percent),
+            Measure::Network { interface: None, down: true, up: true } => (vec![f64::from(down) * 1000., f64::from(up) * 1000.], vec!["Down".into(), "Up".into()], Unit::BytesPerSecond),
+            Measure::Memory { swap: false } => (vec![f64::from(memory)], vec!["Memory".into()], Unit::Percent),
+            Measure::Temperature { sensor: None } => (vec![f64::from(temp)], vec!["CPU".into()], Unit::Celsius),
+            _ => break,
+        };
+        let reading = Reading { values, names, unit, note: None, words: None, detail: Vec::new(), left: None, summary: Vec::new(), rows: Vec::new() };
+        // The last reading has already settled when the first frame draws.
+        readings.push_front((-w.every().as_secs_f64() - 4.0 * i as f64, reading));
+    }
+    readings
+}
+
 /// The widgets shown, what each has read, and the worker reading them.
 pub struct Live {
     pub widgets: Vec<Widget>,
@@ -468,7 +545,12 @@ impl Live {
         self.readings.retain(|id, (_, of)| widgets.iter().any(|w| w.id == *id && *of == (w.measure.clone(), w.every_ms)));
         self.shown.clear();
         for w in &widgets {
-            if let Some((r, _)) = self.readings.get_mut(&w.id) {
+            if crate::desktop() == crate::Desktop::Picture {
+                // The card shows the last minute even for a tray icon or meter.
+                let history = picture(w);
+                self.shown.insert(w.id, Arc::new(Shown::of(w, &history, Vec::new())));
+                self.readings.insert(w.id, (history, (w.measure.clone(), w.every_ms)));
+            } else if let Some((r, _)) = self.readings.get_mut(&w.id) {
                 while r.len() > kept(w) {
                     r.pop_front();
                 }
@@ -501,7 +583,7 @@ impl Live {
         if !wanted.iter().any(|w| matches!(w.measure, Measure::Pool { .. })) {
             self.pool_watch = None;
         }
-        if wanted.is_empty() {
+        if wanted.is_empty() || crate::desktop() == crate::Desktop::Picture {
             // (Its sender gone, the worker ends.)
             self.worker = None;
             return;
@@ -546,7 +628,7 @@ impl Live {
 
     /// Widget `w`'s tip as a card now (`Shown::card`).
     pub fn card(&self, w: &Widget, sources: &meters::Sources) -> Card {
-        let looked = self.hovered == Some(w.id);
+        let looked = self.worker.is_some() && self.hovered == Some(w.id);
         let top = self.top.as_deref().filter(|_| looked);
         // (Its span's lowest and highest: of the cores, their mean.)
         let range = self.readings.get(&w.id).and_then(|(readings, _)| {
@@ -927,12 +1009,37 @@ fn base(s: &Shown, p: &Palette) -> Rgba {
 /// Its label in a row ("CPU", "Network", "Claude 5-hour"), its own
 /// name if it has one.
 pub fn label(w: &Widget) -> String {
-    w.label()
+    if let Some(name) = w.own_name() {
+        return name.to_owned();
+    }
+    match &w.measure {
+        Measure::Pool { provider, quotas, .. } if !quotas.is_empty() => {
+            let names = quotas.iter().map(|q| quota_name(q)).collect::<Vec<_>>().join(", ");
+            format!("{} {names}", olo_protocol::pool::provider_name(provider))
+        }
+        Measure::App { .. } | Measure::Pool { .. } | Measure::Divider { .. } => w.default_label(),
+        m => tr(m.kind_name()).to_owned(),
+    }
 }
 
 /// Its label where there's less room, beside others: "Mem", "Net",
 /// "Claude 5h".
 fn short_label(w: &Widget) -> String {
+    if let Measure::Pool { provider, quotas, .. } = &w.measure
+        && w.own_name().is_none()
+        && !quotas.is_empty()
+    {
+        let names = quotas
+            .iter()
+            .map(|q| match q.as_str() {
+                "5-hour" => "5h",
+                "Weekly" => olo_kit::words::tr_keyed("Week", "Wk"),
+                other => other,
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+        return format!("{} {names}", olo_protocol::pool::provider_name(provider));
+    }
     w.short_label()
 }
 
@@ -1048,10 +1155,8 @@ fn paint_row(g: &mut Painter, r: Bounds<Pixels>, s: &Shown, p: &Palette, inset: 
     let fits = |value: &str, name: &str| shown_w(value) + style::text_width_app(name, style::PLAIN_SIZE, &bold) <= room;
     let names = if w.label { vec![label(w), short_label(w)] } else { Vec::new() };
     let chosen = names.iter().find_map(|name| values.iter().find(|v| fits(v, name)).map(|v| ((*v).clone(), Some(name.clone()))));
-    // (A name of its own that doesn't fit even beside the shortest value
-    // is cut with "…", not left out: the person gave it to tell this one
-    // from the others. Its card says it whole.)
-    let cut = chosen.is_none() && w.label && w.own_name().is_some();
+    // Keep enough of a custom name or quota list to identify the row.
+    let cut = chosen.is_none() && w.label && (w.own_name().is_some() || matches!(w.measure, Measure::Pool { .. }));
     let (value, name) = chosen.unwrap_or_else(|| {
         let shortest = if w.label { values.last() } else { values.first() };
         (shortest.map_or_else(String::new, |v| (*v).clone()), cut.then(|| label(w)))
@@ -1246,6 +1351,90 @@ impl View for Layer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn german_widget_cards_keep_the_span_and_the_quota_names_together() {
+        let test = "widgets::tests::german_widget_cards_keep_the_span_and_the_quota_names_together";
+        if olo_kit::lint::own_program_with(test, |child| {
+            child.env("OLO_LANGUAGE", "de");
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let live = Live::new();
+        let sources = meters::Sources::default();
+        let card = |measure| {
+            let mut widget = Widget::new(1, measure);
+            widget.span_s = 120;
+            live.card(&widget, &sources).text()
+        };
+        let cpu = card(Measure::Cpu { cores: false });
+        assert!(cpu.contains("Über die letzten 2 Minuten"), "{cpu}");
+        let network = card(Measure::Network { interface: None, down: true, up: true });
+        assert!(network.starts_with("Netzwerk:") && network.contains("Jede Schnittstelle · über die letzten 2 Minuten"), "{network}");
+        let mut named = Widget::new(2, Measure::Network { interface: Some("eth0".into()), down: true, up: false });
+        named.name = Some("Weekly".into());
+        let sources = meters::Sources { interfaces: vec![("eth0".into(), "eDock: Network".into())], ..Default::default() };
+        let custom = live.card(&named, &sources).text();
+        assert!(custom.starts_with("Weekly:") && custom.contains("Netzwerk · eDock: Network · Empfangen · über die letzte Minute"), "{custom}");
+        let pool = card(Measure::Pool {
+            provider: "claude".into(),
+            quotas: vec!["5-hour".into(), "Weekly Fable".into(), "Weekly".into()],
+            view: olo_protocol::deskbar::PoolView::Together,
+            used: false,
+            count_off: false,
+            warn: false,
+            notify: false,
+        });
+        assert!(pool.contains("Alle Konten zusammen · 5 Stunden, Weekly Fable und Wöchentlich · über die letzten 2 Minuten"), "{pool}");
+    }
+
+    #[test]
+    fn the_readme_screen_shows_sample_widgets_and_time_without_sampling_the_host() {
+        let test = "widgets::tests::the_readme_screen_shows_sample_widgets_and_time_without_sampling_the_host";
+        for (screen, demo, expected) in [("", "1", "session"), ("fixture", "0", "agent"), ("fixture", "1", "picture")] {
+            if olo_kit::lint::own_program_with(test, |child| {
+                child.env("OLO_SCREEN", screen).env("OLO_DESKBAR_DEMO_PERSON", demo).env("OLO_TEST_DESKBAR_MODE", expected).env("TZ", "UTC-9");
+            })
+            .is_some()
+            {
+                continue;
+            }
+            // Stand in for the sampler even on a regression. No case reads this computer.
+            let (send, requests) = mpsc::channel();
+            let mut live = Live::new();
+            live.worker = Some(send);
+            let widgets = crate::widgets_here(vec![
+                Widget::new(1, Measure::Cpu { cores: true }),
+                Widget::new(2, Measure::Temperature { sensor: None }),
+                Widget::new(3, Measure::Cpu { cores: false }),
+                Widget::new(4, Measure::Network { interface: None, down: true, up: true }),
+                Widget::new(5, Measure::Memory { swap: false }),
+            ]);
+            live.set(widgets.clone(), Some(BarSpot::TopRight), &olo_kit::Proxy::new(|_| {}));
+            match std::env::var("OLO_TEST_DESKBAR_MODE").unwrap().as_str() {
+                "session" => assert!(matches!(requests.try_recv(), Ok(Tell::Widgets(list)) if list.len() == 5)),
+                "agent" => assert!(widgets.is_empty()),
+                "picture" => {
+                    let sample = &widgets[0];
+                    let tip = live.card(sample, &meters::Sources::default()).text();
+                    live.hover(Some(sample.id));
+                    assert_eq!(live.card(sample, &meters::Sources::default()).text(), tip, "a sample card must not wait for a process list");
+                    assert!(requests.try_recv().is_err(), "asked the host for live readings");
+                    let values = widgets.iter().map(|w| live.shown(w).value.clone()).collect::<Vec<_>>();
+                    assert_eq!(values, ["27%", "54 °C", "27%", "↓ 1.2 MB/s ↑ 240 KB/s", "42%"]);
+                    let clock = olo_protocol::ClockSettings { twenty_four_hour: true, show_seconds: true, ..Default::default() };
+                    let (date, time) = crate::status::clock_text(&clock);
+                    assert_eq!(date, olo_kit::widgets::month::Day::new(2026, 11, 18));
+                    assert_eq!(time, "10:30:00");
+                }
+                _ => unreachable!(),
+            }
+            return;
+        }
+    }
 
     #[test]
     fn deskbar_samples_only_the_widgets_its_placement_shows() {

@@ -118,7 +118,7 @@ fn the_forwarded_agent_recovers_on_unlock() {
         let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let login = async || {
             let handler = Host { client: client.public_key().clone(), next: next.clone(), opened: opened.clone(), forwarded: None };
-            server::run_stream(cfg.clone(), ssh.accept().await.unwrap().0, handler).await.unwrap()
+            server::run_stream(cfg.clone(), ssh.accept().await.unwrap().0, handler).await
         };
         let (control, peer) = mock_control_client().await;
         let pool = Arc::new(SshSessionPool::default());
@@ -142,7 +142,7 @@ fn the_forwarded_agent_recovers_on_unlock() {
         };
         hub.inner.give_the_agent_for("a", None, Some(owner));
         answer(lock_probe(&passwords, &ssh).await, false).await;
-        let first = login().await;
+        let first = login().await.unwrap();
         let channel = channels.recv().await.unwrap();
         see(Some("/mock/agent-1.sock")).await;
         // Only the channel ends. Rex can reuse the live connection
@@ -170,7 +170,7 @@ fn the_forwarded_agent_recovers_on_unlock() {
         std::fs::rename(root.join("next.sock"), olo_keychain::socket_path()).unwrap();
         let available = timeout(Duration::from_secs(3), lock_probe(&restarted, &ssh)).await.expect("Rex missed the replacement Passwords socket");
         answer(available, false).await;
-        let second = login().await;
+        let second = login().await.unwrap();
         channels.recv().await.unwrap();
         see(Some("/mock/agent-3.sock")).await;
         hub.state.lock().unwrap().settings.host_policies.remove("a");

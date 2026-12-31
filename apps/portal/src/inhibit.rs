@@ -611,7 +611,7 @@ pub fn serve_screensaver(conn: &zbus::blocking::Connection, saver: ScreenSaver) 
 /// End the holds and sessions of a connection that leaves the bus. Watch
 /// before taking a name on it, even if another service already owns
 /// ScreenSaver.
-pub fn watch_owners(conn: &zbus::blocking::Connection, holds: Holds, registry: Registry) -> zbus::Result<()> {
+pub fn watch_owners(conn: &zbus::blocking::Connection, holds: Holds, registry: Registry) -> zbus::Result<std::thread::JoinHandle<()>> {
     let bus = conn.inner().clone();
     let dbus = zbus::blocking::fdo::DBusProxy::new(conn)?;
     let changes = dbus.receive_name_owner_changed()?;
@@ -647,8 +647,7 @@ pub fn watch_owners(conn: &zbus::blocking::Connection, holds: Holds, registry: R
                 table.holds.retain(|_, hold| hold.replied.is_none());
             }
         })
-        .map_err(|e| zbus::Error::Failure(e.to_string()))?;
-    Ok(())
+        .map_err(|e| zbus::Error::Failure(e.to_string()))
 }
 
 #[cfg(test)]
@@ -701,7 +700,7 @@ pub(crate) mod tests {
             first.grant();
             second.grant();
             off_the_bus(gone);
-            watch_owners(&backend, holds.clone(), registry).unwrap();
+            let _ = watch_owners(&backend, holds.clone(), registry).unwrap();
 
             // The second departure has a signal. Both must let go.
             off_the_bus(here);

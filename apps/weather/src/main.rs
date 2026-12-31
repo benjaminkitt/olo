@@ -649,7 +649,7 @@ impl Weather {
             return;
         }
         let Some(place) = self.settings.places.get(i) else { return };
-        self.rename_dialog = Some(dialogs::RenamePlace::open(i, place, cx.messenger()));
+        self.rename_dialog = Some(dialogs::RenamePlace::open(i, place, self.demo, cx.messenger()));
     }
 
     /// Place `i` called `name` (empty, or the name it was found as: no

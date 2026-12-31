@@ -432,14 +432,18 @@ fn publish_now(a: &Appearance, pointer: &crate::cursor::Look) {
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt as _;
 
     #[test]
     fn files_keep_the_users_css() {
-        let dir = std::env::temp_dir().join(format!("olo-toolkits-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let scratch = super::test_dir::new("olo-toolkits-");
+        let dir = scratch.path().join("files");
         let (data, config, css) = (dir.join("data"), dir.join("config"), dir.join("run/olo/gtk-4.0.css"));
         std::fs::create_dir_all(config.join("gtk-4.0")).unwrap();
         std::fs::write(config.join("gtk-4.0/gtk.css"), "label { color: red; }\n").unwrap();
@@ -481,7 +485,6 @@ mod tests {
         let fresh = dir.join("fresh");
         write_files(&data, &fresh, &css, &look).unwrap();
         assert!(std::fs::read_to_string(fresh.join("gtk-4.0/gtk.css")).is_ok_and(|t| t.contains("@import")), "no stylesheet made in a home with no settings folder");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `write_files` in a thread, with a hang guard. If it hangs, a writer

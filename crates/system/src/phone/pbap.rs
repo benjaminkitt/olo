@@ -135,19 +135,47 @@ pub fn contacts<L: Read + Write>(link: L) -> obex::Result<Vec<Contact>> {
     Ok(parse(&fetched?.0))
 }
 
-/// A number as it's compared: its digits, the last ten of them (a
-/// country's prefix written or not, spaces and dashes as they come).
-/// An address: lower case.
+/// Strip phone number formatting only. Digits in a name or email
+/// address never make it a phone number.
+pub fn number(who: &str) -> Option<String> {
+    let mut number = String::new();
+    for (at, ch) in who.trim().chars().enumerate() {
+        match ch {
+            '0'..='9' => number.push(ch),
+            '+' if at == 0 => number.push(ch),
+            ' ' | '.' | '(' | ')' | '-' => {}
+            _ => return None,
+        }
+    }
+    (number.trim_start_matches('+').len() >= 3 && number.len() <= 20).then_some(number)
+}
+
+/// Compare the full address. Keep the familiar local spelling of
+/// +1 numbers, but retain other country prefixes.
 pub fn key(who: &str) -> String {
-    if who.contains('@') {
-        return who.trim().to_lowercase();
+    let Some(number) = number(who) else { return who.trim().to_lowercase() };
+    let digits = number.trim_start_matches('+');
+    if digits.len() == 11 && digits.starts_with('1') { digits[1..].to_owned() } else { number }
+}
+
+/// A ten-digit local number could belong to more than one country.
+/// Compare the codes actually supplied by the phone.
+pub fn ambiguous_local<'a>(who: &str, addresses: impl Iterator<Item = &'a str>) -> bool {
+    let Some(local) = number(who) else { return false };
+    if local.starts_with('+') || local.len() != 10 {
+        return false;
     }
-    let digits: String = who.chars().filter(char::is_ascii_digit).collect();
-    if digits.len() < 7 {
-        // (A short code, a name: itself.)
-        return who.trim().to_lowercase();
+    let mut country = None;
+    for full in addresses.filter_map(number) {
+        let Some(prefix) = full.trim_start_matches('+').strip_suffix(local.as_str()) else { continue };
+        if !prefix.is_empty() {
+            if country.as_deref().is_some_and(|old| old != prefix) {
+                return true;
+            }
+            country = Some(prefix.to_owned());
+        }
     }
-    digits[digits.len().saturating_sub(10)..].to_owned()
+    false
 }
 
 /// Whose number or address `who` is, among `contacts`. A phone's book
@@ -162,6 +190,9 @@ pub fn key(who: &str) -> String {
 pub fn name_of(contacts: &[Contact], who: &str) -> Option<String> {
     // (A name as it's compared: its letters and digits, any case.)
     let same = |name: &str| name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    if ambiguous_local(who, contacts.iter().flat_map(|c| c.phones.iter().map(String::as_str))) {
+        return None;
+    }
     let k = key(who);
     let mut names: Vec<&str> = Vec::new();
     for c in contacts.iter().filter(|c| c.phones.iter().chain(&c.emails).any(|a| key(a) == k)) {
@@ -180,6 +211,17 @@ pub fn name_of(contacts: &[Contact], who: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn international_contacts_keep_their_own_names() {
+        let contact = |name: &str, number: &str| Contact { name: name.into(), phones: vec![number.into()], emails: vec![] };
+        let contacts = [contact("Jun", "+44 20 2555 0111"), contact("Mira", "+1 (202) 555-0111")];
+        assert_eq!(name_of(&contacts, "+442025550111").as_deref(), Some("Jun"));
+        assert_eq!(name_of(&contacts, "+1-202-555-0111").as_deref(), Some("Mira"));
+        assert_eq!(name_of(&contacts, "2025550111"), None);
+        assert_eq!(name_of(&contacts[1..], "2025550111").as_deref(), Some("Mira"));
+        assert_eq!(name_of(&contacts, "Group 2025550111"), None);
+    }
 
     #[test]
     fn a_phone_book_read() {

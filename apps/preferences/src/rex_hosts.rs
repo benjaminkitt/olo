@@ -331,7 +331,7 @@ pub fn host_page(ui: &mut Ui, st: &mut State, far: bool, settings: Vec<Element>)
         // Lazily initialize Backups tab text inputs and keep custom exclude patterns
         // in sync when switching hosts or receiving an updated settings snapshot.
         if st.live.backup_patterns.is_none() {
-            let f = olo_kit::widgets::text_field(ui.cx, |f| f.name("Also leave out").hint("*.tmp, ~/scratch, **/cache"));
+            let f = olo_kit::widgets::text_field(ui.cx, |f| f.hint("*.tmp, ~/scratch, **/cache"));
             ui.cx.subscribe(&f, |v: &mut PanelView, e: &TextFieldEvent, cx| {
                 if matches!(e, TextFieldEvent::Changed)
                     && let panel::State::Rex(st) = &mut v.state

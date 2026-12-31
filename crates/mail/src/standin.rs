@@ -96,6 +96,23 @@ impl Mailbox {
     }
 }
 
+// All Mail is a view, not a writable label. Gmail returns flag atoms
+// for system labels and modified UTF-7 names for user labels.
+fn gmail_label(folder: &Mailbox) -> Option<String> {
+    if folder.role("\\All") {
+        return None;
+    }
+    if folder.name == "INBOX" {
+        return Some("\\Inbox".into());
+    }
+    for (flag, label) in [("\\Trash", "\\Trash"), ("\\Sent", "\\Sent"), ("\\Drafts", "\\Draft"), ("\\Junk", "\\Spam"), ("\\Flagged", "\\Starred")] {
+        if folder.role(flag) {
+            return Some(label.into());
+        }
+    }
+    Some(crate::utf7::encode(&folder.name))
+}
+
 /// An account's mailboxes, the inbox first.
 struct Boxes {
     boxes: Vec<Mailbox>,
@@ -505,6 +522,7 @@ fn matches(m: &Kept, keys: &mut Keys, uids: &[u32]) -> bool {
         "ANSWERED" => m.has("\\Answered"),
         "DELETED" => m.has("\\Deleted"),
         "DRAFT" => m.has("\\Draft"),
+        "X-GM-MSGID" => keys.next().and_then(|s| s.parse().ok()) == Some(gmail_ids(&m.raw).1),
         "UID" => {
             let s = keys.next().unwrap_or_default();
             uid_set(&s, uids).contains(&m.uid)
@@ -670,7 +688,7 @@ fn serve(stream: TcpStream, state: &Mutex<State>, bell: &Bell) {
             let mut st = lock();
             let ignore_count = st.ignore_count;
             let (list_status, moves, st_uidplus, id, before) = (st.list_status, st.moves, st.uidplus, st.id, st.greeting_caps());
-            let copy_room = if upper.starts_with("UID COPY ") { st.room() } else { usize::MAX };
+            let copy_room = if upper.starts_with("UID COPY ") || upper.contains(" +X-GM-LABELS (") { st.room() } else { usize::MAX };
             let b = st.boxes(&user);
             let current = c.current.min(b.boxes.len() - 1);
             let count = b.boxes[current].messages.len() as u32;
@@ -759,7 +777,7 @@ fn serve(stream: TcpStream, state: &Mutex<State>, bell: &Bell) {
                 format!("* SEARCH{}\r\n{tag} OK\r\n", found.iter().map(|u| format!(" {u}")).collect::<String>())
             } else if let Some((by_uid, rest)) = upper.strip_prefix("UID FETCH ").map(|r| (true, r)).or_else(|| upper.strip_prefix("FETCH ").map(|r| (false, r))) {
                 let (s, items) = rest.split_once(' ').unwrap_or((rest, "(UID)"));
-                let mb = &mut b.boxes[current];
+                let mb = &b.boxes[current];
                 let uids: Vec<u32> = mb.messages.iter().map(|m| m.uid).collect();
                 let places: Vec<usize> = if by_uid {
                     uid_set(s, &uids).into_iter().filter_map(|u| mb.messages.iter().position(|m| m.uid == u)).collect()
@@ -770,11 +788,27 @@ fn serve(stream: TcpStream, state: &Mutex<State>, bell: &Bell) {
                 let specs = parse_body_specs(items);
                 let marks = !c.read_only && specs.iter().any(|b| !b.peek);
                 for p in places {
-                    let m = &mut mb.messages[p];
+                    let labels = (b.gmail && items.contains("X-GM-LABELS")).then(|| {
+                        let own = gmail_ids(&b.boxes[current].messages[p].raw).1;
+                        let names: Vec<_> = b
+                            .boxes
+                            .iter()
+                            .filter_map(|folder| {
+                                let name = gmail_label(folder)?;
+                                if !folder.messages.iter().any(|m| gmail_ids(&m.raw).1 == own) {
+                                    return None;
+                                }
+                                Some(if name.starts_with('\\') || name.bytes().all(|b| b.is_ascii_alphanumeric()) { name } else { crate::quoted(&name) })
+                            })
+                            .collect();
+                        format!("X-GM-LABELS ({})", names.join(" "))
+                    });
+                    let m = &mut b.boxes[current].messages[p];
                     if marks && !m.has("\\Seen") {
                         m.flags.push("\\Seen".into());
                     }
                     let mut parts = vec![format!("UID {}", m.uid)];
+                    parts.extend(labels);
                     if items.contains("FLAGS") {
                         parts.push(format!("FLAGS ({})", m.flags.join(" ")));
                     }
@@ -811,6 +845,23 @@ fn serve(stream: TcpStream, state: &Mutex<State>, bell: &Bell) {
                     return;
                 }
                 continue;
+            } else if let Some((set, list)) = cmd.strip_prefix("UID STORE ").and_then(|r| r.split_once(" +X-GM-LABELS (")).and_then(|(set, l)| Some((set, l.strip_suffix(')')?))) {
+                let mut words = list;
+                let mut result = format!("{tag} OK labels added\r\n");
+                while !words.trim().is_empty() {
+                    let (label, rest) = unquote(words);
+                    words = rest;
+                    let Some(name) = b.boxes.iter().find(|f| gmail_label(f).as_deref() == Some(&label)).map(|f| f.name.clone()).filter(|_| b.gmail) else {
+                        result = format!("{tag} NO no such Gmail label\r\n");
+                        break;
+                    };
+                    let copy = transfer(b, current, set, &name, false, &tag, copy_room);
+                    if !copy.starts_with(&format!("{tag} OK")) {
+                        result = copy;
+                        break;
+                    }
+                }
+                result
             } else if let Some(rest) = upper.strip_prefix("UID STORE ") {
                 let mut words = rest.splitn(3, ' ');
                 let (s, how, list) = (words.next().unwrap_or_default(), words.next().unwrap_or_default(), words.next().unwrap_or_default());
@@ -1513,6 +1564,66 @@ pub fn scripted(greeting: &str, answer: impl Fn(&str) -> String + Send + 'static
 #[cfg(test)]
 mod tests {
     #[test]
+    fn gmail_trash_requires_complete_labels_and_restores_only_the_moved_message() {
+        use crate::sync::{Act, TrashLabels, act_in};
+
+        let dir = tempfile::Builder::new().prefix("mail-labels-").tempdir().unwrap();
+        let store = crate::store::Store::at(dir.path());
+        let account = crate::Account { provider: crate::Provider::Gmail, address: "jo@example.org".into() };
+        let user = &account.address;
+        let imap = super::Server::start(Vec::new());
+        imap.account(user, true);
+        let label = "Projet \"été\" & café";
+        for (name, role) in [("All", "\\All"), ("Bin", "\\Trash"), (label, ""), ("Later", "")] {
+            imap.mailbox_of(user, name, role);
+        }
+        let put = |name: &str, id: &str| imap.put_of(user, name, 1, &format!("Message-ID: <{id}@example.org>\r\n\r\n{id}"), &[]);
+        let mut s = crate::Session::open_at(&crate::Server::Plain(imap.address()), &account, crate::Auth::Password(super::PASSWORD.into())).unwrap();
+        let mut act = |labels: &TrashLabels, from: &str, uids: Vec<u32>, to: &str| {
+            let change = Act::Move { from: from.to_owned(), validity: 1, uids, to: to.to_owned(), copy: false };
+            act_in(&mut s, &account, &store, &Act::GmailTrash { change: Box::new(change), labels: labels.clone(), restore: from == "Bin" })
+        };
+        let count = |name: &str| imap.messages_of(user, name).len();
+        let labels = TrashLabels::new(None, Vec::new());
+        let first = put("INBOX", "first");
+        put(label, "first");
+        assert!(act(&labels, "INBOX", vec![first, first + 1], "Bin").is_err());
+        assert_eq!((count("INBOX"), count("Bin"), count(label)), (1, 0, 1), "a missing FETCH row must stop the move");
+        let bin = act(&labels, "INBOX", vec![first], "Bin").unwrap().moved[0].1;
+        assert_eq!(count(label), 0);
+        let other = put("Bin", "other");
+        assert!(act(&labels, "Bin", vec![other], "INBOX").is_err());
+        assert_eq!(count("Bin"), 2, "a different message cannot inherit the saved labels");
+        put("Later", "first");
+        act(&labels, "Bin", vec![bin], "INBOX").unwrap();
+        assert_eq!((count("INBOX"), count("Bin"), count(label), count("Later")), (1, 1, 1, 1));
+        assert_eq!(imap.messages_of(user, label)[0].id(), "first@example.org");
+
+        // An archived message may have a complete but empty label list.
+        let empty = put("All", "archived");
+        let archived = TrashLabels::new(None, Vec::new());
+        let bin = act(&archived, "All", vec![empty], "Bin").unwrap().moved[0].1;
+        act(&archived, "Bin", vec![bin], "All").unwrap();
+        assert_eq!(count("Bin"), 1);
+
+        // The move succeeds and the subsequent label write fails. Report
+        // the partial result. A second move would target a different UID.
+        let again = labels.fresh();
+        let uid = imap.messages_of(user, "INBOX")[0].uid;
+        let bin = act(&again, "INBOX", vec![uid], "Bin").unwrap().moved[0].1;
+        imap.lock().kept_limit = 0;
+        let moved = act(&again, "Bin", vec![bin], "INBOX").unwrap();
+        assert_eq!(moved.moved[0].0, bin);
+        assert!(moved.unrestored_labels.as_deref().is_some_and(|why| why.contains("[OVERQUOTA]")));
+        assert_eq!((count("INBOX"), count("Bin"), count(label)), (1, 1, 0));
+
+        let duplicate = put("INBOX", "first");
+        let first = imap.messages_of(user, "INBOX")[0].uid;
+        assert!(act(&again.fresh(), "INBOX", vec![first, duplicate], "Bin").is_err());
+        assert_eq!((count("INBOX"), count("Bin")), (2, 1), "ambiguous Gmail IDs cannot identify a snapshot");
+    }
+
+    #[test]
     fn the_demo_counts_each_delivery_before_accepting_a_message() {
         let account = crate::Account { provider: crate::Provider::Fastmail, address: "kim@example.org".into() };
         let auth = crate::Auth::Password(super::PASSWORD.into());
@@ -1535,6 +1646,110 @@ mod tests {
         imap.lock().kept_limit = 4 * raw.len();
         crate::smtp::send_at(&server, &account, &auth, &account.address, &[recipient.into()], raw.as_bytes()).unwrap();
         assert_eq!((smtp.sent().len(), imap.messages_of(recipient, "INBOX").len(), imap.messages_of(recipient, "All").len()), (1, 1, 1));
+    }
+
+    #[test]
+    fn gmail_trash_undo_also_keeps_the_message_without_a_message_id() {
+        use crate::sync::{Act, TrashLabels, act_in};
+
+        let dir = tempfile::Builder::new().prefix("mail-label-group-").tempdir().unwrap();
+        let store = crate::store::Store::at(dir.path());
+        let account = crate::Account { provider: crate::Provider::Gmail, address: "jo@example.org".into() };
+        let user = &account.address;
+        let imap = super::Server::start(Vec::new());
+        imap.account(user, true);
+        imap.mailbox_of(user, "Bin", "\\Trash");
+        let first = imap.put_of(user, "INBOX", 1, "Message-ID: <first@example.org>\r\nSubject: Plans\r\n\r\nFirst", &[]);
+        let reply = "References: <first@example.org>\r\nSubject: Re: Plans\r\n\r\nSecond";
+        let second = imap.put_of(user, "INBOX", 2, reply, &[]);
+        let mut s = crate::Session::open_at(&crate::Server::Plain(imap.address()), &account, crate::Auth::Password(super::PASSWORD.into())).unwrap();
+        let labels = TrashLabels::new(None, Vec::new());
+        let mut act = |restore, change| {
+            act_in(&mut s, &account, &store, &Act::GmailTrash { change: Box::new(change), labels: labels.clone(), restore }).unwrap();
+        };
+        act(false, Act::Move { from: "INBOX".into(), validity: 1, uids: vec![first, second], to: "Bin".into(), copy: false });
+        assert_eq!(imap.messages_of(user, "Bin").len(), 2);
+        // The window queued Undo before seeing COPYUID. The second message
+        // has only its Gmail ID, so the list of Message-IDs has one entry.
+        act(true, Act::MoveIds { from: "Bin".into(), ids: vec!["first@example.org".into()], to: "INBOX".into(), copy: false });
+        assert_eq!(imap.messages_of(user, "INBOX").len(), 2, "Undo silently left the second message in Trash");
+        assert!(imap.messages_of(user, "INBOX").iter().any(|m| m.raw == reply));
+        assert!(imap.messages_of(user, "Bin").is_empty());
+
+        // Redo following a partial UID mapping must not select by an
+        // Internet header when the new connection lacks the extension.
+        imap.lock().boxes(user).gmail = false;
+        let mut again = crate::Session::open_at(&crate::Server::Plain(imap.address()), &account, crate::Auth::Password(super::PASSWORD.into())).unwrap();
+        assert!(!again.can("X-GM-EXT-1"));
+        let change = Act::MoveIds { from: "INBOX".into(), ids: vec!["first@example.org".into()], to: "Bin".into(), copy: false };
+        let redo = Act::GmailTrash { change: Box::new(change), labels: labels.fresh(), restore: false };
+        assert!(act_in(&mut again, &account, &store, &redo).is_err(), "Redo lost the identity of the group");
+        assert_eq!(imap.messages_of(user, "INBOX").len(), 2);
+        assert!(imap.messages_of(user, "Bin").is_empty());
+    }
+
+    #[test]
+    fn gmail_trash_undo_does_not_recreate_memberships_removed_before_trash() {
+        use crate::sync::{Act, TrashLabels, act_in};
+
+        let dir = tempfile::Builder::new().prefix("mail-removed-").tempdir().unwrap();
+        let store = crate::store::Store::at(dir.path());
+        let account = crate::Account { provider: crate::Provider::Gmail, address: "jo@example.org".into() };
+        let user = &account.address;
+        let imap = super::Server::start(Vec::new());
+        imap.account(user, true);
+        for (name, role) in [("All", "\\All"), ("Bin", "\\Trash"), ("Travel", "")] {
+            imap.mailbox_of(user, name, role);
+        }
+        let raw = "Message-ID: <trip@example.org>\r\n\r\nTrip";
+        let uid = imap.put_of(user, "INBOX", 1, raw, &[]);
+        imap.put_of(user, "Travel", 1, raw, &[]);
+        let labels = TrashLabels::new(Some("All".into()), vec![super::gmail_ids(raw).1]);
+        let mut s = crate::Session::open_at(&crate::Server::Plain(imap.address()), &account, crate::Auth::Password(super::PASSWORD.into())).unwrap();
+        // The window still knows both extra copies. A different client
+        // removes them before this account's worker processes Trash.
+        for name in ["Travel", "All"] {
+            s.open_box(name, false).unwrap();
+            s.store_flags(&[1], true, &["\\Deleted"]).unwrap();
+            s.expunge(&[1]).unwrap();
+        }
+        let mut act = |restore, change| {
+            act_in(&mut s, &account, &store, &Act::GmailTrash { change: Box::new(change), labels: labels.clone(), restore }).unwrap();
+        };
+        act(false, Act::Move { from: "INBOX".into(), validity: 1, uids: vec![uid], to: "Bin".into(), copy: false });
+        act(true, Act::MoveIds { from: "Bin".into(), ids: vec!["trip@example.org".into()], to: "INBOX".into(), copy: false });
+        for name in ["Travel", "All"] {
+            act(true, Act::MoveIds { from: "INBOX".into(), ids: vec!["trip@example.org".into()], to: name.into(), copy: true });
+            assert!(imap.messages_of(user, name).is_empty(), "Undo restored a stale {name} copy");
+        }
+        assert_eq!(imap.messages_of(user, "INBOX")[0].id(), "trip@example.org");
+    }
+
+    #[test]
+    fn without_gmail_extensions_trash_undo_still_uses_the_known_copies() {
+        use crate::sync::{Act, TrashLabels, act_in};
+
+        let dir = tempfile::Builder::new().prefix("mail-cached-").tempdir().unwrap();
+        let store = crate::store::Store::at(dir.path());
+        let account = crate::Account { provider: crate::Provider::Gmail, address: "jo@example.org".into() };
+        let user = &account.address;
+        let imap = super::Server::start(Vec::new());
+        imap.account(user, false);
+        imap.mailbox_of(user, "Bin", "\\Trash");
+        imap.mailbox_of(user, "Travel", "");
+        let first = imap.put_of(user, "INBOX", 1, "Message-ID: <first@example.org>\r\n\r\nBody", &[]);
+        let mut s = crate::Session::open_at(&crate::Server::Plain(imap.address()), &account, crate::Auth::Password(super::PASSWORD.into())).unwrap();
+        let labels = TrashLabels::new(None, Vec::new());
+        let mut act = |restore, change| {
+            act_in(&mut s, &account, &store, &Act::GmailTrash { change: Box::new(change), labels: labels.clone(), restore }).unwrap();
+        };
+        act(false, Act::Move { from: "INBOX".into(), validity: 1, uids: vec![first], to: "Bin".into(), copy: false });
+        act(true, Act::MoveIds { from: "Bin".into(), ids: vec!["first@example.org".into()], to: "INBOX".into(), copy: false });
+        act(true, Act::MoveIds { from: "INBOX".into(), ids: vec!["first@example.org".into()], to: "Travel".into(), copy: true });
+        assert_eq!(imap.messages_of(user, "Travel")[0].id(), "first@example.org");
+        assert_eq!(imap.messages_of(user, "INBOX")[0].id(), "first@example.org");
+        assert!(imap.messages_of(user, "Bin").is_empty());
+        assert!(!imap.said().iter().any(|line| line.contains("X-GM-")));
     }
 
     #[test]

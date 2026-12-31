@@ -10,6 +10,8 @@ import runpy
 import tempfile
 import time
 
+from PIL import Image
+
 
 def wait(what, read):
     end = time.monotonic() + 20
@@ -60,6 +62,31 @@ def check(lint, name):
     assert ask("minimize", id=win["id"])["type"] == "ok"
     wait("a minimized Mail window", lambda: any(w["id"] == win["id"] and w["minimized"] for w in lint["windows_of"](name, mail)))
     assert node("Mail")["y"] < heading["y"]
+    # Mail can still be restored here. In this 1× light column its
+    # row lights up against its workspace when the pointer arrives.
+    row = node("Mail")
+    workspace = node("Workspace 1")
+    path = Path(os.environ["TSESSION_DIR"]) / "mail.png"
+    luminance = runpy.run_path(str(Path(__file__).with_name("kit-controls-check")))["luminance"]
+
+    def label_contrast():
+        assert ask("screenshot", path=str(path))["type"] == "ok"
+        with Image.open(path) as shot:
+            # Only the label and its background, clear of the icon and badge.
+            def band(item):
+                left, top = shot.width - round(item["width"]), round(item["y"])
+                box = left + 30, top + 3, shot.width - 24, top + round(item["height"]) - 3
+                crop = shot.crop(box).convert("RGB")
+                return crop.getcolors(crop.width * crop.height)
+
+            colors = band(row)
+            ground = luminance(max(colors)[1])
+            if ground > luminance(max(band(workspace))[1]):
+                return (ground + .05) / (min(luminance(rgb) for _, rgb in colors) + .05)
+
+    ts("move", 600, round(row["y"] + row["height"] / 2))
+    ratio = wait("the minimized Mail button to light up", label_contrast)
+    assert ratio >= 4.5, f"Mail on the highlighted button reads at {ratio:.2f} to one"
     assert ask("close", id=win["id"])["type"] == "ok"
     wait("Mail below Background", lambda: (node("Mail") or {}).get("y", 0) > node("Background", "Heading")["y"])
     place("top", True)

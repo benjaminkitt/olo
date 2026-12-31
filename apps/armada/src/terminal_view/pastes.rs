@@ -33,8 +33,19 @@ impl Part {
     }
 }
 
+/// A host switch can leave the previous host's terminal on screen
+/// after the new one has started accepting input.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum HostScreen {
+    #[default]
+    Current,
+    Waiting,
+    Attached,
+}
+
 #[derive(Default)]
 pub(super) struct Pastes {
+    pub(super) host: Cell<HostScreen>,
     pub(super) visit: u64,
     next: u64,
     queue: VecDeque<Part>,
@@ -64,6 +75,10 @@ impl Pastes {
 }
 
 impl TerminalView {
+    pub(crate) fn leaving_host(&mut self) {
+        self.pastes.host.set(HostScreen::Waiting);
+    }
+
     pub(crate) fn expire_paste(&mut self, cx: &mut Cx<Self>) {
         self.pastes.clear();
         if let Some(hold) = &mut self.held {
@@ -86,7 +101,9 @@ impl TerminalView {
         self.check_paste_time(cx);
         self.pastes.next += 1;
         let ticket = Ticket { visit: self.pastes.visit, number: self.pastes.next };
-        if !self.unlocked_unread() && !self.pastes.push(Part::Waiting(ticket, self.redraw_now())) {
+        // A clipboard reply may arrive after the new screen. Refuse the
+        // ticket now, including any Return held behind the rejected paste.
+        if self.pastes.host.get() != HostScreen::Current || (!self.unlocked_unread() && !self.pastes.push(Part::Waiting(ticket, self.redraw_now()))) {
             self.expire_paste(cx);
         }
         ticket

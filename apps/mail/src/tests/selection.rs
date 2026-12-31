@@ -90,6 +90,37 @@ fn the_composer_names_the_sender_and_recipient_in_japanese() {
 }
 
 #[test]
+fn a_narrow_reply_keeps_its_quoted_sender_and_all_three_actions() {
+    if !in_languages(&["fr", "ru"]) {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::new("mail-reply-language-");
+    let store = Store::at(dir.path());
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), move |cx| Mail::with_store(cx, store, Settings::default(), true));
+    let editor = ask(&window, |v, cx| {
+        let message = olo_mail::mime::read(b"From: Marie <m@example.org>\r\nSubject: Plan\r\n\r\nDeck A\r\n");
+        let draft = composer::Opening::reply(&olo_mail::demo::accounts(), 0, &message, composer::How::Reply, "plan".into(), None, 0, true);
+        composer::Composer::open(draft, 1, v.store.clone(), cx.messenger())
+    });
+    olo_kit::lint::drawn(&editor, |cx| cx.resize_window(olo_kit::size(olo_kit::px(400.), olo_kit::px(360.))));
+    olo_kit::lint::settle(&editor);
+    let nodes = olo_kit::lint::nodes(&editor);
+    let header = if olo_kit::words::current().code == "fr" { "Marie a écrit :" } else { "Сообщение от Marie:" };
+    let quote = format!("{header}\n> Deck A");
+    assert!(nodes.iter().any(|n| n.role == "TextInput" && n.value.as_deref().is_some_and(|s| s.contains(quote.as_str()))), "{nodes:?}");
+    for label in ["Attach File…", "Save Draft", "Send"] {
+        let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr(label))).expect(label);
+        assert!(
+            button.enabled && !button.offscreen && button.x + button.width <= 400. - olo_kit::metrics::WINDOW_INSET && button.y + button.height <= 360. - olo_kit::metrics::WINDOW_INSET,
+            "{button:?}"
+        );
+    }
+    editor.close();
+    window.close();
+}
+
+#[test]
 fn the_composer_offers_mails_commands_and_profile_shortcuts() {
     use olo_kit::{Keystroke, app_menu, menu};
 
@@ -259,6 +290,10 @@ fn conversation_selection() {
                 cmd.env("OLO_MAIL_STORE", &store);
             } else {
                 cmd.env("OLO_MAIL_DEMO", "1");
+            }
+            if name == "partial" {
+                let data = std::env::var_os("OLO_DATA").unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../data").into());
+                cmd.env("OLO_LANGUAGE", "de").env("OLO_DATA", data);
             }
             if matches!(name, "restore" | "joined") {
                 cmd.env("OLO_RESTORE", dir.path().join(name));
@@ -601,17 +636,81 @@ fn conversation_selection() {
                     ids
                 })
             };
+            fn travel() -> Vec<String> {
+                let mail = DEMO.get().unwrap().imap.messages_of(olo_mail::demo::GMAIL, "Travel");
+                let mut ids: Vec<_> = mail.iter().map(|m| olo_mail::mime::read(m.raw.as_bytes()).id).collect();
+                ids.sort();
+                ids
+            }
             let before = review();
             assert_eq!(before.each_ref().map(Vec::len), [2, 1, 3]);
-            ask(w, |v, cx| {
+            let unrelated = travel();
+            assert!(!unrelated.is_empty());
+            let expected = ask(w, |v, cx| {
+                // Another client adds one label after the last sync. Take the
+                // action in the same window turn, before any sync reply can arrive.
+                let server = &DEMO.get().unwrap().imap;
+                let inbox = server.messages_of(olo_mail::demo::GMAIL, "INBOX");
+                let item = inbox.iter().find(|m| olo_mail::mime::read(m.raw.as_bytes()).id == "review-3@engine.example").unwrap();
+                let flags: Vec<&str> = item.flags.iter().map(String::as_str).collect();
+                server.put_of(olo_mail::demo::GMAIL, "Travel", item.at, &item.raw, &flags);
+                let expected = travel();
+                // Mail's last view still has one label the server no longer has.
+                let book = Arc::make_mut(&mut v.book);
+                let letter = book.letters.iter().position(|l| l.s.id == "review-3@engine.example").unwrap();
+                let project = book.accounts[book.letters[letter].account].folders.iter().position(|f| f.name == "Projects").unwrap();
+                book.move_letter(letter, None, Some(project));
                 let thread = v.book.threads.iter().find(|t| t.subject == "Design review on Thursday").unwrap();
                 v.act(&[thread.key.clone()], Action::Trash, cx).unwrap();
+                expected
             });
+            assert_eq!(expected.len(), unrelated.len() + 1);
             olo_kit::lint::until_drawn(w, "the review to reach Trash", |v, _| v.pending.is_empty());
             assert!(review().iter().all(Vec::is_empty));
-            ask(w, |v, cx| v.undo(false, cx));
+            assert_eq!(travel(), unrelated, "Trash must leave the other messages alone");
+            ask(w, |v, cx| {
+                // A partial COPYUID names only one of the two Inbox
+                // messages. The next Redo must still be available.
+                let before = v.moved_to.len();
+                v.moved_to.retain(|_, (_, _, _, mid)| mid != "review-1@engine.example");
+                assert_eq!(v.moved_to.len() + 1, before);
+                assert!(v.moved_to.values().any(|(_, _, _, mid)| mid == "review-3@engine.example"));
+                v.undo(false, cx);
+                // Inspect the view before another sync can replace it.
+                let letter = v.book.letters.iter().find(|l| l.s.id == "review-3@engine.example").unwrap();
+                assert!(!letter.copies.iter().any(|c| v.book.accounts[letter.account].folders[c.folder].name == "Projects"), "Undo showed a label another client removed");
+            });
             olo_kit::lint::until_drawn(w, "Mail to put the review back", |v, _| v.pending.is_empty());
             assert_eq!(review(), before, "each message should regain its own labels");
+            assert_eq!(travel(), expected, "Undo lost the label added since the last sync");
+            assert!(!DEMO.get().unwrap().imap.messages_of(olo_mail::demo::GMAIL, "Projects").iter().any(|m| m.raw.contains("review-3@engine.example")));
+            // Queue both changes before the window sees either reply. A
+            // fresh Trash step must save the additional membership too.
+            let later = ask(w, |v, cx| {
+                let server = &DEMO.get().unwrap().imap;
+                let inbox = server.messages_of(olo_mail::demo::GMAIL, "INBOX");
+                let item = inbox.iter().find(|m| olo_mail::mime::read(m.raw.as_bytes()).id == "review-1@engine.example").unwrap();
+                server.put_of(olo_mail::demo::GMAIL, "Travel", item.at, &item.raw, &[]);
+                let later = travel();
+                v.undo(true, cx);
+                let moving = v.pending.len();
+                assert!(moving > 0, "Redo queued no move");
+                v.undo(false, cx);
+                assert!(v.pending.len() > moving, "Undo did not queue before the reply");
+                later
+            });
+            olo_kit::lint::until_drawn(w, "the queued Redo and Undo to finish", |v, _| v.pending.is_empty());
+            assert_eq!(review(), before);
+            assert_eq!(travel(), later, "Redo reused an earlier snapshot");
+            // Queued Undo ran before the window learned the new Trash UID.
+            // The next round must follow the moved messages, not that old UID.
+            ask(w, |v, cx| v.undo(true, cx));
+            olo_kit::lint::until_drawn(w, "the next Redo to reach Trash", |v, _| v.pending.is_empty());
+            assert!(review().iter().all(Vec::is_empty));
+            ask(w, |v, cx| v.undo(false, cx));
+            olo_kit::lint::until_drawn(w, "the next Undo to restore the messages", |v, _| v.pending.is_empty());
+            assert_eq!(review(), before, "Undo followed a stale Trash UID");
+            assert_eq!(travel(), later);
         }
         "partial" => {
             let (status, failed) = ask(w, |v, cx| {
@@ -624,6 +723,34 @@ fn conversation_selection() {
                 v.status()
             });
             assert!(failed && status.contains("Travel") && status.contains("access denied"), "Mail hid a mailbox error behind {status}");
+            ask(w, |v, cx| {
+                v.turns.push(assistant::Turn {
+                    question: String::new(),
+                    answer: String::new(),
+                    threads: Vec::new(),
+                    failed: false,
+                    proposals: vec![assistant::Proposal {
+                        id: 5,
+                        thread: "review".into(),
+                        kind: assistant::Kind::Trash,
+                        said: String::new(),
+                        about: String::new(),
+                        state: assistant::State::Doing,
+                        undo: None,
+                        retry: false,
+                        origin: ("demo".into(), None),
+                    }],
+                });
+                v.undoing.push((5, vec![87, 88], None));
+                let reason = "NO [OVERQUOTA] no room for a copy";
+                let done = Done { unrestored_labels: Some(reason.into()), ..Done::default() };
+                v.message(Msg::Done(87, Ok(done)), cx);
+                v.message(Msg::Done(88, Ok(Done::default())), cx);
+                let proposal = v.proposal(5).unwrap();
+                let assistant::State::Failed(message) = &proposal.state else { panic!("Undo claimed all labels were restored") };
+                assert_eq!(message, "Die Nachrichten wurden verschoben, aber Mail konnte nicht alle Gmail-Labels wiederherstellen.\n\nNO [OVERQUOTA] no room for a copy");
+                assert!(!proposal.retry);
+            });
         }
         "menu" | "menu-many" => {
             let many = case == "menu-many";

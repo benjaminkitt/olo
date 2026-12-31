@@ -876,7 +876,7 @@ pub fn started_after(back: (u64, u64), start: u64, alike: impl FnOnce() -> bool)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Moved {
     Done,
-    /// It ended first.
+    /// The process exited, changed identity or left the source group.
     Gone,
     /// The kernel said no (why), or it can't be told now which process
     /// this is.
@@ -911,14 +911,40 @@ fn move_by(to: &Path, (pid, start): Seen, started: impl Fn(i32) -> std::io::Resu
     }
 }
 
+/// Recheck `seen` in `from` before moving it to `to`. The list can change
+/// while the supervisor reads it or moves an earlier process.
+/// A process that left the group returns [`Moved::Gone`]. A read error
+/// returns [`Moved::Refused`] so the caller can retry. [`move_to`] checks
+/// the process identity on both sides of the write. The membership check
+/// and the write are separate kernel operations.
+pub fn move_if_member(from: &Path, to: &Path, seen: Seen) -> Moved {
+    let pid = seen.0;
+    let here = match from.strip_prefix(crate::session_groups::MOUNT) {
+        Ok(group) => crate::session_groups::read_group(pid).map(|path| path.is_some_and(|path| Path::new(path.trim_start_matches('/')) == group)),
+        // On a different mount the kernel's reported path cannot be
+        // compared to ours. Ask the group itself again.
+        Err(_) => fs::read_to_string(from.join("cgroup.procs")).map(|members| members.split_ascii_whitespace().any(|p| p.parse() == Ok(pid))),
+    };
+    match here {
+        Ok(true) => move_to(to, seen),
+        Ok(false) => Moved::Gone,
+        Err(e) => Moved::Refused(e.to_string()),
+    }
+}
+
 /// Every process of `from` moved to `to` (turned off: what is still in
 /// the background's group goes back among the desktop's, off the idle
 /// processors). How many were left behind; None where the group's list
 /// can't be read (which isn't "none").
 pub fn empty(from: &Path, to: &Path) -> Option<usize> {
     let list = || fs::read_to_string(from.join("cgroup.procs")).ok();
-    for pid in list()?.split_ascii_whitespace() {
-        let _ = fs::OpenOptions::new().write(true).truncate(true).open(to.join("cgroup.procs")).and_then(|mut f| f.write_all(pid.as_bytes()));
+    for number in list()?.split_ascii_whitespace() {
+        let Ok(pid) = number.parse::<u32>() else { continue };
+        if pid == 0 || pid > i32::MAX as u32 {
+            continue;
+        }
+        let Some(start) = started(pid) else { continue };
+        let _ = move_if_member(from, to, (pid, start));
     }
     Some(list()?.split_ascii_whitespace().count())
 }
@@ -2148,9 +2174,10 @@ mod tests {
         assert!(swap_free(&bg));
         assert_eq!(clear_if_unkept(&groups, &lock_file), Cleared::Nothing);
         // Someone still in it (a plain file keeps naming it: said as left).
-        fs::write(bg.join("cgroup.procs"), "4242\n").unwrap();
+        let member = std::process::id().to_string();
+        fs::write(bg.join("cgroup.procs"), &member).unwrap();
         assert_eq!(clear_if_unkept(&groups, &lock_file), Cleared::Done { lifted: false, left: Some(1) });
-        assert_eq!(fs::read_to_string(desk.join("cgroup.procs")).unwrap(), "4242");
+        assert_eq!(fs::read_to_string(desk.join("cgroup.procs")).unwrap(), member);
         // A list that can't be read isn't an empty group: cleared as far
         // as it can be, and how many are left not claimed.
         fs::remove_file(bg.join("cgroup.procs")).unwrap();
@@ -2199,6 +2226,39 @@ mod tests {
         );
         assert!(swap_free(&bg), "nothing of the keeper's stands without a guard");
         assert!(keeper.stop().lifted);
+    }
+
+    #[test]
+    fn empty_does_not_return_a_process_that_left_the_group_during_the_read() {
+        let dir = crate::test_dir::new("background-drain-");
+        let (bg, desk) = (dir.path().join("bg"), dir.path().join("desk"));
+        fs::create_dir(&bg).unwrap();
+        fs::create_dir(&desk).unwrap();
+        let source = bg.join("cgroup.procs");
+        let destination = desk.join("cgroup.procs");
+        fs::write(&destination, "").unwrap();
+
+        // Keep the old list open until the process has left the group.
+        let path = std::ffi::CString::new(source.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: a new pipe in this test's private group.
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        let (writer, opened) = mpsc::channel();
+        let pipe = source.clone();
+        std::thread::spawn(move || {
+            let _ = writer.send(fs::File::options().write(true).open(pipe));
+        });
+        let (sent, result) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sent.send(empty(&bg, &desk));
+        });
+        let mut old = opened.recv_timeout(HANG_GUARD).expect("waiting for the membership read").unwrap();
+        writeln!(old, "{}", std::process::id()).unwrap();
+        fs::remove_file(&source).unwrap();
+        fs::write(&source, "").unwrap();
+        drop(old);
+
+        assert_eq!(result.recv_timeout(HANG_GUARD).expect("emptying the background group"), Some(0));
+        assert_eq!(fs::read_to_string(destination).unwrap(), "");
     }
 
     #[test]

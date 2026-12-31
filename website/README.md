@@ -406,10 +406,13 @@ host`) taught (2026-11-27):
   some four seconds after `--start-fullscreen`: wait it out.
 - **A host's screens stop when its release is replaced** (a
   `host-upgrade`): start yours again.
-- **Trying a few changed apps alongside a release.** In a scratch
-  folder, link to each program in `~/.local/share/olo/desktop/bin`.
-  For each changed app, point its link at the executable Jato reported.
-  Give `readme-shots` that folder as `OLO_SHOTS_BUILD`.
+- **Trying a few changed apps alongside a release.** Copy the release
+  programs into a private scratch folder. Replace the changed programs
+  with copies of the executables Jato reported. The screenshot worker
+  mounts this folder at `/programs`. Links to the originals outside it
+  will break. Give `readme-shots` the folder as `OLO_SHOTS_BUILD` and a
+  separate existing folder as `OLO_SHOTS_OUT`. See the
+  [screenshot instructions](../docs/HACKING.md#readme-and-website-screenshots).
 - **Olo's wallpapers are dithered; keep them lossless** (above): a
   contrast-stretched crop of the sky shows a lossy encoder's bands at once.
 - **A `<dialog>` opened with `showModal()` is above everything**, the

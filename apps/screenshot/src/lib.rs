@@ -312,6 +312,8 @@ struct Saved {
     /// The picture being shown (in the runtime dir; kept across a reload).
     png: Option<PathBuf>,
     name: String,
+    // Older versions kept only the text in the Name field.
+    proposed: Option<bool>,
 }
 
 /// `image` made `w` × `h` (device pixels) on a worker, area-averaged, as
@@ -775,17 +777,7 @@ impl Screenshot {
         let proposed = name == self.proposed;
         let format = self.settings.format;
         self.busy = Some(Busy::Saving);
-        cx.work(
-            move || {
-                if proposed {
-                    // Another save can take a proposed name before we get here.
-                    capture::save_new(&shot, &folder, format)
-                } else {
-                    capture::save(&shot, &folder.join(capture::file_name(&name, format)), format)
-                }
-            },
-            Msg::Saved,
-        );
+        cx.work(move || capture::save_from_window(&shot, &folder, (!proposed).then_some(name.as_str()), format), Msg::Saved);
         cx.invalidate();
     }
 
@@ -987,7 +979,8 @@ impl View for Screenshot {
     }
 
     fn save_state(&mut self, cx: &mut Cx<Self>) -> Option<String> {
-        serde_json::to_string(&Saved { png: self.shot.as_ref().map(|s| s.png.clone()), name: self.name_text(cx) }).ok()
+        let name = self.name_text(cx);
+        serde_json::to_string(&Saved { png: self.shot.as_ref().map(|s| s.png.clone()), proposed: Some(name == self.proposed), name }).ok()
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
@@ -1121,6 +1114,24 @@ struct First {
 }
 
 impl First {
+    // The capture worker also reads the saved picture and the folders for Save In.
+    fn start(settings: Settings, restored: Option<Saved>) -> Self {
+        let (shot, name) = match restored {
+            Some(Saved { png: Some(png), name, proposed }) if png.is_file() => {
+                let shot = image::open(&png).map_err(|e| e.to_string()).map(|img| Shot { png, image: Arc::new(img.into_rgba8()) });
+                // A suggestion needs a fresh lookup and a save that never replaces a file.
+                // In older snapshots only an exact screenshotN could have been a suggestion.
+                let proposed = proposed.unwrap_or_else(|| {
+                    let Some(digits) = name.strip_prefix("screenshot") else { return false };
+                    digits.parse::<u32>().is_ok_and(|n| n > 0 && n.to_string() == digits)
+                });
+                (shot, (!proposed).then_some(name))
+            }
+            _ => (capture::take(&settings, false), None),
+        };
+        Self::new(settings, shot, name)
+    }
+
     fn new(settings: Settings, shot: Result<Shot, String>, name: Option<String>) -> Self {
         Self { folder: settings.folder(), settings, shot, name, usual: save_folder::Usual::read() }
     }
@@ -1333,18 +1344,7 @@ pub fn run() -> std::process::ExitCode {
         olo_kit::background_app();
         let restored = olo_kit::restored_state().and_then(|s| serde_json::from_str::<Saved>(&s).ok());
         std::thread::spawn(move || {
-            let settings = Settings::load();
-            let (shot, name) = match restored {
-                // The picture shown before an in-place reload.
-                Some(Saved { png: Some(png), name }) if png.is_file() => {
-                    let r = image::open(&png).map_err(|e| e.to_string()).map(|img| Shot { png, image: Arc::new(img.into_rgba8()) });
-                    (r, Some(name))
-                }
-                _ => (capture::take(&settings, false), None),
-            };
-            // (The usual folders, for its Save In menu, read here: the
-            // window's looper never looks at the disk for them.)
-            proxy.send(First::new(settings, shot, name));
+            proxy.send(First::start(Settings::load(), restored));
         });
         let mut window: Option<WindowHandle<Screenshot>> = None;
         olo_kit::message_handler(app, move |message, _| {
@@ -1381,7 +1381,8 @@ mod tests {
         let mut scratch = None;
         olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
             let home = scratch.insert(crate::test_dir::new("screenshot-folder.")).path();
-            child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home).env("OLO_LANGUAGE", language).env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+            child.env_clear().env("HOME", home).env("TMPDIR", home).env("XDG_RUNTIME_DIR", home);
+            child.env("OLO_SCREEN", "screenshot-test").env("OLO_LANGUAGE", language).env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
         })
         .is_none()
     }
@@ -1443,6 +1444,105 @@ mod tests {
         window.close();
         assert!(fields.iter().any(|(name, _)| name.as_deref() == Some("保存先")), "{fields:?}");
         assert!(fields.iter().any(|(name, value)| name.as_deref() == Some("形式") && value.as_deref() == Some("JPEG画像")), "{fields:?}");
+    }
+
+    #[test]
+    fn rejected_screenshot_names_are_localized_only_in_the_window() {
+        if !private_window("de") {
+            return;
+        }
+        let _lint = olo_kit::lint::Lint::new();
+        let home = capture::home();
+        let folder = home.join("Crane.png");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(home.join("Album"), b"Notes").unwrap();
+        let shot = Shot { png: home.join("preview.png"), image: Arc::new(image::RgbaImage::new(4, 3)) };
+        let refusal = |name: &str| capture::save_from_window(&shot, &home, Some(name), Format::Png).unwrap_err();
+        assert!(refusal("Crane").starts_with("„Crane.png“ ist ein Ordner."));
+        assert_eq!(refusal("Album/Crane"), "„Album“ ist kein Ordner.");
+        assert_eq!(refusal("Absent/Crane"), "Der Ordner „Absent“ wurde nicht gefunden.");
+        assert_eq!(capture::save(&shot, &folder, Format::Png).unwrap_err(), format!("{} is a folder", folder.display()));
+        // With an accessible destination, it is the missing preview that prevents the save.
+        assert!(refusal("Heron").starts_with("Bildschirmfoto findet die Originaldatei nicht."));
+        assert_eq!(std::fs::read(home.join("Album")).unwrap(), b"Notes");
+        assert!(folder.is_dir() && !home.join("Heron.png").exists());
+    }
+
+    #[test]
+    fn a_failed_save_names_the_unwritable_folder_in_the_windows_language() {
+        use olo_kit::lint::{DRAWN_GUARD, Lint, until_drawn};
+        use std::os::unix::fs::PermissionsExt as _;
+
+        if !private_window("de") {
+            return;
+        }
+        let _lint = Lint::new();
+        let folder = capture::home().join("Shots");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let shot = Shot { png: capture::home().join("preview.png"), image: Arc::new(image::RgbaImage::new(4, 3)) };
+        shot.image.save(&shot.png).unwrap();
+        let settings = Settings { folder: Some(folder.clone()), ..Settings::default() };
+        let first = First::new(settings, Ok(shot), None);
+        let window = olo_kit::open_window(WindowOptions::new("Screenshot", WIDTH, 400.0), move |cx| Screenshot::new(first, std::sync::mpsc::channel().0, cx));
+        until_drawn(&window, "the suggested name", |s, cx| s.can_save(cx));
+        window.update(Screenshot::save);
+        until_drawn(&window, "the rejected save", |s, cx| s.can_save(cx));
+        let labels = olo_kit::ask_windows_with(DRAWN_GUARD, |cx, reply| {
+            cx.flush_then(move |cx| {
+                let _ = reply.send(olo_kit::agent::tree(cx));
+            });
+        });
+        assert!(labels.iter().flat_map(|w| &w.nodes).any(|n| n.name.as_deref() == Some("Sie dürfen in „Shots“ nicht sichern.")));
+        assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0);
+        window.close();
+    }
+
+    #[test]
+    fn saving_after_reload_keeps_files_that_took_a_suggested_name() {
+        use olo_kit::lint::{DRAWN_GUARD, Lint, drawn, until_drawn};
+        if !private_window("en") {
+            return;
+        }
+        let _lint = Lint::new();
+        let home = capture::home();
+        let png = home.join("preview.png");
+        image::RgbaImage::new(4, 3).save(&png).unwrap();
+        let reload = |state: &str| {
+            let settings = Settings { folder: Some(home.clone()), ..Settings::default() };
+            let first = First::start(settings, Some(serde_json::from_str(state).unwrap()));
+            let window = olo_kit::open_window(WindowOptions::new("Screenshot", WIDTH, 400.0), move |cx| Screenshot::new(first, std::sync::mpsc::channel().0, cx));
+            until_drawn(&window, "Save to become available", |s, cx| s.can_save(cx));
+            window
+        };
+        let old = |name: &str| serde_json::json!({ "png": png, "name": name }).to_string();
+        let shown = |window: &WindowHandle<Screenshot>| drawn(window, |cx| cx.update_main_view(|s: &mut Screenshot, cx| s.name_text(cx)).unwrap());
+
+        // A typed name stays put, even one that looks like a suggestion.
+        let named = reload(&old("Sunrise"));
+        assert_eq!(shown(&named), "Sunrise");
+        named.update(|s, cx| s.name.update(cx, |f, cx| f.set_text("screenshot7".to_owned(), cx)));
+        let typed = drawn(&named, |cx| cx.save_state().unwrap());
+        assert_eq!(shown(&reload(&typed)), "screenshot7");
+
+        // The first name was taken while upgrading from a version that
+        // saved only the text. Another file takes the next after reload.
+        let first = home.join("screenshot1.png");
+        let second = home.join("screenshot2.png");
+        std::fs::write(&first, b"first").unwrap();
+        let upgraded = reload(&old("screenshot1"));
+        let state = drawn(&upgraded, |cx| cx.save_state().unwrap());
+        let window = reload(&state);
+        std::fs::write(&second, b"second").unwrap();
+        let (done, closed) = std::sync::mpsc::channel();
+        window.looper().on_end(move || {
+            let _ = done.send(());
+        });
+        window.update(Screenshot::save);
+        closed.recv_timeout(DRAWN_GUARD).expect("Save to finish and close the window");
+        assert_eq!(std::fs::read(first).unwrap(), b"first");
+        assert_eq!(std::fs::read(second).unwrap(), b"second");
+        assert_eq!(std::fs::read(home.join("screenshot3.png")).unwrap(), std::fs::read(png).unwrap());
     }
 
     #[test]

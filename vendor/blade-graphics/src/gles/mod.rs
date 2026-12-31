@@ -379,9 +379,18 @@ pub struct CommandEncoder {
     string_data: Vec<u8>,
     needs_scopes: bool,
     present_frames: Vec<platform::PlatformFrame>,
+    #[cfg(target_os = "linux")]
+    present_status: crate::PresentStatus,
     limits: Limits,
     timing_datas: Option<Box<[TimingData]>>,
     timings: crate::Timings,
+}
+
+#[cfg(target_os = "linux")]
+impl CommandEncoder {
+    pub fn take_present_status(&mut self) -> crate::PresentStatus {
+        mem::take(&mut self.present_status)
+    }
 }
 
 enum PassKind {
@@ -507,6 +516,8 @@ impl crate::traits::CommandDevice for Context {
             string_data: Vec::new(),
             needs_scopes: self.toggles.scoping,
             present_frames: Vec::new(),
+            #[cfg(target_os = "linux")]
+            present_status: crate::PresentStatus::Ok,
             limits: self.limits.clone(),
             timing_datas,
             timings: Default::default(),
@@ -570,7 +581,22 @@ impl crate::traits::CommandDevice for Context {
             }
         };
         let fence = std::sync::Arc::new(self.platform.fence(fence));
+        #[cfg(target_os = "linux")]
+        {
+            encoder.present_status = crate::PresentStatus::Ok;
+        }
         for frame in encoder.present_frames.drain(..) {
+            #[cfg(target_os = "linux")]
+            {
+                let status = self.platform.present(frame);
+                // Another frame's success cannot repair a lost surface.
+                if status == crate::PresentStatus::SurfaceLost
+                    || encoder.present_status == crate::PresentStatus::Ok
+                {
+                    encoder.present_status = status;
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
             self.platform.present(frame);
         }
         SyncPoint { fence }
@@ -723,6 +749,49 @@ unsafe fn present_blit(gl: &glow::Context, source: glow::Framebuffer, size: crat
         glow::NEAREST,
     );
     gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
+}
+
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+impl Context {
+    /// Read one uploaded RGBA8 atlas texel for the software EGL check.
+    #[doc(hidden)]
+    pub fn test_atlas_pixel(&self, view: TextureView, x: i32, y: i32) -> [u8; 4] {
+        use glow::HasContext as _;
+        let (raw, target) = view.inner.as_native();
+        assert_eq!(target, glow::TEXTURE_2D);
+        let gl = self.lock();
+        let mut pixel = [0; 4];
+        // SAFETY: The private test uses its own current context and
+        // a complete RGBA8 texture. One RGBA pixel takes four bytes.
+        unsafe {
+            let fbo = gl.create_framebuffer().unwrap();
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(fbo));
+            gl.framebuffer_texture_2d(
+                glow::READ_FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                target,
+                Some(raw),
+                0,
+            );
+            assert_eq!(
+                gl.check_framebuffer_status(glow::READ_FRAMEBUFFER),
+                glow::FRAMEBUFFER_COMPLETE
+            );
+            gl.read_pixels(
+                x,
+                y,
+                1,
+                1,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelPackData::Slice(Some(&mut pixel)),
+            );
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
+            gl.delete_framebuffer(fbo);
+            assert_eq!(gl.get_error(), glow::NO_ERROR);
+        }
+        pixel
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

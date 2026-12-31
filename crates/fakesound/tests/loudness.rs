@@ -102,14 +102,20 @@ fn play(file: &Path) {
 
 #[test]
 fn a_sound_of_a_set_loudness() {
-    let dir = test_dir::new("volume");
-    let (socket, file) = (dir.path().join("sound.sock"), dir.path().join("tone.wav"));
+    let home = test_dir::new("sound-home-");
+    let dir = test_dir::with_limit("volume", 107 - "/native".len());
+    let (socket, file) = (dir.path().join("native"), dir.path().join("tone.wav"));
     tone(&file, 2.5);
     // SAFETY: the only test in this process; set before any thread of
     // ours reads the environment.
     unsafe {
-        std::env::set_var("PULSE_SERVER", format!("unix:{}", socket.display()));
+        // Like pw-sandbox, point at the server's own directory. An
+        // explicit socket would hide errors in the startup sound's lookup.
+        std::env::remove_var("PULSE_SERVER");
         std::env::set_var("PULSE_RUNTIME_PATH", dir.path());
+        std::env::set_var("XDG_RUNTIME_DIR", home.path());
+        std::env::set_var("HOME", home.path());
+        std::env::remove_var("PULSE_COOKIE");
     }
     let soon = Duration::from_secs(5);
 

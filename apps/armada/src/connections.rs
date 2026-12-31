@@ -16,7 +16,20 @@ pub(super) struct Connections {
     pub(super) probes: usize,
 }
 
-type Notices = std::sync::Mutex<Vec<olo_armada_proto::QueuedNotification>>;
+#[derive(Default)]
+struct Notices {
+    pending: std::sync::Mutex<Vec<olo_armada_proto::QueuedNotification>>,
+    // Only the worker touches this lock. Keep the last unconfirmed IDs
+    // across a lost receipt, without retaining another copy of the text.
+    receiving: std::sync::Mutex<Vec<(u64, i64)>>,
+}
+
+impl Notices {
+    fn receive(&self) -> Option<std::sync::MutexGuard<'_, Vec<(u64, i64)>>> {
+        let worker = self.receiving.try_lock().ok()?;
+        self.pending.lock().unwrap().is_empty().then_some(worker)
+    }
+}
 
 struct Host {
     entry: HostEntry,
@@ -67,6 +80,9 @@ struct Live {
     dirty_slots: bool,
     unread: bool,
     projects: HashMap<String, FullSnapshot>,
+    /// Once the row is gone it can no longer reject old updates. Keep its
+    /// ID in this project until the project or this connection goes away.
+    removed: HashMap<String, HashMap<String, Removal>>,
     loading: HashMap<String, HashMap<Part, Box<ServerPush>>>,
     terminals: HashMap<String, ProjectTerminals>,
     #[cfg(test)]
@@ -313,7 +329,42 @@ impl Host {
     }
 }
 
+enum Removal {
+    Pruned,
+    Terminal { updated_at: i64, view_order: u64 },
+}
+
 impl Live {
+    /// Check pushes in wire order, including those that arrived during the first listing.
+    /// A handle can already belong to another agent by the time an update arrives.
+    fn accepts(&mut self, push: &ServerPush) -> bool {
+        match push {
+            ServerPush::AgentRemoved { tree_id, agent_id, .. } => {
+                self.removed.entry(tree_id.clone()).or_default().insert(agent_id.clone(), Removal::Pruned);
+            }
+            ServerPush::AgentUpdated(a) => {
+                match self.removed.get(&a.tree_id).and_then(|ids| ids.get(&a.agent_id)) {
+                    Some(Removal::Pruned) => return false,
+                    Some(Removal::Terminal { updated_at, view_order }) => {
+                        // Closing a shell removes its record. Only an ordered
+                        // host can show a later save of that same terminal.
+                        if !self.payload.status.ordered_views || a.updated_at < *updated_at || (a.updated_at == *updated_at && a.view_order <= *view_order) {
+                            return false;
+                        }
+                    }
+                    None => {}
+                }
+                if closed_terminal(a) {
+                    let ended = Removal::Terminal { updated_at: a.updated_at, view_order: a.view_order };
+                    self.removed.entry(a.tree_id.clone()).or_default().insert(a.agent_id.clone(), ended);
+                }
+            }
+            ServerPush::TreesUpdated(trees) => self.removed.retain(|id, _| trees.iter().any(|tree| &tree.tree_id == id)),
+            _ => {}
+        }
+        true
+    }
+
     fn update_project(&mut self, push: &ServerPush) {
         let (tree, part) = match push {
             ServerPush::TreesUpdated(trees) => {
@@ -346,6 +397,9 @@ impl Live {
 
     fn apply(snap: &mut FullSnapshot, push: &ServerPush, ordered: bool) {
         match push {
+            ServerPush::AgentUpdated(a) if closed_terminal(a) => {
+                snap.agents.retain(|old| old.agent_id != a.agent_id || (ordered && a.older_than(old)));
+            }
             ServerPush::AgentUpdated(a) => {
                 if let Some(old) = snap.agents.iter_mut().find(|old| old.agent_id == a.agent_id) {
                     if !ordered || !a.older_than(old) {
@@ -383,6 +437,7 @@ impl Live {
         let snap = &mut self.payload.snapshot;
         let ours = |tree: &str| snap.active_tree.as_deref() == Some(tree);
         match push {
+            ServerPush::AgentUpdated(ref view) if ours(&view.tree_id) && closed_terminal(view) => Self::apply(snap, &push, self.payload.status.ordered_views),
             ServerPush::AgentUpdated(view) if ours(&view.tree_id) => {
                 if let Some(old) = snap.agents.iter_mut().find(|a| a.agent_id == view.agent_id) {
                     if !self.payload.status.ordered_views || !view.older_than(old) {
@@ -418,6 +473,7 @@ impl Live {
             ServerPush::PresenceUpdated(people) => snap.presence = people,
             ServerPush::HostPiecesUpdated(hp) => {
                 let current = snap.status.as_ref().unwrap_or(&self.payload.status);
+                self.pool.daemon_told(current.host_pieces.as_ref(), &hp);
                 let merged = crate::pushed::merge_host_pieces(current.host_pieces.as_ref(), hp, false);
                 self.payload.status.host_pieces = Some(merged.clone());
                 if let Some(status) = &mut snap.status {
@@ -498,35 +554,42 @@ fn dial(
 ) -> Result<Box<ConnectedPayload>, String> {
     let deadline = Instant::now() + transport::CONNECT_WAIT;
     let conn = Arc::new(ArmadaConn::connect_until(&host, &user, sign_in, deadline)?);
-    // A local daemon counts an accepted socket as a request until its
-    // first reply. Use both streams even when Helm opens without a pane.
-    let local = if host.is_local() {
-        let line = conn.open_navigation_until(deadline, sign_in)?;
-        Some(line)
-    } else {
-        None
-    };
+    // A one-shot SSH probe negotiates the flags an older bridge needs
+    // before opening the two persistent pipes. Never drain on that probe.
+    let probe = conn.opens_remote_bridge().then(|| conn.status_until(sign_in, deadline)).transpose()?;
+    if let Some(status) = &probe {
+        conn.set_daemon_wire(status.wire);
+    }
+    let line = conn.open_navigation_until(deadline, sign_in)?;
     // Only a foreground dial with no outstanding batch should drain
     // notices. A retry can read the profile that Hello already created.
-    let (status, profile) = if helm_only || sign_in.background.load(std::sync::atomic::Ordering::Acquire) || !notices.lock().unwrap().is_empty() {
-        (conn.status_until(sign_in, deadline)?, None)
-    } else {
+    let (status, profile) = if !helm_only
+        && !sign_in.background.load(std::sync::atomic::Ordering::Acquire)
+        && let Some(mut previous) = notices.receive()
+    {
         let ResponseData::Hello { status, profile, mut queued_notifications, .. } = conn.hello(sign_in, deadline)? else { return Err("unexpected Hello response from olo-armadad".into()) };
         queued_notifications.truncate(200);
         if !queued_notifications.is_empty() {
-            // Bound the batch even if a canceled dial finishes during a retry.
-            let mut pending = notices.lock().unwrap();
-            let room = 200usize.saturating_sub(pending.len());
-            pending.extend(queued_notifications.into_iter().take(room));
+            let ids: Vec<_> = queued_notifications.iter().map(|n| (n.id, n.ts)).collect();
+            // Save the app's copy before acknowledging it. A failed
+            // listing must still leave these notices for this person.
+            queued_notifications.retain(|n| !previous.contains(&(n.id, n.ts)));
+            *notices.pending.lock().unwrap() = queued_notifications;
+            *previous = ids;
+            line.received_notices(previous.iter().map(|&(id, _)| id).collect(), deadline)?;
+            previous.clear();
         }
         (status, Some(profile))
+    } else {
+        (
+            match probe {
+                Some(status) => status,
+                None => conn.status_until(sign_in, deadline)?,
+            },
+            None,
+        )
     };
     conn.set_daemon_wire(status.wire);
-    let line = if let Some(line) = local {
-        line
-    } else {
-        conn.open_navigation_until(deadline, sign_in)?
-    };
     // Listen first so changes during the listing arrive on top of it.
     let hearing = conn.hear_until(status.presence_channel, replaces, transport::remaining(deadline)?, sign_in)?;
     // Read authoritative post-subscribe `DaemonStatus` inside the same pipelined batch
@@ -828,6 +891,7 @@ impl ArmadaApp {
                     dirty_slots: false,
                     unread: false,
                     projects: HashMap::new(),
+                    removed: HashMap::new(),
                     recolouring: HashMap::new(),
                 });
                 let listing = &live.payload.snapshot;
@@ -870,6 +934,7 @@ impl ArmadaApp {
                     );
                 }
                 if active {
+                    heard.retain(|push| live.accepts(push));
                     for push in &heard {
                         self.signing.observe(&id, &live.payload.conn, push, cx);
                         live.remember(push);
@@ -1028,6 +1093,9 @@ impl ArmadaApp {
         let front = self.foreground_host(id);
         let Some(slot) = self.connections.hosts.get_mut(id).filter(|s| s.generation == generation) else { return };
         let State::Live(live) = &mut slot.state else { return };
+        if !live.accepts(&push) {
+            return;
+        }
         self.signing.observe(id, &live.payload.conn, &push, cx);
         live.remember(&push);
         live.update_project(&push);
@@ -1085,7 +1153,7 @@ impl ArmadaApp {
             first.unwrap_or_else(|| live.present.map(|conn| ServerPush::Present { conn }).into_iter().chain(live.ready.clone().map(ServerPush::Quick)).chain(live.ports.as_deref().cloned()).collect());
         // Deliver the saved batch once, ahead of any live pushes. Both
         // use the same visibility and grouping rules.
-        let queued = std::mem::take(&mut *slot.notices.lock().unwrap());
+        let queued = std::mem::take(&mut *slot.notices.pending.lock().unwrap());
         if !queued.is_empty() {
             heard = queued.into_iter().map(ServerPush::Notification).chain(heard).collect();
         }
@@ -1116,8 +1184,11 @@ impl ArmadaApp {
                 self.screens_begin(cx);
             }
         }
+        self.tell_daemon_of_helper(cx);
         if self.pool_pane.stands.is_none() && self.pool_pane.probe.is_none() {
-            self.probe_pool(crate::providers::Asked::WithListing, cx);
+            // (After an install that ended behind another host, what was listed is from before it.)
+            let installed = self.pool_pane.left.is_some() || self.pool_pane.failed.is_some();
+            self.probe_pool(if installed { crate::providers::Asked::Alone } else { crate::providers::Asked::WithListing }, cx);
         }
         self.sync_screens_visibility(cx);
         // A push can supply the pins while the agents are still missing.
@@ -1153,6 +1224,9 @@ impl ArmadaApp {
         self.stopped_typing(cx);
         self.jobs_pane.let_go();
         self.hide_agent_terminal(cx);
+        if self.connected_host_id.is_some() {
+            self.terminal.update(cx, |t, _| t.leaving_host());
+        }
         if let Some(id) = &self.connected_host_id
             && let Some(host) = self.connections.hosts.get_mut(id)
         {
@@ -1169,6 +1243,13 @@ impl ArmadaApp {
                     live.screens = self.screens_pane.park(cx);
                     live.pool.stands = self.pool_pane.stands.take();
                     live.pool.probe = self.pool_pane.probe.take();
+                    // (An install goes on with another host in front.)
+                    live.pool.doing = self.pool_pane.doing.take();
+                    live.pool.failed = self.pool_pane.failed.take();
+                    live.pool.install = self.pool_pane.install.take();
+                    live.pool.change = self.pool_pane.change;
+                    live.pool.left = self.pool_pane.left.take();
+                    live.pool.before = self.pool_pane.before.take();
                     if let Some(status) = &self.status {
                         live.payload.status = status.clone();
                     }
@@ -1429,7 +1510,11 @@ impl ArmadaApp {
         self.close_lower_alert(cx);
         self.abandon_pending_terminal(cx);
         if self.conn.take().is_some() {
+            for window in self.advanced_windows.values() {
+                let _ = window.messenger().send(crate::advanced::AdvancedMsg::Disconnected);
+            }
             self.connect_generation += 1;
+            self.jobs_pane.disconnected(cx);
             // (A question in the page can't be answered without the host, and its card
             // stood with a button that did nothing. What is selected stays.)
             self.pending_confirm = None;
@@ -1521,7 +1606,14 @@ impl ArmadaApp {
             }
             Err(_) => self.lost(id, generation, "independent probe failed", cx),
             Ok(()) if again => self.probe_host(id, cx),
-            Ok(()) => {}
+            Ok(()) => {
+                // The status probe can be the first answer on a new route.
+                // Only the host whose connection is in front can clear its warning.
+                let current = self.conn.as_ref().is_some_and(|conn| Arc::ptr_eq(conn.calls(), live.payload.conn.calls()));
+                if current && !stale && self.online && self.foreground_host(id) && !self.leaving_host() && self.call_trouble.take().is_some() {
+                    cx.invalidate();
+                }
+            }
         }
     }
 
@@ -1912,6 +2004,54 @@ mod fix2_tests {
         })
     }
 
+    /// The daemon may miss the app's receipt and offer the same messages
+    /// on the next visit. Keep one copy and acknowledge the whole page.
+    #[test]
+    fn a_lost_notice_receipt_keeps_the_app_copy_once() {
+        use crate::projects::test_host::{WAIT, listen, status};
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixListener;
+
+        let dir = crate::test_dir::TestDir::new("notice-receipt");
+        let sock = dir.join("host.sock");
+        let (report, received) = std::sync::mpsc::channel();
+        let _host = listen(UnixListener::bind(&sock).unwrap(), move |listener| {
+            for page in [vec![1u64, 3], vec![1, 3, 5]] {
+                let (mut terminal, _) = listener.accept().unwrap();
+                let (_lists, _) = listener.accept().unwrap();
+                terminal.set_read_timeout(Some(WAIT)).unwrap();
+                terminal.set_write_timeout(Some(WAIT)).unwrap();
+                let mut input = BufReader::new(terminal.try_clone().unwrap()).lines();
+                let mut read = || serde_json::from_str::<serde_json::Value>(&input.next().unwrap().unwrap()).unwrap();
+                let hello = read();
+                if hello["caller"]["notice_receipt"] != serde_json::json!([]) {
+                    report.send(hello).unwrap();
+                    return;
+                }
+                let queued_notifications = page
+                    .into_iter()
+                    .map(|id| olo_armada_proto::QueuedNotification { id, ts: 10, tree_id: "site".into(), handle: None, title: "Site".into(), body: "ready".into(), urgent: false })
+                    .collect();
+                let data = ResponseData::Hello { status: status(true), profile: Default::default(), trees: vec![], presence: vec![], queued_notifications };
+                let reply = olo_armada_proto::RpcReply::ok(hello["id"].as_u64().unwrap(), data);
+                writeln!(terminal, "{}", serde_json::to_string(&reply).unwrap()).unwrap();
+                report.send(read()).unwrap();
+                // Disconnect before the app can tell whether its receipt arrived.
+            }
+        });
+        let host: HostEntry = serde_json::from_value(serde_json::json!({"id":"A","label":"Studio","address":"local","socket_path":sock})).unwrap();
+        let user = LocalUserConfig { handle: "dana".into(), ..Default::default() };
+        let notices = Notices::default();
+        for (all, fresh) in [(vec![1u64, 3], vec![1, 3]), (vec![1, 3, 5], vec![5])] {
+            assert!(dial(host.clone(), user.clone(), &transport::SignIn::default(), Some("site".into()), None, false, &notices).is_err());
+            let receipt = received.recv_timeout(WAIT).unwrap();
+            assert_eq!(receipt["request"]["method"], "daemon_status");
+            assert_eq!(receipt["caller"]["notice_receipt"], serde_json::json!(all));
+            let page = std::mem::take(&mut *notices.pending.lock().unwrap());
+            assert_eq!(page.into_iter().map(|n| n.id).collect::<Vec<_>>(), fresh);
+        }
+    }
+
     #[test]
     fn set_up_leaves_queued_notices_for_the_next_connection() {
         let dir = crate::test_dir::TestDir::new("setup-notices");
@@ -1934,7 +2074,7 @@ mod fix2_tests {
         let connect = || {
             let notices = Notices::default();
             let _connected = dial(host.clone(), user.clone(), &transport::SignIn::default(), Some("site".into()), None, false, &notices).unwrap();
-            notices.into_inner().unwrap()
+            notices.pending.into_inner().unwrap()
         };
         let first = connect();
         assert!(matches!(first.first(), Some(n) if n.id == 7 && n.body == "ready"), "Set Up took the notice");

@@ -228,6 +228,13 @@ pub fn round_layout(tree: &mut impl RoundTree, node_id: NodeId) {
         let cumulative_x = cumulative_x + unrounded_layout.location.x;
         let cumulative_y = cumulative_y + unrounded_layout.location.y;
 
+        // Olo: at 2^23 pixels an f32 no longer represents half pixels.
+        // Keep the accumulated edges in f64 for that subtree only.
+        #[cfg(feature = "std")]
+        if cumulative_x.abs() >= 8_388_608.0 || cumulative_y.abs() >= 8_388_608.0 {
+            return round_distant(tree, node_id, f64::from(parent_x), f64::from(parent_y));
+        }
+
         layout.location.x = round(cumulative_x) - round(parent_x);
         layout.location.y = round(cumulative_y) - round(parent_y);
         layout.size.width = round(cumulative_x + unrounded_layout.size.width) - round(cumulative_x);
@@ -256,6 +263,44 @@ pub fn round_layout(tree: &mut impl RoundTree, node_id: NodeId) {
         for index in 0..child_count {
             let child = tree.get_child_id(node_id, index);
             round_layout_inner(tree, child, cumulative_x, cumulative_y);
+        }
+    }
+
+    // Keep the sign of the window coordinate. Rounding around zero
+    // instead would put a child at -0.5 one row too high beneath a
+    // distant positive parent. Subtract before narrowing to f32.
+    #[cfg(feature = "std")]
+    fn round_distant(tree: &mut impl RoundTree, node_id: NodeId, parent_x: f64, parent_y: f64) {
+        let mut layout = tree.get_unrounded_layout(node_id);
+        let x = parent_x + f64::from(layout.location.x);
+        let y = parent_y + f64::from(layout.location.y);
+        let right = x + f64::from(layout.size.width);
+        let bottom = y + f64::from(layout.size.height);
+        let span = |a: f64, b: f64| (b.round() - a.round()) as f32;
+        let leading = |a: f64, length: f32| span(a, a + f64::from(length));
+        let trailing = |b: f64, length: f32| span(b - f64::from(length), b);
+
+        layout.location.x = span(parent_x, x);
+        layout.location.y = span(parent_y, y);
+        layout.size.width = span(x, right);
+        layout.size.height = span(y, bottom);
+        layout.scrollbar_size.width = round(layout.scrollbar_size.width);
+        layout.scrollbar_size.height = round(layout.scrollbar_size.height);
+        for sides in [&mut layout.border, &mut layout.padding] {
+            sides.left = leading(x, sides.left);
+            sides.right = trailing(right, sides.right);
+            sides.top = leading(y, sides.top);
+            sides.bottom = trailing(bottom, sides.bottom);
+        }
+        #[cfg(feature = "content_size")]
+        {
+            layout.content_size.width = leading(x, layout.content_size.width);
+            layout.content_size.height = leading(y, layout.content_size.height);
+        }
+        tree.set_final_layout(node_id, &layout);
+        for index in 0..tree.child_count(node_id) {
+            let child = tree.get_child_id(node_id, index);
+            round_distant(tree, child, x, y);
         }
     }
 

@@ -4466,11 +4466,11 @@ fn the_trash_can_be_emptied_again_while_a_program_is_being_started() {
     });
     let said = s.change(2, &FolderAsk::EmptyTrash { id: 2, only: None });
     drop(watched);
-    let (mut runs, starting) = told.try_recv().expect("nothing was removed");
+    let (hold, starting) = told.try_recv().expect("nothing was removed");
     let turn = std::fs::File::open(home.join(".local/share/Trash")).unwrap();
     // SAFETY: a file of the test's own.
     let free = unsafe { libc::flock(turn.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-    runs.write_all(&[1]).unwrap();
+    drop(hold);
     starting.join().unwrap().unwrap();
     assert!(free, "{said:?}");
 }

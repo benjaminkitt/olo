@@ -29,9 +29,47 @@
 //! olo-termd, whose child stays home where it can't go (`Pty::spawn`).
 
 use std::{
+    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
     path::{Path, PathBuf},
     sync::OnceLock,
 };
+
+/// Linux may append this suffix to the same directory when it is
+/// unlinked. A real directory name can also end with the suffix.
+fn before_unlink(link: &Path) -> Option<&Path> {
+    use std::os::unix::ffi::OsStrExt;
+    let name = link.as_os_str().as_bytes().strip_suffix(b" (deleted)")?;
+    Some(Path::new(std::ffi::OsStr::from_bytes(name)))
+}
+
+/// Doctor can install Olo's shell under this name too. Terminal checks
+/// the image before following any report outside the process directory.
+pub(crate) fn brush_executable(pid: libc::pid_t) -> Option<PathBuf> {
+    let path = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    let name = path.file_name()?;
+    (name == "brush" || name == "brush (deleted)").then_some(path)
+}
+
+/// Read only procfs. O_PATH takes a reference to the process's cwd without
+/// asking a user mount for attributes. Drop it after reading the two numbers
+/// so Terminal never keeps a mount busy when the shell moves away.
+fn folder_id(pid: libc::pid_t, cwd: &Path) -> Option<(u64, u64)> {
+    let file = std::fs::File::options().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY).open(format!("/proc/{pid}/cwd")).ok()?;
+    let fd = file.as_raw_fd();
+    if std::fs::read_link(format!("/proc/self/fd/{fd}")).ok()? != cwd {
+        return None;
+    }
+    let info = std::fs::read_to_string(format!("/proc/self/fdinfo/{fd}")).ok()?;
+    let number = |key: &str| info.lines().find_map(|line| line.strip_prefix(key))?.trim().parse().ok();
+    Some((number("mnt_id:")?, number("ino:")?))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct BrushFolder {
+    pid: libc::pid_t,
+    id: (u64, u64),
+    renamed_from: Option<PathBuf>,
+}
 
 /// Where a shell's word came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,8 +90,9 @@ pub struct Said {
     superseded: usize,
     /// The folder it last said it's in, and how (OSC 7, or its title).
     word: Option<(PathBuf, Source)>,
-    /// Where its process was when it first said where it is.
-    first_cwd: Option<PathBuf>,
+    /// Last known spelling of the process directory at the first report.
+    process_cwd: Option<PathBuf>,
+    brush: Option<BrushFolder>,
     /// Its process has been seen somewhere else since: it follows its
     /// `cd`, and what it says isn't needed (nor trusted over `/proc`).
     moved: bool,
@@ -80,6 +119,20 @@ pub fn here() -> &'static Here {
 }
 
 impl Said {
+    /// Remember the first accepted report's directory, even if it agrees
+    /// with the process. A later prompt can arrive after a rename.
+    pub fn observe(&mut self, pid: Option<libc::pid_t>, report: impl FnOnce(&mut Self)) {
+        let first = self.process_cwd.is_none();
+        report(self);
+        if first
+            && let (Some(pid), Some(cwd)) = (pid, self.process_cwd.as_deref())
+            && brush_executable(pid).is_some()
+            && let Some(id) = folder_id(pid, cwd)
+        {
+            self.brush = Some(BrushFolder { pid, id, renamed_from: None });
+        }
+    }
+
     pub fn title_queued(&mut self) {
         self.queued_titles += 1;
     }
@@ -140,10 +193,33 @@ impl Said {
     /// Its process seen at `cwd` (unread: None): kept the first time, and
     /// latched as moved once it's anywhere else.
     fn saw(&mut self, cwd: Option<&Path>) {
-        match (&self.first_cwd, cwd) {
-            (None, Some(now)) => self.first_cwd = Some(now.to_path_buf()),
-            (Some(first), Some(now)) if first != now => self.moved = true,
-            _ => {}
+        let Some(now) = cwd else { return };
+        let process = self.process_cwd.get_or_insert_with(|| now.to_owned());
+        if !self.moved && process.as_path() != now && before_unlink(now) != Some(process.as_path()) {
+            // A rename changes /proc/PID/cwd even though external brush still
+            // runs commands in the independent directory it reported. A real
+            // cd or missing evidence retires reports as before.
+            let Some(brush) = self.brush.as_mut().filter(|b| folder_id(b.pid, now) == Some(b.id)) else {
+                self.moved = true;
+                return;
+            };
+            let mut old = std::mem::replace(process, now.to_owned());
+            let mut new = now;
+            // A parent can move too. Never follow a report into a replacement
+            // at the old name of the moved subtree.
+            while old.file_name() == new.file_name()
+                && old.parent().is_some_and(|p| p.file_name().is_some())
+                && let Some(parent) = new.parent()
+            {
+                old.pop();
+                new = parent;
+            }
+            brush.renamed_from = Some(old);
+        }
+        if let Some(old) = self.brush.as_ref().and_then(|b| b.renamed_from.as_ref())
+            && self.word.as_ref().is_some_and(|(word, _)| word.starts_with(old))
+        {
+            self.word = None;
         }
     }
 
@@ -158,7 +234,13 @@ impl Said {
         let now = cwd_now?;
         self.saw(Some(now));
         let (word, _) = self.word.as_ref()?;
-        (!self.moved && self.first_cwd.as_deref() == Some(now)).then(|| word.clone())
+        // An external brush can still run commands in a different folder.
+        // Neither spelling of the launch folder proves that it still exists
+        // or belongs to this shell. Leave that choice to the pinned handle.
+        if self.moved || before_unlink(now).is_some_and(|old| word == old || word == now) {
+            return None;
+        }
+        Some(word.clone())
     }
 
     /// Whether there's a word to follow at all (else nothing's read).
@@ -198,7 +280,8 @@ fn is_here(host: &str, here: &Here) -> bool {
         return false;
     }
     if host.contains('.') {
-        return host.eq_ignore_ascii_case(&here.host);
+        let full = host.strip_suffix('.').unwrap_or(host);
+        return !full.is_empty() && full.eq_ignore_ascii_case(here.host.strip_suffix('.').unwrap_or(&here.host));
     }
     here.host.split('.').next().is_some_and(|short| host.eq_ignore_ascii_case(short))
 }
@@ -230,10 +313,13 @@ fn osc7_dir(uri: &[u8], here: &Here) -> Option<PathBuf> {
 /// %-escape) from one that isn't this computer's, or isn't a report
 /// (None).
 fn osc7_local(uri: &[u8], here: &Here) -> Option<Option<PathBuf>> {
-    let rest = uri.strip_prefix(b"file://")?;
+    let (scheme, rest) = uri.split_at_checked(7)?;
+    if !scheme.eq_ignore_ascii_case(b"file://") {
+        return None;
+    }
     let slash = rest.iter().position(|&b| b == b'/')?;
     let host = std::str::from_utf8(&rest[..slash]).ok()?;
-    if !(host.is_empty() || host.eq_ignore_ascii_case("localhost") || is_here(host, here)) {
+    if !(host.is_empty() || host.strip_suffix('.').unwrap_or(host).eq_ignore_ascii_case("localhost") || is_here(host, here)) {
         return None;
     }
     Some(decoded(&rest[slash..]))
@@ -245,8 +331,9 @@ fn decoded(encoded: &[u8]) -> Option<PathBuf> {
     let mut bytes = encoded.iter();
     while let Some(&b) = bytes.next() {
         if b == b'%' {
-            let hex = [*bytes.next()?, *bytes.next()?];
-            path.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+            let high = char::from(*bytes.next()?).to_digit(16)?;
+            let low = char::from(*bytes.next()?).to_digit(16)?;
+            path.push(((high << 4) | low) as u8);
         } else {
             path.push(b);
         }
@@ -373,6 +460,13 @@ mod tests {
         let report = said.report(home).unwrap();
         let uri = report.strip_prefix(b"\x1b]7;").and_then(|r| r.strip_suffix(b"\x07")).unwrap();
         assert_eq!(osc7_dir(uri, &h), Some(PathBuf::from("/home/ada/My Work é")));
+        // The daemon replays a local spelling even if the shell gave the
+        // full DNS name. A later report from another host must leave it alone.
+        said.osc7(b"file://LOCALHOST./home/ada/draft%20", true, &h, home);
+        assert_eq!(said.report(home).unwrap(), b"\x1b]7;file:///home/ada/draft%20\x07");
+        said.osc7(b"FILE://OLO-BOX.EXAMPLE./home/ada/caf%C3%A9%20", true, &h, home);
+        said.osc7(b"file://olo-box.elsewhere./tmp", true, &h, home);
+        assert_eq!(said.report(home).unwrap(), b"\x1b]7;file:///home/ada/caf%C3%A9%20\x07");
         // A newer title says where it is now: that, said again.
         said.title(Some("ada@olo-box:~/work"), true, &h, home);
         let report = said.report(home).unwrap();
@@ -397,6 +491,9 @@ mod tests {
         said.osc7(b"file:///home/ada/caf%FF", true, &h, home);
         assert_eq!(said.followed(home), None, "set aside: /proc read instead");
         assert!(!said.has_word());
+        said.osc7(b"file:///home/ada/old", true, &h, home);
+        said.osc7(b"file:///home/ada/caf%+1", true, &h, home);
+        assert_eq!(said.report(home), None, "a signed digit is not a percent escape");
         assert!(representable(Path::new("/home/ada/a")));
         assert!(!representable(Path::new(std::ffi::OsStr::from_bytes(b"/home/ada/caf\xff"))));
     }

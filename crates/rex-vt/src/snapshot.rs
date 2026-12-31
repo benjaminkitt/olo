@@ -306,6 +306,7 @@ impl SnapshotDecoder {
         self.0.ready()
     }
     /// Restore one history page or image. FINISH is idempotent.
+    #[expect(clippy::should_implement_trait, reason = "Callers rely on next()? returning an optional record. Iterator::next would put Option outside Result and break this API.")]
     pub fn next(&mut self) -> Result<Option<SnapshotProgress>, VtError> {
         self.0.next()
     }

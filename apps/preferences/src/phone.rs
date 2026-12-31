@@ -224,6 +224,54 @@ fn finding_a_phone_restarts_discovery_when_the_adapter_returns_or_changes() {
     });
 }
 
+#[test]
+fn phone_explains_an_unanswered_message_connection_before_and_after_setup() {
+    use olo_kit::{WindowOptions, lint};
+
+    crate::test_language::in_language("de", || {
+        let _lint = lint::Lint::new();
+        crate::set_for_tests(crate::lint::fresh_prefs());
+        let panel = crate::panel::Panel::Phone;
+        let (w, h) = panel.design();
+        let shared = Arc::new(Mutex::new(Shared { known: true, ..Default::default() }));
+        let link = Box::leak(Box::new(Link { shared: shared.clone(), tx: channel().0 }));
+        let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| {
+            let mut view = crate::PanelView::new(panel, Default::default(), cx);
+            let crate::panel::State::Phone(st) = &mut view.state else { unreachable!() };
+            st.link = link;
+            view
+        });
+        let show = |state: PhoneState| {
+            shared.lock().unwrap().state = state;
+            window.update(|_, cx| cx.notify());
+            lint::settle(&window);
+            lint::nodes(&window).into_iter().filter_map(|node| node.name).collect::<Vec<_>>()
+        };
+        let mut phone = PhoneState {
+            name: "Aster".into(),
+            link: PhoneLink::Away,
+            others: true,
+            trouble: "“Aster” is connected, but its messages aren’t answering. Olo keeps trying.".into(),
+            ..Default::default()
+        };
+        for conversations in [2, 0] {
+            phone.conversations = conversations;
+            let text = show(phone.clone());
+            assert!(text.iter().any(|n| n.contains("„Aster“ ist verbunden, aber seine Nachrichten antworten nicht")), "{text:?}");
+            assert!(text.iter().any(|n| n.as_str() == "Erneut versuchen"));
+            assert!(!text.iter().any(|n| n.contains("außer Reichweite")));
+        }
+        phone.conversations = 2;
+        phone.link = PhoneLink::Ready;
+        phone.trouble.clear();
+        assert!(show(phone.clone()).iter().any(|n| n.as_str() == "Aster: Verbunden"));
+        phone.link = PhoneLink::Away;
+        phone.others = false;
+        assert!(show(phone).iter().any(|n| n.contains("außer Reichweite")));
+        window.close();
+    });
+}
+
 fn spawn(cmd: &str, app: &str) {
     if let Err(e) = olo_xdg::spawn_detached_app(cmd, app) {
         tracing::warn!("preferences: {cmd}: {e}");
@@ -510,9 +558,10 @@ fn connect(ui: &mut Ui, st: &mut State, state: &PhoneState, error: Option<String
             let waiting = match state.link {
                 // (There, and still not spoken to: why, as Bluetooth
                 // says it.)
-                PhoneLink::Away if !state.trouble.is_empty() => state.trouble.clone(),
+                PhoneLink::Away | PhoneLink::Taken if !state.trouble.is_empty() => olo_kit::words::of_said(&state.trouble),
+                PhoneLink::Away if state.others => olo_kit::words::tr(state.link_words()).to_owned(),
                 PhoneLink::Away => olo_kit::tr!("“{}” isn’t in reach. Is it nearby, unlocked, with Bluetooth on?", state.name),
-                PhoneLink::Taken => state.trouble.clone(),
+                PhoneLink::Taken => olo_kit::words::tr(state.link_words()).to_owned(),
                 PhoneLink::Ready => olo_kit::words::tr("Messages are coming. Contacts follow once Sync Contacts is on.").to_owned(),
                 _ => olo_kit::words::tr("Waiting for the phone… this page follows it by itself.").to_owned(),
             };
@@ -535,7 +584,7 @@ fn connect(ui: &mut Ui, st: &mut State, state: &PhoneState, error: Option<String
         ui.problem_note(e);
     }
     if !state.trouble.is_empty() && !matches!(state.link, PhoneLink::Taken | PhoneLink::Away) {
-        ui.note(state.trouble.clone());
+        ui.note(olo_kit::words::of_said(&state.trouble));
     }
 }
 
@@ -564,9 +613,9 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     let status = ui.collect(|ui| {
         let what = match state.link {
             PhoneLink::Allow => olo_kit::tr!("Waiting for “{}” to allow it (its switches for this computer, in its Bluetooth settings).", state.name),
-            PhoneLink::Away => olo_kit::tr!("“{}” is out of reach or its Bluetooth is off. It’s tried again by itself.", state.name),
-            PhoneLink::Taken => state.trouble.clone(),
-            other => format!("{}: {}", state.name, olo_kit::words::tr(other.words())),
+            PhoneLink::Away | PhoneLink::Taken if !state.trouble.is_empty() => olo_kit::words::of_said(&state.trouble),
+            PhoneLink::Away if !state.others => olo_kit::tr!("“{}” is out of reach or its Bluetooth is off. It’s tried again by itself.", state.name),
+            _ => format!("{}: {}", state.name, olo_kit::words::tr(state.link_words())),
         };
         ui.add(StringView::new(what).bold(true).wrap(true));
         if let Some(b) = state.battery.filter(|_| connected) {

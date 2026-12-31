@@ -101,8 +101,9 @@ def bundle(args, archive):
 
 
 def run(args, archive):
+    launch = secrets.token_hex(16)
     name = "olo-d-" + secrets.token_hex(6)
-    up = subprocess.run([*VM, "up", name, "--image", args.image, "--memory", "4096",
+    up = subprocess.run([*VM, "up", name, "--launch-id", launch, "--image", args.image, "--memory", "4096",
                          "--while-alive", str(os.getpid()), "--ssh-port", port(socket.SOCK_STREAM),
                          "--quic-port", port(socket.SOCK_DGRAM)])
     if up.returncode == 3:
@@ -125,7 +126,7 @@ def run(args, archive):
         if result.returncode or "PASS " + args.build not in (args.report / "guest.log").read_text().splitlines():
             sys.exit(f"Guest checks failed. See {args.report / 'guest.log'}")
     finally:
-        subprocess.run([*VM, "down", name], check=True)
+        subprocess.run([*VM, "down", name, "--launch-id", launch], check=True)
 
 
 def main():

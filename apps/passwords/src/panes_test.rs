@@ -243,6 +243,22 @@ fn tab_skips_unavailable_files_and_cancel_returns_to_the_attachment() {
 }
 
 #[test]
+fn the_item_list_leaves_room_for_wrapped_filters() {
+    let Some(main) = start_own(std::thread::current().name().unwrap(), [920, 580]) else { return };
+    // In French, the Has menu wraps below Tag when the sidebar is visible.
+    olo_kit::words::set("fr");
+    hold(&[item("Sample", ItemCategory::SecureNote, vec![])]);
+    let first = row(&main, "Sample");
+    let filter = node(&main, "the Has filter", named("ComboBox", olo_kit::words::tr("Has")));
+    assert!(first.y >= filter.y + filter.height, "the first item covers the Has menu");
+
+    // In a horizontal third, a third row of menus left only the top of the item visible.
+    drawn(&main, |cx| cx.resize_window(size(px(1254.0), px(226.0))));
+    lint::until_drawn(&main, "the short window", |_, cx| cx.viewport_size().height == px(226.0));
+    assert_eq!(row(&main, "Sample").height, first.height, "the first item is cut off");
+}
+
+#[test]
 fn new_item_leaves_no_old_row_marked_until_cancel() {
     const NAME: &str = "panes_test::new_item_leaves_no_old_row_marked_until_cancel";
     let Some(main) = start_own(NAME, [1000, 700]) else { return };

@@ -276,8 +276,9 @@ jato dev test -p olo-browser -p olo-browser-engine
 built=$(tools/dev/dev-build -p olo-browser -p olo-browser-engine)
 ```
 
-The lead runs one build at a time. Keep the window, worker and package
-tool from the same revision. [dev-build](HACKING.md#finding-the-dev-programs-for-tsession)
+The lead builds Browser and its engine together after both sets of
+edits are ready. Keep the window, worker and package tool from the
+same revision. [dev-build](HACKING.md#finding-the-dev-programs-for-tsession)
 prints the folder where it kept the programs. If Jato is unavailable,
 use `cargo test` and the helper will use Cargo for the build too.
 Set `TMPDIR` to a private directory on disk before building Ladybird
@@ -1271,8 +1272,22 @@ With the desktop on Intel's GPU, `ladybird-gpu` should name a GPU and its
 Intel engines should be busy during the scroll. Before the change they
 stayed at 0. Browser's log should no longer say "falling back to shareable
 bitmaps". Play a video as well and check that `ladybird-video` uses the
-same GPU. NVIDIA's device can still be open in both programs, because
-Vulkan opens each GPU to list it.
+same GPU. Check which device files open during startup as well as
+during playback. Engine counters alone cannot show whether another
+driver opened a card to enumerate devices.
+
+On an Intel desktop, Browser sets `VK_LOADER_DRIVERS_DISABLE=nvidia_icd.*`
+on Ladybird’s worker before its first Vulkan lookup. The filter also
+applies when the desktop names its GPU but offers no XR24 layouts,
+or when the worker retries in software. The filter covers NVIDIA’s
+standard manifest names. Older loaders without driver filtering,
+renamed manifests and other drivers that probe DRM render nodes can
+still open a device. A device or driver choice in the launch environment
+or a Vulkan loader settings file suppresses the automatic filter.
+Setting `__NV_PRIME_RENDER_OFFLOAD` or `OLO_VULKAN_SOFTWARE` to
+`1` suppresses it. Setting either to `0` leaves it in place.
+Browser keeps its existing worker environment limits. It never copies
+arbitrary driver paths into the worker.
 
 ## Release a matched set
 
@@ -1626,7 +1641,7 @@ tools/browser/navigation-check "$TMPDIR/tab-clicks" --wake click
 The check opens two articles on the same site. Before each switch it
 uses Sleep Tab on the background tab. It waits for the tab to report
 Sleeping and the menu to close. It then selects the tab, checks the
-title and page colour and verifies the server still has one request
+title and page color and verifies the server still has one request
 per article. The keyboard run alternates Ctrl+Tab and Ctrl+Shift+Tab.
 `switches.json` pairs the input with the first new page picture the
 compositor presented. Read `within_150_ms` for the 95th percentile
@@ -1743,7 +1758,7 @@ the first two frames after the pause.
 The window check plays five clips from the same directory and seeks
 back to the start of each one. It checks the reported dimensions and
 samples the pixels in Browser's window. Look for neutral bars in the
-8-bit and 12-bit AV1 clips, the landscape in 4K VP9 and the colour
+8-bit and 12-bit AV1 clips, the landscape in 4K VP9 and the color
 changes when a seek takes the VP9 clip from 640 × 480 to 320 × 240.
 Add `--h264` for H.264 in MP4, `--hevc` for 8-bit and 10-bit HEVC in MP4 and
 `--aac` for two seconds of silent AAC-LC. The Chromium check uses fixed-size AV1 and
@@ -2323,7 +2338,7 @@ path. A short pass does not resolve the misses under load above.
 
 On a 1280 × 800 software output, two plain articles shared one
 origin. Over 100 switches, the driver put the other tab to sleep,
-selected it and checked its colour. The server saw one request per
+selected it and checked its color. The server saw one request per
 article. The intervals below start before the driver sends the input
 and end at the first presentation of a new page picture. Mouse runs
 include moving the pointer. On the earlier build the keyboard run

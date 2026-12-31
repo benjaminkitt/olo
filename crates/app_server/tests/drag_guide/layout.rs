@@ -78,7 +78,7 @@ fn a_panel_uses_points_on_the_next_display_and_keeps_its_place_after_a_temporary
     visit(one, Some(here));
     let scale = |s| {
         let config = olo_protocol::OutputConfig { scale: Some(s), ..Default::default() };
-        assert_eq!(server.request(&Request::ConfigureOutput { name: two.into(), config }), Reply::Ok);
+        assert_eq!(server.request(&Request::ConfigureOutput { mode_preview: None, name: two.into(), config }), Reply::Ok);
     };
     scale(1.25);
     let far = (1109, 691);

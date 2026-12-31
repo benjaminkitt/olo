@@ -20,6 +20,7 @@ use olo_kit::{en, words};
 use olo_system::process::Id;
 use serde::{Deserialize, Serialize};
 
+use crate::driver::{Adapter, Target};
 use crate::fix::{Step, UnitAction, UnitState};
 
 /// Olo's udev rules, as the repository has them (installed by
@@ -190,9 +191,9 @@ pub struct Fix {
 }
 
 impl Fix {
-    /// A capability grant or interactive wizard requires its own button or explicit CLI name.
+    /// Grants, wizards and network changes need their own button or explicit CLI name.
     pub fn batchable(&self) -> bool {
-        !self.steps.iter().any(|step| matches!(step, Step::SetCompositorGrant { .. } | Step::OpenPqcWizard))
+        !self.steps.iter().any(|step| matches!(step, Step::SetCompositorGrant { .. } | Step::OpenPqcWizard | Step::Network(_)))
     }
 }
 
@@ -241,6 +242,11 @@ pub struct Report {
     /// The history behind each displayed Undo, keyed by its action id.
     #[serde(skip)]
     pub(crate) applied: BTreeMap<String, crate::applied::Applied>,
+    /// The command-line report includes the evidence for these findings.
+    /// The entire device list stays in memory. A report read from disk
+    /// cannot supply current evidence for a repair.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none", serialize_with = "crate::network::serialize_findings")]
+    pub(crate) network: Option<Box<olo_system::network::health::Health>>,
 }
 
 /// Keep data such as a desktop name separate from words like “for 2 days”.
@@ -399,6 +405,9 @@ impl Report {
         self.ignored.extend(other.ignored);
         self.details.extend(other.details);
         self.applied.extend(other.applied);
+        if other.network.is_some() {
+            self.network = other.network;
+        }
     }
 
     /// The findings most pressing first (critical, problems, what's
@@ -468,8 +477,8 @@ pub struct Roots {
     /// adapter, or BlueZ not answering).
     pub bluetooth_class: Option<u32>,
     /// Bluetooth controllers that don't answer (BlueZ's adapter powered
-    /// and its power off, or the other way round), by name ("hci0").
-    pub bluetooth_stuck: Vec<String>,
+    /// and its power off, or the other way round), as seen at that check.
+    pub bluetooth_stuck: Vec<Target>,
     /// The system's packages: which of these names
     /// there are, newest, and whether installed. None if the list is unavailable.
     pub packages: Box<dyn Fn(&[&str]) -> Option<Vec<(String, bool)>> + Send + Sync>,
@@ -598,7 +607,8 @@ impl Roots {
         let iphone = phones.clone().any(|d| d.modalias.as_deref().is_some_and(|m| m.to_ascii_lowercase().starts_with("bluetooth:v004c")));
         let phone_connected = phones.any(|d| d.connected);
         let bluetooth_class = bluetooth.adapter.as_ref().map(|a| a.class);
-        let bluetooth_stuck = bluetooth.adapter.filter(|a| a.not_answering()).map(|a| a.path.rsplit('/').next().unwrap_or_default().to_owned()).into_iter().collect();
+        let bluetooth_stuck =
+            bluetooth.adapter.filter(|a| a.not_answering()).and_then(|a| Target::observe(Path::new("/sys"), Adapter::Bluetooth(a.path.rsplit('/').next()?.to_owned())).ok()).into_iter().collect();
         Roots {
             fs: PathBuf::from("/"),
             bin,
@@ -828,7 +838,7 @@ fn read(path: &Path) -> Option<String> {
 struct UsbInput {
     /// The bus path ("3-1.3").
     port: String,
-    dir: PathBuf,
+    awake: Step,
     manufacturer: String,
     product: String,
     /// What the kernel made of it ("Logitech G309").
@@ -855,14 +865,16 @@ fn usb_inputs(fs: &Path) -> Vec<UsbInput> {
         if inputs.is_empty() {
             continue;
         }
+        let path = PathBuf::from("/sys/bus/usb/devices").join(port).join("power/control");
+        let Ok(power) = crate::port::Power::read(fs, &path) else { continue };
         let dir = devices.join(port);
         let entry = by_port.entry(port.to_owned()).or_insert_with(|| UsbInput {
             port: port.to_owned(),
             manufacturer: read(&dir.join("manufacturer")).unwrap_or_default(),
             product: read(&dir.join("product")).unwrap_or_default(),
             inputs: Vec::new(),
-            control: read(&dir.join("power/control")).unwrap_or_default(),
-            dir,
+            control: power.setting().to_owned(),
+            awake: power.step(path, "on"),
         });
         for n in inputs {
             if !entry.inputs.contains(&n) {
@@ -942,12 +954,25 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 /// (`OLO_DOCTOR_DEMO`: a made-up report, one of everything, to look at
 /// headless; the tray isn't told.)
 pub fn look() -> Report {
+    look_with_network(true)
+}
+
+/// Deskbar follows network events directly. The periodic Doctor check
+/// neither reads the network again nor sends a second notification.
+pub(crate) fn look_for_watcher() -> Report {
+    look_with_network(false)
+}
+
+fn look_with_network(network: bool) -> Report {
     if crate::demo::on() {
         return crate::demo::report();
     }
     let mut report = crate::applied::with_history(|| {
         let mut report = scan(&Roots::real());
         report.merge(crate::suggest::scan());
+        if network {
+            crate::network::append(&mut report, olo_system::network::health::scan());
+        }
         fixes_this_system_makes(&mut report, Path::new("/"));
         report.set_aside(&crate::ignored::all());
         report
@@ -999,7 +1024,8 @@ pub fn tell_tray(report: &Report) {
     if crate::demo::on() {
         return;
     }
-    let issues: Vec<&Finding> = report.findings.iter().filter(|f| f.severity.is_problem() || (f.fix.is_some() && f.severity == Severity::Advice)).collect();
+    let issues: Vec<&Finding> =
+        report.findings.iter().filter(|f| crate::network::problem(report, &f.id).is_none() && (f.severity.is_problem() || (f.fix.is_some() && f.severity == Severity::Advice))).collect();
     let found = olo_protocol::doctor::DoctorFound {
         issues: issues.iter().map(|f| f.title.clone()).collect(),
         problems: issues.iter().filter(|f| f.severity.is_problem()).count(),
@@ -1021,13 +1047,8 @@ pub fn scan(roots: &Roots) -> Report {
     let rule_current = input_rule(roots, &mut r);
     autosuspend(roots, rule_current, &mut r);
     display_rule(roots, &mut r);
-    let pcis = pci_devices(&roots.fs);
-    let boot = olo_boot_gpu::started_on(&roots.fs.join("sys"));
-    let boot_pci = boot.as_ref().and_then(|choice| {
-        let marker = choice.boot?;
-        let pci = pcis.iter().find(|p| p.display() && choice.gpu.is(&p.dir))?;
-        Some((pci, marker))
-    });
+    let (pcis, complete) = pci_inventory(&roots.fs);
+    let boot_pci = boot_display(&roots.fs, &pcis);
     wifi(roots, &pcis, &mut r);
     bluetooth(roots, &pcis, &mut r);
     rtkit(roots, &mut r);
@@ -1044,7 +1065,7 @@ pub fn scan(roots: &Roots) -> Report {
     compositor_first(roots, &procs, &mut r);
     idle_gpu(roots, &pcis, boot_pci, &mut r);
     gpu_stuck(roots, &pcis, &mut r);
-    nvidia_console(roots, &pcis, boot_pci.map(|(p, _)| p), &mut r);
+    nvidia_console(roots, &pcis, boot_pci.filter(|_| complete).map(|(p, _)| p), &mut r);
     gpu_driver(roots, &pcis, boot_pci.map(|(p, _)| p), &mut r);
     graphics_swap(roots, &pcis, &mut r);
     graphics_pages(roots, &pcis, &mut r);
@@ -1266,6 +1287,8 @@ fn start_up_screen(roots: &Roots, r: &mut Report) {
     }
 }
 
+pub(crate) mod chime;
+
 /// Olo's start-up chime as the computer starts (apps/chime, its service
 /// data/systemd/olo-chime.service): from the computer's own speakers
 /// while the start-up screen shows, as a Mac plays its own (Ben,
@@ -1295,57 +1318,67 @@ pub(crate) fn offer_chime(r: &mut Report, steps: Vec<Step>) {
     });
 }
 
-/// The chime: not installed, a suggestion (none where the person turned
-/// the start-up sound off, nor without a built-in sound card with
-/// speakers: `olo_chime::cards`); installed from an older Olo (the
-/// program newer than its copy, as the login screen's are told, or its
-/// unit not this one's): Update It; else fine, with the way back to the
-/// chime as the session starts. Nothing without olo-chime installed.
+/// A desktop upgrade leaves the boot copy in place. Compare dates only
+/// for two usable chime programs. A failed installation can be newer.
 fn start_up_chime(roots: &Roots, r: &mut Report) {
+    use chime::Program;
+    let Some(boot) = chime::boot(&roots.fs) else { return };
     let bin = roots.bin.join("olo-chime");
-    if !bin.is_file() {
-        return;
-    }
-    let under = |p: &str| roots.fs.join(p.trim_start_matches('/'));
+    let source = chime::program(&bin);
     let program = chime_program();
-    let copy = under(&program.to_string_lossy());
-    let written = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let old_copy = match (written(&bin), written(&copy)) {
-        (Some(new), Some(old)) => new > old,
-        _ => true,
+    let installed = boot.unit && boot.enabled;
+    let broken = installed && !matches!(boot.program, Program::Ready(_));
+    let replace = match (&source, &boot.program) {
+        (Some(Program::Ready(new)), Program::Ready(old)) => {
+            let Ok(changed) = new.updates(old) else { return };
+            changed
+        }
+        (Some(Program::Ready(_)), _) => true,
+        _ if !broken => return,
+        _ => false,
     };
-    let unit = std::fs::read_to_string(under(CHIME_UNIT_PATH)).ok();
-    let old_unit = unit.as_deref() != Some(CHIME_UNIT);
-    let enabled = under(CHIME_WANTED).exists();
-    let installed = unit.is_some() && enabled;
     let mut steps = Vec::new();
-    if old_copy {
-        steps.push(Step::CopyFile { from: bin.clone(), to: program.clone(), mode: 0o755 });
-        // (Labelled as its folder's programs are: one systemd may run.)
+    if replace {
+        steps.push(Step::InstallProgram { from: bin.clone(), to: program.clone(), mode: 0o755, says: chime::SAYS.into() });
         steps.push(Step::SelinuxLabels { rules: Vec::new(), restore: vec![program.clone()] });
     }
-    if old_unit {
+    if !boot.unit {
         steps.push(Step::WriteFile { path: PathBuf::from(CHIME_UNIT_PATH), content: CHIME_UNIT.into(), mode: 0o644 });
         steps.push(Step::Unit { name: CHIME_SERVICE.into(), action: UnitAction::Reload });
-    }
-    if old_unit || !enabled {
-        steps.push(Step::Unit { name: CHIME_SERVICE.into(), action: UnitAction::Enable });
     }
     if !installed {
         let settings: olo_protocol::Settings = read(&roots.temp.config.join("olo/app_server.json")).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         if !settings.startup_sound || olo_chime::cards::built_in(&olo_chime::cards::cards(&roots.fs)).is_none() {
             return;
         }
+        steps.push(Step::Unit { name: CHIME_SERVICE.into(), action: UnitAction::Enable });
         offer_chime(r, steps);
         return;
     }
-    if !steps.is_empty() {
-        let reason = if old_copy { en!("and this one's is newer") } else { en!("and its service isn't set up as this version sets it up") };
+    if broken {
+        let id = "start-up-chime:broken";
+        let reason = Phrase(en!("The program at {} is missing or can’t run."), vec![Data(program.display().to_string())]);
+        let next = if replace {
+            Phrase(en!("Doctor can replace it with the copy from your Olo installation."), vec![])
+        } else {
+            Phrase(en!("Doctor needs a working copy of {} to repair it."), vec![Data(bin.display().to_string())])
+        };
+        let detail = r.describe(id, List(Join::Sentences, vec![reason, next]));
+        r.findings.push(Finding {
+            id: id.into(),
+            severity: Severity::Problem,
+            title: en!("Olo can’t play the chime at boot").into(),
+            detail,
+            fix: replace.then(|| Fix { label: en!("Repair the Chime").into(), root: true, steps }),
+        });
+        return;
+    }
+    if replace {
         let detail = r.describe(
             "start-up-chime:older",
             Phrase(
                 en!("It plays as the computer starts from a copy of its own ({}) that an upgrade doesn't replace, {}. The fix brings it up to date."),
-                vec![Data(program.display().to_string()), Phrase(reason, vec![])],
+                vec![Data(program.display().to_string()), Phrase(en!("and this one's is newer"), vec![])],
             ),
         );
         r.findings.push(Finding {
@@ -2098,7 +2131,7 @@ fn input_rule(roots: &Roots, r: &mut Report) -> bool {
     // what comes later).
     for d in usb_inputs(&roots.fs) {
         if d.control != "on" {
-            steps.push(Step::WriteSysfs { path: PathBuf::from("/sys/bus/usb/devices").join(&d.port).join("power/control"), value: "on".into() });
+            steps.push(d.awake.clone());
         }
     }
     let title = if installed.is_some() || old { en!("Olo's input rule is out of date") } else { en!("Olo's input rule isn't installed") };
@@ -2137,8 +2170,7 @@ fn autosuspend(roots: &Roots, rule_current: bool, r: &mut Report) {
         // (The rule is what keeps it so from its next plugging in and
         // the computer's next start; the value is for now.)
         let mut steps = if rule_current { Vec::new() } else { input_rule_steps(roots) };
-        steps.push(Step::WriteSysfs { path: PathBuf::from("/sys/bus/usb/devices").join(&d.port).join("power/control"), value: "on".into() });
-        let _ = &d.dir;
+        steps.push(d.awake.clone());
         let id = format!("autosuspend:{}", d.port);
         let change = if rule_current { en!("The fix keeps it on.") } else { en!("The fix keeps it on and installs Olo's input rule so it stays on.") };
         let detail = r.describe(&id, List(Join::Sentences, vec![
@@ -2254,10 +2286,10 @@ fn bluetooth(roots: &Roots, pcis: &[Pci], r: &mut Report) {
         };
         Phrase(text, vec![])
     };
-    for hci in &roots.bluetooth_stuck {
-        let base = roots.fs.join("sys/class/bluetooth").join(hci).join("device");
-        let (Ok(device), Ok(driver)) = (std::fs::canonicalize(&base), std::fs::canonicalize(base.join("driver"))) else { continue };
-        let name = driver.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    let sys = roots.fs.join("sys");
+    for target in &roots.bluetooth_stuck {
+        let Adapter::Bluetooth(hci) = target.adapter() else { continue };
+        let name = target.driver().to_owned();
         let id = format!("bluetooth-stuck-{hci}");
         let detail = r.describe(&id, List(Join::Sentences, vec![
             Phrase(en!("Its controller ({}, {}) fails everything it's asked, so nothing connects: AirPods and other devices stay at Connecting…. Turning Bluetooth off and on doesn't reach it; starting its hardware again does (its driver lets go of it and takes it up again, the device reset where it can be)."), vec![Data(hci.clone()), Data(name)]),
@@ -2268,22 +2300,17 @@ fn bluetooth(roots: &Roots, pcis: &[Pci], r: &mut Report) {
             severity: Severity::Problem,
             title: en!("Bluetooth's hardware isn't answering").into(),
             detail,
-            fix: Some(Fix { label: en!("Restart Bluetooth").into(), root: true, steps: vec![Step::RestartBluetooth { device, driver }] }),
+            fix: Some(Fix { label: en!("Restart Bluetooth").into(), root: true, steps: vec![Step::RestartBluetooth { target: target.clone() }] }),
         });
     }
     for pci in pcis.iter().filter(|p| p.bluetooth() && p.driver.is_none()) {
-        let driver_name = match pci.vendor {
-            0x8086 => Some("btintel_pcie"),
-            _ => None,
-        };
-        let driver = driver_name.map(|n| roots.fs.join("sys/bus/pci/drivers").join(n)).filter(|d| d.is_dir()).and_then(|d| std::fs::canonicalize(d).ok());
-        let device = std::fs::canonicalize(&pci.dir).ok();
+        let target = Target::observe(&sys, Adapter::UnboundPci(pci.address.clone()));
         let id = format!("bluetooth-unbound-{}", pci.address);
-        let (fix, what) = match (device, driver, driver_name) {
-            (Some(device), Some(driver), Some(name)) => (
-                Some(Fix { label: en!("Restart Bluetooth").into(), root: true, steps: vec![Step::RestartBluetooth { device, driver }] }),
+        let (fix, what) = match target {
+            Ok(target) => (
+                Some(Fix { label: en!("Restart Bluetooth").into(), root: true, steps: vec![Step::RestartBluetooth { target: target.clone() }] }),
                 r.describe(&id, List(Join::Sentences, vec![
-                    Phrase(en!("Its controller ({}, {}) isn't attached to its driver, so Bluetooth is unavailable, commonly after a hardware reset couldn't allocate contiguous memory. Starting it again compacts memory if needed and attaches its driver."), vec![Data(pci.address.clone()), Data(name.into())]),
+                    Phrase(en!("Its controller ({}, {}) isn't attached to its driver, so Bluetooth is unavailable, commonly after a hardware reset couldn't allocate contiguous memory. Starting it again compacts memory if needed and attaches its driver."), vec![Data(pci.address.clone()), Data(target.driver().into())]),
                     recovery(healer(), true),
                 ])),
             ),
@@ -4204,16 +4231,34 @@ impl SecondaryGpuMatch {
     }
 }
 
+fn boot_display<'a>(fs: &Path, pcis: &'a [Pci]) -> Option<(&'a Pci, olo_boot_gpu::BootMarker)> {
+    let choice = olo_boot_gpu::started_on(&fs.join("sys"))?;
+    let pci = pcis.iter().find(|p| p.display() && choice.gpu.is(&p.dir))?;
+    Some((pci, choice.boot?))
+}
+
+#[cfg(test)]
 fn pci_devices(fs: &Path) -> Vec<Pci> {
+    pci_inventory(fs).0
+}
+
+/// Keep readable devices for individual checks. A driver option affecting
+/// every card also needs to know whether the list was complete.
+fn pci_inventory(fs: &Path) -> (Vec<Pci>, bool) {
     let hex = |p: &Path| read(p).and_then(|s| u32::from_str_radix(s.trim().trim_start_matches("0x"), 16).ok());
-    let mut out: Vec<Pci> = std::fs::read_dir(fs.join("sys/bus/pci/devices"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
+    let Ok(entries) = std::fs::read_dir(fs.join("sys/bus/pci/devices")) else { return (Vec::new(), false) };
+    let mut complete = true;
+    let mut out: Vec<Pci> = entries
+        .filter_map(|entry| {
+            let Ok(e) = entry else {
+                complete = false;
+                return None;
+            };
             let dir = e.path();
-            let class = hex(&dir.join("class"))?;
-            let vendor = hex(&dir.join("vendor"))? as u16;
+            let (Some(class), Some(vendor)) = (hex(&dir.join("class")), hex(&dir.join("vendor")).and_then(|v| u16::try_from(v).ok())) else {
+                complete = false;
+                return None;
+            };
             let display = class >> 16 == 0x03;
             Some(Pci {
                 address: e.file_name().to_string_lossy().into_owned(),
@@ -4228,7 +4273,7 @@ fn pci_devices(fs: &Path) -> Vec<Pci> {
         })
         .collect();
     out.sort_by(|a, b| a.address.cmp(&b.address));
-    out
+    (out, complete)
 }
 
 /// A PCI slot name from sysfs used in an installed rule.
@@ -4411,8 +4456,8 @@ pub(crate) fn stuck_detail(module: &str) -> String {
 
 /// The option that keeps NVIDIA's display module from taking a console:
 /// read as the module loads, so in force from the next start.
-const NVIDIA_CONSOLE_PATH: &str = "etc/modprobe.d/olo-nvidia-console.conf";
-const NVIDIA_CONSOLE: &str = "# Olo Doctor: NVIDIA's display module takes no framebuffer console on a card that has no display.\n# (Giving that console up as the module unloads is where it can wait for ever on a card that\n# stopped answering; nothing shows on a card with no display anyway.)\noptions nvidia_drm fbdev=0\n";
+pub(crate) const NVIDIA_CONSOLE_PATH: &str = "etc/modprobe.d/olo-nvidia-console.conf";
+pub(crate) const NVIDIA_CONSOLE: &str = "# Olo Doctor: NVIDIA's display module takes no framebuffer console on a card that has no display.\n# (Giving that console up as the module unloads is where it can wait for ever on a card that\n# stopped answering; nothing shows on a card with no display anyway.)\noptions nvidia_drm fbdev=0\n";
 
 /// NVIDIA's display module holding a framebuffer console on cards that
 /// have no display (`nvidia_drm`'s `fbdev`, on as it comes): a laptop's
@@ -4437,25 +4482,17 @@ const NVIDIA_CONSOLE: &str = "# Olo Doctor: NVIDIA's display module takes no fra
 /// option kept since this start, fine, from the next; kept from before
 /// this start and still not in force, said, with where to look.
 fn nvidia_console(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Report) {
-    let module = roots.fs.join("sys/module/nvidia_drm");
-    let says = |name: &str| read(&module.join(name)).map(|s| s.trim().to_owned());
-    if says("initstate").as_deref() != Some("live") || says("parameters/modeset").as_deref() != Some("Y") {
-        return;
-    }
+    let Some(active) = nvidia_console_active(&roots.fs) else { return };
     let file = roots.fs.join(NVIDIA_CONSOLE_PATH);
     let kept = std::fs::read_to_string(&file).is_ok_and(|kept| kept == NVIDIA_CONSOLE);
-    match says("parameters/fbdev").as_deref() {
-        Some("N") => {
-            if kept {
-                r.fine.push(Fine {
-                    title: en!("NVIDIA's driver takes no console").into(),
-                    detail: en!("The running driver says so (fbdev is off), and the option is kept (olo-nvidia-console.conf).").into(),
-                });
-            }
-            return;
+    if !active {
+        if kept {
+            r.fine.push(Fine {
+                title: en!("NVIDIA's driver takes no console").into(),
+                detail: en!("The running driver says so (fbdev is off), and the option is kept (olo-nvidia-console.conf).").into(),
+            });
         }
-        Some("Y") => {}
-        _ => return,
+        return;
     }
     if kept {
         // (Written since the computer started: the running module read
@@ -4479,6 +4516,44 @@ fn nvidia_console(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Repor
         }
         return;
     }
+    let Some(card) = nvidia_console_card(&roots.fs, pcis, boot) else { return };
+    let (title, detail, label) = console_kept();
+    r.findings.push(Finding {
+        id: format!("gpu:console:{}", card.address),
+        severity: Severity::Advice,
+        title: title.into(),
+        detail: detail.into(),
+        fix: Some(Fix { label: label.into(), root: true, steps: vec![Step::WriteFile { path: PathBuf::from("/").join(NVIDIA_CONSOLE_PATH), content: NVIDIA_CONSOLE.into(), mode: 0o644 }] }),
+    });
+}
+
+fn nvidia_console_active(fs: &Path) -> Option<bool> {
+    let module = fs.join("sys/module/nvidia_drm");
+    if read(&module.join("initstate"))? != "live" || read(&module.join("parameters/modeset"))? != "Y" {
+        return None;
+    }
+    match read(&module.join("parameters/fbdev"))?.as_str() {
+        "Y" => Some(true),
+        "N" => Some(false),
+        _ => None,
+    }
+}
+
+/// A root helper may have waited for authorization or another repair.
+/// Check the same evidence as the finding, including newly attached cards.
+pub(crate) fn can_set_nvidia_console(fs: &Path) -> bool {
+    if nvidia_console_active(fs) != Some(true) {
+        return false;
+    }
+    let (cards, complete) = pci_inventory(fs);
+    complete && nvidia_console_card(fs, &cards, boot_display(fs, &cards).map(|(card, _)| card)).is_some()
+}
+
+fn nvidia_console_card<'a>(fs: &Path, pcis: &'a [Pci], boot: Option<&Pci>) -> Option<&'a Pci> {
+    // An administrator may have added a different policy while Doctor was waiting.
+    if !fs.join(NVIDIA_CONSOLE_PATH).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return None;
+    }
     // A DRM card of its own with no connector ("card1-DP-3" in "card1"):
     // Err where that can't be read, Ok(false) with no card or with a
     // connector.
@@ -4499,20 +4574,12 @@ fn nvidia_console(roots: &Roots, pcis: &[Pci], boot: Option<&Pci>, r: &mut Repor
         }
         Ok(card)
     }
-    let nvidias: Vec<&Pci> = pcis.iter().filter(|p| p.display() && p.vendor == 0x10de).collect();
     if boot.is_none_or(|p| p.vendor == 0x10de) {
-        return;
+        return None;
     }
+    let nvidias: Vec<&Pci> = pcis.iter().filter(|p| p.display() && p.vendor == 0x10de).collect();
     let all_without_display = nvidias.iter().all(|p| p.secondary_match.is_some() && p.driver.as_deref() == Some("nvidia") && no_connectors(p).unwrap_or(false));
-    let Some(card) = nvidias.first().filter(|_| all_without_display) else { return };
-    let (title, detail, label) = console_kept();
-    r.findings.push(Finding {
-        id: format!("gpu:console:{}", card.address),
-        severity: Severity::Advice,
-        title: title.into(),
-        detail: detail.into(),
-        fix: Some(Fix { label: label.into(), root: true, steps: vec![Step::WriteFile { path: PathBuf::from("/").join(NVIDIA_CONSOLE_PATH), content: NVIDIA_CONSOLE.into(), mode: 0o644 }] }),
-    });
+    nvidias.first().copied().filter(|_| all_without_display)
 }
 
 /// What is said of it: its title, its words and its fix's name (the
@@ -6285,10 +6352,17 @@ fn thunderbolt(roots: &Roots, r: &mut Report) {
         if name.starts_with("domain") || name.ends_with("-0") || name.contains(':') || !d.join("authorized").exists() {
             continue;
         }
-        let what = [read(&d.join("vendor_name")), read(&d.join("device_name"))].into_iter().flatten().map(|s| s.trim().to_owned()).collect::<Vec<_>>().join(" ");
-        match read(&d.join("authorized")).as_deref().map(str::trim) {
-            Some("0") => waiting.push((name, if what.is_empty() { Phrase(en!("A Thunderbolt device"), vec![]) } else { Data(what) })),
-            _ => allowed += 1,
+        match read(&d.join("authorized")).as_deref() {
+            Some("0") => {
+                let Ok(step) = crate::port::waiting(&roots.fs, name.clone()) else { return };
+                let what = [read(&d.join("vendor_name")), read(&d.join("device_name"))].into_iter().flatten().collect::<Vec<_>>().join(" ");
+                if !crate::port::ready(&roots.fs, &step) {
+                    return;
+                }
+                waiting.push((name, if what.is_empty() { Phrase(en!("A Thunderbolt device"), vec![]) } else { Data(what) }, step));
+            }
+            Some("1" | "2") => allowed += 1,
+            _ => return,
         }
     }
     if waiting.is_empty() {
@@ -6299,13 +6373,13 @@ fn thunderbolt(roots: &Roots, r: &mut Report) {
         }
         return;
     }
-    let names = List(Join::Names, waiting.iter().map(|(_, w)| w.clone()).collect());
+    let names = List(Join::Names, waiting.iter().map(|(_, w, _)| w.clone()).collect());
     let title = r.describe_title(Phrase(en!("{} is plugged in but not allowed"), vec![names]));
     // (Remembered, so it's let in whenever it comes: allowed by the
     // kernel's `authorized` alone it waited again at its next plugging
     // in and at every start.)
-    let steps = waiting.iter().map(|(n, _)| Step::AllowThunderbolt { device: n.clone(), uid: read(&dir.join(n).join("unique_id")).map(|u| u.trim().to_owned()).unwrap_or_default() }).collect();
-    let id = format!("thunderbolt:{}", waiting.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(","));
+    let id = format!("thunderbolt:{}", waiting.iter().map(|(n, _, _)| n.as_str()).collect::<Vec<_>>().join(","));
+    let steps = waiting.into_iter().map(|(_, _, step)| step).collect();
     r.keep_detail(&id, Phrase(en!("Thunderbolt docks, displays and drives need your permission to work. Allow only devices you recognize. Olo remembers your choice and allows them automatically the next time you connect them."), vec![]));
     r.findings.push(Finding {
         id,
@@ -6350,15 +6424,18 @@ fn thunderbolt_usb2(roots: &Roots, pcis: &[Pci], r: &mut Report) {
         }
         hubs.sort();
         let sys = PathBuf::from("/sys/bus/pci/devices").join(&controller.address);
-        controls.push(sys.join("power/control"));
-        awake &= controller.power_control.as_deref() == Some("on");
-        for hub in hubs {
-            controls.push(sys.join(&hub).join("power/control"));
-            awake &= read(&controller.dir.join(hub).join("power/control")).as_deref() == Some("on");
+        // Read the controller again with its hubs. A missing control
+        // cannot be written or restored, even if the PCI scan saw it.
+        let hubs = hubs.into_iter().map(|hub| PathBuf::from(hub).join("power/control"));
+        for relative in std::iter::once(PathBuf::from("power/control")).chain(hubs) {
+            let path = sys.join(relative);
+            let Ok(power) = crate::port::Power::read(&roots.fs, &path) else { return };
+            awake &= power.setting() == "on";
+            controls.push((path, power));
         }
     }
     let rule = std::fs::read_to_string(roots.fs.join(THUNDERBOLT_USB_RULE_PATH)).ok().as_deref() == Some(THUNDERBOLT_USB_RULE);
-    let power = |value: &str| controls.iter().map(|path| Step::WriteSysfs { path: path.clone(), value: value.into() }).collect::<Vec<_>>();
+    let power = |value: &str| controls.iter().map(|(path, power)| power.step(path.clone(), value)).collect::<Vec<_>>();
     if rule && awake {
         let title = en!("The Thunderbolt 5 ports' USB is kept awake");
         r.keep_detail(title, Phrase(en!("The rule 75-olo-thunderbolt-usb.rules applies at every start. Reconnect your USB 2 device to the Thunderbolt 5 port. If it works now, the sleeping controller may have missed the connection."), vec![]));
@@ -7038,14 +7115,17 @@ mod tests {
         std::fs::create_dir_all(fs.join("sys/class/bluetooth/hci0")).unwrap();
         std::os::unix::fs::symlink(&device, fs.join("sys/class/bluetooth/hci0/device")).unwrap();
         assert!(scan(&roots).findings.iter().all(|f| !f.id.starts_with("bluetooth-stuck")));
-        roots.bluetooth_stuck = vec!["hci0".into()];
+        roots.bluetooth_stuck = vec![Target::observe(&fs.join("sys"), Adapter::Bluetooth("hci0".into())).unwrap()];
         let r = scan(&roots);
         let f = r.findings.iter().find(|f| f.id == "bluetooth-stuck-hci0").expect("found");
         assert_eq!(f.title, "Bluetooth's hardware isn't answering");
         assert!(f.detail.contains("btintel_pcie"), "{}", f.detail);
         let fix = f.fix.as_ref().unwrap();
         assert!(fix.root);
-        assert_eq!(fix.steps, [Step::RestartBluetooth { device: device.canonicalize().unwrap(), driver: driver.canonicalize().unwrap() }]);
+        let [Step::RestartBluetooth { target }] = &fix.steps[..] else { panic!("expected a controller reset") };
+        assert_eq!(target.device(), device.canonicalize().unwrap());
+        assert_eq!(target.driver(), "btintel_pcie");
+        assert!(target.was_bound());
         // (Bluetooth here: the healer is for it too, Wi-Fi chip or not.)
         assert!(r.findings.iter().any(|f| f.id == "wifi-heal") || r.fine.iter().any(|f| f.title.starts_with("Olo's healer watches")), "{:?}", r.findings.iter().map(|f| &f.title).collect::<Vec<_>>());
     }
@@ -7072,7 +7152,10 @@ mod tests {
         assert_eq!(f.title, "Bluetooth's hardware has no driver");
         let fix = f.fix.as_ref().unwrap();
         assert!(fix.root);
-        assert_eq!(fix.steps, [Step::RestartBluetooth { device: device.canonicalize().unwrap(), driver: driver.canonicalize().unwrap() }]);
+        let [Step::RestartBluetooth { target }] = &fix.steps[..] else { panic!("expected a controller reset") };
+        assert_eq!(target.device(), device.canonicalize().unwrap());
+        assert_eq!(target.driver(), "btintel_pcie");
+        assert!(!target.was_bound());
         assert!(r.findings.iter().any(|f| f.id == "wifi-heal") || r.fine.iter().any(|f| f.title.starts_with("Olo's healer watches")));
 
         // Once bound, no longer flagged.
@@ -8424,7 +8507,7 @@ mod tests {
             file_limits_demo(&mut r);
             offer_chime(&mut r, Vec::new());
             let ja = crate::app::shown(&r, "ja");
-            for text in ["問題 3 件、推奨事項 1 件と提案 1 件。", "Oloの入力ルール", "USB入力機器", "95-olo-input.rulesに", "Oloのディスプレイルール", "接続中のモニターはStudio Displayです。"]
+            for text in ["問題 3件、推奨事項 1件と提案 1件。", "Oloの入力ルール", "USB入力機器", "95-olo-input.rulesに", "Oloのディスプレイルール", "接続中のモニターはStudio Displayです。"]
             {
                 assert!(ja.contains(text), "missing {text} in {ja}");
             }
@@ -8546,7 +8629,7 @@ mod tests {
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 std::fs::write(path, text).unwrap();
             };
-            std::fs::write(roots.bin.join("olo-chime"), "").unwrap();
+            chime::test_program(&roots.bin.join("olo-chime"), 0o755);
             write("proc/asound/cards", " 1 [sofsoundwire   ]: sof-soundwire - sof-soundwire\n");
             write("proc/asound/card1/pcm2p/info", "id: Speaker (*)\n");
             write("home/sam/.config/kache/config.toml", "[cache]\nlocal_max_size = \"95GiB\"\nindex_mode = \"off\"\n");
@@ -8980,39 +9063,21 @@ mod tests {
 
     /// The start-up chime: nothing without a built-in card, or with the
     /// start-up sound off; offered; fine, with the way back; older when
-    /// an upgrade brings a newer program, or another unit.
+    /// an upgrade brings a newer program. Leave custom units alone.
     #[test]
     fn the_start_up_chime() {
-        let fs = Scratch::new("chime");
+        let (fs, mut roots) = machine("chime");
+        roots.temp.config = fs.join("home/me/.config");
         let w = |p: &str, c: &str| {
             let path = fs.join(p);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, c).unwrap();
         };
-        w("home/me/.local/bin/olo-chime", "the chime");
+        let source = fs.join("home/me/.local/bin/olo-chime");
+        let copy_path = fs.join("usr/local/libexec/olo/olo-chime");
+        chime::test_program(&source, 0o755);
         w("proc/asound/cards", " 0 [NVidia         ]: HDA-Intel - HDA NVidia\n");
         w("proc/asound/card0/pcm3p/info", "id: HDMI 0\n");
-        let roots = Roots {
-            fs: fs.path.clone(),
-            bin: fs.join("home/me/.local/bin"),
-            uid: 1000,
-            scope: None,
-            session_pid: None,
-            gpu_first: None,
-            units: Box::new(|_| Err("none".into())),
-            airpods: false,
-            phone: false,
-            iphone: false,
-            phone_connected: false,
-            bluetooth_class: None,
-            bluetooth_stuck: Vec::new(),
-            packages: Box::new(|_| None),
-            updates: Box::new(|| None),
-            package_services: Box::new(Vec::new),
-            temp: TempFiles { config: fs.join("home/me/.config"), ..TempFiles::default() },
-            pool_port: POOL_PORT,
-            kernels_bbr: None,
-        };
         let look = || {
             let mut r = Report::default();
             start_up_chime(&roots, &mut r);
@@ -9020,7 +9085,8 @@ mod tests {
         };
         let program = PathBuf::from("/usr/local/libexec/olo/olo-chime");
         let unit = |action| Step::Unit { name: CHIME_SERVICE.into(), action };
-        let copy = [Step::CopyFile { from: fs.join("home/me/.local/bin/olo-chime"), to: program.clone(), mode: 0o755 }, Step::SelinuxLabels { rules: Vec::new(), restore: vec![program.clone()] }];
+        let copy =
+            [Step::InstallProgram { from: source.clone(), to: program.clone(), mode: 0o755, says: chime::SAYS.into() }, Step::SelinuxLabels { rules: Vec::new(), restore: vec![program.clone()] }];
         // Only HDMI: nowhere to play it.
         let r = look();
         assert!(r.findings.is_empty() && r.fine.is_empty());
@@ -9039,32 +9105,102 @@ mod tests {
         // Installed, the copy newer than the program: fine, and the way back.
         let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
         std::fs::File::options().write(true).open(fs.join("home/me/.local/bin/olo-chime")).unwrap().set_modified(past).unwrap();
-        w("usr/local/libexec/olo/olo-chime", "the chime");
+        chime::test_program(&copy_path, 0o755);
         // (Its time said too, between the program's and now: two files
         // written within one tick of the kernel's clock have the same
         // time, and the newer program below was then not newer, once in
         // a great many runs.)
         std::fs::File::options().write(true).open(fs.join("usr/local/libexec/olo/olo-chime")).unwrap().set_modified(past + std::time::Duration::from_secs(30)).unwrap();
         w("etc/systemd/system/olo-chime.service", CHIME_UNIT);
-        w("etc/systemd/system/sound.target.wants/olo-chime.service", CHIME_UNIT);
+        let wanted = fs.join("etc/systemd/system/sound.target.wants/olo-chime.service");
+        std::fs::create_dir_all(wanted.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink("../olo-chime.service", &wanted).unwrap();
         let r = look();
         assert!(r.findings.is_empty() && r.fine.len() == 1, "{:?}", r.findings);
         assert_eq!(
             r.action("start-up-chime:undo").unwrap().steps,
             [unit(UnitAction::Disable), Step::RemoveFile { path: CHIME_UNIT_PATH.into() }, Step::RemoveFile { path: program.clone() }, unit(UnitAction::Reload)]
         );
-        // An upgrade's newer program: the copy brought up to date alone.
-        w("home/me/.local/bin/olo-chime", "the chime, newer");
+        // Reinstalling the same bytes is not an upgrade.
+        let changed = std::fs::File::options().write(true).open(&source).unwrap();
+        changed.set_modified(past + std::time::Duration::from_secs(45)).unwrap();
+        assert!(look().action("start-up-chime:undo").is_some());
+        // A newer build can have exactly the same length.
+        std::os::unix::fs::FileExt::write_all_at(&changed, b"B", 56).unwrap();
         let f = look().findings.into_iter().next().expect("older");
         assert_eq!((f.id.as_str(), f.severity), ("start-up-chime:older", Severity::Advice));
         assert_eq!(f.fix.unwrap().steps, copy);
-        // Installed whatever the sound setting, and whatever the cards.
-        w("usr/local/libexec/olo/olo-chime", "the chime, newer");
-        w("etc/systemd/system/olo-chime.service", "[Unit]\n");
-        std::fs::remove_dir_all(fs.join("proc/asound/card1")).unwrap();
-        let f = look().findings.into_iter().next().expect("another unit");
-        assert!(f.detail.contains("isn't set up as this version"), "{}", f.detail);
-        assert_eq!(f.fix.unwrap().steps, [Step::WriteFile { path: CHIME_UNIT_PATH.into(), content: CHIME_UNIT.into(), mode: 0o644 }, unit(UnitAction::Reload), unit(UnitAction::Enable)]);
+        w("etc/systemd/system/olo-chime.service", "[Service]\nExecStart=/opt/custom-chime\n");
+        let custom = look();
+        assert!(custom.findings.is_empty() && custom.undo.is_empty());
+    }
+
+    #[test]
+    fn a_broken_boot_chime_needs_a_working_replacement() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let (fs, roots) = machine("chime-repair");
+        let copy = fs.join(chime_program().strip_prefix("/").unwrap());
+        let unit = fs.join(CHIME_UNIT_PATH.trim_start_matches('/'));
+        let link = fs.join(CHIME_WANTED.trim_start_matches('/'));
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::fs::write(&unit, CHIME_UNIT).unwrap();
+        symlink(CHIME_UNIT_PATH, &link).unwrap();
+        // An installation can keep its bin directory on another volume.
+        let bin = fs.join("programs");
+        std::fs::rename(&roots.bin, &bin).unwrap();
+        symlink(&bin, &roots.bin).unwrap();
+        let source = roots.bin.join("olo-chime");
+        chime::test_program(&source, 0o755);
+        chime::test_program(&copy, 0o644);
+        let look = || {
+            let mut report = Report::default();
+            start_up_chime(&roots, &mut report);
+            report
+        };
+        let id = "start-up-chime:broken";
+        let report = look();
+        assert_eq!(report.find(id).unwrap().severity, Severity::Problem);
+        assert!(report.fine.is_empty() && report.undo.is_empty());
+        let fix = report.action(id).expect("the boot copy cannot run");
+        assert!(fix.root);
+        let Step::InstallProgram { from, mode, says, .. } = &fix.steps[0] else { panic!("expected a checked replacement") };
+        let install = Step::InstallProgram { from: from.clone(), to: copy.clone(), mode: *mode, says: says.clone() };
+
+        // Even a newer, empty copy needs replacing. Undo keeps the old mode and bytes.
+        std::fs::File::open(&source).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        std::fs::write(&copy, []).unwrap();
+        assert!(look().action(id).is_some());
+        let done = install.run_recorded(&mut |_| {}, &|| false).unwrap();
+        assert_eq!(std::fs::read(&source).unwrap(), std::fs::read(&copy).unwrap());
+        assert!(look().action("start-up-chime:undo").is_some());
+        let (undo, kept) = crate::fix::undo_of(vec![done]);
+        assert!(kept.is_empty() && undo.len() == 1);
+        undo[0].run().unwrap();
+        assert_eq!(copy.metadata().unwrap().len(), 0);
+        assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o777, 0o644);
+
+        // A program can disappear or change between the scan and approval.
+        chime::test_program(&source, 0o644);
+        assert!(look().find(id).unwrap().fix.is_none());
+        assert!(install.run().is_err());
+        std::fs::write(&source, chime::SAYS).unwrap();
+        std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(look().action(id).is_none() && install.run().is_err());
+        std::fs::remove_file(&source).unwrap();
+        let other = fs.join("another-program");
+        chime::test_program(&other, 0o755);
+        symlink(&other, &source).unwrap();
+        assert!(look().action(id).is_none() && install.run().is_err());
+        std::fs::remove_file(&source).unwrap();
+        chime::test_program(&source, 0o755);
+        std::fs::write(&copy, "another service").unwrap();
+        assert!(look().action(id).is_none() && install.run().is_err());
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "another service");
+        std::fs::remove_file(&copy).unwrap();
+        symlink(&other, &copy).unwrap();
+        assert!(look().action(id).is_none() && install.run().is_err());
+        assert_eq!(copy.read_link().unwrap(), other);
     }
 
     /// DiskBackup: not set up, said without a button; set up, its service
@@ -9165,7 +9301,7 @@ mod tests {
             fix.steps
                 .iter()
                 .filter_map(|step| match step {
-                    Step::WriteSysfs { path, value: v } if v == value => Some(path.clone()),
+                    Step::UsbPower { path, value: v, .. } if v == value => Some(path.clone()),
                     _ => None,
                 })
                 .collect::<Vec<_>>()
@@ -9191,14 +9327,22 @@ mod tests {
         let (fs, roots) = two_thunderbolt5_controllers();
         let pcis = pci_devices(&roots.fs);
         let second = fs.join("sys/bus/pci/devices/0000:b9:00.0");
-        // The controller disappeared after the PCI scan and before
-        // Doctor could list its hubs. No permissions or delays required.
+        let incomplete = || {
+            let mut report = Report::default();
+            thunderbolt_usb2(&roots, &pcis, &mut report);
+            assert!(report.fine.is_empty(), "Doctor reported success without checking every power control");
+            assert!(report.undo.is_empty());
+            assert!(report.findings.iter().all(|f| f.fix.is_none()), "Doctor offered to write a missing power control");
+        };
+        // The PCI snapshot still says the controller is awake.
+        for relative in ["usb7/power/control", "power/control"] {
+            let file = second.join(relative);
+            std::fs::remove_file(&file).unwrap();
+            incomplete();
+            std::fs::write(file, "on").unwrap();
+        }
         std::fs::rename(second, fs.join("unplugged")).unwrap();
-        let mut report = Report::default();
-        thunderbolt_usb2(&roots, &pcis, &mut report);
-        assert!(report.fine.is_empty(), "Doctor reported success without checking every root hub");
-        assert!(report.undo.is_empty());
-        assert!(report.findings.iter().all(|f| f.fix.is_none()));
+        incomplete();
     }
 
     /// Barlow Ridge's USB controller found: said, with a fix keeping it and
@@ -9217,6 +9361,8 @@ mod tests {
         }
         w(&format!("{dev}/usb5/speed"), "480");
         w(&format!("{dev}/usb6/speed"), "20000");
+        w(&format!("{dev}/usb5/power/control"), "auto");
+        w(&format!("{dev}/usb6/power/control"), "auto");
         let r = scan(&roots);
         let f = r.find("usb2:thunderbolt5:0000:a9:00.0").expect("said");
         let paths: Vec<String> = f
@@ -9226,7 +9372,7 @@ mod tests {
             .steps
             .iter()
             .map(|s| match s {
-                Step::WriteSysfs { path, value } => format!("{}={value}", path.display()),
+                Step::UsbPower { path, value, .. } => format!("{}={value}", path.display()),
                 other => format!("{other:?}"),
             })
             .collect();
@@ -9248,7 +9394,7 @@ mod tests {
         w(&format!("{dev}/usb6/power/control"), "on\n");
         let r = scan(&roots);
         let f = r.find("usb2:thunderbolt5:0000:a9:00.0").expect("the USB 2 root hub can still sleep");
-        assert!(f.fix.as_ref().unwrap().steps.iter().any(|s| matches!(s, Step::WriteSysfs { path, value } if path.ends_with("usb5/power/control") && value == "on")));
+        assert!(f.fix.as_ref().unwrap().steps.iter().any(|s| matches!(s, Step::UsbPower { path, value, .. } if path.ends_with("usb5/power/control") && value == "on")));
         assert!(!r.fine.iter().any(|f| f.title == "The Thunderbolt 5 ports' USB is kept awake"));
         w(&format!("{dev}/usb5/power/control"), "on\n");
         let r = scan(&roots);
@@ -9256,7 +9402,7 @@ mod tests {
         assert!(r.fine.iter().any(|f| f.title == "The Thunderbolt 5 ports' USB is kept awake"));
         let back = r.undo.iter().find(|u| u.id == "usb2:thunderbolt5:0000:a9:00.0:undo").expect("a way back");
         assert!(matches!(&back.fix.steps[0], Step::RemoveFile { path } if path == Path::new("/etc/udev/rules.d/75-olo-thunderbolt-usb.rules")));
-        assert!(matches!(&back.fix.steps[1], Step::WriteSysfs { value, .. } if value == "auto"));
+        assert!(matches!(&back.fix.steps[1], Step::UsbPower { value, .. } if value == "auto"));
     }
 
     /// What's ignored is out of the counts and what's checked, still found
@@ -9832,7 +9978,7 @@ WantedBy=multi-user.target
         assert_eq!(mouse.title, "Logitech G309 (Logitech USB Receiver) may be put to sleep");
         let steps = &mouse.fix.as_ref().unwrap().steps;
         assert!(matches!(&steps[0], Step::WriteFile { path, content, .. } if path == Path::new("/etc/udev/rules.d/95-olo-input.rules") && content == INPUT_RULE));
-        assert_eq!(steps[1], Step::WriteSysfs { path: "/sys/bus/usb/devices/3-1.3/power/control".into(), value: "on".into() });
+        assert!(matches!(&steps[1], Step::UsbPower { path, value, .. } if path == Path::new("/sys/bus/usb/devices/3-1.3/power/control") && value == "on"));
         // The display is a HID device without input nodes: not a finding
         // of its own, but the display rule applies to it.
         let displays = r.find("rule:displays").unwrap();
@@ -10531,7 +10677,7 @@ WantedBy=multi-user.target
         let fix = f.fix.as_ref().unwrap();
         assert!(fix.root);
         // (Remembered by boltd, by its unique id: let in from now on.)
-        assert_eq!(fix.steps, vec![Step::AllowThunderbolt { device: "0-1".into(), uid: "c4010000-0080-7e18-23c0-5a0c2c111122".into() }]);
+        assert!(matches!(&fix.steps[..], [Step::AllowThunderbolt { device, uid, .. }] if device == "0-1" && uid == "c4010000-0080-7e18-23c0-5a0c2c111122"));
         // Allowed: fine.
         w(&format!("{tb}/0-1/authorized"), "1\n");
         let mut r = Report::default();
@@ -11667,11 +11813,16 @@ WantedBy=multi-user.target
         assert_eq!((fix.label.as_str(), fix.root), ("Turn Off the Console", true));
         assert_eq!(fix.steps, vec![Step::WriteFile { path: "/etc/modprobe.d/olo-nvidia-console.conf".into(), content: NVIDIA_CONSOLE.into(), mode: 0o644 }]);
         assert!(NVIDIA_CONSOLE.lines().any(|l| l == "options nvidia_drm fbdev=0"));
+        // Keep the request the helper received before the hardware changed.
+        let queued = &fix.steps[0];
+        assert!(crate::port::ready(&fs, queued));
         // Protect a card that declares its own boot marker, even when
         // its DRM class link has not appeared in the inventory yet.
         std::fs::write(&boot_marker, "1").unwrap();
         assert!(scan(&roots).find(id).is_none());
+        assert!(!crate::port::ready(&fs, queued), "a queued repair still accepted a boot GPU");
         std::fs::remove_file(&boot_marker).unwrap();
+        assert!(crate::port::ready(&fs, queued));
         // Not on what isn't known for certain. The module on its way
         // out (its cards' DRM devices go first: as on 2026-11-20):
         w("sys/module/nvidia_drm/initstate", "going\n");
@@ -11698,6 +11849,10 @@ WantedBy=multi-user.target
         card("0000:02:00.0", "0x10de", "0", "nvidia", "card2");
         std::fs::create_dir_all(fs.join(format!("{pci}/0000:02:00.0/drm/card2/card2-HDMI-A-1"))).unwrap();
         assert!(scan(&roots).find(id).is_none());
+        assert!(crate::port::check_write(&fs, queued).is_err(), "a second card acquired a connector while the helper waited");
+        std::fs::remove_file(fs.join(format!("{pci}/0000:02:00.0/vendor"))).unwrap();
+        assert!(!crate::port::ready(&fs, queued), "an incomplete inventory hid a card");
+        assert!(scan(&roots).find(id).is_none());
         std::fs::remove_dir_all(fs.join(format!("{pci}/0000:02:00.0"))).unwrap();
         // The computer started on NVIDIA's own card: its console is the
         // person's.
@@ -11709,7 +11864,15 @@ WantedBy=multi-user.target
         // running module still says Y).
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         w("proc/stat", &format!("cpu  1 2 3\nbtime {}\n", now - 3600));
-        w("etc/modprobe.d/olo-nvidia-console.conf", NVIDIA_CONSOLE);
+        assert!(crate::port::ready(&fs, queued));
+        let undo = Step::RemoveFile { path: PathBuf::from("/").join(NVIDIA_CONSOLE_PATH) };
+        w(NVIDIA_CONSOLE_PATH, "# local console policy\n");
+        assert!(!crate::port::ready(&fs, queued));
+        assert!(!crate::port::ready(&fs, &undo));
+        assert!(scan(&roots).find(id).is_none());
+        w(NVIDIA_CONSOLE_PATH, NVIDIA_CONSOLE);
+        std::fs::set_permissions(fs.join(NVIDIA_CONSOLE_PATH), std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+        assert!(crate::port::ready(&fs, &undo));
         let r = scan(&roots);
         assert!(r.find(id).is_none() && r.find("gpu:console:kept").is_none());
         assert!(r.fine.iter().any(|f| f.title == "NVIDIA's driver takes no console from the next start"));

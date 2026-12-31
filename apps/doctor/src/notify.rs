@@ -146,13 +146,13 @@ fn tell_suggestions(notes: &Notifier, report: &checks::Report) {
 /// a red dot even after i've looked at the app and chosen something for
 /// all the feedback").
 pub fn waiting(report: &checks::Report) -> u32 {
-    report.findings.iter().filter(|f| matches!(f.severity, Severity::Critical | Severity::Problem)).count() as u32
+    report.findings.iter().filter(|f| crate::network::problem(report, &f.id).is_none() && matches!(f.severity, Severity::Critical | Severity::Problem)).count() as u32
 }
 
 /// Look the computer over, and tell of problems not told before (and,
 /// `suggestions`, of suggestions); whether a problem was told.
 fn look(notes: &Notifier, suggestions: bool) -> bool {
-    let report = checks::look();
+    let report = checks::look_for_watcher();
     // (What's wrong now, as the app's unread count: Deskbar's red dot
     // beside Olo Doctor while its window is open.)
     notes.badge(waiting(&report));

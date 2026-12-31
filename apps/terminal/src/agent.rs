@@ -16,7 +16,7 @@ use alacritty_terminal::{
     term::{Term, cell::Flags},
 };
 pub use olo_agent_screen::{Agent, Ask, State, approvable_for, classify, fingerprint};
-use olo_agent_screen::{identify, shared_server};
+use olo_agent_screen::{Countdown, countdown_reading, identify, shared_server};
 use olo_kit_base::Proxy;
 
 use crate::{
@@ -136,8 +136,8 @@ pub struct Asking(pub u64, pub Approval);
 #[derive(Clone, PartialEq, Eq)]
 pub enum Approval {
     Question(Ask),
-    OtherAnswer(u64),
-    OtherTrustAnswer(String),
+    DrawingChoice(usize),
+    OtherAnswer { key: u64, request_key: u64, choices_key: u64, at: usize },
     Field(Agent),
     Unknown,
 }
@@ -145,17 +145,22 @@ pub enum Approval {
 impl Approval {
     pub fn read(agent: Agent, screen: &str, state: State) -> Self {
         if state == State::Blocked {
-            if let Some(ask) = approvable_for(agent, screen) {
-                return Self::Question(ask);
+            match countdown_reading(agent, screen) {
+                Some(Countdown::Ready(ask)) => return Self::Question(ask),
+                Some(Countdown::DrawingChoice(at)) => return Self::DrawingChoice(at),
+                None => {}
             }
-            // A partial command can still have the mark on its
-            // original first row. Only a different row is evidence
-            // of a change of selection.
-            if let Some(choice) = olo_agent_screen::parse_approval(agent, screen).filter(|p| p.selected_index.is_some_and(|i| i > 0)) {
-                return Self::OtherAnswer(choice.key);
+            // Changing Yes to a permanent grant can make the whole list
+            // ineligible without moving the mark. Keep the list to notice
+            // that change even if the old labels return.
+            if let Some(choice) = olo_agent_screen::parse_approval(agent, screen)
+                && let Some(at) = choice.selected_index
+                && (at > 0 || agent != Agent::Claude || choice.command_whole)
+            {
+                return Self::OtherAnswer { key: choice.key, request_key: choice.request_key(agent), choices_key: choice.choices_key(), at };
             }
-            if let Some(trust) = olo_agent_screen::parse_folder_trust_for(agent, screen).filter(|p| p.whole && p.marked && p.selected_index != p.trust_index) {
-                return Self::OtherTrustAnswer(trust.question);
+            if let Some(trust) = olo_agent_screen::parse_folder_trust_for(agent, screen).filter(|p| p.whole && p.marked) {
+                return Self::OtherAnswer { key: trust.choice_key(), request_key: trust.request_key(agent), choices_key: trust.choices_key(), at: trust.selected_index };
             }
         } else if olo_agent_screen::at_prompt(agent, screen) {
             return Self::Field(agent);
@@ -234,6 +239,12 @@ impl Watcher {
                     // (What each look found, for `RUST_LOG=olo_terminal::agent=debug`:
                     // a question that never settles shows as its key changing.)
                     tracing::debug!(shell = w.shell, ?now, ?key, "agents: looked");
+                    // The deadline can catch a partial choice between two
+                    // identical watcher readings. Settle the question again
+                    // before giving it a new countdown.
+                    if requested.contains(&w.shell) && matches!(w.asked, Approval::Question(_)) {
+                        w.asked = Approval::Unknown;
+                    }
                     if approval == w.asked {
                         w.ask_seen = None;
                         if matches!(approval, Approval::Field(_)) && requested.contains(&w.shell) {
@@ -279,9 +290,9 @@ impl Watcher {
         w
     }
 
-    /// The window missed the last field report while drawing. Verify
-    /// the foreground and the screen again, even if the shell is quiet.
-    pub fn recheck_field(&self, shell: u64) {
+    /// Check the foreground and screen again when the window missed a
+    /// field report or the timer saw a choice that had no label yet.
+    pub fn recheck_approval(&self, shell: u64) {
         self.recheck.lock().unwrap().insert(shell);
         self.nudge.poke();
     }

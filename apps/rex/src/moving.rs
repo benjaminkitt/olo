@@ -258,7 +258,7 @@ pub fn resume_unfinished() -> bool {
             Stage::Confirm { plan: Box::new(j.plan.clone()), choices: j.choices }
         } else {
             Stage::Failed {
-                what: if stopped { "Rex closed in the middle of the move".into() } else { "Rex closed before the move was done".into() },
+                what: if stopped { olo_kit::words::tr("Rex closed in the middle of the move").into() } else { olo_kit::words::tr("Rex closed before the move was done").into() },
                 why: if stopped {
                     olo_kit::tr!("{} is stopped, its files all still there. Try Again goes on from where it was; Go Back starts {} again as it was.", j.source_label, j.source_label).to_string()
                 } else {
@@ -1078,8 +1078,10 @@ fn demo(named: &str) -> Option<Move> {
                 "Your sign-ins in Token Manager are on big-box now.".into(),
             ],
         },
-        "failed" => Stage::Failed { what: "The copy didn’t finish".into(), why: "the copy ended early (unexpected end of file)".into(), stopped: false, undoing: false },
-        "failed-stopped" => Stage::Failed { what: "The last copy didn’t finish".into(), why: "the copy ended early (unexpected end of file)".into(), stopped: true, undoing: false },
+        "failed" => Stage::Failed { what: olo_kit::words::tr("The copy didn’t finish").into(), why: "the copy ended early (unexpected end of file)".into(), stopped: false, undoing: false },
+        "failed-stopped" => {
+            Stage::Failed { what: olo_kit::words::tr("The last copy didn’t finish").into(), why: "the copy ended early (unexpected end of file)".into(), stopped: true, undoing: false }
+        }
         "going-back" | "canceling-copy" => Stage::GoingBack,
         "undo-failed" => undo_failed(true, olo_kit::tr!("{} couldn’t all be put back: {}", dest_label, "Connection reset by peer").to_string()),
         "went-back" => Stage::WentBack {

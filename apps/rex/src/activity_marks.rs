@@ -10,10 +10,8 @@
 //! between them, the triangles and the indent showing the tree (Opus R1
 //! #7 and the Neon look's R1 #4, 2026-11-28: the lines stabbed through
 //! `▾`, and the latch moved 17.5 points a level where the marks and the
-//! names moved 15). The latch column starts at the row's left, which is
-//! the segmented control's left edge over the list (Opus, 2026-11-24:
-//! the icons started 16 points further in than the control, kept only
-//! for a latch).
+//! names moved 15). Measure from the left edge of the row's contents.
+//! The first latch lines up with the segmented control above the list.
 
 use olo_kit::{Bounds, Hsla, Painter, PathBuilder, Pixels, Point, point, px, style, theme};
 
@@ -54,12 +52,8 @@ pub const MARK_GAP: f32 = 4.0;
 /// Between the marks slot and the status slot, and between the name and
 /// whatever ends the line after it.
 pub const SLOT_GAP: f32 = 8.0;
-/// The row's right inset: where a status word ends. None past the row's
-/// own, which is the list's margin, twelve points in from its edge (or
-/// its scroll bar), where the filter field and the pop-ups over the list
-/// end: eight more, its words stopped twenty short and lined up with
-/// nothing, and every subtitle lost the room (Opus's look of Wave 2A's
-/// second round).
+/// The row already leaves room inside the selection. Use all the
+/// remaining width for the status word and the line beneath it.
 pub const RIGHT_PAD: f32 = 0.0;
 
 /// Where a row at `depth` (0 at the top) has the middle of its latch.

@@ -196,6 +196,28 @@ fn noise_warning() -> mpsc::Sender<()> {
     showing
 }
 
+fn follow_microphone(d: &Devices, default_in: Option<&str>, microphone: &mut Option<String>, state: &mut State, stopping: bool) {
+    // A jack can stay listed after the plug is removed. A microphone
+    // with no port or no jack detection is still a candidate.
+    let inputs = || d.inputs.iter().filter(|i| i.name != NODE && !i.input_unavailable);
+    let named = |name: &str| inputs().find(|i| i.name == name);
+    let current = microphone.as_deref().and_then(named);
+    // A running engine that is leaving only needs to settle the mute
+    // of the microphone it already has.
+    let next = if stopping {
+        current
+    } else {
+        // The server may leave an empty jack as the default after
+        // wireless headphones disconnect.
+        default_in.and_then(named).or(current).or_else(|| inputs().next())
+    };
+    if microphone.as_deref() != next.map(|i| i.name.as_str()) {
+        *microphone = next.map(|i| i.name.clone());
+    }
+    state.microphone_label = next.map(|i| i.description.clone());
+    state.microphone.clone_from(microphone);
+}
+
 fn service() -> ExitCode {
     use std::sync::atomic::Ordering::Relaxed;
 
@@ -310,16 +332,7 @@ fn service() -> ExitCode {
 
         default_in = devices.as_ref().and_then(|d| d.default_device(Kind::Input)).map(|x| x.name.clone());
         if let Some(d) = &devices {
-            let real = |n: &str| n != NODE && d.inputs.iter().any(|i| i.name == n);
-            // The person (or something) chose a microphone: that's the one.
-            if let Some(def) = default_in.as_deref().filter(|n| real(n)) {
-                microphone = Some(def.to_owned());
-            }
-            if !microphone.as_deref().is_some_and(real) {
-                microphone = d.inputs.iter().find(|i| i.name != NODE).map(|i| i.name.clone());
-            }
-            state.microphone_label = microphone.as_ref().and_then(|m| d.inputs.iter().find(|i| &i.name == m)).map(|i| i.description.clone());
-            state.microphone = microphone.clone();
+            follow_microphone(d, default_in.as_deref(), &mut microphone, &mut state, leaving && engine.is_some());
             speakers = d.default_device(Kind::Output).filter(|o| !o.private).map(|o| o.name.clone());
         }
         state.boost_db = state.microphone.as_deref().map_or(0.0, |m| boosts.of(m));
@@ -410,7 +423,7 @@ fn service() -> ExitCode {
                     tracing::warn!("voice: can't make the processed microphone the default: {e}");
                 }
             };
-            take_default(listed.filter(|_| quit_by.is_none()), default_retry, &mut Instant::now, look, write_default);
+            take_default(listed.filter(|_| !leaving), default_retry, &mut Instant::now, look, write_default);
             // (Asked to quit during those calls: the mute is read now.)
             if signals::stop_asked() {
                 quit(&mut quit_by, &mut mutes);
@@ -517,7 +530,12 @@ fn service() -> ExitCode {
             }
             // (It stays: the read it was to leave by counts no more.)
             mutes.leave(!settings.enabled, Instant::now());
-            retry_at = engine.is_none().then(Instant::now);
+            if let Some(e) = &engine {
+                // Apply a choice deferred while the upgrade waited.
+                let _ = tx.send(Event::Engine(e.id));
+            } else {
+                retry_at = Some(Instant::now());
+            }
         }
     }
 
@@ -1223,13 +1241,25 @@ enum Reset {
 /// write too, and so can the answer, so the microphone is made the default
 /// where the answer names it already.)
 fn give_back(engine: Option<RunningEngine>, default_in: &Option<String>, microphone: &Option<String>) {
-    if (engine.is_some() || default_in.as_deref() == Some(NODE))
-        && let Some(m) = microphone
-        && audio::devices_raw().is_ok_and(|d| d.default_device(Kind::Input).is_none_or(|i| i.name == NODE || i.name == *m))
-    {
-        let _ = audio::set_default(Kind::Input, m);
-    }
+    restore_default(
+        engine.is_some(),
+        default_in.as_deref(),
+        microphone.as_deref(),
+        || audio::devices_raw().ok(),
+        |m| {
+            let _ = audio::set_default(Kind::Input, m);
+        },
+    );
     drop(engine);
+}
+
+fn restore_default(running: bool, default_in: Option<&str>, microphone: Option<&str>, look: impl FnOnce() -> Option<Devices>, write: impl FnOnce(&str)) {
+    if (running || default_in == Some(NODE))
+        && let Some(m) = microphone
+        && look().is_some_and(|d| d.inputs.iter().any(|i| i.name == m && !i.input_unavailable) && d.default_device(Kind::Input).is_none_or(|i| i.name == NODE || i.name == m))
+    {
+        write(m);
+    }
 }
 
 /// SIGTERM and SIGINT: leave tidily (the microphone given back). SIGURG,
@@ -1396,6 +1426,105 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(), br#"["desk","headset"]"#);
     }
 
+    #[test]
+    fn microphone_ports_skip_an_empty_jack_without_switching_back_on_replug() {
+        let mut devices = list(false, true);
+        devices.inputs.swap(1, 3);
+        devices.inputs[0].is_default = true;
+        devices.inputs[1].input_unavailable = true;
+        devices.inputs[3].description = "Built-in".into();
+        let mut state = State::default();
+        let mut current = Some("airpods".to_owned());
+        follow_microphone(&devices, Some(NODE), &mut current, &mut state, false);
+        assert_eq!(state.microphone.as_deref(), Some("airpods"));
+        devices = without("airpods", devices);
+        follow_microphone(&devices, Some(NODE), &mut current, &mut state, false);
+        assert_eq!(state.microphone.as_deref(), Some("mic"));
+        assert_eq!(state.microphone_label.as_deref(), Some("Built-in"));
+        let mut mutes = Mutes::default();
+        let (_, writes) = given(&mut mutes, current.as_deref().unwrap(), Some(&devices), Some(devices.clone()), Instant::now(), true);
+        assert_eq!(writes, wrote("source", true), "the built-in microphone must stay muted");
+
+        devices.inputs[1].input_unavailable = false;
+        follow_microphone(&devices, Some(NODE), &mut current, &mut state, false);
+        assert_eq!(state.microphone.as_deref(), Some("mic"));
+        follow_microphone(&devices, Some("headset"), &mut current, &mut state, false);
+        assert_eq!(state.microphone.as_deref(), Some("headset"));
+        devices.inputs[1].input_unavailable = true;
+        follow_microphone(&devices, Some(NODE), &mut current, &mut state, false);
+        assert_eq!(state.microphone.as_deref(), Some("mic"));
+    }
+
+    #[test]
+    fn microphone_ports_leave_no_capture_when_the_only_jack_is_empty() {
+        let mut devices = without("airpods", without("mic", list(false, true)));
+        devices.inputs[1].input_unavailable = true;
+        let mut current = Some("headset".to_owned());
+        let mut state = State { microphone_label: Some("Headset".into()), ..State::default() };
+        follow_microphone(&devices, Some(NODE), &mut current, &mut state, false);
+        assert!(current.is_none() && state.microphone.is_none() && state.microphone_label.is_none());
+        devices.inputs[1].input_unavailable = false;
+        follow_microphone(&devices, None, &mut current, &mut state, false);
+        assert_eq!(state.microphone.as_deref(), Some("headset"));
+    }
+
+    #[test]
+    fn microphone_ports_skip_the_unplugged_default_when_a_wireless_mic_disconnects() {
+        let mut devices = list(false, true);
+        devices.inputs.swap(1, 3);
+        devices.inputs[1].input_unavailable = true;
+        devices.inputs[1].is_default = true;
+        devices.inputs[3].description = "Built-in".into();
+        let mut current = Some("airpods".to_owned());
+        let mut state = State::default();
+        let mut update = |d: &Devices| {
+            let default = d.default_device(Kind::Input).map(|i| i.name.as_str());
+            follow_microphone(d, default, &mut current, &mut state, false);
+            (state.microphone.clone(), state.microphone_label.clone())
+        };
+        assert_eq!(update(&devices).0.as_deref(), Some("airpods"));
+        let disconnected = without("airpods", devices.clone());
+        let built_in = (Some("mic".into()), Some("Built-in".into()));
+        assert_eq!(update(&disconnected), built_in);
+        // Reconnecting can leave the empty jack selected in the sound server.
+        assert_eq!(update(&devices), built_in);
+        assert_eq!(update(&without("mic", disconnected)), (None, None));
+        devices.inputs[1].input_unavailable = false;
+        assert_eq!(update(&devices).0.as_deref(), Some("headset"));
+    }
+
+    #[test]
+    fn microphone_ports_never_open_another_input_to_stop_the_engine() {
+        let mut devices = list(false, false);
+        let mut current = Some("airpods".to_owned());
+        let mut state = State::default();
+        follow_microphone(&devices, Some("mic"), &mut current, &mut state, true);
+        assert_eq!(state.microphone.as_deref(), Some("airpods"), "settle the recording already in progress");
+        devices.inputs[2].input_unavailable = true;
+        follow_microphone(&devices, Some(NODE), &mut current, &mut state, true);
+        assert!(current.is_none() && state.microphone.is_none(), "an empty jack cannot start a new capture during shutdown");
+    }
+
+    #[test]
+    fn microphone_ports_do_not_hand_back_a_disconnected_input() {
+        let mut devices = list(false, false);
+        devices.inputs[0].is_default = true;
+        let handed_back = |d: &Devices| {
+            let mut selected = None;
+            restore_default(true, Some(NODE), Some("mic"), || Some(d.clone()), |name| selected = Some(name.to_owned()));
+            selected
+        };
+        assert_eq!(handed_back(&devices).as_deref(), Some("mic"));
+        devices.inputs[1].input_unavailable = true;
+        assert_eq!(handed_back(&devices), None);
+        devices.inputs[1].input_unavailable = false;
+        assert_eq!(handed_back(&without("mic", devices.clone())), None);
+        devices.inputs[0].is_default = false;
+        devices.inputs[2].is_default = true;
+        assert_eq!(handed_back(&devices), None, "the new choice must stay");
+        restore_default(false, Some("airpods"), Some("mic"), || panic!("an idle service does not own the default"), |_| panic!("replaced the default"));
+    }
+
     fn list(source: bool, mic: bool) -> Devices {
         let input = |name: &str, muted| audio::Device {
             name: name.into(),
@@ -1403,6 +1532,7 @@ mod tests {
             volume: audio::Volume { level: 1.0, muted },
             channels: 1,
             is_default: false,
+            input_unavailable: false,
             bluetooth: None,
             private: false,
         };

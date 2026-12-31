@@ -199,10 +199,10 @@ impl Shared {
     /// marked. One given to `to` before is given again as it is (a sync
     /// that never arrived, made again).
     pub async fn give(&self, ids: &[String], to: &str) -> Result<Vec<Synced>, String> {
-        self.give_for_sync(ids, to, None).await
+        self.give_for_sync(ids, to, None, |_, _| true).await
     }
 
-    pub(crate) async fn give_for_sync(&self, ids: &[String], to: &str, receipt: Option<&str>) -> Result<Vec<Synced>, String> {
+    pub(crate) async fn give_for_sync(&self, ids: &[String], to: &str, receipt: Option<&str>, fits: fn(&[Synced], Option<&str>) -> bool) -> Result<Vec<Synced>, String> {
         let to = to.trim();
         if to.is_empty() {
             return Err("No pool was named to give them to.".into());
@@ -265,6 +265,11 @@ impl Shared {
                 }
                 let c = p.saved.credentials.get(id).filter(|c| c.refresh.is_some()).ok_or_else(|| format!(/* words */ "{name} has no sign-in here that another pool could keep."))?;
                 given.push(Synced { name, provider: a.provider, email: a.email.clone(), plan: a.plan.clone(), org: a.org.clone(), login: a.login, for_id: None, credential: c.clone() });
+            }
+            // An unreadable reply cannot deliver the sign-ins or the
+            // receipt needed to return them. Keep any previous marks.
+            if !fits(&given, receipt) {
+                return Err(/* words */ "Token Manager gave nothing to sync.".into());
             }
             let mut before = Vec::new();
             for (id, _) in &wanted {
@@ -427,7 +432,6 @@ impl Shared {
                     taken.push(Taken { id, name, provider: s.provider, took: Took::Kept });
                     continue;
                 }
-                let refusal = (row.cooldown_until, row.cooldown_at);
                 taken_in(&mut p, &id);
                 let (email, plan, org, their_login) = (s.email.clone(), s.plan.clone(), s.org.clone(), s.login);
                 let replaced = discard.as_ref() == Some(&id);
@@ -443,12 +447,6 @@ impl Shared {
                     continue;
                 };
                 if let Some(a) = p.account_mut(&id) {
-                    // Moving a sign-in does not refill the same account.
-                    // Keep the deadline here, before another request can
-                    // update it while the vault is being written.
-                    if !r.another {
-                        (a.cooldown_until, a.cooldown_at) = refusal;
-                    }
                     // (The sign-in's own number, where the giver knows it:
                     // the same one given again later is known for it.)
                     a.login = a.login.max(their_login);

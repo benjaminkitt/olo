@@ -290,12 +290,8 @@ fn a_quiet_stream_refreshes_its_pane_only_when_input_readiness_changes() {
     assert!(!block.lock().unwrap().input_ready && rx.try_recv().is_err());
 }
 
-/// A reference's host is this computer (`local`) for its own panes,
-/// a host's label where that names it alone, its key where the label
-/// is another's too, empty, or the reserved name; none for a host
-/// Rex no longer has.
 #[test]
-fn a_references_host_is_named_as_a_file_address_names_it() {
+fn screen_references_keep_readable_tracker_names() {
     let over_ssh = |key: &str, label: &str| {
         let mut h = HostRuntime::test_connected(key, HashMap::new());
         h.label = label.into();
@@ -320,40 +316,90 @@ fn a_references_host_is_named_as_a_file_address_names_it() {
     assert_eq!(named("k4").as_deref(), Some("id:k4"), "a host labelled as this computer is");
     assert_eq!(named("k5").as_deref(), Some("id:k5"), "no label");
     assert_eq!(named("gone"), None);
-    assert_eq!(agent_reference(&named("k2").unwrap(), "block:1", "x"), "rex-agent://id%3Ak2/block:1?name=x");
+    assert_eq!(screen_reference(&named("k1").unwrap(), "scratch", "scratch"), "rex-screen://dev-box/scratch");
+    assert_eq!(screen_reference(&named("k2").unwrap(), "qa", ""), "rex-screen://id%3Ak2/qa");
+    assert_eq!(screen_reference("local", "qa-local", "Checkout QA"), "rex-screen://local/qa-local?title=Checkout%20QA");
 }
 
-/// A reference is one word wherever it is pasted, names the pane by
-/// the handle Rex agents already have for one (`block:ID`), the host
-/// as a `rex://` file address names it, and carries the row's name;
-/// a screen's names the screen; neither can be read as a file's.
+fn reference_session(session: &str, block: &str) -> SessionView {
+    serde_json::from_value(json!({
+        "revision": 1, "session_id": session, "label": "Work",
+        "windows": [{"window_id": "tab", "label": "Same title", "layers": [{"kind": "tiled", "layer_id": "split",
+            "blocks": [{"creator_name": "com.superlogical.terminal", "block_id": block}]}]}]
+    }))
+    .unwrap()
+}
+
 #[test]
-fn a_reference_is_one_word_that_names_its_agent_or_screen() {
-    let a = agent_reference("dev-box", "block:01a21e9f-7628-7e12-bed7-d7d88603aa70", "minder-todo");
-    assert_eq!(a, "rex-agent://dev-box/block:01a21e9f-7628-7e12-bed7-d7d88603aa70?name=minder-todo");
-    // (A pane's id given bare; this computer; a host named by its key.)
-    assert_eq!(agent_reference("local", "01a2", "olo"), "rex-agent://local/block:01a2?name=olo");
-    assert_eq!(agent_reference("id:k2", "block:01a2", "olo"), "rex-agent://id%3Ak2/block:01a2?name=olo");
-    assert_eq!(screen_reference("id:7", "qa", ""), "rex-screen://id%3A7/qa", "a key of digits is no port");
-    // Names with spaces, quotes, slashes, the marks of an address, letters beyond ASCII: one word, read back whole.
-    for name in ["Refund button on an order", "say \"hi\" & go", "a/b?c#d", "résumé — 日本語", "  padded  "] {
-        let r = agent_reference("lab west", "block:01a2", name);
-        assert!(!r.contains(char::is_whitespace) && !r.contains('"') && r.is_ascii(), "{r}");
-        assert!(r.starts_with("rex-agent://lab%20west/block:01a2?name="), "{r}");
-        let said = r.split_once("?name=").unwrap().1;
-        assert!(!said.contains(['/', '?', '#', '&']), "{said}");
-        let mut bytes = Vec::new();
-        let mut it = said.bytes();
-        while let Some(b) = it.next() {
-            bytes.push(if b == b'%' { u8::from_str_radix(std::str::from_utf8(&[it.next().unwrap(), it.next().unwrap()]).unwrap(), 16).unwrap() } else { b });
-        }
-        assert_eq!(String::from_utf8(bytes).unwrap(), name.trim(), "{r}");
+fn pane_references_use_the_saved_key_and_full_id_across_renames() {
+    use olo_rex_link::agents::AgentReference;
+    let hub = RexHub::test_offline(|_| {});
+    let block = "01a21e9f-7628-7e12-bed7-d7d88603aa70";
+    let key = |host: &str| BlockKey { host_key: host.into(), session_id: "work".into(), block_id: block.into() };
+    for (id, label) in [("local", "Here"), ("lab west", "Office"), ("other", "Home")] {
+        let (ctrl, _requests) = hub.rt.block_on(hub.test_requests());
+        let mut host = HostRuntime::test_connected(id, [("work".into(), reference_session("work", block))].into());
+        host.label = label.into();
+        host.is_local = id == "local";
+        host.control = Some(ctrl);
+        hub.state.lock().unwrap().hosts.insert(id.into(), host);
     }
-    assert_eq!(screen_reference("local", "qa-local", "Checkout QA"), "rex-screen://local/qa-local?title=Checkout%20QA");
-    assert_eq!(screen_reference("dev-box", "scratch", "scratch"), "rex-screen://dev-box/scratch");
-    assert_eq!(screen_reference("dev-box", "scratch", ""), "rex-screen://dev-box/scratch");
-    // Never a file's address (`rex://HOST/PATH`), whatever the host is called.
-    assert!(!agent_reference("agent", "block:1", "x").starts_with("rex://") && !screen_reference("screen", "x", "").starts_with("rex://"));
+    let title = "  résumé / 'a' & b? #1  ";
+    let west = hub.pane_reference(&key("lab west"), title).unwrap();
+    let expected = "rex-agent://id%3Alab%20west/block:01a21e9f-7628-7e12-bed7-d7d88603aa70?name=r%C3%A9sum%C3%A9%20%2F%20%27a%27%20%26%20b%3F%20%231";
+    assert_eq!(hub.resolve_reference(&west).as_deref(), Some(expected));
+    {
+        let mut st = hub.state.lock().unwrap();
+        let host = st.hosts.get_mut("lab west").unwrap();
+        host.label = "Home".into();
+        host.sessions.get_mut("work").unwrap().windows[0].label = "New title".into();
+    }
+    assert_eq!(hub.resolve_reference(&west).as_deref(), Some(expected));
+    for (host, authority) in [("local", "local"), ("lab west", "id:lab west"), ("other", "id:other")] {
+        let chosen = hub.pane_reference(&key(host), title).unwrap();
+        let reference = AgentReference::parse(&hub.resolve_reference(&chosen).unwrap()).unwrap();
+        assert_eq!(reference.host.as_deref(), Some(authority));
+        assert_eq!(reference.block, format!("block:{block}"));
+        assert_eq!(reference.name.as_deref(), Some(title.trim()));
+    }
+}
+
+#[test]
+fn a_pane_reference_cannot_follow_a_closed_ambiguous_or_replaced_terminal() {
+    let hub = RexHub::test_offline(|_| {});
+    let (ctrl, _requests) = hub.rt.block_on(hub.test_requests());
+    let (next, _other) = hub.rt.block_on(hub.test_requests());
+    let key = BlockKey { host_key: "box".into(), session_id: "work".into(), block_id: "block:one".into() };
+    let mut host = HostRuntime::test_connected("box", [("work".into(), reference_session("work", "block:one"))].into());
+    // A plain HTTP connection can display a shell without Agent Screens.
+    host.endpoint_raw = "http://127.0.0.1:8123".into();
+    host.screens_conn_id = 0;
+    host.control = Some(ctrl);
+    let mut st = hub.state.lock().unwrap();
+    st.hosts.insert("box".into(), host);
+    let choice = st.pane_reference(&key, "Shell").unwrap();
+    assert_eq!(st.resolve_reference(&choice).as_deref(), Some("rex-agent://id%3Abox/block:one?name=Shell"));
+    st.hosts.get_mut("box").unwrap().sessions.insert("other".into(), reference_session("other", "one"));
+    assert!(st.resolve_reference(&choice).is_none(), "the address must identify one pane on this host");
+    st.hosts.get_mut("box").unwrap().sessions.remove("other");
+    st.hosts.get_mut("box").unwrap().sessions.insert("work".into(), reference_session("work", "block:two"));
+    assert!(st.resolve_reference(&choice).is_none(), "a new pane has the same title");
+    st.hosts.get_mut("box").unwrap().sessions.insert("work".into(), reference_session("work", "block:one"));
+    let runtime = || Arc::new(Mutex::new(BlockRuntime::new(80, 24, &TerminalTheme::default())));
+    st.blocks.insert(key.clone(), runtime());
+    let choice = st.pane_reference(&key, "Shell").unwrap();
+    st.blocks.insert(key.clone(), runtime());
+    assert!(st.resolve_reference(&choice).is_none(), "a different terminal has the same block ID");
+    let choice = st.pane_reference(&key, "Shell").unwrap();
+    st.hosts.get_mut("box").unwrap().conn_state = HostConnState::Disconnected;
+    assert!(st.resolve_reference(&choice).is_none() && st.pane_reference(&key, "Shell").is_none());
+    let host = st.hosts.get_mut("box").unwrap();
+    host.conn_state = HostConnState::Connected;
+    host.control = Some(next);
+    assert!(st.resolve_reference(&choice).is_none(), "a reconnect can reuse all IDs");
+    let choice = st.pane_reference(&key, "Shell").unwrap();
+    st.hosts.get_mut("box").unwrap().host_instance_id = crate::screens_sock::next_host_instance_id();
+    assert!(st.resolve_reference(&choice).is_none(), "a saved host was replaced");
 }
 
 /// The wheel over a pane goes where a local terminal sends it.
@@ -390,7 +436,13 @@ fn an_agent_program_is_titled_by_the_agent() {
     assert_eq!(b.program_title().as_deref(), Some("htop"));
     // (What the pane's head says by it, a folder after.)
     b.process = Some(running("2.1.331", "/home/u/.local/share/claude/versions/2.1.331"));
-    assert_eq!(b.said(None), "Claude Code");
+    assert_eq!(b.heading(None), ("Claude Code".to_owned(), false));
+    b.pwd = "/home/you/work".to_owned();
+    let name = "Claude Code — ~/work".to_owned();
+    assert_eq!(b.heading(Some("/home/you")), (name.clone(), true));
+    // A program can supply exactly the same text as its own title.
+    b.title = name.clone();
+    assert_eq!(b.heading(Some("/home/you")), (name, false));
 }
 
 #[test]
@@ -3389,6 +3441,126 @@ fn a_codex_clock_above_a_long_queue_keeps_the_pane_working() {
     }
 }
 
+const CODEX_EDIT: &str = "  Would you like to make the following edits?\r\n\r\n  Destination: /work/gallery/lanterns/evening-in-the-orchard/notes.txt\r\n  Destination: /work/second/check.txt\r\n\r\n› 1. Yes, proceed (y)\r\n  2. No (esc)\r\n\r\n  Press enter to confirm or esc to cancel\r\n";
+
+#[test]
+fn resizing_a_codex_edit_preserves_the_timer_when_only_its_destination_wraps() {
+    let mut pane = BlockRuntime::new(96, 24, &TerminalTheme::default());
+    pane.process = Some(demo_process("codex"));
+    let help = Help { auto_approve: true, ..Help::default() };
+    let start = Instant::now();
+    let after = Duration::from_secs(30);
+    let page = "  Would you like to make the following edits?\r\n\r\n  Description: Apply proposed file edits\r\n  Destination: /work/gallery/lanterns/evening-in-the-orchard/notes.txt\r\n\r\n› 1. Yes, proceed (y)\r\n  2. No (esc)\r\n\r\n  Press enter to confirm or esc to cancel\r\n";
+    let remaining = |pane: &mut BlockRuntime, elapsed| {
+        let now = start + Duration::from_secs(elapsed);
+        let (agent, screen) = pane.agent_screen();
+        pane.watch.looked(agent, &screen, &help, after, now);
+        pane.watch.counting(now).map(|(_, left)| left.as_secs())
+    };
+    pane.terminal.vt_write(page.as_bytes());
+    assert_eq!(remaining(&mut pane, 0), Some(30));
+    pane.resize(80, 24, 8, 16).unwrap();
+    assert_eq!(remaining(&mut pane, 5), Some(25), "all lines still fit");
+    // The program wrote nothing. Only the destination is wider than the new grid.
+    pane.resize(56, 24, 8, 16).unwrap();
+    assert_eq!(remaining(&mut pane, 15), Some(15), "the same destination reflowed");
+    for (elapsed, change) in [(20, "orc\r\nhard"), (25, "orc hard"), (30, "gardens")] {
+        pane.terminal.vt_write(format!("\x1b[2J\x1b[H{}", page.replace("orchard", change)).as_bytes());
+        assert_eq!(remaining(&mut pane, elapsed), Some(30), "a different path containing {change:?}");
+    }
+}
+
+#[test]
+fn a_reflowed_codex_edit_still_needs_the_same_files_at_the_final_check() {
+    let hub = RexHub::test_offline(|_| {});
+    let page = CODEX_EDIT;
+    for (case, revision, reply, expected) in [
+        ("same", 37, page.to_owned(), true),
+        ("folder", 37, page.replace("orchard", "gardens"), false),
+        ("literal", 37, page.replace("orchard", "orc\r\nhard"), false),
+        ("space", 37, page.replace("orchard", "orc hard"), false),
+        ("second", 37, page.replace("second", "third"), false),
+        ("old-same", 31, page.to_owned(), true),
+        ("old-folder", 31, page.replace("orchard", "gardens"), false),
+        ("old-space", 31, page.replace("orchard", "orc hard"), false),
+        ("old-list", 31, page.replace("2. No", "2. No, cancel"), false),
+        ("old-mark", 31, page.replace("› 1.", "  1.").replace("  2.", "› 2."), false),
+        ("late-file", 31, page.to_owned(), false),
+        ("late-mark", 31, page.to_owned(), false),
+        ("late-input", 31, page.to_owned(), false),
+        ("old-second", 31, page.replace("second", "third"), false),
+        ("old-line", 31, page.replace("orchard", "o\r\nrchard"), false),
+    ] {
+        hub.rt.block_on(async {
+            let (ctrl, mut wire) = hub.test_requests_at(Some(revision)).await;
+            let key = approval_pane(&hub, case, ctrl.clone());
+            let block = hub.state.lock().unwrap().blocks[&key].clone();
+            {
+                let mut pane = block.lock().unwrap();
+                pane.process = Some(demo_process("codex"));
+                pane.resize(96, 24, 8, 16).unwrap();
+                pane.terminal.vt_write(format!("\x1b[2J\x1b[H{page}").as_bytes());
+            }
+            hub.inner.agent_look(&key);
+            let deadline = {
+                let mut pane = block.lock().unwrap();
+                let due = pane.watch.pending.as_ref().unwrap().due;
+                pane.resize(56, 24, 8, 16).unwrap();
+                due
+            };
+            hub.inner.agent_look(&key);
+            let (owner, pid) = {
+                let mut pane = block.lock().unwrap();
+                let pending = pane.watch.pending.as_mut().unwrap();
+                assert_eq!(pending.due, deadline, "{case}");
+                pending.due = Instant::now();
+                (pane.frame.owner, pane.agent_pid())
+            };
+            let mut remote = BlockRuntime::new(56, 24, &TerminalTheme::default());
+            remote.terminal.vt_write(reply.as_bytes());
+            if case == "literal" {
+                assert_eq!(block.lock().unwrap().screen_bottom(24), remote.screen_bottom(24), "the same physical rows");
+            }
+            let mut wrote = false;
+            let server = async {
+                let (request, answer) = wire.recv().await.unwrap();
+                assert_eq!(request["method"], "com.superlogical.terminal.format");
+                let args = &request["payload"]["args"];
+                let join = args["unwrap"] == true && args["area"]["from"]["tag"] == "active";
+                let content = remote.terminal.format(olo_rex_vt::FormatKind::Plain, join, true).unwrap();
+                match case {
+                    "late-file" => block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{}", page.replace("second", "third")).as_bytes()),
+                    "late-mark" => block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{}", page.replace("› 1.", "  1.").replace("  2.", "› 2.")).as_bytes()),
+                    "late-input" => hub.typed(&key),
+                    _ => {}
+                }
+                answer.send(json!({"content":content})).unwrap();
+                if let Some((send, answer)) = wire.recv().await {
+                    assert_eq!(send["method"], "com.superlogical.terminal.write");
+                    assert_eq!(send["payload"]["args"]["data"], "\r");
+                    wrote = true;
+                    answer.send(json!({})).unwrap();
+                }
+                std::future::pending::<()>().await;
+            };
+            tokio::time::timeout(Duration::from_secs(3), async {
+                tokio::select! { _ = hub.inner.agent_send(&key, &block, &ctrl, owner, pid) => (), _ = server => unreachable!() }
+            })
+            .await
+            .expect("the final screen check stalled");
+            assert_eq!(wrote, expected, "{case}");
+            if case == "old-list" {
+                hub.inner.agent_look(&key);
+                assert!(block.lock().unwrap().watch.counting(Instant::now()).is_none());
+                block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{}", page.replace("second", "third")).as_bytes());
+                hub.inner.agent_look(&key);
+                assert!(block.lock().unwrap().watch.counting(Instant::now()).is_some(), "a new request kept the old menu's Stop");
+            }
+            HELP.lock().unwrap().remove(&key);
+        });
+    }
+}
+
 fn approval_pane(hub: &RexHub, host: &str, ctrl: ControlClient) -> BlockKey {
     let key = BlockKey { host_key: host.into(), session_id: "s".into(), block_id: "b".into() };
     let mut live = HostRuntime::test_connected(host, HashMap::new());
@@ -3409,6 +3581,8 @@ mod stop_lifecycle {
     use super::*;
 
     const QUESTION: &str = "Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n";
+    pub(super) const TRUST: &str =
+        "Claude Code\r\n Accessing workspace:\r\n /var/tmp/new\r\n Quick safety check: Is this a project you created or one you trust?\r\n ❯ 1. Yes, I trust this folder\r\n   2. No, exit\r\n";
     pub(super) const OTHER: &str = "Claude Code\r\n● Bash(pwd)\r\n Do you want to proceed with pwd?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n";
     const PARTIAL: &str = "Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n";
     pub(super) const REST: &str = "Claude Code\r\n● Done.\r\n──────────────────────────────\r\n❯ \r\n──────────────────────────────\r\n  ? for shortcuts\r\n";
@@ -3459,6 +3633,54 @@ mod stop_lifecycle {
             pane.data_connected = true;
             state.blocks.insert(self.key.clone(), Arc::new(Mutex::new(pane)));
         }
+    }
+
+    #[test]
+    fn changed_choices_stop_only_the_request_that_showed_them() {
+        let pair = QUESTION.trim_end_matches(" Esc to cancel\r\n");
+        let third = format!("{pair}   3. No, cancel\r\n");
+        let unfinished = format!("{pair}   3.");
+        for (why, changed, redraw) in [
+            ("third-row", third.clone(), None),
+            ("third-row-in-pieces", third, Some(unfinished.as_str())),
+            ("renamed", pair.replace("2. No", "2. No, and block this command"), Some(PARTIAL)),
+            ("repeated-label", format!("{pair}   3. No\r\n"), Some("")),
+        ] {
+            let pane = Pane::new(why);
+            assert!(pane.redraw(pair), "a complete Yes and No need no footer");
+            assert!(pane.redraw(QUESTION));
+            if let Some(part) = redraw {
+                pane.redraw(part);
+            }
+            assert!(!pane.redraw(&changed), "{why} started a second countdown");
+            assert!(!pane.redraw(""));
+            assert!(!pane.redraw(pair), "repainting the first list must not undo the pause");
+            assert!(!pane.redraw(PARTIAL));
+            let next = pair.replace("Bash(ls)", "Bash(pwd)");
+            assert!(pane.redraw(&next), "a new command deserves its own full countdown");
+            assert!(pane.redraw(&next), "an old saved Stop returned on the next frame");
+        }
+    }
+
+    #[test]
+    fn an_extra_answer_between_yes_and_no_pauses_folder_trust() {
+        let pane = Pane::new("trust-middle-answer");
+        assert!(pane.redraw(TRUST), "the pair needs no footer");
+        assert!(pane.redraw(TRUST), "the same answers are still visible");
+        let three = TRUST.replace("2. No, exit", "2. Ask me later\r\n   3. No, exit");
+        assert!(!pane.redraw(&three), "the old Yes stayed selected but the answers changed");
+        assert!(!pane.redraw(TRUST), "redrawing the pair reopened this question");
+        assert!(pane.redraw(OTHER), "a different request needs its own countdown");
+    }
+
+    #[test]
+    fn a_manual_stop_outlasts_a_changed_answer_list() {
+        let pane = Pane::new("explicit-before-change");
+        pane.stop();
+        assert!(!pane.redraw(&QUESTION.replace("2. No", "2. No, cancel")));
+        assert!(!pane.redraw(OTHER), "a change to the list weakened an explicit Stop");
+        assert!(!pane.redraw(REST));
+        assert!(pane.redraw(OTHER));
     }
 
     #[test]
@@ -3582,6 +3804,36 @@ mod stop_lifecycle {
     }
 
     #[test]
+    fn typing_while_the_question_is_blank_keeps_it_stopped() {
+        let pane = Pane::new("typed-during-blank");
+        let mut writes = pane.hub.test_terminal_writes(&pane.key.host_key);
+        assert!(pane.redraw(QUESTION));
+        assert!(!pane.redraw(""));
+        pane.hub.write_input(&pane.key, b"x".to_vec(), None);
+        assert_eq!(writes(), [json!(["s", "b", "x"])]);
+        assert!(!pane.redraw(QUESTION), "the same question restarted after input");
+        assert!(!pane.redraw(REST));
+        pane.hub.write_input(&pane.key, b"y".to_vec(), None);
+        assert_eq!(writes(), [json!(["s", "b", "y"])]);
+        assert!(pane.redraw(QUESTION), "typing at the field must leave the next question alone");
+    }
+
+    #[test]
+    fn a_selection_made_before_the_last_label_survives_a_reconnect() {
+        let pane = Pane::new("stop-during-choice");
+        let partial = QUESTION.replace(" Esc to cancel", "   3.");
+        assert!(!pane.redraw(&partial));
+        pane.attach(90);
+        assert!(pane.redraw(QUESTION), "connecting did not move the mark");
+        assert!(!pane.redraw(&partial));
+        assert!(!pane.redraw(&partial.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.")));
+        pane.attach(90);
+        assert!(!pane.redraw(QUESTION), "reconnecting lost the selection");
+        assert!(!pane.redraw(REST));
+        assert!(pane.redraw(QUESTION), "the agent returned to its field");
+    }
+
+    #[test]
     fn a_different_box_after_a_redraw_is_not_proof_that_the_question_ended() {
         let pane = Pane::new("stop-replaced");
         pane.stop();
@@ -3596,8 +3848,26 @@ fn only_a_permitted_peer_can_pause_the_same_live_question() {
 
     let hub = RexHub::test_offline(|_| {});
     hub.rt.block_on(async {
-        for case in ["disabled", "child", "wrong-account", "false-identity", "unattached", "lost", "wrong-pane", "old-question", "old-process", "replaced", "revoked", "expired", "connected"] {
-            let (ctrl, mut wire) = hub.test_requests_at(Some(31)).await;
+        for case in [
+            "disabled",
+            "child",
+            "wrong-account",
+            "false-identity",
+            "unattached",
+            "lost",
+            "wrong-pane",
+            "old-question",
+            "old-process",
+            "replaced",
+            "revoked",
+            "expired",
+            "connected",
+            "stop",
+            "wrapped-stop",
+            "wrapped-connected",
+        ] {
+            let wrapped = case.starts_with("wrapped-");
+            let (ctrl, mut wire) = hub.test_requests_at(Some(if wrapped { 37 } else { 31 })).await;
             let key = approval_pane(&hub, &format!("approval-{case}"), ctrl.clone());
             let block = {
                 let mut st = hub.state.lock().unwrap();
@@ -3611,11 +3881,27 @@ fn only_a_permitted_peer_can_pause_the_same_live_question() {
                 st.hosts.get_mut(&key.host_key).unwrap().sessions.insert("s".into(), session);
                 st.blocks[&key].clone()
             };
-            block.lock().unwrap().process = Some(demo_process("claude"));
+            if wrapped {
+                let mut pane = block.lock().unwrap();
+                pane.process = Some(demo_process("codex"));
+                pane.resize(56, 24, 8, 16).unwrap();
+                pane.terminal.vt_write(format!("\x1b[2J\x1b[H{CODEX_EDIT}").as_bytes());
+            } else {
+                block.lock().unwrap().process = Some(demo_process("claude"));
+            }
             hub.inner.agent_look(&key);
             let (pid, question) = {
                 let g = block.lock().unwrap();
                 (g.agent_pid().unwrap(), g.watch.pending.as_ref().unwrap().key)
+            };
+            // An earlier desktop sends the key of the physical rows.
+            let wire_question = if wrapped {
+                let rows = block.lock().unwrap().screen_bottom(24);
+                let raw = olo_agent_screen::approvable_for(crate::agent::Agent::Codex, &rows).unwrap().key;
+                assert_ne!(raw, question);
+                raw
+            } else {
+                question
             };
             let client = |id: &str, uid: u32, pid: u32| {
                 json!({
@@ -3626,9 +3912,37 @@ fn only_a_permitted_peer_can_pause_the_same_live_question() {
             };
             let ours = client("fixture", 12, 800);
             let mut theirs = client("second", if case == "wrong-account" { 13 } else { 12 }, 801);
+            if matches!(case, "stop" | "wrapped-stop") {
+                // A terminal with mouse reporting off gets no input on Stop.
+                // The peer with the same countdown still needs the notice.
+                hub.stop_auto_approve(&key);
+                assert_eq!(hub.help(&key).theirs, Some(question));
+                tokio::time::timeout(Duration::from_secs(3), async {
+                    let (request, reply) = wire.recv().await.unwrap();
+                    assert_eq!(request["method"], "client.list");
+                    reply.send(json!({"clients":[ours, theirs]})).unwrap();
+                    let (request, reply) = wire.recv().await.unwrap();
+                    assert_eq!(request["method"], "client.inspect");
+                    assert_eq!(request["payload"]["client_id"], "second");
+                    reply.send(json!({"client":theirs,"actions":[{"name":"olo.approval.input"}]})).unwrap();
+                    let (request, reply) = wire.recv().await.unwrap();
+                    assert_eq!(request["method"], "client.perform");
+                    let payload = &request["payload"];
+                    assert_eq!(payload["client_id"], "second");
+                    assert_eq!(payload["action"], "olo.approval.input");
+                    assert_eq!(payload["session_id"], "s");
+                    assert_eq!(payload["block_id"], "b");
+                    assert_eq!(payload["args"], json!({"question":format!("{wire_question:016x}"), "pid":pid}));
+                    reply.send(json!({})).unwrap();
+                })
+                .await
+                .expect("Stop did not reach the other desktop");
+                HELP.lock().unwrap().remove(&key);
+                continue;
+            }
             let mut request = json!({
                 "call_id":case,"action":"olo.approval.input","session_id":"s","block_id":"b",
-                "requester":theirs, "args":{"question":format!("{question:016x}"),"pid":pid}
+                "requester":theirs, "args":{"question":format!("{wire_question:016x}"),"pid":pid}
             });
             match case {
                 "wrong-pane" => request["block_id"] = json!("another"),
@@ -3680,7 +3994,7 @@ fn only_a_permitted_peer_can_pause_the_same_live_question() {
                 }
             };
             tokio::time::timeout(Duration::from_secs(3), serve).await.expect("peer request stalled");
-            let stopped = case == "connected";
+            let stopped = matches!(case, "connected" | "wrapped-connected");
             assert_eq!(hub.help(&key).theirs, stopped.then_some(question), "{case}");
             let g = block.lock().unwrap();
             assert_eq!(g.watch.counting(Instant::now()).is_none(), stopped, "{case}");
@@ -3703,11 +4017,14 @@ async fn answer_screen(wire: &mut tokio::sync::mpsc::UnboundedReceiver<Exchange>
 #[test]
 fn a_remote_choice_that_has_not_repainted_here_stops_approval() {
     let hub = RexHub::test_offline(|_| {});
-    for reason in ["remote-mark", "typed-during-read", "old-choice-in-history", "incomplete-capture"] {
+    for reason in ["remote-mark", "remote-list", "remote-trust-list", "typed-during-read", "old-choice-in-history", "incomplete-capture"] {
         hub.rt.block_on(async {
             let (ctrl, mut wire) = hub.test_requests().await;
             let key = approval_pane(&hub, reason, ctrl.clone());
             let block = hub.state.lock().unwrap().blocks[&key].clone();
+            if reason == "remote-trust-list" {
+                block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{}", stop_lifecycle::TRUST).as_bytes());
+            }
             hub.inner.agent_look(&key);
             let (owner, screen) = {
                 let mut pane = block.lock().unwrap();
@@ -3721,6 +4038,8 @@ fn a_remote_choice_that_has_not_repainted_here_stops_approval() {
                     assert_eq!(request["method"], "com.superlogical.terminal.format", "{reason}");
                     let reply = match reason {
                         "remote-mark" => json!({"content":screen.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.")}),
+                        "remote-list" => json!({"content":screen.replace("2. No", "2. No, cancel")}),
+                        "remote-trust-list" => json!({"content":screen.replace("2. No, exit", "2. Ask me later\n   3. No, exit")}),
                         "typed-during-read" => {
                             hub.typed(&key);
                             json!({"content":screen})
@@ -3739,6 +4058,13 @@ fn a_remote_choice_that_has_not_repainted_here_stops_approval() {
             tokio::time::timeout(Duration::from_secs(3), task).await.expect("approval stalled");
             assert!(hub.help(&key).theirs.is_some(), "{reason}");
             assert_eq!(block.lock().unwrap().watch.approved, 0);
+            if matches!(reason, "remote-list" | "remote-trust-list") {
+                hub.inner.agent_look(&key);
+                assert!(block.lock().unwrap().watch.counting(Instant::now()).is_none());
+                block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{}", stop_lifecycle::OTHER).as_bytes());
+                hub.inner.agent_look(&key);
+                assert!(block.lock().unwrap().watch.counting(Instant::now()).is_some());
+            }
             HELP.lock().unwrap().remove(&key);
         });
     }
@@ -3847,6 +4173,45 @@ fn a_key_on_a_new_question_stops_approval_before_the_first_timer() {
         assert!(hub.help(&key).theirs.is_some());
         HELP.lock().unwrap().remove(&key);
     });
+}
+
+#[test]
+fn a_terminal_over_http_keeps_key_repeats_and_releases_on_the_original_connection() {
+    let hub = RexHub::test_offline(|_| {});
+    let (first, _first_wire) = hub.rt.block_on(hub.test_requests());
+    let (second, _second_wire) = hub.rt.block_on(hub.test_requests());
+    let key = BlockKey { host_key: "http".into(), session_id: "s".into(), block_id: "b".into() };
+    let mut host = HostRuntime::test_connected("http", HashMap::new());
+    host.endpoint_raw = "http://127.0.0.1:8123".into();
+    host.screens_conn_id = 0;
+    host.publish_control(&first, false);
+    let mut pane = BlockRuntime::new(80, 24, &TerminalTheme::default());
+    pane.input_ready = true;
+    pane.data_connected = true;
+    pane.terminal.vt_write(b"\x1b[>11u");
+    {
+        let mut state = hub.state.lock().unwrap();
+        state.hosts.insert(key.host_key.clone(), host);
+        state.blocks.insert(key.clone(), Arc::new(Mutex::new(pane)));
+    }
+    let mut writes = hub.test_terminal_writes(&key.host_key);
+    let press = || hub.send_rex_key(&key, crate::keymap::parse_send_key("ctrl+r").unwrap(), None);
+    let mut repeat = crate::keymap::parse_send_key("ctrl+r").unwrap();
+    repeat.action = "repeat".into();
+    let held = press().expect("the terminal requested release events");
+    held.repeat(&hub, repeat.clone());
+    held.finish(&hub);
+    let sent = writes();
+    assert_eq!(sent.iter().map(|op| op[2]["action"].as_str().unwrap()).collect::<Vec<_>>(), ["press", "repeat", "release"]);
+
+    // Keep the pane and queue. A new connection alone ends the press.
+    let held = press().unwrap();
+    hub.state.lock().unwrap().hosts.get_mut(&key.host_key).unwrap().publish_control(&second, false);
+    held.repeat(&hub, repeat);
+    held.finish(&hub);
+    let sent = writes();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0][2]["action"], "press");
 }
 
 #[test]
@@ -4155,6 +4520,7 @@ fn round3_f12_f13_f32_host_screens_merge_preserves_probe_fields_and_older_helper
     let base_probe = crate::host_screens::ScreensThere {
         helper: true,
         helper_follow: false,
+        desktop_managed: false,
         installed: Some("2026.11.20".into()),
         committed: Some(100),
         on_host: false,
@@ -4180,7 +4546,7 @@ fn round3_f12_f13_f32_host_screens_merge_preserves_probe_fields_and_older_helper
         conn_id: 6,
         rev: 3,
         has_follow_snapshot: true,
-        status: Some(HostScreenStatus { installed: Some("2026.11.27".into()), committed: Some(200), default_on_host: true, not_set_up_reason: None }),
+        status: Some(HostScreenStatus { installed: Some("2026.11.27".into()), committed: Some(200), desktop_managed: false, default_on_host: true, not_set_up_reason: None }),
         screens: vec![],
         ..Default::default()
     };
@@ -4194,7 +4560,7 @@ fn round3_f12_f13_f32_host_screens_merge_preserves_probe_fields_and_older_helper
         conn_id: 7,
         rev: 4,
         has_follow_snapshot: true,
-        status: Some(HostScreenStatus { installed: Some("2026.11.27".into()), committed: Some(200), default_on_host: true, not_set_up_reason: None }),
+        status: Some(HostScreenStatus { installed: Some("2026.11.27".into()), committed: Some(200), desktop_managed: false, default_on_host: true, not_set_up_reason: None }),
         screens: vec![RexScreen::from(HostScreen {
             name: "live-qa".into(),
             title: Some("QA".into()),
@@ -4228,10 +4594,60 @@ fn round3_f12_f13_f32_host_screens_merge_preserves_probe_fields_and_older_helper
     assert!(!kept.software);
     assert_eq!(kept.bytes, 12_345);
 
+    // Removing a separate bundle can expose the same release from
+    // Olo Desktop without changing the default or any running screen.
+    let mut desktop = live_now.clone();
+    desktop.status.as_mut().unwrap().desktop_managed = true;
+    assert!(!merge_live_screens_into_there(&mut kept, &desktop, 8));
+    assert!(merge_live_screens_into_there(&mut kept, &desktop, 7));
+    assert_eq!(serde_json::to_value(&kept).unwrap()["desktop_managed"], true);
+    assert!(!merge_live_screens_into_there(&mut kept, &desktop, 7));
+    assert!(merge_live_screens_into_there(&mut kept, &live_now, 7));
+    assert!(serde_json::to_value(&kept).unwrap().get("desktop_managed").is_none());
+
     // Verify `HostRuntime::test_connected` constructs an SSH host runtime cleanly.
     let rt_host = HostRuntime::test_connected("dev-box", HashMap::new());
     assert_eq!(rt_host.key, "dev-box");
     assert!(crate::screens_sock::is_ssh_endpoint(&rt_host.endpoint_raw));
+}
+
+#[test]
+fn a_stale_host_action_cannot_change_desktop_screen_tools() {
+    let hub = RexHub::test_offline(|_| {});
+    let mut host = HostRuntime::test_connected("box", HashMap::new());
+    host.screens = crate::host_screens::read(Some(0), r#"{"installed":"2026.11.26","desktop_managed":true}"#);
+    // No transport. The decision uses the last status before looking
+    // for an SSH connection or starting any install or removal.
+    hub.state.lock().unwrap().hosts.insert("box".into(), host);
+    let refused = |op| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        hub.change_host("box", HostThing::Screens, op, move |result| tx.send(result).unwrap());
+        rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap().unwrap_err()
+    };
+    let desktop = olo_kit::words::tr("This host uses the Agent Screens tools from Olo Desktop.");
+    for op in [HostOp::Install, HostOp::Update, HostOp::Remove] {
+        assert_eq!(refused(op), desktop);
+    }
+
+    // The follower can report the desktop before the host's library
+    // and size checks finish. Only this connection's snapshot counts.
+    {
+        let mut state = hub.state.lock().unwrap();
+        let host = state.hosts.get_mut("box").unwrap();
+        host.screens = None;
+        let live = crate::screens_sock::LiveHostScreens {
+            host_instance_id: host.host_instance_id,
+            conn_id: host.screens_conn_id,
+            conn_state: olo_screen_pane::rex_sock::RexHostConn::Connected,
+            has_follow_snapshot: true,
+            status: Some(olo_rex_link::screen_wire::HostScreenStatus { desktop_managed: true, installed: Some("2026.11.26".into()), ..Default::default() }),
+            ..Default::default()
+        };
+        state.host_screens.insert("box".into(), live);
+    }
+    assert_eq!(refused(HostOp::Update), desktop);
+    hub.state.lock().unwrap().hosts.get_mut("box").unwrap().screens_conn_id += 1;
+    assert_eq!(refused(HostOp::Update), olo_kit::words::tr("This host isn’t reached over SSH."));
 }
 
 #[test]
@@ -4503,14 +4919,14 @@ fn cwd_resolution_prefers_live_keeps_shell_fallback_filters_deleted_and_respects
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
         // Live host lookup beats stale cached `g.pwd`, keeping distinct shell fallback.
-        let got = resolve_new_window_cwd_candidates(None, vec!["/stale/home".into()], Duration::from_secs(1), || async { vec!["/live/fg".into(), "/live/shell".into()] }).await;
+        let got = resolve_new_window_cwd_candidates(None, vec!["/stale/home".into()], Duration::from_secs(1), || async { Some(vec!["/live/fg".into(), "/live/shell".into()]) }).await;
         assert_eq!(got, vec!["/live/fg", "/live/shell"]);
 
         // Explicit `cwd` skips live lookup and cached `g.pwd` entirely.
         let mut called = false;
         let got = resolve_new_window_cwd_candidates(Some("/explicit/dir".into()), vec!["/stale/home".into()], Duration::from_secs(1), || {
             called = true;
-            async { vec!["/live/cd/dir".into()] }
+            async { Some(vec!["/live/cd/dir".into()]) }
         })
         .await;
         assert_eq!(got, vec!["/explicit/dir"]);
@@ -4519,13 +4935,13 @@ fn cwd_resolution_prefers_live_keeps_shell_fallback_filters_deleted_and_respects
         // Timed-out live lookup falls back to cached candidates cleanly within deadline.
         let got = resolve_new_window_cwd_candidates(None, vec!["/cached/fallback".into()], Duration::from_millis(20), || async {
             tokio::time::sleep(Duration::from_secs(5)).await;
-            vec!["/too/late".into()]
+            Some(vec!["/too/late".into()])
         })
         .await;
         assert_eq!(got, vec!["/cached/fallback"]);
 
         // Empty live lookup falls back to cached candidates.
-        let got = resolve_new_window_cwd_candidates(None, vec!["/cached/fallback".into()], Duration::from_secs(1), || async { Vec::new() }).await;
+        let got = resolve_new_window_cwd_candidates(None, vec!["/cached/fallback".into()], Duration::from_secs(1), || async { None }).await;
         assert_eq!(got, vec!["/cached/fallback"]);
     });
 }
@@ -4639,7 +5055,7 @@ fn resolve_rex_binary_abs() -> Option<PathBuf> {
 /// - Drives real `RexHub::create_window` and asserts:
 ///   1. Placement immediately right of `w0` (`[w0, w_mid, w1]`).
 ///   2. Focus on `w_mid` and exactly 1 additional window.
-///   3. New tab's shell starts in `project-sub` (live lookup beats stale cache).
+///   3. New Tab follows a live folder whose name ends in ` (deleted)`.
 ///   4. `on_created` callback fires only after creation succeeds.
 /// - Exercises rapid double `Cmd+T` producing left-to-right chaining.
 /// - Exercises explicit stale/deleted `cwd` producing 1 usable shell tab.
@@ -4725,7 +5141,8 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
     assert!(rex_bin.is_absolute() && rex_bin.is_file(), "parent-resolved rex binary missing: {}", rex_bin.display());
 
     eprintln!("[phase] server_starting");
-    let sub_dir = dir.join("project-sub");
+    // A live folder can have the same name procfs gives an unlinked one.
+    let sub_dir = dir.join("project-sub (deleted)");
     std::fs::create_dir_all(&sub_dir).expect("create sub_dir");
     let addr = format!("unix://{}", sock.display());
     let child = std::process::Command::new(&rex_bin)
@@ -4820,7 +5237,7 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
             ctrl.terminal_write(&sid, &b0, &format!("cd {}\n", shell_quote(sub_dir.to_str().unwrap()))).await.map_err(|e| e.to_string())?;
             loop {
                 if let Ok(proc_res) = ctrl.terminal_process(&sid, &b0).await
-                    && cwd_from_process(Some(&proc_res.payload)).as_deref() == sub_dir.to_str()
+                    && proc_res.payload.child.as_ref().and_then(|child| child.cwd.as_deref()) == sub_dir.to_str()
                 {
                     break;
                 }
@@ -4872,7 +5289,7 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
             let mut observed_cwd = None;
             for _ in 0..40 {
                 if let Ok(proc_res) = ctrl.terminal_process(&sid, &mid_block).await {
-                    observed_cwd = cwd_from_process(Some(&proc_res.payload));
+                    observed_cwd = proc_res.payload.child.and_then(|child| child.cwd);
                     if observed_cwd.as_deref() == sub_dir.to_str() {
                         break;
                     }
@@ -6009,6 +6426,10 @@ fn the_offline_bridge_keeps_arguments_and_refusals_separate_from_ui_actions() {
         let folder = host_here(label).unwrap();
         assert!(folder.file_name().is_some() && folder.parent().unwrap().ends_with("Downloads/Rex"), "{folder:?}");
     }
+    // Both agent requests require an authenticated client. Valid
+    // arguments alone cannot use the offline bridge to reach a pane.
+    assert_eq!(call("olo.targets", json!({"json":true})), None);
+    assert_eq!(call("olo.tell", json!({"target":"rex-agent://Studio/block:fixture","text":"Hello","wait":0,"json":true})), None);
     assert_eq!(call("olo.clipboard.get", json!({})), None);
     assert_eq!(call("olo.clipboard.set", json!({"text":"fixture"})), None);
     for entry in keymap::bridge_catalog().into_iter().filter(|e| e.id.starts_with("olo.agent.")) {

@@ -313,10 +313,24 @@ exit "${STATUS:-0}"
         git = self.root / "git"
         git.write_text("#!/bin/sh\nexit 0\n")
         git.chmod(0o700)
+        # The publisher takes its own tools to a separate release tree.
+        release = self.root / "tools-for-release"
+        release.mkdir()
+        for name in ("test-budget", "dev-build"):
+            shutil.copyfile(self.tools / name, release / name)
+        (self.root / "Cargo.toml").write_text(
+            '[package]\nname = "demo"\n[workspace]\nmembers = ["cases/*"]\nexclude = ["cases/spare"]\n'
+            '[[example]]\nname = "show"\nrequired-features = ["panel"]\n')
+        for name in ("link", "spare"):
+            member = self.root / "cases" / name
+            member.mkdir(parents=True)
+            (member / "Cargo.toml").write_text(
+                f'[package]\nname = "{name}"\n[[bin]]\nname = "host"\nrequired-features = ["server"]\n'
+                '[[test]]\nname = "agents"\nrequired-features = ["server", "agents"]\n')
         for jato, runner in [(True, "jato cargo test"), (False, "cargo test")]:
             for flags, phases in [([], [[]]), (["--release"], [["--build-only"], ["--run-only"]])]:
-                prefix = " ".join([runner, *flags, "--workspace"])
-                build, live = self.commands(self.tools / "test-budget", ["--repo", self.root, *flags], jato, phases)
+                prefix = " ".join([runner, *flags, "--workspace", "--features", "demo/panel,link/agents,link/server"])
+                build, live = self.commands(release / "test-budget", ["--repo", self.root, *flags], jato, phases)
                 self.assertEqual(build, f"{prefix} --no-run")
                 args, config = live.split(" --config ")
                 self.assertEqual(args, f"{prefix} --no-fail-fast")
@@ -333,6 +347,13 @@ exit "${STATUS:-0}"
                     "/usr/bin/env", "-u", "XDG_CONFIG_HOME", "-u", "XDG_STATE_HOME", "-u", "XDG_CACHE_HOME",
                     "-u", "XDG_DATA_HOME", f"TMPDIR={scratch}", f"HOME={home}", f"XDG_RUNTIME_DIR={home}/run",
                 ])
+
+        # The fake git reports no edits. The saved selection must still
+        # keep a split run from testing a different set of features.
+        with (self.root / "Cargo.toml").open("a") as manifest:
+            manifest.write('[[bench]]\nname = "draw"\ntest = true\nrequired-features = ["stats"]\n')
+        self.assertEqual(self.commands(release / "test-budget", ["--repo", self.root, "--release", "--run-only"],
+                                       False, expected_error="target features changed"), [])
 
     def test_the_release_log_keeps_the_profile_and_the_verdict_of_each_program(self):
         # These are the only programs on PATH. Cargo announces programs on
@@ -465,6 +486,10 @@ esac
         log.write_text(complete)
         self.assertEqual(retry(complete, archived=True)[0], build)
 
+        with (self.root / "Cargo.toml").open("a") as manifest:
+            manifest.write('[[test]]\nname = "listener"\nrequired-features = ["network"]\n')
+        retry(full, "target features changed", archived=True)
+
     def test_carried_check_runs_the_executable_reported_by_the_build(self):
         def intercept(args, **kwargs):
             if args == ["jato", "--help"]:
@@ -517,9 +542,19 @@ class StayHome(unittest.TestCase):
                 self.assertIn(target / "tmp", command)
 
     def test_build_uses_the_project_target_and_reads_cargo_artifacts(self):
-        root = Path(__file__).resolve().parents[2]
-        programs = runpy.run_path(str(root / "tools/dev/stay-home"))["programs"]
+        tools = Path(__file__).resolve().parents[1] / "dev"
+        programs = runpy.run_path(str(tools / "stay-home"))["programs"]
+        folder = tempfile.TemporaryDirectory(dir="/var/tmp")
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        (root / "tools/dev").mkdir(parents=True)
+        shutil.copyfile(tools / "dev-build", root / "tools/dev/dev-build")
+        (root / "Cargo.toml").write_text('[workspace]\nmembers = ["app"]\n')
+        (root / "app").mkdir()
+        (root / "app/Cargo.toml").write_text('[package]\nname = "app"\n[[bin]]\nname = "home"\nrequired-features = ["desktop"]\n')
         manifest = "tools/helper/Cargo.toml"
+        (root / manifest).parent.mkdir()
+        (root / manifest).write_text('[package]\nname = "helper"\n[[test]]\nname = "first"\nrequired-features = ["local"]\n')
         record = dict(reason="compiler-artifact", executable="/target/test",
                       profile=dict(test=True), manifest_path=str(root / manifest),
                       target=dict(kind=["lib"], name="helper"))
@@ -532,14 +567,14 @@ class StayHome(unittest.TestCase):
                 build.return_value.stdout = "\n".join(map(json.dumps, (record, library, other)))
                 found = programs(["helper"], root, manifest)
                 self.assertEqual(build.call_args.args[0], [
-                    *runner, "--no-run", "--manifest-path", manifest, "-p", "helper", "--message-format=json",
+                    *runner, "--no-run", "--manifest-path", manifest, "-p", "helper", "--features", "helper/local", "--message-format=json",
                 ])
                 self.assertEqual(found, [("tools/helper lib helper", root / "tools/helper", "/target/test", path)])
                 build.return_value.stdout = json.dumps(record)
                 self.assertIsNone(programs(["helper"], root, manifest)[0][-1])
                 programs([], root, workspace=True)
                 self.assertEqual(build.call_args.args[0], [
-                    *runner, *(["--cargo-profile"] if binary else []), "--no-run", "--workspace", "--message-format=json",
+                    *runner, *(["--cargo-profile"] if binary else []), "--no-run", "--workspace", "--features", "app/desktop", "--message-format=json",
                 ])
 
 

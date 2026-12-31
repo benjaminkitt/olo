@@ -303,6 +303,8 @@ pub struct InboxItem {
     pub created_at: i64,
     #[serde(default)]
     pub delivered_at: Option<i64>,
+    /// When the recipient answered a pending message. If no delivery
+    /// route succeeded, `delivered_at` has this time and `via` stays empty.
     #[serde(default)]
     pub consumed_at: Option<i64>,
     /// A reminder's: when it was last given again (at a compaction, or Give Now); none
@@ -565,7 +567,8 @@ pub struct SendReceipt {
     /// one line beginning with "/" ([`is_own_command`]). An older daemon says nothing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub as_command: bool,
-    /// The road it was given by, where `delivered`.
+    /// The delivery route, if any. A reply can settle a queued message
+    /// before the daemon delivers it through a hook or the terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<DeliveryRoad>,
     /// Why it is kept, where `stored_in_inbox`.
@@ -1700,6 +1703,9 @@ pub struct RemoteScreenInfo {
     pub height: u32,
     pub scale_pct: u32,
     pub running: bool,
+    /// The last session stopped after exhausting the window server's restarts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restart_limit_reached: bool,
     #[serde(default)]
     pub assigned_agent: Option<String>,
     #[serde(default)]

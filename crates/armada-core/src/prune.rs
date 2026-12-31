@@ -166,6 +166,7 @@ impl ArmadaEngine {
         if let Some((code, why)) = self.prune_refused(tree_id, handle, &jobs) {
             return Err((code.to_owned(), why));
         }
+        let ended = self.ptys.get(tree_id, handle).filter(|session| !session.is_alive());
         // (Its pins' sources start no run from here; a prune refused below lets them go on.)
         let _sources = self.sources_hold_owner(tree_id, handle);
         // (Who removed it, for Activity's People: a terminal's removal is no one's news.
@@ -178,6 +179,7 @@ impl ArmadaEngine {
         // here on, whatever the database says, its files go and the audit says so.)
         let writing = self.pin_writes.lock().unwrap_or_else(|e| e.into_inner());
         let sources = self.source_count(tree_id, handle).map_err(dbe)?;
+        let names = crate::jobs::LOG_NAMES.lock().unwrap_or_else(|e| e.into_inner());
         let jobs = match self.db.prune_agent_and_ended_jobs(tree_id, handle).map_err(dbe)? {
             Ok(ended) => ended,
             Err(open) => {
@@ -187,21 +189,6 @@ impl ArmadaEngine {
         };
         self.sources_end_owner(tree_id, handle);
         drop(writing);
-        if sources > 0 {
-            let _ = self.pins_told(tree_id);
-        }
-        self.endpoints.retire(tree_id, handle);
-        self.clear_live_resources_any(tree_id, handle);
-        self.clear_codex_filter_episode(tree_id, handle);
-        self.forget_keep_going(tree_id, handle);
-        // (The files on its pins gone, put there for the person by it: the pins stay.)
-        let pin_files = files::pin_files::owner_pruned(self, tree_id, handle);
-        // (Its record gone and its sources ended: every app showing it is told, where its
-        // `AgentUpdated` goes; told after its sources, so a window told it is gone never
-        // sees one of them run after.)
-        if let Some(agent_id) = &agent_id {
-            self.broadcast(ServerPush::AgentRemoved { tree_id: tree_id.to_owned(), agent_id: agent_id.clone(), handle: handle.to_owned() });
-        }
         let mut left = Vec::new();
         // (Their logs: those in its folder go with it; one an older build kept in the
         // daemon's own jobs folder goes where it is a file directly in it. A record naming
@@ -221,6 +208,27 @@ impl ArmadaEngine {
                 }
                 _ => {}
             }
+        }
+        drop(names);
+        // Keep the final screen if the transaction failed. Once the agent
+        // is gone, a new agent with its name must not inherit that screen.
+        if let Some(session) = ended {
+            self.ptys.remove_this(tree_id, handle, &session.pty_id);
+        }
+        if sources > 0 {
+            let _ = self.pins_told(tree_id);
+        }
+        self.endpoints.retire(tree_id, handle);
+        self.clear_live_resources_any(tree_id, handle);
+        self.clear_codex_filter_episode(tree_id, handle);
+        self.forget_keep_going(tree_id, handle);
+        // (The files on its pins gone, put there for the person by it: the pins stay.)
+        let pin_files = files::pin_files::owner_pruned(self, tree_id, handle);
+        // (Its record gone and its sources ended: every app showing it is told, where its
+        // `AgentUpdated` goes; told after its sources, so a window told it is gone never
+        // sees one of them run after.)
+        if let Some(agent_id) = &agent_id {
+            self.broadcast(ServerPush::AgentRemoved { tree_id: tree_id.to_owned(), agent_id: agent_id.clone(), handle: handle.to_owned() });
         }
         if let Some(agent_id) = agent_id {
             left.extend(self.forget_kept(&agent_id));
@@ -253,6 +261,7 @@ impl ArmadaEngine {
         if agent_id.is_empty() || agent_id.contains(['/', '.']) {
             return Vec::new();
         }
+        self.runs_ended.lock().unwrap_or_else(|e| e.into_inner()).remove(agent_id);
         self.stood_in.lock().unwrap_or_else(|e| e.into_inner()).remove(agent_id);
         let mut left = temp::remove_from(&self.state_dir.join(AGENTS), agent_id);
         left.extend(self.temp.forget_agent(agent_id));
@@ -516,7 +525,8 @@ mod tests {
         // (What a start waiting out the shared server's hold leaves: its wait, and "Starting".)
         let key = ("website".to_owned(), "w".to_owned());
         let wait = olo_armada_proto::StartWait { at_ms: olo_armada_proto::now_ms() + 60_000, why: "Codex’s shared background server holds its conversation from its last run".into() };
-        eng.start_waits.lock().unwrap().insert(key.clone(), super::super::StartWaiting { ticket: 1, wait: wait.clone(), was: AgentState::Stopped });
+        let waiting = super::super::StartWaiting { pending: eng.pending_start().unwrap(), ticket: 1, wait: wait.clone(), was: AgentState::Stopped };
+        eng.start_waits.lock().unwrap().insert(key.clone(), waiting);
         eng.db.update_agent("website", "w", |a| a.state = AgentState::Starting).unwrap();
         let prune = || ask(&eng, &CallerContext::operator(), Request::AgentPrune { tree_id: "website".into(), handle: "w".into(), agent_id: None });
 

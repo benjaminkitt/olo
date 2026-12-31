@@ -52,6 +52,8 @@ const COMPACT_HEADER_H: f32 = 28.0;
 const NARROW_HEADER_WRAP_W: f32 = 460.0;
 const INLINE_TABS_W: f32 = 640.0;
 const HEADER_BTN_GAP: f32 = 8.0;
+const ACTION_MIN: f32 = 96.0;
+const INLINE_ICON: f32 = 16.0;
 const COMPACT_WELL_PAD: f32 = 6.0;
 
 /// Adaptive chrome layout derived from `(pane_w, pane_h)` so short horizontal
@@ -110,6 +112,16 @@ fn plan_pane_chrome(pane_w: f32, pane_h: f32, is_live_running: bool, live_only_w
 }
 
 impl PaneChromeLayout {
+    // Both the drawn pane and the host's preview estimate use these margins.
+    fn outer_insets(mut self, supplied_by_host: bool) -> (Self, f32) {
+        if supplied_by_host {
+            self.outer_py = 0.0;
+            (self, 0.0)
+        } else {
+            (self, m::WINDOW_INSET)
+        }
+    }
+
     fn tab_content_height(self, height: f32, hide_header_actions: bool) -> f32 {
         let header = if hide_header_actions {
             HEADER_H
@@ -137,14 +149,23 @@ pub fn fits_tab_rows(width: f32, height: f32) -> bool {
 /// disconnected screens keep the state word first. If no whole part fits, the
 /// dot alone gives the status.
 fn status_said_whole(label: &str, tone: CompactStatusTone, fits: impl Fn(&str) -> bool) -> Option<String> {
-    if !matches!(tone, CompactStatusTone::Running | CompactStatusTone::Muted) || fits(label) {
+    if fits(label) {
         return Some(label.to_owned());
+    }
+    if !matches!(tone, CompactStatusTone::Running | CompactStatusTone::Muted) {
+        return None;
     }
     match label.split_once(" · ") {
         Some((_, whose)) if tone == CompactStatusTone::Running && fits(whose) => Some(whose.to_owned()),
         Some((state, _)) if fits(state) => Some(state.to_owned()),
         _ => None,
     }
+}
+
+fn status_dot_label(g: &mut Painter, label: SharedString, left: Pixels, row: Bounds<Pixels>) {
+    let at = Bounds::new(point(left, row.top()), size(px(13.0), row.size.height));
+    g.note_cut(label.clone(), at);
+    agent::record(g, agent::Node::label(label, at));
 }
 
 const CONTROL_LABELS: [&str; 3] = ["Take Control", "Taking Control…", "Stop Controlling"];
@@ -192,7 +213,14 @@ pub fn stop_confirmation(target: &str) -> String {
     format!("{question}\n\n{consequence}")
 }
 
+fn show_restart_limit(info: &ScreenInfo) -> bool {
+    info.capabilities.show_restart_limit && info.state == ScreenState::Stopped && !info.capabilities.host_disconnected
+}
+
 fn screen_state_word(info: &ScreenInfo) -> &'static str {
+    if show_restart_limit(info) {
+        return tr!("Stopped after ending too often");
+    }
     match (info.capabilities.host_disconnected, info.state) {
         (true, ScreenState::Running) => tr!("Last seen running"),
         (true, ScreenState::Stopped) => tr!("Last seen stopped"),
@@ -465,6 +493,8 @@ pub enum Tab {
 }
 
 impl Tab {
+    const RUNNING: [Self; 4] = [Self::Live, Self::History, Self::Stats, Self::Passwords];
+
     pub fn label(self) -> &'static str {
         match self {
             Tab::Live => "Live",
@@ -624,6 +654,21 @@ enum ControlAcquire {
 
 type DetachedControl = (bool, Option<(Arc<dyn ScreenSource>, Vec<SyntheticEvent>)>);
 
+struct OutputScale {
+    watch: u64,
+    conn_gen: u64,
+    capture: Option<CaptureGeneration>,
+    value: f64,
+}
+
+impl OutputScale {
+    fn applies_to(&self, watch: u64, conn_gen: u64) -> bool {
+        // A local picture can fail while its independent display
+        // subscription stays up. The next picture still uses that scale.
+        self.watch == watch && self.capture.as_ref().map_or(self.conn_gen == conn_gen, CaptureGeneration::is_current)
+    }
+}
+
 /// Pure, Wayland-free state machine driving [`ScreenPane`] — owns screen
 /// selection, tab fallback, Take Control locking, keyboard/modifier/pointer
 /// translation, pane-scoped exports, and header/status text formatting so all
@@ -652,6 +697,9 @@ struct PaneState {
     /// Current pixel size of the live picture (updated on every live frame so
     /// pointer mapping follows remote screen resizes without stale metadata).
     live_pixel_size: Option<(usize, usize)>,
+    /// The compositor reports this independently of the pixel buffer.
+    /// A refresh of the screen list still carries the launch scale.
+    live_scale: Option<OutputScale>,
     /// Whether the pane's host window/container is currently visible (when
     /// false, the live stream is paused so nothing is captured off-screen).
     visible: bool,
@@ -690,6 +738,7 @@ impl PaneState {
             down: Vec::new(),
             pressed: HashSet::new(),
             live_pixel_size: None,
+            live_scale: None,
             visible: true,
             live_status: LiveStatus::Connecting,
             control_note: None,
@@ -728,7 +777,7 @@ impl PaneState {
     }
 
     fn tabs(&self) -> Vec<Tab> {
-        if self.is_running() { vec![Tab::Live, Tab::History, Tab::Stats, Tab::Passwords] } else { vec![Tab::History, Tab::Stats, Tab::Passwords] }
+        if self.is_running() { Tab::RUNNING.to_vec() } else { vec![Tab::History, Tab::Stats, Tab::Passwords] }
     }
 
     fn controlling(&self) -> bool {
@@ -757,6 +806,7 @@ impl PaneState {
             self.info_rev = self.info_rev.wrapping_add(1);
             self.stop_controlling();
             self.live_pixel_size = None;
+            self.live_scale = None;
             self.failure = None;
             self.control_note = None;
             self.live_status = LiveStatus::Connecting;
@@ -780,6 +830,13 @@ impl PaneState {
         let lost_control_cap = !info.capabilities.can_control;
         self.info_rev = self.info_rev.wrapping_add(1);
         self.info = Some(info);
+        if !stopped
+            && !disconnected
+            && self.live_scale.is_some()
+            && let Some((w, h)) = self.live_pixel_size
+        {
+            self.on_live_frame_size(w, h);
+        }
         if stopped || disconnected || lost_control_cap {
             self.stop_controlling();
         }
@@ -830,6 +887,13 @@ impl PaneState {
         (self.visible && matches!(self.shown_tab(), Tab::History | Tab::Stats)) || self.is_exporting_current()
     }
 
+    fn on_live_picture(&mut self, watch: u64, conn_gen: u64, width: usize, height: usize) {
+        // The newest picture can replace a queued frame before Reconnecting
+        // reaches the pane. An older host may never send its own scale.
+        self.live_scale = self.live_scale.take().filter(|s| s.applies_to(watch, conn_gen));
+        self.on_live_frame_size(width, height);
+    }
+
     /// Record the latest live picture's pixel dimensions and refresh `info.size`
     /// so pointer coordinate mapping tracks remote screen resizes dynamically.
     fn on_live_frame_size(&mut self, px_w: usize, px_h: usize) {
@@ -838,7 +902,7 @@ impl PaneState {
         }
         self.live_pixel_size = Some((px_w, px_h));
         if let Some(info) = self.info.as_mut() {
-            let scale = info.scale.max(0.5);
+            let scale = self.live_scale.as_ref().map_or(info.scale, |s| s.value).max(0.5);
             info.size = Some(((px_w as f64 / scale).round() as i32, (px_h as f64 / scale).round() as i32));
         }
     }
@@ -847,10 +911,17 @@ impl PaneState {
     /// remote/local screen's input space.
     fn live_logical_size(&self) -> (f64, f64) {
         if let Some((pw, ph)) = self.live_pixel_size {
-            let scale = self.info.as_ref().map_or(1.0, |i| i.scale.max(0.5));
+            let scale = self.live_scale.as_ref().map(|s| s.value).or_else(|| self.info.as_ref().map(|i| i.scale)).unwrap_or(1.0).max(0.5);
             return (pw as f64 / scale, ph as f64 / scale);
         }
         self.info.as_ref().and_then(|i| i.size).map_or((1440.0, 900.0), |(w, h)| (w as f64, h as f64))
+    }
+
+    fn screen_point(&self, pic: Bounds<Pixels>, pos: Point<Pixels>) -> (f64, f64) {
+        let (sw, sh) = self.live_logical_size();
+        let x = (f32::from(pos.x - pic.left()) / f32::from(pic.size.width)).clamp(0.0, 1.0) as f64 * sw;
+        let y = (f32::from(pos.y - pic.top()) / f32::from(pic.size.height)).clamp(0.0, 1.0) as f64 * sh;
+        (x, y)
     }
 
     fn is_exporting_current(&self) -> bool {
@@ -1341,7 +1412,7 @@ impl PaneState {
         }
     }
 
-    fn live_status_line(&self, latest_action: Option<&history::Action>, now_ms: u64) -> (String, bool) {
+    fn live_status_line(&self, replay: Option<&Replay>) -> (String, bool) {
         if self.controlling {
             if let LiveStatus::Warning(msg) = &self.live_status
                 && !msg.is_empty()
@@ -1373,22 +1444,22 @@ impl PaneState {
             LiveStatus::Disconnected(msg) if !msg.is_empty() => return (msg.clone(), false),
             _ => {}
         }
-        match latest_action {
-            Some(a) => {
-                let what = replay::command(a);
-                let mark = if a.error.is_some() { "  ✗" } else { "" };
-                (format!("{} {what}{mark} · {}", tr!("Latest:"), stats::ago(a.at.saturating_add(a.ms), now_ms)), false)
+        // Local screens follow the log even on Live. Never show the reader's
+        // error here. It may include the path to a private recording.
+        if self.info.as_ref().is_some_and(|info| info.id.is_local()) {
+            let Some(replay) = replay.filter(|r| r.loaded()) else {
+                return (tr!("Reading the history…").to_owned(), false);
+            };
+            if replay.unavailable().is_some() {
+                return (tr!("{}: {}", tr!("History"), tr!("Unavailable")), false);
             }
-            None => {
-                // One consistent pattern (Opus 8): "No actions yet" when none exist;
-                // never "Watching.", and never contradict a remote header that says
-                // "N actions" before lazy history has fetched the command text.
-                if self.info.as_ref().is_some_and(|i| !i.id.is_local() && (i.actions.unwrap_or(0) > 0 || i.last_used_ms.is_some())) {
-                    (String::new(), false)
-                } else {
-                    (tr!("No actions yet").to_owned(), false)
-                }
-            }
+        }
+        // A newer action may be known before its command arrives. Remote
+        // screens first fetch their log when History or Stats opens.
+        if self.info.as_ref().is_some_and(|i| i.actions.unwrap_or(0) > 0 || i.last_used_ms.is_some()) || replay.is_some_and(|r| !r.actions().is_empty()) {
+            (String::new(), false)
+        } else {
+            (tr!("No actions yet").to_owned(), false)
         }
     }
 
@@ -1443,6 +1514,12 @@ pub enum PaneMsg {
     LiveFrameReady,
     /// The Live picture well painted at a new drawn width (updates host zoom %).
     LiveSized,
+    LiveScale {
+        watch: u64,
+        conn_gen: u64,
+        capture: Option<CaptureGeneration>,
+        scale: f64,
+    },
     /// A frame shown live: watch `watch`'s, connection generation `conn_gen`.
     LiveDmabuf {
         watch: u64,
@@ -1649,6 +1726,7 @@ pub struct ScreenPane {
     /// host's to ask, where something of its own names the screen ([`LIVE_ONLY_H`]).
     live_only_when_cramped: bool,
     beside_sheet: bool,
+    host_insets: bool,
     /// Whether the header subtitle includes `· W × H` (`true` for standalone
     /// Agent Screens; `false` when embedded in Rex which displays size + zoom
     /// in its status bar — Opus Minor).
@@ -1720,6 +1798,7 @@ impl ScreenPane {
             hide_header_actions: false,
             live_only_when_cramped: false,
             beside_sheet: false,
+            host_insets: false,
             show_header_size: true,
             watching: None,
             hide_close_delay: Duration::from_secs(5),
@@ -1783,6 +1862,15 @@ impl ScreenPane {
     pub fn set_live_only_when_cramped(&mut self, live_only: bool, cx: &mut Cx<Self>) {
         if self.live_only_when_cramped != live_only {
             self.live_only_when_cramped = live_only;
+            cx.invalidate();
+        }
+    }
+
+    /// Use the host's margins around the header and tabs. By default the
+    /// pane leaves room around itself, as it does in a separate window.
+    pub fn set_host_insets(&mut self, supplied: bool, cx: &mut Cx<Self>) {
+        if self.host_insets != supplied {
+            self.host_insets = supplied;
             cx.invalidate();
         }
     }
@@ -1990,7 +2078,7 @@ impl ScreenPane {
             }
         }
         if let (Some(pane_w), Some(pane_h)) = (self.width, self.height) {
-            return analytical_live_fit_scale(pane_w, pane_h, self.hide_header_actions, self.live_only_when_cramped, sw as f32, sh as f32);
+            return analytical_live_fit_scale(pane_w, pane_h, self.hide_header_actions, self.live_only_when_cramped, self.host_insets, sw as f32, sh as f32);
         }
         None
     }
@@ -2300,6 +2388,9 @@ impl ScreenPane {
         let Some(source) = self.state.source().cloned() else { return };
         let watch = WATCHES.fetch_add(1, Ordering::Relaxed);
         let me = self.me.clone();
+        // A previous watch can still be delivering a picture when its
+        // handle drops. Let it finish in its own slot.
+        self.pending_live = Arc::new(Mutex::new(None));
         let pending_live = self.pending_live.clone();
         let live_frame_queued = self.live_frame_queued.clone();
         // B.1 (#5, #10): monotonic per-watch connection generation stamped on
@@ -2324,6 +2415,9 @@ impl ScreenPane {
                 let queue_failure = |message, capture| {
                     me.send(PaneMsg::LiveFailed { watch, conn_gen: conn_gen.fetch_add(1, Ordering::AcqRel), capture, message });
                 };
+                let queue_scale = |scale, capture| {
+                    me.send(PaneMsg::LiveScale { watch, conn_gen: conn_gen.load(Ordering::Acquire), capture, scale });
+                };
                 match ev {
                     LiveEvent::Capture { generation, event } => match event {
                         CaptureEvent::Dmabuf(mut buffer) => {
@@ -2335,9 +2429,11 @@ impl ScreenPane {
                             me.send(PaneMsg::LiveDmabuf { watch, conn_gen, capture: generation, buffer });
                         }
                         CaptureEvent::Rgba(shot) => queue_picture(shot, Some(generation)),
+                        CaptureEvent::Scale(scale) => queue_scale(scale, Some(generation)),
                         CaptureEvent::Failed(message) => queue_failure(message, Some(generation)),
                     },
                     LiveEvent::Rgba(shot) => queue_picture(shot, None),
+                    LiveEvent::Scale(scale) => queue_scale(scale, None),
                     LiveEvent::Status(status) => {
                         let cg = if matches!(status, LiveStatus::Reconnecting | LiveStatus::Disconnected(_)) { conn_gen.fetch_add(1, Ordering::AcqRel) } else { conn_gen.load(Ordering::Acquire) };
                         me.send(PaneMsg::LiveStatus { watch, conn_gen: cg, status });
@@ -2407,6 +2503,7 @@ impl ScreenPane {
         *self.pending_live.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.live_gen.reset();
         self.state.live_pixel_size = None;
+        self.state.live_scale = None;
         let key = self.live.read(cx).external_key();
         self.live.update(cx, |w, cx| w.clear(None, cx));
         cx.set_external_buffer(key, None);
@@ -2420,6 +2517,7 @@ impl ScreenPane {
         let (clear_displayed, newer_shown) = self.live_gen.retire(&self.pending_live, watch, retired_gen);
         if clear_displayed {
             self.state.live_pixel_size = None;
+            self.state.live_scale = self.state.live_scale.take().filter(|s| s.capture.as_ref().is_some_and(CaptureGeneration::is_current));
             let key = self.live.read(cx).external_key();
             self.live.update(cx, |w, cx| w.clear(None, cx));
             cx.set_external_buffer(key, None);
@@ -3103,6 +3201,9 @@ impl ScreenPane {
     /// shows any exceptional refusal/warning/error note prominently in amber/red,
     /// otherwise compact `Running · <host>` (or `Stopped · <host>`).
     fn compact_inline_status(&self, info: &ScreenInfo) -> (String, CompactStatusTone) {
+        if show_restart_limit(info) {
+            return (screen_state_word(info).to_owned(), CompactStatusTone::Error);
+        }
         if info.capabilities.host_disconnected {
             return (
                 match &info.id.location {
@@ -3144,6 +3245,12 @@ impl ScreenPane {
         (label, if info.is_running() { CompactStatusTone::Running } else { CompactStatusTone::Muted })
     }
 
+    // With no picture, Live already centers its placeholder or the
+    // longer reconnecting message. Keep other notices in the header.
+    fn status_in_live_well(&self, info: &ScreenInfo, label: &str, has_shot: bool) -> bool {
+        self.shown_tab() == Tab::Live && !info.capabilities.host_disconnected && !has_shot && label == self.state.live_placeholder()
+    }
+
     /// Single-row compact strip placed right of the TabView's tabs on short wide
     /// horizontal tiles (`tile-h-third`, Opus #7 / Neon-look #12 / Astra #22).
     fn compact_inline_bar(&mut self, info: &ScreenInfo, cx: &mut Cx<Self>) -> Element {
@@ -3155,30 +3262,31 @@ impl ScreenPane {
         let control_label = control_label(controlling, self.state.control_pending);
         // Keep the compact buttons above the page border when the 22 pt tab
         // strip lands between device pixels.
-        let control_btn = Button::new(control_label).small().id("take-control").min_width(control_width(true).max(104.0)).enabled(can_control).on_click(cx.listener(|p: &mut ScreenPane, _, cx| {
+        let control_btn = Button::new(control_label).small().id("take-control").min_width(inline_control_width()).enabled(can_control).on_click(cx.listener(|p: &mut ScreenPane, _, cx| {
             if p.state.controlling() || p.state.control_pending {
                 p.stop_controlling(cx);
             } else {
                 p.take_control(cx);
             }
         }));
-        let overflow_btn = Button::new("Screen").menu().small().id("screen-overflow").min_width(0.0).on_click(cx.listener(|p: &mut ScreenPane, _, cx| {
+        let overflow_btn = inline_screen_menu().on_click(cx.listener(|p: &mut ScreenPane, _, cx| {
             let at = cx.mouse_position();
             p.open_screen_menu_at(at, cx);
         }));
 
         let title = SharedString::from(info.display_name().to_owned());
         let (status_label, status_tone) = self.compact_inline_status(info);
+        let in_well = self.status_in_live_well(info, &status_label, has_shot);
         let status_label = SharedString::from(status_label);
         let title_at = self.title_at.clone();
         let face = canvas(move |g, r| {
             title_at.set(Default::default());
             olo_kit::review::own_grid(g, r);
             let p = theme::palette();
-            let icon_sz = 16.0_f32;
+            let icon_sz = INLINE_ICON;
             let icon = style::snap(g, Bounds { origin: point(r.left(), r.center().y - px(icon_sz / 2.0)), size: size(px(icon_sz), px(icon_sz)) });
             icons::paint(g, icon, "agent-screens");
-            let x = icon.right() + px(6.0);
+            let x = icon.right() + px(m::TIGHT);
             let avail = (r.right() - x).max(px(0.0));
             if avail < px(24.0) {
                 return;
@@ -3217,7 +3325,7 @@ impl ScreenPane {
                 };
                 let text_room = (r.right() - text_x).max(px(0.0));
                 let fits = |t: &str| style::text_width(t.to_owned(), style::SMALL_SIZE, style::ui_font(weight)) <= text_room;
-                match if text_room >= px(24.0) { status_said_whole(&status_label, status_tone, fits) } else { None } {
+                match if !in_well && text_room >= px(24.0) { status_said_whole(&status_label, status_tone, fits) } else { None } {
                     // (Said whole to an agent where a part of it is drawn: "lead’s screen"
                     // alone lost what the dot says, that it runs.)
                     Some(label) => {
@@ -3225,7 +3333,7 @@ impl ScreenPane {
                         agent::record(g, agent::Node::label(status_label.clone(), st_r));
                     }
                     // (Drawn as its dot alone, said whole to an agent.)
-                    None => agent::record(g, agent::Node::label(status_label.clone(), Bounds { origin: point(sx, r.top()), size: size(px(13.0), r.size.height) })),
+                    None => status_dot_label(g, status_label.clone(), sx, r),
                 }
             }
         })
@@ -3262,11 +3370,15 @@ impl ScreenPane {
         let disconnected = info.capabilities.host_disconnected;
         let line_parts = self.state.header_subtitle_parts(actions, last, started, now, self.show_header_size);
         let state_word = screen_state_word(&info);
+        let limited = show_restart_limit(&info);
         let has_location = info.capabilities.show_location || screen_host_label(&info).is_some();
         let compact_status = layout.hide_subtitle.then(|| self.compact_inline_status(&info));
+        let in_well = compact_status.as_ref().is_some_and(|(label, _)| self.status_in_live_well(&info, label, self.live.read(cx).has_shot()));
         let title = SharedString::from(info.display_name().to_owned());
         let renaming_now = self.renaming.is_some();
         let hide_sub = layout.hide_subtitle;
+        // A short tile puts the reason beside the title with a gap and a status dot.
+        let inline_reason = if limited && hide_sub { px(10.0 + 13.0) + style::text_width(state_word.to_owned(), style::SMALL_SIZE, style::ui_font(FontWeight::BOLD)) } else { px(0.0) };
         let icon_sz = if hide_sub { 24.0_f32 } else { 32.0_f32 };
         let icon_gap = if hide_sub { 8.0 } else { m::SPACING };
         let title_at = self.title_at.clone();
@@ -3291,7 +3403,8 @@ impl ScreenPane {
                 // Neon-look #8: vertically center the 2-line title+subtitle block
                 // against the 32 pt icon (`4..36`) and 24 pt buttons (`8..32`).
                 let (title_y, title_pt) = if hide_sub { (r.center().y, 14.0) } else { (r.top() + px(13.0), 15.0) };
-                let t = style::label_fit(g, x, title_y, style::Align::Left, title.clone(), title_pt, style::ui_font(FontWeight::BOLD), c(p.panel_text), w);
+                let title_room = (w - inline_reason).max(px(24.0));
+                let t = style::label_fit(g, x, title_y, style::Align::Left, title.clone(), title_pt, style::ui_font(FontWeight::BOLD), c(p.panel_text), title_room);
                 agent::record(g, agent::Node { role: "Heading", name: Some(title.clone()), bounds: t, enabled: true, clickable: !disconnected, ..Default::default() });
                 title_at.set(t);
                 if hide_sub
@@ -3319,14 +3432,14 @@ impl ScreenPane {
                         let text_x = sx + px(13.0);
                         let text_room = (r.right() - text_x).max(px(0.0));
                         let fits = |t: &str| style::text_width(t.to_owned(), style::SMALL_SIZE, style::ui_font(weight)) <= text_room;
-                        match if text_room >= px(24.0) { status_said_whole(label, tone, fits) } else { None } {
+                        match if !in_well && text_room >= px(24.0) { status_said_whole(label, tone, fits) } else { None } {
                             Some(said) => {
                                 let baseline = style::baseline_at(g, title_y, title_pt);
                                 let st_r = style::label_on_baseline_fit(g, text_x, baseline, style::Align::Left, said, style::SMALL_SIZE, style::ui_font(weight), ink, text_room);
                                 agent::record(g, agent::Node::label(label.clone(), st_r));
                             }
                             // (Drawn as its dot alone, said whole to an agent.)
-                            None => agent::record(g, agent::Node::label(label.clone(), Bounds { origin: point(sx, r.top()), size: size(px(13.0), r.size.height) })),
+                            None => status_dot_label(g, label.clone().into(), sx, r),
                         }
                     }
                 }
@@ -3341,7 +3454,13 @@ impl ScreenPane {
             if disconnected {
                 paint_status_ring(g, dot_center, 8.0, tertiary_ink(&p, p.panel_background));
             } else {
-                let dot = if running { c(p.success) } else { style::disabled_text(&p) };
+                let dot = if running {
+                    c(p.success)
+                } else if limited {
+                    c(p.failure)
+                } else {
+                    style::disabled_text(&p)
+                };
                 paint_status_dot(g, dot_center, 8.0, dot);
             }
             let sub_w = (w - px(14.0)).max(px(0.0));
@@ -3358,7 +3477,13 @@ impl ScreenPane {
             if shown.len() == 1 && has_location && style::text_width(text.clone(), style::PLAIN_SIZE, plain.clone()) > sub_w {
                 text = state_word.to_owned();
             }
-            let sub_ink = if disconnected { tertiary_ink(&p, p.panel_background) } else { style::secondary_text(&p) };
+            let sub_ink = if disconnected {
+                tertiary_ink(&p, p.panel_background)
+            } else if limited {
+                c(olo_theme::readable(p.failure, p.panel_background, 4.5))
+            } else {
+                style::secondary_text(&p)
+            };
             let t = style::label_fit(g, x + px(14.0), line_y, style::Align::Left, text.clone(), style::PLAIN_SIZE, plain, sub_ink, sub_w);
             agent::record(g, agent::Node::label(text, t));
         })
@@ -3428,7 +3553,6 @@ impl ScreenPane {
             return div().w_full().h(px(HEADER_H)).flex_shrink_0().flex().flex_row().items_center().child(face).into_any_element();
         }
 
-        const ACTION_MIN: f32 = 96.0;
         let shot = Button::new("Take Screenshot…").min_width(ACTION_MIN).enabled(self.can_shoot(cx)).on_click(cx.listener(|p: &mut ScreenPane, _, cx| p.ask_screenshot(cx)));
         let start_btn = (!running).then(|| {
             let busy = self.state.busy();
@@ -3443,9 +3567,19 @@ impl ScreenPane {
             }))
         });
 
-        // On a shared row, reserve one button's width for the name.
-        // Otherwise a name like “Review notes” can shrink to “R…”.
-        let face_width = if layout.wrap_buttons { 0.0 } else { icon_sz + icon_gap + ACTION_MIN + m::SPACING };
+        // Let the Screen menu take the buttons before they crowd out
+        // the name or the reason the window server stopped.
+        let face_width = if layout.wrap_buttons {
+            0.0
+        } else {
+            let text_width = if limited && !hide_sub {
+                let reason = style::text_width(state_word.to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
+                ACTION_MIN.max(14.0 + f32::from(reason).ceil())
+            } else {
+                ACTION_MIN + f32::from(inline_reason)
+            };
+            icon_sz + icon_gap + text_width + m::SPACING
+        };
         let room = width - face_width - menu_width;
         let start_width = start_btn.as_ref().map_or(0.0, |start| start.natural_width() + HEADER_BTN_GAP);
         let show_shot = (!layout.wrap_buttons || running) && start_width + shot.natural_width() + HEADER_BTN_GAP <= room;
@@ -3604,12 +3738,6 @@ impl ScreenPane {
         };
         let mut input = div().absolute().inset_0().child(ring);
         if controlling {
-            let (sw, sh) = self.state.live_logical_size();
-            let to_screen = move |pic: Bounds<Pixels>, pos: Point<Pixels>| -> (f64, f64) {
-                let x = (f32::from(pos.x - pic.left()) / f32::from(pic.size.width)).clamp(0.0, 1.0) as f64 * sw;
-                let y = (f32::from(pos.y - pic.top()) / f32::from(pic.size.height)).clamp(0.0, 1.0) as f64 * sh;
-                (x, y)
-            };
             let button = |b: MouseButton| match b {
                 MouseButton::Left => Some(screens::LEFT),
                 MouseButton::Right => Some(screens::RIGHT),
@@ -3624,7 +3752,7 @@ impl ScreenPane {
                     let Some(pic) = p.live_at.get() else { return };
                     let over = pic.contains(&e.position) && p.live_hovered;
                     if over || !p.state.pressed.is_empty() {
-                        let (x, y) = to_screen(pic, e.position);
+                        let (x, y) = p.state.screen_point(pic, e.position);
                         p.state.handle_pointer_move(x, y);
                     }
                 }))
@@ -3632,7 +3760,7 @@ impl ScreenPane {
                 .on_any_mouse_down(cx.listener(move |p: &mut ScreenPane, e: &MouseDownEvent, cx| {
                     let Some(pic) = p.live_at.get().filter(|pic| pic.contains(&e.position)) else { return };
                     let Some(button) = button(e.button) else { return };
-                    let (x, y) = to_screen(pic, e.position);
+                    let (x, y) = p.state.screen_point(pic, e.position);
                     p.live_focus.focus(cx);
                     p.state.handle_pointer_button(x, y, button, true);
                     cx.prevent_default();
@@ -3641,12 +3769,12 @@ impl ScreenPane {
                 .on_window_mouse_up(cx.listener(move |p: &mut ScreenPane, e: &MouseUpEvent, _| {
                     let Some(button) = button(e.button) else { return };
                     let Some(pic) = p.live_at.get() else { return };
-                    let (x, y) = to_screen(pic, e.position);
+                    let (x, y) = p.state.screen_point(pic, e.position);
                     p.state.handle_pointer_button(x, y, button, false);
                 }))
                 .on_scroll_wheel(cx.listener(move |p: &mut ScreenPane, e: &ScrollWheelEvent, cx| {
                     let Some(pic) = p.live_at.get() else { return };
-                    let (x, y) = to_screen(pic, e.position);
+                    let (x, y) = p.state.screen_point(pic, e.position);
                     if p.state.handle_scroll(x, y, e.delta) {
                         cx.stop_propagation();
                     }
@@ -3699,14 +3827,17 @@ impl ScreenPane {
 
         // What is going on, and the control button.
         let now = history::now_ms();
-        let latest = self.replay.as_ref().and_then(|r| {
-            let r = r.read(cx);
+        let replay = self.replay.as_ref().map(|r| r.read(cx));
+        let latest = replay.and_then(|r| {
+            if info.id.is_local() && r.unavailable().is_some() {
+                return None;
+            }
             let acts = r.actions();
             let a = acts.iter().rev().find(|a| !a.is_oversized())?;
-            self.state.latest_action_is_current(a, acts.len()).then(|| a.clone())
+            self.state.latest_action_is_current(a, acts.len()).then_some(a)
         });
-        let latest_runs = self.state.live_latest_runs(latest.as_ref(), now);
-        let (mut status_text, primary_ink) = self.state.live_status_line(latest.as_ref(), now);
+        let latest_runs = self.state.live_latest_runs(latest, now);
+        let (mut status_text, primary_ink) = self.state.live_status_line(replay);
         // State each status once: when the Live well has no picture yet and
         // already displays the disconnected or loading overlay (or identical
         // placeholder sentence), leave the footer line quiet unless there is
@@ -3840,6 +3971,28 @@ impl ScreenPane {
                     cb(cx);
                 }
             }
+            PaneMsg::LiveScale { watch, conn_gen, capture, scale } => {
+                let stale = match &capture {
+                    Some(local) => !local.is_current(),
+                    None => self.live_gen.is_retired(watch, conn_gen) || self.live_gen.shown.is_some_and(|(w, g)| w == watch && g > conn_gen),
+                };
+                if stale
+                    || !self.watching.as_ref().is_some_and(|(_, id, _, _)| *id == watch)
+                    || !(0.5..=8.0).contains(&scale)
+                    || self.state.live_scale.as_ref().is_some_and(|s| s.applies_to(watch, conn_gen) && s.value == scale)
+                {
+                    return;
+                }
+                self.state.live_scale = Some(OutputScale { watch, conn_gen, capture, value: scale });
+                if let Some((w, h)) = self.state.live_pixel_size {
+                    self.state.on_live_frame_size(w, h);
+                    if let Some(cb) = self.live_scale_cb.clone() {
+                        cb(cx);
+                    }
+                    cx.invalidate();
+                }
+                return;
+            }
             PaneMsg::LiveFrameReady => {
                 self.live_frame_queued.store(false, Ordering::Release);
                 let pending = self.pending_live.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -3852,7 +4005,7 @@ impl ScreenPane {
                     let prev_size = self.state.live_pixel_size;
                     self.state.failure = None;
                     self.state.live_status = LiveStatus::Streaming;
-                    self.state.on_live_frame_size(shot.size[0], shot.size[1]);
+                    self.state.on_live_picture(watch, conn_gen, shot.size[0], shot.size[1]);
                     self.live.update(cx, |w, cx| w.set_shot(shot, cx));
                     // B.1 (#5): tell the backend that the pane has accepted and
                     // displayed a live picture from this connection so remote
@@ -3880,7 +4033,7 @@ impl ScreenPane {
                 let prev_size = self.state.live_pixel_size;
                 self.state.failure = None;
                 self.state.live_status = LiveStatus::Streaming;
-                self.state.on_live_frame_size(buffer.width as usize, buffer.height as usize);
+                self.state.on_live_picture(watch, conn_gen, buffer.width as usize, buffer.height as usize);
                 let size = (buffer.width, buffer.height);
                 let key = self.live.update(cx, |w, cx| {
                     w.set_live(size, cx);
@@ -4112,7 +4265,7 @@ impl ScreenPane {
                     }
                     Err(e) => {
                         if self.state.on_started_reply(&id, None) {
-                            self.alert(&tr!("The screen couldn’t be started: {}", e), cx);
+                            self.alert(&tr!("The screen couldn’t be started: {}", screens::start_error_message(&e)), cx);
                         }
                     }
                 }
@@ -4361,10 +4514,10 @@ impl View for ScreenPane {
         let labels: Vec<SharedString> = tabs.iter().map(|t| SharedString::from(t.label())).collect();
         let i = tabs.iter().position(|t| *t == shown).unwrap_or(0);
         let mut tab_view = TabView::new("screen-tabs", labels, i);
-        let mut inset = m::WINDOW_INSET;
+        let (layout, mut inset) = layout.outer_insets(self.host_insets);
         if self.beside_sheet && !running || pane_w < NARROW_HEADER_WRAP_W {
             let whole = tab_view.whole_width();
-            inset = ((pane_w - whole) / 2.0).floor().clamp(0.0, m::WINDOW_INSET);
+            inset = ((pane_w - whole) / 2.0).floor().clamp(0.0, inset);
             if pane_w < whole {
                 tab_view = tab_view.fit_names();
             }
@@ -4456,9 +4609,9 @@ impl View for ScreenPane {
         } else {
             tab_view.child(content).into_any_element()
         };
-        if inline_recording || !editing_title && layout.compact_inline_tabs && shown == Tab::Live {
-            let tab_outer_w = pane_w - 2.0 * inset;
-            let tabs_right = tab_view_tabs_right_edge(&tab_strs, tab_outer_w);
+        let inline = inline_recording || !editing_title && layout.compact_inline_tabs && shown == Tab::Live;
+        let tab_outer_w = pane_w - 2.0 * inset;
+        if inline && let Some(left) = inline_bar_left(&tab_strs, tab_outer_w, self.host_insets && shown == Tab::Live) {
             let inline_bar = self.compact_inline_bar(&info, cx);
             return div()
                 .size_full()
@@ -4474,7 +4627,7 @@ impl View for ScreenPane {
                         .flex()
                         .flex_col()
                         .child(div().flex_1().min_h_0().child(tab_body))
-                        .child(div().absolute().top_0().left(px(tabs_right + 14.0)).right_0().h(px(olo_kit::widgets::TAB_HEIGHT)).child(inline_bar)),
+                        .child(div().absolute().top_0().left(px(left)).right_0().h(px(olo_kit::widgets::TAB_HEIGHT)).child(inline_bar)),
                 )
                 .into_any_element();
         }
@@ -4490,6 +4643,28 @@ enum CompactStatusTone {
     Warning,
     Error,
     Muted,
+}
+
+fn inline_control_width() -> f32 {
+    control_width(true).max(104.0)
+}
+
+fn inline_screen_menu() -> Button {
+    Button::new("Screen").menu().small().id("screen-overflow").min_width(0.0)
+}
+
+/// Use the existing short header if the translated buttons would
+/// squeeze the screen name into the gap between them and the last tab.
+fn inline_bar_left(tabs: &[&str], width: f32, reserve_title: bool) -> Option<f32> {
+    let left = tab_view_tabs_right_edge(tabs, width) + 14.0;
+    if reserve_title {
+        let buttons = inline_control_width() + HEADER_BTN_GAP + inline_screen_menu().natural_width();
+        let face = INLINE_ICON + m::TIGHT + ACTION_MIN;
+        if width - left < face + m::SPACING + buttons {
+            return None;
+        }
+    }
+    Some(left)
 }
 
 /// Exact right edge of the last rendered tab in `TabView::places` (matching
@@ -4563,33 +4738,38 @@ fn truncate_command_clean(g: &mut Painter, cmd: &str, font_size: f32, font: &olo
 /// the screen or under it). `live_only_when_cramped` as the host would set it
 /// ([`ScreenPane::set_live_only_when_cramped`]).
 pub fn fit_scale_in(pane_w: f32, pane_h: f32, live_only_when_cramped: bool, screen_w: f32, screen_h: f32) -> Option<f32> {
-    analytical_live_fit_scale(pane_w, pane_h, false, live_only_when_cramped, screen_w, screen_h)
+    analytical_live_fit_scale(pane_w, pane_h, false, live_only_when_cramped, false, screen_w, screen_h)
 }
 
-fn analytical_live_fit_scale(pane_w: f32, pane_h: f32, hide_header_actions: bool, live_only_when_cramped: bool, sw: f32, sh: f32) -> Option<f32> {
+/// Like [`fit_scale_in`] when the host already provides the outside
+/// margins ([`ScreenPane::set_host_insets`]).
+pub fn fit_scale_in_page(pane_w: f32, pane_h: f32, live_only_when_cramped: bool, screen_w: f32, screen_h: f32) -> Option<f32> {
+    analytical_live_fit_scale(pane_w, pane_h, false, live_only_when_cramped, true, screen_w, screen_h)
+}
+
+fn analytical_live_fit_scale(pane_w: f32, pane_h: f32, hide_header_actions: bool, live_only_when_cramped: bool, host_insets: bool, sw: f32, sh: f32) -> Option<f32> {
     if pane_w <= 0.0 || pane_h <= 0.0 || sw <= 0.0 || sh <= 0.0 {
         return None;
     }
-    let layout = plan_pane_chrome(pane_w, pane_h, true, live_only_when_cramped);
+    let (layout, inset) = plan_pane_chrome(pane_w, pane_h, true, live_only_when_cramped).outer_insets(host_insets);
+    let tab_outer_w = (pane_w - 2.0 * inset).max(1.0);
     let tab_h = olo_kit::widgets::TAB_HEIGHT;
     let frame_pts = 2.0_f32;
     let (well_w, well_h) = if layout.live_only {
         (pane_w, pane_h)
-    } else if layout.compact_inline_tabs {
-        let tab_outer_w = (pane_w - 2.0 * m::WINDOW_INSET).max(1.0);
-        let tab_outer_h = (pane_h - 12.0).max(1.0);
+    } else if layout.compact_inline_tabs && (!host_insets || inline_bar_left(&Tab::RUNNING.map(Tab::label), tab_outer_w, true).is_some()) {
+        let tab_outer_h = (pane_h - 2.0 * layout.outer_py).max(1.0);
         let w = (tab_outer_w - 2.0 * frame_pts - 2.0 * COMPACT_WELL_PAD).max(1.0);
         let h = (tab_outer_h - tab_h - 2.0 * frame_pts - 2.0 * COMPACT_WELL_PAD).max(1.0);
         (w, h)
     } else if layout.hide_footer_caption {
-        let tab_outer_w = (pane_w - 2.0 * m::WINDOW_INSET).max(1.0);
         let tab_outer_h = (pane_h - 2.0 * layout.outer_py - COMPACT_HEADER_H - layout.outer_gap).max(1.0);
         let w = (tab_outer_w - 2.0 * frame_pts - 2.0 * COMPACT_WELL_PAD).max(1.0);
         let h = (tab_outer_h - tab_h - 2.0 * frame_pts - 2.0 * COMPACT_WELL_PAD).max(1.0);
         (w, h)
     } else {
         let live_gap = if layout.outer_gap < m::SPACING { layout.outer_gap } else { m::SPACING };
-        let w = (pane_w - 4.0 * m::WINDOW_INSET).max(1.0);
+        let w = (tab_outer_w - 2.0 * m::WINDOW_INSET).max(1.0);
         let tab_content_h = layout.tab_content_height(pane_h, hide_header_actions).max(1.0);
         let h = (tab_content_h - live_gap - m::CONTROL_HEIGHT).max(1.0);
         (w, h)
@@ -5054,6 +5234,55 @@ mod tests {
     }
 
     #[test]
+    fn live_reports_a_pending_or_failed_local_history_until_it_can_be_read() {
+        let _lint = olo_kit::lint::Lint::new();
+        let (pictures, live) = mpsc::channel();
+        let (events, history) = mpsc::channel();
+        let mut source = MockSource::local_running("work");
+        let mock = Arc::get_mut(&mut source).unwrap();
+        mock.live_callbacks = Some(pictures);
+        mock.history_callbacks = Some(events);
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Live", 1050.0, 680.0), move |cx| {
+            let mut pane = ScreenPane::new(Tab::Live, cx);
+            pane.set_source(Some(source), cx);
+            pane
+        });
+        let live = live.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+        let history = history.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+        let shown = || {
+            let nodes = olo_kit::lint::nodes(&window);
+            nodes.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>().join("\n")
+        };
+        live(LiveEvent::Status(LiveStatus::Streaming));
+        live(LiveEvent::Rgba(Arc::new(Shot { size: [3, 1], rgba: vec![4; 12] })));
+        olo_kit::lint::until_drawn(&window, "the first picture", |pane, _| pane.state.live_pixel_size == Some((3, 1)));
+        let waiting = shown();
+
+        history(HistoryEvent::loaded(vec![history::Action { at: 100, kind: "click".into(), ..Default::default() }], true, Arc::default()));
+        olo_kit::lint::until_drawn(&window, "the first action", |pane, cx| pane.latest_used(cx).is_some_and(|(_, time)| time == 100));
+        let current = shown();
+
+        history(HistoryEvent::Failed("unreadable /private/fixture".into()));
+        olo_kit::lint::until_drawn(&window, "the failed read", |pane, cx| pane.replay.as_ref().is_some_and(|r| r.read(cx).unavailable().is_some()));
+        let failed = shown();
+
+        history(HistoryEvent::loaded(Vec::new(), true, Arc::default()));
+        olo_kit::lint::until_drawn(&window, "the replacement history", |pane, cx| {
+            pane.replay.as_ref().is_some_and(|r| {
+                let r = r.read(cx);
+                r.loaded() && r.actions().is_empty() && r.unavailable().is_none()
+            })
+        });
+        let empty = shown();
+        window.close();
+
+        assert!(waiting.contains(tr!("Reading the history…")) && !waiting.contains(tr!("No actions yet")), "{waiting}");
+        assert!(current.contains(tr!("Latest:")) && current.contains("click"), "{current}");
+        assert!(failed.contains(tr!("Unavailable")) && !failed.contains(tr!("Latest:")) && !failed.contains("/private/") && !failed.contains(tr!("No actions yet")), "{failed}");
+        assert!(empty.contains(tr!("No actions yet")) && !empty.contains(tr!("Unavailable")), "{empty}");
+    }
+
+    #[test]
     fn result_filter_counts_follow_a_history_replaced_with_the_same_number_of_actions() {
         let _lint = olo_kit::lint::Lint::new();
         let (callbacks, history) = mpsc::channel();
@@ -5066,19 +5295,20 @@ mod tests {
             pane
         });
         let history = history.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
-        for (at, error) in [(100, None), (200, Some("window closed".to_owned()))] {
+        for (at, error, expected) in [(100, None, ["0", "1"]), (200, Some("window closed".to_owned()), ["1", "0"])] {
             history(HistoryEvent::loaded(vec![history::Action { at, kind: "click".into(), error, ..Default::default() }], true, Arc::default()));
             olo_kit::lint::until_drawn(&window, "replaced action", move |pane, cx| pane.latest_used(cx).is_some_and(|(_, time)| time == at));
+            let result = olo_kit::lint::nodes(&window).into_iter().find(|node| node.role == "ComboBox" && node.name.as_deref() == Some(tr!("Result"))).unwrap();
+            let at = point(px(result.x + result.width / 2.0), px(result.y + result.height / 2.0));
+            for down in [true, false] {
+                olo_kit::lint::drawn(&window, move |cx| cx.headless_clicks(at, olo_kit::MouseButton::Left, down, olo_kit::Modifiers::default(), 1)).recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+            }
+            let menu = olo_kit::lint::drawn(&window, olo_kit::menu::shown).expect("Result menu");
+            let counts = ["v:failed", "v:ok"].map(|cmd| menu.find_action(cmd).and_then(|a| a.detail.as_ref()).map(|d| d.prefix.as_str()));
+            assert_eq!(counts, expected.map(Some));
+            olo_kit::lint::drawn(&window, olo_kit::menu::put_away);
         }
-        let result = olo_kit::lint::nodes(&window).into_iter().find(|node| node.role == "ComboBox" && node.name.as_deref() == Some(tr!("Result"))).unwrap();
-        let at = point(px(result.x + result.width / 2.0), px(result.y + result.height / 2.0));
-        for down in [true, false] {
-            olo_kit::lint::drawn(&window, move |cx| cx.headless_clicks(at, olo_kit::MouseButton::Left, down, olo_kit::Modifiers::default(), 1)).recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
-        }
-        let menu = olo_kit::lint::drawn(&window, olo_kit::menu::shown).expect("Result menu");
-        let counts = ["v:failed", "v:ok"].map(|cmd| menu.find_action(cmd).unwrap().keys.as_ref().unwrap().to_string());
         window.close();
-        assert_eq!(counts, ["1", "0"]);
     }
 
     #[test]
@@ -5379,6 +5609,154 @@ mod tests {
         });
         window.close();
         assert_eq!(result.recv().unwrap(), [true; 6], "the pane mishandled a stale, current or terminal capture event");
+    }
+
+    #[test]
+    fn a_click_follows_a_live_scale_change_without_a_new_picture() {
+        use olo_kit::lint::{HANG_GUARD, drawn, until_drawn};
+        let _lint = olo_kit::lint::Lint::new();
+        for local in [true, false] {
+            let mut source = if local { MockSource::local_running("desk") } else { MockSource::remote_running("machine", "host", "desk", true, None) };
+            let (callbacks, watched) = mpsc::channel();
+            Arc::get_mut(&mut source).unwrap().live_callbacks = Some(callbacks);
+            let log = source.log.clone();
+            let descriptor = source.info();
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Live", 800., 600.), |cx| ScreenPane::new(Tab::Live, cx));
+            change_pane(&window, move |pane, cx| pane.set_source(Some(source), cx));
+            let post = Arc::new(watched.recv_timeout(HANG_GUARD).unwrap());
+            let generation = CaptureGeneration::default();
+            let frame = Arc::new(Shot { size: [120, 60], rgba: vec![255; 120 * 60 * 4] });
+            post(if local { LiveEvent::Capture { generation: generation.clone(), event: CaptureEvent::Rgba(frame) } } else { LiveEvent::Rgba(frame) });
+            until_drawn(&window, "the live picture", |pane, cx| pane.live_has_shot(cx) && pane.live_at.get().is_some());
+            change_pane(&window, |pane, cx| pane.take_control(cx));
+            let recovered = if local { (40., 20.) } else { (60., 30.) };
+            for (scale, expected) in [(Some(1.0), (60., 30.)), (Some(1.5), (40., 20.)), (None, recovered)] {
+                if let Some(scale) = scale {
+                    post(if local { LiveEvent::Capture { generation: generation.clone(), event: CaptureEvent::Scale(scale) } } else { LiveEvent::Scale(scale) });
+                    if local {
+                        let expired = CaptureGeneration::default();
+                        expired.cancel();
+                        post(LiveEvent::Capture { generation: expired, event: CaptureEvent::Scale(2.0) });
+                    }
+                } else if !local {
+                    // Hold the UI for one turn. The old picture is dropped.
+                    // Its scale message and Reconnecting arrive after the
+                    // first keyframe from a host without scale updates.
+                    let send = post.clone();
+                    change_pane(&window, move |pane, cx| {
+                        pane.stop_controlling(cx);
+                        send(LiveEvent::Rgba(Arc::new(Shot { size: [80, 40], rgba: vec![0; 80 * 40 * 4] })));
+                        send(LiveEvent::Scale(2.0));
+                        send(LiveEvent::Status(LiveStatus::Reconnecting));
+                        send(LiveEvent::Status(LiveStatus::Streaming));
+                        send(LiveEvent::Rgba(Arc::new(Shot { size: [120, 60], rgba: vec![255; 120 * 60 * 4] })));
+                    });
+                    change_pane(&window, |pane, cx| pane.take_control(cx));
+                } else {
+                    // A single failed screenshot leaves the subscription
+                    // running. No fresh scale arrives with the next shot.
+                    post(LiveEvent::Capture { generation: generation.clone(), event: CaptureEvent::Failed("fixture capture lost".into()) });
+                    until_drawn(&window, "the interrupted capture", |pane, _| pane.state.failure.is_some());
+                    let shot = Arc::new(Shot { size: [120, 60], rgba: vec![255; 120 * 60 * 4] });
+                    post(LiveEvent::Capture { generation: generation.clone(), event: CaptureEvent::Rgba(shot) });
+                    until_drawn(&window, "the next local picture", |pane, cx| pane.live_has_shot(cx) && pane.live_at.get().is_some());
+                    change_pane(&window, |pane, cx| pane.take_control(cx));
+                }
+                let inventory = descriptor.clone();
+                change_pane(&window, move |pane, cx| pane.update_info(inventory, cx));
+                let at = drawn(&window, |cx| cx.update_main_view(|pane: &mut ScreenPane, _| pane.live_at.get().unwrap().center()).unwrap());
+                drawn(&window, move |cx| cx.headless_move(at, None, Default::default())).recv_timeout(HANG_GUARD).unwrap();
+                for down in [true, false] {
+                    drawn(&window, move |cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(HANG_GUARD).unwrap();
+                }
+                let pressed = log.lock().unwrap().inputs.drain(..).find_map(|batch| match batch.as_slice() {
+                    [SyntheticEvent::Move { x, y }, SyntheticEvent::Button { pressed: true, .. }] => Some((*x, *y)),
+                    _ => None,
+                });
+                assert_eq!(pressed, Some(expected), "local {local}, scale {scale:?}");
+            }
+            window.close();
+        }
+    }
+
+    #[test]
+    fn a_compact_live_header_keeps_the_failure_in_the_well_and_the_tip_on_its_dot() {
+        use olo_kit::lint::{HANG_GUARD, drawn, until_drawn};
+        let _lint = olo_kit::lint::Lint::new();
+        const LOST: &str = "Connection to host screen lost.";
+        const NOTICE: &str = "Waiting for the host to allow control of this screen.";
+        const SHORT: &str = "View only";
+        // A separate header with ample room and an inline header with
+        // a different warning that would end halfway through a word.
+        for (width, reason) in [(600.0, None), (780.0, Some(NOTICE)), (600.0, Some(SHORT))] {
+            let (callbacks, watched) = mpsc::channel();
+            let mut source = MockSource::remote_running("machine", "host", "Review notes", reason.is_none(), reason);
+            Arc::get_mut(&mut source).unwrap().live_callbacks = Some(callbacks);
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Live", width, 190.0), |cx| ScreenPane::new(Tab::Live, cx));
+            change_pane(&window, move |pane, cx| pane.set_source(Some(source), cx));
+            let live = watched.recv_timeout(HANG_GUARD).unwrap();
+            live(LiveEvent::Status(LiveStatus::Disconnected(LOST.into())));
+            until_drawn(&window, "lost screen", |pane, _| matches!(&pane.state.live_status, LiveStatus::Disconnected(msg) if msg == LOST));
+            let (lines, nodes, tips, lost_width, short_width) = drawn(&window, |cx| {
+                let lines = olo_kit::review::drawn_text(cx);
+                let lost = style::text_width(LOST, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
+                let short = style::text_width(SHORT, style::SMALL_SIZE, style::ui_font(FontWeight::BOLD));
+                (lines, cx.agent_nodes(), cx.cut_texts(), f32::from(lost), f32::from(short))
+            });
+            window.close();
+            // Review keeps a sample of each line. Match the painted words
+            // to the full agent label and measure them in the window's font.
+            let painted = |name: &str| {
+                lines
+                    .iter()
+                    .filter_map(|line| {
+                        let mid = line.rect.center();
+                        let at = point(px(mid.x), px(mid.y));
+                        let named = nodes.iter().any(|n| n.role == "Label" && n.name.as_ref().map(SharedString::as_str) == Some(name) && n.bounds.contains(&at));
+                        let cut = tips.iter().any(|(area, full)| area.contains(&at) && full.as_str() == name);
+                        named.then_some((line.rect.width(), cut))
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert!(matches!(painted(LOST).as_slice(), [(w, false)] if (*w - lost_width).abs() < 1.0), "{width} pt: {lines:?}");
+            if reason == Some(SHORT) {
+                assert!(matches!(painted(SHORT).as_slice(), [(w, false)] if (*w - short_width).abs() < 1.0), "{width} pt: {lines:?}");
+            } else {
+                assert!(painted(NOTICE).is_empty(), "{width} pt: {lines:?}");
+                let label = reason.unwrap_or(LOST);
+                let dot = nodes
+                    .iter()
+                    .any(|n| n.role == "Label" && n.name.as_ref().map(SharedString::as_str) == Some(label) && tips.iter().any(|(at, full)| at.contains(&n.bounds.center()) && full.as_str() == label));
+                assert!(dot, "the dot must still tell the whole status to agents and on hover");
+            }
+        }
+    }
+
+    #[test]
+    fn a_retired_watch_cannot_replace_the_next_screens_only_picture() {
+        use olo_kit::lint::{HANG_GUARD, drawn};
+        let _lint = olo_kit::lint::Lint::new();
+        let (callbacks, watched) = mpsc::channel();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Live", 800., 600.), |cx| ScreenPane::new(Tab::Live, cx));
+        let select = |name: &str| {
+            let mut source = MockSource::remote_running("machine", "host", name, true, None);
+            Arc::get_mut(&mut source).unwrap().live_callbacks = Some(callbacks.clone());
+            change_pane(&window, move |pane, cx| pane.set_source(Some(source), cx));
+            watched.recv_timeout(HANG_GUARD).unwrap()
+        };
+        let old = select("previous");
+        let next = select("current");
+        // The old worker took its last frame out of the delivery queue
+        // before Stop. Its callback finishes after the new keyframe.
+        change_pane(&window, move |_, _| {
+            next(LiveEvent::Scale(1.5));
+            next(LiveEvent::Rgba(Arc::new(Shot { size: [120, 60], rgba: vec![255; 120 * 60 * 4] })));
+            old(LiveEvent::Scale(2.0));
+            old(LiveEvent::Rgba(Arc::new(Shot { size: [80, 40], rgba: vec![0; 80 * 40 * 4] })));
+        });
+        let view = drawn(&window, |cx| cx.update_main_view(|pane: &mut ScreenPane, cx| (pane.live_has_shot(cx), pane.state.live_logical_size())).unwrap());
+        window.close();
+        assert_eq!(view, (true, (80., 40.)));
     }
 
     /// The desktop can move to another GPU while a screen is watched. The
@@ -5787,7 +6165,7 @@ mod tests {
         assert!(skewed.log.lock().unwrap().controlled_calls.is_empty());
         assert_eq!(skewed.log.lock().unwrap().clipboard_joins, 0);
 
-        let (status, primary) = pane.live_status_line(None, 10_000);
+        let (status, primary) = pane.live_status_line(None);
         assert_eq!(status, "Update Olo on this host to take control.");
         assert!(!primary);
         let ms = pane.menu_state(true, false, false, false, false, false);
@@ -5806,12 +6184,12 @@ mod tests {
         let mut pane_acts = PaneState::new(Tab::Live);
         pane_acts.set_source(Some(MockSource::remote_running("h1", "build-box", "qa-acts", true, None)));
         pane_acts.update_info(with_acts);
-        assert_eq!(pane_acts.live_status_line(None, 10_000).0, "");
+        assert_eq!(pane_acts.live_status_line(None).0, "");
 
         // Zero-action screen shows "No actions yet" uniformly on local and remote.
         let mut pane_empty = PaneState::new(Tab::Live);
         pane_empty.set_source(Some(MockSource::remote_running("h1", "build-box", "qa-empty", true, None)));
-        assert_eq!(pane_empty.live_status_line(None, 10_000).0, "No actions yet");
+        assert_eq!(pane_empty.live_status_line(None).0, "No actions yet");
 
         // Finding 24: local screen allows Take Control from History before Live opens,
         // while remote screen still gates on first live frame.
@@ -5891,7 +6269,7 @@ mod tests {
         assert_eq!(pane.on_remote_control(false, Some("Someone else is controlling this screen.".into())), Some(false));
         assert!(!pane.controlling());
         assert_eq!(remote.log.lock().unwrap().controlled_calls, vec![true]);
-        let (status, primary) = pane.live_status_line(None, 10_000);
+        let (status, primary) = pane.live_status_line(None);
         assert_eq!(status, "Someone else is controlling this screen.");
         assert!(!primary);
     }
@@ -5993,14 +6371,14 @@ mod tests {
         assert_eq!(pane.take_control(), Ok(ControlAcquire::Acquired));
         assert!(pane.on_live_status(LiveStatus::Disconnected("Connection lost.".into())));
         assert!(!pane.controlling());
-        let (status, primary) = pane.live_status_line(None, 10_000);
+        let (status, primary) = pane.live_status_line(None);
         assert_eq!(status, "Connection lost.");
         assert!(!primary);
 
         assert_eq!(pane.take_control(), Ok(ControlAcquire::Acquired));
         assert!(pane.on_live_failed("Stream closed: bad tile".into()));
         assert!(!pane.controlling());
-        let (status, _) = pane.live_status_line(None, 10_000);
+        let (status, _) = pane.live_status_line(None);
         assert_eq!(status, "Stream closed: bad tile");
         assert_eq!(ok_src.log.lock().unwrap().controlled_calls, vec![true, false, true, false]);
     }
@@ -6258,7 +6636,7 @@ mod tests {
 
         // Warning while watching shows message and never revokes control.
         assert!(!pane.on_live_status(LiveStatus::Warning("Couldn't capture the screen: busy".into())));
-        let (status, primary) = pane.live_status_line(None, 10_000);
+        let (status, primary) = pane.live_status_line(None);
         assert_eq!(status, "Couldn't capture the screen: busy");
         assert!(!primary);
         assert_eq!(pane.live_placeholder(), "Couldn't capture the screen: busy");
@@ -6268,7 +6646,7 @@ mod tests {
         assert!(pane.controlling());
         assert!(!pane.on_live_status(LiveStatus::Warning("Screen picture exceeds limit.".into())));
         assert!(pane.controlling(), "Warning must never drop control");
-        let (status, primary) = pane.live_status_line(None, 10_000);
+        let (status, primary) = pane.live_status_line(None);
         assert_eq!(status, "You have control — Screen picture exceeds limit.");
         assert!(primary);
 
@@ -6502,10 +6880,10 @@ mod tests {
         assert!(v_third.wrap_buttons);
 
         // Opus #1 / Neon-look #1: analytical zoom scale tracks tile dimensions immediately.
-        let s_full = analytical_live_fit_scale(960.0, 620.0, false, false, 1440.0, 900.0).unwrap();
-        let s_vhalf = analytical_live_fit_scale(640.0, 620.0, false, false, 1440.0, 900.0).unwrap();
-        let s_vthird = analytical_live_fit_scale(426.0, 620.0, true, false, 1440.0, 900.0).unwrap();
-        let s_hhalf = analytical_live_fit_scale(1000.0, 275.0, false, false, 1440.0, 900.0).unwrap();
+        let s_full = analytical_live_fit_scale(960.0, 620.0, false, false, false, 1440.0, 900.0).unwrap();
+        let s_vhalf = analytical_live_fit_scale(640.0, 620.0, false, false, false, 1440.0, 900.0).unwrap();
+        let s_vthird = analytical_live_fit_scale(426.0, 620.0, true, false, false, 1440.0, 900.0).unwrap();
+        let s_hhalf = analytical_live_fit_scale(1000.0, 275.0, false, false, false, 1440.0, 900.0).unwrap();
         assert!(s_full > s_vhalf && s_vhalf > s_vthird, "narrower tiles must decrease zoom scale: full={s_full} vhalf={s_vhalf} vthird={s_vthird}");
         assert!(s_hhalf < s_full, "shorter h-half tile must shrink zoom scale: hhalf={s_hhalf} full={s_full}");
         // A pane too short for its header and tabs (110 pt, under a sheet of its host's in a

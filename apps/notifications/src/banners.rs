@@ -744,13 +744,14 @@ impl View for Banners {
                 let small = Bounds::new(point(head.left() + px(INSET - ICON_MARGIN), mid - px(8.0)), size(px(16.0), px(16.0)));
                 let names = crate::named_icons(group.icon.as_deref(), group.desktop_entry.as_deref(), &group.app);
                 paint_mark(g, small, &group.app, group.accent, group.via, &names);
-                let name = if group.app.is_empty() { "Notification" } else { shown_sender(&group.app) };
+                let name = if group.app.is_empty() { olo_kit::words::tr("Notification") } else { shown_sender(&group.app) };
                 let mut close_room = look::CLOSE + 8.0;
                 let small_font = style::ui_font(FontWeight::NORMAL);
                 // Pinned (all of them): it says so, by the close box.
                 if group.cards.iter().all(|c| c.pinned == Some(true)) {
-                    let r = style::label(g, head.right() - px(INSET + close_room), mid, Align::Right, "Pinned", style::DETAIL_SIZE, small_font.clone(), style::disabled_text(&p));
-                    agent::record(g, agent::Node::label("Pinned", r));
+                    let pinned = olo_kit::words::tr("Pinned");
+                    let r = style::label(g, head.right() - px(INSET + close_room), mid, Align::Right, pinned, style::DETAIL_SIZE, small_font.clone(), style::secondary_text(&p));
+                    agent::record(g, agent::Node::label(pinned, r));
                     close_room += f32::from(r.size.width) + 8.0;
                 }
                 // Whose they are, quietly: its title is what's bold (two
@@ -907,16 +908,23 @@ impl View for Banners {
             let head_mid = f32::from(g.frame.top()) + HEADER / 2.0;
             let all = Bounds::centered_at(point(px(WIDTH - INSET - look::CLOSE / 2.0), px(head_mid)), size(px(18.0), px(18.0)));
             let (first, members): (u32, Vec<(u32, bool)>) = (g.cards[0].id, g.cards.iter().map(|c| (c.id, c.pinned == Some(true))).collect());
-            let name = if g.app.is_empty() { "Notification".to_owned() } else { shown_sender(&g.app).to_owned() };
+            let name = if g.app.is_empty() { olo_kit::words::tr("Notification").to_owned() } else { shown_sender(&g.app).to_owned() };
             // (None for one that only its sender takes down.)
             if !g.cards.iter().all(|c| c.fixed) {
-                root = root.child(close_area(cx, format!("close-all-{first}"), all, if single { "Close".into() } else { olo_kit::tr!("Close All from {}", name) }, (first, false), move |b, cx| {
-                    for &(id, pinned) in &members {
-                        if single || !pinned {
-                            b.did(id, Did::Dismiss, cx);
+                root = root.child(close_area(
+                    cx,
+                    format!("close-all-{first}"),
+                    all,
+                    if single { olo_kit::tr!("Close").to_owned() } else { olo_kit::tr!("Close All from {}", name) },
+                    (first, false),
+                    move |b, cx| {
+                        for &(id, pinned) in &members {
+                            if single || !pinned {
+                                b.did(id, Did::Dismiss, cx);
+                            }
                         }
-                    }
-                }));
+                    },
+                ));
             }
             for c in &g.cards {
                 let id = c.id;
@@ -996,7 +1004,7 @@ impl View for Banners {
                 }
                 if !single && !c.fixed && hovered == Some(id) {
                     let close = Bounds::centered_at(card_close_at(c.rect), size(px(18.0), px(18.0)));
-                    root = root.child(close_area(cx, format!("close-{id}"), close, "Close".into(), (id, true), move |b, cx| b.did(id, Did::Dismiss, cx)));
+                    root = root.child(close_area(cx, format!("close-{id}"), close, olo_kit::tr!("Close").to_owned(), (id, true), move |b, cx| b.did(id, Did::Dismiss, cx)));
                 }
                 // Actions along the bottom, side by side from the right as
                 // in an alert (small ones a little closer), the one that
@@ -1112,6 +1120,45 @@ fn close_area(cx: &Cx<Banners>, id: String, r: Bounds<Pixels>, what: String, key
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_close_box_on_a_single_and_a_grouped_notice_uses_the_desktop_language() {
+        crate::tests::with_banners_in("de", |_| {
+            let _program = olo_kit::lint::Lint::new();
+            let mut notes = crate::Notifications::load(olo_kit::Proxy::new(|_| {}));
+            let note = |id| crate::store::Entry { id, app: "Rex".into(), summary: format!("Note {id}"), time: crate::now_secs(), ..Default::default() }.to_note(None);
+            notes.show(note(1));
+            let shared = std::sync::Arc::new(olo_sync::Mutex::new(notes));
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Notifications", WIDTH, 280.), move |cx| Banners::new(shared, cx));
+            let buttons = || {
+                olo_kit::lint::drawn(&window, |cx| {
+                    let mut names = agent::tree(cx).nodes.into_iter().filter(|n| n.role == "Button").filter_map(|n| n.name).collect::<Vec<_>>();
+                    names.sort();
+                    names
+                })
+            };
+            let single = buttons();
+            window.update(move |view, cx| {
+                let mut notes = view.shared.lock().unwrap();
+                notes.show(note(2));
+                notes.hover(Some(1));
+                cx.invalidate();
+            });
+            let grouped = buttons();
+            window.update(move |view, cx| {
+                let mut notes = view.shared.lock().unwrap();
+                for id in [1, 2] {
+                    notes.set_pinned(id, true);
+                }
+                cx.invalidate();
+            });
+            let labels = olo_kit::lint::drawn(&window, |cx| agent::tree(cx).nodes.into_iter().filter_map(|n| n.name).collect::<Vec<_>>());
+            assert!(labels.iter().any(|n| n == "Angeheftet"), "{labels:?}");
+            window.close();
+            assert_eq!(single, ["Schließen"]);
+            assert_eq!(grouped, ["Alle von Rex schließen", "Schließen"]);
+        });
+    }
 
     /// The one set apart (a Delete) leads the row only beside another action; left alone (its app gone, and
     /// the others with it), it's no button, only in the card's menu, never where the one reached for goes.

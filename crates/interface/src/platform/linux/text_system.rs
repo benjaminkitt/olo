@@ -21,7 +21,7 @@ use skrifa::{
     FontRef, MetadataProvider,
     instance::{Location, Size as Ppem},
     metrics::GlyphMetrics,
-    outline::{DrawSettings, HintingInstance, OutlinePen, SmoothMode, Target},
+    outline::{DrawSettings, Engine, GlyphStyles, HintingInstance, HintingOptions, OutlineGlyphCollection, OutlineGlyphFormat, OutlinePen, SmoothMode, Target},
     raw::TableProvider,
 };
 use std::{
@@ -45,6 +45,7 @@ struct Source {
     /// The `wght` axis's range, if it has one.
     wght: Option<(f32, f32)>,
     styles: OnceLock<Vec<DeclaredStyle>>,
+    hint_engine: OnceLock<Engine>,
     /// Colour glyphs (COLR, CBDT, sbix): emoji.
     color: bool,
     shaper: harfrust::ShaperData,
@@ -70,7 +71,7 @@ impl Source {
         let weight = font.axes().iter().find(|a| a.tag() == WGHT).map_or(weight, |a| a.default_value());
         let color = font.colr().is_ok() || font.cbdt().is_ok() || font.sbix().is_ok() || font.ebdt().is_ok();
         let shaper = harfrust::ShaperData::new(&font);
-        Some(Self { data, index, family, slanted: info.style != fontdb::Style::Normal, weight, wght, styles: OnceLock::new(), color, shaper })
+        Some(Self { data, index, family, slanted: info.style != fontdb::Style::Normal, weight, wght, styles: OnceLock::new(), hint_engine: OnceLock::new(), color, shaper })
     }
 
     /// Only the picker and an exact style request need the named instances.
@@ -116,6 +117,25 @@ impl Source {
             })
             .collect();
         Ok(Instance { source, weight, location, shaper_instance, features, units_per_em, metrics, fallbacks: OnceLock::new() })
+    }
+
+    fn hinting_at(&self, font: &FontRef<'_>, outlines: &OutlineGlyphCollection<'_>, ppem: f32, location: &Location) -> Option<HintingInstance> {
+        // Noto's prep table selects dropout rules but supplies no glyph
+        // hints. It makes skrifa choose the interpreter anyway. Share the
+        // autohinter's glyph styles across sizes and weights of the face.
+        let engine = self.hint_engine.get_or_init(|| {
+            if outlines.format() == Some(OutlineGlyphFormat::Glyf)
+                && font.maxp().is_ok_and(|m| m.max_size_of_instructions() == Some(0))
+                && font.table_data(skrifa::Tag::new(b"fpgm")).is_none_or(|p| p.is_empty())
+                && !outlines.require_interpreter()
+            {
+                Engine::Auto(Some(GlyphStyles::new(outlines)))
+            } else {
+                Engine::AutoFallback
+            }
+        });
+        let target = Target::Smooth { mode: SmoothMode::Light, symmetric_rendering: true, preserve_linear_metrics: true };
+        HintingInstance::new(outlines, Ppem::new(ppem), location, HintingOptions { engine: engine.clone(), target }).ok()
     }
 
     fn font(&self) -> Option<FontRef<'_>> {
@@ -350,6 +370,63 @@ impl PlatformTextSystem for OloTextSystem {
             return;
         }
         FontAccess(self.0.write()).ensure_system();
+    }
+
+    fn preload_fallbacks(&self, primary: FontId, chars: &[char]) {
+        let mut state = FontAccess(self.0.write());
+        let mut missing: Vec<_> = chars.iter().copied().filter(|ch| !state.last_resort.contains_key(ch)).collect();
+        if missing.is_empty() {
+            return;
+        }
+        // A hit anywhere in the usual chain needs no system search.
+        // Leave the choice of face, including color, to face_for.
+        let chain = state.fallbacks(primary);
+        let faces: Vec<_> = std::iter::once(primary).chain(chain.iter().copied()).map(|id| state.sources[state.instances[id.0].source].clone()).collect();
+        RwLockWriteGuard::unlocked(&mut state.0, || {
+            for face in faces {
+                if let Some(font) = face.font() {
+                    let map = font.charmap();
+                    missing.retain(|&ch| map.map(ch).is_none_or(|g| g.to_u32() == 0));
+                }
+            }
+        });
+        if missing.is_empty() {
+            return;
+        }
+        state.ensure_system();
+        let Some(db) = state.system.clone() else { return };
+        // Use the same order as face_for, opening each face once for
+        // the batch. Other windows can draw throughout the search.
+        let mut found = Vec::new();
+        RwLockWriteGuard::unlocked(&mut state.0, || {
+            for face in db.faces() {
+                if missing.is_empty() {
+                    break;
+                }
+                db.with_face_data(face.id, |data, index| {
+                    let Ok(font) = FontRef::from_index(data, index) else { return };
+                    let map = font.charmap();
+                    missing.retain(|&ch| {
+                        if map.map(ch).is_some_and(|g| g.to_u32() != 0) {
+                            found.push((ch, face.id));
+                            return false;
+                        }
+                        true
+                    });
+                });
+            }
+        });
+        // A newly installed font may cover a character we missed.
+        if state.system.as_ref().is_some_and(|now| Arc::ptr_eq(now, &db)) {
+            for ch in missing {
+                state.last_resort.entry(ch).or_insert(None);
+            }
+        }
+        for (ch, id) in found {
+            if let Some(source) = state.source(true, id) {
+                state.last_resort.entry(ch).or_insert(Some(source));
+            }
+        }
     }
 
     fn all_font_names(&self) -> Vec<String> {
@@ -603,7 +680,7 @@ impl PlatformTextSystem for OloTextSystem {
     /// moment's read, drawn on a rasterizer of its own, the pixels kept
     /// for frames to take in a moment's write.
     fn draw_ahead(&self, font_id: FontId, font_size: Pixels, scale_factor: f32, rendering: TextRendering, chars: &[char]) -> Vec<(RenderGlyphParams, Bounds<DevicePixels>)> {
-        let (data, index, location, effects) = {
+        let (source, location, effects) = {
             let state = self.0.read();
             let Some(instance) = state.instances.get(font_id.0) else {
                 return Vec::new();
@@ -612,14 +689,14 @@ impl PlatformTextSystem for OloTextSystem {
             if source.color {
                 return Vec::new();
             }
-            (source.data.clone(), source.index, instance.location.clone(), instance.raster)
+            (source.clone(), instance.location.clone(), instance.raster)
         };
-        let Ok(font) = FontRef::from_index((*data).as_ref(), index) else {
+        let Some(font) = source.font() else {
             return Vec::new();
         };
         let ppem = font_size.0 * scale_factor;
         let outlines = font.outline_glyphs();
-        let hinting = if matches!(rendering, TextRendering::Unhinted) { None } else { hinting_at(&outlines, ppem, &location) };
+        let hinting = if matches!(rendering, TextRendering::Unhinted) { None } else { source.hinting_at(&font, &outlines, ppem, &location) };
         let charmap = font.charmap();
         let mut raster = ab_glyph_rasterizer::Rasterizer::new(0, 0);
         let mut drawn = Vec::new();
@@ -853,9 +930,8 @@ impl FontAccess<'_> {
             Some(found) => *found,
             None => {
                 self.ensure_system();
-                let db = self.system.clone();
+                let Some(db) = self.system.clone() else { return primary };
                 let found = RwLockWriteGuard::unlocked(&mut self.0, || {
-                    let db = db?;
                     db.faces()
                         .find(|f| {
                             db.with_face_data(f.id, |data, index| FontRef::from_index(data, index).ok().and_then(|font| font.charmap().map(ch)).is_some_and(|g| g.to_u32() != 0)).unwrap_or(false)
@@ -863,7 +939,10 @@ impl FontAccess<'_> {
                         .map(|f| f.id)
                 });
                 let source = found.and_then(|id| self.source(true, id));
-                self.last_resort.insert(ch, source);
+                // A refresh during the search cleared misses from this catalog.
+                if source.is_some() || self.system.as_ref().is_some_and(|now| Arc::ptr_eq(now, &db)) {
+                    self.last_resort.insert(ch, source);
+                }
                 source
             }
         };
@@ -1080,22 +1159,17 @@ impl State {
         let hinted = !matches!(params.rendering, TextRendering::Unhinted);
         let key = (instance.base.0, ppem.to_bits());
         if hinted && !self.hinting.contains_key(&key) {
-            self.hinting.insert(key, hinting_at(&outlines, ppem, &instance.location)?);
+            self.hinting.insert(key, source.hinting_at(&font, &outlines, ppem, &instance.location)?);
         }
         let hinting = if hinted { self.hinting.get(&key) } else { None };
         draw_outline(&outlines, &instance.location, hinting, &mut self.raster, params, ppem, instance.raster)
     }
 }
 
-/// The light autohinting (vertical only) for a face at `ppem`.
-fn hinting_at(outlines: &skrifa::outline::OutlineGlyphCollection, ppem: f32, location: &Location) -> Option<HintingInstance> {
-    HintingInstance::new(outlines, Ppem::new(ppem), location, Target::Smooth { mode: SmoothMode::Light, symmetric_rendering: true, preserve_linear_metrics: true }).ok()
-}
-
 /// Draws an outline glyph (not a colour one) as `params` say, hinted by
 /// `hinting` unless it is to be drawn unhinted: its bounds and coverage.
 fn draw_outline(
-    outlines: &skrifa::outline::OutlineGlyphCollection,
+    outlines: &OutlineGlyphCollection<'_>,
     location: &Location,
     hinting: Option<&HintingInstance>,
     raster: &mut ab_glyph_rasterizer::Rasterizer,

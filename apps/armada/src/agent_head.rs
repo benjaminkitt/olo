@@ -38,8 +38,13 @@ fn warnings(agent: &AgentView, unlocked: bool) -> Vec<&'static str> {
         } else if agent.restart_pending {
             words.push(olo_kit::words::tr("Changes at next start"));
         }
-        if agent.lineage.started_with.as_ref().is_some_and(|with| with.codex_unhooked.is_some()) {
-            words.push(olo_kit::words::tr("Without Hooks"));
+        if let Some(with) = &agent.lineage.started_with {
+            if with.pool_warning().is_some() {
+                words.push(olo_kit::words::tr("Token Manager"));
+            }
+            if with.codex_unhooked.is_some() {
+                words.push(olo_kit::words::tr("Without Hooks"));
+            }
         }
     }
     words
@@ -245,7 +250,16 @@ impl ArmadaApp {
                 menus = menus.child(StringView::new(text).small(true).dim(true).beside(style::PLAIN_SIZE).height(m::LABEL_ROW));
             }
         }
-        menus = menus.children(reopen).children(lock).child(self.agent_menu_button(cx));
+        // The labels and project picker share a center on a device pixel.
+        // An odd-height button starts on the next pixel and centers half a
+        // pixel lower. Move the controls together only if that changes the
+        // rounded baseline used by Button::beside.
+        let scale = cx.scale_factor();
+        let half = SMALL_BUTTON_HEIGHT * scale * 0.5;
+        let cap = style::PLAIN_SIZE * style::CAP_HEIGHT * scale * 0.5;
+        let offset = cap.round() - (cap + (half.round() - half)).round();
+        let controls = div().relative().top(px(offset / scale)).flex().flex_row().items_center().gap(px(m::TIGHT)).flex_shrink_0();
+        menus = menus.children(reopen).child(controls.children(lock).child(self.agent_menu_button(cx)));
         // Show Agents is taller than the small buttons. Let it set the row height when present.
         let title = div().flex().flex_row().items_center().gap(px(m::SPACING)).w_full().child(row).child(menus);
         div().flex().flex_col().gap(px(m::TIGHT)).w_full().child(title).children(below.into_iter().map(caution_state)).into_element()

@@ -245,7 +245,7 @@ pub struct Manifest {
     /// Whether the login keyring's files or key were left out when reading the manifest.
     #[serde(skip)]
     pub omitted_login: bool,
-    /// Local read failures reported to the exporter. Never include the
+    /// Local warnings reported to the exporter. Never include the
     /// names of files that stayed here in the archive.
     #[serde(skip)]
     pub skipped: Vec<String>,
@@ -955,6 +955,10 @@ fn open_directory_at(parent: &File, name: &OsStr, create: bool) -> io::Result<Fi
 /// The files an import writes, removes and reads back, and Token Manager's
 /// store lock (tests fail chosen calls; this computer's disk otherwise).
 pub trait Files: Sync {
+    /// Wait for the disk to record a newly published file name.
+    fn sync_parent(&self, dir: &Path) -> io::Result<()> {
+        sync_directory(dir)
+    }
     /// (Into the folder that is `held`, if there is one, and no other.
     /// `Interrupted`: another is in its place now, and nothing was written.)
     fn write(&self, root: &Path, dest: &Path, held: Option<&Destination>, bytes: &[u8], mode: u32) -> io::Result<()> {
@@ -1840,7 +1844,7 @@ fn write_backup(
         }
     }
     let total = manifest.bytes();
-    let write = || -> Result<(), String> {
+    let write = || -> Result<bool, String> {
         let failed = |e: io::Error| if undo { e.to_string() } else { write_error(shown, &here.origin.home, &e, false) };
         let private = undo || manifest.sealed.is_none();
         let mut draft = partial(dest, if private { 0o600 } else { 0o666 }).map_err(failed)?;
@@ -1885,10 +1889,15 @@ fn write_backup(
         if cancel.load(Ordering::Relaxed) {
             return Err(cancelled_message());
         }
-        publish(draft, dest, shown).map_err(failed)
+        publish_to(draft, dest, shown, here.files).map_err(failed)
     };
     match write() {
-        Ok(()) => Ok((manifest, saved)),
+        Ok(confirmed) => {
+            if !confirmed && !undo {
+                manifest.skipped.insert(0, olo_kit::words::tr("The disk didn’t confirm the save. Export another copy before disconnecting the disk.").into());
+            }
+            Ok((manifest, saved))
+        }
         Err(e) => {
             if let Some(key) = &saved.undo_key {
                 key.discard_draft(roots, keyring);
@@ -4178,11 +4187,25 @@ fn partial(dest: &Path, mode: u32) -> io::Result<tempfile::NamedTempFile> {
 }
 
 fn sync_folder(dest: &Path, shown: &Path) {
+    sync_published(dest, shown, &Disk);
+}
+
+fn sync_published(dest: &Path, shown: &Path, files: &dyn Files) -> bool {
     // The rename has published the file. A folder sync failure must not
     // discard its key or start a rollback.
     let dir = dest.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    if let Err(e) = sync_directory(dir) {
-        tracing::warn!("backup: saved {}, but its folder couldn't be synced: {e}", shown.display());
+    loop {
+        match files.sync_parent(dir) {
+            Ok(()) => return true,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            // Some file systems cannot sync folders. A write-only folder
+            // may also prevent us from opening it for sync.
+            Err(e) if matches!(e.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::EACCES)) => return true,
+            Err(e) => {
+                tracing::warn!("backup: saved {}, but its folder couldn't be synced: {e}", shown.display());
+                return false;
+            }
+        }
     }
 }
 
@@ -4199,9 +4222,14 @@ fn sync_directory(dir: &Path) -> io::Result<()> {
 }
 
 fn publish(draft: tempfile::NamedTempFile, dest: &Path, shown: &Path) -> io::Result<()> {
+    publish_to(draft, dest, shown, &Disk).map(drop)
+}
+
+/// A published file stays in place even if the disk then reports an
+/// error. Only a failure before publication allows discarding its key.
+fn publish_to(draft: tempfile::NamedTempFile, dest: &Path, shown: &Path, files: &dyn Files) -> io::Result<bool> {
     draft.persist(dest).map_err(|e| e.error)?;
-    sync_folder(dest, shown);
-    Ok(())
+    Ok(sync_published(dest, shown, files))
 }
 
 fn write_atomic(dest: &Path, shown: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
@@ -6049,13 +6077,13 @@ mod tests {
         }
 
         fn seed(&self, count: usize) -> Vec<PathBuf> {
-            (0..count)
-                .map(|i| {
-                    let path = save_undo(&self.roots, &self.dir, &self.here(), &self.cancel);
-                    set_undo_modified(&path, SystemTime::UNIX_EPOCH + Duration::from_secs(i as u64 + 60));
-                    path
-                })
-                .collect()
+            (0..count).map(|i| self.seed_one(i)).collect()
+        }
+
+        fn seed_one(&self, i: usize) -> PathBuf {
+            let path = save_undo(&self.roots, &self.dir, &self.here(), &self.cancel);
+            set_undo_modified(&path, SystemTime::UNIX_EPOCH + Duration::from_secs(i as u64 + 60));
+            path
         }
 
         fn import(&self) -> PathBuf {
@@ -6982,19 +7010,25 @@ mod tests {
         std::fs::create_dir_all(folder).unwrap();
         let held = File::open(folder).unwrap();
         held.try_lock().unwrap();
-        let (release, wait) = std::sync::mpsc::channel::<()>();
-        let owner = std::thread::spawn(move || {
-            let signalled = wait.recv_timeout(Duration::from_secs(5)).is_ok();
-            drop(held);
-            signalled
-        });
+        let mut held = Some(held);
+        let mut owner = None;
         let files = Steps(Mutex::new(|step: &str, _: Option<&File>| {
-            if step == "the lock" {
+            if step == "the lock"
+                && let Some(lock) = held.take()
+            {
                 cancel.store(true, Ordering::Relaxed);
+                let (release, wait) = std::sync::mpsc::channel::<()>();
+                let worker = std::thread::spawn(move || {
+                    let signalled = wait.recv_timeout(olo_kit::lint::HANG_GUARD).is_ok();
+                    drop(lock);
+                    signalled
+                });
+                owner = Some((release, worker));
             }
             Ok(())
         }));
         let result = import(&target, &archive, None, &Here { files: &files, ..me }, &|_, _| {}, &cancel);
+        let (release, owner) = owner.expect("the import never reached the busy folder");
         let _ = release.send(());
         assert!(owner.join().unwrap(), "Cancel waited for another program to release the folder");
         assert_eq!(refused(result, "cancelled waiting for the folder"), cancelled_message());
@@ -7602,9 +7636,13 @@ mod tests {
                 }
             });
             let mut at = "the start".to_owned();
+            let mut deadline = std::time::Instant::now() + HANG_GUARD;
             loop {
-                match heard.recv_timeout(HANG_GUARD) {
-                    Ok(step) => at = step,
+                match heard.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+                    Ok(step) => {
+                        at = step;
+                        deadline = std::time::Instant::now() + HANG_GUARD;
+                    }
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                         let _ = child.kill();
@@ -7613,7 +7651,7 @@ mod tests {
                     }
                 }
             }
-            let status = child.wait().unwrap();
+            let status = test_child::wait(&mut child, deadline);
             assert!(status.success() && at == "done", "the test's child: {status}, last at {at}");
             return;
         };
@@ -7629,8 +7667,12 @@ mod tests {
             step("done");
             return;
         };
-        step("the undo backups made");
-        let previous = setup.seed(KEEP + 1);
+        let previous: Vec<_> = (0..=KEEP)
+            .map(|i| {
+                step(&format!("saving undo backup {}", i + 1));
+                setup.seed_one(i)
+            })
+            .collect();
         let path = previous[0].clone();
         let replaced = setup.base.path().join("previous");
         PRUNE_HOOK.with_borrow_mut(|hook| {
@@ -8383,6 +8425,32 @@ mod tests {
         assert!(occupied.is_dir());
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
         assert!(keys.items.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_late_disk_error_warns_the_exporter_and_keeps_the_published_copy_usable() {
+        struct LateError;
+        impl Files for LateError {
+            fn sync_parent(&self, _: &Path) -> io::Result<()> {
+                Err(io::Error::from_raw_os_error(libc::EIO))
+            }
+        }
+
+        let (base, roots) = dirs("late-write");
+        let current = roots[0].1.join("terminal.json");
+        let keys = Memory::default();
+        let local = on(&keys, &here("/home/sam", "local"));
+        let disk = Here { files: &LateError, ..on(&keys, &local.origin) };
+        let no = AtomicBool::new(false);
+        let path = base.path().join("Settings.olo-backup");
+        write_atomic(&current, b"before", 0o600).unwrap();
+        let result = export(&roots, &path, &Seal::Keyring, &disk, &|_, _| {}, &no).unwrap();
+        assert_eq!(result.skipped.len(), 1, "the disk reported a failure after the rename");
+        let copy = base.path().join("external.olo-backup");
+        std::fs::copy(&path, &copy).unwrap();
+        write_atomic(&current, b"after", 0o600).unwrap();
+        import(&roots, &copy, None, &local, &|_, _| {}, &no).unwrap();
+        assert_eq!(std::fs::read(current).unwrap(), b"before");
     }
 
     #[test]
@@ -9961,14 +10029,23 @@ mod tests {
         // The pool saving: its lock held, its sidecar not there yet.
         let held = pool_lock(&roots, &Disk).expect("the pool's lock");
         let (r, f) = (roots.clone(), base.path().join("locked.olo-backup"));
+        let (attempt, locking) = std::sync::mpsc::channel();
         let exporting = std::thread::spawn(move || {
             let k = Memory::default();
-            export(&r, &f, &Seal::Open, &on(&k, &here("/home/alice", "mac")), &|_, _| {}, &AtomicBool::new(false))
+            let files = Faulty::new(Vec::new()).meanwhile(move |path, n| {
+                if path.is_none() && n == 0 {
+                    let _ = attempt.send(());
+                }
+            });
+            let mut me = on(&k, &here("/home/alice", "mac"));
+            me.files = &files;
+            export(&r, &f, &Seal::Open, &me, &|_, _| {}, &AtomicBool::new(false))
         });
-        std::thread::sleep(std::time::Duration::from_millis(400));
+        let attempted = locking.recv_timeout(olo_kit::lint::HANG_GUARD);
         write_atomic(&roots[0].1.join("pool-later.vault"), b"agy", 0o600).unwrap();
         drop(held);
         let m = exporting.join().unwrap().unwrap();
+        attempted.expect("the export did not reach the pool lock");
         assert!(m.files.iter().any(|f| f.path == "config/pool-later.vault"), "the sidecar the pool's save made missed: {:?}", m.files.iter().map(|f| &f.path).collect::<Vec<_>>());
     }
 

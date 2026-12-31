@@ -246,8 +246,8 @@ impl Activity {
                     browser.prompt = Some(open_protected_alert(
                         "Activity (otalk)",
                         "activity",
-                        "Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.",
-                        &["Start Monitoring", "Cancel"],
+                        olo_kit::words::en("Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read."),
+                        &[olo_kit::words::en("Start Monitoring"), "Cancel"],
                         move |choice| {
                             reply.send(Msg::MonitoringApproved(choice == Some(0)));
                         },
@@ -255,7 +255,7 @@ impl Activity {
                 }),
             );
         } else {
-            panel = panel.detail("Open Activity on your desktop to read live data.");
+            panel = panel.detail("Open Activity Monitor on your desktop to read live data.");
         }
         Some(panel.into_element())
     }
@@ -300,12 +300,17 @@ impl Activity {
         self.wants_changed();
         if self.settings.ask_full_access && self.settings.can_ask() {
             let route = self.route;
-            let prompt =
-                open_protected_alert("Activity (otalk)", "authentication", "Full access lets Activity inspect and change other users’ processes.", &["Get Full Access…", "Cancel"], move |choice| {
+            let prompt = open_protected_alert(
+                "Activity (otalk)",
+                "authentication",
+                olo_kit::words::en("Full access lets Activity inspect and change other users’ processes."),
+                &["Get Full Access…", "Cancel"],
+                move |choice| {
                     if choice == Some(0) {
                         route.send(Msg::GetAccess(Vec::new()));
                     }
-                });
+                },
+            );
             if let Some(browser) = &mut self.browser {
                 browser.prompt = Some(prompt);
             }
@@ -586,6 +591,27 @@ mod tests {
             lint::drawn(window, move |cx| cx.headless_button(at, olo_kit::MouseButton::Left, down)).recv_timeout(lint::HANG_GUARD).unwrap();
         }
         on_processes(window, |app, _| !app.collapsed.is_empty())
+    }
+
+    #[test]
+    fn process_links_reveal_the_target_inside_folded_branches() {
+        let _lint = Lint::new();
+        let window = process_tree();
+        assert!(click_triangle(&window, 3, 1));
+        assert!(click_triangle(&window, 0, 0));
+        let follow = |pid| {
+            on_processes(&window, move |app, cx| {
+                let target = app.processes.iter().find(|p| p.pid == pid).unwrap().id();
+                app.set_section(Section::Overview, cx);
+                app.run(&format!("select:{target}"), cx);
+            });
+            assert_eq!(selected_rows(&window), [format!("Process {pid}")]);
+            on_processes(&window, |app, cx| app.search.read(cx).text(cx).to_owned())
+        };
+        on_processes(&window, |app, cx| app.search.update(cx, |field, cx| field.choose("pid:241", cx)));
+        assert_eq!(follow(241), "pid:241");
+        assert_eq!(follow(202), "");
+        window.close();
     }
 
     /// A row that scrolls is moved as it was drawn, not drawn again.

@@ -42,6 +42,7 @@ hdr_probe` and `jato dev build --release -p olo-screenshot -p olo-screen`. Exits
 
 import json
 import os
+import runpy
 import subprocess
 import sys
 import time
@@ -53,7 +54,6 @@ RELEASE = os.path.join(TARGET, "release")
 PROBE = os.path.join(RELEASE, "examples/color_probe")
 KIT_PROBE = os.path.join(RELEASE, "examples/hdr_probe")
 NAME = "hdrc"
-OUT = "/var/tmp/olo-hdr-check"
 
 
 def ts(*args, env=None):
@@ -88,8 +88,9 @@ def main():
     if not os.path.exists(PROBE) or not os.path.exists(KIT_PROBE):
         sys.exit("build the probes first: jato dev build --release -p app_server --example color_probe; jato dev build --release -p olo-kit --example hdr_probe")
     os.makedirs(OUT, exist_ok=True)
-    ts("stop", NAME)
-    ts("start", NAME, "1280x800", env={"OLO_HEADLESS_COLOR": "p3-hdr"})
+    started = ts("start", NAME, "1280x800", env={"OLO_HEADLESS_COLOR": "p3-hdr"})
+    if started.returncode:
+        sys.exit(started.stderr.strip() or "hdr-check: the test desktop did not start")
     failures = []
     try:
         # The desktop colour alone (a new install's wallpaper, the pack's,
@@ -234,4 +235,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with runpy.run_path(TSESSION[1] + "-paths")["check_folders"](NAME) as folders:
+        OUT = folders.work
+        main()

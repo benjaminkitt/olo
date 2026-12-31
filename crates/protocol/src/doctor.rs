@@ -36,3 +36,8 @@ impl DoctorFound {
         std::fs::rename(tmp, path)
     }
 }
+
+/// Opaque Network finding IDs shared by Doctor and notification actions.
+pub fn network_id(id: &str) -> bool {
+    id.strip_prefix("network-").is_some_and(|s| s.len() == 24 && s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')))
+}

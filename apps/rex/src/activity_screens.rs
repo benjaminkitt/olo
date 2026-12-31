@@ -215,6 +215,7 @@ pub fn pane_capabilities_for_host(live: &LiveHostScreens, host_disconnected: boo
         history_purge: has(&["history-purge", "history_purge"]),
         host_disconnected: effective_disconnected,
         show_location: true,
+        show_restart_limit: false,
         on_this_computer: false,
         passwords: PasswordsMode::Unavailable("Password sharing for remote host screens isn’t available yet.".into()),
     }
@@ -881,19 +882,42 @@ pub fn open_in_agent_screens(id: &ScreenId, window: crate::ui::WinId) {
     if crate::server::demo_mode() {
         return;
     }
-    let program = || std::env::current_exe().ok().map(|p| p.with_file_name("olo-screen")).filter(|p| p.is_file()).unwrap_or_else(|| std::path::PathBuf::from("olo-screen"));
+    let host = id.location.host_id().map(|key| {
+        let hub = crate::ui::the_hub();
+        let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+        (key.to_owned(), state.hosts.get(key).map(|h| h.host_instance_id))
+    });
+    let program = move || {
+        let path = std::env::current_exe().ok().map(|p| p.with_file_name("olo-screen")).filter(|p| p.is_file()).unwrap_or_else(|| std::path::PathBuf::from("olo-screen"));
+        if let Some((key, instance)) = host {
+            let hub = crate::ui::the_hub();
+            let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !state.hosts.get(&key).is_some_and(|h| !h.is_local && Some(h.host_instance_id) == instance) {
+                return Err(io::Error::from(io::ErrorKind::NotConnected));
+            }
+        }
+        Ok(path)
+    };
     let failed = move |error: io::Error| crate::ui::Feedback::start(window).problem("Couldn’t open Agent Screens.", format!("Couldn’t launch Agent Screens: {error}"));
     if let Err(error) = launch_viewer(id, program, failed) {
         failed(error);
     }
 }
 
-fn launch_viewer(id: &ScreenId, program: impl FnOnce() -> std::path::PathBuf + Send + 'static, failed: impl FnOnce(io::Error) + Send + 'static) -> io::Result<()> {
+fn launch_viewer(id: &ScreenId, program: impl FnOnce() -> io::Result<std::path::PathBuf> + Send + 'static, failed: impl FnOnce(io::Error) + Send + 'static) -> io::Result<()> {
+    let key = id.location.host_id().map(str::to_owned);
     let target = match &id.location {
         ScreenLocation::Local => id.name.clone(),
         ScreenLocation::Host { host_id, .. } => format!("{host_id}:{}", id.name),
     };
-    let launch = move || match Command::new(program()).args(["watch", &target]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+    let launch = move || match program().and_then(|path| {
+        let mut command = Command::new(path);
+        // An older viewer expects exactly one target after watch.
+        if let Some(key) = key {
+            command.env("OLO_REX_WATCH_KEY", key);
+        }
+        command.args(["watch", &target]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+    }) {
         Ok(mut child) => {
             let _ = child.wait();
         }
@@ -948,7 +972,7 @@ pub struct DemoPaneSource {
 impl DemoPaneSource {
     pub fn new(info: ScreenInfo) -> Self {
         let id = info.id.clone();
-        let actions = demo_actions_for(&info);
+        let actions = Vec::from(demo_actions_for(&info));
         let shot = Arc::new(demo_shot_for(&info));
         Self { id, info: Mutex::new(info), controlling: AtomicBool::new(false), actions, shot, stream_drops: Arc::new(AtomicU64::new(0)) }
     }
@@ -1033,7 +1057,9 @@ impl ScreenSource for DemoPaneSource {
     }
 }
 
-fn demo_actions_for(info: &ScreenInfo) -> Vec<Action> {
+const DEMO_ACTIONS: usize = 6;
+
+fn demo_actions_for(info: &ScreenInfo) -> [Action; DEMO_ACTIONS] {
     let end_ms = info.last_used_ms.unwrap_or_else(demo_now_ms);
     let start_ms = info.started_ms.unwrap_or_else(|| end_ms.saturating_sub(6 * 60_000));
     let step = ((end_ms.saturating_sub(start_ms)) / 6).max(5_000);
@@ -1047,7 +1073,7 @@ fn demo_actions_for(info: &ScreenInfo) -> Vec<Action> {
         actor: None,
         outcome: None,
     };
-    vec![
+    [
         mk(0, "start", &["--size", "1440x900"], 410),
         mk(1, "run", &["chromium", "http://localhost:3000/billing"], 890),
         mk(2, "click", &["--name", "Review Invoice"], 48),
@@ -1388,7 +1414,7 @@ pub fn seed_demo_screens_state(st: &mut crate::hub::HubState, theme: &olo_rex_vt
     //    - `browser` (desktop screen owned by remote `dev-box` `dev-lead`!)
     //    - `scratch` (standalone running local screen)
     let mk_owner = |hk: &str, sid: &str, bid: &str| OwnerPane { host_key: Some(hk.to_owned()), session_id: sid.to_owned(), block_id: bid.to_owned() };
-    let mk_screen = |name: &str, title: Option<&str>, state: HostScreenState, w: u32, h: u32, age_ms: u64, actions: usize, owner: Option<OwnerPane>| RexScreen {
+    let mk_screen = |name: &str, title: Option<&str>, state: HostScreenState, w: u32, h: u32, age_ms: u64, owner: Option<OwnerPane>| RexScreen {
         name: name.to_owned(),
         title: title.map(str::to_owned),
         state,
@@ -1402,16 +1428,16 @@ pub fn seed_demo_screens_state(st: &mut crate::hub::HubState, theme: &olo_rex_vt
         local_history: None,
         archive_directory: None,
         last_used: Some(now_ms.saturating_sub(age_ms)),
-        actions: Some(actions),
+        actions: Some(DEMO_ACTIONS),
         controlled: false,
         owner,
         started_by: None,
         controlled_by: None,
     };
     st.desktop_screens = vec![
-        mk_screen("qa-local", Some("Checkout QA"), HostScreenState::Running, 1440, 900, 2 * 60_000, 14, Some(mk_owner("local", "demo-main", "demo-agent"))),
-        mk_screen("browser", Some("Docs Browser"), HostScreenState::Running, 1440, 900, 4 * 60_000, 11, Some(mk_owner("dev-box", "dev-main", "dev-lead"))),
-        mk_screen("scratch", None, HostScreenState::Running, 1280, 800, 14 * 60_000, 5, None),
+        mk_screen("qa-local", Some("Checkout QA"), HostScreenState::Running, 1440, 900, 2 * 60_000, Some(mk_owner("local", "demo-main", "demo-agent"))),
+        mk_screen("browser", Some("Docs Browser"), HostScreenState::Running, 1440, 900, 4 * 60_000, Some(mk_owner("dev-box", "dev-main", "dev-lead"))),
+        mk_screen("scratch", None, HostScreenState::Running, 1280, 800, 14 * 60_000, None),
     ];
     st.desktop_screen_owners.clear();
     st.desktop_screen_owners.insert(
@@ -1478,13 +1504,13 @@ pub fn seed_demo_screens_state(st: &mut crate::hub::HubState, theme: &olo_rex_vt
             disconnected_at: None,
             screens: vec![
                 // Long title under Lead on dev-box
-                mk_screen("qa-1", Some("Billing Checkout Flow & Invoice Preview"), HostScreenState::Running, 1440, 900, 18_000, 27, Some(mk_owner("dev-box", "dev-main", "dev-lead"))),
+                mk_screen("qa-1", Some("Billing Checkout Flow & Invoice Preview"), HostScreenState::Running, 1440, 900, 18_000, Some(mk_owner("dev-box", "dev-main", "dev-lead"))),
                 // Stopped screen under live Lead (retains kept 1440 × 900 dimensions for uniform W × H · age subtitle)
-                mk_screen("smoke-old", Some("Smoke Pass"), HostScreenState::Stopped, 1440, 900, 38 * 60_000, 9, Some(mk_owner("dev-box", "dev-main", "dev-lead"))),
-                // Running screen under child `builder-1` (6 actions matches DemoPaneSource::actions)
-                mk_screen("verify-1", Some("Verify Build"), HostScreenState::Running, 1440, 900, 65_000, 6, Some(mk_owner("dev-box", "dev-main", "dev-builder-1"))),
+                mk_screen("smoke-old", Some("Smoke Pass"), HostScreenState::Stopped, 1440, 900, 38 * 60_000, Some(mk_owner("dev-box", "dev-main", "dev-lead"))),
+                // Running screen under child `builder-1`.
+                mk_screen("verify-1", Some("Verify Build"), HostScreenState::Running, 1440, 900, 65_000, Some(mk_owner("dev-box", "dev-main", "dev-builder-1"))),
                 // Standalone running host screen on dev-box
-                mk_screen("keep-demo", None, HostScreenState::Running, 1440, 900, 9 * 60_000, 6, None),
+                mk_screen("keep-demo", None, HostScreenState::Running, 1440, 900, 9 * 60_000, None),
             ],
         },
     );
@@ -1504,10 +1530,10 @@ pub fn seed_demo_screens_state(st: &mut crate::hub::HubState, theme: &olo_rex_vt
             capabilities: full_caps,
             disconnected_at: None,
             screens: vec![
-                mk_screen("login-1", Some("Login Matrix"), HostScreenState::Running, 1440, 900, 2 * 60_000, 12, Some(mk_owner(stg_key, "stg-main", "stg-qa"))),
-                mk_screen("cart-2", Some("Cart & Promo"), HostScreenState::Running, 1440, 900, 6 * 60_000, 18, Some(mk_owner(stg_key, "stg-main", "stg-qa"))),
-                mk_screen("mobile-3", Some("Narrow Viewport"), HostScreenState::Running, 800, 1200, 11 * 60_000, 8, Some(mk_owner(stg_key, "stg-main", "stg-qa"))),
-                mk_screen("i18n-4", Some("Locale Audit"), HostScreenState::Stopped, 1440, 900, 65 * 60_000, 15, Some(mk_owner(stg_key, "stg-main", "stg-qa"))),
+                mk_screen("login-1", Some("Login Matrix"), HostScreenState::Running, 1440, 900, 2 * 60_000, Some(mk_owner(stg_key, "stg-main", "stg-qa"))),
+                mk_screen("cart-2", Some("Cart & Promo"), HostScreenState::Running, 1440, 900, 6 * 60_000, Some(mk_owner(stg_key, "stg-main", "stg-qa"))),
+                mk_screen("mobile-3", Some("Narrow Viewport"), HostScreenState::Running, 800, 1200, 11 * 60_000, Some(mk_owner(stg_key, "stg-main", "stg-qa"))),
+                mk_screen("i18n-4", Some("Locale Audit"), HostScreenState::Stopped, 1440, 900, 65 * 60_000, Some(mk_owner(stg_key, "stg-main", "stg-qa"))),
             ],
         },
     );
@@ -1581,7 +1607,7 @@ mod tests {
             let program = move || {
                 search.send(()).unwrap();
                 gate.recv_timeout(Duration::from_secs(10)).expect("waiting for the install folder");
-                absent
+                Ok(absent)
             };
             launch_viewer(&ScreenId::host("work", "Work", "qa"), program, move |e| failed.send(e.kind()).unwrap()).unwrap();
             done.send(()).unwrap();
@@ -1592,6 +1618,18 @@ mod tests {
         assert_eq!(failure.recv_timeout(Duration::from_secs(5)).unwrap(), io::ErrorKind::NotFound);
         caller.join().unwrap();
         available.expect("Rex was waiting for the install folder");
+
+        // The old viewer accepts exactly one watch target. A newer
+        // viewer also knows that the host portion came from a key.
+        use std::os::unix::fs::PermissionsExt;
+        let viewer = folder.path().join("viewer");
+        std::fs::write(&viewer, "#!/bin/sh\nprintf '%s\\n' \"$#\" \"$1\" \"$2\" \"$OLO_REX_WATCH_KEY\" > \"$0.args\"\n").unwrap();
+        std::fs::set_permissions(&viewer, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let (error, result) = mpsc::channel();
+        launch_viewer(&ScreenId::host("work", "Work", "qa"), move || Ok(viewer), move |e| error.send(e.kind()).unwrap()).unwrap();
+        // The launcher drops the error callback after waiting for the child.
+        assert_eq!(result.recv_timeout(Duration::from_secs(5)), Err(mpsc::RecvTimeoutError::Disconnected));
+        assert_eq!(std::fs::read_to_string(folder.path().join("viewer.args")).unwrap(), "2\nwatch\nwork:qa\nwork\n");
     }
 
     #[test]

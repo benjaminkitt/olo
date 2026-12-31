@@ -1343,20 +1343,18 @@ fn ai(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Vec<Element> {
     let p = theme::palette();
     let ink = style::card_ink(&p);
     let Some(s) = app.model.as_deref() else {
-        let (caption, about) = if app.model_on {
-            ("Not running", "On, but olo-complete isn’t running: brush starts it as you next type in it.")
+        let card = Card::new("ai-commands", "Command Suggestions");
+        let card = if !app.model_known {
+            card.caption_within("Checking…", inner)
+        } else if app.model_on {
+            card.figure(tr("On")).caption_within("Not running", inner).child(para("On, but olo-complete isn’t running: brush starts it as you next type in it.", ink.dim))
         } else {
-            (
-                "Off",
+            card.figure(tr("Off")).child(para(
                 "brush’s gray hint after what you type can come from a tiny model of your own commands, here on this computer: what’s typed, the folder, the commands before it in that shell, the hour and the day. It’s turned on in Preferences ▸ Terminal.",
-            )
+                ink.dim,
+            ))
         };
-        let card = Card::new("ai-commands", "Command Suggestions")
-            .figure(if app.model_on { tr("On") } else { tr("Off") })
-            .caption_within(caption, inner)
-            .child(para(about, ink.dim))
-            .child(div().h(px(m::SPACING)))
-            .child(buttons(vec![terminal_preferences(app)]));
+        let card = card.child(div().h(px(m::SPACING))).child(buttons(vec![terminal_preferences(app)]));
         return vec![card.into_any_element()];
     };
     let share = |n: u64| if s.offered > 0 { format!(" ({})", percent(n as f64 / s.offered as f64)) } else { String::new() };
@@ -1776,11 +1774,13 @@ fn fans_card(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Option<Element> {
     // The fans to one scale, so one is seen against another.
     let top = nice_ceiling(fans.iter().map(|&i| seen(&app.history[i])).fold(1000.0, f64::max));
     let hues = [olo_theme::Hue::Blue, olo_theme::Hue::Teal, olo_theme::Hue::Purple, olo_theme::Hue::Green];
-    let mut fastest: f64 = 0.0;
+    let mut fastest: Option<f64> = None;
     for (k, &i) in fans.iter().enumerate() {
         let (name, color) = (SharedString::from(app.sources[i].name.clone()), c(p.hue(hues[k % hues.len()])));
         let v = latest(&app.history[i]);
-        fastest = fastest.max(v.unwrap_or(0.0));
+        if let Some(rpm) = v {
+            fastest = Some(fastest.map_or(rpm, |speed| speed.max(rpm)));
+        }
         series.push(Series::new(name.clone(), color, app.history[i].clone()).top(top).format(|v| Unit::Rpm.format(v)).fill(k == 0));
         items.push(LegendItem { color, name, value: v.map_or_else(|| "–".into(), |v| Unit::Rpm.format(v)).into() });
     }
@@ -1837,7 +1837,7 @@ fn fans_card(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Option<Element> {
             rows.push(("Lately".into(), lately));
         }
     }
-    let mut card = Card::new("fans", "Fans").figure(Unit::Rpm.format(fastest));
+    let mut card = Card::new("fans", "Fans").figure(fastest.map_or_else(|| "–".to_owned(), |rpm| Unit::Rpm.format(rpm)));
     if !caption.is_empty() {
         card = card.caption_within(caption, inner);
     }
@@ -1987,9 +1987,9 @@ fn separate_lines(p: &Palette, sources: &[Source], selected: &mut [(usize, olo_t
 
 fn graph_lines(app: &Activity, p: &Palette, keys: &[String], since: f64) -> (Vec<LegendItem>, Vec<Series>) {
     let mut selected: Vec<_> = keys.iter().filter_map(|key| app.source(key)).map(|i| (i, source_color(app.route, p, &app.sources[i]))).collect();
-    if app.browser.is_some() {
-        separate_lines(p, &app.sources, &mut selected);
-    }
+    // A theme can give two hues the same color, as Oceanic Next
+    // does for Network send and Disk write in the default graph.
+    separate_lines(p, &app.sources, &mut selected);
     // Each source scaled to its own range (its fixed top, or what it
     // shows), so CPU and memory share a graph.
     selected
@@ -2302,6 +2302,35 @@ mod tests {
     }
 
     #[test]
+    fn the_standalone_traffic_graph_distinguishes_network_send_from_disk_write() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        Lint::new().tree_after(
+            &WindowOptions::new("Activity Monitor", 406., 752.),
+            |cx| {
+                Page(cx.new_view(|cx| {
+                    let mut app = page(Section::Graphs, cx);
+                    crate::example::populate(&mut app, cx);
+                    app
+                }))
+            },
+            move |page, cx| {
+                let app = page.0.read(cx);
+                let p = olo_theme::looks::palette("oceanic-next", olo_theme::ThemeMode::Light);
+                let keys = &app.settings.views[1];
+                let (legend, lines) = graph_lines(app, &p, keys, 0.);
+                let inks: Vec<_> = legend.iter().zip(lines).map(|(item, line)| (item.color, line.color)).collect();
+                tx.send(inks).unwrap();
+            },
+        );
+        let inks = rx.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+        assert_eq!(inks.len(), 4);
+        for (i, &(swatch, line)) in inks.iter().enumerate() {
+            assert_eq!(swatch, line);
+            assert!(!inks[..i].contains(&(swatch, line)), "two lines have the same color");
+        }
+    }
+
+    #[test]
     fn custom_graph_distinguishes_memory_network_and_drive_sources() {
         let (tx, rx) = std::sync::mpsc::channel();
         let keys =
@@ -2470,6 +2499,28 @@ mod tests {
     }
 
     #[test]
+    fn command_suggestions_waits_for_the_first_report_and_shows_off_once() {
+        use olo_kit::lint;
+
+        let _lint = Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("Activity Monitor", 406., 752.), |cx| Page(cx.new_view(|cx| page(Section::Ai, cx))));
+        for enabled in [None, Some(true), Some(false)] {
+            if let Some(on) = enabled {
+                window.update(move |v, cx| v.0.update(cx, |app, cx| app.message(crate::Msg::Model(on, None), cx)));
+            }
+            lint::settle(&window);
+            let nodes = lint::nodes(&window);
+            let status = nodes.iter().find(|n| n.role == "Heading" && n.name.as_deref() == Some(tr("Command Suggestions"))).unwrap();
+            assert_eq!(status.value.as_deref(), enabled.map(|on| tr(if on { "On" } else { "Off" })));
+            let caption = |text| nodes.iter().any(|n| n.role == "Label" && n.name.as_deref() == Some(tr(text)));
+            assert_eq!(caption("Checking…"), enabled.is_none());
+            assert_eq!(caption("Not running"), enabled == Some(true));
+            assert!(!caption("Off"), "the card repeated the heading's status");
+        }
+        window.close();
+    }
+
+    #[test]
     fn switching_languages_in_an_open_monitor_updates_both_search_fields() {
         use olo_kit::lint;
 
@@ -2483,18 +2534,69 @@ mod tests {
                 ("de", Section::Network, "Suchen", "Adresse, Port"),
                 ("en", Section::Network, "Search", "Address, port"),
             ] {
-                olo_kit::words::set(language);
                 window.update(move |v, cx| {
+                    // A desktop language change refreshes every view, including existing fields.
+                    if olo_kit::words::set(language) {
+                        cx.refresh();
+                    }
                     v.0.update(cx, |app, cx| {
                         app.settings.section = section;
                         cx.invalidate();
                     })
                 });
-                lint::settle(&window);
-                let names: Vec<_> = lint::nodes(&window).into_iter().filter(|n| n.role == "TextInput").filter_map(|n| n.name).collect();
-                assert!(names.iter().any(|s| s.as_str() == name), "expected {name} in {names:?}");
-                let text = lint::drawn(&window, olo_kit::review::drawn_text);
+                lint::until_drawn(&window, name, move |_, cx| olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "TextInput" && n.name.as_deref() == Some(name)));
+                let (title, text) = lint::drawn(&window, |cx| (cx.window_title(), olo_kit::review::drawn_text(cx)));
+                assert_eq!(title.as_str(), if language == "de" { "Aktivitätsanzeige" } else { "Activity Monitor" });
                 assert!(text.iter().any(|line| line.label.starts_with(hint)), "missing {hint}");
+            }
+            window.close();
+        });
+    }
+
+    #[test]
+    fn switching_languages_keeps_the_graphs_readings_and_device_names() {
+        use olo_kit::lint;
+
+        crate::test_language::in_language("en", || {
+            let _lint = Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("Activity Monitor", 1100., 620.), |cx| {
+                Page(cx.new_view(|cx| {
+                    let mut app = page(Section::Graphs, cx);
+                    let sources = [
+                        ("cpu-system", "System time", Group::Main, Unit::Percent),
+                        ("disk:Memory:read", "Memory · Read", Group::Disks, Unit::Rate),
+                        ("hwmon:test:hwmon0:temp1", "Memory", Group::Sensors, Unit::Celsius),
+                        ("hwmon:nvme:hwmon1:temp1", "Composite", Group::Sensors, Unit::Celsius),
+                    ];
+                    app.settings.views = vec![sources.iter().map(|(key, ..)| (*key).to_owned()).collect()];
+                    app.settings.smooth = false;
+                    app.take_sources(
+                        sources.into_iter().map(|(key, name, group, unit)| Source { key: key.into(), name: name.into(), group, unit, color: olo_theme::Hue::Blue, max: None }).collect(),
+                        true,
+                    );
+                    app.take_sample(crate::sample::Sample { at: 0., values: vec![12.5, 2048., 42., 31.], system: Box::default(), processes: None, connections: None }, true, cx);
+                    app
+                }))
+            });
+            for (language, cpu, disk, rate) in
+                [("en", "System time", "Memory · Read", "2.0 KB/s"), ("de", "Systemzeit", "Memory · Gelesen", "2,0 KB/s"), ("en", "System time", "Memory · Read", "2.0 KB/s")]
+            {
+                window.with(move |cx| {
+                    olo_kit::words::set(language);
+                    cx.refresh();
+                });
+                let text = lint::drawn(&window, olo_kit::review::drawn_text);
+                let ssd = if language == "de" { "SSD-Temperatur" } else { "SSD temperature" };
+                for word in [cpu, disk, rate, "Memory", ssd] {
+                    assert!(text.iter().any(|line| line.label == word), "missing {word} in {language}");
+                }
+                let entries = lint::drawn(&window, |cx| cx.update_main_view(|page: &mut Page<Activity>, cx| view_menu(page.0.read(cx), 0).entries("olo.activity").entries).unwrap());
+                for (key, name) in [("cpu-system", cpu), ("disk:Memory:read", disk), ("hwmon:test:hwmon0:temp1", "Memory"), ("hwmon:nvme:hwmon1:temp1", ssd)] {
+                    let command = format!("toggle:0:{key}");
+                    let entry = entries.iter().find(|item| item.command == command).unwrap();
+                    assert!(entry.checked);
+                    assert_eq!(entry.label, name);
+                }
             }
             window.close();
         });
@@ -2522,6 +2624,93 @@ mod tests {
             gpus: vec![],
             command: String::new(),
             program: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_folded_process_copies_only_ids_kept_by_the_search() {
+        use olo_kit::{clipboard, lint, menu};
+
+        let home = crate::test_dir::new("activity-copy-");
+        if lint::own_program_with("sections::tests::a_folded_process_copies_only_ids_kept_by_the_search", |child| {
+            child.env("OLO_HEADLESS", "1").env_remove("WAYLAND_DISPLAY").env_remove(olo_protocol::SOCKET_ENV);
+            for name in ["HOME", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"] {
+                child.env(name, home.path());
+            }
+        })
+        .is_some()
+        {
+            return;
+        }
+        let mut windows = Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("Activity Monitor", 1000., 620.), |cx| {
+            Page(cx.new_view(|cx| {
+                let mut app = page(Section::Processes, cx);
+                let mut child = process(Id::new(43, 2), "Unrelated", 3.);
+                let mut branch = process(Id::new(44, 3), "Worker", 2.);
+                let mut leaf = process(Id::new(45, 4), "Build", 1.);
+                child.ppid = 42;
+                branch.ppid = 42;
+                leaf.ppid = 44;
+                let parent = process(Id::new(42, 1), "Manager", 4.);
+                app.settings.tree = true;
+                app.collapsed.insert(parent.id());
+                app.processes = vec![parent, child, branch, leaf];
+                app
+            }))
+        });
+        let copy = |query: &'static str| {
+            window.update(move |v, cx| v.0.update(cx, |app, cx| app.search.update(cx, |field, cx| field.choose(query, cx))));
+            let at = lint::drawn(&window, |cx| cx.update_main_view(|v: &mut Page<Activity>, cx| v.0.read(cx).list.row_bounds(0).center()).unwrap());
+            for down in [true, false] {
+                lint::drawn(&window, move |cx| cx.headless_button(at, MouseButton::Right, down)).recv_timeout(lint::HANG_GUARD).unwrap();
+            }
+            lint::drawn(&window, |cx| {
+                let menu = menu::shown(cx).expect("the process menu");
+                let copy = menu.items.iter().find_map(|item| match item {
+                    menu::MenuItem::Action(a) if a.command.starts_with("copy-pid:") => Some(a.command.as_str()),
+                    _ => None,
+                });
+                assert!(menu::choose_shown(cx, copy.expect("Copy Process IDs")));
+            });
+            lint::drawn(&window, |_| ());
+            let (tx, rx) = std::sync::mpsc::channel();
+            clipboard::paste_item(move |item| tx.send(item.and_then(|i| i.text())).unwrap());
+            rx.recv_timeout(lint::HANG_GUARD).unwrap().expect("the copied process IDs")
+        };
+        assert_eq!(copy("pid:45"), "42\n44\n45");
+        assert_eq!(copy("Manager"), "42");
+        assert_eq!(copy(""), "42\n43\n44\n45");
+
+        // After a reload the table draws before the sampler returns.
+        // Only the original parent should still be folded and selected.
+        let saved = lint::drawn(&window, |cx| cx.update_main_view(|v: &mut Page<Activity>, cx| v.0.update(cx, |app, cx| app.save_state(cx))).unwrap());
+        window.close();
+        for (start, same) in [(1, true), (9, false)] {
+            let saved = saved.clone();
+            let nodes = windows.tree_after(
+                &WindowOptions::new("Activity Monitor", 1000., 620.),
+                move |cx| {
+                    Page(cx.new_view(|cx| {
+                        let mut app = page(Section::Processes, cx);
+                        app.settings.tree = true;
+                        app.saved_processes = saved.clone();
+                        app
+                    }))
+                },
+                move |v, cx| {
+                    v.0.update(cx, |app, cx| {
+                        let parent = process(Id::new(42, start), "Manager", 4.);
+                        let mut child = process(Id::new(43, 2), "Worker", 3.);
+                        child.ppid = 42;
+                        let sample = crate::Sample { processes: Some(vec![parent, child]), ..Default::default() };
+                        app.message(crate::Msg::Sample(Box::new(sample), false), cx);
+                    })
+                },
+            );
+            let rows: Vec<_> = nodes.iter().filter(|n| n.role == "Row").collect();
+            assert_eq!(rows.len(), if same { 1 } else { 2 });
+            assert_eq!(rows.iter().any(|row| row.selected == Some(true)), same);
         }
     }
 
@@ -3110,6 +3299,30 @@ mod tests {
             }
             assert!(missing.is_empty(), "missing input counts: {missing:?}");
         });
+    }
+
+    #[test]
+    fn fans_card_distinguishes_unavailable_speed_from_a_stopped_fan() {
+        let mut lint = Lint::new();
+        for (speeds, expected) in [([f64::NAN, f64::NAN], "–".to_owned()), ([0.0, f64::NAN], Unit::Rpm.format(0.0)), ([f64::NAN, 1300.0], Unit::Rpm.format(1300.0))] {
+            let nodes = lint.tree_after(
+                &WindowOptions::new("Activity Monitor", 900., 620.),
+                move |cx| {
+                    Page(cx.new_view(|cx| {
+                        let mut app = page(Section::Sensors, cx);
+                        let fan = |key: &str| crate::Source { key: key.into(), name: key.into(), group: Group::Sensors, unit: Unit::Rpm, color: olo_theme::Hue::Blue, max: None };
+                        app.take_sources(vec![fan("Fan A"), fan("Fan B")], true);
+                        for values in [[1600., 900.], speeds] {
+                            app.take_sample(crate::sample::Sample { values: values.to_vec(), ..Default::default() }, true, cx);
+                        }
+                        app
+                    }))
+                },
+                |_, _| {},
+            );
+            let card = nodes.iter().find(|n| n.role == "Heading" && n.name.as_deref() == Some(tr("Fans")) && !n.offscreen).expect("visible fan card");
+            assert_eq!(card.value.as_deref(), Some(expected.as_str()));
+        }
     }
 
     #[test]

@@ -1840,7 +1840,12 @@ impl ArmadaEngine {
         // (None there makes one. One that couldn't be read is there, with settings of its own.)
         let existing = match self.db.get_agent(tree_id, handle) {
             Ok(agent) => Some(agent),
-            Err(DbError::NotFound(_)) => None,
+            Err(DbError::NotFound(_)) => {
+                // An older release may already have saved this name.
+                // Only a new entry has to meet today's handle rules.
+                super::check_handle(handle)?;
+                None
+            }
             Err(error) => return Err(dbe(error)),
         };
         if let Some(ag) = &existing

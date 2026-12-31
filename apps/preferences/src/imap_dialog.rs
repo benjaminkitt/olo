@@ -405,7 +405,7 @@ impl ImapDialog {
                 d.editing = editing;
                 d.name.update(cx, |f, cx| f.set_text(a.name.clone(), cx));
                 d.address.update(cx, |f, cx| f.set_text(a.address.clone(), cx));
-                d.password.update(cx, |f, cx| f.set_hint(words::tr("unchanged: the one in the keyring"), cx));
+                d.password.update(cx, |f, cx| f.set_hint("unchanged: the one in the keyring", cx));
                 d.fill(&a.servers, cx);
                 d.kept = Some(a);
                 d.stage = Stage::Account;

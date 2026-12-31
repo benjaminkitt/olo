@@ -13,10 +13,10 @@ use std::{
         fd::AsFd,
         unix::{fs::FileExt, net::UnixStream},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
-use olo_protocol::{Event, EventKind, Frame, ImageFormat, OutputConfig, Reply, Request, SyntheticEvent, WindowId, recording::CONTROLS_NAMESPACE};
+use olo_protocol::{Event, EventKind, Frame, OutputConfig, Reply, Request, SyntheticEvent, WindowId, recording::CONTROLS_NAMESPACE};
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop,
     protocol::{wl_buffer, wl_callback, wl_compositor, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface},
@@ -28,6 +28,8 @@ use wayland_protocols::wp::color_management::v1::client::{
     wp_image_description_v1::WpImageDescriptionV1,
 };
 use wayland_protocols::wp::{
+    commit_timing::v1::client::{wp_commit_timer_v1::WpCommitTimerV1, wp_commit_timing_manager_v1::WpCommitTimingManagerV1},
+    fifo::v1::client::{wp_fifo_manager_v1::WpFifoManagerV1, wp_fifo_v1::WpFifoV1},
     single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSinglePixelBufferManagerV1,
     viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter},
 };
@@ -127,6 +129,8 @@ struct Client {
     colors: Option<WpColorManagerV1>,
     pixels: Option<WpSinglePixelBufferManagerV1>,
     viewporter: Option<WpViewporter>,
+    timers: Option<WpCommitTimingManagerV1>,
+    fifos: Option<WpFifoManagerV1>,
     subsurfaces: Option<wl_subcompositor::WlSubcompositor>,
     wm: Option<xdg_wm_base::XdgWmBase>,
     /// Each window's states as its last configure said them: whether it
@@ -158,6 +162,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 "wl_subcompositor" => c.subsurfaces = Some(registry.bind(name, 1, qh, ())),
                 "wp_color_manager_v1" => c.colors = Some(registry.bind(name, 1, qh, ())),
                 "wp_single_pixel_buffer_manager_v1" => c.pixels = Some(registry.bind(name, 1, qh, ())),
+                "wp_commit_timing_manager_v1" => c.timers = Some(registry.bind(name, 1, qh, ())),
+                "wp_fifo_manager_v1" => c.fifos = Some(registry.bind(name, 1, qh, ())),
                 "wp_viewporter" => c.viewporter = Some(registry.bind(name, 1, qh, ())),
                 "xdg_wm_base" => {
                     assert!(version >= 6, "app_server offers xdg_wm_base version {version}, without `suspended`");
@@ -275,6 +281,10 @@ impl Dispatch<wl_callback::WlCallback, ()> for Client {
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
 delegate_noop!(Client: ignore WpSinglePixelBufferManagerV1);
 delegate_noop!(Client: ignore WpViewporter);
+delegate_noop!(Client: ignore WpCommitTimingManagerV1);
+delegate_noop!(Client: ignore WpCommitTimerV1);
+delegate_noop!(Client: ignore WpFifoManagerV1);
+delegate_noop!(Client: ignore WpFifoV1);
 delegate_noop!(Client: ignore WpViewport);
 delegate_noop!(Client: ignore wl_shm::WlShm);
 delegate_noop!(Client: ignore ZwlrLayerShellV1);
@@ -617,20 +627,38 @@ fn a_workspace_share_keeps_to_its_workspace_while_the_display_slides() {
     let id = server.id("olo.test.next");
     server.centre_window(id);
     server.move_to(id, 1);
+    let here = app.open("olo.test.here");
+    server.centre_window(server.id("olo.test.here"));
+    app.show(&app.windows[here].surface, &app.red(&server));
     app.sync();
 
     let source = app.client.workspaces.as_ref().unwrap().create_workspace_source(app.client.output.as_ref().unwrap(), 0, &app.queue.handle(), ());
     let share = app.share(source);
-    assert_ne!(app.centre_pixel(&server, &share), [0; 3], "the next workspace's window shows in the share at rest");
-    // Four fingers a whole workspace across, held: the next one fills the screen.
+    assert_eq!(app.centre_pixel(&server, &share), RED);
+
+    let size = app.client.size.unwrap();
+    let (buffer, file) = app.buffer(&server, size.0, size.1);
+    let waiting = share.create_frame(&app.queue.handle(), ());
+    app.capture(&waiting, &buffer);
+    app.sync();
+
+    // The display slides to the black window. Nothing on the shared
+    // workspace has changed, so the frame must still be waiting.
     server.ask(Request::Synthetic { events: vec![SyntheticEvent::SwipeBegin { fingers: 4 }, SyntheticEvent::SwipeMove { dx: -400.0, dy: 0.0, ms: None }] });
-    let path = server.dir.path().join("shot.rgba");
-    server.ask(Request::Screenshot { path: path.to_string_lossy().into_owned(), output: None, window: None, border: true, pointer: false, format: ImageFormat::Rgba, as_shown: false });
-    let shot = std::fs::read(&path).unwrap();
+    let shot = server.display_picture("HEADLESS-1");
     let (w, h) = (u32::from_le_bytes(shot[0..4].try_into().unwrap()), u32::from_le_bytes(shot[4..8].try_into().unwrap()));
     let at = 8 + ((h / 2 * w + w / 2) * 4) as usize;
     assert_eq!(shot[at..at + 3], [0; 3], "the screen doesn't show the next workspace's window slid in");
-    assert_ne!(app.centre_pixel(&server, &share), [0; 3], "the share showed the next workspace sliding in");
+    app.sync();
+    assert!(!app.client.ready, "the swipe changed the shared workspace");
+
+    // While the swipe is held, only the share should see this repaint.
+    app.paint(here, true);
+    app.captured().unwrap();
+    assert_eq!(centre(&file, size), [255; 3]);
+    waiting.destroy();
+    buffer.destroy();
+    share.destroy();
 }
 
 #[test]
@@ -707,15 +735,96 @@ fn a_screen_share_follows_the_latest_commit() {
     buffer.destroy();
 }
 
-/// A regular desktop changes a transparent pixel after a second at rest
-/// to keep the graphics driver's memory warm. The viewer should wait
-/// even when a client draws a real pixel at the same position.
+// Let the first frames, including those that put the display to sleep,
+// finish. Quiet timings do not wake it.
+fn wait_for_rest(server: &Server) {
+    let _ = server.display_picture("HEADLESS-1");
+    let quiet = Request::Timings { quiet: true };
+    server.request(&quiet);
+    loop {
+        std::thread::sleep(Duration::from_millis(150));
+        let Reply::Timings { timings } = server.request(&quiet) else { panic!("no timings") };
+        if timings.outputs.iter().all(|o| o.frames == 0) {
+            return;
+        }
+        assert!(Instant::now() < server.deadline, "the private display did not rest");
+    }
+}
+
+#[test]
+#[ignore = "live: a resting software display"]
+fn a_resting_software_display_leaves_unchanged_windows_alone() {
+    let server = Server::start();
+    let mut app = App::connect(&server, 6);
+    let n = app.open("olo.test.still");
+    wait_for_rest(&server);
+
+    // Cross the one-second callback interval without a client request.
+    std::thread::sleep(Duration::from_millis(1200));
+    let Reply::Timings { timings } = server.request(&Request::Timings { quiet: true }) else { panic!("no timings") };
+    assert!(!timings.phases.iter().any(|p| p.name == "gather: windows" && p.count != 0), "inspected unchanged windows");
+
+    let surface = &app.windows[n].surface;
+    let _frame = surface.frame(&app.queue.handle(), NextFrame);
+    surface.commit();
+    pump_until(Instant::now() + Duration::from_secs(4), &mut app.queue, &mut app.client, "a callback after rest", |c| c.drew);
+}
+
+#[test]
+#[ignore = "live: Wayland commit timing and FIFO on a resting software display"]
+fn a_timed_commit_and_fifo_reach_a_covered_window_at_rest() {
+    let server = Server::start();
+    let mut app = App::connect(&server, 6);
+    let n = app.open("olo.test.behind");
+    let qh = app.queue.handle();
+    let surface = app.windows[n].surface.clone();
+    let timer = app.client.timers.as_ref().unwrap().get_timer(&surface, &qh, ());
+    let fifo = app.client.fifos.as_ref().unwrap().get_fifo(&surface, &qh, ());
+
+    // Cover the window with an opaque XRGB layer.
+    let cover = app.client.compositor.as_ref().unwrap().create_surface(&qh, ());
+    let layer = app.client.layers.as_ref().unwrap().get_layer_surface(&cover, None, Layer::Overlay, "olo.test.cover".into(), &qh, ());
+    layer.set_size(1280, 800);
+    cover.commit();
+    app.pump_until("the cover to configure", |c| c.layer_configured);
+    let (buffer, _pixels) = app.buffer(&server, 1280, 800);
+    cover.attach(Some(&buffer), 0, 0);
+    cover.commit();
+    app.sync();
+    wait_for_rest(&server);
+
+    // A timestamp in the past still needs the compositor to release
+    // the commit. The next commit waits for its FIFO barrier. Neither
+    // can rely on another client or on the ten-second safety redraw.
+    timer.set_timestamp(0, 0, 1);
+    fifo.set_barrier();
+    surface.commit();
+    fifo.wait_barrier();
+    let _frame = surface.frame(&qh, NextFrame);
+    surface.commit();
+    pump_until(Instant::now() + Duration::from_secs(5), &mut app.queue, &mut app.client, "the covered window's frame", |c| c.drew);
+}
+
+#[test]
+#[ignore = "live: drawing and sharing a single pixel on a private display"]
+fn a_software_display_at_rest_draws_only_the_real_pixel_change() {
+    check_still_display(Server::start(), false);
+}
+
 #[test]
 #[ignore = "live: a waiting share of an ordinary private display"]
 fn a_screen_share_waits_for_a_visible_change_on_a_still_desktop() {
+    // Exercise the GPU's periodic pixel on the private software renderer.
+    let parent = std::process::id().to_string();
+    let server = Server::start_with(&[("OLO_TEST_DESKTOP_ID", "warm-pixel"), ("OLO_HEADLESS_TEST_WARMUP", &parent)]);
+    check_still_display(server, true);
+}
+
+/// A change to the transparent pixel should never reach the viewer.
+/// A real pixel painted at the same position must always reach it.
+fn check_still_display(server: Server, warm: bool) {
     use zwlr_layer_surface_v1::Anchor;
-    let server = Server::start();
-    server.ask(Request::ConfigureOutput { name: "HEADLESS-1".into(), config: OutputConfig { scale: Some(1.), ..Default::default() } });
+    server.ask(Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-1".into(), config: OutputConfig { scale: Some(1.), ..Default::default() } });
     let mut app = App::connect(&server, 6);
     let qh = app.queue.handle();
     let surface = app.client.compositor.as_ref().unwrap().create_surface(&qh, ());
@@ -749,8 +858,12 @@ fn a_screen_share_waits_for_a_visible_change_on_a_still_desktop() {
     let waiting = share.create_frame(&app.queue.handle(), ());
     app.capture(&waiting, &buffer);
     app.sync();
+    // Cross a full one-second warm-up interval. Reading the actual display
+    // also gives a late compositor a chance to process the due frame.
+    server.draws();
     std::thread::sleep(std::time::Duration::from_millis(1100));
     assert!(server.display_picture("HEADLESS-1") == original, "the desktop changed");
+    assert_eq!(server.draws() > 0, warm, "the compositor drew an unexpected number of pictures while idle");
     app.sync();
     assert!(!app.client.ready, "the still share reported damage at {:?}", app.client.damage);
 
@@ -1380,7 +1493,7 @@ fn a_cursor_frame_outlives_its_session() {
         app.sync();
     }
 
-    server.ask(Request::ConfigureOutput { name: "HEADLESS-1".into(), config: OutputConfig { scale: Some(1.0), ..Default::default() } });
+    server.ask(Request::ConfigureOutput { mode_preview: None, name: "HEADLESS-1".into(), config: OutputConfig { scale: Some(1.0), ..Default::default() } });
     let frame = share.create_frame(&qh, ());
     app.capture(&frame, &good);
     assert_eq!(app.captured(), Err(WEnum::Value(frame::FailureReason::BufferConstraints)));

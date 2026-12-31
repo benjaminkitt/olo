@@ -10,7 +10,7 @@
 //! being coded, or sent); the coding thread takes the newest frame, and
 //! codes it only once the device's window has room for it, so every frame
 //! coded is sent; the session's task passes keys and sizes to app_server.
-//! A still screen sends nothing.
+//! A still screen sends another picture only when the device asks for one.
 //!
 //! Before sign-in the device sees the login screen. When the person signs
 //! in there, the same connection follows them into their new session:
@@ -95,14 +95,49 @@ struct GfxHandler {
     session: Arc<Session>,
 }
 
+impl GfxHandler {
+    fn decided(&self) {
+        if self.session.gfx_decided.send_replace(true) {
+            // A fresh capability exchange clears the client's surfaces.
+            self.session.redraw.store(true, SeqCst);
+        }
+        self.session.wake.poke();
+        self.session.notify_frames();
+    }
+}
+
 impl GraphicsPipelineHandler for GfxHandler {
     fn capabilities_advertise(&mut self, _pdu: &CapabilitiesAdvertisePdu) {}
 
+    fn accept_capabilities(&mut self, negotiated: &CapabilitySet) -> bool {
+        use CapabilitySet::*;
+        use ironrdp_egfx::pdu::{CapabilitiesV10Flags, CapabilitiesV81Flags, CapabilitiesV103Flags, CapabilitiesV104Flags, CapabilitiesV107Flags};
+
+        // Olo encodes only H.264 on this channel. A client that can't
+        // decode it needs bitmaps from the start, before any confirmation.
+        let avc = match negotiated {
+            V8 { .. } | V12_1 { .. } | V12_2 { .. } => false,
+            V8_1 { flags } => flags.contains(CapabilitiesV81Flags::AVC420_ENABLED),
+            V10 { flags } | V10_2 { flags } => !flags.contains(CapabilitiesV10Flags::AVC_DISABLED),
+            V10_1 => true,
+            V10_3 { flags } => !flags.contains(CapabilitiesV103Flags::AVC_DISABLED),
+            V10_4 { flags } | V10_5 { flags } | V10_6 { flags } | V10_6Err { flags } => !flags.contains(CapabilitiesV104Flags::AVC_DISABLED),
+            V10_7 { flags } => !flags.contains(CapabilitiesV107Flags::AVC_DISABLED),
+        };
+        if !avc {
+            self.decided();
+        }
+        avc
+    }
+
     fn on_ready(&mut self, _negotiated: &CapabilitySet) {
-        self.session.gfx_ready.store(true, SeqCst);
-        self.session.wake.poke();
-        // (The coding thread may hold a frame for it.)
-        self.session.notify_frames();
+        self.decided();
+    }
+
+    fn on_close(&mut self) {
+        // The desktop stays open. Release the first picture if it was
+        // waiting for capabilities, or replace the lost surface with a bitmap.
+        self.decided();
     }
 
     fn on_frame_ack(&mut self, _frame_id: u32, _queue_depth: u32, _decoded: u32) {
@@ -184,18 +219,29 @@ impl RdpServerDisplay for Display {
                 return Ok(Box::new(Denied));
             }
         };
-        self.session.place.send_replace(place);
-        self.session.open.send_replace(true);
         self.size = desktop(entered);
         let (tx, rx) = mpsc::channel(8);
         let rx = Arc::new(tokio::sync::Mutex::new(rx));
         self.updates = Some(Arc::clone(&rx));
         let (ended, capture_ended) = mpsc::unbounded_channel();
         let pipeline = Pipeline { session: Arc::clone(&self.session), gfx: ctx.gfx_handle.clone(), tx, ended };
-        pipeline.capture(on);
-        pipeline.code(entered);
+        // Disconnect may have arrived while app_server was answering
+        // Enter. Give it back through conduct without starting a capture.
+        if !self.session.stopping() {
+            self.session.place.send_replace(place);
+            self.session.open.send_replace(true);
+            pipeline.capture(on);
+            pipeline.code(entered);
+        }
         conduct(Arc::clone(&self.session), conducting, desktop_conn, pipeline, capture_ended, entered, runtime);
         Ok(Box::new(Updates { rx, session: Arc::clone(&self.session) }))
+    }
+
+    // IronRDP asks for this on Refresh Rect and when the client resumes
+    // output. Olo sends the whole picture in either case.
+    fn request_redraw(&mut self, _area: ironrdp_pdu::geometry::InclusiveRectangle) {
+        self.session.redraw.store(true, SeqCst);
+        self.session.wake.poke();
     }
 
     fn request_layout(&mut self, layout: ironrdp_displaycontrol::pdu::DisplayControlMonitorLayout) {
@@ -275,12 +321,19 @@ fn stint(over: Option<Over>) -> Stint {
 fn conduct(session: Arc<Session>, conducting: Conducting, desktop: Desktop, pipeline: Pipeline, mut capture_ended: mpsc::UnboundedReceiver<()>, mut size: Size, runtime: Option<PathBuf>) {
     let (resize_tx, mut resize_rx) = watch::channel(size);
     let mut input_rx = session.input_queue();
-    *session.resize.lock().unwrap() = Some(resize_tx);
+    {
+        let mut resize = session.resize.lock().unwrap();
+        if !session.stopping() {
+            *resize = Some(resize_tx);
+        }
+    }
     tokio::spawn(async move {
         // (Let go last, a panic too: the service waits for it.)
         let _conducting = conducting;
         let mut desktop = Some(desktop);
         let mut passed = None;
+        let stopped = session.stopped();
+        tokio::pin!(stopped);
         while let Some(d) = &desktop {
             let mut locked = d.locked();
             let mut over = d.over();
@@ -293,6 +346,7 @@ fn conduct(session: Arc<Session>, conducting: Conducting, desktop: Desktop, pipe
                     // (Its word copied out at once: the watch's borrow is not
                     // held while another arm waits.)
                     why = async { over.wait_for(Option::is_some).await.ok().and_then(|w| *w) } => break stint(why),
+                    () = &mut stopped => break Stint::Stopped,
                     Some(()) = capture_ended.recv() => if *session.place.borrow() == Place::LoginScreen {
                         // The login screen's app_server closes its socket as
                         // it goes, in either order with the capture's.
@@ -317,7 +371,8 @@ fn conduct(session: Arc<Session>, conducting: Conducting, desktop: Desktop, pipe
                         }
                     } => match events {
                         Some(events) => if !d.input(events) {
-                            session.send(ServerEvent::Quit("app_server stopped taking the device's input".into()));
+                            session.disconnect("app_server stopped taking the device's input");
+                            break Stint::Stopped;
                         },
                         None => break Stint::Stopped,
                     },
@@ -392,7 +447,6 @@ fn conduct(session: Arc<Session>, conducting: Conducting, desktop: Desktop, pipe
             session.passed.send_replace(true);
         }
         session.locked.send_replace(true);
-        session.stop();
         session.close();
         session.place.send_replace(Place::Nowhere);
     });
@@ -443,6 +497,7 @@ async fn offered(runtime: &Path) -> Result<(PathBuf, String), String> {
 
 /// A frame for the coding thread: the newest wins.
 struct Frame {
+    redraw: bool,
     data: Vec<u8>,
     width: u32,
     height: u32,
@@ -510,10 +565,11 @@ impl Pipeline {
 
     fn code(&self, size: Size) {
         let p = self.clone();
+        let writer = Writer::new();
         std::thread::Builder::new()
             .name("rd-code".into())
             .spawn(move || {
-                if let Err(e) = code(&p.session, p.gfx.as_ref(), &p.tx, size) {
+                if let Err(e) = code(&p.session, p.gfx.as_ref(), &p.tx, size, GFX_GUARD, writer) {
                     eprintln!("olo-remote-desktop: the picture can't be coded: {e}");
                     p.session.close();
                 }
@@ -547,18 +603,24 @@ fn window_full(gfx: &GfxServerHandle) -> bool {
 }
 
 fn capture(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<DisplayUpdate>, on: CaptureOn) -> Result<(), String> {
-    use std::os::fd::AsRawFd as _;
     let source = Source::Output(Some(rd::OUTPUT.into()));
-    let mut capture = match on {
+    let capture = match on {
         CaptureOn::Display(Some(display)) => Capture::on(Some(&display), &source, false)?,
         CaptureOn::Display(None) => Capture::new(&source, false)?,
         CaptureOn::LoginScreen(stream) => Capture::on_socket(stream, &source, false)?,
     };
+    capture_screen(session, gfx, tx, capture)
+}
+
+fn capture_screen(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<DisplayUpdate>, mut capture: Capture) -> Result<(), String> {
+    use std::os::fd::AsRawFd as _;
+
     let following = capture.follow_cursor().is_ok();
     let conn = capture.fd()?;
     let every = Duration::from_secs(1) / FPS;
     let mut asked_at: Option<Instant> = None;
     let mut pointer = Pointer::default();
+    let mut redraw = false;
     loop {
         session.wake.drain();
         if session.stopping() || !*session.open.borrow() {
@@ -566,6 +628,19 @@ fn capture(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<D
         }
         if capture.stopped() {
             return Err("app_server ended the capture".into());
+        }
+        if !redraw && session.redraw.swap(false, SeqCst) {
+            // An outstanding request waits for damage. A new capture of
+            // the same display returns the current picture even at rest.
+            capture.begin_anew()?;
+            redraw = true;
+            continue;
+        }
+        if capture.awaiting_constraints() {
+            // Keep listening for Stop while the display prepares the new capture.
+            wait(conn.as_raw_fd(), session.wake.fd(), None);
+            capture.poll().map_err(|e| format!("app_server: {e}"))?;
+            continue;
         }
         if following
             && let Some((cursor, true)) = capture.cursor()
@@ -604,7 +679,7 @@ fn capture(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<D
             let mut data = held.frame.take().map(|f| f.data).or_else(|| held.spare.take()).unwrap_or_default();
             data.resize(w as usize * h as usize * 4, 0);
             capture.copy_into(&mut data, w as usize * 4)?;
-            held.frame = Some(Frame { data, width: w, height: h });
+            held.frame = Some(Frame { redraw: std::mem::take(&mut redraw), data, width: w, height: h });
             held.changes = held.changes.wrapping_add(1);
             cv.notify_all();
         }
@@ -673,7 +748,69 @@ struct Surface {
     codec: Codec,
 }
 
-fn code(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<DisplayUpdate>, size: Size) -> Result<(), String> {
+/// Olo uses the main RDP transport. While the client suspends frame
+/// acknowledgments, count a picture until the transport has written it.
+struct Writer {
+    runtime: tokio::runtime::Handle,
+    permit: Arc<tokio::sync::Semaphore>,
+}
+
+enum Delivery {
+    Sent,
+    Reset,
+    Stopped,
+}
+
+impl Writer {
+    fn new() -> Self {
+        Self { runtime: tokio::runtime::Handle::current(), permit: Arc::new(tokio::sync::Semaphore::new(1)) }
+    }
+
+    fn send(&self, session: &Session, channel: u32, pdus: Vec<ironrdp_dvc::DvcMessage>, untracked: Option<watch::Receiver<bool>>) -> Result<Delivery, String> {
+        let messages = || ironrdp_dvc::encode_dvc_messages(channel, pdus, ironrdp_svc::ChannelFlags::SHOW_PROTOCOL).map_err(|e| format!("{e:?}"));
+        let Some(mut generation) = untracked else {
+            let sent = session.send(ServerEvent::Egfx(EgfxServerMessage::SendMessages { messages: messages()? }));
+            return Ok(if sent { Delivery::Sent } else { Delivery::Stopped });
+        };
+
+        // The writer checks these immediately before putting the picture
+        // on the wire. A new capability exchange invalidates old surfaces.
+        let current = generation.clone();
+        let close = generation.clone();
+        let mut open = session.open.subscribe();
+        self.runtime.block_on(async {
+            let write = async {
+                let permit = Arc::clone(&self.permit).acquire_owned().await.expect("the graphics semaphore stays open");
+                let batch = ironrdp_dvc::DvcMessageBatch::try_new(channel, messages()?).map_err(|e| format!("{e:?}"))?;
+                let (completion, reply) = tokio::sync::oneshot::channel();
+                let is_current = Box::new(move || matches!(current.has_changed(), Ok(false)));
+                if !session.send(ServerEvent::DynamicChannelWithCompletion { batch, completion, permit, is_current }) {
+                    return Ok(Delivery::Stopped);
+                }
+                if reply.await.is_ok() {
+                    return Ok(Delivery::Sent);
+                }
+
+                // A discarded batch may already be partly written. Close
+                // only this graphics channel. Its callback requests a bitmap.
+                let is_current = Box::new(move || matches!(close.has_changed(), Ok(false)));
+                if !session.send(ServerEvent::CloseDynamicChannel { channel_id: channel, is_current }) {
+                    return Ok(Delivery::Stopped);
+                }
+                std::future::pending().await
+            };
+            tokio::select! {
+                biased;
+                _ = session.stopped() => Ok(Delivery::Stopped),
+                _ = open.wait_for(|open| !*open) => Ok(Delivery::Stopped),
+                _ = generation.changed() => Ok(Delivery::Reset),
+                result = write => result,
+            }
+        })
+    }
+}
+
+fn code(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<DisplayUpdate>, size: Size, gfx_guard: Duration, writer: Writer) -> Result<(), String> {
     let started = Instant::now();
     let (m, cv) = &*session.frames;
     let mut encoder: Option<olo_video::Encoder> = None;
@@ -682,6 +819,7 @@ fn code(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<Disp
     // A frame that didn't go is coded again once (a still screen sends no
     // other to take its place).
     let mut again = false;
+    let mut key = false;
     loop {
         // The newest frame; while EGFX isn't ready yet, it's held.
         let (frame, seen) = {
@@ -690,9 +828,15 @@ fn code(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<Disp
                 if session.stopping() || !*session.open.borrow() {
                     return Ok(());
                 }
-                let gfx_left = GFX_GUARD.saturating_sub(started.elapsed());
-                let waiting_for_gfx = gfx.is_some() && !session.gfx_ready.load(SeqCst) && !gfx_left.is_zero();
+                let gfx_left = gfx_guard.saturating_sub(started.elapsed());
+                let undecided = gfx.is_some() && !*session.gfx_decided.borrow();
+                let waiting_for_gfx = undecided && !gfx_left.is_zero();
                 if !waiting_for_gfx && let Some(frame) = held.frame.take() {
+                    // After a timeout the first bitmap can be the last
+                    // desktop change. A late confirmation needs a redraw.
+                    if undecided {
+                        session.gfx_decided.send_replace(true);
+                    }
                     held.coding = true;
                     break (frame, held.changes);
                 }
@@ -702,10 +846,13 @@ fn code(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<Disp
         // (A slot free: the capture thread may ask for the next.)
         session.wake.poke();
         let (w, h) = (frame.width & !1, frame.height & !1);
-        let egfx = gfx.filter(|g| session.gfx_ready.load(SeqCst) && g.lock().unwrap().is_ready());
+        let egfx = gfx.filter(|g| g.lock().unwrap().is_ready());
         let sent = if w == 0 || h == 0 {
             Some(frame.data)
         } else if let Some(g) = egfx {
+            // Keep the request if the frame waits for an acknowledgment
+            // and a newer picture takes its place.
+            key |= frame.redraw;
             // Room in the device's window first: a frame once coded must
             // go, or the pictures coded after it go wrong. Until then it
             // waits in the slot (where a newer one replaces it).
@@ -723,13 +870,34 @@ fn code(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<Disp
                 continue;
             }
             if encoder.as_ref().is_none_or(|e| e.size() != (w, h)) {
+                // Free the old size before checking room for its replacement.
+                drop(encoder.take());
                 encoder = Some(olo_video::Encoder::for_remote_desktop(w, h, FPS)?);
             }
-            let (coded, _key) = encoder.as_mut().unwrap().encode(&frame.data, frame.width as usize * 4, olo_video::Order::Bgra)?;
+            let codec = encoder.as_mut().unwrap();
+            if std::mem::take(&mut key) {
+                codec.key_next();
+            }
+            let (coded, _key) = codec.encode(&frame.data, frame.width as usize * 4, olo_video::Order::Bgra)?;
             let resized = (w, h) != size;
             let mut failed = None;
-            let messages = {
+            let (channel, messages, untracked) = {
                 let mut server = g.lock().unwrap();
+                if !server.is_ready() {
+                    // The channel closed or lost H.264 while we encoded.
+                    // Send the newest picture as a bitmap on the next pass.
+                    drop(server);
+                    encoder = None;
+                    surface = None;
+                    let mut held = m.lock().unwrap();
+                    held.coding = false;
+                    if held.frame.is_none() {
+                        held.frame = Some(frame);
+                    } else {
+                        held.spare = Some(frame.data);
+                    }
+                    continue;
+                }
                 if surface.as_ref().is_none_or(|s| (s.width, s.height) != (w, h)) {
                     // A new size resets the graphics, which deletes every
                     // surface.
@@ -757,12 +925,21 @@ fn code(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<Disp
                     }
                     failed = Some((e, full));
                 }
-                let msgs = server.drain_output();
-                let channel = server.channel_id().ok_or("EGFX has no channel")?;
-                ironrdp_dvc::encode_dvc_messages(channel, msgs, ironrdp_svc::ChannelFlags::SHOW_PROTOCOL).map_err(|e| format!("{e:?}"))?
+                // Under the server lock an ACK cannot race this check.
+                // A successful submission with no frames in flight means
+                // the device suspended acknowledgments.
+                let untracked = (failed.is_none() && server.frames_in_flight() == 0).then(|| session.gfx_decided.subscribe());
+                (server.channel_id().ok_or("EGFX has no channel")?, server.drain_output(), untracked)
             };
-            if !messages.is_empty() && !session.send(ServerEvent::Egfx(EgfxServerMessage::SendMessages { messages })) {
-                return Ok(());
+            if !messages.is_empty() {
+                match writer.send(session, channel, messages, untracked)? {
+                    Delivery::Sent => {}
+                    Delivery::Reset => {
+                        encoder = None;
+                        surface = None;
+                    }
+                    Delivery::Stopped => return Ok(()),
+                }
             }
             if let Some((e, full)) = failed {
                 let mut held = m.lock().unwrap();
@@ -827,5 +1004,397 @@ fn code(session: &Session, gfx: Option<&GfxServerHandle>, tx: &mpsc::Sender<Disp
         drop(held);
         // (One fewer taken: the capture thread may ask for the next.)
         session.wake.poke();
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tools/dev/test_dir.rs"]
+mod test_dir;
+#[cfg(test)]
+#[path = "../../../tools/dev/test_live.rs"]
+mod test_live;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ironrdp_dvc::DvcProcessor;
+    use ironrdp_egfx::{
+        pdu::{CapabilitiesV8Flags, CapabilitiesV81Flags, CapabilitiesV107Flags, GfxPdu, Guid},
+        server::GraphicsPipelineServer,
+    };
+
+    fn session() -> Arc<Session> {
+        Session::new(rd::Device { name: "Display test".into(), network: "Ethernet".into() }, false, false).unwrap()
+    }
+
+    #[tokio::test]
+    async fn ending_a_desktop_does_not_wait_for_a_stalled_picture() {
+        use ironrdp_server::{KeyboardEvent, RdpServerInputHandler};
+
+        for full in [false, true] {
+            let session = session();
+            let (send, mut events) = mpsc::unbounded_channel();
+            *session.events.lock().unwrap() = Some(send);
+            session.open.send_replace(true);
+            let _queued = session.input_queue().unwrap();
+            if full {
+                let mut input = crate::input::Handler::new(Arc::clone(&session));
+                for _ in 0..=crate::session::INPUT_QUEUE {
+                    input.keyboard(KeyboardEvent::UnicodePressed(u16::from(b'a')));
+                }
+            } else {
+                session.close();
+            }
+            // The display cannot deliver its end through next_update
+            // while the writer is busy. IronRDP still accepts Shutdown.
+            assert!(matches!(events.try_recv(), Ok(ServerEvent::Shutdown(_))));
+            assert!(session.stopping() && session.input_queue().is_none());
+            session.close();
+            session.disconnect("disconnected at this computer");
+            // Another device may arrive before the service has removed
+            // this one from its connected row.
+            session.evict();
+            assert!(events.try_recv().is_err(), "the same connection ended twice");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stalled_picture_cannot_keep_the_previous_device_connected() {
+        let previous = session();
+        let (send, mut events) = mpsc::unbounded_channel();
+        *previous.events.lock().unwrap() = Some(send);
+        previous.open.send_replace(true);
+        previous.evict();
+        assert!(matches!(events.try_recv(), Ok(ServerEvent::EvictedByOtherConnection)));
+        let forced = tokio::time::timeout(Duration::from_secs(5), events.recv()).await.unwrap();
+        assert!(matches!(forced, Some(ServerEvent::Shutdown(_))));
+        assert!(previous.stopping());
+    }
+
+    fn advertise(gfx: &mut GraphicsPipelineServer, caps: CapabilitySet) -> Vec<ironrdp_dvc::DvcMessage> {
+        let pdu = GfxPdu::CapabilitiesAdvertise(CapabilitiesAdvertisePdu::from_typed(&[caps]));
+        gfx.process(1, &ironrdp_core::encode_vec(&pdu).unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn clients_without_h264_get_a_bitmap_instead_of_an_unusable_surface() {
+        let session = session();
+        let mut server = GraphicsPipelineServer::new(Box::new(GfxHandler { session: Arc::clone(&session) }));
+        server.start(1).unwrap();
+        for caps in [
+            CapabilitySet::V8 { flags: CapabilitiesV8Flags::empty() },
+            CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::empty() },
+            CapabilitySet::V10_7 { flags: CapabilitiesV107Flags::AVC_DISABLED },
+            CapabilitySet::V12_1 { global_context: Guid([1; 16]), local_context: Guid([2; 16]) },
+            CapabilitySet::V12_2 { global_context: Guid([3; 16]), local_context: Guid([4; 16]) },
+        ] {
+            assert!(advertise(&mut server, caps).is_empty(), "confirmed a graphics pipeline without an encoder");
+        }
+
+        let gfx = Arc::new(Mutex::new(server));
+        expect_bitmap(&session, &gfx).await;
+
+        let mut server = gfx.lock().unwrap();
+        assert!(!advertise(&mut server, CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED }).is_empty());
+        assert!(server.supports_avc420() && !server.supports_avc444());
+        // Windows App also supplies uncounted v12 extensions. The
+        // counted v10 capability still permits H.264.
+        let base = CapabilitySet::V10_7 { flags: CapabilitiesV107Flags::empty() };
+        let extra = CapabilitySet::V12_2 { global_context: Guid([1; 16]), local_context: Guid([2; 16]) };
+        let pdu = GfxPdu::CapabilitiesAdvertise(CapabilitiesAdvertisePdu::from_typed(&[base]).with_extended(&[extra]));
+        assert!(!server.process(1, &ironrdp_core::encode_vec(&pdu).unwrap()).unwrap().is_empty());
+        assert!(server.supports_avc444());
+    }
+
+    #[tokio::test]
+    async fn closing_the_graphics_channel_before_negotiation_releases_the_first_picture() {
+        let session = session();
+        let mut server = GraphicsPipelineServer::new(Box::new(GfxHandler { session: Arc::clone(&session) }));
+        server.start(1).unwrap();
+        server.close(1);
+        expect_bitmap(&session, &Arc::new(Mutex::new(server))).await;
+    }
+
+    async fn expect_bitmap(session: &Arc<Session>, gfx: &GfxServerHandle) {
+        let size = Size { width: 4, height: 2, scale: 1.0 };
+        let pixels = [0x55, 0xab, 0x10, 0xff].repeat(8);
+        session.open.send_replace(true);
+        session.frames.0.lock().unwrap().frame = Some(Frame { redraw: false, data: pixels.clone(), width: 4, height: 2 });
+        let (tx, mut rx) = mpsc::channel(1);
+        let (worker, output) = (Arc::clone(session), Arc::clone(gfx));
+        let writer = Writer::new();
+        let coding = std::thread::spawn(move || code(&worker, Some(&output), &tx, size, GFX_GUARD, writer));
+        let picture = tokio::time::timeout(Duration::from_secs(5), rx.recv()).await;
+        session.stop();
+        coding.join().unwrap().unwrap();
+        let Some(DisplayUpdate::Bitmap(image)) = picture.expect("waited for a declined graphics pipeline") else { panic!("no desktop bitmap") };
+        assert_eq!(&image.data[..], &pixels);
+    }
+
+    // A private software display with no windows or changing wallpaper.
+    // Exercise the same callback IronRDP uses when it has no cached pixels.
+    #[tokio::test]
+    #[ignore = "live: requires a private build of olo-app-server"]
+    async fn a_client_can_redraw_a_still_desktop() {
+        use std::{
+            io::{BufRead, BufReader},
+            process::{Command, Stdio},
+            sync::mpsc as channel,
+        };
+
+        let dir = test_dir::new("rd-display-");
+        let home = dir.path();
+        let config = home.join(".config/olo");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("app_server.json"), r#"{"wallpaper":null}"#).unwrap();
+        let program = test_live::helper("olo-app-server").unwrap_or_else(|| test_live::desktop_target().join("debug/olo-app-server"));
+        let mut server = Command::new(program)
+            .args(["--headless", "1280x800"])
+            .env_clear()
+            .env("HOME", home)
+            .env("TMPDIR", home)
+            .env("XDG_RUNTIME_DIR", home)
+            .env("OLO_DATA", Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data"))
+            .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/absent", home.display()))
+            .env("DBUS_SYSTEM_BUS_ADDRESS", format!("unix:path={}/absent", home.display()))
+            .env("OLO_POOL_PORT", "0")
+            .env("OLO_POOL_PROXY_PORT", "0")
+            .env("OLO_REALTIME", "0")
+            .env("OLO_HEADLESS_RENDERER", "software")
+            .env("LIBGL_ALWAYS_SOFTWARE", "1")
+            .env("GALLIUM_DRIVER", "llvmpipe")
+            .env("RUST_LOG", "info")
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start the private app_server");
+        let out = server.stdout.take().unwrap();
+        let (stop, stopping) = channel::channel::<()>();
+        let (done, ended) = channel::channel();
+        std::thread::spawn(move || {
+            let _ = stopping.recv_timeout(Duration::from_secs(60));
+            let _ = server.kill();
+            let _ = done.send(server.wait());
+        });
+        let (ready, listening) = channel::sync_channel(1);
+        std::thread::spawn(move || {
+            let mut ready = Some(ready);
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                if line.contains("IPC listening")
+                    && let Some(ready) = ready.take()
+                {
+                    let _ = ready.send(());
+                }
+            }
+        });
+        listening.recv_timeout(Duration::from_secs(30)).expect("private app_server did not start");
+        for ending in [Ending::Close, Ending::Discard, Ending::Stop, Ending::Resume, Ending::Reannounce] {
+            check_picture(home, ending).await;
+        }
+        drop(stop);
+        ended.recv_timeout(Duration::from_secs(5)).expect("app_server did not exit").unwrap();
+    }
+
+    enum Ending {
+        Close,
+        Discard,
+        Stop,
+        Resume,
+        Reannounce,
+    }
+
+    async fn check_picture(home: &Path, ending: Ending) {
+        use std::sync::mpsc as channel;
+
+        let session = session();
+        session.open.send_replace(true);
+        let mut display = Display::new(Arc::clone(&session));
+        let size = Size { width: 1280, height: 800, scale: 1.0 };
+        let (tx, mut rx) = mpsc::channel(8);
+        let socket = UnixStream::connect(home.join("wayland-1")).unwrap();
+        let (send, mut events) = mpsc::unbounded_channel();
+        *session.events.lock().unwrap() = Some(send);
+        let mut server = GraphicsPipelineServer::new(Box::new(GfxHandler { session: Arc::clone(&session) }));
+        server.start(1).unwrap();
+        let gfx = Arc::new(Mutex::new(server));
+        let (finished, workers) = channel::channel();
+        let (worker, pictures, input, captured) = (Arc::clone(&session), tx.clone(), Arc::clone(&gfx), finished.clone());
+        std::thread::spawn(move || {
+            let result = Capture::on_socket(socket, &Source::Output(None), false).and_then(|cap| capture_screen(&worker, Some(&input), &pictures, cap));
+            let _ = captured.send(result);
+        });
+        let (worker, output) = (Arc::clone(&session), Arc::clone(&gfx));
+        let writer = Writer::new();
+        std::thread::spawn(move || {
+            // Start with the graphics wait expired. The client will
+            // finish negotiating after it has received two bitmaps.
+            let _ = finished.send(code(&worker, Some(&output), &tx, size, Duration::ZERO, writer));
+        });
+        let mut first = None;
+        let redraw = tokio::time::timeout(Duration::from_secs(10), async {
+            while let Some(update) = rx.recv().await {
+                if let DisplayUpdate::Bitmap(image) = update {
+                    if let Some(data) = &first {
+                        return Some(&image.data == data);
+                    }
+                    first = Some(image.data);
+                    display.request_redraw(ironrdp_pdu::geometry::InclusiveRectangle { left: 72, top: 16, right: 255, bottom: 90 });
+                }
+            }
+            None
+        })
+        .await;
+        let confirm = advertise(&mut gfx.lock().unwrap(), CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED });
+        let late = tokio::time::timeout(Duration::from_secs(10), events.recv()).await;
+        use ironrdp_dvc::pdu::{DrdynvcDataPdu, DrdynvcServerPdu};
+        use ironrdp_egfx::pdu::{FrameAcknowledgePdu, QueueDepth};
+
+        // Acknowledge the actual EndFrame, the last packet in this
+        // uncompressed graphics batch. From now on the client sends no ACKs.
+        let Some(ServerEvent::Egfx(EgfxServerMessage::SendMessages { messages })) = late.expect("no picture on the new graphics channel") else { panic!("no graphics batch") };
+        let acknowledge = |messages: &[ironrdp_svc::SvcMessage], queue_depth, total_frames_decoded| {
+            let bytes = messages.last().unwrap().encode_unframed_pdu().unwrap();
+            let DrdynvcServerPdu::Data(DrdynvcDataPdu::Data(data)) = ironrdp_core::decode(&bytes).unwrap() else { panic!("no final packet") };
+            let [0xe0, 0x04, pdu @ ..] = data.data() else { panic!("expected an uncompressed ZGFX packet") };
+            let GfxPdu::EndFrame(end) = ironrdp_core::decode(pdu).unwrap() else { panic!("missing EndFrame") };
+            let ack = GfxPdu::FrameAcknowledge(FrameAcknowledgePdu { frame_id: end.frame_id, queue_depth, total_frames_decoded });
+            gfx.lock().unwrap().process(1, &ironrdp_core::encode_vec(&ack).unwrap()).unwrap();
+        };
+        acknowledge(&messages, QueueDepth::Suspend, 1);
+
+        // Hold the transport write. The next refresh must survive the
+        // wait and go out as soon as this one finishes, without an ACK.
+        let area = || ironrdp_pdu::geometry::InclusiveRectangle { left: 72, top: 16, right: 255, bottom: 90 };
+        display.request_redraw(area());
+        let writing = tokio::time::timeout(Duration::from_secs(5), events.recv()).await.unwrap().unwrap();
+        display.request_redraw(area());
+        let early = tokio::time::timeout(Duration::from_millis(300), events.recv()).await;
+        let blocked = early.is_err();
+        if let ServerEvent::DynamicChannelWithCompletion { batch, completion, permit, is_current } = writing {
+            assert!(is_current() && !batch.messages().is_empty());
+            completion.send(()).unwrap();
+            drop(permit);
+        }
+        let mut waiting = match early {
+            Ok(event) => event,
+            Err(_) => tokio::time::timeout(Duration::from_secs(5), events.recv()).await.expect("completion did not release the next picture"),
+        };
+        if matches!(ending, Ending::Resume | Ending::Reannounce) {
+            let Some(ServerEvent::DynamicChannelWithCompletion { batch, completion, permit, is_current }) = waiting.take() else {
+                panic!("the refreshed picture never reached the writer");
+            };
+            assert_eq!(gfx.lock().unwrap().frames_in_flight(), 0);
+            if matches!(ending, Ending::Resume) {
+                // The reader can process the client's ACK before the
+                // coding thread receives the transport completion.
+                acknowledge(batch.messages(), QueueDepth::Unavailable, 3);
+                completion.send(()).unwrap();
+                drop(permit);
+                display.request_redraw(area());
+            } else {
+                // Keep the stale write pending. A new announcement
+                // invalidates it and must redraw a quiet screen.
+                assert!(!advertise(&mut gfx.lock().unwrap(), CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED }).is_empty());
+                assert!(!is_current());
+            }
+            let event = tokio::time::timeout(Duration::from_secs(5), events.recv()).await.unwrap();
+            assert!(matches!(event, Some(ServerEvent::Egfx(EgfxServerMessage::SendMessages { .. }))));
+            assert_eq!(gfx.lock().unwrap().frames_in_flight(), 1);
+            session.stop();
+        } else if matches!(ending, Ending::Stop) {
+            session.disconnect("disconnected at this computer");
+            assert!(matches!(events.try_recv(), Ok(ServerEvent::Shutdown(_))));
+        } else {
+            if matches!(ending, Ending::Discard) {
+                drop(waiting.take());
+                let close = tokio::time::timeout(Duration::from_secs(5), events.recv()).await.expect("no bitmap fallback after a discarded write");
+                assert!(matches!(close, Some(ServerEvent::CloseDynamicChannel { channel_id: 1, is_current }) if is_current()));
+            }
+            gfx.lock().unwrap().close(1);
+            let fallback = tokio::time::timeout(Duration::from_secs(10), async {
+                while let Some(update) = rx.recv().await {
+                    if let DisplayUpdate::Bitmap(image) = update {
+                        return Some(image.data);
+                    }
+                }
+                None
+            })
+            .await;
+            session.close();
+            assert!(fallback.expect("no bitmap after the graphics channel closed") == first);
+        }
+        drop(rx);
+        for _ in 0..2 {
+            workers.recv_timeout(Duration::from_secs(5)).expect("a display worker missed Stop or Close").unwrap();
+        }
+        assert_eq!(redraw.expect("no response to Refresh Rect"), Some(true));
+        assert!(!confirm.is_empty());
+        assert!(blocked, "the writer got a second batch before it finished the first");
+        if let Some(ServerEvent::DynamicChannelWithCompletion { completion, batch, .. }) = waiting {
+            assert!(completion.is_closed() && !batch.messages().is_empty(), "old graphics write survived Stop or Close");
+        } else {
+            assert!(matches!(ending, Ending::Discard | Ending::Resume | Ending::Reannounce), "no new picture after the slow write");
+        }
+        if matches!(ending, Ending::Close) {
+            check_client_picture(home, confirm, &messages, first.as_deref().unwrap());
+        }
+    }
+
+    // A valid EndFrame can still leave the device looking at a blank
+    // desktop. Have IronRDP reassemble and display the actual packets.
+    fn check_client_picture(home: &Path, confirm: Vec<ironrdp_dvc::DvcMessage>, messages: &[ironrdp_svc::SvcMessage], bitmap: &[u8]) {
+        use ironrdp_egfx::{
+            client::{GraphicsPipelineClient, GraphicsPipelineHandler},
+            decode::{DecodedFrame, DecoderResult, H264Decoder},
+        };
+        use ironrdp_svc::SvcProcessor;
+
+        struct Client;
+        impl GraphicsPipelineHandler for Client {
+            fn capabilities(&self) -> Vec<CapabilitySet> {
+                vec![CapabilitySet::V8_1 { flags: CapabilitiesV81Flags::AVC420_ENABLED }]
+            }
+        }
+
+        // Give Olo's video reader the first key frame, without recoding it.
+        struct Decode(PathBuf);
+        impl H264Decoder for Decode {
+            fn decode(&mut self, data: &[u8]) -> DecoderResult<DecodedFrame> {
+                let mut mp4 = olo_video::Mp4::create(&self.0, 1280, 800, 1000).unwrap();
+                mp4.add(data, true, 1000).unwrap();
+                mp4.finish().unwrap();
+                let video = olo_video::read::Video::open(&self.0).unwrap();
+                let mut rgba = Vec::with_capacity(1280 * 800 * 4);
+                video
+                    .each_picture(&std::sync::atomic::AtomicBool::new(false), &mut |_, _, rgb| {
+                        rgba.extend(rgb.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]));
+                        Ok(())
+                    })
+                    .unwrap();
+                assert_eq!(rgba.len(), 1280 * 800 * 4);
+                Ok(DecodedFrame::new(rgba, video.width, video.height))
+            }
+        }
+
+        let mut peer = ironrdp_dvc::DrdynvcClient::new();
+        let client = GraphicsPipelineClient::new(Box::new(Client), Some(Box::new(Decode(home.join("first.mp4")))));
+        peer.attach_established_dynamic_channel(1, client).unwrap();
+        let confirmed = ironrdp_dvc::encode_dvc_messages(1, confirm, ironrdp_svc::ChannelFlags::SHOW_PROTOCOL).unwrap();
+        for msg in confirmed.iter().chain(messages) {
+            peer.process(&msg.encode_unframed_pdu().unwrap()).unwrap();
+        }
+        let mut channel = peer.get_dvc_by_channel_id_mut::<GraphicsPipelineClient>(1).unwrap();
+        let client = channel.processor_mut();
+        assert_eq!(client.total_frames_decoded(), 1);
+        let picture = client.drain_output().pop().expect("no desktop on the client");
+        let r = picture.region;
+        assert_eq!((r.left, r.top, r.right, r.bottom), (0, 0, 1280, 800));
+        // Compare the client's RGBA picture to the earlier BGRX desktop,
+        // allowing for H.264's lossy color conversion.
+        for (x, y) in [(24, 24), (640, 400), (1255, 775)] {
+            let i = y * 1280 + x;
+            let pixel = &picture.data[4 * i..][..3];
+            let bgr = &bitmap[4 * i..][..3];
+            assert!(pixel.iter().zip(bgr.iter().rev()).all(|(&a, &b)| a.abs_diff(b) <= 10), "at ({x}, {y}), client RGB {pixel:?}, bitmap BGR {bgr:?}");
+        }
     }
 }

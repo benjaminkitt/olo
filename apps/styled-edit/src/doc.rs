@@ -1,13 +1,12 @@
-//! A styled document: the text and runs of styles over it (byte lengths
-//! that add up to the text's), edited through [`Doc::edit`] (the editor's
-//! typing), plus undo. Positions and selections are bytes.
+//! StyledEdit measures positions, selections and style runs in UTF-8 bytes.
+//! Undo and Redo restore the text, styles and paragraphs together.
 //!
-//! On disk a styled document is a Rich Text or Markdown file, which holds
-//! its styles itself, or plain text. Only Wrap Lines and the header and
-//! footer go in small extended attributes beside a file, where the file
-//! system keeps them. The styles, paragraphs and alignment older builds
-//! kept in attributes beside plain text (as BeOS kept them in BFS
-//! attributes) are still read, and never written.
+//! Rich Text stores formatting, headers and footers in the file. Markdown
+//! keeps the formatting it can express. Plain text drops formatting.
+//! Wrap Lines is an optional file attribute. For text and Markdown files,
+//! StyledEdit also tries to save a small header and footer in an attribute.
+//! StyledEdit reads older attributes for styles, paragraphs and alignment.
+//! It never writes those attributes when saving a document.
 
 use std::{
     cell::Cell,
@@ -40,7 +39,7 @@ pub struct Style {
     pub italic: bool,
     pub underline: bool,
     pub strikeout: bool,
-    /// None is the document's text colour (black, or white in dark mode).
+    /// None uses the document's text color (black, or white in dark mode).
     pub color: Option<[u8; 3]>,
     /// Where the text links to (from an imported document; kept for
     /// exporting it again).
@@ -318,6 +317,7 @@ pub const MARKER_ROOM: f32 = INDENT;
 /// what changed: a long document isn't copied for every word typed.)
 #[derive(Clone)]
 struct State {
+    content: u64,
     at: usize,
     now: usize,
     was: String,
@@ -358,6 +358,14 @@ enum EditKind {
     Other,
 }
 
+/// Undo restores text, styles and paragraphs together. Wrap Lines and
+/// Header & Footer stay as the user set them, even across an Undo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Revision {
+    content: u64,
+    layout: u64,
+}
+
 pub struct Doc {
     text: String,
     runs: Vec<Run>,
@@ -382,10 +390,11 @@ pub struct Doc {
     /// The next step's name, as the command making it says (`name_next`).
     naming: Option<String>,
     last_edit: Option<(EditKind, Instant, usize)>,
-    /// Bumped on every change (for layout caching and "edited").
+    /// Layout caches and outstanding requests need a new generation even on Undo.
     pub generation: u64,
-    /// The generation that was last saved or loaded.
-    pub saved_generation: u64,
+    revision: Revision,
+    /// None for unsaved drafts, a failed write or a file replaced elsewhere.
+    pub saved_revision: Option<Revision>,
     /// Whether every paragraph is set as plain text, once found (asked
     /// at every body, by the Language menu).
     plain_paras: Cell<Option<bool>>,
@@ -429,9 +438,8 @@ pub fn list_number(paras: &[Para], i: usize) -> usize {
     n
 }
 
-/// What each printed page shows above and below its text: left, centre
-/// and right parts, where `{page}` and `{pages}` stand for the page's
-/// number and how many there are (as `olo_richtext::Document` has them).
+/// The header and footer each have left, center and right sections.
+/// `{page}` gives the current page number and `{pages}` the page count.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Page {
     #[serde(default)]
@@ -521,7 +529,8 @@ impl Doc {
             naming: None,
             last_edit: None,
             generation: 1,
-            saved_generation: 1,
+            revision: Revision::default(),
+            saved_revision: Some(Revision::default()),
             plain_paras: Cell::new(None),
             edits: None,
         };
@@ -593,7 +602,10 @@ impl Doc {
     /// Paragraph `i`'s bytes, without its newline.
     pub fn para_range(&self, i: usize) -> Range<usize> {
         let start = self.para_starts[i];
-        let end = self.para_starts.get(i + 1).map_or(self.text.len(), |&n| n - 1);
+        let end = self.para_starts.get(i + 1).map_or(self.text.len(), |&n| {
+            let lf = n - 1;
+            lf - usize::from(lf > start && self.text.as_bytes()[lf - 1] == b'\r')
+        });
         start..end
     }
 
@@ -664,7 +676,7 @@ impl Doc {
         self.paras.splice(r, changed);
         self.plain_paras.set(None);
         self.redo.clear();
-        self.generation += 1;
+        self.content_changed();
     }
 
     /// Set the paragraphs bytes `range` touch as `kind`, their text
@@ -696,7 +708,7 @@ impl Doc {
             self.typing = Some((bytes.start, style));
         }
         self.redo.clear();
-        self.generation += 1;
+        self.content_changed();
     }
 
     fn index_runs(&mut self) {
@@ -717,7 +729,24 @@ impl Doc {
     }
 
     pub fn edited(&self) -> bool {
-        self.generation != self.saved_generation
+        Some(self.revision) != self.saved_revision
+    }
+
+    /// Capture the revision going to disk before the writer starts.
+    /// Further typing must leave this point reachable by Undo.
+    pub fn revision_for_save(&mut self) -> Revision {
+        self.last_edit = None;
+        self.revision
+    }
+
+    pub fn layout_changed(&mut self) {
+        self.generation += 1;
+        self.revision.layout = self.generation;
+    }
+
+    fn content_changed(&mut self) {
+        self.generation += 1;
+        self.revision.content = self.generation;
     }
 
     /// The style of the character before byte `at` (what typing there
@@ -779,7 +808,7 @@ impl Doc {
         self.last_edit = Some((kind, Instant::now(), p + inserted.len()));
         self.splice(removed, inserted);
         self.redo.clear();
-        self.generation += 1;
+        self.content_changed();
     }
 
     /// Replace bytes `removed` with `inserted` in the text and the runs.
@@ -867,7 +896,7 @@ impl Doc {
             self.splice(r.clone(), with);
         }
         self.redo.clear();
-        self.generation += 1;
+        self.content_changed();
         Some(Change { removed, inserted })
     }
 
@@ -881,6 +910,7 @@ impl Doc {
         let bytes = if text { removed.start.min(touched.start)..removed.end.max(touched.end) } else { touched };
         let p = self.para_index(bytes.start);
         let mut step = State {
+            content: self.revision.content,
             at: removed.start,
             now: inserted,
             was: self.text[removed].to_owned(),
@@ -987,7 +1017,7 @@ impl Doc {
         normalize(&mut self.runs);
         self.index_runs();
         self.redo.clear();
-        self.generation += 1;
+        self.content_changed();
     }
 
     /// Move bytes `from` to byte `to` (of the text before the move),
@@ -1009,7 +1039,7 @@ impl Doc {
         self.splice(at..at, &text);
         self.clip = clip;
         self.redo.clear();
-        self.generation += 1;
+        self.content_changed();
         at..at + text.len()
     }
 
@@ -1059,8 +1089,16 @@ impl Doc {
         normalize(&mut self.runs);
         let paras: Vec<Para> = self.paras.splice(s.paras.at..self.paras.len() - s.paras.tail, s.paras.was).collect();
         self.plain_paras.set(None);
-        let back =
-            State { at: s.at, now: s.was.len(), was: self.text[removed.clone()].to_owned(), runs: Window { was: runs, ..s.runs }, paras: Window { was: paras, ..s.paras }, selection, name: s.name };
+        let back = State {
+            content: self.revision.content,
+            at: s.at,
+            now: s.was.len(),
+            was: self.text[removed.clone()].to_owned(),
+            runs: Window { was: runs, ..s.runs },
+            paras: Window { was: paras, ..s.paras },
+            selection,
+            name: s.name,
+        };
         self.note_edit(&removed, &s.was);
         self.text.replace_range(removed.clone(), &s.was);
         self.index_runs();
@@ -1073,6 +1111,7 @@ impl Doc {
         self.last_edit = None;
         self.typing = None;
         self.generation += 1;
+        self.revision.content = s.content;
         (s.selection, Change { removed, inserted: s.was.len() })
     }
 
@@ -1117,7 +1156,7 @@ impl Doc {
         self.typing = None;
         self.splice_runs(range.clone(), &text, runs);
         self.redo.clear();
-        self.generation += 1;
+        self.content_changed();
         Change { removed: range, inserted: text.len() }
     }
 
@@ -1155,7 +1194,7 @@ impl Doc {
             let at = selection.start;
             self.push_undo(at..at, 0, selection, "Table", at..at);
             self.redo.clear();
-            self.generation += 1;
+            self.content_changed();
             Change { removed: 0..0, inserted: 0 }
         } else {
             self.replace_all(ranges, with, selection)?
@@ -1174,9 +1213,9 @@ impl Doc {
         Some(change)
     }
 
-    /// The styles of bytes `range` (one paragraph) as the editor's spans,
-    /// in `out`. `font` gives the face a style is drawn in; a span with no
-    /// colour of its own is in the text's.
+    /// Append the spans for `range` in one paragraph to `out`. The editor
+    /// uses `font` to select a face and the document's text color for any
+    /// span without a color of its own.
     pub fn spans(&self, range: Range<usize>, font: &mut dyn FnMut(&Style) -> Font, out: &mut Vec<Span>) {
         if range.is_empty() {
             // An empty line still needs a height (for the caret).
@@ -1281,6 +1320,7 @@ const ATTR_PAGE: &str = "user.olo.page";
 /// What a file holds.
 pub struct Loaded {
     pub text: String,
+    pub utf8_bom: bool,
     pub runs: Option<Vec<Run>>,
     pub paras: Option<Vec<Para>>,
     pub align: Align,
@@ -1377,6 +1417,26 @@ pub fn styles_seen(path: &Path) -> io::Result<Seen> {
     }
 }
 
+pub const UTF8_BOM: char = '\u{feff}';
+
+/// The UTF-8 signature precedes the editable text. Older style runs
+/// counted its three bytes in the first nonempty run.
+pub fn take_utf8_bom(text: &mut String, runs: Option<&mut Vec<Run>>) -> bool {
+    if !text.starts_with(UTF8_BOM) {
+        return false;
+    }
+    text.remove(0);
+    if let Some(runs) = runs
+        && let Some(first) = runs.iter_mut().find(|r| r.len != 0)
+    {
+        match first.len.checked_sub(UTF8_BOM.len_utf8()) {
+            Some(len) => first.len = len,
+            None => runs.clear(),
+        }
+    }
+    true
+}
+
 /// Read a file (on a worker thread). An error keeps its kind: a file
 /// that isn't there is a new document, and any other failure is a file
 /// that couldn't be opened.
@@ -1401,7 +1461,7 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     if is_rich_text(path) && bytes.starts_with(b"{\\rtf") {
         return load_rich_text(&file, &bytes, identity, place);
     }
-    let (text, latin1) = match String::from_utf8(bytes) {
+    let (mut text, latin1) = match String::from_utf8(bytes) {
         Ok(t) => (t, false),
         Err(e) => (e.into_bytes().iter().map(|&b| b as char).collect(), true),
     };
@@ -1409,12 +1469,14 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     let styles_unreadable = styles.is_err();
     let Formatting { mut runs, paras, align, wrap, page } = styles.unwrap_or_default();
     let legacy = runs.is_some() || paras.is_some() || align != Align::Left;
+    let utf8_bom = !latin1 && take_utf8_bom(&mut text, runs.as_mut());
     let wrap = wrap.unwrap_or(true);
     if let Some(runs) = &mut runs {
         crate::pictures::absolute(runs, &place.entry);
     }
     Ok(Loaded {
         text,
+        utf8_bom,
         runs: if latin1 { None } else { runs },
         paras: if latin1 { None } else { paras },
         align,
@@ -1477,6 +1539,7 @@ fn load_rich_text(file: &File, bytes: &[u8], identity: Option<Identity>, place: 
     let (text, runs, paras) = if marked { crate::convert::from_own_rich(doc)? } else { crate::convert::from_rich(doc)? };
     Ok(Loaded {
         text,
+        utf8_bom: false,
         runs: Some(runs),
         paras: Some(paras),
         align: Align::Left,
@@ -1753,6 +1816,23 @@ mod tests {
         assert_eq!(lens(&d), [(5, false)]);
         d.redo(0..5);
         assert_eq!(lens(&d), [(5, true)]);
+    }
+
+    #[test]
+    fn the_saved_revision_includes_styles_even_when_the_text_never_changes() {
+        let mut d = Doc::new("Notes".to_owned(), None);
+        d.restyle(0..5, 0..5, |s| s.bold = true);
+        d.saved_revision = Some(d.revision_for_save());
+        d.undo(0..5).unwrap();
+        assert!(d.edited() && !d.style_at(0).bold);
+        let before = d.generation;
+        d.redo(0..5).unwrap();
+        assert!(!d.edited() && d.style_at(0).bold);
+        assert!(d.generation > before, "a late reply must still see a newer document");
+
+        d.undo(0..5).unwrap();
+        d.restyle(0..5, 0..5, |s| s.italic = true);
+        assert!(d.edited() && d.redo_name().is_none(), "a new branch at the saved depth has different styles");
     }
 
     /// Each step named: typing, a command's own (Bold), a deletion; the
@@ -2251,6 +2331,14 @@ mod tests {
         let l = load(&path).unwrap();
         assert_eq!(l.text, "café");
         assert!(l.latin1);
+
+        let mut d = Doc::new("\u{feff}été".into(), None);
+        d.restyle(0.."\u{feff}é".len(), 0..0, |s| s.bold = true);
+        legacy(&path, d.text(), d.runs(), d.paras(), Align::Left, true, None).unwrap();
+        let l = load(&path).unwrap();
+        let d = Doc::new(l.text, l.runs);
+        assert_eq!(d.text(), "été");
+        assert!(d.style_at(2).bold && !d.style_at(3).bold);
     }
 
     /// The biggest header and footer a person can type (each of the six

@@ -80,7 +80,57 @@ impl Default for PaneButtons {
     }
 }
 
+const WITH_SPLITS: f32 = 230.;
+pub(super) const WITH_COPY: f32 = WITH_SPLITS + widgets::GLYPH_BUTTON.0 + m::TIGHT;
+
+pub(super) fn copy_button(window: WinId, bk: &BlockKey, title: &str, focused: bool, location: &str) -> Element {
+    let chosen = the_hub().pane_reference(bk, title);
+    GlyphButton::new("Copy Reference", Glyph::Copy)
+        .id(format!("rex-{location}-copy-reference-{}", style::key(bk)))
+        .quiet(!focused)
+        .enabled(chosen.is_some())
+        .on_click(move |_, _| copy_pane_reference(window, chosen.as_ref()))
+        .into_element()
+        // A press here must never start a drag or give the pane focus.
+        .on_mouse_down(MouseButton::Left, |_, cx| cx.stop_propagation())
+}
+
+/// Keep a readable title and room for the buttons. A long host name
+/// or Git branch must never push a control out of its pane.
+pub(super) struct HeaderSpace {
+    available: f32,
+    copy: Option<Element>,
+}
+
+impl HeaderSpace {
+    fn reserve(&mut self, width: f32) -> bool {
+        let left = self.available - width - m::TIGHT;
+        if left < WITH_SPLITS {
+            return false;
+        }
+        self.available = left;
+        true
+    }
+
+    pub(super) fn link(&mut self, text: &str) -> bool {
+        self.available >= 260. && self.reserve(widgets::link_button_width(text))
+    }
+
+    pub(super) fn label(&mut self, text: &str, weight: FontWeight) -> bool {
+        self.available >= 260. && self.reserve(f32::from(style::text_width(text.to_owned(), style::PLAIN_SIZE, style::ui_font(weight))).ceil() + 1.)
+    }
+}
+
 impl PaneButtons {
+    // Both native and OTalk headers request Split. Leave a customized
+    // header with no split controls alone.
+    pub(super) fn header(self, window: WinId, bk: &BlockKey, title: &str, focused: bool, width: f32) -> HeaderSpace {
+        let split = width >= WITH_COPY && self.visible(width).any(|action| matches!(action, HeaderAction::Right | HeaderAction::Down));
+        let copy = split.then(|| copy_button(window, bk, title, focused, "pane"));
+        let available = width - if split { widgets::GLYPH_BUTTON.0 + m::TIGHT } else { 0. };
+        HeaderSpace { available, copy }
+    }
+
     fn parse(actions: &[String]) -> Result<Self, String> {
         let mut buttons = [None; 6];
         for (i, name) in actions.iter().enumerate() {
@@ -104,14 +154,17 @@ impl PaneButtons {
     fn visible(self, width: f32) -> impl Iterator<Item = HeaderAction> {
         self.0.into_iter().flatten().filter(move |a| match a {
             HeaderAction::Zoom | HeaderAction::Float | HeaderAction::Minimize => width >= 260.,
-            HeaderAction::Right | HeaderAction::Down => width >= 230.,
+            HeaderAction::Right | HeaderAction::Down => width >= WITH_SPLITS,
             HeaderAction::Close => width >= split_fit::WITH_CLOSE,
         })
     }
 
-    pub(super) fn append(self, mut bar: Element, bk: &BlockKey, width: f32, focused: bool, window: WinId, current: Option<&Rc<TabTarget>>) -> Element {
-        let mut spare = width - 260.;
-        for action in self.visible(width) {
+    pub(super) fn append(self, mut bar: Element, bk: &BlockKey, mut space: HeaderSpace, focused: bool, window: WinId, current: Option<&Rc<TabTarget>>) -> Element {
+        let mut spare = space.available - 260.;
+        for action in self.visible(space.available) {
+            if matches!(action, HeaderAction::Right | HeaderAction::Down) {
+                bar = bar.children(space.copy.take());
+            }
             let (title, glyph, key) = match action {
                 HeaderAction::Zoom | HeaderAction::Float | HeaderAction::Minimize => {
                     let Some(current) = current.filter(|c| focused && c.matches(bk)) else { continue };
@@ -454,7 +507,7 @@ impl RexWindow {
         frame
     }
 
-    fn session_strip(&self, tabs: Tabs, hk: &str, sess: &SessionView, active_theme: &TerminalTheme, preferences: Option<&SettingsModel>, cx: &olo_kit::Cx<Self>) -> Option<TabStrip> {
+    fn session_strip(&self, tabs: Tabs, hk: &str, sess: &SessionView, active_theme: &TerminalTheme, preferences: Option<&SettingsModel>, cx: &mut olo_kit::Cx<Self>) -> Option<TabStrip> {
         let hub = the_hub().clone();
         let mut strip_tabs = Vec::new();
         let icons = preferences.filter(|_| tabs.icons).map(|model| {
@@ -470,9 +523,15 @@ impl RexWindow {
         // presentation must keep the child currently on screen.
         let mut shown_ids = Vec::new();
         let mut active_tab_idx = 0usize;
+        let mut menu_owner = None;
         {
             let marks = quick_terminal::markers(hk, &sess.session_id);
             let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+            let owner = cx
+                .window_state::<Option<TabPopup>>()
+                .as_ref()
+                .map(|popup| &popup.target)
+                .filter(|target| target.host == hk && target.session == sess.session_id && target.connection == st.hosts.get(hk).map(|h| (h.host_instance_id, h.screens_conn_id)));
             let names = crate::hub::session_tab_names(&st, hk, sess);
             let tree = st.tab_tree(hk, &sess.session_id);
             let (live, top_indices) = top_level_window_indices(tree, hk, sess);
@@ -487,6 +546,9 @@ impl RexWindow {
                 let shown = active_raw_id.filter(|_| is_active_root).map(str::to_owned).unwrap_or_else(|| self.tab_to_show(&st, hk, sess, &w.window_id, &live));
                 if is_active_root {
                     active_tab_idx = strip_idx;
+                }
+                if owner.is_some_and(|target| target.top == w.window_id && target.shown == shown) {
+                    menu_owner = Some(strip_idx);
                 }
                 let descendants = tree.descendants_tree(hk, &sess.session_id, &w.window_id, &live);
                 let children_count = if tabs.child_tabs { descendants.len() } else { 0 };
@@ -575,46 +637,47 @@ impl RexWindow {
         let win_id = self.id;
         let (hk, sid) = (hk.to_owned(), sess.session_id.clone());
         let ids = top_ids;
-        let mut strip = TabStrip::new("rex-tabs", strip_tabs, active_tab_idx).tree_open(self.open_tree_tab).in_window(cx.surface_id()).on_action(cx.msg_with(move |act: &StripAction| {
-            match act {
-                StripAction::Select(i) => {
-                    crate::activity_watch::close_viewer();
-                    if let Some(id) = shown_ids.get(*i)
-                        && !quick_terminal::reveal_tab(win_id, &hk, &sid, id)
-                    {
-                        hub.select_window(&hk, &sid, if *i == active_tab_idx { &ids[*i] } else { id });
+        let mut strip =
+            TabStrip::new("rex-tabs", strip_tabs, active_tab_idx).tree_open(self.open_tree_tab).menu_owner(menu_owner).in_window(cx.surface_id()).on_action(cx.msg_with(move |act: &StripAction| {
+                match act {
+                    StripAction::Select(i) => {
+                        crate::activity_watch::close_viewer();
+                        if let Some(id) = shown_ids.get(*i)
+                            && !quick_terminal::reveal_tab(win_id, &hk, &sid, id)
+                        {
+                            hub.select_window(&hk, &sid, if *i == active_tab_idx { &ids[*i] } else { id });
+                        }
                     }
-                }
-                StripAction::Close(i) => {
-                    if let Some(id) = ids.get(*i) {
-                        workspace_actions::close_target(win_id, &hk, &sid, Some(id), None);
+                    StripAction::Close(i) => {
+                        if let Some(id) = ids.get(*i) {
+                            workspace_actions::close_target(win_id, &hk, &sid, Some(id), None);
+                        }
                     }
-                }
-                StripAction::New => return WinMsg::NewTab(hk.clone(), sid.clone()),
-                StripAction::TearOff { tab, .. } if crate::alternate::profile().is_some() => {
-                    if let Some(id) = shown_ids.get(*tab) {
-                        quick_terminal::detach(win_id, &hk, &sid, id, true).local(win_id);
+                    StripAction::New => return WinMsg::NewTab(hk.clone(), sid.clone()),
+                    StripAction::TearOff { tab, .. } if crate::alternate::profile().is_some() => {
+                        if let Some(id) = shown_ids.get(*tab) {
+                            quick_terminal::detach(win_id, &hk, &sid, id, true).local(win_id);
+                        }
                     }
-                }
-                StripAction::Menu(i, at) => {
-                    if let (Some(top), Some(shown)) = (ids.get(*i), shown_ids.get(*i)) {
-                        return WinMsg::TabMenu { host: hk.clone(), session: sid.clone(), top: top.clone(), shown: shown.clone(), at: *at };
+                    StripAction::Menu(i, at) => {
+                        if let (Some(top), Some(shown)) = (ids.get(*i), shown_ids.get(*i)) {
+                            return WinMsg::TabMenu { host: hk.clone(), session: sid.clone(), top: top.clone(), shown: shown.clone(), at: *at };
+                        }
                     }
-                }
-                StripAction::TreeMenu(i, bounds) => return WinMsg::TabTreeMenu(*i, *bounds),
-                StripAction::Move { from, to, .. } => {
-                    if let Some(before) = crate::hub::moved_before(&ids, *from, *to) {
-                        hub.move_window(&hk, &sid, &ids[*from], before);
+                    StripAction::TreeMenu(i, bounds) => return WinMsg::TabTreeMenu(*i, *bounds),
+                    StripAction::Move { from, to, .. } => {
+                        if let Some(before) = crate::hub::moved_before(&ids, *from, *to) {
+                            hub.move_window(&hk, &sid, &ids[*from], before);
+                        }
                     }
+                    _ => return WinMsg::Redraw,
                 }
-                _ => return WinMsg::Redraw,
-            }
-            WinMsg::TabChanged
-        }));
+                WinMsg::TabChanged
+            }));
         for (index, icons, hidden) in extra_icons {
             strip = strip.extra_icons(index, icons, hidden);
         }
-        let strip = if preferences.is_some() { strip.with_overflow() } else { strip };
+        let strip = strip.with_overflow();
         Some(if tabs.new_tab { strip } else { strip.no_new_tab() })
     }
 

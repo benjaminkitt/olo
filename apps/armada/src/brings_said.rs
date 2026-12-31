@@ -102,11 +102,13 @@ pub fn unhooked(why: olo_armada_proto::CodexUnhooked) -> String {
     }
 }
 
-/// What the agent tab's head says of its start, under its name: why a Codex run went without
-/// Olo Agent Armada's hooks, then what its folder's settings (and the account's) bring that
-/// runs as the account. Empty where there is nothing to say.
+/// The agent tab shows launch warnings before the settings that run as the account.
 pub fn head(with: &olo_armada_proto::StartedWith) -> Vec<String> {
-    let mut said: Vec<String> = with.codex_unhooked.map(unhooked).into_iter().collect();
+    let mut said = Vec::new();
+    if let Some(warning) = with.pool_warning() {
+        said.push(olo_kit::words::tr(warning).to_owned());
+    }
+    said.extend(with.codex_unhooked.map(unhooked));
     said.extend(with.brings.as_deref().map(sentences).unwrap_or_default());
     said
 }

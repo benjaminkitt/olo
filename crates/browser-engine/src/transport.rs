@@ -2,8 +2,10 @@ use crate::{Action, Backend, Change, Command, Event, Launch, package, private::P
 use rustix::net::{self, Shutdown};
 use std::{
     collections::VecDeque,
+    ffi::OsString,
     io,
     os::fd::{AsFd as _, OwnedFd},
+    path::{Path, PathBuf},
     process::{Command as Process, ExitStatus, Stdio},
     sync::{Arc, Condvar, Mutex, Weak},
     thread,
@@ -320,7 +322,14 @@ fn run(mut launch: Launch, check: Option<Verification>, mut attach: impl FnMut(u
     // fail during startup, before the engine can offer bitmap frames.
     // Only an unopened queue can be retried without repeating a request.
     let mut started = false;
-    let result = worker(&mut launch, &mut attach, outbox, deliver, &mut started);
+    // Even a software launch runs Ladybird's system probe. Use the
+    // desktop for the loader filter, but send no device to the adapter
+    // without compatible layouts.
+    let desktop = launch.gpu;
+    if launch.modifiers.is_empty() {
+        launch.gpu = None;
+    }
+    let result = worker(&mut launch, desktop, &mut attach, outbox, deliver, &mut started);
     if !started
         && !launch.modifiers.is_empty()
         && let Err(Failure::Exited(status)) = &result
@@ -330,21 +339,74 @@ fn run(mut launch: Launch, check: Option<Verification>, mut attach: impl FnMut(u
         launch.software = Some(true);
         launch.gpu = None;
         launch.modifiers.clear();
-        return worker(&mut launch, &mut attach, outbox, deliver, &mut started);
+        return worker(&mut launch, desktop, &mut attach, outbox, deliver, &mut started);
     }
     result
 }
 
-fn worker(launch: &mut Launch, attach: &mut dyn FnMut(u32) -> io::Result<u32>, outbox: &Arc<Outbox>, deliver: &mut dyn FnMut(Event) -> bool, started: &mut bool) -> Result<(), Failure> {
+/// A Vulkan instance can open the proprietary NVIDIA driver before
+/// Ladybird can match the desktop's DRM device to its Vulkan UUID.
+fn worker_command(backend: Backend, root: &Path, desktop: Option<u64>, system: &Path, var: impl Fn(&str) -> Option<OsString>) -> Process {
+    let mut process = Process::new(root.join(backend.worker()));
+    // Keep app control sockets, agents, desktop sign-ins and build settings
+    // out of the engine and its children.
+    process.env_clear();
+    if backend == Backend::Ladybird
+        && let Some(gpu) = desktop
+        && rustix::fs::major(gpu) == 226
+        && std::fs::read_to_string(system.join(format!("sys/dev/char/226:{}/device/vendor", rustix::fs::minor(gpu)))).is_ok_and(|v| v.trim() == "0x8086")
+        && !driver_chosen(system, var)
+    {
+        // Match the standard manifest with or without its architecture.
+        // Older loaders ignore this filter and keep their default search.
+        process.env("VK_LOADER_DRIVERS_DISABLE", "nvidia_icd.*");
+    }
+    process
+}
+
+/// Step aside for an explicit choice. Never forward paths to driver
+/// libraries or layer manifests across the worker's environment boundary.
+fn driver_chosen(system: &Path, var: impl Fn(&str) -> Option<OsString>) -> bool {
+    const CHOICES: &[&str] = &[
+        "VK_DRIVER_FILES",
+        "VK_ICD_FILENAMES",
+        "VK_ADD_DRIVER_FILES",
+        "VK_LOADER_DRIVERS_SELECT",
+        "VK_LOADER_DRIVERS_DISABLE",
+        "VK_LOADER_DEVICE_SELECT",
+        "VK_LOADER_DISABLE_SELECT",
+        "DRI_PRIME",
+        "MESA_VK_DEVICE_SELECT",
+        "MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE",
+        "NODEVICE_SELECT",
+        "__VK_LAYER_NV_optimus",
+        "ANVIL_DRM_DEVICE",
+        "OLO_RENDER_NODE",
+    ];
+    // Match the desktop renderer. Both switches are off at zero,
+    // even though a device selector such as DRI_PRIME can name zero.
+    if CHOICES.iter().any(|name| var(name).is_some_and(|v| !v.is_empty())) || ["__NV_PRIME_RENDER_OFFLOAD", "OLO_VULKAN_SOFTWARE"].iter().any(|name| var(name).is_some_and(|v| v == "1")) {
+        return true;
+    }
+    let home = var("HOME").map(|home| PathBuf::from(home).join(".local/share"));
+    let data = var("XDG_DATA_HOME").map(PathBuf::from);
+    [home, data, Some(system.join("etc"))].into_iter().flatten().any(|dir| !dir.is_absolute() || dir.join("vulkan/loader_settings.d/vk_loader_settings.json").try_exists().unwrap_or(true))
+}
+
+fn worker(
+    launch: &mut Launch,
+    desktop: Option<u64>,
+    attach: &mut dyn FnMut(u32) -> io::Result<u32>,
+    outbox: &Arc<Outbox>,
+    deliver: &mut dyn FnMut(Event) -> bool,
+    started: &mut bool,
+) -> Result<(), Failure> {
     let private = Private::prepare(launch.private)?;
     if let Some(dir) = &private {
         launch.profile = dir.path().join("Profile");
     }
     let (parent, child_socket) = wire::pair()?;
-    let mut process = Process::new(launch.root.join(launch.backend.worker()));
-    // Keep app control sockets, agents, desktop sign-ins and build settings
-    // out of the engine and its children.
-    process.env_clear();
+    let mut process = worker_command(launch.backend, &launch.root, desktop, Path::new("/"), |name| std::env::var_os(name));
     if launch.agent {
         process.env("OLO_BROWSER_MASK_FIELDS", "1");
     }
@@ -521,8 +583,65 @@ fn exchange(parent: &OwnedFd, outbox: &Arc<Outbox>, deliver: &mut dyn FnMut(Even
 }
 
 #[cfg(test)]
+#[path = "../../../tools/dev/test_invocation.rs"]
+mod test_invocation;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_intel_desktop_filters_nvidias_driver_for_ladybird() {
+        use std::{fs, os::unix::fs::symlink};
+
+        let name = "transport::tests::only_an_intel_desktop_filters_nvidias_driver_for_ladybird";
+        let run = test_invocation::Invocation { marker: "OLO_BROWSER_CHECK_GPU", test: name, args: &["--exact", name] };
+        if run.is_child() {
+            assert!(std::env::var_os("VK_DRIVER_FILES").is_none());
+            let disabled = std::env::var_os("VK_LOADER_DRIVERS_DISABLE").unwrap_or_default();
+            fs::write("disabled", disabled.as_encoded_bytes()).unwrap();
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for backend in [Backend::Ladybird, Backend::Chromium] {
+            let worker = root.join(backend.worker());
+            fs::create_dir_all(worker.parent().unwrap()).unwrap();
+            symlink(std::env::current_exe().unwrap(), worker).unwrap();
+        }
+        for (minor, vendor) in [(1, "0x8086"), (128, "0x8086"), (0, "0x10de"), (129, "0x1002")] {
+            let node = root.join(format!("sys/dev/char/226:{minor}/device"));
+            fs::create_dir_all(&node).unwrap();
+            fs::write(node.join("vendor"), format!("{vendor}\n")).unwrap();
+        }
+        let check = |backend, minor: Option<u32>, choice: Option<(&str, &str)>, expected: &str| {
+            let gpu = minor.map(|n| rustix::fs::makedev(226, n));
+            let mut command = worker_command(backend, root, gpu, root, |name| choice.filter(|(key, _)| *key == name).map(|(_, value)| value.into()));
+            let child = run.prepare(&mut command).current_dir(root).output().unwrap();
+            assert!(child.status.success(), "{}{}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
+            let report = root.join("disabled");
+            assert_eq!(fs::read_to_string(&report).unwrap(), expected, "{backend:?} {minor:?} {choice:?}");
+            fs::remove_file(report).unwrap();
+        };
+        for node in [Some(0), Some(129), Some(130), None] {
+            check(Backend::Ladybird, node, None, "");
+        }
+        check(Backend::Chromium, Some(1), None, "");
+        for choice in ["VK_DRIVER_FILES", "VK_LOADER_DRIVERS_SELECT", "VK_LOADER_DRIVERS_DISABLE"] {
+            check(Backend::Ladybird, Some(1), Some((choice, "chosen")), "");
+        }
+        check(Backend::Ladybird, Some(1), Some(("DRI_PRIME", "0")), "");
+        for switch in ["__NV_PRIME_RENDER_OFFLOAD", "OLO_VULKAN_SOFTWARE"] {
+            check(Backend::Ladybird, Some(1), Some((switch, "0")), "nvidia_icd.*");
+            check(Backend::Ladybird, Some(1), Some((switch, "1")), "");
+        }
+        check(Backend::Ladybird, Some(1), None, "nvidia_icd.*");
+        check(Backend::Ladybird, Some(128), None, "nvidia_icd.*");
+        let settings = root.join("etc/vulkan/loader_settings.d");
+        fs::create_dir_all(&settings).unwrap();
+        fs::write(settings.join("vk_loader_settings.json"), "{}").unwrap();
+        check(Backend::Ladybird, Some(1), None, "");
+    }
 
     #[test]
     fn an_input_burst_cannot_leave_the_site_waiting_for_a_picker_or_passwords() {

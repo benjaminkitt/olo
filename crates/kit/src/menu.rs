@@ -146,6 +146,7 @@ struct Opener {
     label: SharedString,
     keys: Option<SharedString>,
     shortcut: Option<Shortcut>,
+    extra_control: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -270,6 +271,8 @@ pub struct Action {
     /// Its keys as the app presses them (the command key is Ctrl):
     /// apps give the Mac's ([`Menu::key`]), [`resolve`] the profile's.
     pub shortcut: Option<Shortcut>,
+    /// A separate Control as well as the command key, such as ⌃⌘F.
+    pub extra_control: bool,
     /// Its keys as shown ("⌘C", "Ctrl+C"): the shortcut's, or keys the
     /// window doesn't take itself (a desktop shortcut, a chord).
     pub keys: Option<SharedString>,
@@ -311,7 +314,7 @@ impl Menu {
     /// Give the submenu itself a command. Handle it with
     /// [`open_submenu`] to show its choices without choosing one.
     pub fn open_with(mut self, label: &'static str, command: &'static str) -> Self {
-        self.opener = Some(Opener { command, label: crate::words::of(label), keys: None, shortcut: None });
+        self.opener = Some(Opener { command, label: crate::words::of(label), keys: None, shortcut: None, extra_control: false });
         self
     }
 
@@ -664,24 +667,31 @@ impl Menu {
     pub fn shortcut(mut self, shortcut: Shortcut) -> Menu {
         if let Some(MenuItem::Action(a)) = self.items.last_mut() {
             a.shortcut = Some(shortcut);
+            a.extra_control = false;
         }
         self
     }
 
     /// The command its keys press, searching submenus too.
     pub fn find_shortcut(&self, k: &olo_interface::Keystroke) -> Option<&str> {
-        keys::presses(k).iter().find_map(|press| self.find_press(press, &mut |_, _, enabled| enabled))
+        keys::presses(k).iter().find_map(|press| self.find_press(press, false, true, &mut |_, _, enabled| enabled))
     }
 
-    fn find_press<'a>(&'a self, press: &keys::Press, choose: &mut impl FnMut(&'a str, Option<&'static str>, bool) -> bool) -> Option<&'a str> {
-        if self.disabled {
+    fn find_press<'a>(&'a self, press: &keys::Press, extra_control: bool, available: bool, choose: &mut impl FnMut(&'a str, Option<&'static str>, bool) -> bool) -> Option<&'a str> {
+        let available = available && !self.disabled;
+        if !available && !extra_control {
             return None;
         }
         self.items.iter().find_map(|item| match item {
-            MenuItem::Action(a) if a.shortcut.is_some_and(|s| press.presses(&s)) && choose(&a.command, a.keyed_as, a.enabled) => Some(a.command.as_str()),
-            MenuItem::Submenu(m) => {
-                m.opener.as_ref().filter(|o| o.shortcut.is_some_and(|s| press.presses(&s)) && choose(o.command, None, m.any_enabled())).map(|o| o.command).or_else(|| m.find_press(press, choose))
+            MenuItem::Action(a) if a.extra_control == extra_control && a.shortcut.is_some_and(|s| press.presses(&s)) && choose(&a.command, a.keyed_as, available && a.enabled) => {
+                Some(a.command.as_str())
             }
+            MenuItem::Submenu(m) => m
+                .opener
+                .as_ref()
+                .filter(|o| o.extra_control == extra_control && o.shortcut.is_some_and(|s| press.presses(&s)) && choose(o.command, None, available && m.any_enabled()))
+                .map(|o| o.command)
+                .or_else(|| m.find_press(press, extra_control, available, choose)),
             _ => None,
         })
     }
@@ -704,6 +714,7 @@ impl Menu {
                 MenuItem::Action(a) if a.shortcut.is_none() && a.keys.is_none() => {
                     if let Some(b) = bar.iter().find_map(|m| m.find_action(&a.command)) {
                         a.shortcut = b.shortcut;
+                        a.extra_control = b.extra_control;
                         a.keys = b.keys.clone();
                     }
                 }
@@ -797,7 +808,7 @@ impl Menu {
         }
         let mut entries = Vec::new();
         walk(self, true, &mut Vec::new(), &mut entries);
-        olo_kit_base::commands::Menus { app_id: app_id.into(), entries }
+        olo_kit_base::commands::Menus { app_id: app_id.into(), entries, quit_shortcut: None }
     }
 }
 
@@ -814,6 +825,7 @@ pub fn resolve(menus: &mut [Menu], raw: bool) {
                     // Both steps appear in the label. Only single keys
                     // belong in the bar's ordinary shortcut lookup.
                     Some(known) if known.own || a.keyed_as.is_some() || a.shortcut.is_some() => {
+                        a.extra_control = known.extra_control;
                         a.shortcut = known.keys.as_ref().and_then(|(s, _)| *s);
                         a.keys = known.keys.map(|(_, label)| label.into());
                     }
@@ -829,7 +841,9 @@ pub fn resolve(menus: &mut [Menu], raw: bool) {
                 },
                 MenuItem::Submenu(m) => {
                     if let Some(o) = &mut m.opener {
-                        let keys = olo_kit_base::keys::known(o.command, raw).and_then(|known| known.keys);
+                        let known = olo_kit_base::keys::known(o.command, raw);
+                        o.extra_control = known.as_ref().is_some_and(|binding| binding.extra_control);
+                        let keys = known.and_then(|binding| binding.keys);
                         o.shortcut = keys.as_ref().and_then(|(s, _)| *s);
                         o.keys = keys.map(|(_, label)| label.into());
                     }
@@ -846,15 +860,39 @@ pub fn resolve(menus: &mut [Menu], raw: bool) {
 
 /// The command `k` presses in `menus`, if any.
 pub fn find_shortcut(menus: &[Menu], k: &olo_interface::Keystroke) -> Option<String> {
-    keys::presses(k).iter().find_map(|press| menus.iter().find_map(|m| m.find_press(press, &mut |_, _, enabled| enabled))).map(str::to_owned)
+    keys::presses(k).iter().find_map(|press| menus.iter().find_map(|m| m.find_press(press, false, true, &mut |_, _, enabled| enabled))).map(str::to_owned)
 }
 
-/// A terminal must keep a disabled Redo from undoing a step or sending
-/// Ctrl+Z to the shell. A disabled Copy with no partner keeps its usual
-/// fallback to the shell.
+/// Keep a disabled command from invoking another binding. In a terminal
+/// it must also stay out of the shell.
+#[derive(Debug, PartialEq, Eq)]
 pub enum TerminalShortcut {
     Command(String),
     DisabledPair,
+}
+
+fn window_shortcut(menus: &[Menu], k: &olo_interface::Keystroke, extra_control: bool) -> Option<TerminalShortcut> {
+    if extra_control {
+        // Look for an explicit combination before trying the ordinary
+        // shortcut, even if the combination is in a disabled submenu.
+        let mut assigned = false;
+        let mut choose = |_: &str, _: Option<&'static str>, enabled: bool| {
+            assigned = true;
+            enabled
+        };
+        for press in keys::presses(k) {
+            if let Some(command) = menus.iter().find_map(|m| m.find_press(&press, true, true, &mut choose)) {
+                return Some(TerminalShortcut::Command(command.to_owned()));
+            }
+        }
+        if assigned {
+            return Some(TerminalShortcut::DisabledPair);
+        }
+        if keys::combined_fallback(k) {
+            return None;
+        }
+    }
+    find_shortcut(menus, k).map(TerminalShortcut::Command)
 }
 
 fn terminal_press(menus: &[Menu], key: &olo_interface::Keystroke, control: bool, shift: bool) -> Option<TerminalShortcut> {
@@ -879,7 +917,7 @@ fn terminal_press(menus: &[Menu], key: &olo_interface::Keystroke, control: bool,
             }
             false
         };
-        if let Some(command) = menus.iter().find_map(|m| m.find_press(&press, &mut choose)) {
+        if let Some(command) = menus.iter().find_map(|m| m.find_press(&press, false, true, &mut choose)) {
             return Some(TerminalShortcut::Command(command.to_owned()));
         }
         if let Some(other) = other {
@@ -1559,7 +1597,7 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
             parent_menu,
             bar_root,
             sub: None,
-            pressed_inside: false,
+            pending_release: None,
             scroll: Cell::new(scroll),
             height: h,
             scrolling: None,
@@ -1599,9 +1637,9 @@ pub struct MenuPopup {
     bar_root: Option<WindowId>,
     /// The submenu open from an item.
     sub: Option<(usize, LocalWindow<MenuPopup>)>,
-    /// A press began in it (a click, rather than the release of the
-    /// press that opened it).
-    pressed_inside: bool,
+    /// A command that became available under the pointer needs a new
+    /// press. Releasing the button that opened the menu mustn't run it.
+    pending_release: Option<usize>,
     /// The window keeps its opening height. Moving to a different
     /// scale can change how far the rows scroll within it.
     scroll: Cell<f32>,
@@ -1881,6 +1919,33 @@ impl MenuPopup {
         }
     }
 
+    /// Replace one disabled command with its action or submenu when a
+    /// worker has the choices. Give the placeholder a unique command and
+    /// enough room for the final row. The popup keeps its size.
+    pub fn complete_item(&mut self, waiting: &str, item: MenuItem, cx: &mut Cx<Self>) -> bool {
+        let Some(i) = self.menu.items.iter().position(|row| matches!(row, MenuItem::Action(a) if !a.enabled && !a.informational && a.command == waiting)) else {
+            return false;
+        };
+        if matches!(&item, MenuItem::Separator) || matches!(&item, MenuItem::Action(a) if a.informational || a.command == waiting) {
+            return false;
+        }
+        self.menu.items[i] = item;
+        // The pointer can still be over this row after keyboard navigation.
+        // In that case leave the keyboard's selection and submenu alone.
+        let under = self.pointer.and_then(|p| self.row_at(p, cx.viewport_size().width));
+        if self.selectable(i) && (self.pointer.is_none() || under == Some(i)) {
+            self.pending_release = Some(i);
+            if under == Some(i) && self.selected.is_none() {
+                self.selected = Some(i);
+                if matches!(self.menu.items[i], MenuItem::Submenu(_)) {
+                    self.open_sub(i, cx);
+                }
+            }
+        }
+        cx.invalidate();
+        true
+    }
+
     /// The menu as what it was handed to left it: its items' checks,
     /// words and whether they can be chosen. Its rows are the ones it
     /// opened with (a popup is as tall as it opened, and its lit row is
@@ -2031,7 +2096,15 @@ impl MenuPopup {
             }
             "left" if self.parent_menu.is_none() && self.bar_root.is_some() => self.step_bar(-1, cx),
             "left" | "escape" => {
-                self.close(cx);
+                if self.parent_menu.is_some() && !e.is_held && !e.keystroke.modifiers.modified() {
+                    self.close_sub(cx);
+                    cx.close_submenu();
+                } else if self.parent_menu.is_none() && self.bar_root.is_some() && e.keystroke.key == "escape" && !e.is_held && !e.keystroke.modifiers.modified() {
+                    self.close_sub(cx);
+                    cx.close_returning_text();
+                } else {
+                    self.close(cx);
+                }
                 return;
             }
             "enter" | "space" => {
@@ -2097,13 +2170,19 @@ impl MenuPopup {
         }
     }
 
+    fn mouse_down(&mut self, e: &olo_interface::MouseDownEvent, _: &mut Cx<Self>) {
+        self.pointer = Some(e.position);
+        self.pending_release = None;
+    }
+
     fn mouse_up(&mut self, e: &MouseUpEvent, cx: &mut Cx<Self>) {
+        let pending = self.pending_release.take();
         if let Some(i) = self.row_at(e.position, cx.viewport_size().width)
+            && pending != Some(i)
             && matches!(self.menu.items[i], MenuItem::Action(_))
         {
             self.take(i, cx);
         }
-        self.pressed_inside = false;
     }
 
     fn paint(&self, g: &mut Painter, b: Bounds<Pixels>) {
@@ -2458,7 +2537,8 @@ impl View for MenuPopup {
             .size_full()
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
-            .on_mouse_down(MouseButton::Left, cx.listener(|m: &mut Self, _, _| m.pressed_inside = true))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up(MouseButton::Right, cx.listener(Self::mouse_up))
             .on_scroll_wheel(cx.listener(Self::wheel))
@@ -2916,16 +2996,17 @@ pub(crate) fn bar_shortcut(cx: &mut WindowCx, k: &olo_interface::Keystroke) -> O
         menus_now(cx);
     }
     let held = cx.terminal_command_modifiers().filter(|_| k.modifiers.control && olo_kit_base::keys::command_key() && olo_interface::right_control_held());
+    let extra_control = keys::extra_control(cx, k);
     let bar = cx.window_state::<Bar>();
     if !bar.menus.is_empty() {
         let choice = match held.filter(|_| bar.raw) {
             Some((control, shift)) => terminal_press(&bar.menus, k, control, shift)?,
-            None => TerminalShortcut::Command(find_shortcut(&bar.menus, k)?),
+            None => window_shortcut(&bar.menus, k, extra_control && !bar.raw)?,
         };
         return Some((choice, bar.on_command.clone()));
     }
-    let command = find_shortcut(&cx.window_state::<Offered>().0, k)?;
-    Some((TerminalShortcut::Command(command), Rc::new(on_command)))
+    let choice = window_shortcut(&cx.window_state::<Offered>().0, k, extra_control && !olo_kit_base::keys::terminal_app())?;
+    Some((choice, Rc::new(on_command)))
 }
 
 /// A key coming to the window, heard by its frame before anything in it
@@ -3449,6 +3530,10 @@ impl IntoElement for MenuBar {
     }
 }
 
+#[cfg(all(test, feature = "lint"))]
+#[path = "menu_control_tests.rs"]
+mod menu_control_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3537,6 +3622,58 @@ mod tests {
         assert_eq!(first_settings(&[disabled.clone(), fallback]).as_deref(), Some("display"));
         let MenuItem::Submenu(root) = &disabled.items[0] else { unreachable!() };
         assert_eq!(first_settings(std::slice::from_ref(root)), None);
+    }
+
+    #[test]
+    fn a_late_menu_choice_keeps_the_keyboard_selection_and_waits_for_a_fresh_click() {
+        let _lint = crate::lint::Lint::new();
+        let window = fields();
+        let (sent, received) = std::sync::mpsc::channel();
+        let open = || {
+            let sent = sent.clone();
+            asked(&window, move |cx| {
+                let menu = Menu::new("").item("First", "first").item("Targets", "loading").detail("Loading…").enabled(false).item("Last", "last");
+                context_menu(cx, menu, Point::default(), move |command, _| sent.send(command.to_owned()).unwrap()).unwrap();
+            });
+            let at = in_menu(&window, |menu, cx| menu.row(1, cx.viewport_size().width).center()).unwrap();
+            in_menu(&window, move |_, cx| cx.headless_move(at, None, Default::default())).unwrap().recv_timeout(HANG_GUARD).unwrap();
+            at
+        };
+        let at = open();
+        in_menu(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, true)).unwrap().recv_timeout(HANG_GUARD).unwrap();
+        in_menu(&window, |menu, cx| {
+            let item = Menu::new("").item("Targets", "one").items.pop().unwrap();
+            assert!(menu.complete_item("loading", item.clone(), cx));
+            assert!(!menu.complete_item("loading", item, cx));
+        })
+        .unwrap();
+        in_menu(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, false)).unwrap().recv_timeout(HANG_GUARD).unwrap();
+        let rows = menu_nodes(&window).expect("releasing over the new choice must keep the popup open");
+        assert!(rows.iter().any(|row| row.name.as_deref() == Some("Targets") && row.selected == Some(true) && row.enabled));
+        assert!(received.try_recv().is_err());
+        for down in [true, false] {
+            in_menu(&window, move |_, cx| cx.headless_button(at, MouseButton::Left, down)).unwrap().recv_timeout(HANG_GUARD).unwrap();
+        }
+        assert_eq!(received.recv_timeout(HANG_GUARD).unwrap(), "one");
+        assert!(gone(&window));
+
+        open();
+        press(&window, &["down", "down"]);
+        in_menu(&window, |menu, cx| {
+            let choices = Menu::new("Targets").item("One", "one").item("Two", "two");
+            assert!(menu.complete_item("loading", MenuItem::Submenu(choices), cx));
+        })
+        .unwrap();
+        assert!(menu_nodes(&window).unwrap().iter().any(|row| row.name.as_deref() == Some("Last") && row.selected == Some(true)));
+        press(&window, &["up", "right"]);
+        assert_eq!(asked(&window, |cx| open_menus(cx).len()), 2);
+        // A context submenu opens without a selected row.
+        for key in ["down", "enter"] {
+            in_menu(&window, move |menu, cx| menu.sub.unwrap().1.with(cx, |cx| cx.headless_key(key)).unwrap()).unwrap().recv_timeout(HANG_GUARD).unwrap();
+        }
+        asked(&window, |_| ());
+        assert_eq!(received.try_recv().unwrap(), "one");
+        window.close();
     }
 
     #[test]
@@ -4078,6 +4215,140 @@ mod tests {
     /// been taken.
     fn asked<V: View, R: Send + 'static>(window: &olo_interface::WindowHandle<V>, f: impl FnOnce(&mut WindowCx) -> R + Send + 'static) -> R {
         crate::lint::on(window, f).expect("the window answers")
+    }
+
+    #[test]
+    fn escape_from_the_bar_returns_typing_only_to_the_original_text_field() {
+        struct Form([olo_interface::Child<crate::widgets::TextField>; 2]);
+
+        impl View for Form {
+            type Message = ();
+
+            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+                let bar = MenuBar::fixed(cx, vec![Menu::new("Edit").item("Copy", "copy")]);
+                div().size_full().flex().flex_col().child(bar).child(&self.0[0]).child(&self.0[1]).into_element()
+            }
+        }
+        let _lint = crate::lint::Lint::new();
+        let form = crate::open_window(crate::WindowOptions::new("Form", 320., 180.), |cx| {
+            let fields = ["First", "Second"].map(|name| crate::widgets::text_field(cx, |f| f.name(name)));
+            fields[0].focus(cx);
+            Form(fields)
+        });
+        for change in ["none", "field", "menu", "workspace"] {
+            crate::lint::drawn(&form, move |cx| {
+                assert!(focus_menu_bar(cx));
+                let menu = cx.window_state::<Bar>().open.unwrap().1;
+                menu.with(cx, |panel| panel.headless_key("escape")).unwrap().recv_timeout(HANG_GUARD).unwrap();
+                // Another request can arrive between Escape and a letter
+                // already sent to the old popup.
+                let owner = LocalWindow::<Form>::of(cx).handle(cx);
+                match change {
+                    "field" => owner.update(|form, cx| form.0[1].focus(cx)),
+                    "menu" => owner.with(|cx| {
+                        assert!(focus_menu_bar(cx));
+                    }),
+                    "workspace" => cx.headless_suspended(true),
+                    _ => {}
+                }
+                menu.with(cx, |panel| {
+                    for key in ["r->r", "ctrl-a", "backspace"] {
+                        panel.headless_key(key).recv_timeout(HANG_GUARD).unwrap();
+                    }
+                })
+                .unwrap();
+            });
+            let fields = crate::lint::drawn(&form, |cx| cx.update_main_view(|form: &mut Form, cx| form.0.each_ref().map(|f| f.read(cx).text().to_owned())).unwrap());
+            assert_eq!(fields, ["r", ""], "{change}");
+            asked(&form, put_away);
+        }
+        form.close();
+    }
+
+    #[test]
+    fn queued_escapes_close_one_menu_each_and_stop_before_the_document() {
+        struct Document(olo_interface::FocusHandle, std::sync::mpsc::Sender<String>);
+        impl View for Document {
+            type Message = ();
+
+            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+                div().size_full().track_focus(&self.0).on_key_down(cx.listener(|doc: &mut Self, e: &KeyDownEvent, _| {
+                    doc.1.send(e.keystroke.key.clone()).unwrap();
+                }))
+            }
+        }
+
+        let _lint = crate::lint::Lint::new();
+        let (send, heard) = std::sync::mpsc::channel();
+        let document = send.clone();
+        let window = crate::open_window(crate::WindowOptions::new("Document", 320., 180.), move |cx| {
+            let focus = olo_interface::FocusHandle::new();
+            focus.focus(cx);
+            Document(focus, document)
+        });
+        crate::lint::drawn(&window, |_| ());
+        let open = || {
+            let choose = send.clone();
+            asked(&window, move |cx| {
+                let menu = Menu::new("View").submenu(Menu::new("Look").item("Light", "light"));
+                context_menu(cx, menu, Point::default(), move |id, _| choose.send(id.to_owned()).unwrap()).unwrap();
+            });
+            press(&window, &["down", "right"]);
+            assert_eq!(asked(&window, |cx| open_menus(cx).len()), 2);
+        };
+        const CASES: &[(&[&str], usize)] = &[(&["escape"], 1), (&["escape", "escape"], 0), (&["left", "escape"], 0), (&["escape", "escape", "escape"], 0)];
+        for &(keys, left) in CASES {
+            open();
+            // The display can have sent every press and release to the
+            // child before the looper takes the first one.
+            in_menu(&window, move |menu, cx| {
+                menu.sub
+                    .unwrap()
+                    .1
+                    .with(cx, |child| {
+                        for name in keys {
+                            child.headless_key(name).recv_timeout(HANG_GUARD).unwrap();
+                        }
+                    })
+                    .unwrap();
+            })
+            .unwrap();
+            assert_eq!(asked(&window, |cx| open_menus(cx).len()), left, "{keys:?}");
+            assert!(heard.try_recv().is_err(), "the menu chose a command or passed a key to the document");
+            asked(&window, put_away);
+        }
+
+        // A held key must not dismiss another level. A fresh press
+        // already sent to an old child cannot dismiss its replacement.
+        for reopen in [false, true] {
+            open();
+            in_menu(&window, move |menu, cx| {
+                let parent = LocalWindow::<MenuPopup>::of(cx).handle(cx);
+                menu.sub
+                    .unwrap()
+                    .1
+                    .with(cx, |child| {
+                        child.headless_key("escape").recv_timeout(HANG_GUARD).unwrap();
+                        if reopen {
+                            parent.update(|menu, cx| menu.enter_submenu(0, cx));
+                            child.headless_key("escape").recv_timeout(HANG_GUARD).unwrap();
+                        } else {
+                            let held = KeyDownEvent { is_held: true, ..key("escape") };
+                            child.headless_key_event(held).recv_timeout(HANG_GUARD).unwrap();
+                            child.headless_key("enter").recv_timeout(HANG_GUARD).unwrap();
+                        }
+                    })
+                    .unwrap();
+            })
+            .unwrap();
+            assert_eq!(asked(&window, |cx| open_menus(cx).len()), if reopen { 2 } else { 1 });
+            assert!(heard.try_recv().is_err());
+            asked(&window, put_away);
+        }
+        asked(&window, |cx| cx.headless_key("escape")).recv_timeout(HANG_GUARD).unwrap();
+        asked(&window, |_| ());
+        assert_eq!(heard.try_recv().unwrap(), "escape");
+        window.close();
     }
 
     #[test]

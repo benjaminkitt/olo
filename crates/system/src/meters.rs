@@ -394,6 +394,7 @@ pub struct Reader {
     cpu: Vec<(u64, u64)>,
     counters: HashMap<String, (u64, u64)>,
     gpu: Option<Probe>,
+    gpu_readers: gpu_load::NvidiaReaders,
     /// An xe GPU's idle time when last read, each of its GTs'.
     gpu_idle: Option<Vec<u64>>,
 }
@@ -401,6 +402,11 @@ pub struct Reader {
 impl Reader {
     pub fn new() -> Reader {
         Reader::default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_gpu(gpu: Probe) -> Self {
+        Self { gpu_readers: gpu_load::NvidiaReaders::new(std::slice::from_ref(&gpu)), gpu: Some(gpu), ..Self::default() }
     }
 
     /// `measure` now. A rate's first reading has nothing to compare with:
@@ -575,13 +581,24 @@ impl Reader {
                 Some(p) => found.into_iter().find(|g| pci_of(g) == p),
                 None => found.into_iter().next(),
             };
+            self.gpu_readers = gpu_load::NvidiaReaders::new(self.gpu.as_slice());
             self.gpu_idle = None;
         }
         let Some(g) = self.gpu.clone() else { return Some(Reading::missing(Unit::Percent, "not found")) };
         let busy = |v: f64| Some(Reading::of(vec![v.clamp(0.0, 100.0)], vec![g.name.clone()], Unit::Percent));
+        let asleep = || Some(Reading { note: Some("asleep".into()), ..Reading::of(vec![0.0], vec![g.name.clone()], Unit::Percent) });
         match &g.kind {
-            // (Asleep: never asked, which would wake it.)
-            _ if gpu_load::asleep(&g.device) => Some(Reading { note: Some("asleep".into()), ..Reading::of(vec![0.0], vec![g.name.clone()], Unit::Percent) }),
+            // Let the NVIDIA sampler observe sleep so the first wake
+            // reading cannot reuse an idle value from before it slept.
+            Kind::Nvidia { bus } => match gpu_load::nvidia_now(&g.device, bus) {
+                Some(n) => {
+                    let total = n.total();
+                    if total.is_finite() { busy(total) } else { Some(Reading::missing(Unit::Percent, "not measured")) }
+                }
+                None if gpu_load::asleep(&g.device) => asleep(),
+                None => Some(Reading::missing(Unit::Percent, "not answering")),
+            },
+            _ if gpu_load::asleep(&g.device) => asleep(),
             Kind::Xe { gts } => {
                 // Each GT's idle time against the time gone by (a GT
                 // asleep counts as idle): the render one's and the media
@@ -593,9 +610,6 @@ impl Reader {
                 let each: Vec<f64> = idle.iter().zip(&b).map(|(now, was)| 100.0 - 100.0 * now.saturating_sub(*was) as f64 / (s * 1000.0)).collect();
                 busy(gpu_load::busiest(&each))
             }
-            // (Its graphics engine, its encoder and its decoder: as
-            // busy as the busiest.)
-            Kind::Nvidia { bus } => gpu_load::nvidia_now(&g.device, bus).map_or_else(|| Some(Reading::missing(Unit::Percent, "not answering")), |n| busy(n.total())),
             Kind::Amd => read(g.device.join("gpu_busy_percent")).trim().parse::<f64>().ok().map_or_else(|| Some(Reading::missing(Unit::Percent, "not answering")), busy),
             Kind::Agx => Some(Reading::missing(Unit::Percent, "not measured")),
         }

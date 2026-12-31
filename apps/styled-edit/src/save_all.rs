@@ -1360,7 +1360,7 @@ impl DocView {
     /// it be, and as the work starts, drawn or not.)
     pub(crate) fn check_watch(&mut self) {
         let Some(at) = &self.session_watch else { return };
-        let changed = self.documents != at.documents || self.doc.generation != at.generation || self.saves != at.saves || self.path != at.path;
+        let changed = self.documents != at.documents || self.doc.generation != at.generation || self.saves != at.saves || self.path != at.path || self.doc.edited() != at.unsaved;
         if self.work != Work::Idle || (changed && self.doc.edited()) {
             self.session_watch = None;
             to_hub(ToHub::Withdrew(self.id));
@@ -1640,17 +1640,17 @@ impl DocView {
     /// report said.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn row_done(&mut self, act: u64, round: u64, generation: u64, path: PathBuf, new: bool, end: RowEnd, report: Report, cx: &mut Cx<Self>) {
-        match &self.work {
-            Work::Writing { to, generation: written, after: crate::After::Row(..) } if *to == path && *written == generation => {}
+        let revision = match &self.work {
+            Work::Writing { to, generation: written, revision, after: crate::After::Row(..) } if *to == path && *written == generation => *revision,
             _ => return report.left(),
-        }
+        };
         self.work = Work::Idle;
         self.saving_said.store(false, std::sync::atomic::Ordering::Relaxed);
         cx.invalidate();
         match end {
             RowEnd::Saved { at, written, stamp } => {
                 let identity = written.identity;
-                self.adopt(&at, written, stamp, generation, cx);
+                self.adopt(&at, written, stamp, revision, cx);
                 if new {
                     to_hub(ToHub::RowFile(act, round, at.clone(), identity));
                 }
@@ -1666,7 +1666,7 @@ impl DocView {
                     self.legacy = Some(false);
                     self.wrote_own_file();
                     self.on_disk = now;
-                    self.doc.saved_generation = 0;
+                    self.doc.saved_revision = None;
                 }
                 report.failed_as(reason);
             }
@@ -1682,8 +1682,8 @@ impl DocView {
     /// The file a row wrote is the window's now: its name, what it is,
     /// and the revision written. Its text, mode, selection and Undo stay
     /// as they are.
-    fn adopt(&mut self, at: &Path, written: doc::Written, stamp: Stamp, generation: u64, cx: &mut Cx<Self>) {
-        self.change_waits = true;
+    fn adopt(&mut self, at: &Path, written: doc::Written, stamp: Stamp, revision: doc::Revision, cx: &mut Cx<Self>) {
+        self.change_waits = Some(crate::FileChange::Follow);
         self.stamps += 1;
         self.on_disk = stamp;
         self.identity = Some(written.identity);
@@ -1701,7 +1701,7 @@ impl DocView {
         }
         self.real_folder = written.entry.parent().filter(|real| Some(*real) != at.parent()).map(Path::to_path_buf);
         self.latin1 = false;
-        self.doc.saved_generation = generation;
+        self.doc.saved_revision = Some(revision);
         if self.mode.is_styled() {
             self.rich = doc::is_rich_text(at);
         }

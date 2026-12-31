@@ -459,11 +459,26 @@ fn hide(home: &Path, cwd: &Held, disabled: Vec<String>, argv: &mut Vec<String>) 
         }
         Ok(rules)
     };
+    let marker = |parent: &Path| cwd.find(By::Daemon, &parent.join(".git")).map(|p| p.is_some()).map_err(|_| error(CODEX_SETTINGS));
     let mut found = vec![];
+    let mut above = cwd.above_daemon();
     for parent in cwd.path().ancestors() {
         found.push(kept(By::Daemon, &parent.join(".codex"))?);
-        if cwd.find(By::Daemon, &parent.join(".git")).map_err(|_| error(CODEX_SETTINGS))?.is_some() {
+        if marker(parent)? {
+            above = None;
             break;
+        }
+    }
+    // For older relative paths, include settings above the daemon only
+    // when a project marker puts those folders in the same project.
+    if let Some(first) = above {
+        for root in first.ancestors() {
+            if marker(root)? {
+                for parent in first.ancestors().take_while(|p| p.starts_with(root)) {
+                    found.push(kept(By::Daemon, &parent.join(".codex"))?);
+                }
+                break;
+            }
         }
     }
     found.push(kept(By::Run, home)?);

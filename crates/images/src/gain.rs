@@ -64,8 +64,8 @@ fn box_blur(v: &mut [f32], w: usize, h: usize, r: usize, passes: usize) {
             for i in -(r as isize)..=(r as isize) {
                 sum += get(v, i);
             }
-            for i in 0..n {
-                line[i] = sum / (2 * r + 1) as f32;
+            for (i, value) in line[..n].iter_mut().enumerate() {
+                *value = sum / (2 * r + 1) as f32;
                 sum += get(v, i as isize + r as isize + 1) - get(v, i as isize - r as isize);
             }
             for i in 0..n {
@@ -145,7 +145,7 @@ pub fn apply(rgba: &[u8], gain: &[u8]) -> Vec<u16> {
     }
     let one = half::f16::ONE.to_bits();
     let mut out = Vec::with_capacity(rgba.len());
-    for (p, &g) in rgba.chunks_exact(4).zip(gain) {
+    for (p, &g) in rgba.as_chunks::<4>().0.iter().zip(gain) {
         let row = &table[g as usize * 256..][..256];
         let a = p[3];
         if a == 255 {
@@ -173,7 +173,7 @@ mod tests {
             let px = |r, g, b| image::Rgba([r, g, b, 255]);
             if (100..106).contains(&x) && (100..106).contains(&y) {
                 px(255, 220, 40) // a lit yellow LED
-            } else if x >= 250 && x < 380 {
+            } else if (250..380).contains(&x) {
                 px(240, 200, 30) // a large yellow face
             } else if x < 40 {
                 px(252, 252, 250) // near-white glow

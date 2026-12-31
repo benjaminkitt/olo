@@ -139,8 +139,14 @@ mod tests {
         let path = dir.path().join("picture.png");
         std::fs::write(&path, b"image").unwrap();
         hub.rt.block_on(async {
-            let (control, mut requests) = hub.test_requests().await;
+            let (control, mut requests) = hub.test_requests_at(Some(31)).await;
             let key = install_test_pane(&hub, control);
+            let process = demo_process("claude");
+            {
+                let mut st = hub.state.lock().unwrap();
+                st.settings.host_policies.entry(key.host_key.clone()).or_default().allow_ui_remote_control = true;
+                st.blocks[&key].lock().unwrap().process = Some(process.clone());
+            }
             let pane = hub.file_pane(&key).unwrap();
             {
                 let mut g = pane.block.lock().unwrap();
@@ -150,19 +156,40 @@ mod tests {
             }
             hub.set_help(&key, |h| h.auto_approve = true);
             assert!(pane.block.lock().unwrap().watch.counting(Instant::now()).is_some());
+            let client = |id: &str, pid: u32| {
+                json!({"client_id":id,"connection_state":"connected","session_ids":[key.session_id],
+                    "principal":{"kind":"peer","transport":"unix","display":"Same user","uid":12,"pid":pid}})
+            };
+            let peer = client("second", 801);
             let mut upload = Box::pin(pane.insert_files(vec![path]));
             tokio::time::timeout(Duration::from_secs(3), async {
-                loop {
+                let (mut began, mut notified) = (false, false);
+                while !began || !notified {
                     let (request, answer) = tokio::select! {
                         result = &mut upload => panic!("upload ended early: {result:?}"),
                         request = requests.recv() => request.unwrap(),
                     };
-                    if request["method"] == "com.superlogical.terminal.upload_begin" {
-                        assert!(hub.help(&key).theirs.is_some(), "the upload left Auto Approve counting down");
-                        break;
+                    match request["method"].as_str() {
+                        Some("com.superlogical.terminal.process") => answer.send(json!(process)).unwrap(),
+                        Some("com.superlogical.terminal.upload_begin") => {
+                            assert!(hub.help(&key).theirs.is_some(), "the upload left Auto Approve counting down");
+                            began = true;
+                        }
+                        Some("client.list") => answer.send(json!({"clients":[client("fixture", 800), peer]})).unwrap(),
+                        Some("client.inspect") => answer.send(json!({"client":peer,"actions":[{"name":"olo.approval.input"}]})).unwrap(),
+                        Some("client.perform") => {
+                            let question = hub.help(&key).theirs.unwrap();
+                            let payload = &request["payload"];
+                            assert_eq!(payload["action"], "olo.approval.input");
+                            assert_eq!(payload["client_id"], "second");
+                            assert_eq!(payload["session_id"], key.session_id);
+                            assert_eq!(payload["block_id"], key.block_id);
+                            assert_eq!(payload["args"], json!({"pid":process.foreground.as_ref().unwrap().pid,"question":format!("{question:016x}")}));
+                            answer.send(json!({})).unwrap();
+                            notified = true;
+                        }
+                        _ => panic!("unexpected request during a file drop: {request}"),
                     }
-                    assert_eq!(request["method"], "com.superlogical.terminal.process");
-                    answer.send(json!({})).unwrap();
                 }
             })
             .await

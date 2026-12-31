@@ -2108,22 +2108,46 @@ fn service_step_needed(probe: &HostProbe) -> bool {
 /// seconds, a daemon that can't start is given up on after a quarter of a minute.
 const START_LIMIT_BURST: u32 = 8;
 
-/// A file panel for a private key, opened on the account's `~/.ssh` (its home where it has
-/// none): `chosen` is told the file picked, as a key file's field shows it (`~/…` for
-/// what is under the home). The field was the only way to say which: a path to type from
-/// memory. Answers on the panel's looper.
-pub fn choose_key_file(chosen: impl FnOnce(String) + Send + 'static) {
-    use olo_kit::file_panel::{self, FilePanel, PanelResult};
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let ssh = home.join(".ssh");
-    file_panel::show("Choose a Private Key", FilePanel::open(if ssh.is_dir() { ssh } else { home.clone() }), move |answer| {
-        if let PanelResult::Chosen(path) = answer.result {
-            chosen(match path.strip_prefix(&home) {
-                Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", rest.display()),
-                _ => path.display().to_string(),
+/// Open the folder that contains the key in the field. If the file is gone,
+/// start in ~/.ssh with nothing selected. The panel falls back to Home if
+/// that folder is missing too.
+fn key_file_panel(home: &Path, field: &str) -> olo_kit::file_panel::FilePanel {
+    use olo_kit::file_panel::FilePanel;
+    if let Ok(file) = std::path::absolute(crate::transport::expand_tilde(field))
+        && file.is_file()
+        && let Some(dir) = file.parent()
+    {
+        return FilePanel::open(dir).preselect([file]);
+    }
+    FilePanel::open(home.join(".ssh"))
+}
+
+/// Check the path off the window thread. If the window closes while the
+/// check runs, its handle drops the update without opening a panel.
+pub fn choose_key_file<V: olo_kit::View>(cx: &olo_kit::Cx<V>, field: &str, chosen: fn(String) -> V::Message)
+where
+    V::Message: Send,
+{
+    use olo_kit::file_panel::{self, PanelResult};
+    let owner = cx.view_handle();
+    let field = field.to_owned();
+    olo_kit::app_kit::pool::run(move || {
+        let home = olo_xdg::home_dir().unwrap_or_default();
+        let panel = key_file_panel(&home, &field);
+        owner.update(move |_, cx| {
+            let to = cx.messenger();
+            file_panel::show("Choose a Private Key", panel, move |answer| {
+                if let PanelResult::Chosen(path) = answer.result {
+                    let field = match path.strip_prefix(&home) {
+                        Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", rest.display()),
+                        _ => path.display().to_string(),
+                    };
+                    to.send(chosen(field));
+                }
             });
-        }
-    });
+        });
+    })
+    .detach();
 }
 
 /// The daemon this app has for a host whose machine is `target_arch`, as a file: the one
@@ -2186,17 +2210,27 @@ fn upload_said(local_path: &Path) -> String {
 /// person's cache folder (`$XDG_CACHE_HOME/olo-agent-armada/daemon`), where set-up reads
 /// what it sends. None where the app carries none for that machine.
 fn carried_daemon_file(arch: &str) -> Option<PathBuf> {
-    carried_daemon_file_in(&carried_daemon_folder()?, arch)
+    static CACHE: std::sync::OnceLock<DaemonCache> = std::sync::OnceLock::new();
+    let bytes = olo_armadad_carried::for_machine(arch)?;
+    let cache = match CACHE.get() {
+        Some(cache) => cache,
+        None => {
+            let cache = DaemonCache::open(&carried_daemon_folder()?, olo_armadad_carried::ID)?;
+            CACHE.get_or_init(|| cache)
+        }
+    };
+    cache_daemon(cache, arch, bytes)
 }
 
-/// Where the daemon carried is kept to be sent from: the account's cache folder; a test's,
-/// beside its build, as its test hosts' daemon is (`tree_daemon`). (Tests that read a
-/// host's probe kept it in the account's, and took out the other builds' there, the app's
-/// own installed one's too, found-7.)
+/// Tests share one copy per process. Putting the copy beside the executable
+/// can fail on a read-only build or remove another run's daemon.
 fn carried_daemon_folder() -> Option<PathBuf> {
-    if cfg!(test) {
-        return std::env::current_exe().ok()?.ancestors().nth(2).map(|target| target.join("armada-test-daemon"));
-    }
+    #[cfg(test)]
+    let cache = {
+        static DIR: std::sync::LazyLock<crate::test_dir::WindowDir> = std::sync::LazyLock::new(crate::test_dir::WindowDir::new);
+        DIR.0.clone()
+    };
+    #[cfg(not(test))]
     let cache = std::env::var_os("XDG_CACHE_HOME")
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
@@ -2204,40 +2238,64 @@ fn carried_daemon_folder() -> Option<PathBuf> {
     Some(cache.join("olo-agent-armada/daemon"))
 }
 
-/// [`carried_daemon_file`], kept in `dir`: written once to a file named by its build;
-/// builds kept there from before are removed. None where the file can't be written.
+/// Each live host test has a private folder that lasts until its guest closes.
+#[cfg(test)]
 fn carried_daemon_file_in(dir: &Path, arch: &str) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt as _;
     let bytes = olo_armadad_carried::for_machine(arch)?;
-    let name = format!("olo-armadad-{arch}-{}", olo_armadad_carried::ID);
+    cache_daemon(&DaemonCache::open(dir, olo_armadad_carried::ID)?, arch, bytes)
+}
+
+/// Plans and background uploads retain the path until the app exits. An
+/// older app prunes by filename alone, so keep its copies in the parent.
+struct DaemonCache {
+    dir: PathBuf,
+    build: &'static str,
+    _in_use: std::fs::File,
+}
+
+impl DaemonCache {
+    fn open(parent: &Path, build: &'static str) -> Option<Self> {
+        let dir = parent.join("v2");
+        std::fs::create_dir_all(&dir).ok()?;
+        let guard = std::fs::File::open(&dir).ok()?;
+        if guard.try_lock().is_ok() {
+            // Only the first app to open an idle cache can prune it.
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else { continue };
+                let other = name.strip_prefix("olo-armadad-x86_64-").or_else(|| name.strip_prefix("olo-armadad-aarch64-"));
+                if other.is_some_and(|id| id != build && id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+            guard.unlock().ok()?;
+        }
+        // Check the file only after every overlapping cleanup has finished.
+        guard.lock_shared().ok()?;
+        Some(Self { dir, build, _in_use: guard })
+    }
+}
+
+fn cache_daemon(cache: &DaemonCache, arch: &str, bytes: &[u8]) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = &cache.dir;
+    let name = format!("olo-armadad-{arch}-{}", cache.build);
     let file = dir.join(&name);
     if std::fs::metadata(&file).is_ok_and(|meta| meta.is_file() && meta.len() == bytes.len() as u64) {
         return Some(file);
     }
-    std::fs::create_dir_all(dir).ok()?;
-    // (A name of this call's own, made new: two threads of one process wrote one name, and
-    // the one whose rename found it gone was sent no daemon.)
-    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let tmp = dir.join(format!(".{name}.{}.{}", std::process::id(), WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let written = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .and_then(|mut f| std::io::Write::write_all(&mut f, bytes))
-        .and_then(|()| std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)))
-        .and_then(|()| std::fs::rename(&tmp, &file));
+    // Different PID namespaces can assign two writers the same process ID.
+    let tmp = dir.join(format!(".{name}.{}", olo_armada_proto::new_id()));
+    let written = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).and_then(|mut f| {
+        let result = std::io::Write::write_all(&mut f, bytes).and_then(|()| f.set_permissions(std::fs::Permissions::from_mode(0o755))).and_then(|()| std::fs::rename(&tmp, &file));
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result
+    });
     if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
         // (Another's write of the same build, there now, does as well.)
         return std::fs::metadata(&file).is_ok_and(|meta| meta.is_file() && meta.len() == bytes.len() as u64).then_some(file);
-    }
-    // (Another build's, of this machine: nothing sends it any more.)
-    let ours = format!("olo-armadad-{arch}-");
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let other = entry.file_name();
-        if other.to_string_lossy().starts_with(&ours) && other.to_string_lossy() != name {
-            let _ = std::fs::remove_file(entry.path());
-        }
     }
     Some(file)
 }
@@ -2631,7 +2689,13 @@ fn limits_read_sh(mode: SetupMode) -> String {
 for k in {keys}; do
   echo "LIM_$k=$(cat "/proc/sys/$(printf '%s' "$k" | tr . /)" 2>/dev/null)"
 done
-echo "LIM_SYSCTL_RO=$(awk '$2 == "/proc/sys" && $4 ~ /(^|,)ro(,|$)/ {{ print 1; exit }}' /proc/self/mounts 2>/dev/null)"
+# A container can expose /proc as a single writable mount. Its kernel
+# limits still belong to the machine running the container.
+if [ -s /run/systemd/container ]; then
+  echo LIM_SYSCTL_RO=1
+else
+  echo "LIM_SYSCTL_RO=$(awk '$2 == "/proc/sys" && $4 ~ /(^|,)ro(,|$)/ {{ print 1; exit }}' /proc/self/mounts 2>/dev/null)"
+fi
 echo "LIM_FIRST=$(nofile 1)"
 echo "LIM_PRLIMIT=$(command -v prlimit >/dev/null 2>&1 && echo 1 || echo 0)"
 echo "LIM_UNIT=$SVC_NOFILE"
@@ -6042,6 +6106,86 @@ mod tests {
     const HANG_GUARD: Duration = Duration::from_secs(60);
 
     #[test]
+    fn two_armada_builds_keep_their_pending_uploads_until_the_apps_close() {
+        let root = crate::test_dir::TestDir::new("pending-upload");
+        let legacy = root.join("olo-armadad-x86_64-0000000000000000");
+        std::fs::write(&legacy, b"earlier app").unwrap();
+        let first = DaemonCache::open(&root, "1111111111111111").unwrap();
+        let one = cache_daemon(&first, "x86_64", b"first").unwrap();
+        let second = DaemonCache::open(&root, "2222222222222222").unwrap();
+        let two = cache_daemon(&second, "x86_64", b"second").unwrap();
+
+        // The first plan may wait for confirmation while the second one uploads.
+        assert_eq!(std::fs::read(&two).unwrap(), b"second");
+        assert_eq!(std::fs::read(&one).unwrap(), b"first");
+        drop((first, second));
+
+        let next = DaemonCache::open(&root, "2222222222222222").unwrap();
+        assert_eq!(cache_daemon(&next, "x86_64", b"second").unwrap(), two);
+        assert!(!one.exists());
+        assert_eq!(std::fs::read(&legacy).unwrap(), b"earlier app");
+    }
+
+    #[test]
+    fn key_panel_selects_the_current_file_and_skips_missing_paths() {
+        use olo_kit::{
+            View,
+            file_panel::{self, PanelMsg, PanelResult},
+            lint,
+        };
+        use std::sync::mpsc;
+        const TEST: &str = "host_setup::tests::key_panel_selects_the_current_file_and_skips_missing_paths";
+        let mut folder = None;
+        if lint::own_program_with(TEST, |child| {
+            let home = folder.insert(crate::test_dir::TestDir::new("key-panel"));
+            for dir in [".ssh", "My keys"] {
+                std::fs::create_dir(home.join(dir)).unwrap();
+                std::fs::write(home.join(dir).join("sample"), "fixture").unwrap();
+            }
+            child.env_clear().current_dir(&**home).env("HOME", &**home).env("TMPDIR", &**home);
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let home = olo_xdg::home_dir().unwrap();
+        let custom = home.join("My keys/sample");
+        for (field, expected) in [("~/.ssh/sample", Some(home.join(".ssh/sample"))), (custom.to_str().unwrap(), Some(custom.clone())), ("~/missing/sample", None), ("~/My keys", None)] {
+            let (send, result) = mpsc::channel();
+            let panel = file_panel::show("Choose a Private Key", key_file_panel(&home, field), move |a| send.send(a).unwrap());
+            let (ready, listed) = mpsc::channel();
+            panel.update(move |v, _| v.at_rest(Box::new(move || ready.send(()).unwrap())));
+            listed.recv_timeout(lint::DRAWN_GUARD).expect("the panel lists its folder");
+            let open = lint::drawn(&panel, |cx| olo_kit::agent::tree(cx).nodes.into_iter().find(|n| n.role == "Button" && n.name.as_deref() == Some("Open")).unwrap().enabled);
+            assert_eq!(open, expected.is_some(), "{field}");
+            panel.update(move |v, cx| v.message(if open { PanelMsg::Ok } else { PanelMsg::Cancel }, cx));
+            let answer = result.recv_timeout(lint::DRAWN_GUARD).expect("the panel answers");
+            if let Some(path) = expected {
+                assert_eq!(answer.result, PanelResult::Chosen(path));
+            } else {
+                assert_eq!(answer.dir, home.join(".ssh"));
+            }
+        }
+    }
+
+    #[test]
+    fn an_invalid_admin_choice_reports_the_reason_in_german() {
+        use crate::elevation::{Failure, Payload};
+        if !crate::projects::test_host::alone_in("de", "host_setup::tests::an_invalid_admin_choice_reports_the_reason_in_german") {
+            return;
+        }
+        olo_kit::words::set("de");
+        let host: HostEntry = serde_json::from_value(serde_json::json!({"id":"here", "label":"Here", "address":"local"})).unwrap();
+        let payload = Payload { helper: &[], helper_sha256: "", plugin: &[], plugin_sha256: "" };
+        // Auto is unsupported here. Both refusals come before a key or host lookup.
+        for (address, expected) in [("admin@elsewhere.invalid", "separates Administratorkonto"), ("admin@localhost", "Wählen Sie den SSH-Agenten")] {
+            let Err(Failure::Admin(why)) = elevation_admin(&host, address, &SshAuth::Auto, payload) else { panic!("expected an admin choice refusal") };
+            assert!(why.contains(expected), "{why}");
+        }
+    }
+
+    #[test]
     fn setup_checks_the_service_account_and_retries_only_missing_programs() {
         let mut probe = sample_probe(false);
         let mut steps = vec![];
@@ -6651,16 +6795,38 @@ done"#
     }
 
     #[test]
+    fn a_container_keeps_its_own_sign_in_limits_without_changing_the_shared_kernel() {
+        let host = FakeHost::new("container-limits", 0);
+        // The plan needs a download option on builds that don't carry
+        // the daemon. No install step runs in this test.
+        host.program("bin/curl", "exit 1");
+        host.file("proc/self/mounts", "proc /proc proc rw,nosuid,nodev,noexec 0 0\n");
+        host.file("proc/sys/fs/inotify/max_user_instances", "128\n");
+        host.file("proc/sys/fs/nr_open", "524288\n");
+        let req = sample_req(SetupTarget::Remote { address: "sam@203.0.113.7".into(), auth: SshAuth::Auto }, SetupMode::DedicatedUser);
+        let script = probe_script(req.mode, None).replace("/proc/", &format!("{}/proc/", host.dir.display()));
+        let limits = || {
+            let probe = parse_probe_output(&host.run(&script).unwrap(), false, None);
+            plan_setup(&probe, &req).unwrap().into_iter().find(|s| s.id == "file-limits").map(|s| s.action)
+        };
+        assert!(matches!(limits(), Some(StepAction::RaiseLimits { kernel: true, .. })));
+
+        host.file("run/systemd/container", "podman\n");
+        assert!(matches!(limits(), Some(StepAction::RaiseLimits { kernel: false, signins: Some(524_288), files: 524_288, .. })));
+        host.file("etc/security/limits.conf", "olo-agent-armada - nofile 524288\n");
+        assert_eq!(limits(), None, "Set Up asked to raise file-watch limits on the container's parent");
+    }
+
+    #[test]
     fn setup_confirm_shows_the_same_conditional_cleanup_it_runs() {
         for as_dedicated in [false, true] {
             let step = StepAction::CleanTempByAge { target_user: DEFAULT_HOST_USER.into(), as_dedicated, days: TEMP_DAYS };
             let preview = render_step_script(&step, true, true);
             assert_eq!(preview, render_step_script(&step, true, false));
             let host = FakeHost::new("confirm-days", 0);
-            host.file("status", r#"{"temp_clean_days":0}"#);
             let (runner, line) = host.given(&preview);
             assert_eq!(runner.exec(&line, None, HANG_GUARD, |_| {}).unwrap().exit_code, 0);
-            assert_eq!(host.asked("unlimited oa "), ["unlimited oa status --json", "unlimited oa temp"]);
+            assert_eq!(host.asked("unlimited oa "), ["unlimited oa temp clean --if-unset --days 30"]);
         }
     }
 
@@ -9340,7 +9506,7 @@ esac
         /// Who signs in to set it up, and with which key.
         login: &'static str,
         key: PathBuf,
-        vm: bool,
+        vm_launch: Option<String>,
     }
 
     /// The platform of every test host and every image a test runs: a name shared with
@@ -9421,7 +9587,7 @@ esac
         // container cannot raise that hard limit, Set Up leaves the
         // sign-in limits unchanged and offers the step again.
         fn can_raise_sign_in_limit(&self) -> bool {
-            if self.vm {
+            if self.vm_launch.is_some() {
                 return true;
             }
             let (ok, out) = self.sh(&format!(
@@ -9451,7 +9617,7 @@ exec prlimit --nofile="$n:$n" -- /bin/true"#,
         // Keep the shell alive until root has tried to read its exe.
         // A missing process or broken probe must still fail the test.
         fn can_read_another_users_exe(&self) -> bool {
-            if self.vm {
+            if self.vm_launch.is_some() {
                 return true;
             }
             let (ok, out) = self.sh(r#"bash -eu <<'PROBE'
@@ -9493,17 +9659,28 @@ PROBE"#);
             for _ in 0..3 {
                 let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
                 let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-                // (Dropped, however `up` ends, it is taken down: but for one of its name that
-                // was there before, which is someone else's.)
+                // Cleanup needs proof even when up exits before it can report a name clash.
                 let id = olo_armada_proto::new_id();
                 let name = format!("t{}", &id[id.len() - 12..]);
                 let dir = crate::test_dir::TestDir::new(tag);
-                let mut host = Self { roads: None, _container: None, name, port: tcp, dir, known: Self::known_hosts(), login: "sam", key: Self::vm_root().join("key"), vm: true };
+                let mut host = Self {
+                    roads: None,
+                    _container: None,
+                    name,
+                    port: tcp,
+                    dir,
+                    known: Self::known_hosts(),
+                    login: "sam",
+                    key: Self::vm_root().join("key"),
+                    vm_launch: Some(olo_armada_proto::new_id()),
+                };
                 let out = Command::new(Self::vm_tool())
                     // (Down with this run however it ends: killed, its VMs ran on for hours.)
                     .args([
                         "up",
                         &host.name,
+                        "--launch-id",
+                        host.vm_launch.as_deref().unwrap(),
                         "--image",
                         distribution,
                         // These guests are discarded. Waiting for each guest fsync on a
@@ -9527,8 +9704,8 @@ PROBE"#);
                         return host;
                     }
                     Some(3) => {
-                        let name = std::mem::take(&mut host.name);
-                        panic!("a VM called {name} is there already, and is left as it is:\n{said}");
+                        host.vm_launch = None;
+                        panic!("a VM called {} is there already, and is left as it is:\n{said}", host.name);
                     }
                     Some(4) => continue,
                     _ => panic!("the test VM did not come up:\n{said}"),
@@ -9612,7 +9789,7 @@ PROBE"#);
             let args = [&["--systemd=always", "-p", "127.0.0.1::22"][..], unmask, &["--platform", PLATFORM, "--pull=never", &image]].concat();
             let container = test_container::Container::start(dir.file_name().unwrap().to_str().unwrap(), &args);
             let name = container.id.clone();
-            let mut host = Self { roads: None, _container: Some(container), name, port: 0, dir, known: Self::known_hosts(), login: "admin", key, vm: false };
+            let mut host = Self { roads: None, _container: Some(container), name, port: 0, dir, known: Self::known_hosts(), login: "admin", key, vm_launch: None };
 
             let deadline = std::time::Instant::now() + Duration::from_secs(40);
             // (Debian's is `ssh.service`.)
@@ -9644,7 +9821,7 @@ PROBE"#);
 
         /// [`Self::sh`], `input` its standard input.
         fn sh_in(&self, script: &str, input: Option<&[u8]>) -> (bool, String) {
-            if !self.vm {
+            if self.vm_launch.is_none() {
                 let interactive: &[&str] = if input.is_some() { &["-i"] } else { &[] };
                 return podman(&[&["exec"][..], interactive, &[&self.name, "sh", "-c", script]].concat(), input);
             }
@@ -9867,11 +10044,8 @@ PROBE"#);
         fn drop(&mut self) {
             // Forget both ports before stopping the host frees them for other listeners.
             self.roads.take();
-            if self.name.is_empty() {
-                return; // The VM with that name belonged to another run.
-            }
-            if self.vm {
-                let _ = Command::new(Self::vm_tool()).args(["down", &self.name]).status();
+            if let Some(id) = &self.vm_launch {
+                let _ = Command::new(Self::vm_tool()).args(["down", &self.name, "--launch-id", id]).status();
             }
         }
     }
@@ -9884,13 +10058,7 @@ PROBE"#);
     /// daemon of hours before, whatever had changed in it since.) The tree's own build
     /// only where none is carried (no zig here).
     fn tree_daemon() -> PathBuf {
-        let exe = std::env::current_exe().unwrap();
-        // (Under the target folder, beside the build: `target/debug/deps/…` is the tests'.)
-        let kept = exe.ancestors().nth(2).map(|target| target.join("armada-test-daemon"));
-        if let Some(carried) = kept.and_then(|dir| super::carried_daemon_file_in(&dir, std::env::consts::ARCH)) {
-            return carried;
-        }
-        native_daemon()
+        super::carried_daemon_file(std::env::consts::ARCH).unwrap_or_else(native_daemon)
     }
 
     fn native_daemon() -> PathBuf {
@@ -10198,7 +10366,7 @@ PROBE"#);
         let connect = || ArmadaConn::connect(&entry, &user).unwrap_or_else(|e| panic!("no connection to the host: {e}")).0;
         let alice_app = Arc::new(connect());
         let place = format!("127.0.0.1:{}", host.port);
-        if host.vm {
+        if host.vm_launch.is_some() {
             assert_eq!(alice_app.transport_label(), "CNSA 2.0 QUIC", "the app didn't reach the VM by QUIC: {:?}", crate::transport::why_quic_failed(&place));
         }
         // (The others by SSH: QUIC isn't tried again a while after it didn't pass.)
@@ -10316,26 +10484,30 @@ PROBE"#);
         assert!(ok, "{out}");
     }
 
-    /// Bash runs each test message. Draw Codex's prompt with room for
-    /// the wrapped sender and the command above the shortcut hint.
-    /// This stand-in writes no transcript. After Bash runs the command,
-    /// echo its header with an indented continuation and end the turn.
-    /// A bare prompt left the second message in the inbox. Counting
-    /// visible ends alone stops working once the first scrolls away.
-    const CODEX_STAND_IN: &str = r#"#!/bin/sh
-export HISTFILE=/dev/null
-export PS1='› '
-export PROMPT_COMMAND='
-    printf "\033[J"
-    entry=$(fc -ln -1 2>/dev/null)
-    if [[ $entry == *"[Message from "*"; id "*"]"* ]]; then
-        header=${entry#*\[}
-        header=${header%%]*}
-        printf "› [%s;\n  id %s]\n  Worked for <1s\n" "${header%; id *}" "${header##*; id }"
-    fi
-    printf "────────────────────────\n\n\n\n\n────────────────────────\n  ← for agents · ? for shortcuts\033[5A\r"
-'
-exec /bin/bash --noprofile --norc -i
+    /// Show the paste in Codex's field before waiting for Return. The
+    /// message carries the output name and the probe arguments. Bash
+    /// must not execute the sender or the reply instructions. Its
+    /// history split these lines and lost the ID of the completed turn,
+    /// so the next message stayed in Armada's inbox.
+    const CODEX_STAND_IN: &str = r#"#!/bin/bash
+stty -echo -icanon
+while true; do
+    printf "\033[?2004h\033[J────────────────────────\n\n\n\n\n────────────────────────\n  ← for agents · ? for shortcuts\033[5A\r› "
+    IFS= read -rd '~' start || break
+    IFS= read -rd $'\033' entry || break
+    IFS= read -rd '~' end || break
+    [[ $start == $'\033[200' && $end == '[201' ]] || break
+    printf '%s' "$entry"
+    IFS= read -r submit || break
+    header=${entry%%$'\n'*}
+    read -ra fields <<< "${entry#*$'\n'}"
+    out=${fields[0]}
+    [[ $header == "[Message from "*"; id "*"]" && $out =~ ^probes/[0-9]+\.out$ ]] || continue
+    sh probes/probe.sh "${fields[@]:1}" > "$out.part" 2>&1
+    mv "$out.part" "$out"
+    header=${header%]}
+    printf "\n› %s;\n  id %s]\n  Worked for <1s\n" "${header%; id *}" "${header##*; id }"
+done
 "#;
 
     /// What the vault and identity test runs in an agent's run, a line each: NAME:what.
@@ -10433,8 +10605,8 @@ esac
         let run_in = |handle: &str, args: &str| -> String {
             n.set(n.get() + 1);
             let out = format!("probes/{}.out", n.get());
-            let line = format!("sh probes/probe.sh {args} > {out}.part 2>&1; mv {out}.part {out}");
             if handle == "term-1" {
+                let line = format!("sh probes/probe.sh {args} > {out}.part 2>&1; mv {out}.part {out}");
                 let typed = connect().call(Request::PtyInput {
                     tree_id: "work".into(),
                     handle: handle.into(),
@@ -10447,7 +10619,7 @@ esac
                 });
                 assert!(typed.is_ok(), "nothing could be typed in {handle}: {typed:?}");
             } else {
-                let (sent, said) = host.oa(&format!("send work {handle} '{line}'"));
+                let (sent, said) = host.oa(&format!("send work {handle} '{out} {args}'"));
                 assert!(sent, "nothing could be typed in {handle}: {said}");
             }
             let deadline = std::time::Instant::now() + Duration::from_secs(60);
@@ -10662,7 +10834,7 @@ esac
         // (Lingering turned off by itself, and seen to be: sent to the background with the
         // sign-in, whether it was went unasked.)
         let (ok, out) = host.sh("loginctl disable-linger olo-agent-armada && test ! -e /var/lib/systemd/linger/olo-agent-armada");
-        if !ok && !host.vm {
+        if !ok && host.vm_launch.is_none() {
             eprintln!("not tried: no logind here ({})", out.trim());
             return;
         }
@@ -10671,7 +10843,7 @@ esac
         assert!(ok, "{out}");
         if !waited(&signed_in) {
             // (A VM has logind; only a container may make none.)
-            assert!(!host.vm, "the VM gave the account no login runtime folder as it was signed in to");
+            assert!(host.vm_launch.is_none(), "the VM gave the account no login runtime folder as it was signed in to");
             eprintln!("not tried: the account is given no login runtime folder here");
             return;
         }
@@ -10796,7 +10968,7 @@ esac
         let login_shell = std::env::var("OLO_ARMADA_TEST_LOGIN_SHELL").ok().filter(|s| !s.is_empty());
         let signs_in_to_it = |host: &TestHost| {
             let Some(shell) = &login_shell else { return };
-            assert!(host.vm, "OLO_ARMADA_TEST_LOGIN_SHELL changes an account's shell: in a machine alone");
+            assert!(host.vm_launch.is_some(), "OLO_ARMADA_TEST_LOGIN_SHELL changes an account's shell: in a machine alone");
             let (ok, out) = host.sh(&format!(
                 "{{ command -v {shell} || dnf -y -q install {shell} || {{ apt-get -q update && apt-get -y -q install {shell}; }}; }} >/dev/null 2>&1; usermod -s \"$(command -v {shell})\" {DEFAULT_HOST_USER} && getent passwd {DEFAULT_HOST_USER} | cut -d: -f7"
             ));
@@ -10811,7 +10983,7 @@ esac
             }
             let conn = Arc::new(ArmadaConn::connect(entry, &person).unwrap_or_else(|e| panic!("no connection to the host: {e}")).0);
             let road = if by_ssh { "SSH Tunnel" } else { "CNSA 2.0 QUIC" };
-            if by_ssh || host.vm {
+            if by_ssh || host.vm_launch.is_some() {
                 assert_eq!(conn.transport_label(), road, "the app didn't reach the host {road}: {:?}", crate::transport::why_quic_failed(&place));
             }
             conn
@@ -10875,7 +11047,7 @@ esac
         // Set Up already connected to this VM through its one forwarded
         // UDP port. Before v2026.12.07 the bridge ignored SSH closing.
         // Give that specific process its bounded QUIC idle timeout.
-        if old.vm && done.transport_label == "CNSA 2.0 QUIC" {
+        if old.vm_launch.is_some() && done.transport_label == "CNSA 2.0 QUIC" {
             let started = std::time::Instant::now();
             let (ended, said) = old.sh(&format!(
                 r#"for cmd in /proc/[0-9]*/cmdline; do
@@ -11075,7 +11247,7 @@ done"#,
         let host = TestHost::start("logind");
         let (has, pid) = host.sh("p=$(systemctl show -p MainPID --value systemd-logind.service) && [ \"$p\" -gt 0 ] && echo \"$p\"");
         if !has {
-            assert!(!host.vm, "the VM has no logind running");
+            assert!(host.vm_launch.is_none(), "the VM has no logind running");
             eprintln!("not tried: no logind runs here");
             return;
         }
@@ -12453,6 +12625,9 @@ step() { label=$1; shift; out=$("$@" 2>&1); code=$?; echo "$label: exit $code"; 
                 "rex-linger",
                 &[("id", "echo 1001"), ("runuser", "shift 3; exec \"$@\""), ("env", "shift 2; exec \"$@\""), ("timeout", "shift 3; exec \"$@\""), ("systemctl", rex), ("loginctl", "exit 0")],
             );
+            let linger = fakes.0.join("root/linger");
+            std::fs::create_dir_all(&linger).unwrap();
+            std::fs::write(linger.join("olo-agent-armada"), "").unwrap();
             let out = fakes.run(&script);
             assert_eq!(out.status.success(), !kept, "{}", String::from_utf8_lossy(&out.stderr));
             let calls = fakes.calls();

@@ -1,6 +1,77 @@
 use super::*;
 
 #[test]
+fn a_screen_assignment_does_not_keep_its_last_restart_failure() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let private = tempfile::tempdir().unwrap();
+    let home = private.path();
+    let prefix = home.join("tool");
+    let program = prefix.join("bin/olo-screen");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    let db = Arc::new(Db::open(home.join("state/armada.db")).unwrap());
+    let screens = ScreenManager::with_prefix(db.clone(), home, prefix, home.join("run"));
+    let publish = |rows: &str| {
+        std::fs::write(&program, format!("#!/bin/sh\nprintf '%s\\n' '{rows}'\n")).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    publish(r#"[{"name":"api","state":"stopped","restart_limit_reached":true}]"#);
+    let current = screens.assign("api", Some("builder".into())).unwrap();
+    assert_eq!(serde_json::to_value(current).unwrap()["restart_limit_reached"], true);
+    let saved = serde_json::to_value(db.list_screens().unwrap()).unwrap();
+    assert!(saved[0].get("restart_limit_reached").is_none());
+    for state in ["running", "stopped"] {
+        let field = if state == "running" { ",\"restart_limit_reached\":true" } else { "" };
+        publish(&format!("[{{\"name\":\"api\",\"state\":\"{state}\"{field}}}]"));
+        let live = serde_json::to_value(screens.list_checked(true).unwrap()).unwrap();
+        assert_eq!(live[0]["assigned_agent"], "builder");
+        assert!(live[0].get("restart_limit_reached").is_none());
+    }
+}
+
+#[test]
+fn desktop_screens_work_before_host_setup_and_stay_separate() {
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path();
+    let home = root.join("home");
+    let managed = default_desktop_prefix(&home);
+    let local = home.join(".local");
+    let kept = desktop_olo(&home);
+    std::fs::write(kept.join("personal.state"), "running").unwrap();
+    let engine = ArmadaEngine::open_in(root.join("state"), root.join("daemon.sock"), home.clone(), "dana".into(), root.join("run")).unwrap();
+    let screens = &engine.screens;
+    assert_eq!(screens.bin_dir(), Some(local.join("bin")));
+    assert_eq!(screens.prefix(), managed, "host updates must keep their own destination");
+    assert_eq!(screens.installation().release.version.as_deref(), Some("2026.12.25-test"));
+    assert!(screens.get("personal").is_some_and(|s| s.running));
+    assert!(!managed.exists());
+    // Replacing the desktop tool with one that cannot isolate screens must fail closed.
+    std::fs::write(local.join("bin/olo-screen"), "#!/bin/sh\nexit 1\n").unwrap();
+    assert!(screens.require_agent_screens().is_err());
+    assert!(screens.bin_dir().is_none());
+    // An older tool can carry only the isolation marker, across a read boundary.
+    let mut older = b"#!/bin/sh\n#".to_vec();
+    older.resize(64 * 1024 - 4, b' ');
+    older.extend_from_slice(b"OLO_SCREENS_STATE\nexit 0\n");
+    std::fs::write(local.join("bin/olo-screen"), older).unwrap();
+    assert_eq!(screens.bin_dir(), Some(local.join("bin")));
+    stand_in_olo(&home);
+    assert_eq!(screens.bin_dir(), Some(managed.join("bin")));
+}
+
+pub(crate) fn desktop_olo(home: &Path) -> PathBuf {
+    let managed = default_desktop_prefix(home);
+    let local = home.join(".local");
+    let kept = stand_in_olo(home);
+    std::fs::rename(managed.join("bin"), local.join("bin")).unwrap();
+    std::fs::remove_dir(&managed).unwrap();
+    for name in ["olo-session", "olo-app-server", "olo-chrome"] {
+        std::fs::copy(local.join("bin/olo-screen"), local.join("bin").join(name)).unwrap();
+    }
+    std::fs::write(local.join("share/olo/version"), "2026.12.25-test\n").unwrap();
+    kept
+}
+
+#[test]
 fn issue209_session_start_accepts_non_utf8_process_name() {
     let mut stat = b"123 (name)\xff left) S".to_vec();
     for _ in 0..18 {

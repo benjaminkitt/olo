@@ -112,8 +112,11 @@ pub struct Session {
     /// The frame between the capture and coding threads, and what wakes
     /// the coding thread ([`Session::notify_frames`]).
     pub frames: Frames,
-    /// EGFX is ready for frames.
-    pub gfx_ready: AtomicBool,
+    /// True once graphics negotiation finished or the first bitmap was
+    /// due. A new announcement or channel close invalidates pending writes.
+    pub gfx_decided: watch::Sender<bool>,
+    /// A refresh or a decoder reset needs a complete picture even on a still desktop.
+    pub redraw: AtomicBool,
     /// Whether app_server's remote session is still open: false before
     /// Enter, and once it has closed or the capture has ended (the end of
     /// the connection).
@@ -152,7 +155,8 @@ impl Session {
             stop: watch::channel(false).0,
             wake: Wake::new()?,
             frames: Frames::default(),
-            gfx_ready: AtomicBool::new(false),
+            gfx_decided: watch::channel(false).0,
+            redraw: AtomicBool::new(false),
             open: watch::channel(false).0,
             conducting: watch::channel(false).0,
             shown: Mutex::new(None),
@@ -203,9 +207,43 @@ impl Session {
         }
     }
 
+    /// Each connection has its own IronRDP server. Shutdown reaches
+    /// that server even if the peer has stopped reading. Quit and
+    /// display updates wait for the pending write to finish.
+    pub fn disconnect(&self, reason: &str) {
+        self.end(Some(reason));
+    }
+
+    /// Give the old client time to read why it should not reconnect.
+    /// IronRDP normally bounds this wait itself. Olo runs a separate
+    /// server for each device, so use the same grace period here.
+    pub fn evict(self: &Arc<Self>) {
+        if self.stopping() {
+            return;
+        }
+        self.send(ServerEvent::EvictedByOtherConnection);
+        let old = Arc::clone(self);
+        tokio::spawn(async move {
+            if tokio::time::timeout(std::time::Duration::from_millis(750), old.stopped()).await.is_err() {
+                old.disconnect("another device took over");
+            }
+        });
+    }
+
     /// End every thread of the connection.
     pub fn stop(&self) {
-        self.stop.send_replace(true);
+        self.end(None);
+    }
+
+    fn end(&self, reason: Option<&str>) {
+        // Capture, the service and the desktop can all end this connection.
+        // Only the first one should tell IronRDP and close the input queues.
+        if self.stop.send_replace(true) {
+            return;
+        }
+        if let Some(reason) = reason {
+            self.send(ServerEvent::Shutdown(reason.into()));
+        }
         self.wake.poke();
         self.notify_frames();
         // (What waits to reach a session hears that it won't.)
@@ -245,8 +283,9 @@ impl Session {
     /// The remote session is over: app_server closed it, or the capture
     /// or the coding ended. Every thread of the connection hears it.
     pub fn close(&self) {
-        self.open.send_replace(false);
-        self.notify_frames();
+        if self.open.send_replace(false) {
+            self.disconnect("the remote desktop closed");
+        }
     }
 
     /// Wake the coding thread to look again (a frame, EGFX ready, an
