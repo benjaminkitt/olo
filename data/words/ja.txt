@@ -54592,8 +54592,8 @@ One host
 One session
 1つのセッション
 
-Only this session receives the new grant.
-このセッションだけに新たにアクセスを許可します。
+Only this session receives the new grant. It ends if the session ends or its Rex server restarts.
+このセッションだけに新たにアクセスを許可します。セッションが終了するか、その Rex サーバーが再起動すると、許可は失効します。
 
 Open Olo Passwords to update linked entries.
 Olo Passwords を開いてリンクした項目を更新してください。
@@ -55197,3 +55197,24 @@ Olo はシステムサービスの「予約したコア」の設定を確認で�
 
 The processor list for system services is out of date.
 システムサービス用のプロセッサー一覧は最新ではありません。
+
+Pause requested
+一時停止を依頼
+
+Resume requested
+再開を依頼
+
+Revocation requested
+許可の取り消しを依頼
+
+Sharing requested
+共有を依頼
+
+Session end
+セッション終了時
+
+Until this session ends
+このセッションの終了まで
+
+No later than {}
+遅くとも{}まで

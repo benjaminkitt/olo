@@ -98,7 +98,7 @@ impl Summary {
                 Scope::Session { host, session } => self.status.hosts.iter().find(|h| h.id == *host).map(|h| rows::session_name(h, session)).unwrap_or_else(|| tr!("Unavailable session").to_owned()),
                 _ => tr!("All sessions").to_owned(),
             },
-            _ => rows::expiry(grant.until, now()),
+            _ => rows::expiry(grant, now()),
         }
     }
 
@@ -115,7 +115,7 @@ impl Summary {
             return panel;
         }
         let mut columns = COLUMNS.into_iter().map(|(title, width)| Column::new(title, width).no_sort().fits_title()).collect::<Vec<_>>();
-        for (index, text) in [(1, tr!("Custom")), (1, tr!("Passwords")), (2, tr!("All hosts")), (3, tr!("All sessions")), (4, rows::no_expiration())] {
+        for (index, text) in [(1, tr!("Custom")), (1, tr!("Passwords")), (2, tr!("All hosts")), (3, tr!("All sessions")), (4, rows::no_expiration()), (4, tr!("Session end"))] {
             let width = f32::from(style::text_width(text, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)));
             let required = (width + 2.0 * m::CELL_INSET).ceil() + 1.;
             columns[index].min_width = columns[index].min_width.max(required);

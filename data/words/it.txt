@@ -55067,8 +55067,8 @@ Un host
 One session
 Una sessione
 
-Only this session receives the new grant.
-Solo questa sessione riceve la nuova autorizzazione.
+Only this session receives the new grant. It ends if the session ends or its Rex server restarts.
+La nuova autorizzazione vale solo per questa sessione. Scade se la sessione termina o se il suo server Rex si riavvia.
 
 Open Olo Passwords to update linked entries.
 Apri Olo Passwords per aggiornare le voci collegate.
@@ -55681,3 +55681,24 @@ Olo non riesce a verificare le impostazioni del core riservato per i servizi di 
 
 The processor list for system services is out of date.
 L’elenco dei processori per i servizi di sistema non è aggiornato.
+
+Pause requested
+Sospensione richiesta
+
+Resume requested
+Ripresa richiesta
+
+Revocation requested
+Revoca richiesta
+
+Sharing requested
+Condivisione richiesta
+
+Session end
+Fine sessione
+
+Until this session ends
+Fino al termine di questa sessione
+
+No later than {}
+Non oltre {}

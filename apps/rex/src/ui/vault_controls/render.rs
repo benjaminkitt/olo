@@ -281,17 +281,33 @@ impl Vault {
         }
         let available = width - 20.;
         let count = columns.len();
+        let reserve = |column: &mut Column, label: &'static str| {
+            let width = f32::from(style::text_width(label, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)));
+            column.min_width = column.min_width.max((width + 2. * m::CELL_INSET).ceil() + 1.);
+            column.width = column.width.max(column.min_width);
+        };
         if self.page == Page::Target
             && let [target, scope] = columns.as_mut_slice()
         {
             // Keep the trusted scope intact beside a variable-length name.
             for label in [tr!("One session"), tr!("One host"), tr!("All hosts")] {
-                let width = f32::from(style::text_width(label, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL)));
-                scope.min_width = scope.min_width.max((width + 2. * m::CELL_INSET).ceil() + 1.);
+                reserve(scope, label);
             }
-            scope.width = scope.width.max(scope.min_width).max(0.32 * available);
+            scope.width = scope.width.max(0.32 * available);
             target.width = target.width.max(available - scope.width);
             return columns;
+        }
+        match (self.page, columns.as_mut_slice()) {
+            (Page::Access, [_, _, expires]) => {
+                reserve(expires, rows::no_expiration());
+                reserve(expires, tr!("Session end"));
+            }
+            (Page::History, [change, ..]) if self.layout.rex => {
+                for label in [tr!("Sharing requested"), tr!("Revocation requested"), tr!("Pause requested"), tr!("Resume requested")] {
+                    reserve(change, label);
+                }
+            }
+            _ => {}
         }
         for (index, column) in columns.iter_mut().enumerate() {
             let share = match (self.page, count) {

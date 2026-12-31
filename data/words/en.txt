@@ -18195,7 +18195,7 @@ Not shared
 Offline
 One host
 One session
-Only this session receives the new grant.
+Only this session receives the new grant. It ends if the session ends or its Rex server restarts.
 Open Olo Passwords to update linked entries.
 Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation.
 Protected
@@ -18397,3 +18397,10 @@ Tracker couldn’t verify that “{}” is the same item.
 A different item now has the name “{}”.
 Olo can’t verify the Kept Core settings for system services. It will leave them unchanged.
 The processor list for system services is out of date.
+Pause requested
+Resume requested
+Revocation requested
+Sharing requested
+Session end
+Until this session ends
+No later than {}

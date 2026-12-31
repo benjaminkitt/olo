@@ -56017,8 +56017,8 @@ One host
 One session
 Один сеанс
 
-Only this session receives the new grant.
-Новое разрешение получит только этот сеанс.
+Only this session receives the new grant. It ends if the session ends or its Rex server restarts.
+Новое разрешение действует только для этого сеанса. Оно истечёт при завершении сеанса или перезапуске его сервера Rex.
 
 Open Olo Passwords to update linked entries.
 Откройте Olo Passwords, чтобы обновить связанные записи.
@@ -56649,3 +56649,24 @@ Olo не может проверить настройки выделенного
 
 The processor list for system services is out of date.
 Список процессоров для системных служб устарел.
+
+Pause requested
+Запрос на приостановку
+
+Resume requested
+Запрос на возобновление
+
+Revocation requested
+Запрос на отзыв доступа
+
+Sharing requested
+Запрос на открытие доступа
+
+Session end
+Конец сеанса
+
+Until this session ends
+До конца этого сеанса
+
+No later than {}
+Не позднее {}

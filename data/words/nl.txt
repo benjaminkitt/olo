@@ -55067,8 +55067,8 @@ Eén host
 One session
 Eén sessie
 
-Only this session receives the new grant.
-Alleen deze sessie krijgt de nieuwe toegang.
+Only this session receives the new grant. It ends if the session ends or its Rex server restarts.
+Alleen deze sessie krijgt de nieuwe toestemming. Die vervalt als de sessie eindigt of de bijbehorende Rex-server opnieuw opstart.
 
 Open Olo Passwords to update linked entries.
 Open Olo Passwords om gekoppelde vermeldingen bij te werken.
@@ -55681,3 +55681,24 @@ Olo kan de instellingen van de gereserveerde kern voor systeemdiensten niet cont
 
 The processor list for system services is out of date.
 De lijst met processors voor systeemdiensten is verouderd.
+
+Pause requested
+Pauze aangevraagd
+
+Resume requested
+Hervatting aangevraagd
+
+Revocation requested
+Intrekking aangevraagd
+
+Sharing requested
+Delen aangevraagd
+
+Session end
+Einde sessie
+
+Until this session ends
+Tot het einde van deze sessie
+
+No later than {}
+Uiterlijk {}

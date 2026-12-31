@@ -127,8 +127,10 @@ button again to bring the vault or its open dialog forward. All windows,
 hosts and sessions in this OTalk Rex profile use the same vault.
 
 Use **Entries** to create, find and select secrets. **Access** lists
-grants across the vault. **Host Sync** shows which computers have
-received them. **History** lists changes and when they happened.
+the grants saved in this vault. **History** lists desktop changes
+and requests by time. **Host Sync** shows which hosts have confirmed
+your latest changes.
+
 In a small window, choose a page from the menu beside the search
 field. Ctrl+Tab and Ctrl+Shift+Tab step through the same pages.
 Esc returns to Entries. On Entries it closes the vault.
@@ -162,18 +164,24 @@ those fields, select them in **Secrets Vault** and revoke access.
 ### Choose a destination
 
 Choose **Share…** for one or more entries. A dialog opens above
-the list. A session includes its
-tabs and programs. A host includes its present and future sessions.
-All trusted hosts includes hosts you add later with the helper enabled.
-Check the account, host and scope in the confirmation. If more than
-one grant applies, a program keeps access while any grant is valid.
+the list. A grant for one session covers its tabs and programs.
+A grant for one host covers its present and future sessions.
+**All trusted hosts and sessions** includes hosts you add later
+with the helper enabled. Check the account, host and scope in the
+confirmation. If more than one grant applies, a program keeps
+access while any grant is valid.
 
 Below the destination list, choose a duration under **Share For**.
 Choose **Custom…** to enter minutes, hours or days. The end time
-appears alongside the selected destination. **Always** lasts until
-you revoke access. Choose **Review…** to check the entries, scope
-and end time before you share. To use the keyboard, press Enter on
-the destination to choose a duration, then Enter again to review it.
+appears alongside the selected destination. A timed session grant
+ends at that time or when the session ends, whichever comes first.
+For one session, choosing **Always** shows **Until this session ends**
+in the review and **Session end** under **Expires**. For a host or
+all hosts, **Always** sets no time limit.
+
+Choose **Review…** to check the entries, scope and end time before
+you share. To use the keyboard, press Enter on the destination to
+choose a duration, then Enter again to review it.
 **Cancel** in the review returns to the destination and duration.
 If the time runs out while you review, Rex returns there without
 sharing. Choose **Review…** again to check the new end time.
@@ -181,11 +189,15 @@ Cancel again to return to the list. Opening **Add from Passwords…**
 also leaves the list in place. Both dialogs preserve your search
 and selection.
 
-A timed grant stops on the host, even without
-a desktop connection. **Host Sync** shows which hosts acknowledged the
-change. An offline host can keep using its previous copy until access
-expires or a later sync delivers the change. Revocation cannot take
-back values a program has already read.
+Locking the desktop locks the vault and pauses syncing. Locking
+Passwords alone pauses updates to linked values. You can still
+revoke access to those entries while Passwords is locked. Neither
+lock withdraws a copy the host already received.
+
+An offline host can keep using its last copy. The host enforces
+each grant’s end time even while the desktop is offline. Edits,
+pauses and revocations take effect on that host when it next syncs.
+Revocation cannot take back values a program has already read.
 
 The local host uses a private socket. Remote delivery uses the
 authenticated SSH helper for the selected account. A web or relay
@@ -194,17 +206,18 @@ server over SSH and enable the current host helper.
 
 ### Pause access or remove a host
 
-**Disconnect** leaves the host’s copy available. To stop sharing,
-open **Secrets Vault ▸ Host Sync** in the OTalk profile that shared
-the entries. Select the host and choose **Pause Access…**. This
-pauses every grant on that host, including grants for all hosts.
-Other hosts keep their access. The original grants and their end
-times stay in the vault.
+**Disconnect** leaves the host’s programs running with their vault
+access intact. To stop sharing, open **Secrets Vault ▸ Host Sync**
+in the OTalk profile that shared the entries. Select the host and
+choose **Pause Access…**. When the host syncs, it pauses every grant
+on that host, including grants for all hosts. Other hosts keep their
+access. The original grants and their end times stay in the vault.
 
-Wait for **Access paused** before removing the address. **Pause
-pending** means the original host still needs to sync. An entry
-shared with **Always** has no time limit. If the host stays offline,
-that copy can remain usable indefinitely.
+**History** shows **Pause requested** as soon as you confirm.
+In **Host Sync**, **Pause pending** means the original host still
+needs to sync. Wait for **Access paused** there before removing the
+address. If you chose **Always** for a host or all hosts, a copy on
+an offline host can remain usable indefinitely.
 
 Rex clients on this desktop share saved hosts and desktop permissions.
 Each OTalk profile has its own vault. One profile cannot clear another
@@ -250,12 +263,18 @@ trusted. Use separate operating system accounts for untrusted work.
 
 ### After a restart
 
-By default the host keeps an encrypted copy in memory. Reconnect the
-desktop once after restarting the host or Rex server. An administrator
-can enable the [protected host service](../../../crates/rex-link/systemd/README.md)
-to restore grants for an entire host while the desktop is offline.
-An individual session grant ends when its Rex server restarts. A new
-session with the same name needs its own grant.
+In **Host Sync**, look for the storage type beside **Synced**.
+
+* **In memory** is the default. Restarting the host or Rex server
+  clears its encrypted copy. Reconnect the desktop once to sync
+  again. Unlock Passwords to restore linked entries.
+* **Protected** means an administrator has enabled the
+  [protected host service](../../../crates/rex-link/systemd/README.md).
+  It can restore unexpired grants for all sessions on that host
+  while the desktop is offline.
+
+In either case, restarting the Rex server ends grants for individual
+sessions. A new session with the same name needs its own grant.
 
 For a desktop backup keep the vault directory, including `secrets.vault`
 and `latest.vault`, together with the matching login keyring and profile.

@@ -55067,8 +55067,8 @@ One host
 One session
 एक सत्र
 
-Only this session receives the new grant.
-नई अनुमति केवल इस सत्र को मिलेगी।
+Only this session receives the new grant. It ends if the session ends or its Rex server restarts.
+नई अनुमति केवल इस सत्र को मिलेगी। सत्र समाप्त होने या इसका Rex सर्वर फिर से शुरू होने पर अनुमति समाप्त हो जाएगी।
 
 Open Olo Passwords to update linked entries.
 लिंक की गई प्रविष्टियाँ अपडेट करने के लिए Olo Passwords खोलें।
@@ -55681,3 +55681,24 @@ Olo सिस्टम सेवाओं के लिए आरक्षित
 
 The processor list for system services is out of date.
 सिस्टम सेवाओं के लिए प्रोसेसर की सूची पुरानी है।
+
+Pause requested
+रोकने का अनुरोध
+
+Resume requested
+फिर शुरू करने का अनुरोध
+
+Revocation requested
+अनुमति वापस लेने का अनुरोध
+
+Sharing requested
+साझा करने का अनुरोध
+
+Session end
+सत्र का अंत
+
+Until this session ends
+इस सत्र के अंत तक
+
+No later than {}
+अधिकतम {} तक

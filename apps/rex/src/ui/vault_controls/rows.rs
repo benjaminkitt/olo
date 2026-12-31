@@ -44,8 +44,18 @@ pub fn lifetime(minutes: Option<u64>) -> String {
     }
 }
 
-pub(super) fn expiry(until: Option<u64>, at: u64) -> String {
-    match until {
+pub(super) fn share_limit(scope: Option<&Scope>, until: Option<u64>) -> String {
+    match (scope, until) {
+        (Some(Scope::Session { .. }), None) => tr!("Until this session ends").to_owned(),
+        (Some(Scope::Session { .. }), Some(end)) => tr!("No later than {}", time(end)),
+        (_, None) => tr!("Until revoked").to_owned(),
+        (_, Some(end)) => tr!("Until {}", time(end)),
+    }
+}
+
+pub(super) fn expiry(grant: &Grant, at: u64) -> String {
+    match grant.until {
+        None if matches!(grant.scope, Scope::Session { .. }) => tr!("Session end").to_owned(),
         None => no_expiration().to_owned(),
         Some(end) if end <= at => tr!("Expired").to_owned(),
         Some(end) => time(end),
@@ -239,7 +249,7 @@ impl Projection {
                     for grant in &item.grants {
                         note(grant.until);
                         if self.page == Page::Access {
-                            add(Key::Access(item.id.clone(), grant.scope.clone()), [labels[item.id.as_str()].clone(), scope_name(status, &grant.scope), expiry(grant.until, at)]);
+                            add(Key::Access(item.id.clone(), grant.scope.clone()), [labels[item.id.as_str()].clone(), scope_name(status, &grant.scope), expiry(grant, at)]);
                         }
                     }
                     if self.page == Page::Access {
@@ -254,7 +264,7 @@ impl Projection {
                         _ if !self.layout.rex => empty(),
                         0 if item.grants.is_empty() => tr!("Not shared").to_owned(),
                         0 => tr!("Expired").to_owned(),
-                        1 => item.grants.iter().find(|g| g.active(at)).map(|g| format!("{} · {}", scope_name(status, &g.scope), expiry(g.until, at))).unwrap_or_default(),
+                        1 => item.grants.iter().find(|g| g.active(at)).map(|g| format!("{} · {}", scope_name(status, &g.scope), expiry(g, at))).unwrap_or_default(),
                         n => words::count(n as u64, "{n} grant", "{n} grants"),
                     };
                     add(Key::Entry(item.id.clone()), [labels[item.id.as_str()].clone(), access, if self.layout.source { source.into() } else { empty() }]);
@@ -315,13 +325,14 @@ impl Projection {
                         ChangeKind::Update => words::tr_keyed("Entry edited", "Edited"),
                         ChangeKind::Refresh => words::tr_keyed("Entry updated from Passwords", "Updated from Passwords"),
                         ChangeKind::Delete => words::tr_keyed("Entry deleted", "Deleted"),
-                        ChangeKind::Share => words::tr_keyed("Entry shared", "Shared"),
-                        ChangeKind::Revoke => words::tr_keyed("Grant revoked", "Revoked"),
+                        // History records the desktop's request. Host Sync tracks delivery.
+                        ChangeKind::Share => tr!("Sharing requested"),
+                        ChangeKind::Revoke => tr!("Revocation requested"),
                         ChangeKind::Filter { permitted: true, include_passwords: false } => tr!("Linked updates paused"),
                         ChangeKind::Filter { permitted: true, include_passwords: true } => tr!("Host enabled"),
                         ChangeKind::Filter { permitted: false, .. } => tr!("Host disabled"),
-                        ChangeKind::SetHost { permitted: false } => tr!("Access paused"),
-                        ChangeKind::SetHost { permitted: true } => tr!("Access resumed"),
+                        ChangeKind::SetHost { permitted: false } => tr!("Pause requested"),
+                        ChangeKind::SetHost { permitted: true } => tr!("Resume requested"),
                     };
                     let subject = match audit.ids.as_slice() {
                         [] => empty(),

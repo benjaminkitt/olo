@@ -55067,8 +55067,8 @@ Un host
 One session
 Una sesión
 
-Only this session receives the new grant.
-Solo esta sesión obtiene el nuevo permiso.
+Only this session receives the new grant. It ends if the session ends or its Rex server restarts.
+Solo esta sesión obtiene el nuevo permiso. El permiso caduca si termina la sesión o se reinicia su servidor Rex.
 
 Open Olo Passwords to update linked entries.
 Abre Olo Passwords para actualizar las entradas vinculadas.
@@ -55681,3 +55681,24 @@ Olo no puede comprobar la configuración del núcleo reservado para los servicio
 
 The processor list for system services is out of date.
 La lista de procesadores para los servicios del sistema no está actualizada.
+
+Pause requested
+Pausa solicitada
+
+Resume requested
+Reanudación solicitada
+
+Revocation requested
+Revocación solicitada
+
+Sharing requested
+Solicitud para compartir
+
+Session end
+Fin de sesión
+
+Until this session ends
+Hasta que termine esta sesión
+
+No later than {}
+Hasta {} como máximo

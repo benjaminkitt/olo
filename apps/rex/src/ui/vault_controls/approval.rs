@@ -69,11 +69,11 @@ impl Selection {
     fn message(&self, key: &'static str) -> String {
         let Self::Share { status, grant, .. } = self else { return words::tr(key).to_owned() };
         let target = rows::scope_name(status, &grant.scope);
-        let end = grant.until.map_or_else(|| tr!("Until revoked").to_owned(), |at| tr!("Until {}", rows::time(at)));
+        let end = rows::share_limit(Some(&grant.scope), grant.until);
         let scope = match grant.scope {
             Scope::Everywhere => tr!("This includes future sessions on every trusted host with the helper enabled, including hosts you add later."),
             Scope::Host { .. } => tr!("This includes future sessions on this host."),
-            Scope::Session { .. } => tr!("Only this session receives the new grant."),
+            Scope::Session { .. } => tr!("Only this session receives the new grant. It ends if the session ends or its Rex server restarts."),
         };
         let warning = tr!("Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation.");
         format!("{}\n{target}\n\n{end}\n\n{scope}\n\n{warning}", words::tr(key))
@@ -95,7 +95,7 @@ impl Selection {
             Self::Grants { status, names, grants } => {
                 let (i, j) = grants[row];
                 let grant = &status.items[i].grants[j];
-                format!("{} · {} · {}", names[i], rows::scope_name(status, &grant.scope), rows::expiry(grant.until, now()))
+                format!("{} · {} · {}", names[i], rows::scope_name(status, &grant.scope), rows::expiry(grant, now()))
             }
         }
     }

@@ -54592,8 +54592,8 @@ One host
 One session
 一個工作階段
 
-Only this session receives the new grant.
-僅將新權限授予此工作階段。
+Only this session receives the new grant. It ends if the session ends or its Rex server restarts.
+僅將新權限授予此工作階段。工作階段結束或其 Rex 伺服器重新啟動時，權限即失效。
 
 Open Olo Passwords to update linked entries.
 請開啟 Olo Passwords 更新連結的項目。
@@ -55197,3 +55197,24 @@ Olo 無法驗證系統服務的預留核心設定。設定將維持不變。
 
 The processor list for system services is out of date.
 系統服務的處理器清單已過時。
+
+Pause requested
+已要求暫停存取
+
+Resume requested
+已要求恢復存取
+
+Revocation requested
+已要求撤銷授權
+
+Sharing requested
+已要求分享
+
+Session end
+工作階段結束時
+
+Until this session ends
+直到此工作階段結束
+
+No later than {}
+最晚到 {}

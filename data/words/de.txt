@@ -55067,8 +55067,8 @@ Ein Host
 One session
 Eine Sitzung
 
-Only this session receives the new grant.
-Nur diese Sitzung erhält die neue Freigabe.
+Only this session receives the new grant. It ends if the session ends or its Rex server restarts.
+Nur diese Sitzung erhält die neue Freigabe. Sie erlischt, wenn die Sitzung endet oder der zugehörige Rex-Server neu startet.
 
 Open Olo Passwords to update linked entries.
 Öffnen Sie Olo Passwords, um verknüpfte Einträge zu aktualisieren.
@@ -55681,3 +55681,24 @@ Olo kann die Einstellungen der Systemdienste für den reservierten Kern nicht pr
 
 The processor list for system services is out of date.
 Die Prozessorliste für Systemdienste ist veraltet.
+
+Pause requested
+Pause angefordert
+
+Resume requested
+Fortsetzung angefordert
+
+Revocation requested
+Widerruf angefordert
+
+Sharing requested
+Freigabe angefordert
+
+Session end
+Sitzungsende
+
+Until this session ends
+Bis zum Ende dieser Sitzung
+
+No later than {}
+Spätestens {}

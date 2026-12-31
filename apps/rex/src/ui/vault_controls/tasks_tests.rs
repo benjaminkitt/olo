@@ -21,8 +21,12 @@ fn settled(window: &WindowHandle<Desk>) {
 
 fn test_vault(rt: &tokio::runtime::Runtime) -> WindowHandle<Desk> {
     let items = ["Cedar", "Rowan"].map(|name| Item { id: name.into(), name: name.into(), source: Source::Custom, grants: vec![Grant { scope: Scope::Everywhere, until: None }] });
+    test_vault_with_status(rt, Status { ready: true, items: items.into(), ..Default::default() })
+}
+
+fn test_vault_with_status(rt: &tokio::runtime::Runtime, status: Status) -> WindowHandle<Desk> {
     let passwords = [("Mail", "North"), ("Build", "South")].map(|(name, account)| vault::Password { id: name.into(), name: name.into(), vault: "Work".into(), username: account.into() });
-    let client = vault::test_picker(rt.handle().clone(), Status { ready: true, items: items.into(), ..Default::default() }, passwords.into());
+    let client = vault::test_picker(rt.handle().clone(), status, passwords.into());
     olo_kit::open_window(WindowOptions::new("Secrets Vault", 820., 514.), move |cx| {
         let layout = Layout {
             rex: true,
@@ -226,5 +230,50 @@ fn the_share_dialog_keeps_its_fields_in_place_as_the_number_changes() {
         }
     }
     share.close();
+    window.close();
+}
+
+#[test]
+fn access_distinguishes_session_end_and_history_records_requests_before_delivery() {
+    use olo_secret_vault::{Action as ChangeKind, Audit};
+
+    if !crate::ui::client_tests::isolated_in(std::thread::current().name().unwrap(), true, Some("en")) {
+        return;
+    }
+    let _lint = Lint::new();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).build().unwrap();
+    let host = Scope::Host { host: "offline".into() };
+    let session = Scope::Session { host: "offline".into(), session: "studio".into() };
+    let deadline = now() + 3600;
+    let grants = vec![
+        Grant { scope: session.clone(), until: None },
+        Grant { scope: host.clone(), until: None },
+        Grant { scope: Scope::Session { host: "offline".into(), session: "timed".into() }, until: Some(deadline) },
+        Grant { scope: Scope::Session { host: "offline".into(), session: "old".into() }, until: Some(1) },
+    ];
+    let items = vec![Item { id: "cedar".into(), name: "Cedar".into(), source: Source::Custom, grants }];
+    let audit = vec![
+        Audit { revision: 1, at: 1, action: ChangeKind::Revoke, ids: vec!["cedar".into()], scope: Some(Scope::Everywhere), until: None },
+        Audit { revision: 2, at: 2, action: ChangeKind::Share, ids: vec!["cedar".into()], scope: Some(session), until: None },
+        Audit { revision: 3, at: 3, action: ChangeKind::SetHost { permitted: false }, ids: vec![], scope: Some(host.clone()), until: None },
+        Audit { revision: 4, at: 4, action: ChangeKind::SetHost { permitted: true }, ids: vec![], scope: Some(host), until: None },
+    ];
+    let window = test_vault_with_status(&rt, Status { ready: true, items, audit, ..Default::default() });
+    settled(&window);
+    window.update(|desk, cx| desk.0.pane.update(cx, |v, cx| v.navigate(1, cx)));
+    settled(&window);
+    window.update(move |desk, cx| {
+        desk.0.pane.update(cx, |v, cx| {
+            let expires = v.rows.iter().map(|r| r.cells[2].as_str()).collect::<Vec<_>>();
+            assert_eq!(expires, ["Session end", "Always", rows::time(deadline).as_str(), "Expired"]);
+            v.navigate(2, cx);
+        });
+    });
+    settled(&window);
+    window.update(|desk, cx| {
+        let v = desk.0.pane.read(cx);
+        let changes = v.rows.iter().map(|r| r.cells[0].as_str()).collect::<Vec<_>>();
+        assert_eq!(changes, ["Resume requested", "Pause requested", "Sharing requested · Cedar", "Revocation requested · Cedar"]);
+    });
     window.close();
 }

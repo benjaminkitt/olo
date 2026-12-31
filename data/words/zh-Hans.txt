@@ -54592,8 +54592,8 @@ One host
 One session
 一个会话
 
-Only this session receives the new grant.
-仅向此会话授予新权限。
+Only this session receives the new grant. It ends if the session ends or its Rex server restarts.
+仅向此会话授予新权限。会话结束或其 Rex 服务器重启时，权限即失效。
 
 Open Olo Passwords to update linked entries.
 请打开 Olo Passwords 更新关联条目。
@@ -55197,3 +55197,24 @@ Olo 无法验证系统服务的预留核心设置。设置将保持不变。
 
 The processor list for system services is out of date.
 系统服务的处理器列表已过时。
+
+Pause requested
+已请求暂停访问
+
+Resume requested
+已请求恢复访问
+
+Revocation requested
+已请求撤销授权
+
+Sharing requested
+已请求共享
+
+Session end
+会话结束时
+
+Until this session ends
+直到此会话结束
+
+No later than {}
+最晚到 {}

@@ -100,21 +100,24 @@ impl Vault {
             return footer.child(self.status(false));
         }
         let at = now();
+        if matches!(valid, Some(Ok(Some(_)))) {
+            self.estimate.by(Instant::now() + Duration::from_secs(60 - at % 60), cx);
+        }
+        let selected = self.selected().next();
+        let scope = match selected.map(|row| &row.key) {
+            Some(Key::Scope(scope)) => Some(scope),
+            _ => None,
+        };
         let hint = match valid {
-            Some(Ok(Some(minutes))) => {
-                self.estimate.by(Instant::now() + Duration::from_secs(60 - at % 60), cx);
-                tr!("Until {}", rows::time(at + minutes * 60))
-            }
-            Some(Ok(None)) => tr!("Until revoked").to_owned(),
+            Some(Ok(minutes)) => rows::share_limit(scope, minutes.map(|m| at + m * 60)),
             Some(Err(reason)) if !self.duration.read(cx).text().trim().is_empty() => {
                 return footer.child(StringView::private_lines(reason.caption(), 2).color(style::c(theme::palette().failure)));
             }
             _ => String::new(),
         };
         let count = words::count(self.entries.len() as u64, "{n} entry", "{n} entries");
-        let selected = self.selected().next().map(|row| row.cells[0].as_str());
         let detail = match selected {
-            Some(target) => format!("{count} · {target}"),
+            Some(target) => format!("{count} · {}", target.cells[0]),
             None if !hint.is_empty() => count,
             None => self.status_line(),
         };
