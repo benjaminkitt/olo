@@ -63,6 +63,8 @@ pub struct Shown {
     // listing, even when the item's disk has stopped answering.
     pub(crate) created: Option<SystemTime>,
     pub(crate) link: Option<std::sync::Arc<PathBuf>>,
+    /// Local pictures and video frames may change without a new file date.
+    pub thumbnail: u64,
     texts: std::sync::OnceLock<std::sync::Arc<ShownTexts>>,
     look: std::sync::OnceLock<u64>,
     // The worker may have started before the setting changed.
@@ -86,7 +88,7 @@ struct Modified {
 /// Drawing the entry may fill its text and layout caches.
 impl PartialEq for Shown {
     fn eq(&self, other: &Shown) -> bool {
-        self.created == other.created && self.link == other.link
+        self.created == other.created && self.link == other.link && self.thumbnail == other.thumbnail
     }
 }
 
@@ -142,7 +144,7 @@ impl Entry {
             // (A launcher's program can be removed or installed while
             // the launcher's file stays the same.)
             let missing = self.launcher.as_ref().map(|l| (l.missing.is_some(), &l.label));
-            olo_kit::style::key((&self.path, self.is_link, self.broken, &self.leads_out, self.size, self.modified, self.kind.name(), self.downloading, missing))
+            olo_kit::style::key((&self.path, self.is_link, self.broken, &self.leads_out, self.size, self.modified, self.kind.name(), self.downloading, missing, self.shown.thumbnail))
         })
     }
 
@@ -615,6 +617,8 @@ fn entry_checked(path: &Path, launchers: Option<&LauncherRead>) -> std::io::Resu
     let link = if is_link { fs::read_link(path).ok().map(std::sync::Arc::new) } else { None };
     let program = if is_link { link.as_deref().map(PathBuf::as_path) } else { Some(path) };
     let icon = if is_dir || broken { None } else { program.and_then(app_icon) };
+    let kind = kind_for(downloading.as_ref().map_or(path, |(done, _)| done.as_path()), is_dir, mode);
+    let thumbnail = if matches!(kind, Kind::Image | Kind::Video) { crate::thumbs::version(&meta) } else { 0 };
     Ok(Some(Entry {
         name,
         path: path.to_owned(),
@@ -625,13 +629,13 @@ fn entry_checked(path: &Path, launchers: Option<&LauncherRead>) -> std::io::Resu
         modified: meta.modified().ok(),
         mode,
         // A download is the kind it will be.
-        kind: kind_for(downloading.as_ref().map_or(path, |(done, _)| done.as_path()), is_dir, mode),
+        kind,
         app_icon: icon,
         launcher,
         downloading: downloading.map(|(_, total)| total),
         leads_out: None,
         ident,
-        shown: Shown { created: meta.created().ok(), link, apps: launchers.map_or(0, |read| read.apps), ..Default::default() },
+        shown: Shown { created: meta.created().ok(), link, thumbnail, apps: launchers.map_or(0, |read| read.apps), ..Default::default() },
     }))
 }
 

@@ -603,11 +603,18 @@ impl FolderWin {
         let e = self.current().0.iter().find(|e| e.path == p);
         let rename = crate::items::Rename::new(p.to_owned(), e, cx);
         // Return takes the name; typing grows the field.
-        cx.subscribe(&rename.field, |f: &mut FolderWin, e: &TextFieldEvent, cx| {
-            if matches!(e, TextFieldEvent::Entered) {
-                f.end_rename(true, cx);
-            } else {
-                cx.invalidate();
+        let field = rename.field.downgrade();
+        cx.subscribe(&rename.field, move |f: &mut FolderWin, e: &TextFieldEvent, cx| {
+            if f.editing.as_ref().is_none_or(|edit| edit.field.downgrade() != field) {
+                return;
+            }
+            match e {
+                TextFieldEvent::Entered => f.end_rename(true, cx),
+                TextFieldEvent::Changed => {
+                    f.name_changed = true;
+                    cx.invalidate();
+                }
+                TextFieldEvent::Typed(_) => {}
             }
         });
         self.editing = Some(rename);
@@ -1082,6 +1089,32 @@ mod tests {
                 lint::settle(&window);
                 if !visible(LONG) {
                     hidden.push((mode, "new files above the editor"));
+                }
+                // A wheel can move the editor out of view. The next edit should bring it back.
+                lint::drawn(&window, |cx| {
+                    let field = cx.agent_nodes().into_iter().find(|n| n.focused && n.role == "TextInput").unwrap();
+                    cx.headless_wheel(field.bounds.center(), olo_kit::point(px(0.), px(-1000.)))
+                })
+                .recv_timeout(lint::DRAWN_GUARD)
+                .unwrap();
+                lint::settle(&window);
+                assert!(!visible(LONG), "{mode:?} did not let the person scroll away");
+                lint::drawn(&window, |cx| cx.headless_key("backspace")).recv_timeout(lint::DRAWN_GUARD).unwrap();
+                lint::settle(&window);
+                if !visible(&LONG[..LONG.len() - 1]) {
+                    hidden.push((mode, "edit after scrolling"));
+                }
+                // Pressing the scroll bar moves the view without ending the edit.
+                lint::drawn(&window, |cx| {
+                    let up = cx.agent_nodes().into_iter().find(|n| n.role == "Button" && n.name.as_ref().is_some_and(|s| s.as_str() == "Scroll Up") && n.enabled).unwrap();
+                    cx.headless_click(up.bounds.center())
+                })
+                .recv_timeout(lint::DRAWN_GUARD)
+                .unwrap();
+                lint::drawn(&window, |cx| cx.headless_key("t->t")).recv_timeout(lint::DRAWN_GUARD).unwrap();
+                lint::settle(&window);
+                if !visible(LONG) {
+                    hidden.push((mode, "edit after pressing the scroll bar"));
                 }
                 window.update(|v, cx| v.end_rename(false, cx));
                 window.close();

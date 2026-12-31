@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### A photo changes during a rename
+
+*16:03*
+
+Tracker updated the preview when the saved photo turned blue. The editor still holds the draft name Café.png.
+
+![A photo changes during a rename](2026-12-30/160346-a-photo-changes-during-a-rename.png)
+
+### Tracker keeps the name field and dates in view
+
+*16:03*
+
+Typing brings the name field back after scrolling. In a short Columns window the preview keeps the complete date and time on each line.
+
+![Tracker keeps the name field and dates in view](2026-12-30/160346-tracker-keeps-the-name-field-and-dates-in-view.png)
+
 ### Trash shows deleted To-Do lists by title
 
 *15:58*

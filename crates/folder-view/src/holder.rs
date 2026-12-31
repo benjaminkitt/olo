@@ -153,8 +153,8 @@ pub trait Holder: Send + Sync + 'static {
     /// A folder window's state for an upgrade, as the app keeps its windows'
     /// (`View::save_state`).
     fn saved(&self, folder: SavedFolder) -> Option<String>;
-    /// The file at `path` made small ([`thumbs::of`]).
-    fn thumb(&self, _path: &Path, _of: thumbs::Of, _px: u32, _scale: f32) -> Option<thumbs::Thumb> {
+    /// The listed file made small ([`thumbs::of`]).
+    fn thumb(&self, _entry: &Entry, _of: thumbs::Of, _px: u32, _scale: f32) -> Option<thumbs::Thumb> {
         None
     }
     /// How many thumbnails have been made ([`thumbs::made`]).

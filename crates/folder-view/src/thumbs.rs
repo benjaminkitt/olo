@@ -3,9 +3,15 @@
 //! that holds the views ([`crate::Holder::thumb`]: Tracker's maker and
 //! cache, for files on this computer); nothing is made of a remote one.
 
-use std::{path::Path, sync::Arc};
+use std::{os::unix::fs::MetadataExt as _, sync::Arc};
 
 use olo_kit::RenderImage;
+
+/// The listing worker already has the target's metadata. Include its
+/// identity and change time even when the editor preserved the file date.
+pub fn version(meta: &std::fs::Metadata) -> u64 {
+    olo_kit::style::key((meta.dev(), meta.ino(), meta.size(), meta.mtime(), meta.mtime_nsec(), meta.ctime(), meta.ctime_nsec()))
+}
 
 /// What a file is, to make it small.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -74,17 +80,17 @@ pub fn drawn((w, h): (u32, u32), px: u32, scale: f32) -> (u32, u32) {
     (side(w), side(h))
 }
 
-/// The file at `path` made small for a box `px` device pixels a side at
+/// The listed file made small for a box `px` device pixels a side at
 /// `scale` ([`drawn`]): None while it's made (the windows are drawn again
 /// then), if it can't be, or if the app makes none.
-pub fn of(path: &Path, of: Of, px: u32, scale: f32) -> Option<Thumb> {
-    crate::holder().thumb(path, of, px, scale)
+pub fn of(entry: &crate::Entry, of: Of, px: u32, scale: f32) -> Option<Thumb> {
+    crate::holder().thumb(entry, of, px, scale)
 }
 
-/// The picture at `path`, `px` device pixels at most on a side (the column
+/// The listed picture, `px` device pixels at most on a side (the column
 /// view's preview): its own pixels, never made bigger.
-pub fn get(path: &Path, px: u32) -> Option<Arc<RenderImage>> {
-    of(path, Of::Picture, px, 1.0).map(|t| t.image)
+pub fn get(entry: &crate::Entry, px: u32) -> Option<Arc<RenderImage>> {
+    of(entry, Of::Picture, px, 1.0).map(|t| t.image)
 }
 
 /// How many pictures have been made: part of the key of a drawing of one
