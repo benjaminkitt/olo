@@ -17234,10 +17234,12 @@ spaces when another filter changes. Four tests, each failing on main
      points too wide for the smallest screen; panes whose windows moved
      between sections (their pages' sizes understated: the lint holds
      them now, `Lint::keeps_size`).
-  1a05670. [ ] **CLAUDE-LATE-TURN (ShiftUp v2 lead, 2026-12-04): Claude `done` event publishes an earlier `tool_use` progress message as `last_message` and never sends the final `end_turn` text.**
-     Twice on 2026-12-03 (`b-opus-20 / sa-372dd1` at 22:07:34Z, `b-opus-24 / sa-342725` at 23:38:56Z; event journal `~/.local/state/olo/rex-agents/dc666405b09ae0fe/events.jsonl` seqs 21631 & 21880), a builder ended its turn with `READY ...`, the screen read as done while the transcript's latest visible text was still an earlier `tool_use` progress block, and Olo emitted `done` with that stale `tool_use` text as `last_message` and never emitted the final `end_turn` text once flushed (costing up to 47 min per lane; ShiftUp works around it with `olo agent escalate` meanwhile).
-     Root pointers traced by ShiftUp: confirmation task in `crates/rex-link/src/agentd/service.rs:4256,4446`, transcript reader in `crates/rex-link/src/agent.rs:1019` returning `tool_use` text when no final text is yet visible, and `crates/rex-link/src/agents/state.rs:784` letting screen-level rest stand while transcript reports work.
-     Requested fix + regression: add a regression with a Claude transcript whose latest text is from a `tool_use` call when the screen first reads as done, then append the turn's final `end_turn` text; the watcher must still receive the final text even if the screen stays done. (Note: `olo-armada-core` is already immune via `extract_last_assistant_message_detail` + `awaiting_final_turn`; `crates/rex-link` was left untouched by the Agent Armada session per the zero-impact-on-Rex rule.)
+  1a05670. [x] **CLAUDE-LATE-TURN. The final Claude Code reply**
+     (ShiftUp, December 4). When Claude Code reports Done while
+     its transcript still shows tool progress, Rex keeps the turn
+     open. In the private test the terminal stayed quiet. The
+     watcher received the later `end_turn` text as `last_message`
+     and never received the progress text as the answer.
   1a0567a. [x] **WORDS-BACKLOG. The account move is translated.**
      Of the 161 English keys added by `25cf4a863`, 87 remain in
      `data/words/en.txt`. All twelve catalogs include them and the
@@ -18040,11 +18042,16 @@ spaces when another filter changes. Four tests, each failing on main
   1a05915. [x] **BUG-44** (done 2026-12-01, bundle 2): a stopped screen isn't listed in Activity, under its agent or alone; it is in Agent Screens.
   1a059155. [x] **BUG-46: sharing a window from Chrome doesn't work** (Ben, 2026-12-01: "screen sharing from chrome is all broken. i tried to share a window and it wouldn't work. i could share a chrome tab but that's it. i need screen sharing to be rock solid"; "it gave me the option to share the window but it didn't share"). **Done 2026-12-01.** His desktop's log had the answer: `portal: can't share: PipeWire gave the stream no node`, ten seconds after each `sources selected … cursor=4`, five times. Chrome asks for the pointer apart from the picture (cursor mode 4, metadata); app_server follows the pointer on screens only and ends a window's cursor session as it is made; `olo_capture::Capture::follow_cursor` never read that end and waited for good for the cursor's size, so the stream's thread never reached PipeWire and Start failed after its ten seconds, every time, since the cursor as metadata went in (2026-11-06). Reproduced headless (`olo-portal stream-test window:1 5 --cursor metadata`). Fixed: the capture reads the end (an error, never a wait; a cursor session that ends later isn't asked again), and the portal has the pointer drawn into the picture where it can't go apart, so the window is shared with its pointer. Found on the way and fixed: a second reader of a share of something still had no picture (a session's frames after its first wait for a change: `Capture::anew` begins the capture again whenever the stream starts streaming anew); the portal's "the one chosen moments ago" answered a request for a screen with the window just shared (it is of the kind asked for now, and still there, or the picker asks). `olo-portal share-test` asks as Chrome does now (it asked for the pointer drawn in, which is why it never saw this), and **`tools/dev/share-check`** shares a window and a screen with each pointer mode, to two readers, and through xdg-desktop-portal with the picker: 26 cases, each with a deadline. **Not tried here:** Chrome itself and the dmabuf path (no Chrome and no GPU on this host): to confirm on the desktop once it has the release. **Left:** a window's pointer as metadata (app_server serving cursor sessions for windows), which nothing needs while it is drawn in.
   1a05919. [x] **BUG-49: an `olo agent run` that spans the service's replacement ends "unanswered"** (ShiftUp's lead, 2026-12-01: a reading started at 10:34 UTC, the service replaced at 10:41, the agent's answer written at 10:49; `run` returned exit 1, `ended_as: unanswered`, and their launcher reported a failed reading). **Done 2026-12-01 (bundle 5).** The run's own watch survived the replacement; but which turn a child is in (`Live::answers`: the cursor its turn answers) was kept only in the service's memory, so the new service told that turn's end as answering nothing, and `run` (and `send --wait`) read a rest that didn't answer its start as the prompt never taken up. The service that takes over restores it from the child's last event, which carries it. Test: `a_turn_that_spans_a_handover_still_answers_what_it_was_given`. **And again, the same day (ShiftUp's lead: a run across the 11:42 replacement still ended `unanswered`):** a child at work logs no event until it rests, so a run's child had no event to restore from. Each live child's turn is written with the registry now (`SubagentRegistry::turns`) and read back first; for the children of a service that wrote none, the cursor as it stood when the child was started (`SubagentEventLog::cursor_at`), which is what its `start` was answered with. **Left:** a prompt given moments before a replacement and not yet seen at work (`Live::expects`) is still forgotten: its turn's end answers nothing.
-  1a05918. [~] **BUG-48: Model changes in agent tabs.** Claude
-     Code 2.1.358 sent the new model ID to its optional `statusLine`
-     command before the next request. The last answer still named
-     the previous model. Rex needs a way to read the current model
-     without replacing a user’s status line.
+  1a05918. [x] **BUG-48. Model changes in agent tabs.**
+     For Codex, `olo agent status ID --json` reports the model
+     and effort shown in the footer. A message cannot select a model
+     or reasoning level in an open menu. For Claude Code, Rex puts
+     the banner’s display name in `model_now` when it can read the
+     current banner. Otherwise it omits that field. In six private
+     switches between Haiku 5.5 and Opus 5.6, Claude Code 2.1.358
+     changed the name on confirmation, before the next reply.
+     Rex leaves the user’s status line alone. The `model` and
+     `effort` fields keep the launch settings.
   1a05917. [x] **BUG-47: a message's Return chooses from Codex's menu over a slow response** (ShiftUp's lead, 2026-12-01: builder 6 showed "Giving this request a little extra thought. If you'd rather not wait, retry with a faster model." with `› 1. Retry with a faster model`, `2. Dismiss and keep waiting`, `3. Learn more`; Olo said `working`, and `olo agent send ID --text … --paste --enter` would have chosen answer 1 and changed the agent's model). **Done 2026-12-01 (bundle 4).** The menu has none of a chooser's footers and asks no question, so it wasn't one to Olo. `olo_agent_screen::codex_wait_menu` knows it (numbered answers, the mark on one, one that keeps waiting): the child is `waiting_question`, its summary the menu's own words and what Return would choose, so `send` with text refuses as into any chooser (a bare `--key` with `--force` answers it), and it is in `status` and events. Tests: `codexs_wait_menu_is_a_chooser_not_work` (the screen reader; a reply's numbered list over the prompt is not one), `a_message_is_not_typed_into_codexs_wait_menu` (through the service: nothing reaches the terminal). Left open: whether Olo should dismiss it itself (answer 2) before a message; for now it says so and refuses.
   1a05916. [x] **BUG-45: a Codex approval box Olo doesn't recognise, and what an unrecognised box says** (ShiftUp's lead, 2026-12-01, at Ben's word: four reviewers stood on one for up to seven minutes before anyone was told). The box is Codex's for a command that must leave its sandbox ("Would you like to run the following command?", "Environment: local", "Reason: … May it open the requested live dashboard pane?", "$ python3 -I …", three answers). **(1) done 2026-12-01:** root cause in `olo-agent-screen`: the reason is prose ending in a question, and in a pane narrower than it the row it ends on doesn't begin "Reason:", so it was read as a second question in the box and the box as no approval (`parse_approval` and `approvable` both; reproduced at 120, 100 and 80 columns, right at 200). `reason_rows` marks a reason's wrapped rows; `status` then has the approval with its command and choices, `approve --once` works and `--approve-all-but` applies. **(2) to (4) done 2026-12-01, for any box Olo still can't read (`waiting_question`, `approval: null`):** its summary says what it asks ("a box Olo can't read: Would you like to run the following command?"; it was "dialog redrawing" for as long as it stood); `status`'s and an event's `tail` hold the whole box where a chooser stands at the bottom (from 14 rows over its first answer, 40 at most: the last 8 and 10 cut the command off); its event carries no `last_message` (the agent's words from before the box read as progress). `quiet_secs` is unchanged and said plainly in the skill: it is the time since the terminal last wrote, and a screen draws on under a box, so `state_age_secs` is how long a box has stood. Test: `a_box_is_told_whole_and_an_unread_one_says_what_it_asks` (through the service's `status`).
   1a0592. [x] **NAME-1** (done 2026-12-01, bundle 2; Ben: "rename the user visible name of \"Rex\" app everywhere to be \"Olo Rex Client\""): the app's name wherever a person reads it — window, menu, Deskbar, alerts, notifications, Preferences, Passwords, the palette, 34 catalog entries in 13 languages, README, website, manual — with the rule in HACKING ("Olo Rex Client (apps/rex…)"). Rex's own things keep their name; so do `olo-rex`, `olo.rex`, Downloads ▸ Rex and the marker in a host's shell files.
@@ -18969,12 +18976,13 @@ spaces when another filter changes. Four tests, each failing on main
   always there, or the panel less tall by as much.
 - **The agents service under a busy host, after "a question is
   answered once"** (2026-11-27; HACKING has what was fixed). Left:
-  - A child started with nothing to do whose program takes more than
-    fifteen seconds to draw (`UNDRAWN_MS`) is told at rest with its
-    tab's shell on its screen. The suite's case of the rule
-    (`a_rest_is_the_end_of_the_turn_it_says`) now asks only while the
-    rule still holds; the rule itself is a time, and a busy host
-    outlasts it.
+  - ~~A slow launch could report the shell as an idle agent.~~
+    A private test starts a child without a prompt. A minute later,
+    only the shell’s login message is visible. `status` reports
+    `working` with the summary “starting” and `watch` stays quiet.
+    Both report `idle` at the agent’s first prompt. If a child given
+    a prompt stays blank for two minutes, Rex still asks the lead
+    to check the tab. Rex sends no input.
   - Left by the code review of "a question is answered once" (Astra
     6.2, `/var/tmp/olo-reviews/astra-42fbdd0225/astra-review.md`, 15
     findings, "hold the change"; fixed: its 1–11, 13–15; Wave 1D
@@ -21739,11 +21747,12 @@ spaces when another filter changes. Four tests, each failing on main
   - *What the looks of Round 2 leave, in their words* (the builder's report, § C): Display: "the Headless and Panel boxes' bottom edges still don't meet", "the rows still drift out of line after the checkbox row", with two screens "the boxes' bottoms are now about 73 pt apart", "'Looks like 1280 × 800' now reads as a note on 'Use as:'"; Touchpad & Mouse: "notes still wrap short of their column, leaving one-word second lines", "Slider readouts are still mixed"; Backup: "the file-name line leaves 'comes back:' alone on its second line", "the no-backup empty state doesn't meet the rest of the house rule"; Terminal: "Command Suggestions stretched to about twice its content", "the gap between label and field differs on the two field rows", the window about 150 points taller than most (main's 600); Date & Time and Default Apps 24 points narrower than main (the page inset gone, the content main's width); decide whether the footer should stay visible on a display too short for the panel. The frame currently scrolls the footer into view. Astra R2 9 to 11 and Opus R2 6 are listed by number in the report.
 - **Copied references in Rex Activity** (November 29,
   `astra-405bb12f3e`, `agyrev-ea6c76cfd2`).
-  - `olo agent tell` requires both a unique host on the connected
-    desktop and an exact pane ID (`1b9b85748`). Two desktops can
-    give different computers the same label, such as `lab`. Decide
-    how a copied address should identify the original computer on
-    another desktop. Older addresses carry no endpoint.
+  - New pane references use the full pane ID and the connected
+    desktop’s saved host key, or `local` for that desktop. With
+    older addresses, `olo agent tell` needs a unique host label
+    and the exact pane ID (`1b9b85748`). Decide how another desktop
+    should identify the original computer. Two desktops can give
+    different computers the same label.
 - **Rex and Agent Screens checks left from the November 29 cuts.**
   The reports and proposed patches were under
   `/var/tmp/olo-hs/wave2-patches/rex/` (`patches/`, `patches/cut3/`,
@@ -21766,16 +21775,6 @@ spaces when another filter changes. Four tests, each failing on main
 - **Calendar: a meeting's context menu, with its RSVP and Delete (Ben, 2026-12-01, CAL-RSVP):** "in calendar i need to be able to right click a meeting and change the rsvp status (and delete)". A right click (and the Menu key) on an event, in every view that shows one (day, week, month, the day list), opens a menu of that event: Going, Maybe, Not Going (the one it stands at checked; only for an event the person is invited to, and sent to its organiser as the editor's Going does), then Delete… (asked first; for a repeating event, this one or all, as the editor asks). The same commands in the Event menu for the event chosen, and for agents through the window's commands. A feature: after the bug fixes (CLAUDE.md, "The order of work").
 
 - **Mail's assistant: a conversation, with the tools to do things, Agent Screens among them (Ben, 2026-11-29, with a picture of the pane: a one-line field, its words scrolled away, and "Ask"):** "the mail app assistant needs work. it should be like the weather app with a proper multi-line text area editor that supports copy/paste, selecting stuff, etc and should be 'Send' not ask it's not a one off question it's a conversation also make sure the assistant has access to all the tools needed to do stuff like apply labels, archive, move between folders, draft/send messages, and so on. it should also have access to olo's agent screens so that i could ask it to e.g. find all newsletters and unsubscribe me and it can use an agent screen to do it". Cut by the lead into four changes (`/var/tmp/olo-hs/mail-assistant/plan.md`): **M1** a conversation's composer in the kit (a multi-line editor that grows, selects, copies and pastes; Return sends; "Send"), used by Mail's, Weather's and Calendar's assistants (brief `m1-brief.md`; Weather's field is the same one-line `TextControl` today); **M2** a tool loop in `crates/ai` (it answers one question with one JSON object now); **M3** Mail's tools: reading at once (search, a place, a conversation, mailboxes and labels), changing by a card the person approves (labels and drafts and a new message are new; archive, move, mark, star, snooze, trash and a reply are there); **M4** unsubscribing: `List-Unsubscribe` one-click and mailto natively first (RFC 8058), an Agent Screen with a browser profile of its own for senders that only link to a page, design first. His rule of 2026-11-17 stands through all four: the assistant "should always ask for approval before making a change or taking a non-read-only action" (a mail's words are someone else's, and can ask for anything).
-- **Rex input after a pane or tab strip moves** (`astra-0d053e65da`).
-  - Move an idle terminal by one cell without changing its text.
-    Check the target of a click, drag, wheel step, release outside
-    the pane and link tip against the visible cells.
-  - Move a child tab's tree button with the strip. Check which
-    button receives the release and where its menu opens.
-  - Update `tools/dev/rex-slow/screen_menu.py`. It waits for a
-    stopped screen that Activity no longer shows. Use the running
-    Checkout QA row in `OLO_REX_DEMO_ACTIVITY=screens`. Verify the
-    scrolled menu position, Copy Reference and Show Screen.
 - **Artwork from the November 29 Tray review.** Consider the
   tray glyphs and the three file icons in `tray-icons.patch`.
 - **Sort arrows in apps.** Check a right-aligned sorted column
@@ -21974,12 +21973,14 @@ spaces when another filter changes. Four tests, each failing on main
   - Opus visual #17 (before this change): "Text used as buttons, in two colours: 'Mark All Read' (grey text in the Unread band) and 'Cleared (0)' (blue text in the status bar). Olo's controls are bevelled buttons and menus; these are web links, and they don't even share a colour role. Move them to Edit ▸ Mark All Read and View ▸ Show Cleared, or make them small bevelled buttons." (With nothing cleared the link is gone now; the kit's `LinkButton` drawn disabled is still a link's blue.)
   - Opus visual #10: "Three button heights for the same actions: toast 19.5pt; Cards 19pt; History row and 'Clear All' 23.5pt. Use one height everywhere: the house 23pt." (Toast and cards keep `Button::small`, the same height in both; a toast of regular buttons doesn't fit two of Screenshot's.)
 - **Agents service follow-ups from the Update 11 reviews.**
-  - If the Rex connection closes during a start, both replies
-    disappear or an older server never answers, the agents service
-    can still lack the tab and pane IDs. Recovery needs proof from
-    Rex that this start opened that tab. A label alone is not proof.
-  - Decide how to handle a person moving the selection back between
-    approval arrows on a CLI that combines redraws.
+  - When neither reply arrives, the service can recover one start
+    from the creating client’s ID, the new window and the matching
+    session revision. A disconnect, overlapping starts or missing
+    evidence can still leave a tab unclaimed. Rex needs a receipt
+    that identifies the request. Older servers may lack one.
+  - A visible change of answer pauses automatic approval. Decide
+    how to handle a backward move between arrows when a program
+    redraws only once and never shows the intervening selection.
 - **Preferences controls and text in small windows** (November 28
   Rex review, `opus-look` and `agy-look`).
   - Review the reset controls. Use Default restores the Keep It
@@ -21993,14 +21994,16 @@ spaces when another filter changes. Four tests, each failing on main
   already darkens when the pointer reaches it.
 
 - **Check Claude Code's feedback draft against a real capture.**
-  The private examples cover wrapped keys, tall panes and quoted
-  legends. Compare the actual box with those examples when a capture
-  is available.
+  The private examples cover wrapped keys, tall panes, quoted
+  legends and redraws over an approval or survey. Compare them
+  with the actual draft when a capture is available.
 
 - **Rex server limits in Host settings.** The November 27 commit
   (`771b32da0`) records findings 21, 23, 24 and 25 by number alone.
+  The four descriptions were absent from 740 public versions of
+  the tracker, commit messages, release notes and saved issue replies.
   Recover `/var/tmp/olo-reviews/astra-27bf8eb640/astra-review.md`
-  or the descriptions of those findings. Compare each with the
+  or the original descriptions. Compare each with the
   current host checks before marking it resolved.
 
 - **Auto Approve and input from another Rex client.**
@@ -23110,16 +23113,23 @@ spaces when another filter changes. Four tests, each failing on main
     from Rex puts the Preferences tab over the first four menu
     titles in Rex. Decide whether to change that placement.
   - **Private end-to-end checks.** Use test keys to review the
-    Passwords question and a forwarded signature. The private
-    Git check cloned a repository from both SSH address formats
-    through a local stand-in. It verified the files, the origin
-    and the setup command. It also checked that Git left an
-    occupied folder alone and skipped setup after a failed
-    transfer. Still test Clone from Rex over a real SSH connection
-    and open an Agent Screen on the private host. Exercise
-    agent settings whose hooks or status lines name a program
-    missing on the destination. Check Token Manager during install,
-    after a failed install and with an older version on the host.
+    Passwords question and a forwarded signature. Still test Clone
+    and Agent Screens through a remote Rex host over SSH.
+    The private Git checks covered a local repository and both SSH
+    address formats through a stand-in. They verified the files,
+    origin and setup command. Git left an occupied folder alone.
+    A failed transfer skipped setup.
+    In one isolated guest, a Rex pane started an Agent Screen on
+    the host and another through the desktop bridge. Each opened
+    its own document in StyledEdit, returned a picture and stopped.
+    Rex copied settings over private SSH, kept the host’s hooks
+    and skipped status lines that named missing programs. Once a
+    program was present, Rex offered the status line. In Preferences,
+    a failed Token Manager check no longer looks like a missing
+    installation. A private install and handover preserved Off.
+    With a stand-in for an older host, a failed start restored
+    the old service file and program link. A retry installed the
+    current version.
   - **Upstream Rex client selection.** Rex 1.0.1 (API 31) listed
     one connected app and two lost apps in a private session.
     `rex do` counted all three and reported an ambiguous target.
@@ -31765,6 +31775,30 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- **Rex references** (`132e0b468`). Copy Reference is beside Split
+  and in the pane, tab, Sessions and Activity menus. An inactive
+  session can list its actual panes without taking focus. The saved
+  host key and full pane ID agree on the clipboard, in discovery and
+  in replies. The checks covered 176 pane copies and six exchanges
+  on private hosts, including identical IDs on different hosts.
+  Closed targets left the clipboard alone. No message went to a shell.
+- **Rex input and replies.** Stop works on both desktops when each
+  allows the host to control Rex windows and panes. A changed answer
+  or input pauses approval. A connection or a read leaves it running.
+  On older servers a silent key from another client can still look
+  like a read. Rex protects partial feedback prompts and changed
+  drafts, keeps retry receipts over restart and checks each imported
+  child before acknowledging the batch. A slow start waits for a
+  real prompt. A confirmed model change appears in status.
+- **Rex tabs and folders.** Narrow tabs keep their titles. Copy Mode
+  keeps the selected character legible. The movement checks covered
+  clicks, drag, release, scrolling, links and the child tab’s menu.
+  The screen menu check now follows the visible row after scrolling.
+  Private runs checked 29 New Tabs, four splits and ten requests to
+  Tracker. An outdated folder report no longer displaces a newer
+  verified location. The tests also covered startup under Brush,
+  desktop hooks, host status commands and concurrent edits to limits.
 
 - **OS Updates and Kit search** (`dcca5c96b`). Package commands use
   the window language and count the selected packages. Both actions
