@@ -16855,7 +16855,7 @@ spaces when another filter changes. Four tests, each failing on main
   - [x] **Exit codes.** Armada says “Exited” when the host has no
     status. A real exit code stays visible. Code 137 alone cannot
     tell us why a program ended.
-  - [ ] **Armada follow-ups from the four December 7 reviews.**
+  - [x] **Armada follow-ups from the four December 7 reviews.**
     The original work on keys and terminals landed in `70f58fb1e`.
     Several reports concerned features Armada has since removed.
     - [x] **The old sandbox.** Armada no longer mounts an agent’s
@@ -16912,15 +16912,15 @@ spaces when another filter changes. Four tests, each failing on main
       busy. Sixteen agents’ screens shared one SSH channel in a
       private test. A short request can expire while another is
       still writing. A busy local listener cannot extend the wait.
-    - [ ] **Attribution over a shared connection.** Passwords
-      identifies the process that opened the connection. The
-      original review asked how to tell whether another process
-      later wrote a request on the same connection.
+    - [x] **Attribution over a shared connection.** Passwords
+      checks the caller’s process and user on every read of a
+      local request. The private fixture included a long request
+      written in parts, a mismatched process ID and a last line
+      without a newline.
     - [x] **Log ownership.** A reader keeps the right output after
       rotation and stops at the size it saw before the read. When
       two jobs used the same output name, retiring the first job
       leaves the later log alone.
-
     - [x] **Old jobs and Activity.** The December 5 records named
       the caller without saying whether it was a person or an
       agent. With no saved ID, Activity and Watch still use the
@@ -16950,10 +16950,12 @@ spaces when another filter changes. Four tests, each failing on main
       The operator socket stays at the chosen path after login.
       The account screen helper can use the runtime folder inside
       the daemon’s state folder (`5fcf3ed2f`).
-    - [ ] **Custom folders.** Review ownership of a custom state
-      folder. Check a user’s existing folder and file at a chosen
-      operator socket path. Check sign-in and provider folders
-      when their parents are links.
+    - [x] **Custom folders.** The daemon checks who owns its
+      state folder before taking the lock. A custom socket leaves
+      its parent’s permissions intact. Startup preserves a regular
+      file at the chosen path and can reuse an abandoned socket.
+      The older questions about sign-in folders and links
+      concerned mounts the retired launcher supplied.
     - [x] **Names and saved files.** A new session import checks
       the handle before saving. Older names still work. Removing
       the old SSH Include preserves the other paths, quotes,
@@ -19419,7 +19421,8 @@ spaces when another filter changes. Four tests, each failing on main
   words of each conversation in Change Harness or Model.
 - **Desktop, Remote Desktop and session follow-ups (P3).**
   - Decide whether DeskCalc should accept the Quit shortcut.
-    The tab menu still offers Quit DeskCalc by mouse.
+    The tab menu offers Quit DeskCalc by mouse and no longer
+    shows an unassigned key.
   - Decide how Preferences should help someone recover a damaged
     Remote Desktop certificate. Olo keeps unreadable files in place.
     Replacing the certificate changes the fingerprint clients check.
@@ -19460,22 +19463,24 @@ spaces when another filter changes. Four tests, each failing on main
   - **Preferences.** Decide whether Screen Saver and Power should
     offer five-second steps for turning off the display. They save
     whole minutes. The lock delay already accepts seconds.
-  - **Tracker.** Decide how to place a group of desktop icons when
-    the whole group cannot move by the same offset.
-  - **AirPods.** With two players and Bluetooth AVRCP Pause
-    enabled, record the order of the button and ear events on
-    real AirPods. Check which player gets each command. In a
-    private test that sent Pause to Radio before the ear event
-    paused Music, both resume requests went to Music. Check the
-    actual sequence before changing the Bluetooth button’s target.
-  - **AirPlay.** Decide whether the desktop should warn when an
-    older receiver plays video without AAC sound.
+  - **Tracker.** When an icon’s destination is blocked, decide
+    whether to shift the group together or keep snapping individual
+    icons to nearby free cells.
+  - **AirPods.** With two players running and Bluetooth AVRCP Pause
+    enabled, remove and replace an AirPod. Record the Bluetooth and
+    ear events in order and which player receives each Pause or Play.
+    An older simulation sent both Play requests to Music after
+    Bluetooth paused Radio and the ear event paused Music. Check the
+    actual sequence before changing which player the button controls.
+  - **AirPlay.** Decide whether to show a desktop warning when an
+    older receiver plays video without AAC audio. The command already
+    reports the missing sound.
   - **Video.** Decide whether Trim and Export should write a leading
     empty edit to preserve a delay before the first picture or sound.
   - **Doctor.** Read LUKS headers natively in `apps/doctor/src/pqc.rs`.
     The live check still runs `cryptsetup status`.
-  - **Supervisor.** Decide what an alert should show if the process
-    has already exited.
+  - **Supervisor.** Decide what an open alert should show when the
+    process exits. Stop Process already leaves an exited process alone.
   - **Agent Screens.** Use `style::warning_text(&p)` for the two compact
     warnings in `crates/screen-pane/src/pane.rs`. They already use the
     same color.
@@ -19831,7 +19836,7 @@ spaces when another filter changes. Four tests, each failing on main
 - **Feature (Accepted, Issue #236) · Digital Color Meter app:** Native live cursor loupe, multi-format readout, X/Y/both lock, freeze/copy text or swatch, sRGB and display-native P3, accessibility tree and `--at X,Y --json`.
 - **Feature (Owner-approved design) · Armada renameable agent display `label` and default unique-ID handles (`crates/armada-proto`, `crates/armada-core`, `apps/armadad`, `apps/armada`, `data/words`):** Keep `lead` default handle, allow agents to rename themselves (plus person/lead/parent; forks and terminals restricted), default forks to unique ID `a-xxxxxx` with label `"NAME (fork)"`, store nullable `agents.label` + `retired_handles` outside `manifest_json`, and follow up with a dedicated desktop **New Agent** dialog.
 - **Feature (Owner-requested) · More visible terminal scrollbars in Rex, Armada, and Terminal (`apps/rex`, `apps/armada`, `apps/terminal`):** Match the standard Olo scrollbar style (slightly slimmer) using the active terminal's theme colours so the thumb stands out clearly against the terminal background.
-- **Feature (Owner-requested) · Reusable `olo-kit` list-editor dialog and simple `*` wildcard matching in Background programs (`crates/kit`, `apps/preferences`, `apps/supervisor`, `crates/protocol`):** Replace the comma-separated Background programs `Edit List…` field and `Never Warned About` dropdown with a reusable selectable list-editor dialog supporting add and multi-select remove (paired with moving `Never Warned About` to the Watchdog tab), and support simple `*` wildcard matching in Background programs while rejecting match-everything patterns.
+- **Feature (Owner-requested) · Reusable `olo-kit` list-editor dialog and simple `*` wildcard matching in Background programs (`crates/kit`, `apps/preferences`, `apps/supervisor`, `crates/protocol`):** Replace the comma-separated Background programs `Edit List…` field and `Never Warned About` dropdown with a reusable selectable list-editor dialog supporting add and multi-select remove, and support simple `*` wildcard matching in Background programs while rejecting match-everything patterns.
 - **Feature (Owner-requested) · Floating "Jump to bottom / Live view" button in Armada agent terminals (`apps/armada`):** Show an unobtrusive floating button when scrolled up in an agent terminal to jump straight back to the bottom / latest live output.
 - **Feature (Owner-requested) · Deskbar app context menu `Move ▸ This Workspace` (`apps/deskbar`, `crates/app_server`, `data/words`):** Add localized `"This Workspace"` alongside `Previous Display` and `Next Display`, disabled when the app/window is already on the active display-workspace where the Deskbar menu was opened.
 - **Feature · Armada SSH config support (`apps/armada`):** Parse and apply `~/.ssh/config` host aliases, users, ports, identity files, and `ProxyJump` during SSH connection setup.
@@ -21830,8 +21835,10 @@ spaces when another filter changes. Four tests, each failing on main
     Reordering the same limits uses no additional slots
     (`c09f7a869`). A recovered reset uses the original request
     time, so a later refusal still applies (`9f1c33eac`).
-    Check a reply to a request sent before the reset that
-    reaches the new service before it finishes recovery.
+    A refusal for work sent before a reset can reach the next
+    service while it is recovering that reset. Once the provider
+    confirms the grant is gone, the older reply cannot replace a
+    fresh reading. Tests cover all four orders of send and reply.
     Check whether a provider can confirm nine distinct scopes
     on one account while an older reply is still in flight
     (Astra R3 1 and 10).
@@ -31802,6 +31809,37 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**A changed answer in Rex (`7a995ec25`).**~~ In a private
+  folder prompt, an answer appeared between Yes and No while
+  Yes stayed selected. Auto Approve sent nothing after the
+  answer appeared or after it disappeared. A new question got
+  its full seven seconds. Reading that pane did not stop it.
+- ~~**The Stop button in a narrow pane (`6f0388665`).**~~
+  Terminal and Rex move Stop below the countdown when a long
+  translation needs more room. Armada measures the button
+  before shortening the request. All 103 private views fit in
+  English, German, Italian and Russian.
+- ~~**Token Manager on a replacement host (`0ab7efe55`).**~~
+  A new address gets its own window and status. A pending
+  Start click expires on disconnect. Accounts and Service
+  offer Install only if Olo has the program for that host.
+  A refusal for work sent before a reset can no longer overwrite
+  the provider’s newer reading during recovery (`d976c7796`).
+- ~~**Custom Armada paths and Passwords requests
+  (`9288ada9d`).**~~ Starting the daemon preserves existing
+  files and folder permissions at a custom socket path.
+  Passwords checks the sender throughout a request. Older
+  and current clients reached the same empty service.
+- ~~**Fan speeds in Activity Monitor (`b20785eb9`).**~~ A dash
+  means the fans have no reading. A stopped fan that reports
+  zero still shows 0 rpm. A sleeping AMD card saw no counter
+  reads in 154 private scans.
+- ~~**Edit Host and Tracker.**~~ At 175% scale the SSH Key
+  field lines up with the two text fields (`87dc3e53d`).
+  Desktop and folder drags use the translated count for
+  several files (`96113dfee`). Undo restored the positions
+  and file contents after a German three-file drag and drop.
 
 - ~~**Chrome’s Open Link window (#343, #344).**~~ When the
   extension is missing, the picker explains that Chrome opens
