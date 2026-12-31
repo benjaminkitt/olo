@@ -1941,6 +1941,8 @@ fn live_mock_api_a_new_agents_conversation_is_its_own_or_none() {
             let mut args: Vec<String> =
                 ["agent", "start", "agy", "--model", "gemini-3-flash-preview", "--effort", "high", "--name", name, "--trust", "--cwd"].iter().map(|s| (*s).to_owned()).collect();
             args.push(rig.work.display().to_string());
+            // The first conversation stays open at a shell approval while the second starts.
+            args.extend(["--mode".to_owned(), "accept-edits".to_owned()]);
             if let Some(p) = prompt {
                 args.extend(["--prompt".to_owned(), p.to_owned()]);
             }
