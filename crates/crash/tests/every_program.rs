@@ -39,7 +39,16 @@ const ON_A_HOST: [&str; 3] = ["crates/rex-link/src/main.rs", "crates/pool/src/bi
 /// `install` opens the journal's socket where stderr goes nowhere.
 ///
 /// The OTalk worker must start before the desktop crash log opens.
-const INIT_FIRST: [(&str, &str); 3] = [
+///
+/// Doctor's ARP hook runs as root under udev. Only the device event
+/// dispatch and exit may precede the desktop crash reporter.
+const INIT_FIRST: [(&str, &str); 4] = [
+    (
+        "apps/doctor/src/main.rs",
+        r#"if let Some(code) = olo_doctor::network_arp::dispatch() {
+               std::process::exit(code);
+           }"#,
+    ),
     (
         "apps/otalk/src/main.rs",
         r#"if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("sandbox-init")) {
@@ -262,6 +271,7 @@ fn only_the_allowed_startup_code_can_precede_install() {
     for (_, init) in INIT_FIRST {
         let check = |body: &str| installs_first(main_bodies(&format!("pub fn main() {{ {body} }}")).next().unwrap(), init);
         assert!(check(&format!("/* tracing /* nested */ */ {init} // set_var\nolo_crash::install(); /* done */")));
+        assert!(!check(&format!("olo_crash::install(); {init}")));
         assert!(!check(&format!("extra();\n{init}\nolo_crash::install();")));
         assert!(!check(&format!("{init}\nextra(); olo_crash::install();")));
         assert!(!check(&format!("{init}\n}}\nfn later() {{ olo_crash::install();")));
