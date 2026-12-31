@@ -1193,7 +1193,7 @@ pub(crate) const GPU_RESTART_GONE: &str =
 /// is begun, so nothing of a request that can't be finished is done (the
 /// programs quit and the services stopped ahead of a card's restart).
 pub(crate) fn refused(steps: &[Step]) -> Option<&'static str> {
-    if !steps.iter().all(|s| crate::port::ready(Path::new("/"), s)) {
+    if !crate::checks::chime::ready(steps) || !steps.iter().all(|s| crate::port::ready(Path::new("/"), s)) {
         return Some(olo_kit::en!("Stopped before anything was changed."));
     }
     if steps.len() != 1 && steps.iter().any(|s| matches!(s, Step::Network(_))) {
@@ -1735,15 +1735,23 @@ fn enrol_remote_desktop(root: &Path, user: &str, uid: u32) -> Result<(), String>
 /// opened once, its type and mode read from that descriptor and its bytes
 /// from it, and the bytes checked are the bytes written.
 fn install_program(from: &Path, to: &Path, mode: u32, says: &str) -> std::io::Result<()> {
+    use crate::checks::chime;
     use std::{io::Read as _, os::unix::fs::PermissionsExt as _};
     let refuse = |why: &str| Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{} isn't the program Olo installs here: {why}", from.display())));
-    let file = std::fs::File::open(from)?;
+    let chime = says == chime::SAYS;
+    let file = if chime { chime::open(from)? } else { std::fs::File::open(from)? };
     let meta = file.metadata()?;
+    if chime && !chime::runnable(&meta) {
+        return refuse("the chime program can’t run");
+    }
     if !meta.is_file() || meta.permissions().mode() & 0o022 != 0 {
         return refuse("it isn't a file only its owner can change");
     }
     let mut bytes = Vec::new();
     file.take(256 << 20).read_to_end(&mut bytes)?;
+    if chime && (!chime::native(&bytes) || bytes.len() as u64 != meta.len() || !chime::can_replace(to, &meta)) {
+        return refuse("the chime program or its destination changed");
+    }
     if !bytes.starts_with(b"\x7fELF") || !bytes.windows(says.len()).any(|w| w == says.as_bytes()) {
         return refuse("it isn't an Olo program of that name");
     }

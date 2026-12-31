@@ -2981,17 +2981,29 @@ impl ArmadaEngine {
     /// silent after an update until the agent was started again). How many were taken up.
     ///
     /// # Safety
-    /// Each entry's `master_fd` must be a valid PTY master descriptor inherited from that build.
+    /// Every entry must come from the same authenticated upgrade, with
+    /// its PTY master and any private snapshot descriptor owned once.
     pub unsafe fn adopt_handoff(&self, entries: &[olo_armada_pty::HandoffEntry]) -> usize {
         // Register before the watcher can see the terminal. Its screen snapshot
         // or conversation record may be missing.
         self.hold_inherited_approvals(entries);
         let pty_tx = self.pty_forwarder("adopted");
-        unsafe { self.ptys.adopt_all(entries, Some(pty_tx)) }
+        let current = |entry: &olo_armada_pty::HandoffEntry| {
+            let (Some(kept), Some(end)) = (&entry.kept, entry.ended) else { return false };
+            self.db.get_agent(&entry.tree_id, &entry.handle).is_ok_and(|record| {
+                record.agent_id == kept.agent_id
+                    && persons_terminal(&record)
+                    && record.manifest.role.as_deref() == Some(olo_armada_proto::TERMINAL_ROLE)
+                    && record.manifest.cli == CliKind::Command
+                    && matches!(record.state, AgentState::Exited { code } if code != 0 && code == end.code)
+            })
+        };
+        // SAFETY: authenticated inherited descriptors, as required above.
+        unsafe { self.ptys.adopt_verified(entries, Some(pty_tx), current) }
     }
 
     fn hold_inherited_approvals(&self, entries: &[olo_armada_pty::HandoffEntry]) {
-        self.agy_awaiting_chat.lock().unwrap_or_else(|e| e.into_inner()).extend(entries.iter().map(|entry| (entry.pty_id.clone(), None)));
+        self.agy_awaiting_chat.lock().unwrap_or_else(|e| e.into_inner()).extend(entries.iter().filter(|entry| entry.kept.is_none()).map(|entry| (entry.pty_id.clone(), None)));
     }
 
     fn agy_waiting_for_chat(&self, id: &str) -> bool {
@@ -3808,7 +3820,11 @@ impl ArmadaEngine {
                                 // (How long it ran is the terminal's own, measured as it ended.)
                                 let failed_at_once = code != 0 && sess.lived().is_some_and(|ran| ran < Duration::from_secs(5));
                                 let mut removed = false;
-                                if stored.manifest.role.as_deref() == Some(olo_armada_proto::TERMINAL_ROLE) && !failed_at_once {
+                                let terminal = stored.manifest.role.as_deref() == Some(olo_armada_proto::TERMINAL_ROLE);
+                                if terminal && failed_at_once && persons_terminal(&stored) {
+                                    sess.keep_failed_shell(&stored.agent_id);
+                                }
+                                if terminal && !failed_at_once {
                                     // (This terminal's record and session: not one started since
                                     // under its name.)
                                     if eng.ptys.remove_this(&stored.manifest.tree_id, &stored.manifest.handle, &sess.pty_id).is_some() {
@@ -21057,6 +21073,45 @@ while IFS= read -r line; do echo "got<$line>"; done
         let read = eng.handle(RpcEnvelope { id: 2, caller: CallerContext::operator(), request: Request::AgentRead { tree_id: "t".into(), handle: "broken".into(), lines: 10, raw: true } });
         let Some(ResponseData::ReadOutput { text, .. }) = read.data else { panic!("its screen wasn't read: {:?}", read.error) };
         assert!(text.contains("its shell could not be started"), "its screen doesn't say why:\n{text}");
+
+        // The update comes after the exit has already been announced.
+        let exits = |engine: &ArmadaEngine| engine.db.list_events_since("t", 0, &[EventKind::AgentExited], 10).unwrap().into_iter().filter(|e| e.handle.as_deref() == Some("broken")).count();
+        until("the shell's exit", 10, &|| exits(&eng) == 1);
+        let hold = eng.hold_end_tells();
+        until("the watcher finished reporting the exit", 10, &|| hold.under_way() == 0);
+        let before = eng.ptys.get("t", "broken").unwrap();
+        let lived = before.lived().unwrap();
+        let identity = before.pty_id.clone();
+        let state = dir.join("state");
+        let mut entries = eng.ptys.prepare_all_handoffs(&state);
+        assert!(entries.is_empty(), "an older daemon should receive no announced exit");
+        let screens = eng.ptys.prepare_failed_terminals(&mut entries);
+        assert_eq!(screens.len(), 1);
+        assert_eq!(entries.len(), 1);
+        assert!(!state.join(format!("handoff-{identity}.screen")).exists());
+        let wire = serde_json::to_vec(&entries).unwrap();
+        let mut entries: Vec<olo_armada_pty::HandoffEntry> = serde_json::from_slice(&wire).unwrap();
+        // SAFETY: a fresh duplicate of the test's open master, owned by the next build.
+        entries[0].master_fd = unsafe { libc::dup(entries[0].master_fd) };
+        assert!(entries[0].master_fd >= 0);
+        drop(before);
+        drop(hold);
+        ended(eng);
+        let next = ArmadaEngine::open_in(state, dir.join("armadad.sock"), dir.join("home"), "olo-agent-armada".into(), dir.join("run")).unwrap();
+        next.monitor_at_rest.store(false, Ordering::Relaxed);
+        for screen in screens {
+            let _ = std::os::fd::IntoRawFd::into_raw_fd(screen);
+        }
+        // SAFETY: these entries name the unique test descriptors passed above.
+        assert_eq!(unsafe { next.adopt_handoff(&entries) }, 1);
+        next.reconcile_after_adopt();
+        let restored = next.ptys.get("t", "broken").unwrap();
+        assert_eq!((&restored.pty_id, restored.exit_code(), restored.lived()), (&identity, Some(1), Some(lived)));
+        let read = next.handle(RpcEnvelope { id: 3, caller: CallerContext::operator(), request: Request::AgentRead { tree_id: "t".into(), handle: "broken".into(), lines: 10, raw: true } });
+        assert!(matches!(read.data, Some(ResponseData::ReadOutput { text: after, .. }) if after == text));
+        until("the next watcher settled", 10, &|| next.monitor_at_rest.load(Ordering::Relaxed));
+        assert_eq!(exits(&next), 1);
+        assert!(next.ptys.prepare_all_handoffs(&dir.join("state")).is_empty(), "the first exit was offered for announcement again");
     }
 
     /// Two people at one terminal (Ben, 2026-12-06: "when ssh needs a key, ask the Olo

@@ -16,6 +16,11 @@
 
 mod map;
 
+#[cfg(test)]
+#[allow(dead_code)] // The isolated time zone helper is unused here.
+#[path = "../../../tools/dev/test_language.rs"]
+mod test_language;
+
 use std::{
     cell::RefCell,
     path::PathBuf,
@@ -41,6 +46,7 @@ use olo_kit::{
         AlertFrame, Button, CheckBox, Column, ColumnListView, EmptyState, ListModel, MenuField, Slider, StatusBar, TextControl, TextField, TextFieldEvent, button_row, level_bar, open_alert,
         paragraph, text_field,
     },
+    words,
 };
 use olo_system::disks::{self, Disk, Segment, Space, Status, Volume};
 use olo_theme::mix;
@@ -84,13 +90,40 @@ struct Row {
 }
 
 fn table_name(d: &Disk) -> String {
-    match d.table.as_deref() {
-        Some("gpt") => "GUID partitions".into(),
-        Some("dos") => "MBR partitions".into(),
-        Some(t) => format!("{t} partitions"),
-        None if d.volumes.is_empty() => "Empty".into(),
-        None => "No partitions".into(),
+    let scheme = match d.table.as_deref() {
+        Some("gpt") => "GUID",
+        Some("dos") => "MBR",
+        Some(t) => t,
+        None if d.volumes.is_empty() => return words::tr("Empty").into(),
+        None => return words::tr("No partitions").into(),
+    };
+    olo_kit::tr!("{} partitions", scheme)
+}
+
+// Translate the descriptions Olo supplies, never a device name, file
+// name, partition name or volume label that happens to say the same thing.
+fn disk_name(d: &Disk) -> String {
+    if let Some(file) = &d.loop_file
+        && d.drive.as_ref().is_none_or(|drive| drive.name().is_empty())
+    {
+        let name = std::path::Path::new(file).file_name().unwrap_or_default().to_string_lossy();
+        return olo_kit::tr!("Disk image “{}”", name);
     }
+    d.name()
+}
+
+fn volume_content(v: &Volume) -> String {
+    match v.content.as_str() {
+        "" if v.usage.is_empty() => words::tr("Empty").into(),
+        "crypto_LUKS" => words::tr("Encrypted (LUKS)").into(),
+        "swap" => words::tr("Swap").into(),
+        "linux_raid_member" => words::tr("RAID member").into(),
+        _ => v.content_name(),
+    }
+}
+
+fn volume_title(v: &Volume) -> String {
+    if v.label.is_empty() && v.name.is_empty() && v.cleartext.as_ref().is_none_or(|inner| inner.label.is_empty()) { volume_content(v) } else { v.title() }
 }
 
 /// A device without "/dev/".
@@ -104,29 +137,38 @@ fn keeps_ticking(loaded: bool) -> bool {
     loaded
 }
 
+/// Check the connection separately so a failed socket address
+/// never reaches the window. The status call reuses this connection.
+fn read_status() -> Result<Status, SharedString> {
+    disks::conn().map_err(|e| unseen(&e, true))?;
+    disks::status().map_err(|e| unseen(&e, false))
+}
+
 /// Why the disks can't be seen, said plainly: the disk service not there
 /// or not running, or the system's bus out of reach (never D-Bus's "not
 /// activatable", nor "Address error: see" and its specification's
 /// address: Neon's and Opus's reviews, 2026-11-28); else UDisks's own
 /// words, less any address in them. What it said itself goes to the log
 /// (at debug: it's asked again every few seconds).
-fn unseen(e: &olo_system::Error) -> String {
+fn unseen(e: &olo_system::Error, connecting: bool) -> SharedString {
     let said = disks::error_text(e);
     tracing::debug!("UDisks: {said}");
-    unseen_words(&said, matches!(e, olo_system::Error::InputOutput(_) | olo_system::Error::Address(_) | olo_system::Error::Handshake(_)))
+    unseen_words(&said, connecting || matches!(e, olo_system::Error::InputOutput(_) | olo_system::Error::Address(_) | olo_system::Error::Handshake(_)))
 }
 
 /// [`unseen`]'s words for what UDisks (or the bus) said (`said`), and
 /// whether the bus itself couldn't be reached (`unreachable`).
-fn unseen_words(said: &str, unreachable: bool) -> String {
+/// Keep Olo's words as literals so the window can translate them
+/// when it draws. The service's own text stays as it arrived.
+fn unseen_words(said: &str, unreachable: bool) -> SharedString {
     const MISSING: [&str; 5] = ["ServiceUnknown", "NameHasNoOwner", "has no owner", "was not provided by any .service files", "not activatable"];
     if MISSING.iter().any(|m| said.contains(m)) {
-        return "The disk service (UDisks) isn’t running.".into();
+        return SharedString::new_static("The disk service (UDisks) isn’t running.");
     }
     if unreachable {
-        return "The system’s message bus can’t be reached, so the disk service can’t be asked.".into();
+        return SharedString::new_static("Olo can’t reach the system message bus to ask about disks.");
     }
-    without_addresses(said)
+    without_addresses(said).into()
 }
 
 /// An error's words without the addresses in them (D-Bus's
@@ -155,7 +197,7 @@ fn push_volume(out: &mut Vec<Row>, v: &Volume, depth: usize) {
         item: Item::Volume(v.path.clone()),
         depth,
         icon,
-        cells: [v.title(), short(&v.device), v.content_name(), format_size(v.size), v.space.map(|s| format_size(s.free)).unwrap_or_default(), v.mount_points.join(", ")],
+        cells: [volume_title(v), short(&v.device), volume_content(v), format_size(v.size), v.space.map(|s| format_size(s.free)).unwrap_or_default(), v.mount_points.join(", ")],
         space: v.space.map(|s| (s.used, s.free)),
         fraction: v.space.map_or(0.0, |s| s.fraction()),
         full: v.space.is_some_and(|s| nearly_full(&s)),
@@ -174,7 +216,7 @@ fn rows(status: &Status) -> Vec<Row> {
             item: Item::Disk(d.path.clone()),
             depth: 0,
             icon: Some(disk_icon(d)),
-            cells: [d.name(), short(&d.device), table_name(d), format_size(d.size), String::new(), String::new()],
+            cells: [disk_name(d), short(&d.device), table_name(d), format_size(d.size), String::new(), String::new()],
             space: None,
             fraction: 0.0,
             full: false,
@@ -194,7 +236,7 @@ fn rows(status: &Status) -> Vec<Row> {
                     item: Item::Free { disk: d.path.clone(), offset, size },
                     depth: 1,
                     icon: None,
-                    cells: ["Free space".into(), String::new(), String::new(), format_size(size), String::new(), String::new()],
+                    cells: [words::tr("Free space").into(), String::new(), String::new(), format_size(size), String::new(), String::new()],
                     space: None,
                     fraction: 0.0,
                     full: false,
@@ -529,6 +571,9 @@ fn line(text: impl Into<SharedString>, failing: bool, bold: bool, height: f32) -
     let look = style::key((&text, failing, bold));
     canvas(move |g, b| {
         let p = theme::palette();
+        if !text.is_empty() {
+            g.agent(olo_kit::agent::Node::label(text.clone(), b));
+        }
         let color = if failing { style::failure_ink(&p, p.panel_background) } else { c(p.panel_text) };
         style::label_fit(g, b.left(), b.center().y, style::Align::Left, text.clone(), style::PLAIN_SIZE, style::ui_font(if bold { FontWeight::BOLD } else { FontWeight::NORMAL }), color, b.size.width);
     })
@@ -817,7 +862,7 @@ impl View for Bench {
 /// What the window is told: by its workers, its forms and alerts, and
 /// what's in it.
 enum Msg {
-    Status(Result<Status, String>),
+    Status(Result<Status, SharedString>),
     /// UDisks says something changed.
     Changed,
     /// The free space is read again.
@@ -891,7 +936,7 @@ struct Saved {
 struct DriveSetup {
     status: Status,
     loaded: bool,
-    error: Option<String>,
+    error: Option<SharedString>,
     loading: bool,
     again: bool,
     /// A look at the free space is due ([`SPACE_EVERY`] after the last):
@@ -906,6 +951,7 @@ struct DriveSetup {
     list: ListModel,
     /// The list's rows, for the status as it is.
     rows: Rc<Vec<Row>>,
+    row_language: &'static str,
     /// Counts what the map shows changing (its drawing's key).
     rev: u64,
     working: Option<Working>,
@@ -914,8 +960,8 @@ struct DriveSetup {
 }
 
 impl DriveSetup {
-    fn new(pending: Option<Item>, cx: &mut Cx<Self>) -> DriveSetup {
-        let mut d = DriveSetup {
+    fn unloaded(pending: Option<Item>) -> Self {
+        Self {
             status: Status::default(),
             loaded: false,
             error: None,
@@ -928,10 +974,15 @@ impl DriveSetup {
             reveal: false,
             list: ListModel::new(false),
             rows: Rc::default(),
+            row_language: words::current().code,
             rev: 0,
             working: None,
             sweeping: false,
-        };
+        }
+    }
+
+    fn new(pending: Option<Item>, cx: &mut Cx<Self>) -> DriveSetup {
+        let mut d = Self::unloaded(pending);
         // UDisks's own news, on a thread that waits for it.
         let changed = cx.messenger();
         std::thread::spawn(move || {
@@ -964,7 +1015,7 @@ impl DriveSetup {
             return;
         }
         self.loading = true;
-        cx.work(|| disks::status().map_err(|e| unseen(&e)), Msg::Status);
+        cx.work(read_status, Msg::Status);
     }
 
     fn select(&mut self, item: Item) {
@@ -977,11 +1028,16 @@ impl DriveSetup {
         self.rev += 1;
     }
 
+    fn refresh_rows(&mut self) {
+        self.row_language = words::current().code;
+        self.rows = Rc::new(rows(&self.status));
+        self.rev += 1;
+    }
+
     /// Keep the selection on something that still exists.
     fn settle(&mut self) {
-        let rows = Rc::new(rows(&self.status));
-        self.rows = rows.clone();
-        self.rev += 1;
+        self.refresh_rows();
+        let rows = &self.rows;
         if let Some(p) = &self.pending
             && rows.iter().any(|r| &r.item == p)
         {
@@ -1427,51 +1483,54 @@ impl DriveSetup {
     /// The selection in words, and whether it is a warning.
     fn describe(&self) -> (String, bool) {
         if let Some(e) = &self.error {
-            return (format!("Can't see the disks: {e}"), true);
+            return (format!("{}: {}", olo_kit::words::tr("Can’t see the disks"), olo_kit::words::of(e)), true);
         }
         let Some(s) = self.sel() else { return (String::new(), false) };
         if let Some((_, size)) = s.free {
-            return (format!("{} free. Choose Create Partition… to use it.", format_size(size)), false);
+            return (olo_kit::tr!("{} free. Choose {} to use it.", format_size(size), words::tr("Create Partition…")), false);
         }
         if let Some(v) = s.volume {
-            let mut t = format!("{}, {}", v.content_name(), format_size(v.size));
+            let mut details = vec![volume_content(v), format_size(v.size)];
             if v.system || s.outer.is_some_and(|o| o.system) {
-                t.push_str(", holds the running system");
+                details.push(words::tr("holds the running system").into());
             } else if v.mounted() {
-                t.push_str(&format!(", mounted at {}", v.mount_points.join(", ")));
+                details.push(olo_kit::tr!("mounted at {}", v.mount_points.join(", ")));
             } else if v.encrypted && v.cleartext.is_none() {
-                t.push_str(", locked");
+                details.push(words::tr("locked").into());
             } else if v.mountable {
-                t.push_str(", not mounted");
+                details.push(words::tr("not mounted").into());
             }
             let space = v.space.or_else(|| v.cleartext.as_ref().and_then(|c| c.space));
             if let Some(sp) = space {
-                t.push_str(&format!("; {} free of {}", format_size(sp.free), format_size(sp.used + sp.free)));
+                details.push(olo_kit::tr!("{} free of {}", format_size(sp.free), format_size(sp.used + sp.free)));
                 if nearly_full(&sp) {
-                    t.push_str(", nearly full");
-                    return (t, true);
+                    details.push(words::tr("nearly full").into());
+                    return (details.join(", "), true);
                 }
             }
-            return (t, false);
+            return (details.join(", "), false);
         }
         let d = s.disk;
-        let mut t = format!("{}, {}", d.kind(), format_size(d.size));
-        let mut warn = false;
+        let mut details = vec![words::tr(d.kind()).to_owned(), format_size(d.size)];
+        let mut failing = false;
         if let Some(h) = d.drive.as_ref().and_then(|dr| dr.health.as_ref()) {
-            if h.ok() {
-                t.push_str(", healthy");
-            } else {
-                warn = true;
-                t.push_str(", failing! Copy what matters off it");
+            failing = !h.ok();
+            if !failing {
+                details.push(words::tr("healthy").into());
             }
             if let Some(temp) = h.temperature {
-                t.push_str(&format!(", {temp:.0} °C"));
+                details.push(format!("{temp:.0} °C"));
             }
             if let Some(hours) = h.power_on_hours {
-                t.push_str(&format!(", {hours} hours of use"));
+                details.push(words::grouped_count(hours, "{n} hour of use", "{n} hours of use"));
             }
         }
-        (t, warn)
+        let text = details.join(", ");
+        if failing {
+            // Put the warning first so it stays visible in narrow tiles.
+            return (format!("{} {text}", words::tr("Failing. Back up your files now.")), true);
+        }
+        (text, false)
     }
 
     /// The status line: the step under way (with Stop), UDisks's own
@@ -1654,42 +1713,71 @@ impl View for DriveSetup {
             let Some(e) = &self.error else { return root.child(div().flex_1().w_full()) };
             // (Read again every few seconds anyway; Try Again at once.)
             let again = cx.listener(|v: &mut DriveSetup, _: &ClickEvent, cx| v.refresh(cx));
-            let empty = EmptyState::new("Can’t see the disks").icon("disk").detail(without_addresses(e)).action("Try Again", again);
+            let empty = EmptyState::new("Can’t see the disks").icon("disk").detail(e).action("Try Again", again);
             return root.child(div().flex_1().min_h_0().w_full().child(empty));
         }
 
+        // A language change updates the list and map even when the next
+        // disk inventory is identical. Keep the selection and scroll position.
+        if self.row_language != words::current().code {
+            self.refresh_rows();
+        }
+
         // The chosen disk's map, under its name.
-        let what = self.sel().map(|s| s.disk).map(|d| format!("{} ({}), {}, {}", d.name(), d.device, format_size(d.size), table_name(d))).unwrap_or_default();
+        let what = self.sel().map(|s| s.disk).map(|d| format!("{} ({}), {}, {}", disk_name(d), d.device, format_size(d.size), table_name(d))).unwrap_or_default();
         let head = line(what, false, true, m::LABEL_ROW);
-        let map_el = cx
-            .canvas(|d: &DriveSetup, g, b| {
-                if let Some(s) = d.sel() {
-                    map::paint(g, b, s.disk, d.selected.as_ref());
-                }
-            })
-            .key_by(|d: &DriveSetup| d.rev)
-            .id("drive-map")
-            .w_full()
-            .h(px(MAP_H))
-            .flex_shrink_0()
-            .on_mouse_down(MouseButton::Left, cx.listener(|d: &mut Self, e: &MouseDownEvent, cx| d.map_click(e, cx)))
-            .on_mouse_down(MouseButton::Right, cx.listener(|d: &mut Self, e: &MouseDownEvent, cx| d.map_click(e, cx)));
+        let body = div().flex_1().min_h_0().p(px(m::WINDOW_INSET)).flex().flex_col().child(head);
+        // Keep the drive list and its status visible in a horizontal
+        // third. The map comes back when at least three rows fit too.
+        let room = m::MENU_BAR_HEIGHT + 2.0 * m::WINDOW_INSET + m::LABEL_ROW + m::TIGHT + MAP_H + 2.0 * m::SPACING + m::CONTROL_HEIGHT;
+        let list_room = olo_kit::widgets::list_height(3, m::LIST_ROW, true) + olo_kit::widgets::SCROLL_BAR;
+        let body = if f32::from(cx.viewport_size().height) >= room + list_room {
+            let map_el = cx
+                .canvas(|d: &DriveSetup, g, b| {
+                    if let Some(s) = d.sel() {
+                        map::paint(g, b, s.disk, d.selected.as_ref());
+                    }
+                })
+                .key_by(|d: &DriveSetup| d.rev)
+                .id("drive-map")
+                .w_full()
+                .h(px(MAP_H))
+                .flex_shrink_0()
+                .on_mouse_down(MouseButton::Left, cx.listener(|d: &mut Self, e: &MouseDownEvent, cx| d.map_click(e, cx)))
+                .on_mouse_down(MouseButton::Right, cx.listener(|d: &mut Self, e: &MouseDownEvent, cx| d.map_click(e, cx)));
+            body.child(div().h(px(m::TIGHT)).flex_shrink_0()).child(map_el)
+        } else {
+            body
+        };
 
         // The list.
         let at = self.selected.as_ref().and_then(|s| self.rows.iter().position(|r| &r.item == s));
         let reveal = std::mem::take(&mut self.reveal);
         {
             let mut state = self.list.state_mut();
-            let want: Vec<usize> = at.into_iter().collect();
-            if state.selected.iter().copied().collect::<Vec<_>>() != want {
-                state.selected = want.into_iter().collect();
+            // A map click can move the highlight while the keyboard
+            // still points at the previous partition. Move both together.
+            if state.single() != at || state.cursor() != at {
+                match at {
+                    Some(i) => state.select(i),
+                    None => state.remap_rows(|_| None),
+                }
             }
         }
         if reveal && let Some(i) = at {
             self.list.reveal(cx, i);
         }
-        let columns =
-            [Column::new("Name", 200.0), Column::new("Device", 84.0), Column::new("Contents", 120.0), Column::new("Size", 72.0).right(), Column::new("Free", 130.0), Column::new("Mounted At", 140.0)];
+        // Leave room for Device and Contents beside Name in a narrow
+        // tile. The remaining columns scroll with the rest of the list.
+        let name_width = if f32::from(cx.viewport_size().width) < 460.0 { 140.0 } else { 200.0 };
+        let columns = [
+            Column::new("Name", name_width),
+            Column::new("Device", 84.0),
+            Column::new("Contents", 132.0),
+            Column::new("Size", 72.0).right(),
+            Column::new("Free", 130.0),
+            Column::new("Mounted At", 140.0),
+        ];
         let list = ColumnListView::new(cx, "drive-setup-list", &self.list, columns, self.rows.len(), |d: &DriveSetup, cell, g| {
             let Some(row) = d.rows.get(cell.row) else { return };
             let p = theme::palette();
@@ -1725,21 +1813,7 @@ impl View for DriveSetup {
         .on_open(cx.msg_with(|i: &usize| Msg::Open(*i)));
 
         let status = self.status_line(cx);
-        root.child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .p(px(m::WINDOW_INSET))
-                .flex()
-                .flex_col()
-                .child(head)
-                .child(div().h(px(m::TIGHT)).flex_shrink_0())
-                .child(map_el)
-                .child(div().h(px(m::SPACING)).flex_shrink_0())
-                .child(div().flex_1().min_h_0().child(list))
-                .child(div().h(px(m::SPACING)).flex_shrink_0())
-                .child(status),
-        )
+        root.child(body.child(div().h(px(m::SPACING)).flex_shrink_0()).child(div().flex_1().min_h_0().child(list)).child(div().h(px(m::SPACING)).flex_shrink_0()).child(status))
     }
 }
 
@@ -1814,7 +1888,7 @@ fn main() {
     olo_kit::run(APP_ID, |app| {
         instance::listen(APP_ID, olo_kit::proxy());
         let saved: Saved = olo_kit::restored_state().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        let window = olo_kit::open_window(WindowOptions::new("DriveSetup", 800.0, 480.0).min_size(480.0, 340.0).keep_size("main"), move |cx| DriveSetup::new(saved.selected, cx));
+        let window = olo_kit::open_window(WindowOptions::new("DriveSetup", 800.0, 480.0).min_size(400.0, 220.0).keep_size("main"), move |cx| DriveSetup::new(saved.selected, cx));
         // (Launched again: the one there comes forward.)
         olo_kit::message_handler(app, move |message, _| {
             if message.is::<Launch>() {
@@ -1828,6 +1902,24 @@ fn main() {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_disk_window_translates_its_own_errors_and_keeps_the_services_words() {
+        // A socket below a regular file cannot reach the system bus.
+        let bus = "unix:path=/dev/null/disk-test-bus";
+        crate::test_language::in_locale("de", "UTC", &[("OLO_UDISKS_BUS", bus), ("DBUS_SYSTEM_BUS_ADDRESS", bus)], || {
+            assert_eq!(std::env::var("OLO_UDISKS_BUS").unwrap(), bus);
+            let detail = read_status().unwrap_err();
+            assert_eq!(olo_kit::words::of(detail.clone()), "Olo kann den Systembus nicht erreichen, um die Laufwerke abzufragen.");
+            let error = disks::status().unwrap_err();
+            assert_eq!(disks::error_text(&error), error.to_string());
+            let missing = unseen_words("org.freedesktop.DBus.Error.NameHasNoOwner", false);
+            assert_eq!(olo_kit::words::of(missing), "Der Festplattendienst (UDisks) läuft nicht.");
+            assert_eq!(olo_kit::words::of(unseen_words("Try Again", false)), "Try Again");
+            olo_kit::words::set("en");
+            assert_eq!(olo_kit::words::of(detail), "Olo can’t reach the system message bus to ask about disks.");
+        });
+    }
+
     /// Why the disks can't be seen, in plain words: the disk service not
     /// there or not running, the bus out of reach, else UDisks's own words
     /// without an address.
@@ -1838,7 +1930,7 @@ mod tests {
         assert_eq!(unseen_words("The name org.freedesktop.UDisks2 was not provided by any .service files", false), running);
         assert_eq!(unseen_words("org.freedesktop.DBus.Error.NameHasNoOwner", false), running);
         let bus = "Address error: see https://dbus.freedesktop.org/doc/dbus-specification.html#addresses";
-        assert_eq!(unseen_words(bus, true), "The system’s message bus can’t be reached, so the disk service can’t be asked.");
+        assert_eq!(unseen_words(bus, true), "Olo can’t reach the system message bus to ask about disks.");
         assert_eq!(unseen_words("Timed out", false), "Timed out");
         assert!(!unseen_words(bus, false).contains("://"));
         // Nothing shown, nothing looked at again: the window idles.
@@ -1847,6 +1939,103 @@ mod tests {
 
     fn volume(path: &str, offset: u64, size: u64, content: &str) -> Volume {
         Volume { path: path.into(), device: format!("/dev/{path}"), offset, size, number: Some(1), content: content.into(), usage: "filesystem".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn arrow_keys_follow_the_partition_chosen_on_the_map() {
+        use olo_kit::lint::{self, DRAWN_GUARD, Lint};
+
+        let _lint = Lint::new();
+        let window = olo_kit::open_window(WindowOptions::new("DriveSetup", 407.0, 480.0), |_| {
+            let mut app = DriveSetup::unloaded(None);
+            let mut disk = Disk { path: "test".into(), size: 5 * MIB, table: Some("gpt".into()), read_only: true, ..Default::default() };
+            for i in 1..=3 {
+                let name = format!("part{i}");
+                let mut part = volume(&name, i * MIB, MIB, "ext4");
+                part.label = name;
+                disk.volumes.push(part);
+            }
+            app.status.disks.push(disk);
+            app.loaded = true;
+            app.settle();
+            app
+        });
+        let selected = || lint::drawn(&window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "Row" && n.selected == Some(true)).unwrap().name.unwrap());
+        let click = |at| {
+            for down in [true, false] {
+                lint::drawn(&window, move |cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(DRAWN_GUARD).unwrap();
+            }
+        };
+        let first = lint::drawn(&window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "Row" && n.name.as_deref().is_some_and(|s| s.starts_with("part1"))).unwrap().bounds.center());
+        click(first);
+        assert!(selected().starts_with("part1"));
+        let last = lint::drawn(&window, |cx| {
+            let map_y = m::MENU_BAR_HEIGHT + m::WINDOW_INSET + m::LABEL_ROW + m::TIGHT + MAP_H / 2.0;
+            point(cx.viewport_size().width - px(m::WINDOW_INSET + 12.0), px(map_y))
+        });
+        click(last);
+        assert!(selected().starts_with("part3"));
+        for key in ["tab", "up"] {
+            lint::drawn(&window, move |cx| cx.headless_key(key)).recv_timeout(DRAWN_GUARD).unwrap();
+        }
+        let after = selected();
+        window.close();
+        assert!(after.starts_with("part2"), "{after}");
+    }
+
+    #[test]
+    fn the_open_inventory_translates_disk_details_without_renaming_volumes() {
+        crate::test_language::in_language("de", || {
+            let mut lint = olo_kit::lint::Lint::new();
+            let window = WindowOptions::new("DriveSetup", 800.0, 480.0);
+            for (hours, german, english) in [(0, "0 Betriebsstunden", "0 hours of use"), (1, "1 Betriebsstunde", "1 hour of use"), (1234, "1.234 Betriebsstunden", "1,234 hours of use")] {
+                for (from, to, count) in [("en", "de", german), ("de", "en", english)] {
+                    olo_kit::words::set(from);
+                    let nodes = lint.tree_after(
+                        &window,
+                        move |_| {
+                            let mut disk = DriveSetup::unloaded(None);
+                            let mut part = volume("sdb1", MIB, 12 * MIB, "crypto_LUKS");
+                            part.encrypted = true;
+                            part.label = "Empty".into();
+                            let health = disks::Health { power_on_hours: Some(hours), failing: hours == 0, ..Default::default() };
+                            let drive = disks::Drive { model: "Free".into(), health: Some(health), ..Default::default() };
+                            disk.status.disks.push(Disk {
+                                path: "sdb".into(),
+                                device: "/dev/sdb".into(),
+                                drive: Some(drive),
+                                size: 32 * MIB,
+                                table: Some("gpt".into()),
+                                volumes: vec![part],
+                                ..Default::default()
+                            });
+                            disk.loaded = true;
+                            disk.settle();
+                            disk
+                        },
+                        move |_, cx| {
+                            // Change just the language. UDisks still has the same inventory.
+                            olo_kit::words::set(to);
+                            cx.invalidate();
+                        },
+                    );
+                    let rows: Vec<_> = nodes.iter().filter(|n| n.role == "Row").filter_map(|n| n.name.as_deref()).collect();
+                    let de = to == "de";
+                    assert_eq!(rows.len(), 3, "{rows:?}");
+                    assert!(rows[0].starts_with("Free  sdb  ") && rows[0].contains(if de { "GUID-Partitionen" } else { "GUID partitions" }), "{rows:?}");
+                    assert!(rows[1].starts_with("Empty  sdb1  ") && rows[1].contains(if de { "Verschlüsselt (LUKS)" } else { "Encrypted (LUKS)" }), "{rows:?}");
+                    assert!(rows[2].starts_with(if de { "Freier Platz" } else { "Free space" }), "{rows:?}");
+                    let labels: Vec<_> = nodes.iter().filter(|n| n.role == "Label").filter_map(|n| n.name.as_deref()).collect();
+                    let status = labels.iter().find(|label| label.contains(count)).unwrap_or_else(|| panic!("{count} missing from {labels:?}"));
+                    assert!(status.contains(if de { "SSD" } else { "Solid-state drive" }));
+                    if hours == 0 {
+                        assert!(status.starts_with(if de { "Ausfall droht. Sichern Sie jetzt Ihre Dateien." } else { "Failing. Back up your files now." }));
+                    } else {
+                        assert!(status.contains(if de { "in Ordnung" } else { "healthy" }));
+                    }
+                }
+            }
+        });
     }
 
     #[test]

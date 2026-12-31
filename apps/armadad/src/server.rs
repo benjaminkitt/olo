@@ -216,11 +216,19 @@ mod prune_reply_tests {
 #[unsafe(link_section = ".olo.handover")]
 static TAKES_PEOPLES_SOCKET: [u8; olo_armada_proto::handover::TAKES_PEOPLES_SOCKET.len()] = *olo_armada_proto::handover::TAKES_PEOPLES_SOCKET;
 
+#[used]
+#[unsafe(link_section = ".olo.handover.failed")]
+static TAKES_FAILED_TERMINALS: [u8; olo_armada_proto::handover::TAKES_FAILED_TERMINALS.len()] = *olo_armada_proto::handover::TAKES_FAILED_TERMINALS;
+
 /// This build's word that it takes the jobs' terminals from the build before it, as
 /// [`TAKES_PEOPLES_SOCKET`] is kept (ARMADA-HOST-8 B-2).
 #[used]
 #[unsafe(link_section = ".olo.handover.jobs")]
 static TAKES_JOB_TERMINALS: [u8; olo_armada_proto::handover::TAKES_JOB_TERMINALS.len()] = *olo_armada_proto::handover::TAKES_JOB_TERMINALS;
+
+#[used]
+#[unsafe(link_section = ".olo.handover.state")]
+static TAKES_STATE_LOCK: [u8; olo_armada_proto::handover::TAKES_STATE_LOCK.len()] = *olo_armada_proto::handover::TAKES_STATE_LOCK;
 
 #[used]
 #[unsafe(link_section = ".olo.account.runs")]
@@ -413,8 +421,10 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
 
     // This build's words, named where the linker keeps them ([`TAKES_PEOPLES_SOCKET`],
     // [`TAKES_JOB_TERMINALS`]).
+    std::hint::black_box(&TAKES_STATE_LOCK);
     std::hint::black_box(&ACCOUNTS);
     std::hint::black_box(&ACCOUNT_RUNS);
+    std::hint::black_box(&TAKES_FAILED_TERMINALS);
     std::hint::black_box(&TAKES_PEOPLES_SOCKET);
     std::hint::black_box(&TAKES_JOB_TERMINALS);
     // Named as it is however it was started. (Executed from its descriptor, as a build
@@ -431,9 +441,11 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
     // this start's. (Believed first, a folder named by a service's environment at a cold
     // start had its folders taken for runs, and those not running removed.)
     let token = crate::handoff::given_token();
+    let plan = crate::handoff::start_plan(&state_dir, token.as_deref());
+    let owner = crate::handoff::lock_state(&state_dir, plan.as_ref())?;
     // (The people's socket, where the build before kept it listening for this one: its
     // asks made meanwhile wait on it.)
-    let handed = match crate::handoff::peoples_socket(&state_dir, token.as_deref(), &sock_path) {
+    let handed = match crate::handoff::peoples_socket(plan, &sock_path) {
         Some(Ok(listener)) => Some(listener),
         Some(Err(why)) => {
             tracing::warn!(socket = %sock_path.display(), "the people's socket the build before handed over isn't taken ({why}): bound again here");
@@ -445,8 +457,14 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
     // folders and what a build handed it least of all. A build updating in place finds no
     // listener but the one it was handed: one of a build that kept its own closed as it
     // executed.)
-    if handed.is_none() && UnixStream::connect(&sock_path).is_ok() {
-        return Err(format!("olo-armadad is already listening at {}", sock_path.display()));
+    if handed.is_none() {
+        // A full listener still belongs to another process. Only a missing
+        // socket or one with no listener is available for a fresh start.
+        match crate::stdio_bridge::connect_unix_by_deadline(&sock_path, Instant::now() + Duration::from_secs(1)) {
+            Ok(_) => return Err(format!("olo-armadad is already listening at {}", sock_path.display())),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => {}
+            Err(e) => return Err(format!("cannot check the socket {}: {e}", sock_path.display())),
+        }
     }
     let handed_root = std::env::var_os(olo_armada_core::screens::AGENTS_ROOT_ENV).filter(|v| !v.is_empty()).map(PathBuf::from);
     // SAFETY: at the daemon's start, before any thread reads the environment.
@@ -702,8 +720,10 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
                 // executes it, its job hung up, and that build takes its end up by its pid and
                 // tells it. Handed to it, a job read by nobody stopped once its terminal's
                 // buffer filled, its end never told.)
+                let state_fd = next.as_ref().filter(|n| n.takes_state_lock()).map(|_| owner.as_raw_fd());
                 let takes_jobs = next.as_ref().is_some_and(|n| n.takes_job_terminals);
-                let (entries, job_entries) = engine.ptys.prepare_handoffs_with_jobs(&state_dir, takes_jobs);
+                let (mut entries, job_entries) = engine.ptys.prepare_handoffs_with_jobs(&state_dir, takes_jobs);
+                let kept = if next.as_ref().is_some_and(|n| n.takes_failed_terminals()) { engine.ptys.prepare_failed_terminals(&mut entries) } else { Vec::new() };
                 let jobs_path = state_dir.join(crate::handoff::JOBS_FILE);
                 let job_entries = if takes_jobs {
                     job_entries
@@ -729,7 +749,7 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
                         Some(jobs_path.as_path())
                     };
                     let people_handed = people.file.filter(|_| handing).map(|file| (people.listener.as_raw_fd(), file));
-                    let token = crate::handoff::write(&state_dir, &engine, &handoff_path, people_handed, jobs, runs.as_ref().map(|guard| guard.plan()))?;
+                    let token = crate::handoff::write(&state_dir, &engine, &handoff_path, people_handed, state_fd, jobs, runs.as_ref().map(|guard| guard.plan()))?;
                     Ok((token, runs))
                 });
                 let mut host_sync_paused = false;
@@ -767,10 +787,20 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
                     if handing {
                         olo_armada_pty::set_cloexec(people.listener.as_raw_fd(), false);
                     }
-                    tracing::info!("handing itself to its next build {} ms after it was asked to, {} ms of them waiting for the jobs' steps under way", asked.elapsed().as_millis(), stepped.as_millis());
+                    tracing::info!(
+                        "handing itself to its next build {} ms after it was asked to, {} ms of them waiting for the jobs' steps under way",
+                        asked.elapsed().as_millis(),
+                        stepped.as_millis()
+                    );
+                    if let Some(fd) = state_fd {
+                        olo_armada_pty::set_cloexec(fd, false);
+                    }
+                    for screen in &kept {
+                        olo_armada_pty::set_cloexec(screen.as_raw_fd(), false);
+                    }
                     // (From the very file that said it takes what is handed to it.)
                     let exec = || match &next {
-                        Some(next) => next.exec(required || handing || !job_entries.is_empty(), &env),
+                        Some(next) => next.exec(required || handing || state_fd.is_some() || !job_entries.is_empty() || !kept.is_empty(), &env),
                         None => crate::handoff::exec_by_path(&exe, &env),
                     };
                     let err = match runs {
@@ -780,12 +810,16 @@ pub fn run_daemon(state_dir: PathBuf, sock_path: PathBuf) -> Result<(), String> 
                     if handing {
                         olo_armada_pty::set_cloexec(people.listener.as_raw_fd(), true);
                     }
+                    if let Some(fd) = state_fd {
+                        olo_armada_pty::set_cloexec(fd, true);
+                    }
                     tracing::error!("could not re-execute {} for the upgrade: {err}; carrying on as the build that was running", exe.display());
                 } else if let Err(why) = token {
                     tracing::warn!(%why, "The daemon could not prepare the update. Keeping the running daemon.");
                 }
                 // (Not handed over after all: the terminals and sockets are this one's again,
                 // and neither file is left for a start to come.)
+                drop(kept);
                 let _ = std::fs::remove_file(&handoff_path);
                 crate::handoff::undo(&state_dir, &engine);
                 engine.ptys.resume_after_handoff(&entries);

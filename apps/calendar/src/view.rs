@@ -298,7 +298,7 @@ pub fn titles(v: &Calendar) -> Vec<String> {
         Mode::Month => words::month_forms(v.cursor),
         Mode::Day => words::day_forms(v.cursor),
         Mode::Week => words::span_forms(first, last),
-        Mode::Agenda => words::day_forms(v.cursor).into_iter().map(|d| olo_kit::tr!("From {}", d)).collect(),
+        Mode::Agenda => words::agenda_forms(v.cursor),
     }
 }
 
@@ -348,13 +348,21 @@ fn nav(v: &mut Calendar, width: f32, folded: bool, cx: &mut Cx<Calendar>) -> (El
     // was "No…"), the title has a row of its own under the rest, the
     // search field the room the title had beside Today.
     let below = title_below(width - fixed, shortest_any);
+    // Moving the title and status down frees their two gaps. If the
+    // view menu still crowds Search, put it at the end of that row.
+    // In Russian, typing one letter left no room beside Clear.
+    let menu_below = folded && below && width - fixed + 2.0 * m::SPACING < SEARCH_LEAST;
     let search = if below { 0.0 } else { (width - fixed - longest).clamp(SEARCH_LEAST, SEARCH) };
-    let room = if below { width } else { (width - fixed - search).max(0.0) };
+    let room = if menu_below {
+        width - mode_w - 2.0 * m::SPACING
+    } else if below {
+        width
+    } else {
+        (width - fixed - search).max(0.0)
+    };
     let title = titles.iter().find(|t| measure(t) <= room).unwrap_or(&titles[titles.len() - 1]).clone();
     let title_w = measure(&title).min(room);
-    // (Its room less the gap before it where the title has a row of its
-    // own, the search field's place empty.)
-    let status_room = room - title_w - if below { m::SPACING } else { 0.0 };
+    let status_room = room - title_w - if below && !menu_below { m::SPACING } else { 0.0 };
     // (The title and the status on the line of Today's own word. When
     // things were read, whole or not at all: "Updated ju…" said nothing;
     // Neon's review, 2026-11-28. What's wrong, cut where it must be.)
@@ -363,6 +371,11 @@ fn nav(v: &mut Calendar, width: f32, folded: bool, cx: &mut Cx<Calendar>) -> (El
     let mut said = StringView::new(status).small(true).cut(true).beside(style::PLAIN_SIZE);
     said = if wrong { said.color(style::failure_ink(&p, p.panel_background)) } else { said.dim(true) };
     let row = || div().w_full().flex().flex_row().items_center().gap(px(m::SPACING));
+    let menu = folded.then(|| {
+        let at = Mode::ALL.iter().position(|mode| *mode == v.settings.mode).unwrap_or(2);
+        MenuField::new("calendar-mode", modes, at).name("View").width(mode_w).enabled(v.can_view()).on_change(cx.msg_with(|i: &usize| Msg::Mode(Mode::ALL[(*i).min(3)]))).into_element()
+    });
+    let (top_menu, bottom_menu) = if menu_below { (None, menu) } else { (menu, None) };
     let controls = row()
         .child(
             div()
@@ -376,16 +389,13 @@ fn nav(v: &mut Calendar, width: f32, folded: bool, cx: &mut Cx<Calendar>) -> (El
             let today = v.today;
             v.go(today, cx);
         })))
-        .children(folded.then(|| {
-            let at = Mode::ALL.iter().position(|mode| *mode == v.settings.mode).unwrap_or(2);
-            MenuField::new("calendar-mode", modes, at).name("View").width(mode_w).enabled(v.can_view()).on_change(cx.msg_with(|i: &usize| Msg::Mode(Mode::ALL[(*i).min(3)]))).into_element()
-        }));
+        .children(top_menu);
     let title = div().w(px(title_w)).flex_shrink_0().child(StringView::new(title).size(style::LEAD_SIZE).bold(true).cut(true).height(m::CONTROL_HEIGHT).beside(style::PLAIN_SIZE));
     let status = div().flex_1().min_w_0().flex().justify_end().children(shows.then_some(said));
     // Find: what's typed here is looked for in every calendar shown.
     if below {
         let controls = controls.child(div().flex_1().min_w_0().child(&v.search));
-        return (div().w_full().flex().flex_col().gap(px(m::TIGHT)).child(controls).child(row().child(title).child(status)).into_element(), true);
+        return (div().w_full().flex().flex_col().gap(px(m::TIGHT)).child(controls).child(row().child(title).child(status).children(bottom_menu)).into_element(), true);
     }
     (controls.child(title).child(status).child(div().w(px(search)).flex_shrink_0().child(&v.search)).into_element(), false)
 }
@@ -404,7 +414,7 @@ fn fold_gap(shown: f32, month: f32, next: f32) -> f32 {
 fn every_views_titles(v: &Calendar, measure: &dyn Fn(&str) -> f32) -> (f32, f32) {
     let first = layout::week_of(v.cursor, v.week_start());
     let last = layout::day_of(layout::day_number(first) + 6);
-    let forms = [words::day_forms(v.cursor), words::span_forms(first, last), words::month_forms(v.cursor), words::day_forms(v.cursor).into_iter().map(|d| olo_kit::tr!("From {}", d)).collect()];
+    let forms = [words::day_forms(v.cursor), words::span_forms(first, last), words::month_forms(v.cursor), words::agenda_forms(v.cursor)];
     let longest = forms.iter().filter_map(|f| f.first()).map(|t| measure(t)).fold(0.0, f32::max);
     let shortest = forms.iter().filter_map(|f| f.last()).map(|t| measure(t)).fold(0.0, f32::max);
     (longest, shortest)
@@ -661,7 +671,7 @@ fn views(v: &mut Calendar, folded: bool, room: f32, cx: &mut Cx<Calendar>) -> El
         empty.into_element()
     } else if !v.finding.is_empty() {
         // Find: what was found, in the views' place while it's looked for.
-        agenda::found(v, cx)
+        agenda::found(v, room < EMPTY_DETAIL_ROOM, cx)
     } else {
         match v.settings.mode {
             // (Each week a number's row and an event's at least: in a

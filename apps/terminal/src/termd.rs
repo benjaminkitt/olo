@@ -1934,10 +1934,22 @@ mod tests {
         let spawn = wire::Spawn { cwd: None, command: None, restore: None, grid: wire::Grid { cols: 80, rows: 24, cell_w: 8, cell_h: 16 } };
         for removed in [false, true] {
             let current = ready(if removed { &gone } else { &literal }, None);
+            let (daemon, mut term) = current.daemon();
+            let mut feeder = super::io::Feeder::default();
+            feeder.feed(&mut term, &daemon, b"\x1b]7;file:///var/tmp/other\x07", &mut Vec::new());
             if removed {
                 fs::remove_dir(&gone).unwrap();
             }
             assert_eq!(cwd(&current), literal, "both procfs links must have the same spelling");
+            let replay = super::replay_of(&mut term, None, &daemon);
+            assert_eq!(current.attached(&replay, &current.shared()).as_deref(), Some(Path::new("/var/tmp/other")));
+            // Neither ambiguous name can substitute for the directory handle.
+            for name in [&gone, &literal] {
+                let report = format!("\x1b]7;file://{}\x07", name.display());
+                feeder.feed(&mut term, &daemon, report.as_bytes(), &mut Vec::new());
+                let replay = super::replay_of(&mut term, None, &daemon);
+                assert_eq!(current.attached(&replay, &current.shared()), None);
+            }
             let shared = current.shared();
             let mut frame = wire::Frame::json(wire::SPAWN, 7, &spawn);
             frame.fd = shared.pin_ambiguous_cwd(current.pid);

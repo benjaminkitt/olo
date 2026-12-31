@@ -1287,6 +1287,8 @@ fn start_up_screen(roots: &Roots, r: &mut Report) {
     }
 }
 
+pub(crate) mod chime;
+
 /// Olo's start-up chime as the computer starts (apps/chime, its service
 /// data/systemd/olo-chime.service): from the computer's own speakers
 /// while the start-up screen shows, as a Mac plays its own (Ben,
@@ -1316,57 +1318,67 @@ pub(crate) fn offer_chime(r: &mut Report, steps: Vec<Step>) {
     });
 }
 
-/// The chime: not installed, a suggestion (none where the person turned
-/// the start-up sound off, nor without a built-in sound card with
-/// speakers: `olo_chime::cards`); installed from an older Olo (the
-/// program newer than its copy, as the login screen's are told, or its
-/// unit not this one's): Update It; else fine, with the way back to the
-/// chime as the session starts. Nothing without olo-chime installed.
+/// A desktop upgrade leaves the boot copy in place. Compare dates only
+/// for two usable chime programs. A failed installation can be newer.
 fn start_up_chime(roots: &Roots, r: &mut Report) {
+    use chime::Program;
+    let Some(boot) = chime::boot(&roots.fs) else { return };
     let bin = roots.bin.join("olo-chime");
-    if !bin.is_file() {
-        return;
-    }
-    let under = |p: &str| roots.fs.join(p.trim_start_matches('/'));
+    let source = chime::program(&bin);
     let program = chime_program();
-    let copy = under(&program.to_string_lossy());
-    let written = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let old_copy = match (written(&bin), written(&copy)) {
-        (Some(new), Some(old)) => new > old,
-        _ => true,
+    let installed = boot.unit && boot.enabled;
+    let broken = installed && !matches!(boot.program, Program::Ready(_));
+    let replace = match (&source, &boot.program) {
+        (Some(Program::Ready(new)), Program::Ready(old)) => {
+            let Ok(changed) = new.updates(old) else { return };
+            changed
+        }
+        (Some(Program::Ready(_)), _) => true,
+        _ if !broken => return,
+        _ => false,
     };
-    let unit = std::fs::read_to_string(under(CHIME_UNIT_PATH)).ok();
-    let old_unit = unit.as_deref() != Some(CHIME_UNIT);
-    let enabled = under(CHIME_WANTED).exists();
-    let installed = unit.is_some() && enabled;
     let mut steps = Vec::new();
-    if old_copy {
-        steps.push(Step::CopyFile { from: bin.clone(), to: program.clone(), mode: 0o755 });
-        // (Labelled as its folder's programs are: one systemd may run.)
+    if replace {
+        steps.push(Step::InstallProgram { from: bin.clone(), to: program.clone(), mode: 0o755, says: chime::SAYS.into() });
         steps.push(Step::SelinuxLabels { rules: Vec::new(), restore: vec![program.clone()] });
     }
-    if old_unit {
+    if !boot.unit {
         steps.push(Step::WriteFile { path: PathBuf::from(CHIME_UNIT_PATH), content: CHIME_UNIT.into(), mode: 0o644 });
         steps.push(Step::Unit { name: CHIME_SERVICE.into(), action: UnitAction::Reload });
-    }
-    if old_unit || !enabled {
-        steps.push(Step::Unit { name: CHIME_SERVICE.into(), action: UnitAction::Enable });
     }
     if !installed {
         let settings: olo_protocol::Settings = read(&roots.temp.config.join("olo/app_server.json")).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         if !settings.startup_sound || olo_chime::cards::built_in(&olo_chime::cards::cards(&roots.fs)).is_none() {
             return;
         }
+        steps.push(Step::Unit { name: CHIME_SERVICE.into(), action: UnitAction::Enable });
         offer_chime(r, steps);
         return;
     }
-    if !steps.is_empty() {
-        let reason = if old_copy { en!("and this one's is newer") } else { en!("and its service isn't set up as this version sets it up") };
+    if broken {
+        let id = "start-up-chime:broken";
+        let reason = Phrase(en!("The program at {} is missing or can’t run."), vec![Data(program.display().to_string())]);
+        let next = if replace {
+            Phrase(en!("Doctor can replace it with the copy from your Olo installation."), vec![])
+        } else {
+            Phrase(en!("Doctor needs a working copy of {} to repair it."), vec![Data(bin.display().to_string())])
+        };
+        let detail = r.describe(id, List(Join::Sentences, vec![reason, next]));
+        r.findings.push(Finding {
+            id: id.into(),
+            severity: Severity::Problem,
+            title: en!("Olo can’t play the chime at boot").into(),
+            detail,
+            fix: replace.then(|| Fix { label: en!("Repair the Chime").into(), root: true, steps }),
+        });
+        return;
+    }
+    if replace {
         let detail = r.describe(
             "start-up-chime:older",
             Phrase(
                 en!("It plays as the computer starts from a copy of its own ({}) that an upgrade doesn't replace, {}. The fix brings it up to date."),
-                vec![Data(program.display().to_string()), Phrase(reason, vec![])],
+                vec![Data(program.display().to_string()), Phrase(en!("and this one's is newer"), vec![])],
             ),
         );
         r.findings.push(Finding {
@@ -8617,7 +8629,7 @@ mod tests {
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 std::fs::write(path, text).unwrap();
             };
-            std::fs::write(roots.bin.join("olo-chime"), "").unwrap();
+            chime::test_program(&roots.bin.join("olo-chime"), 0o755);
             write("proc/asound/cards", " 1 [sofsoundwire   ]: sof-soundwire - sof-soundwire\n");
             write("proc/asound/card1/pcm2p/info", "id: Speaker (*)\n");
             write("home/sam/.config/kache/config.toml", "[cache]\nlocal_max_size = \"95GiB\"\nindex_mode = \"off\"\n");
@@ -9051,39 +9063,21 @@ mod tests {
 
     /// The start-up chime: nothing without a built-in card, or with the
     /// start-up sound off; offered; fine, with the way back; older when
-    /// an upgrade brings a newer program, or another unit.
+    /// an upgrade brings a newer program. Leave custom units alone.
     #[test]
     fn the_start_up_chime() {
-        let fs = Scratch::new("chime");
+        let (fs, mut roots) = machine("chime");
+        roots.temp.config = fs.join("home/me/.config");
         let w = |p: &str, c: &str| {
             let path = fs.join(p);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, c).unwrap();
         };
-        w("home/me/.local/bin/olo-chime", "the chime");
+        let source = fs.join("home/me/.local/bin/olo-chime");
+        let copy_path = fs.join("usr/local/libexec/olo/olo-chime");
+        chime::test_program(&source, 0o755);
         w("proc/asound/cards", " 0 [NVidia         ]: HDA-Intel - HDA NVidia\n");
         w("proc/asound/card0/pcm3p/info", "id: HDMI 0\n");
-        let roots = Roots {
-            fs: fs.path.clone(),
-            bin: fs.join("home/me/.local/bin"),
-            uid: 1000,
-            scope: None,
-            session_pid: None,
-            gpu_first: None,
-            units: Box::new(|_| Err("none".into())),
-            airpods: false,
-            phone: false,
-            iphone: false,
-            phone_connected: false,
-            bluetooth_class: None,
-            bluetooth_stuck: Vec::new(),
-            packages: Box::new(|_| None),
-            updates: Box::new(|| None),
-            package_services: Box::new(Vec::new),
-            temp: TempFiles { config: fs.join("home/me/.config"), ..TempFiles::default() },
-            pool_port: POOL_PORT,
-            kernels_bbr: None,
-        };
         let look = || {
             let mut r = Report::default();
             start_up_chime(&roots, &mut r);
@@ -9091,7 +9085,8 @@ mod tests {
         };
         let program = PathBuf::from("/usr/local/libexec/olo/olo-chime");
         let unit = |action| Step::Unit { name: CHIME_SERVICE.into(), action };
-        let copy = [Step::CopyFile { from: fs.join("home/me/.local/bin/olo-chime"), to: program.clone(), mode: 0o755 }, Step::SelinuxLabels { rules: Vec::new(), restore: vec![program.clone()] }];
+        let copy =
+            [Step::InstallProgram { from: source.clone(), to: program.clone(), mode: 0o755, says: chime::SAYS.into() }, Step::SelinuxLabels { rules: Vec::new(), restore: vec![program.clone()] }];
         // Only HDMI: nowhere to play it.
         let r = look();
         assert!(r.findings.is_empty() && r.fine.is_empty());
@@ -9110,32 +9105,102 @@ mod tests {
         // Installed, the copy newer than the program: fine, and the way back.
         let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
         std::fs::File::options().write(true).open(fs.join("home/me/.local/bin/olo-chime")).unwrap().set_modified(past).unwrap();
-        w("usr/local/libexec/olo/olo-chime", "the chime");
+        chime::test_program(&copy_path, 0o755);
         // (Its time said too, between the program's and now: two files
         // written within one tick of the kernel's clock have the same
         // time, and the newer program below was then not newer, once in
         // a great many runs.)
         std::fs::File::options().write(true).open(fs.join("usr/local/libexec/olo/olo-chime")).unwrap().set_modified(past + std::time::Duration::from_secs(30)).unwrap();
         w("etc/systemd/system/olo-chime.service", CHIME_UNIT);
-        w("etc/systemd/system/sound.target.wants/olo-chime.service", CHIME_UNIT);
+        let wanted = fs.join("etc/systemd/system/sound.target.wants/olo-chime.service");
+        std::fs::create_dir_all(wanted.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink("../olo-chime.service", &wanted).unwrap();
         let r = look();
         assert!(r.findings.is_empty() && r.fine.len() == 1, "{:?}", r.findings);
         assert_eq!(
             r.action("start-up-chime:undo").unwrap().steps,
             [unit(UnitAction::Disable), Step::RemoveFile { path: CHIME_UNIT_PATH.into() }, Step::RemoveFile { path: program.clone() }, unit(UnitAction::Reload)]
         );
-        // An upgrade's newer program: the copy brought up to date alone.
-        w("home/me/.local/bin/olo-chime", "the chime, newer");
+        // Reinstalling the same bytes is not an upgrade.
+        let changed = std::fs::File::options().write(true).open(&source).unwrap();
+        changed.set_modified(past + std::time::Duration::from_secs(45)).unwrap();
+        assert!(look().action("start-up-chime:undo").is_some());
+        // A newer build can have exactly the same length.
+        std::os::unix::fs::FileExt::write_all_at(&changed, b"B", 56).unwrap();
         let f = look().findings.into_iter().next().expect("older");
         assert_eq!((f.id.as_str(), f.severity), ("start-up-chime:older", Severity::Advice));
         assert_eq!(f.fix.unwrap().steps, copy);
-        // Installed whatever the sound setting, and whatever the cards.
-        w("usr/local/libexec/olo/olo-chime", "the chime, newer");
-        w("etc/systemd/system/olo-chime.service", "[Unit]\n");
-        std::fs::remove_dir_all(fs.join("proc/asound/card1")).unwrap();
-        let f = look().findings.into_iter().next().expect("another unit");
-        assert!(f.detail.contains("isn't set up as this version"), "{}", f.detail);
-        assert_eq!(f.fix.unwrap().steps, [Step::WriteFile { path: CHIME_UNIT_PATH.into(), content: CHIME_UNIT.into(), mode: 0o644 }, unit(UnitAction::Reload), unit(UnitAction::Enable)]);
+        w("etc/systemd/system/olo-chime.service", "[Service]\nExecStart=/opt/custom-chime\n");
+        let custom = look();
+        assert!(custom.findings.is_empty() && custom.undo.is_empty());
+    }
+
+    #[test]
+    fn a_broken_boot_chime_needs_a_working_replacement() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let (fs, roots) = machine("chime-repair");
+        let copy = fs.join(chime_program().strip_prefix("/").unwrap());
+        let unit = fs.join(CHIME_UNIT_PATH.trim_start_matches('/'));
+        let link = fs.join(CHIME_WANTED.trim_start_matches('/'));
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::fs::write(&unit, CHIME_UNIT).unwrap();
+        symlink(CHIME_UNIT_PATH, &link).unwrap();
+        // An installation can keep its bin directory on another volume.
+        let bin = fs.join("programs");
+        std::fs::rename(&roots.bin, &bin).unwrap();
+        symlink(&bin, &roots.bin).unwrap();
+        let source = roots.bin.join("olo-chime");
+        chime::test_program(&source, 0o755);
+        chime::test_program(&copy, 0o644);
+        let look = || {
+            let mut report = Report::default();
+            start_up_chime(&roots, &mut report);
+            report
+        };
+        let id = "start-up-chime:broken";
+        let report = look();
+        assert_eq!(report.find(id).unwrap().severity, Severity::Problem);
+        assert!(report.fine.is_empty() && report.undo.is_empty());
+        let fix = report.action(id).expect("the boot copy cannot run");
+        assert!(fix.root);
+        let Step::InstallProgram { from, mode, says, .. } = &fix.steps[0] else { panic!("expected a checked replacement") };
+        let install = Step::InstallProgram { from: from.clone(), to: copy.clone(), mode: *mode, says: says.clone() };
+
+        // Even a newer, empty copy needs replacing. Undo keeps the old mode and bytes.
+        std::fs::File::open(&source).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
+        std::fs::write(&copy, []).unwrap();
+        assert!(look().action(id).is_some());
+        let done = install.run_recorded(&mut |_| {}, &|| false).unwrap();
+        assert_eq!(std::fs::read(&source).unwrap(), std::fs::read(&copy).unwrap());
+        assert!(look().action("start-up-chime:undo").is_some());
+        let (undo, kept) = crate::fix::undo_of(vec![done]);
+        assert!(kept.is_empty() && undo.len() == 1);
+        undo[0].run().unwrap();
+        assert_eq!(copy.metadata().unwrap().len(), 0);
+        assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o777, 0o644);
+
+        // A program can disappear or change between the scan and approval.
+        chime::test_program(&source, 0o644);
+        assert!(look().find(id).unwrap().fix.is_none());
+        assert!(install.run().is_err());
+        std::fs::write(&source, chime::SAYS).unwrap();
+        std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(look().action(id).is_none() && install.run().is_err());
+        std::fs::remove_file(&source).unwrap();
+        let other = fs.join("another-program");
+        chime::test_program(&other, 0o755);
+        symlink(&other, &source).unwrap();
+        assert!(look().action(id).is_none() && install.run().is_err());
+        std::fs::remove_file(&source).unwrap();
+        chime::test_program(&source, 0o755);
+        std::fs::write(&copy, "another service").unwrap();
+        assert!(look().action(id).is_none() && install.run().is_err());
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "another service");
+        std::fs::remove_file(&copy).unwrap();
+        symlink(&other, &copy).unwrap();
+        assert!(look().action(id).is_none() && install.run().is_err());
+        assert_eq!(copy.read_link().unwrap(), other);
     }
 
     /// DiskBackup: not set up, said without a button; set up, its service

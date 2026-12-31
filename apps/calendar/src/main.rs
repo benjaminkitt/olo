@@ -2508,6 +2508,7 @@ impl View for Calendar {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        cx.set_window_title(olo_kit::words::tr("Calendar"));
         view::body(self, cx)
     }
 

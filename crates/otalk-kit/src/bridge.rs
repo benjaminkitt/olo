@@ -482,7 +482,7 @@ impl Window {
         self.picture = None;
         self.capture = None;
         self.error = None;
-        cx.set_window_title(self.options.window_title(&self.options.title));
+        cx.set_window_title(self.options.window_title());
         let mut again = false;
         self.edits = Edits::default();
         for queued in self.queue.drain(..) {
@@ -1033,7 +1033,7 @@ impl Window {
         self.error = None;
         self.access.clear();
         self.gestures = gestures::Gestures::default();
-        cx.set_window_title(self.options.window_title(&self.options.title));
+        cx.set_window_title(self.options.window_title());
         self.running = Some(Running { serial, turn: None, reply: None, progress: Self::progress_timer(serial, cx), checking: true, passive: false, cleanup: true });
         cx.invalidate();
     }
@@ -1071,7 +1071,7 @@ impl Window {
         if picture.sensitive && !self.sensitive {
             self.sensitive = true;
             agent::protect(cx, true);
-            cx.set_window_title(self.options.window_title(&self.options.title));
+            cx.set_window_title(self.options.window_title());
             self.jobs = None;
             self.capture = None;
             self.options.protection.mark(self.id);
@@ -1225,28 +1225,33 @@ impl Window {
         self.draft_loss |= self.controls.inputs.take_draft_loss();
         self.sync_capture_edits(cx);
         self.gestures.sync(&picture.view);
-        // The compositor publishes window titles even when the agent
-        // tree is protected. A private window keeps its manifest title.
-        if !self.options.embedded && !self.controls.platform.owns_title() {
-            let protected = self.options.private || self.sensitive;
-            if !protected || self.options.preview_title.is_some() {
-                let title = if protected { self.options.title.as_str() } else { picture.view.nodes.iter().find(|n| n.kind == "Title").map_or(&*self.options.title, |n| n.string("text")) };
-                let current = cx.window_title();
-                let unchanged = match self.options.preview_label() {
-                    Some(label) => current.strip_prefix(label).and_then(|s| s.strip_prefix(" · ")) == Some(title),
-                    None => current.as_ref() == title,
-                };
-                if !unchanged {
-                    cx.set_window_title(self.options.window_title(title));
-                }
-            }
-        }
+        self.sync_title(Some(&picture), cx);
         self.schedule_wake(picture.next_wake, cx);
         if changed {
             self.rendered(picture.revision.clone(), true, cx);
         }
         self.picture = Some(picture);
         cx.invalidate();
+    }
+
+    fn sync_title(&self, picture: Option<&Picture>, cx: &mut Cx<Self>) {
+        if self.options.embedded || self.controls.platform.owns_title() {
+            return;
+        }
+        // The compositor publishes window titles even when the agent
+        // tree is protected. A private window keeps its manifest title.
+        let title = picture
+            .filter(|_| !self.options.private && !self.sensitive)
+            .and_then(|p| p.view.nodes.iter().find(|n| n.kind == "Title"))
+            .map_or_else(|| self.options.manifest_title(), |node| node.string("text"));
+        let current = cx.window_title();
+        let unchanged = match self.options.preview_label() {
+            Some(label) => current.strip_prefix(label).and_then(|s| s.strip_prefix(" · ")) == Some(title),
+            None => current.as_ref() == title,
+        };
+        if !unchanged {
+            cx.set_window_title(self.options.labeled_title(title));
+        }
     }
 
     fn schedule_wake(&mut self, next: Option<i64>, cx: &mut Cx<Self>) {
@@ -2062,7 +2067,11 @@ impl View for Window {
             }
             self.viewport = room;
             self.theme = palette;
-            self.language = language;
+            if self.language != language {
+                self.language = language;
+                // A window waiting for access may have no worker to refresh it.
+                self.sync_title(self.picture.as_ref(), cx);
+            }
             if !(self.options.embedded && self.first_open) && (self.running.is_some() || self.worker.is_some()) {
                 self.enqueue(Task::Refresh, None, cx);
             }

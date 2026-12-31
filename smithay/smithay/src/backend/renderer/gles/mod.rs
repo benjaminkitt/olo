@@ -313,13 +313,19 @@ pub enum Capability {
 /// with a shared context to clean them up.
 struct GlesCleanup {
     // (std's: its poison is cleared, which tracing-mutex can't do.)
-    receiver: std::sync::Mutex<mpsc::Receiver<CleanupResource>>,
+    queue: std::sync::Mutex<CleanupQueue>,
     sender: mpsc::Sender<CleanupResource>,
+}
+
+// Keep the spare under the existing cleanup lock so an empty frame
+// needs no extra lock, clock read or EGL query.
+struct CleanupQueue {
+    receiver: mpsc::Receiver<CleanupResource>,
     /// Olo: the last read-back's buffer, its size in bytes, and when it
     /// was let go, kept for the next read-back of that size (a
     /// screenshot's: 33 MB at 4K) rather than made for each, and deleted
     /// `SPARE_KEPT` after (as cleanup next runs).
-    spare: std::sync::Mutex<Option<(ffi::types::GLuint, isize, std::time::Instant)>>,
+    spare: Option<(ffi::types::GLuint, isize, std::time::Instant)>,
 }
 
 /// Olo: how long a read-back's buffer is kept for the next one.
@@ -328,10 +334,10 @@ const SPARE_KEPT: std::time::Duration = std::time::Duration::from_secs(10);
 impl GlesCleanup {
     /// Olo: the kept read-back buffer, if it is `bytes` long.
     fn take_spare(&self, bytes: isize) -> Option<ffi::types::GLuint> {
-        let mut spare = self.spare.lock().unwrap_or_else(|e| e.into_inner());
-        match *spare {
+        let mut queue = self.try_queue()?;
+        match queue.spare {
             Some((pbo, b, _)) if b == bytes => {
-                *spare = None;
+                queue.spare = None;
                 Some(pbo)
             }
             _ => None,
@@ -343,38 +349,49 @@ impl Default for GlesCleanup {
     fn default() -> Self {
         let (sender, receiver) = mpsc::channel();
         Self {
-            receiver: std::sync::Mutex::new(receiver),
+            queue: std::sync::Mutex::new(CleanupQueue {
+                receiver,
+                spare: None,
+            }),
             sender,
-            spare: std::sync::Mutex::new(None),
         }
     }
 }
 
 impl GlesCleanup {
-    fn cleanup(&self, egl: &EGLContext, gl: &ffi::Gles2) -> Result<(), MakeCurrentError> {
-        let receiver = match self.receiver.try_lock() {
-            Ok(receiver) => receiver,
+    fn try_queue(&self) -> Option<std::sync::MutexGuard<'_, CleanupQueue>> {
+        match self.queue.try_lock() {
+            Ok(queue) => Some(queue),
             Err(TryLockError::Poisoned(err)) => {
-                self.receiver.clear_poison();
-                err.into_inner()
+                self.queue.clear_poison();
+                Some(err.into_inner())
             }
-            Err(TryLockError::WouldBlock) => {
-                // Another thread is running `cleanup`, so just return
-                return Ok(());
-            }
-        };
-        let Ok(first) = receiver.try_recv() else {
+            // A shared context is cleaning up. Another copy can use its own buffer.
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
+    fn cleanup(&self, egl: &EGLContext, gl: &ffi::Gles2) -> Result<(), MakeCurrentError> {
+        let Some(mut queue) = self.try_queue() else {
             return Ok(());
         };
-        // Only activate the context once there is something to destroy: activating an idle
-        // GPU's context wakes it from runtime suspend.
-        if !egl.is_current() {
-            if let Err(err) = unsafe { egl.make_current() } {
-                let _ = self.sender.send(first);
-                return Err(err);
+        let CleanupQueue { receiver, spare } = &mut *queue;
+        let first = match receiver.try_recv() {
+            Ok(resource) => {
+                if !egl.is_current()
+                    && let Err(err) = unsafe { egl.make_current() }
+                {
+                    let _ = self.sender.send(resource);
+                    return Err(err);
+                }
+                Some(resource)
             }
-        }
-        for resource in std::iter::once(first).chain(receiver.try_iter()) {
+            // The spare can expire without any new drops. Leave a suspended
+            // GPU asleep and discard the buffer when its context is active.
+            Err(_) if spare.is_some() && egl.is_current() => None,
+            Err(_) => return Ok(()),
+        };
+        for resource in first.into_iter().chain(receiver.try_iter()) {
             match resource {
                 CleanupResource::Texture(texture) => unsafe {
                     gl.DeleteTextures(1, &texture);
@@ -396,7 +413,6 @@ impl GlesCleanup {
                     }
                     // Olo: kept for the next read-back, in place of the one
                     // kept before.
-                    let mut spare = self.spare.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some((old, _, _)) = spare.replace((pbo, bytes, std::time::Instant::now())) {
                         gl.DeleteBuffers(1, &old);
                     }
@@ -410,7 +426,6 @@ impl GlesCleanup {
             }
         }
         // Olo: the kept read-back buffer, long unused, goes.
-        let mut spare = self.spare.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((pbo, _, since)) = *spare
             && since.elapsed() >= SPARE_KEPT
         {
@@ -4061,6 +4076,44 @@ mod context_activation_tests {
         renderer.cleanup_texture_cache().unwrap();
 
         assert!(!renderer.egl_context().is_current());
+    }
+
+    #[test]
+    fn an_idle_readback_buffer_is_released_when_the_display_draws_again() {
+        let mut renderer = test_renderer();
+        let size = Size::from((2, 2));
+        let texture = renderer
+            .import_memory(&[81u8; 16], Fourcc::Abgr8888, size, false)
+            .unwrap();
+        let mapping = renderer
+            .copy_texture(&texture, Rectangle::from_size(size), Fourcc::Abgr8888)
+            .unwrap();
+        assert_eq!(renderer.map_texture(&mapping).unwrap(), &[81u8; 16]);
+        let pbo = mapping.pbo;
+        drop(mapping);
+        renderer.cleanup_texture_cache().unwrap();
+        assert_eq!(unsafe { renderer.gl.IsBuffer(pbo) }, ffi::TRUE);
+
+        // Age the retained copy without making the test wait ten seconds.
+        renderer
+            .gles_cleanup()
+            .try_queue()
+            .unwrap()
+            .spare
+            .as_mut()
+            .unwrap()
+            .2 -= SPARE_KEPT;
+        renderer.egl_context().unbind().unwrap();
+        renderer.cleanup_texture_cache().unwrap();
+        assert!(
+            !renderer.egl_context().is_current(),
+            "discarding a screenshot woke an idle GPU"
+        );
+
+        // No unrelated resource has been dropped since the copy.
+        unsafe { renderer.egl_context().make_current().unwrap() };
+        renderer.cleanup_texture_cache().unwrap();
+        assert_eq!(unsafe { renderer.gl.IsBuffer(pbo) }, ffi::FALSE);
     }
 
     #[test]

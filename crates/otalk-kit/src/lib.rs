@@ -804,11 +804,20 @@ impl Desktop {
 }
 
 impl Options {
+    // Other packages and explicit Title controls can use the same name.
+    fn manifest_title(&self) -> &str {
+        if self.foundation == Foundation::Activity && self.title == "Activity (otalk)" { olo_kit::words::tr("Activity (otalk)") } else { &self.title }
+    }
+
+    fn window_title(&self) -> String {
+        self.labeled_title(self.manifest_title())
+    }
+
     fn preview_label(&self) -> Option<&'static str> {
         self.preview_title.map(olo_kit::words::tr)
     }
 
-    fn window_title(&self, name: &str) -> String {
+    fn labeled_title(&self, name: &str) -> String {
         if let Some(label) = self.preview_label() { format!("{label} · {name}") } else { name.to_owned() }
     }
 
@@ -1021,7 +1030,7 @@ impl Hub {
             options.document_files.reserve_tabs(id, kind, &saved.native);
         }
         let (w, h) = state.as_ref().map_or(options.size, |s| s.size);
-        let spec = WindowOptions::new(options.window_title(&options.title), w, h).restore_key(id.to_string());
+        let spec = WindowOptions::new(options.window_title(), w, h).restore_key(id.to_string());
         let spec = match options.foundation {
             Foundation::Calculator => spec.min_size(216., 84.).floating(),
             Foundation::Files => spec.min_size(240., 160.),

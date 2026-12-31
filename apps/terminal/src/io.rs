@@ -388,11 +388,12 @@ impl Shared {
         }
     }
 
-    /// Where the shell's process is now (`/proc/PID/cwd`, read there and
-    /// nowhere else: never a `stat` of the folder itself).
+    /// The kernel's spelling of the process directory. A trailing
+    /// ` (deleted)` is useful for matching shell reports, but ambiguous.
+    /// Only a directory handle can safely pass that folder to a child.
     pub fn shell_cwd(&self) -> Option<std::path::PathBuf> {
         let path = std::fs::read_link(format!("/proc/{}/cwd", self.shell()?)).ok()?;
-        (!path.as_os_str().is_empty() && !path.as_os_str().as_encoded_bytes().ends_with(b" (deleted)")).then_some(path)
+        (!path.as_os_str().is_empty()).then_some(path)
     }
 
     /// Linux spells an unlinked cwd like a real folder with this suffix.
@@ -429,7 +430,7 @@ impl Shared {
         let its = self.replaying.load(Ordering::Relaxed) || self.shell_in_front();
         let cwd = self.shell_cwd();
         let mut said = self.said.lock().unwrap();
-        said.osc7(uri, its, crate::said::here(), cwd.as_deref());
+        said.observe(self.shell(), |s| s.osc7(uri, its, crate::said::here(), cwd.as_deref()));
         if its && said.has_word() {
             self.check_brush.store(true, Ordering::Release);
         }
@@ -439,7 +440,7 @@ impl Shared {
     pub fn said_title(&self, title: Option<&str>) {
         let (its, cwd) = (self.shell_in_front(), self.shell_cwd());
         let mut said = self.said.lock().unwrap();
-        said.title(title, its, crate::said::here(), cwd.as_deref());
+        said.observe(self.shell(), |s| s.title(title, its, crate::said::here(), cwd.as_deref()));
         if its && said.has_word() {
             self.check_brush.store(true, Ordering::Release);
         }

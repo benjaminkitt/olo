@@ -39,6 +39,9 @@ pub type OnDeprovisionComplete = Arc<dyn Fn(String) + Send + Sync>;
 pub type NewHostWindow = Arc<std::sync::Mutex<Option<olo_kit::WindowHandle<HostSetupWizard>>>>;
 
 const WIZARD_WIDTH: f32 = 660.0;
+// Four frames a second, with one stripe passing every two seconds.
+const BUSY_TICK: Duration = Duration::from_millis(250);
+const BUSY_STEP: f32 = BUSY_TICK.as_secs_f32() / 2.0;
 const SLATE_BAR_LIGHT: Rgba = [0x5E, 0x6E, 0x84, 0xFF];
 const SLATE_BAR_DARK: Rgba = [0x8C, 0x9D, 0xB3, 0xFF];
 
@@ -519,8 +522,7 @@ impl HostSetupWizard {
         match (active, self.tick) {
             (true, None) => {
                 self.phase = 0.0;
-                // 30 fps smooth barber-pole motion while actively waiting; cancelled immediately on stage change.
-                self.tick = Some(cx.every(Duration::from_millis(33), || WizardMsg::Tick));
+                self.tick = Some(cx.every(BUSY_TICK, || WizardMsg::Tick));
             }
             (false, Some(id)) => {
                 cx.cancel(id);
@@ -1438,12 +1440,7 @@ impl View for HostSetupWizard {
                 self.form_error = None;
                 cx.invalidate();
             }
-            WizardMsg::ChooseKeyFile => {
-                let to = cx.messenger();
-                crate::host_setup::choose_key_file(move |path| {
-                    to.send(WizardMsg::KeyFileChosen(path));
-                });
-            }
+            WizardMsg::ChooseKeyFile => crate::host_setup::choose_key_file(cx, self.key_file.read(cx).text(), WizardMsg::KeyFileChosen),
             WizardMsg::KeyFileChosen(path) => {
                 self.key_file.update(cx, |f, cx| f.set_text(path, cx));
                 self.form_error = None;
@@ -1604,7 +1601,7 @@ impl View for HostSetupWizard {
                 }
             }
             WizardMsg::Tick => {
-                self.phase += 0.017;
+                self.phase += BUSY_STEP;
                 cx.invalidate();
             }
             WizardMsg::Close => {
@@ -1842,7 +1839,7 @@ impl HostDeprovisionWizard {
         match (active, self.tick) {
             (true, None) => {
                 self.phase = 0.0;
-                self.tick = Some(cx.every(Duration::from_millis(33), || DeprovMsg::Tick));
+                self.tick = Some(cx.every(BUSY_TICK, || DeprovMsg::Tick));
             }
             (false, Some(id)) => {
                 cx.cancel(id);
@@ -2384,12 +2381,7 @@ impl View for HostDeprovisionWizard {
                 self.form_error = None;
                 cx.invalidate();
             }
-            DeprovMsg::ChooseKeyFile => {
-                let to = cx.messenger();
-                crate::host_setup::choose_key_file(move |path| {
-                    to.send(DeprovMsg::KeyFileChosen(path));
-                });
-            }
+            DeprovMsg::ChooseKeyFile => crate::host_setup::choose_key_file(cx, self.key_file.read(cx).text(), DeprovMsg::KeyFileChosen),
             DeprovMsg::KeyFileChosen(path) => {
                 self.key_file.update(cx, |f, cx| f.set_text(path, cx));
                 self.form_error = None;
@@ -2509,7 +2501,7 @@ impl View for HostDeprovisionWizard {
                 }
             }
             DeprovMsg::Tick => {
-                self.phase += 0.017;
+                self.phase += BUSY_STEP;
                 cx.invalidate();
             }
             DeprovMsg::Close => {

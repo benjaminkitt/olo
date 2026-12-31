@@ -6535,6 +6535,75 @@ Drive
 Drive Setup
 Drive Setup
 
+{} partitions
+Разделы {}
+
+No partitions
+Нет разделов
+
+Free space
+Свободно
+
+Encrypted (LUKS)
+Зашифровано (LUKS)
+
+RAID member
+Участник RAID
+
+Optical drive
+Оптический привод
+
+SD card
+Карта SD
+
+USB drive
+USB-накопитель
+
+Removable drive
+Съёмный диск
+
+Hard disk
+Жёсткий диск
+
+Solid-state drive
+SSD
+
+Disk image
+Образ диска
+
+Disk image “{}”
+Образ диска «{}»
+
+healthy
+исправен
+
+Failing. Back up your files now.
+Диск выходит из строя. Немедленно сделайте резервную копию файлов.
+
+{n} hours of use
+one: {n} час работы
+few: {n} часа работы
+many: {n} часов работы
+other: {n} часа работы
+
+holds the running system
+содержит работающую систему
+
+mounted at {}
+смонтирован в {}
+
+locked
+заблокирован
+
+not mounted
+не смонтирован
+
+nearly full
+почти заполнен
+
+{} free. Choose {} to use it.
+Свободно {}. Чтобы использовать это место, выберите «{}».
+
 Drive {}:
 Диск {}:
 
@@ -18121,6 +18190,24 @@ Reaches:
 React
 Отреагировать
 
+Love reaction
+Очень нравится
+
+Like reaction
+Нравится
+
+Dislike reaction
+Не нравится
+
+Laugh reaction
+Смешно
+
+Emphasize reaction
+Подчеркнуть
+
+Question reaction
+Задать вопрос
+
 Read
 Чтение
 
@@ -24208,8 +24295,8 @@ This will {} and {}.
 This will {}.
 Предстоит {}.
 
-They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
-При нехватке памяти они работают медленнее. Уже запущенная программа сохраняет свою память до следующего запуска.
+Background programs slow down when memory runs short. When a program changes groups, new allocations count toward its new group. Existing memory counts toward the original group until freed.
+Когда памяти не хватает, фоновые программы работают медленнее. После перехода программы в другую группу вся вновь выделенная память учитывается в новой группе. Ранее выделенная память учитывается в прежней группе до освобождения.
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 Тогда эти терминалы смогут использовать ваши ключи, пока Passwords не заблокируется, или до 10 минут после последнего использования. Сами ключи остаются на этом компьютере.
@@ -25872,6 +25959,9 @@ Use Mine
 
 Use Music Quality
 Для музыки
+
+Couldn’t switch to music quality.
+Не удалось переключиться в режим «Для музыки».
 
 Use Olo’s typing helper on hosts
 Использовать помощник ввода Olo на узлах
@@ -32914,6 +33004,165 @@ A made-up place
 A made-up forecast, for trying Weather out without a key.
 С этим вымышленным прогнозом можно попробовать Weather без ключа API.
 
+The phone service usually starts when you sign in. Open Olo Doctor to check what happened.
+Обычно служба телефона запускается при входе в систему. Откройте Olo Doctor, чтобы узнать, что произошло.
+
+No phone connected
+Телефон не подключён
+
+Connect an iPhone or Android phone to read and reply to messages. Olo can also offer texted codes when you sign in.
+Подключите iPhone или телефон на Android, чтобы читать сообщения и отвечать на них. При входе в учётную запись Olo также может предложить ввести код из СМС.
+
+Connect a Phone…
+Подключить телефон…
+
+No such contact
+Контакт не найден
+
+No conversation chosen
+Беседа не выбрана
+
+Show List
+Показать список
+
+No archived conversations.
+В архиве нет бесед.
+
+No conversations match your search.
+По вашему запросу бесед не найдено.
+
+Your messages appear here when your phone connects.
+Когда телефон подключится, здесь появятся ваши сообщения.
+
+No contacts match your search. To send a message, enter a phone number or email address.
+Контактов не найдено. Чтобы отправить сообщение, введите номер телефона или адрес электронной почты.
+
+Your phone has no contacts.
+В телефоне нет контактов.
+
+On your iPhone, turn on “Sync Contacts” for this computer in Bluetooth settings. You can also enter a number above.
+В настройках Bluetooth на iPhone включите «Синхронизация контактов» для этого компьютера. Можно также ввести номер выше.
+
+Your contacts appear here when your phone shares them. You can also enter a number above.
+Здесь появятся контакты, когда телефон предоставит к ним доступ. Можно также ввести номер выше.
+
+Message {}
+Написать {}
+
+Not in Contacts
+Нет в контактах
+
+Choose a conversation from the list, or start one with New.
+Выберите беседу из списка или нажмите «Создать», чтобы начать новую.
+
+Give a Key…
+Ввести ключ API…
+
+Add a town, an airfield or a set of coordinates. Each place shows its local time.
+Добавьте город, аэродром или координаты. Для каждого места показывается местное время.
+
+The forecast can’t be fetched
+Не удалось получить прогноз погоды
+
+Olo couldn’t find any displays.
+Olo не удалось найти ни одного дисплея.
+
+Activity will show running processes, their commands and the resources they use.
+В приложении «Активность» будут видны запущенные процессы, их команды и используемые ресурсы.
+
+Add an Account…
+Добавить учётную запись…
+
+Can’t see the disks
+Не удаётся получить список дисков
+
+Connect a Google or Fastmail account (or any CalDAV server), and its calendars show here, all together.
+Подключите учётную запись Google или Fastmail либо любой сервер CalDAV. Все календари появятся здесь вместе.
+
+Kache lists each crate as the build starts compiling it.
+Kache добавляет каждый крейт в список, как только начинается его компиляция.
+
+Loading contacts…
+Загрузка контактов…
+
+Looking for AirPods…
+Поиск AirPods…
+
+Monitoring is off
+Наблюдение отключено
+
+No AirPods are paired with this computer.
+С этим компьютером не сопряжены AirPods.
+
+No builds yet
+Сборок пока нет
+
+Nothing on
+Событий нет
+
+Open Activity Monitor on your desktop to read live data.
+Чтобы увидеть данные в реальном времени, откройте «Монитор активности» на рабочем столе.
+
+Open the case near this computer, press and hold its button until the light flashes white, then pair them in Bluetooth.
+Откройте футляр рядом с компьютером. Удерживайте кнопку на футляре, пока индикатор не замигает белым, а затем выполните сопряжение с AirPods в настройках Bluetooth.
+
+Reading activity…
+Чтение данных об активности…
+
+Start Monitoring…
+Начать наблюдение…
+
+Telegram isn’t set up yet
+Telegram ещё не настроен
+
+In Preferences ▸ Integrations, enter the API ID and API hash from my.telegram.org. Then sign in with a code or scan a QR code.
+В разделе «Настройки ▸ Интеграции» введите API ID и хеш API с сайта my.telegram.org. Затем введите код или отсканируйте QR-код для входа.
+
+Not signed in to Telegram
+Вы не вошли в Telegram
+
+Open Telegram in Preferences ▸ Integrations. Sign in with a code or scan a QR code.
+Откройте Telegram в разделе «Настройки ▸ Интеграции». Для входа введите код или отсканируйте QR-код.
+
+Activity (otalk)
+Активность (otalk)
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+Показывать в этом окне данные в реальном времени? Приложение «Активность» сможет просматривать процессы, открытые файлы и переменные окружения, доступные вашей учётной записи для чтения.
+
+Start Monitoring
+Начать наблюдение
+
+Full access lets Activity inspect and change other users’ processes.
+С полным доступом приложение «Активность» сможет просматривать и изменять процессы других пользователей.
+
+The disk service (UDisks) isn’t running.
+Служба дисков (UDisks) не запущена.
+
+Olo can’t reach the system message bus to ask about disks.
+Olo не удаётся подключиться к системной шине, чтобы получить сведения о дисках.
+
+Conversation Awareness: lower the sound when you speak
+Распознавание разговора снижает громкость, когда вы говорите
+
+Personalized Volume: adjust the sound to your surroundings
+Персональная громкость с учётом окружающего шума
+
+Noise Cancellation with one AirPod in
+Шумоподавление с одним наушником AirPod
+
+Volume Swipe: slide on a stem to change the volume
+Проведите пальцем по ножке, чтобы изменить громкость
+
+Charging case sounds
+Звуки зарядного футляра
+
+Closed
+Закрыт
+
+Charging case
+Зарядный футляр
+
 Prepare the Upgrade to Fedora {}…
 Подготовить обновление до Fedora {}…
 
@@ -36426,6 +36675,21 @@ It plays as the computer starts from a copy of its own ({}) that an upgrade does
 
 Olo's start-up chime is an older version
 Звук запуска Olo воспроизводит старая версия программы
+
+Olo can’t play the chime at boot
+Olo не может воспроизвести звук при включении компьютера
+
+The program at {} is missing or can’t run.
+Программа по пути {} отсутствует или не запускается.
+
+Doctor can replace it with the copy from your Olo installation.
+Doctor может заменить её копией из установленной версии Olo.
+
+Doctor needs a working copy of {} to repair it.
+Для исправления программе Doctor нужна рабочая копия {}.
+
+Repair the Chime
+Восстановить звук при запуске
 
 Olo's chime plays as the computer starts
 Звук Olo слышен при включении компьютера
@@ -42234,6 +42498,15 @@ Train Again…
 
 No sound server is running.
 Звуковой сервер не запущен.
+
+No input devices.
+Нет устройств ввода.
+
+No output devices.
+Нет устройств вывода.
+
+Sound plays nowhere until you choose a device.
+Звука не будет, пока вы не выберете устройство.
 
 Mouse defaults
 Настройки мыши по умолчанию
@@ -55029,18 +55302,6 @@ Select Page
 
 Show notices
 Показывать уведомления
-
-Activity (otalk)
-Активность (otalk)
-
-Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
-Показывать активность в этом окне в реальном времени? Приложение «Активность» может просматривать процессы, открытые файлы и переменные окружения, доступные для чтения вашей учётной записи.
-
-Start Monitoring
-Начать наблюдение
-
-Start Monitoring…
-Начать наблюдение…
 
 Take a screenshot?
 Сделать снимок экрана?

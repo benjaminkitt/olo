@@ -227,12 +227,12 @@ fn section(name: &str) -> Option<Section> {
 
 impl Browser {
     fn ask_to_monitor(&mut self, parent: olo_kit::WindowId, reply: impl Fn(Option<usize>) + Send + Sync + 'static) {
-        let enabled = self.remembered.enabled();
-        let (message, buttons): (String, &[&str]) = if enabled {
+        let once = [olo_kit::words::en("Start Monitoring"), "Cancel"];
+        let (message, buttons): (String, &[&str]) = if self.remembered.enabled() {
             let question = olo_kit::tr!("“{}” can inspect processes, open files and environment variables your account can read.", self.app);
             (format!("{}\n\n{}", question, olo_kit::tr!("Always Allow applies to all current and future windows of this app.")), &["Allow in This Window", "Always Allow", "Cancel"])
         } else {
-            ("Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.".into(), &["Start Monitoring", "Cancel"])
+            (olo_kit::words::en("Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.").into(), &once)
         };
         self.prompt = Some(open_protected_alert_over(parent, "Activity (otalk)", "activity", &message, buttons, reply));
     }
@@ -365,7 +365,7 @@ impl Activity {
                 }),
             );
         } else {
-            panel = panel.detail("Open Activity on your desktop to read live data.");
+            panel = panel.detail("Open Activity Monitor on your desktop to read live data.");
         }
         Some(panel.into_element())
     }
@@ -436,7 +436,7 @@ impl Activity {
                 cx.window_id(),
                 "Activity (otalk)",
                 "authentication",
-                "Full access lets Activity inspect and change other users’ processes.",
+                olo_kit::words::en("Full access lets Activity inspect and change other users’ processes."),
                 &["Get Full Access…", "Cancel"],
                 move |choice| {
                     if choice == Some(0) {
@@ -697,26 +697,44 @@ mod tests {
         lint::drawn(window, move |cx| cx.update_main_view(|parent: &mut Parent, cx| parent.0.update(cx, f)).unwrap())
     }
 
+    fn monitoring_question(store: RememberedAccess) -> (WindowHandle<Parent>, WindowHandle<Alert>, mpsc::Receiver<Option<usize>>) {
+        let parent = olo_kit::open_window(WindowOptions::new("Activity (otalk)", 900., 620.), move |cx| Parent(cx.new_view(move |cx| Activity::embedded_with_access(cx, store, "Test".into()))));
+        let (reply, answer) = mpsc::channel();
+        let alert = on_processes(&parent, move |app, cx| {
+            let browser = app.browser.as_mut().unwrap();
+            browser.ask_to_monitor(cx.window_id(), move |choice| {
+                let _ = reply.send(choice);
+            });
+            browser.prompt.clone().unwrap()
+        });
+        (parent, alert, answer)
+    }
+
+    #[test]
+    fn the_one_window_monitoring_question_offers_a_private_cancel_in_german() {
+        crate::test_language::in_language("de", || {
+            let _lint = Lint::new();
+            let (parent, question, answer) = monitoring_question(RememberedAccess::default());
+            assert!(lint::nodes(&question).is_empty());
+            lint::drawn(&question, |cx| {
+                assert_eq!(cx.window_title().as_ref(), "Aktivität (otalk)");
+                let nodes = cx.agent_nodes();
+                let buttons: Vec<_> = nodes.iter().filter(|n| n.role == "Button").collect();
+                assert_eq!(buttons.iter().filter_map(|n| n.name.as_ref().map(|s| s.as_str())).collect::<Vec<_>>(), ["Überwachung starten", "Abbrechen"]);
+                cx.click_at(buttons[1].bounds.center());
+            });
+            assert_eq!(answer.recv_timeout(lint::HANG_GUARD).unwrap(), Some(1));
+            parent.close();
+        });
+    }
+
     #[test]
     fn always_allow_in_a_second_window_closes_the_first_question_without_starting_its_sampler() {
         let _lint = Lint::new();
         let dir = crate::test_dir::new("monitor-overlap");
         let access = RememberedAccess::open(dir.path(), "test", "monitor", "example");
-        let ask = || {
-            let store = access.clone();
-            let parent = olo_kit::open_window(WindowOptions::new("Activity (otalk)", 900., 620.), move |cx| Parent(cx.new_view(move |cx| Activity::embedded_with_access(cx, store, "Test".into()))));
-            let (reply, answer) = mpsc::channel();
-            let alert = on_processes(&parent, move |app, cx| {
-                let browser = app.browser.as_mut().unwrap();
-                browser.ask_to_monitor(cx.window_id(), move |choice| {
-                    let _ = reply.send(choice);
-                });
-                browser.prompt.clone().unwrap()
-            });
-            (parent, alert, answer)
-        };
-        let (a, pending, first) = ask();
-        let (b, question, second) = ask();
+        let (a, pending, first) = monitoring_question(access.clone());
+        let (b, question, second) = monitoring_question(access.clone());
         access.remember("activity:snapshot", "CPU, memory and process readings").unwrap();
         on_processes(&a, |app, cx| app.access_changed(cx));
         lint::drawn(&pending, |_| ());

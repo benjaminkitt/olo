@@ -4874,6 +4874,7 @@ fn became_shared_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<olo_armada_proto:
 }
 
 struct SerializedAgent<'a> {
+    agent_id: &'a str,
     manifest: String,
     state: String,
     wait_state: String,
@@ -4889,6 +4890,7 @@ struct SerializedAgent<'a> {
 impl<'a> SerializedAgent<'a> {
     fn encode(agent: &'a StoredAgent) -> Result<Self, DbError> {
         Ok(Self {
+            agent_id: &agent.agent_id,
             manifest: serde_json::to_string(&agent.manifest)?,
             state: serde_json::to_string(&agent.state)?,
             wait_state: serde_json::to_string(&agent.wait_state)?,
@@ -5016,11 +5018,14 @@ fn read_agent(c: &Connection, tree_id: &str, handle: &str) -> Result<StoredAgent
 }
 
 fn write_agent_serialized(c: &Connection, agent: &SerializedAgent<'_>, now: i64) -> Result<i64, DbError> {
-    c.execute(
+    let changed = c.execute(
         "UPDATE agents SET manifest_json=?1, state_json=?2, wait_state_json=?3, status_note=?4, lineage_json=?5, usage_json=?6, resources_json=?7, last_message=?8, updated_at=?9
-         WHERE tree_id=?10 AND handle=?11",
-        params![agent.manifest, agent.state, agent.wait_state, agent.status_note, agent.lineage, agent.usage, agent.resources, agent.last_message, now, agent.tree_id, agent.handle,],
+         WHERE tree_id=?10 AND handle=?11 AND agent_id=?12 AND pruned=0",
+        params![agent.manifest, agent.state, agent.wait_state, agent.status_note, agent.lineage, agent.usage, agent.resources, agent.last_message, now, agent.tree_id, agent.handle, agent.agent_id],
     )?;
+    if changed != 1 {
+        return Err(DbError::AgentLeft);
+    }
     Ok(now)
 }
 
@@ -6288,6 +6293,37 @@ mod tests {
         let after = db.upsert_agent(&manifest).unwrap();
         assert_ne!(after.agent_id, before.agent_id, "the old one's id was taken up");
         assert!(db.list_inbox("site", "qa", false).unwrap().is_empty(), "what was kept for the old one was the new one's");
+    }
+
+    /// A second writer can be an older daemon on a different socket. A
+    /// request already editing the old row must get no saved view to publish.
+    #[test]
+    fn a_late_change_cannot_follow_a_pruned_agents_name() {
+        let dir = crate::engine::tests::short_test_dir("db-test");
+        let path = dir.join("armada.db");
+        let first = Db::open(&path).unwrap();
+        let other = Db::open(&path).unwrap();
+        let manifest = AgentManifest::minimal("site", "qa", olo_armada_proto::CliKind::Command, "/");
+        for replace in [false, true] {
+            let before = other.upsert_agent(&manifest).unwrap();
+            let mut replacement = None;
+            let result = first.update_agent("site", "qa", |agent| {
+                assert_eq!(agent.agent_id, before.agent_id);
+                agent.status_note = Some("from the old run".into());
+                assert!(other.prune_agent("site", "qa").unwrap());
+                if replace {
+                    replacement = Some(other.upsert_agent(&manifest).unwrap());
+                }
+            });
+            assert!(matches!(result, Err(DbError::AgentLeft)), "a stale change was reported as saved");
+            if let Some(new) = replacement {
+                let kept = other.get_agent("site", "qa").unwrap();
+                assert_ne!(kept.agent_id, before.agent_id);
+                assert_eq!((kept.agent_id, kept.status_note, kept.updated_at), (new.agent_id, new.status_note, new.updated_at));
+            } else {
+                assert!(matches!(other.get_agent("site", "qa"), Err(DbError::NotFound(_))));
+            }
+        }
     }
 
     /// An agent's saves are told with times each later than every one before, in this run

@@ -1718,7 +1718,9 @@ mod tests {
                 None,
             ),
             ("resumed another", Box::new(move |a| a.state = state(serde_json::json!({"kind": "resume_mismatch", "expected": "a", "actual": "b"}))), Says::Error, StatusMark::Error, None),
-            ("failed", Box::new(|a| a.state = AgentState::Exited { code: 1 }), Says::Error, StatusMark::Error, None),
+            ("failed", Box::new(|a| a.state = AgentState::Exited { code: 1 }), Says::Error, StatusMark::Error, Some(olo_kit::tr!("Exited ({})", 1))),
+            ("missing status", Box::new(|a| a.state = AgentState::Exited { code: -1 }), Says::Error, StatusMark::Error, Some(tr("Exited").into())),
+            ("hangup", Box::new(|a| a.state = AgentState::Exited { code: 129 }), Says::Error, StatusMark::Error, Some(olo_kit::tr!("Exited ({})", 129))),
             ("cut off", Box::new(|a| a.cut_off = Some("gone".into())), Says::Error, StatusMark::Error, Some(tr("Cut off from the daemon: start it again").into())),
             (
                 "account held",

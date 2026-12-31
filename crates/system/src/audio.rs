@@ -129,7 +129,13 @@ impl Conn {
         let default_in = server.default_source_name.map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let sinks: protocol::SinkInfoList = self.request(&Command::GetSinkInfoList)?;
         let sources: protocol::SourceInfoList = self.request(&Command::GetSourceInfoList)?;
-        let cards: protocol::CardInfoList = self.request(&Command::GetCardInfoList)?;
+        // Some servers list outputs and inputs without supporting the
+        // card query. Keep the devices and their own Bluetooth metadata.
+        let cards = match self.request::<protocol::CardInfoList>(&Command::GetCardInfoList) {
+            Ok(cards) => cards,
+            Err(ProtocolError::ServerError(protocol::PulseError::NotSupported)) => Vec::new(),
+            Err(error) => return Err(error),
+        };
         let device = |name: &CString, description: &Option<CString>, cvolume: &ChannelVolume, muted: bool, default: &str, props: &protocol::Props, card: Option<&protocol::CardInfo>| {
             let bluetooth = bluetooth(props, card);
             let name = name.to_string_lossy().into_owned();
@@ -811,7 +817,6 @@ mod tests {
     }
 
     fn device_list(version: u16, sinks: protocol::SinkInfoList, sources: protocol::SourceInfoList, cards: protocol::CardInfoList, stale_port: bool) -> Devices {
-        use std::io::Write as _;
         let server = protocol::ServerInfo { default_source_name: Some(c"jack".to_owned()), ..Default::default() };
         let mut bytes = Vec::new();
         protocol::write_reply_message(&mut bytes, 1, &server, version).unwrap();
@@ -823,13 +828,19 @@ mod tests {
             bytes[pos..pos + 6].copy_from_slice(b"absent");
         }
         protocol::write_reply_message(&mut bytes, 4, &cards, version).unwrap();
+        read_devices(version, &bytes).unwrap()
+    }
+
+    fn read_devices(version: u16, bytes: &[u8]) -> Result<Devices> {
+        use std::io::Write as _;
         let (query, mut peer) = UnixStream::pair().unwrap();
         for socket in [&query, &peer] {
             socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
             socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
         }
-        peer.write_all(&bytes).unwrap();
-        Conn { sock: BufReader::new(query), version, seq: 0 }.devices().unwrap()
+        peer.write_all(bytes).unwrap();
+        peer.shutdown(std::net::Shutdown::Write).unwrap();
+        Conn { sock: BufReader::new(query), version, seq: 0 }.devices()
     }
 
     fn microphone(name: &str, active_port: usize, ports: &[protocol::port_info::PortAvailable]) -> protocol::SourceInfo {
@@ -848,6 +859,35 @@ mod tests {
             })
             .collect();
         protocol::SourceInfo { name: CString::new(name).unwrap(), cvolume: ChannelVolume::norm(1), active_port, ports, ..Default::default() }
+    }
+
+    #[test]
+    fn a_server_without_card_listing_keeps_its_default_output_and_microphone() {
+        use protocol::PulseError::{AccessDenied, NotSupported};
+
+        let version = protocol::MAX_VERSION;
+        let server = protocol::ServerInfo { default_sink_name: Some(c"speaker".to_owned()), default_source_name: Some(c"mic".to_owned()), ..Default::default() };
+        let mut speaker = protocol::SinkInfo { name: c"speaker".to_owned(), card_index: Some(7), cvolume: ChannelVolume::norm(2), ..Default::default() };
+        speaker.props.set_bytes(c"api.bluez5.address", "02:00:00:00:A1:07\0");
+        let mut replies = Vec::new();
+        protocol::write_reply_message(&mut replies, 1, &server, version).unwrap();
+        protocol::write_reply_message(&mut replies, 2, &vec![speaker], version).unwrap();
+        let rejected = |bytes: &[u8], seq, reason| {
+            let mut bytes = bytes.to_vec();
+            protocol::write_error(&mut bytes, seq, &reason).unwrap();
+            read_devices(version, &bytes)
+        };
+        assert!(matches!(rejected(&replies, 3, NotSupported), Err(ProtocolError::ServerError(NotSupported))));
+        protocol::write_reply_message(&mut replies, 3, &vec![microphone("mic", 0, &[])], version).unwrap();
+        assert!(matches!(read_devices(version, &replies), Err(ProtocolError::Io(_))));
+        assert!(matches!(rejected(&replies, 4, AccessDenied), Err(ProtocolError::ServerError(AccessDenied))));
+
+        let devices = rejected(&replies, 4, NotSupported).unwrap();
+        let output = devices.default_device(Kind::Output).unwrap();
+        assert_eq!(output.name, "speaker");
+        assert_eq!(output.bluetooth.as_ref().unwrap().address, "02:00:00:00:A1:07");
+        assert_eq!(devices.default_device(Kind::Input).unwrap().name, "mic");
+        assert!(devices.unplayable.is_empty());
     }
 
     #[test]

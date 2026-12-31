@@ -40,8 +40,28 @@ pub fn month_forms(d: Date) -> Vec<String> {
 }
 
 pub fn day_forms(d: Date) -> Vec<String> {
+    date_forms(d, |short| named_day(d, short, true))
+}
+
+fn date_forms(d: Date, named: impl Fn(bool) -> String) -> Vec<String> {
     let day = day_of(d);
-    vec![long_day(d), named_day(d, true, true), day.written(true, true), day.written(true, false)]
+    vec![named(false), named(true), day.written(true, true), day.written(true, false)]
+}
+
+/// Both Agenda labels put the start date after “from”. In Russian that
+/// would change the case of a leading weekday. Put it after the date
+/// instead, where it keeps the same form as in the calendar.
+pub fn agenda_start(d: Date, short: bool) -> String {
+    if olo_kit::words::current().code == "ru" {
+        let day = day_of(d);
+        format!("{} ({})", day.written(short, true), day.weekday_name(short).to_lowercase())
+    } else {
+        named_day(d, short, true)
+    }
+}
+
+pub fn agenda_forms(d: Date) -> Vec<String> {
+    date_forms(d, |short| agenda_start(d, short)).into_iter().map(|date| olo_kit::tr!("From {}", date)).collect()
 }
 
 pub fn span_forms(first: Date, last: Date) -> Vec<String> {

@@ -1973,6 +1973,53 @@ fn startup_commits_only_after_validating_the_first_window() {
 }
 
 #[test]
+fn only_bundled_activity_takes_its_window_title_from_the_desktop_language() {
+    if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        child.env("OLO_LANGUAGE", "de").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+    })
+    .is_some()
+    {
+        return;
+    }
+    let _lint = Lint::new();
+    let bundled = |mut desktop: Desktop| {
+        desktop.options.foundation = Foundation::Activity;
+        desktop
+    };
+    let plain = |name: &str| Desktop::new("olo.otalk-title", name, || counter(1));
+    let custom = || {
+        Desktop::new("olo.otalk-title", "Activity (otalk)", || {
+            // A personal title can be identical to the English manifest name.
+            let app = r#"app Activity { view { Title("Activity (otalk)") Text("CPU") } }"#;
+            let program = compile(Inputs { app, ..Default::default() }).map_err(|e| anyhow::anyhow!(e.show()))?;
+            Ok(otalk_runtime::Runtime::new(Arc::new(program))?)
+        })
+    };
+    for (desktop, german, english) in [
+        (bundled(plain("Activity (otalk)")), "Aktivität (otalk)", "Activity (otalk)"),
+        (plain("Activity (otalk)"), "Activity (otalk)", "Activity (otalk)"),
+        (bundled(plain("My Activity")), "My Activity", "My Activity"),
+        (bundled(custom()), "Activity (otalk)", "Activity (otalk)"),
+        (custom().comparison_side(otalk_tools::PreviewSide::Before), "Vorher · Activity (otalk)", "Before · Activity (otalk)"),
+    ] {
+        let mut hub = Hub::new(Arc::new(desktop.options), Proxy::new(|_| {}));
+        hub.open(None);
+        let window = &hub.windows[&1];
+        wait(window);
+        let title = || lint::drawn(window, |cx| cx.window_title().to_string());
+        assert_eq!(title(), german);
+        for (code, expected) in [("en", english), ("de", german)] {
+            assert!(olo_kit::words::set(code));
+            olo_kit::refresh_all_windows();
+            lint::drawn(window, |_| ());
+            wait(window);
+            assert_eq!(title(), expected);
+        }
+        window.close();
+    }
+}
+
+#[test]
 fn private_windows_keep_the_manifest_title_and_use_only_preview_panels() {
     struct Simulated(mpsc::Sender<()>);
     impl otalk_runtime::Files for Simulated {

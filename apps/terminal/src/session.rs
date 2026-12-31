@@ -674,6 +674,7 @@ impl Session {
         let now = shell.and_then(|_| self.shared.shell_cwd());
         // (Only a folder that can be handed on and kept: `representable`.)
         let reported = self.exited.is_none().then(|| reported_cwd(&self.shared, now.as_deref(), external_brush)).flatten();
+        let now = now.filter(|p| is_live_proc_cwd(p));
         reported.or_else(|| resolve_shell_cwd(shell, self.exited.is_some(), self.spawn_cwd.as_deref(), |_| now.clone())).filter(|p| crate::said::representable(p))
     }
 
@@ -714,6 +715,7 @@ impl Session {
         {
             return Some(dir);
         }
+        let now = now.filter(|p| is_live_proc_cwd(p));
         resolve_foreground_cwd(fg, shell, exited, spawn, |pid| if Some(pid) == shell { now.clone() } else { proc_cwd(pid) }).filter(|p| crate::said::representable(p))
     }
 
@@ -913,11 +915,7 @@ impl BrushCheck {
         }
         let pid = shared.shell()?;
         let link = format!("/proc/{pid}/exe");
-        let path = std::fs::read_link(&link).ok()?;
-        let name = path.file_name()?;
-        if name != "brush" && name != "brush (deleted)" {
-            return None;
-        }
+        let path = crate::said::brush_executable(pid)?;
         const LIMIT: u64 = 64 << 20;
         let program = std::fs::File::open(&link).ok()?;
         let meta = program.metadata().ok()?;
@@ -1144,19 +1142,24 @@ mod tests {
             }
             program = copy;
         }
+        let launch_dir = if matches!(shell, FixtureShell::ExternalBrush) {
+            let dir = root.path().join("launch");
+            std::fs::create_dir(&dir).unwrap();
+            dir
+        } else {
+            root.path().to_owned()
+        };
         let (script, expected) = if matches!(shell, FixtureShell::ExternalBrush) {
             // Its own prompt reports the new folder without changing the process directory.
-            (r#"printf '\033]7;file://%s/job\007!' "$PWD"; read -r line"#, root.path().join("job"))
+            let prompt = r#"printf '\033]7;file://%s/job\007!' "$HOME"; read -r line"#;
+            (format!("{prompt}; cd \"$HOME\" && {prompt}"), root.path().join("job"))
         } else {
-            (r#"(cd job && printf '\033]7;file://%s\007' "$PWD") & wait; printf '!'; read -r line"#, root.path().to_owned())
+            (r#"(cd job && printf '\033]7;file://%s\007' "$PWD") & wait; printf '!'; read -r line"#.to_owned(), root.path().to_owned())
         };
-        let command = [program.to_str().unwrap().to_owned(), "-c".to_owned(), script.to_owned()];
+        let command = [program.to_str().unwrap().to_owned(), "-c".to_owned(), script];
         let size = WindowSize { num_cols: 80, num_lines: 24, cell_width: 8, cell_height: 16 };
         let env = [("HOME".into(), root.path().to_str().unwrap().to_owned())];
-        let launch = || {
-            let pty = crate::pty::Pty::spawn(Some(&command), Some(root.path()), None, size, &env).unwrap();
-            let child = Reap(pty.pid);
-            let mut master = File::from(pty.master);
+        let prompt = |master: &mut File, pid: libc::pid_t| {
             let mut output = Vec::new();
             // The parent prints ! after reaping the writer. Delay feeding
             // the emulator until the writer has gone and the parent is idle.
@@ -1171,17 +1174,24 @@ mod tests {
                     // SAFETY: Inspect only our child's status. Reap still owns the wait.
                     let status = unsafe {
                         let mut info: libc::siginfo_t = std::mem::zeroed();
-                        libc::waitid(libc::P_PID, pty.pid as _, &mut info, libc::WEXITED | libc::WNOWAIT | libc::WNOHANG);
+                        libc::waitid(libc::P_PID, pid as _, &mut info, libc::WEXITED | libc::WNOWAIT | libc::WNOHANG);
                         info.si_status()
                     };
-                    panic!("{} failed before its first prompt ({error}, child status {status})", program.display());
+                    panic!("{} failed before its prompt ({error}, child status {status})", program.display());
                 });
                 assert!(n > 0 && output.len() + n <= 4096);
                 output.extend_from_slice(&buf[..n]);
             }
+            output
+        };
+        let launch = || {
+            let pty = crate::pty::Pty::spawn(Some(&command), Some(&launch_dir), None, size, &env).unwrap();
+            let child = Reap(pty.pid);
+            let mut master = File::from(pty.master);
+            let output = prompt(&mut master, pty.pid);
             (child, master, output)
         };
-        let (child, master, output) = launch();
+        let (child, mut master, output) = launch();
         let start = Start::Attach { id: 1, pid: Some(child.0), cwd: None };
         let link = Link::test_offline();
         let (wake, drawn) = mpsc::channel();
@@ -1202,10 +1212,43 @@ mod tests {
         // A replay has to identify its own shell too. Replace an external
         // brush at the same path with the copy Doctor would have installed.
         if matches!(shell, FixtureShell::ExternalBrush) {
+            // A rename leaves the process in the same folder. The new tab
+            // follows the command folder, even after someone reuses the name.
+            let moved = root.path().join("moved");
+            std::fs::rename(&launch_dir, &moved).unwrap();
+            std::fs::create_dir(&launch_dir).unwrap();
+            assert!(matches!(session.new_shell_here(), Start::Spawn { cwd: here, .. } if here == cwd));
             session.woke();
-            link.test_attached(session.id, child.0, master.into(), output.clone());
+            link.test_output(session.id, &format!("\x1b]7;file://{}\x07!", launch_dir.display()));
+            drawn.recv_timeout(WAKE_GUARD).expect("stale folder report");
+            assert_eq!(session.foreground_cwd(), Some(moved.clone()));
+            session.woke();
+            link.test_output(session.id, std::str::from_utf8(&output).unwrap());
+            drawn.recv_timeout(WAKE_GUARD).expect("fresh folder report");
+            assert_eq!(session.cwd(), cwd);
+            std::fs::remove_dir(&launch_dir).unwrap();
+            std::fs::rename(&moved, &launch_dir).unwrap();
+            assert_eq!(session.foreground_cwd(), cwd);
+            // External brush keeps its process in the launch folder. Removing
+            // that folder and resetting the title must not lose its OSC 7.
+            std::fs::remove_dir(&launch_dir).unwrap();
+            std::fs::create_dir(&launch_dir).unwrap();
+            session.woke();
+            link.test_output(session.id, "\x1b]2;\x07!");
+            drawn.recv_timeout(WAKE_GUARD).expect("title reset");
+            assert!(matches!(session.new_shell_here(), Start::Spawn { cwd: here, .. } if here == cwd));
+            session.woke();
+            link.test_attached(session.id, child.0, master.try_clone().unwrap().into(), output.clone());
             drawn.recv_timeout(WAKE_GUARD).expect("external brush replay");
             assert_eq!(session.cwd(), cwd);
+            // A real cd changes the directory object. The very same report
+            // must now give way to the shell's process directory.
+            master.write_all(b"\n").unwrap();
+            let next = prompt(&mut master, child.0);
+            session.woke();
+            link.test_output(session.id, std::str::from_utf8(&next).unwrap());
+            drawn.recv_timeout(WAKE_GUARD).expect("prompt after cd");
+            assert_eq!(session.foreground_cwd().as_deref(), Some(root.path()));
             session.woke();
             std::fs::remove_file(&program).unwrap();
             std::fs::copy("/bin/sh", &program).unwrap();
@@ -1215,8 +1258,8 @@ mod tests {
             let (replacement, master, _) = launch();
             link.test_attached(session.id, replacement.0, master.into(), output);
             drawn.recv_timeout(WAKE_GUARD).expect("Olo brush replay");
-            assert_eq!(session.cwd().as_deref(), Some(root.path()));
-            assert_eq!(session.foreground_cwd().as_deref(), Some(root.path()));
+            assert_eq!(session.cwd().as_deref(), Some(launch_dir.as_path()));
+            assert_eq!(session.foreground_cwd().as_deref(), Some(launch_dir.as_path()));
         }
     }
 

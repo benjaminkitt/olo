@@ -1309,7 +1309,7 @@ fn core_limit(ui: &mut Ui, s: &PerformanceSettings, cores: &Arc<[Cores; 2]>, kep
                         .on_change(on),
                 );
             }
-            let performance = !here.performance.is_empty();
+            let performance = here.performance.len() < cores[0].performance.len();
             ui.note(match (taken.performance + taken.efficiency + taken.same, kept && cores[0] != cores[1]) {
                 (1, _) => "Background programs need at least one core.",
                 (_, false) => "Other programs can use these cores too.",
@@ -1330,7 +1330,9 @@ fn background_memory(ui: &mut Ui, s: &PerformanceSettings) {
         choice(ui, "Background programs give up their memory first", s.background_memory && divided, |s, v| s.background_memory = v);
     });
     if divided {
-        ui.note("They slow down when memory runs short. A program already running keeps the memory it has until it starts again.");
+        ui.note(
+            "Background programs slow down when memory runs short. When a program changes groups, new allocations count toward its new group. Existing memory counts toward the original group until freed.",
+        );
         return;
     }
     // The way out, which stays to be read and pressed whatever the group
@@ -1811,6 +1813,42 @@ fn ui_lint_the_last_core_stays_whatever_moves_its_slider() {
         }
     }
     window.close();
+}
+
+#[test]
+fn the_core_note_agrees_with_the_performance_slider() {
+    use olo_kit::{WindowOptions, lint::Lint};
+
+    let mut lint = Lint::new();
+    let panel = panel::Panel::Performance;
+    let (w, h) = panel.design();
+    let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
+    let settings = olo_protocol::Settings { keep_core: true, ..Default::default() };
+    crate::set_for_tests(crate::Prefs { settings: Some(settings.clone()), ..crate::lint::fresh_prefs() });
+    for (kept, left, note) in [
+        (2, 3, "Other programs can use these cores too. One more performance core is kept for the window server."),
+        (15, 4, "Other programs can use these cores too. One more core is kept for the window server."),
+    ] {
+        let settings = settings.clone();
+        let nodes = lint.tree_after(
+            &options,
+            move |cx| PanelView::new(panel, settings.clone(), cx),
+            move |v, cx| {
+                let st = state_of(v).unwrap();
+                let s = st.file.settings.as_mut().unwrap();
+                (s.enabled, s.background_limit) = (true, true);
+                let mut sch = st.scheduler.lock().unwrap();
+                sch.kept = Some(vec![kept]);
+                sch.cores = Some(Arc::new([thinkpads_cores(&[]), thinkpads_cores(&[kept])]));
+                drop(sch);
+                cx.notify();
+            },
+        );
+        let slider = nodes.iter().find(|n| n.role == "Slider" && n.name.as_deref() == Some(olo_kit::words::tr("Performance cores"))).unwrap();
+        let shown = olo_kit::tr!("{} of {}", 0, left).to_string();
+        assert_eq!(slider.value.as_deref(), Some(shown.as_str()));
+        assert!(nodes.iter().any(|n| n.role == "Label" && n.name.as_deref() == Some(olo_kit::words::tr(note))), "CPU {kept}: {note}");
+    }
 }
 
 /// Search lists the core limit's sliders for every kind of core. Each leads
