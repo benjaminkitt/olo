@@ -1291,10 +1291,25 @@ fn a_failed_turn_says_why_and_all_that_failed_are_told_at_once() {
     let (code, _, err) = rig.olo(&["send", "--all-errored", "--file", "/proc/self/fd/0", "--enter"]);
     assert!(code == 2 && err.contains("only a message"), "{err}");
     assert_eq!(["one", "two", "well"].iter().map(|n| rig.keys(n).len()).collect::<Vec<_>>(), before, "something was typed by a refused command");
-    // (Each takes it up: the test plays the agents.)
-    let took: Vec<_> = ["one", "two"].iter().map(|n| rig.when_typed(n, b"go on where you were.", working())).collect();
-    let sent = rig.json(&["send", "--all-errored", "--enter", "--json", "--", "The outage is over: go on where you were."]);
-    assert!(took.into_iter().all(|t| t.join().unwrap()), "{sent}");
+    // Show the complete draft while Rex checks the paste. Each agent
+    // starts work only when Return follows its own message.
+    let message = "The outage is over: go on where you were.";
+    let take = |name: &str, from: usize| {
+        let received = |enter: bool| {
+            let keys = rig.keys(name);
+            let Some(input) = keys.get(from..) else { return false };
+            String::from_utf8_lossy(input).split_once(message).is_some_and(|(_, tail)| !enter || tail.contains('\r'))
+        };
+        rig.wait("the retry message", || received(false));
+        rig.show(name, &format!("{0}\n❯ {message}\n{0}\n", rule()));
+        rig.wait("Return after the retry message", || received(true));
+        rig.show(name, &working());
+    };
+    let sent = std::thread::scope(|scope| {
+        scope.spawn(|| take("one", before[0]));
+        scope.spawn(|| take("two", before[1]));
+        rig.json(&["send", "--all-errored", "--enter", "--json", "--", message])
+    });
     assert_eq!((&sent["ok"], &sent["count"]), (&json!(true), &json!(2)), "{sent}");
     assert!(sent["sent"].as_array().unwrap().iter().all(|s| s["delivered"] == true), "{sent}");
     assert!(sent["sent"].as_array().unwrap().iter().all(|s| s["was"].as_str().is_some_and(|w| w.starts_with("API Error"))), "{sent}");
@@ -1302,7 +1317,7 @@ fn a_failed_turn_says_why_and_all_that_failed_are_told_at_once() {
     assert!(names.contains(&"one") && names.contains(&"two") && !names.contains(&"well"), "{sent}");
     for (i, name) in ["one", "two"].iter().enumerate() {
         let typed = String::from_utf8_lossy(&rig.keys(name)[before[i]..]).into_owned();
-        assert!(typed.contains("The outage is over: go on where you were."), "{name} was not told: {typed:?}");
+        assert!(typed.contains(message), "{name} was not told: {typed:?}");
     }
     assert_eq!(rig.keys("well").len(), before[2], "the child that is well was told too");
     // None left standing at an error (they work again): nothing to send, and said so.
@@ -4238,17 +4253,25 @@ fn a_message_is_sent_and_its_answer_waited_for() {
     // (At rest: "idle", or "done" where its conversation says its last turn is over.)
     let rests = || matches!(rig.status("partner")["state"].as_str(), Some("idle" | "done"));
     rig.wait("it to be at rest", rests);
+    let message = "What does the file say?";
     let ask = |more: &[&str]| {
-        let mut args = vec!["send", "partner", "What does the file say?", "--enter", "--wait"];
+        let mut args = vec!["send", "partner", message, "--enter", "--wait"];
         args.extend_from_slice(more);
         rig.olo(&args)
+    };
+    let submitted = |from: usize| {
+        rig.wait("the message followed by Return", || {
+            let keys = rig.keys("partner");
+            let Some(input) = keys.get(from..) else { return false };
+            String::from_utf8_lossy(input).split_once(message).is_some_and(|(_, tail)| tail.contains('\r'))
+        });
     };
 
     std::thread::scope(|scope| {
         // At rest: its answer is the turn the message begins, and nothing before it.
         let before = rig.keys("partner").len();
         let asked = scope.spawn(|| ask(&["--json", "--timeout", "40"]));
-        rig.wait("the message to be typed into it", || rig.keys("partner").len() > before);
+        submitted(before);
         std::thread::sleep(Duration::from_millis(700));
         assert!(!asked.is_finished(), "it answered with the rest the message was sent from");
         rig.show("partner", &working());
@@ -4263,7 +4286,7 @@ fn a_message_is_sent_and_its_answer_waited_for() {
         // Its answer alone, as text, where no JSON is asked.
         let typed = rig.keys("partner").len();
         let asked = scope.spawn(|| ask(&["--timeout", "40"]));
-        rig.wait("the second message to be typed into it", || rig.keys("partner").len() > typed);
+        submitted(typed);
         rig.show("partner", &working());
         rig.wait("the service to have seen it at work", || rig.status("partner")["state"] == "working");
         rig.says(PARTNER, "What does the file say?", "Still forty-two.");
@@ -4274,7 +4297,9 @@ fn a_message_is_sent_and_its_answer_waited_for() {
         // Into a turn already going: that turn's end is its answer.
         rig.show("partner", &working());
         rig.wait_state("partner", "working");
+        let typed = rig.keys("partner").len();
         let asked = scope.spawn(|| ask(&["--json", "--timeout", "40", "--force"]));
+        submitted(typed);
         std::thread::sleep(Duration::from_millis(700));
         assert!(!asked.is_finished());
         rig.says(PARTNER, "What does the file say?", "Forty-two, as before.");
@@ -4286,7 +4311,7 @@ fn a_message_is_sent_and_its_answer_waited_for() {
         // It asks leave in the message's turn: status 3, said, and it still asks.
         let typed = rig.keys("partner").len();
         let asked = scope.spawn(|| ask(&["--timeout", "40"]));
-        rig.wait("the next message and Enter to be typed into it", || rig.keys("partner")[typed..].contains(&b'\r'));
+        submitted(typed);
         rig.show("partner", &asking("git push origin main", 0));
         let (code, out, err) = asked.join().unwrap();
         assert!(code == 3 && out.is_empty() && err.contains("`partner` asks leave") && err.contains("git push origin main"), "{code}: {out}{err}");
@@ -5462,11 +5487,12 @@ fn round2_2_3_4_5_minder_gates_watches_send_and_non_approval_questions() {
     assert_eq!(q_ev["event"], "waiting_question", "{q_ev}");
     cur = q_ev["cursor"].as_u64().unwrap();
     let before_q = rig.keys("alpha").len();
-    let q_answered = rig.when_typed("alpha", b"postgres", working());
+    let q_answered = rig.when_typed("alpha", b"\r", working());
     let sent_q = minder.mind("send alpha 'postgres' --enter --json");
     assert_eq!(sent_q["ok"], json!(true), "minder must be able to answer non-approval WaitingQuestion with text+--enter: {sent_q}");
     assert!(q_answered.join().unwrap(), "alpha did not receive postgres answer");
-    assert!(rig.keys("alpha")[before_q..].windows(b"postgres".len()).any(|w| w == b"postgres"));
+    let typed = rig.keys("alpha");
+    assert!(String::from_utf8_lossy(&typed[before_q..]).split_once("postgres").is_some_and(|(_, tail)| tail.contains('\r')));
 
     // #2b: named `mind watch alpha` ends with words when lead runs `mind alpha --off` (never returns alpha's next question).
     let named_watch = {
