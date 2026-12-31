@@ -5,8 +5,9 @@
 #   tools/dev/armada-host/type-into-shell.sh \
 #     | podman exec -i -t HOST runuser -u olo-agent-armada -- /usr/local/bin/brush -l > out.txt
 #
-# brush 0.5.0 echoes one of a line's letters a second time, after its Enter, about once in
-# thirty lines ("0z14-0123…"): with no Olo program between (2026-12-04; docs/TODO.md).
+# A Podman run on 2026-12-04 showed "0z14-0123…" after Enter on one of
+# these lines. Compare the command in brush history with its output.
+# The PTY can echo part of the next command while a program is running.
 sleep 1.5
 i=1
 while [ $i -le 30 ]; do

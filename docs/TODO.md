@@ -26,13 +26,6 @@ release candidate's layouts before publication.
 
 ## Working on now
 
-- **GTK 4 menu names and digit keys
-  ([#320](https://github.com/benmyles/olo/issues/320)).**
-  GNOME Calculator 51.1 with GTK 4.24.2 gave all ten menu items
-  names. `key 8` followed by `type 8` showed 88. Compare with the
-  affected build. Reading and invoking a foreign app’s whole menu
-  bar is a separate request.
-
 - **Draft for the next release notes.** If you use Olo’s BBRv3
   module, open Olo Doctor and choose “Update It” under “Update the
   BBRv3 service”. Then restart the computer to load the new module.
@@ -16451,18 +16444,16 @@ spaces when another filter changes. Four tests, each failing on main
     some 790 words a language, with the lints run in each to see what
     runs past its room. A bundle of its own, and not a bug fix: Ben's to
     say when.
-  - [ ] **brush doubles a letter now and then** (not Armada's: typed
-    straight into `brush -l` under podman's own terminal, a key every 30
-    ms, one line in thirty came out as "0z14-0123…": a letter of the line
-    echoed a second time after its Enter; `tools/dev/armada-host/
-    type-into-shell.sh`). And what is typed in the second after a command
-    is started can be lost to it (systemd's shell integration runs a
-    program a command, and brush empties the terminal's input as it hands
-    it over). brush 0.5.0 is what Rex's hosts have too. To root-cause in
-    brush (reedline), or to choose another shell for the accounts.
-    (To try again now that an Armada host's terminal answers what a
-    program asks of it, 2026-12-04: the letter was seen under podman's own
-    terminal too, so it is not expected to be that.)
+  - [x] **Check for repeated keys in brush.** On 2026-12-04 one
+    Podman run showed "0z14-0123…" after Enter in `brush -l`.
+    With the brush 0.5.0 build Armada and Rex install, a private
+    Olo Terminal and a direct PTY each ran the 30 lines from
+    `tools/dev/armada-host/type-into-shell.sh` at 30 ms per key.
+    Every command reached brush once and every result matched.
+    In six of eight typing tests, the PTY echoed a prefix while
+    `sleep` was still running. Brush then drew the complete command.
+    No input was lost. The original Podman account’s systemd hooks
+    and Armada’s remote connection were outside this check.
   - [x] **Connecting took ten seconds and more where UDP doesn't pass**
     (the rig; any host behind a firewall): four of them waiting for QUIC
     each time. A host QUIC didn't reach isn't tried again for ten minutes.
@@ -18133,6 +18124,10 @@ spaces when another filter changes. Four tests, each failing on main
      and `frame_submitted`, alongside the input thread. Running
      the NVIDIA card at 100% for 90 seconds by itself did not
      reproduce the stall.
+     The optional input thread used to replay the whole pointer
+     backlog after each movement. In a private test it processed
+     700 movements in 700 steps, down from 245,272. The test held
+     the compositor back. It cannot tell us what delayed it.
      With the card idle for three hours, the trace caught 23 dropped
      frames. Twenty were one 40 Hz frame late. Median draw time was
      10.3 ms with about 2 ms of timed work. The CPU 2 kernel workers
@@ -22470,6 +22465,10 @@ spaces when another filter changes. Four tests, each failing on main
      would have to rebuild the device, swapchains and caches.
      In a private DRM guest, app_server reported an unusable EGL
      renderer at startup and exited with status 1 without panicking.
+     In a test with two simulated display controllers, removing
+     one left their shared renderer available. Check an adapter
+     that borrows the primary GPU if that GPU leaves. Try a wake, a
+     pending screenshot and input on a remaining display.
      (f) Prepare the driver report for Ben to send. A low-priority
      queue can wait for seconds even when the firmware is working.
      (g) If another program's low-priority queue can still cause a
@@ -22941,14 +22940,14 @@ spaces when another filter changes. Four tests, each failing on main
      (`-EAGAIN`, tried again later) and can keep its save buffer from
      one suspend to the next so a suspend allocates nothing: part of
      the patched driver, below.
-  5. ~~No console on cards with no display~~: Doctor offers the
-     option that leaves it (Turn Off the Console: `nvidia_drm
-     fbdev=0`, from the next start), on certain evidence only (the
-     review found it offered from a card whose connectors could no
-     longer be read, and for two cards where one had a display).
+  5. **Turn Off the Console.** Doctor offers `nvidia_drm fbdev=0`
+     only when every NVIDIA card has no display connector and
+     another GPU started the computer. The helper checks again
+     before writing (`aac9d2a9c`). A changed boot marker, a second
+     card with a connector or an incomplete PCI list stopped a queued
+     repair in the private test. Fix and Undo left a local file alone.
      After an authorized change and restart, check that `fbdev`
-     reads N and render offload still works. Check that the helper
-     verifies the hardware again before applying a queued change.
+     reads N and render offload still works.
   5b. **The renderer's driver, and tests off the GPU: what Astra's
      second review left** (/var/tmp/claude-blueferry/review2/
      answer.md; what it found wrong is fixed: HACKING, "One Vulkan
@@ -31509,8 +31508,9 @@ need Ben".)
 - **Text in TailRemote ([#323](https://github.com/benmyles/olo/issues/323#issuecomment-8241929017)).**
   Compare the same text in an Olo screenshot and the remote view.
   We need the app, display scale, zoom and whether the difference
-  remains when the window stops moving. The local capture checks
-  have not identified which step changes the text.
+  remains when the window stops moving. At five display scales the
+  local and captured text matched exactly after `82b4641f5`. We
+  still need to compare the decoded picture on the affected client.
 - **Thincast on macOS ([#323](https://github.com/benmyles/olo/issues/323)).**
   Check copying text in both directions and moving a window on the
   affected setup. Private RDP tests covered Unicode, plain text and
@@ -31696,9 +31696,11 @@ people.
   timings together when the delay recurs. Check what held up the
   main thread. The optional input thread is available in Preferences
   under Performance. Compare both settings on the same workload if
-  the 99th percentile exceeds 4 ms. The private timing tests cover
-  the rolling window and exclude the time a window was hidden or
-  had no display. They cannot identify the historical stall.
+  the 99th percentile exceeds 4 ms. The motion counter kept all
+  18,000 reports in a simulated minute at 300 reports per second.
+  The separate click and key timings now discard a sample if
+  its window disappears before submission or its display leaves
+  before presentation. Neither test identifies the original delay.
 
 - **The best baseline palm model there is** (Ben, 2026-11-02): "try to
   optimize the baseline as much as you can -- and if it would be better
@@ -31807,6 +31809,27 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**GTK 4 menu names and digit keys
+  ([#320](https://github.com/benmyles/olo/issues/320)).**~~
+  Calculator 50.0 with GTK 4.22.5 now reports all ten menu names.
+  Selecting “Fixed” by name worked at five scales from 1× to 2×
+  (`e2bb1b533`). In Calculator 51.1, `key 8` followed by `type 8`
+  showed 88. Listing and invoking entire menus remains in #328.
+- ~~**Sharing a display while it is off (`33f87ebf7`).**~~ The viewer
+  waits until the display comes back. If it comes back as a mirror,
+  the first frame shows the new source. All 80 pictures matched
+  across five private runs.
+- ~~**Automatic text rendering on virtual displays (`82b4641f5`).**~~
+  Without physical measurements the kit uses the window’s scale.
+  The bundled fonts now honor the hinting choice. All 162 pairs of
+  local and captured images matched at five scales. All 54 unhinted
+  panels kept their original pixels.
+- ~~**Armada host setup inside a container (`bd43e16b3`).**~~
+  Setup leaves the host’s file watch limits alone. Running it again
+  in a Debian container proposed no more changes. The test shell
+  reads the whole pasted turn before answering a Vault question.
+  All 24 host cases passed across 25 private guests.
 
 - ~~**Phone inboxes and alerts (`9a5d476d3`).**~~ A message keeps
   the sender and recipients supplied with its body. When the phone
@@ -32511,7 +32534,11 @@ people.
   counters keeps the samples used to draw the pointer. On five
   private desktops, all 52,404 simulated moves and 11,661 frame
   requests completed, including during slow sensor reads. The
-  reported freeze on a physical HP laptop (#132) remains open.
+  reported freeze on an HP ProBook running CachyOS (#132) remains
+  open. On two private displays, 7,200 more movements reached the
+  expected screen while Activity Monitor was running, paused or
+  minimized. We still need the affected build, the open section,
+  which input device froze and whether quitting Activity helped.
 - ~~**Cropping video in Viewer.**~~ A drag over the picture keeps
   playback paused. The controls below the picture and over it in
   fullscreen still work without clearing the crop.
