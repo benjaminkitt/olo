@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Dismiss confirms the number of selected items
+
+*16:48*
+
+In Russian, 1 and 21 use the same noun form. The confirmation now names all 21 selected items. Dismissing a single item still takes one click.
+
+![Dismiss confirms the number of selected items](2026-12-30/164856-dismiss-confirms-the-number-of-selected-items.png)
+
+### Every project row shows its host
+
+*16:48*
+
+At 1.5× the first row in Needs You used to squeeze the project and host onto one line. It now gives the host its own line like the rows below it.
+
+![Every project row shows its host](2026-12-30/164855-every-project-row-shows-its-host.png)
+
+### Armada’s Helm fits a horizontal third
+
+*16:48*
+
+In a short tile, Helm places Search and the host menu side by side. Both project filters and the buttons below them stay visible.
+
+![Armada’s Helm fits a horizontal third](2026-12-30/164855-armada-s-helm-fits-a-horizontal-third.png)
+
 ### Armada can start a new sign-in when Reconnect can’t find the old one
 
 *16:26*

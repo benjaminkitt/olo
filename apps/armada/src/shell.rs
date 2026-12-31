@@ -310,8 +310,8 @@ mod tests {
         let _lint = olo_kit::lint::Lint::new();
         let window = crate::tree_rows::sidebar_with_a_host();
         ask(&window, |app, cx| app.command("helm", cx));
-        ask(&window, |_, cx| cx.resize_window(olo_kit::size(px(1264.0), px(230.0))));
-        olo_kit::lint::until_drawn(&window, "the horizontal third", |_, cx| !cx.resize_pending() && f32::from(cx.viewport_size().height) == 230.0);
+        ask(&window, |_, cx| cx.resize_window(olo_kit::size(px(1254.0), px(223.0))));
+        olo_kit::lint::until_drawn(&window, "the horizontal third", |_, cx| !cx.resize_pending() && f32::from(cx.viewport_size().height) == 223.0);
         let nodes = olo_kit::lint::nodes(&window);
         let section = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(tr("Section"))).expect("Helm's section menu");
         let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_fills);
@@ -331,9 +331,20 @@ mod tests {
                 (line.baseline * scale).round() as i32
             };
             let nodes = olo_kit::lint::nodes(&window);
+            let active = nodes.iter().find(|n| n.role == "CheckBox" && n.name.as_deref() == Some(tr("Active projects only"))).expect("active filter");
+            let requests = nodes.iter().find(|n| n.role == "CheckBox" && n.name.as_deref() == Some(tr("With open requests"))).expect("request filter");
+            let hosts = nodes.iter().find(|n| n.role == "ComboBox" && n.name.as_deref() == Some(tr("Host"))).expect("host menu");
+            let search = nodes.iter().find(|n| n.role == "TextInput" && n.x < hosts.x).expect("project search beside the host menu");
+            assert!(hosts.x - search.x - search.width >= m::TIGHT - 0.5, "the host menu crowds search at {scale}×: {search:?} {hosts:?}");
+            let centers = (hosts.y + hosts.height / 2.) - (search.y + search.height / 2.);
+            assert!((centers * scale).abs() <= 1., "search is off the host row at {scale}×: {search:?} {hosts:?}");
+            assert!(active.y - search.y - search.height >= m::TIGHT - 0.5, "the filter crowds search at {scale}×: {search:?} {active:?}");
+            let gap = active.y - hosts.y - hosts.height;
+            assert!(gap >= m::TIGHT - 0.5, "the filter crowds the host menu at {scale}×: {gap} points");
             for name in ["New Project…", "Hosts…"] {
                 let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(tr(name))).expect("sidebar button");
-                assert!(button.y + button.height <= 230. - m::WINDOW_INSET, "{name} at {scale}×: {button:?}");
+                assert!(button.y - requests.y - requests.height >= m::TIGHT - 0.5, "the filter crowds {name} at {scale}×");
+                assert!(button.y + button.height <= 223. - m::WINDOW_INSET, "{name} at {scale}×: {button:?}");
                 assert_eq!(baseline(name), baseline("Open Project"), "{name} at {scale}×");
             }
         }

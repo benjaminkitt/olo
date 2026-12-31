@@ -6,6 +6,8 @@ use olo_armada_proto::helm::{Need, State};
 use olo_kit::{widgets::PaneSwitch, words::tr};
 use std::time::Duration;
 
+const LIST_MIN: f32 = 360.;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Position {
     first: Option<Key>,
@@ -542,8 +544,16 @@ fn shows_chips(rows: &[Row], needs: bool) -> bool {
     !needs && rows.iter().any(|r| crate::accent::hue(r.accent.as_deref()).is_some())
 }
 
-fn draw(row: &Row, fields: &[Field], cell: &mut Cell, g: &mut Painter, now: i64, needs: bool, chips: bool) {
+#[derive(Clone, Copy)]
+struct RowLayout {
+    needs: bool,
+    chips: bool,
+    one_line: bool,
+}
+
+fn draw(row: &Row, fields: &[Field], cell: &mut Cell, g: &mut Painter, now: i64, layout: RowLayout) {
     use Field::*;
+    let RowLayout { needs, chips, one_line } = layout;
     let palette = theme::palette();
     let p = &palette;
     let quiet = if cell.selected { cell.text_color } else { style::secondary_text(p) };
@@ -567,9 +577,8 @@ fn draw(row: &Row, fields: &[Field], cell: &mut Cell, g: &mut Painter, now: i64,
             cell.bounds.size.width = (cell.bounds.size.width - px(CHIP_ROOM)).max(px(0.));
         }
         let bounds = cell.bounds;
-        let inline = !bottom.is_empty() && bounds.size.height < px(2. * m::LABEL_ROW);
         let both;
-        let (top, bottom) = if inline {
+        let (top, bottom) = if one_line && !bottom.is_empty() {
             both = format!("{top} · {bottom}");
             (both.as_str(), "")
         } else {
@@ -690,10 +699,13 @@ impl List {
         let paint = rows.clone();
         let hashes = rows.clone();
         let looks = style::key((&fields, self.height.to_bits(), chips));
+        // Choose once from the list's row height. At fractional scales,
+        // a 32-point row can measure less than 32 between its edges.
+        let layout = RowLayout { needs, chips, one_line: self.height < 2. * m::LABEL_ROW };
         let keys = self.keys.clone();
         let open = self.keys.clone();
         let mut list = ColumnListView::new(cx, which, &self.model, cols, rows.len(), move |_, cell, g| {
-            draw(&paint[cell.row], &fields, cell, g, now, needs, chips);
+            draw(&paint[cell.row], &fields, cell, g, now, layout);
         })
         .row_key(move |_, i| {
             let r = &hashes[i];
@@ -773,7 +785,6 @@ impl ArmadaApp {
     fn helm_sidebar(&mut self, width: f32, height: f32, alone: bool, cx: &mut Cx<Self>) -> Element {
         use olo_kit::widgets::{Sidebar, sidebar};
         let slim = height < 460.;
-        const LIST_MIN: f32 = 360.;
         let tiny = height < LIST_MIN;
         let w = width - 2. * m::SPACING;
         let view = &self.helm.view;
@@ -797,18 +808,24 @@ impl ArmadaApp {
             hosts[0] = hosts[0].clone().value(olo_kit::words::count(total as u64, "1 project", "{n} projects"));
         }
         let host_changed = move |i: &usize| Msg::Helm(Message::Host(i.checked_sub(1).and_then(|n| ids.get(n).cloned())));
+        let header = shell::header_height(height);
+        // The rule sits below the header. Leave the full gap after it.
+        let picker_gap = 1. + m::TIGHT;
+        let bottom = (shell::FOOTER - if tiny { m::SMALL_BUTTON_HEIGHT } else { shell::ROW }) / 2.;
+        // If the host menu would squeeze the filters, put it beside the search
+        // field. Keep both checkboxes and the full gap above and below them.
+        let fields = header + picker_gap + 3. * (m::CONTROL_HEIGHT + m::TIGHT) + m::SMALL_BUTTON_HEIGHT;
+        let space = height - fields - bottom;
+        let paired = tiny && view.page == Page::Overview && space < 2. * m::MARK_ROW + m::TIGHT;
+        let host_width = if paired { (w - m::TIGHT) / 2. } else { w };
         let host_list = if tiny {
             let labels = hosts.into_iter().map(|r| r.label).collect();
-            MenuField::new("helm-hosts", labels, chosen).width(w).name("Host").on_change(cx.msg_with(host_changed)).into_element()
+            MenuField::new("helm-hosts", labels, chosen).width(host_width).name("Host").on_change(cx.msg_with(host_changed)).into_element()
         } else {
             let filters = if view.page == Page::Overview { 2. * shell::ROW } else { 0. };
             let list = Sidebar::new("helm-hosts", hosts, chosen).bare().checked_scope(px(filters)).on_choose(cx.msg_with(host_changed));
             div().flex_1().min_h_0().w_full().child(list.build(cx)).into_element()
         };
-        let header = shell::header_height(height);
-        // The rule sits below the header. Leave the full gap after it.
-        let picker_gap = 1. + m::TIGHT;
-        let bottom = (shell::FOOTER - if tiny { m::SMALL_BUTTON_HEIGHT } else { shell::ROW }) / 2.;
         let mut side = div().relative().flex().flex_col().px(px(m::SPACING)).pb(px(bottom)).w(px(width)).flex_shrink_0().h_full().bg(shell::ground()).child(shell::backdrop(header));
         side = side.child(self.mode_header(width, header, alone, cx));
         if tiny {
@@ -834,14 +851,22 @@ impl ArmadaApp {
         }
         let hint = if view.page == Page::History { "Job or run" } else { "Filter projects or agents…" };
         let room = f32::from(style::text_width(tr(hint), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))) + 40.;
-        self.helm.search.update(cx, |s, cx| s.field().update(cx, |f, cx| f.set_hint(if w < room { "Filter…" } else { hint }, cx)));
-        // The search field includes a 27 point inset for its magnifier.
-        side = side.child(div().w_full().px(px(1.)).py(px(m::TIGHT)).child(&self.helm.search));
+        let search_width = if paired { w - host_width - m::TIGHT } else { w };
+        self.helm.search.update(cx, |s, cx| s.field().update(cx, |f, cx| f.set_hint(if search_width < room { "Filter…" } else { hint }, cx)));
+        let search = div().w(px(search_width)).px(px(1.)).child(&self.helm.search);
+        let (beside, below) = if paired { (Some(host_list), None) } else { (None, Some(host_list)) };
+        side = side.child(div().flex().items_center().w_full().flex_shrink_0().py(px(m::TIGHT)).gap(px(m::TIGHT)).child(search).children(beside));
         if view.page == Page::Overview {
             let mark = if tiny { m::SPACING } else { m::WINDOW_INSET };
-            // Leave the bottom inset below New Project and Hosts even at the minimum height.
-            let fields = header + picker_gap + 3. * (m::CONTROL_HEIGHT + m::TIGHT) + m::SMALL_BUTTON_HEIGHT;
-            let pitch = if tiny { ((height - fields - bottom) / 2.).clamp(m::LABEL_ROW, shell::ROW) } else { shell::ROW };
+            // Sharing the search row frees one control height. At the minimum
+            // window height two sidebar rows would push the buttons down.
+            let pitch = if paired {
+                m::CONTROL_HEIGHT
+            } else if tiny {
+                ((space - m::TIGHT) / 2.).min(shell::ROW)
+            } else {
+                shell::ROW
+            };
             let toggle = |label, checked, message: fn(bool) -> Message| {
                 CheckBox::new(label, checked).height(pitch).label_gap(shell::LABEL_X - mark - m::MARK_SIZE).on_toggle(cx.msg_with(move |v: &bool| Msg::Helm(message(*v))))
             };
@@ -849,6 +874,7 @@ impl ArmadaApp {
                 div()
                     .flex().flex_col().flex_shrink_0()
                     .pl(px(mark - m::SPACING))
+                    .pb(px(if tiny && !paired { m::TIGHT } else { 0. }))
                     .child(toggle("Active projects only", view.active_only, Message::Active).into_element().track_focus(&self.helm.table.first_filter))
                     .child(toggle("With open requests", view.needs, Message::Needs)),
             );
@@ -858,9 +884,9 @@ impl ArmadaApp {
         } else if !tiny {
             side = side.child(short_rule().pb(px(pad)));
         }
-        side = side.child(host_list);
+        side = side.children(below);
         if tiny {
-            side = side.child(
+            side = side.child(div().flex_1().min_h_0()).child(
                 div()
                     .flex()
                     .w_full()
@@ -880,7 +906,7 @@ impl ArmadaApp {
         side.into_element()
     }
 
-    fn helm_content(&mut self, mut rows: Rows, width: f32, height: f32, now: i64, cx: &mut Cx<Self>) -> Element {
+    fn helm_content(&mut self, mut rows: Rows, width: f32, height: f32, small_buttons: bool, now: i64, cx: &mut Cx<Self>) -> Element {
         let edge = if width < 400. { m::SPACING } else { m::WINDOW_INSET };
         let room = width - 2. * edge;
         let short = height < 430.;
@@ -928,7 +954,11 @@ impl ArmadaApp {
             let content = self.helm.deck.body(strip, &self.connections, look, room, tight, cx);
             return div().size_full().px(px(edge)).pt(px(gap)).pb(px(edge)).child(content).into_element();
         }
-        let slot = if short {
+        // The short table already puts the details beside the request.
+        // Keep the project and host on that same line.
+        let slot = if compact && queue {
+            m::CONTROL_HEIGHT
+        } else if short {
             32.
         } else if queue {
             46.
@@ -956,8 +986,11 @@ impl ArmadaApp {
             }
         }
         let title = |s| StringView::new(s).bold(true).height(m::LABEL_ROW);
-        let heading = || div().flex().items_center().gap(px(m::SPACING)).h(px(m::CONTROL_HEIGHT)).w_full().flex_shrink_0();
-        let quiet = |s: String| div().flex_1().min_w_0().child(StringView::new(s).dim(true).right(true).cut_words(true));
+        // A horizontal third needs both headings at their natural height
+        // to show the first project's second line above the footer.
+        let title_h = if compact { m::LABEL_ROW } else { m::CONTROL_HEIGHT };
+        let heading = || div().flex().items_center().gap(px(m::SPACING)).min_h(px(title_h)).w_full().flex_shrink_0();
+        let quiet = |s: String| div().flex_1().min_w_0().child(StringView::new(s).dim(true).right(true).cut_words(true).height(title_h));
         let mut body = div().flex().flex_col().h_full().w_full().px(px(edge)).pt(px(gap)).gap(px(gap));
         let mut selected = None;
         let mut label = String::new();
@@ -1031,7 +1064,7 @@ impl ArmadaApp {
                 } else {
                     olo_kit::tr!("{} working · {} idle · {} blocked · {} stopped · {} jobs running", work, idle, blocked, stopped, jobs)
                 };
-                body = body.child(heading().child(StringView::new(olo_kit::tr!("Projects ({})", rows.shown)).bold(true)).child(quiet(summary)));
+                body = body.child(heading().child(StringView::new(olo_kit::tr!("Projects ({})", rows.shown)).bold(true).height(title_h)).child(quiet(summary)));
                 let key = table.projects.model.selected_row().and_then(|i| table.projects.keys.get(i)).cloned();
                 (table.projects.element(rows.projects, room, now, false, !compact, cx), key)
             };
@@ -1048,18 +1081,22 @@ impl ArmadaApp {
             }
             body = body.child(div().flex_1().min_h_0().w_full().child(panel));
         }
-        let mut button = Button::new(action).min_width(116.).enabled(selected.is_some());
+        // Use the sidebar buttons' height for the whole footer row. At 1.75×
+        // the centers of 20- and 24-point controls can round half a pixel apart.
+        let caption_h = if small_buttons { m::SMALL_BUTTON_HEIGHT } else { m::CONTROL_HEIGHT };
+        let button = Button::new(action);
+        let mut button = if small_buttons { button.small().beside(style::PLAIN_SIZE) } else { button }.min_width(116.).enabled(selected.is_some());
         if let Some(key) = selected {
             button = button.id(format!("helm-open-{}", style::key(&key))).on_click(cx.msg(Msg::Helm(Message::Open(key))));
         }
         let mut end = div().flex().items_center().gap(px(m::SPACING)).h(px(footer)).flex_shrink_0().w_full();
         if room > 500. {
             let w = f32::from(style::text_width(label.clone(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD))).ceil().min(room * 0.45);
-            end = end.child(div().w(px(w)).child(StringView::new(label.clone()).bold(true).cut(true)));
+            end = end.child(div().w(px(w)).child(StringView::new(label.clone()).bold(true).cut(true).height(caption_h)));
         } else {
             note = label;
         }
-        body.child(end.child(div().flex_1().min_w_0().child(StringView::new(note).dim(true).cut_words(true))).child(button)).into_element()
+        body.child(end.child(div().flex_1().min_w_0().child(StringView::new(note).dim(true).cut_words(true).height(caption_h))).child(button)).into_element()
     }
     pub(crate) fn helm_body(&mut self, cx: &mut Cx<Self>) -> Element {
         let now = olo_armada_proto::now_ms();
@@ -1121,7 +1158,8 @@ impl ArmadaApp {
             if !self.active_tiles() {
                 self.helm.deck.hide(cx);
             }
-            let content = if page == Page::History { self.history_page(pane, height, cx) } else { self.helm_content(rows, pane, height, now, cx) };
+            let small_buttons = !narrow && tall < LIST_MIN && page == Page::Overview;
+            let content = if page == Page::History { self.history_page(pane, height, cx) } else { self.helm_content(rows, pane, height, small_buttons, now, cx) };
             body = body.child(div().flex_1().min_w_0().h_full().flex().flex_col().child(head).child(shell::rule()).child(div().flex_1().w_full().min_h_0().child(content)));
         }
         let mut root = div().relative().flex().flex_col().size_full();

@@ -1,8 +1,6 @@
-//! Self-contained bundled fonts & SVG icons for standalone single-binary
-//! `olo-armada` releases on any Linux Wayland x86_64 desktop and macOS ARM64.
-//!
-//! Registered once at startup into `olo_xdg`, so typography and icons are
-//! pixel-identical even with zero `/usr/share/olo` files on disk.
+//! Armada registers its bundled Noto fonts and SVG icons with `olo_xdg`
+//! at startup so the standalone AppImage can use them on desktops
+//! without `/usr/share/olo`.
 
 static BUNDLED_FONTS: &[&[u8]] = &[
     include_bytes!("../../../data/fonts/NotoSans[wght].ttf"),
