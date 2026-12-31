@@ -137,8 +137,7 @@ pub struct Asking(pub u64, pub Approval);
 pub enum Approval {
     Question(Ask),
     DrawingChoice(usize),
-    OtherAnswer(u64, usize),
-    OtherTrustAnswer(String, usize),
+    OtherAnswer { key: u64, request_key: u64, choices_key: u64, at: usize },
     Field(Agent),
     Unknown,
 }
@@ -151,16 +150,17 @@ impl Approval {
                 Some(Countdown::DrawingChoice(at)) => return Self::DrawingChoice(at),
                 None => {}
             }
-            // A partial command can still have the mark on its
-            // original first row. Only a different row is evidence
-            // of a change of selection.
+            // Changing Yes to a permanent grant can make the whole list
+            // ineligible without moving the mark. Keep the list to notice
+            // that change even if the old labels return.
             if let Some(choice) = olo_agent_screen::parse_approval(agent, screen)
-                && let Some(at) = choice.selected_index.filter(|&i| i > 0)
+                && let Some(at) = choice.selected_index
+                && (at > 0 || agent != Agent::Claude || choice.command_whole)
             {
-                return Self::OtherAnswer(choice.key, at);
+                return Self::OtherAnswer { key: choice.key, request_key: choice.request_key(agent), choices_key: choice.choices_key(), at };
             }
-            if let Some(trust) = olo_agent_screen::parse_folder_trust_for(agent, screen).filter(|p| p.whole && p.marked && p.selected_index != p.trust_index) {
-                return Self::OtherTrustAnswer(trust.question, trust.selected_index);
+            if let Some(trust) = olo_agent_screen::parse_folder_trust_for(agent, screen).filter(|p| p.whole && p.marked) {
+                return Self::OtherAnswer { key: trust.choice_key(), request_key: trust.request_key(agent), choices_key: trust.choices_key(), at: trust.selected_index };
             }
         } else if olo_agent_screen::at_prompt(agent, screen) {
             return Self::Field(agent);

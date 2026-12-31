@@ -479,6 +479,7 @@ pub struct Live {
     /// intervenes, a handover or a Return with no clear dismissal.
     /// A new question or a positive reading elsewhere clears the pause.
     list_skip: Option<ListSkip>,
+    list_menu: ListMenu,
     /// True for a child reconciled or adopted from a previous service until
     /// resolved on an ordered, conclusive live frame (standing box placed in
     /// `list_skip`, standing survey marked `Stays`, or positive `elsewhere`).
@@ -673,12 +674,58 @@ pub struct LookedBox {
 }
 
 impl LookedBox {
+    // A bare row can start below a blank line without changing any
+    // parsed label. Confirm the completed list afresh in that case.
+    fn transition_key(&self, ap: &olo_agent_screen::ApprovalPrompt) -> String {
+        let prefix = if ap.drawing_choice { "drawing" } else { "box" };
+        format!("{prefix}:{}", self.key)
+    }
+
     /// What its events are deduplicated by: `box:b{n}-{hash}`, with the
     /// hash they were told with (the build before's, for a box taken up
     /// by its key: a refresh of its event, its standing check and its
     /// first event here are the same box's, not another's).
     pub fn dedupe_key(&self) -> String {
         format!("box:b{}-{:08x}", self.number, self.dedupe_hash)
+    }
+}
+
+/// A command can explicitly answer the current box by its list.
+/// Only the service's own answer needs an unchanged menu.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ListReply {
+    Requested,
+    Automatic,
+}
+
+#[derive(Default)]
+struct ListMenu {
+    first: Option<(u64, u64)>,
+    changed: bool,
+    drawing: bool,
+}
+
+impl ListMenu {
+    fn observe(&mut self, agent: olo_agent_screen::Agent, ap: &olo_agent_screen::ApprovalPrompt) {
+        self.drawing = ap.drawing_choice || !ap.command_whole;
+        if self.drawing {
+            return;
+        }
+        let request = ap.request_key(agent);
+        let choices = ap.choices_key();
+        if let Some((previous, first)) = self.first
+            && previous == request
+        {
+            // Keep the pause even if the old labels come back.
+            self.changed |= first != choices;
+        } else {
+            self.first = Some((request, choices));
+            self.changed = false;
+        }
+    }
+
+    fn paused(&self) -> bool {
+        self.changed || self.drawing
     }
 }
 
@@ -787,6 +834,7 @@ impl Live {
                     retired_answered = true;
                 }
                 self.list_skip = None;
+                self.list_menu = ListMenu::default();
                 self.adopted_box = None;
                 if self.adopted_pending && self.survey == SurveyState::Idle {
                     self.adopted_pending = false;
@@ -1008,6 +1056,7 @@ impl Live {
             boxes: 0,
             last_elsewhere_box: 0,
             list_skip: None,
+            list_menu: ListMenu::default(),
             adopted_pending: false,
             read_seq: 0,
             accepted_seq: 0,
@@ -2109,10 +2158,9 @@ fn later_helper(proc_root: &std::path::Path, pid: i32, release: Option<&str>, re
     let release = release.filter(|s| !s.is_empty());
     if req.proto <= PROTO
         && let Some(current) = release
+        && (req.proto < PROTO || release_order(req.release_tag.as_deref()?)? <= release_order(current)?)
     {
-        if req.proto < PROTO || release_order(req.release_tag.as_deref()?)? <= release_order(current)? {
-            return None;
-        }
+        return None;
     }
     let peer = proc_root.join(format!("{pid}/exe"));
     let theirs_at = std::fs::read_link(&peer).ok()?;
@@ -2632,6 +2680,9 @@ impl Service {
             }
             let elsewhere = is_positively_elsewhere(&cls) && !survey;
             boxed = if ordered {
+                if let (Some(agent), Some(ap)) = (entry.cli.screen_agent(), cls.approval.as_ref()) {
+                    live.list_menu.observe(agent, ap);
+                }
                 let (b, retired_answered) = live.box_after(cls.approval.as_ref(), elsewhere, service_gen, self.incarnation);
                 if retired_answered {
                     notify_state = Some(live.state_notify.clone());
@@ -3376,11 +3427,11 @@ impl Service {
 
     /// Reserve the next arrow on this question only. A replacement
     /// cannot inherit the expected movement or the old guard's cleanup.
-    pub(super) fn expect_arrow(&self, id: &str, number: u64, to: Option<usize>, by_list: bool) -> bool {
+    pub(super) fn expect_arrow(&self, id: &str, number: u64, to: Option<usize>, by_list: Option<ListReply>) -> bool {
         let mut st = self.lock();
         let Some(live) = st.live.get_mut(id) else { return false };
         let Some(current) = live.box_now.as_mut().filter(|b| b.number == number) else { return false };
-        if to.is_some() && (current.answered || by_list && live.list_skip.is_some()) {
+        if to.is_some() && (current.answered || by_list.is_some() && live.list_skip.is_some() || by_list == Some(ListReply::Automatic) && live.list_menu.paused()) {
             return false;
         }
         current.arrow_to = to;
@@ -3478,7 +3529,9 @@ impl Service {
                 if let Some(cur) = live.box_now
                     && cur.number == number
                 {
-                    if end != BoxEnd::Gone && live.last_elsewhere_box < number {
+                    if end == BoxEnd::Gone {
+                        live.list_menu = ListMenu::default();
+                    } else if live.last_elsewhere_box < number {
                         live.list_skip = Some(ListSkip::from_box(cur));
                     }
                     live.box_now = None;
@@ -3538,9 +3591,12 @@ impl Service {
 
     /// Checks `list_allows` under an already-held state lock (assuming
     /// `self.leave_of(id)` has loaded the child's leave list into `st.leave`).
-    pub(super) fn list_allows_locked(st: &State, id: &str, ap: &olo_agent_screen::ApprovalPrompt) -> Option<String> {
+    pub(super) fn list_allows_locked(st: &State, id: &str, ap: &olo_agent_screen::ApprovalPrompt, reply: ListReply) -> Option<String> {
         // (The parser's one word of whether the box shows all of what it
         // asks: folded, cut, or hanging on an operator, it is asked.)
+        if reply == ListReply::Automatic && (ap.drawing_choice || st.live.get(id).is_some_and(|live| live.list_menu.paused())) {
+            return None;
+        }
         if !ap.command_whole || st.live.get(id).and_then(|l| l.list_skip).is_some_and(|skip| skip.matches(ap)) {
             return None;
         }
@@ -3560,9 +3616,9 @@ impl Service {
     /// yes for this once. Asked when the list judges a box, and again as
     /// the answer is about to be written: a list taken away meanwhile
     /// (`mind NAME --approve-none`) allows nothing.
-    pub(super) fn list_allows(&self, id: &str, ap: &olo_agent_screen::ApprovalPrompt) -> Option<String> {
+    pub(super) fn list_allows(&self, id: &str, ap: &olo_agent_screen::ApprovalPrompt, reply: ListReply) -> Option<String> {
         let _ = self.leave_of(id)?;
-        Self::list_allows_locked(&self.lock(), id, ap)
+        Self::list_allows_locked(&self.lock(), id, ap, reply)
     }
 
     /// An approval as it is told (`approval_to_json`), labelled with the
@@ -4641,7 +4697,7 @@ impl Service {
         // `live.last_key` from box 1. If this showing was already answered
         // and the child has not yet redrawn, do not re-trigger confirmation.)
         let (key, box_answered) = match (cls.approval.as_ref(), looked.boxed.as_ref()) {
-            (Some(_), Some(lb)) => (format!("box:{}", lb.key), lb.answered),
+            (Some(ap), Some(lb)) => (lb.transition_key(ap), lb.answered),
             // (A box the service doesn't hold as standing: the reading
             // came back out of its order, or the box was finished since.
             // Read afresh.)
@@ -4859,7 +4915,7 @@ impl Service {
                 return;
             }
             let (again_box, again_key, again_answered) = match (again.cls.approval.as_ref(), again.boxed.as_ref()) {
-                (Some(_), Some(lb)) => (Some(lb.key.clone()), format!("box:{}", lb.key), lb.answered),
+                (Some(ap), Some(lb)) => (Some(lb.key.clone()), lb.transition_key(ap), lb.answered),
                 (Some(_), None) => {
                     drop(confirm_guard);
                     service.poke(&id);
@@ -5035,7 +5091,7 @@ impl Service {
                 && !again.survey_pending
                 && let Some(ap) = &again.cls.approval
                 && let Some(box_key_for_list) = again_box.as_deref().filter(|bk| service.box_still_unanswered(&id, bk))
-                && let Some(asked) = service.list_allows(&id, ap)
+                && let Some(asked) = service.list_allows(&id, ap, ListReply::Automatic)
             {
                 // Track in-flight `--by-list` approval under `st.doing` so
                 // handover drain waits for it and retirement/freeze never lets
@@ -5068,7 +5124,7 @@ impl Service {
                 let _doing = DoingGuard { service: service.clone() };
                 let from = super::ops::Caller { session: Some(entry.session_id.clone()), window: None, window_from_block: false, block: None, child: None };
                 let args = vec![json!(id.clone()), json!("--once"), json!("--by-list"), json!("--box"), json!(box_key_for_list), json!("--json")];
-                let answered = service.approve(&json!({ "args": args }), &from).await;
+                let answered = service.approve_from(&json!({ "args": args }), &from, ListReply::Automatic).await;
                 if answered.ok {
                     if let Some(live) = service.lock().live.get_mut(&id) {
                         live.unconfirmed = false;
@@ -6527,10 +6583,10 @@ impl Service {
             return false;
         };
         #[cfg(test)]
-        let proc_root = self.paths.dir.join("proc");
+        let proc_root = &self.paths.dir.join("proc");
         #[cfg(not(test))]
         let proc_root = std::path::Path::new("/proc");
-        if !self.rex.shares_proc_pids(&proc_root) {
+        if !self.rex.shares_proc_pids(proc_root) {
             return false;
         }
         let Ok(proc_cwd) = std::fs::read_link(proc_root.join(format!("{pid}/cwd"))) else {
@@ -7013,7 +7069,7 @@ impl Service {
         }
         let tail = {
             let st = self.lock();
-            if repair || (meta.len() > 0 && last != [b'\n']) || (meta.len() == 0 && since != 0) || st.log.oldest_seq() > since.saturating_add(1) { None } else { Some(st.log.after_seq(since)) }
+            if repair || (meta.len() > 0 && last[0] != b'\n') || (meta.len() == 0 && since != 0) || st.log.oldest_seq() > since.saturating_add(1) { None } else { Some(st.log.after_seq(since)) }
         };
         let Some(tail) = tail else {
             // Keep only complete events from the bounded ring. Its
@@ -11504,6 +11560,51 @@ mod box_tests {
     }
 
     #[tokio::test]
+    async fn a_background_list_leaves_an_edited_menu_to_the_caller() {
+        const PAIR: &str = " Bash command\n   echo 1\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n";
+        const DONE: &str = "● Done.\n────────────────────────\n❯ \n────────────────────────\n";
+        let edited = PAIR.replace("2. No", "2. No, cancel");
+        let partial = format!("{PAIR}   3.\n");
+        let next = PAIR.replace("echo 1", "echo 2");
+        // A complete edit still counts after the old labels return.
+        // A third row without a label only delays the original question.
+        for (redraw, ready) in [(vec![PAIR, edited.as_str()], None), (vec![PAIR, edited.as_str(), "", PAIR], Some(next.as_str())), (vec![PAIR, partial.as_str()], Some(PAIR))] {
+            let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Claude, Some(DONE)).await;
+            let service = &target.mock.service;
+            service.set_leave("sa-w", "blocked").await.unwrap();
+            for frame in redraw {
+                *target.screen.lock().unwrap() = json!({ "content": frame });
+                let read = target.ask("read", &["worker", "--json"]).await;
+                assert_eq!(read.data["output"], frame, "{read:?}");
+            }
+            service.transition("sa-w").await;
+            let waiting = target.ask("watch", &["worker", "--since", "0", "--on", "approval", "--timeout", "3", "--json"]).await;
+            assert!(target.writes.lock().unwrap().is_empty(), "the service answered before the menu was ready");
+            assert_eq!(waiting.data["state"], "waiting_approval", "{waiting:?}");
+
+            let Some(ready) = ready else {
+                let key = waiting.data["approval"]["box"].as_str().expect("the edited question");
+                let reply = target.ask("approve", &["worker", "--by-list", "--box", key, "--once", "--json"]).await;
+                assert!(reply.ok, "{reply:?}");
+                assert_eq!(target.writes.lock().unwrap().as_slice(), ["\r"]);
+                continue;
+            };
+            *target.screen.lock().unwrap() = json!({ "content": ready });
+            let read = target.ask("read", &["worker", "--json"]).await;
+            assert_eq!(read.data["output"], ready);
+            service.transition("sa-w").await;
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while target.ask("mind", &["worker", "--json"]).await.data["answered"][0]["by"] != "list" {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the service should answer the complete, unchanged Yes and No without waiting for a footer");
+            assert_eq!(target.writes.lock().unwrap().as_slice(), ["\r"]);
+        }
+    }
+
+    #[tokio::test]
     async fn a_list_notices_a_different_answer_when_the_choices_change() {
         const FULL: &str = " Bash command\n   echo ready\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don't ask again for this command\n   3. No (esc)\n Esc to cancel\n";
         const TWO: &str = " Bash command\n   echo ready\n Do you want to proceed?\n ❯ 1. Yes\n   2. No (esc)\n Esc to cancel\n";
@@ -13304,13 +13405,14 @@ mod box_tests {
         // rests: nothing of it is in the log), and, from a service that wrote none,
         // by the cursor as it stood when the child was started.
         for (turns, expected) in [(Some(12u64), Some(12u64)), (None, Some(3))] {
-            let mut st = mock.service.lock();
-            st.live.clear();
-            st.sessions.clear();
-            st.reg.entries.clear();
-            st.reg.turns.clear();
-            st.log = olo_rex_link::agents::SubagentEventLog::with_start_seq(0);
-            drop(st);
+            {
+                let mut st = mock.service.lock();
+                st.live.clear();
+                st.sessions.clear();
+                st.reg.entries.clear();
+                st.reg.turns.clear();
+                st.log = olo_rex_link::agents::SubagentEventLog::with_start_seq(0);
+            }
             // (Three events of others, then the child started, then one more.)
             let other = test_entry("sa-o", "other");
             for i in 0..3 {

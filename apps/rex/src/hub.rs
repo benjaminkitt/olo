@@ -11038,16 +11038,17 @@ impl RexHubInner {
                 let (name, exe, args) = g.agent_program();
                 tracing::info!(pane = bk.block_id, ?name, exe, ?args, agent = agent.map(|a| a.name()), "agent in the pane");
             }
-            let changed = g.watch.looked(agent, &screen, &help, auto_approve_after(), Instant::now());
-            if help.theirs.is_some()
+            let now = Instant::now();
+            let after = auto_approve_after();
+            let mut changed = g.watch.looked(agent, &screen, &help, after, now);
+            if current.as_ref().and_then(|s| s.hosts.get(&bk.host_key)).and_then(|h| h.control.as_ref()).is_some_and(|c| !c.is_closed())
                 && g.data_connected
                 && g.input_ready
                 && !g.has_ended()
                 && !g.terminal.dec_mode(2026)
-                && current.as_ref().and_then(|s| s.hosts.get(&bk.host_key)).and_then(|h| h.control.as_ref()).is_some_and(|c| !c.is_closed())
-                && g.watch.state != Some(olo_agent_screen::State::Blocked)
-                && agent.is_some_and(|a| olo_agent_screen::at_prompt(a, &screen))
+                && g.watch.confirmed_new_turn(&screen, now + after)
             {
+                changed |= help.theirs.is_some();
                 if let Some(h) = HELP.lock().unwrap_or_else(|e| e.into_inner()).get_mut(bk) {
                     h.theirs = None;
                     help.theirs = None;
@@ -11386,13 +11387,12 @@ impl RexHubInner {
                     return;
                 }
                 let (here, screen) = g.agent_screen();
-                let confirmed = here == Some(agent)
-                    && g.terminal.size() == size
-                    && remote.as_ref().is_some_and(|ask| pending.matches(ask) && olo_agent_screen::approvable_for(agent, &screen).is_some_and(|local| local.key == ask.key && local.down == ask.down));
-                if confirmed {
+                let local = if here == Some(agent) && g.terminal.size() == size { olo_agent_screen::approvable_for(agent, &screen) } else { None };
+                let readings = remote.as_ref().zip(local.as_ref());
+                if readings.is_some_and(|(ask, local)| pending.matches(ask) && local.key == ask.key && local.down == ask.down) {
                     (g.watch.due(&help, &screen, &going(), Instant::now()), screen)
                 } else {
-                    if let Some(key) = g.watch.stop() {
+                    if let Some(key) = g.watch.stop_after_check(readings) {
                         leave_question(bk, key);
                     }
                     (None, screen)

@@ -658,9 +658,11 @@ fn find_background_shells(cli: &str, agent_pid: i32, codex_home: &Path, by_ppid:
     out
 }
 
+type AgentProcess<'a> = (&'a Proc, Vec<String>, Vec<(i32, u64)>);
+
 /// Follow the pane's agent through its launchers. A nested invocation of
 /// the same agent can hold a newer session lock of its own.
-fn find_agent_proc<'a>(item: &InspectItemRequest, by_pid: &HashMap<i32, &'a Proc>, by_ppid: &HashMap<i32, Vec<&'a Proc>>) -> Option<(&'a Proc, Vec<String>, Vec<(i32, u64)>)> {
+fn find_agent_proc<'a>(item: &InspectItemRequest, by_pid: &HashMap<i32, &'a Proc>, by_ppid: &HashMap<i32, Vec<&'a Proc>>) -> Option<AgentProcess<'a>> {
     if item.shell_pid > 0 {
         let root = *by_pid.get(&item.shell_pid)?;
         let mut selected = None;
@@ -797,11 +799,12 @@ fn resolve_session_and_transcript(
 
     // 3. Explicit CLI argv session id (`--resume`, `--session-id`, `--conversation`), skipping if forked!
     let is_fork_argv = args.iter().any(|a| a == "--fork-session" || a == "fork");
-    if sid.is_none() && !is_fork_argv {
-        if let Some(a_sid) = argv_session(cli, args) {
-            sid = Some(a_sid);
-            confidence = "argv";
-        }
+    if sid.is_none()
+        && !is_fork_argv
+        && let Some(a_sid) = argv_session(cli, args)
+    {
+        sid = Some(a_sid);
+        confidence = "argv";
     }
 
     // 4. Caller-known session ID (when not superseded by surer record/open evidence).
@@ -1491,12 +1494,13 @@ fn inspect_codex_with_cursor(path: &Path, cursor: &mut TranscriptCursor) -> Tran
             {
                 completed_calls.insert(cid.to_owned());
             }
-            if p["type"].as_str() == Some("message") && p["role"].as_str() == Some("assistant") {
-                if let Some(arr) = p["content"].as_array() {
-                    let texts: Vec<&str> = arr.iter().filter_map(|c| c["text"].as_str()).collect();
-                    if !texts.is_empty() {
-                        last_message = Some(texts.join("\n"));
-                    }
+            if p["type"].as_str() == Some("message")
+                && p["role"].as_str() == Some("assistant")
+                && let Some(arr) = p["content"].as_array()
+            {
+                let texts: Vec<&str> = arr.iter().filter_map(|c| c["text"].as_str()).collect();
+                if !texts.is_empty() {
+                    last_message = Some(texts.join("\n"));
                 }
             }
         } else if v["type"].as_str() == Some("event_msg") {
@@ -2113,7 +2117,7 @@ mod tests {
         let cfg = dir.join(".claude.json");
         std::fs::write(&cfg, r#"{"numStartups":42,"projects":{"/existing":{"hasTrustDialogAccepted":true,"allowedTools":["Read"]}}}"#).unwrap();
         let repo = dir.join("repo").display().to_string();
-        let trusted = trust_claude_paths(&cfg, &[repo.clone()]).unwrap();
+        let trusted = trust_claude_paths(&cfg, std::slice::from_ref(&repo)).unwrap();
         assert!(trusted.contains(&repo));
         let parsed: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
         assert_eq!(parsed["numStartups"], 42);

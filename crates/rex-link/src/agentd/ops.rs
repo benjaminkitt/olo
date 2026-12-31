@@ -15,7 +15,7 @@ use olo_rex_link::agents::{
 };
 use serde_json::{Value, json};
 
-use super::service::{HOST, Service, same_start, tail_of};
+use super::service::{HOST, ListReply, Service, same_start, tail_of};
 
 /// Whether an agent that now stands as `now` says still stands as the
 /// event `last` said of it: the same box instance or question (by its key),
@@ -4639,7 +4639,7 @@ impl Service {
                                     && let Some(ref wk) = watcher_key
                                 {
                                     let list_would_auto = state == SubagentLiveState::WaitingApproval
-                                        && now.cls.approval.as_ref().is_some_and(|ap| self.list_allows(&entry.id, ap).is_some())
+                                        && now.cls.approval.as_ref().is_some_and(|ap| self.list_allows(&entry.id, ap, ListReply::Automatic).is_some())
                                         && !now.survey
                                         && !now.survey_pending;
                                     let mut guard_opt: Option<WatcherSeenGuard> = None;
@@ -5564,6 +5564,10 @@ impl Service {
     // ---- approve ----
 
     pub(super) async fn approve(self: &Arc<Self>, raw: &Value, caller: &Caller) -> Response {
+        self.approve_from(raw, caller, ListReply::Requested).await
+    }
+
+    pub(super) async fn approve_from(self: &Arc<Self>, raw: &Value, caller: &Caller, reply: ListReply) -> Response {
         let err = |msg: String, code: i32| Response::err("approve", msg, code);
         let spec = match ApproveSpec::parse(Some(raw)) {
             Ok(s) => s,
@@ -5722,7 +5726,7 @@ impl Service {
         // LATEST `cur` prompt (so list revocation OR newly appeared folded lines
         // aborts immediately during navigation!).
         let grant_holds = |cur_ap: &olo_agent_screen::ApprovalPrompt| -> bool {
-            if spec.by_list && self.list_allows(&entry.id, cur_ap).is_none() {
+            if spec.by_list && self.list_allows(&entry.id, cur_ap, reply).is_none() {
                 return false;
             }
             let Some(me) = as_minder else { return true };
@@ -5770,7 +5774,7 @@ impl Service {
             }
             impl Drop for NavigatingGuard<'_> {
                 fn drop(&mut self) {
-                    self.service.expect_arrow(self.id, self.number, None, false);
+                    self.service.expect_arrow(self.id, self.number, None, None);
                 }
             }
             let _nav_guard = NavigatingGuard { service: self, id: &entry.id, number: standing_box.number };
@@ -5887,7 +5891,7 @@ impl Service {
                 }
                 let out_before_arrow = self.out_seq(&entry.id);
                 let next = start + dir * ((step as isize).max(best_along) + 1);
-                if !self.expect_arrow(&entry.id, standing_box.number, Some(next as usize), spec.by_list) {
+                if !self.expect_arrow(&entry.id, standing_box.number, Some(next as usize), spec.by_list.then_some(reply)) {
                     return err("the approval changed before the next arrow. Nothing more was pressed".into(), 1);
                 }
                 if let Err(e) = write(if delta > 0 { "\x1b[B" } else { "\x1b[A" }).await {
@@ -6067,7 +6071,7 @@ impl Service {
             if entry.cli.is_agent() && st.live.get(&entry.id).is_some_and(|l| l.survey_active_locked()) {
                 return err("a feedback survey is covering the foreground before confirmation; nothing was answered".into(), 1);
             }
-            if spec.by_list && Self::list_allows_locked(&st, &entry.id, &verified_ap).is_none() {
+            if spec.by_list && Self::list_allows_locked(&st, &entry.id, &verified_ap, reply).is_none() {
                 return err("its list no longer allows what it asks: nothing was answered".into(), 1);
             }
             if let Some(me) = as_minder {

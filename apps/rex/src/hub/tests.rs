@@ -3514,6 +3514,43 @@ mod stop_lifecycle {
     }
 
     #[test]
+    fn changed_choices_stop_only_the_request_that_showed_them() {
+        let pair = QUESTION.trim_end_matches(" Esc to cancel\r\n");
+        let third = format!("{pair}   3. No, cancel\r\n");
+        let unfinished = format!("{pair}   3.");
+        for (why, changed, redraw) in [
+            ("third-row", third.clone(), None),
+            ("third-row-in-pieces", third, Some(unfinished.as_str())),
+            ("renamed", pair.replace("2. No", "2. No, and block this command"), Some(PARTIAL)),
+            ("repeated-label", format!("{pair}   3. No\r\n"), Some("")),
+        ] {
+            let pane = Pane::new(why);
+            assert!(pane.redraw(pair), "a complete Yes and No need no footer");
+            assert!(pane.redraw(QUESTION));
+            if let Some(part) = redraw {
+                pane.redraw(part);
+            }
+            assert!(!pane.redraw(&changed), "{why} started a second countdown");
+            assert!(!pane.redraw(""));
+            assert!(!pane.redraw(pair), "repainting the first list must not undo the pause");
+            assert!(!pane.redraw(PARTIAL));
+            let next = pair.replace("Bash(ls)", "Bash(pwd)");
+            assert!(pane.redraw(&next), "a new command deserves its own full countdown");
+            assert!(pane.redraw(&next), "an old saved Stop returned on the next frame");
+        }
+    }
+
+    #[test]
+    fn a_manual_stop_outlasts_a_changed_answer_list() {
+        let pane = Pane::new("explicit-before-change");
+        pane.stop();
+        assert!(!pane.redraw(&QUESTION.replace("2. No", "2. No, cancel")));
+        assert!(!pane.redraw(OTHER), "a change to the list weakened an explicit Stop");
+        assert!(!pane.redraw(REST));
+        assert!(pane.redraw(OTHER));
+    }
+
+    #[test]
     fn a_confirmed_return_to_the_input_field_ends_the_previous_stop() {
         let pane = Pane::new("stop-ended");
         pane.stop();
@@ -3631,6 +3668,21 @@ mod stop_lifecycle {
         pane.hub.write_input(&pane.key, b"x".to_vec(), None);
         assert_eq!(writes(), [json!(["s", "b", "x"])]);
         assert!(!pane.redraw(QUESTION), "the choices arrived after the person typed");
+    }
+
+    #[test]
+    fn typing_while_the_question_is_blank_keeps_it_stopped() {
+        let pane = Pane::new("typed-during-blank");
+        let mut writes = pane.hub.test_terminal_writes(&pane.key.host_key);
+        assert!(pane.redraw(QUESTION));
+        assert!(!pane.redraw(""));
+        pane.hub.write_input(&pane.key, b"x".to_vec(), None);
+        assert_eq!(writes(), [json!(["s", "b", "x"])]);
+        assert!(!pane.redraw(QUESTION), "the same question restarted after input");
+        assert!(!pane.redraw(REST));
+        pane.hub.write_input(&pane.key, b"y".to_vec(), None);
+        assert_eq!(writes(), [json!(["s", "b", "y"])]);
+        assert!(pane.redraw(QUESTION), "typing at the field must leave the next question alone");
     }
 
     #[test]
@@ -3798,7 +3850,7 @@ async fn answer_screen(wire: &mut tokio::sync::mpsc::UnboundedReceiver<Exchange>
 #[test]
 fn a_remote_choice_that_has_not_repainted_here_stops_approval() {
     let hub = RexHub::test_offline(|_| {});
-    for reason in ["remote-mark", "typed-during-read", "old-choice-in-history", "incomplete-capture"] {
+    for reason in ["remote-mark", "remote-list", "typed-during-read", "old-choice-in-history", "incomplete-capture"] {
         hub.rt.block_on(async {
             let (ctrl, mut wire) = hub.test_requests().await;
             let key = approval_pane(&hub, reason, ctrl.clone());
@@ -3816,6 +3868,7 @@ fn a_remote_choice_that_has_not_repainted_here_stops_approval() {
                     assert_eq!(request["method"], "com.superlogical.terminal.format", "{reason}");
                     let reply = match reason {
                         "remote-mark" => json!({"content":screen.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.")}),
+                        "remote-list" => json!({"content":screen.replace("2. No", "2. No, cancel")}),
                         "typed-during-read" => {
                             hub.typed(&key);
                             json!({"content":screen})
@@ -3834,6 +3887,13 @@ fn a_remote_choice_that_has_not_repainted_here_stops_approval() {
             tokio::time::timeout(Duration::from_secs(3), task).await.expect("approval stalled");
             assert!(hub.help(&key).theirs.is_some(), "{reason}");
             assert_eq!(block.lock().unwrap().watch.approved, 0);
+            if reason == "remote-list" {
+                hub.inner.agent_look(&key);
+                assert!(block.lock().unwrap().watch.counting(Instant::now()).is_none());
+                block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{}", stop_lifecycle::OTHER).as_bytes());
+                hub.inner.agent_look(&key);
+                assert!(block.lock().unwrap().watch.counting(Instant::now()).is_some());
+            }
             HELP.lock().unwrap().remove(&key);
         });
     }

@@ -1780,7 +1780,8 @@ impl Mouse {
             for _ in 0..n.unsigned_abs() {
                 report(s, if n > 0 { 64 } else { 65 }, pt, offset, true, mods);
             }
-        } else if mode.contains(TermMode::ALTERNATE_SCROLL) {
+        } else if mode.contains(TermMode::ALTERNATE_SCROLL) && s.exited.is_none() {
+            s.typed();
             let key = if n > 0 { "A" } else { "B" };
             let seq = if mode.contains(TermMode::APP_CURSOR) { format!("\x1bO{key}") } else { format!("\x1b[{key}") };
             s.write(seq.repeat(n.unsigned_abs() as usize).into_bytes());
@@ -2858,12 +2859,28 @@ mod tests {
                 &win.tabs[0]
             }
 
+            fn window(&mut self) -> &mut TermWin {
+                let Some(Win::Term(win)) = self.terminal.windows.get_mut(&ID) else { unreachable!() };
+                win
+            }
+
+            fn another_tab(&mut self) -> crate::client::TestInput {
+                let (link, sent) = Link::test_recording();
+                let (session, _) = mouse_link_session_on(&link);
+                self.window().tabs.push(Tab::new(session));
+                sent
+            }
+
             fn counting(&self) -> bool {
                 // Terminal names the pending question to screen readers during the countdown.
                 self.tab().status("").is_some_and(|name| name.contains("Do you want to proceed?"))
             }
 
             fn read(&mut self, rows: &str) {
+                self.read_as(rows, rows == QUESTION);
+            }
+
+            fn read_as(&mut self, rows: &str, can_answer: bool) {
                 let Some(Win::Term(win)) = self.terminal.windows.get_mut(&ID) else { unreachable!() };
                 let tab = &mut win.tabs[0];
                 let mut term = tab.session.term.lock();
@@ -2872,7 +2889,7 @@ mod tests {
                 drop(term);
                 tab.agent = Some((Agent::Claude, state));
                 let ask = agent::Approval::read(Agent::Claude, &screen, state);
-                assert_eq!(matches!(ask, agent::Approval::Question(_)), rows == QUESTION);
+                assert_eq!(matches!(ask, agent::Approval::Question(_)), can_answer, "{rows}");
                 assert_eq!(olo_agent_screen::at_prompt(Agent::Claude, &screen), rows == REST);
                 self.terminal.auto_approve_asking(&mut Cx, agent::Asking(SHELL, ask));
                 assert!(self.sent.drain().is_empty(), "a reading sent input");
@@ -3109,10 +3126,103 @@ mod tests {
         }
 
         #[test]
+        fn a_wheel_arrow_claims_the_question_but_scrolling_history_does_not() {
+            let (metrics, rect, position) = mouse_link_point();
+            for (modes, expected) in [("", ""), ("\x1b[?1049h\x1b[?1007l", ""), ("\x1b[?1049h\x1b[?1007h", "\x1b[A"), ("\x1b[?1049h\x1b[?1007h\x1b[?1h", "\x1bOA")] {
+                let mut pane = Prompt::new(None);
+                let session = &pane.tab().session;
+                crate::io::Feeder::default().feed(&mut session.term.lock(), &session.shared, modes.as_bytes(), &mut Vec::new());
+                pane.read(QUESTION);
+                let half_step = |p: &mut Prompt| {
+                    let Some(Win::Term(win)) = p.terminal.windows.get_mut(&ID) else { unreachable!() };
+                    win.tabs[0].scroll_pane(ID, (&metrics, rect, position), metrics.cell.1 / 2.0, (olo_kit::ScrollKind::Fingers, olo_kit::TouchPhase::Moved), Mods::default());
+                };
+                half_step(&mut pane);
+                assert!(pane.sent.drain().is_empty() && pane.counting());
+                half_step(&mut pane);
+                assert_eq!(pane.sent.drain(), expected.as_bytes());
+                assert_eq!(pane.counting(), expected.is_empty());
+            }
+        }
+
+        #[test]
+        fn a_late_paste_cannot_follow_a_tab_switch_or_return_to_an_old_visit() {
+            let mut pane = Prompt::new(None);
+            let other = pane.another_tab();
+            pane.read(QUESTION);
+            let switched = pane.terminal.paste_reply(ID).unwrap();
+            let back = pane.terminal.paste_reply(ID).unwrap();
+            pane.window().select(1);
+            switched(&mut pane.terminal, "wrong tab");
+            pane.window().select(0);
+            back(&mut pane.terminal, "old visit");
+            let blurred = pane.terminal.paste_reply(ID).unwrap();
+            pane.window().tab_mut().deactivated();
+            pane.window().set_focused(false);
+            pane.window().set_focused(true);
+            blurred(&mut pane.terminal, "old focus");
+            assert!(other.drain().is_empty() && pane.sent.drain().is_empty());
+            assert!(pane.counting());
+            // Paste chosen from the pane's menu. The frame after it closes
+            // can arrive before Wayland returns the keyboard to the pane.
+            pane.window().tab_mut().deactivated();
+            let immediate = pane.terminal.paste_reply(ID).unwrap();
+            let current = pane.terminal.paste_reply(ID).unwrap();
+            pane.window().set_focused(false);
+            assert!(pane.terminal.paste_reply(ID).is_none());
+            immediate(&mut pane.terminal, "still ");
+            pane.window().set_focused(true);
+            current(&mut pane.terminal, "here");
+            assert_eq!(pane.sent.drain(), b"still here");
+            assert!(!pane.counting());
+            let closed = pane.terminal.paste_reply(ID).unwrap();
+            pane.window().take(0);
+            closed(&mut pane.terminal, "closed tab");
+            assert!(other.drain().is_empty());
+        }
+
+        #[test]
+        fn a_drop_claims_only_the_question_in_the_tile_that_accepted_it() {
+            let mut pane = Prompt::new(None);
+            let other = pane.another_tab();
+            pane.read(QUESTION);
+            let (_, bounds, position) = mouse_link_point();
+            pane.tab().pane.lock().unwrap().bounds.set(bounds);
+            pane.window().tiled = true;
+            pane.window().select(1);
+            let offer = olo_kit::DropOffer { types: vec!["text/uri-list".into()], copy: true, ..Default::default() };
+            let dropped = |t: &Terminal, offer: &olo_kit::DropOffer, data: &[u8]| {
+                let (_, accepted) = t.accept_drop(ID, offer, position).unwrap();
+                olo_kit::Dropped { target: accepted.target, mime: accepted.mime, data: data.to_vec(), action: accepted.action, position, types: offer.types.clone(), from_us: false }
+            };
+            let stale = dropped(&pane.terminal, &offer, b"file:///work/stale\r\n");
+            pane.window().tiled = false;
+            assert!(pane.terminal.accept_drop(ID, &offer, position).is_none());
+            pane.window().tabs[1].pane.lock().unwrap().bounds.set(bounds);
+            pane.terminal.dropped(&mut Cx, ID, stale);
+            assert!(other.drain().is_empty() && pane.sent.drain().is_empty());
+            assert!(pane.counting());
+            pane.window().tiled = true;
+            pane.window().tabs[1].pane.lock().unwrap().bounds.set(Bounds { origin: point(px(720.0), px(0.0)), ..bounds });
+            let files = dropped(&pane.terminal, &offer, b"file:///work/Field%20notes.txt\r\n");
+            pane.terminal.dropped(&mut Cx, ID, files);
+            assert_eq!(pane.sent.drain(), b"'/work/Field notes.txt' ");
+            assert!(!pane.counting());
+            pane.terminal.typed_text(&mut Cx, ID, "x");
+            assert_eq!(pane.sent.drain(), b"x");
+            assert!(other.drain().is_empty());
+        }
+
+        #[test]
         fn dropped_text_claims_the_question() {
             let mut pane = Prompt::new(None);
             pane.read(QUESTION);
-            pane.terminal.dropped(&mut Cx, ID, &[], Some("x"));
+            let (_, bounds, position) = mouse_link_point();
+            pane.tab().pane.lock().unwrap().bounds.set(bounds);
+            let offer = olo_kit::DropOffer { types: vec!["text/plain".into()], copy: true, ..Default::default() };
+            let (_, accepted) = pane.terminal.accept_drop(ID, &offer, position).unwrap();
+            let text = olo_kit::Dropped { target: accepted.target, mime: accepted.mime, data: b"x".to_vec(), action: accepted.action, position, types: offer.types, from_us: false };
+            pane.terminal.dropped(&mut Cx, ID, text);
             assert_eq!(pane.sent.drain(), b"x");
             assert!(!pane.counting(), "the person dropped text into the chooser");
         }
@@ -3140,12 +3250,114 @@ mod tests {
         }
 
         #[test]
-        fn moving_the_mark_and_back_claims_the_question() {
+        fn changed_answers_pause_only_the_question_that_changed() {
+            let pair = QUESTION.replace(" Esc to cancel\r\n", "");
+            let third = format!("{pair}   3. No, cancel\r\n");
+            let partial = format!("{pair}   3.\r\n");
+            let relabel = pair.replace("2. No", "2. No, cancel");
+            let permanent = pair.replace("1. Yes", "1. Yes, and don’t ask again");
+            let next = pair.replace("Bash(ls)", "Bash(pwd)");
+            for (redraw, changed, eligible) in [(None, &third, true), (None, &relabel, true), (Some(&partial), &third, true), (None, &permanent, false)] {
+                let mut pane = Prompt::new(None);
+                pane.read_as(&pair, true);
+                assert!(pane.counting(), "a complete pair needs no footer");
+                if let Some(rows) = redraw {
+                    pane.read_as(rows, false);
+                }
+                pane.read_as(changed, eligible);
+                assert!(!pane.counting(), "restarted with {changed}");
+                pane.read_as(&pair, true);
+                assert!(!pane.counting(), "restored old answers after {changed}");
+                pane.read_as(&next, true);
+                assert!(pane.counting(), "a new command inherited the previous pause");
+            }
+        }
+
+        #[test]
+        fn a_changed_list_seen_at_the_deadline_stays_paused_after_redraw() {
             let mut pane = Prompt::new(None);
             pane.read(QUESTION);
-            pane.read(&QUESTION.replace("❯ 1.", "  1.").replace("  2.", "❯ 2."));
+            let changed = QUESTION.replace("2. No", "2. No, cancel");
+            let Some(Win::Term(win)) = pane.terminal.windows.get_mut(&ID) else { unreachable!() };
+            let tab = &mut win.tabs[0];
+            pane.feed.feed(&mut tab.session.term.lock(), &tab.session.shared, format!("\x1b[2J\x1b[H{changed}").as_bytes(), &mut Vec::new());
+            let pending = tab.auto_approve.as_mut().unwrap().pending.as_mut().unwrap();
+            pending.due = std::time::Instant::now();
+            let key = pending.key;
+            assert_eq!(pane.terminal.auto_approve_tick(&mut Cx, SHELL, key, |_| Some(Agent::Claude)), None);
+            assert!(pane.sent.drain().is_empty());
             pane.read(QUESTION);
-            assert!(!pane.counting(), "the person selected a different answer");
+            assert!(!pane.counting());
+            pane.read(REST);
+            pane.read(QUESTION);
+            assert!(pane.counting());
+        }
+
+        #[test]
+        fn moving_the_mark_and_back_claims_the_question() {
+            let no = QUESTION.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.");
+            for gap in [None, Some(""), Some(PARTIAL)] {
+                let mut pane = Prompt::new(None);
+                pane.read(QUESTION);
+                if let Some(rows) = gap {
+                    pane.read(rows);
+                }
+                pane.read(&no);
+                pane.read(QUESTION);
+                assert!(!pane.counting(), "lost the changed selection after {gap:?}");
+                pane.read(REST);
+                pane.read(QUESTION);
+                assert!(pane.counting());
+            }
+        }
+
+        #[test]
+        fn a_mark_in_a_partial_redraw_belongs_to_its_question() {
+            let no = QUESTION.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.").replace(" Esc to cancel", "   3.");
+            for (command, eligible) in [("ls", false), ("pwd", true)] {
+                let mut pane = Prompt::new(None);
+                pane.read(QUESTION);
+                pane.read("");
+                pane.read(&no);
+                pane.read("");
+                pane.read_as(&QUESTION.replace("Bash(ls)", &format!("Bash({command})")), true);
+                assert_eq!(pane.counting(), eligible);
+            }
+        }
+
+        #[test]
+        fn input_during_a_blank_redraw_keeps_the_question_paused() {
+            for input in ["", "x"] {
+                let mut pane = Prompt::new(None);
+                pane.read(QUESTION);
+                pane.read("");
+                pane.terminal.typed_text(&mut Cx, ID, input);
+                assert_eq!(pane.sent.drain(), input.as_bytes());
+                pane.read(QUESTION);
+                assert_eq!(pane.counting(), input.is_empty());
+            }
+        }
+
+        #[test]
+        fn a_blank_can_hide_terminals_own_move_to_yes() {
+            let first = QUESTION.replace("1. Yes", "1. Yes, and don't ask again for this command").replace("2. No", "2. Yes\r\n   3. No");
+            let second = first.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.");
+            let due = |pane: &mut Prompt| {
+                let pending = pane.window().tabs[0].auto_approve.as_mut().unwrap().pending.as_mut().unwrap();
+                pending.due = std::time::Instant::now();
+                let key = pending.key;
+                let _ = pane.terminal.auto_approve_tick(&mut Cx, SHELL, key, |_| Some(Agent::Claude));
+                pane.sent.drain()
+            };
+            let mut pane = Prompt::new(None);
+            pane.read_as(&first, true);
+            assert_eq!(due(&mut pane), b"\x1b[B");
+            pane.read("");
+            pane.read(&first.replace(" Esc to cancel", "   4."));
+            pane.read_as(&second, true);
+            assert_eq!(due(&mut pane), b"\r");
+            pane.read(QUESTION);
+            assert!(pane.counting(), "the completed answer carried into another question");
         }
 
         #[test]
@@ -3181,7 +3393,7 @@ mod tests {
         assert_eq!(ask.question, "Do you want to proceed?");
         let shell = session.id;
         let mut tab = Tab::new(session);
-        tab.auto_approve = Some(crate::AutoApprove { pending: None, drawing: None, approved: 0, theirs: None });
+        tab.auto_approve = Some(crate::AutoApprove { pending: None, drawing: None, choices: None, approved: 0, theirs: None });
         let mut terminal = terminal_for_undo(link);
         terminal.windows.insert(WindowId(100), Win::Term(Box::new(TermWin::new(vec![tab], 0, None, Vec::new()))));
         terminal.auto_approve_asking(&mut Cx, agent::Asking(shell, agent::Approval::Question(ask)));
