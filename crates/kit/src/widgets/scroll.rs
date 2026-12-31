@@ -710,6 +710,9 @@ impl IntoElement for ScrollView {
             (false, false, true) => content.track_scroll(&self.handle).overflow_x_scroll(),
             (false, false, false) => content.track_scroll(&self.handle),
         };
+        if !self.own {
+            content = content.on_scroll(|_, cx| crate::cut::scrolled(cx));
+        }
         if self.vertical && self.auto_hide {
             // The bar comes and goes with what there is to scroll: the
             // view that holds this says what it shows again when that
@@ -787,6 +790,59 @@ impl IntoElement for ScrollView {
 mod tests {
     use super::*;
     use crate::{Cx, View, WindowOptions, lint, open_window, widgets::Button};
+
+    #[test]
+    fn scrolling_a_label_out_from_under_the_pointer_puts_its_tip_away() {
+        struct Rows {
+            top: ScrollHandle,
+            bottom: ScrollHandle,
+        }
+        impl View for Rows {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                let row = |handle: &ScrollHandle| {
+                    let line = canvas(|g, b| {
+                        for (x, name) in [(0., "A document with a long name.txt"), (160., "Another document with a long name.txt")] {
+                            let font = style::ui_font(olo_interface::FontWeight::NORMAL);
+                            style::label_fit(g, b.left() + px(x), b.center().y, style::Align::Left, name, style::PLAIN_SIZE, font, style::c(theme::palette().panel_text), px(90.));
+                        }
+                    })
+                    .w(px(800.))
+                    .h(px(30.));
+                    div().h(px(50.)).hears_motion().child(ScrollView::new(handle).vertical(false).horizontal(true).child(line))
+                };
+                div().size_full().flex().flex_col().child(row(&self.top)).child(row(&self.bottom)).into_element()
+            }
+        }
+        let _lint = lint::Lint::new();
+        let window = open_window(WindowOptions::new("Files", 280., 100.), |_| Rows { top: ScrollHandle::new(), bottom: ScrollHandle::new() });
+        let at = lint::drawn(&window, |cx| cx.cut_texts().into_iter().map(|(b, _)| b.center()).find(|p| p.y < px(50.)).expect("the first clipped label"));
+        // Command shows the tip immediately, without a timing assumption.
+        let command = olo_interface::Modifiers { platform: true, ..Default::default() };
+        let hover = |point| lint::drawn(&window, move |cx| cx.headless_move(point, None, command)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        let shown = || lint::drawn(&window, crate::tip::shown);
+        hover(at);
+        let tip = shown().expect("the first label's tip");
+        window.update(|rows, cx| rows.bottom.set_offset(cx, point(px(-160.), px(0.))));
+        lint::until_drawn(&window, "the other row to scroll", |rows, _| rows.bottom.offset().x < px(-90.));
+        assert_eq!(shown(), Some(tip.clone()));
+        lint::drawn(&window, move |cx| cx.headless_wheel(at, point(px(160.), px(0.)))).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        lint::until_drawn(&window, "the second label under the pointer", |rows, _| rows.top.offset().x <= px(-159.));
+        assert!(shown().is_none(), "the old label's tip covered the new content");
+        // The compositor can report the same position again as the popup closes.
+        hover(at);
+        assert!(shown().is_none(), "a stationary pointer reopened the tip");
+        hover(at + point(px(3.), px(0.)));
+        assert_ne!(shown().expect("the new label after moving"), tip);
+        window.update(|rows, cx| rows.top.set_offset(cx, Point::default()));
+        assert!(shown().is_none());
+        for modifiers in [Default::default(), command] {
+            lint::drawn(&window, move |cx| cx.headless_key_event(olo_interface::ModifiersChangedEvent { modifiers, ..Default::default() })).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        }
+        assert_eq!(shown(), Some(tip), "Command asks for the current label again");
+        window.close();
+    }
 
     #[test]
     fn tab_reveals_a_button_below_the_fold_and_shift_tab_brings_the_first_one_back() {
