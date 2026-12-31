@@ -213,7 +213,7 @@ impl Author {
             "rename-layer" | "duplicate-layer" => {
                 let title = self.info["layers"][at]["name"].as_str().unwrap_or(&layer);
                 let (naming, text, status) =
-                    if command == "rename-layer" { (Naming::Rename, title.to_owned(), "Rename layer") } else { (Naming::Duplicate, format!("{title} copy"), "Duplicate layer") };
+                    if command == "rename-layer" { (Naming::Rename, title.to_owned(), "Rename Layer") } else { (Naming::Duplicate, format!("{title} copy"), "Duplicate Layer") };
                 self.manager.naming = Some(naming);
                 self.manager.field.update(cx, |field, cx| {
                     field.set_text(text, cx);
@@ -318,11 +318,11 @@ impl Author {
                 tr!("“{}” was written for versions {} through {}. Ask the agent to check it with version {}.", name, first, last, version)
             };
             self.manager.overview = Some(format!("{explanation}\n\n{}", self.layer()));
-            tr!("Review with an agent")
+            "Review with an agent"
         } else if self.manager.blocked {
-            tr!("Resolve the conflicts first.")
+            "Resolve the conflicts first."
         } else {
-            tr!("Choose Check to test this change.")
+            "Choose Check to test this change."
         }
         .into();
         self.results = format!("{summary}\n\n{}", describe(plan));

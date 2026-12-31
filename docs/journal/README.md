@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### The OTalk editor shows “Entwurf”
+
+*02:14*
+
+The draft status now follows the desktop language. The note on line 1 and the DeskCalc source stay as written.
+
+![The OTalk editor shows “Entwurf”](2026-12-31/021410-the-otalk-editor-shows-entwurf.png)
+
+### An English status in the German OTalk editor
+
+*02:14*
+
+The menus and buttons were in German, but the lower left corner still said “Draft”.
+
+![An English status in the German OTalk editor](2026-12-31/021410-an-english-status-in-the-german-otalk-editor.png)
+
 ### DeskCalc keeps the plus sign in line
 
 *02:14*

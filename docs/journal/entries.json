@@ -2182,4 +2182,6 @@
 ,{"time": "2026-12-31T02:06:52", "title": "SSH Agent Forwarding in Build Tally", "caption": "A removable OTalk layer puts “SSH Agent Forwarding…” below “Add one”. Adding the button grants no access.", "image": "2026-12-31/020652-ssh-agent-forwarding-in-build-tally.png"}
 ,{"time": "2026-12-31T02:14:09", "title": "DeskCalc’s plus sign slips out of line", "caption": "Typing “+” after 355/113 moved the keypad label one pixel down and to the right.", "image": "2026-12-31/021409-deskcalc-s-plus-sign-slips-out-of-line.png"}
 ,{"time": "2026-12-31T02:14:10", "title": "DeskCalc keeps the plus sign in line", "caption": "The plus key still flashes as you type. Its label stays level with the other keys.", "image": "2026-12-31/021410-deskcalc-keeps-the-plus-sign-in-line.png"}
+,{"time": "2026-12-31T02:14:10", "title": "An English status in the German OTalk editor", "caption": "The menus and buttons were in German, but the lower left corner still said “Draft”.", "image": "2026-12-31/021410-an-english-status-in-the-german-otalk-editor.png"}
+,{"time": "2026-12-31T02:14:10", "title": "The OTalk editor shows “Entwurf”", "caption": "The draft status now follows the desktop language. The note on line 1 and the DeskCalc source stay as written.", "image": "2026-12-31/021410-the-otalk-editor-shows-entwurf.png"}
 ]

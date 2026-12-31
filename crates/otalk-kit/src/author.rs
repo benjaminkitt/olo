@@ -28,6 +28,11 @@ use otalk_check::Expectation;
 
 const TABS: [&str; 4] = ["Source", "Rules", "Layers", "Results"];
 
+fn editor_title(app_title: &str, standalone: bool) -> String {
+    let suffix = if standalone { tr!("Change Request") } else { tr!("Source") };
+    format!("{app_title} · {suffix}")
+}
+
 pub(crate) fn open(profile: &Path, app: &str, title: &str, command: &str, restore: Option<Work>, actions: Option<Actions>) -> WindowHandle<Author> {
     let profile = profile.to_owned();
     let app = app.to_owned();
@@ -38,11 +43,12 @@ pub(crate) fn open(profile: &Path, app: &str, title: &str, command: &str, restor
     };
     let ask = command == "otalk-ask" && actions.is_some();
     let standalone = ask && !restore.as_ref().is_some_and(|work| work.in_editor);
-    let source_title = format!("{title} · {}", tr!("Source"));
+    let app_title = title.to_owned();
+    let title = editor_title(&app_title, standalone);
     let spec = if standalone {
-        WindowOptions::new(format!("{title} · {}", tr!("Change Request")), 480., 320.).floating().min_size(360., 320.).restore_key("ask")
+        WindowOptions::new(title, 480., 320.).floating().min_size(360., 320.).restore_key("ask")
     } else {
-        WindowOptions::new(source_title.clone(), 680., 510.).min_size(364., 204.).restore_key("source")
+        WindowOptions::new(title, 680., 510.).min_size(364., 204.).restore_key("source")
     };
     olo_kit::open_window(spec, move |cx| {
         let root = profile.join(&app).join("source-draft.json");
@@ -56,16 +62,17 @@ pub(crate) fn open(profile: &Path, app: &str, title: &str, command: &str, restor
                 }
             }
         });
-        let source = cx.new_view(|_| Page::new(String::new(), style::MONO_SIZE, true, false).named(tr!("Source")));
+        let source = cx.new_view(|_| Page::new(String::new(), style::MONO_SIZE, true, false));
         cx.subscribe(&source, |a: &mut Author, _: &Edited, cx| {
             a.work.files.insert(a.work.path.clone(), a.source.read(cx).text().to_owned());
             a.changed(cx);
         });
-        let details = cx.new_view(|_| Page::new(String::new(), style::PLAIN_SIZE, false, false).named(tr!("Details")));
+        let details = cx.new_view(|_| Page::new(String::new(), style::PLAIN_SIZE, false, false));
         let mut work = restore.unwrap_or_else(|| Work { app: app.clone(), path: "app.otalk".into(), ..Default::default() });
         work.in_editor = false;
         let mut editor = Author {
-            source_title: standalone.then_some(source_title),
+            app_title,
+            field_language: None,
             source,
             details,
             client,
@@ -146,7 +153,8 @@ pub(crate) enum Msg {
 }
 
 pub(crate) struct Author {
-    source_title: Option<String>,
+    app_title: String,
+    field_language: Option<&'static str>,
     source: Child<Page>,
     details: Child<Page>,
     client: Client,
@@ -164,7 +172,9 @@ pub(crate) struct Author {
     layers: Vec<String>,
     manager: layers::Manager,
     changes: changes::Changes,
-    status: String,
+    // StringView translates literals when it draws. Keep errors and
+    // rule names as supplied, even if they match a catalog entry.
+    status: SharedString,
     request: Option<String>,
     generation: u64,
     save: Option<olo_kit::app_kit::TimerId>,
@@ -189,17 +199,16 @@ impl Author {
         let id = request_id();
         self.request = Some(id.clone());
         self.status = match kind {
-            Kind::Load | Kind::Read => "Opening…",
-            Kind::Check => "Checking…",
-            Kind::Reviews => &self.status,
-            Kind::Plan => "Reviewing layer changes…",
-            Kind::Preview => "Preparing a preview…",
-            Kind::Apply => "Applying…",
-            Kind::Reload => "Loading revision…",
-            Kind::Discard => "Discarding…",
-            Kind::Guide => "Opening the guide…",
-        }
-        .into();
+            Kind::Load | Kind::Read => "Opening…".into(),
+            Kind::Check => "Checking…".into(),
+            Kind::Reviews => self.status.clone(),
+            Kind::Plan => "Reviewing layer changes…".into(),
+            Kind::Preview => "Preparing a preview…".into(),
+            Kind::Apply => "Applying…".into(),
+            Kind::Reload => "Loading revision…".into(),
+            Kind::Discard => "Discarding…".into(),
+            Kind::Guide => "Opening the guide…".into(),
+        };
         let generation = self.generation;
         let base = if matches!(kind, Kind::Load | Kind::Guide) { None } else { self.work.base.clone() };
         let request = Request { version: VERSION, id, app: self.work.app.clone(), window: None, base, operation: op };
@@ -237,7 +246,7 @@ impl Author {
         self.changes.retire_preview();
         if self.dirty() {
             // Keep the text, selection and base together until Discard.
-            self.status = tr!("The app changed. Copy your edits before discarding this draft.").into();
+            self.status = "The app changed. Copy your edits before discarding this draft.".into();
             cx.invalidate();
             return;
         }
@@ -300,7 +309,7 @@ impl Author {
         cx.invalidate();
         if let Some(error) = response.error {
             self.manager.reset();
-            self.status = error.message.clone();
+            self.status = error.message.clone().into();
             self.results = error.message;
             self.tab = 3;
             self.refresh(cx);
@@ -319,10 +328,10 @@ impl Author {
                     self.work = saved;
                 }
                 if self.work.base.is_some() && self.work.base != response.revision && self.dirty() {
-                    self.status = tr!("The app changed. Copy your edits before discarding this draft.").into();
+                    self.status = "The app changed. Copy your edits before discarding this draft.".into();
                 } else {
                     self.work.base = response.revision;
-                    self.status = if self.dirty() { "Recovered draft" } else { tr!("Installed source") }.into();
+                    self.status = if self.dirty() { "Recovered draft" } else { "Installed source" }.into();
                 }
                 self.rules = result["text"].as_object().into_iter().flat_map(|map| map.keys().cloned()).collect();
                 let selected = self.layers.get(self.choose[2]).cloned();
@@ -343,7 +352,7 @@ impl Author {
             Kind::Read => {
                 if let Some(text) = result["text"].as_str() {
                     self.show_text(text, cx);
-                    self.status = if self.dirty() { "Draft" } else { tr!("Installed source") }.into();
+                    self.status = if self.dirty() { "Draft" } else { "Installed source" }.into();
                 }
             }
             Kind::Plan if self.generation == generation => self.planned(&result),
@@ -357,11 +366,11 @@ impl Author {
                     "Check the latest edit.".into()
                 } else if self.valid && !unchecked.is_empty() {
                     let passed = items(&result["report"]["evidence"]).filter(|test| test["status"] == "passed").count();
-                    format!("{}  ·  {passed}", tr!("Passed"))
+                    format!("{}  ·  {passed}", tr!("Passed")).into()
                 } else if self.valid || result["passed"] == true {
-                    tr!("Checks passed.").into()
+                    "Checks passed.".into()
                 } else {
-                    tr!("Review the results.").into()
+                    "Review the results.".into()
                 };
                 if generation != self.generation {
                     return;
@@ -444,7 +453,7 @@ impl Author {
                 self.manager.overview = None;
                 self.results = result["text"].as_str().unwrap_or_default().to_owned();
                 self.tab = 3;
-                self.status = "otalk guide".into();
+                self.status = SharedString::new("otalk guide");
             }
         }
         self.refresh(cx);
@@ -478,11 +487,6 @@ impl Author {
 
     fn refresh(&mut self, cx: &mut Cx<Self>) {
         self.retire_stale_preview();
-        if !self.changes.standalone
-            && let Some(title) = self.source_title.take()
-        {
-            cx.set_window_title(title);
-        }
         let text = match self.tab {
             1 => self.rule(),
             2 => self.layer(),
@@ -1129,12 +1133,13 @@ impl View for Author {
                 self.status = match outcome {
                     Ok(true) => "Layer exported.".into(),
                     Ok(false) => "Export canceled.".into(),
-                    Err(s) => s,
+                    Err(s) => s.into(),
                 };
                 cx.invalidate();
             }
             Msg::Progress(event) if self.request.as_deref() == Some(&event.request) && event.total > 1 => {
-                self.status = format!("{}  ·  {} of {}", event.rule.as_deref().unwrap_or("Checking"), event.done, event.total);
+                let rule = event.rule.as_deref().unwrap_or_else(|| tr!("Checking…"));
+                self.status = format!("{rule}  ·  {}", tr!("{} of {}", event.done, event.total)).into();
                 cx.invalidate();
             }
             Msg::Done(kind, n, response, saved, safe_start) => {
@@ -1200,6 +1205,14 @@ impl View for Author {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        cx.set_window_title(editor_title(&self.app_title, self.changes.standalone));
+        if self.field_language != Some(olo_kit::words::current().code) {
+            let (language, [source, details, request, hint]) = olo_kit::words::tr_together(["Source", "Details", "Requested change", "Describe what should change and how to check it."]);
+            self.source.update(cx, |page, cx| page.labels(source, "", cx));
+            self.details.update(cx, |page, cx| page.labels(details, "", cx));
+            self.changes.page.update(cx, |page, cx| page.labels(request, hint, cx));
+            self.field_language = Some(language.code);
+        }
         if self.changes.embedded() {
             return self.agent_view(cx);
         }
@@ -1338,16 +1351,12 @@ impl View for Author {
         let page = if self.tab == 0 { &self.source } else { &self.details };
         body = body.child(div().flex_1().min_h_0().child(page));
         let tabs = TabView::new("source-tabs", TABS.map(SharedString::from), self.tab).fit_names().on_select(cx.msg_with(|i: &usize| Msg::Tab(*i))).child(body);
-        let status = if width < 520. && self.status == tr!("Choose Check to test this change.") {
-            tr!("Check first.").to_owned()
-        } else if width < 520. && self.status == tr!("Installed source") {
-            tr!("Installed").to_owned()
-        } else if width < 520. && self.status == tr!("Checks passed.") {
-            tr!("Passed").to_owned()
-        } else if width < 520. && self.status == tr!("Review the results.") {
-            tr!("Results").to_owned()
-        } else {
-            self.status.clone()
+        let status = match self.status.as_static().filter(|_| width < 520.) {
+            Some("Choose Check to test this change.") => "Check first.".into(),
+            Some("Installed source") => "Installed".into(),
+            Some("Checks passed.") => "Passed".into(),
+            Some("Review the results.") => "Results".into(),
+            _ => self.status.clone(),
         };
         let mut footer = div().flex().flex_shrink_0().items_center().gap(px(m::TIGHT)).child(div().flex_1().min_w_0().child(StringView::new(status).cut(true)));
         if ready && self.manager.naming() {

@@ -188,6 +188,8 @@ fn unchanged_process(before: &olo_rex_client::ServerStatus, after: &olo_rex_clie
         && before.session_count == after.session_count
 }
 
+const PICKER_TITLE: &str = "Choose a Host";
+
 struct Picker {
     choices: Vec<Choice>,
     index: usize,
@@ -199,6 +201,7 @@ impl View for Picker {
     type Message = ();
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        cx.set_window_title(olo_kit::words::of(PICKER_TITLE));
         let labels = self.choices.iter().map(|h| h.label.clone().into()).collect();
         let list = MenuField::new("select-host", labels, self.index).label("Host:").on_change(cx.listener(|v: &mut Self, i: &usize, cx| {
             if *i < v.choices.len() {
@@ -499,7 +502,7 @@ impl RexWindow {
             }
             Ok(Selection::Picker(rows)) => {
                 let index = rows.iter().position(|r| r.key == self.active_host).unwrap_or(0);
-                let window = olo_kit::open_window(WindowOptions::new("Choose a Host", 400., 180.).dialog(), move |cx| {
+                let window = olo_kit::open_window(WindowOptions::new(PICKER_TITLE, 400., 180.).dialog(), move |cx| {
                     if matches!(operation, Operation::Account | Operation::Permissions) {
                         olo_kit::agent::protect(cx, true);
                     }

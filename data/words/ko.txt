@@ -54070,6 +54070,48 @@ Review the results.
 Resolve the conflicts first.
 먼저 충돌을 해결하세요.
 
+Draft
+초안
+
+Recovered draft
+복구한 초안
+
+Reviewing layer changes…
+레이어 변경 사항 검토 중…
+
+Preparing a preview…
+미리보기 준비 중…
+
+Loading revision…
+리비전 불러오는 중…
+
+Opening the guide…
+안내서 여는 중…
+
+Check the latest edit.
+마지막으로 편집한 내용을 확인하세요.
+
+Preview without your records
+내 레코드를 제외한 미리보기
+
+Safe start command copied.
+안전 모드로 시작하는 명령을 복사했습니다.
+
+Preparing layer…
+레이어 준비 중…
+
+Layer exported.
+레이어를 내보냈습니다.
+
+Finish the current edit before asking for a change.
+변경을 요청하기 전에 현재 편집을 마치세요.
+
+Enter a layer name.
+레이어 이름을 입력하세요.
+
+Couldn’t create a layer ID. Try again.
+레이어 ID를 만들 수 없습니다. 다시 시도하세요.
+
 Installed source
 설치된 소스 코드
 
@@ -54981,3 +55023,9 @@ Request Access…
 
 Olo will stop forwarding the SSH agent to this account. The terminal will stay open.
 Olo가 이 계정으로 SSH 에이전트를 전달하는 것을 중지합니다. 터미널은 열린 상태로 유지됩니다.
+
+First row
+첫 행
+
+Last row
+마지막 행

@@ -58,6 +58,7 @@ pub(crate) struct Resume {
 }
 
 pub(crate) struct Updater {
+    app_title: String,
     owner: crate::drafts::Owner,
     resume: Option<Resume>,
     hub: olo_kit::Proxy,
@@ -121,7 +122,8 @@ pub(crate) fn open(
     owner: crate::drafts::Owner,
     parent: Option<olo_kit::WindowId>,
 ) -> WindowHandle<Updater> {
-    let spec = WindowOptions::new(format!("{} · {}", title, olo_kit::words::tr("App Update")), 784., 500.).dialog().min_size(420., 320.).restore_key("otalk-update");
+    let app_title = title.to_owned();
+    let spec = WindowOptions::new(format!("{app_title} · {}", tr!("App Update")), 784., 500.).dialog().min_size(420., 320.).restore_key("otalk-update");
     let build = move |cx: &mut Cx<Updater>| {
         let scroll = olo_kit::ScrollHandle::new();
         let instructions_scroll = olo_kit::ScrollHandle::new();
@@ -129,6 +131,7 @@ pub(crate) fn open(
         let mut resume = resume.filter(|r| r.target == releases.newest.manifest.version && r.app == releases.newest.manifest.id);
         let choices = resume.as_mut().map(|r| std::mem::take(&mut r.choices)).unwrap_or_default();
         let mut view = Updater {
+            app_title,
             owner,
             hub,
             resume,
@@ -641,6 +644,7 @@ impl View for Updater {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        cx.set_window_title(format!("{} · {}", self.app_title, tr!("App Update")));
         if let Some(pair) = &self.comparison {
             let example = self.review.as_ref().and_then(|r| r.proposal.as_ref()?.example.as_ref());
             return pair.body(example, cx);

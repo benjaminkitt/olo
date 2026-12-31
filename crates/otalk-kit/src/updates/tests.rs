@@ -215,7 +215,7 @@ fn each_update_menu_controls_only_its_own_preview() {
         let live = activate(&registry, &registry.propose(package.clone())?, "install")?;
         package.manifest.version = 2;
         change(&mut package, "count = 4", "count = 9");
-        let window = open("Counter", offer(&registry, package)?, Arc::new(NoServices), Proxy::new(|_| {}), None, crate::drafts::Owner::Author, None);
+        let window = open("Counter · Save", offer(&registry, package)?, Arc::new(NoServices), Proxy::new(|_| {}), None, crate::drafts::Owner::Author, None);
         // Both menus have the same caption. In a pair, choose the one on the right.
         let click = |role: &'static str, name: &'static str, count: usize| {
             lint::drawn(&window, move |cx| {
@@ -244,6 +244,8 @@ fn each_update_menu_controls_only_its_own_preview() {
             });
         };
         lint::until_drawn(&window, "the update offer", |v, _| !v.working);
+        let title = || lint::drawn(&window, |cx| cx.window_title());
+        assert_eq!(title().as_ref(), "Counter · Save · App-Update");
         click("Button", tr!("Compare"), 1);
         totals(&["0", "0"]);
         show_example(2);
@@ -255,6 +257,10 @@ fn each_update_menu_controls_only_its_own_preview() {
         totals(&["0"]);
         show_example(1);
         totals(&["4"]);
+        assert!(olo_kit::words::set("en"));
+        olo_kit::refresh_all_windows();
+        totals(&["4"]);
+        assert_eq!(title().as_ref(), "Counter · Save · App Update");
         click("Segment", tr!("Proposed version"), 1);
         totals(&["9"]);
         assert_eq!(registry.status("counter")?, live);

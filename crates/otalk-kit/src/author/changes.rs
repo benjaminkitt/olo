@@ -111,7 +111,7 @@ pub(super) struct Changes {
 
 impl Changes {
     pub(super) fn new(actions: Option<Actions>, open_after_load: bool, standalone: bool, cx: &mut Cx<Author>) -> Self {
-        let page = cx.new_view(|_| Page::new(String::new(), style::PLAIN_SIZE, false, true).named(tr!("Requested change")));
+        let page = cx.new_view(|_| Page::new(String::new(), style::PLAIN_SIZE, false, true));
         cx.subscribe(&page, |a: &mut Author, _: &Edited, cx| {
             if a.changes.editing()
                 && let Some(question) = &mut a.work.question
@@ -122,7 +122,7 @@ impl Changes {
                     question.request.id = request_id();
                     question.request.text = text.to_owned();
                 }
-                a.status.clear();
+                a.status = "".into();
                 a.schedule_save(cx);
                 cx.invalidate();
             }
@@ -482,22 +482,19 @@ impl Author {
             question.request.base = base;
             question.request.id = request_id();
             question.saved = false;
-            self.status = tr!("The app changed since you asked. Review your request before asking again.").into();
+            self.status = "The app changed since you asked. Review your request before asking again.".into();
         } else {
-            self.status.clear();
+            self.status = "".into();
         }
         self.changes.mode = Mode::Editing;
         self.changes.retire_preview();
         self.tab = 3;
-        self.changes.page.update(cx, |page, cx| {
-            page.set(&question.request.text, style::PLAIN_SIZE, true, cx);
-            page.labels(tr!("Requested change"), tr!("Describe what should change and how to check it."), cx);
-        });
+        self.changes.page.update(cx, |page, cx| page.set(&question.request.text, style::PLAIN_SIZE, true, cx));
         self.changes.page.focus(cx);
         cx.invalidate();
     }
 
-    fn trusted_job(&mut self, status: &str, cx: &mut Cx<Self>, job: impl FnOnce(String, Arc<AtomicBool>) -> Result<Answer> + Send + 'static) {
+    fn trusted_job(&mut self, status: &'static str, cx: &mut Cx<Self>, job: impl FnOnce(String, Arc<AtomicBool>) -> Result<Answer> + Send + 'static) {
         let id = request_id();
         self.request = Some(id.clone());
         let cancel = Arc::new(AtomicBool::new(false));
@@ -579,7 +576,7 @@ impl Author {
             return false;
         };
         if question.request.text.trim().is_empty() || question.request.text.len() > 16 * 1024 {
-            self.status = tr!("Write a request of up to 16 KiB.").into();
+            self.status = "Write a request of up to 16 KiB.".into();
             cx.invalidate();
             return true;
         }
@@ -604,11 +601,11 @@ impl Author {
         let client = self.client.clone();
         let notify = cx.messenger();
         let status = if choose {
-            tr!("Preparing the request…")
+            "Preparing the request…"
         } else if saved {
-            tr!("Checking for a reply…")
+            "Checking for a reply…"
         } else {
-            tr!("Saving the request…")
+            "Saving the request…"
         };
         self.trusted_job(status, cx, move |id, cancel| {
             let reply = match host.ask_with_summary(&request) {
@@ -722,9 +719,7 @@ impl Author {
                 // A reply can arrive while the editor is closed. Going
                 // back to its terminal must keep the reviewed draft.
                 let request = question.request.clone();
-                self.trusted_job(tr!("Opening the agent picker…"), cx, move |_, cancel| {
-                    Ok(Answer::Picker(host.agent_request(&request, &cancel).map(|r| r.map(Box::new)).map_err(|e| e.to_string())))
-                });
+                self.trusted_job("Opening the agent picker…", cx, move |_, cancel| Ok(Answer::Picker(host.agent_request(&request, &cancel).map(|r| r.map(Box::new)).map_err(|e| e.to_string()))));
             }
             "choose-agent"
                 if self.can_ask() && self.changes.workspace.is_none() && (self.changes.mode == Mode::Waiting || self.changes.editing() && self.work.question.as_ref().is_some_and(|q| !q.local)) =>
@@ -760,11 +755,11 @@ impl Author {
                     self.tab = 1;
                 }
                 self.status = if cancelled {
-                    tr!("Edit canceled.")
+                    "Edit canceled."
                 } else if empty {
-                    tr!("Request cleared.")
+                    "Request cleared."
                 } else {
-                    tr!("Request saved.")
+                    "Request saved."
                 }
                 .into();
                 self.refresh(cx);
@@ -774,7 +769,7 @@ impl Author {
                 let draft = draft.to_owned();
                 let review = reviewed.map(|r| r.id.clone());
                 let answer = reviewed.map(|r| (r.reply.clone(), r.token.clone()));
-                self.trusted_job(tr!("Opening the preview windows…"), cx, move |_, cancel| {
+                self.trusted_job("Opening the preview windows…", cx, move |_, cancel| {
                     let opened = match answer {
                         Some((reply, token)) => host.compare_reviewed(&reply, &token, cancel),
                         None => host.compare(&draft),
@@ -788,7 +783,7 @@ impl Author {
             }
             "stop-preview" => {
                 let Some(mut screen) = self.changes.screen.take() else { return false };
-                self.trusted_job(tr!("Closing the preview…"), cx, move |_, _| {
+                self.trusted_job("Closing the preview…", cx, move |_, _| {
                     if let Err(error) = host.stop_preview(&screen.name) {
                         // Keep the handle for a retry. Dropping it would try to stop the screen again.
                         return Ok(Answer::StopFailed(screen, error.to_string()));
@@ -817,7 +812,7 @@ impl Author {
         let host = actions.host.clone();
         let app = self.work.app.clone();
         let client = self.client.clone();
-        self.trusted_job(tr!("Applying the reply…"), cx, move |id, cancel| {
+        self.trusted_job("Applying the reply…", cx, move |id, cancel| {
             let current = host.ask_with_summary(&question.request)?.context(tr!("The reply is no longer available."))?;
             ensure!(reply == current && !changed.load(Ordering::Acquire), tr!("The reply changed. Refresh the review."));
             ensure!(!cancel.load(Ordering::Relaxed), tr!("Apply canceled."));
@@ -858,40 +853,40 @@ impl Author {
                 return;
             }
             Ok(Answer::Screen(screen)) if !cancelled && self.owns_screen(&screen) => {
-                self.status = tr!("Preview open").into();
+                self.status = "Preview open".into();
                 self.changes.screen = Some(screen);
                 self.tab = 3;
             }
-            Ok(Answer::Screen(_)) => self.status = tr!("Preview canceled.").into(),
-            Ok(Answer::CompareFailed(_)) if cancelled => self.status = tr!("Preview canceled.").into(),
+            Ok(Answer::Screen(_)) => self.status = "Preview canceled.".into(),
+            Ok(Answer::CompareFailed(_)) if cancelled => self.status = "Preview canceled.".into(),
             Ok(Answer::CompareFailed(error)) => {
-                self.status = tr!("Couldn’t open the preview windows. {}", error);
+                self.status = tr!("Couldn’t open the preview windows. {}", error).into();
             }
             Ok(Answer::StopFailed(screen, error)) => {
                 if self.owns_screen(&screen) {
                     self.changes.screen = Some(screen);
                 }
-                self.status = error.replace(['\n', '\r'], " ");
+                self.status = error.replace(['\n', '\r'], " ").into();
             }
-            Ok(Answer::Stopped) => self.status = tr!("Preview closed.").into(),
+            Ok(Answer::Stopped) => self.status = "Preview closed.".into(),
             Ok(Answer::Unsent(error)) => {
                 if let Some(question) = self.work.question.as_mut() {
                     question.saved = false;
                 }
                 self.edit_question(cx);
                 self.keep(cx);
-                self.status = tr!("Request not saved. {}", error);
+                self.status = tr!("Request not saved. {}", error).into();
             }
             Ok(Answer::Picker(result)) if self.changes.mode == Mode::Reply => {
                 self.status = match result {
-                    _ if cancelled => tr!("The review is still open.").into(),
+                    _ if cancelled => "The review is still open.".into(),
                     Ok(Some(agent)) => {
                         self.changes.compared = false;
                         self.attach(*agent, cx);
-                        tr!("Review the reply before accepting it.").into()
+                        "Review the reply before accepting it.".into()
                     }
-                    Ok(None) => tr!("Choose an agent in Rex.").into(),
-                    Err(reason) => reason.replace(['\n', '\r'], " "),
+                    Ok(None) => "Choose an agent in Rex.".into(),
+                    Err(reason) => reason.replace(['\n', '\r'], " ").into(),
                 };
             }
             Ok(answer @ (Answer::Pending | Answer::Picker(_))) => {
@@ -899,18 +894,18 @@ impl Author {
                 let question = self.work.question.as_ref().unwrap();
                 self.results = question.request.text.clone();
                 self.status = match answer {
-                    _ if cancelled => tr!("Request saved here.").into(),
+                    _ if cancelled => "Request saved here.".into(),
                     Answer::Picker(Ok(Some(agent))) => {
                         self.attach(*agent, cx);
-                        String::new()
+                        "".into()
                     }
-                    Answer::Picker(Ok(None)) => tr!("Choose an agent in Rex. Your request is saved here.").into(),
+                    Answer::Picker(Ok(None)) => "Choose an agent in Rex. Your request is saved here.".into(),
                     Answer::Picker(Err(error)) => {
                         self.results.push_str(&format!("\n\n{error}"));
-                        tr!("Rex couldn’t open. Your request is saved here.").into()
+                        "Rex couldn’t open. Your request is saved here.".into()
                     }
-                    _ if self.changes.embedded() => String::new(),
-                    _ => tr!("No reply yet. Your request is saved here.").into(),
+                    _ if self.changes.embedded() => "".into(),
+                    _ => "No reply yet. Your request is saved here.".into(),
                 };
                 // The agent can answer a saved request from any local client.
                 // Watch the question even when this window has no terminal.
@@ -918,7 +913,7 @@ impl Author {
                     self.follow_question(request_id(), cx);
                 }
             }
-            Ok(Answer::Reply { .. }) | Err(_) if cancelled && self.changes.mode == Mode::Waiting => self.status = tr!("Check canceled.").into(),
+            Ok(Answer::Reply { .. }) | Err(_) if cancelled && self.changes.mode == Mode::Waiting => self.status = "Check canceled.".into(),
             Ok(Answer::Reply { review, description }) => {
                 if self.changes.workspace.as_ref().is_some_and(|workspace| workspace.idle_picker(cx)) {
                     self.changes.detach();
@@ -927,9 +922,9 @@ impl Author {
                 self.changes.answer = review;
                 self.results = description;
                 self.status = if self.changes.answer.is_none() {
-                    tr!("The reply failed its checks. The app is unchanged.")
+                    "The reply failed its checks. The app is unchanged."
                 } else if self.changes.current().is_none() {
-                    tr!("The reply changed. Refresh the review.")
+                    "The reply changed. Refresh the review."
                 } else {
                     ""
                 }
@@ -940,7 +935,7 @@ impl Author {
                     self.changes.answer = None;
                     self.changes.compared = false;
                 }
-                self.status = tr!("Review the results.").into();
+                self.status = "Review the results.".into();
                 self.results = error;
                 self.tab = 3;
             }
@@ -967,7 +962,7 @@ impl Author {
             self.changes.compared = false;
             self.changes.retire_preview();
             if self.request.is_none() {
-                self.status = tr!("The reply changed. Refresh the review.").into();
+                self.status = "The reply changed. Refresh the review.".into();
             }
             cx.invalidate();
         }
@@ -1895,6 +1890,13 @@ mod tests {
 
     #[test]
     fn a_local_answer_requires_explicit_acceptance_after_preview_and_defer() -> Result<()> {
+        if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env("OLO_LANGUAGE", "en").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+        })
+        .is_some()
+        {
+            return Ok(());
+        }
         let _lint = Lint::new();
         let root = tempfile::tempdir()?;
         let registry = Registry::new(root.path());
@@ -1910,12 +1912,25 @@ mod tests {
         assert!(command(&editor, "ask-change"));
         lint::drawn(&editor, |cx| cx.headless_text_input(TextInputEvent::Insert("Explain each press.".into())));
         lint::until_drawn(&editor, "an unsent request", |a, _| a.work.question.as_ref().is_some_and(|q| q.request.text == "Explain each press."));
+        let field = |w: &olo_kit::WindowHandle<Author>, name: &str| lint::nodes(w).into_iter().find(|n| n.role == "TextInput" && !n.offscreen && n.name.as_deref() == Some(name)).and_then(|n| n.value);
+        assert!(command(&editor, "select-all"));
+        let draft = || lint::drawn(&editor, |cx| cx.update_main_view(|a: &mut Author, cx| (a.work.question.as_ref().unwrap().request.id.clone(), a.changes.page.read(cx).selection())).unwrap());
+        let original = draft();
+        assert_eq!(original.1, 0.."Explain each press.".len());
+        for (code, label) in [("de", "Gewünschte Änderung"), ("ja", "変更の依頼内容"), ("en", "Requested change")] {
+            assert!(olo_kit::words::set(code));
+            olo_kit::refresh_all_windows();
+            wait(&editor);
+            assert_eq!(field(&editor, label).as_deref(), Some("Explain each press."));
+            assert_eq!(draft(), original);
+        }
         assert_eq!(requests::pending(&registry, "counter")?["requests"], json!([]));
         assert!(command(&editor, "send-request"));
         wait(&editor);
         let pending = requests::pending(&registry, "counter")?;
         let request = &pending["requests"][0];
         assert_eq!(request["text"], "Explain each press.");
+        assert_eq!(request["id"], original.0);
         assert!(request["rule"].is_string());
         assert!(!command(&editor, "accept-change"));
         let guide = otalk_tools::guide("start");
@@ -1987,10 +2002,15 @@ mod tests {
         assert!(command(&editor, "defer-change"));
         editor.close();
         assert_eq!(registry.status("counter")?.revision, receipt.revision);
-        let direct = super::super::open(root.path(), "counter", "Counter", "otalk-ask", None, actions());
+        let direct = super::super::open(root.path(), "counter", "Counter · Source", "otalk-ask", None, actions());
+        let title = || lint::drawn(&direct, |cx| cx.window_title());
         wait(&direct);
         assert_eq!(details(&direct), display);
-        assert_eq!(lint::drawn(&direct, |cx| cx.window_title()).as_ref(), "Counter · Change Request");
+        assert_eq!(title().as_ref(), "Counter · Source · Change Request");
+        assert!(olo_kit::words::set("de"));
+        olo_kit::refresh_all_windows();
+        wait(&direct);
+        assert_eq!(title().as_ref(), "Counter · Source · Änderungswunsch");
         host.unavailable.store(true, Ordering::Release);
         assert!(command(&direct, "compare-windows"));
         wait(&direct);
@@ -1998,7 +2018,16 @@ mod tests {
         assert!(observe.try_recv().is_err());
         direct.messenger().send(Msg::Tab(0));
         lint::until_drawn(&direct, "the source editor", |a, _| !a.changes.active() && a.request.is_none());
-        assert_eq!(lint::drawn(&direct, |cx| cx.window_title()).as_ref(), "Counter · Source");
+        assert_eq!(title().as_ref(), "Counter · Source · Quelle");
+        let source = field(&direct, "Quelle").unwrap();
+        let shows = |label: &str| lint::nodes(&direct).iter().any(|n| n.role == "Label" && !n.offscreen && n.name.as_deref() == Some(label));
+        assert!(shows("Anfrage gespeichert."));
+        assert!(olo_kit::words::set("en"));
+        olo_kit::refresh_all_windows();
+        wait(&direct);
+        assert_eq!(title().as_ref(), "Counter · Source · Source");
+        assert_eq!(field(&direct, "Source"), Some(source));
+        assert!(shows("Request saved."));
         direct.close();
         let reopened = super::super::open(root.path(), "counter", "Counter", "otalk-source", None, actions());
         wait(&reopened);

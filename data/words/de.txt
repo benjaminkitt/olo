@@ -54545,6 +54545,48 @@ Prüfen Sie die Ergebnisse.
 Resolve the conflicts first.
 Lösen Sie zuerst die Konflikte.
 
+Draft
+Entwurf
+
+Recovered draft
+Wiederhergestellter Entwurf
+
+Reviewing layer changes…
+Ebenenänderungen werden geprüft …
+
+Preparing a preview…
+Vorschau wird vorbereitet …
+
+Loading revision…
+Version wird geladen …
+
+Opening the guide…
+Anleitung wird geöffnet …
+
+Check the latest edit.
+Prüfen Sie die letzte Änderung.
+
+Preview without your records
+Vorschau ohne Ihre Datensätze
+
+Safe start command copied.
+Befehl für sicheren Start kopiert.
+
+Preparing layer…
+Ebene wird vorbereitet …
+
+Layer exported.
+Ebene exportiert.
+
+Finish the current edit before asking for a change.
+Schließen Sie die Bearbeitung ab, bevor Sie eine Änderung anfragen.
+
+Enter a layer name.
+Geben Sie einen Ebenennamen ein.
+
+Couldn’t create a layer ID. Try again.
+Die Ebenen-ID konnte nicht erstellt werden. Versuchen Sie es erneut.
+
 Installed source
 Installierter Quelltext
 
@@ -55462,3 +55504,9 @@ Zugriff anfordern …
 
 Olo will stop forwarding the SSH agent to this account. The terminal will stay open.
 Olo beendet die Weiterleitung des SSH-Agenten an dieses Konto. Das Terminal bleibt geöffnet.
+
+First row
+Erste Zeile
+
+Last row
+Letzte Zeile

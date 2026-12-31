@@ -203,6 +203,32 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
         return next((w for w in session.screen() if w["title"] == caption and w["focused"] and w.get("surface")
                      and not w.get("settling") and (pid is None or w["pid"] == pid)), None)
 
+    def translated_title(original, *, selected_host=None):
+        before = settings()
+        english = original["title"]
+        words = Path("/src/data/words/de.txt").read_text().splitlines()
+        german = words[words.index(english) + 1]
+        check(session.args.client_case == ["hosts"] and before["language"] in ("", "en") and german != english,
+              "Expected the English Hosts fixture and a distinct German title.")
+
+        def still_open(caption):
+            current = wait_for(caption, lambda: window(caption), 8)
+            check(same(current, dict(original, title=caption)), "Changing language replaced the host dialog.")
+            if selected_host is None:
+                check(not any(tree.get("surface") == original["surface"] for tree in session.menu(tree=True)),
+                      "The translated server report exposed its contents.")
+            else:
+                session.find(selected_host, caption, role="Label")
+
+        try:
+            session.ipc("set_settings", settings=dict(before, language="de"))
+            still_open(german)
+        finally:
+            session.ipc("set_settings", settings=dict(settings(), language=before["language"]))
+        still_open(english)
+        check(settings()["rex"] == before["rex"], "Changing language altered the saved hosts or their permissions.")
+        record("host dialog language", dialog=english, same_surface=True, protected=selected_host is None)
+
     def workspace():
         wait_for("the original Rex window", lambda: (w := window(title, owner["pid"])) and same(w, owner), 8)
         session.pid = owner["pid"]
@@ -308,7 +334,7 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
         session.kit("key", 57)
         session.find(field, caption, role="ComboBox", value=label)
 
-    def switch(host, label):
+    def switch(host, label, *, check_title=False):
         caption = "Choose a Host"
 
         with ThreadPoolExecutor(max_workers=1) as worker:
@@ -316,6 +342,8 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
             picker = wait_for(caption, lambda: window(caption), 6)
             try:
                 choose("Host", caption, label)
+                if check_title:
+                    translated_title(picker, selected_host=host)
                 session.find(host, caption, role="Label")
                 session.click("Switch", caption)
                 session.gone(caption)
@@ -434,6 +462,7 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
                  in log.read_bytes()[start:], 8)
         check(not any(tree.get("surface") == report["surface"] for tree in session.menu(tree=True))
               and same(window("Running Server") or {}, report), "The server report changed or exposed its contents.")
+        translated_title(report)
         session.ipc("close", id=report["id"])
         session.gone("Running Server")
         workspace()
@@ -876,7 +905,7 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
             check(settings()["rex"] == dict(initial, hosts=edited), "Opening Host Tools changed the saved hosts.")
             switch("local", local_label)
             selected("local", studio, studio_tab)
-            switch(KEY, "Harbor")
+            switch(KEY, "Harbor", check_title=True)
             selected(KEY, sid, tab)
 
             # A desktop window is separate from a server tab. Leave the first

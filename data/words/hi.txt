@@ -54545,6 +54545,48 @@ Review the results.
 Resolve the conflicts first.
 पहले टकराव सुलझाएँ।
 
+Draft
+ड्राफ़्ट
+
+Recovered draft
+बहाल किया गया ड्राफ़्ट
+
+Reviewing layer changes…
+परतों में हुए बदलावों की समीक्षा हो रही है…
+
+Preparing a preview…
+पूर्वावलोकन तैयार हो रहा है…
+
+Loading revision…
+संशोधन लोड हो रहा है…
+
+Opening the guide…
+गाइड खुल रही है…
+
+Check the latest edit.
+सबसे हाल का संपादन जाँचें।
+
+Preview without your records
+आपके रिकॉर्ड के बिना पूर्वावलोकन
+
+Safe start command copied.
+सुरक्षित शुरुआत की कमांड कॉपी की गई।
+
+Preparing layer…
+परत तैयार हो रही है…
+
+Layer exported.
+परत निर्यात की गई।
+
+Finish the current edit before asking for a change.
+बदलाव का अनुरोध करने से पहले मौजूदा संपादन पूरा करें।
+
+Enter a layer name.
+परत का नाम दर्ज करें।
+
+Couldn’t create a layer ID. Try again.
+परत की आईडी नहीं बन सकी। फिर से कोशिश करें।
+
 Installed source
 इंस्टॉल किया गया स्रोत कोड
 
@@ -55462,3 +55504,9 @@ Request Access…
 
 Olo will stop forwarding the SSH agent to this account. The terminal will stay open.
 Olo इस खाते पर SSH एजेंट फ़ॉरवर्ड करना बंद कर देगा। टर्मिनल खुला रहेगा।
+
+First row
+पहली पंक्ति
+
+Last row
+आखिरी पंक्ति

@@ -18021,6 +18021,20 @@ Back to Layers
 Choose Check to test this change.
 Review the results.
 Resolve the conflicts first.
+Draft
+Recovered draft
+Reviewing layer changes…
+Preparing a preview…
+Loading revision…
+Opening the guide…
+Check the latest edit.
+Preview without your records
+Safe start command copied.
+Preparing layer…
+Layer exported.
+Finish the current edit before asking for a change.
+Enter a layer name.
+Couldn’t create a layer ID. Try again.
 Installed source
 Revision history
 Safe start
@@ -18325,3 +18339,5 @@ The SSH agent is not available on this host right now.
 Stopping SSH agent forwarding…
 Request Access…
 Olo will stop forwarding the SSH agent to this account. The terminal will stay open.
+First row
+Last row
