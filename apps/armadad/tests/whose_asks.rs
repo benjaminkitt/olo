@@ -59,8 +59,14 @@ impl Daemon {
     /// [`Self::start`], its state folder `state` and its runtime folder `runtime` where given
     /// (each made, private, if it isn't there).
     fn start_in(name: &str, open_state: bool, state: Option<PathBuf>, runtime: Option<PathBuf>) -> Daemon {
-        use std::os::unix::fs::PermissionsExt as _;
+        let mut daemon = Self::spawn_in(name, open_state, state, runtime, None);
+        daemon.answers();
+        daemon
+    }
+
+    fn spawn_in(name: &str, open_state: bool, state: Option<PathBuf>, runtime: Option<PathBuf>, socket: Option<&Path>) -> Daemon {
         use std::os::unix::fs::DirBuilderExt as _;
+        use std::os::unix::fs::PermissionsExt as _;
         let dir = test_dir::TestDir::new(&format!("whose-{name}"));
         let home = dir.join("home");
         let state = state.unwrap_or_else(|| home.join(".local/state/olo-armada"));
@@ -72,9 +78,16 @@ impl Daemon {
             std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_olo-armadad"), dir.join("bin/oa")).unwrap();
-        let sock = state.join("armadad.sock");
-        let child = Command::new(env!("CARGO_BIN_EXE_olo-armadad"))
-            .arg("daemon")
+        let mut command = Command::new(env!("CARGO_BIN_EXE_olo-armadad"));
+        command.arg("daemon");
+        let sock = match socket {
+            Some(path) => {
+                command.arg("--sock").arg(path);
+                path.to_owned()
+            }
+            None => state.join("armadad.sock"),
+        };
+        let child = command
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &home)
@@ -87,9 +100,7 @@ impl Daemon {
             .stderr(std::fs::File::create(dir.join("daemon.log")).unwrap())
             .spawn()
             .unwrap();
-        let mut daemon = Daemon { child, dir, home, sock };
-        daemon.answers();
-        daemon
+        Daemon { child, dir, home, sock }
     }
 
     /// Waits till it answers on its socket.
@@ -1243,6 +1254,38 @@ fn a_runs_sockets_made_again_answer_it_alone_and_nothing_put_in_their_place() {
     assert_eq!(said.matches("\"sockets_remade\"").count(), 3, "{said}");
     assert_eq!(said.matches("\"replaced\":true").count(), 2, "{said}");
     assert!(!said.contains("\"cut_off\""), "{said}");
+}
+
+#[test]
+fn a_custom_socket_keeps_the_users_file_and_folder_permissions() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = test_dir::TestDir::new("operator");
+    let folder = dir.join("shared");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o750)).unwrap();
+    let path = folder.join("notes");
+    let notes = "Keep my changes.\n";
+    std::fs::write(&path, notes).unwrap();
+    let mut refused = Daemon::spawn_in("occupied", false, None, None, Some(&path));
+    let by = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = refused.child.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(1), "{}", refused.log_tail());
+            break;
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), notes);
+        assert!(Instant::now() < by, "the daemon did not refuse an occupied path");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&folder), 0o750);
+    let sock = folder.join("desk.sock");
+    drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
+    let mut daemon = Daemon::spawn_in("custom", false, None, None, Some(&sock));
+    daemon.answers();
+    assert_eq!(mode(&sock), 0o600);
+    assert_eq!(mode(&folder), 0o750);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), notes);
 }
 
 /// Two daemons on the same database disagree about the host's settings
