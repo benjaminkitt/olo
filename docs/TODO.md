@@ -26,21 +26,33 @@ release candidate's layouts before publication.
 
 ## Working on now
 
-- **Kept Core settings changed by hand.** A repair can overwrite
-  a custom service setting or remove it on Undo. Check older
-  saved fixes and a temporarily unreadable file as well.
+- **Screenshot on two displays ([#354](https://github.com/benmyles/olo/issues/354)).**
+  A full-screen window hides the picker and gets the drag. Return
+  can ignore a frame on the first display. Moving a preset frame
+  takes the picture too soon. Check the right edge at 1.5× and a
+  pen that was hovering when the picker opened.
+  Check where clicks go through a transparent area and which window
+  owns a menu drawn over a neighbor.
+- **Lens and Flip on two displays.** The screen saver can put the
+  laptop's picture on a projector. Check a replacement display
+  with the same name and a reload while a picture is being written.
+- **Try Voice Processing ([#353](https://github.com/benmyles/olo/issues/353)).**
+  A silent recording looks usable and the list hides the cause of
+  a failed setting. After you change microphones, Try It can still ask for the
+  unplugged one. Losing a stream can freeze the recording timer.
+  Moving it can mix two microphones. Check the selected audio
+  during playback and keep other changes when saving. Test the
+  model files at build time too ([#352](https://github.com/benmyles/olo/pull/352)).
+- **Token Manager after a retry.** Confirmation of an old reset can
+  clear a newer refusal. In short windows the port number is
+  visible again but the explanation can still end mid-sentence.
+- **Replacing a desktop socket.** Cleanup can remove a newer
+  socket when the file system reuses the old one’s inode number.
 - **Local model speed with Kept Core ([#351](https://github.com/benmyles/olo/issues/351)).**
   Ollama can start ten workers when only nine processors are
   available. The report says seven worked well on that laptop.
   The number of available fast cores varies by machine and
   by service.
-- **Activity in a short Token Manager window.** When the gateway
-  stops, its warning can push the graph and table headings below
-  the window. Check the top third of a 1,280 × 800 desktop.
-  In the narrowest tile the focus ring can touch the border and
-  Service can shorten the running count even with room to show it.
-  A 440-point German window can hide the port number that
-  was visible at 434 points.
 
 - **Draft for the next release notes.** If you use Olo’s BBRv3
   module, open Olo Doctor and choose “Update It” under “Update the
@@ -31841,6 +31853,21 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Token Manager in a short tile (`bebd1c003`).**~~
+  A stopped gateway left the account list and graph with less room
+  than their headings needed. The tabs now use the space left below
+  the warning. Service keeps its switches and footer in reach. Long
+  host names stay inside the panel. Opening on a shorter display
+  keeps the saved width. On narrow screens the button tips keep
+  the full action names and Service shows the connection failure.
+  When the buttons would leave too little room for the port
+  number, they sit one above the other.
+- ~~**Kept Core service settings (`377869240`).**~~ Doctor and
+  Preferences leave changes made by hand alone. If an older Olo
+  file lists different processors, a separate Update button
+  lets you replace it. Undo waits until Doctor can verify the file
+  again and skips unrelated settings.
 
 - ~~**Viewer’s window size (`5ab095e98`).**~~ Leaving PDF
   Presentation restores the original dimensions, even after a
