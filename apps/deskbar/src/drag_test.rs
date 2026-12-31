@@ -475,6 +475,7 @@ fn the_bluetooth_tip_follows_the_connection_under_a_still_pointer() {
     tip::set_delay(0);
     let bluetooth = status::Bluetooth {
         adapter: "/test".into(),
+        adapter_address: "02:00:00:00:AA:01".into(),
         powered: true,
         not_answering: false,
         devices: vec![status::BluetoothDevice { path: "/test/music".into(), name: "Studio".into(), address: String::new(), connected: true, battery: None }],

@@ -1248,16 +1248,22 @@ mod tests {
             cx.invalidate();
         });
         lint::drawn(&window, |cx| cx.set_headless_scale(1.5));
-        let field = lint::drawn(&window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "TextInput" && n.focused).unwrap().bounds);
-        let edge = || lint::drawn(&window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "Splitter").unwrap().bounds.left());
-        let before = edge();
+        // The display reports the scale back to the window in a resize event.
+        lint::until_drawn(&window, "the name editor at 1.5×", |_, cx| cx.scale_factor() == 1.5 && !cx.resize_pending() && !cx.commit_held());
+        let (field, before) = lint::drawn(&window, |cx| {
+            let nodes = cx.agent_nodes();
+            let field = nodes.iter().find(|n| n.role == "TextInput" && n.focused).unwrap().bounds;
+            let edge = nodes.iter().find(|n| n.role == "Splitter").unwrap().bounds.left();
+            (field, edge)
+        });
         let start = point(field.right() - px(0.5), field.center().y);
         let end = point(start.x - px(40.), start.y);
         let left = MouseButton::Left;
         lint::drawn(&window, move |cx| cx.headless_button(start, left, true)).recv_timeout(lint::DRAWN_GUARD).unwrap();
         lint::drawn(&window, move |cx| cx.headless_move(end, Some(left), Default::default())).recv_timeout(lint::DRAWN_GUARD).unwrap();
         lint::drawn(&window, move |cx| cx.headless_button(end, left, false)).recv_timeout(lint::DRAWN_GUARD).unwrap();
-        assert_eq!(edge(), before, "dragging over text moved the column edge");
+        let after = lint::drawn(&window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "Splitter").unwrap().bounds.left());
+        assert_eq!(after, before, "dragging over text moved the column edge");
         window.close();
     }
 

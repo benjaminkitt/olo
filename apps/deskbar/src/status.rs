@@ -72,6 +72,7 @@ const WIFI_HOLD: u32 = 4;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bluetooth {
     pub adapter: String,
+    pub adapter_address: String,
     pub powered: bool,
     /// Its hardware doesn't do what BlueZ says
     /// (`olo_system::bluetooth::Adapter::not_answering`).
@@ -93,7 +94,7 @@ impl Bluetooth {
     fn of(s: olo_system::bluetooth::Status) -> Option<Bluetooth> {
         let adapter = s.adapter?;
         let devices = s.devices.into_iter().filter(|d| d.paired).map(|d| BluetoothDevice { path: d.path, address: d.address, name: d.name, connected: d.connected, battery: d.battery }).collect();
-        Some(Bluetooth { not_answering: adapter.not_answering(), adapter: adapter.path, powered: adapter.powered, devices })
+        Some(Bluetooth { not_answering: adapter.not_answering(), adapter: adapter.path, adapter_address: adapter.address, powered: adapter.powered, devices })
     }
 
     pub fn connected(&self) -> impl Iterator<Item = &BluetoothDevice> {
@@ -112,7 +113,13 @@ impl Bluetooth {
         let pods = BluetoothDevice { address: "AA:BB:CC:DD:EE:FF".into(), ..device(1, "AirPods Pro", true, None) };
         let mouse = if demo == "long-name" { "Travel Mouse of the Upstairs Reading Room by the North Window" } else { "Travel Mouse" };
         let devices = vec![pods, device(2, "Studio Headphones", true, Some(80)), device(3, mouse, false, None)];
-        Bluetooth { adapter: "/demo".into(), powered: demo != "off", not_answering: demo == "not-answering", devices: if demo == "unpaired" { Vec::new() } else { devices } }
+        Bluetooth {
+            adapter: "/demo".into(),
+            adapter_address: String::new(),
+            powered: demo != "off",
+            not_answering: demo == "not-answering",
+            devices: if demo == "unpaired" { Vec::new() } else { devices },
+        }
     }
 }
 
@@ -167,6 +174,9 @@ pub struct Status {
     pub bluetooth: Option<Bluetooth>,
     /// What carries the default route, of the links.
     pub primary: Option<olo_system::network::Kind>,
+    /// A secondary link might serve only a local network. Describe it
+    /// as standing by only when it has a working route to the internet.
+    pub fallback: Option<olo_system::network::Kind>,
     /// A network that wants its sign-in page first (a captive portal).
     pub portal: Option<olo_system::network::Portal>,
     pub network: crate::network::Warnings,
@@ -663,6 +673,7 @@ impl Status {
             wired,
             bluetooth,
             primary,
+            fallback,
             portal,
             network,
             volume,
@@ -735,6 +746,7 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
         let wifi = l.wifi.as_ref().map(|w| (w.ssid.clone(), w.strength));
         let wired = l.wired.as_ref().map(|d| Wired { speed: d.speed });
         let (primary, portal) = (l.primary, l.portal.clone());
+        let fallback = l.wired.iter().chain(&l.wifi_device).find(|d| l.health.fallback(&d.path)).map(|d| d.kind);
         let changed = {
             let mut links = links_cell().lock().unwrap();
             if !recheck
@@ -757,6 +769,7 @@ fn watch_status(send: impl Fn(Status) + Send + 'static) {
             });
             s.wired = wired;
             s.primary = primary;
+            s.fallback = fallback;
             s.portal = portal;
             s.network = warnings;
         });

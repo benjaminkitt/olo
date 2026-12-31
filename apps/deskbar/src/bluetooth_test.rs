@@ -212,6 +212,7 @@ fn refusing_adapter(test: impl FnOnce(status::Bluetooth, String)) {
     }
     let b = status::Bluetooth {
         adapter: ADAPTER.into(),
+        adapter_address: "02:00:00:00:AA:01".into(),
         powered: true,
         not_answering: false,
         devices: vec![status::BluetoothDevice { path: HEADPHONES.into(), address: String::new(), name: "Studio".into(), connected: false, battery: None }],
@@ -228,6 +229,7 @@ fn the_bluetooth_menu_uses_current_levels_while_airpods_reconnect() {
     let address = "02:00:00:00:A1:01";
     let mut b = status::Bluetooth {
         adapter: ADAPTER.into(),
+        adapter_address: "02:00:00:00:AA:01".into(),
         powered: true,
         not_answering: false,
         devices: vec![status::BluetoothDevice { path: HEADPHONES.into(), address: address.into(), name: "Studio".into(), connected: true, battery: Some(75) }],
@@ -261,6 +263,27 @@ fn a_bluetooth_menu_cannot_turn_off_a_replacement_adapter() {
                 let _ = tx.send(m);
             });
             assert!(matches!(rx.recv_timeout(HANG_GUARD), Err(mpsc::RecvTimeoutError::Disconnected)), "Deskbar sent {command}");
+        }
+    });
+}
+
+#[test]
+fn a_bluetooth_menu_cannot_disconnect_devices_on_a_reused_adapter_path() {
+    refusing_adapter(|mut b, power_off| {
+        b.devices[0].connected = true;
+        let menu = crate::bluetooth::menu(&b, &Asks::default(), &Default::default());
+        let row = menu.find_action(&format!("bluetooth:disconnect {HEADPHONES}")).unwrap();
+        let disconnect = row.popup_command.as_ref().unwrap_or(&row.command).strip_prefix("bluetooth:").unwrap();
+        let mut replacement = b.clone();
+        replacement.adapter_address = "02:00:00:00:AA:02".into();
+        for command in [power_off.as_str(), disconnect] {
+            let choose = |now: &status::Bluetooth| {
+                let (tx, rx) = mpsc::channel();
+                Asks::default().start(now, command, move |message| tx.send(message).unwrap());
+                rx.recv_timeout(HANG_GUARD)
+            };
+            assert!(matches!(choose(&b), Ok(Msg::BluetoothAnswer(_))), "the original adapter should get {command}");
+            assert!(matches!(choose(&replacement), Err(mpsc::RecvTimeoutError::Disconnected)), "the replacement received {command}");
         }
     });
 }

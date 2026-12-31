@@ -421,15 +421,12 @@ pub fn gpu_clients(gpus: &[crate::gpu_load::Probe], pids: &[(i32, String)], befo
         // A driver may not implement every per-process counter. Keep
         // the available results unless the driver lost the device.
         let Some((samples, graphics, compute)) = crate::gpu_load::nvidia_clients(&g.device, bus, |d| {
-            use nvml_wrapper::error::NvmlError;
-            fn optional<T: Default>(result: Result<T, NvmlError>) -> Result<T, NvmlError> {
-                match result {
-                    Err(e @ (NvmlError::GpuLost | NvmlError::ResetRequired | NvmlError::Uninitialized)) => Err(e),
-                    other => Ok(other.unwrap_or_default()),
-                }
-            }
+            use crate::gpu_load::nvml_counter;
             let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_micros() as u64).saturating_sub((elapsed * 1e6) as u64);
-            Ok((optional(d.process_utilization_stats(since))?, optional(d.running_graphics_processes())?, optional(d.running_compute_processes())?))
+            let samples = nvml_counter(d.process_utilization_stats(since))?.unwrap_or_default();
+            let graphics = nvml_counter(d.running_graphics_processes())?.unwrap_or_default();
+            let compute = nvml_counter(d.running_compute_processes())?.unwrap_or_default();
+            Ok((samples, graphics, compute))
         }) else {
             continue;
         };

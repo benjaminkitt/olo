@@ -54,13 +54,22 @@ pub fn play(player: &str) -> Result<()> {
 pub struct Playing {
     connection: Connection,
     owner: String,
+    name: String,
 }
 
 impl Playing {
     // A player may have changed while another one was answering.
     // Keep using the connection and owner that reported the playback.
     fn status(&self) -> Result<String> {
-        bus::property(&self.connection, &self.owner, PATH, PLAYER, "PlaybackStatus")
+        let status = bus::property(&self.connection, &self.owner, PATH, PLAYER, "PlaybackStatus")?;
+        // A player can release its last MPRIS name while replying and
+        // keep using its bus connection for the rest of the app.
+        let owns = |name: &str| bus::call::<_, String>(&self.connection, DBUS, DBUS_PATH, DBUS, "GetNameOwner", &(name,)).is_ok_and(|owner| owner == self.owner);
+        if owns(&self.name) || names(&self.connection)?.iter().any(|name| name != &self.name && owns(name)) {
+            Ok(status)
+        } else {
+            Err(zbus::Error::Failure("the player no longer has a media player name".into()))
+        }
     }
 
     pub fn pause(&self) -> Result<()> {
@@ -95,7 +104,7 @@ fn playing_on(c: &Connection) -> Result<Vec<Playing>> {
             && let Some(owner) = reply.header().sender()
             && seen.insert(owner.to_string())
         {
-            found.push(Playing { connection: c.clone(), owner: owner.to_string() });
+            found.push(Playing { connection: c.clone(), owner: owner.to_string(), name });
         }
     }
     Ok(found)
@@ -1396,6 +1405,33 @@ mod tests {
             a.plays("Playing");
             b.plays("Stopped");
             assert_eq!(bluez.heard(), Heard::Says("Stopped".into()), "nothing said of the one with no name");
+        });
+    }
+
+    #[test]
+    fn airpods_stop_controlling_a_player_when_it_releases_its_last_name() {
+        on_a_bus(|stage| {
+            let c = zbus::blocking::connection::Builder::address(stage.address.as_str()).unwrap().method_timeout(HANG_GUARD).build().unwrap();
+            let music = stage.player("music", "Playing");
+            let player = playing_on(&c).unwrap().pop().unwrap();
+            music.takes("album");
+            player.pause().unwrap();
+            music.plays("Paused");
+            music.leaves("music");
+            let _replacement = stage.player_as("new", "music", "Paused");
+            // The original player still owns the album name.
+            player.play().unwrap();
+            music.plays("Playing");
+            player.pause().unwrap();
+            music.plays("Paused");
+
+            // Both apps still answer bus calls. Neither is a player
+            // we should resume after the original gives up its last name.
+            music.leaves("album");
+            let _ = player.play();
+            music.plays("Playing");
+            let _ = player.pause();
+            assert_eq!(stage.heard.try_iter().collect::<Vec<_>>(), [("music", "Pause"), ("music", "Play"), ("music", "Pause")]);
         });
     }
 

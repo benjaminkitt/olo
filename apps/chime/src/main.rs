@@ -415,11 +415,12 @@ mod tests {
         let root = dir.path();
         write(root, "proc/asound/cards", " 1 [sofsoundwire]: sof-soundwire - sof-soundwire\n");
         write(root, "proc/asound/card1/pcm0p/info", "id: Jack Out (*)\n");
-        write(root, "proc/asound/card1/pcm2p/info", "id: Speaker (*)\n");
         write(root, "sys/class/sound/controlC1/dev", "116:8\n");
         write(root, "run/udev/data/c116:8", "");
         write(root, "dev/snd/controlC1", "");
         write(root, "dev/snd/pcmC1D0p", "");
+        assert!(boot_card(root).is_none(), "only the jack is listed so far");
+        write(root, "proc/asound/card1/pcm2p/info", "id: Speaker (*)\n");
         assert!(boot_card(root).is_none(), "the jack is ready but the speakers are missing");
         write(root, "dev/snd/pcmC1D2p", "");
         assert_eq!(boot_card(root).unwrap().speakers().unwrap().0, 2);

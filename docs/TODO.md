@@ -18124,9 +18124,10 @@ spaces when another filter changes. Four tests, each failing on main
      slow even though my desktop display itself uses intel and cpu is
      fine. root cause and fix"). app_server spent 200 to 700 ms in
      `look (whole)` even though each timed part finished quickly.
-     Check the atomic commit in `queue_frame` and the delay on the
-     input thread. Running the NVIDIA card at 100% for 90 seconds
-     by itself did not reproduce the stall.
+     Time both paths that can submit a DRM frame, `queue_frame`
+     and `frame_submitted`, alongside the input thread. Running
+     the NVIDIA card at 100% for 90 seconds by itself did not
+     reproduce the stall.
      With the card idle for three hours, the trace caught 23 dropped
      frames. Twenty were one 40 Hz frame late. Median draw time was
      10.3 ms with about 2 ms of timed work. The CPU 2 kernel workers
@@ -19414,8 +19415,9 @@ spaces when another filter changes. Four tests, each failing on main
   words of each conversation in Change Harness or Model.
 - **Desktop, Remote Desktop and session follow-ups (P3).**
   - Decide whether DeskCalc should accept Cmd+Q.
-  - Help people recover a damaged Remote Desktop certificate in
-    Preferences. An unreadable file stays in place.
+  - Decide how Preferences should help someone recover a damaged
+    Remote Desktop certificate. Olo keeps unreadable files in place.
+    Replacing the certificate changes the fingerprint clients check.
   - [x] During a private Remote Desktop test, Lock required a
     password while the device was connected. After disconnect,
     Lock asked the simulated fingerprint reader to listen again.
@@ -20138,12 +20140,12 @@ spaces when another filter changes. Four tests, each failing on main
   key turns the cameras off, only a physical press of it can turn
   them back on. The other PX13 keys are in #64.
 - **The startup chime is silent on a CachyOS laptop (PR #24).**
-  The setting is on in Preferences. On the affected machine, check
-  whether the boot service ran, which card and speaker device it
-  found, whether the speakers were muted and whether the session
-  found the boot marker. The December 30 fixes cover USB detection
-  and late speaker devices in a simulated boot. The service keeps
-  its one-attempt marker before opening ALSA.
+  The setting is on in Preferences. On the affected laptop, check
+  whether the boot service ran and which card and playback device
+  it selected. Check the speaker mute state and whether the session
+  found the boot marker. The service writes the marker before it
+  opens ALSA, so the marker alone cannot confirm playback.
+  Synthetic boot tests covered USB detection and late speakers.
 - **Two asks from another project's lead using Agent Screens**: a fill's
   refusal should say when Agent Screens still runs an older version than
   the daemon; and a Vault item should be able to hold a one-time code's
@@ -22389,12 +22391,12 @@ spaces when another filter changes. Four tests, each failing on main
      fifteen other programs' work: their devices lost, the kit
      starting them again, the person's screen still meanwhile. The
      trigger each time was a push's live lint (a dozen desktops
-     drawing at once). **Done**: nothing of Olo's asks for less than
-     the ordinary priority (`headless::gpu_priority`, a test; the
-     kit's and blade's low queue removed), seen from the kernel (a
-     headless compositor and a kit program on an agent's screen both
-     ask 1, normal); `tools/dev/gpu-priority-check` measures it again
-     (guarded: two seconds, never near the five). **Left**: (a)
+     drawing at once). Olo removed the low-priority queues. The
+     headless test confirms that `gpu_priority` requests Medium
+     by default and High with `OLO_REALTIME=1`. In an earlier trace,
+     a headless compositor and a kit program on an Agent Screen
+     both requested priority 1 (normal). `tools/dev/gpu-priority-check`
+     uses a two-second load by default (2.5 at most). **Left**: (a)
      ~~agents' screens started before the upgrade keep their low
      queues until they start again: do they start again at an
      upgrade?~~ they do (seen 2026-11-20: a screen started at 23:04
@@ -22458,6 +22460,8 @@ spaces when another filter changes. Four tests, each failing on main
      there. (e) GPU loss now wakes the display thread and starts
      the reconnect path (`f1b711e6a`). To recover in place, the kit
      would have to rebuild the device, swapchains and caches.
+     In a private DRM guest, app_server reported an unusable EGL
+     renderer at startup and exited with status 1 without panicking.
      (f) Prepare the driver report for Ben to send. A low-priority
      queue can wait for seconds even when the firmware is working.
      (g) If another program's low-priority queue can still cause a
@@ -22696,10 +22700,9 @@ spaces when another filter changes. Four tests, each failing on main
   group, and a group can be given protection (`memory.low`): the
   kernel takes from unprotected groups first and from a protected one
   only when nothing else is left. It orders, it doesn't forbid: swap
-  stays whole (the rule the withdrawn setting left). On Ben's
-  computer everything of the session is one group today
-  (`session-N.scope`: 560 processes, 33 GB, the compositor and every
-  agent's compiler together), so the kernel can't tell them apart.
+  stays whole (the rule the withdrawn setting left). On November 20,
+  Ben's compositor and the agents' compilers shared one group,
+  `session-N.scope` (560 processes, 33 GB).
   The outline: what the supervisor already lowers as background (its
   list of compilers, linkers and the like; a terminal's job busy for
   a minute) goes into a group of its own with no protection, an idle
@@ -22777,10 +22780,6 @@ spaces when another filter changes. Four tests, each failing on main
   the drop-in that lets the login divide. Measured in guests with
   Olo's own keeper: a desktop program in use waited 6 and 16 ms at
   the 99th percentile where 90 and 92 as one group.
-  **For Ben, to have it**: Olo Doctor's two fixes ("Olo's login
-  screen runs an older version", "Builds can't be kept apart from
-  the desktop"), then a restart or a new login; then the choice in
-  Preferences ▸ Performance, which is theirs to turn on.
   **On Ben's computer, 2026-11-21, the first login with it**: the
   session is divided as built (`leader/` holding the login's worker,
   43 processes in `olo/desk`, `olo/bg` idle with no allowance, the
@@ -22845,7 +22844,7 @@ spaces when another filter changes. Four tests, each failing on main
   one slow core: 91% of a performance core to 6%). The write-up for
   NVIDIA is kernel/nvidia/report-615.71.09-runtime-suspend.md, for
   Ben to send.
-  **To do, all of it**:
+  **Progress and remaining checks**
   1. ~~The trigger~~ (the swap setting is gone; memory policy is
      never tried on the person's computer: AGENT-NOTES).
   2. ~~Doctor never unloads a driver whose card doesn't answer~~;
@@ -22865,14 +22864,11 @@ spaces when another filter changes. Four tests, each failing on main
      Olo's own programs loading NVIDIA's driver as they start; on a
      healthy computer they didn't: an older filter kept it out,
      which failed only once the card's display module was stuck,
-     as Astra's review found). To be traced once the card is back,
-     as root: who resumes it (`bpftrace -e 'tracepoint:rpm:rpm_resume
-     /str(args->name) == "0000:01:00.0"/ { @[comm] = count(); }'`)
-     and who opens its nodes (`kprobe:nvidia_open`), for a day: the
-     person's own computing on it, Chrome, Olo's panels (twelve
-     Deskbars, one for each agent's screen, each asking every twenty
-     seconds while it is awake: does that keep it from sleeping, or
-     wake it?), the follower. Then whatever of Olo's it is, stopped.
+     as Astra's review found). With Ben's permission, trace device
+     opens (`kprobe:nvidia_open`) and resumes (`rpm:rpm_resume`) for
+     a day on the affected laptop. Compare compute jobs, Chrome,
+     the desktop's panels and the tuning follower. Check whether
+     any Olo process wakes the card or keeps it awake.
      **Found by reading what each program has loaded** (2026-11-20,
      `/proc/PID/maps`, the card's driver stuck that day): every
      app_server had NVIDIA's nine EGL libraries (glvnd asks every
@@ -22895,8 +22891,11 @@ spaces when another filter changes. Four tests, each failing on main
      driver. The panels, follower and video codecs check that the
      NVIDIA card is awake before querying it. Agent Screen Deskbars
      have no widgets. Activity Monitor and Power now distinguish a
-     sleeping card from an unavailable one. The shared sampler also
-     rejects a complete failure after the driver opens a device.
+     sleeping card from an unavailable one. The sampler checks
+     power again after a read. In a private test, three different
+     driver failures followed a valid memory reading. Each time
+     Olo discarded the partial reading, skipped the next counter
+     and reported 72% on recovery. It previously showed 0%.
      Activity Monitor and Deskbar now release the monitoring
      handle on the worker when a card fails or the last sampler
      stops. The tuning follower retains its own handle for the
@@ -22930,13 +22929,10 @@ spaces when another filter changes. Four tests, each failing on main
      option that leaves it (Turn Off the Console: `nvidia_drm
      fbdev=0`, from the next start), on certain evidence only (the
      review found it offered from a card whose connectors could no
-     longer be read, and for two cards where one had a display). It
-     isn't offered in the state the computer is in now (the module
-     on its way out): after the restart it will be. To check on the
-     card then: that the parameter reads N after the next restart;
-     that render offload still works. Still, from the review: the
-     helper looks again just before it writes (a fix waiting in the
-     queue can outlive what it was offered on).
+     longer be read, and for two cards where one had a display).
+     After an authorized change and restart, check that `fbdev`
+     reads N and render offload still works. Check that the helper
+     verifies the hardware again before applying a queued change.
   5b. **The renderer's driver, and tests off the GPU: what Astra's
      second review left** (/var/tmp/claude-blueferry/review2/
      answer.md; what it found wrong is fixed: HACKING, "One Vulkan
@@ -31529,18 +31525,15 @@ people.
   something to give it more perms or some config to be able to do it
   that's fine"). A nice orders shares inside a cgroup only, and the
   processor is shared between sibling cgroups first (a build run as a
-  service, another scope); and scx_lavd weighs nice its own way. To
-  work out and measure: moving background work (builds, indexers,
-  caches) into a cgroup of its own with `cpu.idle` (and a low
-  `io.weight`), which needs the right to move processes there (the
-  user's delegated subtree, or Olo Doctor setting up a delegated slice
-  or a root helper); how scx_lavd treats it; measured under a real
-  build with the desktop's frame times and input latency, before and
-  after. Measured 2026-11-15, under the kernel's EEVDF (scx_lavd was
-  stopped and disabled at 02:30 that day): every build here runs in the
+  service, another scope); and scx_lavd weighs nice its own way.
+  Supervisor now moves eligible compilers and linkers into `bg`
+  when Olo's login has divided the session. See “Background work is
+  swapped first” for the guest checks and remaining login tests.
+  On 2026-11-15, under the kernel's EEVDF (scx_lavd was stopped
+  and disabled at 02:30 that day), every build here ran in the
   login session's scope, the desktop's own cgroup (cargo, rustc, kache's
   wrappers, Terminal, agents), so a nice and a policy order them against
-  the desktop directly; app_server's thread is realtime (`RR`), out of
+  the desktop directly; app_server's thread was realtime (`RR`), out of
   any build's reach; the supervisor had the builds at nice 10 and
   `SCHED_BATCH`. A nice-0 thread's wake-up lateness (sleep 1 ms, again
   and again) beside a release build of the workspace and another
@@ -31549,14 +31542,10 @@ people.
   batch, or at `SCHED_IDLE` alike; with none of the build's load (the
   other project's only), p99 0.5–1.8 ms. Pinned to two cores with four
   loops of its own beside the probe, nice 0, nice 19 batch and
-  `SCHED_IDLE` didn't separate either (p99.9 1.9–2.7 ms in each). So the
-  tail comes from load the supervisor doesn't own (another project's
-  builds, already lowered) and timer noise, and what's left needs a
-  quiet machine: the same probe with one build lowered each way, and a
-  cgroup of its own with `cpu.idle` (the session's scope delegated,
-  `Delegate=yes` in a drop-in for `session-.scope`, Doctor's to set up). *Blocked on a quiet machine* (agents
-  build on it day and night, and their load sets the tail the probe
-  sees), and on Ben for the delegation drop-in's root step.
+  `SCHED_IDLE` had similar results (p99.9 of 1.9 to 2.7 ms in each case).
+  Repeat the comparison on a quiet machine with one matched build
+  at each priority and in `bg`. Measure frame times and input
+  latency. Check how scx_lavd treats the group separately.
 
 - **4K screenshots on a private hardware seat.** Check capture
   across two rendering GPUs and measure the wait with and without
@@ -31607,7 +31596,9 @@ people.
   buses 5 and 6 were suspended.
   Check a USB 2 device on that controller before and after Doctor’s
   Keep It Awake. Doctor now checks all matching controllers and
-  their root hubs. The same rule covers them at startup.
+  their root hubs. The same rule covers them at startup. If a
+  controller or hub loses its power control during the scan,
+  Doctor offers neither Fix nor Undo for that rule.
   Check whether the USB4 router still affects detection and measure
   the power cost. Let It Sleep removes the rule.
 
@@ -31773,6 +31764,31 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Sound, Phone and Bluetooth controls (`e59b279b1`).**~~
+  If the default output or microphone disappears, Sound leaves its
+  controls unavailable. It can get the music profile from the matching
+  Bluetooth card. Phone explains when messages stop arriving while
+  notifications still work. A choice in a Deskbar menu stays with
+  the AirPods pair and controller shown when the menu opened.
+  When a player gives up its last media player name, Olo stops
+  sending it playback commands.
+- ~~**Network fallback and DHCP retries (`e59b279b1`).**~~ Deskbar
+  shows Standing By only for a working fallback. If Wi-Fi carries
+  the only IPv4 route and Ethernet carries IPv6, both are in use.
+  DHCP retries during one outage give one notice. Doctor leaves a
+  local-only adapter out of the ARP repair.
+- ~~**Startup sound (`e59b279b1`).**~~ Chime and Doctor skip dedicated
+  digital outputs and the headset jack when looking for built-in
+  speakers. The private checks used 36 simulated configurations and
+  no playback. The original CachyOS report still needs a check on
+  the affected laptop.
+- ~~**GPU readings after sleep or a driver error (`527a7352c`).**~~
+  Deskbar reads the card again on wake. The first reading in the
+  private test changed from a stale 0% to 64%. When a card reports
+  memory use alone, Activity Monitor leaves a gap for engine use.
+  A lost card invalidates the sample even if another query finished
+  while the driver was still answering.
 
 - ~~**Rex named the wrong SSH agent in Add Host (#131,
   `9b945fc96`).**~~ When an external SSH agent has no key for the

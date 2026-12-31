@@ -22442,11 +22442,19 @@ anything of NVIDIA's is loaded or started (`olo_video`'s
 Activity Monitor and Deskbar keep one NVML handle per monitored card.
 The worker releases it when the device disappears, the driver unloads,
 the card stops answering, all readings fail or the last sampler stops.
-An unsupported process counter leaves other readings available. A late
-reply cannot overwrite a newer result, and a replacement at the same
-PCI address starts with no old readings. The sampler never holds its
-cache lock while opening, querying or closing the driver. A call still
-inside the driver retains its reference until it returns.
+An unsupported counter leaves other readings available. If no engine
+supplies a reading, Olo still shows memory use when available and marks
+activity as unmeasured. It spaces out queries as it does for an idle card.
+If NVML loses the device, needs a reset or reports that it is no
+longer initialized, the worker stops asking and discards the sample.
+The worker checks power after a successful read and before returning
+a newer reading from another worker. When either monitor sees the
+card asleep, it drops the cached reading so the next wake gets a
+fresh sample. A late reply cannot overwrite a newer result, and a
+replacement at the same PCI address starts with no old readings.
+The sampler never holds its cache lock while opening, querying or
+closing the driver. A call still inside the driver retains its
+reference until it returns.
 
 The GPU tuning follower keeps its own handle so its clock setting
 survives. Power reads the status files without starting NVML.

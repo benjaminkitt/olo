@@ -311,10 +311,12 @@ fn prop(props: &protocol::Props, key: &str) -> Option<String> {
 fn bluetooth(props: &protocol::Props, card: Option<&protocol::CardInfo>) -> Option<Bluetooth> {
     // A sink can leave its address on the card. Its own address takes
     // precedence if the card changed between the two server replies.
-    let address = prop(props, "api.bluez5.address");
-    let card = card.filter(|_| address.is_none());
-    let address = address.or_else(|| prop(&card?.props, "api.bluez5.address"))?;
-    let profile = prop(props, "api.bluez5.profile").or_else(|| Some(card?.active_profile.as_ref()?.to_string_lossy().into_owned())).unwrap_or_default();
+    let card_address = card.and_then(|card| prop(&card.props, "api.bluez5.address"));
+    let address = prop(props, "api.bluez5.address").or_else(|| card_address.clone())?;
+    // A sink may carry its own address but leave the profile on
+    // the card. Ignore a card whose address no longer matches.
+    let matched = card.filter(|_| card_address.is_some_and(|a| a.eq_ignore_ascii_case(&address)));
+    let profile = prop(props, "api.bluez5.profile").filter(|p| !p.is_empty()).or_else(|| Some(matched?.active_profile.as_ref()?.to_string_lossy().into_owned())).unwrap_or_default();
     Some(Bluetooth { address, codec: prop(props, "api.bluez5.codec").unwrap_or_default(), profile })
 }
 
@@ -976,6 +978,7 @@ mod tests {
             card(6, "off", &[("a2dp-sink", 0, 1), ("headset_head_unit", 1, 1)]),
             card(7, "off", &[("headset_head_unit", 1, 1), ("a2dp_sink", 1, 1)]),
             card(8, "a2dp-sink", &music),
+            card(9, "a2dp-sink", &music),
         ];
         // The first sink has only a card index. The second has an
         // explicit address that disagrees with its card index.
@@ -990,7 +993,9 @@ mod tests {
         explicit.props.set_bytes(c"api.bluez5.address", "02:00:00:00:a1:08\0");
         let mut mic = microphone("airpods_mic.02_00_00_00_A1_01", 0, &[]);
         mic.props.set_bytes(c"api.bluez5.address", "02:00:00:00:a1:01\0");
-        let devices = device_list(33, vec![output(2, 1), explicit], vec![mic], cards, false);
+        let mut matching = output(5, 9);
+        matching.props.set_bytes(c"api.bluez5.address", "02:00:00:00:a1:09\0");
+        let devices = device_list(33, vec![output(2, 1), explicit, matching], vec![mic], cards, false);
         let said: Vec<_> = devices.unplayable.iter().map(|u| (u.card.as_str(), u.why, u.profile.as_deref())).collect();
         assert_eq!(
             said,
@@ -1007,6 +1012,8 @@ mod tests {
         let bt = first.bluetooth.as_ref().unwrap();
         assert_eq!(bt.address, "02:00:00:00:A1:01");
         assert!(bt.high_quality());
+        assert!(devices.outputs[1].bluetooth.as_ref().unwrap().profile.is_empty(), "a different card uses this index");
+        assert!(devices.outputs[2].bluetooth.as_ref().unwrap().high_quality(), "the matching card supplies the music profile");
     }
 
     use super::*;

@@ -145,6 +145,59 @@ fn two_reports_of_one_conflict_preserve_the_identified_peer_and_incident() {
 }
 
 #[test]
+fn an_adapter_on_a_local_network_can_explain_a_conflict_without_authorizing_a_repair() {
+    for method in ["auto", "manual"] {
+        let mut d = Dock::new();
+        let peer = &mut d.snapshot.devices[1].v4;
+        peer.method = Some(method.into());
+        peer.default = Some(false);
+        peer.connectivity = Some(3);
+        peer.lease_router = None;
+        if method == "manual" {
+            peer.dhcp = Some(false);
+            peer.lease_address = None;
+        }
+        d.conflict(2168, RADIO);
+        let p = d.problem();
+        assert_eq!(p.issue, Issue::SelfConflict);
+        assert!(p.request().is_none(), "the {method} peer has no router");
+    }
+}
+
+#[test]
+fn repeated_dhcp_timeouts_share_one_notice_until_a_lease_arrives() {
+    let mut d = Dock::new();
+    let f = &mut d.snapshot.devices[0].v4;
+    f.addresses.clear();
+    f.dhcp = Some(false);
+    f.lease_address = None;
+    f.lease_router = None;
+    let timeout = "dhcp4 (dock0): notify: event=timeout";
+    d.add(30_000, Some(WIRED), timeout);
+    let first = d.problem().request().unwrap();
+    assert_eq!(first.action, Action::Renew);
+
+    d.add(90_000, Some(WIRED), timeout);
+    let retry = d.problem();
+    assert_eq!(retry.request().as_ref(), Some(&first));
+    assert_eq!(retry.times_ms, [EPOCH + 90_000]);
+
+    // The bounded journal can lose the first timeout. A partial
+    // history temporarily removes the action. Neither is a recovery.
+    d.history.events.retain(|e| e.at_ms != EPOCH + 30_000);
+    d.history.coverage = Coverage::Partial;
+    assert!(d.problem().request().is_none());
+    d.history.coverage = Coverage::Recent;
+    d.add(100_000, Some(WIRED), timeout);
+    assert_eq!(d.problem().request().as_ref(), Some(&first));
+
+    d.add(120_000, None, LEASE);
+    assert!(d.view().problem("/dock0").is_none());
+    d.add(150_000, Some(WIRED), timeout);
+    assert_ne!(d.problem().request().unwrap().incident, first.incident);
+}
+
+#[test]
 fn the_reply_requires_a_matching_wifi_activation_and_address_at_that_time() {
     for changed in ["no history", "different profile", "not up yet", "address changed", "gap"] {
         let mut d = Dock::new();
