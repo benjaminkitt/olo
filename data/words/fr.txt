@@ -49164,3 +49164,21 @@ Olo ne peut pas vérifier les réglages du cœur réservé pour les services sys
 
 The processor list for system services is out of date.
 La liste des processeurs pour les services système n’est pas à jour.
+
+“{}” recorded only silence. Check that this is the right microphone and that it’s on.
+« {} » n’a enregistré aucun son. Vérifiez que c’est le bon micro et qu’il est allumé.
+
+The recording is silent. Check that the microphone is on.
+L’enregistrement ne contient aucun son. Vérifiez que le micro est allumé.
+
+Olo heard sound but couldn’t measure your voice. Try speaking for a few seconds.
+Olo a détecté du son, mais n’a pas pu mesurer le volume de votre voix. Essayez de parler pendant quelques secondes.
+
+Olo couldn’t try this setting. {}
+Olo n’a pas pu tester ce réglage. {}
+
+Tuned for calls
+Réglé pour les appels
+
+Tuned for recording
+Réglé pour l’enregistrement

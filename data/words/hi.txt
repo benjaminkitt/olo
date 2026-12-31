@@ -49164,3 +49164,21 @@ Olo सिस्टम सेवाओं के लिए आरक्षित
 
 The processor list for system services is out of date.
 सिस्टम सेवाओं के लिए प्रोसेसर की सूची पुरानी है।
+
+“{}” recorded only silence. Check that this is the right microphone and that it’s on.
+“{}” से कोई आवाज़ रिकॉर्ड नहीं हुई। जाँचें कि सही माइक्रोफ़ोन चुना गया है और वह चालू है।
+
+The recording is silent. Check that the microphone is on.
+रिकॉर्डिंग में कोई आवाज़ नहीं है। जाँचें कि माइक्रोफ़ोन चालू है।
+
+Olo heard sound but couldn’t measure your voice. Try speaking for a few seconds.
+Olo को आवाज़ सुनाई दी, लेकिन वह आपकी आवाज़ का स्तर नहीं माप सका। कुछ सेकंड बोलकर देखें।
+
+Olo couldn’t try this setting. {}
+Olo यह सेटिंग आज़मा नहीं सका। {}
+
+Tuned for calls
+कॉल के लिए समायोजित
+
+Tuned for recording
+रिकॉर्डिंग के लिए समायोजित

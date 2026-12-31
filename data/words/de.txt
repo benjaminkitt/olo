@@ -49164,3 +49164,21 @@ Olo kann die Einstellungen der Systemdienste für den reservierten Kern nicht pr
 
 The processor list for system services is out of date.
 Die Prozessorliste für Systemdienste ist veraltet.
+
+“{}” recorded only silence. Check that this is the right microphone and that it’s on.
+„{}“ hat keinen Ton aufgenommen. Prüfen Sie, ob das richtige Mikrofon ausgewählt und eingeschaltet ist.
+
+The recording is silent. Check that the microphone is on.
+Die Aufnahme ist stumm. Prüfen Sie, ob das Mikrofon eingeschaltet ist.
+
+Olo heard sound but couldn’t measure your voice. Try speaking for a few seconds.
+Olo hat Geräusche erkannt, konnte aber die Lautstärke Ihrer Stimme nicht messen. Sprechen Sie ein paar Sekunden lang.
+
+Olo couldn’t try this setting. {}
+Olo konnte diese Einstellung nicht testen. {}
+
+Tuned for calls
+Für Anrufe optimiert
+
+Tuned for recording
+Für Aufnahmen optimiert

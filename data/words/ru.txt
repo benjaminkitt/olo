@@ -50112,3 +50112,21 @@ Olo не может проверить настройки выделенного
 
 The processor list for system services is out of date.
 Список процессоров для системных служб устарел.
+
+“{}” recorded only silence. Check that this is the right microphone and that it’s on.
+Микрофон «{}» не записал ни звука. Убедитесь, что выбран нужный микрофон и он включён.
+
+The recording is silent. Check that the microphone is on.
+В записи нет звука. Убедитесь, что микрофон включён.
+
+Olo heard sound but couldn’t measure your voice. Try speaking for a few seconds.
+Olo обнаружил звук, но не смог измерить громкость вашего голоса. Попробуйте говорить несколько секунд.
+
+Olo couldn’t try this setting. {}
+Olo не удалось проверить эту настройку. {}
+
+Tuned for calls
+Настроено для звонков
+
+Tuned for recording
+Настроено для записи

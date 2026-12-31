@@ -49164,3 +49164,21 @@ Olo não pode verificar as configurações do núcleo reservado para os serviço
 
 The processor list for system services is out of date.
 A lista de processadores para os serviços do sistema está desatualizada.
+
+“{}” recorded only silence. Check that this is the right microphone and that it’s on.
+“{}” não gravou nenhum som. Verifique se o microfone correto está selecionado e ligado.
+
+The recording is silent. Check that the microphone is on.
+A gravação está sem som. Verifique se o microfone está ligado.
+
+Olo heard sound but couldn’t measure your voice. Try speaking for a few seconds.
+O Olo detectou som, mas não conseguiu medir o volume da sua voz. Tente falar por alguns segundos.
+
+Olo couldn’t try this setting. {}
+O Olo não conseguiu testar esta configuração. {}
+
+Tuned for calls
+Ajustado para chamadas
+
+Tuned for recording
+Ajustado para gravação

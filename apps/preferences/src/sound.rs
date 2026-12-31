@@ -24,11 +24,12 @@ use olo_protocol::voice;
 /// None until the sound server watcher reports its first result.
 type Shared = Arc<Mutex<Option<audio::DeviceList>>>;
 
-enum Change {
+pub(super) enum Change {
     Default(Kind, String),
     Volume(Kind, String, f32, usize),
     Mute(Kind, String, bool),
     Voice(voice::Settings),
+    Trial(crate::voice_try::Save),
     /// A microphone's boost (its node name, dB).
     Boost(String, f32),
     /// A Bluetooth device's card to a profile that plays (its sound was off).
@@ -41,6 +42,22 @@ struct Link {
     /// followed.
     voice: Arc<Mutex<Voice>>,
     tx: Sender<Change>,
+}
+
+/// Take the microphone's name, label and boost together when Record
+/// is pressed. Try It can stay open while the input changes.
+pub(super) fn trial_input(state: &voice::State, boosts: &voice::Boosts, devices: Option<&Devices>) -> crate::voice_try::Microphone {
+    let (name, label) = if let Some(id) = state.microphone.as_deref().filter(|id| !id.is_empty()) {
+        let matching = devices.and_then(|d| d.inputs.iter().find(|m| m.name == id));
+        let label = state.microphone_label.as_deref().filter(|s| !s.trim().is_empty() && *s != id).or_else(|| matching.map(|m| m.description.as_str()));
+        (id, label)
+    } else if let Some(mic) = devices.and_then(|d| d.default_device(Kind::Input)) {
+        (mic.name.as_str(), Some(mic.description.as_str()))
+    } else {
+        return Default::default();
+    };
+    let label = label.filter(|s| !s.trim().is_empty() && *s != name).map(str::to_owned);
+    crate::voice_try::Microphone { name: Some(name.to_owned()), label, boost_db: boosts.of(name) }
 }
 
 /// What the voice processing box shows: the service's state, the
@@ -124,8 +141,13 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
                 let now = load_voice();
                 let mut v = voice.lock().unwrap();
                 if *v != now {
+                    let changed = v.0.microphone != now.0.microphone || v.1 != now.1 || v.2 != now.2;
+                    let settings = now.1;
                     *v = now;
                     drop(v);
+                    if changed {
+                        crate::voice_try::input_changed(Some(settings));
+                    }
                     proxy.send(Msg::Redraw);
                 }
             }
@@ -139,7 +161,16 @@ fn link(proxy: olo_kit::Proxy) -> &'static Link {
             .name("sound-watch".into())
             .spawn(move || {
                 audio::watch_device_list(|d| {
-                    *shared.lock().unwrap() = Some(d);
+                    fn selected(list: &audio::DeviceList) -> Option<&str> {
+                        list.as_ref().ok()?.default_device(Kind::Input).map(|d| d.name.as_str())
+                    }
+                    let mut current = shared.lock().unwrap();
+                    let changed = current.as_ref().and_then(selected) != selected(&d);
+                    *current = Some(d);
+                    drop(current);
+                    if changed {
+                        crate::voice_try::input_changed(None);
+                    }
                     proxy.send(Msg::Redraw);
                 })
             })
@@ -173,6 +204,10 @@ fn apply(change: Change) {
         Change::Volume(kind, name, level, channels) => audio::set_device_volume(*kind, name, *level, *channels),
         Change::Mute(kind, name, mute) => audio::set_device_muted(*kind, name, *mute),
         Change::CardProfile(card, profile) => audio::set_card_profile(card, profile),
+        Change::Trial(save) => {
+            save.apply();
+            Ok(())
+        }
         Change::Voice(settings) => {
             if let Err(e) = settings.save() {
                 tracing::warn!("sound: voice settings: {e}");
@@ -376,8 +411,13 @@ fn voice_section(ui: &mut Ui, st: &mut State, devices: &Devices) {
         }
         let s2 = save.clone();
         ui.add_mark(CheckBox::new("Even out the voice’s level", settings.normalize).enabled(settings.enabled).on_toggle(move |on, _| s2(voice::Settings { normalize: *on, ..settings })));
-        let microphone = state.microphone.clone();
-        ui.button("Try It…", move |_, cx| crate::voice_try::open(settings, microphone.clone(), cx));
+        let link = st.link;
+        let current = move || {
+            let voice = link.voice.lock().unwrap();
+            let devices = link.devices.lock().unwrap();
+            trial_input(&voice.0, &voice.2, devices.as_ref().and_then(|d| d.as_ref().ok()))
+        };
+        ui.button("Try It…", move |_, cx| crate::voice_try::open(settings, current, link.tx.clone(), cx));
     });
 }
 

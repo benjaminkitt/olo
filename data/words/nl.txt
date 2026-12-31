@@ -49164,3 +49164,21 @@ Olo kan de instellingen van de gereserveerde kern voor systeemdiensten niet cont
 
 The processor list for system services is out of date.
 De lijst met processors voor systeemdiensten is verouderd.
+
+“{}” recorded only silence. Check that this is the right microphone and that it’s on.
+‘{}’ heeft geen geluid opgenomen. Controleer of dit de juiste microfoon is en of die aanstaat.
+
+The recording is silent. Check that the microphone is on.
+De opname bevat geen geluid. Controleer of de microfoon aanstaat.
+
+Olo heard sound but couldn’t measure your voice. Try speaking for a few seconds.
+Olo hoorde geluid, maar kon het volume van je stem niet meten. Probeer een paar seconden te praten.
+
+Olo couldn’t try this setting. {}
+Olo kon deze instelling niet uitproberen. {}
+
+Tuned for calls
+Afgestemd op gesprekken
+
+Tuned for recording
+Afgestemd op opnamen

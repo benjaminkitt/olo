@@ -48690,3 +48690,21 @@ Olo はシステムサービスの「予約したコア」の設定を確認で�
 
 The processor list for system services is out of date.
 システムサービス用のプロセッサー一覧は最新ではありません。
+
+“{}” recorded only silence. Check that this is the right microphone and that it’s on.
+「{}」の録音は無音です。使いたいマイクが選択され、電源が入っているか確認してください。
+
+The recording is silent. Check that the microphone is on.
+録音は無音です。マイクの電源が入っているか確認してください。
+
+Olo heard sound but couldn’t measure your voice. Try speaking for a few seconds.
+Olo は音を検出しましたが、声の大きさを測定できませんでした。数秒間話してみてください。
+
+Olo couldn’t try this setting. {}
+Olo はこの設定を試せませんでした。{}
+
+Tuned for calls
+通話向けに調整
+
+Tuned for recording
+録音向けに調整

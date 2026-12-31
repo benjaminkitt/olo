@@ -16228,3 +16228,9 @@ Tracker couldn’t verify that “{}” is the same item.
 A different item now has the name “{}”.
 Olo can’t verify the Kept Core settings for system services. It will leave them unchanged.
 The processor list for system services is out of date.
+“{}” recorded only silence. Check that this is the right microphone and that it’s on.
+The recording is silent. Check that the microphone is on.
+Olo heard sound but couldn’t measure your voice. Try speaking for a few seconds.
+Olo couldn’t try this setting. {}
+Tuned for calls
+Tuned for recording

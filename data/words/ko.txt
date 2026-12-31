@@ -48690,3 +48690,21 @@ Olo가 시스템 서비스의 예약 코어 설정을 확인할 수 없습니다
 
 The processor list for system services is out of date.
 시스템 서비스용 프로세서 목록이 최신 상태가 아닙니다.
+
+“{}” recorded only silence. Check that this is the right microphone and that it’s on.
+‘{}’에 아무 소리도 녹음되지 않았습니다. 원하는 마이크를 선택했는지, 마이크가 켜져 있는지 확인하세요.
+
+The recording is silent. Check that the microphone is on.
+녹음에 소리가 없습니다. 마이크가 켜져 있는지 확인하세요.
+
+Olo heard sound but couldn’t measure your voice. Try speaking for a few seconds.
+Olo가 소리를 감지했지만 목소리의 크기를 측정하지 못했습니다. 몇 초 동안 말해 보세요.
+
+Olo couldn’t try this setting. {}
+Olo가 이 설정을 시험하지 못했습니다. {}
+
+Tuned for calls
+통화에 최적화
+
+Tuned for recording
+녹음에 최적화

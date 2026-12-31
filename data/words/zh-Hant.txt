@@ -48690,3 +48690,21 @@ Olo 無法驗證系統服務的預留核心設定。設定將維持不變。
 
 The processor list for system services is out of date.
 系統服務的處理器清單已過時。
+
+“{}” recorded only silence. Check that this is the right microphone and that it’s on.
+「{}」沒有錄到聲音。請確認選對了麥克風，且麥克風已開啟。
+
+The recording is silent. Check that the microphone is on.
+錄音中沒有聲音。請確認麥克風已開啟。
+
+Olo heard sound but couldn’t measure your voice. Try speaking for a few seconds.
+Olo 偵測到聲音，但無法測量您說話時的音量。請試著說幾秒鐘。
+
+Olo couldn’t try this setting. {}
+Olo 無法測試此設定。{}
+
+Tuned for calls
+針對通話最佳化
+
+Tuned for recording
+針對錄音最佳化
