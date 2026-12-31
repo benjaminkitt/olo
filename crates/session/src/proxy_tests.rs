@@ -134,14 +134,16 @@ fn an_agent_screen_answers_waiting_clients_after_a_failed_server_launch() {
         // is available. They must not spend every retry at once.
         let now = Instant::now();
         for _ in 0..=CRASH_LIMIT {
-            s.check_server_at(now);
+            s.check_server_at(now).unwrap();
         }
         let pending = &s.services()[0];
         assert!(pending.window_server && pending.retry_pending);
         assert_eq!(pending.restarts, 0);
 
+        // The IPC client stays queued while the public display name is lost.
+        fs::remove_file(s.wayland_path()).unwrap();
         fs::set_permissions("olo-app-server", fs::Permissions::from_mode(0o700)).unwrap();
-        s.check_server_at(now + SERVER_RETRY);
+        s.check_server_at(now + SERVER_RETRY).unwrap();
 
         let replacement = answer(&waiting);
         assert_ne!(replacement, old);
@@ -150,6 +152,45 @@ fn an_agent_screen_answers_waiting_clients_after_a_failed_server_launch() {
         assert!(!running.retry_pending);
         assert_eq!(running.pid, replacement);
         assert_eq!(running.restarts, 1);
+
+        // The same applies when IPC is lost and a display client is waiting.
+        fs::set_permissions("olo-app-server", fs::Permissions::from_mode(0o600)).unwrap();
+        s.reload();
+        let display = connect(s);
+        fs::remove_file(&s.ipc_path).unwrap();
+        fs::set_permissions("olo-app-server", fs::Permissions::from_mode(0o700)).unwrap();
+        s.check_server_at(Instant::now() + SERVER_RETRY).unwrap();
+        assert_eq!(answer(&display), s.server.pid);
+        assert_eq!(answer(&UnixStream::connect(&s.ipc_path).unwrap()), s.server.pid);
+    });
+}
+
+#[test]
+fn an_agent_screen_refuses_a_retry_on_a_replacement_listener_or_lock() {
+    private_session(Some("private"), |s| {
+        s.backend = vec!["--headless".into(), "1280x800".into()];
+        s.no_proxy = true;
+        fs::rename("lock", "wayland.lock").unwrap();
+        s.own_files();
+        fs::set_permissions("olo-app-server", fs::Permissions::from_mode(0o600)).unwrap();
+        s.start_server();
+        fs::set_permissions("olo-app-server", fs::Permissions::from_mode(0o700)).unwrap();
+
+        for path in [s.wayland_path(), s.ipc_path.clone()] {
+            fs::rename(&path, "original").unwrap();
+            let other = UnixListener::bind(&path).unwrap();
+            other.set_nonblocking(true).unwrap();
+            assert!(s.check_server_at(Instant::now() + SERVER_RETRY).is_err());
+            assert_eq!(s.server.pid, 0);
+            let _client = UnixStream::connect(&path).unwrap();
+            other.accept().expect("a new client must still reach the replacement");
+            fs::rename("original", path).unwrap();
+        }
+        fs::rename("wayland.lock", "old-lock").unwrap();
+        fs::write("wayland.lock", "new owner").unwrap();
+        assert!(s.check_server_at(Instant::now() + SERVER_RETRY).is_err());
+        assert_eq!(fs::read("wayland.lock").unwrap(), b"new owner");
+        assert_eq!(s.server.pid, 0);
     });
 }
 

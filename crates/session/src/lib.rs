@@ -1793,15 +1793,18 @@ impl Session {
         }
     }
 
-    /// Make our socket files again if they've gone (something removed
-    /// them: the runtime directory emptied, or a careless program), so new
-    /// programs can reach us; app_server gets the new sockets when it next
-    /// starts.
-    fn mend_sockets(&mut self) {
+    /// Rebind missing names before starting app_server. An Agent Screen
+    /// must still hold its original lock and both listener names.
+    fn mend_sockets(&mut self) -> Result<(), &'static str> {
         let wayland = self.wayland_path();
         let lock_path = self.display_lock_path();
+        let screen = self.agent_screen();
+        if screen && !self.holds_display() {
+            return Err("the Agent Screen lost its display lock");
+        }
         let mut mended = false;
-        if !lock_path.exists()
+        if !screen
+            && !lock_path.exists()
             && let Ok(lock) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock_path)
         {
             // SAFETY: flock on an fd we own.
@@ -1815,7 +1818,7 @@ impl Session {
             match UnixListener::bind(&wayland) {
                 Ok(l) => {
                     self.wayland = l;
-                    self.own_file(wayland);
+                    self.own_file(wayland.clone());
                     mended = true;
                     // The proxy listens on the socket that went.
                     self.hand_over_proxy("the Wayland socket was made again", 0);
@@ -1833,9 +1836,17 @@ impl Session {
                 Err(e) => log(format!("could not make {} again: {e}", self.ipc_path.display())),
             }
         }
+        if screen && (!self.holds_display() || !self.owns_listener(&wayland) || !self.owns_listener(&self.ipc_path)) {
+            return Err("the Agent Screen lost its display or IPC listener");
+        }
         if mended {
             log("our sockets had been removed; made them again");
         }
+        Ok(())
+    }
+
+    fn owns_listener(&self, path: &Path) -> bool {
+        self.files.iter().any(|(p, id)| p == path && id.is_some() && *id == identity(path))
     }
 
     fn passwords_agent(&self) -> Option<i32> {
@@ -1870,7 +1881,10 @@ impl Session {
     fn reload_retaining(&mut self, retained: Option<i32>) {
         self.links.retire_offer();
         log("reloading");
-        self.mend_sockets();
+        if let Err(why) = self.mend_sockets() {
+            log(why);
+            self.shutdown(1);
+        }
         if own_binary().is_some() && own_binary() != self.binary {
             self.exec_self(true, false);
         }
@@ -2044,16 +2058,22 @@ impl Session {
     }
 
     fn check_server(&mut self) {
-        self.check_server_at(Instant::now());
+        if let Err(why) = self.check_server_at(Instant::now()) {
+            log(why);
+            self.shutdown(1);
+        }
     }
 
-    fn check_server_at(&mut self, now: Instant) {
+    fn check_server_at(&mut self, now: Instant) -> Result<(), &'static str> {
         if let Some(quiet) = self.watchdog.timeout(self.server.pid) {
             self.server_timeout(quiet);
         } else if self.server.pid == 0 && self.agent_screen() {
             if self.server_retry.is_some_and(|at| now < at) {
-                return;
+                return Ok(());
             }
+            // A socket can disappear during the delay. A server on
+            // an unlinked Wayland socket can still answer IPC pings.
+            self.mend_sockets()?;
             self.prepare_server_restart();
             self.start_server();
         } else if let Some(mut record) = self.record.take()
@@ -2061,17 +2081,17 @@ impl Session {
         {
             self.record = Some(record);
         }
+        Ok(())
     }
 
     fn server_timeout(&mut self, quiet: Duration) {
-        let ours = |path: &Path| self.files.iter().any(|(p, id)| p == path && id.is_some() && *id == identity(path));
-        if !self.agent_screen() || ours(&self.ipc_path) {
+        if !self.agent_screen() || self.owns_listener(&self.ipc_path) {
             self.watchdog.abort(quiet);
             return;
         }
         // Ping connects by name. A healthy app_server cannot answer on
         // an unlinked socket, even if we pass it on at every restart.
-        if !self.holds_display() || !ours(&self.wayland_path()) {
+        if !self.holds_display() || !self.owns_listener(&self.wayland_path()) {
             log("the Agent Screen lost its display");
             self.shutdown(1);
         }
@@ -2133,6 +2153,12 @@ impl Session {
                         self.shutdown(1);
                     }
                     ServerExit::Restart => log(format!("app_server died ({}); restarting it", describe(status))),
+                }
+                if self.agent_screen()
+                    && let Err(why) = self.mend_sockets()
+                {
+                    log(why);
+                    self.shutdown(1);
                 }
                 if self.rescue_next {
                     log("app_server keeps crashing; starting it in Olo Rescue");
