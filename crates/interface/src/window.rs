@@ -2714,6 +2714,13 @@ impl<'a> WindowCx<'a> {
         self.core.input_key.map(|key| key.code)
     }
 
+    /// The two Control keys as delivered with this press. On an Olo
+    /// keyboard with a separate command key, that key arrives as right
+    /// Control and either physical Control arrives as left Control.
+    pub fn both_controls_held(&self) -> bool {
+        self.core.input_key.is_some_and(|key| key.both_controls)
+    }
+
     /// Physical (Control, Shift) for this terminal command press and
     /// its repeats. Older compositors supply only the translated key.
     pub fn terminal_command_modifiers(&self) -> Option<(bool, bool)> {
