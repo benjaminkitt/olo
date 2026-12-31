@@ -349,6 +349,12 @@ like pixel alignment is.
    (`wallpaper::Slot::asked`; finding a pack's picture took two `stat`s
    a frame). `{"type":"timings","quiet":true}` answers with `phases`: what the
    loop spent its time on (each look's parts, `tick`'s, commits, input).
+   On DRM, `drm queue_frame` times the call that queues a rendered
+   frame, including a Remote Desktop curtain. If a flip is pending,
+   Smithay can submit the waiting frame during `drm frame_submitted`
+   at the next vblank. Both times include the whole call, even on
+   failure. A call can finish without submitting anything. These
+   phases are already part of `look (whole)` and `vblank`, respectively.
 
    A frame's budget is the frame less what the GPU then takes to draw
    it: app_server shows a commit once its GPU work is done (the dmabuf
@@ -1644,7 +1650,7 @@ after a burst it says a change).
 | `crates/find` | `olo-find`: Find's engine, on the file index's ignore rules and ripgrep's searcher (`grep-searcher`): names, contents or both under a folder, streamed in batches, Stop between files, each hit made the caller's own item by a `make` closure (Tracker's Find window, an `Entry`; the Armada daemon's). Find lists folders in parallel. It checks the shared mount list before asking for each entry’s type or opening ignore files. It skips virtual filesystems, runtime state and the drives the index skips. Pick a drive or a folder on it to search it directly. A crate of its own, never a feature of `olo-files`: the workspace unifies features across every package (`.cargo/config.toml`), so a feature one app turns on is on in every app's build, and every app would build ripgrep's crates. |
 | `crates/file-index` | The Palette and the Armada daemon use `olo-file-index`. Its entry point, `keep`, walks home once on a thread of its own, indexes up to 400,000 names and follows folders with `olo-watch`. Like `olo-find`, it has its own crate so apps that use only `olo-files` don’t have to build the search dependencies. Beyond the watch budget it walks again on request. Before opening a child it checks the mount table, read once per walk or burst of changes. Home itself stays searchable even on NFS. The automatic index skips network mounts, autofs triggers and all FUSE mounts below home, including encrypted folders and ntfs-3g disks. Even a local FUSE server can freeze before the walk finishes and hold up suspend. You can still browse those drives and use Tracker’s Find. |
 | `crates/folder-view` | `olo-folder-view`: a folder's view as Tracker shows one (see "Tracker", "A folder's view"): `FolderWin` (icons, mini icons, list, columns, the Navigator, the count bar), its model, columns, items, Go to, the folder sorts and widths, the watcher of shown folders, and `fs` (an item, `Entry`, and the paths, local and `rex://`). The app that holds views gives it a `Holder` (`set_holder`: what a view asks, `FolderAsk`, and what it shows of the app's: thumbnails, DiskBackup's marks, archive commands, AppImage icons) and a `remote::Remote` a scheme (`remote::set(scheme, …)`: Tracker's for `rex://`, the Armada app's for `armada://`), and shows it in a pane of another window where it is given an `InPane` (`FolderWin::in_pane`). A crate beside the kit, not in it: two apps hold it, and a change to it rebuilds those two, not every app. |
-| `crates/watch` | `olo-watch`: following files and folders by the kernel's events (inotify; one thread a process, nothing on a timer; `follow` reads them first and at each change, in order), re-exported by olo-kit-base as `olo_kit_base::watch` (and so `olo_kit::watch`); a crate of its own so what isn't a kit app (`olo-file-index`, the Armada daemon) follows folders the same way. |
+| `crates/watch` | The file index, Armada and Kit apps share `olo-watch` through `olo_kit::watch` or directly. One thread per process listens for inotify events. `follow` watches the paths before the first read and serializes later reads. For a few files whose parent folder can move, use `follow_files`. It also follows the immediate parent by name, so replacing the folder won’t leave the watch reading its old files. |
 | `crates/release` | `olo-release`: Olo's releases on GitHub (the newest, with its checksum file and commit's time; their list, `list`, and one by its tag, `install --tag`, for About Olo; downloaded, checked, unpacked, put in place): Setup's install, and the program an installed Olo's session asks for upgrades (`olo-release latest`, `install`). |
 | `crates/mail` | `olo-mail`: mail accounts read for one-time codes (see "Codes sent by mail"): Gmail and Fastmail over IMAP with an app password kept in the login keyring, natively (rustls with the system's certificates; IMAP: LOGIN, SELECT, SEARCH, FETCH, IDLE; MIME: encoded words, multipart, quoted-printable, base64, charsets, HTML made words); `Watch` an account's mail for a while on a thread of its own (the inbox told at once, IDLE; where else mail lands, a rule's folder or the junk, every five seconds); and Mail's engine (see "Mail's engine"): the mail kept on disk (`store`), conversations and places (`book`), keeping it in step and acting on it (`sync`), SMTP (`smtp`), writing messages (`compose`), HTML read as blocks (`rich`); `standin`, stand-in IMAP and SMTP servers for tests and the demo (`demo`). |
 | `crates/calendar` | `olo-calendar`: Calendar's engine (see "Calendar's engine"): iCalendar read and written back whole (`ical`), repeating events worked out (`rrule`), events with their zones, exceptions and occurrences (`event`), CalDAV for every account (`dav`), the accounts and their sign-ins (`account`), calendars kept on disk in step with their servers (`store`), and a stand-in server (`standin`). |
@@ -6823,10 +6829,14 @@ it.
   a tab's context menu is open. The Kit outlines that tab and keeps
   the selected tab attached to the visible content. Rex finds the
   owner by its connection, session and tab IDs on each redraw and
-  clears the outline when the same popup closes. The chosen tab is in
-  the content's colors (`.content(fill, ink)`: Terminal's screen; else
-  a document's), outlined as the window's frame is and open onto the
-  content: the line along the strip's foot stops under it. The others
+  clears the outline when the same popup closes.
+  Use `.content(fill, ink)` when the selected tab should match
+  the view below it. Terminal passes the shell’s current colors.
+  On an opaque tab, the Kit keeps readable colors and adjusts faint
+  text to a contrast ratio of at least 4.5 to 1. It checks the Close
+  mark against the actual background after dimming or highlighting
+  it, with a minimum of 3 to 1. The line at the foot of the strip
+  stops under the selected tab. The others
   are a shade off the panel behind that line, lighter under the
   pointer, their outline softer. Each tab is a 1-pixel outline, a
   bevel inside it (lit along its left and top, shaded down its right,
@@ -33010,8 +33020,11 @@ was copied for the clipboard, wrote its windows again as they closed,
 none, and the next one opened each shell in a window of its own, its
 groups and each tab's Keep It Going and Auto Approve gone.
 
-**Tabs.** A window holds one or more shells (`TermWin::tabs`, each a
-`Tab` with its own `Session`); its strip (the kit's `TabStrip`) always
+**Tabs.** A window holds one or more shells in `TermWin::tabs`.
+Each `Tab` has its own `Session`. When the selected shell changes,
+show its cached title and update the window’s working folder,
+even when both titles match. A quiet shell might send no output
+after the switch. The strip (the Kit’s `TabStrip`) always
 shows, one tab or many, so a window doesn't change shape as tabs come
 and go. Every tab has the window's grid,
 so a program in a hidden tab lays itself out right; a hidden tab isn't
@@ -33526,6 +33539,13 @@ come within `titles::EVERY` (200 ms) of it together when that time is
 up (`Terminal::title_changed`), so a program that retitles without end
 costs the desktop five changes a second however many it prints.
 
+The PTY reader still parses every title and working folder report.
+When the parser can tell that only metadata arrived, Terminal keeps
+the next pane update free for visible output. A title’s first escape
+can finish a partial character or a color change from an earlier
+read. In that case the pane still needs an update. Reflow, active
+link underlines and synchronized output also keep their redraws.
+
 **Keep It Going** (Ben, 2026-11-06; `Tab::keep_going`, `KeepGoing`): on a
 tab with a coding agent, its menu (and Tabs ▸ Keep It Going, which
 agents reach through the commands socket, `tab-keep-going:SHELL`) has
@@ -33701,8 +33721,10 @@ while an answer is pending. Stop, a change in the selected answer
 or input sent to the tab leaves the question for the person.
 Rex and Terminal can start counting when Yes and No are both
 visible, even if the program shows no footer. They wait while an
-answer number has no label. An unchanged redraw keeps the original
-deadline. If a complete list changes on the same request, the question
+answer number has no label. Count the whole answer, including
+text wrapped below the last choice, when checking for changes.
+An unchanged redraw keeps the original deadline. If a complete
+list changes on the same request, the question
 stays paused even if its original answers return. The next distinct
 request can start its own countdown. A change to the selected answer
 or input to the terminal also stops the timer, including input while
@@ -36614,6 +36636,20 @@ deferred so the Tracker can update the window back):
   submits only a changed name. Tracker shows failed renames one at
   a time and waits for the last warning to close before reopening
   the field for the current edit.
+  The editor displays line breaks as spaces. Measure that single
+  line for layout. Compare an unchanged field with its original
+  name before trimming, so leaving the field can’t rename a file
+  or rewrite an application label.
+  For a Rex folder, distinguish a definite refusal from a request
+  whose reply was lost. After a refusal the original window checks
+  the listing again. Only the same entry on the same host can get
+  the edit back. An unknown outcome requires a refresh. Never send
+  a second rename on the strength of a timeout.
+  When Undo returns a file to a Rex folder, send the selection
+  with the request to refresh that folder. A cached row can still
+  refer to the item that blocked a previous attempt. Check the
+  new listing against the host and file the worker saw. A later
+  selection or another visit to the folder cancels the request.
   When a Tracker alert takes the keyboard from the desktop, closing
   it can return the keyboard to that desktop on the same connection.
   Changing windows or workspaces takes precedence.
@@ -36810,27 +36846,35 @@ deferred so the Tracker can update the window back):
   "Paste", into the folder showing. (The items' menu had Cut and Copy
   alone: files copied on a host couldn't be pasted into a folder from
   its menu; Ben, 2026-12-01.)
-- **Edit ▸ Undo and Redo** (undo.rs; ⌘Z and ⇧⌘Z, `app.undo`/`app.redo`,
-  named for the step: "Undo Rename", "Undo Move to Trash"), one history
-  for every window and the desktop, as Finder's. A step is what was
-  done, as done: items moved from where to where (rename, move, put
-  back), put in the Trash or restored from it (from where, to where in
-  it), or made (copy, duplicate, new folder, links, a paste or drop of
-  text or a picture), or desktop icons placed (dragged, Clean Up, Clean
-  Up All: each one's place before and after, put back at once, no job). Each job reports that (`ops::Outcome::moved`,
-  `created`); a rename or a new folder records it at once. Undoing runs
-  what takes it back as a job like any other (on a worker, progress,
-  Stop): moved items go back to exactly where they were
-  (`ops::Kind::PutBack`), trashed ones are restored, restored ones go
-  back in the Trash, made ones go in the Trash (Redo restores them from
-  it, to the byte). What that job did is the step Redo takes back, and
-  the other way round, so a step goes back and forth as often as wanted,
-  many files as one; a job stopped part way records what it did. When a
-  step can't be any more (an item gone, the Trash emptied, something new
-  where it would go back to), the job says why and the step goes. A
-  name being edited keeps ⌘Z for its text (a menu's keys reach the
-  window only when nothing in it took them). Emptying the Trash isn't
-  undone.
+- **Edit ▸ Undo and Redo** (`undo.rs`, ⌘Z and ⇧⌘Z, `app.undo` and
+  `app.redo`). The desktop and Tracker windows share one history
+  in memory. While you edit a name, ⌘Z belongs to the text field.
+  Moving icons records their positions. File operations record
+  the items the worker finished, even when you press Stop.
+  Undo puts moves back at their original paths, restores items from
+  the Trash and sends new items to the Trash. Redo reverses what
+  Undo completed. Empty Trash itself has no Undo.
+
+  Keep the identity of each item when the worker places it. Waiting
+  until the window hears about it could pick up a later file with
+  the same name. Before moving a file back or sending it to the
+  Trash, the worker checks the source again without following the
+  final link. If a different file now has that name, Tracker leaves
+  it alone. If the destination is occupied, freeing the name lets
+  you try again. In a batch, the items the worker hasn’t tried yet
+  stay in the history.
+
+  Tracker uses the device and inode with the creation time when the
+  drive supplies it. An edit to the same file keeps its creation
+  time. Some editors save a new file in place of the old one. That
+  changes the file’s identity. Without a creation time, the change
+  time can also change on an ordinary edit. Rex checks the endpoint
+  and resolved path too. New hosts can include the entry’s creation
+  time in `fs stat` (`lstat_btime_secs` and `lstat_btime_nanos`).
+  Older hosts omit it. Checking the source and renaming it are
+  separate operations. Another program could still replace the
+  source between them.
+
   For each move to the Trash, Tracker keeps the original path and the
   identities of the item and its `.trashinfo` record in Undo history.
   It keeps no files open. Before restoring, the worker claims the record
@@ -36838,6 +36882,20 @@ deferred so the Tracker can update the window back):
   change time. If another item took that place, Undo leaves it alone.
   Even a permission change can make Undo refuse. Use Put Back on the
   current item after checking it. A busy record can be retried with Undo.
+
+  While a file Undo, Redo or Empty Trash job runs, keep both file
+  history commands disabled. A second Undo could otherwise discard
+  an earlier step while the worker is still returning its file.
+  After Stop, keep the receipts for untried items. Returning a staged
+  item changes its timestamps and can give it a numbered name.
+  The worker follows the item and record through its own moves and
+  updates the receipt only if it can verify both. A partially
+  deleted folder gets no new receipt.
+
+  If a folder crosses drives, a child with its own Undo step can
+  acquire a new inode. Follow that child at its current location,
+  including a separate trip across drives before the folder moves
+  back. Keep the original paths for each earlier Undo step.
 - `quicklook.rs`: olo-preview's `PreviewView` with the footer and keys;
   its window opens when the preview comes (or after 120 ms with a
   spinner) and has the keyboard.
@@ -51542,6 +51600,10 @@ agents through the night, could not move to it.
   ambiguous. After an unanswered or abandoned start the service needs
   direct replies in that session until it reconnects. It never uses a
   tab label to recover a child.
+  If the retry expires in the local queue, Rex received only the
+  first request. Use that request’s result. A refusal frees the
+  next start to use event recovery. A timeout or a lost connection
+  still leaves the first start unconfirmed.
 - *One reading of a screen: the server's.* What a child shows is asked of
   the Rex server (`com.superlogical.terminal.format`, `Rex::screen`):
   the same engine's reading the desktop draws, read by
@@ -64836,8 +64898,8 @@ in it is a fixture, a demo or a painted stand-in):
     `Heard` file exists), Set Up Again skips helper/pool/Agent Screens
     downgrades, and Confirm warns if replacing a newer daemon. When the host matches `X` on an Olo
     desktop and `olo-session`'s `Heard` file
-    (`$XDG_RUNTIME_DIR/olo/upgrade-releases-$WAYLAND_DISPLAY.json`,
-    watched via `olo_kit::watch::watch`, zero polling) reports a newer
+    (`upgrade-releases-<display>.json` in `olo_xdg::state_runtime_dir()`,
+    watched with `olo_kit::watch::follow_files`) reports a newer
     `Y > X`, the bar says `"Olo Y is available: update this computer
     first"` and opens About Olo's Software Update (`olo-preferences
     about`); standalone desktops show nothing of `Y`. Hidden when
