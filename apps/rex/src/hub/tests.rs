@@ -3461,6 +3461,8 @@ mod stop_lifecycle {
     use super::*;
 
     const QUESTION: &str = "Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n";
+    pub(super) const TRUST: &str =
+        "Claude Code\r\n Accessing workspace:\r\n /var/tmp/new\r\n Quick safety check: Is this a project you created or one you trust?\r\n ❯ 1. Yes, I trust this folder\r\n   2. No, exit\r\n";
     pub(super) const OTHER: &str = "Claude Code\r\n● Bash(pwd)\r\n Do you want to proceed with pwd?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n";
     const PARTIAL: &str = "Claude Code\r\n● Bash(ls)\r\n Do you want to proceed?\r\n";
     pub(super) const REST: &str = "Claude Code\r\n● Done.\r\n──────────────────────────────\r\n❯ \r\n──────────────────────────────\r\n  ? for shortcuts\r\n";
@@ -3538,6 +3540,17 @@ mod stop_lifecycle {
             assert!(pane.redraw(&next), "a new command deserves its own full countdown");
             assert!(pane.redraw(&next), "an old saved Stop returned on the next frame");
         }
+    }
+
+    #[test]
+    fn an_extra_answer_between_yes_and_no_pauses_folder_trust() {
+        let pane = Pane::new("trust-middle-answer");
+        assert!(pane.redraw(TRUST), "the pair needs no footer");
+        assert!(pane.redraw(TRUST), "the same answers are still visible");
+        let three = TRUST.replace("2. No, exit", "2. Ask me later\r\n   3. No, exit");
+        assert!(!pane.redraw(&three), "the old Yes stayed selected but the answers changed");
+        assert!(!pane.redraw(TRUST), "redrawing the pair reopened this question");
+        assert!(pane.redraw(OTHER), "a different request needs its own countdown");
     }
 
     #[test]
@@ -3850,11 +3863,14 @@ async fn answer_screen(wire: &mut tokio::sync::mpsc::UnboundedReceiver<Exchange>
 #[test]
 fn a_remote_choice_that_has_not_repainted_here_stops_approval() {
     let hub = RexHub::test_offline(|_| {});
-    for reason in ["remote-mark", "remote-list", "typed-during-read", "old-choice-in-history", "incomplete-capture"] {
+    for reason in ["remote-mark", "remote-list", "remote-trust-list", "typed-during-read", "old-choice-in-history", "incomplete-capture"] {
         hub.rt.block_on(async {
             let (ctrl, mut wire) = hub.test_requests().await;
             let key = approval_pane(&hub, reason, ctrl.clone());
             let block = hub.state.lock().unwrap().blocks[&key].clone();
+            if reason == "remote-trust-list" {
+                block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{}", stop_lifecycle::TRUST).as_bytes());
+            }
             hub.inner.agent_look(&key);
             let (owner, screen) = {
                 let mut pane = block.lock().unwrap();
@@ -3869,6 +3885,7 @@ fn a_remote_choice_that_has_not_repainted_here_stops_approval() {
                     let reply = match reason {
                         "remote-mark" => json!({"content":screen.replace("❯ 1.", "  1.").replace("  2.", "❯ 2.")}),
                         "remote-list" => json!({"content":screen.replace("2. No", "2. No, cancel")}),
+                        "remote-trust-list" => json!({"content":screen.replace("2. No, exit", "2. Ask me later\n   3. No, exit")}),
                         "typed-during-read" => {
                             hub.typed(&key);
                             json!({"content":screen})
@@ -3887,7 +3904,7 @@ fn a_remote_choice_that_has_not_repainted_here_stops_approval() {
             tokio::time::timeout(Duration::from_secs(3), task).await.expect("approval stalled");
             assert!(hub.help(&key).theirs.is_some(), "{reason}");
             assert_eq!(block.lock().unwrap().watch.approved, 0);
-            if reason == "remote-list" {
+            if matches!(reason, "remote-list" | "remote-trust-list") {
                 hub.inner.agent_look(&key);
                 assert!(block.lock().unwrap().watch.counting(Instant::now()).is_none());
                 block.lock().unwrap().terminal.vt_write(format!("\x1b[2J\x1b[H{}", stop_lifecycle::OTHER).as_bytes());

@@ -2374,11 +2374,16 @@ pub fn countdown_reading(agent: Agent, screen: &str) -> Option<Countdown> {
         return None;
     }
     let lines = foreground_rows(agent, screen);
-    if let Some((trust, drawing)) = folder_trust_choices(&lines) {
-        if drawing {
+    if let Some((trust, menu)) = folder_trust_choices(&lines) {
+        if menu.drawing {
             return Some(Countdown::DrawingChoice(trust.selected_index));
         }
-        return trust_ask(agent, &trust).map(Countdown::Ready);
+        let mut ask = trust_ask(agent, &trust)?;
+        if !menu.inserted.is_empty() {
+            ask.choices_key = approval_key((ask.choices_key, &menu.inserted));
+            ask.key = approval_key((ask.key, &menu.inserted));
+        }
+        return Some(Countdown::Ready(ask));
     }
     let asked = parse_tool_approval_rows(agent, &lines)?;
     if asked.drawing_choice {
@@ -3395,10 +3400,16 @@ pub fn parse_full_permissions_warning(screen: &str) -> Option<FullPermissionsWar
 /// a dialog's foot that says Enter confirms: Claude Code's "Enter to confirm · Esc to
 /// cancel", Antigravity's "↑/↓ Navigate · enter Confirm".
 fn confirm_foot_under(lines: &[&str], last: usize) -> bool {
-    lines[last + 1..].iter().find(|l| !l.trim().is_empty()).is_some_and(|l| {
-        let t = normalize_choice_text(l);
-        t.starts_with("enter to confirm") || t.contains("enter confirm") || t.starts_with("enter continue")
-    })
+    lines[last + 1..].iter().find(|l| !l.trim().is_empty()).is_some_and(|l| trust_confirmation(&normalize_choice_text(l)))
+}
+
+fn trust_confirmation(text: &str) -> bool {
+    text.starts_with("enter to confirm") || text.contains("enter confirm") || text.starts_with("enter continue")
+}
+
+fn trust_footer(line: &str) -> bool {
+    let text = normalize_choice_text(line);
+    trust_confirmation(&text) || text.starts_with("esc to cancel") || text.starts_with("press enter to confirm") || text.starts_with("↑/↓ navigate")
 }
 
 /// Detects Claude Code's startup folder-trust / `--add-dir` trust dialog or Codex's
@@ -3434,7 +3445,15 @@ fn starts_another_choice(last: &str, line: &str) -> bool {
     next_choice_label(last, line) == Some("")
 }
 
-fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, bool)> {
+/// The countdown must notice an answer inserted between familiar
+/// labels. Keep its wording out of the choices used to grant trust.
+#[derive(Default)]
+struct TrustMenu {
+    drawing: bool,
+    inserted: Vec<(usize, String)>,
+}
+
+fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, TrustMenu)> {
     let input_spans = ruled_input_box_spans(lines);
     let in_draft_box = |i: usize, trimmed: &str| trimmed.starts_with("│ >") || trimmed.starts_with("│ ❯") || line_in_spans(i, &input_spans);
 
@@ -3629,6 +3648,46 @@ fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, bool)> {
         Some(folder) => format!("Trust {folder}?"),
         None => "Trust this folder?".to_owned(),
     };
+    let mut menu = TrustMenu::default();
+    for (slot, pair) in choices.windows(2).enumerate() {
+        let (left, right) = (pair[0].0, pair[1].0);
+        if left + 1 == right || next_choice_label(lines[left], lines[right]).is_none() {
+            continue;
+        }
+        let mut last = lines[left];
+        for i in left + 1..right {
+            let line = lines[i];
+            if in_draft_box(i, line.trim()) {
+                break;
+            }
+            // Both neighbors must put this number in the same column
+            // and in sequence. Ignore numbered examples in prose.
+            let Some(label) = next_choice_label(last, line) else {
+                if trust_footer(line) {
+                    break;
+                }
+                continue;
+            };
+            if next_choice_label(line, lines[right]).is_none() {
+                continue;
+            }
+            if label.is_empty() {
+                menu.drawing = true;
+                break;
+            }
+            let column = line.trim_end().chars().count() - label.chars().count();
+            let mut answer = label.to_owned();
+            for continuation in &lines[i + 1..right] {
+                if continuation.trim().is_empty() || indent_of(continuation) != column || trust_footer(continuation) {
+                    break;
+                }
+                answer.push(' ');
+                answer.push_str(continuation.trim());
+            }
+            menu.inserted.push((slot, answer));
+            last = line;
+        }
+    }
     let choices = choices.into_iter().map(|(_, _, label)| label).collect();
     let mut trust = FolderTrustPrompt {
         folder,
@@ -3648,13 +3707,16 @@ fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, bool)> {
     let mut last = lines[last_choice_idx];
     for line in lines[last_choice_idx + 1..].iter().filter(|line| !line.trim().is_empty()) {
         match next_choice_label(last, line) {
-            Some("") => return Some((trust, true)),
+            Some("") => {
+                menu.drawing = true;
+                break;
+            }
             Some(label) => trust.choices.push(label.to_owned()),
             None => break,
         }
         last = line;
     }
-    Some((trust, false))
+    Some((trust, menu))
 }
 
 /// Parses a structured tool-approval prompt across Claude Code, Codex, and Antigravity (`agy`).
@@ -6661,6 +6723,35 @@ mod tests {
         assert_eq!(approvable_for(Agent::Claude, trust).map(|a| a.down), Some(0));
         let plan = " Would you like to proceed?\n ❯ 1. Yes, and auto-accept edits\n   2. Yes, and manually approve edits\n   3. No, keep planning\n";
         assert!(approvable_for(Agent::Claude, plan).is_none());
+    }
+
+    #[test]
+    fn a_middle_trust_answer_can_wrap_or_still_be_drawing() {
+        let pair = " Accessing workspace:\n /var/tmp/new\n Quick safety check: Is this a project you created or one you trust?\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n";
+        let middle = |row: &str| pair.replace("   2. No, exit", &format!("{row}\n   3. No, exit"));
+        let read = |screen: &str| approvable_for(Agent::Claude, screen).expect("the same marked Yes");
+        let original = read(pair);
+        let added = read(&middle("   2. Ask me later"));
+        assert_eq!((added.request_key, added.down), (original.request_key, 0));
+        assert_ne!(added.choices_key, original.choices_key);
+        assert_ne!(added.key, original.key);
+        assert_eq!(added, read(&middle("   2. Ask me\n      later")));
+        assert_ne!(added.key, read(&middle("   2. Ask me\n      tomorrow")).key);
+        for hint in ["Enter to confirm · Esc to cancel", "↑/↓ Navigate · enter Confirm", "enter continue · esc back · ^c quit"] {
+            assert_eq!(added, read(&middle(&format!("   2. Ask me later\n      {hint}"))));
+        }
+        assert!(matches!(countdown_reading(Agent::Claude, &middle("   2.")), Some(Countdown::DrawingChoice(0))));
+        assert_eq!(original, read(&middle("      2. Indented example")));
+        assert_eq!(original, read(&middle("   9. Unrelated number")));
+        assert_eq!(original, read(&middle("   The next line explains the second choice.")));
+        assert_eq!(original, read(&middle(" Enter to confirm · Esc to cancel\n   2. Unrelated number")));
+
+        let codex = include_str!("../tests/fixtures/codex-0.174.0-folder-access.txt");
+        let more = codex.replace("2. Back to Agent Command Center", "2. Ask me later\n  3. Back to Agent Command Center");
+        let a = approvable_for(Agent::Codex, codex).expect("Codex asks to trust the folder");
+        let b = approvable_for(Agent::Codex, &more).expect("the same trust action");
+        assert_eq!((a.request_key, a.selected, a.down), (b.request_key, b.selected, b.down));
+        assert_ne!(a.choices_key, b.choices_key);
     }
 
     #[test]
