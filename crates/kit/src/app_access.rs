@@ -1,5 +1,5 @@
 //! Permissions a person chose to keep for one installed app. Windows share
-//! the current choices. Only startup and explicit changes touch the disk.
+//! the current choices. A host can follow changes from another process.
 
 use std::{
     collections::BTreeMap,
@@ -10,7 +10,10 @@ use std::{
         unix::fs::{MetadataExt as _, OpenOptionsExt as _},
     },
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, RwLock, Weak},
+    sync::{
+        Arc, Mutex, RwLock, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::SystemTime,
 };
 
@@ -29,7 +32,17 @@ fn changed() -> String {
 }
 
 fn text(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 256 && s.trim() == s && !s.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}'))
+    bounded_text(s, 256)
+}
+
+fn bounded_text(s: &str, limit: usize) -> bool {
+    !s.is_empty() && s.len() <= limit && s.trim() == s && !s.chars().any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}'))
+}
+
+fn valid_grant(label: &str, receipt: Option<&str>) -> bool {
+    let Some(receipt) = receipt else { return text(label) };
+    // A translated label can include the full verified remote account.
+    bounded_text(label, 1024) && (1..=128).contains(&receipt.len()) && receipt.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
 // Match the package manifest's publisher limits. The permission book
@@ -82,6 +95,9 @@ struct Permission {
     // never authorize a later operation, even across a restart.
     epoch: u64,
     label: Option<String>,
+    // Omit absent receipts to preserve the canonical bytes of older files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    receipt: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,6 +117,17 @@ fn zero(n: &u64) -> bool {
 impl Choices {
     fn epoch(&self, key: &str) -> u64 {
         self.keys.get(key).map_or(self.unlisted_epoch, |p| p.epoch)
+    }
+
+    // Another process may have compacted revoked keys. No key can go
+    // backwards, and replacing an active choice must advance its epoch.
+    fn follows(&self, old: &Self) -> bool {
+        self == old
+            || (self.scope == old.scope
+                && self.sequence > old.sequence
+                && self.unlisted_epoch >= old.unlisted_epoch
+                && self.keys.iter().all(|(name, p)| p.epoch >= old.epoch(name))
+                && old.keys.iter().all(|(name, p)| self.epoch(name) > p.epoch || self.keys.get(name).is_some_and(|next| p.label.is_none() || next == p)))
     }
 }
 
@@ -151,11 +178,28 @@ impl Folder {
         // suspect, as is the original file moved to another directory.
         require((saved.file == Identity::of(&meta)) == (choices.scope.directory == self.id))?;
         require(choices.unlisted_epoch <= choices.sequence && choices.sequence < u64::MAX)?;
-        require(choices.keys.len() <= MAX_KEYS && choices.keys.iter().all(|(name, p)| key(name) && p.epoch <= choices.sequence && p.label.as_deref().map_or(p.epoch != 0, text)))?;
+        require(
+            choices.keys.len() <= MAX_KEYS
+                && choices.keys.iter().all(|(name, p)| {
+                    key(name)
+                        && p.epoch <= choices.sequence
+                        && match &p.label {
+                            Some(label) => valid_grant(label, p.receipt.as_deref()),
+                            None => p.epoch != 0 && p.receipt.is_none(),
+                        }
+                }),
+        )?;
         // The writer emits one canonical encoding. Duplicate keys, missing
         // fields and trailing data cannot change the meaning on a reload.
         require(serde_json::to_vec(&saved)? == bytes)?;
         Ok(Some(saved.choices))
+    }
+
+    fn current(&self, cached: &Choices) -> io::Result<Choices> {
+        require(self.id == cached.scope.directory)?;
+        let choices = self.read()?.ok_or(io::ErrorKind::InvalidData)?;
+        require(choices.follows(cached))?;
+        Ok(choices)
     }
 
     fn write(&self, choices: Choices) -> io::Result<Choices> {
@@ -168,7 +212,9 @@ impl Folder {
             require(owned(&meta, 0o600))?;
             let saved = Saved { format: 1, file: Identity::of(&meta), choices };
             let bytes = serde_json::to_vec(&saved)?;
-            require(bytes.len() as u64 <= MAX_FILE)?;
+            if bytes.len() as u64 > MAX_FILE {
+                return Err(io::ErrorKind::FileTooLarge.into());
+            }
             file.write_all(&bytes)?;
             file.sync_all()?;
             fs::rename(&temp, &target)?;
@@ -187,10 +233,24 @@ impl Folder {
 
 type Notify = Arc<dyn Fn() + Send + Sync>;
 
+#[derive(Default, Clone)]
+struct Observers {
+    primary: Option<Notify>,
+    others: Vec<Notify>,
+}
+
+#[derive(Default)]
+struct External {
+    watch: Option<crate::watch::Watch>,
+    reading: bool,
+    again: bool,
+}
+
 struct Store {
     path: PathBuf,
     current: RwLock<Option<Arc<Choices>>>,
-    observer: Mutex<Option<Notify>>,
+    observers: Mutex<Observers>,
+    external: Mutex<External>,
 }
 
 // A later open in the same process sees and revokes the very same grants.
@@ -208,21 +268,96 @@ impl Store {
             return false;
         }
         *current = next.map(Arc::new);
+        if current.is_none() {
+            drop(current);
+            let watch = self.external.lock().unwrap_or_else(|e| e.into_inner()).watch.take();
+            drop(watch);
+        }
         true
     }
 
     fn notify(&self) {
-        let notify = self.observer.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if let Some(notify) = notify {
+        let observers = self.observers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for notify in observers.primary.into_iter().chain(observers.others) {
             notify();
         }
     }
+
+    fn refresh(&self) -> bool {
+        let read = (|| -> io::Result<bool> {
+            let folder = Folder::lock(&self.path)?;
+            let cached = self.snapshot().ok_or(io::ErrorKind::InvalidData)?;
+            let next = folder.current(&cached)?;
+            Ok(self.replace(Some(next)))
+        })();
+        if read.unwrap_or_else(|_| self.replace(None)) {
+            self.notify();
+        }
+        self.snapshot().is_some()
+    }
+
+    // Registration and disk reads run on the worker pool. A change
+    // during a read needs one more pass, even on a busy installation.
+    fn schedule(self: &Arc<Self>, start: bool) {
+        let mut external = self.external.lock().unwrap_or_else(|e| e.into_inner());
+        if self.snapshot().is_none() || (start && (external.reading || external.watch.is_some())) {
+            return;
+        }
+        if external.reading {
+            external.again = true;
+            return;
+        }
+        external.reading = true;
+        drop(external);
+        let weak = Arc::downgrade(self);
+        olo_app::pool::run(move || {
+            let Some(store) = weak.upgrade() else { return };
+            if start {
+                // Follow the folder as well as the file so that moving
+                // the installation retires this handle. Register before
+                // the first read to catch a change since open.
+                let paths = [store.path.clone(), store.path.join(NAME)];
+                let watch = crate::watch::watch_dir_entries(paths.clone(), &[NAME], move |_| {
+                    if let Some(store) = weak.upgrade() {
+                        store.schedule(false);
+                    }
+                });
+                let Some(watch) = watch.filter(|w| paths.iter().all(|p| w.covers(p))) else {
+                    if store.replace(None) {
+                        store.notify();
+                    }
+                    return;
+                };
+                let mut external = store.external.lock().unwrap_or_else(|e| e.into_inner());
+                if store.snapshot().is_none() {
+                    return;
+                }
+                external.watch = Some(watch);
+            }
+            while store.refresh() {
+                let mut external = store.external.lock().unwrap_or_else(|e| e.into_inner());
+                if !std::mem::take(&mut external.again) {
+                    external.reading = false;
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+}
+
+struct Validity {
+    valid: Box<dyn Fn() -> bool + Send + Sync>,
+    retired: AtomicBool,
 }
 
 /// The default is inert. Private windows and previews use it even when the
 /// ordinary host remembers choices for the same app.
 #[derive(Clone, Default)]
-pub struct RememberedAccess(Option<Arc<Store>>);
+pub struct RememberedAccess {
+    store: Option<Arc<Store>>,
+    validity: Option<Arc<Validity>>,
+}
 
 impl RememberedAccess {
     /// Open an existing private installation from a trusted host.
@@ -256,19 +391,19 @@ impl RememberedAccess {
                 if let Some(old) = store.snapshot()
                     && old.scope == choices.scope
                 {
-                    require(choices.sequence > old.sequence || *old == choices)?;
+                    require(choices.follows(&old))?;
                     if store.replace(Some(choices)) {
                         notify = Some(store.clone());
                     }
-                    return Ok(Self(Some(store)));
+                    return Ok(Self { store: Some(store), validity: None });
                 }
                 if store.replace(None) {
                     notify = Some(store);
                 }
             }
-            let store = Arc::new(Store { path: directory.into(), current: RwLock::new(Some(Arc::new(choices))), observer: Mutex::new(None) });
+            let store = Arc::new(Store { path: directory.into(), current: RwLock::new(Some(Arc::new(choices))), observers: Mutex::default(), external: Mutex::default() });
             stores.insert(directory.into(), Arc::downgrade(&store));
-            Ok(Self(Some(store)))
+            Ok(Self { store: Some(store), validity: None })
         })();
         if result.is_err() {
             notify = Self::forget(directory);
@@ -284,33 +419,92 @@ impl RememberedAccess {
         store.replace(None).then_some(store)
     }
 
+    /// Retire this handle and its descendants when their owner goes away.
+    /// Only workers evaluating a refresh or committing a receipt call
+    /// the predicate. It must not lock this permission store.
+    pub fn while_current(mut self, valid: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        let previous = self.validity.take();
+        let valid = move || previous.as_ref().is_none_or(|v| !v.retired.load(Ordering::Acquire) && (v.valid)()) && valid();
+        self.validity = Some(Arc::new(Validity { valid: Box::new(valid), retired: AtomicBool::new(false) }));
+        self
+    }
+
+    fn active(&self) -> Option<&Arc<Store>> {
+        self.store.as_ref().filter(|_| self.validity.as_ref().is_none_or(|v| !v.retired.load(Ordering::Acquire)))
+    }
+
+    // Notify once and only after the caller has released the folder lock.
+    fn retire_if_invalid(&self) -> bool {
+        self.validity.as_ref().is_some_and(|v| !v.retired.load(Ordering::Acquire) && !(v.valid)() && !v.retired.swap(true, Ordering::AcqRel))
+    }
+
     pub fn enabled(&self) -> bool {
-        self.0.as_ref().is_some_and(|s| s.snapshot().is_some())
+        self.active().is_some_and(|s| s.snapshot().is_some())
+    }
+
+    /// On a worker, check the installation and reread its choices. True
+    /// means this handle is current, even if no permission changed.
+    pub fn refresh(&self) -> bool {
+        let Some(store) = self.active() else { return false };
+        if self.retire_if_invalid() {
+            store.notify();
+            return false;
+        }
+        store.refresh() && self.enabled()
+    }
+
+    /// Follow grants and revocations from other processes. All handles
+    /// for this installation share one watch until the last one goes away.
+    pub fn watch_external(&self) {
+        if let Some(store) = self.active() {
+            store.schedule(true);
+        }
     }
 
     /// Bind a native service receipt to this installation. A copy or a
     /// reinstall must ask again, even if the app and publisher match.
     pub fn installation(&self) -> Option<[u8; 16]> {
-        self.0.as_ref()?.snapshot().map(|choices| choices.scope.installation)
+        self.active()?.snapshot().map(|choices| choices.scope.installation)
     }
 
     pub fn allows(&self, key: &str) -> bool {
-        self.0.as_ref().and_then(|s| s.snapshot()).is_some_and(|choices| choices.keys.get(key).is_some_and(|p| p.label.is_some()))
+        self.active().and_then(|s| s.snapshot()).is_some_and(|choices| choices.keys.get(key).is_some_and(|p| p.label.is_some()))
     }
 
     pub fn epoch(&self, key: &str) -> u64 {
-        let Some(store) = &self.0 else { return 0 };
-        store.snapshot().map_or(u64::MAX, |choices| choices.epoch(key))
+        if self.store.is_none() {
+            return 0;
+        }
+        self.active().and_then(|s| s.snapshot()).map_or(u64::MAX, |choices| choices.epoch(key))
     }
 
     pub fn list(&self) -> Vec<(String, String)> {
-        let Some(choices) = self.0.as_ref().and_then(|s| s.snapshot()) else { return Vec::new() };
+        let Some(choices) = self.active().and_then(|s| s.snapshot()) else { return Vec::new() };
         choices.keys.iter().filter_map(|(key, p)| p.label.as_ref().map(|label| (key.clone(), label.clone()))).collect()
     }
 
+    /// Opaque to the kit. Only the issuing service can validate a receipt.
+    pub fn receipt(&self, key: &str) -> Option<String> {
+        self.active()?.snapshot()?.keys.get(key)?.receipt.clone()
+    }
+
+    /// Compare a native grant against a single in-memory snapshot.
+    pub fn matches_receipt(&self, key: &str, label: &str, epoch: u64, receipt: &str) -> bool {
+        let Some(choices) = self.active().and_then(|s| s.snapshot()) else { return false };
+        choices.keys.get(key).is_some_and(|p| p.epoch == epoch && p.label.as_deref() == Some(label) && p.receipt.as_deref() == Some(receipt))
+    }
+
     pub fn on_change(&self, notify: impl Fn() + Send + Sync + 'static) {
-        if let Some(store) = &self.0 {
-            *store.observer.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(notify));
+        if let Some(store) = &self.store {
+            store.observers.lock().unwrap_or_else(|e| e.into_inner()).primary = Some(Arc::new(notify));
+        }
+    }
+
+    /// Keep another observer alongside the host's callback. Hold only
+    /// weak references to anything that owns this store.
+    pub fn add_observer(&self, notify: impl Fn() + Send + Sync + 'static) {
+        if let Some(store) = &self.store {
+            store.observers.lock().unwrap_or_else(|e| e.into_inner()).others.push(Arc::new(notify));
         }
     }
 
@@ -319,20 +513,26 @@ impl RememberedAccess {
     }
 
     pub fn remember_at(&self, key: &str, label: &str, epoch: u64) -> Result<(), String> {
-        self.change(key, Some(label), Some(epoch))
+        self.change(key, Some(label), Some(epoch), None)
+    }
+
+    /// Save the grant and service receipt in one transaction. The
+    /// service issued the receipt for this exact epoch.
+    pub fn remember_with_receipt_at(&self, key: &str, label: &str, epoch: u64, receipt: &str) -> Result<(), String> {
+        self.change(key, Some(label), Some(epoch), Some(receipt))
     }
 
     pub fn revoke(&self, key: &str) -> Result<(), String> {
-        self.change(key, None, None)
+        self.change(key, None, None, None)
     }
 
     pub fn revoke_at(&self, key: &str, epoch: u64) -> Result<(), String> {
-        self.change(key, None, Some(epoch))
+        self.change(key, None, Some(epoch), None)
     }
 
-    fn change(&self, name: &str, label: Option<&str>, expected: Option<u64>) -> Result<(), String> {
-        let store = self.0.as_ref().ok_or_else(save_error)?;
-        if !key(name) || label.is_some_and(|label| !text(label)) {
+    fn change(&self, name: &str, label: Option<&str>, expected: Option<u64>, receipt: Option<&str>) -> Result<(), String> {
+        let store = self.active().ok_or_else(save_error)?;
+        if !key(name) || label.is_some_and(|label| !valid_grant(label, receipt)) {
             return Err(save_error());
         }
         let mut notify = false;
@@ -340,8 +540,14 @@ impl RememberedAccess {
         let result = (|| -> io::Result<bool> {
             let folder = Folder::lock(&store.path)?;
             let cached = store.snapshot().ok_or(io::ErrorKind::InvalidData)?;
-            let mut choices = folder.read()?.ok_or(io::ErrorKind::InvalidData)?;
-            require(choices.scope.directory == folder.id && choices.scope == cached.scope && (choices.sequence > cached.sequence || choices == *cached))?;
+            let mut choices = folder.current(&cached)?;
+            if receipt.is_some() {
+                notify = self.retire_if_invalid();
+                if self.active().is_none() {
+                    notify |= store.replace(Some(choices));
+                    return Ok(false);
+                }
+            }
             let epoch = choices.epoch(name);
             if expected.is_some_and(|e| e != epoch) {
                 notify = store.replace(Some(choices));
@@ -359,10 +565,15 @@ impl RememberedAccess {
                 }
                 choices.unlisted_epoch = choices.sequence + 1;
             }
-            let permission = choices.keys.entry(name.to_owned()).or_insert(Permission { epoch, label: None });
-            if label.is_some() && permission.label.as_deref() == label {
-                notify = store.replace(Some(choices));
-                return Ok(true);
+            let permission = choices.keys.entry(name.to_owned()).or_insert(Permission { epoch, label: None, receipt: None });
+            if label.is_some() && permission.label.is_some() {
+                let same = permission.label.as_deref() == label && permission.receipt.as_deref() == receipt;
+                // Two replies can name the same epoch. A different
+                // receipt needs a new approval after revocation.
+                if same || receipt.is_some() || permission.receipt.is_some() {
+                    notify = store.replace(Some(choices));
+                    return Ok(same);
+                }
             }
             // A confirmation naming an earlier choice cannot revoke a
             // replacement with a different label.
@@ -370,9 +581,19 @@ impl RememberedAccess {
                 permission.epoch = epoch.checked_add(1).filter(|n| *n != u64::MAX).ok_or(io::ErrorKind::InvalidData)?;
             }
             permission.label = label.map(str::to_owned);
+            permission.receipt = receipt.map(str::to_owned);
             choices.sequence += 1;
             require(choices.sequence < u64::MAX)?;
-            notify = store.replace(Some(folder.write(choices)?));
+            match folder.write(choices) {
+                // Large account labels can reach the byte limit before
+                // the key limit. Keep the other grants available.
+                Err(e) if label.is_some() && e.kind() == io::ErrorKind::FileTooLarge => {
+                    notify = store.replace(Some(folder.current(&cached)?));
+                    full = true;
+                    return Err(e);
+                }
+                result => notify = store.replace(Some(result?)),
+            }
             Ok(true)
         })();
         if result.is_err() && !full {
@@ -414,6 +635,10 @@ impl RememberedAccess {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../tools/dev/test_child.rs"]
+mod test_child;
+
 #[cfg(test)]
 mod tests {
     use super::{NAME, RememberedAccess};
@@ -426,6 +651,144 @@ mod tests {
 
     fn open(dir: &Path) -> RememberedAccess {
         RememberedAccess::open(dir, "art", "reports", "olo")
+    }
+
+    #[test]
+    fn a_receipt_stays_with_its_grant_and_never_appears_in_review_access() {
+        let folder = crate::test_dir::new("access-receipt");
+        let dir = folder.path();
+        let key = "ssh:forward:example";
+        let proof = "proof_1-".repeat(16);
+        let label = format!("{}abcd", "試験".repeat(170));
+        let access = open(dir);
+        access.remember("model:tables", "Tables").unwrap();
+        assert!(!fs::read_to_string(dir.join(NAME)).unwrap().contains("receipt"));
+        for invalid in ["", "not padded=", "hello/world", "á", &"x".repeat(129)] {
+            assert!(access.remember_with_receipt_at(key, &label, 0, invalid).is_err());
+        }
+        assert!(access.remember_with_receipt_at(key, &"x".repeat(1025), 0, &proof).is_err());
+        assert!(!access.allows(key));
+        access.remember_with_receipt_at(key, &label, 0, &proof).unwrap();
+        drop(access);
+
+        let reopened = open(dir);
+        assert_eq!(reopened.list(), [("model:tables".to_owned(), "Tables".to_owned()), (key.to_owned(), label.clone())]);
+        assert!(reopened.matches_receipt(key, &label, 0, &proof));
+        assert!(!reopened.matches_receipt(key, "another account", 0, &proof));
+        assert!(reopened.remember_with_receipt_at(key, &label, 0, "other").is_err());
+        assert!(reopened.remember_at(key, "A different service", 0).is_err());
+        assert!(reopened.receipt(key).as_ref() == Some(&proof));
+        reopened.revoke_at(key, 0).unwrap();
+        assert!(!fs::read_to_string(dir.join(NAME)).unwrap().contains(&proof));
+        drop(reopened);
+        let revoked = open(dir);
+        assert!(revoked.receipt(key).is_none() && !revoked.allows(key));
+        assert!(revoked.remember_with_receipt_at(key, &label, 0, &proof).is_err());
+        assert!(revoked.allows("model:tables"));
+    }
+
+    #[test]
+    fn a_disabled_owner_retires_only_its_handles_and_cannot_save_a_late_reply() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let folder = crate::test_dir::new("access-owner");
+        let original = open(folder.path());
+        let key = "ssh:forward:example";
+        original.remember_with_receipt_at(key, "Account", 0, "first").unwrap();
+        let enabled = Arc::new(AtomicBool::new(true));
+        let live = enabled.clone();
+        let tool = original.clone().while_current(move || live.load(Ordering::Acquire));
+        let other = tool.clone();
+        assert!(tool.refresh() && tool.matches_receipt(key, "Account", 0, "first"));
+        enabled.store(false, Ordering::Release);
+        assert!(other.remember_with_receipt_at("ssh:forward:elsewhere", "Another account", 0, "late").is_err());
+        enabled.store(true, Ordering::Release);
+        assert!(!tool.refresh() && !other.enabled() && tool.receipt(key).is_none());
+        assert!(original.refresh() && original.matches_receipt(key, "Account", 0, "first"));
+        assert!(!original.allows("ssh:forward:elsewhere"));
+        assert!(!original.clone().while_current(|| false).refresh());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn processes_merge_grants_and_observe_revocation_and_removal() {
+        use std::{
+            process::Command,
+            time::{Duration, Instant},
+        };
+
+        const KEY: &str = "ssh:forward:example";
+        const WAIT: Duration = Duration::from_secs(15);
+        let thread = std::thread::current();
+        let test = thread.name().unwrap();
+        let invocation = crate::test_invocation::Invocation { marker: "OLO_ACCESS_PARENT", test, args: &["--exact", test, "--nocapture"] };
+        if invocation.is_child() {
+            let dir = std::env::var_os("HOME").unwrap();
+            let access = open(Path::new(&dir));
+            match std::env::var("CHANGE").unwrap().as_str() {
+                "grant" => access.remember_with_receipt_at(KEY, "Account", 0, "proof").unwrap(),
+                "revoke" => access.revoke_at(KEY, 0).unwrap(),
+                "remove" => RememberedAccess::clear(Path::new(&dir)).unwrap(),
+                _ => unreachable!(),
+            }
+            return;
+        }
+        let folder = crate::test_dir::new("access-process");
+        let dir = folder.path();
+        let start = |change: &str| {
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            invocation.prepare(command.env_clear()).env("HOME", dir).env("TMPDIR", dir).env("CHANGE", change).spawn().unwrap()
+        };
+        let finish = |mut child| assert!(super::test_child::wait(&mut child, Instant::now() + WAIT).success());
+        let access = open(dir);
+        let granting = start("grant");
+        access.remember("model:tables", "Tables").unwrap();
+        finish(granting);
+        assert!(access.refresh() && access.matches_receipt(KEY, "Account", 0, "proof") && access.allows("model:tables"));
+
+        let (host, updates) = mpsc::channel();
+        let (tool, changes) = mpsc::channel();
+        access.add_observer(move || tool.send(()).unwrap());
+        access.on_change(move || host.send(()).unwrap());
+        access.watch_external();
+        access.watch_external();
+        finish(start("revoke"));
+        updates.recv_timeout(WAIT).unwrap();
+        changes.recv_timeout(WAIT).unwrap();
+        assert!(access.receipt(KEY).is_none() && access.epoch(KEY) > 0 && access.allows("model:tables"));
+        assert!(access.remember_with_receipt_at(KEY, "Account", 0, "late").is_err());
+        assert!(access.refresh());
+        assert!(updates.try_recv().is_err() && changes.try_recv().is_err());
+        finish(start("remove"));
+        updates.recv_timeout(WAIT).unwrap();
+        changes.recv_timeout(WAIT).unwrap();
+        assert!(!access.enabled() && !access.allows("model:tables"));
+        assert!(open(dir).enabled() && !access.refresh());
+    }
+
+    #[test]
+    fn refresh_rejects_a_rollback_or_a_replaced_installation() {
+        let folder = crate::test_dir::new("access-refresh");
+        let dir = &folder.path().join("app");
+        fs::create_dir(dir).unwrap();
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let access = open(dir);
+        access.remember("model:tables", "Tables").unwrap();
+        let file = dir.join(NAME);
+        let older = fs::read_to_string(&file).unwrap().replace("\"sequence\":1", "\"sequence\":0");
+        fs::write(&file, older).unwrap();
+        assert!(!access.refresh() && !access.allows("model:tables"));
+        RememberedAccess::clear(dir).unwrap();
+        let reopened = open(dir);
+        assert!(reopened.enabled() && !access.refresh());
+        fs::rename(dir, folder.path().join("old")).unwrap();
+        fs::create_dir(dir).unwrap();
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!reopened.refresh());
+        assert!(open(dir).enabled());
     }
 
     #[test]
