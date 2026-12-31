@@ -1477,6 +1477,11 @@ impl BlockRuntime {
     /// The bottom of its screen, as text: where an agent's prompt, its
     /// questions and its status line are (as Terminal reads its tabs').
     fn agent_screen(&self) -> (Option<crate::agent::Agent>, String) {
+        let (agent, screen, _) = self.approval_screen();
+        (agent, screen)
+    }
+
+    fn approval_screen(&self) -> (Option<crate::agent::Agent>, String, Option<String>) {
         let (name, exe, args) = self.agent_program();
         let identify = |screen: &str| which_agent(name.as_deref(), &exe, &args, screen);
         // Keep identifying the agent from the same rows as before. A
@@ -1486,7 +1491,33 @@ impl BlockRuntime {
             let agent = *seen.get_or_insert_with(|| identify(bottom));
             !agent.is_some_and(|a| olo_agent_screen::question_above(a, bottom))
         });
-        (seen.unwrap_or_else(|| identify(&screen)), screen)
+        let agent = seen.unwrap_or_else(|| identify(&screen));
+        // An edit can span different rows as its pane changes width. Ask
+        // the VT for its original lines, never guess from indentation or
+        // path text. Restrict this to the current Codex edit.
+        let edit = |shown: &str| {
+            shown.contains("Destination:")
+                && olo_agent_screen::parse_approval(crate::agent::Agent::Codex, shown).and_then(|a| a.subject).is_some_and(|text| text.lines().any(|line| line.starts_with("Destination:")))
+        };
+        if agent == Some(crate::agent::Agent::Codex) && edit(&screen) {
+            let rows = u16::try_from(screen.split('\n').count()).unwrap_or(u16::MAX);
+            if let Ok(lines) = self.terminal.active_bottom_lines(rows)
+                && edit(&lines)
+            {
+                // Keep a moved mark or a partially drawn choice on the
+                // same request. Both readings must agree on a target
+                // before its timer can start.
+                let codex = crate::agent::Agent::Codex;
+                if let Some(ask) = olo_agent_screen::approvable_for(codex, &lines) {
+                    let Some(physical) = olo_agent_screen::approvable_for(codex, &screen) else { return (agent, screen, None) };
+                    if (ask.selected, ask.down) != (physical.selected, physical.down) {
+                        return (agent, String::new(), None);
+                    }
+                }
+                return (agent, lines, Some(screen));
+            }
+        }
+        (agent, screen, None)
     }
 
     /// Read the active screen even when the person is looking through history.
@@ -11371,13 +11402,16 @@ impl RexHubInner {
             if !g.input_ready || !g.data_connected || g.frame.owner != owner || g.agent_pid() != pid || g.has_ended() {
                 return;
             }
-            g.watch.pending.as_ref().filter(|p| !p.stopped && p.due <= Instant::now() && help_of(bk).auto_approve).map(|p| (p.clone(), g.input_epoch, g.watch.agent, g.terminal.size()))
+            g.watch.pending.as_ref().filter(|p| !p.stopped && p.due <= Instant::now() && help_of(bk).auto_approve).map(|p| {
+                let join_wraps = g.watch.agent == Some(crate::agent::Agent::Codex) && g.approval_screen().2.is_some();
+                (p.clone(), g.input_epoch, g.watch.agent, g.terminal.size(), join_wraps)
+            })
         };
-        let check = if let Some((pending, epoch, agent, size)) = due {
-            let read = ctrl.terminal_screen_tail(&bk.session_id, &bk.block_id, size.1);
+        let check = if let Some((pending, epoch, agent, size, join_wraps)) = due {
+            let read = ctrl.terminal_approval_screen(&bk.session_id, &bk.block_id, size.1, join_wraps && ctrl.supports_active_capture());
             let screen = tokio::time::timeout(Duration::from_secs(2), read).await.ok().and_then(Result::ok);
-            let ask = screen.and_then(|s| olo_agent_screen::approvable_for(agent?, &s.payload));
-            Some((pending, epoch, agent, size, ask))
+            let ask = screen.and_then(|s| Some((olo_agent_screen::approvable_for(agent?, &s.payload)?, s.payload)));
+            Some((pending, epoch, agent, size, join_wraps, ask))
         } else {
             None
         };
@@ -11396,17 +11430,30 @@ impl RexHubInner {
             // A timer which was only for Keep It Going cannot answer a
             // question that came due while it waited for the lock.
             help.auto_approve &= check.is_some();
-            let (due, screen) = if let Some((pending, epoch, started, size, remote)) = check {
+            let (due, screen) = if let Some((pending, epoch, started, size, join_wraps, remote)) = check {
                 if !help.auto_approve || g.input_epoch != epoch || started != Some(agent) || g.watch.pending.as_ref() != Some(&pending) {
                     return;
                 }
-                let (here, screen) = g.agent_screen();
-                let local = if here == Some(agent) && g.terminal.size() == size { olo_agent_screen::approvable_for(agent, &screen) } else { None };
-                let readings = remote.as_ref().zip(local.as_ref());
-                if readings.is_some_and(|(ask, local)| pending.matches(ask) && local.key == ask.key && local.down == ask.down) {
+                let (here, screen, rows) = g.approval_screen();
+                let local = if here == Some(agent) && g.terminal.size() == size && join_wraps == rows.is_some() { olo_agent_screen::approvable_for(agent, &screen) } else { None };
+                let legacy = rows.as_deref().filter(|_| !ctrl.supports_active_capture());
+                let physical = legacy.and_then(|text| olo_agent_screen::approvable_for(agent, text));
+                let readings = remote.as_ref().map(|(ask, _)| ask).zip(local.as_ref());
+                let confirmed = remote.as_ref().zip(local.as_ref()).is_some_and(|((ask, text), local)| {
+                    if let Some(rows) = legacy {
+                        // The parser trims spaces on continuation rows.
+                        // A leading space can be part of a filename.
+                        // Require whole physical rows, allowing extra
+                        // rows above and empty rows at the end.
+                        let tail = text.trim_end_matches('\n').strip_suffix(rows.trim_end_matches('\n'));
+                        return pending.matches(local) && physical.as_ref() == Some(ask) && tail.is_some_and(|above| above.is_empty() || above.ends_with('\n'));
+                    }
+                    pending.matches(ask) && local.key == ask.key && local.down == ask.down && (!join_wraps || local.selected == ask.selected)
+                });
+                if confirmed {
                     (g.watch.due(&help, &screen, &going(), Instant::now()), screen)
                 } else {
-                    if let Some(key) = g.watch.stop_after_check(readings) {
+                    if let Some(key) = g.watch.stop_after_check(readings, physical.as_ref()) {
                         leave_question(bk, key);
                     }
                     (None, screen)

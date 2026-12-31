@@ -573,13 +573,20 @@ impl Watch {
 
     /// A different answer list can reach the server before this pane.
     /// Without two complete readings, keep the usual Stop safeguards.
-    pub fn stop_after_check(&mut self, readings: Option<(&olo_agent_screen::Ask, &olo_agent_screen::Ask)>) -> Option<u64> {
+    pub fn stop_after_check(&mut self, readings: Option<(&olo_agent_screen::Ask, &olo_agent_screen::Ask)>, physical: Option<&olo_agent_screen::Ask>) -> Option<u64> {
         let key = self.stop()?;
         if let Some((request, choices)) = self.menu
             && let Some((remote, local)) = readings
-            && [remote, local].iter().any(|a| a.request_key == request && a.choices_key != choices)
         {
-            self.changed_menu = Some(request);
+            // Compare an older server's list with the physical rows
+            // of the same request, then pause that request locally.
+            let changed = match physical {
+                Some(rows) => local.request_key == request && remote.request_key == rows.request_key && remote.choices_key != rows.choices_key,
+                None => remote.request_key == request && remote.choices_key != choices,
+            };
+            if changed || (local.request_key == request && local.choices_key != choices) {
+                self.changed_menu = Some(request);
+            }
         }
         Some(key)
     }
