@@ -6,6 +6,70 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### Back to the original PDF window
+
+*08:57*
+
+Leave Presentation and Viewer restores its 802 × 562 window, including the toolbar. Escape also works in the middle of Restore.
+
+![Back to the original PDF window](2026-12-31/085725-back-to-the-original-pdf-window.png)
+
+### Viewer fits the slide after Restore
+
+*08:57*
+
+The same PDF fills a 422 × 562 window. The page keeps its original size and every pixel matches the earlier view.
+
+![Viewer fits the slide after Restore](2026-12-31/085725-viewer-fits-the-slide-after-restore.png)
+
+### A PDF slide after leaving a tile, before the fix
+
+*08:57*
+
+Starting Presentation in a tile left black bars on both sides of the page after Restore. Each bar here is 380 device pixels wide.
+
+![A PDF slide after leaving a tile, before the fix](2026-12-31/085725-a-pdf-slide-after-leaving-a-tile-before-the-fix.png)
+
+### The player after Done
+
+*08:57*
+
+Viewer gives the timeline’s space back when you click Done. If you resize the editor yourself, it keeps your new window size.
+
+![The player after Done](2026-12-31/085725-the-player-after-done.png)
+
+### Viewer makes room for the timeline
+
+*08:57*
+
+Opening the editor adds 138 points for the timeline and controls. Reopening the same clip keeps the player’s width.
+
+![Viewer makes room for the timeline](2026-12-31/085725-viewer-makes-room-for-the-timeline.png)
+
+### A Calendar warning at 2×
+
+*08:57*
+
+The invitation warning in German needs three lines. Changing scale no longer adds height to a window that already fits the message.
+
+![A Calendar warning at 2×](2026-12-31/085725-a-calendar-warning-at-2.png)
+
+### An all-day event across New Year’s Day
+
+*08:57*
+
+The saved event runs from December 31 to January 1. Calendar keeps the editor at 458 points tall as the display scale changes.
+
+![An all-day event across New Year’s Day](2026-12-31/085724-an-all-day-event-across-new-year-s-day.png)
+
+### Get Info keeps its height
+
+*08:57*
+
+Tracker’s 360 × 226 window stays the same size as you move it between displays. The German file details stayed in place at all five scales.
+
+![Get Info keeps its height](2026-12-31/085724-get-info-keeps-its-height.png)
+
 ### All four windows after the list changes
 
 *08:20*
