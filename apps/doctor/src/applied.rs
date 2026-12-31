@@ -8,10 +8,10 @@
 //! (`~/.local/state/olo/doctor/applied.json`), and listed in the window
 //! under Fixed with Undo, and by `olo-doctor --fix` as `applied:ID`.
 //!
-//! Undone, an entry goes. One whose finding is found again goes too
-//! (the fix isn't in force: there's nothing of it to undo), as does one
-//! a suggestion has its own undo for (brush, the start-up screen: theirs
-//! knows more than a file put back).
+//! Doctor removes the entry after Undo. It also removes an entry when
+//! the finding returns, unless a verified change is still in force.
+//! When a suggestion such as the start-up screen has its own Undo,
+//! Doctor uses that action in place of the saved steps.
 
 use std::{
     io::{self, Write as _},
@@ -138,8 +138,9 @@ fn undo_action(step: &Step) -> String {
         n => tr!("{} and {} more", names[..3].join(", "), n - 3),
     };
     match step {
-        Step::WriteFile { path, .. } | Step::CopyFile { to: path, .. } => tr!("Undo restores {}.", path.display()),
-        Step::RemoveFile { path } => tr!("Undo removes {}.", path.display()),
+        Step::RestorePowerFile { restore, .. } => undo_action(restore),
+        Step::WriteFile { path, .. } | Step::KacheSettings { path, content: Some(_), .. } | Step::CopyFile { to: path, .. } => tr!("Undo restores {}.", path.display()),
+        Step::RemoveFile { path } | Step::KacheSettings { path, content: None, .. } => tr!("Undo removes {}.", path.display()),
         Step::MakeDir { path, .. } => tr!("Undo creates the folder {}.", path.display()),
         Step::RemoveEmptyDir { path } => tr!("Undo removes {} if the folder is empty.", path.display()),
         Step::WriteSysfs { path, value } | Step::UsbPower { path, value, .. } => tr!("Undo sets {} to {}.", path.display(), value),
@@ -363,7 +364,19 @@ impl Pending {
 }
 
 /// Keep the last fix for a finding, if it has anything to undo or say.
-pub fn add(mut entry: Applied) -> io::Result<()> {
+pub fn add(entry: Applied) -> io::Result<()> {
+    record(entry, |_| {})
+}
+
+/// A partial repair can appear under a different ID in Fixed. Return
+/// the exact entry that was saved so a later rescan can match the error.
+pub(crate) fn add_recorded(entry: Applied) -> io::Result<Option<Applied>> {
+    let mut saved = None;
+    record(entry, |a| saved = Some(a.clone()))?;
+    Ok(saved)
+}
+
+fn record(mut entry: Applied, keep: impl FnOnce(&Applied)) -> io::Result<()> {
     if entry.undo.is_empty() && entry.kept.is_empty() {
         return Ok(());
     }
@@ -393,7 +406,24 @@ pub fn add(mut entry: Applied) -> io::Result<()> {
                 }
             }
         }
+        // A retry can start the installed follower without writing
+        // another file. Keep one Undo that stops it before restoring
+        // the files the first attempt changed.
+        if entry.id == "power-modes:stopped"
+            && matches!(entry.undo.as_slice(), [Step::Unit { name, action: crate::fix::UnitAction::Stop }] if name == olo_system::gpu_tuning::FOLLOWER_SERVICE)
+            && let Some(old) = entries.iter().find(|a| a.id == entry.id)
+            && old.undo.iter().any(|s| matches!(s, Step::RestorePowerFile { .. }))
+            && old.undo.iter().all(Step::power_file_current)
+        {
+            let stop = entry.undo.remove(0);
+            entry.undo.clone_from(&old.undo);
+            if !entry.undo.contains(&stop) {
+                entry.undo.insert(0, stop);
+            }
+            entry.kept.clone_from(&old.kept);
+        }
         entries.retain(|a| a.id != entry.id);
+        keep(&entry);
         entries.push(entry);
         true
     })
@@ -458,7 +488,10 @@ fn with_history_at(root: &Path, scan: impl FnOnce() -> Report) -> Report {
                         }
                     };
                 }
-                report.find(&a.id).is_some()
+                // The follower can still be stopped after its files
+                // changed. A repeat finding alone cannot retire that Undo.
+                let partial = a.id.starts_with("power-modes:") && a.undo.iter().any(|s| matches!(s, Step::RestorePowerFile { .. }));
+                (report.find(&a.id).is_some() && !partial)
                     || report.undo.iter().any(|u| u.id.strip_prefix("undo:").or_else(|| u.id.strip_suffix(":undo")).or_else(|| u.id.strip_suffix("-undo")) == Some(a.id.as_str()))
             })
             .collect();
@@ -487,7 +520,7 @@ fn with_history_at(root: &Path, scan: impl FnOnce() -> Report) -> Report {
         }
     };
     for a in current {
-        if a.undo.is_empty() || unverified.as_ref() == Some(&a) {
+        if a.undo.is_empty() || unverified.as_ref() == Some(&a) || !a.undo.iter().all(Step::power_file_current) {
             continue;
         }
         if let Some(repair) = crate::network::step(&a.undo)

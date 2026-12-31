@@ -1532,7 +1532,12 @@ fn kache(roots: &Roots, procs: &[Proc], r: &mut Report) {
     let gc: serde_json::Value = read(&store.join("gc_stats.json")).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let n = |k: &str| gc[k].as_u64().unwrap_or(0);
     let held = n("bytes_held");
-    let limit = kache_limit(roots, &store);
+    let text = olo_system::kache::read_settings(&roots.temp.config.join("kache/config.toml")).ok();
+    let settings = text.as_ref().and_then(|old| {
+        let doc = old.as_deref().unwrap_or_default().parse::<toml_edit::DocumentMut>().ok()?;
+        Some((old.as_deref(), doc))
+    });
+    let limit = kache_limit(settings.as_ref().map(|(_, doc)| doc), &store);
     // (A clean-up that looked at no entries, as the sweep of locks after a
     // restart, says nothing of what's held.)
     let looked = n("entries_evicted") + n("entries_unreclaimable") + n("entries_pinned") + held > 0;
@@ -1550,7 +1555,7 @@ fn kache(roots: &Roots, procs: &[Proc], r: &mut Report) {
         let detail = r.describe(title, Phrase(en!("kache's daemon is running, and its store can keep under its {} limit."), vec![Gigabytes(limit)]));
         r.fine.push(Fine { title: title.into(), detail });
     }
-    kache_index_settings(roots, &store, r);
+    kache_index_settings(roots, &store, settings, r);
 }
 
 /// kache's SQLite index tuning:
@@ -1561,24 +1566,28 @@ fn kache(roots: &Roots, procs: &[Proc], r: &mut Report) {
 ///   stops random 4 KB SQLite writes from fragmenting the database into
 ///   hundreds of thousands of extents, while keeping `store/` copy-on-write
 ///   so zero-copy reflinks keep working.
-fn kache_index_settings(roots: &Roots, store: &Path, r: &mut Report) {
+fn kache_index_settings(roots: &Roots, store: &Path, settings: Option<(Option<&str>, toml_edit::DocumentMut)>, r: &mut Report) {
     let config_path = roots.temp.config.join("kache/config.toml");
     let has_service = roots.temp.config.join("systemd/user/kache.service").exists();
-    let text = read(&config_path).unwrap_or_default();
-    let mode = text.parse::<toml_edit::DocumentMut>().ok().and_then(|d| d.get("cache")?.get("index_mode")?.as_str().map(|s| s.trim().to_ascii_lowercase()));
+    let mode = settings.as_ref().and_then(|(_, d)| d.get("cache")?.get("index_mode")?.as_str().map(|s| s.trim().to_ascii_lowercase()));
     if mode.as_deref() == Some("off") {
         r.fine.push(Fine {
             title: en!("kache skips syncing its index to disk").into(),
             detail: en!("cache.index_mode is off (SQLite synchronous=OFF), avoiding a filesystem sync on every build.").into(),
         });
-    } else {
-        let mut doc = text.parse::<toml_edit::DocumentMut>().unwrap_or_default();
+    } else if let Some((original, mut doc)) = settings {
         if !doc.contains_key("cache") {
             doc["cache"] = toml_edit::table();
         }
-        if let Some(cache) = doc["cache"].as_table_mut() {
-            cache["index_mode"] = toml_edit::value("off");
-            let mut steps = vec![Step::WriteFile { path: config_path.clone(), content: doc.to_string(), mode: 0o644 }];
+        if let Some(cache) = doc["cache"].as_table_mut()
+            && cache.get("index_mode").is_none_or(|item| item.is_str())
+        {
+            let mut value = toml_edit::Value::from("off");
+            if let Some(previous) = cache.get("index_mode").and_then(|i| i.as_value()) {
+                *value.decor_mut() = previous.decor().clone();
+            }
+            cache["index_mode"] = toml_edit::Item::Value(value);
+            let mut steps = vec![Step::kache_settings(&config_path, original, Some(doc.to_string()))];
             if has_service {
                 steps.push(Step::UserUnit { name: "kache.service".into(), action: UnitAction::Restart });
             }
@@ -1644,11 +1653,9 @@ fn kache_index_settings(roots: &Roots, store: &Path, r: &mut Report) {
 
 /// kache's store's limit: its settings' `local_max_size`, else as kache
 /// sets it, 5% of the store's disk rounded to a GiB, from 5 to 100 GiB.
-fn kache_limit(roots: &Roots, store: &Path) -> u64 {
+fn kache_limit(settings: Option<&toml_edit::DocumentMut>, store: &Path) -> u64 {
     const GIB: u64 = 1 << 30;
-    let set = read(&roots.temp.config.join("kache/config.toml"))
-        .and_then(|t| t.parse::<toml_edit::DocumentMut>().ok())
-        .and_then(|d| d.get("cache")?.get("local_max_size").and_then(|v| v.as_str().map(str::to_owned).or_else(|| v.as_integer().map(|i| i.to_string()))));
+    let set = settings.and_then(|d| d.get("cache")?.get("local_max_size").and_then(|v| v.as_str().map(str::to_owned).or_else(|| v.as_integer().map(|i| i.to_string()))));
     if let Some(bytes) = set.as_deref().and_then(size_of) {
         return bytes;
     }
@@ -8778,7 +8785,7 @@ mod tests {
         // Index tuning suggestions: index_mode = "off" suggested until set.
         let im = r.find("kache:index-mode").expect("index_mode suggested");
         assert_eq!((im.severity, im.fix.as_ref().unwrap().label.as_str(), im.fix.as_ref().unwrap().root), (Severity::Suggestion, "Skip Index Sync", false));
-        assert!(matches!(im.fix.as_ref().unwrap().steps.as_slice(), [Step::WriteFile { .. }, Step::UserUnit { name, action: UnitAction::Restart }] if name == "kache.service"));
+        assert!(matches!(im.fix.as_ref().unwrap().steps.as_slice(), [Step::KacheSettings { .. }, Step::UserUnit { name, action: UnitAction::Restart }] if name == "kache.service"));
         // Running the config write step alone sets index_mode = "off" while keeping local_max_size.
         let write_step = &im.fix.as_ref().unwrap().steps[0];
         crate::helper::run_steps(std::slice::from_ref(write_step))[0].as_ref().unwrap();
@@ -8800,6 +8807,56 @@ mod tests {
             assert!(r.find("kache:index-nocow").is_none());
             assert!(r.fine.iter().any(|f| f.title == "kache's index avoids Btrfs fragmentation"));
         }
+    }
+
+    #[test]
+    fn a_kache_repair_and_its_undo_leave_later_settings_alone() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let (fs, mut roots) = machine("kache-edits");
+        roots.temp.cache = fs.join("home/me/.cache/olo");
+        roots.temp.config = fs.join("home/me/.config");
+        let file = roots.temp.config.join("kache/config.toml");
+        for folder in [file.parent().unwrap().to_owned(), fs.join("home/me/.cache/kache"), fs.join("proc/960")] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(fs.join("proc/960/cmdline"), b"kache-engine\0daemon\0run\0").unwrap();
+        let offer = || scan(&roots).find("kache:index-mode").and_then(|f| f.fix.as_ref()).map(|f| f.steps.clone());
+        let first = offer().unwrap();
+        for broken in [b"[cache]\nsize =".as_slice(), b"\xff", b"[cache.index_mode]\nkey = 1"] {
+            std::fs::write(&file, broken).unwrap();
+            assert!(offer().is_none());
+            assert!(crate::helper::run_steps(&first)[0].is_err());
+            assert_eq!(std::fs::read(&file).unwrap(), broken);
+        }
+        std::fs::remove_file(&file).unwrap();
+        symlink("somewhere-else", &file).unwrap();
+        assert!(offer().is_none());
+        assert!(crate::helper::run_steps(&first)[0].is_err());
+        assert!(file.is_symlink());
+        std::fs::remove_file(&file).unwrap();
+        let created = crate::helper::run_steps_keeping(&first, &mut |_| {});
+        assert!(created.results[0].is_ok() && file.is_file());
+        assert!(crate::helper::run_steps(&created.undo)[0].is_ok() && !file.exists());
+
+        let initial = "# Mine\n[cache]\nindex_mode = 'auto' # Keep this\nlocal_max_size = '1GiB'\n";
+        let edited = initial.replace("1GiB", "3GiB");
+        std::fs::write(&file, initial).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let stale = offer().unwrap();
+        std::fs::write(&file, &edited).unwrap();
+        assert!(crate::helper::run_steps(&stale)[0].is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
+        let applied = crate::helper::run_steps_keeping(&offer().unwrap(), &mut |_| {});
+        assert!(applied.results[0].is_ok());
+        let updated = std::fs::read_to_string(&file).unwrap();
+        assert!(updated.contains("\"off\" # Keep this") && updated.contains("3GiB"));
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        std::fs::write(&file, initial).unwrap();
+        assert!(crate::helper::run_steps(&applied.undo)[0].is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), initial);
+        std::fs::write(&file, updated).unwrap();
+        assert!(crate::helper::run_steps(&applied.undo)[0].is_ok());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
     }
 
     #[test]
