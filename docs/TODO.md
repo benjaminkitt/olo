@@ -4566,18 +4566,14 @@ spaces when another filter changes. Four tests, each failing on main
     tests, and Armada's Screens in English and German with the words
     check (0 errors, 0 English left); and the pre-push checks on the
     landing commit.
-- **Found in review, for later.** OS Updates' review dialog title
-  ("Update firefox", "Update 3 packages") is still English in German.
-  Japanese, Korean and Chinese leave the day label "{} {}" empty, so
-  Weather's days read "土 12" rather than day first. Power's "Never",
-  GPUs, Doctor and the Token Pool still show English the words check
-  lists for review. In Armada's window in German, Activity's rows are
-  still English ("dana made the project “Website”, in …", "dana started
-  lead"), and an agent's status line says "Gestoppt auf Dieser
-  Computer", where German needs "auf diesem Computer": the host's name
-  is put into a sentence that needs its own case. The words check never
-  looks at the clauses of a line that starts with a path, so "/path ·
-  Stopped" in English would pass; it behaved so before this item too.
+- **Language follow-up (`b15a0e68c`).** OS Updates translates the
+  review title for one package or several. Weather shows the day
+  before the weekday in Japanese, Korean and both Chinese catalogs.
+  Power translates “Never” as “Nie” in German. The same change
+  covered the reported Doctor, Token Pool and Armada labels,
+  including “auf diesem Computer” in German. The audit now
+  catches English after a path. The review also mentioned English in
+  the GPU controls without naming the labels.
 
 ### 17:17 UTC, 2026-12-11: the pointer can be any installed cursor theme (pull request #17)
 
@@ -13481,7 +13477,12 @@ spaces when another filter changes. Four tests, each failing on main
   - [x] **Show why an Agent Screen stopped.** The sixth consecutive
     app_server failure ends the screen after five automatic restarts.
     `oa screen list`, Armada and Agent Screens show the reason. A
-    normal exit clears the warning.
+    normal exit clears the warning. An unsuccessful launch waits
+    two seconds before retrying (`1aece53ac`). A private test at
+    13 seconds per crash stopped after six launches. If a socket
+    disappears while the screen waits, the session restores it.
+    A replacement listener or display lock belongs to its new
+    owner, so the old session exits (`506d5d7a9`).
   - [x] **A screen can lose its record and run on.** A running screen
     can restore its missing `NAME.json` from the original launch file.
     The supervisor checks the launch, settings, sockets and any owner
@@ -15681,17 +15682,11 @@ spaces when another filter changes. Four tests, each failing on main
   agent and i can't do it lol") and he having set it from a login of his
   own: "make it so that agents can change the slots we're not trying to
   "lock it down" we trust agents for stuff like that". Four is the
-  skill's own example (`oa slot set build 4`), never derived from this
-  computer (64 processors). `SlotConfigure` is in `access.rs`'s list of
-  what is a person's alone (a person's terminal counted as an agent
-  there), and the engine's own gate asks for a lead or a person.
-  **ARMADA-HOST-18** (`items/ARMADA-HOST-18.md`; with ARMADA-HOST-8 A,
-  builder-3's next, as its first commit): any agent of the account sets
-  a slot's size; an event says who changed it and from what to what; the
-  skill and `oa`'s help say what a place is and give no number as if it
-  were one to copy; and the refusal a person meets in a terminal of
-  their own says what it is and where it is done, not "is an agent". The
-  lead's own part, done: its release script takes one place of the slot,
+  skill’s old example (`oa slot set build 4`). The original access
+  check also refused a person using their own terminal. Request 69
+  landed in `fc8ce5c4f` (ARMADA-HOST-18). Agents can set the host
+  slot size. A read-only fork still cannot change it. Each project
+  records the change. The release script takes one place of the slot,
   not all (it held all four for a quiet machine, and every builder would
   have waited 50 minutes); a timed test that fails under the builders'
   load is run again.
@@ -15709,18 +15704,22 @@ spaces when another filter changes. Four tests, each failing on main
   every process of the cgroup it could see. The builder's PID namespace
   kept that to its own sandbox (Claude Code with it); a daemon started
   by anything of the service's without one would end the service's
-  agents, all of them. Being fixed first, alone, by the builder (no
-  builder can start a scratch daemon until it is in): a database this
-  start made has nothing from before, and only the service's own daemon
-  claims the cgroup. With it, two tools that fail for a second account
-  on one computer: `tools/dev/tsession` chmods `/var/tmp/olo-dev` every
-  time (EPERM where it is another account's), and
-  `tools/dev/busd-lenient` builds outside the workspace with no
-  toolchain named.
-- **ARMADA-HOST-4: three things wrong in the app (Ben, 2026-12-07);
-  builder-2, planning.** The item is
+  agents, all of them. The fix (`fcc526d35`) checks that the daemon
+  belongs to the service before it clears the service’s cgroup.
+  The same change lets a second account use `tools/dev/tsession`
+  and selects the project’s toolchain in `tools/dev/busd-lenient`.
+- **ARMADA-HOST-4 (Ben, 2026-12-07).** The original reports follow.
+  The item is
   `/var/tmp/olo-armada-lead/items/ARMADA-HOST-4.md` on that host.
-  - [ ] **A screen can't be stopped on a host just set up** ("i just
+  Before refusing Stop, Armada rechecks the host’s capabilities.
+  The message bar keeps a draft for each agent. Providers explains
+  the faults it counts (`7ed6339e9`). Selecting an agent gives the
+  keyboard to the message bar if the terminal is locked and to the
+  terminal if it’s unlocked. Arrow keys still move through the sidebar.
+  Advanced includes reminders and settings for the next start
+  (`49ed44b84`, `bc876daa4`, `a5c370348`). The later decision on
+  Allow Host Sudo is recorded below.
+  - [x] **A screen can't be stopped on a host just set up** ("i just
     did the install agent screens thing and then started a screen which
     seemed to work but it won't let me stop a screen it says "Upgrade
     Olo to stop the screen" even though it was a fresh install!"). The
@@ -15738,11 +15737,11 @@ spaces when another filter changes. Four tests, each failing on main
     is never the last word (ask the host again before refusing), one
     cache a host kept current, and words that fit ("Set Up Agent
     Screens again", not "Update Olo").
-  - [ ] **Changing tabs doesn't give the terminal the keyboard** ("when
+  - [x] **Changing tabs doesn't give the terminal the keyboard** ("when
     i change tabs it doesn't auto-focus the terminal in the tab for me
     like i'd expect"): `TerminalView` takes it only on a click;
     `Msg::SelectTab` and `SelectAgentRow` move nothing.
-  - [ ] **The message bar under the agent's terminal is always shown,
+  - [x] **The message bar under the agent's terminal is always shown,
     without its "Human / Peer / Relayed" menu, and says who sent it**
     (Ben, after "what does the human/peer/relayed send a message to
     selected agent thing even mean?" and several turns, 2026-12-08:
@@ -15767,7 +15766,7 @@ spaces when another filter changes. Four tests, each failing on main
     Attach button, files dropped on it or pasted into it, shown with
     name, size and progress and sent with the message (the upload is
     ARMADA-HOST-2's).
-  - [ ] **An agent's terminal is read-only until it is unlocked**
+  - [x] **An agent's terminal is read-only until it is unlocked**
     (Ben, 2026-12-08: "let's make it so that the terminal TUIs are
     read-only by default -- maybe with a little "Unlock Terminal"
     button up top somewhere and when clicking it show a warning modal
@@ -15782,7 +15781,7 @@ spaces when another filter changes. Four tests, each failing on main
     locked. What needed keys and no message (interrupting, a harness's
     own commands) gets a way that needs no unlock. Planned with
     "Advanced…" (`PLAN ARMADA-HOST-4 B`).
-  - [ ] **"Advanced…" on an agent: its own settings, reminders first**
+  - [x] **"Advanced…" on an agent: its own settings, reminders first**
     ("for configuring reminders that are sent post compaction have
     that be like an "Advanced..." settings link or something in the
     agent top part like where the checkboxes are for permissions and
@@ -15802,7 +15801,7 @@ spaces when another filter changes. Four tests, each failing on main
     first; no rule answers a folder's trust or a harness's warning
     about running without permissions; saving never restarts an
     agent. The deny lists, the sandbox and `max_screens` stay out.
-  - [ ] **A badge on a tab says what it counts** ("another bug now
+  - [x] **A badge on a tab says what it counts** ("another bug now
     there is a (1) badge just stuck on the Providers tab and doesn't go
     away when i go to tab and i have no idea what it even is there
     for"; it came when he installed Codex and Antigravity). The amber
@@ -15839,46 +15838,49 @@ spaces when another filter changes. Four tests, each failing on main
   armada to interact with the harnesses that do" (taken for the Agent
   Client Protocol: the builder says, per harness, whether it can be
   spoken while the terminal interface is shown). The item is
-  `/var/tmp/olo-armada-lead/items/ARMADA-HOST-1.md` on that host. In his
-  words, with what was found:
-  - [ ] **C1. A harness's first launch dies on the folder-trust
+  `/var/tmp/olo-armada-lead/items/ARMADA-HOST-1.md` on that host.
+  The original reports follow. The first launch and approval fixes
+  landed in `d46edc07e` and `c3023afcf`. The Providers tab installs
+  and updates the skills (`ee30b9318`). Terminal keys, copy, paste,
+  scrolling and links landed in `7f172dba9`.
+  - [x] **C1. A harness's first launch dies on the folder-trust
     question** ("you need to be able to auto trust that it can't fail on
     that"). `extract_approval_box` (`armada-core/src/harness.rs`) takes
     Claude Code's trust dialog for an approval, finds no numbered
     options, makes two up ("Yes (once)", "No"), and Auto Approve typed
     `1`: "No, exit". Seen starting the builder (tree `olo`, events 36 to
     40).
-  - [ ] **C2. "olo-lead wants to run edit …" banners for a lead with
+  - [x] **C2. "olo-lead wants to run edit …" banners for a lead with
     full permissions** ("i already chose full permissions for the lead
     so it makes no sense"): a dialog's words anywhere in the screen's
     last 28 lines are a dialog, and the tool is guessed from a word.
-  - [ ] **C3. The banner's message is a rule line** ("it just has a "$
+  - [x] **C3. The banner's message is a rule line** ("it just has a "$
     ----…" as the message which isn't at all useful").
-  - [ ] **C4. The daemon reads the screen to tell what an agent is
+  - [x] **C4. The daemon reads the screen to tell what an agent is
     doing** ("armada itself shoould be looking at the transcript to
     figure this stuff out not reading the screen unless it has to").
     Found with it: an agent called `idle`, mid-turn, while a settings
     panel was open in its terminal; and one that exited before its
     conversation began resumed into `resume_mismatch`.
-  - [ ] **A1. Armada comes with no skill** ("shouldn't agent armada come
+  - [x] **A1. Armada comes with no skill** ("shouldn't agent armada come
     with claude/codex/agy skills explaining how to use it? i can't find
     a way to install the skills in the armada app..."). The
     `olo-agent-armada` skill is only this repository's project skill;
     README calls it "included"; nothing puts it on a host.
-  - [ ] **A2. The Providers tab installs and updates them** ("in the
+  - [x] **A2. The Providers tab installs and updates them** ("in the
     armada providers tab there should be a way to install/update the
     skills for each agent").
-  - [ ] **B1. Ctrl+Enter in a terminal** ("ctrl+enter needs to work in
+  - [x] **B1. Ctrl+Enter in a terminal** ("ctrl+enter needs to work in
     terminal"): `terminal_view.rs` sends every key through
     `term_keys::bytes`, where it is a bare Return; Rex hands the keys a
     program asked the kitty protocol for to an encoder that has its
     flags (2026-11-26).
-  - [ ] **B2. OSC copy and paste, and the like** ("osc copy/paste etc
+  - [x] **B2. OSC copy and paste, and the like** ("osc copy/paste etc
     need to work too (like they do in the rex client terminal
     already)").
-  - [ ] **B3. A scroll bar** ("terminals should also have a
+  - [x] **B3. A scroll bar** ("terminals should also have a
     scrollbar").
-  - [ ] **B4. Super+click opens a link** ("also super+click on a url
+  - [x] **B4. Super+click opens a link** ("also super+click on a url
     in the terminals needs to open it locally in the browser"). Rex has
     it and the finding and drawing are shared already
     (`olo_rex_term::links::hover`; `PanePaintArgs::hover_link`, which
@@ -15911,11 +15913,10 @@ spaces when another filter changes. Four tests, each failing on main
     the daemon doesn't answer. Three live tests (`host_setup.rs`, "live: a
     Fedora host in a container"). Ben's host was mended by hand (one
     `chown`).
-  - [x] **No agent can start on a host without bubblewrap** ("sandbox
-    configuration failed closed … `bwrap` was not found"): every agent has
-    closed paths (the daemon's own state). The wizard neither looks for it
-    nor installs it. (The wizard installs it now: dnf, apt-get, pacman or
-    zypper; the fresh-host live test starts an agent on an image without it.)
+  - [x] **Hosts without bubblewrap.** The wizard once installed
+    bubblewrap so an agent could start. Armada later removed that
+    sandbox. Starting an agent and setting up a host no longer
+    require bubblewrap (`1ded8696a`, `5fcf3ed2f`).
   - [x] **Launching an agent never creates its tree** (`AgentUpsert` writes
     no `trees` row): the tree popup stays empty and everything a tree has
     (board, jobs, vault) is dead on a new host.
@@ -15999,10 +16000,11 @@ spaces when another filter changes. Four tests, each failing on main
     127", to root-cause); `oa screen fill` tried live once the rig's Olo
     has `type --stdin` (the release after this one: the daemon refuses in
     words until then); the tab in dark, at 1× and 1.5×, tiled.
-  - [~] **Vault import can't handle a real password store** (rewritten:
-    loads as it opens, search, vault filter, multi-select, many imported
-    with progress and Stop; not yet tried against a real store on the rig) (1,422 items in
-    a five-row list): search, filter, multi-select, import of many.
+  - [x] **Vault import from a large store.** The import dialog
+    supports search, filtering, multiple selection, progress and
+    Stop. In the test below, a search found ten of 3,002 items in
+    the test session’s Olo Passwords store. All ten imported
+    (`695d6ed17`).
   - [x] **Terminals on the host** (Ben: "the agent factory app needs to
     support opening terminals on this remote host too not just launching
     agents"; "the terminal needs to have the low latency stuff the rex
@@ -16040,9 +16042,9 @@ spaces when another filter changes. Four tests, each failing on main
     - one terminal's scroll and row caches were kept for the next shown
       (a new prompt under the last terminal's scroll): each has its own.
     - the heading said "command" of what the list called a terminal.
-    Left: type-ahead tried over a slow link (the rig is this computer:
-    its echo is under the 45 ms the predictions wait for); find in a
-    terminal, and links (the shared crate has both; not yet wired here).
+    A later trial checked typing over a slow link (`7b2f34243`).
+    Super+click opens links (`7f172dba9`). Find in a terminal
+    remains a feature request.
   - [x] **The host's daemon can't be brought up to date from the app**
     (the wizard updates one that is another build and reloads it in
     place, its agents kept: live test; a daemon from the 2026-12-04 release
@@ -16298,16 +16300,18 @@ spaces when another filter changes. Four tests, each failing on main
     names and unclear sentences. Two were the pictures' own: the Colors
     menu ends at the screen's edge, not past it (the picture was cut
     short), and "⌘?" was an older build's.
-  - [ ] **From that review, not done.** The shared screen pane in a short
-    tile: its header and tabs leave the screen a postage stamp (to fold
-    its Live, History, Stats and Passwords into a pop-up there), and it
-    words a running screen three ways. A board card's row is as tall for
-    one line as for two. Both of the Vault's lists show their selection
-    at one strength. A pin's chart has no legend and reads "40.0" under
-    the pointer. The landing page's hero has no picture of the app. The
-    Slots' and the programs' scroll bars stand with nothing to scroll (the
-    kit's lists always have one). A submenu the window server slides up
-    ends on the screen's edge with no margin.
+  - [x] **Armada gives a running screen more space in short tiles.**
+    In a cramped pane, Live can take the whole pane (`70f58fb1e`).
+    When the list would leave too little room for the tabs, choosing
+    a screen opens it in place of the list (`8c704144f`).
+  - [x] **A pin’s chart shows whole numbers under the pointer.**
+    The chart uses the pin’s number format. A value of 40 reads “40”.
+  - [ ] **Other observations from the review.** The proposed tab menu
+    and consistent wording for running screens remain open. Board cards
+    give one line and two lines the same height. The review also asked
+    about the strength of the Vault lists’ selection, a chart legend,
+    a picture on the landing page, idle scroll bars in Slots and the
+    programs list, and a margin for a submenu at the screen edge.
   - [x] **Chrome on a server host: "exit status: 127", root-caused**
     (2026-12-05). It was the loader's status: `olo-chrome`, one of Olo's
     programs, couldn't start on a host that lacked their libraries, the
@@ -16396,11 +16400,9 @@ spaces when another filter changes. Four tests, each failing on main
     static. The site's pictures are the new Fleet's, on a Debian test
     host, and the site is deployed. This host's own services were left
     as they are (`OLO_NO_HOST_UPGRADE=1`: the other agents' hold).
-  - [ ] **The host wizard's busy bars move thirty times a second**, the
-    Screens tab's and the import's four (that review's question). The
-    kit's rule for a bar whose end isn't known is a timer "a few times a
-    second" (`StatusBar::busy`): the wizard's `cx.every(33 ms)` to be
-    brought in line, where it moves nothing else.
+  - [x] **Set Up and Deprovision update their busy bars four times
+    a second.** Both stop the timer when the wait ends. A stripe
+    still takes about two seconds to pass (`51e08a913`).
   - [ ] **Armada's terminal doesn't ask its host what Rex's asks its
     server**: whether the shell itself reads at a known prompt (then a
     line's first letters are drawn at once: `Predictor::wants_prompt`,
@@ -16410,15 +16412,12 @@ spaces when another filter changes. Four tests, each failing on main
     the daemon for a terminal's mode (echo, canonical) and whether its
     foreground process is the one it started, which the daemon can say
     of a PTY it owns. A feature, and a change to the protocol.
-  - [ ] **Passwords, asked by one of Olo's own apps through `op`**, says
-    "Allow “olo-op item list --format json” to use your passwords? It was
-    run by olo-armada in /home/…. Other commands from the same terminal
-    can then use them too": a command line, a program's file name and a
-    terminal that isn't there. To word it for an app ("Allow Olo Agent
-    Armada to read your passwords?"), as its SSH prompt for Olo's own
-    apps is; and to check what that leave covers (the session id of an
-    app with no terminal is its launcher's: every app the desktop
-    started?). Passwords' own, and one for a second reader.
+  - [ ] **Passwords describes a terminal when Armada asks to import
+    items.** Its approval dialog names the `op` command instead of
+    Olo Agent Armada. A read grant follows the session ID and terminal
+    number. Deskbar starts each app in a new session. Check which
+    requests can share an app’s grant, then explain its scope in the
+    dialog. Direct SSH sign-in already uses the app’s name.
   - [x] **The Fleet in rows: a line between a ship and the one it waits
     on crosses the names between them.** Seen in a third of the screen's
     width (three ships a row). Left out in rows; and in the top-down chart
@@ -16437,13 +16436,13 @@ spaces when another filter changes. Four tests, each failing on main
     checks and uploads the AppImage, daemon and `oa` binaries for Linux.
     Left open only for whether a macOS client is wanted later (which
     would need those Linux-only calls and the screen pane gated).
-  - [ ] **The new words aren't in the catalogs.** `tools/dev/words gather
-    --no-lints` lists 631 words no catalog has (Armada's new tabs among
-    them, and other apps' from before), and each of the twelve languages
-    already lacks 161 words that are in `en.txt` (`words missing de`):
-    some 790 words a language, with the lints run in each to see what
-    runs past its room. A bundle of its own, and not a bug fix: Ben's to
-    say when.
+  - [x] **The twelve translations cover every English catalog key.**
+    `e37ba0141` removed 68 unused entries and filled the 93 gaps from
+    the account move. `2b601120b` and `e6a98b8e3` covered Armada’s
+    tabs and filters. When `5655a5390` landed, all twelve languages
+    had the 16,164 English keys and passed the plural checks.
+    Review `gather --no-lints` results before adding keys. They
+    include commands, examples and filenames.
   - [x] **Check for repeated keys in brush.** On 2026-12-04 one
     Podman run showed "0z14-0123…" after Enter in `brush -l`.
     With the brush 0.5.0 build Armada and Rex install, a private
@@ -16542,12 +16541,19 @@ spaces when another filter changes. Four tests, each failing on main
     word "offline" in it; who is signed in is the status line's).
     "Made-up model names" in Launch Lead's presets: not so, they are the
     current Claude 5 and GPT-6.2 ids; kept.
-  - [ ] **From the Fleet's review, not this bundle's** (Opus 5.5, 2026-12-05):
-    the kit's file panel calls a private key "Text" (a pencil document)
-    and its `.pub` "Document", and opens with nothing chosen though the
-    field names the file (it could start on it); the host wizard's and
-    Deprovision's hints wrap well short of their field's edge, leaving
-    two words on a line ("stay untouched.").
+  - [x] **The hints in Set Up and Deprovision fit.**
+    In English and German, each hint can use the field’s full width.
+    In Deprovision, “stay untouched.” wraps to the next line. Both
+    lines fit at every scale in light, dark and night modes.
+  - [x] **Choose a Private Key selects the file in Key File.**
+    Open is ready when the file exists. Cancel leaves the path
+    alone. For a missing file or a directory, the panel starts in
+    `~/.ssh` with nothing selected. If that folder is missing too,
+    it opens Home. All 30 English and German checks passed.
+  - [ ] **File types in the key picker.** The panel shows “Text”
+    for a text file named `id_ed25519` and “Document” for one named
+    `id_ed25519.pub`. Recognizing keys by their contents is a
+    separate request.
   - [x] The switcher (⌘Tab) and Deskbar drawing the generic icon (found
     2026-12-05: the drawing was gone from Ben's installed icons; after
     each release's install his session copied the data of the tree it
@@ -16833,11 +16839,10 @@ spaces when another filter changes. Four tests, each failing on main
     line) would go to the next line whole. Not with no-break spaces in
     the words: agents would read them. A change to every app's
     wrapping, to be compared before and after.
-  - [x] **Armada's agents could reach past their sandbox through
-    `/proc`** (found 2026-12-05): the daemon is undumpable now and each
-    sandbox has its own pid namespace and `/proc`, put up after every
-    path policy (a policy naming `/proc`, `/dev` or `/sys` is refused);
-    the walls test tries both from inside an agent.
+  - [x] **The former agent sandbox and `/proc`.** The December 5
+    fix gave each sandbox its own PID namespace. On December 8
+    Armada removed that sandbox (`1ded8696a`). Agents run with
+    the host account’s access.
   - [ ] **The kit's, from Opus's fifth look at the keys bundle**
     (2026-12-07): stacked under a sheet of its host's, a `ScreenPane`
     with its chrome sets its tab view 16 points in from the sheet's edge
@@ -16849,16 +16854,16 @@ spaces when another filter changes. Four tests, each failing on main
     shares its edges with something of the host's. A `MenuField` with nothing chosen is blank,
     and one with no options shrinks to its arrow: "Choose…" in quiet ink
     would say a choice is wanted. Armada's "Exited (137)" (and "(-1)",
-    below) is a raw code: say how the agent ended ("killed", "stopped
-    as the daemon stopped").
+    below) was a raw code. The missing status now reads “Exited”.
+    A real 137 alone cannot tell us why the program ended.
   - [ ] **Armada: what Astra's two reviews of the keys bundle left**
     (2026-12-07, each with why it waits; what they found inside the
     bundle was fixed in it):
     a dotfiles layout whose
     config is a link into the home can have the link replaced (a
     read-only view of the parents, or refusing that layout); the
-    daemon's one-instance check races a second start (a lock on the
-    runtime root held across exec); the legacy sweep signals pids it
+    state folder now has one owner across updates (`550f44ed1`).
+    The older review also reported that the legacy sweep signals PIDs it
     read earlier (pidfds, and the migration marked done only after a
     full sweep); `TreeCreate` doesn't prepare its agents as
     `AgentUpsert` does (a file-only brief, a personal terminal's mark,
@@ -16959,48 +16964,42 @@ spaces when another filter changes. Four tests, each failing on main
     release before had no key shares); the close-on-exec fallback's
     reach past a hard limit lowered after a descriptor opened (no path
     lowers it in the daemon).
-  - [ ] **Armada: what the keys bundle met and left** (2026-12-07): an
-    agent pruned by `oa` isn't pushed to open apps (they show it till
-    they ask again); the QUIC bridge's port is fixed where
-    `OLO_ARMADA_QUIC_BIND` is set (two apps on one VM met); `oa start`
-    of the stand-in harness says "resumed another conversation"; the
-    kit's alert has no title line, which the BeOS alert has; an empty
-    well under 330 pt of the tab's height has no icon, even where its
-    own well has room; a terminal kept because it failed as it started
-    says only "Exited (1)", with no screen, once the daemon is updated
-    (an ended terminal isn't handed over: hand over its last screen and
-    how long it lived). An agent the daemon finds with no terminal as it
-    starts (stopped or restarted, not handed over) reads "Exited (-1)", a
-    number nobody chose (`reconcile_after_adopt`): say it ended as the
-    daemon stopped. A list answer read before another desktop opened a
-    terminal drops its row until the next refresh, and one read before a
-    terminal ended puts it back: views are merged by time, not by who is
-    in the list (track what pushes add and remove while a list is asked,
-    or have the daemon say when it read the list). A connection's first
-    snapshot is read before its push stream is subscribed, and a change
-    in between is seen only at the next refresh (have `SUBSCRIBE_PUSH`
-    answered, then read). A push stream whose peer has gone holds its
-    thread until the next push (watch the socket's end beside the wait).
-    After a switch of hosts, the last host's push stream runs on (it
-    holds a socket of its own, or a clone of the QUIC connection), and
-    what it pushes is applied to the new host's lists: end it with its
-    connection, and let go what it says meanwhile. From Astra's sixth
-    read, not made by this bundle and not made worse by it: a push that
-    waited behind a stop and its prune puts the closed terminal back
-    (keep each removed agent's last time, and let go older pushes of
-    it); a refresh for the tree shown before another was chosen shows
-    that tree again (a generation for the tree shown); a save for an
-    agent pruned meanwhile is told as done, and where its handle was
-    taken again overwrites the new agent (update by agent id, one row
-    or nothing); two daemons on one state folder each start the save
-    clock from the same time (an exclusive lock on the folder for the
-    daemon's life); a monitor save that fails broadcasts the view with
-    the time of the save before, and an inbox count changes a view with
-    no save (version what a view says from other tables, or read them
-    with the agent); the app's own hello is on a connection of its own
-    that closes, so a desktop watching is not its person's presence for
-    notifications (keep a presence-bearing connection for the app's
-    session).
+  - **Armada host and window updates from the December 7 review.**
+    - [x] Two daemons cannot use the same state folder through
+      different sockets or folder names. The lock stays with the
+      daemon across a compatible update (`550f44ed1`). A delayed
+      save cannot overwrite a new agent with the same name
+      (`f8638c179`).
+    - [x] If a personal terminal fails to start, the next compatible
+      daemon can keep its last screen, run time and exit status.
+      The handoff keeps up to 64 recent failures within 64 MiB of
+      sealed memory. Two updates, a failed update and a retry left
+      one exit event in a private test.
+    - [x] A late update cannot bring back a removed row or a closed
+      terminal. A replacement with the same name still appears.
+      When the host has no exit code, the row says “Exited”
+      (`d24d9352b`). A real code such as 1 or 129 still appears.
+    - [x] The QUIC bridge asks the system for an available port
+      unless the launch specifies one in `OLO_ARMADA_QUIC_BIND`.
+    - [ ] Check the old “resumed another conversation” report with
+      the original stand-in program, if available. Decide whether
+      an empty well under a short tab should keep its icon.
+    - [x] Armada tells other windows when an agent is removed
+      (`9e76dba56`). It listens before listing a host and keeps
+      changes that arrive during a refresh (`843cc2a1c`, `be9621f43`).
+      Configured hosts stay connected in the background. Updates go
+      to the host they came from (`9d96d8fb9`, `28cfbb6e1`). The
+      daemon tracks presence and detects when a subscriber leaves
+      (`e7b9f6d75`).
+    - [x] An older project listing cannot replace the current one
+      (`0bc7ec9ce`). A failed monitor write waits for a successful
+      save before announcing the exit (`7ee632481`). The monitor
+      checks which agent and run it read before writing
+      (`ce4b2a225`). Armada uses the host’s update order when
+      two views have the same save time (`41dcbb60f`).
+    - [ ] Decide whether the standard Kit alert should add a heading
+      above its message. Its title goes on the window tab. Custom
+      dialogs can use `alert_title` (`615d566fd`, `5190cb5fa`).
   - [ ] **The toolchain's clippy fails `-D warnings` in `olo-images`
     and `olo-onepassword`** (met 2026-12-07, checking the keys bundle):
     `chunks_exact_to_as_chunks` and `type_complexity` in the images
@@ -17009,10 +17008,11 @@ spaces when another filter changes. Four tests, each failing on main
   - [x] **History in short Agent Screens panes.** The shared player
     and action list stay inside the tab, including in Armada's
     716 × 112 point pane.
-  - [ ] **Armada: `allow_sudo` can't work in the sandbox**: the closed
-    paths are always there, so every agent runs under bwrap, whose user
-    namespace has no root for sudo to become. Say so where the choice is
-    made, or run an agent that may use sudo some other way.
+  - [x] **Armada retired `allow_sudo`.** The daemon stopped launching
+    agents under bubblewrap (`1ded8696a`). It ignores the old field
+    and leaves the host account’s sudo rules in place (`3185ed97d`).
+    Elevate applies to one run and explains when it’s unavailable
+    (`f43d85bc7`).
   - [ ] **Armada's terminal has no Find, Clear Scrollback or Copy Mode**,
     which Rex's and Terminal's have, with their keys (⌘F, ⌘G, ⌘K, ⌥⌘C).
   - [ ] **The kit's `caution_mark` sits a little low** (a reviewer's,
@@ -17022,12 +17022,9 @@ spaces when another filter changes. Four tests, each failing on main
     1.75×." As Preferences ▸ Rex has had it; decide once, in the kit:
     its foot on the baseline, or centred on the capitals, on whole
     device pixels at every scale.
-  - [x] **The demo fixture goes** (out of the app: `demo.rs`, every
-    `demo_mode` branch, the wizards' demo stages, the dialogs' demo
-    branches but the provider sign-in's; still to do: `tools/dev/ui-lint`'s
-    Armada entry and the pictures, on a seeded real daemon) (`demo.rs`, every `demo_mode` and
-    `conn.is_none()` branch, `--demo-dialog`): pictures, the lint and
-    tests run the app against a real daemon seeded through `oa`.
+  - [x] **Armada layout checks use a private daemon.** The Armada
+    entry in `tools/dev/ui-lint` uses `tools/dev/armada-lint` to
+    create a sample project in a temporary home (`448f80be0`).
   - [ ] Still to walk on the rig, tab by tab: approvals and questions with
     each real harness, send/pin/envelopes, fork and adopt, the board, jobs
     and slots, vault share/revoke/fill, Agent Screens. Walked 2026-12-05
@@ -19415,7 +19412,8 @@ spaces when another filter changes. Four tests, each failing on main
 - **Handover preview request.** Consider showing the first typed
   words of each conversation in Change Harness or Model.
 - **Desktop, Remote Desktop and session follow-ups (P3).**
-  - Decide whether DeskCalc should accept Cmd+Q.
+  - Decide whether DeskCalc should accept the Quit shortcut.
+    The tab menu still offers Quit DeskCalc by mouse.
   - Decide how Preferences should help someone recover a damaged
     Remote Desktop certificate. Olo keeps unreadable files in place.
     Replacing the certificate changes the fingerprint clients check.
@@ -20142,14 +20140,13 @@ spaces when another filter changes. Four tests, each failing on main
   key turns the cameras off, only a physical press of it can turn
   them back on. The other PX13 keys are in #64.
 - **The startup chime is silent on a CachyOS laptop (PR #24).**
-  The setting is on in Preferences. On the affected laptop, check
-  whether the boot service ran and which card and playback device
-  it selected. Check the speaker mute state and whether the session
-  found the boot marker. The service writes the marker before it
-  opens ALSA, so the marker alone cannot confirm playback.
-  Tests with simulated cards covered late speakers, USB audio
-  and headphone jacks. If the service made no attempt, check
-  whether the login session found an unmuted output.
+  The setting is on in Preferences. On an affected boot, check
+  which copy of olo-chime the service ran, its exit result, its
+  card and playback device, and the saved and hardware mute states.
+  The boot marker records an attempt. A failed open or a muted
+  speaker can leave the marker and silence the login sound.
+  Without a boot marker, check the session marker and whether
+  Notifications found a sound server and an unmuted output at login.
 - **Two asks from another project's lead using Agent Screens**: a fill's
   refusal should say when Agent Screens still runs an older version than
   the daemon; and a Vault item should be able to hold a one-time code's
@@ -20522,34 +20519,13 @@ spaces when another filter changes. Four tests, each failing on main
   session, in a machine. Its daemon fetched for the update test
   (`/var/tmp/olo-armada-lead/released/v2026.12.08/`, its SHA-256 the
   published one, kept non-executable, never run on this host).
-  - [ ] **Jato: `jato test` aborted twice in its mdbx robust mutex**
-    (builder-2, 2026-12-08, cores at 01:19 and 05:42 UTC, under
-    `oa slot exec` in the daemon's service cgroup): glibc's
-    "pthread_mutex_lock.c:426 (__pthread_mutex_lock_full): assertion
-    failed: e != ESRCH || !robust". ESRCH on a robust mutex means its
-    owner's thread id isn't in this PID namespace. builder-2's guess,
-    unproven: a jato in another sandbox or a container shares
-    `~/.cache/jato`'s lock file. A second run passed each time. To be
-    root-caused in `~/src/jato`; it may go with the sandbox's PID
-    namespaces (ARMADA-HOST-15), which is worth checking first.
-    **builder-4's cause (met again at 07:00 UTC, to be proved in
-    Jato's item):** jato's bundled libmdbx makes its lock file's mutex
-    robust and priority-inheriting (`third_party/libmdbx/mdbx.c`,
-    about 25100); a PI futex names its owner by thread id in the
-    caller's PID namespace, so held by a jato in another agent's
-    namespace, `FUTEX_LOCK_PI` answers ESRCH and glibc aborts. Its
-    mend: no `PTHREAD_PRIO_INHERIT` there (robust stays); not
-    `MDBX_SAFE4QEMU`, which also turns OFD locks off. With no sandbox
-    Armada's agents share one namespace, but a container's jato on
-    the same cache still meets it.
-  - [ ] **Jato: a test run straight after its own `--no-run` build
-    distrusts that build when it fetched** ("Cargo used a pre-existing
-    freshness record … without a verified compilation; rechecking the
-    selected units", `recheck_target_units` in jato's `command.rs`),
-    and **a new cache's default budget (a tenth of the file system)
-    can evict a build's results within the same build**. Met in the
-    release's machine; would show on any computer with a cold
-    registry. An item of its own in `~/src/jato`, after ARMADA-HOST-9.
+  - [x] Jato `9e5bdb9` fixed the `ESRCH` abort when builds in
+    separate PID namespaces shared a libmdbx index. ARMADA-HOST-6
+    records the regression test.
+  - [x] The release VM copies the Cargo registry before `--no-run`
+    and runs both phases of the suite offline (`df4c673dd`). The
+    suite now has its own 70 GiB Jato cache. The original 20 GiB
+    limit evicted builds before the tests could use them.
 - **ARMADA-HOST-7: the people in the app** (Ben, 2026-12-08: "i should
   also be able to see any other human users that are logged in to the
   agent armada app. in the left sidebar for any row/item where there
@@ -21839,11 +21815,15 @@ spaces when another filter changes. Four tests, each failing on main
   `/var/tmp/olo-hs/pool-followups/`. See `astra-eb8d851c30`,
   `agyrev-01a1b077c2`, `astra-ba3983b3b6`, `agyrev-44e9f8fd65`,
   `astra-805496ebe9` and `agyrev-302e97e085`.
-  - **Provider check.** Token Manager keeps the last eight resets
-    per account. The ninth moves the cutoff to the oldest reset’s
-    time. Older grants of unknown scope also set an account-wide
-    cutoff. Check whether one account can receive nine grants while
-    the previous copy still has replies in flight (Astra R3 1 and 10).
+  - **Provider check.** Token Manager records up to eight distinct
+    reset scopes per account during handover. When a ninth displaces
+    one, Token Manager ignores quota reports for requests sent at or
+    before the displaced reset.
+    A grant of unknown scope still sets an account-wide cutoff.
+    The order of the same limits no longer consumes extra slots
+    (`c09f7a869`). Check whether a provider can confirm nine distinct
+    scopes on one account while an older reply is still in flight
+    (Astra R3 1 and 10).
   - **Delivery limits.** A slow reader can receive the rest of a
     partial record and the following records in order. After the
     final save, a full 512 KiB queue on Linux, a broken pipe or
@@ -23040,26 +23020,20 @@ spaces when another filter changes. Four tests, each failing on main
     not for paging it), the low-energy link dropped (back within a
     second), the controller's driver reloaded with its firmware
     (notifications over low energy opened at once; the page still
-    unanswered). Not known: whether the phone isn't listening, whether
-    the page goes to the right identity, or whether this controller
-    pages badly while it scans low energy at full duty (some program
-    has held a search all day: below). **To do, in the order that
-    tells most**: (a) the page's address beside one from an evening
-    it worked, locally (equal or not, nothing kept); (b) one attempt
-    with the search really off for the whole five seconds and low
-    energy still up (stopping it from under BlueZ doesn't hold: it is
-    back within a second, and the try made that way dropped the
-    low-energy link, "le-connection-abort-by-local"; its owner has to
-    let go: find whose it is); (c) the phone connecting back by
-    itself (this computer tapped in its Bluetooth settings): Olo now
-    notices classic coming beside low energy (done, below); (d) Intel
-    published newer firmware for this controller the day before
-    (build 108142; 102163 is loaded) and Fedora has a 7.3 kernel:
-    each tried by itself at a restart Ben plans; (e) upstream's fix
-    for low-energy links that come straight back (`f5cd268af1c6`,
-    rebased on this kernel by the investigator) and its BlueZ change
-    (a failed classic profile no longer falls back to connecting low
-    energy) are not Olo's to carry unless (b) and (d) point at them.
+    unanswered).
+    **Check the affected phone and controller.** This timeout came
+    before the message channel opened. Keep it separate from the
+    later `br-connection-refused` report. Compare the address the
+    controller paged with one from a successful connection. Keep
+    only whether they match. Have the app that started discovery
+    pause it for a whole attempt with the low-energy link still up.
+    Then start a connection from the phone’s Bluetooth settings.
+    Check whether messages resume each time. At the next planned
+    restarts, compare firmware and kernel changes separately. The November
+    candidates were Intel firmware 108142 and Fedora kernel 7.3.
+    Revisit the upstream kernel fix
+    (`f5cd268af1c6`) and BlueZ’s fallback to low energy only if those
+    tests implicate them.
     **A driver of Olo's own isn't warranted**: the page is handed to
     Intel's signed firmware either way, and nothing found is the
     driver's transport (Ben asked; the investigator weighed it).
@@ -23071,21 +23045,16 @@ spaces when another filter changes. Four tests, each failing on main
     messages aren't answering. Olo keeps trying.", where for a few
     hours it told the person to turn Bluetooth on in the phone's
     Settings: a guess, and Ben had changed nothing.
-  - **Also seen that morning, each to look at**: the adapter was not
-    connectable (`Adapter1.Connectable` false; set true by hand:
-    whether BlueZ leaves it off on purpose, listening only for
-    devices on the kernel's accept list, and whether the phone is on
-    it: Olo to make sure its phone can connect back, at the service's
-    start and when the adapter is powered, and Doctor to say when it
-    can't); notifications answering "Notify acquired" after the
-    adapter went and came (BlueZ keeping the acquisition); the
-    controller's firmware dump at 11:04:55 (a page timeout can be
-    what triggers one: the investigator's reader of its header,
-    /var/tmp/claude-blueferry/bthelp/intel-dump-header.py, says
-    which); six kernel warnings of a connection's count gone negative
-    (`hci_conn.c:649`), a host bug on this boot with no link shown to
-    the phone; and bluetoothd's "Unable to register device interface"
-    every twelve seconds for a device it finds and already has.
+  - **Can the phone connect back?** At service startup and after
+    the adapter powers up, check whether BlueZ accepts this paired
+    phone when `Adapter1.Connectable` is false. Check the kernel’s
+    accept list and whether notifications resume after BlueZ
+    reports “Notify acquired.” If the phone cannot connect back,
+    identify what Phone can correct and what Doctor should report.
+  - **Controller and host logs.** Check whether the firmware dump
+    at 11:04:55 records the timeout. The connection count warnings
+    at `hci_conn.c:649` and bluetoothd’s repeated device registration
+    errors have no established link to this failure.
   - **The notice over Phone's window, as the kit's banner** (both
     looks at it, 2026-11-20; real, and how it was before): its ground
     is a warm grey that reads as dingy in light and muddy in dark, it
@@ -24153,15 +24122,15 @@ spaces when another filter changes. Four tests, each failing on main
   has no list to show. It currently leaves them out. The Kit supports
   disabling a search field and a tab view.
 
-- **Terminal folder reports from external brush.** The external
-  brush shell keeps its working folder in memory, so Terminal still
-  needs its directory report when it differs from the process
-  directory. Rex now keeps a valid report when the launch folder
-  disappears (`ef6e7c359`). A PTY does not identify the writer of
-  queued output.
-  Check whether the shell can identify its own reports without
-  trusting a background job's output. Terminal follows the process
-  directory for Olo's brush, including the copy Doctor installs.
+- **Terminal folder reports from external Brush.** A finished child
+  and Brush can leave Terminal the same queued text with the shell
+  in front. If Terminal ignores all reports that differ from the
+  process directory, New Tab and New Window can open in the launch
+  folder after a real `cd`. Check whether external Brush can identify
+  its own report or move its process to the command folder. Olo's
+  Brush, including the copy Doctor installs, already moves there.
+  Rex keeps a valid report when the launch folder disappears
+  (`ef6e7c359`).
 
 
 - **The tiling batch's second looks, for later** (Opus 5.5's and Neon 4's
@@ -31538,16 +31507,16 @@ need Ben".)
   signed in (never Ben's own from here). Unblocked by Ben signing in
   once on an Agent Screen made for it (the session then kept in Olo's
   keyring), or a test account's name and password.
-- **iPhone group names when MAP supplies only the sender.** Phone now
-  keeps messages with multiple recipients together and shows their
-  members. When the phone supplies only a sender and no recognized
-  conversation ID, Olo still needs reliable evidence of the group.
-  On a real iPhone, compare the notification with the title and
-  subtitle fields reported by ANCS. Which field names the sender and
-  which names the group can vary by iOS version. The service logs
-  whether the notification includes a subtitle without logging its
-  contents. Neither matching text nor similar arrival times establish
-  that two records belong to the same conversation.
+- **iPhone group names when MAP supplies only the sender.** On
+  the affected iOS version, compare a named group, an unnamed group
+  and a direct message from the same sender. Check whether the ANCS
+  title and subtitle name the sender, the group or neither. Phone’s
+  log says only whether a subtitle is present. Check whether the
+  MAP listing or full message supplies other recipients or a
+  conversation ID that identifies the group. The ANCS notification
+  ID cannot establish that link. Keep names, addresses and text
+  out of the report. Matching titles, text or times cannot establish
+  that a private message belongs to a group.
 - **An Android phone with Olo** (needs an Android phone at this
   computer). The same profiles as an iPhone's, and the stand-in has an
   Android's habits, but none has been paired. BlueZ connects an
@@ -31820,6 +31789,64 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Phone replies during a reconnect (`2e06ae2fb`, `063a7981d`).**~~
+  A sent group message can supply a second country code after the
+  first list arrives. Phone checks the recipients before releasing
+  a local number or an inline reply. It keeps an ambiguous draft
+  until you supply the country code. All 27 simulated phone cases
+  passed. Group labels on a real iPhone still need checking.
+- ~~**Agent Screens and Rex.**~~ Accessible buttons now use the
+  window’s origin even if the app measures from outside its shadow
+  (`7f0a5d000`). A late Stop reply can no longer end a replacement
+  worker (`904061a95`). Twelve private launch and receipt cases
+  passed. A separate check confirmed that removing a worker retires
+  its reader. Recovery without any launch evidence still needs Rex.
+- ~~**Terminal after a folder moves (`31d2fa531`).**~~ New Tab and
+  New Window keep the current Brush folder after someone renames
+  or deletes the launch folder. The tests covered a renamed parent,
+  a replacement at the old path and a window reopened on the same
+  shell. The terminal stream still cannot name every writer.
+- ~~**Desktop and menu drawing (`9cd476f22`, `66562121d`).**~~
+  A nested desktop redraws the correct area after a quarter turn.
+  A private display checked all four rotations at five scales.
+  Expired screenshot buffers are released when drawing resumes.
+  A popup with a transparent border outside its input area keeps
+  its own shadow. Ordinary and rounded menus keep Olo’s shadow.
+  A popup that accepts input right to the edge can still obscure
+  whether it already draws a shadow.
+- ~~**First Remote Desktop paste (`ab9b13d2b`).**~~ The first report
+  of an empty clipboard no longer cancels text offered by a remote
+  device. A later copy or clear still supersedes that text. Thincast
+  on macOS needs its own test.
+- ~~**Background programs and reserved cores.**~~ Supervisor checks
+  that the process still belongs to its group before moving it
+  (`f61a819d5`). Performance explains that memory already allocated
+  still counts toward the original group until freed. It identifies
+  which kind of core the desktop keeps (`5655a5390`).
+- ~~**Sound inputs and outputs (`c125cacb2`, `91a4bf05a`).**~~
+  Preferences keeps the speakers and microphone when the server
+  cannot list sound cards. Play needs an available output. A failed
+  switch to music quality appears on the selected device. AirPods
+  treats a closed case, an unknown reading and 0% separately.
+- ~~**Keyboard selection and small windows.**~~ Drive Setup’s map
+  and list agree on the selected partition (`1142387dc`). The last
+  partition stays clickable. In a short window Calendar keeps its
+  search field and Clear button, Weather keeps its key button and
+  Passwords shows the first row below wrapped filters. Tests covered
+  all 13 interface languages in Passwords (`36f622d7b`).
+- ~~**Translated windows.**~~ Terminal and Rex show the full theme
+  names. Deskbar gives the approval length and its own password
+  prompt in the chosen language (`90334320f`). Calendar and the
+  built-in Activity window update their titles. The Russian agenda
+  uses the correct form for all seven weekdays (`3936b367d`).
+  Empty windows and Phone reactions follow language changes.
+
+- ~~**Doctor’s startup chime check.**~~ Doctor catches a missing,
+  empty or nonexecutable boot copy and offers Repair the Chime
+  only when the installed program can replace it. A newer date
+  on an identical file no longer prompts an update. Private
+  tests covered the repair and Undo. The silent CachyOS laptop
+  still needs a check on that computer.
 - ~~**Refreshing the Wi-Fi list.**~~ Choose **Rescan** to check
   for nearby networks. The button shows “Scanning…” while you
   wait. The selected network and password stay in place as rows
@@ -32009,11 +32036,21 @@ people.
 - **Bluetooth** (`a80751e98`). A reply from a previous controller
   cannot block a request or report its result for a new controller.
 
+- ~~**Quit in the window tab menu.**~~ DeskCalc and Preferences
+  no longer show a keyboard shortcut they ignore. Clicking Quit
+  still works, and Close keeps its shortcut. StyledEdit's Find
+  dialog can quit the app from the keyboard and still shows the
+  shortcut. A private desktop checked all three keyboard profiles.
+
 - ~~**Browser startup on Intel graphics (#241, `62088dd1b`).**~~
   If a launch script sets NVIDIA offload or software rendering to 0,
   Browser keeps the Intel driver filter. An explicit device choice
   still takes precedence. A child process tested both settings with
   simulated render nodes. The dual-GPU laptop check remains open.
+- ~~**Repeated resets could hide a refusal during handover.**~~
+  Token Manager keeps the latest reset for each matching set of
+  limits. In a private test, nine resets of two limits left a
+  separate weekly refusal in force.
 - ~~**Token Manager limits after an upgrade (`6921d3f38`).**~~
   Signing in again on the same account keeps the provider’s retry
   deadline, even when the upgrade imports a sign-in twice without

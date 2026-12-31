@@ -10458,13 +10458,20 @@ where it starts the bullets) is in the module's comment.
 
 **The start-up chime as the computer starts** (`apps/chime`, bin
 `olo-chime`; Ben, 2026-11-13: "with the olo sound played like how a mac
-plays the apple sound"). Olo Doctor's "Play Olo's chime as the computer
-starts" (a suggestion where the start-up sound is on and the computer
-has a built-in card with speakers: `olo_chime::cards`) copies
-`olo-chime` to /usr/local/libexec/olo and installs and enables
-`data/systemd/olo-chime.service`; an upgrade's newer program is "an
-older version" (Update It, told by the copy's time as the login
-screen's are), and the fine line's way back is Play It as You Log In.
+plays the apple sound").
+Olo Doctor offers “Play Olo’s chime as the computer starts” when the
+startup sound is on and the computer has a built-in card with speakers
+(`olo_chime::cards`). With approval it copies `olo-chime` to
+`/usr/local/libexec/olo` and installs and enables
+`data/systemd/olo-chime.service`.
+
+A desktop upgrade leaves that boot copy in place. Doctor offers an
+update if the installed program is newer and the files differ. A
+missing, empty or nonexecutable boot copy needs repair even if its
+timestamp is newer. Doctor checks the source and destination again
+when installing a replacement. It leaves a masked or customized
+service alone. “Play It as You Log In” removes Olo’s boot service.
+
 The unit has no default dependencies (only the disks: the program and
 each person's settings), is wanted by `sound.target` (started with the
 first sound card) and runs once a boot (`ConditionPathExists=!` the
@@ -17763,29 +17770,28 @@ menu fields do.
 
 ### A popup's shadow (app_server shell/shadow.rs)
 
-Every popup whose surface is all of what it shows (no margin of its
-own round it: the kit's menus, tips, a field's suggestions; not a
-toolkit's popup that draws its own shadow in a margin, `shadow::casts`)
-has a shadow under it, the window's menus' and Deskbar's alike
-(`WindowElement::menu_elements`, `render.rs`'s layer menus): 2 points
-down and right, a falloff 6 points each side of its edge, 25% at its
-darkest in a light look and 50% in a dark one. It's drawn from eight
-pieces one texture pixel to a device pixel (`render::exact`): four
-corners painted, and a one-pixel strip of the falloff stretched along
-each side (a rectangle's blur is the product of its two falloffs). The
-pieces are kept with the popup's surface (their textures' ids are their
-elements': a menu and its submenu open at once each have their own),
-a few at once, one for each scale and look it's drawn at (`KEPT`: a
-menu across two displays of different scales keeps both), and made
-only for one not kept; a popup under twice their reach each way throws
-none. The shadow goes round the popup's surfaces' box, so a popup that
-says no window geometry throws one too, and the Overlay layer's menus
-have theirs as Deskbar's do (`render.rs`); a full-screen window's own
-menus have theirs too (drawn as a window's, `menu_elements` then its
-parts). An output keeps a window or popup whose shadow reaches it,
-not only its box (`shadow::REACH`, its drop and its blur, in the
-culling of what each output draws): a menu at a display's edge threw
-half its shadow there.
+Menus and tooltips cast a shadow unless the client leaves room for
+one of its own. `shadow::casts` checks for inset window geometry. When
+a client reports the whole surface, it also checks for a margin around
+the input region. A hole in the center or a rounded corner still leaves
+part of an edge clickable. A fully opaque tooltip keeps its shadow
+even if it accepts no input.
+
+The shadow falls 2 points down and right. Its blur extends 6 points
+on each side of the edge and peaks at 25% opacity in light mode or
+50% in dark mode. Each popup keeps its own set of four corners and
+four strips. The renderer stretches each strip along an edge and
+draws each corner pixel for pixel (`render::exact`). The cache holds
+sets for a few scales and looks (`KEPT`), so a menu across two
+displays can use both scales. Popups too small for the corners cast
+no shadow.
+
+`WindowElement::menu_elements` draws window menus, including those
+over a full-screen window. The layer menus in `render.rs` include
+Deskbar and the Overlay layer. Both paths use the box around the
+popup's surfaces even if the client omits window geometry. When
+the shadow reaches another output, `shadow::REACH` keeps the popup
+in that output's drawing list.
 
 ## Menus in groups (the window menu, Deskbar's; every menu of Olo's)
 
@@ -32703,6 +32709,15 @@ failure, with the red alert (BUG-36).
 
 ## Terminal (apps/terminal)
 
+**New Tab and New Window.** Olo’s Brush moves its process when you
+change folders. A separately installed Brush can leave its process in
+the launch folder and report the current folder through the terminal.
+`said.rs` checks the mount and inode in Linux `fdinfo` to distinguish
+a rename of the launch folder from a change of directory. It closes
+the temporary descriptor immediately. A report that still names the
+old path after a rename cannot send a new shell to its replacement.
+The terminal stream cannot identify which program wrote queued text.
+
 **Undo** (undo.rs, `olo_kit::undo`): Edit ▸ Undo and Redo for a window's
 tabs moved along the strip (Move Tab, Move Group) or into and out of
 groups (Group: their order and groups put back, by each tab's shell), a
@@ -35710,6 +35725,12 @@ put it away.
     labels and keys: Terminal's Close Tab with a tab of several closes
     that tab alone. Whatever the app asks first, it still asks (Terminal's
     "still running", StyledEdit's "Save changes").
+    If that window has no Quit command, the kit reports whether
+    the app handles the profile's Quit shortcut in `Menus.quit_shortcut`
+    (`menu::app_quits`). The tab menu keeps Quit clickable and hides
+    the key only when this field is false. StyledEdit's Find dialog
+    keeps the shortcut. DeskCalc and Preferences omit it. An older
+    app can leave the field out and keep the profile's key.
   - Another program's Close closes the window (`Request::Close`). Its
     Quit closes each of its windows, as Deskbar's Close All does for a
     program that doesn't bind `olo-close-group-v1`. Both show the
@@ -60883,6 +60904,19 @@ in it is a fixture, a demo or a painted stand-in):
   `sandbox_version`, its name then): its terminals said neither their
   run nor whether they were a person's, and its agents had no sockets of
   their own.
+  `armadad.lock` belongs to the state folder. Two daemons cannot
+  write the same saved agents through different sockets. The daemon
+  holds the file open and locked until it exits. Keep this file in
+  place. Removing it would let another daemon lock a different file.
+  Token Manager can still lock the directory to change accounts.
+  A compatible update inherits the file descriptor and checks it
+  against the lock file before taking over the folder.
+  A personal shell that failed to start can leave its last screen
+  for inspection. During an update, `prepare_failed_terminals` passes
+  up to 64 such screens in sealed memory, up to 64 MiB in all. Only
+  the matching agent can regain its screen. Its exit has already
+  been recorded. Older versions without this handoff receive no
+  snapshots.
   **The people's socket stays listening across an update** (2026-12-09),
   handed to the next build where that build says it takes it: a word in
   a section of its executable of its own (`.olo.handover`,
