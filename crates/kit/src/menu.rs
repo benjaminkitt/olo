@@ -1212,22 +1212,30 @@ pub fn popup_over(cx: &mut WindowCx, menu: Menu, field: Bounds<Pixels>, current:
     // (The chosen item's words on the field's: its label stands
     // `LABEL_LIFT` over its row's middle, the field's on its own.)
     let pitch = Pitch::at(olo_interface::scale_factor());
-    let dy = pitch.pad_points() + pitch.offset(&menu, current) + pitch.item_points() / 2.0 - LABEL_LIFT - f32::from(field.size.height) / 2.0;
+    let center = pitch.pad_points() + pitch.offset(&menu, current) + pitch.item_points() / 2.0 - LABEL_LIFT;
+    let dy = center - f32::from(field.size.height) / 2.0;
+    // The field and the item each snap their own baseline to a device pixel.
+    let caps = style::PLAIN_SIZE * style::CAP_HEIGHT / 2.0;
+    let baseline = |y: f32| ((y + caps) * pitch.scale).round();
+    let top = baseline(f32::from(field.center().y)) - baseline(center);
     // (Its words over the field's: the chosen item's on the field's own,
     // as far left as its check column, and as much wider, so the field is
     // still covered to its right end. At the field's left edge, the words
     // stood a check mark's width right of the field's: both looks at Rex's
     // Agent sessions row.)
     let dx = (POPUP_BORDER + columns(&menu).1 - olo_kit_base::metrics::TEXT_INSET).max(0.0).round();
-    let place = Place {
-        anchor: field,
-        corner: Corner::TopLeft,
-        offset: point(px(-dx), px(-dy.round())),
-        min_width: (f32::from(field.size.width) + dx).round(),
-        least: None,
-        selected: Some(current),
-        lit: None,
-    };
+    // Wayland takes the whole part of the anchor. Keep the field as
+    // the anchor for clicks and put the menu on the nearest point.
+    let field_x = f32::from(field.left());
+    let left = field_x.round() - dx;
+    let right = f32::from(field.right());
+    let mut min_width = (right - left).round();
+    // The compositor rounds the position and the buffer width to
+    // device pixels separately. Cover the field through its last pixel.
+    if (left * pitch.scale).round() + (min_width * pitch.scale).round() < (right * pitch.scale).round() {
+        min_width += 1.0;
+    }
+    let place = Place { anchor: field, corner: Corner::TopLeft, offset: point(px(left - field_x.trunc()), px(-dy.round())), min_width, least: None, selected: Some((current, top)), lit: None };
     open_first(cx, menu, place, Rc::new(on_choose), None)
 }
 
@@ -1401,8 +1409,9 @@ struct Place {
     min_width: f32,
     /// How narrow it may be ([`MIN_WIDTH`] where None).
     least: Option<f32>,
-    /// The item lying over what it opened from, lit ([`popup_over`]).
-    selected: Option<usize>,
+    /// The item over its field and the menu top that aligns their
+    /// baselines, in device pixels relative to the parent.
+    selected: Option<(usize, f32)>,
     /// The item lit as it opens, in a menu hung from what it opened
     /// from ([`popup_hung`]).
     lit: Option<usize>,
@@ -1561,12 +1570,24 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
     };
     let content = pitch.offset(&menu, menu.items.len());
     let mut scroll = 0.0;
+    let (selected, field_top) = selected.unzip();
+    let mut field_lift = None;
     if h < full_h
         && let Some(i) = selected
     {
         let view = h - 2.0 * pad - 2.0 * ARROW_HEIGHT;
         scroll = (pitch.offset(&menu, i) - (view - item) / 2.0).clamp(0.0, (content - (h - 2.0 * pad)).max(0.0));
         offset.y += px(scroll);
+    } else if let Some(top) = field_top {
+        // Wayland places the popup in whole points. At 1.5× a baseline
+        // can fall between two such positions. Move the captions and
+        // their marks together by the remaining pixel, leaving hits alone.
+        let y = (top / scale).round();
+        offset.y = px(y - f32::from(anchor.top()).trunc());
+        let missed = (y * scale).round() - top;
+        if missed != 0.0 {
+            field_lift = Some((scale, LABEL_LIFT + missed / scale));
+        }
     }
     // (A hung menu stays where it hangs: its lit item is scrolled into
     // view once it knows its height, `reveal`.)
@@ -1584,10 +1605,11 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
             Parent::Menu { popup, bar_root } => (Some(popup), bar_root),
             Parent::Standalone => (None, None),
         };
-        let ends = ScrollEnds::new(&menu, pitch, h, counts);
+        let ends = ScrollEnds::new(&menu, pitch, h, counts, field_lift);
         let mut popup = MenuPopup {
             menu,
             selected,
+            field_lift,
             on_choose,
             kept: None,
             typing: TypeSelect::default(),
@@ -1617,6 +1639,8 @@ fn open(cx: &mut WindowCx, menu: Menu, place: Place, on_choose: OnChoose, parent
 pub struct MenuPopup {
     menu: Menu,
     selected: Option<usize>,
+    /// A field's adjusted label lift applies only at its opening scale.
+    field_lift: Option<(f32, f32)>,
     on_choose: OnChoose,
     /// What gets an item that stays, where this menu stays open for it
     /// ([`popup_hung`]).
@@ -1687,6 +1711,7 @@ fn counts(menu: &Menu) -> (usize, usize) {
 #[derive(Clone, Copy)]
 struct ScrollEnds {
     pitch: Pitch,
+    lift: f32,
     max_scroll: f32,
     bottom: f32,
     first_bottom: f32,
@@ -1694,8 +1719,9 @@ struct ScrollEnds {
 }
 
 impl ScrollEnds {
-    fn new(menu: &Menu, mut pitch: Pitch, height: f32, counts: (usize, usize)) -> Self {
+    fn new(menu: &Menu, mut pitch: Pitch, height: f32, counts: (usize, usize), field_lift: Option<(f32, f32)>) -> Self {
         let scale = pitch.scale;
+        let lift = field_lift.filter(|(s, _)| *s == scale).map_or(LABEL_LIFT, |(_, lift)| lift);
         let pixels = (height * scale).round();
         let content = (content_of(counts, &pitch) * scale).round();
         // A popup keeps its height across a scale change. If rounding
@@ -1708,7 +1734,7 @@ impl ScrollEnds {
         let bottom = pixels - pitch.pad;
         let room = bottom - pitch.pad;
         let max_scroll = (content - room).max(0.0) / scale;
-        let mut ends = Self { pitch, max_scroll, bottom: bottom / scale, first_bottom: bottom / scale, last_top: pitch.pad_points() };
+        let mut ends = Self { pitch, lift, max_scroll, bottom: bottom / scale, first_bottom: bottom / scale, last_top: pitch.pad_points() };
         if max_scroll > 0.0 {
             let budget = room - (ARROW_HEIGHT * scale).round();
             ends.first_bottom = (pitch.pad + pitch.whole_rows(menu.rows(), budget)) / scale;
@@ -2191,11 +2217,11 @@ impl MenuPopup {
             // Keep the last page at the bottom. A separator can grow by
             // a pixel and put a scroll arrow over the final choice.
             let at_bottom = self.max_scroll() > 0.0 && self.item_edges().1 == self.ends.get().bottom;
-            let ends = ScrollEnds::new(&self.menu, Pitch::at(g.scale_factor()), self.height, self.counts);
+            let ends = ScrollEnds::new(&self.menu, Pitch::at(g.scale_factor()), self.height, self.counts, self.field_lift);
             self.scroll.set(if at_bottom { ends.max_scroll } else { self.scrolled().min(ends.max_scroll) });
             self.ends.set(ends);
         }
-        let pitch = self.pitch();
+        let ScrollEnds { pitch, lift, .. } = self.ends.get();
         let menu = &self.menu;
         let selected = self.selected;
         let open = self.sub.map(|(i, _)| i);
@@ -2253,10 +2279,8 @@ impl MenuPopup {
                         style::c(p.menu_item_text)
                     }
                 };
-                // Its words stand `LABEL_LIFT` over the row's middle; its
-                // mark, icon and triangle on their capitals' middle, where
-                // `style::label` puts it on the pixels.
-                let cy = row.center().y - px(LABEL_LIFT);
+                // The mark, icon and triangle follow the capitals.
+                let cy = row.center().y - px(lift);
                 let caps = style::baseline_at(g, cy, style::PLAIN_SIZE) - px(style::PLAIN_SIZE * style::CAP_HEIGHT / 2.0);
                 let mark_x = row.left() + px(CHECK_MIDDLE);
                 match item {
@@ -2314,7 +2338,7 @@ impl MenuPopup {
                             style::label(g, row.left() + px(text_left), cy, style::Align::Left, a.label.clone(), size, font.clone(), ink);
                         } else {
                             for (line, text) in lines.iter().enumerate() {
-                                let y = row.top() + px((line as f32 + 0.5) * pitch.item_points() - LABEL_LIFT);
+                                let y = row.top() + px((line as f32 + 0.5) * pitch.item_points() - lift);
                                 style::label(g, row.left() + px(text_left), y, style::Align::Left, text.clone(), size, font.clone(), ink);
                             }
                         }
@@ -4775,6 +4799,43 @@ mod tests {
         assert_eq!(names, ["Couleur d’accent", "强调色"]);
         let found = crate::lint::drawn(&window, |cx| (crate::spotlight::show(cx, None, "Couleur d’accent\u{202f}:"), crate::spotlight::show(cx, None, "强调色")));
         assert_eq!(found, (true, true), "spotlight didn't find the fields by their labels");
+        window.close();
+    }
+
+    #[test]
+    fn the_chosen_item_covers_its_field_after_a_scale_change() {
+        struct Form;
+        impl View for Form {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                // The SSH Key field in Edit Host.
+                div().size_full().pl(px(123.)).pt(px(110.)).child(crate::widgets::MenuField::new("key", vec!["Sample key".into()], 0).name("key").width(471.))
+            }
+        }
+        let _lint = crate::lint::Lint::new();
+        let window = crate::open_window(crate::WindowOptions::new("Fields", 624., 160.), |_| Form);
+        let text = |cx: &mut WindowCx| crate::review::drawn_text(cx).into_iter().find(|line| line.label == "Sample key").unwrap();
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            asked(&window, move |cx| cx.set_headless_scale(scale));
+            crate::lint::until_drawn(&window, "the field scale", move |_, cx| cx.scale_factor() == scale);
+            let (over, _) = field(&window, "key");
+            let label = crate::lint::drawn(&window, text);
+            click(&window, over.center());
+            let ((anchor, _, offset), menu) = in_menu(&window, |popup, cx| (popup.put, LocalWindow::<MenuPopup>::of(cx).handle(cx))).expect("the field opened");
+            asked(&menu, move |cx| cx.set_headless_scale(scale));
+            crate::lint::until_drawn(&menu, "the menu scale", move |_, cx| cx.scale_factor() == scale);
+            // Apply the integer coordinates the popup sends to Wayland.
+            let x = ((f32::from(anchor.left()).trunc() + f32::from(offset.x).round()) * scale).round();
+            let width = crate::lint::drawn(&menu, |cx| f32::from(cx.viewport_size().width));
+            let past = x + (width * scale).round() - (f32::from(over.right()) * scale).round();
+            assert!((0.0..=1.0).contains(&past), "menu past the field by {past} pixels at {scale}×");
+            let y = ((f32::from(anchor.top()).trunc() + f32::from(offset.y).round()) * scale).round();
+            let choice = crate::lint::drawn(&menu, text);
+            assert_eq!(x + (choice.left * scale).round(), (label.left * scale).round(), "choice moved sideways at {scale}×");
+            assert_eq!(y + (choice.baseline * scale).round(), (label.baseline * scale).round(), "choice moved vertically at {scale}×");
+            press(&window, &["escape"]);
+        }
         window.close();
     }
 
