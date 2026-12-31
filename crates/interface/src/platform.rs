@@ -581,6 +581,11 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn tiling(&self) -> Tiling {
         Tiling::default()
     }
+    /// The compositor is dragging the window's edges or moving it
+    /// between two sizes.
+    fn is_resizing(&self) -> bool {
+        false
+    }
     /// Olo: whether the compositor has the window out of sight
     /// (xdg_toplevel's `suspended`): minimized, on a workspace its display
     /// doesn't show, or a scratchpad window put away.
@@ -624,6 +629,11 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// what a view does then: a camera's preview stopped). Its stage is
     /// told after (`Stage::tell_state`), the window no longer borrowed.
     fn headless_suspended(&self, _suspended: bool) {}
+    /// Apply a headless configure. Its stage reports the size and state
+    /// together once the window is no longer borrowed.
+    fn headless_configure(&self, _size: Size<Pixels>, _state: crate::WindowState) -> Option<f32> {
+        None
+    }
 
     /// Olo: the wheel's notches still easing in aren't dropped though
     /// the step just handed out drew nothing in its frame: what took it

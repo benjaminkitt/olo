@@ -191,9 +191,9 @@ pub struct Fix {
 }
 
 impl Fix {
-    /// Grants, wizards and network changes need their own button or explicit CLI name.
+    /// Changes that require an explicit choice stay out of the batch.
     pub fn batchable(&self) -> bool {
-        !self.steps.iter().any(|step| matches!(step, Step::SetCompositorGrant { .. } | Step::OpenPqcWizard | Step::Network(_)))
+        !self.steps.iter().any(|step| matches!(step, Step::SetCompositorGrant { .. } | Step::OpenPqcWizard | Step::Network(_) | Step::KeptCoreSettings { previous_layout: true, .. }))
     }
 }
 
@@ -4121,7 +4121,12 @@ fn kept_core(roots: &Roots, r: &mut Report) {
         [rest @ .., last] if !rest.is_empty() => Phrase(en!("CPUs {} and {}"), vec![Data(rest.join(", ")), Data(last.clone())]),
         _ => Phrase(en!("CPU {}"), vec![Data(numbers.concat())]),
     };
-    let steps = crate::kept_core::steps(keep, &kept, &online, &roots.fs);
+    let service = olo_system::cores::system_conf_state(&crate::kept_core::conf_path(&roots.fs));
+    let outdated = service.outdated(&kept, &online);
+    let Ok(steps) = crate::kept_core::plan(keep, &kept, &online, service) else {
+        r.findings.push(Finding { id: "kept-core".into(), severity: Severity::Advice, title: en!("Kept Core").into(), detail: crate::kept_core::protected().into(), fix: None });
+        return;
+    };
     if steps.is_empty() {
         if keep {
             r.fine.push(Fine {
@@ -4132,7 +4137,16 @@ fn kept_core(roots: &Roots, r: &mut Report) {
         }
         return;
     }
-    let finding = if keep {
+    let finding = if outdated {
+        let label = if keep { en!("Update") } else { en!("Let Them Back") };
+        Finding {
+            id: "kept-core".into(),
+            severity: Severity::Advice,
+            title: en!("Kept Core").into(),
+            detail: en!("The processor list for system services is out of date.").into(),
+            fix: Some(Fix { label: label.into(), root: true, steps }),
+        }
+    } else if keep {
         let detail = r.describe("kept-core", Phrase(en!("One core, {} in Activity Monitor, is kept for app_server's loop and input thread ({}), and your programs run on the others, but the system's (an update, an indexer, a service's build) can still run there. The fix keeps them off it too: systemd starts them on the other {} from now on, and those running now are moved."), vec![shown_as, Menu(&["Preferences", "Performance", "Scheduler"]), Data((online.len() - kept.len()).to_string())]));
         Finding {
             id: "kept-core".into(),
@@ -7258,6 +7272,79 @@ mod tests {
             kernels_bbr: None,
         };
         (fs, roots)
+    }
+
+    #[test]
+    fn fixing_other_problems_leaves_an_older_or_manual_kept_core_mask_alone() {
+        use olo_system::cores;
+        let (fs, mut roots) = machine("kept-services");
+        roots.temp.config = fs.join("config");
+        let cpus = fs.join(cores::CPU_DIR.trim_start_matches('/'));
+        std::fs::create_dir_all(&cpus).unwrap();
+        std::fs::write(cpus.join("online"), "0-11").unwrap();
+        let mut report = Report::default();
+        kept_core(&roots, &mut report);
+        assert_eq!(report.fixable().count(), 1, "a new drop-in is eligible");
+
+        let older = cores::system_conf(&(0..10).collect::<Vec<_>>(), &[9]);
+        crate::kept_core::apply(&fs, None, Some(&older)).unwrap();
+        let file = crate::kept_core::conf_path(&fs);
+        let other = fs.join("other");
+        let scan = || {
+            let mut report = Report::default();
+            kept_core(&roots, &mut report);
+            report.findings.push(Finding {
+                id: "unrelated".into(),
+                severity: Severity::Problem,
+                title: "Other".into(),
+                detail: String::new(),
+                fix: Some(Fix { label: "Fix".into(), root: false, steps: vec![Step::WriteFile { path: other.clone(), content: "done".into(), mode: 0o600 }] }),
+            });
+            report
+        };
+        // CPU 11 is kept now. A longer online list and an earlier
+        // two-CPU reservation both already excluded it. Keeping CPU 2
+        // alone on this same machine would still allow CPU 11.
+        for (count, reserved, label) in [(13, vec![11], "Update"), (12, vec![10, 11], "Update"), (12, vec![2], "Keep Them Off")] {
+            std::fs::write(&file, cores::system_conf(&(0..count).collect::<Vec<_>>(), &reserved)).unwrap();
+            let report = scan();
+            let finding = report.find("kept-core").unwrap();
+            assert_eq!(finding.fix.as_ref().unwrap().label, label);
+            if label == "Update" {
+                assert_eq!(finding.title, "Kept Core");
+            }
+        }
+        // A smaller old list did not include CPU 11 at all.
+        std::fs::write(&file, &older).unwrap();
+        for keep in [true, false] {
+            let config = roots.temp.config.join("olo");
+            std::fs::create_dir_all(&config).unwrap();
+            let settings = olo_protocol::Settings { keep_core: keep, ..Default::default() };
+            std::fs::write(config.join("app_server.json"), serde_json::to_vec(&settings).unwrap()).unwrap();
+            let report = scan();
+            let finding = report.find("kept-core").unwrap();
+            assert_eq!(finding.detail, "The processor list for system services is out of date.");
+            assert_eq!(finding.fix.as_ref().unwrap().label, if keep { "Update" } else { "Let Them Back" });
+            for finding in report.fixable() {
+                assert_eq!(finding.id, "unrelated");
+                let fix = finding.fix.as_ref().unwrap();
+                assert_eq!(crate::helper::run_steps(&fix.steps), [Ok(())]);
+            }
+            assert_eq!(std::fs::read_to_string(&other).unwrap(), "done");
+            std::fs::remove_file(&other).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), older);
+        }
+        // Off with a matching file still offers the ordinary batch repair.
+        let current = cores::system_conf(&cores::online_in(&cpus), &cores::kept_in(&cpus).unwrap());
+        std::fs::write(&file, current).unwrap();
+        assert_eq!(scan().fixable().count(), 2);
+        let custom = format!("{older}DefaultEnvironment=LLAMA_ARG_THREADS=7\n");
+        std::fs::write(&file, &custom).unwrap();
+        let report = scan();
+        let advice = report.find("kept-core").unwrap();
+        assert!(advice.fix.is_none());
+        assert_eq!(advice.detail, crate::kept_core::protected());
+        assert_eq!(std::fs::read_to_string(file).unwrap(), custom);
     }
 
     /// The desktop first on the GPU: offered where an Intel driver is

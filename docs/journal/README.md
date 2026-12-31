@@ -6,6 +6,182 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### Screenshot over a full-screen PDF
+
+*10:48*
+
+Dragging across the mountain selects a 480 × 350 area. The drag used to reach Viewer even though the picker was open.
+
+![Screenshot over a full-screen PDF](2026-12-31/104822-screenshot-over-a-full-screen-pdf.png)
+
+### Emoji over a full-screen window
+
+*10:48*
+
+With Viewer filling the display, the emoji picker opens above the document. Dismissing the picker returns keyboard focus to Viewer.
+
+![Emoji over a full-screen window](2026-12-31/104822-emoji-over-a-full-screen-window.png)
+
+### The palette over a full-screen document
+
+*10:48*
+
+A scale change leaves the palette on top of Viewer. Search keeps the keyboard until the palette closes.
+
+![The palette over a full-screen document](2026-12-31/104822-the-palette-over-a-full-screen-document.png)
+
+### The other display keeps its own background
+
+*10:48*
+
+Both monitors are running Lens. The first uses the plain screen saver background. The picture in Viewer stays on the second display.
+
+![The other display keeps its own background](2026-12-31/104822-the-other-display-keeps-its-own-background.png)
+
+### Lens stays on the display it captured
+
+*10:48*
+
+The pointer was on the second display when the screen saver started. Lens moves across the green picture in Viewer on that display.
+
+![Lens stays on the display it captured](2026-12-31/104822-lens-stays-on-the-display-it-captured.png)
+
+### When Kept Core is off
+
+*09:27*
+
+Scheduler offers to let system services use the other processors again. It leaves the old file in place until you choose the action.
+
+![When Kept Core is off](2026-12-31/092703-when-kept-core-is-off.png)
+
+### Updating an older list in Scheduler
+
+*09:27*
+
+The window server already uses CPU 12. Update changes the processor list for system services separately.
+
+![Updating an older list in Scheduler](2026-12-31/092703-updating-an-older-list-in-scheduler.png)
+
+### A service file from an older setup
+
+*09:27*
+
+Doctor identifies the outdated processor list and leaves its Update action out of the other repairs.
+
+![A service file from an older setup](2026-12-31/092703-a-service-file-from-an-older-setup.png)
+
+### Doctor with an older processor list
+
+*09:27*
+
+Before the fix, Doctor said system services could run on CPU 12. The file already excluded that processor along with two others.
+
+![Doctor with an older processor list](2026-12-31/092703-doctor-with-an-older-processor-list.png)
+
+### A service setting edited by hand
+
+*09:27*
+
+The desktop keeps its own core reservation. Scheduler leaves the customized system service file alone.
+
+![A service setting edited by hand](2026-12-31/092703-a-service-setting-edited-by-hand.png)
+
+### Service in a short window
+
+*09:27*
+
+Both client switches, the running count and the Restart button fit beneath the warning. Token Manager waits for enough space to show a full session row before adding the list.
+
+![Service in a short window](2026-12-31/092702-service-in-a-short-window.png)
+
+### The port returns
+
+*09:27*
+
+At 440 points the actions now stack. Port 17892 stays visible above Accounts, and the warning keeps the full explanation in its tip.
+
+![The port returns](2026-12-31/092702-the-port-returns.png)
+
+### The missing port number
+
+*09:27*
+
+Before the fix, widening the German window from 434 to 440 points moved the buttons beside the text. The port number disappeared.
+
+![The missing port number](2026-12-31/092702-the-missing-port-number.png)
+
+### Activity in the top third
+
+*09:27*
+
+A stopped gateway leaves room for the graph and Recent Requests side by side. The time range and the warning’s two actions stay in reach.
+
+![Activity in the top third](2026-12-31/092702-activity-in-the-top-third.png)
+
+### Back to the original PDF window
+
+*08:57*
+
+Leave Presentation and Viewer restores its 802 × 562 window, including the toolbar. Escape also works in the middle of Restore.
+
+![Back to the original PDF window](2026-12-31/085725-back-to-the-original-pdf-window.png)
+
+### Viewer fits the slide after Restore
+
+*08:57*
+
+The same PDF fills a 422 × 562 window. The page keeps its original size and every pixel matches the earlier view.
+
+![Viewer fits the slide after Restore](2026-12-31/085725-viewer-fits-the-slide-after-restore.png)
+
+### A PDF slide after leaving a tile, before the fix
+
+*08:57*
+
+Starting Presentation in a tile left black bars on both sides of the page after Restore. Each bar here is 380 device pixels wide.
+
+![A PDF slide after leaving a tile, before the fix](2026-12-31/085725-a-pdf-slide-after-leaving-a-tile-before-the-fix.png)
+
+### The player after Done
+
+*08:57*
+
+Viewer gives the timeline’s space back when you click Done. If you resize the editor yourself, it keeps your new window size.
+
+![The player after Done](2026-12-31/085725-the-player-after-done.png)
+
+### Viewer makes room for the timeline
+
+*08:57*
+
+Opening the editor adds 138 points for the timeline and controls. Reopening the same clip keeps the player’s width.
+
+![Viewer makes room for the timeline](2026-12-31/085725-viewer-makes-room-for-the-timeline.png)
+
+### A Calendar warning at 2×
+
+*08:57*
+
+The invitation warning in German needs three lines. Changing scale no longer adds height to a window that already fits the message.
+
+![A Calendar warning at 2×](2026-12-31/085725-a-calendar-warning-at-2.png)
+
+### An all-day event across New Year’s Day
+
+*08:57*
+
+The saved event runs from December 31 to January 1. Calendar keeps the editor at 458 points tall as the display scale changes.
+
+![An all-day event across New Year’s Day](2026-12-31/085724-an-all-day-event-across-new-year-s-day.png)
+
+### Get Info keeps its height
+
+*08:57*
+
+Tracker’s 360 × 226 window stays the same size as you move it between displays. The German file details stayed in place at all five scales.
+
+![Get Info keeps its height](2026-12-31/085724-get-info-keeps-its-height.png)
+
 ### All four windows after the list changes
 
 *08:20*

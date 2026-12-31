@@ -55191,3 +55191,9 @@ Tracker에서 ‘{}’ 항목이 원래 항목과 같은지 확인하지 못했�
 
 A different item now has the name “{}”.
 지금은 다른 항목의 이름이 ‘{}’입니다.
+
+Olo can’t verify the Kept Core settings for system services. It will leave them unchanged.
+Olo가 시스템 서비스의 예약 코어 설정을 확인할 수 없습니다. 설정은 그대로 둡니다.
+
+The processor list for system services is out of date.
+시스템 서비스용 프로세서 목록이 최신 상태가 아닙니다.

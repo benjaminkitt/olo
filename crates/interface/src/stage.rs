@@ -288,6 +288,9 @@ pub struct WindowState {
     pub fullscreen: bool,
     /// The sides of it that are against a tile's.
     pub tiling: crate::Tiling,
+    /// A drag or a glide is still changing the size. Restore releases
+    /// the tiled sides before the window reaches its floating size.
+    pub resizing: bool,
     /// Out of sight: minimized, on a workspace its display doesn't show,
     /// or a scratchpad window put away (xdg_toplevel's `suspended`). Not
     /// a way of holding its size.
@@ -1027,25 +1030,33 @@ impl Stage {
         self.scrolled.borrow_mut().get_or_insert_with(Latest::new).put(&self.link.looper, report, move |looper, report| crate::window::deliver(looper, id, WindowEvent::Scrolled(report)));
     }
 
-    /// Tells the looper how app_server holds the window, if that
-    /// changed. (Before a new size: what's laid out for it knows.)
+    fn changed_state(&self) -> Option<WindowState> {
+        // While the window is borrowed, pick up the change next time.
+        let window = self.window.try_borrow().ok()?;
+        let window = window.as_ref()?;
+        let state = WindowState {
+            maximized: window.is_maximized(),
+            fullscreen: window.is_fullscreen(),
+            tiling: window.tiling(),
+            resizing: window.is_resizing(),
+            hidden: window.is_suspended(),
+            captures_keyboard: window.captures_keyboard(),
+        };
+        (self.state.replace(state) != state).then_some(state)
+    }
+
     pub(crate) fn tell_state(&self) {
-        // (Not while something has the window: told with what comes
-        // next.)
-        let Ok(window) = self.window.try_borrow() else { return };
-        let Some(window) = window.as_ref() else { return };
-        let state =
-            WindowState { maximized: window.is_maximized(), fullscreen: window.is_fullscreen(), tiling: window.tiling(), hidden: window.is_suspended(), captures_keyboard: window.captures_keyboard() };
-        if self.state.replace(state) != state {
+        if let Some(state) = self.changed_state() {
             self.link.send(WindowEvent::State(state));
         }
     }
 
-    fn resized(&self, size: Size<Pixels>, scale: f32) {
-        self.tell_state();
+    pub(crate) fn resized(&self, size: Size<Pixels>, scale: f32) {
         {
             let mut showing = self.showing.borrow_mut();
             if showing.size == size && showing.scale == scale {
+                drop(showing);
+                self.tell_state();
                 return;
             }
             showing.size = size;
@@ -1053,7 +1064,16 @@ impl Stage {
             showing.resized_at.get_or_insert_with(Instant::now);
         }
         self.break_motion();
-        self.link.send(WindowEvent::Resized { size, scale });
+        // Deliver one configure in one turn. A view must never see the
+        // end of a resize while it still has an intermediate size.
+        let state = self.changed_state();
+        let id = self.id;
+        self.link.looper.post(move |looper| {
+            if let Some(state) = state {
+                crate::window::deliver(looper, id, WindowEvent::State(state));
+            }
+            crate::window::deliver(looper, id, WindowEvent::Resized { size, scale });
+        });
     }
 
     /// The looper's new commit: what it shows from now on.

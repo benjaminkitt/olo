@@ -18395,3 +18395,5 @@ Tab completes a name. ↑↓ choose one.
 Enter a host name after “rex://”.
 Tracker couldn’t verify that “{}” is the same item.
 A different item now has the name “{}”.
+Olo can’t verify the Kept Core settings for system services. It will leave them unchanged.
+The processor list for system services is out of date.

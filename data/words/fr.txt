@@ -55675,3 +55675,9 @@ Tracker n’a pas pu vérifier si « {} » est toujours le même élément.
 
 A different item now has the name “{}”.
 Un autre élément porte maintenant le nom « {} ».
+
+Olo can’t verify the Kept Core settings for system services. It will leave them unchanged.
+Olo ne peut pas vérifier les réglages du cœur réservé pour les services système. Ils resteront inchangés.
+
+The processor list for system services is out of date.
+La liste des processeurs pour les services système n’est pas à jour.

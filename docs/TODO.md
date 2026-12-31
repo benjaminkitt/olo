@@ -26,18 +26,47 @@ release candidate's layouts before publication.
 
 ## Working on now
 
-- **Calendar and Get Info after a scale change.** The same event
-  editor can grow from 602 to 604 points high even when its fields
-  still fit. A Get Info window grew from 226 to 228.
-- **Viewer after a tile change.** Start editing a video, tile the
-  window and click Done. Restore can keep the extra 138 points
-  that the timeline needed. Check PDF Presentation too.
-- **Activity in a short Token Manager window.** When the gateway
-  stops, its warning can push the graph and table headings below
-  the window. Check the top third of a 1,280 × 800 desktop.
-  In the narrowest tile the focus ring can touch the border and
-  Service can shorten the running count even with room to show it.
-
+- **Screenshot on two displays ([#354](https://github.com/benmyles/olo/issues/354)).**
+  The picker is visible again. Finish checking Return when the
+  other display gets the keyboard, moving a preset, rescaling
+  and unplugging a screen. Dragging from the very edge now starts
+  a selection. At 1.5× it can still lose the last column. A delayed
+  picture can appear on a replacement display with the same name.
+- **Try Voice Processing ([#353](https://github.com/benmyles/olo/issues/353)).**
+  Distinguish a silent take from a failed setting. Keep one input
+  per recording and check for a disconnect, a stalled stream or a
+  change in the selected microphone. Short tiles lose the warning
+  or the playback controls. Some results still appear in English.
+- **Token Manager in a short window.** Keep the port number beside
+  another warning. The full explanation needs to remain readable
+  without advertising a click. Restore the focused button on reload.
+- **Display settings after a reconnect.** An earlier preview can
+  reach the next display on the same port. Changing the refresh
+  rate can also undo a change of resolution. Check HDR and Revert.
+- **Phone after a reconnect.** A preview can outlive the message it
+  summarizes. Keep messages from different databases apart, handle
+  group details arriving separately and withdraw an old reply if
+  the sender or recipients change.
+- **Auto Approve in Rex and Terminal.** A blank numbered option in
+  the middle of a list can start the countdown too soon. Changing
+  the last wrapped line or moving to another answer and back can
+  still send Return.
+- **Kache builds.** Refresh can miss a build that finishes during a
+  read. Include incremental builds in the project list and totals.
+- **Sound after reconnecting.** Check the startup sound and AirPods
+  when the audio service or output changes. A delayed Stop can mute
+  a new microphone and a previous volume can replace a manual change.
+- **Input and startup.** Check the finger rest counted as a click
+  delay, two mice reporting out of order, unrelated old frame times,
+  a Remote Desktop cursor whose click point moved and a fingerprint
+  reader still starting during a remote login. Check for false alarm
+  messages when the desktop watchdog fails to start. An empty
+  `XDG_DATA_HOME` can change which graphics card Browser uses.
+- **Local model speed with Kept Core ([#351](https://github.com/benmyles/olo/issues/351)).**
+  Ollama can start ten workers when only nine processors are
+  available. The report says seven worked well on that laptop.
+  The number of available fast cores varies by machine and
+  by service.
 
 - **Draft for the next release notes.** If you use Olo’s BBRv3
   module, open Olo Doctor and choose “Update It” under “Update the
@@ -21835,6 +21864,9 @@ spaces when another filter changes. Four tests, each failing on main
     service while it is recovering that reset. Once the provider
     confirms the grant is gone, the older reply cannot replace a
     fresh reading. Tests cover all four orders of send and reply.
+    A grant missing from a paused or incomplete report now stays
+    pending after restart. A retry also checks whether the provider
+    already deducted the credit (`a89dcc9bc`).
     Check whether a provider can confirm nine distinct scopes
     on one account while an older reply is still in flight
     (Astra R3 1 and 10). The test with nine grants rearranges
@@ -31838,6 +31870,63 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Screenshot and full-screen windows (#354, contributed in pull
+  request #355, `1880b6df9`).**~~ The picker now receives drags over a
+  full-screen window. The palette and emoji picker also appear there.
+  Menus and their child surfaces take priority over covered windows.
+  Clicks through a transparent hole stay away from hidden panels.
+  A pen that was already hovering starts its next stroke on the
+  visible surface. Registering it before or after the app connects
+  uses the same lock order (`c7397fce3`).
+- ~~**Lens and Flip with two displays (`1880b6df9`, `c7397fce3`).**~~ Only the
+  source display gets the desktop picture. A newly connected screen
+  stays black until the saver covers it. Replacing a display under
+  the same name does not give it the old picture or restart the
+  lock delay.
+- ~~**Voice model files (contributed in pull request #352,
+  `00bc35323`).**~~ A build with a Git LFS pointer in place of either
+  noise model now stops and explains how to fetch it.
+- ~~**Token Manager after a lost reply (`a89dcc9bc`).**~~ Confirmation of
+  earlier use leaves newer refusals in place. A stale or incomplete
+  list cannot settle the request. A grant already debited in the
+  refreshed balance keeps its remaining credits.
+- ~~**A replacement desktop socket (`583991c35`).**~~ The old server
+  keeps the original file open until cleanup. Reusing the old
+  name for a new socket or a symbolic link leaves it in place.
+- ~~**Reopening a graphics display (`2189a4012`).**~~ The last owner
+  could close a display after another thread had reopened it.
+  The display now stays open until both owners release it. A test
+  makes a new graphics context current after the older handle
+  goes away.
+
+- ~~**Token Manager in a short tile (`bebd1c003`).**~~
+  A stopped gateway left the account list and graph with less room
+  than their headings needed. The tabs now use the space left below
+  the warning. Service keeps its switches and footer in reach. Long
+  host names stay inside the panel. Opening on a shorter display
+  keeps the saved width. On narrow screens the button tips keep
+  the full action names and Service shows the connection failure.
+  When the buttons would leave too little room for the port
+  number, they sit one above the other.
+- ~~**Kept Core service settings (`377869240`).**~~ Doctor and
+  Preferences leave changes made by hand alone. If an older Olo
+  file lists different processors, a separate Update button
+  lets you replace it. Undo waits until Doctor can verify the file
+  again and skips unrelated settings.
+
+- ~~**Viewer’s window size (`5ab095e98`).**~~ Leaving PDF
+  Presentation restores the original dimensions, even after a
+  display scale change. Done in the video editor gives back the
+  space used by the timeline unless you resized the window. If you
+  switch modes while tiled, Viewer waits until Restore finishes
+  before deciding which size to use. Next File no longer saves the
+  old slide width for a picture.
+- ~~**Fitted dialogs (`75c449a38`).**~~ Changing scale could
+  make an unchanged Calendar editor two points taller or add
+  a scroll bar when the contents already fit. Keep the original
+  width when a shorter display needs a height change. Get Info
+  follows the same rule.
 
 - ~~**Direct connections in Activity (`8d4e5dbf7`).**~~ A notice
   about a request sent outside Token Manager can arrive during an

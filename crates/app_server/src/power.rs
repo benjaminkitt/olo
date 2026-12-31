@@ -2837,7 +2837,7 @@ mod tests {
             // The picture the last saver started was given, if any.
             let picture = |state: &AnvilState<_>| {
                 let args = state.saver.test_launches().last().unwrap();
-                args.iter().position(|a| a == "--desktop").map(|at| std::path::PathBuf::from(&args[at + 1]))
+                args.iter().position(|a| a == "--desktop-of").map(|at| std::path::PathBuf::from(&args[at + 2]))
             };
             let shots = |state: &AnvilState<_>| state.ipc.pending_screenshots.iter().filter(|s| s.withdrawn.is_some()).count();
             state.settings.security.never_lock_by_itself = Some(false);

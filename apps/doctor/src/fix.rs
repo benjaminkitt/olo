@@ -42,6 +42,8 @@ pub enum Step {
         user: String,
         uid: u32,
     },
+    /// The previous systemd Kept Core file must still match at Fix or Undo.
+    KeptCoreSettings { before: Option<String>, after: Option<String>, previous_layout: bool },
     /// Write a whole file (through a sibling, then renamed into place).
     WriteFile {
         path: PathBuf,
@@ -325,6 +327,7 @@ impl Step {
     pub fn describe(&self) -> String {
         match self {
             Step::RestorePowerFile { restore, .. } => restore.describe(),
+            Step::KeptCoreSettings { after, .. } => format!("{} {}", if after.is_some() { "Writing" } else { "Removing" }, olo_system::cores::SYSTEM_CONF),
             Step::SetCompositorGrant { uid, enabled: true } => format!("Giving account {uid}'s window server the permission to set priorities, from its next login"),
             Step::SetCompositorGrant { uid, enabled: false } => format!("Taking the permission to set priorities back from account {uid}'s window server, from its next login"),
             Step::EnrolRemoteDesktop { user, .. } => format!("Letting {user}'s Remote Desktop answer before sign-in"),
@@ -544,6 +547,7 @@ impl Step {
             }
             Step::SetCompositorGrant { uid, enabled } => olo_system::caps::set_choice(Path::new("/"), 0, *uid, *enabled).map_err(failed),
             Step::EnrolRemoteDesktop { root, user, uid } => enrol_remote_desktop(root, user, *uid).map_err(|e| format!("{}: {e}", self.describe())),
+            Step::KeptCoreSettings { before, after, .. } => crate::kept_core::apply(Path::new("/"), before.as_deref(), after.as_deref()),
             Step::WriteFile { path, content, mode } => write_file(path, content, *mode).map_err(failed),
             Step::KacheSettings { path, expected, content } => update_kache_settings(path, *expected, content.as_deref()).map(drop).map_err(failed),
             Step::CopyFile { from, to, mode } => std::fs::read(from).and_then(|bytes| write_bytes(to, &bytes, *mode)).map_err(failed),
@@ -952,7 +956,8 @@ impl Step {
             },
             // (Known once they have run: `run_recorded`.)
             Step::InstallPackages { .. } | Step::RemovePackages { .. } => Inverse::default(),
-            Step::KeepOffCores { kept, on } => Inverse::restore(vec![Step::KeepOffCores { kept: kept.clone(), on: !on }]),
+            Step::KeptCoreSettings { before, after, .. } => Inverse::restore(vec![Step::KeptCoreSettings { before: after.clone(), after: before.clone(), previous_layout: true }]),
+            Step::KeepOffCores { kept, on } => Inverse::after(Step::KeepOffCores { kept: kept.clone(), on: !on }),
             Step::FstabSwapOff => put_back(Path::new("/etc/fstab")).map(Inverse::restore).unwrap_or_default(),
             // What can't be put back, said.
             Step::UpdatePackages { .. } => cant("The packages stay updated: an update can't be taken back."),

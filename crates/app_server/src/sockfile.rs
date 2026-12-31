@@ -12,13 +12,17 @@ use std::{
 #[derive(Debug, Default)]
 pub struct Owned {
     path: PathBuf,
-    id: Option<(u64, u64)>,
+    file: Option<std::fs::File>,
 }
 
 impl Owned {
     /// Remember what's at `path` now (just made by us).
     pub fn new(path: &Path) -> Owned {
-        Owned { path: path.to_owned(), id: identity(path) }
+        use std::os::unix::fs::OpenOptionsExt;
+        // Hold the directory entry's inode until cleanup. After unlink,
+        // its number could otherwise be reused for the next session's socket.
+        let file = std::fs::File::options().read(true).custom_flags(libc::O_PATH | libc::O_NOFOLLOW).open(path).ok();
+        Owned { path: path.to_owned(), file }
     }
 
     pub fn path(&self) -> &Path {
@@ -27,7 +31,7 @@ impl Owned {
 
     /// Is the file at our path still the one we made?
     pub fn still_ours(&self) -> bool {
-        self.id.is_some() && identity(&self.path) == self.id
+        self.file.as_ref().is_some_and(|file| still_named(file, &self.path))
     }
 }
 
@@ -39,12 +43,8 @@ impl Drop for Owned {
     }
 }
 
-fn identity(path: &Path) -> Option<(u64, u64)> {
-    std::fs::symlink_metadata(path).ok().map(|m| (m.dev(), m.ino()))
-}
-
-/// Whether `lock`, a file we hold open and have locked, is still the
-/// file at `path`. Between opening a lock file and locking it, whoever
+/// Whether the file we hold open is still the file at `path`.
+/// Between opening a lock file and locking it, whoever
 /// held it can unlink it (a session ending, `tsession`'s clean-up) and
 /// another session make a new one of that name: the lock we then get is
 /// on a file with no name, and says nothing of the name. Taken for the
@@ -52,9 +52,9 @@ fn identity(path: &Path) -> Option<(u64, u64)> {
 /// alive (a layout lint's app_server gone from under it: "[Errno 2] No
 /// such file or directory", 2026-11-22; found by replaying the two in a
 /// private runtime directory).
-fn still_named(lock: &std::fs::File, path: &Path) -> bool {
-    let held = lock.metadata().ok().map(|m| (m.dev(), m.ino()));
-    held.is_some() && held == identity(path)
+fn still_named(file: &std::fs::File, path: &Path) -> bool {
+    let Ok(held) = file.metadata() else { return false };
+    !held.is_symlink() && std::fs::symlink_metadata(path).is_ok_and(|m| m.dev() == held.dev() && m.ino() == held.ino())
 }
 
 /// Our own `wayland-N`: the first name whose lock we can take (as
@@ -89,7 +89,9 @@ pub fn bind_wayland() -> std::io::Result<Wayland> {
         let path = dir.join(&name);
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path)?;
-        return Ok(Wayland { name, listener, _lock: lock, _files: [Owned::new(&path), Owned::new(&lock_path)] });
+        // Keep the lock we acquired, even if its name has since changed.
+        let files = [Owned::new(&path), Owned { path: lock_path, file: lock.try_clone().ok() }];
+        return Ok(Wayland { name, listener, _lock: lock, _files: files });
     }
     Err(std::io::Error::other("no free wayland-N socket name"))
 }
@@ -119,6 +121,18 @@ mod tests {
         let second = open();
         assert!(!still_named(&first, &path));
         assert!(still_named(&second, &path));
+    }
+
+    #[test]
+    fn a_link_in_place_of_a_socket_is_left_alone() {
+        let scratch = super::test_dir::new("olo-sockfile-link-");
+        let path = scratch.path().join("s.sock");
+        // The directory changed between binding and recording the name.
+        std::os::unix::fs::symlink("another.sock", &path).unwrap();
+        let guard = Owned::new(&path);
+        assert!(!guard.still_ours());
+        drop(guard);
+        assert!(path.is_symlink());
     }
 
     #[test]

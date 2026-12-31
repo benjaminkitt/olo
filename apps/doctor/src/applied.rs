@@ -139,6 +139,8 @@ fn undo_action(step: &Step) -> String {
     };
     match step {
         Step::RestorePowerFile { restore, .. } => undo_action(restore),
+        Step::KeptCoreSettings { after: Some(_), .. } => tr!("Undo restores {}.", olo_system::cores::SYSTEM_CONF),
+        Step::KeptCoreSettings { after: None, .. } => tr!("Undo removes {}.", olo_system::cores::SYSTEM_CONF),
         Step::WriteFile { path, .. } | Step::KacheSettings { path, content: Some(_), .. } | Step::CopyFile { to: path, .. } => tr!("Undo restores {}.", path.display()),
         Step::RemoveFile { path } | Step::KacheSettings { path, content: None, .. } => tr!("Undo removes {}.", path.display()),
         Step::MakeDir { path, .. } => tr!("Undo creates the folder {}.", path.display()),
@@ -473,6 +475,11 @@ fn with_history_at(root: &Path, scan: impl FnOnce() -> Report) -> Report {
         let gone: Vec<Applied> = before
             .into_iter()
             .filter(|a| {
+                // A Kept Core warning can mean the file could not be
+                // verified. Check the saved selection before offering Undo.
+                if a.id == "kept-core" {
+                    return false;
+                }
                 // A route can still be down after a successful ARP change.
                 // Only the saved settings establish whether Undo applies.
                 if crate::network::step(&a.undo).is_some() || crate::port::power_history(&a.id, &a.undo) {
@@ -520,7 +527,7 @@ fn with_history_at(root: &Path, scan: impl FnOnce() -> Report) -> Report {
         }
     };
     for a in current {
-        if a.undo.is_empty() || unverified.as_ref() == Some(&a) || !a.undo.iter().all(Step::power_file_current) {
+        if a.undo.is_empty() || unverified.as_ref() == Some(&a) || !a.undo.iter().all(Step::power_file_current) || !crate::kept_core::ready(root, &a.undo) {
             continue;
         }
         if let Some(repair) = crate::network::step(&a.undo)
@@ -606,6 +613,60 @@ pub(crate) mod tests {
         assert!(busy(), "the second window is still working");
         drop(other);
         assert!(!busy());
+    }
+
+    #[test]
+    fn an_unverified_service_file_hides_kept_core_undo_without_losing_it() {
+        if !own_history("an_unverified_service_file_hides_kept_core_undo_without_losing_it") {
+            return;
+        }
+        use crate::checks::{Finding, Severity};
+        use olo_system::cores;
+        use std::fs;
+
+        let scratch = crate::test_dir::new("doctor-kept-history-");
+        let root = scratch.path();
+        let file = crate::kept_core::conf_path(root);
+        let cpus = root.join(cores::CPU_DIR.trim_start_matches('/'));
+        fs::create_dir_all(&cpus).unwrap();
+        fs::write(cpus.join("online"), "0-9").unwrap();
+        let online: Vec<_> = (0..10).collect();
+        let first = cores::system_conf(&online, &[9]);
+        let second = cores::system_conf(&online, &[8]);
+        let legacy = Applied { root: true, undo: vec![Step::KeepOffCores { kept: vec![9], on: false }, Step::RemoveFile { path: cores::SYSTEM_CONF.into() }], ..fix("kept-core") };
+        let visible = || with_history_at(root, Report::default).applied.remove("applied:kept-core");
+        crate::kept_core::apply(root, None, Some(&first)).unwrap();
+        add(legacy.clone()).unwrap();
+        assert_eq!(visible().as_ref(), Some(&legacy));
+
+        // The same file is hidden behind a link for one scan. Doctor
+        // cannot tell whether the administrator changed the contents.
+        let aside = root.join("aside");
+        fs::rename(&file, &aside).unwrap();
+        std::os::unix::fs::symlink(&aside, &file).unwrap();
+        let blocked = with_history_at(root, || {
+            let mut report = Report::default();
+            report.findings.push(Finding { id: legacy.id.clone(), severity: Severity::Advice, title: "Kept Core".into(), detail: crate::kept_core::protected().into(), fix: None });
+            report
+        });
+        assert!(blocked.action("applied:kept-core").is_none());
+        assert_eq!(all(), [legacy.clone()]);
+        fs::remove_file(&file).unwrap();
+        fs::rename(&aside, &file).unwrap();
+        assert_eq!(visible().as_ref(), Some(&legacy));
+
+        // A later choice never borrows the old Undo. Doctor replaces
+        // the record when its own change succeeds.
+        let changes = crate::kept_core::steps(true, &[8], &online, root).unwrap();
+        crate::kept_core::apply(root, Some(&first), Some(&second)).unwrap();
+        assert!(visible().is_none());
+        let (undo, _) = crate::fix::undo_of(changes.iter().map(Step::inverse).collect());
+        let updated = Applied { root: true, undo, ..fix("kept-core") };
+        add(updated.clone()).unwrap();
+        assert_eq!(all(), [updated.clone()]);
+        assert_eq!(visible().as_ref(), Some(&updated));
+        crate::kept_core::apply(root, Some(&second), Some(&first)).unwrap();
+        assert!(visible().is_none());
     }
 
     #[test]

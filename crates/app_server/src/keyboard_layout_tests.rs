@@ -2679,6 +2679,18 @@ fn the_computers_layout_is_offered_once_to_someone_on_olos() {
     isolated_with_env("input_handler::keyboard_layout_tests::the_computers_layout_is_offered_once_to_someone_on_olos", &env, || {
         let root = PathBuf::from(std::env::var_os("OLO_KEYBOARD_ROOT").unwrap());
         std::env::set_current_dir(&root).unwrap();
+        // Use the names in this account's registry. An installed keymap
+        // can have a different description or no registry entry at all.
+        let rules = PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap()).join("xkb/rules");
+        std::fs::create_dir_all(&rules).unwrap();
+        std::fs::write(
+            rules.join("evdev.xml"),
+            r#"<xkbConfigRegistry><layoutList>
+                <layout><configItem><name>de</name><description>German (office)</description></configItem></layout>
+                <layout><configItem><name>fr</name><description>French (home)</description></configItem></layout>
+            </layoutList></xkbConfigRegistry>"#,
+        )
+        .unwrap();
         let mut bus = smol::block_on(olo_bus::bus::Bus::for_address(Some("unix:path=bus"))).unwrap();
         std::thread::spawn(move || smol::block_on(bus.run()));
         let from_before = || {
@@ -2717,14 +2729,16 @@ fn the_computers_layout_is_offered_once_to_someone_on_olos() {
         let service = serve();
         taken_in(&mut rig, before, 1);
         drop(rig);
+        // Dropping the connection alone leaves the bus to notice later.
+        assert!(service.release_name("org.freedesktop.Notifications").unwrap());
         drop(service);
 
         let mut rig = from_before();
         let service = serve();
         settle(&mut rig);
         let (summary, actions, shows) = notices.try_recv().unwrap();
-        assert_eq!(summary, "This computer’s keyboard is German");
-        assert_eq!(actions, ["default", "Show", "keep", "Keep English (US)", "use", "Use German"]);
+        assert_eq!(summary, "This computer’s keyboard is German (office)");
+        assert_eq!(actions, ["default", "Show", "keep", "Keep English (US)", "use", "Use German (office)"]);
         assert_eq!(shows, ["keyboard"]);
         assert_eq!(layout(&rig.state.told_settings()), ("us", "", false), "before an answer");
         let answer = |key: &str| {
@@ -2775,7 +2789,7 @@ fn the_computers_layout_is_offered_once_to_someone_on_olos() {
         drop(rig);
         assert_eq!(
             notices.try_iter().map(|n| n.0).collect::<Vec<_>>(),
-            ["German", "French", "French", "French"].map(|l| format!("This computer’s keyboard is {l}")),
+            ["German (office)", "French (home)", "French (home)", "French (home)"].map(|l| format!("This computer’s keyboard is {l}")),
             "one for each who came from before"
         );
         let rig = Rig::start();
