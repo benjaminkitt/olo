@@ -1527,12 +1527,14 @@ fn open_in_tracker_asks_for_the_panes_current_folder_and_rechecks_the_host() {
             let mut state = hub.state.lock().unwrap();
             state.hosts.insert(key.host_key.clone(), host);
             state.blocks.insert(key.clone(), Arc::new(Mutex::new(pane)));
+            state.subagents.register(child_of("work", "b1", "/launch"));
         }
         let pin = HostPin::MustMatch(hub.tracker_pin("work"));
         let state = hub.state.clone();
         let server = tokio::spawn(async move {
             let active = json!({"foreground":{"pid":12,"name":"vim","cwd":"/live"}, "child":{"pid":11,"name":"sh","cwd":"/shell"}});
-            for (reply, reconnect) in [(active.clone(), false), (json!({}), false), (active, true)] {
+            let gone = json!({"foreground":{"pid":12,"name":"vim","cwd":"/cached (deleted)"}, "child":{"pid":11,"name":"sh","cwd":"/launch (deleted)"}});
+            for (reply, reconnect) in [(active.clone(), false), (json!({}), false), (gone, false), (active, true)] {
                 let (ask, answer) = wire.recv().await.unwrap();
                 assert_eq!(ask["method"], "com.superlogical.terminal.process");
                 assert_eq!(ask["payload"]["session_id"], "s1");
@@ -1543,11 +1545,75 @@ fn open_in_tracker_asks_for_the_panes_current_folder_and_rechecks_the_host() {
                 answer.send(reply).unwrap();
             }
         });
-        for path in [Some("live"), Some("cached"), None] {
+        for path in [Some("live"), Some("cached"), Some("~"), None] {
             let opened = hub.tracker_place(&key, pin).await;
             assert_eq!(opened, path.map(|p| TrackerPlace::There(format!("rex://work/{p}"))));
         }
         tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+    });
+}
+
+#[test]
+fn open_in_tracker_distinguishes_a_stalled_host_from_a_stalled_local_folder_check() {
+    let home = crate::test_dir::new("rex-tracker-");
+    if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+        let literal = home.path().join("Project (deleted)");
+        std::fs::create_dir(&literal).unwrap();
+        cmd.env_clear().env("HOME", home.path()).current_dir(literal);
+    })
+    .is_some()
+    {
+        return;
+    }
+    let literal = std::env::current_dir().unwrap();
+    let hub = RexHub::test_offline(|_| {});
+    let rt = tokio::runtime::Builder::new_current_thread().max_blocking_threads(1).enable_all().build().unwrap();
+    rt.block_on(async {
+        let (ctrl, mut wire) = hub.test_requests().await;
+        let key = BlockKey { host_key: "local".into(), session_id: "s".into(), block_id: "b".into() };
+        let silent = BlockKey { block_id: "silent".into(), ..key.clone() };
+        let mut host = HostRuntime::test_connected("local", HashMap::new());
+        host.is_local = true;
+        host.host_instance_id = 12;
+        host.control = Some(ctrl);
+        {
+            let mut st = hub.state.lock().unwrap();
+            st.hosts.insert(key.host_key.clone(), host);
+            for target in [&key, &silent] {
+                let mut pane = BlockRuntime::new(80, 24, &TerminalTheme::default());
+                pane.pwd = "/cached".into();
+                st.blocks.insert(target.clone(), Arc::new(Mutex::new(pane)));
+            }
+        }
+        let pin = HostPin::MustMatch(hub.tracker_pin("local"));
+        let foreground = json!({"pid":std::process::id(),"name":"program","cwd":literal});
+        let server = tokio::spawn(async move {
+            for i in 0..3 {
+                let (call, answer) = wire.recv().await.unwrap();
+                assert_eq!(call["method"], "com.superlogical.terminal.process");
+                if call["payload"]["block_id"] == "silent" {
+                    continue;
+                }
+                let mut reply = json!({"foreground":foreground});
+                if i > 0 {
+                    reply["child"] = json!({"pid":1,"name":"sh","cwd":"/shell"});
+                }
+                answer.send(reply).unwrap();
+            }
+        });
+        assert_eq!(hub.tracker_place(&key, pin).await, Some(TrackerPlace::Here(literal)));
+
+        // Hold the sole worker until Tracker decides. The live shell is
+        // still known even when the foreground inode can't be checked.
+        let (release, hold) = std::sync::mpsc::channel();
+        let occupied = tokio::task::spawn_blocking(move || hold.recv_timeout(Duration::from_secs(6)));
+        let both = async { tokio::join!(hub.tracker_place(&key, pin), hub.tracker_place(&silent, pin)) };
+        let (opened, fallback) = tokio::time::timeout(Duration::from_secs(4), both).await.unwrap();
+        release.send(()).unwrap();
+        occupied.await.unwrap().unwrap();
+        assert_eq!(opened, Some(TrackerPlace::Here("/shell".into())));
+        assert_eq!(fallback, Some(TrackerPlace::Here("/cached".into())));
+        tokio::time::timeout(Duration::from_secs(2), server).await.unwrap().unwrap();
     });
 }
 
@@ -4975,7 +5041,7 @@ fn select_honors_source_tab_click_while_create_pending_and_guard_reorders_retroa
 }
 
 #[test]
-fn cwd_resolution_prefers_live_keeps_shell_fallback_filters_deleted_and_respects_timeout() {
+fn cwd_resolution_prefers_live_keeps_shell_fallback_and_filters_deleted() {
     let proc_snap = TerminalProcessSnapshot {
         foreground: Some(olo_rex_client::ProcessInfo { pid: 222, name: "vim".into(), cwd: Some("/work/sub".into()), ..Default::default() }),
         child: Some(olo_rex_client::ProcessInfo { pid: 111, name: "zsh".into(), cwd: Some("/work".into()), ..Default::default() }),
@@ -5007,12 +5073,12 @@ fn cwd_resolution_prefers_live_keeps_shell_fallback_filters_deleted_and_respects
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
         // Live host lookup beats stale cached `g.pwd`, keeping distinct shell fallback.
-        let got = resolve_new_window_cwd_candidates(None, vec!["/stale/home".into()], Duration::from_secs(1), || async { Some(vec!["/live/fg".into(), "/live/shell".into()]) }).await;
+        let got = resolve_new_window_cwd_candidates(None, vec!["/stale/home".into()], || async { Some(vec!["/live/fg".into(), "/live/shell".into()]) }).await;
         assert_eq!(got, vec!["/live/fg", "/live/shell"]);
 
         // Explicit `cwd` skips live lookup and cached `g.pwd` entirely.
         let mut called = false;
-        let got = resolve_new_window_cwd_candidates(Some("/explicit/dir".into()), vec!["/stale/home".into()], Duration::from_secs(1), || {
+        let got = resolve_new_window_cwd_candidates(Some("/explicit/dir".into()), vec!["/stale/home".into()], || {
             called = true;
             async { Some(vec!["/live/cd/dir".into()]) }
         })
@@ -5020,16 +5086,12 @@ fn cwd_resolution_prefers_live_keeps_shell_fallback_filters_deleted_and_respects
         assert_eq!(got, vec!["/explicit/dir"]);
         assert!(!called);
 
-        // Timed-out live lookup falls back to cached candidates cleanly within deadline.
-        let got = resolve_new_window_cwd_candidates(None, vec!["/cached/fallback".into()], Duration::from_millis(20), || async {
-            tokio::time::sleep(Duration::from_secs(5)).await;
-            Some(vec!["/too/late".into()])
-        })
-        .await;
-        assert_eq!(got, vec!["/cached/fallback"]);
+        // A confirmed unlink cannot send a new tab to a replacement.
+        let got = resolve_new_window_cwd_candidates(None, vec!["/stale/home".into()], || async { Some(Vec::new()) }).await;
+        assert!(got.is_empty());
 
         // Empty live lookup falls back to cached candidates.
-        let got = resolve_new_window_cwd_candidates(None, vec!["/cached/fallback".into()], Duration::from_secs(1), || async { None }).await;
+        let got = resolve_new_window_cwd_candidates(None, vec!["/cached/fallback".into()], || async { None }).await;
         assert_eq!(got, vec!["/cached/fallback"]);
     });
 }

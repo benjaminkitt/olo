@@ -2441,6 +2441,10 @@ pub enum TrackerPlace {
 /// names it (`authority`, [`tracker_authority`]).
 pub(crate) fn tracker_place(is_local: bool, authority: &str, live: &[String], started_in: Option<&str>, home: Option<&str>) -> TrackerPlace {
     let dir = live.iter().map(String::as_str).find(|d| is_usable_cwd(d)).or(started_in.filter(|d| is_usable_cwd(d)));
+    tracker_folder(is_local, authority, dir, home)
+}
+
+fn tracker_folder(is_local: bool, authority: &str, dir: Option<&str>, home: Option<&str>) -> TrackerPlace {
     if !is_local {
         return TrackerPlace::There(olo_kit_base::tracker::RexPath::new(authority, dir.unwrap_or("~")).to_uri());
     }
@@ -2494,8 +2498,8 @@ fn block_cwd_candidates(pwd: &str, process: Option<&TerminalProcessSnapshot>) ->
     out
 }
 
-/// Bounded deadline for querying live process CWD from the host before
-/// creating a new tab (never wait for the 30 s default RPC timeout).
+/// New Tab, Split and Tracker share one budget for the host reply and
+/// any local inode check. The default RPC timeout is 30 seconds.
 const CREATE_WINDOW_CWD_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Bounded deferral for `WindowCreated` event publication while awaiting our
@@ -2507,9 +2511,9 @@ const CREATE_WINDOW_EVENT_DEFER: Duration = Duration::from_millis(250);
 /// - If an explicit `cwd` was passed, use ONLY that explicit directory without
 ///   consulting the active pane.
 /// - Otherwise query live process CWDs (`[foreground, shell]`) from the host
-///   that owns the PTY first under `timeout`. A missing reply or folder
+///   that owns the PTY first. A missing reply or folder
 ///   allows cached locations. An explicitly unlinked directory does not.
-async fn resolve_new_window_cwd_candidates<F, Fut>(explicit_cwd: Option<String>, cached_cwds: Vec<String>, timeout: Duration, live_lookup: F) -> Vec<String>
+async fn resolve_new_window_cwd_candidates<F, Fut>(explicit_cwd: Option<String>, cached_cwds: Vec<String>, live_lookup: F) -> Vec<String>
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Option<Vec<String>>>,
@@ -2517,7 +2521,7 @@ where
     if let Some(dir) = explicit_cwd.filter(|d| !d.is_empty()) {
         return vec![dir];
     }
-    tokio::time::timeout(timeout, live_lookup()).await.ok().flatten().unwrap_or_else(|| cached_cwds.into_iter().filter(|d| is_usable_cwd(d)).collect())
+    live_lookup().await.unwrap_or_else(|| cached_cwds.into_iter().filter(|d| is_usable_cwd(d)).collect())
 }
 
 /// Whether a failed `session.new_window` that passed a `cwd` may safely retry
@@ -9105,39 +9109,45 @@ impl RexHub {
                 Some((pin, host.control.clone(), pane))
             })
         };
-        let state = Arc::downgrade(&self.state);
+        let inner = Arc::downgrade(&self.inner);
         let bk = bk.clone();
         async move {
             let (pin, control, pane) = chosen?;
-            let mut live = resolve_new_window_cwd_candidates(None, Vec::new(), CREATE_WINDOW_CWD_TIMEOUT, || async {
-                let reply = control.as_ref()?.terminal_process(&bk.session_id, &bk.block_id).await.ok()?;
-                Some(cwds_from_process(Some(&reply.payload)))
-            })
-            .await;
+            let live = match &control {
+                Some(ctrl) => inner.upgrade()?.live_folders(&bk.host_key, ctrl, &bk.session_id, &bk.block_id).await,
+                None => None,
+            };
 
             // The reply and the cached fallback both belong to the
             // original pane and connection.
-            let state = state.upgrade()?;
-            let st = state.lock().unwrap_or_else(|e| e.into_inner());
+            let inner = inner.upgrade()?;
+            let st = inner.state.lock().unwrap_or_else(|e| e.into_inner());
             let host = current(&st, &bk, pin)?;
             if let Some(ctrl) = control
                 && !host.control.as_ref()?.same_connection(&ctrl)
             {
                 return None;
             }
+            let mut cached = Vec::new();
             if let Some(then) = pane {
                 let now = st.blocks.get(&bk)?;
                 if !then.ptr_eq(&Arc::downgrade(now)) {
                     return None;
                 }
-                if live.is_empty() {
+                if live.is_none() {
                     let b = now.lock().unwrap_or_else(|e| e.into_inner());
-                    live = block_cwd_candidates(b.cached_cwd(), b.process.as_ref());
+                    cached = block_cwd_candidates(b.cached_cwd(), b.process.as_ref());
                 }
             }
-            let started_in = st.subagents.by_block_any(&bk.host_key, Some(&bk.session_id), &bk.block_id).and_then(|e| e.cwd.as_deref());
             let home = host.is_local.then(local_home).flatten();
-            Some(tracker_place(host.is_local, &tracker_authority(&st.hosts, host), &live, started_in, home.as_deref()))
+            let authority = tracker_authority(&st.hosts, host);
+            if let Some(folders) = live {
+                // A verified literal name may end in " (deleted)". A confirmed
+                // unlink with no other live folder goes straight to home.
+                return Some(tracker_folder(host.is_local, &authority, folders.first().map(String::as_str), home.as_deref()));
+            }
+            let started_in = st.subagents.by_block_any(&bk.host_key, Some(&bk.session_id), &bk.block_id).and_then(|e| e.cwd.as_deref());
+            Some(tracker_place(host.is_local, &authority, &cached, started_in, home.as_deref()))
         }
     }
 
@@ -14109,9 +14119,7 @@ usage: olo sync PATH [--from-host | --to-host | --two-way] [--mirror] [--shallow
         // Resolve live process CWDs (`[foreground, shell]`) from the host that
         // owns the PTY first (under a bounded deadline), falling back to cached
         // `known_cwds` only if the host cannot say where the program is.
-        let cwd_candidates =
-            resolve_new_window_cwd_candidates(explicit_cwd, known_cwds, CREATE_WINDOW_CWD_TIMEOUT, || async { self.creation_folders(host_key, ctrl, session_id, active_block_id.as_deref()?).await })
-                .await;
+        let cwd_candidates = resolve_new_window_cwd_candidates(explicit_cwd, known_cwds, || async { self.live_folders(host_key, ctrl, session_id, active_block_id.as_deref()?).await }).await;
 
         // Rapid New Tab commands can change focus before this lookup
         // finishes. The original pane must still belong to its tab.
