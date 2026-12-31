@@ -1859,6 +1859,39 @@ pub(super) fn hold_for_receipt_locked(st: &mut State, moved: Moved, wk: &str, ag
     token
 }
 
+/// A child ID can be reused after pruning. A pane can run another
+/// program later. Older desktops recorded the start in seconds.
+pub(super) fn same_start(a: &NativeSubagent, b: &NativeSubagent) -> bool {
+    a.id == b.id
+        && a.session_id == b.session_id
+        && a.window_id == b.window_id
+        && a.block_id == b.block_id
+        && a.cli == b.cli
+        && a.created_rev == b.created_rev
+        && to_unix_ms(a.started_at) == to_unix_ms(b.started_at)
+}
+
+// The saved PID can change as the service learns more. If one record
+// has ended and the other is live under a different PID, the same
+// second on a legacy clock cannot establish that this is a retry.
+fn same_import(a: &NativeSubagent, b: &NativeSubagent) -> bool {
+    same_start(a, b) && !(a.exited_at.is_some() != b.exited_at.is_some() && matches!((a.last_pid, b.last_pid), (Some(x), Some(y)) if x != y))
+}
+
+impl State {
+    pub(super) fn has_start(&self, entry: &NativeSubagent) -> bool {
+        self.reg.entries.iter().rev().find(|e| e.id == entry.id).is_some_and(|e| same_start(e, entry))
+    }
+
+    pub(super) fn stop_watching(&mut self, id: &str) {
+        if let Some(live) = self.live.remove(id) {
+            for task in live.tasks {
+                task.abort();
+            }
+        }
+    }
+}
+
 impl Service {
     /// The asker read the delivery `token` whole: its watermark stands
     /// (written by the caller, `write_now`, before the accounting that
@@ -3674,7 +3707,7 @@ impl Service {
                     v["awaiting_claude_answer"] = Value::Bool(true);
                 }
                 let Some(id) = v["id"].as_str().map(str::to_owned) else { continue };
-                if !st.frozen {
+                if !st.frozen && entries.iter().find(|e| e.id == id).is_some_and(|entry| st.has_start(entry)) {
                     changed |= st.reg.update_discovered(&id, v["cli_session_id"].as_str(), v["session_confidence"].as_str(), v["transcript_path"].as_str(), v["pid"].as_i64().map(|p| p as i32));
                 }
                 map.insert(id, v);
@@ -3954,7 +3987,8 @@ impl Service {
     }
 
     /// A child's program ended (`code`), or its tab closed (none).
-    pub fn exit(self: &Arc<Self>, id: &str, code: Option<i32>) {
+    pub(super) fn exit(self: &Arc<Self>, expected: &NativeSubagent, code: Option<i32>) {
+        let id = expected.id.as_str();
         let last_reply;
         let moved: Vec<String>;
         let moved_tabs: Vec<String>;
@@ -3965,6 +3999,9 @@ impl Service {
             if st.frozen {
                 return;
             }
+            // A close reply or process event can follow an exit, a prune
+            // and another adoption. Check before touching even a pending exit.
+            let Some(entry) = st.reg.entries.iter().rev().find(|e| same_start(e, expected)).cloned() else { return };
             if let Some(live) = st.live.get_mut(id)
                 && !live.committed
             {
@@ -3988,7 +4025,6 @@ impl Service {
                 live.unconfirmed = false;
                 live.confirm_in_flight = None;
             }
-            let Some(entry) = st.reg.entries.iter().rev().find(|e| e.id == id).cloned() else { return };
             // A transcript can be resumed in another tab after exit.
             // Keep only what this worker had already confirmed.
             last_reply = st.reg.minder_of(id).filter(|m| m.is_shared_minder()).and_then(|_| {
@@ -4016,12 +4052,8 @@ impl Service {
             orphaned_minded = st.reg.minded_by(&entry.id).into_iter().map(|e| e.id.clone()).collect();
             if !st.reg.mark_exited_with_code(HOST, &entry.session_id, &entry.window_id, code) {
                 // (Said already; its tab closing after its program ended ends its watchers.)
-                if code.is_none()
-                    && let Some(live) = st.live.remove(id)
-                {
-                    for task in live.tasks {
-                        task.abort();
-                    }
+                if code.is_none() {
+                    st.stop_watching(id);
                 }
                 if let Some((out_n, st_n, sv_n)) = notifies {
                     out_n.notify_waiters();
@@ -4045,12 +4077,8 @@ impl Service {
                     timer.abort();
                 }
             }
-            if code.is_none()
-                && let Some(live) = st.live.remove(id)
-            {
-                for task in live.tasks {
-                    task.abort();
-                }
+            if code.is_none() {
+                st.stop_watching(id);
             }
             entry
         };
@@ -4600,7 +4628,7 @@ impl Service {
         // closed. Never as a state that held.
         if cls.state == SubagentLiveState::Exited {
             if matches!(self.anchor_presence(&entry).await, TabPresence::Gone) {
-                self.exit(id, None);
+                self.exit(&entry, None);
             }
             return;
         }
@@ -5142,6 +5170,9 @@ impl Service {
             (live.poke.clone(), live.output_notify.clone())
         };
         let id = entry.id.clone();
+        // A pruned program can leave one read in flight. Its notifications
+        // belong to that registration even when another takes the same ID.
+        let watcher = output_notify.clone();
 
         // Task 1: Stream reader (never blocks on `transition()`).
         let (svc_stream, ent_stream, out_n_stream, poke_stream) = (service.clone(), entry.clone(), output_notify.clone(), poke.clone());
@@ -5159,7 +5190,7 @@ impl Service {
                     // by the list where the view says the session is
                     // missing. `anchor_presence` is that rule. BUG-17.)
                     if matches!(svc_stream.anchor_presence(&ent_stream).await, TabPresence::Gone) {
-                        svc_stream.exit(&ent_stream.id, None);
+                        svc_stream.exit(&ent_stream, None);
                         return;
                     }
                     tokio::time::sleep(retry).await;
@@ -5172,7 +5203,7 @@ impl Service {
                     // (its data ticket's, generic) is no proof its tab went.)
                     Err(_) => {
                         if matches!(svc_stream.anchor_presence(&ent_stream).await, TabPresence::Gone) {
-                            svc_stream.exit(&ent_stream.id, None);
+                            svc_stream.exit(&ent_stream, None);
                             return;
                         }
                         if let Some(s) = svc_stream.lock().sessions.get_mut(&ent_stream.session_id) {
@@ -5185,7 +5216,7 @@ impl Service {
                 };
                 retry = Duration::from_millis(250);
                 // Mark stream connected and wake all waiters + initial transition.
-                if let Some(live) = svc_stream.lock().live.get_mut(&ent_stream.id) {
+                if let Some(live) = svc_stream.lock().live.get_mut(&ent_stream.id).filter(|l| Arc::ptr_eq(&l.output_notify, &out_n_stream)) {
                     live.stream_connected = true;
                     live.stream_gen = live.stream_gen.wrapping_add(1);
                     live.out_seq += 1;
@@ -5196,18 +5227,18 @@ impl Service {
                 loop {
                     match stream.next().await {
                         Said::Output(_) => {
-                            if let Some(live) = svc_stream.lock().live.get_mut(&ent_stream.id) {
+                            if let Some(live) = svc_stream.lock().live.get_mut(&ent_stream.id).filter(|l| Arc::ptr_eq(&l.output_notify, &out_n_stream)) {
                                 live.out_seq += 1;
                                 live.last_output_at = now_unix_ms();
                             }
                             out_n_stream.notify_waiters();
                         }
                         Said::Exited(code) => {
-                            svc_stream.exit(&ent_stream.id, Some(code));
+                            svc_stream.exit(&ent_stream, Some(code));
                             // (Its tab may stay: watched until it closes.)
                         }
                         Said::Resized { rows } => {
-                            if let Some(live) = svc_stream.lock().live.get_mut(&ent_stream.id) {
+                            if let Some(live) = svc_stream.lock().live.get_mut(&ent_stream.id).filter(|l| Arc::ptr_eq(&l.output_notify, &out_n_stream)) {
                                 live.rows = rows;
                                 live.read = None;
                                 live.out_seq += 1;
@@ -5215,7 +5246,7 @@ impl Service {
                             out_n_stream.notify_waiters();
                         }
                         Said::Closed => {
-                            if let Some(live) = svc_stream.lock().live.get_mut(&ent_stream.id) {
+                            if let Some(live) = svc_stream.lock().live.get_mut(&ent_stream.id).filter(|l| Arc::ptr_eq(&l.output_notify, &out_n_stream)) {
                                 live.stream_connected = false;
                                 live.stream_gen = live.stream_gen.wrapping_add(1);
                             }
@@ -5229,7 +5260,7 @@ impl Service {
                     }
                 }
                 if matches!(svc_stream.anchor_presence(&ent_stream).await, TabPresence::Gone) {
-                    svc_stream.exit(&ent_stream.id, None);
+                    svc_stream.exit(&ent_stream, None);
                     return;
                 }
                 tokio::time::sleep(retry).await;
@@ -5274,7 +5305,7 @@ impl Service {
             }
         });
 
-        if let Some(live) = self.lock().live.get_mut(&id) {
+        if let Some(live) = self.lock().live.get_mut(&id).filter(|l| Arc::ptr_eq(&l.output_notify, &watcher)) {
             live.tasks.push(stream_task.abort_handle());
             live.tasks.push(transition_task.abort_handle());
         } else {
@@ -5358,6 +5389,9 @@ impl Service {
         let exit_code = process.as_ref().ok().and_then(|p| p["last_exit"]["exit_code"].as_i64()).map(|c| c as i32);
         {
             let mut st = self.lock();
+            if !st.has_start(entry) {
+                return;
+            }
             let Some(live) = st.live.get_mut(&entry.id) else { return };
             if let Ok(p) = &process {
                 live.pid = p["child"]["pid"].as_i64().or_else(|| p["foreground"]["pid"].as_i64()).map(|p| p as i32).filter(|p| *p > 0).or(live.pid);
@@ -5378,7 +5412,7 @@ impl Service {
             }
         }
         if let Some(code) = exit_code {
-            self.exit(&entry.id, Some(code));
+            self.exit(entry, Some(code));
         }
     }
 
@@ -5430,11 +5464,11 @@ impl Service {
                         .iter()
                         .rev()
                         .find(|e| e.session_id == session && st.live.contains_key(&e.id) && (window.is_some_and(|w| e.window_id == w) || block.is_some_and(|b| e.block_id == b)))
-                        .map(|e| (e.id.clone(), e.cli))
+                        .cloned()
                 };
                 match kind.as_str() {
                     "window_closed" | "block_closed" => {
-                        let (id, closed) = {
+                        let (entry, closed) = {
                             let mut st = self.lock();
                             if let Some(sess) = st.sessions.get_mut(&session) {
                                 sess.invalidate();
@@ -5453,8 +5487,8 @@ impl Service {
                         if let Some((tab, children, tabs)) = closed {
                             self.tabs_closed((vec![tab], children, tabs));
                         }
-                        if let Some((id, _)) = id {
-                            self.exit(&id, None);
+                        if let Some(entry) = entry {
+                            self.exit(&entry, None);
                         }
                     }
                     "window_created" | "block_created" | "session_view_changed" | "active_window_changed" => {
@@ -5529,7 +5563,8 @@ impl Service {
                     }
                     "block_event" => {
                         let name = payload["event"].as_str().or_else(|| payload["name"].as_str()).unwrap_or_default();
-                        let Some((id, cli)) = child_of(&self.lock(), None, payload["block_id"].as_str()) else { return };
+                        let Some(entry) = child_of(&self.lock(), None, payload["block_id"].as_str()) else { return };
+                        let (id, cli) = (&entry.id, entry.cli);
                         let inner = if payload["payload"].is_null() { &payload["data"] } else { &payload["payload"] };
                         match name {
                             "program_status_changed" => {
@@ -5537,7 +5572,7 @@ impl Service {
                                 let said = Live::program_status(cli, name, &inner["record"]);
                                 let (before, after) = {
                                     let mut st = self.lock();
-                                    let Some(live) = st.live.get_mut(&id) else { return };
+                                    let Some(live) = st.live.get_mut(id) else { return };
                                     let before = live.activity();
                                     live.reported |= said.is_some();
                                     live.status_seq += 1;
@@ -5554,28 +5589,32 @@ impl Service {
                                 // A new error can replace the old one without any terminal output.
                                 // Other changes to the wording can wait for the next read.
                                 if before.0 != after.0 || (after.0 == Activity::Error && before.1 != after.1) {
-                                    self.poke(&id);
+                                    self.poke(id);
                                 }
                             }
                             "program_status_removed" => {
                                 let gone: Vec<&str> = inner["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-                                if let Some(live) = self.lock().live.get_mut(&id) {
+                                if let Some(live) = self.lock().live.get_mut(id) {
                                     live.statuses.retain(|(name, _, _)| !gone.contains(&name.as_str()));
                                     live.reported |= cli != olo_rex_link::agents::AgentCli::Codex || gone.iter().any(|id| matches!(*id, "" | "default" | "codex"));
                                     live.status_seq += 1;
                                 }
-                                self.poke(&id);
+                                self.poke(id);
                             }
                             "process_changed" => {
-                                let Some(entry) = self.lock().reg.entries.iter().rev().find(|e| e.id == id).cloned() else { return };
                                 let service = self.clone();
                                 tokio::spawn(async move {
                                     let Ok(p) = service.rex.terminal(&entry.session_id, &entry.block_id, "process", json!({})).await else { return };
-                                    if let Some(live) = service.lock().live.get_mut(&entry.id) {
+                                    {
+                                        let mut st = service.lock();
+                                        if !st.has_start(&entry) {
+                                            return;
+                                        }
+                                        let Some(live) = st.live.get_mut(&entry.id) else { return };
                                         live.pid = p["child"]["pid"].as_i64().or_else(|| p["foreground"]["pid"].as_i64()).map(|p| p as i32).filter(|p| *p > 0).or(live.pid);
                                     }
                                     match p["last_exit"]["exit_code"].as_i64() {
-                                        Some(code) => service.exit(&entry.id, Some(code as i32)),
+                                        Some(code) => service.exit(&entry, Some(code as i32)),
                                         None => service.poke(&entry.id),
                                     }
                                 });
@@ -5595,7 +5634,7 @@ impl Service {
                 if kind == "session_destroyed"
                     && let Some(session) = payload["session_id"].as_str()
                 {
-                    let (ids, tabs): (Vec<String>, Vec<String>) = {
+                    let (entries, tabs): (Vec<_>, Vec<String>) = {
                         let mut st = self.lock();
                         st.sessions.remove(session);
                         st.server_sessions.remove(session);
@@ -5605,7 +5644,7 @@ impl Service {
                         // (The tabs agents made in it went with it.)
                         let tabs = st.reg.tabs.iter().filter(|t| t.session_id == session).map(|t| t.id.clone()).collect();
                         st.reg.tabs.retain(|t| t.session_id != session);
-                        (st.reg.entries.iter().filter(|e| e.session_id == session && e.exited_at.is_none()).map(|e| e.id.clone()).collect(), tabs)
+                        (st.reg.entries.iter().filter(|e| e.session_id == session && e.exited_at.is_none()).cloned().collect(), tabs)
                     };
                     if !tabs.is_empty() {
                         for id in tabs {
@@ -5613,8 +5652,8 @@ impl Service {
                         }
                         self.saved();
                     }
-                    for id in ids {
-                        self.exit(&id, None);
+                    for entry in entries {
+                        self.exit(&entry, None);
                     }
                     // (With its last session gone, nothing is left to wait for.)
                     self.idle.notify_one();
@@ -6073,7 +6112,7 @@ impl Service {
                 self.watch_child(&entry);
             } else {
                 self.lock().live.insert(entry.id.clone(), Live::new());
-                self.exit(&entry.id, None);
+                self.exit(&entry, None);
             }
         }
         // Only anchored, live registry relationships identify commands
@@ -6431,10 +6470,10 @@ impl Service {
                     self.arm_empty_minder_if_idle(&mid, minder_reports());
                 }
                 if let Some(code) = deferred_code {
-                    self.exit(&entry.id, Some(code));
+                    self.exit(&entry, Some(code));
                 }
                 if deferred_tab_closed {
-                    self.exit(&entry.id, None);
+                    self.exit(&entry, None);
                 }
             }
             // (This path keeps its record, above.)
@@ -6459,10 +6498,10 @@ impl Service {
         }
         self.tell_entry(&entry.id);
         if let Some(code) = deferred_code {
-            self.exit(&entry.id, Some(code));
+            self.exit(&entry, Some(code));
         }
         if deferred_tab_closed {
-            self.exit(&entry.id, None);
+            self.exit(&entry, None);
         } else if deferred_code.is_none() {
             self.poke(&entry.id);
         }
@@ -7163,11 +7202,8 @@ impl Service {
         // Check the actual snapshot. A prune can run while we wait for
         // the writer, including during a repeated adoption.
         if !adoption.is_empty() {
-            fn identity(e: &NativeSubagent) -> (&str, &str, &str, &str) {
-                (&e.id, &e.session_id, &e.window_id, &e.block_id)
-            }
-            let saved: HashSet<_> = reg.entries.iter().map(identity).collect();
-            if !adoption.iter().all(|entry| saved.contains(&identity(entry))) {
+            let saved: HashMap<_, _> = reg.entries.iter().map(|e| (e.id.as_str(), e)).collect();
+            if !adoption.iter().all(|entry| saved.get(entry.id.as_str()).is_some_and(|other| same_import(entry, other))) {
                 return Err(std::io::Error::other("the child records changed before they could be saved"));
             }
         }
@@ -7408,7 +7444,10 @@ impl Service {
                 return Response::err("adopt", format!("invalid adopted child id `{}`: must be a single path component", entry.id), 2);
             }
             if let Some(prev) = deduped.iter().find(|e| e.id == entry.id || (e.session_id == entry.session_id && e.window_id == entry.window_id)) {
-                if prev.id == entry.id && prev.session_id == entry.session_id && prev.window_id == entry.window_id && prev.block_id == entry.block_id {
+                // Never discard evidence from a second record. In particular,
+                // a legacy record without a PID cannot stand in for both
+                // an exited program and a later live one.
+                if same_start(prev, &entry) && prev.last_pid == entry.last_pid && prev.exited_at.is_some() == entry.exited_at.is_some() {
                     continue;
                 }
                 return Response::err(
@@ -7446,7 +7485,7 @@ impl Service {
                 if st.reserved_ids.contains(&entry.id) {
                     DupOutcome::Conflict(format!("adopted entry `{}` conflicts with an in-flight start", entry.id))
                 } else if let Some(existing) = st.reg.entries.iter().find(|e| e.id == entry.id || (e.session_id == entry.session_id && e.window_id == entry.window_id)) {
-                    let exact = existing.id == entry.id && existing.session_id == entry.session_id && existing.window_id == entry.window_id && existing.block_id == entry.block_id;
+                    let exact = same_import(existing, &entry);
                     let other_provisional = st.provisional_ids.contains(&existing.id) && !ended_added.contains(&existing.id);
                     if other_provisional {
                         DupOutcome::Conflict(format!("adopted entry `{}` conflicts with an uncommitted in-flight registration", entry.id))
@@ -10225,6 +10264,104 @@ mod box_tests {
     }
 
     #[tokio::test]
+    async fn a_late_close_cannot_end_a_replacement_with_the_same_id() {
+        let closing = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let mock = spawn_mock_service(
+            "late-close",
+            Arc::new({
+                let (closing, release) = (closing.clone(), release.clone());
+                move |_, method, request| {
+                    let (closing, release) = (closing.clone(), release.clone());
+                    let close = method == "session.close_window";
+                    let view = method == "session.view" && request["session_id"] == "sess-2";
+                    Box::pin(async move {
+                        if close {
+                            closing.notify_one();
+                            release.notified().await;
+                        }
+                        if view {
+                            return Ok(json!({"session_id":"sess-2","windows":[{"window_id":"win-other","layers":[{"blocks":[{"block_id":"blk-other"}]}]}]}));
+                        }
+                        Ok(json!({}))
+                    })
+                }
+            }),
+        )
+        .await;
+        let service = &mock.service;
+        let mut worker = test_entry("sa-first", "first");
+        worker.cli = olo_rex_link::agents::AgentCli::Command;
+        {
+            let mut st = service.lock();
+            st.live.insert(worker.id.clone(), Live::new());
+            st.reg.register(worker.clone());
+        }
+        let caller = crate::agentd::ops::Caller { session: None, window: None, window_from_block: false, block: None, child: None };
+        let mut replacement = test_entry("other", "replacement");
+        replacement.cli = worker.cli;
+        replacement.session_id = "sess-2".into();
+        replacement.id = worker.id.clone();
+        let batch = json!({"agents":[replacement]});
+        let replace = async {
+            closing.notified().await;
+            service.exit(&worker, None);
+            let pruned = service.agent_op(&Request { op: "prune".into(), args: vec!["--all".into(), "--json".into()], ..Default::default() }, &caller).await;
+            assert_eq!(pruned.data["pruned"], 1, "{pruned:?}");
+            let answer = service.adopt(Some(&batch)).await;
+            assert!(answer.ok, "{answer:?}");
+            release.notify_one();
+        };
+        let close = service.stop_tabs(&worker, true, true, false);
+        let ((stopped, failed), ()) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(close, replace) }).await.expect("close and replacement");
+        assert_eq!(stopped, [worker.id]);
+        assert!(failed.is_empty(), "{failed:?}");
+        let duplicate = service.adopt(Some(&batch)).await;
+        assert!(duplicate.ok && duplicate.data["adopted"] == 0, "{duplicate:?}");
+        let saved = SubagentRegistry::read_from(&service.paths.registry).unwrap();
+        let [current] = saved.entries.as_slice() else { panic!("expected only the replacement") };
+        assert_eq!(current.block_id, replacement.block_id);
+        assert!(current.exited_at.is_none(), "the close belonged to the old tab");
+    }
+
+    #[tokio::test]
+    async fn the_same_pane_can_hold_two_different_starts() {
+        let target = MessageTarget::new(olo_rex_link::agents::AgentCli::Command, None).await;
+        let service = &target.mock.service;
+        let mut old = test_entry("sa-first", "first");
+        old.started_at = 1_700_000_000;
+        old.last_pid = Some(111);
+        old.exited_at = Some(1_700_000_001_000);
+        let mut later = old.clone();
+        later.started_at = 1_700_000_002_000;
+        later.exited_at = None;
+        let conflict = service.adopt(Some(&json!({"agents":[old, later]}))).await;
+        assert!(!conflict.ok && conflict.data["durable_ids"].is_null(), "{conflict:?}");
+        assert!(service.adopt(Some(&json!({"agents":[old]}))).await.ok);
+        let mut same = old.clone();
+        same.started_at *= 1000;
+        let retry = service.adopt(Some(&json!({"agents":[old, same]}))).await;
+        assert!(retry.ok && retry.data["adopted"] == 0, "{retry:?}");
+        assert_eq!(retry.data["durable_ids"], json!(["sa-first", "sa-first"]));
+        let other = service.adopt(Some(&json!({"agents":[later]}))).await;
+        assert!(!other.ok && other.data["durable_ids"].is_null(), "{other:?}");
+
+        // A second program may have started in the same second.
+        later.started_at = old.started_at;
+        later.last_pid = Some(222);
+        let mut without_pid = old.clone();
+        without_pid.last_pid = None;
+        for records in [json!([later]), json!([without_pid, later])] {
+            let answer = service.adopt(Some(&json!({"agents":records}))).await;
+            assert!(!answer.ok && answer.data["durable_ids"].is_null(), "{answer:?}");
+        }
+        old.started_at = 0;
+        later.started_at = 0;
+        let unknown = service.adopt(Some(&json!({"agents":[old, later]}))).await;
+        assert!(!unknown.ok && unknown.data["durable_ids"].is_null(), "{unknown:?}");
+    }
+
+    #[tokio::test]
     async fn an_adopted_codex_cannot_claim_another_tabs_thread_by_folder() {
         use olo_rex_link::agents::AgentCli;
         let target = MessageTarget::new(AgentCli::Command, None).await;
@@ -10408,7 +10545,7 @@ mod box_tests {
         let mut done = service.event_of(&worker, SubagentLiveState::Done, None, "answer".into());
         done.last_message = Some("The fix is in patch.diff".into());
         service.record(done);
-        service.exit(&worker.id, None);
+        service.exit(&worker, None);
         let status = Request { op: "status".into(), args: vec![worker.id.clone(), "--json".into()], ..Default::default() };
         let first = service.agent_op(&status, &caller).await;
         assert_eq!(first.data["last_message"], "The fix is in patch.diff", "{first:?}");
@@ -10572,7 +10709,7 @@ mod box_tests {
         ask("second", "Which host?");
         let next = service.agent_op(&req, &caller).await;
         assert!(next.ok && next.data["summary"] == "Which host?", "{next:?}");
-        service.exit(&worker.id, None);
+        service.exit(&worker, None);
     }
 
     #[tokio::test]
@@ -10745,7 +10882,7 @@ mod box_tests {
                 () = repaint => unreachable!(),
             };
             assert!(answer.ok && answer.data["last_message"] == "Ready." && answer.data["answers"] == 0, "ticking={ticking} {answer:?}");
-            service.exit(&entry.id, None);
+            service.exit(&entry, None);
         }
     }
 
@@ -10797,7 +10934,7 @@ mod box_tests {
             assert!(last.ok && last.data["last_message"].as_str() == message && last.data["cursor"].as_u64() > Some(cursor), "{last:?}");
             cursor = last.data["cursor"].as_u64().unwrap();
         }
-        service.exit(&entry.id, None);
+        service.exit(&entry, None);
     }
 
     #[tokio::test]
@@ -10867,7 +11004,7 @@ mod box_tests {
         .await
         .expect("the follower never saw the turn end");
         assert!(snapshot().get("codex_turn").is_none());
-        service.exit(&entry.id, None);
+        service.exit(&entry, None);
     }
 
     #[tokio::test]
@@ -10906,7 +11043,7 @@ mod box_tests {
         writeln!(std::fs::OpenOptions::new().append(true).open(&file).unwrap(), "{answer}").unwrap();
         let reply = target.ask("watch", &["worker", "--since", "0", "--no-standing", "--on", "idle,done", "--timeout", "3", "--json"]).await;
         assert!(reply.ok && reply.data["state"] == "done" && reply.data["last_message"] == "Port 8080.", "{reply:?}");
-        service.exit(&entry.id, None);
+        service.exit(&entry, None);
     }
 
     #[tokio::test]
@@ -10956,7 +11093,7 @@ mod box_tests {
                 let next = target.ask("watch", &["worker", "--since", &sent.data["cursor"].to_string(), "--on", "done", "--timeout", "3", "--json"]).await;
                 assert!(next.ok && next.data["last_message"] == "Host checked." && next.data["answers"] == sent.data["cursor"], "{next:?}");
             }
-            service.exit(&entry.id, None);
+            service.exit(&entry, None);
         }
         assert!(missed.is_empty(), "{missed:?}");
     }
@@ -11096,7 +11233,7 @@ mod box_tests {
         let answer = target.ask("watch", &["worker", "--since", &reply.data["cursor"].to_string(), "--on", "done", "--timeout", "3", "--json"]).await;
         assert!(answer.ok && answer.data["answers"] == 0 && answer.data["last_message"] == "Port checked.", "{answer:?}");
         assert!(target.writes.lock().unwrap().is_empty());
-        service.exit(&entry.id, None);
+        service.exit(&entry, None);
     }
 
     #[tokio::test]
@@ -12791,7 +12928,7 @@ mod box_tests {
         ev.event = "done".into();
         assert_eq!(mock.service.record(ev.clone()), seq_before);
         assert_eq!(mock.service.record_beside(ev), seq_before);
-        mock.service.exit(&worker1.id, Some(0));
+        mock.service.exit(&worker1, Some(0));
         assert!(mock.service.lock().reg.entries.iter().any(|e| e.id == worker1.id && e.exited_at.is_none()), "frozen service must not mutate reg on background exit");
     }
 
@@ -16303,10 +16440,10 @@ mod box_tests {
 
         // 7. Service::exit prunes watcher_seen for both exited child and exited child watcher (Neon #7):
         assert!(mock.service.lock().watcher_seen.keys().any(|(_, a)| a == "sa-a"));
-        mock.service.exit("sa-a", Some(0));
+        mock.service.exit(&child_a, Some(0));
         assert!(!mock.service.lock().watcher_seen.keys().any(|(_, a)| a == "sa-a"));
         assert!(mock.service.lock().watcher_seen.keys().any(|(w, _)| w == "child:sa-tm"));
-        mock.service.exit("sa-tm", Some(0));
+        mock.service.exit(&minder, Some(0));
         assert!(!mock.service.lock().watcher_seen.keys().any(|(w, _)| w == "child:sa-tm"));
     }
 
@@ -16928,7 +17065,7 @@ mod box_tests {
             let detached = st.watcher_seen.keys().filter(|(w, _)| !w.starts_with("child:")).count();
             assert!(detached <= MAX_DETACHED_WATCHER_SEEN, "detached watcher_seen must stay bounded at {MAX_DETACHED_WATCHER_SEEN}, got {detached}");
         }
-        mock.service.exit("sa-tm", Some(0));
+        mock.service.exit(&tm, Some(0));
         assert!(!mock.service.lock().watcher_seen.keys().any(|(w, _)| watcher_owner_child(w) == Some("sa-tm")), "exiting child must prune child:ID:label entries");
 
         // 11. Astra #21: persistent RPC error backs off exponentially instead of spinning 4x/sec!

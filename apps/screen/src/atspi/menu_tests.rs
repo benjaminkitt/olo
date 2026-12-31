@@ -58,12 +58,12 @@ impl Item {
     }
 }
 
-struct Bounds;
+struct Bounds(&'static str);
 
 #[zbus::interface(name = "org.a11y.atspi.Component")]
 impl Bounds {
     fn get_extents(&self, _coordinates: u32) -> (i32, i32, i32, i32) {
-        (12, 16, 100, 20)
+        if self.0 == "/menu" { (40, 60, 180, 240) } else { (8, 8, 120, 22) }
     }
 }
 
@@ -98,17 +98,18 @@ fn an_unnamed_menu_item_uses_only_its_own_visible_label() {
     let server = std::thread::spawn(move || {
         let mut builder = Builder::async_io_unix_stream(a).server(zbus::Guid::generate()).unwrap().p2p();
         for path in ITEMS {
-            builder = builder.serve_at(path, Item(path)).unwrap().serve_at(path, Bounds).unwrap();
+            builder = builder.serve_at(path, Item(path)).unwrap().serve_at(path, Bounds(path)).unwrap();
         }
         for path in ["/open_label", "/mode_label", "/password", "/editable", "/hidden", "/long"] {
             builder = builder.serve_at(path, Item(path)).unwrap().serve_at(path, Text(path, observed.clone())).unwrap();
         }
-        builder.serve_at("/menu", Item("/menu")).unwrap().build().unwrap()
+        builder.serve_at("/menu", Item("/menu")).unwrap().serve_at("/menu", Bounds("/menu")).unwrap().build().unwrap()
     });
     let c = Builder::async_io_unix_stream(b).p2p().method_timeout(CALL_TIMEOUT).build().unwrap();
     let _server = server.join().unwrap();
-    let mut nodes = Vec::new();
-    walk(&c, &object("/menu"), None, None, 0, &mut nodes);
+    let nodes = read_frame(&c, &object("/menu"), false).unwrap().nodes;
+    // A separate menu already gives item coordinates relative to its popup.
+    assert_eq!((nodes[1].x, nodes[1].y), (8., 8.));
     let names: Vec<_> = nodes.iter().skip(1).map(|node| node.name.as_deref()).collect();
     assert_eq!(names, [Some("New Window"), Some("Fixée"), Some("Keep this name"), None, None, None, None, None, None, None]);
     assert_eq!(&*reads.lock().unwrap(), &[("/open_label", 0, 10), ("/mode_label", 0, 5)]);

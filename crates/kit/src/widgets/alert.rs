@@ -193,7 +193,7 @@ impl Conversation {
             || crate::words::tr("Password:").to_owned(),
             |(t, _)| {
                 let t = t.trim();
-                if t.ends_with(':') { t.to_owned() } else { format!("{t}:") }
+                if t.ends_with([':', '：']) { t.to_owned() } else { format!("{t}:") }
             },
         )
     }
@@ -1470,6 +1470,12 @@ mod tests {
         conversation.sent();
         assert_eq!(conversation.label(), "Passwort:");
         assert_eq!(conversation.note(), Some(("Wird geprüft …".into(), false)));
+        for language in ["zh-Hans", "zh-Hant"] {
+            crate::words::set(language);
+            let prompt = crate::words::tr("Password:");
+            conversation.ask(prompt.into(), false);
+            assert_eq!(conversation.label(), prompt);
+        }
     }
 
     #[cfg(feature = "lint")]

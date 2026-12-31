@@ -118,6 +118,42 @@ fn stop_proxy(s: &mut Session) {
 }
 
 #[test]
+fn an_agent_screen_answers_waiting_clients_after_a_failed_server_launch() {
+    private_session(Some("private"), |s| {
+        s.backend = vec!["--headless".into(), "1280x800".into()];
+        s.no_proxy = true;
+        fs::rename("lock", "wayland.lock").unwrap();
+        s.own_files();
+        s.start_server();
+        let old = answer(&connect(s));
+
+        fs::set_permissions("olo-app-server", fs::Permissions::from_mode(0o600)).unwrap();
+        s.reload();
+        let waiting = UnixStream::connect(&s.ipc_path).unwrap();
+        // Several child notifications can arrive before the executable
+        // is available. They must not spend every retry at once.
+        let now = Instant::now();
+        for _ in 0..=CRASH_LIMIT {
+            s.check_server_at(now);
+        }
+        let pending = &s.services()[0];
+        assert!(pending.window_server && pending.retry_pending);
+        assert_eq!(pending.restarts, 0);
+
+        fs::set_permissions("olo-app-server", fs::Permissions::from_mode(0o700)).unwrap();
+        s.check_server_at(now + SERVER_RETRY);
+
+        let replacement = answer(&waiting);
+        assert_ne!(replacement, old);
+        assert_eq!(answer(&connect(s)), replacement);
+        let running = &s.services()[0];
+        assert!(!running.retry_pending);
+        assert_eq!(running.pid, replacement);
+        assert_eq!(running.restarts, 1);
+    });
+}
+
+#[test]
 fn an_agent_screen_recovers_a_lost_ipc_name_while_the_old_server_still_answers() {
     private_session(Some("private"), |s| {
         s.backend = vec!["--headless".into(), "1280x800".into()];

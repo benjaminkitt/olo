@@ -104,6 +104,8 @@ const SEARCH_LEAST: f32 = 100.0;
 /// The sources show as a list beside the items in a window at least this
 /// tall; in a shorter one, in the menu over the items.
 const SOURCES_ROOM: f32 = 420.0;
+/// Below this height a third row of menus can hide the first item.
+const COMPACT_LIST: f32 = 300.0;
 /// A panel (the welcome, the lock) in a window less tall than this has no
 /// picture: its words and buttons have the room (a third of a screen high
 /// cut them off).
@@ -134,12 +136,18 @@ fn panes_for(width: f32, height: f32) -> Panes {
     }
 }
 
+/// In a horizontal third, give the list room for the source menu and
+/// filters side by side. It can use the space the sidebar would take.
+fn list_width(width: f32, height: f32) -> f32 {
+    if height < COMPACT_LIST { (width - DETAIL_LEAST - 3.0 * m::SPACING).min(LIST_WIDTH + m::SPACING + SOURCES_WIDTH) } else { LIST_WIDTH }
+}
+
 /// How wide the item's pane's content is in a window `width` wide (`e`:
 /// its well's edge), as `panes_for` shares it.
 fn detail_width(width: f32, height: f32, e: f32) -> f32 {
     let beside = match panes_for(width, height) {
         Panes::All => SOURCES_WIDTH + LIST_WIDTH + 2.0 * m::SPACING,
-        Panes::ListAndItem => LIST_WIDTH + m::SPACING,
+        Panes::ListAndItem => list_width(width, height) + m::SPACING,
         Panes::One => 0.0,
     };
     width - beside - 2.0 * m::SPACING - 2.0 * e
@@ -852,9 +860,10 @@ impl MainView {
         // hasn't room for the items and the item either, they show one at
         // a time, the items first, an item chosen in front of them with a
         // way back (as Phone's conversations do).
-        let shape = panes_for(f32::from(cx.viewport_size().width), f32::from(cx.viewport_size().height));
+        let (width, height) = (f32::from(cx.viewport_size().width), f32::from(cx.viewport_size().height));
+        let shape = panes_for(width, height);
         self.bring_front(a, shape == Panes::One, cx);
-        let column = if shape == Panes::One { f32::from(cx.viewport_size().width) - 2.0 * m::SPACING } else { LIST_WIDTH };
+        let column = if shape == Panes::One { width - 2.0 * m::SPACING } else { list_width(width, height) };
         let lead = (shape != Panes::All).then(|| self.source_menu(a));
         let items = self.items(a, column, shape == Panes::All, lead, cx);
         let row = div().flex_1().min_h_0().flex().flex_row().gap(px(m::SPACING)).p(px(m::SPACING));
@@ -867,13 +876,12 @@ impl MainView {
                     .child(div().flex_1().min_w_0().h_full().child(&self.detail))
             }
             Panes::ListAndItem => {
-                // In a horizontal third the source menu and filters need
-                // two rows. Leave the list the full height of its pane.
+                // Leave the list the full height of its pane.
                 let mut detail = div().flex_1().min_w_0().h_full().flex().flex_col().gap(px(m::SPACING)).child(div().flex_1().min_h_0().child(&self.detail));
-                if a.sync_lost && f32::from(cx.viewport_size().height) < 300.0 {
+                if a.sync_lost && height < COMPACT_LIST {
                     detail = detail.children(notices.take());
                 }
-                row.child(div().w(px(LIST_WIDTH)).h_full().flex_shrink_0().child(items)).child(detail)
+                row.child(div().w(px(column)).h_full().flex_shrink_0().child(items)).child(detail)
             }
             // (Each pane comes in front under the pointer that clicked the
             // other: a double click's second press isn't for what is there
@@ -1197,15 +1205,16 @@ impl MainView {
         // Rows of their own height, scrolled: level with the sources and the
         // item's fields beside them only by chance.
         let grid = canvas(olo_kit::review::own_grid).paint_key(0).absolute().inset_0();
+        let gap = if f32::from(cx.viewport_size().height) < COMPACT_LIST { m::TIGHT } else { m::SPACING };
         div()
             .size_full()
             .flex()
             .flex_col()
             .child(match lead {
-                Some(lead) => div().flex().flex_wrap().gap(px(m::SPACING)).flex_shrink_0().child(lead).child(filters).into_any_element(),
-                None => div().pt(px(top)).pl(px(indent)).h(px(top + m::CONTROL_HEIGHT)).flex_shrink_0().child(filters).into_any_element(),
+                Some(lead) => div().flex().flex_wrap().gap(px(gap)).flex_shrink_0().child(lead).child(filters).into_any_element(),
+                None => div().pt(px(top)).pl(px(indent)).flex_shrink_0().child(filters).into_any_element(),
             })
-            .child(div().relative().flex_1().min_h_0().mt(px(m::SPACING)).child(list).child(grid))
+            .child(div().relative().flex_1().min_h_0().mt(px(gap)).child(list).child(grid))
             .into_any_element()
     }
 

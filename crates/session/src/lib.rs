@@ -136,6 +136,7 @@ fn runs(program: &str) -> bool {
 /// Give up restarting something that crashes this often.
 const CRASH_LIMIT: usize = 5;
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
+const SERVER_RETRY: Duration = Duration::from_secs(2);
 /// After app_server restarts for an upgrade, how long its apps have to
 /// come back as their new versions before those still on an old one are
 /// asked to re-execute.
@@ -554,7 +555,9 @@ struct Session {
     /// The next app_server starts in Olo Rescue (`RESCUE_AFTER`).
     rescue_next: bool,
     shell: Vec<Child>,
-    /// A failed exec leaves no child to wake us with SIGCHLD.
+    /// A failed exec can leave SIGCHLD pending even though spawn
+    /// collected the child. Let the executable recover before retrying.
+    server_retry: Option<Instant>,
     deskbar_retry: Option<Instant>,
     /// Programs an upgrade may have left on the old version: looked at
     /// 20 s after (asked again) and 90 s after (stopped).
@@ -726,6 +729,7 @@ impl Session {
             server: Child::started(Vec::new(), 0),
             rescue_next: false,
             shell: Vec::new(),
+            server_retry: None,
             deskbar_retry: None,
             stale_check: None,
             leftovers: Vec::new(),
@@ -890,6 +894,7 @@ impl Session {
             server: r.server,
             rescue_next: false,
             shell: r.shell,
+            server_retry: None,
             deskbar_retry: None,
             stale_check: r.stale.map(|(at, stage)| (Instant::now() - Duration::from_secs(now_secs().saturating_sub(at)), stage)),
             leftovers: Vec::new(),
@@ -1108,10 +1113,25 @@ impl Session {
         }
         self.server.argv = argv.clone();
         self.server.pid = spawn_child(&argv, &env, self.real && FOR_THE_COMPOSITOR.load(std::sync::atomic::Ordering::Relaxed), self.real.then_some(&mut self.links)).unwrap_or(0);
-        self.server.since = now_secs();
         for &fd in &fds {
             set_cloexec(fd, true);
         }
+        self.server_retry = None;
+        if self.server.pid == 0 {
+            self.shell_check_at = None;
+            if self.agent_screen() {
+                // Count the failed launch now. The last failure ends the
+                // screen without announcing a retry that will never run.
+                let now = Instant::now();
+                if !note_screen_crash(&mut self.server, now) {
+                    log("the Agent Screen could not start app_server after repeated attempts");
+                    self.shutdown(1);
+                }
+                self.server_retry = Some(now + SERVER_RETRY);
+            }
+            return;
+        }
+        self.server.since = now_secs();
         log(format!("app_server started (pid {})", self.server.pid));
         self.shell_check_at = Some(Instant::now() + watchdog::SHELL_GRACE);
     }
@@ -1289,7 +1309,8 @@ impl Session {
         let screen = self.agent_screen();
         loop {
             let maintenance = Duration::from_secs(2);
-            let timeout = self.deskbar_retry.map_or(maintenance, |at| maintenance.min(at.saturating_duration_since(Instant::now())));
+            let next_retry = self.deskbar_retry.into_iter().chain(self.server_retry).min();
+            let timeout = next_retry.map_or(maintenance, |at| maintenance.min(at.saturating_duration_since(Instant::now())));
             let signal = wait_signal(timeout);
             // Another session on this display could even answer our pings.
             if screen && !self.holds_display() {
@@ -1353,7 +1374,7 @@ impl Session {
     /// The services as others are told of them: the window server, then
     /// the shell's, in the order they were started.
     fn services(&self) -> Vec<olo_protocol::services::Service> {
-        std::iter::once(self.server.service(true, false)).chain(self.shell.iter().map(|c| c.service(false, self.deskbar_retry.is_some() && c.deskbar()))).collect()
+        std::iter::once(self.server.service(true, self.server_retry.is_some())).chain(self.shell.iter().map(|c| c.service(false, self.deskbar_retry.is_some() && c.deskbar()))).collect()
     }
 
     /// What's been asked about the services, answered; and the list, to
@@ -2023,8 +2044,18 @@ impl Session {
     }
 
     fn check_server(&mut self) {
+        self.check_server_at(Instant::now());
+    }
+
+    fn check_server_at(&mut self, now: Instant) {
         if let Some(quiet) = self.watchdog.timeout(self.server.pid) {
             self.server_timeout(quiet);
+        } else if self.server.pid == 0 && self.agent_screen() {
+            if self.server_retry.is_some_and(|at| now < at) {
+                return;
+            }
+            self.prepare_server_restart();
+            self.start_server();
         } else if let Some(mut record) = self.record.take()
             && record.check(self).is_some()
         {
@@ -2070,9 +2101,13 @@ impl Session {
         if !retry {
             return ServerExit::GiveUp;
         }
+        self.prepare_server_restart();
+        ServerExit::Restart
+    }
+
+    fn prepare_server_restart(&mut self) {
         self.rescue_next |= self.server.crashes.len() >= RESCUE_AFTER;
         self.server.restarts += 1;
-        ServerExit::Restart
     }
 
     fn reap_matching(&mut self, child: i32) {
@@ -2992,6 +3027,7 @@ mod service_restart_tests {
             server: Child::started(Vec::new(), 0),
             rescue_next: false,
             shell: vec![service],
+            server_retry: None,
             deskbar_retry: None,
             stale_check: None,
             leftovers: Vec::new(),

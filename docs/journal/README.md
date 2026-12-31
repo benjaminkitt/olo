@@ -6,6 +6,62 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Deskbar’s approval dialog in French
+
+*21:29*
+
+The duration and password labels line up with the fields. The password is blank and approval stays off.
+
+![Deskbar’s approval dialog in French](2026-12-30/212952-deskbar-s-approval-dialog-in-french.png)
+
+### Approval times in Deskbar
+
+*21:29*
+
+The key menu shows all five durations in French. The longest choice lasts a day.
+
+![Approval times in Deskbar](2026-12-30/212952-approval-times-in-deskbar.png)
+
+### Terminal theme names in Russian
+
+*21:29*
+
+Appearance leaves room for the full default size and the names of both themes, including the closing parentheses.
+
+![Terminal theme names in Russian](2026-12-30/212951-terminal-theme-names-in-russian.png)
+
+### A short Passwords window
+
+*21:29*
+
+All three filters fit on one line here, leaving the first item visible in a horizontal third.
+
+![A short Passwords window](2026-12-30/212944-a-short-passwords-window.png)
+
+### Passwords in a narrow tile
+
+*21:29*
+
+The vault selector takes the first row. The two filters share the second row, with space above the selected note.
+
+![Passwords in a narrow tile](2026-12-30/212944-passwords-in-a-narrow-tile.png)
+
+### Two filter rows in Passwords
+
+*21:29*
+
+Both French filters fit above the first item. The list used to cover the second filter when the labels wrapped.
+
+![Two filter rows in Passwords](2026-12-30/212944-two-filter-rows-in-passwords.png)
+
+### A single shadow around a popup
+
+*21:24*
+
+The top corners show ordinary and rounded menus. The lower center popup draws its own shadow in a transparent margin. Olo leaves that margin alone.
+
+![A single shadow around a popup](2026-12-30/212422-a-single-shadow-around-a-popup.png)
+
 ### A Wi-Fi scan with a network selected
 
 *20:37*

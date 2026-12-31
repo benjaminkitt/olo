@@ -15,7 +15,7 @@ use olo_rex_link::agents::{
 };
 use serde_json::{Value, json};
 
-use super::service::{HOST, Service, tail_of};
+use super::service::{HOST, Service, same_start, tail_of};
 
 /// Whether an agent that now stands as `now` says still stands as the
 /// event `last` said of it: the same box instance or question (by its key),
@@ -6559,13 +6559,9 @@ impl Service {
         if entry.cli_session_id.is_none() || entry.transcript_path.is_none() {
             let _ = self.inspect(std::slice::from_ref(&entry)).await;
         }
-        let entry = if exact.is_some() {
-            let Some(current) = self.stop_window(&req.session, &target).filter(|e| !e.tab && e.id == entry.id && e.block_id == entry.block_id) else {
-                return Response::err("stop", "the agent in the selected window changed", 1);
-            };
-            current
-        } else {
-            self.entry(&entry.id).unwrap_or(entry)
+        let current = if exact.is_some() { self.stop_window(&req.session, &target) } else { self.entry(&entry.id) };
+        let Some(entry) = current.filter(|e| !e.tab && same_start(e, &entry)) else {
+            return Response::err("stop", "the agent in the selected window changed", 1);
         };
 
         // All it showed, saved on this host before it is closed.
@@ -6718,6 +6714,10 @@ impl Service {
             let st = self.lock();
             let mut held = Vec::new();
             for target in targets {
+                if !st.has_start(target) {
+                    let failed = json!({ "id": target.id, "name": target.name, "window_id": target.window_id, "error": "the agent in the selected window changed" });
+                    return (Vec::new(), vec![failed]);
+                }
                 let Some(live) = st.live.get(&target.id) else { continue };
                 let Ok(guard) = live.branch.clone().try_write_owned() else {
                     let failed = json!({ "id": target.id, "name": target.name, "window_id": target.window_id, "error": "the tab is closing or starting a child" });
@@ -6753,13 +6753,13 @@ impl Service {
             match self.rex.call("session.close_window", json!({ "session_id": t.session_id, "window_id": t.window_id })).await {
                 Ok(_) => {
                     // (Said now: the server's own word of it follows, and says nothing new.)
-                    self.exit(&t.id, None);
+                    self.exit(t, None);
                     stopped.push(t.id.clone());
                 }
                 Err(e) => {
                     match self.window_presence(t).await {
                         super::service::TabPresence::Gone => {
-                            self.exit(&t.id, None);
+                            self.exit(t, None);
                             stopped.push(t.id.clone());
                         }
                         presence => {
@@ -6868,7 +6868,7 @@ impl Service {
             let others = exited.len() - gone.len();
             st.reg.entries.retain(|e| !gone.contains(&e.id));
             for id in &gone {
-                st.live.remove(id);
+                st.stop_watching(id);
                 st.watcher_seen.retain(|(w, a), _| a != id && super::service::watcher_owner_child(w) != Some(id.as_str()));
             }
             (gone, others)
