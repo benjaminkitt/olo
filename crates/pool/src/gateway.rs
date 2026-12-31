@@ -2836,7 +2836,11 @@ impl Shared {
                         let scope = ClearedScope { reset_id: rid.clone(), cleared_shared, cleared_models: cleared_models.clone(), cleared_windows: cleared_windows.clone() };
                         let windows = a.windows.clone();
                         let credits = a.credits.clone();
-                        p.record_reset(id, now_ms(), recovered.as_ref().map(|(credit, _)| credit), scope);
+                        // Recovering the answer now did not reset the meter
+                        // again. A request sent since the saved claim can
+                        // already have exhausted the new allowance.
+                        let at = recovered.as_ref().map_or_else(now_ms, |(_, asked)| *asked);
+                        p.record_reset(id, at, recovered.as_ref().map(|(credit, _)| credit), scope);
                         let claim = RemoteClaim::Redeemed {
                             account: id.to_owned(),
                             credit_id: cid.clone(),
@@ -7323,6 +7327,41 @@ mod tests {
             let (windows, rejection) = upstream::header_windows(&headers, Provider::Claude, "opus", 429, t);
             s.book_late(Late::Seen { id: "a".into(), at: reset - 1000, windows, cooldown: Some(rejection.unwrap().until), model_cooldown: None, paid: None, bucket: None });
             assert_eq!(schedule::blocked_until(s.snapshot().account("a").unwrap(), "opus", t), expected, "deadline {until}, full reset {full}");
+        }
+    }
+
+    #[tokio::test]
+    async fn reset_scope_keeps_a_late_refusal_after_a_recovered_grant() {
+        let asked = now_ms() - 5000;
+        let until = now() + 3600;
+        let mut account = Account::new("a".into(), "Work".into(), Provider::Claude);
+        account.login = asked - 5000;
+        let credit = crate::model::ResetCredit { id: "session".into(), clears: vec!["five_hour".into()], ..Default::default() };
+        account.start_claim(&credit, "original");
+        account.pending_grant.as_mut().unwrap().asked_ms = asked;
+        // The reply was lost. The new report no longer lists the grant.
+        let saved = serde_json::to_vec(&Saved { accounts: vec![account], ..Saved::default() }).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("anthropic-ratelimit-unified-status", "rejected".parse().unwrap());
+        headers.insert("anthropic-ratelimit-unified-representative-claim", "five_hour".parse().unwrap());
+        headers.insert("anthropic-ratelimit-unified-reset", until.to_string().parse().unwrap());
+        // A later request can finish on either side of reconciliation.
+        // Only a request sent before the grant has an obsolete limit.
+        for (at, early, expected) in [(asked + 1000, true, Some(until)), (asked - 1000, false, None), (asked + 1000, false, Some(until))] {
+            let s = Shared::new(serde_json::from_slice(&saved).unwrap(), None, Upstreams::fake("http://127.0.0.1:0"), || {});
+            let (windows, refusal) = upstream::header_windows(&headers, Provider::Claude, "opus", 429, now());
+            let seen = Late::Seen { id: "a".into(), at, windows, cooldown: Some(refusal.unwrap().until), model_cooldown: None, paid: None, bucket: None };
+            if early {
+                s.book_late(seen.clone());
+            }
+            s.redeem("a").await.unwrap();
+            if !early {
+                s.book_late(seen);
+            }
+            let p = s.snapshot();
+            let a = p.account("a").unwrap();
+            assert!(a.redeeming.is_none());
+            assert_eq!(schedule::blocked_until(a, "opus", now()), expected, "requested at {at}, grant at {asked}, arrived early {early}");
         }
     }
 
