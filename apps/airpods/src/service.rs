@@ -39,17 +39,20 @@ const SPEAKING_FLOOR: f32 = 0.25;
 struct Dev {
     info: AirPods,
     link: Option<Arc<Link>>,
+    /// A new microphone source can reuse the same Bluetooth address.
+    source: crate::mic::Source,
     /// A thread is opening the channel (or talking over it).
     linking: bool,
     placement: Option<(Placement, Placement)>,
     /// Shared with the current ear-detection worker for this output.
     wear: Arc<Mutex<Wear>>,
-    /// The output's level before Conversation Awareness turned it down.
-    before_speaking: Option<(String, f32, usize)>,
+    conversation: Conversation,
     /// Their microphone stream is running, and Conversation Awareness's
     /// setting to put back when it stops (it's off while recording, as
     /// in a call on an iPhone: speaking would duck the sound).
     mic_on: bool,
+    /// Latest request while this source has a command in flight.
+    mic_target: Option<bool>,
     awareness_after: Option<bool>,
     /// Their broadcast: last heard; since when it has said they're
     /// connected to nothing.
@@ -304,15 +307,15 @@ fn refresh() {
         publish(&mut inner);
         start
     };
-    for addr in start {
-        std::thread::Builder::new().name("airpods-link".into()).spawn(move || talk(addr)).expect("thread");
+    for (addr, source) in start {
+        std::thread::Builder::new().name("airpods-link".into()).spawn(move || talk(addr, source)).expect("thread");
     }
 }
 
 impl Inner {
     /// Update the published devices from one BlueZ snapshot and return
     /// the addresses that need a new accessory channel.
-    fn refresh_devices(&mut self, status: &bt::Status) -> Vec<String> {
+    fn refresh_devices(&mut self, status: &bt::Status) -> Vec<(String, crate::mic::Source)> {
         let mut start = Vec::new();
         let ours: Vec<&bt::Device> = status.devices.iter().filter(|d| d.paired && d.modalias.as_deref().is_some_and(sys::is_airpods)).collect();
         self.devices.retain(|addr, d| {
@@ -343,7 +346,7 @@ impl Inner {
                 i.elsewhere = false;
                 if !d.linking {
                     d.linking = true;
-                    start.push(o.address.clone());
+                    start.push((o.address.clone(), d.source.clone()));
                 }
             } else if i.connected || i.linked || d.link.is_some() {
                 disconnected(d);
@@ -355,6 +358,7 @@ impl Inner {
 
 /// They aren't connected here (any more).
 fn disconnected(d: &mut Dev) {
+    d.linking = false;
     if std::mem::take(&mut d.info.connected) {
         d.lost_at = Some(Instant::now());
     }
@@ -366,7 +370,12 @@ fn disconnected(d: &mut Dev) {
 
 /// What's only true while connected.
 fn forget_live(d: &mut Dev) {
+    d.source = Default::default();
+    d.mic_on = false;
+    d.mic_target = None;
+    d.awareness_after = None;
     d.wear = Default::default();
+    d.conversation = Default::default();
     let i = &mut d.info;
     i.linked = false;
     i.left = None;
@@ -379,17 +388,17 @@ fn forget_live(d: &mut Dev) {
     d.placement = None;
 }
 
-fn still_connected(addr: &str) -> bool {
-    service().inner.lock().unwrap().devices.get(addr).is_some_and(|d| d.info.connected)
+fn still_connected(addr: &str, source: &crate::mic::Source) -> bool {
+    service().inner.lock().unwrap().devices.get(addr).is_some_and(|d| d.info.connected && Arc::ptr_eq(&d.source, source))
 }
 
 /// Talk to one pair for as long as they're connected.
-fn talk(addr: String) {
+fn talk(addr: String, mut source: crate::mic::Source) {
     // Their channel opens once their profiles are up, a moment after the
     // connection: tried again a few times.
     const WAITS: [u64; 8] = [300, 500, 1000, 1500, 2000, 3000, 5000, 8000];
     let mut failures = 0;
-    'again: while still_connected(&addr) {
+    'again: while still_connected(&addr, &source) {
         let mut link = None;
         for wait in WAITS {
             match Link::connect(&addr, proto::PSM, Duration::from_secs(5)) {
@@ -400,7 +409,7 @@ fn talk(addr: String) {
                 Err(e) => {
                     tracing::debug!("airpods {addr}: channel: {e}");
                     std::thread::sleep(Duration::from_millis(wait));
-                    if !still_connected(&addr) {
+                    if !still_connected(&addr, &source) {
                         break 'again;
                     }
                 }
@@ -428,17 +437,15 @@ fn talk(addr: String) {
         } else {
             {
                 let mut inner = service().inner.lock().unwrap();
-                if let Some(d) = inner.devices.get_mut(&addr) {
-                    d.link = Some(link.clone());
-                    d.info.linked = true;
-                    // Apple's own until they say otherwise (or Olo sent its).
-                    d.info.settings.press_and_hold_modes = crate::keys::press_and_hold(&addr).unwrap_or(vec![ListeningMode::Transparency, ListeningMode::NoiseCancellation]);
-                }
+                let Some(d) = inner.devices.get_mut(&addr).filter(|d| Arc::ptr_eq(&d.source, &source)) else { return };
+                d.link = Some(link.clone());
+                d.info.linked = true;
+                // Apple's own until they say otherwise (or Olo sent its).
+                d.info.settings.press_and_hold_modes = crate::keys::press_and_hold(&addr).unwrap_or(vec![ListeningMode::Transparency, ListeningMode::NoiseCancellation]);
+                crate::mic::linked(&addr, &d.info.name, &source);
                 publish(&mut inner);
             }
             tracing::info!("airpods {addr}: talking");
-            let name = service().inner.lock().unwrap().devices.get(&addr).map(|d| d.info.name.clone()).unwrap_or_default();
-            crate::mic::linked(&addr, &name);
             loop {
                 match link.recv() {
                     Ok(m) if m.is_empty() => break,
@@ -452,7 +459,7 @@ fn talk(addr: String) {
                             continue;
                         }
                         if let Some(msg) = proto::parse(&m) {
-                            heard(&addr, msg);
+                            heard(&addr, &source, msg);
                         } else {
                             tracing::debug!("airpods {addr}: {}", hex(&m));
                         }
@@ -464,15 +471,13 @@ fn talk(addr: String) {
                 }
             }
         }
-        crate::mic::unlinked(&addr);
+        crate::mic::unlinked(&addr, &source);
         {
             let mut inner = service().inner.lock().unwrap();
-            if let Some(d) = inner.devices.get_mut(&addr) {
-                d.link = None;
-                d.mic_on = false;
-                d.awareness_after = None;
-                forget_live(d);
-            }
+            let Some(d) = inner.devices.get_mut(&addr).filter(|d| Arc::ptr_eq(&d.source, &source)) else { return };
+            d.link = None;
+            forget_live(d);
+            source = d.source.clone();
             publish(&mut inner);
         }
         // Closed under us while still connected: open it again, unless it
@@ -484,7 +489,7 @@ fn talk(addr: String) {
         }
         std::thread::sleep(Duration::from_secs(1));
     }
-    if let Some(d) = service().inner.lock().unwrap().devices.get_mut(&addr) {
+    if let Some(d) = service().inner.lock().unwrap().devices.get_mut(&addr).filter(|d| Arc::ptr_eq(&d.source, &source)) {
         d.linking = false;
     }
 }
@@ -520,10 +525,10 @@ fn from_proto(m: proto::ListeningMode) -> ListeningMode {
 }
 
 /// What a message from the AirPods changes.
-fn heard(addr: &str, msg: Message) {
+fn heard(addr: &str, source: &crate::mic::Source, msg: Message) {
     let mut inner = service().inner.lock().unwrap();
     let settings = inner.settings.clone();
-    let Some(d) = inner.devices.get_mut(addr) else { return };
+    let Some(d) = inner.devices.get_mut(addr).filter(|d| Arc::ptr_eq(&d.source, source)) else { return };
     let mut act: Option<Box<dyn FnOnce() + Send>> = None;
     match msg {
         Message::Battery(levels) => {
@@ -547,7 +552,12 @@ fn heard(addr: &str, msg: Message) {
             match s {
                 Setting::ListeningMode => st.listening_mode = proto::ListeningMode::from_byte(value[0]).map(from_proto),
                 Setting::ListeningModes => st.press_and_hold_modes = modes_of(value[0]),
-                Setting::Conversation => st.conversation_awareness = on(value[0]),
+                Setting::Conversation => {
+                    st.conversation_awareness = on(value[0]);
+                    if value[0] != 1 && !d.mic_on {
+                        stop_lowering(d);
+                    }
+                }
                 Setting::AdaptiveVolume => st.personalized_volume = on(value[0]),
                 Setting::AdaptiveStrength => st.adaptive_strength = Some(value[0].min(100)),
                 Setting::EarDetection => st.ear_detection = on(value[0]),
@@ -570,8 +580,8 @@ fn heard(addr: &str, msg: Message) {
         Message::Conversation { level } => {
             let speaking = level < 8;
             d.info.speaking = speaking;
-            if settings.lower_when_speaking && !d.mic_on {
-                act = speaking_changed(d, level);
+            if settings.lower_when_speaking && !d.mic_on && d.info.settings.conversation_awareness != Some(false) {
+                act = conversation_level(d, level);
             }
         }
         Message::Info(info) => {
@@ -726,60 +736,115 @@ fn ear_changed<'a>(d: &mut Dev, before: u8, players: impl Playback + 'a) -> Opti
     }))
 }
 
-/// Conversation Awareness: the AirPods say how far down the sound should
-/// go (1 lowest … 8 and up normal) as the wearer starts and stops
-/// speaking; the AirPods' output follows, and goes back to what it was.
-fn speaking_changed(d: &mut Dev, level: u8) -> Option<Box<dyn FnOnce() + Send>> {
-    let output = d.info.sound.output.clone();
-    if output.is_empty() {
+/// The audio worker keeps the level it reduced and the last value it
+/// set. No sound server request runs under the service lock.
+#[derive(Default)]
+struct Conversation {
+    volume: Arc<Mutex<Option<(f32, f32, usize)>>>,
+    request: Arc<()>,
+}
+
+fn conversation_level(d: &mut Dev, level: u8) -> Option<Box<dyn FnOnce() + Send>> {
+    speaking_changed(d, level, || audio::devices().ok(), |name, volume, channels, current| audio::set_device_volume_if(audio::Kind::Output, name, volume, channels, current).unwrap_or(false))
+}
+
+// Recording or disabling Conversation Awareness can cut off the last
+// level report. Cancel a pending reduction and undo only our own change.
+fn stop_lowering(d: &mut Dev) {
+    if let Some(restore) = conversation_level(d, 8) {
+        std::thread::spawn(restore);
+    }
+}
+
+/// Conversation Awareness: 1 is lowest, 8 and above is normal.
+fn speaking_changed(
+    d: &mut Dev,
+    level: u8,
+    read: impl FnOnce() -> Option<audio::Devices> + Send + 'static,
+    set: impl FnOnce(&str, f32, usize, &dyn Fn(&audio::Devices) -> bool) -> bool + Send + 'static,
+) -> Option<Box<dyn FnOnce() + Send>> {
+    let name = d.info.sound.output.clone();
+    let address = d.info.address.clone();
+    if name.is_empty() || address.trim().is_empty() {
         return None;
     }
-    if level >= 8 {
-        let (name, volume, channels) = d.before_speaking.take()?;
-        return Some(Box::new(move || {
-            let _ = audio::set_device_volume(audio::Kind::Output, &name, volume, channels);
-        }));
+    let volume = d.conversation.volume.clone();
+    d.conversation.request = Arc::new(());
+    let current = Arc::downgrade(&d.conversation.request);
+    if level >= 8 && volume.try_lock().is_ok_and(|v| v.is_none()) {
+        return None;
     }
-    if d.before_speaking.is_none() {
-        let dev = audio::devices().ok()?.outputs.into_iter().find(|o| o.name == output)?;
-        d.before_speaking = Some((dev.name, dev.volume.level, dev.channels));
-    }
-    let (name, volume, channels) = d.before_speaking.clone()?;
-    let share = SPEAKING_FLOOR + (1.0 - SPEAKING_FLOOR) * (level.saturating_sub(1) as f32 / 7.0);
     Some(Box::new(move || {
-        let _ = audio::set_device_volume(audio::Kind::Output, &name, volume * share, channels);
+        // Serialize this output's writes, including a restore that arrives
+        // while the server is still answering the first request.
+        let mut saved = volume.lock().unwrap();
+        if current.strong_count() == 0 {
+            return;
+        }
+        let ours = |o: &&audio::Device| o.name == name && o.bluetooth.as_ref().is_some_and(|bt| bt.address.eq_ignore_ascii_case(&address));
+        let (before, expected, channels) = match *saved {
+            Some(prior) => prior,
+            None if level >= 8 => return,
+            None => {
+                let Some(devices) = read() else { return };
+                let Some(output) = devices.outputs.iter().find(ours) else { return };
+                (output.volume.level, output.volume.level, output.channels)
+            }
+        };
+        let share = SPEAKING_FLOOR + (1.0 - SPEAKING_FLOOR) * (level.saturating_sub(1).min(7) as f32 / 7.0);
+        let wanted = before * share;
+        let applied = set(&name, wanted, channels, &|devices| {
+            // One step of the sound server's volume scale covers rounding.
+            current.strong_count() != 0 && devices.outputs.iter().find(ours).is_some_and(|o| o.channels == channels && (o.volume.level - expected).abs() <= 1.0 / 65536.0)
+        });
+        if applied {
+            *saved = (level < 8).then_some((before, wanted, channels));
+        } else if current.strong_count() != 0 && level >= 8 {
+            *saved = None;
+        }
     }))
 }
 
 // ---- the sound server -----------------------------------------------------------
 
-/// A new source or sink can appear before the sound server accepts
-/// it. Retry once after a fresh read, provided nobody switched devices
-/// while the first request was in flight.
-fn select_default<E>(
-    before: &audio::Devices,
-    kind: audio::Kind,
-    name: &str,
-    read: impl FnOnce() -> Result<audio::Devices, E>,
-    mut set: impl FnMut(audio::Kind, &str) -> Result<(), E>,
-) -> Result<(), E> {
-    let Err(first) = set(kind, name) else { return Ok(()) };
-    let Ok(now) = read() else { return Err(first) };
-    let choices = match kind {
-        audio::Kind::Output => &now.outputs,
-        audio::Kind::Input => &now.inputs,
+/// A new source or sink can appear before the sound server accepts it.
+/// Check the destination and the current choice before each attempt.
+/// Either can change between the watch notification and the first request.
+fn select_default<E>(before: &audio::Devices, kind: audio::Kind, name: &str, mut set: impl FnMut(audio::Kind, &str, &dyn Fn(&audio::Devices) -> bool) -> Result<bool, E>) -> Result<(), E> {
+    let devices = match kind {
+        audio::Kind::Output if before.no_output => return Ok(()),
+        audio::Kind::Output => &before.outputs,
+        audio::Kind::Input => &before.inputs,
     };
-    if now.default_device(kind).map(|d| &d.name) != before.default_device(kind).map(|d| &d.name)
-        || kind == audio::Kind::Output && now.no_output != before.no_output
-        || !choices.iter().any(|d| d.name == name && !d.is_default)
-    {
-        return Ok(());
-    }
-    set(kind, name)
+    let Some(target) = devices.iter().find(|d| d.name == name && !d.is_default) else { return Ok(()) };
+    // The sound server can reuse a node name for another pair.
+    let same = |old: &audio::Device, new: &audio::Device| {
+        old.name == new.name
+            && match (&old.bluetooth, &new.bluetooth) {
+                (Some(a), Some(b)) => !a.address.trim().is_empty() && a.address.eq_ignore_ascii_case(&b.address),
+                (None, None) => true,
+                _ => false,
+            }
+    };
+    let current = |now: &audio::Devices| {
+        let choices = match kind {
+            audio::Kind::Output if now.no_output => return false,
+            audio::Kind::Output => &now.outputs,
+            audio::Kind::Input => &now.inputs,
+        };
+        let unchanged = match (before.default_device(kind), now.default_device(kind)) {
+            (Some(a), Some(b)) => same(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        unchanged && choices.iter().any(|d| !d.is_default && same(target, d))
+    };
+    set(kind, name, &current).or_else(|_| set(kind, name, &current))?;
+    Ok(())
 }
 
 fn use_default(devices: &audio::Devices, kind: audio::Kind, name: &str) {
-    if let Err(e) = select_default(devices, kind, name, audio::devices, audio::set_default) {
+    if let Err(e) = select_default(devices, kind, name, audio::set_default_automatically_if) {
         tracing::warn!("airpods: {e}");
     }
 }
@@ -834,6 +899,7 @@ fn sound_changed(devices: Option<audio::Devices>) {
                 }
                 if d.info.sound.output != sound.output {
                     d.wear = Default::default();
+                    d.conversation = Default::default();
                 }
                 d.info.sound = sound;
             }
@@ -875,29 +941,82 @@ fn sound_changed(devices: Option<audio::Devices>) {
 /// Start or stop a pair's own microphone stream (the microphone's source
 /// streaming or not, or asked on the command line). Conversation
 /// Awareness is off while it runs. False if they aren't talking to us.
-pub fn microphone_wanted(addr: &str, on: bool) -> bool {
-    let mut inner = service().inner.lock().unwrap();
-    let Some(d) = inner.devices.get_mut(addr) else { return false };
-    let Some(link) = d.link.clone() else { return false };
-    if d.mic_on == on {
+pub fn microphone_wanted(addr: &str, on: bool, event: Option<(&crate::mic::Source, u64)>) -> bool {
+    dispatch_microphone(&service().inner, addr, on, event, |d| {
+        let link = d.link.clone()?;
+        let source = d.source.clone();
+        Some(move |on, msgs: &[Vec<u8>]| {
+            crate::mic::switched(addr, on, &source);
+            if let Err(e) = msgs.iter().try_for_each(|m| link.send(m)) {
+                tracing::warn!("airpods {addr}: {e}");
+                // A partial command leaves the microphone and Conversation
+                // Awareness uncertain. The channel worker will reconnect.
+                link.close();
+                return false;
+            }
+            true
+        })
+    })
+}
+
+/// One sender per source. A resume during a slow Stop updates the target
+/// immediately, then the sender finishes the Stop before sending Start.
+fn dispatch_microphone<F: FnMut(bool, &[Vec<u8>]) -> bool>(inner: &Mutex<Inner>, addr: &str, on: bool, event: Option<(&crate::mic::Source, u64)>, open: impl FnOnce(&Dev) -> Option<F>) -> bool {
+    let mut state = inner.lock().unwrap();
+    let Some(d) = state.devices.get_mut(addr) else { return false };
+    if let Some((source, n)) = event
+        && (!Arc::ptr_eq(&d.source, source) || source.load(std::sync::atomic::Ordering::Relaxed) != n)
+    {
+        return false;
+    }
+    let Some(mut send) = open(d) else { return false };
+    if d.mic_target.replace(on).is_some() {
         return true;
     }
+    let source = d.source.clone();
+    loop {
+        let Some(d) = state.devices.get_mut(addr).filter(|d| Arc::ptr_eq(&d.source, &source)) else { return false };
+        let Some(on) = d.mic_target else { return false };
+        if d.mic_on == on {
+            d.mic_target = None;
+            if !on {
+                d.awareness_after = None;
+            }
+            return true;
+        }
+        let msgs = microphone_messages(d, on);
+        drop(state);
+        let sent = send(on, &msgs);
+        state = inner.lock().unwrap();
+        if !sent {
+            if let Some(d) = state.devices.get_mut(addr).filter(|d| Arc::ptr_eq(&d.source, &source)) {
+                d.mic_target = None;
+                d.mic_on = false;
+                d.awareness_after = None;
+                d.link = None;
+                d.info.linked = false;
+            }
+            return false;
+        }
+    }
+}
+
+fn microphone_messages(d: &mut Dev, on: bool) -> Vec<Vec<u8>> {
     d.mic_on = on;
     let mut msgs = vec![if on { proto::start_microphone() } else { proto::stop_microphone() }];
     if on {
-        if d.info.settings.conversation_awareness == Some(true) {
+        stop_lowering(d);
+        // A queued Start may precede the buds' reply to Stop. Keep the
+        // pending restore on the pair until Stop finishes so an explicit
+        // choice can still cancel it while the command is in flight.
+        if d.awareness_after == Some(true) || d.info.settings.conversation_awareness == Some(true) {
             d.awareness_after = Some(true);
             msgs.push(proto::set_on(Setting::Conversation, false));
         }
-    } else if let Some(back) = d.awareness_after.take() {
+    } else if let Some(back) = d.awareness_after {
         msgs.push(proto::set_on(Setting::Conversation, back));
     }
-    drop(inner);
-    crate::mic::switched(addr, on);
-    if let Err(e) = msgs.iter().try_for_each(|m| link.send(m)) {
-        tracing::warn!("airpods {addr}: {e}");
-    }
-    true
+    msgs
 }
 
 // ---- settings and requests ------------------------------------------------------
@@ -936,9 +1055,13 @@ fn follow_settings() {
             // microphones went on being recorded from, and the processed
             // one named for them; Ben, 2026-11-18.)
             let choose = (inner.settings.microphone != new.microphone).then_some(new.microphone);
-            if !new.pause_when_removed {
-                for d in inner.devices.values_mut() {
+            let restore = inner.settings.lower_when_speaking && !new.lower_when_speaking;
+            for d in inner.devices.values_mut() {
+                if !new.pause_when_removed {
                     d.wear = Default::default();
+                }
+                if restore {
+                    stop_lowering(d);
                 }
             }
             inner.settings = new;
@@ -1023,7 +1146,15 @@ fn apply_locally(d: &mut Dev, change: &Change) {
     match change {
         Change::ListeningMode(m) => st.listening_mode = Some(*m),
         Change::PressAndHoldModes(m) => st.press_and_hold_modes = ListeningMode::ALL.into_iter().filter(|x| m.contains(x)).collect(),
-        Change::ConversationAwareness(on) => st.conversation_awareness = Some(*on),
+        Change::ConversationAwareness(on) => {
+            st.conversation_awareness = Some(*on);
+            // A successful explicit choice supersedes the temporary
+            // change we made when recording started.
+            d.awareness_after = None;
+            if !*on {
+                stop_lowering(d);
+            }
+        }
         Change::PersonalizedVolume(on) => st.personalized_volume = Some(*on),
         Change::AdaptiveStrength(v) => st.adaptive_strength = Some(*v),
         Change::EarDetection(on) => st.ear_detection = Some(*on),
@@ -1107,7 +1238,7 @@ fn answer(request: Request) -> Reply {
                 Err(e) => return fail(e),
             };
             drop(inner);
-            if microphone_wanted(&addr, on) { ok(None) } else { fail("They aren't connected.".into()) }
+            if microphone_wanted(&addr, on, None) { ok(None) } else { fail("They aren't connected.".into()) }
         }
         Request::Quality { address, high } => {
             let addr = match pick(&inner, &address) {
@@ -1335,6 +1466,79 @@ mod tests {
     }
 
     #[test]
+    fn conversation_volume_stays_with_the_connection_that_lowered_it() {
+        let addr = "02:00:00:00:0A:01";
+        let mut pair = Dev::default();
+        pair.info.address = addr.into();
+        pair.info.sound.output = "headphones".into();
+        let mut devices = audio::Devices::default();
+        devices.outputs.push(audio::Device {
+            name: "headphones".into(),
+            description: "Headphones".into(),
+            channels: 2,
+            is_default: true,
+            input_unavailable: false,
+            bluetooth: Some(audio::Bluetooth { address: addr.into(), ..Default::default() }),
+            private: true,
+            volume: audio::Volume { level: 0.8, muted: false },
+        });
+        let sound = Arc::new(Mutex::new(devices));
+        let change = |pair: &mut Dev, level| {
+            let (read, write) = (sound.clone(), sound.clone());
+            speaking_changed(
+                pair,
+                level,
+                move || Some(read.lock().unwrap().clone()),
+                move |_, volume, _, valid| {
+                    let mut devices = write.lock().unwrap();
+                    if !valid(&devices) {
+                        return false;
+                    }
+                    devices.outputs[0].volume.level = volume;
+                    true
+                },
+            )
+        };
+        let volume = || sound.lock().unwrap().outputs[0].volume.level;
+        let late = change(&mut pair, 1).unwrap();
+        let inner = Mutex::new(Inner::default());
+        inner.lock().unwrap().devices.insert(addr.into(), pair);
+        assert!(dispatch_microphone(&inner, addr, true, None, |_| Some(|_: bool, _: &[Vec<u8>]| true)));
+        late();
+        assert_eq!(volume(), 0.8, "a delayed report lowered playback after recording started");
+        let mut pair = inner.lock().unwrap().devices.remove(addr).unwrap();
+        assert_eq!(microphone_messages(&mut pair, false), [proto::stop_microphone()]);
+        let late = change(&mut pair, 1).unwrap();
+        apply_locally(&mut pair, &Change::ConversationAwareness(false));
+        late();
+        assert_eq!(volume(), 0.8, "an explicit change canceled the pending reduction");
+        apply_locally(&mut pair, &Change::ConversationAwareness(true));
+        change(&mut pair, 1).unwrap()();
+        assert_eq!(volume(), 0.2);
+        change(&mut pair, 8).unwrap()();
+        assert_eq!(volume(), 0.8);
+        change(&mut pair, 1).unwrap()();
+        let late = change(&mut pair, 8).unwrap();
+        disconnected(&mut pair);
+        sound.lock().unwrap().outputs[0].volume.level = 0.5;
+        late();
+        assert_eq!(volume(), 0.5);
+        if let Some(restore) = change(&mut pair, 8) {
+            restore();
+        }
+        assert_eq!(volume(), 0.5, "the reconnected pair has no old volume to restore");
+        change(&mut pair, 1).unwrap()();
+        sound.lock().unwrap().outputs[0].volume.level = 0.4;
+        change(&mut pair, 8).unwrap()();
+        assert_eq!(volume(), 0.4, "keep the person's change");
+        change(&mut pair, 1).unwrap()();
+        let restore = change(&mut pair, 8).unwrap();
+        sound.lock().unwrap().outputs[0].bluetooth.as_mut().unwrap().address = "02:00:00:00:0A:02".into();
+        restore();
+        assert_eq!(volume(), 0.1, "a different pair reused the output name");
+    }
+
+    #[test]
     fn a_bud_removed_during_play_keeps_the_second_player_paused() {
         let desk = Arc::new(Desk { both_accept: true, ..Desk::default() });
         let pair = Arc::downgrade(&desk);
@@ -1347,6 +1551,105 @@ mod tests {
         let mut resumed: Vec<_> = actions[4..].iter().map(String::as_str).collect();
         resumed.sort_unstable();
         assert_eq!(resumed, ["play music", "play radio"]);
+    }
+
+    #[test]
+    fn a_delayed_stop_cannot_silence_a_reconnected_microphone() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut pair = Dev::default();
+        let old = pair.source.clone();
+        old.store(1, Relaxed);
+        disconnected(&mut pair);
+        let current = pair.source.clone();
+        pair.info.settings.conversation_awareness = Some(true);
+        current.store(1, Relaxed);
+        let inner = Mutex::new(Inner::default());
+        let addr = "02:00:00:00:0A:01";
+        inner.lock().unwrap().devices.insert(addr.into(), pair);
+        let wire = std::cell::RefCell::new(Vec::new());
+        let seen = &wire;
+        let record = move |_: &Dev| {
+            Some(move |_: bool, msgs: &[Vec<u8>]| {
+                seen.borrow_mut().extend_from_slice(msgs);
+                true
+            })
+        };
+        assert!(dispatch_microphone(&inner, addr, true, Some((&current, 1)), record));
+        assert_eq!(wire.take(), [proto::start_microphone(), proto::set_on(Setting::Conversation, false)]);
+        // Reusing an address and event number does not revive the old source.
+        assert!(!dispatch_microphone(&inner, addr, false, Some((&old, 1)), record));
+        current.store(3, Relaxed);
+        assert!(!dispatch_microphone(&inner, addr, false, Some((&current, 2)), record));
+
+        // The buds acknowledged the temporary change.
+        inner.lock().unwrap().devices.get_mut(addr).unwrap().info.settings.conversation_awareness = Some(false);
+        // The listener can resume before the channel accepts the Stop.
+        // Nested dispatch is synchronous so the order is deterministic.
+        assert!(dispatch_microphone(&inner, addr, false, Some((&current, 3)), |_| Some(|on: bool, msgs: &[Vec<u8>]| {
+            assert!(inner.try_lock().is_ok(), "the Bluetooth write blocked the service");
+            if !on {
+                current.store(4, Relaxed);
+                assert!(dispatch_microphone(&inner, addr, true, Some((&current, 4)), record));
+            }
+            wire.borrow_mut().extend_from_slice(msgs);
+            true
+        })));
+        assert_eq!(wire.take(), [proto::stop_microphone(), proto::set_on(Setting::Conversation, true), proto::start_microphone(), proto::set_on(Setting::Conversation, false)]);
+
+        // A failed send can finish after a new connection is recording.
+        assert!(!dispatch_microphone(&inner, addr, false, None, |_| Some(|_: bool, _: &[Vec<u8>]| {
+            {
+                let mut state = inner.try_lock().unwrap();
+                let d = state.devices.get_mut(addr).unwrap();
+                disconnected(d);
+                d.info.settings.conversation_awareness = Some(true);
+            }
+            assert!(dispatch_microphone(&inner, addr, true, None, record));
+            false
+        })));
+        assert!(dispatch_microphone(&inner, addr, false, None, record));
+        assert_eq!(wire.take(), [proto::start_microphone(), proto::set_on(Setting::Conversation, false), proto::stop_microphone(), proto::set_on(Setting::Conversation, true)]);
+
+        // A failed start must not be mistaken for a running microphone.
+        assert!(!dispatch_microphone(&inner, addr, true, None, |_| Some(|_: bool, _: &[Vec<u8>]| false)));
+        assert!(dispatch_microphone(&inner, addr, true, None, record));
+        assert_eq!(wire.take()[0], proto::start_microphone());
+    }
+
+    #[test]
+    fn stopping_a_recording_keeps_an_explicit_conversation_choice() {
+        let inner = Mutex::new(Inner::default());
+        let addr = "02:00:00:00:0A:02";
+        let mut pair = Dev::default();
+        pair.info.settings.conversation_awareness = Some(true);
+        inner.lock().unwrap().devices.insert(addr.into(), pair);
+        let record = |on| {
+            let wire = std::cell::RefCell::new(Vec::new());
+            assert!(dispatch_microphone(&inner, addr, on, None, |_| Some(|_: bool, msgs: &[Vec<u8>]| {
+                wire.borrow_mut().extend_from_slice(msgs);
+                true
+            })));
+            wire.into_inner()
+        };
+        assert_eq!(record(true), [proto::start_microphone(), proto::set_on(Setting::Conversation, false)]);
+        apply_locally(inner.lock().unwrap().devices.get_mut(addr).unwrap(), &Change::ConversationAwareness(false));
+        assert_eq!(record(false), [proto::stop_microphone()]);
+
+        // Stop has sent its temporary restore. Another recording queues
+        // up and the person switches awareness off before Start runs.
+        apply_locally(inner.lock().unwrap().devices.get_mut(addr).unwrap(), &Change::ConversationAwareness(true));
+        assert_eq!(record(true), [proto::start_microphone(), proto::set_on(Setting::Conversation, false)]);
+        let wire = std::cell::RefCell::new(Vec::new());
+        assert!(dispatch_microphone(&inner, addr, false, None, |_| Some(|on: bool, msgs: &[Vec<u8>]| {
+            wire.borrow_mut().extend_from_slice(msgs);
+            if !on {
+                assert!(record(true).is_empty());
+                apply_locally(inner.try_lock().unwrap().devices.get_mut(addr).unwrap(), &Change::ConversationAwareness(false));
+            }
+            true
+        })));
+        assert_eq!(wire.into_inner(), [proto::stop_microphone(), proto::set_on(Setting::Conversation, true), proto::start_microphone()]);
+        assert_eq!(record(false), [proto::stop_microphone()]);
     }
 
     #[test]
@@ -1401,6 +1704,13 @@ mod tests {
         d.right = charge(81);
         inner.refresh_devices(&status);
         assert_eq!(inner.state().connected().unwrap().lowest(), Some(81));
+
+        // BlueZ can reconnect before the old channel's worker exits.
+        status.devices[0].connected = false;
+        assert!(inner.refresh_devices(&status).is_empty());
+        status.devices[0].connected = true;
+        assert_eq!(inner.refresh_devices(&status).len(), 1);
+        assert!(inner.refresh_devices(&status).is_empty());
     }
 
     fn ago(s: u64) -> Option<Instant> {
@@ -1428,22 +1738,52 @@ mod tests {
             };
             Devices { inputs: rows(), outputs: rows(), ..Default::default() }
         };
-        for kind in [Kind::Input, Kind::Output] {
-            for (after, expected) in [("built-in", "airpods"), ("usb", "usb")] {
-                let current = std::cell::RefCell::new(devices("built-in"));
-                let mut first = true;
-                let set = |_, target: &str| {
-                    if std::mem::take(&mut first) {
-                        current.replace(devices(after));
-                        return Err("the new device isn't ready");
-                    }
-                    current.replace(devices(target));
-                    Ok(())
-                };
-                select_default(&devices("built-in"), kind, "airpods", || Ok(current.borrow().clone()), set).unwrap();
-                assert_eq!(current.borrow().default_device(kind).unwrap().name, expected);
+        let original = "02:00:00:00:0A:01";
+        let pair = |default, address: Option<&str>| {
+            let mut d = devices(default);
+            for rows in [&mut d.inputs, &mut d.outputs] {
+                rows[1].bluetooth = address.map(|a| audio::Bluetooth { address: a.into(), ..Default::default() });
             }
+            d
+        };
+        let before = pair("built-in", Some(original));
+        let mut silent = pair("", Some(original));
+        silent.no_output = true;
+        let check = |kind, before: &Devices, next: &Devices, retry: bool, wanted: &str, expected: Option<&str>| {
+            let mut live = if retry { before.clone() } else { next.clone() };
+            let mut sent = 0;
+            select_default(before, kind, wanted, |requested, name, current| {
+                assert_eq!(requested, kind, "an automatic switch changed the wrong direction");
+                if !current(&live) {
+                    return Ok(false);
+                }
+                sent += 1;
+                if retry && sent == 1 {
+                    live = next.clone();
+                    return Err("the new device isn't ready");
+                }
+                live = devices(name);
+                Ok(true)
+            })
+            .unwrap();
+            assert_eq!(live.default_device(kind).map(|d| d.name.as_str()), expected);
+            assert_eq!(sent, usize::from(retry) + usize::from(expected == Some(wanted)));
+        };
+        for retry in [false, true] {
+            for kind in [Kind::Input, Kind::Output] {
+                check(kind, &before, &pair("built-in", Some("02:00:00:00:0a:01")), retry, "airpods", Some("airpods"));
+                check(kind, &before, &pair("usb", Some(original)), retry, "airpods", Some("usb"));
+                for other in [None, Some(""), Some("02:00:00:00:0A:02")] {
+                    check(kind, &before, &pair("built-in", other), retry, "airpods", Some("built-in"));
+                    check(kind, &pair("airpods", Some(original)), &pair("airpods", other), retry, "built-in", Some("airpods"));
+                }
+            }
+            check(Kind::Output, &before, &silent, retry, "airpods", None);
+            let monitors = pair("airpods", Some(original));
+            check(Kind::Input, &monitors, &monitors, retry, "built-in", Some("built-in"));
         }
+        check(Kind::Output, &silent, &silent, false, "airpods", None);
+        check(Kind::Input, &silent, &silent, false, "airpods", Some("airpods"));
     }
 
     /// Where to record from, chosen while a pair is connected, is made
