@@ -3434,6 +3434,46 @@ mod tests {
     }
 
     #[test]
+    fn a_reused_group_handle_cannot_take_another_senders_private_message() {
+        use super::*;
+        if !in_private_runtime() {
+            return;
+        }
+        let mut service = service(mpsc::channel().0, Notifier::unconnected(), PhoneSettings::default());
+        service.state.kind = Kind::Android;
+        let old = r#"<msg handle="D1" sender_addressing="+12025550111" recipient_addressing="+12025550112;+12025550113" subject="Group trip" datetime="20261118T121001Z" read="no"/>"#;
+        read_mailbox(&mut service, None, old, "", &[]);
+        let first = conversations(&mut service);
+        let [group] = first.as_slice() else { panic!("expected one group") };
+        assert!(group.is_group());
+
+        // A shorter listing may reformat the sender or leave it out.
+        for sender in ["(202) 555-0111", ""] {
+            let short = old.replace(";+12025550113", "").replace("+12025550111", sender);
+            read_mailbox(&mut service, None, &short, "", &[]);
+            assert_eq!(conversations(&mut service), first);
+        }
+
+        // A later connection reuses D1. Its full text must not replace the group's text.
+        let next = r#"<msg handle="D1" sender_addressing="+12025550114" recipient_addressing="+12025550112" subject="The private meeting is at" datetime="20261119T121001Z" read="no"/>"#;
+        let body = "BEGIN:BMSG\nBEGIN:VCARD\nTEL:+12025550114\nEND:VCARD\nBEGIN:BENV\nBEGIN:VCARD\nTEL:+12025550112\nEND:VCARD\nBEGIN:MSG\nThe private meeting is at noon\nEND:MSG\nEND:BENV\nEND:BMSG";
+        read_mailbox(&mut service, None, next, "", &[("D1", body)]);
+        let rows = conversations(&mut service);
+        let previous = rows.iter().find(|t| t.key == group.key).unwrap();
+        assert_eq!(previous.messages[0].text, "Group trip");
+        assert_eq!(rows.len(), 2);
+        let direct = rows.iter().find(|t| t.address == "+12025550114").unwrap();
+        assert_eq!(direct.messages[0].text, "The private meeting is at noon");
+        let (tx, commands) = mpsc::channel();
+        service.session = Some(tx);
+        let (tx, reply) = mpsc::channel();
+        service.ask(Request::MarkRead { key: group.key.clone() }, false, tx);
+        assert!(reply.try_recv().unwrap().ok);
+        assert!(commands.try_recv().is_err(), "reading the old group marked a private message");
+        assert_eq!(service.state.unread, 1);
+    }
+
+    #[test]
     fn a_reused_handle_with_a_different_sender_and_no_database_id_keeps_both_messages() {
         use super::*;
         if !in_private_runtime() {

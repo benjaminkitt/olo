@@ -324,15 +324,19 @@ impl Service {
         let thread = &self.threads[ti];
         let old = &thread.messages[mi];
         let Some(mut group) = group else {
-            // Without a stable database ID the phone may have reused
-            // a handle for a different direct conversation. Keep the
-            // old history, but only the new message owns the handle.
-            if !thread.is_group()
-                && !thread.address.is_empty()
-                && !self.scope.same_database
+            // A new connection can reuse an incoming group's handle for
+            // a private message. A shorter recipient list alone proves
+            // nothing, but two different senders rule out the old message.
+            let previous = match old.group.as_ref() {
+                Some(group) if !old.outgoing && !outgoing => group.sender.as_ref().map(|p| p.address.as_str()),
+                Some(_) => None,
+                None => Some(thread.address.as_str()),
+            };
+            if !self.scope.same_database
                 && !self.scope.handles.contains(&row.handle)
+                && let Some(address) = previous.filter(|a| !a.trim().is_empty())
                 && let Some(p) = &direct
-                && pbap::key(&thread.address) != pbap::key(&p.address)
+                && pbap::key(address) != pbap::key(&p.address)
             {
                 self.withdraw(Some(&row.handle));
                 self.threads[ti].messages[mi].retired = true;
