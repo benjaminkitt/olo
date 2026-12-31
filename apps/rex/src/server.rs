@@ -372,9 +372,9 @@ fn shown(managed: &mut Managed, mut server: Server) {
 async fn could_not_look(hub: &Arc<RexHub>, managed: &Managed, failed: Failed) -> Stage {
     hub.forget_ssh(&managed.target.as_root(managed.root_key.clone())).await;
     if failed.refused {
-        let keys = hub.agent_keys().await;
+        let (keys, olo_agent) = hub.agent_keys().await;
         let chosen = managed.root_key.as_ref().and_then(|tried| keys.iter().position(|k| k.fingerprint == *tried)).unwrap_or(0);
-        return Stage::RootKey { keys, chosen };
+        return Stage::RootKey { keys, chosen, olo_agent };
     }
     Stage::Failed {
         what: olo_kit::tr!("Couldn’t look at {}", managed.name).into(),
@@ -387,7 +387,7 @@ async fn could_not_look(hub: &Arc<RexHub>, managed: &Managed, failed: Failed) ->
 
 /// A key chosen for root in the menu.
 pub fn choose_key(i: usize) {
-    if let Some(Live { managed: Managed { stage: Stage::RootKey { chosen, keys }, .. }, .. }) = live().as_mut()
+    if let Some(Live { managed: Managed { stage: Stage::RootKey { chosen, keys, .. }, .. }, .. }) = live().as_mut()
         && i < keys.len()
     {
         *chosen = i;
@@ -403,7 +403,7 @@ pub fn again(hub: &Arc<RexHub>) {
     {
         let mut live = live();
         let Some(live) = live.as_mut() else { return };
-        if let Stage::RootKey { keys, chosen } = &live.managed.stage {
+        if let Stage::RootKey { keys, chosen, .. } = &live.managed.stage {
             live.managed.root_key = keys.get(*chosen).map(|k| k.fingerprint.clone());
         }
     }
@@ -1052,8 +1052,8 @@ pub fn demo(named: &str) -> Option<Managed> {
             server: Some(Server { facts: facts(Unit::default(), Unit::default()), login_up: None, sessions: Vec::new(), ..login }),
             ..base
         },
-        "key" => Managed { stage: Stage::RootKey { keys, chosen: 0 }, server: None, ..base },
-        "nokeys" => Managed { stage: Stage::RootKey { keys: Vec::new(), chosen: 0 }, server: None, ..base },
+        "key" => Managed { stage: Stage::RootKey { keys, chosen: 0, olo_agent: false }, server: None, ..base },
+        "nokeys" | "nokeys-olo" => Managed { stage: Stage::RootKey { keys: Vec::new(), chosen: 0, olo_agent: named == "nokeys-olo" }, server: None, ..base },
         _ => return None,
     })
 }

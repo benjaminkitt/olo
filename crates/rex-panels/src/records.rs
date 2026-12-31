@@ -663,7 +663,13 @@ pub enum Stage {
     /// Signing in as root and asking how the server stands.
     Looking,
     /// Root there took none of the keys offered: which to offer.
-    RootKey { keys: Vec<AgentKey>, chosen: usize },
+    RootKey {
+        keys: Vec<AgentKey>,
+        chosen: usize,
+        /// Only offer Open Passwords when Rex identified its SSH agent.
+        #[serde(default)]
+        olo_agent: bool,
+    },
     /// How it stands is shown.
     Shown,
     /// `action` put to the person: what it runs, what it costs.

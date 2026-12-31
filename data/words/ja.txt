@@ -6043,6 +6043,9 @@ Disk Usage
 Disk:
 ディスク:
 
+DiskBackup needs this key to read the backups.
+DiskBackupでバックアップを読み取るために必要な鍵です。
+
 DiskBackup
 DiskBackup
 
@@ -6117,6 +6120,9 @@ Disks
 
 Disks plugged in
 接続中のディスク
+
+Dismiss Item
+項目を却下
 
 Dismiss {n} Items
 other: {n}件を却下
@@ -6474,6 +6480,12 @@ Each command acts on every job selected that it can. Choose one alone to see its
 
 Each command acts on every screen selected that it can. Choose one alone to watch it.
 各コマンドは、選択した画面のうち実行できるものすべてに働きます。画面を見るには 1つだけ選んでください。
+
+Each core
+各コア
+
+Each core now
+各コアの現在の使用率
 
 Each core ({})
 各コア（{}）
@@ -14306,7 +14318,7 @@ No agents
 エージェントなし
 
 No agents in this project.
-このプロジェクトにエージェントはいません。
+エージェントがいません。
 
 The host didn’t confirm the message to {} ({}): it may not have been sent, and what you wrote is back in its draft.
 {} へのメッセージについてホストの確認が得られませんでした（{}）。送信されていない可能性があります。書いた内容は下書きに戻してあります。
@@ -17494,6 +17506,9 @@ Quota Left
 Quota unavailable
 残りの利用枠を取得できません
 
+Quotas
+利用枠
+
 Quotas:
 利用枠:
 
@@ -18243,6 +18258,12 @@ Replaced by a newer one
 
 Replace…
 置換…
+
+{} wrote:
+{}さんのメール：
+
+On {}, {} wrote:
+{0}、{1}さんのメール：
 
 Reply
 返信
@@ -24913,6 +24934,12 @@ Update Olo on “{}” to stop a screen from here.
 Update Olo on “{}” to take control.
 操作を引き継ぐには、「{}」の Olo をアップデートしてください。
 
+Update Only {}…
+{}だけ更新…
+
+Update Only {n} Packages…
+other: {n}個のパッケージだけ更新…
+
 Update Only This…
 この項目だけ更新…
 
@@ -26554,6 +26581,9 @@ Your agents and repositories:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 バックアップは送信前に、このコンピューターだけが持つ鍵で暗号化します。ほかのコンピューターでも読めるよう、鍵をPasswordsにも保存してください。
 
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+バックアップはこのコンピューターから送信される前に暗号化されます。鍵はまだ Passwords に保存されていません。どのコンピューターでも復元できるよう保存してください。
+
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 バックアップは送信前に暗号化します。鍵はPasswordsに「DiskBackup Key」として保存されており、どのコンピューターでも復元できます。
 
@@ -26748,6 +26778,9 @@ Zoom to 50%
 
 Zoom vertically
 縦方向にズーム
+
+Zoomed
+ズーム中
 
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
@@ -28234,6 +28267,12 @@ the last 24 hours
 the last backup didn’t finish ({})
 前回のバックアップが完了しませんでした（{}）
 
+Over {}
+{}
+
+{} · over {}
+{} · {}
+
 the last {n} hours
 other: 過去{n}時間
 
@@ -28923,6 +28962,9 @@ other: {n}件のピンがあなたを待っています
 
 {n} pins wait for your answer
 other: {n}件のピンが回答を待っています
+
+{n} ports
+other: {n}個のポート
 
 {n} ports forwarded here.
 other: {n}個のポートをここに転送中。
@@ -46696,6 +46738,9 @@ Agent finished
 Agent working
 エージェントが作業中です
 
+Can’t load panes
+ペインを読み込めません
+
 Choose a floating layer.
 フローティングレイヤーを選んでください。
 
@@ -46752,6 +46797,9 @@ Couldn’t check the session’s programs. {}
 
 Couldn’t close the session.
 セッションを閉じられませんでした。
+
+Couldn’t copy a reference.
+参照をコピーできませんでした。
 
 Couldn’t copy the dragged files.
 ドラッグしたファイルをコピーできませんでした。
@@ -46821,6 +46869,9 @@ Insert in {}.
 
 Keep Session
 セッションを残す
+
+Loading panes…
+ペインを読み込み中…
 
 Looking for names…
 名前を検索中…
@@ -54390,3 +54441,15 @@ OTalk update fieldbook · Correct the species, count or note in place. If the sa
 
 OTalk update fieldbook · Press Ctrl+N for a new sighting. Press Enter in a field or Ctrl+S in a visible form to save.
 Ctrl+N で新しい観察記録を作成します。保存するには、入力欄で Enter を押すか、フォームの表示中に Ctrl+S を押します。
+
+No SSH key available
+利用できる SSH 鍵がありません
+
+Start or unlock your SSH agent and check that it has a key for {}.
+SSH エージェントを起動するかロックを解除して、{} 用の鍵があるか確認してください。
+
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+{} が sudo を使うにはパスワードが必要です。変更を加える前に、Rex は SSH 鍵を使って {} としてサインインします。
+
+Lets apps ask Olo Passwords for logins and SSH keys.
+アプリは Olo Passwords にログイン情報や SSH 鍵を要求できます。

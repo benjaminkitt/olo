@@ -1623,7 +1623,7 @@ mod tests {
             app.program_list.select_row(0);
             cx.invalidate();
         });
-        for (height, heading, titles) in [(230.0, true, true), (250.0, true, true), (280.0, true, true)] {
+        for (height, heading, titles) in [(crate::MIN_HEIGHT, false, true), (223.0, true, true), (230.0, true, true), (250.0, true, true), (280.0, true, true)] {
             let (nodes, _) = drawn_sized(&window, 1254.0, height, |nodes| nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some("Sign In…")));
             let rows = ask(&window, |app, _| f32::from(app.program_list.rows_bounds().size.height));
             assert!(rows >= 2.0 * m::LIST_ROW, "at {height} pt the programs have {rows} pt for rows");
@@ -1655,9 +1655,9 @@ mod tests {
             app.program_list.select_row(2);
             cx.invalidate();
         });
-        let (nodes, _) = drawn_sized(&window, 1254.0, 230.0, |nodes| nodes.iter().any(|n| n.role == "Row"));
+        let (nodes, _) = drawn_sized(&window, 1254.0, crate::MIN_HEIGHT, |nodes| nodes.iter().any(|n| n.role == "Row"));
         let line = nodes.iter().find(|n| n.role == "Label" && n.name.as_deref().is_some_and(|s| s.contains("Antigravity 1.5.31"))).expect("missing quota explanation");
-        assert!(!line.offscreen && line.y + line.height <= 230.0);
+        assert!(!line.offscreen && line.y + line.height <= crate::MIN_HEIGHT);
         window.close();
     }
 
@@ -1738,7 +1738,7 @@ mod tests {
         // 614: since found-3 the tabs are measured with their counts, so a fixed width could
         // be a folded page, or wider than the narrowest, unseen (with the lint's counts they
         // fold at 614 and unfold at 632, 2026-12-09).
-        let tiles: &[(f32, f32)] = &[(1254.0, 226.0), (1486.0, 286.0), (618.0, 356.0), (734.0, 448.0), (406.0, 752.0), (484.0, 934.0), (crate::MIN_WIDTH, crate::MIN_HEIGHT)];
+        let tiles: &[(f32, f32)] = &[(1254.0, 223.0), (1254.0, 226.0), (1486.0, 286.0), (618.0, 356.0), (734.0, 448.0), (406.0, 752.0), (484.0, 934.0), (crate::MIN_WIDTH, crate::MIN_HEIGHT)];
         let mut found = Vec::new();
         let mut under = Vec::new();
         for (what, shown) in states {

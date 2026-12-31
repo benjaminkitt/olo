@@ -613,7 +613,12 @@ def window_section(name, pid, wid, trees=None):
     if not got:
         return None
     w, nodes = got
-    n = next((n for n in nodes if n.get("role") == "ComboBox" and n.get("name") == said_in(SECTION) and n.get("enabled", True)), None)
+    # In a horizontal third Armada keeps its sidebar and folds the same
+    # pages into Project views. Helm still uses Section in that window.
+    names = {said_in(SECTION)}
+    if w and w.get("title") == said_in("Olo Agent Armada"):
+        names.add(said_in("Project views"))
+    n = next((n for n in nodes if n.get("role") == "ComboBox" and n.get("name") in names and n.get("enabled", True)), None)
     if n is None or not w:
         return None
     # The tree prints UiNode's f32 coordinates directly. tree_after_input
@@ -3151,9 +3156,10 @@ def folded_cases(saved):
 
     short = {"Agent Pins": "Pins"}
 
-    def case(refused=(), over=None, unfolds=(), language=None, over_tabs=None, stays=False, fold_after=None, rename_after=None, retiled=False):
+    def case(refused=(), over=None, unfolds=(), language=None, over_tabs=None, stays=False, fold_after=None, rename_after=None, retiled=False, project=False):
         g.update(saved)
         g["LANGUAGE"] = language
+        title = said_in("Olo Agent Armada") if project else "A"
         state = {"shown": 0, "menu": False, "unfolded": fold_after is not None or rename_after is not None, "renamed": False}
         clicks, looks = [], []
         field = {"x": 10, "y": 40, "width": 160, "height": 24}
@@ -3173,10 +3179,10 @@ def folded_cases(saved):
                 names = short | ({"Vault": "Keys"} if state["renamed"] else {})
                 heads = [{"name": names.get(c, c).split(" (")[0], "role": "Tab", "clickable": True, "selected": i == state["shown"], "x": 200 + 60 * i, "y": 10, "width": 50, "height": 20} for i, c in enumerate(choices)]
             else:
-                heads = [{"name": said_in(SECTION), "role": "ComboBox", "value": choices[state["shown"]], "enabled": True, **field}]
+                heads = [{"name": said_in("Project views" if project else SECTION), "role": "ComboBox", "value": choices[state["shown"]], "enabled": True, **field}]
                 if retiled and after_move:
                     heads[0]["width"] = 117.33334350585938  # Same width in tree_after_input.
-            window = {"title": "A", "width": 400, "height": 600, "nodes": [{"name": "A", "role": "Window", "x": 0, "y": 0, "width": 400, "height": 600}, *heads]}
+            window = {"title": title, "width": 400, "height": 600, "nodes": [{"name": title, "role": "Window", "x": 0, "y": 0, "width": 400, "height": 600}, *heads]}
             menu = {"title": "section", "width": popup["width"], "height": popup["height"],
                     "nodes": [{"name": "section", "role": "Window"}] + [{"name": c, "role": "MenuItem", "clickable": True, "x": 0, "y": 20 * i, "width": 180, "height": 20} for i, c in enumerate(choices)]}
             return [window] + ([menu] if state["menu"] else [])
@@ -3214,7 +3220,7 @@ def folded_cases(saved):
             return trees() if req.get("tree") else None
 
         g["ask_app"] = ask
-        g["windows_of"] = lambda name, pid: [{"id": 1, "surface": 35, "title": "A", "pid": me, "content": {"x": 0, "y": 0, "width": 400, "height": 600}, "frame": {"x": 0, "y": 0, "width": 400, "height": 600},
+        g["windows_of"] = lambda name, pid: [{"id": 1, "surface": 35, "title": title, "pid": me, "content": {"x": 0, "y": 0, "width": 400, "height": 600}, "frame": {"x": 0, "y": 0, "width": 400, "height": 600},
                                               **({"popups": [popup]} if state["menu"] else {})}]
         def press_tab(name, pid, wid, x, y):
             click(name, x, y)
@@ -3233,7 +3239,7 @@ def folded_cases(saved):
             if tab == rename_after:
                 state["renamed"] = True
 
-        got = each_tab("s", me, {"id": 1, "title": "A"}, look)
+        got = each_tab("s", me, {"id": 1, "title": title}, look)
         g["LANGUAGE"] = language_was
         return got, looks, choices[state["shown"]], state["menu"], clicks
 
@@ -3258,6 +3264,9 @@ def folded_cases(saved):
     (looked, missed, lost), looks, last, menu, _ = case(language="de")
     checks.append((f"the same in German, its pop-up named in German (\"Bereich\"): looked at {looked}, not {missed}, lost {lost}; shown at the end {last}",
                    looked == ["Agent", "Status", "Agent Pins", "Providers", "Vault"] and missed == [] and lost == [] and last == "Agent" and not menu))
+    (looked, missed, lost), looks, last, menu, _ = case(language="de", project=True)
+    checks.append((f"Armada's Project views in a horizontal third visited {looked} and returned to {last}",
+                   looked == ["Agent", "Status", "Agent Pins", "Providers", "Vault"] and not missed and not lost and last == "Agent" and not menu))
     (looked, missed, lost), looks, last, menu, _ = case(unfolds=("Agent Pins",))
     checks.append((f"a page whose window unfolds its tabs (Armada's Agent Pins in a vertical half): looked at {looked}, lost {lost}; each look {looks}; shown at the end {last}",
                    looked == ["Agent", "Status", "Agent Pins", "Providers", "Vault"] and missed == [] and lost == [] and last == "Agent" and not menu

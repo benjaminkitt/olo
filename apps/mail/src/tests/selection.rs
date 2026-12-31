@@ -90,6 +90,37 @@ fn the_composer_names_the_sender_and_recipient_in_japanese() {
 }
 
 #[test]
+fn a_narrow_reply_keeps_its_quoted_sender_and_all_three_actions() {
+    if !in_languages(&["fr", "ru"]) {
+        return;
+    }
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::new("mail-reply-language-");
+    let store = Store::at(dir.path());
+    let window = olo_kit::open_window(WindowOptions::new("Mail", 1180.0, 740.0), move |cx| Mail::with_store(cx, store, Settings::default(), true));
+    let editor = ask(&window, |v, cx| {
+        let message = olo_mail::mime::read(b"From: Marie <m@example.org>\r\nSubject: Plan\r\n\r\nDeck A\r\n");
+        let draft = composer::Opening::reply(&olo_mail::demo::accounts(), 0, &message, composer::How::Reply, "plan".into(), None, 0, true);
+        composer::Composer::open(draft, 1, v.store.clone(), cx.messenger())
+    });
+    olo_kit::lint::drawn(&editor, |cx| cx.resize_window(olo_kit::size(olo_kit::px(400.), olo_kit::px(360.))));
+    olo_kit::lint::settle(&editor);
+    let nodes = olo_kit::lint::nodes(&editor);
+    let header = if olo_kit::words::current().code == "fr" { "Marie a écrit :" } else { "Сообщение от Marie:" };
+    let quote = format!("{header}\n> Deck A");
+    assert!(nodes.iter().any(|n| n.role == "TextInput" && n.value.as_deref().is_some_and(|s| s.contains(quote.as_str()))), "{nodes:?}");
+    for label in ["Attach File…", "Save Draft", "Send"] {
+        let button = nodes.iter().find(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr(label))).expect(label);
+        assert!(
+            button.enabled && !button.offscreen && button.x + button.width <= 400. - olo_kit::metrics::WINDOW_INSET && button.y + button.height <= 360. - olo_kit::metrics::WINDOW_INSET,
+            "{button:?}"
+        );
+    }
+    editor.close();
+    window.close();
+}
+
+#[test]
 fn the_composer_offers_mails_commands_and_profile_shortcuts() {
     use olo_kit::{Keystroke, app_menu, menu};
 

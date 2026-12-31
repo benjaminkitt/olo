@@ -2012,6 +2012,7 @@ Disk
 Disk Space
 Disk Usage
 Disk:
+DiskBackup needs this key to read the backups.
 DiskBackup
 DiskBackup can’t use the “config” file here. Choose another folder.
 DiskBackup couldn’t open “config” in {}. Passwords couldn’t provide a key ({}).
@@ -2037,6 +2038,7 @@ DiskBackup…
 DiskUsage
 Disks
 Disks plugged in
+Dismiss Item
 Dismiss {n} Items
 Dismiss {n} Items…
 Dismiss {n} items?
@@ -2156,6 +2158,8 @@ Each box {} shows that Auto Approve may answer is answered Yes at once.
 Each cluster’s cores change speed together; the governor decides how
 Each command acts on every job selected that it can. Choose one alone to see its output.
 Each command acts on every screen selected that it can. Choose one alone to watch it.
+Each core
+Each core now
 Each core ({})
 Each display has workspaces of its own.
 Each display is at its own best resolution and scale now: no rotation, mirroring, HDR or VRR, and night light off. Yours come back as you leave.
@@ -5829,6 +5833,7 @@ Quit {} Processes
 Quit, dropping the touches
 Quota Left
 Quota unavailable
+Quotas
 Quotas:
 Quote
 R
@@ -6079,6 +6084,8 @@ Replace with
 Replace with:
 Replaced by a newer one
 Replace…
+{} wrote:
+On {}, {} wrote:
 Reply
 Reply to
 Reply to {}
@@ -8302,6 +8309,8 @@ Update Olo on “{}” to clear a screen’s history from here.
 Update Olo on “{}” to delete a screen from here.
 Update Olo on “{}” to stop a screen from here.
 Update Olo on “{}” to take control.
+Update Only {}…
+Update Only {n} Packages…
 Update Only This…
 Update Rex on {} to {}?
 Update Selected Only…
@@ -8849,6 +8858,7 @@ Your SSH key can’t be added to olo-agent-armada
 Your SSH keys from Passwords, for ssh and git.
 Your agents and repositories:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 Your browser was signed in as that account. Sign out of it there first, or choose Accounts ▸ Copy Sign-In Link once the page opens and paste it into a private window.
 Your face wasn’t recognized. Type your password.
@@ -8914,6 +8924,7 @@ Zoom to Fit
 Zoom to 75%
 Zoom to 50%
 Zoom vertically
+Zoomed
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 a PIN set
 a backup
@@ -9409,6 +9420,8 @@ the keyring can't be read: {}
 the keyring can't keep it: {}
 the last 24 hours
 the last backup didn’t finish ({})
+Over {}
+{} · over {}
 the last {n} hours
 the last {n} minutes
 the last {n} seconds
@@ -9639,6 +9652,7 @@ Quiet by schedule
 {n} pins ask you to look at them
 {n} pins wait for you
 {n} pins wait for your answer
+{n} ports
 {n} ports forwarded here.
 {n} private keys in ~/.ssh
 {n} problems
@@ -15563,6 +15577,7 @@ Agent blocked
 Agent failed
 Agent finished
 Agent working
+Can’t load panes
 Choose a floating layer.
 Choose a host first.
 Choose a terminal pane first.
@@ -15582,6 +15597,7 @@ Copy movement canceled.
 Could not attach to the destination. {}
 Couldn’t check the session’s programs. {}
 Couldn’t close the session.
+Couldn’t copy a reference.
 Couldn’t copy the dragged files.
 Couldn’t download the selection.
 Couldn’t drop the files.
@@ -15605,6 +15621,7 @@ Insert Photo
 Insert cd
 Insert in {}.
 Keep Session
+Loading panes…
 Looking for names…
 Move Pane to Tab
 No matching files or folders.
@@ -18128,3 +18145,7 @@ OTalk update billing · In wide, short windows, Previous and Next stay above the
 OTalk update fieldbook · The calendar marks saved outings. Enter a site to see its dates. Press Alt+Down in Date, move with the arrow keys and press Enter. Escape cancels.
 OTalk update fieldbook · Correct the species, count or note in place. If the saved sighting has changed, Fieldbook keeps your draft and disables Save Changes and Remove.
 OTalk update fieldbook · Press Ctrl+N for a new sighting. Press Enter in a field or Ctrl+S in a visible form to save.
+No SSH key available
+Start or unlock your SSH agent and check that it has a key for {}.
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+Lets apps ask Olo Passwords for logins and SSH keys.

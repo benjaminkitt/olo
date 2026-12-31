@@ -6043,6 +6043,9 @@ Disk Usage
 Disk:
 磁盘：
 
+DiskBackup needs this key to read the backups.
+DiskBackup 需要此密钥才能读取备份。
+
 DiskBackup
 DiskBackup
 
@@ -6117,6 +6120,9 @@ Disks
 
 Disks plugged in
 已插入的磁盘
+
+Dismiss Item
+移除项目
 
 Dismiss {n} Items
 other: 移除 {n} 项
@@ -6474,6 +6480,12 @@ Each command acts on every job selected that it can. Choose one alone to see its
 
 Each command acts on every screen selected that it can. Choose one alone to watch it.
 每个命令都会作用于所选屏幕中所有适用的屏幕。只选一个即可观看它。
+
+Each core
+每个核心
+
+Each core now
+各核心的当前使用率
 
 Each core ({})
 每个核心（{}）
@@ -17494,6 +17506,9 @@ Quota Left
 Quota unavailable
 配额不可用
 
+Quotas
+额度
+
 Quotas:
 额度：
 
@@ -18243,6 +18258,12 @@ Replaced by a newer one
 
 Replace…
 替换…
+
+{} wrote:
+{} 写道：
+
+On {}, {} wrote:
+{1} 于 {0} 写道：
 
 Reply
 回复
@@ -24913,6 +24934,12 @@ Update Olo on “{}” to stop a screen from here.
 Update Olo on “{}” to take control.
 请更新“{}”上的 Olo，才能接管控制。
 
+Update Only {}…
+仅更新 {}…
+
+Update Only {n} Packages…
+other: 仅更新 {n} 个软件包…
+
 Update Only This…
 仅更新此项…
 
@@ -26554,6 +26581,9 @@ Your agents and repositories:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 备份离开本机前已用本机独有的密钥加密。请也将密钥存入 Passwords，否则在其他电脑上无法读取备份。
 
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+备份在从这台电脑发出前会先加密。密钥尚未存入 Passwords。请将其保存在那里，以便在任意电脑上恢复备份。
+
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 备份离开本机前会先加密。密钥保存在 Passwords 的“DiskBackup Key”项中，可用它在任意电脑上恢复备份。
 
@@ -26748,6 +26778,9 @@ Zoom to 50%
 
 Zoom vertically
 垂直缩放
+
+Zoomed
+已放大
 
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
@@ -28234,6 +28267,12 @@ the last 24 hours
 the last backup didn’t finish ({})
 上次备份未完成（{}）
 
+Over {}
+{}
+
+{} · over {}
+{} · {}
+
 the last {n} hours
 other: 过去 {n} 小时
 
@@ -28923,6 +28962,9 @@ other: {n} 个置顶项在等您
 
 {n} pins wait for your answer
 other: {n} 个置顶项等待您的回答
+
+{n} ports
+other: {n} 个端口
 
 {n} ports forwarded here.
 other: 已转发 {n} 个端口到此电脑。
@@ -46696,6 +46738,9 @@ Agent finished
 Agent working
 智能体正在工作
 
+Can’t load panes
+无法加载窗格
+
 Choose a floating layer.
 请选择浮动图层。
 
@@ -46752,6 +46797,9 @@ Couldn’t check the session’s programs. {}
 
 Couldn’t close the session.
 无法关闭会话。
+
+Couldn’t copy a reference.
+无法复制引用。
 
 Couldn’t copy the dragged files.
 无法复制拖动的文件。
@@ -46821,6 +46869,9 @@ Insert in {}.
 
 Keep Session
 保留会话
+
+Loading panes…
+正在加载窗格…
 
 Looking for names…
 正在查找名称…
@@ -54390,3 +54441,15 @@ OTalk update fieldbook · Correct the species, count or note in place. If the sa
 
 OTalk update fieldbook · Press Ctrl+N for a new sighting. Press Enter in a field or Ctrl+S in a visible form to save.
 按 Ctrl+N 新建观鸟记录。在输入框中按 Enter 可保存，表单可见时也可按 Ctrl+S 保存。
+
+No SSH key available
+没有可用的 SSH 密钥
+
+Start or unlock your SSH agent and check that it has a key for {}.
+请启动或解锁 SSH 代理，并确认其中有用于 {} 的密钥。
+
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+{} 需要密码才能使用 sudo。更改任何设置前，Rex 会使用 SSH 密钥以 {} 的身份登录。
+
+Lets apps ask Olo Passwords for logins and SSH keys.
+允许应用向 Olo Passwords 请求登录信息和 SSH 密钥。

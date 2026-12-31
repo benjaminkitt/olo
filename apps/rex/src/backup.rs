@@ -261,14 +261,7 @@ fn desktop_keyring_key() -> Option<Key> {
 }
 
 fn keep_key_in_passwords(key: &Key) -> Result<(), String> {
-    let request = olo_keychain::Request::KeepSecret {
-        title: KEY_TITLE.into(),
-        secret: key.to_hex(),
-        note: olo_kit::words::tr(
-            "The key to DiskBackup's backups: without it they can't be read. DiskBackup keeps a copy in this computer's keyring; on another computer or Rex host, it reads it from here.",
-        )
-        .into(),
-    };
+    let request = olo_keychain::Request::KeepSecret { title: KEY_TITLE.into(), secret: key.to_hex(), note: olo_kit::words::tr("DiskBackup needs this key to read the backups.").into() };
     match passwords(&request)? {
         olo_keychain::Response::Saved { .. } => Ok(()),
         other => Err(format!("Passwords answered {other:?}")),
@@ -340,7 +333,7 @@ fn prepare_google_drive(address: &str) -> Result<PreparedDrive, String> {
                     olo_keychain::call(&olo_keychain::Request::KeepSecret {
                         title: KEY_TITLE.into(),
                         secret: key.to_hex(),
-                        note: "The key to DiskBackup's backups: without it they can't be read.".into(),
+                        note: olo_kit::words::tr("DiskBackup needs this key to read the backups.").into(),
                     }),
                     Ok(olo_keychain::Response::Saved { .. })
                 );

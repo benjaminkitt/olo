@@ -1,11 +1,8 @@
-//! Olo Agent Armada — cross-platform multi-user desktop client for persistent
-//! agent fleets (`claude`, `codex`, `agy`, `pi`), daemon-owned jobs & counted
-//! resource slots, remote Host Token Manager, and remote Host Agent
-//! Screens viewing & interaction.
+//! Olo Agent Armada manages agents, jobs and build slots on remote hosts.
+//! It also shows Token Manager and Agent Screens on those hosts.
 //!
-//! Runs natively on Olo Desktop AND as a zero-dependency standalone binary on
-//! any Linux Wayland x86_64 desktop or macOS ARM64 (with bundled Noto Sans/Mono
-//! fonts, SVG icons, `libghostty-vt`, and `op` CLI SSH key lookup).
+//! Armada ships with Olo Desktop. The standalone AppImage runs on
+//! x86_64 Linux desktops that use Wayland.
 
 mod accent;
 #[cfg(test)]
@@ -152,12 +149,9 @@ const COUNTDOWN_SHORT: f32 = 480.0;
 /// the words of a request no box is tied to are cut to what is left of the terminal's width.
 const COUNTDOWN_BESIDES: f32 = 72.0;
 const MIN_WIDTH: f32 = 346.0;
-/// The window's least height: what holds its tightest page whole, the agent's head given
-/// way to a box taller than its terminal, its words two rows, the terminal's least and the
-/// message bar (222 points with the window's own rows; at 220 Send ran 2 past the tab's
-/// foot, B4), with room for the rounding of other scales. A horizontal third of the
-/// smallest screen holds it.
-const MIN_HEIGHT: f32 = 230.0;
+/// The middle horizontal third on a 1280 × 800 screen leaves 223 points
+/// below the tab and inside the border. Keep the minimum on the two-point grid.
+const MIN_HEIGHT: f32 = 222.0;
 const SIDEBAR_DEFAULT: f32 = 244.0;
 const SIDEBAR_MIN: f32 = 204.0;
 const REST_MIN: f32 = 470.0;
@@ -4944,14 +4938,18 @@ impl ArmadaApp {
         let fold_strip = stopped_in_filter;
         let filter_row = m::CONTROL_HEIGHT + gap;
         // (`menu_h`: the pages' menu with the gap over it and the one over the list.)
-        let filter_fits = warned_h == 0. || header + warned_h + menu_h + filter_row + 2. * sidebar::TWO_LINE_ROW + edge + foot <= height;
+        let spare = height - header - warned_h - menu_h - filter_row - 2. * sidebar::TWO_LINE_ROW - foot;
+        let filter_fits = warned_h == 0. || spare >= edge;
         let filter_under_pages = tight_v && (filter_in_use || fold_strip || filter_fits);
+        // Find keeps the filter open. Give the last two rows the space below the
+        // bare list first, then count the project field's own inset above the warning.
+        let (notice_gap, edge) = if filter_under_pages && !filter_fits { ((gap + spare).clamp(shell::picker_gap(header), gap), spare.max(0.)) } else { (gap, edge) };
         self.side_pages = full;
 
         col = col.child(div().px(px(m::SPACING)).w_full().flex_shrink_0().child(self.mode_header(width, header, false, cx)));
         if !notices.is_empty() {
             // (A gap under them where the pages' rows follow; their menu brings its own.)
-            col = col.child(padded().pt(px(gap)).pb(px(if full { gap } else { 0. })).children(notices));
+            col = col.child(padded().pt(px(notice_gap)).pb(px(if full { gap } else { 0. })).children(notices));
         }
         // One selection for the pages and the tree: a row of the tree has it on the Agent
         // page, and for a project's screen shown on Agent Screens; a page's row has it
@@ -6608,7 +6606,6 @@ impl View for ArmadaApp {
         self.helm.deck.hide(cx);
         self.refresh_details();
         let win_w = f32::from(cx.viewport_size().width).max(MIN_WIDTH);
-        // A horizontal third can be shorter than the window's requested minimum.
         let win_h = f32::from(cx.viewport_size().height);
         // (Its keys as a terminal's window gets them: Olo Agent Armada is one of Olo's
         // terminals to the keyboard, `app_keys::OLO_TERMINALS`.)
@@ -12011,7 +12008,8 @@ fn main() {
         if let Some(mode) = standalone_mode {
             theme::set_standalone_mode(mode);
         }
-        let opts = WindowOptions { min_size: Some((MIN_WIDTH, MIN_HEIGHT)), keep_size: Some(SharedString::from("main")), ..WindowOptions::new("Olo Agent Armada", 1060.0, 680.0) };
+        let min_height = MIN_HEIGHT + if needs_standalone_csd(is_standalone) { CSD_BAR_HEIGHT } else { 0.0 };
+        let opts = WindowOptions { min_size: Some((MIN_WIDTH, min_height)), keep_size: Some(SharedString::from("main")), ..WindowOptions::new("Olo Agent Armada", 1060.0, 680.0) };
         let window = open_window(opts, move |cx| ArmadaApp::new(restored, cx));
         if !is_standalone {
             olo_kit::instance::listen(APP_ID, olo_kit::proxy());
@@ -14254,7 +14252,7 @@ mod tree_rows {
         let _lint = olo_kit::lint::Lint::new();
         let linger = "2 agents’ sockets are in a login’s runtime folder, and this account doesn’t linger: they will be lost when its last login ends, and those agents cut off. On the host, as this account: loginctl enable-linger \"$(id -un)\" (or start them again: a new run’s sockets are in the daemon’s own folder).";
         let cut = "1 agent is cut off from the daemon: its sockets were removed and couldn’t be made again. Start it again.";
-        for (height, least_rows) in [(225.0, 2.0), (226.0, 2.0), (227.0, 2.0), (230.0, 2.0), (340.0, 3.0), (680.0, 3.0)] {
+        for (height, least_rows) in [(MIN_HEIGHT, 2.0), (223.0, 2.0), (225.0, 2.0), (226.0, 2.0), (227.0, 2.0), (230.0, 2.0), (340.0, 3.0), (680.0, 3.0)] {
             let config = ClientConfig { hosts: Vec::new(), active_host_id: None, ..Default::default() };
             let window = olo_kit::open_window(WindowOptions::new("Olo Agent Armada", 1060.0, height), move |cx| ArmadaApp::with_config(None, config, cx));
             // (A connection the app has: never called here.)
@@ -14285,7 +14283,7 @@ mod tree_rows {
             };
             let list = down.y + down.height - up.y;
             assert!(list >= least_rows * 40.0, "{height} tall: the agents' list is {list} points, less than {least_rows} rows");
-            if height == 230. {
+            if height == MIN_HEIGHT || height == 223. || height == 230. {
                 ask(&window, |app, cx| app.message(Msg::RunCommand("edit.find".into()), cx));
                 ask(&window, |_, _| ());
                 assert!(ask(&window, |app, cx| app.sidebar_search.read(cx).is_focused(cx)));
@@ -15277,7 +15275,8 @@ mod tree_rows {
                 olo_kit::lint::until_drawn(&window, &format!("the card for {what} at {scale}×"), |_, cx| {
                     olo_kit::agent::tree(cx).nodes.iter().any(|n| n.role == "Button" && matches!(n.name.as_deref(), Some("Answer in Terminal" | "Allow Once" | "Review Request…" | "Make It the Lead")))
                 });
-                for height in (MIN_HEIGHT as u32..=720).step_by(2) {
+                // Include the odd height of the middle horizontal third.
+                for height in (MIN_HEIGHT as u32..=226).chain((228..=720).step_by(2)) {
                     let height = height as f32;
                     window.with(move |cx| cx.resize_window(olo_kit::size(px(1060.0), px(height))));
                     olo_kit::lint::until_drawn(&window, &format!("the Agent tab {height} tall at {scale}×"), move |_, cx| !cx.resize_pending() && f32::from(cx.viewport_size().height) == height);

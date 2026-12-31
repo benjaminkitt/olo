@@ -6043,6 +6043,9 @@ Disk Usage
 Disk:
 磁碟：
 
+DiskBackup needs this key to read the backups.
+DiskBackup 需要此金鑰才能讀取備份。
+
 DiskBackup
 DiskBackup
 
@@ -6117,6 +6120,9 @@ Disks
 
 Disks plugged in
 已插入的磁碟
+
+Dismiss Item
+移除項目
 
 Dismiss {n} Items
 other: 移除 {n} 項
@@ -6474,6 +6480,12 @@ Each command acts on every job selected that it can. Choose one alone to see its
 
 Each command acts on every screen selected that it can. Choose one alone to watch it.
 每個指令都會作用於所選螢幕中所有適用的螢幕。只選一個即可觀看它。
+
+Each core
+每個核心
+
+Each core now
+各核心的目前使用率
 
 Each core ({})
 每個核心（{}）
@@ -17494,6 +17506,9 @@ Quota Left
 Quota unavailable
 無法取得配額
 
+Quotas
+額度
+
 Quotas:
 額度：
 
@@ -18243,6 +18258,12 @@ Replaced by a newer one
 
 Replace…
 替換…
+
+{} wrote:
+{} 寫道：
+
+On {}, {} wrote:
+{1} 於 {0} 寫道：
 
 Reply
 回復
@@ -24913,6 +24934,12 @@ Update Olo on “{}” to stop a screen from here.
 Update Olo on “{}” to take control.
 請更新「{}」上的 Olo，才能接管控制。
 
+Update Only {}…
+只更新 {}…
+
+Update Only {n} Packages…
+other: 只更新 {n} 個套件…
+
 Update Only This…
 僅更新此項…
 
@@ -25406,7 +25433,7 @@ Your home folder on {} is backed up every hour, leaving out what can be download
 每小時備份一次 {} 上的個人檔案夾，略過可以重新下載或建置的檔案。設定完成後可隨時更改這些選項。
 
 Your backups are encrypted before they leave {}, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
-備份從 {} 送出前會先加密。密鑰尚未存入 Passwords。請將密鑰儲存在那裡，以便在任何電腦上回復備份。
+備份從 {} 送出前會先加密。金鑰尚未存入 Passwords。請將金鑰存入 Passwords，以便在任何電腦上還原備份。
 
 Your backups are encrypted before they leave {}. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 備份從 {} 送出前會先加密。使用儲存在 Passwords 的「DiskBackup Key」，即可在任何電腦上回復備份。
@@ -26554,6 +26581,9 @@ Your agents and repositories:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 備份離開本機前已用本機獨有的金鑰加密。請也將金鑰存入 Passwords，否則在其他電腦上無法讀取備份。
 
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+備份從這台電腦送出前會先加密。金鑰尚未存入 Passwords。請將金鑰存入 Passwords，以便在任何電腦上還原備份。
+
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 備份離開本機前會先加密。金鑰儲存在 Passwords 的「DiskBackup Key」項中，可用它在任意電腦上還原備份。
 
@@ -26748,6 +26778,9 @@ Zoom to 50%
 
 Zoom vertically
 垂直縮放
+
+Zoomed
+已放大
 
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
@@ -28234,6 +28267,12 @@ the last 24 hours
 the last backup didn’t finish ({})
 上次備份未完成（{}）
 
+Over {}
+{}
+
+{} · over {}
+{} · {}
+
 the last {n} hours
 other: 過去 {n} 小時
 
@@ -28923,6 +28962,9 @@ other: {n} 個釘選項目在等您
 
 {n} pins wait for your answer
 other: {n} 個釘選項目等待您的回答
+
+{n} ports
+other: {n} 個連接埠
 
 {n} ports forwarded here.
 other: 已將 {n} 個連接埠轉送到此處。
@@ -46696,6 +46738,9 @@ Agent finished
 Agent working
 代理程式執行中
 
+Can’t load panes
+無法載入窗格
+
 Choose a floating layer.
 請選擇浮動圖層。
 
@@ -46752,6 +46797,9 @@ Couldn’t check the session’s programs. {}
 
 Couldn’t close the session.
 無法關閉工作階段。
+
+Couldn’t copy a reference.
+無法複製參照。
 
 Couldn’t copy the dragged files.
 無法複製拖移的檔案。
@@ -46821,6 +46869,9 @@ Insert in {}.
 
 Keep Session
 保留工作階段
+
+Loading panes…
+正在載入窗格…
 
 Looking for names…
 正在尋找名稱…
@@ -54390,3 +54441,15 @@ OTalk update fieldbook · Correct the species, count or note in place. If the sa
 
 OTalk update fieldbook · Press Ctrl+N for a new sighting. Press Enter in a field or Ctrl+S in a visible form to save.
 按 Ctrl+N 新增觀察記錄。在欄位中按 Enter，或在表單顯示時按 Ctrl+S，即可儲存。
+
+No SSH key available
+沒有可用的 SSH 金鑰
+
+Start or unlock your SSH agent and check that it has a key for {}.
+請啟動或解鎖 SSH 代理程式，並確認其中有可供 {} 使用的金鑰。
+
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+{} 需要密碼才能使用 sudo。變更任何設定前，Rex 會使用 SSH 金鑰以 {} 的身分登入。
+
+Lets apps ask Olo Passwords for logins and SSH keys.
+允許 App 向 Olo Passwords 要求登入資訊和 SSH 金鑰。

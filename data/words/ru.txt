@@ -6202,6 +6202,9 @@ Disk Usage
 Disk:
 Диск:
 
+DiskBackup needs this key to read the backups.
+Ключ нужен DiskBackup для чтения резервных копий.
+
 DiskBackup
 DiskBackup
 
@@ -6277,6 +6280,9 @@ Disks
 Disks plugged in
 Подключённые диски
 
+Dismiss Item
+Отклонить пункт
+
 Dismiss {n} Items
 one: Отклонить {n} пункт
 few: Отклонить {n} пункта
@@ -6284,7 +6290,7 @@ many: Отклонить {n} пунктов
 other: Отклонить {n} пункта
 
 Dismiss {n} Items…
-one: Отклонить пункт
+one: Отклонить {n} пункт…
 few: Отклонить {n} пункта…
 many: Отклонить {n} пунктов…
 other: Отклонить {n} пункта…
@@ -6648,6 +6654,12 @@ Each command acts on every job selected that it can. Choose one alone to see its
 
 Each command acts on every screen selected that it can. Choose one alone to watch it.
 Каждая команда действует на все выбранные экраны, к которым она применима. Выберите один, чтобы смотреть его.
+
+Each core
+Каждое ядро
+
+Each core now
+Текущая загрузка каждого ядра
 
 Each core ({})
 Каждое ядро ({})
@@ -17881,6 +17893,9 @@ Quota Left
 Quota unavailable
 Квота недоступна
 
+Quotas
+Квоты
+
 Quotas:
 Квоты:
 
@@ -18639,6 +18654,12 @@ Replaced by a newer one
 
 Replace…
 Заменить…
+
+{} wrote:
+Сообщение от {}:
+
+On {}, {} wrote:
+{0}, сообщение от {1}:
 
 Reply
 Ответить
@@ -25405,6 +25426,15 @@ Update Olo on “{}” to stop a screen from here.
 Update Olo on “{}” to take control.
 Обновите Olo на «{}», чтобы взять управление.
 
+Update Only {}…
+Обновить только {}…
+
+Update Only {n} Packages…
+one: Обновить только {n} пакет…
+few: Обновить только {n} пакета…
+many: Обновить только {n} пакетов…
+other: Обновить только {n} пакета…
+
 Update Only This…
 Обновить только этот пакет…
 
@@ -27049,6 +27079,9 @@ Your agents and repositories:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 Данные шифруются до отправки с компьютера. Ключ есть только на нём. Сохраните ключ и в Passwords, иначе на другом компьютере прочитать копии не удастся.
 
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+Копии шифруются перед отправкой с этого компьютера. Ключ ещё не сохранён в Passwords. Сохраните его там, чтобы восстанавливать файлы на любом компьютере.
+
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 Данные шифруются до отправки с компьютера. Ключ хранится в Passwords под именем «DiskBackup Key». С ним копии можно восстановить на любом компьютере.
 
@@ -27243,6 +27276,9 @@ Zoom to 50%
 
 Zoom vertically
 Развернуть по вертикали
+
+Zoomed
+Развёрнута
 
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
@@ -28783,6 +28819,12 @@ the last 24 hours
 the last backup didn’t finish ({})
 предыдущее копирование не завершено ({})
 
+Over {}
+Период: {}
+
+{} · over {}
+{} · {}
+
 the last {n} hours
 one: за последний {n} час
 few: за последние {n} часа
@@ -29808,6 +29850,12 @@ one: {n} закреп ждёт вашего ответа
 few: {n} закрепа ждут вашего ответа
 many: {n} закрепов ждут вашего ответа
 other: {n} закрепа ждут вашего ответа
+
+{n} ports
+one: {n} порт
+few: {n} порта
+many: {n} портов
+other: {n} порта
 
 {n} ports forwarded here.
 one: Сюда перенаправлен {n} порт.
@@ -48097,6 +48145,9 @@ Agent finished
 Agent working
 Агент работает
 
+Can’t load panes
+Не удаётся загрузить панели
+
 Choose a floating layer.
 Выберите плавающий слой.
 
@@ -48153,6 +48204,9 @@ Couldn’t check the session’s programs. {}
 
 Couldn’t close the session.
 Не удалось закрыть сеанс.
+
+Couldn’t copy a reference.
+Не удалось скопировать ссылку.
 
 Couldn’t copy the dragged files.
 Не удалось скопировать перетаскиваемые файлы.
@@ -48222,6 +48276,9 @@ Insert in {}.
 
 Keep Session
 Оставить сеанс
+
+Loading panes…
+Загрузка панелей…
 
 Looking for names…
 Поиск имён…
@@ -55824,3 +55881,15 @@ OTalk update fieldbook · Correct the species, count or note in place. If the sa
 
 OTalk update fieldbook · Press Ctrl+N for a new sighting. Press Enter in a field or Ctrl+S in a visible form to save.
 Нажмите Ctrl+N, чтобы добавить наблюдение. Чтобы сохранить его, нажмите Enter в поле ввода или Ctrl+S, пока форма видна.
+
+No SSH key available
+Нет доступных ключей SSH
+
+Start or unlock your SSH agent and check that it has a key for {}.
+Запустите или разблокируйте SSH-агент и проверьте, есть ли в нём ключ для {}.
+
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+Для работы с sudo учётной записи {} нужен пароль. Прежде чем что-либо менять, Rex войдёт в систему как {} с помощью ключа SSH.
+
+Lets apps ask Olo Passwords for logins and SSH keys.
+Приложения могут запрашивать у Olo Passwords данные для входа и ключи SSH.

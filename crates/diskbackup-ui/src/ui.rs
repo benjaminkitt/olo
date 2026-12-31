@@ -770,7 +770,10 @@ pub fn destination(s: &Settings, st: &State, looked: Option<&Result<Where, Strin
         Target::GoogleDrive { account, .. } => {
             let status = match looked {
                 None => (olo_kit::words::tr("Checking the connection…").to_owned(), false),
-                Some(Ok(Where::Drive(a))) => (format!("Connected. {}", and(taken.clone(), format!("your Drive has {}", space(a.limit.map_or(0, |l| l.saturating_sub(a.used)), a.limit)))), false),
+                Some(Ok(Where::Drive(a))) => {
+                    let free = space(a.limit.map_or(0, |l| l.saturating_sub(a.used)), a.limit);
+                    (format!("{} {}", olo_kit::words::tr("Connected."), and(taken.clone(), free)), false)
+                }
                 Some(Ok(_)) => (String::new(), false),
                 Some(Err(e)) => (olo_kit::tr!("Not connected: {}.", crate::words::service_error(e)), true),
             };
@@ -797,7 +800,7 @@ pub fn destination(s: &Settings, st: &State, looked: Option<&Result<Where, Strin
                 None => (olo_kit::words::tr("Looking at its disk…").to_owned(), false),
                 Some(Ok(Where::Disk { free, total })) => (and(taken.clone(), olo_kit::tr!("its disk has {}", space(*free, Some(*total)))), false),
                 Some(Ok(_)) => (String::new(), false),
-                Some(Err(e)) => (format!("{}.", capital(e)), true),
+                Some(Err(e)) => (format!("{}.", capital(&crate::words::service_error(e))), true),
             };
             let name = std::path::Path::new(path).file_name().map_or(path.clone(), |n| n.to_string_lossy().into_owned());
             let mut buttons = Vec::new();
@@ -845,30 +848,25 @@ pub fn destination(s: &Settings, st: &State, looked: Option<&Result<Where, Strin
                 .child(Button::new(open_label).id("show-target").on_click(move |_: &ClickEvent, cx| on_show(&BackupAct::ShowTarget, cx))),
         );
 
-    let where_encrypted = match mode.host_name() {
-        None => "this computer".to_owned(),
-        Some(h) => h.to_owned(),
+    let description = match (mode.host_name(), s.key_in_passwords) {
+        (Some(name), true) => olo_kit::tr!("Your backups are encrypted before they leave {}. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.", name),
+        (Some(name), false) => olo_kit::tr!("Your backups are encrypted before they leave {}, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.", name),
+        (None, true) => {
+            olo_kit::words::tr("Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.")
+                .to_owned()
+        }
+        (None, false) => {
+            olo_kit::words::tr("Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.").to_owned()
+        }
     };
     let mut key = BBox::new("Key");
+    let text = StringView::new(description).wrap(true);
     if s.key_in_passwords {
-        key = key.child(
-            StringView::new(olo_kit::tr!(
-                "Your backups are encrypted before they leave {}. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.",
-                where_encrypted
-            ))
-            .wrap(true)
-            .dim(true),
-        );
+        key = key.child(text.dim(true));
     } else {
         let on_keep = on_act.clone();
         key = key
-            .child(
-                StringView::new(olo_kit::tr!(
-                    "Your backups are encrypted before they leave {}, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.",
-                    where_encrypted
-                ))
-                .wrap(true),
-            )
+            .child(text)
             .child(div().pt(px(m::TIGHT)).child(Button::new("Keep Key in Passwords").id("key-keep").enabled(!busy).on_click(move |_: &ClickEvent, cx| on_keep(&BackupAct::KeepKeyInPasswords, cx))));
     }
 
@@ -915,6 +913,40 @@ mod tests {
         assert_eq!(ICON + HERO_GAP, m::BOX_INSET + 32.0 + m::SPACING);
         assert_eq!(welcome_heading_size(250.0, 400.0), style::TITLE_SIZE);
         assert_eq!(welcome_heading_size(270.0, 259.0), HEADING_NARROW);
+    }
+
+    #[test]
+    fn destination_describes_the_drive_and_the_desktop_in_german() {
+        crate::test_language::in_language("de", || {
+            struct Destination {
+                settings: Settings,
+                looked: Result<Where, String>,
+            }
+            impl olo_kit::View for Destination {
+                type Message = ();
+                fn message(&mut self, _: (), _: &mut Cx<Self>) {}
+                fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                    let mode = BackupMode::Desktop { home: "/sample".into() };
+                    let on_act: OnAct = Rc::new(|_, _| panic!("no backup action was requested"));
+                    div().size_full().flex().flex_col().children(destination(&self.settings, &State::default(), Some(&self.looked), &mode, false, &on_act))
+                }
+            }
+            let _lint = olo_kit::lint::Lint::new();
+            let show = |target, looked| {
+                let settings = Settings { target, ..Default::default() };
+                let window = olo_kit::open_window(olo_kit::WindowOptions::new("DiskBackup", 840., 600.), move |_| Destination { settings, looked });
+                olo_kit::lint::settle(&window);
+                let nodes = olo_kit::lint::nodes(&window);
+                window.close();
+                nodes.into_iter().filter_map(|n| n.name).collect::<Vec<_>>()
+            };
+            let drive = Where::Drive(olo_diskbackup::drive::About { email: "crew@example.org".into(), used: 4000, limit: Some(10_000) });
+            let labels = show(Target::GoogleDrive { account: "crew@example.org".into(), folder: "sample".into() }, Ok(drive));
+            assert!(labels.iter().any(|line| line.starts_with("Verbunden.") && line.contains("frei")), "{labels:?}");
+            assert!(labels.iter().any(|line| line.contains("diesem Computer") && line.contains("Passwords")), "{labels:?}");
+            let missing = show(Target::Folder { path: "/mnt/O'Neil".into() }, Err("/mnt/O'Neil isn't there (a disk not plugged in?)".into()));
+            assert!(missing.iter().any(|line| line.starts_with("/mnt/O'Neil ist nicht da")), "{missing:?}");
+        });
     }
 
     #[test]

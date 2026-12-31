@@ -473,6 +473,54 @@ fn helm_filters_old_failures_and_switches_by_host_without_reading_activity() {
 }
 
 #[test]
+fn helm_shows_a_whole_project_and_aligns_requests_in_the_middle_third() {
+    let _lint = olo_kit::lint::Lint::new();
+    let dir = crate::test_dir::TestDir::new("helm-third");
+    let host = HostFixture::new("North Shore Garden Supply", "a", &dir.join("office.sock"));
+    let window = window_of(vec![host.entry.clone()]);
+    let _watch = host.listing("office", "a", "Testing");
+    assert!(comes_saying(&window, "a", "North Shore", || ()));
+    ask(&window, |app, cx| app.command("helm", cx));
+    assert!(comes_to_show(&window, "Keep the old build?"));
+    let size = olo_kit::size(px(1254.), px(223.));
+    ask(&window, move |_, cx| cx.resize_window(size));
+    olo_kit::lint::until_drawn(&window, "Helm in the middle third", move |_, cx| !cx.resize_pending() && cx.viewport_size() == size);
+    let row = || olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Row" && !n.offscreen && n.name.as_deref().is_some_and(|s| s.contains("Site"))).expect("the project row");
+    let project = row();
+    assert!(project.height >= 2. * m::LIST_ROW - 0.5, "the host and latest activity are cut off: {project:?}");
+
+    ask(&window, |app, cx| app.message(Msg::Helm(helm::Message::Page(helm::Page::Needs)), cx));
+    assert!(comes_to_show(&window, "Keep the old build?"));
+    let baselines = |label: &str| {
+        let request = row();
+        let lines = olo_kit::lint::drawn(&window, olo_kit::review::drawn_text);
+        let at = |label: &str| {
+            lines
+                .iter()
+                .find(|line| line.baseline >= request.y && line.baseline <= request.y + request.height && line.label.starts_with(label))
+                .unwrap_or_else(|| panic!("missing {label} in {lines:?}"))
+                .baseline
+        };
+        (at(label), at(olo_kit::words::tr("Pin review")))
+    };
+    let (project, request) = baselines("Site");
+    assert_eq!(project, request);
+
+    // A horizontal half has room for the host under the project. At
+    // fractional scales the first row sometimes stayed on one line.
+    let half = olo_kit::size(px(1254.), px(357.));
+    ask(&window, move |_, cx| cx.resize_window(half));
+    olo_kit::lint::until_drawn(&window, "Helm in a horizontal half", move |_, cx| !cx.resize_pending() && cx.viewport_size() == half);
+    for scale in [1.25, 1.5] {
+        ask(&window, move |_, cx| cx.set_headless_scale(scale));
+        olo_kit::lint::until_drawn(&window, "the Helm scale", move |_, cx| !cx.resize_pending() && cx.scale_factor() == scale);
+        let (host, request) = baselines("North Shore");
+        assert!(host > request, "the host needs its own line below the centered request at {scale}×");
+    }
+    window.close();
+}
+
+#[test]
 fn helm_keeps_the_selected_pin_action_in_the_footer_when_tiled_to_a_half() {
     let _lint = olo_kit::lint::Lint::new();
     let dir = crate::test_dir::TestDir::new("helm");

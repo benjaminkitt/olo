@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Services identifies Olo Passwords by name
+
+*16:51*
+
+Olo Passwords can run even if another manager handles SSH. Services describes what its Start and Restart buttons control.
+
+![Services identifies Olo Passwords by name](2026-12-30/165113-services-names-the-ssh-service-it-controls.png)
+
+### Open Passwords appears for Olo’s SSH agent
+
+*16:51*
+
+When Rex uses Olo Passwords for SSH keys, it offers to open the app directly.
+
+![Open Passwords appears for Olo’s SSH agent](2026-12-30/165113-open-passwords-appears-for-olo-s-ssh-agent.png)
+
+### Rex checks which SSH agent is selected
+
+*16:51*
+
+When the selected agent has no keys, Add Host names the account that needs one. You can unlock that agent and try again.
+
+![Rex checks which SSH agent is selected](2026-12-30/165113-rex-checks-which-ssh-agent-answered.png)
+
 ### The next shortcut hides Quick Terminal
 
 *16:49*
@@ -21,6 +45,22 @@ Pressing Ctrl+F12 again returns the solid cursor to Studio’s Term Project tab.
 With Ctrl+F12 assigned to Quick Terminal, the first press opens a shell at the top of the screen. The solid blue cursor shows where typing goes.
 
 ![Quick Terminal opens above Studio](2026-12-30/164955-quick-terminal-opens-above-studio.png)
+
+### DiskBackup explains when a folder is missing
+
+*16:49*
+
+The German Destination tab preserves the folder name, including the apostrophe, and explains that the drive may be disconnected. The Key section says where to find the backup key.
+
+![DiskBackup explains when a folder is missing](2026-12-30/164953-diskbackup-explains-when-a-folder-is-missing.png)
+
+### Send stays visible in a narrow Mail reply
+
+*16:49*
+
+In French, Attach File moves to its own row when the three buttons no longer fit together. At 400 points wide, the reply still shows Cc, Bcc, the sender’s name and the original message.
+
+![Send stays visible in a narrow Mail reply](2026-12-30/164953-send-stays-visible-in-a-narrow-mail-reply.png)
 
 ### Preferences shows the SSH error without offering a retry
 
@@ -109,6 +149,30 @@ The Shadow checkbox now starts at the left edge of the Line Width menu. Longer t
 At 1.25×, the Shadow checkbox crowded the word “Dashed” and started to the left of the 3 pt menu above it.
 
 ![Draw’s Shadow checkbox sat too far left](2026-12-30/164944-draw-s-shadow-checkbox-sat-too-far-left.png)
+
+### Dismiss confirms the number of selected items
+
+*16:48*
+
+In Russian, 1 and 21 use the same noun form. The confirmation now names all 21 selected items. Dismissing a single item still takes one click.
+
+![Dismiss confirms the number of selected items](2026-12-30/164856-dismiss-confirms-the-number-of-selected-items.png)
+
+### Every project row shows its host
+
+*16:48*
+
+At 1.5× the first row in Needs You used to squeeze the project and host onto one line. It now gives the host its own line like the rows below it.
+
+![Every project row shows its host](2026-12-30/164855-every-project-row-shows-its-host.png)
+
+### Armada’s Helm fits a horizontal third
+
+*16:48*
+
+In a short tile, Helm places Search and the host menu side by side. Both project filters and the buttons below them stay visible.
+
+![Armada’s Helm fits a horizontal third](2026-12-30/164855-armada-s-helm-fits-a-horizontal-third.png)
 
 ### Armada can start a new sign-in when Reconnect can’t find the old one
 

@@ -196,8 +196,14 @@ fn started(since: u64, clock: &olo_protocol::ClockSettings) -> String {
     if day == olo_kit::when::local_day(olo_kit::when::now()) { time } else { format!("{} {time}", day.weekday_name(true)) }
 }
 
+// The session can keep Olo Passwords running even when SSH uses
+// another agent. Name the program whose controls this pane offers.
+fn about(program: &str) -> (&str, &'static str) {
+    if program == "olo-passwords" { ("Olo Passwords", "Lets apps ask Olo Passwords for logins and SSH keys.") } else { olo_protocol::services::about(program) }
+}
+
 fn row(s: &Service, clock: &olo_protocol::ClockSettings) -> Row {
-    let name = words::of_text(olo_protocol::services::about(&s.program).0);
+    let name = words::of_text(about(&s.program).0);
     let running = s.state == Standing::Running && s.pid > 0;
     let behind = running && behind(s.pid);
     let (light, said): (Light, SharedString) = match s.state {
@@ -269,7 +275,7 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     // list and the buttons never move as the choice does (Opus's review).
     let Some(s) = services.get(chosen).cloned() else { return };
     let r = &rows[chosen];
-    let (_, what) = olo_protocol::services::about(&s.program);
+    let (_, what) = about(&s.program);
     let note: Option<(Option<Light>, SharedString)> = if r.behind {
         Some((Some(Light::Waiting), olo_kit::tr!("A newer version was installed after {} started. Restart it to use the new one.", r.name).into()))
     } else if s.window_server {
@@ -348,4 +354,33 @@ pub fn ui(ui: &mut Ui, st: &mut State) {
     if let Some(error) = error {
         ui.add(StringView::new(error).color(style::c(olo_theme::readable(theme::palette().failure, theme::palette().panel_background, 4.5))).wrap(true));
     }
+}
+
+#[test]
+fn services_identifies_olo_passwords_when_another_manager_handles_ssh() {
+    use olo_kit::{WindowOptions, lint};
+    use panel::Panel;
+
+    crate::test_language::in_language("en", || {
+        let _lint = lint::Lint::new();
+        let mut prefs = crate::lint::fresh_prefs();
+        let settings = prefs.settings.as_mut().unwrap();
+        settings.security.passwords.manager = olo_protocol::PasswordManager::OnePassword;
+        let settings = settings.clone();
+        crate::set_for_tests(prefs);
+        let panel = Panel::Services;
+        let (w, h) = PanelView::design(panel);
+        let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| {
+            let mut view = PanelView::new(panel, settings, cx);
+            let panel::State::Services(state) = &mut view.state else { unreachable!() };
+            state.selected = Some("olo-passwords".into());
+            view
+        });
+        lint::settle(&window);
+        let text = lint::drawn(&window, olo_kit::review::drawn_text);
+        assert!(text.iter().any(|t| t.label == "olo-passwords --agent"));
+        assert!(text.iter().any(|t| t.label == "Olo Passwords"));
+        assert!(!text.iter().any(|t| t.label.contains("for ssh and git")));
+        window.close();
+    });
 }

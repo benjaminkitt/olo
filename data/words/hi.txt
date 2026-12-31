@@ -6096,6 +6096,9 @@ Disk Usage
 Disk:
 डिस्क:
 
+DiskBackup needs this key to read the backups.
+बैकअप पढ़ने के लिए DiskBackup को इस कुंजी की ज़रूरत है।
+
 DiskBackup
 DiskBackup
 
@@ -6170,6 +6173,9 @@ Disks
 
 Disks plugged in
 जुड़ी हुई डिस्क
+
+Dismiss Item
+आइटम हटाएँ
 
 Dismiss {n} Items
 one: {n} आइटम हटाएँ
@@ -6532,6 +6538,12 @@ Each command acts on every job selected that it can. Choose one alone to see its
 
 Each command acts on every screen selected that it can. Choose one alone to watch it.
 हर कमांड चुनी गई उन सभी स्क्रीन पर काम करता है जिन पर वह लागू होता है। किसी स्क्रीन को देखने के लिए केवल एक चुनें।
+
+Each core
+हर कोर
+
+Each core now
+हर कोर का मौजूदा उपयोग
 
 Each core ({})
 हर कोर ({})
@@ -17623,6 +17635,9 @@ Quota Left
 Quota unavailable
 कोटा उपलब्ध नहीं है
 
+Quotas
+कोटा
+
 Quotas:
 कोटा:
 
@@ -18375,6 +18390,12 @@ Replaced by a newer one
 
 Replace…
 बदलें…
+
+{} wrote:
+{} ने लिखा:
+
+On {}, {} wrote:
+{0} पर {1} ने लिखा:
 
 Reply
 जवाब दें
@@ -25077,6 +25098,13 @@ Update Olo on “{}” to stop a screen from here.
 Update Olo on “{}” to take control.
 नियंत्रण लेने के लिए “{}” पर Olo अपडेट करें।
 
+Update Only {}…
+सिर्फ़ {} को अपडेट करें…
+
+Update Only {n} Packages…
+one: सिर्फ़ {n} पैकेज अपडेट करें…
+other: सिर्फ़ {n} पैकेज अपडेट करें…
+
 Update Only This…
 सिर्फ़ इसे अपडेट करें…
 
@@ -26719,6 +26747,9 @@ Your agents and repositories:
 Your backups are encrypted before they leave this computer, with a key only this computer has. Keep it in Passwords too, or they can’t be read anywhere else.
 बैकअप इस कंप्यूटर से बाहर जाने से पहले एन्क्रिप्ट होते हैं। कुंजी अभी सिर्फ़ इसी कंप्यूटर पर है। दूसरे कंप्यूटर पर पढ़ने के लिए इसे Passwords में भी रखें।
 
+Your backups are encrypted before they leave this computer, with a key not yet saved in Passwords. Keep it in Passwords so they can be restored anywhere.
+इस कंप्यूटर से भेजने से पहले बैकअप एन्क्रिप्ट किए जाते हैं। कुंजी अभी Passwords में नहीं है। इसे वहाँ सहेजें ताकि आप किसी भी कंप्यूटर पर बैकअप बहाल कर सकें।
+
 Your backups are encrypted before they leave this computer. Their key is kept in Passwords (“DiskBackup Key”): with it, they can be restored on any computer.
 बैकअप इस कंप्यूटर से बाहर जाने से पहले एन्क्रिप्ट होते हैं। कुंजी Passwords में “DiskBackup Key” के नाम से रखी है। इसके साथ किसी भी कंप्यूटर पर बहाली कर सकते हैं।
 
@@ -26913,6 +26944,9 @@ Zoom to 50%
 
 Zoom vertically
 लंबवत ज़ूम करें
+
+Zoomed
+ज़ूम किया गया
 
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
 __pycache__, .venv, .mypy_cache, .pytest_cache, .tox
@@ -28417,6 +28451,12 @@ the last 24 hours
 the last backup didn’t finish ({})
 पिछला बैकअप पूरा नहीं हुआ ({})
 
+Over {}
+{}
+
+{} · over {}
+{} · {}
+
 the last {n} hours
 one: पिछले {n} घंटे
 other: पिछले {n} घंटे
@@ -29218,6 +29258,10 @@ other: {n} पिन आपकी प्रतीक्षा कर रहे �
 {n} pins wait for your answer
 one: {n} पिन आपके उत्तर की प्रतीक्षा कर रहा है
 other: {n} पिन आपके उत्तर की प्रतीक्षा कर रहे हैं
+
+{n} ports
+one: {n} पोर्ट
+other: {n} पोर्ट
 
 {n} ports forwarded here.
 one: {n} पोर्ट यहाँ फ़ॉरवर्ड है।
@@ -47163,6 +47207,9 @@ Agent finished
 Agent working
 एजेंट काम कर रहा है
 
+Can’t load panes
+पैनल लोड नहीं हो पा रहे हैं
+
 Choose a floating layer.
 फ़्लोटिंग लेयर चुनें।
 
@@ -47219,6 +47266,9 @@ Couldn’t check the session’s programs. {}
 
 Couldn’t close the session.
 सत्र बंद नहीं हो सका।
+
+Couldn’t copy a reference.
+संदर्भ कॉपी नहीं हो सका।
 
 Couldn’t copy the dragged files.
 खींची गई फ़ाइलें कॉपी नहीं हो सकीं।
@@ -47288,6 +47338,9 @@ Insert in {}.
 
 Keep Session
 सत्र खुला रखें
+
+Loading panes…
+पैनल लोड हो रहे हैं…
 
 Looking for names…
 नाम खोज रहे हैं…
@@ -54868,3 +54921,15 @@ OTalk update fieldbook · Correct the species, count or note in place. If the sa
 
 OTalk update fieldbook · Press Ctrl+N for a new sighting. Press Enter in a field or Ctrl+S in a visible form to save.
 देखे गए पक्षी की नई प्रविष्टि के लिए Ctrl+N दबाएँ। सहेजने के लिए किसी फ़ील्ड में Enter दबाएँ या फ़ॉर्म दिख रहा हो तो Ctrl+S दबाएँ।
+
+No SSH key available
+कोई SSH कुंजी उपलब्ध नहीं है
+
+Start or unlock your SSH agent and check that it has a key for {}.
+अपना SSH एजेंट शुरू करें या उसका लॉक खोलें और जाँचें कि उसके पास {} के लिए कुंजी है।
+
+{} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
+{} को sudo इस्तेमाल करने के लिए पासवर्ड चाहिए। कोई भी बदलाव करने से पहले Rex, SSH कुंजी से {} के रूप में साइन इन करेगा।
+
+Lets apps ask Olo Passwords for logins and SSH keys.
+ऐप्स को Olo Passwords से लॉगिन और SSH कुंजियाँ माँगने देता है।

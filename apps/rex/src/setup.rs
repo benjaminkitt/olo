@@ -68,7 +68,7 @@ impl Live {
     fn approve(&mut self) -> Option<Work> {
         let steps = match &self.setup.stage {
             Stage::Confirm { steps, .. } => steps.clone(),
-            Stage::RootKey { steps, keys, chosen } => {
+            Stage::RootKey { steps, keys, chosen, .. } => {
                 self.setup.root_key = keys.get(*chosen).map(|k| k.fingerprint.clone());
                 steps.clone()
             }
@@ -249,10 +249,10 @@ pub fn go(hub: &Arc<RexHub>) {
         if let Err(failed) = reached {
             hub.forget_ssh(&setup.target.as_root(setup.root_key.clone())).await;
             if failed.refused {
-                let keys = hub.agent_keys().await;
+                let (keys, olo_agent) = hub.agent_keys().await;
                 // (The one tried, if one was chosen; else the first.)
                 let chosen = setup.root_key.as_ref().and_then(|tried| keys.iter().position(|k| k.fingerprint == *tried)).unwrap_or(0);
-                set(turn, Stage::RootKey { steps, keys, chosen });
+                set(turn, Stage::RootKey { steps, keys, chosen, olo_agent });
             } else if setup.root_by == RootBy::Sudo {
                 set(turn, Stage::Failed { what: olo_kit::tr!("Couldn’t use sudo as {}", setup.account()).into(), why: done_so_far(&setup, 0), said: failed.why, icon: "stop" });
             } else {
@@ -406,8 +406,8 @@ pub fn demo(named: &str) -> Option<Setup> {
             Stage::Confirm { ends_sessions: provision::ends_sessions(&steps), steps }
         }
         "root" => Stage::Root { steps },
-        "key" => Stage::RootKey { steps, keys, chosen: 0 },
-        "nokeys" => Stage::RootKey { steps, keys: Vec::new(), chosen: 0 },
+        "key" => Stage::RootKey { steps, keys, chosen: 0, olo_agent: false },
+        "nokeys" | "nokeys-olo" => Stage::RootKey { steps, keys: Vec::new(), chosen: 0, olo_agent: named == "nokeys-olo" },
         "working" => Stage::Working { steps, at: 0, said: "Unpacking rex (0.1.0~alpha.2506) ...".into(), stopping: false },
         "stopping" => Stage::Working {
             steps,

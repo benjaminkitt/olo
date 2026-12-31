@@ -2090,6 +2090,72 @@ mod tests {
     }
 
     #[test]
+    fn tweaks_names_the_root_login_while_waiting_for_an_ssh_key() {
+        use crate::{PanelMsg, PanelView, panel::Panel};
+        use olo_kit::{View, WindowOptions};
+
+        let Some(mut lint) = window_in_demo() else { return };
+        let settings = {
+            let mut prefs = crate::prefs();
+            let settings = prefs.settings.as_mut().unwrap();
+            settings.rex.hosts.push(olo_protocol::RexHost { id: "dev-box".into(), label: "dev-box".into(), endpoint: "ssh://you@dev-box.example".into(), ..Default::default() });
+            settings.clone()
+        };
+        {
+            let mut state = super::live();
+            let tweaks = state.demo_hosts.get_mut("dev-box").unwrap().tweaks.as_mut().unwrap();
+            tweaks.server = None;
+            tweaks.stage = olo_rex_panels::records::Stage::Looking;
+        }
+        let panel = Panel::Rex;
+        let (w, h) = PanelView::design(panel);
+        let options = WindowOptions::new(panel.window_title(), w, h).fits_content();
+        let nodes = lint.tree_after(
+            &options,
+            move |cx| PanelView::new(panel, settings.clone(), cx),
+            |view, cx| {
+                View::message(view, PanelMsg::Show { tab: Some("host:dev-box:tweaks".into()), group: None, name: None }, cx);
+            },
+        );
+        assert!(nodes.iter().any(|n| n.name.as_deref() == Some("Signing in as root@dev-box.example… Nothing is changed until you choose something to do.") && !n.offscreen), "{nodes:?}");
+    }
+
+    #[test]
+    fn only_an_olo_agent_offers_to_open_passwords_for_a_missing_root_key() {
+        use super::*;
+        use crate::{rex_server, rex_windows};
+        use olo_kit::lint;
+
+        let Some(_lint) = window_in_demo() else { return };
+        for olo in [None, Some(false), Some(true)] {
+            // Earlier Rex replies omitted the agent. Neither window can
+            // infer it from the desktop's default password manager.
+            let mut stage = serde_json::json!({"root_key":{"keys":[], "steps":[], "chosen":0}});
+            if let Some(olo) = olo {
+                stage["root_key"]["olo_agent"] = olo.into();
+            }
+            {
+                let mut state = live();
+                state.demo_windows.pages.setup.get_mut("nokeys").unwrap().stage = serde_json::from_value(stage.clone()).unwrap();
+                state.demo_server.as_mut().unwrap().stage = serde_json::from_value(stage).unwrap();
+            }
+            made_up_state(Page::Setup, "nokeys");
+            let setup = olo_kit::open_window(rex_windows::add_host_options(), rex_windows::AddHostWindow::made_up);
+            let server = olo_kit::open_window(rex_server::options(), |cx| rex_server::ServerWindow::of("dev-box", cx));
+            lint::settle(&setup);
+            lint::settle(&server);
+            for nodes in [lint::nodes(&setup), lint::nodes(&server)] {
+                let button = |label: &str| nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(label) && n.enabled && !n.offscreen);
+                assert!(button("Try Again"), "{nodes:?}");
+                assert_eq!(button("Open Passwords"), olo == Some(true), "{nodes:?}");
+                assert_eq!(nodes.iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains("Olo Passwords"))), olo == Some(true), "{nodes:?}");
+            }
+            setup.close();
+            server.close();
+        }
+    }
+
+    #[test]
     fn a_stale_window_click_cannot_change_another_hosts_agent_settings() {
         use super::*;
         use crate::rex_windows::{CarryMsg, CarryWindow, carry_options};
