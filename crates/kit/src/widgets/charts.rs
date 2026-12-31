@@ -1131,37 +1131,42 @@ fn swatch_w(it: &LegendItem) -> f32 {
     if it.color.a == 0.0 { 0.0 } else { SWATCH + 5.0 }
 }
 
-/// Where each item goes in `width`: in one row where they fit; else in
-/// columns lined up, as many as fit, each as wide as its widest item, the
-/// rows filled evenly (four that don't fit a row are two rows of two, not
-/// three and one left alone: Codex's look at kache's legend).
-fn legend_places(width: f32, items: &[LegendItem]) -> Vec<(f32, usize)> {
+/// Each column takes the width of its widest complete pair. The longest
+/// name and the widest reading need not belong to the same item.
+fn legend_columns(width: f32, items: &[LegendItem]) -> Vec<f32> {
     let (plain, bold) = (style::ui_font(FontWeight::NORMAL), style::ui_font(FontWeight::BOLD));
     let widths: Vec<f32> = items
         .iter()
-        .map(|it| swatch_w(it) + style::text_width_app(&shown_name(it), style::DETAIL_SIZE, &plain) + 6.0 + style::text_width_app(&it.value, style::SMALL_SIZE, &bold) + 2.0 * m::SPACING)
+        .map(|it| {
+            let name = style::text_width(shown_name(it), style::DETAIL_SIZE, plain.clone());
+            let value = style::text_width(it.value.clone(), style::SMALL_SIZE, bold.clone());
+            swatch_w(it) + f32::from(name + value) + m::TIGHT + 2.0 * m::SPACING
+        })
         .collect();
-    // Each column's width, `across` to a row.
-    let columns = |across: usize| -> Vec<f32> { (0..across).map(|c| widths.iter().skip(c).step_by(across).fold(0.0, |a: f32, &w| a.max(w))).collect() };
-    let placed = |across: usize, columns: &[f32]| -> Vec<(f32, usize)> { (0..widths.len()).map(|i| (columns[..i % across].iter().sum(), i / across)).collect() };
     let n = widths.len();
-    if n == 0 || widths.iter().sum::<f32>() <= width {
-        return placed(n.max(1), &widths);
+    if n < 2 || widths.iter().sum::<f32>() <= width {
+        return widths;
     }
-    let across = (1..n).rev().find(|&a| columns(a).iter().sum::<f32>() <= width).unwrap_or(1);
-    // (As few across as keep that many rows: the rows filled evenly.)
+    let columns = |across: usize| -> Vec<f32> { (0..across).map(|c| widths.iter().skip(c).step_by(across).copied().fold(0.0, f32::max)).collect() };
+    let across = (2..n).rev().find(|&a| columns(a).iter().sum::<f32>() <= width).unwrap_or(1);
+    // Balance the rows when the new grouping still fits. It can move
+    // two wide items out of the same column and into adjacent columns.
     let even = n.div_ceil(n.div_ceil(across));
-    placed(even, &columns(even))
+    let balanced = columns(even);
+    if even < across && balanced.iter().sum::<f32>() > width { columns(across) } else { balanced }
 }
 
 /// How tall a [`legend`] of `items` is in `width`.
 pub fn legend_height(width: f32, items: &[LegendItem]) -> f32 {
-    legend_places(width, items).last().map_or(0.0, |(_, row)| (*row + 1) as f32 * FACT_ROW)
+    items.len().div_ceil(legend_columns(width, items).len().max(1)) as f32 * FACT_ROW
 }
 
 /// Swatches, names and values in a row, wrapping, in the document's text
 /// colours, drawn in `r`.
 pub fn legend(g: &mut Painter, r: Bounds<Pixels>, items: &[LegendItem]) {
+    if items.is_empty() || r.size.width <= px(0.) {
+        return;
+    }
     let p = theme::palette();
     let text = style::c(p.document_text);
     // (Names quieter than their values, but readable, 4.5:1 on the card,
@@ -1169,23 +1174,42 @@ pub fn legend(g: &mut Painter, r: Bounds<Pixels>, items: &[LegendItem]) {
     // was paler, Codex's look at kache's.)
     let dark = p.mode == olo_theme::ThemeMode::Dark;
     let dim = style::c(olo_theme::readable(olo_theme::mix(p.document_text, p.document_background, if dark { 0.37 } else { 0.42 }), p.document_background, 4.5));
-    let places = legend_places(f32::from(r.size.width), items);
-    // (Its items go where their lengths put them: lined up with what's
-    // above or below only by chance.)
+    let columns = legend_columns(f32::from(r.size.width), items);
+    let wrapped = columns.len() < items.len();
     crate::review::own_grid(g, r);
     let (plain, bold) = (style::ui_font(FontWeight::NORMAL), style::ui_font(FontWeight::BOLD));
     g.with_content_mask(Some(olo_interface::ContentMask { bounds: r }), |g| {
-        for (it, (x, row)) in items.iter().zip(&places) {
-            let mid = r.top() + px(*row as f32 * FACT_ROW + FACT_ROW / 2.0);
-            let left = r.left() + px(*x);
-            if it.color.a > 0.0 {
-                let swatch = style::snap_centred(g, point(left + px(SWATCH / 2.0), mid), SWATCH, SWATCH);
-                g.paint_quad(olo_interface::fill(swatch, it.color).corner_radii(px(2.0)));
-            }
-            // Name and value on one baseline (their sizes differ).
+        for (row, group) in items.chunks(columns.len()).enumerate() {
+            let mid = r.top() + px(row as f32 * FACT_ROW + FACT_ROW / 2.0);
             let baseline = style::baseline_at(g, mid, style::DETAIL_SIZE);
-            let name = style::label_on_baseline(g, left + px(swatch_w(it)), baseline, style::Align::Left, shown_name(it), style::DETAIL_SIZE, plain.clone(), dim);
-            style::label_on_baseline(g, name.right() + px(6.0), baseline, style::Align::Left, it.value.clone(), style::SMALL_SIZE, bold.clone(), text);
+            let mut left = r.left();
+            for (it, &width) in group.iter().zip(&columns) {
+                if it.color.a > 0.0 {
+                    let swatch = style::snap_centred(g, point(left + px(SWATCH / 2.0), mid), SWATCH, SWATCH);
+                    g.paint_quad(olo_interface::fill(swatch, it.color).corner_radii(px(2.0)));
+                }
+                let start = left + px(swatch_w(it));
+                let end = left + px(width - 2.0 * m::SPACING);
+                left += px(width);
+                let name = shown_name(it);
+                // A single column may be narrower than one pair. Keep the
+                // reading visible and let the kit offer the full name in a tip.
+                if end > r.right() {
+                    let room = (r.right() - start).max(px(0.));
+                    let available = room - px(style::DETAIL_SIZE + m::TIGHT);
+                    if it.value.is_empty() || available < px(style::SMALL_SIZE) {
+                        style::label_on_baseline_fit(g, start, baseline, style::Align::Left, name, style::DETAIL_SIZE, plain.clone(), dim, room);
+                        continue;
+                    }
+                    let value = style::text_width(it.value.clone(), style::SMALL_SIZE, bold.clone()).min(available);
+                    style::label_on_baseline_fit(g, start, baseline, style::Align::Left, name, style::DETAIL_SIZE, plain.clone(), dim, room - value - px(m::TIGHT));
+                    style::label_on_baseline_fit(g, r.right(), baseline, style::Align::Right, it.value.clone(), style::SMALL_SIZE, bold.clone(), text, available);
+                    continue;
+                }
+                let label = style::label_on_baseline(g, start, baseline, style::Align::Left, name, style::DETAIL_SIZE, plain.clone(), dim);
+                let (x, align) = if wrapped { (end, style::Align::Right) } else { (label.right() + px(m::TIGHT), style::Align::Left) };
+                style::label_on_baseline(g, x, baseline, align, it.value.clone(), style::SMALL_SIZE, bold.clone(), text);
+            }
         }
     });
 }
@@ -1369,22 +1393,64 @@ mod tests {
         assert_eq!(tip(200.0, 44.0, 42.0, 12).unwrap().rows[2].1.as_str(), "Disk: 11");
     }
 
-    /// A legend in one row where it fits; else in columns lined up, the
-    /// rows filled evenly: four that would go three and one go two and
-    /// two, each under the one above.
     #[test]
-    fn a_legend_wraps_into_even_columns() {
-        let item = |name: &str| LegendItem { color: Hsla { h: 0.3, s: 0.5, l: 0.5, a: 1.0 }, name: name.to_owned().into(), value: "19".into() };
-        let items = [item("Hits"), item("Misses"), item("Built incrementally"), item("Couldn’t be cached")];
-        let one_row = legend_places(10_000.0, &items);
-        assert!(one_row.iter().all(|(_, row)| *row == 0) && one_row.windows(2).all(|w| w[0].0 < w[1].0));
-        // As wide as the first three take, not the four.
-        let three = one_row[3].0;
-        let wrapped = legend_places(three, &items);
-        assert_eq!(wrapped.iter().map(|(_, row)| *row).collect::<Vec<_>>(), [0, 0, 1, 1]);
-        assert_eq!((wrapped[0].0, wrapped[2].0), (0.0, 0.0));
-        assert_eq!(wrapped[1].0, wrapped[3].0, "the second column lined up");
-        assert!(legend_places(1.0, &items).iter().enumerate().all(|(i, (x, row))| *x == 0.0 && *row == i), "one a row where none fit beside another");
+    fn a_wrapped_legend_aligns_readings_without_losing_names() {
+        use crate::lint;
+        use olo_interface::{Cx, View};
+
+        type Readings = &'static [(&'static str, &'static str)];
+        const RATES: Readings = &[("Network receive", "507 KB/s"), ("Network send", "26.4 KB/s"), ("Disk read", "3.1 MB/s"), ("Disk write", "239 KB/s")];
+        // The longer name has the shorter reading. Each pair fits in
+        // 176 points, but a column made from both maxima would not.
+        const NARROW: Readings = &[("Schreiben aufs Laufwerk", "0 B/s"), ("Lesen", "1.024,5 MB/s")];
+        // At three across the wide items share a column. At two they do not fit.
+        const UNEVEN: Readings = &[("Netzwerkempfang", "9 KB/s"), ("In", "0"), ("Out", "1"), ("Schreiben aufs Laufwerk", "0 B/s")];
+        const CASES: &[(f32, f32, usize, Readings)] = &[(8., 640., 4, RATES), (40., 484., 2, RATES), (88., 300., 1, RATES), (172., 176., 1, NARROW), (220., 340., 3, UNEVEN)];
+
+        struct Legends;
+        impl View for Legends {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                canvas(|g, _| {
+                    for &(top, width, _, pairs) in CASES {
+                        let items: Vec<_> = pairs.iter().map(|&(name, value)| LegendItem { color: olo_interface::red(), name: name.to_owned().into(), value: value.into() }).collect();
+                        let band = Bounds::new(point(px(9.), px(top)), size(px(width), px(legend_height(width, &items))));
+                        legend(g, band, &items);
+                    }
+                    let cramped = LegendItem { color: olo_interface::red(), name: NARROW[0].0.into(), value: "8 GB".into() };
+                    legend(g, Bounds::new(point(px(9.), px(268.)), size(px(120.), px(FACT_ROW))), &[cramped]);
+                })
+                .size_full()
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let window = crate::open_window(crate::WindowOptions::new("Legends", 660., 296.), |_| Legends);
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            window.with(move |cx| cx.set_headless_scale(scale));
+            lint::until_drawn(&window, "legends at the new scale", move |_, cx| cx.scale_factor() == scale);
+            let (ink, tips) = lint::drawn(&window, |cx| (crate::review::drawn_text(cx), cx.cut_texts()));
+            assert!(ink.iter().any(|t| t.label == "8 GB" && t.rect.right() <= 129.));
+            assert!(tips.iter().any(|(b, full)| b.top() >= px(268.) && full.as_str() == NARROW[0].0));
+            for &(top, width, across, pairs) in CASES {
+                let line = |i: usize, label: &str| {
+                    let y = top + (i / across) as f32 * FACT_ROW;
+                    ink.iter().find(|t| t.label == label && (y..y + FACT_ROW).contains(&t.middle)).unwrap_or_else(|| panic!("missing {label} at {width} pt, {scale}×"))
+                };
+                for (i, &(name, value)) in pairs.iter().enumerate() {
+                    let (a, b) = (line(i, name), line(i, value));
+                    assert_eq!(a.baseline, b.baseline);
+                    assert!(a.rect.right() + 4. <= b.rect.left() && b.rect.right() <= 9. + width, "{name}, {value} at {width} pt, {scale}×");
+                    if i >= across {
+                        let above = i - across;
+                        assert_eq!(line(above, pairs[above].0).left, a.left);
+                        assert!((line(above, pairs[above].1).rect.right() - b.rect.right()).abs() * scale <= 1.01, "{value} at {width} pt, {scale}×");
+                    }
+                }
+            }
+        }
+        window.close();
     }
 
     #[test]

@@ -54,9 +54,12 @@ must keep every declaration in order. For example, Rex's
   layers cannot both replace the same block. Use `@setting` for a
   setting declaration when listed. A setting has no base call.
 
-If the previous body reaches another source's private state, even
-through a helper, a new layer cannot call it. Pass plain values to
-the extension or make a focused edit in the source that owns the state.
+Check `private_state` in `result.targets`. Older hosts can omit it,
+so read the `definition` and its `dependencies`. If the body reaches
+the owner’s private state, even through a helper, a new layer cannot
+copy those references or call the body through `base(...)`. Look for
+a narrower public view or make a focused edit in the owning module.
+See the CPU page example in `guide layers`.
 
 ## Change a field hint
 

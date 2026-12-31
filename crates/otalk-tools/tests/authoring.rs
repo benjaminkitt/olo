@@ -2180,32 +2180,65 @@ fn adjust() -> Int for line countUp { base() + 1 }
 }
 
 #[test]
-fn outline_omits_extension_through_a_private_helper() -> anyhow::Result<()> {
+fn outline_distinguishes_private_calls_from_a_view_with_plain_inputs() -> anyhow::Result<()> {
     let profile = tempfile::tempdir()?;
     let registry = otalk_package::Registry::new(profile.path());
     let mut app = otalk_package::Package::create("meter", "Meter", "local")?;
-    app.files
-        .get_mut("app.otalk")
-        .unwrap()
-        .extend_from_slice(b"\nfn currentCount() -> Int for line countUp { count }\n// @id visible-count\nfn visibleCount() -> Int for line countUp { currentCount() }\n// @end\n");
+    let module = r#"// @id current-count
+fn currentCount() -> Int for line countUp { count }
+// @end
+// @id visible-count
+fn visibleCount() -> Int for line countUp { currentCount() }
+// @end
+// @id count-panel
+fn countLabel(amount: Int) -> Text for line countUp { "Count {amount}" }
+view countPanel() for line countUp { reading(visibleCount()) }
+// @end
+// @id count-reading
+view reading(amount: Int) for line countUp { Text(countLabel(amount), id: "reading") }
+// @end
+"#;
+    app.files.insert("display.otalk".into(), module.as_bytes().to_vec());
+    let source = str::from_utf8(&app.files["app.otalk"])?.replace("// @anchor buttons", "countPanel()\n            // @anchor buttons");
+    app.files.insert("app.otalk".into(), source.into_bytes());
     let live = otalk_tools::activate(&registry, &registry.propose(app)?, "test")?;
     let client = Client::new(profile.path());
-    let found = success(&client, json!({"version":1,"id":"find","op":"outline","app":"meter","base":live.revision,"query":"visible-count"})).result;
-    let point = &found["targets"][0];
-    assert_eq!(point["operations"], json!(["replace"]));
-    assert!(point.get("extend_requires").is_none());
-    let extension = r#"// @layer {"id":"extra","name":"More","app":"meter","origin":"local","version":1,"host":[1,1],"base":[1,1]}
-// @extend visible-count
-fn visibleCount() -> Int for line countUp { base() + 1 }
-"#;
-    let made = success(
-        &client,
-        json!({"version":1,"id":"stage","op":"batch","app":"meter","base":live.revision,
-        "edits":[{"edit":"write","path":"layers/extra.otalk","text":extension}]}),
-    )
-    .result;
-    assert_eq!(made["valid"], false);
-    assert!(made["diagnostics"].to_string().contains("private state"));
+    let found = success(&client, json!({"version":1,"id":"find","op":"outline","app":"meter","base":live.revision,"query":"display.otalk"})).result;
+    let points = found["targets"].as_array().unwrap();
+    let point = |id: &str| points.iter().find(|p| p["target"] == id).unwrap();
+    for id in ["current-count", "visible-count", "count-panel"] {
+        let target = point(id);
+        assert_eq!(target["private_state"], true, "{target}");
+        assert_eq!(target["operations"], json!(["replace"]));
+        assert!(target.get("extend_requires").is_none());
+        let hint = target["hint"].as_str().unwrap();
+        assert!(hint.contains("private state") && hint.contains("narrower view") && hint.len() <= 256);
+    }
+    assert_eq!(point("count-panel")["declarations"], json!(["countLabel", "countPanel"]));
+    assert!(point("count-panel")["hint"].as_str().unwrap().contains("every declaration"));
+    let reading = point("count-reading");
+    assert!(reading.get("private_state").is_none());
+    assert_eq!(reading["operations"], json!(["extend", "replace"]));
+    assert_eq!(reading["extend_requires"], "base(...)");
+
+    let stage = |id: &str, edit: &str| {
+        let header = json!({"id":"extra","name":"More","app":"meter","origin":"local","version":1,"host":[1,1],"base":[1,1]});
+        let text = format!("// @layer {header}\n{edit}\n");
+        success(
+            &client,
+            json!({"version":1,"id":id,"op":"batch","app":"meter","base":live.revision,
+            "edits":[{"edit":"write","path":"layers/extra.otalk","text":text}]}),
+        )
+        .result
+    };
+    let copy = |id: &str| stage(id, &format!("// @replace {id}\n{}", point(id)["source"].as_str().unwrap()));
+    let extension = stage("extend", "// @extend visible-count\nfn visibleCount() -> Int for line countUp { base() + 1 }");
+    for bad in [extension, copy("visible-count")] {
+        assert_eq!(bad["valid"], false);
+        assert!(bad["diagnostics"].to_string().contains("private state"));
+    }
+    let good = copy("count-reading");
+    assert_eq!(good["valid"], true, "{}", good["diagnostics"]);
     Ok(())
 }
 

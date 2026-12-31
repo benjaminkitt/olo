@@ -404,14 +404,19 @@ impl<'a> Inspection<'a> {
                         }
                         _ => false,
                     };
+                    let private_state = members.iter().any(|d| match d.target {
+                        Target::Function(f) => private.get_or_insert_with(|| self.program.functions_using_private_state()).contains(&f),
+                        _ => false,
+                    });
+                    let mut hints = Vec::new();
                     match members {
                         [d] if d.kind == "setting" && !replaced => operations.push("setting"),
                         [first, ..] if members.iter().all(callable) => {
                             if members.len() > 1 {
                                 point["declarations"] = json!(members.iter().map(|d| &d.name).collect::<Vec<_>>());
-                                point["hint"] = json!("Read this entire @id block and keep every declaration in order. A replacement covers them all. A base call would reach only the first.");
+                                hints.push("Read this entire @id block and keep every declaration in order. A replacement covers them all. A base call would reach only the first.");
                             } else if let Target::Function(f) = first.target
-                                && !private.get_or_insert_with(|| self.program.functions_using_private_state()).contains(&f)
+                                && !private_state
                             {
                                 operations.push("extend");
                                 point["extend_requires"] = json!(if self.program.funcs[f as usize].inputs.is_empty() { "base()" } else { "base(...)" });
@@ -420,8 +425,15 @@ impl<'a> Inspection<'a> {
                                 operations.push("replace");
                             }
                         }
-                        [] => point["hint"] = json!("Edit the source file directly. This block has no matching layer declaration."),
+                        [] => hints.push("Edit the source file directly. This block has no matching layer declaration."),
                         _ => {}
+                    }
+                    if private_state {
+                        point["private_state"] = true.into();
+                        hints.push("A new layer cannot access the original private state by copying this body. Choose a narrower view with ordinary inputs.");
+                    }
+                    if !hints.is_empty() {
+                        point["hint"] = hints.join(" ").into();
                     }
                 }
                 point["operations"] = json!(operations);

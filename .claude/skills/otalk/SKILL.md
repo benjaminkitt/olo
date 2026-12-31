@@ -181,6 +181,14 @@ Read `result.targets[].operations` in the outline. The older
 `operation` field describes the original marker. An empty list means
 there is no place for a new layer at that target.
 
+Choose the narrowest public view that fits. For Activity’s CPU page,
+look for `activity-cpu` in `outline`. See the example in `guide layers`.
+If `private_state` is true, the block reaches `state` or `keep`, directly
+or through a helper. A listed `replace` allows an independent body.
+Every line copied into `@replace` belongs to the layer and cannot
+access the owner’s private fields. Older hosts can omit the flag.
+Read the `definition` and its `dependencies`.
+
 * Prefer `// @extend ID` when offered. Keep the signature. Use
   `base()` or pass the original arguments in `base(...)` as shown
   by `extend_requires`. This preserves existing commands.
@@ -189,13 +197,16 @@ there is no place for a new layer at that target.
 * Insert at an `@anchor` using `@before` or `@after`. Reserve
   `@replace` for a deliberate replacement.
 
-Use the exact target ID, including hyphens. Add to the existing
-`Commands` menu. A function crossing a layer boundary can
-take ordinary data. Keep private state and callbacks in their owner.
+Use the exact target ID, including hyphens. If no view fits, use a
+focused `replace` edit in the owning module. For a removable change,
+put the affected controls in a new `@id` view there and let the layer
+replace it. Pass display options as plain values. Keep private data
+and callbacks in their owner.
 Preserve IDs, keys and model providers through edits and resizes.
-When a command sets existing private fields together, change the view
-or action that owns those fields with a narrow `replace` edit. A menu
-anchor alone cannot give a new layer access to the app's private state.
+
+Add commands to the existing `Commands` menu. If a command sets several
+private fields, edit the view or action that owns them. An anchor
+alone gives a layer no access to those fields.
 For a command the person can disable, have the owner ask a pure function
 for its label. The function returns `""` by default. Show the command and
 its separator only for a nonempty label. Let the layer supply the label.

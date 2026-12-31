@@ -84,7 +84,7 @@ fn warning_ink(app: &Activity, p: &Palette) -> Hsla {
 fn series(app: &Activity, p: &Palette, key: &str, fill: bool) -> Option<Series> {
     let i = app.source(key)?;
     let s = &app.sources[i];
-    Some(Series::new(s.name.clone(), c(source_color(app.route, p, s)), app.history[i].clone()).fill(fill))
+    Some(Series::new(s.display_name(app.route), c(source_color(app.route, p, s)), app.history[i].clone()).fill(fill))
 }
 
 fn value(app: &Activity, key: &str) -> String {
@@ -360,8 +360,9 @@ fn hottest(app: &Activity) -> Option<(String, f64)> {
         .iter()
         .enumerate()
         .filter(|(_, s)| s.unit == Unit::Celsius)
-        .filter_map(|(i, s)| app.history[i].back().map(|(_, v)| (s.name.clone(), *v)).filter(|(_, v)| v.is_finite()))
+        .filter_map(|(i, s)| app.history[i].back().map(|(_, v)| (s, *v)).filter(|(_, v)| v.is_finite()))
         .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(s, v)| (s.display_name(app.route), v))
 }
 
 /// Section `s`, `width` wide: cards on the gutter, scrolling.
@@ -592,13 +593,13 @@ pub(super) fn reading(app: &Activity, part: &Part, inner: f32, cx: &Cx<Activity>
     if part.kind == "ResourceValue" {
         let source = part.string("source");
         let metric = &app.sources[app.source(source)?];
-        return Some(Card::new(key, metric.name.clone()).figure(value(app, source)).into_any_element());
+        return Some(Card::new(key, metric.display_name(app.route)).figure(value(app, source)).into_any_element());
     }
     let keys: Vec<&str> = part.props.get("sources")?.as_array()?.iter().filter_map(|v| v.as_str()).filter(|k| app.source(k).is_some()).collect();
     let first = &app.sources[app.source(*keys.first()?)?];
     let (items, lines) = resource_lines(app, &theme::palette(), &keys, monitor::enabled(part, "legend"));
     let graph = plot(app, None, &keys, first.max, part.number("height").unwrap_or(GRAPH), lines);
-    let mut card = Card::new(key, first.name.clone()).figure(value(app, &first.key)).child(graph);
+    let mut card = Card::new(key, first.display_name(app.route)).figure(value(app, &first.key)).child(graph);
     if !items.is_empty() {
         card = card.child(div().h(px(m::TIGHT))).child(legend_el(items, inner, cx));
     }
@@ -761,7 +762,7 @@ fn cpu(app: &Activity, me: &Me, inner: f32, cx: &Cx<Activity>, selection: Select
             .iter()
             .map(|&i| {
                 let freq = app.latest(&app.sources[i].key.replace("cpu", "freq")).map(|f| format!(" · {}", ghz(f))).unwrap_or_default();
-                mini(app, &app.sources[i].key, format!("{}{freq}", app.sources[i].name), Some(100.0), cx)
+                mini(app, &app.sources[i].key, format!("{}{freq}", app.sources[i].display_name(app.route)), Some(100.0), cx)
             })
             .collect();
         out.push(Card::new("cores", "Cores").child(mini_grid(cells, inner)).into_any_element());
@@ -1846,18 +1847,18 @@ fn sensors(app: &Activity, inner: f32, cx: &Cx<Activity>, selection: Selection) 
             if unit == Unit::Rpm && has_fans {
                 continue;
             }
-            let keys: Vec<(String, String)> = app.sources.iter().filter(|s| s.group == Group::Sensors && s.unit == unit).map(|s| (s.key.clone(), s.name.clone())).collect();
-            if keys.is_empty() {
-                continue;
-            }
-            let cells: Vec<Element> = keys
+            let cells: Vec<Element> = app
+                .sources
                 .iter()
-                .map(|(key, name)| {
-                    // The card says what kind; each says which.
-                    let short = ["temperature", "Temperature", "Temp", "temp", "power", "Power", "fan"].iter().fold(name.clone(), |n, w| n.replace(&format!(" {w}"), ""));
-                    mini(app, key, short, None, cx)
+                .filter(|s| s.group == Group::Sensors && s.unit == unit)
+                .map(|s| {
+                    let name = if app.route == crate::Route::Example { s.display_name(app.route) } else { s.sensor_label(true) };
+                    mini(app, &s.key, name, None, cx)
                 })
                 .collect();
+            if cells.is_empty() {
+                continue;
+            }
             let heading = if unit == Unit::Watts { tr_keyed("Electrical Power", title) } else { tr(title) };
             out.push(Card::new(format!("sensors-{title}"), heading.to_owned()).caption_within(caption, inner).child(mini_grid(cells, inner)).into_any_element());
         }
@@ -1959,7 +1960,7 @@ fn fans_card(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Option<Element> {
     let hues = [olo_theme::Hue::Blue, olo_theme::Hue::Teal, olo_theme::Hue::Purple, olo_theme::Hue::Green];
     let mut fastest: f64 = 0.0;
     for (k, &i) in fans.iter().enumerate() {
-        let (name, color) = (SharedString::from(app.sources[i].name.clone()), c(p.hue(hues[k % hues.len()])));
+        let (name, color) = (SharedString::from(app.sources[i].display_name(app.route)), c(p.hue(hues[k % hues.len()])));
         let v = latest(&app.history[i]);
         fastest = fastest.max(v.unwrap_or(0.0));
         series.push(Series::new(name.clone(), color, app.history[i].clone()).top(top).format(|v| Unit::Rpm.format(v)).fill(k == 0));
@@ -1978,7 +1979,7 @@ fn fans_card(app: &Activity, inner: f32, cx: &Cx<Activity>) -> Option<Element> {
             .map(|(i, _)| i)
     };
     if let Some(i) = package.or_else(hottest_now) {
-        let (name, color) = (SharedString::from(app.sources[i].name.clone()), c(p.hue(olo_theme::Hue::Red)));
+        let (name, color) = (SharedString::from(app.sources[i].display_name(app.route)), c(p.hue(olo_theme::Hue::Red)));
         series.push(Series::new(name.clone(), color, app.history[i].clone()).top(100.0).format(|v| Unit::Celsius.format(v)));
         items.push(LegendItem { color, name, value: latest(&app.history[i]).map_or_else(|| "–".into(), |v| Unit::Celsius.format(v)).into() });
     }
@@ -2191,7 +2192,7 @@ fn resource_lines(app: &Activity, p: &Palette, keys: &[&str], legend: bool) -> (
     let mut lines = Vec::with_capacity(selected.len());
     for (i, ink) in selected {
         let src = &app.sources[i];
-        let line = Series::new(src.name.clone(), c(ink), app.history[i].clone()).fill(lines.is_empty());
+        let line = Series::new(src.display_name(app.route), c(ink), app.history[i].clone()).fill(lines.is_empty());
         if legend {
             items.push(LegendItem { color: line.color, name: line.name.clone(), value: value(app, &src.key).into() });
         }
@@ -2213,7 +2214,7 @@ fn graph_lines(app: &Activity, p: &Palette, keys: &[String], since: f64) -> (Vec
                 let seen = app.history[i].iter().filter(|(t, _)| *t >= since).map(|(_, v)| *v).filter(|v| v.is_finite()).fold(0.0, f64::max);
                 nice_ceiling(seen)
             });
-            let line = Series::new(src.name.clone(), c(ink), app.history[i].clone()).top(top).format(move |x| unit.format(x));
+            let line = Series::new(src.display_name(app.route), c(ink), app.history[i].clone()).top(top).format(move |x| unit.format(x));
             let item = LegendItem { color: line.color, name: line.name.clone(), value: value(app, &src.key).into() };
             (item, line)
         })
@@ -2274,7 +2275,7 @@ fn graphs(app: &Activity, width: f32, editable: bool, cx: &mut Cx<Activity>) -> 
 /// The context menu of graph `v`: every source, by what it's about.
 fn view_menu(app: &Activity, v: usize) -> Menu {
     let shown = &app.settings.views[v];
-    let item = |menu: Menu, s: &crate::sample::Source| menu.item(s.name.clone(), format!("toggle:{v}:{}", s.key)).checked(shown.contains(&s.key));
+    let item = |menu: Menu, s: &crate::sample::Source| menu.item(s.display_name(app.route), format!("toggle:{v}:{}", s.key)).checked(shown.contains(&s.key));
     let mut menu = Menu::new("");
     let groups = [
         (Group::Cpus, "Processors"),
@@ -2771,6 +2772,98 @@ mod tests {
             assert!(!caption("Off"), "the card repeated the heading's status");
         }
         window.close();
+    }
+
+    #[test]
+    fn switching_languages_in_open_graphs_matches_the_comparison() {
+        use olo_kit::lint;
+
+        crate::test_language::in_language("en", || {
+            let _lint = Lint::new();
+            let window = olo_kit::open_window(WindowOptions::new("Activity", 1100., 680.), |cx| {
+                Page(cx.new_view(|cx| {
+                    let mut app = Activity::example(cx);
+                    app.configure("Graphs", &[], cx);
+                    app
+                }))
+            });
+            lint::settle(&window);
+            let custom = ["gpu-busy", "cpu-system", "cpu-user", "cpu-iowait", "cpu"];
+            for (language, granular) in [("de", false), ("ja", false), ("ja", true), ("de", true), ("en", true)] {
+                olo_kit::words::set(language);
+                window.update(move |page, cx| {
+                    page.0.update(cx, |app, cx| {
+                        if granular && app.layout().is_none() {
+                            let mut graph = Part { kind: "ResourceGraph".into(), key: "load".into(), ..Default::default() };
+                            graph.props.insert("sources".into(), serde_json::json!(custom));
+                            let layout = Part { kind: "MonitorModel".into(), children: vec![graph], ..Default::default() };
+                            monitor::validate_monitor(&layout).unwrap();
+                            app.set_composition(Some(std::sync::Arc::new(layout)), cx);
+                        }
+                        cx.invalidate();
+                    })
+                });
+                lint::settle(&window);
+                let nodes = lint::nodes(&window);
+                let charts: Vec<_> = nodes.iter().filter(|n| n.role == "Figure" && !n.offscreen).collect();
+                let text = lint::drawn(&window, olo_kit::review::drawn_text);
+                let groups = if granular { vec![Vec::from(custom.map(str::to_owned))] } else { crate::Settings::default().views };
+                assert_eq!(charts.len(), groups.len());
+                for (chart, keys) in charts.into_iter().zip(groups) {
+                    // The comparison uses the same minute and the current catalog.
+                    let mut summary = Vec::new();
+                    for key in keys {
+                        let s = crate::example::example_series(&key).unwrap();
+                        let name = tr(s.name);
+                        assert!(text.iter().any(|t| t.label == name), "missing {language} legend for {key}");
+                        summary.push(format!("{}: {}", name, s.format(s.values[60])));
+                    }
+                    assert_eq!(chart.value.as_deref(), Some(summary.join(", ").as_str()), "{language}");
+                }
+            }
+            window.close();
+        });
+    }
+
+    #[test]
+    fn graph_menu_and_plot_translate_metrics_but_keep_device_names_and_commands() {
+        crate::test_language::in_language("de", || {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let nodes = Lint::new().tree_after(
+                &WindowOptions::new("Activity Monitor", 1140., 640.),
+                |cx| {
+                    Page(cx.new_view(|cx| {
+                        let mut app = page(Section::Graphs, cx);
+                        let sources = [
+                            ("memory", "Used memory", Group::Main, Unit::Bytes),
+                            ("net:Memory:rx", "Memory · In", Group::Network, Unit::Rate),
+                            ("disk:Memory:read", "Memory · Read", Group::Disks, Unit::Rate),
+                            ("gpu1-render", "Memory · Graphics", Group::Gpu, Unit::Percent),
+                            ("hwmon:test:hwmon1:temp1", "Memory", Group::Sensors, Unit::Celsius),
+                        ]
+                        .map(|(key, name, group, unit)| Source { key: key.into(), name: name.into(), group, unit, max: None, color: olo_theme::Hue::Blue });
+                        app.settings.views = vec![sources.iter().map(|s| s.key.clone()).collect()];
+                        app.take_sources(sources.into(), true);
+                        app
+                    }))
+                },
+                move |page, cx| tx.send(view_menu(page.0.read(cx), 0)).unwrap(),
+            );
+            let menu = rx.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+            let chart = nodes.iter().find(|n| n.role == "Figure").and_then(|n| n.value.as_deref()).unwrap();
+            for (key, name) in [
+                ("memory", "Belegter Speicher"),
+                ("net:Memory:rx", "Memory · Empfangen"),
+                ("disk:Memory:read", "Memory · Gelesen"),
+                ("gpu1-render", "Memory · Grafik"),
+                ("hwmon:test:hwmon1:temp1", "Memory"),
+            ] {
+                let item = menu.find_action(&format!("toggle:0:{key}")).unwrap();
+                assert!(item.checked);
+                assert_eq!(item.label.as_str(), name);
+                assert!(chart.contains(&format!("{name}: ")), "{chart}");
+            }
+        });
     }
 
     #[test]

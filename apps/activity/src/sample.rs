@@ -82,6 +82,132 @@ pub struct Source {
     pub group: Group,
 }
 
+// The probe and the helper send stable labels. A window can switch
+// languages without restarting either one or discarding graph history.
+fn main_name(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "cpu" => "CPU usage",
+        "cpu-user" => "User time",
+        "cpu-system" => "System time",
+        "cpu-iowait" => "Waiting for I/O",
+        "memory" => "Used memory",
+        "cached" => "Cached memory",
+        "swap" => "Swap space",
+        "net-rx" => "Network receive",
+        "net-tx" => "Network send",
+        "disk-read" => "Disk read",
+        "disk-write" => "Disk write",
+        "faults" => "Page faults",
+        "switches" => "Context switches",
+        "interrupts" => "Interrupts",
+        "processes" => "Processes",
+        "threads" => "Threads",
+        "load" => "Load average",
+        "cpu-freq" => "CPU frequency",
+        "battery" => "Battery charge",
+        "battery-power" => "Battery power",
+        _ => return None,
+    })
+}
+
+impl Source {
+    pub(super) fn display_name(&self, route: crate::Route) -> String {
+        use olo_kit::words::{tr, tr_keyed};
+
+        let key = self.key.as_str();
+        // The example and its comparison use the same short captions.
+        if route == crate::Route::Example
+            && matches!(self.group, Group::Main | Group::Gpu | Group::Sensors)
+            && let Some(series) = crate::example::example_series(key)
+        {
+            return tr(series.name).to_owned();
+        }
+        let fixed = match self.group {
+            Group::Main => main_name(key),
+            Group::Pressure => match key {
+                "psi-cpu" => Some("CPU pressure"),
+                "psi-memory" => Some("Memory pressure"),
+                "psi-io" => Some("I/O pressure"),
+                "psi-memory-full" => Some("Memory stalled (all)"),
+                "psi-io-full" => Some("I/O stalled (all)"),
+                _ => None,
+            },
+            Group::Cpus | Group::Frequencies => {
+                let core = self.group == Group::Cpus;
+                if let Some(n) = key.strip_prefix(if core { "cpu" } else { "freq" }).and_then(|n| n.parse::<usize>().ok()).and_then(|n| n.checked_add(1)) {
+                    return if core { olo_kit::tr!("CPU {}", n) } else { olo_kit::tr!("CPU {} frequency", n) };
+                }
+                None
+            }
+            Group::Disks | Group::Network => {
+                if let Some((device, reading)) = key.split_once(':').and_then(|(_, rest)| rest.rsplit_once(':')) {
+                    let label = match (self.group, reading) {
+                        (Group::Disks, "read") => tr_keyed("Disk Read", "Read"),
+                        (Group::Disks, "write") => tr_keyed("Disk Written", "Written"),
+                        (Group::Disks, "busy") => tr("Busy"),
+                        (Group::Network, "rx") => tr_keyed("Network In", "In"),
+                        (Group::Network, "tx") => tr_keyed("Network Out", "Out"),
+                        _ => return self.name.clone(),
+                    };
+                    return format!("{device} · {label}");
+                }
+                None
+            }
+            Group::Gpu => {
+                // Keep the model exactly as supplied, even if it contains
+                // a separator or happens to be a word in the catalog.
+                if let Some((model, reading)) = self.name.rsplit_once(" · ") {
+                    let label = match reading {
+                        "Busy" => tr("Busy"),
+                        "Jobs" => tr("Jobs"),
+                        "Power" => tr_keyed("Electrical Power", "Power"),
+                        "Render" => tr("Render"),
+                        "Media" => tr("Media"),
+                        "Clock" => tr_keyed("GPU Clock", "Clock"),
+                        "Graphics" => tr("Graphics"),
+                        "Encoder" => tr("Encoder"),
+                        "Decoder" => tr("Decoder"),
+                        "Temperature" => tr("Temperature"),
+                        "Memory" => tr("Memory"),
+                        _ => return self.name.clone(),
+                    };
+                    return format!("{model} · {label}");
+                }
+                None
+            }
+            Group::Sensors => return self.sensor_label(false),
+        };
+        fixed.map_or_else(|| self.name.clone(), |s| tr(s).to_owned())
+    }
+
+    // A sensor card already names the quantity. Shorten only labels we
+    // generated, keeping driver labels and duplicate sensor numbers intact.
+    pub(super) fn sensor_label(&self, compact: bool) -> String {
+        use olo_kit::words::{tr, tr_keyed};
+
+        let Some(chip) = self.key.strip_prefix("hwmon:").and_then(|s| s.split(':').next()) else { return self.name.clone() };
+        let (name, number) = match self.name.rsplit_once(' ') {
+            Some((s, n)) if n.parse::<usize>().is_ok() => (s, &self.name[s.len()..]),
+            _ => (self.name.as_str(), ""),
+        };
+        let quantity = || match self.unit {
+            Unit::Celsius => tr("Temperature"),
+            Unit::Watts => tr_keyed("Electrical Power", "Power"),
+            _ => tr("Fans"),
+        };
+        let label = match (chip, name) {
+            ("nvme", "SSD temperature") => (if compact { "SSD" } else { tr("SSD temperature") }).to_owned(),
+            ("macsmc_battery", _) if compact => tr("Battery").to_owned(),
+            ("macsmc_battery", _) if self.unit == Unit::Watts => tr("Battery power").to_owned(),
+            ("macsmc_battery", _) => format!("{} · {}", tr("Battery"), quantity()),
+            ("tas2764" | "tas2770", _) if compact => olo_kit::tr!("Speaker amp {}", "").trim_end().to_owned(),
+            ("tas2764" | "tas2770", _) => olo_kit::tr!("Speaker amp {}", quantity()),
+            _ => return self.name.clone(),
+        };
+        format!("{label}{number}")
+    }
+}
+
 /// A network connection (TCP or UDP, v4 or v6).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Connection {
@@ -470,36 +596,37 @@ fn interfaces() -> Vec<String> {
 }
 
 fn probe() -> Probe {
-    use olo_kit::words::{tr, tr_keyed};
-
     let mut sources = Vec::new();
     let mut add = |key: &str, name: &str, unit: Unit, color: Hue, max: Option<f64>, group: Group| {
         sources.push(Source { key: key.into(), name: name.into(), unit, color, max, group });
     };
+    let mut main = |key: &str, unit, color, max| {
+        add(key, main_name(key).unwrap_or(key), unit, color, max, Group::Main);
+    };
     let mem_total = mem_kb(&read("/proc/meminfo"), "MemTotal:") as f64 * 1024.0;
     let swap_total = mem_kb(&read("/proc/meminfo"), "SwapTotal:") as f64 * 1024.0;
-    add("cpu", tr("CPU usage"), Unit::Percent, Hue::Blue, Some(100.0), Group::Main);
-    add("cpu-user", tr("User time"), Unit::Percent, Hue::Green, Some(100.0), Group::Main);
-    add("cpu-system", tr("System time"), Unit::Percent, Hue::Red, Some(100.0), Group::Main);
-    add("cpu-iowait", tr("Waiting for I/O"), Unit::Percent, Hue::Orange, Some(100.0), Group::Main);
-    add("memory", tr("Used memory"), Unit::Bytes, Hue::Red, Some(mem_total), Group::Main);
-    add("cached", tr("Cached memory"), Unit::Bytes, Hue::Green, Some(mem_total), Group::Main);
-    add("swap", tr("Swap space"), Unit::Bytes, Hue::Orange, Some(swap_total.max(1.0)), Group::Main);
-    add("net-rx", tr("Network receive"), Unit::Rate, Hue::Teal, None, Group::Main);
-    add("net-tx", tr("Network send"), Unit::Rate, Hue::Purple, None, Group::Main);
-    add("disk-read", tr("Disk read"), Unit::Rate, Hue::Brown, None, Group::Main);
-    add("disk-write", tr("Disk write"), Unit::Rate, Hue::Pink, None, Group::Main);
-    add("faults", tr("Page faults"), Unit::PerSecond, Hue::Yellow, None, Group::Main);
-    add("switches", tr("Context switches"), Unit::PerSecond, Hue::Gray, None, Group::Main);
-    add("interrupts", tr("Interrupts"), Unit::PerSecond, Hue::Teal, None, Group::Main);
-    add("processes", tr("Processes"), Unit::Count, Hue::Red, None, Group::Main);
-    add("threads", tr("Threads"), Unit::Count, Hue::Blue, None, Group::Main);
-    add("load", tr("Load average"), Unit::Load, Hue::Purple, None, Group::Main);
+    main("cpu", Unit::Percent, Hue::Blue, Some(100.0));
+    main("cpu-user", Unit::Percent, Hue::Green, Some(100.0));
+    main("cpu-system", Unit::Percent, Hue::Red, Some(100.0));
+    main("cpu-iowait", Unit::Percent, Hue::Orange, Some(100.0));
+    main("memory", Unit::Bytes, Hue::Red, Some(mem_total));
+    main("cached", Unit::Bytes, Hue::Green, Some(mem_total));
+    main("swap", Unit::Bytes, Hue::Orange, Some(swap_total.max(1.0)));
+    main("net-rx", Unit::Rate, Hue::Teal, None);
+    main("net-tx", Unit::Rate, Hue::Purple, None);
+    main("disk-read", Unit::Rate, Hue::Brown, None);
+    main("disk-write", Unit::Rate, Hue::Pink, None);
+    main("faults", Unit::PerSecond, Hue::Yellow, None);
+    main("switches", Unit::PerSecond, Hue::Gray, None);
+    main("interrupts", Unit::PerSecond, Hue::Teal, None);
+    main("processes", Unit::Count, Hue::Red, None);
+    main("threads", Unit::Count, Hue::Blue, None);
+    main("load", Unit::Load, Hue::Purple, None);
 
     let cpus: Vec<usize> = cpu_lines(&read("/proc/stat")).into_keys().flatten().collect();
     let freq: Vec<(usize, PathBuf)> = cpus.iter().map(|&n| (n, PathBuf::from(format!("/sys/devices/system/cpu/cpu{n}/cpufreq/scaling_cur_freq")))).filter(|(_, p)| p.exists()).collect();
     if !freq.is_empty() {
-        add("cpu-freq", tr("CPU frequency"), Unit::Megahertz, Hue::Orange, None, Group::Main);
+        main("cpu-freq", Unit::Megahertz, Hue::Orange, None);
     }
     let battery = std::fs::read_dir("/sys/class/power_supply")
         .into_iter()
@@ -508,8 +635,8 @@ fn probe() -> Probe {
         .map(|e| e.path())
         .find(|p| read(p.join("type")).trim() == "Battery" && p.join("capacity").exists() && read(p.join("scope")).trim() != "Device");
     if battery.is_some() {
-        add("battery", tr("Battery charge"), Unit::Percent, Hue::Green, Some(100.0), Group::Main);
-        add("battery-power", tr("Battery power"), Unit::Watts, Hue::Yellow, None, Group::Main);
+        main("battery", Unit::Percent, Hue::Green, Some(100.0));
+        main("battery-power", Unit::Watts, Hue::Yellow, None);
     }
 
     // (Each by its own number, from 1: Preferences and Doctor say the same
@@ -518,16 +645,16 @@ fn probe() -> Probe {
         add(&format!("cpu{n}"), &format!("CPU {}", n + 1), Unit::Percent, SPREAD[n % SPREAD.len()], Some(100.0), Group::Cpus);
     }
     for (n, _) in &freq {
-        add(&format!("freq{n}"), &olo_kit::tr!("CPU {} frequency", n + 1), Unit::Megahertz, SPREAD[n % SPREAD.len()], None, Group::Frequencies);
+        add(&format!("freq{n}"), &format!("CPU {} frequency", n + 1), Unit::Megahertz, SPREAD[n % SPREAD.len()], None, Group::Frequencies);
     }
     for (res, name, hue) in [("cpu", "CPU pressure", Hue::Blue), ("memory", "Memory pressure", Hue::Red), ("io", "I/O pressure", Hue::Orange)] {
         if Path::new("/proc/pressure").join(res).exists() {
-            add(&format!("psi-{res}"), tr(name), Unit::Percent, hue, Some(100.0), Group::Pressure);
+            add(&format!("psi-{res}"), name, Unit::Percent, hue, Some(100.0), Group::Pressure);
         }
     }
     for (res, name, hue) in [("memory", "Memory stalled (all)", Hue::Purple), ("io", "I/O stalled (all)", Hue::Brown)] {
         if Path::new("/proc/pressure").join(res).exists() {
-            add(&format!("psi-{res}-full"), tr(name), Unit::Percent, hue, Some(100.0), Group::Pressure);
+            add(&format!("psi-{res}-full"), name, Unit::Percent, hue, Some(100.0), Group::Pressure);
         }
     }
 
@@ -544,14 +671,14 @@ fn probe() -> Probe {
         .collect();
     disks.sort();
     for (i, d) in disks.iter().enumerate() {
-        add(&format!("disk:{d}:read"), &format!("{d} · {}", tr_keyed("Disk Read", "Read")), Unit::Rate, SPREAD[(2 * i) % SPREAD.len()], None, Group::Disks);
-        add(&format!("disk:{d}:write"), &format!("{d} · {}", tr_keyed("Disk Written", "Written")), Unit::Rate, SPREAD[(2 * i + 1) % SPREAD.len()], None, Group::Disks);
-        add(&format!("disk:{d}:busy"), &format!("{d} · {}", tr("Busy")), Unit::Percent, SPREAD[(2 * i + 2) % SPREAD.len()], Some(100.0), Group::Disks);
+        add(&format!("disk:{d}:read"), &format!("{d} · Read"), Unit::Rate, SPREAD[(2 * i) % SPREAD.len()], None, Group::Disks);
+        add(&format!("disk:{d}:write"), &format!("{d} · Written"), Unit::Rate, SPREAD[(2 * i + 1) % SPREAD.len()], None, Group::Disks);
+        add(&format!("disk:{d}:busy"), &format!("{d} · Busy"), Unit::Percent, SPREAD[(2 * i + 2) % SPREAD.len()], Some(100.0), Group::Disks);
     }
     let ifaces = interfaces();
     for (i, n) in ifaces.iter().enumerate() {
-        add(&format!("net:{n}:rx"), &format!("{n} · {}", tr_keyed("Network In", "In")), Unit::Rate, SPREAD[(2 * i + 5) % SPREAD.len()], None, Group::Network);
-        add(&format!("net:{n}:tx"), &format!("{n} · {}", tr_keyed("Network Out", "Out")), Unit::Rate, SPREAD[(2 * i + 6) % SPREAD.len()], None, Group::Network);
+        add(&format!("net:{n}:rx"), &format!("{n} · In"), Unit::Rate, SPREAD[(2 * i + 5) % SPREAD.len()], None, Group::Network);
+        add(&format!("net:{n}:tx"), &format!("{n} · Out"), Unit::Rate, SPREAD[(2 * i + 6) % SPREAD.len()], None, Group::Network);
     }
     // Every GPU (gpus.rs), the one the computer started on first: its
     // series named by its prefix ("gpu-busy", "gpu1-busy"), each kind's.
@@ -562,33 +689,33 @@ fn probe() -> Probe {
         let x = &g.prefix;
         let gpu = if several { g.name.as_str() } else { "GPU" };
         let label = |what: &str| format!("{gpu} · {what}");
-        add(&format!("{x}-busy"), &label(tr("Busy")), Unit::Percent, Hue::Purple, Some(100.0), Group::Gpu);
+        add(&format!("{x}-busy"), &label("Busy"), Unit::Percent, Hue::Purple, Some(100.0), Group::Gpu);
         match &g.kind {
             Kind::Agx => {
-                add(&format!("{x}-jobs"), &label(tr("Jobs")), Unit::PerSecond, Hue::Teal, None, Group::Gpu);
-                add(&format!("{x}-power"), &label(tr_keyed("Electrical Power", "Power")), Unit::Watts, Hue::Orange, None, Group::Gpu);
+                add(&format!("{x}-jobs"), &label("Jobs"), Unit::PerSecond, Hue::Teal, None, Group::Gpu);
+                add(&format!("{x}-power"), &label("Power"), Unit::Watts, Hue::Orange, None, Group::Gpu);
             }
             // (A GPU of several engines: "busy" is its busiest, and each
             // is a series of its own.)
             Kind::Xe { gts } => {
                 if gts.len() > 1 {
-                    add(&format!("{x}-render"), &label(tr("Render")), Unit::Percent, Hue::Purple, Some(100.0), Group::Gpu);
-                    add(&format!("{x}-media"), &label(tr("Media")), Unit::Percent, Hue::Teal, Some(100.0), Group::Gpu);
+                    add(&format!("{x}-render"), &label("Render"), Unit::Percent, Hue::Purple, Some(100.0), Group::Gpu);
+                    add(&format!("{x}-media"), &label("Media"), Unit::Percent, Hue::Teal, Some(100.0), Group::Gpu);
                 }
-                add(&format!("{x}-freq"), &label(tr_keyed("GPU Clock", "Clock")), Unit::Megahertz, Hue::Blue, None, Group::Gpu);
+                add(&format!("{x}-freq"), &label("Clock"), Unit::Megahertz, Hue::Blue, None, Group::Gpu);
             }
             Kind::Nvidia { .. } => {
-                add(&format!("{x}-render"), &label(tr("Graphics")), Unit::Percent, Hue::Purple, Some(100.0), Group::Gpu);
-                add(&format!("{x}-encode"), &label(tr("Encoder")), Unit::Percent, Hue::Orange, Some(100.0), Group::Gpu);
-                add(&format!("{x}-decode"), &label(tr("Decoder")), Unit::Percent, Hue::Teal, Some(100.0), Group::Gpu);
-                add(&format!("{x}-power"), &label(tr_keyed("Electrical Power", "Power")), Unit::Watts, Hue::Orange, None, Group::Gpu);
-                add(&format!("{x}-temp"), &label(tr("Temperature")), Unit::Celsius, Hue::Red, None, Group::Gpu);
-                add(&format!("{x}-freq"), &label(tr_keyed("GPU Clock", "Clock")), Unit::Megahertz, Hue::Blue, None, Group::Gpu);
+                add(&format!("{x}-render"), &label("Graphics"), Unit::Percent, Hue::Purple, Some(100.0), Group::Gpu);
+                add(&format!("{x}-encode"), &label("Encoder"), Unit::Percent, Hue::Orange, Some(100.0), Group::Gpu);
+                add(&format!("{x}-decode"), &label("Decoder"), Unit::Percent, Hue::Teal, Some(100.0), Group::Gpu);
+                add(&format!("{x}-power"), &label("Power"), Unit::Watts, Hue::Orange, None, Group::Gpu);
+                add(&format!("{x}-temp"), &label("Temperature"), Unit::Celsius, Hue::Red, None, Group::Gpu);
+                add(&format!("{x}-freq"), &label("Clock"), Unit::Megahertz, Hue::Blue, None, Group::Gpu);
             }
             Kind::Amd => {}
         }
         if matches!(g.kind, Kind::Agx | Kind::Nvidia { .. }) || g.device.join("mem_info_vram_used").exists() {
-            add(&format!("{x}-memory"), &label(tr("Memory")), Unit::Bytes, Hue::Red, None, Group::Gpu);
+            add(&format!("{x}-memory"), &label("Memory"), Unit::Bytes, Hue::Red, None, Group::Gpu);
         }
     }
 
@@ -640,10 +767,10 @@ fn sensor_name(chip: &str, stem: &str, label: &str) -> String {
         "fan"
     };
     match chip {
-        "nvme" if label == "Composite" || label.is_empty() => olo_kit::words::tr("SSD temperature").into(),
+        "nvme" if label == "Composite" || label.is_empty() => "SSD temperature".into(),
         "nvme" => format!("SSD {label}"),
         "macsmc_battery" => format!("Battery {kind}"),
-        "tas2764" | "tas2770" => olo_kit::tr!("Speaker amp {}", kind),
+        "tas2764" | "tas2770" => format!("Speaker amp {kind}"),
         _ if !label.is_empty() => label.into(),
         _ => format!("{chip} {stem}"),
     }

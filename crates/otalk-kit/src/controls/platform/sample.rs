@@ -123,7 +123,8 @@ fn reading_with_tile(keys: &[&str], plot: bool, tile_info: Option<activity::Tile
         "Sensors" => &["battery"],
         _ => keys,
     };
-    let Some(main) = example_series(keys[0]) else {
+    let mut available = keys.iter().take(8).filter_map(|k| example_series(k));
+    let Some(main) = available.next() else {
         // The example notebook has no clocks or power counters for some
         // devices. Show the missing measurement without drawing made-up data.
         let name = match tile {
@@ -136,33 +137,21 @@ fn reading_with_tile(keys: &[&str], plot: bool, tile_info: Option<activity::Tile
         };
         return Scene::Reading(name, tr("Unavailable").into(), false, vec![], None);
     };
+    let sources: Vec<_> = std::iter::once(main).chain(available).map(|s| s.key).collect();
     let mut value = main.values[60];
-    let name = match main.key {
-        "net-rx" | "net-tx" if keys.contains(&"net-rx") && keys.contains(&"net-tx") => {
-            if let Some(other) = example_series(if main.key == "net-rx" { "net-tx" } else { "net-rx" }) {
-                value += other.values[60]
+    // A tile totals both directions. The heading of a custom graph
+    // shows its first available reading, as in the open monitor.
+    let name = match tile {
+        "Network" | "Disks" => {
+            if let Some(other) = sources.get(1).and_then(|k| example_series(k)) {
+                value += other.values[60];
             }
-            tr("Network")
+            if tile == "Network" { tr("Network") } else { tr("Disks") }
         }
-        "disk-read" | "disk-write" if keys.contains(&"disk-read") && keys.contains(&"disk-write") => {
-            if let Some(other) = example_series(if main.key == "disk-read" { "disk-write" } else { "disk-read" }) {
-                value += other.values[60]
-            }
-            tr("Disks")
-        }
-        "battery" => tr("Battery"),
-        "gpu-busy" => "GPU",
-        "memory" => tr("Memory"),
+        "Sensors" => tr("Battery"),
         "temperature" => tr("Temperature"),
-        "cpu-user" => tr("User time"),
-        "cpu-system" => tr("System time"),
-        "net-rx" => tr("Network receive"),
-        "net-tx" => tr("Network send"),
-        "disk-read" => tr("Disk read"),
-        "disk-write" => tr("Disk write"),
         _ => tr(main.name),
     };
-    let sources = keys.iter().take(8).filter_map(|&k| example_series(k).map(|s| s.key)).collect();
     Scene::Reading(name, main.format(value), plot, sources, tile_info)
 }
 
@@ -1279,7 +1268,9 @@ mod tests {
             assert!((olo_kit::widgets::dashboard::GAP - 0.5..=super::m::WINDOW_INSET).contains(&margin), "{section:?}");
         }
         let labels = sections.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>();
-        assert_eq!(labels, [tr("Network"), "CPU", tr("Memory")]);
+        assert_eq!(labels, [tr("Network receive"), tr("CPU"), tr("Memory")]);
+        let incoming = olo_activity::example_series("net-rx").unwrap();
+        assert_eq!(sections[0].value.as_deref(), Some(incoming.format(incoming.values[60]).as_str()));
         assert!(sections.windows(2).all(|w| w[0].y + w[0].height <= w[1].y));
         assert!(sections.iter().all(|n| !n.clickable && n.value.is_some() && n.height >= super::m::LABEL_ROW));
         let pages = || lint::drawn(window, |cx| agent::tree(cx).nodes.into_iter().filter(|n| n.role == "ListItem").take(3).map(|n| (n.name, n.selected, n.clickable)).collect::<Vec<_>>());

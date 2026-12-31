@@ -101,53 +101,29 @@ view monitorPage(selected: Text) for lines activity.monitor, activity.pages, act
     if selected == "Processes" {
         processBrowser(showFilters, showActions)
     } else if selected == "Supervisor" {
-        SupervisorStatus()
-        SupervisorFindings()
-        BackgroundJobs()
+        supervisorPage()
     } else if selected == "CPU" {
-        ProcessorUse()
-        if showPerCore { ProcessorCores(id: "core-load") }
-        ProcessorSpeeds()
-        IdleStates()
-        SystemLoad()
+        cpuPage(showPerCore)
     } else if selected == "Memory" {
-        MemoryUse()
-        CompressedSwap()
-        MemoryPressure()
-        MemoryCounters()
+        memoryPage()
     } else if selected == "Disks" {
-        DriveActivity()
-        VolumeSpace()
-        StoragePressure()
+        disksPage()
     } else if selected == "Network" {
-        NetworkLinks()
-        NetworkPrograms()
-        NetworkConnections()
+        networkPage()
     } else if selected == "GPU" {
-        GraphicsLoad()
-        GraphicsReadings(power: true, memory: true, clock: true, temperature: true)
-        GraphicsPrograms()
+        gpuPage()
     } else if selected == "Displays" {
-        DisplayFrames()
-        FrameCapture()
+        displaysPage()
     } else if selected == "Inputs" {
-        PointerReports()
-        TouchpadReports()
-        InputCounts()
+        inputsPage()
     } else if selected == "AI" {
-        CommandSuggestions()
-        SuggestionLatency()
-        SuggestionTraining()
+        aiPage()
     } else if selected == "Sensors" {
-        BatteryLevel()
-        FanSpeeds()
-        SensorReadings()
+        sensorsPage()
     } else if selected == "System" {
-        ComputerInfo()
-        ResourcePressure()
-        KernelSettings()
+        systemPage()
     } else if selected == "Graphs" {
-        GraphCollection(editable: true)
+        graphsPage()
     } else {
         overview(monitorStyle, showDetails, showKeys, showBusy)
     }
@@ -196,5 +172,101 @@ view processBrowser(filters: Bool, actions: Bool) for lines activity.monitor, ac
             ForceQuitProcess()
         }
     }
+}
+// @end
+
+// @id activity-supervisor
+view supervisorPage() for lines activity.monitor, activity.layout {
+    SupervisorStatus()
+    SupervisorFindings()
+    BackgroundJobs()
+}
+// @end
+
+// @id activity-cpu
+view cpuPage(perCore: Bool) for lines activity.monitor, activity.layout {
+    ProcessorUse()
+    if perCore { ProcessorCores(id: "core-load") }
+    ProcessorSpeeds()
+    IdleStates()
+    SystemLoad()
+}
+// @end
+
+// @id activity-memory
+view memoryPage() for lines activity.monitor, activity.layout {
+    MemoryUse()
+    CompressedSwap()
+    MemoryPressure()
+    MemoryCounters()
+}
+// @end
+
+// @id activity-disks
+view disksPage() for lines activity.monitor, activity.layout {
+    DriveActivity()
+    VolumeSpace()
+    StoragePressure()
+}
+// @end
+
+// @id activity-network
+view networkPage() for lines activity.monitor, activity.layout {
+    NetworkLinks()
+    NetworkPrograms()
+    NetworkConnections()
+}
+// @end
+
+// @id activity-gpu
+view gpuPage() for lines activity.monitor, activity.layout {
+    GraphicsLoad()
+    GraphicsReadings(power: true, memory: true, clock: true, temperature: true)
+    GraphicsPrograms()
+}
+// @end
+
+// @id activity-displays
+view displaysPage() for lines activity.monitor, activity.layout {
+    DisplayFrames()
+    FrameCapture()
+}
+// @end
+
+// @id activity-inputs
+view inputsPage() for lines activity.monitor, activity.layout {
+    PointerReports()
+    TouchpadReports()
+    InputCounts()
+}
+// @end
+
+// @id activity-ai
+view aiPage() for lines activity.monitor, activity.layout {
+    CommandSuggestions()
+    SuggestionLatency()
+    SuggestionTraining()
+}
+// @end
+
+// @id activity-sensors
+view sensorsPage() for lines activity.monitor, activity.layout {
+    BatteryLevel()
+    FanSpeeds()
+    SensorReadings()
+}
+// @end
+
+// @id activity-system
+view systemPage() for lines activity.monitor, activity.layout {
+    ComputerInfo()
+    ResourcePressure()
+    KernelSettings()
+}
+// @end
+
+// @id activity-graphs
+view graphsPage() for lines activity.monitor, activity.layout {
+    GraphCollection(editable: true)
 }
 // @end

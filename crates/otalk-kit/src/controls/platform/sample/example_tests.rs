@@ -528,6 +528,72 @@ fn activity_comparison_shows_the_notebooks_own_readings_for_each_page() -> anyho
 }
 
 #[test]
+fn activity_comparison_distinguishes_the_cpu_page_from_a_three_line_graph() -> anyhow::Result<()> {
+    use crate::{Desktop, Hub};
+    use olo_kit::{Proxy, lint, metrics as m, px, style, words::tr};
+    use otalk_check::{Fixture, Step};
+    use otalk_package::{Layer, Package};
+    use otalk_tools::PreviewSide;
+    use std::{path::Path, sync::Arc};
+
+    let _lint = lint::Lint::new();
+    let package = Package::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/otalk/apps/activity"))?;
+    // Keep the four cards below the graph. A graph on its own always had
+    // room to show its legend, even when the two complete pages did not.
+    let change = Layer::parse(
+        r#"// @layer {"id":"cpu-detail","name":"CPU detail","app":"activity","origin":"local","version":1,"host":[1,1],"base":[3,3]}
+// @replace activity-cpu
+view cpuPage(perCore: Bool) for lines activity.monitor, activity.layout {
+    ResourceGraph(["cpu", "cpu-system", "cpu-iowait"], legend: true, height: 160, id: "cpu-detail")
+    if perCore { ProcessorCores(id: "core-load") }
+    ProcessorSpeeds()
+    IdleStates()
+    SystemLoad()
+}
+"#,
+    )?;
+    for (side, layers) in [(PreviewSide::Before, vec![]), (PreviewSide::After, vec![change])] {
+        let program = Arc::new(package.effective(&layers)?.compile(&[])?);
+        let fixture = Fixture { width: 760., height: 440., ..Default::default() };
+        let steps = [Step::Command { key: "browser".into(), action: "change".into(), args: vec!["CPU".into()] }];
+        let mut desktop = Desktop::comparison("olo.otalk.preview", "Activity", move |stop| {
+            let (app, _, drafts) = otalk_check::interactive_example_with_effects(program.clone(), &fixture, &steps, &[], stop)?;
+            Ok((app, drafts))
+        })
+        .comparison_side(side)
+        .size(760., 440. + olo_kit::menu::BAR_HEIGHT);
+        desktop.isolate_preview();
+        let mut hub = Hub::new(Arc::new(desktop.options), Proxy::new(|_| {}));
+        hub.open(None);
+        let window = &hub.windows[&1];
+        lint::until_drawn(window, "the CPU page", |_, cx| cx.agent_nodes().iter().any(|n| n.role == "Graph" && n.name.as_ref().map(|s| s.as_str()) == Some(tr("CPU"))));
+        let nodes = lint::nodes(window);
+        let visible = |role: &str, name: &str| nodes.iter().find(|n| n.role == role && n.name.as_deref() == Some(name) && !n.offscreen);
+        let readings: &[(&'static str, f64)] = match side {
+            PreviewSide::Before => &[("Busy", 38.), ("User", 30.), ("System", 8.), ("I/O wait", 2.)],
+            PreviewSide::After => &[("CPU", 38.), ("System", 8.), ("I/O wait", 2.)],
+        };
+        let expected = readings.iter().map(|&(name, value)| format!("{} {}", tr(name), style::percent(value, 1))).collect::<Vec<_>>().join(" · ");
+        let legend = visible("Label", &expected).unwrap_or_else(|| panic!("{side:?} should show {expected}"));
+        let graph = visible("Graph", tr("CPU")).unwrap();
+        assert!(legend.y >= graph.y + 2. * m::LIST_ROW && legend.y + legend.height <= graph.y + graph.height + 1.);
+        assert!(legend.height <= m::LIST_ROW && !legend.clickable && !legend.enabled);
+        for name in ["CPU 1", "CPU 2", "CPU 3", "CPU 4", tr("Page faults")] {
+            assert!(visible("Status", name).is_some(), "{side:?} lost {name}");
+        }
+        lint::drawn(window, |cx| cx.resize_window(olo_kit::size(px(360.), px(220.))));
+        lint::until_drawn(window, "the narrow section menu", |_, cx| !cx.resize_pending() && cx.agent_nodes().iter().any(|n| n.role == "ComboBox"));
+        let compact = lint::nodes(window);
+        assert!(compact.iter().any(|n| n.role == "Graph" && n.height >= m::LIST_ROW + m::TIGHT && !n.offscreen));
+        for name in ["Cores", "Load"] {
+            assert!(compact.iter().any(|n| n.role == "Heading" && n.name.as_deref() == Some(tr(name)) && !n.offscreen));
+        }
+        window.close();
+    }
+    Ok(())
+}
+
+#[test]
 fn activity_preview_keeps_each_line_color_when_readings_move() {
     use olo_activity::ExampleSeries;
     use olo_kit::palette::{Palette, ThemeMode, looks};

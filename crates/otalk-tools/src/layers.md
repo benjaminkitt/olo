@@ -44,6 +44,21 @@ Start with `requests` and `outline`. Search for a menu caption like
 before replacing a block. To revise a personal layer, edit that layer
 in the draft so its earlier changes stay in effect.
 
+Choose the narrowest public view that fits. In Activity, look for
+`activity-overview` for Overview or `activity-cpu` for the CPU page.
+The broader `monitor-page` has `private_state: true` in newer outlines.
+Copying its body into `@replace` also copies
+`processBrowser(showFilters, showActions)`. That unchanged line now
+belongs to the layer and both settings are private. Calling `choose`
+from a new button would also reach the app’s private history.
+
+If the installed app lacks a suitable view, use a focused `replace`
+edit in the owning module. For a removable change, move the affected
+controls into a new `@id` view there with their original behavior.
+Pass only the display options it needs. Keep private data and callbacks
+in the owner. In the same batch, let the layer replace that view.
+Check the original behavior with the layer off.
+
 A menu anchor can put a command next to the existing ones. Its callback
 still belongs to the layer. To set two existing private fields such as
 Remote Desktop's resolution and scale together, use a focused `replace`
@@ -70,6 +85,8 @@ extension of Rex's `session-swatches` can return
 `base().with(SessionSwatch(name: "Lagoon", hex: "#136d76"))`.
 Check that there is room for the additional swatch. A replacement
 without `base(...)` uses `@replace`.
+
+## Remember a choice in Activity’s Layout menu
 
 Here is a complete Activity 3 layer. Save it as
 `layers/traffic-first.otalk` in a batch. Each `@add` needs its own
@@ -148,6 +165,37 @@ Give that batch this `expect` array so OTalk verifies that the check
 catches the missing fallback in the original app.
 
     [{"rule":"activity.layout","name":"Show All Readings when the saved Rendering layout is unavailable.","assertion":"screen.checked(\"all-readings\")"}]
+
+## Change the CPU page in Activity
+
+In Activity 3, search `outline` for `activity-cpu`. Confirm that
+`cpuPage` takes `perCore: Bool`. To add a graph, use `@extend activity-cpu`
+when offered and call `base(perCore)` to keep the existing readings.
+This replacement shows only a graph and the optional core charts.
+**Layout ▸ Show CPU Cores** still controls those charts.
+
+```otalk-layer
+// @layer {"id":"cpu-detail","name":"CPU detail","app":"activity","origin":"local","version":1,"host":[1,1],"base":[3,3]}
+// @replace activity-cpu
+view cpuPage(perCore: Bool) for lines activity.monitor, activity.layout {
+    ResourceGraph(["cpu", "cpu-system", "cpu-iowait"], legend: true, height: 160, id: "cpu-detail")
+    if perCore { ProcessorCores(id: "core-load") }
+}
+// @checks
+check activity.layout "Show or hide the cores below the CPU graph." {
+    click("CPU")
+    expect screen.has("cpu-detail")
+    expect screen.has("core-load")
+    click("Show CPU Cores")
+    expect !screen.has("core-load")
+}
+```
+
+In `batch.expect`, use the rule and check name above with
+`screen.has("cpu-detail")`. Open CPU on both sides of the preview
+with this shared step. It uses sample readings.
+
+    {"op":"command","key":"browser","action":"change","args":["CPU"]}
 
 ## Add an optional Session command to Remote Desktop
 

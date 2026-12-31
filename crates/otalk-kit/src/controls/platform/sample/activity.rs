@@ -211,7 +211,8 @@ impl Navigation {
 pub(super) fn detail(kind: &str) -> Option<Scene> {
     let graph = |source| reading_with_tile(&[source], true, Tile::new(source, true, true));
     Some(match kind {
-        "ProcessorUse" => graph("CPU"),
+        // The CPU page also shows user time. The Overview tile omits it.
+        "ProcessorUse" => reading_with_tile(&["cpu", "cpu-user", "cpu-system", "cpu-iowait"], true, Tile::new("CPU", false, true)),
         "MemoryUse" => graph("Memory"),
         "NetworkLinks" => graph("Network"),
         "DriveActivity" => graph("Disks"),
@@ -245,7 +246,9 @@ pub(super) fn paint_page(g: &mut Painter, b: Rect, p: &Palette, body: &Piece) {
         return body.paint(g, b, p);
     }
     let mut plots = 0;
+    let mut legend = false;
     let mut extra = 0.;
+    let mut savings = 0.;
     let minimum = m::LIST_ROW + m::TIGHT;
     let mut room = f32::from(b.size.height) - m::TIGHT * items.len().saturating_sub(1) as f32;
     let mut sizes = Vec::with_capacity(items.len());
@@ -253,19 +256,24 @@ pub(super) fn paint_page(g: &mut Painter, b: Rect, p: &Palette, body: &Piece) {
         match item {
             Piece::Art(Scene::Facts(card)) => {
                 let width = f32::from(well(g, b).size.width);
-                let fields = lines(card, width).map(|(_, _, _, wrap)| if wrap { 2. * m::LABEL_ROW } else { m::LIST_ROW }).sum::<f32>();
+                let count = card.rows.len() + 1;
+                let wrapped = lines(card, width).filter(|(_, _, _, wrap)| *wrap).count();
+                let fields = (count - wrapped) as f32 * m::LIST_ROW + wrapped as f32 * 2. * m::LABEL_ROW;
+                let saving = if wrapped == 0 { count as f32 * (m::LIST_ROW - m::LABEL_ROW) } else { 0. };
                 let wanted = fields + 3. * m::TIGHT - minimum;
-                sizes.push((minimum, wanted));
+                sizes.push((minimum, wanted, saving));
+                savings += saving;
                 extra += wanted;
                 room -= minimum;
             }
-            Piece::Art(Scene::Reading(_, _, true, ..)) => {
+            Piece::Art(Scene::Reading(_, _, true, keys, tile)) => {
                 plots += 1;
-                sizes.push((0., 0.));
+                legend |= keys.len() > 1 && tile.as_ref().is_some_and(|t| t.legend && t.caption.is_empty());
+                sizes.push((0., 0., 0.));
                 room -= 2. * m::LIST_ROW;
             }
             Piece::Art(Scene::Reading(_, _, false, ..)) => {
-                sizes.push((m::LIST_ROW, 0.));
+                sizes.push((m::LIST_ROW, 0., 0.));
                 room -= m::LIST_ROW;
             }
             _ => return body.paint(g, b, p),
@@ -274,9 +282,12 @@ pub(super) fn paint_page(g: &mut Painter, b: Rect, p: &Palette, body: &Piece) {
     if room < 0. {
         // A narrow window adds a section menu. Fit one title per well
         // before reserving any room for extra lines or sparklines.
-        let status = sizes.iter().filter(|(base, _)| *base == m::LIST_ROW).count();
+        let status = sizes.iter().filter(|(base, ..)| *base == m::LIST_ROW).count();
         let wells = items.len() - status;
         let free = f32::from(b.size.height) - status as f32 * m::LABEL_ROW;
+        // Once every title fits, give a small trace priority over gaps.
+        let trace = if legend { ((free - wells as f32 * m::CONTROL_HEIGHT) / plots as f32).clamp(0., 2. * m::TIGHT) } else { 0. };
+        let free = free - trace * plots as f32;
         let gaps = items.len().saturating_sub(1) as f32;
         let gap = ((free - wells as f32 * m::CONTROL_HEIGHT) / gaps.max(1.)).clamp(0., m::TIGHT);
         let height = (free - gaps * gap) / wells as f32;
@@ -284,17 +295,33 @@ pub(super) fn paint_page(g: &mut Painter, b: Rect, p: &Palette, body: &Piece) {
             return body.paint(g, b, p);
         }
         let mut y = 0.;
-        for (item, (base, _)) in items.iter().zip(sizes) {
-            let h = if base == m::LIST_ROW { m::LABEL_ROW } else { height };
+        for (item, (base, ..)) in items.iter().zip(sizes) {
+            let h = if base == m::LIST_ROW {
+                m::LABEL_ROW
+            } else if base == 0. {
+                height + trace
+            } else {
+                height
+            };
             item.paint(g, slice(b, false, y, h), p);
             y += h + gap;
         }
         return;
     }
+    // A graph already has one row for its heading and one for its trace.
+    // Leave room for the well, the legend and their spacing. Use the
+    // compact fact pitch only if every fact still fits, including wraps.
+    let legend_room = (charts::FACT_ROW + 2. * m::TIGHT) * plots as f32;
+    if legend && room - extra < legend_room + m::LIST_ROW * plots as f32 && room - extra + savings >= legend_room {
+        for (_, wanted, saving) in &mut sizes {
+            *wanted -= *saving;
+        }
+        extra -= savings;
+    }
     let share = (room / extra.max(1.)).min(1.);
     let plot = 2. * m::LIST_ROW + (room - extra).max(0.) / plots.max(1) as f32;
     let mut y = 0.;
-    for (item, (base, wanted)) in items.iter().zip(sizes) {
+    for (item, (base, wanted, _)) in items.iter().zip(sizes) {
         let height = if base == 0. { plot } else { base + share * wanted };
         item.paint(g, slice(b, false, y, height), p);
         y += height + m::TIGHT;

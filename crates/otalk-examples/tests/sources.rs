@@ -246,6 +246,54 @@ fn pageOrder() -> List<Text> for line activity.pages {
 }
 
 #[test]
+fn activity_cpu_layer_keeps_layout_choices_when_disabled() -> Result<()> {
+    use otalk_runtime::Runtime;
+
+    fn choose(app: &mut Runtime, section: &str) -> Result<()> {
+        let change = node(app, "browser")?.callbacks["change"];
+        app.invoke(change, &[section.into()])?;
+        Ok(())
+    }
+
+    let guide = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../otalk-tools/src/layers.md"))?;
+    let (_, example) = guide.split_once("```otalk-layer\n").context("Missing the CPU layer in the guide")?;
+    let (source, _) = example.split_once("```").context("Incomplete CPU layer")?;
+    let profile = tempfile::tempdir()?;
+    let mut draft = otalk_package::Registry::new(profile.path()).propose(demo("activity")?)?;
+    let mut original = Runtime::new(Arc::new(draft.effective()?.compile(&[])?))?;
+    original.open()?;
+    for id in ["cores", "filters"] {
+        let press = node(&mut original, id)?.callbacks["press"];
+        original.invoke(press, &[])?;
+    }
+    choose(&mut original, "CPU")?;
+
+    draft.put(Layer::parse(source)?)?;
+    let mut edited = Runtime::new(verify(&draft.base, &draft.layers, &Options::default())?)?;
+    edited.transfer_window(&original)?;
+    let cpu = edited.render(760., 540.)?;
+    assert!(cpu.walk().any(|n| n.key == "cpu-detail" && n.kind == "ResourceGraph"));
+    assert!(!cpu.walk().any(|n| n.kind == "ProcessorUse" || n.key == "core-load"));
+
+    draft.toggle("cpu-detail", false)?;
+    let mut restored = Runtime::new(Arc::new(draft.effective()?.compile(&[])?))?;
+    restored.transfer_window(&edited)?;
+    let cpu = restored.render(760., 540.)?;
+    assert!(cpu.walk().any(|n| n.kind == "ProcessorUse"));
+    assert!(!cpu.walk().any(|n| n.key == "cpu-detail" || n.key == "core-load"));
+
+    for app in [&mut edited, &mut restored] {
+        choose(app, "Memory")?;
+        assert!(app.render(760., 540.)?.walk().any(|n| n.kind == "MemoryUse"));
+        choose(app, "Processes")?;
+        let processes = app.render(760., 540.)?;
+        assert!(!processes.walk().any(|n| n.key == "process-filters"));
+        assert!(processes.walk().any(|n| n.key == "inspect-process"));
+    }
+    Ok(())
+}
+
+#[test]
 fn sam_and_kite_hollow_paint_their_packaged_art_in_the_same_window() -> Result<()> {
     let sam = demo("sam")?;
     let base = sam.effective(&[])?;

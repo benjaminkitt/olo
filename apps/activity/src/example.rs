@@ -226,7 +226,7 @@ fn sources() -> &'static [ExampleSource] {
         ("net:wlan0:rx", "wlan0 in", Rate, Teal, Network, 519_000.),
         ("net:wlan0:tx", "wlan0 out", Rate, Brown, Network, 27_000.),
         ("gpu-busy", "GPU", Percent, Purple, Gpu, 18.),
-        ("gpu-memory", "Graphics memory", Bytes, Teal, Gpu, 240. * MIB as f64),
+        ("gpu-memory", "Memory on the GPU", Bytes, Teal, Gpu, 240. * MIB as f64),
         ("battery", "Charge", Percent, Green, Main, 78.),
         ("battery-power", "Battery power", Watts, Yellow, Main, 9.8),
         ("temperature", "Processor", Celsius, Orange, Sensors, 49.),
