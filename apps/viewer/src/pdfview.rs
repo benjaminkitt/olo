@@ -162,6 +162,8 @@ pub struct PdfView {
     shown: Size<f32>,
     turned: f32,
     turned_at: Option<std::time::Instant>,
+    /// Distance in the current finger sweep, until it turns a page.
+    swipe: Option<f32>,
     /// The scale the pages near the view are due an exact render for,
     /// once the zoom has stood still, and the timer that's out for it
     /// (`sharpen_soon`).
@@ -291,6 +293,7 @@ impl PdfView {
             shown: size(0.0, 0.0),
             turned: 0.0,
             turned_at: None,
+            swipe: None,
             sharpen: None,
             zoom: 1.0,
             fit: Some(Fit::Width),
@@ -989,6 +992,7 @@ impl PdfView {
         }
         self.end_editing(cx);
         self.show = on;
+        self.swipe = None;
         self.returning_page = None;
         self.turned = 0.0;
         if on {
@@ -1266,29 +1270,45 @@ impl PdfView {
     fn wheel(&mut self, e: &ScrollWheelEvent, cx: &mut Cx<Self>) {
         self.returning_page = None;
         if self.show {
-            // A page at a time: a notch of the wheel, or a sweep of two
-            // fingers, is the next page or the one before, and one only.
-            // A notch comes eased in over several frames (48 points in
-            // all from a mouse, less from others), so it isn't counted
-            // out: the first of it turns the page, and nothing more
-            // does for a quarter of a second.
+            use olo_kit::{ScrollKind, TouchPhase};
+
             cx.stop_propagation();
-            if self.turned_at.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(250)) {
-                return;
-            }
-            if matches!(e.touch_phase, olo_kit::TouchPhase::Ended) {
+            if matches!(e.touch_phase, TouchPhase::Ended) {
                 self.turned = 0.0;
+                if e.kind == ScrollKind::Glide {
+                    self.swipe = None;
+                }
                 return;
             }
-            self.turned += match e.delta {
+            let distance = if e.kind == ScrollKind::Wheel {
+                // A mouse notch arrives in several smaller steps.
+                self.swipe = None;
+                if self.turned_at.is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(250)) {
+                    return;
+                }
+                &mut self.turned
+            } else {
+                // The kit ends the finger motion and starts its glide
+                // separately. Only fresh finger contact starts a new turn.
+                if e.kind == ScrollKind::Fingers && matches!(e.touch_phase, TouchPhase::Started) {
+                    self.swipe = Some(0.0);
+                }
+                let Some(travel) = self.swipe.as_mut() else { return };
+                travel
+            };
+            *distance += match e.delta {
                 ScrollDelta::Pixels(p) => f32::from(p.y),
                 ScrollDelta::Lines(l) => l.y * 40.0,
             };
-            if self.turned.abs() >= 8.0 {
-                let back = self.turned > 0.0;
-                (self.turned, self.turned_at) = (0.0, Some(std::time::Instant::now()));
-                let to = if back { self.current_page.saturating_sub(1) } else { self.current_page + 1 };
-                self.go_to_page(to, cx);
+            if distance.abs() >= 8.0 {
+                let back = *distance > 0.0;
+                if e.kind == ScrollKind::Wheel {
+                    (self.turned, self.turned_at) = (0.0, Some(std::time::Instant::now()));
+                } else {
+                    self.swipe = None;
+                }
+                let page = self.goto.unwrap_or(self.current_page);
+                self.go_to_page(if back { page.saturating_sub(1) } else { page + 1 }, cx);
             }
             return;
         }
@@ -2364,6 +2384,53 @@ mod tests {
         // The first page: nothing before it.
         let l = super::show_layout(&geoms, 0.5, view, 0);
         assert_eq!((0..5).filter(|i| l[*i].intersects(&near)).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
+    fn a_finger_sweep_turns_one_page_even_when_it_glides() {
+        use olo_kit::{
+            ScrollKind::{Fingers, Glide},
+            TouchPhase::{Ended, Moved, Started},
+        };
+
+        let _lint = olo_kit::lint::Lint::new();
+        for count in [4, 2] {
+            let (tx, _worker) = std::sync::mpsc::channel();
+            let page = PageGeom { size: (480.0, 720.0), transform: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] };
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("PDF", 400.0, 600.0), move |cx| {
+                let mut v = PdfView::new(tx);
+                v.event(Event::Opened { geoms: vec![page; count], model: Model::default(), editable: false, source: None }, cx);
+                v.set_show(true, cx);
+                v
+            });
+            let expect = |name: &str| {
+                olo_kit::lint::settle(&window);
+                let page = olo_kit::lint::nodes(&window).into_iter().find(|n| n.role == "Page" && !n.offscreen && n.y <= 300.0 && n.y + n.height > 300.0).unwrap();
+                assert_eq!(page.name.as_deref(), Some(name));
+            };
+            let scroll = |events: &[(olo_kit::ScrollKind, olo_kit::TouchPhase, f32)]| {
+                let events = events.to_vec();
+                window.update(move |v, cx| {
+                    for (kind, touch_phase, dy) in events {
+                        let event = ScrollWheelEvent { kind, touch_phase, delta: ScrollDelta::Pixels(point(px(0.), px(dy))), ..Default::default() };
+                        v.wheel(&event, cx);
+                    }
+                });
+            };
+            expect("Page 1");
+            scroll(&[(Fingers, Ended, 0.0), (Fingers, Started, -4.0), (Fingers, Ended, 0.0)]);
+            expect("Page 1");
+            scroll(&[(Fingers, Started, -5.0), (Fingers, Moved, -5.0), (Fingers, Moved, -40.0), (Fingers, Ended, 0.0)]);
+            expect("Page 2");
+            scroll(&[(Glide, Started, -30.0), (Glide, Moved, -30.0), (Glide, Ended, 0.0)]);
+            expect("Page 2");
+            // Two distinct flicks can reach the window before its next frame.
+            for (dy, target) in [(-16.0, if count == 4 { "Page 4" } else { "Page 2" }), (16.0, if count == 4 { "Page 2" } else { "Page 1" })] {
+                scroll(&[(Fingers, Started, dy), (Fingers, Ended, 0.0), (Fingers, Started, dy), (Fingers, Ended, 0.0)]);
+                expect(target);
+            }
+            window.close();
+        }
     }
 
     #[test]
