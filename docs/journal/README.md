@@ -6,6 +6,198 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### A group lunch plan in Phone
+
+*21:55*
+
+Maya and Sam share a thread with Jo. A private text from Maya also says “Lunch”. Phone keeps it separate and explains where to reply to the group.
+
+![A group lunch plan in Phone](2026-12-30/215513-a-group-lunch-plan-in-phone.png)
+
+### A Phone draft needs a country code
+
+*21:55*
+
+Two local numbers match the same digits. Phone keeps the draft and asks for the full number before sending.
+
+![A Phone draft needs a country code](2026-12-30/215513-a-phone-draft-needs-a-country-code.png)
+
+### Phone before pairing
+
+*21:55*
+
+The Contacts list explains how to show contacts from a phone without assuming which kind of phone you have.
+
+![Phone before pairing](2026-12-30/215513-phone-before-pairing.png)
+
+### Phone reactions in German
+
+*21:55*
+
+The reaction menu translates all six choices and keeps each emoji with its label.
+
+![Phone reactions in German](2026-12-30/215513-phone-reactions-in-german.png)
+
+### Calendar search in a narrow window
+
+*21:55*
+
+Calendar moves the view menu to the next row so the search field and its Clear button fit.
+
+![Calendar search in a narrow window](2026-12-30/215513-calendar-search-in-a-narrow-window.png)
+
+### A Russian date in Calendar
+
+*21:55*
+
+The weekday agrees with the date in the Russian agenda heading. The compact view uses the same date.
+
+![A Russian date in Calendar](2026-12-30/215513-a-russian-date-in-calendar.png)
+
+### The built-in Activity window in German
+
+*21:55*
+
+The title and the instructions follow the desktop language. An app with its own title keeps it.
+
+![The built-in Activity window in German](2026-12-30/215513-the-built-in-activity-window-in-german.png)
+
+### The API key button in a short Weather window
+
+*21:55*
+
+The button to enter a key stays visible even when the instructions need several lines.
+
+![The API key button in a short Weather window](2026-12-30/215513-the-api-key-button-in-a-short-weather-window.png)
+
+### An encrypted partition in a narrow Drive Setup window
+
+*21:55*
+
+The German name for the encrypted partition fits in a vertical third. Drive Setup gives the partition type space before showing optional details.
+
+![An encrypted partition in a narrow Drive Setup window](2026-12-30/215512-an-encrypted-partition-in-a-narrow-drive-setup-w.png)
+
+### The keyboard follows the partition map
+
+*21:55*
+
+After a click on the last partition, the Up key moves the selection from partition nine to eight. The list and map point to the same partition.
+
+![The keyboard follows the partition map](2026-12-30/215512-the-keyboard-follows-the-partition-map.png)
+
+### A startup chime without an output
+
+*21:55*
+
+The selected sound can be changed. With no output selected in Devices, Play stays disabled.
+
+![A startup chime without an output](2026-12-30/215512-a-startup-chime-without-an-output.png)
+
+### No output selected in Sound
+
+*21:55*
+
+Sound explains in German why nothing plays while the output is set to None. The selected microphone is still available.
+
+![No output selected in Sound](2026-12-30/215512-no-output-selected-in-sound.png)
+
+### Music quality on AirPods
+
+*21:55*
+
+Sound offers Use Music Quality while these AirPods use the call profile. The selected microphone stays visible.
+
+![Music quality on AirPods](2026-12-30/215512-music-quality-on-airpods.png)
+
+### Connected AirPods in German
+
+*21:55*
+
+The device name stays as supplied. The controls and the battery descriptions follow the desktop language.
+
+![Connected AirPods in German](2026-12-30/215511-connected-airpods-in-german.png)
+
+### Reserved cores and background memory
+
+*21:55*
+
+With an efficiency core set aside, the second slider counts seven available cores. The memory note explains why existing allocations still count toward the original group.
+
+![Reserved cores and background memory](2026-12-30/215511-reserved-cores-and-background-memory.png)
+
+### Doctor checks the startup chime
+
+*21:55*
+
+Doctor found an unusable chime player in a test installation. It offers a repair because Olo has a working replacement.
+
+![Doctor checks the startup chime](2026-12-30/215511-doctor-checks-the-startup-chime.png)
+
+### Armada’s exit labels
+
+*21:55*
+
+The host returned exit codes 129 and 1 for two agents. When the host has no code, Armada shows “Exited”.
+
+![Armada’s exit labels](2026-12-30/215511-armada-s-exit-labels.png)
+
+### Choose a Private Key in Armada
+
+*21:55*
+
+The panel opens in the folder that contains the file named in Key File. Open is ready to use, and Cancel leaves the path alone.
+
+![Choose a Private Key in Armada](2026-12-30/215511-choose-a-private-key-in-armada.png)
+
+### Quitting Preferences in German
+
+*21:55*
+
+The name in the window menu matches the Preferences tab. Close keeps its shortcut, and Quit still works by mouse.
+
+![Quitting Preferences in German](2026-12-30/215510-quitting-preferences-in-german.png)
+
+### DeskCalc’s window menu
+
+*21:55*
+
+Close keeps its keyboard shortcut. Quit DeskCalc still works by mouse. The menu no longer suggests a shortcut that the calculator ignores.
+
+![DeskCalc’s window menu](2026-12-30/215510-deskcalc-s-window-menu.png)
+
+### A new tab keeps the current folder
+
+*21:55*
+
+The launch folder was renamed and deleted. Both the restored tab and the new one still show the four files in Coast survey.
+
+![A new tab keeps the current folder](2026-12-30/215510-a-new-tab-keeps-the-current-folder.png)
+
+### A small redraw on a rotated desktop
+
+*21:55*
+
+The four colors mark the corners of a nested desktop. At 90 degrees the magenta rectangle moves to the upper right. Removing it restores every pixel underneath.
+
+![A small redraw on a rotated desktop](2026-12-30/215510-a-small-redraw-on-a-rotated-desktop.png)
+
+### A nested desktop after a quarter turn
+
+*21:55*
+
+All four corners of the test window turn together. The right side used to retain a strip of the previous view.
+
+![A nested desktop after a quarter turn](2026-12-30/215510-a-nested-desktop-after-a-quarter-turn.png)
+
+### A stale strip on a rotated desktop
+
+*21:55*
+
+Before the fix, rotating the nested desktop left part of the previous frame on the right.
+
+![A stale strip on a rotated desktop](2026-12-30/215510-a-stale-strip-on-a-rotated-desktop.png)
+
 ### Deskbar’s approval dialog in French
 
 *21:29*
