@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### A single shadow around a popup
+
+*21:24*
+
+The top corners show ordinary and rounded menus. The lower center popup draws its own shadow in a transparent margin. Olo leaves that margin alone.
+
+![A single shadow around a popup](2026-12-30/212422-a-single-shadow-around-a-popup.png)
+
 ### A Wi-Fi scan with a network selected
 
 *20:37*

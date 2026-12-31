@@ -2020,4 +2020,5 @@
 ,{"time": "2026-12-30T19:47:00", "title": "StyledEdit at 1.5×", "caption": "The bundled fonts now use light hinting when their glyphs lack instructions of their own. The columns, accents and line numbers stay aligned.", "image": "2026-12-30/194700-stylededit-at-1-5.png"}
 ,{"time": "2026-12-30T20:37:05", "title": "Rescan nearby Wi-Fi networks", "caption": "Use Rescan in Network preferences to update the list without turning Wi-Fi off.", "image": "2026-12-30/203705-rescan-nearby-wi-fi-networks.png"}
 ,{"time": "2026-12-30T20:37:05", "title": "A Wi-Fi scan with a network selected", "caption": "The selected network and password stay in place when the list updates.", "image": "2026-12-30/203705-a-wi-fi-scan-with-a-network-selected.png"}
+,{"time": "2026-12-30T21:24:22", "title": "A single shadow around a popup", "caption": "The top corners show ordinary and rounded menus. The lower center popup draws its own shadow in a transparent margin. Olo leaves that margin alone.", "image": "2026-12-30/212422-a-single-shadow-around-a-popup.png"}
 ]
