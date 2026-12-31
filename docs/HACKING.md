@@ -1925,7 +1925,10 @@ profile's build locks, `.cargo-lock`, `.cargo-build-lock` and
 `.cargo-artifact-lock`, while it sweeps it: that night it ran under a
 build, which failed to link. A build holding them is waited for, at
 most `--wait` seconds, 1800, else the profile is left for the next
-sweep. `tools/dev/sweep-check` tries both on a stand-in target folder.) Cargo 1.100 keeps each unit in a folder
+sweep. The sweep creates any missing lock and checks all three
+file identities again before each removal. A linked or replaced lock
+stops cleanup of that profile. `tools/dev/sweep-check` uses real
+locks in a disposable target folder.) Cargo 1.100 keeps each unit in a folder
 of its own (`build/<package>/<hash>/`: its `fingerprint/`, `out/`, a
 build script's `run/`), which the sweep didn't see until 2026-11-15
 (`target/` had reached 564 GB); it sweeps both layouts. A unit built by
@@ -1939,10 +1942,12 @@ clean-up then took the 301 GB of its store those files had held.
 `--dry-run` reports and `--days N` changes the window. With no directory
 argument, the sweep checks `CARGO_TARGET_DIR` or the checkout's `target`,
 plus the `rust-analyzer` target inside it. With directory arguments it
-checks only the named targets. Each needs its own `CACHEDIR.TAG` and
-has its own compiler history. The sweep skips linked build folders and
-leaves a target or profile replaced during a lock wait for the next
-pass. Remove your own scratch targets under `/var/tmp`.
+checks only the named targets. Each needs its own regular
+`CACHEDIR.TAG` file and has its own compiler history. A marker at
+either profile depth identifies a separate target. The sweep skips
+linked build folders. If a lock wait outlasts a target or profile,
+the sweep leaves its replacement for the next pass. Remove your own
+scratch targets under `/var/tmp`.
 
 ## Trying an otalk app
 

@@ -20147,7 +20147,9 @@ spaces when another filter changes. Four tests, each failing on main
   it selected. Check the speaker mute state and whether the session
   found the boot marker. The service writes the marker before it
   opens ALSA, so the marker alone cannot confirm playback.
-  Synthetic boot tests covered USB detection and late speakers.
+  Tests with simulated cards covered late speakers, USB audio
+  and headphone jacks. If the service made no attempt, check
+  whether the login session found an unmuted output.
 - **Two asks from another project's lead using Agent Screens**: a fill's
   refusal should say when Agent Screens still runs an older version than
   the daemon; and a Vault item should be able to hold a one-time code's
@@ -23126,14 +23128,18 @@ spaces when another filter changes. Four tests, each failing on main
   - **Window placement.** With Cascade, opening Hosts and Ports
     from Rex puts the Preferences tab over the first four menu
     titles in Rex. Decide whether to change that placement.
-  - **Private end-to-end checks.** Use test keys to review the
-    Passwords question and a forwarded signature. Still test Clone
-    and Agent Screens through a remote Rex host over SSH.
-    The private Git checks covered a local repository and both SSH
-    address formats through a stand-in. They verified the files,
-    origin and setup command. Git left an occupied folder alone.
-    A failed transfer skipped setup.
-    In one isolated guest, a Rex pane started an Agent Screen on
+  - ~~**Private end-to-end checks.**~~ In an isolated SSH session,
+    Passwords named the host, address and Olo Rex Client. Deny
+    withheld the key list. Allow offered one disposable Ed25519 key.
+    OpenSSH verified one signature on a test message. In a separate
+    check, revoking the host’s permission stopped it from listing
+    keys even while the socket path remained.
+    Clone in Repositories checked out the expected revision on
+    the selected SSH host and ran setup once. The Git origin was
+    a local file URL in the guest. Earlier checks covered both SSH
+    address formats with a stand-in, an occupied destination and
+    a failed transfer that skipped setup.
+    A pane on the remote Rex server started an Agent Screen on
     the host and another through the desktop bridge. Each opened
     its own document in StyledEdit, returned a picture and stopped.
     Rex copied settings over private SSH, kept the host’s hooks
@@ -24049,7 +24055,9 @@ spaces when another filter changes. Four tests, each failing on main
   outside this checkout. Olo's `tools/dev/sweep` keeps live units
   across Cargo layouts (`48fb8af8e`). It checks moved targets, skips
   linked build folders and separates compiler histories
-  (`189eaf577`). The sweep does not update Kache's registry.
+  (`189eaf577`). It now reserves missing profile locks and checks
+  each lock again before a removal. All 30 private sweep checks
+  passed. The sweep does not update Kache's registry.
   Long-running `cargo watch` processes can also hold the global
   reservation all day. At the time of the report, Kache was set
   to remove a build folder after one unused day and individual
@@ -24065,7 +24073,8 @@ spaces when another filter changes. Four tests, each failing on main
   with Astra before installing it. For a general solution, design
   and review leases with Astra before implementation. Each lease
   must identify the output roots and survive directory replacement.
-  Release Cargo's locks between units during a graph sweep.
+  The proposed Kache graph sweep should release Cargo's locks
+  between units. Keep Olo's current profile locks in place.
 
 - **Last, once everything above that isn't blocked is done: the website,
   the README and the docs refreshed, and a new GitHub release** (Ben,
@@ -31648,10 +31657,11 @@ people.
   on November 4. Olo supplies its own microphone. The sound server
   supplies the playback card, profile and output. Sound now
   explains a missing output even if the server lists no card.
-  With this pair connected, check the card, active profile,
-  available profiles, outputs and WirePlumber log to learn why
-  the output is missing. The simulated card tests cannot establish
-  which part failed on this machine.
+  It also recognizes a working output when the server lists its
+  Bluetooth address only on the card. With this pair connected,
+  check the playback card, its active and available profiles,
+  the outputs and the WirePlumber log. Simulated cards cannot
+  establish why playback was missing on this machine.
 
 - **AirPods and voice processing, tried on the real things** (Ben,
   2026-11-02; what's left of "AirPods, natively" and "Voice processing
@@ -31809,6 +31819,35 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Refreshing the Wi-Fi list.**~~ Choose **Rescan** to check
+  for nearby networks. The button shows “Scanning…” while you
+  wait. The selected network and password stay in place as rows
+  move. On a laptop with two radios, Join and Disconnect follow
+  the adapter that found the network. A refresh keeps the device
+  list and settings with the same NetworkManager instance.
+- ~~**Phone group members.**~~ Phone reads Bluetooth contact
+  fields such as `item1.TEL`. A labeled number no longer
+  disappears from a group.
+- ~~**Rex submitting a changed message.**~~ Before sending Return,
+  Rex checks the visible draft, including wrapped lines and a
+  quoted prompt. A matching prefix no longer authorizes a second
+  Return after the text changes. This covers changes the terminal
+  has drawn.
+- ~~**Rex references and Archive.**~~ A copied pane reference
+  identifies the host and exact pane through the desktop that
+  copied it. Archive checks that the selected screen and host
+  connection still match before making a change. A saved ID for
+  screen links and a common host ID across desktops remain design
+  requests.
+- ~~**Narrow search fields.**~~ Hints fit inside the field, even
+  when it is disabled. Assistive tools can read the entire hint.
+- ~~**A graphics controller leaves or fails to wake.**~~ Olo
+  finishes pending captures on the old controller and keeps the
+  other displays working. A display adapter can start after its
+  renderer becomes available. A late lease request cannot attach
+  to a replacement card. These checks used software fixtures.
+  Tests on physical displays are still open.
 
 - ~~**GTK 4 menu names and digit keys
   ([#320](https://github.com/benmyles/olo/issues/320)).**~~
@@ -32117,8 +32156,10 @@ people.
   of the motion latency sample.
 - ~~**Browser starting in software (#241, `a4f8f5e11`).**~~ On
   an Intel desktop, Ladybird keeps the driver filter even when the
-  only device offering XR24 is a second GPU. The physical laptop
-  check stays open.
+  only device offering XR24 is a second GPU. In a separate test
+  using software rendering, a busy page repainted while scrolling.
+  Browser reported 100 video frames and no dropped frames.
+  The physical laptop check stays open.
 
 - ~~**Phone messages after a reconnect (`f0c95e012`).**~~ Phone
   honors the message and preview settings on the low energy link.
@@ -32396,6 +32437,15 @@ people.
   no longer hides later notifications from the same app. If
   Messages reconnects while Phone waits for the name, the text
   appears once. The checks used synthetic Bluetooth packets.
+- ~~**The boot chime could choose a headphone jack or a digital
+  output ahead of the laptop speakers.**~~ Olo recognizes dedicated
+  headphone and headset routes and checks for digital ports even
+  when the name starts with Speaker. Shared headphone and speaker
+  routes still work.
+- ~~**Sound reported a playback failure for an active AirPods
+  output.**~~ A blank Bluetooth address on the output hid the
+  address on its card. Sound now uses the linked card's address
+  when the output supplies none. An explicit address still wins.
 - ~~**The startup chime could wait forever for the sound output.**~~
   The output query keeps its deadline even if the sound server
   sends a few bytes and stops or replies one byte at a time.
@@ -32443,6 +32493,11 @@ people.
   has one more point for rounding. A test checks the letters the
   window actually draws.
 
+- ~~**Changing sound quality on AirPods.**~~ A private audio test
+  reproduced a switch to an input instead of a playback output.
+  Music quality now requires a playback output. Call quality also
+  requires a microphone. Olo leaves the current profile in place
+  when no suitable profile is available.
 - ~~**AirPods and a second removal during Play.**~~ Taking a bud
   back out while one player starts no longer starts the others.
   Each paused player keeps its original ten-minute deadline.
