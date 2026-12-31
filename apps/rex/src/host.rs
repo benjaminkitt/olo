@@ -89,16 +89,21 @@ pub fn close() {
 /// A queued click must not follow a page switch or a replacement of
 /// the same saved host. The hub checks the same identity at dispatch.
 pub fn host_request(hub: &Arc<RexHub>, request: HostRequest) -> Result<(), String> {
+    host_request_if_current(hub, request).unwrap_or_else(|| Err(crate::asks::account_changed().0))
+}
+
+/// None means the target has gone. An older panel cannot safely retry
+/// that click. A refusal on the same target keeps the page available.
+pub(super) fn host_request_if_current(hub: &Arc<RexHub>, request: HostRequest) -> Option<Result<(), String>> {
     let HostRequest { host_key, host_instance_id: instance, screen_operation, action } = request;
-    let changed = || crate::asks::account_changed().0;
     if instance == 0 || !live().as_ref().is_some_and(|s| s.key == host_key && s.host_instance_id == instance) {
-        return Err(changed());
+        return None;
     }
     {
         let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
-        let host = state.hosts.get(&host_key).filter(|h| !h.is_local && h.host_instance_id == instance).ok_or_else(changed)?;
+        let host = state.hosts.get(&host_key).filter(|h| !h.is_local && h.host_instance_id == instance)?;
         if matches!(action, HostDo::Change(HostThing::Screens, _)) && state.desktop_manages_screens(host) {
-            return Err(olo_kit::words::tr("This host uses the Agent Screens tools from Olo Desktop.").into());
+            return Some(Err(olo_kit::words::tr("This host uses the Agent Screens tools from Olo Desktop.").into()));
         }
     }
     let taken = match action {
@@ -106,10 +111,10 @@ pub fn host_request(hub: &Arc<RexHub>, request: HostRequest) -> Result<(), Strin
         HostDo::UpdateAll(things) => change_all(hub, &host_key, instance, &things, HostOp::Update),
         HostDo::RemoveAll(things) => change_all(hub, &host_key, instance, &things, HostOp::Remove),
         HostDo::ScreensDefault(on_host) => screens_default(hub, &host_key, instance, on_host),
-        HostDo::ScreensCancel => screen_operation != 0 && cancel_screens(hub, &host_key, instance, screen_operation),
+        HostDo::ScreensCancel => return (screen_operation != 0 && cancel_screens(hub, &host_key, instance, screen_operation)).then_some(Ok(())),
         _ => false,
     };
-    taken.then_some(()).ok_or_else(changed)
+    Some(taken.then_some(()).ok_or_else(|| crate::asks::account_changed().0))
 }
 
 /// Installs, updates, or removes `thing` on the window's host.

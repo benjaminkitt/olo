@@ -279,6 +279,7 @@ pub struct Lead {
     pub section: usize,
     pub page: Element,
     pub width: f32,
+    pub problem: Option<String>,
 }
 
 pub struct Choices {
@@ -1688,7 +1689,11 @@ pub fn render_host_panel<V: crate::Holds>(
         HostConnState::Connected if !host.ssh => Some(olo_kit::tr!("Nothing can be installed on {} from here: it isn’t reached over SSH.", host.name).into()),
         _ => None,
     };
-    let head = div().w_full().flex().flex_col().gap(px(m::TIGHT)).child(head).children(why.map(small));
+    let failure = lead.problem.as_ref().map(|text| {
+        let palette = olo_kit::theme::palette();
+        StringView::new(text.clone()).size(style::SMALL_SIZE).color(style::failure_ink(&palette, palette.panel_background)).wrap(true)
+    });
+    let head = div().w_full().flex().flex_col().gap(px(m::TIGHT)).child(head).children(why.map(small)).children(failure);
     let mut page = vec![head.into_element()];
 
     // (A sentence with a link in it, where its language puts it: the
@@ -1920,7 +1925,8 @@ pub fn render_host_panel<V: crate::Holds>(
         // is a choice's, and this window's lights have green and amber.)
         let putting = host.screens_doing.as_ref().map(|(_, far)| olo_kit::widgets::StatusBar::new(*far).bar_height(8.0).color(style::neutral_bar(&olo_kit::theme::palette())).into_element());
         let (note, policy, path) = if desktop_managed {
-            (olo_kit::words::tr("This host uses the Agent Screens tools from Olo Desktop."), "", None)
+            let note = olo_kit::words::tr("This host uses the Agent Screens tools from Olo Desktop.");
+            (if lead.problem.as_deref() == Some(note) { "" } else { note }, "", None)
         } else {
             (
                 olo_kit::words::tr("Puts Olo and Chrome on this host so agents’ screens can run on it."),

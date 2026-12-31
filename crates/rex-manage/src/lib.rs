@@ -45,17 +45,29 @@
 //! its screens, the machine's settings), and `server`, a host's Rex
 //! server looked after as root. Which host each is of is asked
 //! ([`Do::ShowHost`], [`Do::ShowServer`]); the page is `null` while it
-//! is of none. They are drawn in Preferences by the crate both programs
-//! build with (`olo-rex-panels`, whose `records` documents every field:
-//! `HostPage`, `Managed`), and what their buttons ask is that crate's
-//! too ([`Do::Host`]: a `HostDo`; [`Do::Server`]: a `ServerAsk`), as it
-//! is written:
+//! is of none. Both programs use `olo-rex-panels` to draw `HostPage` and
+//! `Managed`. Their buttons send a `HostDo` or a `HostRequest` through
+//! [`Do::Host`] and a `ServerAsk` through [`Do::Server`].
 //!
 //! ```json
 //! {"do":{"id":3,"what":{"show_host":{"host":"3f2a…","tab":"screens"}}}}
 //! {"do":{"id":4,"what":{"host":"check"}}}
-//! {"do":{"id":5,"what":{"host":{"change":["skill","install"]}}}}
+//! {"do":{"id":5,"what":{"host":{"host_key":"3f2a…","host_instance_id":17,"action":{"change":["skill","install"]}}}}}
 //! ```
+//!
+//! When the host page sets `bound_controls`, copy `shown.key` and
+//! `shown.host_instance_id` into each install, update, removal or screen
+//! setting request. To cancel an installation also copy the nonzero
+//! `shown.screen_operation` beside `host_instance_id`. Older servers
+//! accept the action alone.
+//!
+//! Rex can bind an older client's action only to the first instance
+//! of one unambiguous host and Cancel to the first installation it saw.
+//! If the target has changed, Rex refuses the request. A client viewing
+//! that page also receives `{"host":{"requires_bound_controls":true}}`.
+//! Hide the controls until the user selects a host again. Selection
+//! returns the page without clearing the connection's target history.
+//! Never retry automatically. Other pages and clients stay connected.
 //!
 //! A host's page is the app's for as long as some connection shows it:
 //! when the last one stops (it shows other pages, or ends), the app lets
@@ -228,8 +240,8 @@ pub enum Tell {
     Ports(Ports),
     Access(Access),
     Diagnostics(Diagnostics),
-    /// The `host` page: `olo-rex-panels`' `HostPage`, or null while it
-    /// is of no host (none asked for, or the host is gone).
+    /// The `host` page is a `HostPage`, null when no host is open, or
+    /// `{"requires_bound_controls":true}` after an ambiguous older request.
     Host(serde_json::Value),
     /// The `server` page: `olo-rex-panels`' `Managed`, or null.
     Server(serde_json::Value),
@@ -519,8 +531,7 @@ pub enum Do {
         host: Option<String>,
         tab: Option<String>,
     },
-    /// What a button of the `host` page asks: a `HostDo` of
-    /// `olo-rex-panels`, as it is written.
+    /// A `HostDo` or a `HostRequest` for controls bound to a host and job.
     Host(serde_json::Value),
     /// The host whose Rex server the `server` page is of from now
     /// (`update`: gone straight to the question of updating it, once it

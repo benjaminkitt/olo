@@ -48598,14 +48598,24 @@ drawing, `HubState::host_stands` what it shows.
   bar only goes forward: Olo's download half, unpacked and put in
   place a quarter, Chrome a fifth, the font the rest; a step's own
   "42%" beside a bar a fifth full read as two answers, so the words
-  carry no figure). Both are kept by the hub (`screens_doing`) so a
-  window closed and opened meanwhile still says them. **Cancel** is
-  the one button while it goes (`RexHub::cancel_screens`,
-  `HostDo::ScreensCancel`): the hub's task is stopped, its channel goes
-  with it, and what ran on the host ends with the channel (the script
-  is `ready::cancellable`'s); what was fetched is kept for the next
-  try, and the host is asked again what it has. No button while the
-  host hasn't answered yet (a grayed Install there guessed).
+  carry no figure). The hub keeps the step and progress in
+  `screens_doing` so reopening the page shows both. **Cancel** works
+  even while Rex waits for the typing helper. `RexHub::cancel_screens`
+  checks the host instance and installation ID, stops that task and
+  checks the host again. Closing the SSH channel stops the installer
+  (`ready::cancellable`). The download stays available for a retry.
+
+  Install stays hidden until the host reports which tools it has.
+  Rex rechecks the host and its SSH connection before installation.
+  A disconnect or a report that Olo Desktop supplies Agent Screens
+  stops an installation in progress. For Rex installs
+  (`OLO_REX_SCREEN_INSTALL=1`), the helper checks for desktop tools
+  before downloading and again before placing the bundle. If the
+  desktop takes over, the helper reports `"desktop_managed":true`
+  and exits with status 5. You can still change where screens open.
+  An explicit install from the command line or Armada can create a
+  separate bundle.
+
   **One structure in every state**: what the thing is and how it is
   updated never go (two lines, then its path: "Puts Olo and Chrome on
   this host so agents’ screens can run on it." / "Updates when you
@@ -53253,11 +53263,42 @@ so the app says how things stand and Preferences draws it:
   the hub's `HostStands`, whether its server can be looked after from
   here, whether its screens can be looked at live, and what root found;
   `{"server":{…}}`, a `records::Managed`), again whenever it reads
-  otherwise. What a button of the page asks is the page's own word,
-  passed on as it is (`{"do":{"id":4,"what":{"host":"check"}}}`: a
-  `HostDo`; `{"server":{"do":"again"}}`: a `ServerAsk`) and done by
-  `ui::host_do` and `ui::server_ask`, which the app's windows' buttons
-  called. A Tweaks question can also carry `tweak_confirmation`.
+  otherwise. Check Again sends `{"do":{"id":4,"what":{"host":"check"}}}`
+  (`HostDo::Check`) on the host page. The server page sends
+  `{"server":{"do":"again"}}` (`ServerAsk`).
+
+  Before sending a setup change, Update All, Remove All, a screen
+  default or Cancel, Preferences checks that it still shows the same
+  host instance on the same management connection. When the page
+  advertises `bound_controls`, Preferences sends a
+  [`HostRequest`](../crates/rex-panels/src/host_panel.rs) with the host
+  key, instance ID and action. Cancel also carries the installation's
+  `screen_operation`. An earlier release of Rex gets `HostDo` alone.
+
+  When an earlier release of Preferences sends one of these actions
+  without a key, Rex checks the [management connection](../crates/rex-manage/src/lib.rs)
+  before queuing it. The host page must have shown a single key on
+  that connection. Rex accepts only the first instance of that host.
+  Cancel can stop only the first installation the connection saw.
+  If the target changed or is ambiguous, only that connection gets
+  the warning about different releases. Selecting a host again
+  restores the page without retrying the action.
+
+  Current Preferences shows the reason for a refusal below the host
+  name. It stays through status updates. A retry, a different host
+  instance or a new management connection clears it. Preferences
+  ignores late replies to the earlier request.
+
+  Some older Rex releases sent `["screens","update",reason]` when
+  either an Agent Screens update or a change of default screen
+  location failed. On pages without `bound_controls`, Preferences
+  shows the reason but offers no **Try Again** for that entry.
+  It offers **Update** only when the reported versions show a newer
+  bundle. Rex added `screens_default_failed` before `bound_controls`.
+  That field records the requested location, so **Try Again** still
+  retries that choice.
+
+  A Tweaks question can also carry `tweak_confirmation`.
   Preferences keeps that number with the button it drew and replies
   with `{"host":{"confirm_tweak":N}}`. Rex ignores an answer for a
   different question. Keep `{"host":{"tweak":"go"}}` for pages from

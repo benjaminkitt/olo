@@ -263,9 +263,15 @@ pub fn host_page(ui: &mut Ui, st: &mut State, far: bool, settings: Vec<Element>)
         rex_live::show_host(None, None);
     }
     let own = div().w_full().flex().flex_col().gap(px(m::STACK)).children(settings).into_any_element();
-    let lead = Lead { page: own, section: st.detail.unwrap_or_default(), width: ui.width() - 2. * m::WINDOW_INSET };
-    let (epoch, said) = if far { rex_live::displayed_host(&key) } else { (0, Of::Nothing) };
-    let Of::Said(page) = said else {
+    let (epoch, said, feedback) = if far { rex_live::displayed_host(&key) } else { (0, Of::Nothing, None) };
+    let problem = match feedback {
+        Some(Said::Problem(title, _)) if title == "not understood" => Some(words::tr("Olo Rex Client and Preferences are of different releases. Quit both and open them again.").to_owned()),
+        Some(Said::Problem(title, Some(why))) => Some(format!("{} {why}", sentence(&title))),
+        Some(Said::Problem(title, None)) => Some(title),
+        _ => None,
+    };
+    let mut lead = Lead { page: own, section: st.detail.unwrap_or_default(), width: ui.width() - 2. * m::WINDOW_INSET, problem };
+    let Of::Said(mut page) = said else {
         st.live.rest(ui.cx);
         // The head from what the pane itself knows of the host: its name
         // and address as they are set, and how its connection stands as
@@ -296,6 +302,11 @@ pub fn host_page(ui: &mut Ui, st: &mut State, far: bool, settings: Vec<Element>)
         };
         return host_panel::render_plain_host(name, lamp, state, &address, why, lead);
     };
+
+    if lead.section == 5 {
+        let failure = rex_live::separate_screen_failure(page.bound_controls, &mut page.shown);
+        lead.problem = lead.problem.or(failure);
+    }
 
     // The host's screens for the Screens tab's list to draw from; the one
     // chosen kept by its name.

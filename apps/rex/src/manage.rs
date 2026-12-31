@@ -93,6 +93,7 @@ impl SeenKey {
 #[derive(Default)]
 struct SeenPages {
     controls: SeenKey,
+    controls_notice: bool,
     first_screen_operation: u64,
     account: SeenKey,
     // Without a generation an older request can only refer to the
@@ -142,7 +143,12 @@ impl SeenPages {
     // older requests before they enter the UI queue.
     fn bind(&mut self, what: &mut Do, opening_instance: u64) -> bool {
         match what {
-            Do::ShowHost { host: Some(key), .. } => self.saw_controls(key, opening_instance, 0),
+            Do::ShowHost { host: Some(key), .. } => {
+                // Reselecting a host restores the page. Keep the
+                // target history that protects earlier clicks.
+                self.controls_notice = false;
+                self.saw_controls(key, opening_instance, 0);
+            }
             Do::Host(value) if value.get("action").is_none() => {
                 if let Ok(action) = serde_json::from_value::<HostDo>(value.clone())
                     && action.needs_target()
@@ -266,6 +272,8 @@ pub struct Asked {
     conn: u64,
     id: u64,
     what: Do,
+    // The socket reader supplied the target for an older Preferences.
+    legacy_control: bool,
     carry: Option<CarryRequest>,
 }
 
@@ -279,7 +287,7 @@ impl Conn {
         self.carry_epoch = self.carry_epoch.wrapping_add(1);
         let target = self.comparison.take()?;
         let opened = server.carry_opened.load(Ordering::Relaxed);
-        Some(Asked { conn: 0, id: 0, what: Do::ShowCarry { host: None }, carry: Some(CarryRequest::Release { opened, target }) })
+        Some(Asked { conn: 0, id: 0, legacy_control: false, what: Do::ShowCarry { host: None }, carry: Some(CarryRequest::Release { opened, target }) })
     }
 
     fn holds(&self, key: &str, instance: u64) -> bool {
@@ -302,6 +310,27 @@ fn tell(conn: u64, what: &Tell) {
     let Ok(line) = serde_json::to_string(what) else { return };
     if let Some(c) = server.conns.lock().unwrap_or_else(|e| e.into_inner()).get(&conn) {
         let _ = c.tx.send(line);
+    }
+}
+
+// Older Preferences cannot show a failed request on the Host page.
+// Warn only that connection. A disconnect could close other windows
+// and lose replies to work already approved.
+fn refuse_unbound_control(conn: u64, id: u64) {
+    let Some(server) = SERVER.get() else { return };
+    let (title, why) = crate::asks::account_changed();
+    let mut conns = server.conns.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(c) = conns.get_mut(&conn) else { return };
+    if let Ok(failed) = serde_json::to_string(&Tell::Failed { id, title, why }) {
+        let _ = c.tx.send(failed);
+    }
+    if c.shows.contains(&Page::Host) && !c.pages.controls_notice {
+        c.pages.controls_notice = true;
+        c.said.remove(&Page::Host);
+        let notice = Tell::Host(serde_json::json!({"requires_bound_controls":true}));
+        if let Ok(line) = serde_json::to_string(&notice) {
+            let _ = c.tx.send(line);
+        }
     }
 }
 
@@ -474,7 +503,11 @@ impl Asked {
                 }
             }
             Do::Host(what) if what.get("action").is_some() => match serde_json::from_value::<HostRequest>(what.clone()) {
-                Ok(request) => crate::host::host_request(hub, request).map_err(|why| (why, None)),
+                Ok(request) => match crate::host::host_request_if_current(hub, request) {
+                    Some(result) => result.map_err(|why| (why, None)),
+                    None if self.legacy_control => return refuse_unbound_control(conn, id),
+                    None => Err(crate::asks::account_changed()),
+                },
                 Err(e) => Err(not_understood(&e)),
             },
             Do::Host(what) => match serde_json::from_value::<HostDo>(what.clone()) {
@@ -726,6 +759,9 @@ fn say_current(server: &Server, current: impl Fn(Page) -> Tell) {
     server.published.store(snapshot, Ordering::Relaxed);
     for conn in conns.values_mut() {
         for (page, line) in &now {
+            if *page == Page::Host && conn.pages.controls_notice {
+                continue;
+            }
             if conn.shows.contains(page) && conn.said.get(page) != Some(line) {
                 match *page {
                     Page::Host => {
@@ -792,7 +828,7 @@ fn of_a_host(server: &Server) -> BTreeSet<Page> {
 fn let_go(server: &Server, before: BTreeSet<Page>, carry: &Arc<dyn Fn(Asked) + Send + Sync>) {
     let now = of_a_host(server);
     for what in before.difference(&now).filter_map(|page| held(*page)) {
-        carry(Asked { conn: 0, id: 0, what, carry: None });
+        carry(Asked { conn: 0, id: 0, legacy_control: false, what, carry: None });
     }
 }
 
@@ -942,6 +978,7 @@ async fn serve(server: Arc<Server>, hub: Arc<RexHub>, id: u64, stream: UnixStrea
                     }
                     _ => 0,
                 };
+                let legacy_control = matches!(&what, Do::Host(value) if value.get("action").is_none());
                 let (bound, request) = {
                     let mut conns = server.conns.lock().unwrap_or_else(|e| e.into_inner());
                     let Some(conn) = conns.get_mut(&id) else { break };
@@ -949,7 +986,9 @@ async fn serve(server: Arc<Server>, hub: Arc<RexHub>, id: u64, stream: UnixStrea
                     (conn.pages.bind(&mut what, opening_instance), request)
                 };
                 if bound {
-                    carry(Asked { conn: id, id: ask, what, carry: request });
+                    carry(Asked { conn: id, id: ask, what, legacy_control, carry: request });
+                } else if legacy_control {
+                    refuse_unbound_control(id, ask);
                 } else {
                     let (title, why) = crate::asks::account_changed();
                     tell(id, &Tell::Failed { id: ask, title, why });
@@ -1128,6 +1167,17 @@ mod tests {
 
     #[test]
     fn an_older_preferences_cannot_retarget_a_screen_default() {
+        type Lines = tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>;
+
+        async fn next(lines: &mut Lines) -> Tell {
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap()
+        }
+
+        async fn rejected(lines: &mut Lines, id: u64) {
+            assert!(matches!(next(lines).await, Tell::Failed { id: got, .. } if got == id));
+            assert_eq!(next(lines).await, Tell::Host(serde_json::json!({"requires_bound_controls":true})));
+        }
+
         let Some(hub) = move_fixture() else { return };
         let server = SERVER.get_or_init(Default::default).clone();
         let open = || {
@@ -1165,10 +1215,24 @@ mod tests {
                     let page: Tell = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
                     assert!(matches!(page, Tell::Host(v) if v["shown"]["screen_operation"] == operation));
                     write.write_all(b"{\"do\":{\"id\":8,\"what\":{\"host\":\"screens_cancel\"}}}\n").await.unwrap();
-                    let Do::Host(value) = queued.recv().await.unwrap().what else { panic!("expected Cancel") };
-                    let request: HostRequest = serde_json::from_value(value).unwrap();
+                    let cancel = queued.recv().await.unwrap();
+                    let Do::Host(value) = &cancel.what else { panic!("expected Cancel") };
+                    let request: HostRequest = serde_json::from_value(value.clone()).unwrap();
                     assert_eq!((request.host_instance_id, request.screen_operation), (first, 41));
+                    if operation == 42 {
+                        cancel.go(&hub);
+                        rejected(&mut lines, 8).await;
+                    }
                 }
+
+                // A broadcast cannot erase the notice. Choosing the page
+                // again restores its other controls without retrying Cancel.
+                say_pages(&server, &hub);
+                write.write_all(b"{\"do\":{\"id\":6,\"what\":{\"show_host\":{\"host\":\"desk\",\"tab\":\"screens\"}}}}\n").await.unwrap();
+                queued.recv().await.unwrap().go(&hub);
+                assert_eq!(next(&mut lines).await, Tell::Done { id: 6 });
+                say_pages(&server, &hub);
+                assert!(matches!(next(&mut lines).await, Tell::Host(v) if v["shown"]["host_instance_id"] == first));
 
                 // The command is already on its way to the app when another
                 // machine replaces the host under the same saved key.
@@ -1177,10 +1241,30 @@ mod tests {
                 let second = open();
                 assert_ne!(first, second);
                 ask.go(&hub);
-                let reply: Tell = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
-                assert!(matches!(reply, Tell::Failed { id: 7, .. }), "{reply:?}");
+                rejected(&mut lines, 7).await;
                 let shown = crate::host::current().unwrap();
                 assert!(shown.screens_default.is_none() && shown.screens_default_failed.is_none());
+
+                // The connection still gets the hosts list. A second
+                // client can see and use the replacement's actual page.
+                write.write_all(b"{\"show\":[\"hosts\",\"host\"]}\n").await.unwrap();
+                assert!(matches!(next(&mut lines).await, Tell::Hosts(_)));
+                let (peer, second_stream) = UnixStream::pair().unwrap();
+                let (send, mut current) = mpsc::unbounded_channel();
+                let second_server = tokio::spawn(serve(
+                    server.clone(),
+                    hub.clone(),
+                    2,
+                    second_stream,
+                    Arc::new(move |asked| {
+                        let _ = send.send(asked);
+                    }),
+                ));
+                let (read, mut writer) = peer.into_split();
+                let mut observer = BufReader::new(read).lines();
+                assert!(matches!(next(&mut observer).await, Tell::Hello { .. }));
+                writer.write_all(b"{\"show\":[\"host\"]}\n").await.unwrap();
+                assert!(matches!(next(&mut observer).await, Tell::Host(v) if v["shown"]["host_instance_id"] == second));
 
                 // A current client may address the new host. The desktop
                 // supplies its screen tools, but its other components are
@@ -1195,9 +1279,9 @@ mod tests {
                 ] {
                     let request = HostRequest { host_key: "desk".into(), host_instance_id: second, screen_operation: 0, action };
                     let line = serde_json::to_string(&Ask::Do { id, what: Do::Host(serde_json::to_value(request).unwrap()) }).unwrap();
-                    write.write_all(format!("{line}\n").as_bytes()).await.unwrap();
-                    queued.recv().await.unwrap().go(&hub);
-                    let reply: Tell = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                    writer.write_all(format!("{line}\n").as_bytes()).await.unwrap();
+                    current.recv().await.unwrap().go(&hub);
+                    let reply = next(&mut observer).await;
                     if id <= 10 {
                         assert!(matches!(reply, Tell::Failed { id: got, .. } if got == id));
                     } else {
@@ -1206,6 +1290,20 @@ mod tests {
                         assert_eq!(crate::host::current().unwrap().failed(HostThing::Skill).map(|(op, _)| op), Some(expected));
                     }
                 }
+                drop(writer);
+                second_server.await.unwrap();
+                // A later click that arrived after two distinct host
+                // pages must be refused before it reaches the app queue.
+                write.write_all(b"{\"show\":[\"host\"]}\n{\"do\":{\"id\":13,\"what\":{\"show_host\":{\"host\":\"desk\",\"tab\":\"screens\"}}}}\n").await.unwrap();
+                queued.recv().await.unwrap().go(&hub);
+                assert_eq!(next(&mut lines).await, Tell::Done { id: 13 });
+                say_current(&server, |page| match page {
+                    Page::Host => Tell::Host(serde_json::json!({"shown":{"key":"other","host_instance_id":99}})),
+                    _ => page_now(&hub, page),
+                });
+                assert!(matches!(next(&mut lines).await, Tell::Host(v) if v["shown"]["key"] == "other"));
+                write.write_all(b"{\"do\":{\"id\":14,\"what\":{\"host\":{\"screens_default\":true}}}}\n").await.unwrap();
+                rejected(&mut lines, 14).await;
                 drop(write);
                 serving.await.unwrap();
             })
@@ -1459,7 +1557,7 @@ mod tests {
     fn closing_the_move_window_leaves_copy_switch_and_undo_running() {
         use olo_rex_panels::move_panel::MoveDo;
         let Some(hub) = move_fixture() else { return };
-        let dispatch = |what| Asked { conn: 0, id: 0, what, carry: None }.go(&hub);
+        let dispatch = |what| Asked { conn: 0, id: 0, legacy_control: false, what, carry: None }.go(&hub);
         assert!(crate::moving::show_demo("copying"));
         dispatch(Do::Move(serde_json::to_value(MoveDo::Cancel).unwrap()));
         assert!(crate::asks::move_page().is_null(), "explicit Cancel must stop the first copy");
@@ -1483,13 +1581,13 @@ mod tests {
             assert!(crate::moving::show_demo(stage));
             let before = crate::asks::move_page();
             let what = Do::Move(serde_json::to_value(button).unwrap());
-            Asked { conn: 0, id: 0, what, carry: None }.go(&hub);
+            Asked { conn: 0, id: 0, legacy_control: false, what, carry: None }.go(&hub);
             assert_eq!(crate::asks::move_page(), before, "{stage}");
         }
     }
 
     fn move_button(hub: &Arc<RexHub>, button: olo_rex_panels::move_panel::MoveDo) {
-        Asked { conn: 0, id: 0, carry: None, what: Do::Move(serde_json::to_value(button).unwrap()) }.go(hub);
+        Asked { conn: 0, id: 0, legacy_control: false, carry: None, what: Do::Move(serde_json::to_value(button).unwrap()) }.go(hub);
     }
 
     fn recover_move(hub: &Arc<RexHub>, done: &[&str]) {
@@ -1670,7 +1768,7 @@ mod tests {
         assert!(matches!(moving::current().map(|mv| mv.stage), Some(Stage::GoingBack)));
         assert!(moving::held_hosts().is_empty());
         // Losing the window and then restarting Rex must not restart the copy.
-        Asked { conn: 0, id: 0, carry: None, what: held(Page::Move).unwrap() }.go(&hub);
+        Asked { conn: 0, id: 0, legacy_control: false, carry: None, what: held(Page::Move).unwrap() }.go(&hub);
         assert!(moving::show_demo("choosing"));
         moving::cancel(&hub);
         assert!(moving::resume_unfinished());

@@ -41,7 +41,7 @@ use olo_rex_panels::{
     host_panel::HostDo,
     move_panel::MoveDo,
     moving::Move,
-    records::{BackupRestoreDo, HostBackupRestorePage, HostPage, Managed, PageAction, RestoreTarget},
+    records::{BackupRestoreDo, HostBackupRestorePage, HostOp, HostPage, HostThing, Managed, PageAction, RestoreTarget, Shown},
     repos_panel::ReposAsk,
     server_panel::ServerAsk,
     setup::Setup,
@@ -315,7 +315,12 @@ fn heard(epoch: u64, tell: Tell) {
                 if matches!(&live.host, Of::Said(page) if Some(&page.shown.key) == live.host_asked.as_ref()) {
                     live.host_replaced = said.is_null();
                 }
-                live.host = Of::read(said);
+                let next = Of::<HostPage>::read(said);
+                let same = matches!((&live.host, &next), (Of::Said(old), Of::Said(new)) if old.shown.key == new.shown.key && old.shown.host_instance_id == new.shown.host_instance_id);
+                if !same {
+                    forget_host_actions(&mut live);
+                }
+                live.host = next;
             }
             Tell::Server(said) => live.server = Of::read(said),
             // Several hosts can reply on the same connection. An old
@@ -565,13 +570,20 @@ pub fn host(key: &str) -> Of<HostPage> {
     displayed_host(key).1
 }
 
-pub(super) fn displayed_host(key: &str) -> (u64, Of<HostPage>) {
+/// Read the refusal with the exact page and connection that own it.
+pub(super) fn displayed_host(key: &str) -> (u64, Of<HostPage>, Option<Said>) {
     let live = live();
     let page = match &live.host {
         Of::Said(page) if page.shown.key != key => Of::Nothing,
         said => said.clone(),
     };
-    (live.epoch, page)
+    let feedback = if matches!(&page, Of::Said(_)) && live.host_asked.as_deref() == Some(key) { live.said.get(&Page::Host).cloned() } else { None };
+    (live.epoch, page, feedback)
+}
+
+fn forget_host_actions(live: &mut Live) {
+    live.said.remove(&Page::Host);
+    live.asks.retain(|_, page| *page != Page::Host);
 }
 
 /// Ask Rex for the selected host and, optionally, a specific tab.
@@ -584,6 +596,9 @@ pub fn show_host(key: Option<&str>, tab: Option<&str>) -> bool {
     let replaced = !other && live.host_replaced && live.hosts.as_ref().is_some_and(|hosts| hosts.rows.iter().any(|h| h.far && Some(h.key.as_str()) == key));
     if !other && !replaced && tab.is_none() {
         return false;
+    }
+    if other || replaced {
+        forget_host_actions(&mut live);
     }
     let tab = if replaced { None } else { tab };
     live.host_replaced = false;
@@ -612,6 +627,26 @@ pub fn show_host(key: Option<&str>, tab: Option<&str>) -> bool {
     replaced
 }
 
+/// Older Rex used the same entry for a failed default location and
+/// a failed tools update. Keep the explanation, but let the installed
+/// version decide whether to offer Update. A location with an explicit
+/// result still has its own retry.
+pub(super) fn separate_screen_failure(bound: bool, shown: &mut Shown) -> Option<String> {
+    if bound {
+        return None;
+    }
+    let mut failure = None;
+    shown.failed.retain(|(thing, op, why)| {
+        if *thing == HostThing::Screens && *op == HostOp::Update {
+            failure = Some(why.clone());
+            false
+        } else {
+            true
+        }
+    });
+    failure.filter(|why| shown.screens_default_failed.as_ref().is_none_or(|(_, said)| said != why))
+}
+
 /// Only the connection and page that supplied a control may use it.
 /// An older Rex accepts only the original HostDo wire format.
 pub(super) fn host_control(key: &str, instance: u64, epoch: u64, operation: u64, what: &HostDo) {
@@ -619,6 +654,17 @@ pub(super) fn host_control(key: &str, instance: u64, epoch: u64, operation: u64,
     let Of::Said(page) = &live.host else { return };
     if live.demo.is_some() || live.epoch != epoch || page.shown.key != key || page.shown.host_instance_id != instance || live.host_asked.as_deref() != Some(key) {
         return;
+    }
+    // A new report may have replaced the Update button before its
+    // click reached the window. Apply the same check as the panel.
+    if matches!(what, HostDo::Change(HostThing::Screens, HostOp::Update)) {
+        let mut shown = page.shown.clone();
+        let _ = separate_screen_failure(page.bound_controls, &mut shown);
+        match olo_rex_panels::host_panel::thing_stands(&page.stands, &shown, HostThing::Screens).can {
+            Some((HostOp::Update, true)) => {}
+            Some((HostOp::Update, false)) if page.stands.screens.as_ref().is_some_and(|s| s.running.is_empty()) => {}
+            _ => return,
+        }
     }
     let cancel = matches!(what, HostDo::ScreensCancel);
     if cancel && page.shown.screen_operation != operation {
@@ -1224,7 +1270,7 @@ fn send_ask(live: &mut Live, page: Page, what: Do) -> u64 {
     let id = live.next;
     live.said.remove(&page);
     live.taken.retain(|taken| *taken != page);
-    if matches!(page, Page::Account | Page::Repos) {
+    if matches!(page, Page::Host | Page::Account | Page::Repos) {
         live.asks.retain(|_, previous| *previous != page);
     }
     if live.asks.len() >= 64 {
@@ -2482,6 +2528,146 @@ mod tests {
         host_control(key, 18, epoch, 0, &HostDo::ScreensDefault(false));
         let Ask::Do { what: Do::Host(request), .. } = next() else { panic!("expected the older setting") };
         assert_eq!(serde_json::from_value::<HostDo>(request).unwrap(), HostDo::ScreensDefault(false));
+    }
+
+    fn screen_window(client: super::Client) -> (u64, super::HostPage, olo_kit::WindowHandle<crate::PanelView>) {
+        use super::*;
+        use crate::{PanelView, panel::Panel};
+        use olo_kit::WindowOptions;
+
+        let key = "dev-box";
+        let mut page = made_up_pages().0.unwrap().remove(key).unwrap();
+        page.shown.host_instance_id = 18;
+        page.bound_controls = true;
+        let mut prefs = crate::lint::fresh_prefs();
+        let settings = prefs.settings.as_mut().unwrap();
+        settings.rex.hosts.push(olo_protocol::RexHost { id: key.into(), label: "Desk".into(), endpoint: "ssh://desk.example".into(), ..Default::default() });
+        let settings = settings.clone();
+        crate::set_for_tests(prefs);
+        let epoch = {
+            let mut live = live();
+            live.demo = None;
+            live.client = Some(client);
+            live.shows = vec![Page::Hosts, Page::Host];
+            live.host_asked = Some(key.into());
+            live.host = Of::Said(Box::new(page.clone()));
+            live.epoch
+        };
+        let panel = Panel::Rex;
+        let section = panel.section_called("Hosts").unwrap();
+        let (w, h) = PanelView::design(panel);
+        let window = olo_kit::open_window(WindowOptions::new(panel.window_title(), w, h).fits_content(), move |cx| {
+            let mut view = PanelView::at(panel, section, settings, cx);
+            let crate::panel::State::Rex(st) = &mut view.state else { unreachable!() };
+            st.selected = crate::rex::Selection::Host(key.into());
+            st.open(5);
+            view
+        });
+        (epoch, page, window)
+    }
+
+    #[test]
+    fn an_older_screen_location_failure_cannot_start_a_tools_update() {
+        use super::*;
+        use olo_kit::{lint, point, px};
+
+        let Some((_lint, client, mut next)) = private_rex_window() else { return };
+        let (epoch, mut page, window) = screen_window(client);
+        let show = |page: &HostPage| {
+            heard(epoch, Tell::Host(serde_json::to_value(page).unwrap()));
+            window.update(|_, cx| cx.notify());
+            settled_nodes(&window)
+        };
+        let click = |label: &str, late: Option<HostPage>| {
+            let nodes = settled_nodes(&window);
+            let button = nodes.iter().find(|n| n.role == "Button" && n.enabled && !n.offscreen && n.name.as_deref() == Some(label)).unwrap_or_else(|| panic!("missing {label}"));
+            let at = point(px(button.x + button.width / 2.), px(button.y + button.height / 2.));
+            let queued = lint::drawn(&window, move |cx| {
+                let queued = cx.headless_click(at);
+                if let Some(page) = late {
+                    heard(epoch, Tell::Host(serde_json::to_value(page).unwrap()));
+                }
+                queued
+            });
+            queued.recv_timeout(lint::DRAWN_GUARD).unwrap();
+        };
+        let mut action = || {
+            let Ask::Do { what: Do::Host(value), .. } = next() else { panic!("expected a host action") };
+            value
+        };
+
+        const WHY: &str = "This host isn’t reached over SSH.";
+        let update = HostDo::Change(HostThing::Screens, HostOp::Update);
+        page.shown.failed.push((HostThing::Screens, HostOp::Update, WHY.into()));
+        page.stands.screens.as_mut().unwrap().committed = None;
+        // A current Rex distinguishes the update from a location retry.
+        show(&page);
+        click("Try Again", None);
+        assert_eq!(serde_json::from_value::<olo_rex_panels::host_panel::HostRequest>(action()).unwrap().action, update);
+
+        // A report with the old ambiguous entry arrives before the queued
+        // click runs. Leave the reason visible without guessing a retry.
+        page.bound_controls = false;
+        click("Try Again", Some(page.clone()));
+        let nodes = show(&page);
+        assert!(nodes.iter().any(|node| !node.offscreen && node.name.as_deref() == Some(WHY)));
+        assert!(!nodes.iter().any(|node| matches!(node.name.as_deref(), Some("Try Again" | "Couldn’t update" | "Update"))));
+
+        // A release with a separate location result still accepts the
+        // original button command. This must be the first request received.
+        page.shown.screens_default_failed = Some((true, WHY.into()));
+        show(&page);
+        click("Try Again", None);
+        assert_eq!(serde_json::from_value::<HostDo>(action()).unwrap(), HostDo::ScreensDefault(true));
+
+        // A newer bundle is available. It can be requested explicitly.
+        page.shown.screens_default_failed = None;
+        page.stands.this_olo = Some((2, "new".into()));
+        page.stands.screens.as_mut().unwrap().committed = Some(1);
+        show(&page);
+        click("Update", None);
+        assert_eq!(serde_json::from_value::<HostDo>(action()).unwrap(), update);
+        window.close();
+    }
+
+    #[test]
+    fn a_refused_host_control_stays_with_the_host_that_sent_it() {
+        use super::*;
+
+        let Some((_lint, client, mut next)) = private_rex_window() else { return };
+        let (epoch, mut page, window) = screen_window(client);
+        let key = "dev-box";
+        const REFUSAL: &str = "The host or its connection changed. Choose the host again.";
+        let visible = || {
+            window.update(|_, cx| cx.notify());
+            settled_nodes(&window).iter().filter(|n| !n.offscreen && n.name.as_deref() == Some(REFUSAL)).count()
+        };
+        let mut submit = || {
+            host_control(key, 18, epoch, 0, &HostDo::ScreensDefault(true));
+            let Ask::Do { id, what: Do::Host(_) } = next() else { panic!("expected a host setting") };
+            id
+        };
+        let refuse = |id| heard(epoch, Tell::Failed { id, title: REFUSAL.into(), why: None });
+        let refresh = |page: &HostPage| heard(epoch, Tell::Host(serde_json::to_value(page).unwrap()));
+        assert_eq!(visible(), 0);
+        let first = submit();
+        refuse(first);
+        refresh(&page);
+        assert_eq!(visible(), 1, "a status update hid the refusal");
+
+        let retry = submit();
+        heard(epoch, Tell::Done { id: retry });
+        refuse(first);
+        assert_eq!(visible(), 0, "a late reply displaced the retry");
+
+        let old = submit();
+        refuse(old);
+        assert_eq!(visible(), 1);
+        page.shown.host_instance_id += 1;
+        refresh(&page);
+        refuse(old);
+        assert_eq!(visible(), 0, "the replacement inherited the old reply");
+        window.close();
     }
 
     #[test]
