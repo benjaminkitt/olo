@@ -6,6 +6,86 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### One reminder after saving Kache settings
+
+*06:44*
+
+The Store tab includes Clean when idle. Save shows one reminder about restarting Kache.
+
+![One reminder after saving Kache settings](2026-12-31/064444-one-reminder-after-saving-kache-settings.png)
+
+### Terminal restores the active title
+
+*06:44*
+
+The window title matches the active Published tab after both panes reconnect. Preview remains open on the right.
+
+![Terminal restores the active title](2026-12-31/064444-terminal-restores-the-active-title.png)
+
+### Terminal tabs on a custom background
+
+*06:44*
+
+The Proofs tab uses a lighter title and Close mark against the blue background.
+
+![Terminal tabs on a custom background](2026-12-31/064444-terminal-tabs-on-a-custom-background.png)
+
+### Get Info uses the desktop language
+
+*06:44*
+
+The German title names Probe.txt. A dash marks the unavailable creation time. The modification time is still visible.
+
+![Get Info uses the desktop language](2026-12-31/064444-get-info-uses-the-desktop-language.png)
+
+### Undo follows a file across drives
+
+*06:44*
+
+After the folder and the file inside it both moved between drives, Undo restored draft.txt. The neighboring file stayed intact.
+
+![Undo follows a file across drives](2026-12-31/064443-undo-follows-a-file-across-drives.png)
+
+### Redo leaves a replacement alone
+
+*06:44*
+
+A different file now occupies draft.txt. Redo leaves that file and its neighbors in place.
+
+![Redo leaves a replacement alone](2026-12-31/064443-redo-leaves-a-replacement-alone.png)
+
+### Spaces in a desktop filename
+
+*06:44*
+
+Edit Name keeps the space before Left.txt. Clicking away without typing leaves the name intact.
+
+![Spaces in a desktop filename](2026-12-31/064443-spaces-in-a-desktop-filename.png)
+
+### A line break in a filename
+
+*06:44*
+
+Edit Name shows the line break as a space. Leaving the name unchanged keeps the original line break.
+
+![A line break in a filename](2026-12-31/064443-a-line-break-in-a-filename.png)
+
+### The attempted name stays editable
+
+*06:44*
+
+After you close the warning, risk.txt stays selected in Edit Name. The file is still draft.txt.
+
+![The attempted name stays editable](2026-12-31/064443-the-attempted-name-stays-editable.png)
+
+### A Rex drive refuses a rename
+
+*06:44*
+
+Tracker explains why renaming draft.txt could replace another file on this drive.
+
+![A Rex drive refuses a rename](2026-12-31/064443-a-rex-drive-refuses-a-rename.png)
+
 ### The sample rate in German
 
 *05:20*
