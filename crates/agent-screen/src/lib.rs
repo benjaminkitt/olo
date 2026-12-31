@@ -548,11 +548,10 @@ pub fn field_span(agent: Agent, screen: &str) -> Option<(usize, usize)> {
     let edge_under = |row: usize| lines[row + 1..].iter().position(|l| !l.trim().is_empty() && drawn_only(l)).map_or(row, |at| row + 1 + at);
     match agent {
         Agent::Claude => claude_field_row(&lines).map(|row| (edge_over(row), edge_under(row))),
-        Agent::Codex => codex_ruled_field(&lines).or_else(|| {
-            // (Its field unruled, before 0.174: from its prompt down to its status line.)
-            let (row, end) = codex_unruled_field(&lines)?;
-            Some((edge_over(row), end.unwrap_or(lines.len()) - 1))
-        }),
+        Agent::Codex => match codex_field(&lines)? {
+            CodexField::Ruled { top, bottom } => Some((top, bottom)),
+            CodexField::Unruled { row, end, after_rules } => Some((if after_rules { row } else { edge_over(row) }, end.unwrap_or(lines.len()) - 1)),
+        },
         Agent::Antigravity => agy_input_box(&lines).map(|(top, bottom, _)| (top, bottom)),
     }
 }
@@ -1476,6 +1475,9 @@ pub fn at_prompt(agent: Agent, screen: &str) -> bool {
     if agent == Agent::Codex
         && let Some((top, bottom)) = codex_ruled_field(&lines)
     {
+        if codex_later_mark(&lines, bottom) {
+            return codex_field(&lines).is_some();
+        }
         let field = lines[top + 1].trim_start().trim_start_matches(['›', '»']).trim_start();
         return !numbered(field) && codex_ready_under(&lines, bottom);
     }
@@ -1997,17 +1999,66 @@ fn codex_field_len(rows: &[&str]) -> Option<usize> {
     end
 }
 
-/// The prompt and the first row after the draft, if the footer is visible.
-/// Codex indents continuation rows. A quoted prompt on one of them belongs
-/// to the draft. The entire pane can have a left margin too.
-fn codex_unruled_field(lines: &[&str]) -> Option<(usize, Option<usize>)> {
-    let row = prompt_line_indices(Agent::Codex, lines).into_iter().rev().min_by_key(|&i| lines[i].len() - lines[i].trim_start().len())?;
+fn codex_later_mark(lines: &[&str], bottom: usize) -> bool {
+    lines[bottom + 1..].iter().any(|line| line.trim_start().starts_with(['›', '»']))
+}
+
+/// Codex has drawn another prompt or choice below the last framed field.
+/// If the active field cannot be read, the frame belongs to the history
+/// and must not be used as a fallback for sending a message.
+pub fn codex_prompt_below_frame(screen: &str) -> bool {
+    let lines: Vec<_> = screen.lines().collect();
+    codex_ruled_field(&lines).is_some_and(|(_, bottom)| codex_later_mark(&lines, bottom))
+}
+
+enum CodexField {
+    Ruled { top: usize, bottom: usize },
+    Unruled { row: usize, end: Option<usize>, after_rules: bool },
+}
+
+/// A previous answer can quote a whole ruled prompt. If another prompt
+/// follows its lower rule, only a field with its own footer can take over.
+fn codex_field(lines: &[&str]) -> Option<CodexField> {
+    let start = if let Some((top, bottom)) = codex_ruled_field(lines) {
+        if !codex_later_mark(lines, bottom) {
+            return Some(CodexField::Ruled { top, bottom });
+        }
+        bottom + 1
+    } else {
+        0
+    };
+    // Codex indents continuation rows. A quoted prompt on one of them
+    // belongs to the draft. The whole pane can have a left margin too.
+    let rows = &lines[start..];
+    let row = start + prompt_line_indices(Agent::Codex, rows).into_iter().rev().min_by_key(|&i| rows[i].len() - rows[i].trim_start().len())?;
     let end = codex_field_len(&lines[row + 1..]).map(|n| row + 1 + n);
-    Some((row, end))
+    if start > 0 {
+        // A redraw or a chooser below the old field can leave an incomplete
+        // prompt. Never use the old hint as proof the new field is empty.
+        let footer = end?;
+        let status = without_codex_warning(lines[footer].trim());
+        let hint = "← for agents · ? for shortcuts";
+        if status != hint && !status.contains("% left") && codex_footer_parts(status, true).is_none() {
+            return None;
+        }
+        let margin = lines[row].len() - lines[row].trim_start().len();
+        if lines[row + 1..footer].iter().any(|line| line.trim_start().starts_with(['›', '»']) && line.len() - line.trim_start().len() <= margin)
+            || lines[footer + 1..].iter().any(|line| {
+                let text = without_codex_warning(line.trim());
+                !text.is_empty() && text != hint && text != "? for shortcuts"
+            })
+        {
+            return None;
+        }
+    }
+    Some(CodexField::Unruled { row, end, after_rules: start > 0 })
 }
 
 fn codex_input(lines: &[&str]) -> Option<(usize, Option<usize>)> {
-    codex_ruled_field(lines).map(|(top, bottom)| (top + 1, Some(bottom))).or_else(|| codex_unruled_field(lines))
+    match codex_field(lines)? {
+        CodexField::Ruled { top, bottom } => Some((top + 1, Some(bottom))),
+        CodexField::Unruled { row, end, .. } => Some((row, end)),
+    }
 }
 
 /// `agent`'s own field at its prompt ([`at_prompt`]) with nothing of
@@ -7571,6 +7622,33 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
             assert_ne!(field_text(agent, &taken).as_deref(), Some(words), "{agent:?}");
             assert!(!field_empty(agent, &held), "{agent:?}: words left in its field read as taken:\n{held}");
             assert_eq!(field_text(agent, &held).as_deref(), Some(words), "{agent:?}");
+        }
+    }
+
+    #[test]
+    fn a_codex_draft_below_a_quoted_field_owns_the_prompt() {
+        let agent = Agent::Codex;
+        let hint = "Ask Codex to do anything";
+        let frame = |old: &str| format!("────────────\n› {old}\n────────────\n");
+        let footer = "  GPT-5.5 default · ~/work\n  ← for agents · ? for shortcuts";
+        for (old, current, empty) in [(hint, "Keep my changes", false), ("Old text", hint, true)] {
+            let screen = format!("{}› {current}\n{footer}", frame(old));
+            assert_eq!(field_span(agent, &screen), Some((3, 3)));
+            assert_eq!(field_text(agent, &screen).as_deref(), Some(current));
+            assert_eq!(field_empty(agent, &screen), empty);
+        }
+        let draft = format!("{}   » Keep my changes\n     › {hint}\n{footer}", frame(hint));
+        assert_eq!(field_span(agent, &draft), Some((3, 4)));
+        assert_eq!(field_text(agent, &draft), Some(format!("Keep my changes\n› {hint}")));
+        assert!(!field_empty(agent, &draft));
+        for tail in
+            ["› Partly drawn", "› 1. Yes\n  2. No\n  Press enter to confirm or esc to cancel", "› \n  ? for shortcuts", "› \n  GPT-5.5 default · ~/work\n  ← for agents · ? for shortcuts\n  More text"]
+        {
+            let screen = format!("{}{tail}", frame(hint));
+            assert!(!at_prompt(agent, &screen), "{screen}");
+            assert!(!field_empty(agent, &screen));
+            assert_eq!(field_text(agent, &screen), None);
+            assert_eq!(field_span(agent, &screen), None);
         }
     }
 

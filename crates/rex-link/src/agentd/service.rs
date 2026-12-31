@@ -11587,12 +11587,15 @@ mod box_tests {
         // Pasting a second line pushed the upper rule off the screen.
         let frame = "> Please check the logs.\n  Keep my comments.\n────────────────────────\n? for shortcuts\n";
         let whole = "Please check the logs.\nKeep my comments.";
-        for body in ["Please check the logs.", whole] {
+        let short = "Please check the logs.";
+        let wrapped = "> Please check the lo\n  gs.\n────────────────────────\n? for shortcuts\n";
+        let quoted = "> Keep my edits.\n  › Please check the logs.\n────────────────────────\n? for shortcuts\n";
+        for (frame, body, submit) in [(frame, short, false), (frame, whole, true), (wrapped, short, true), (quoted, short, false)] {
             let target = MessageTarget::redrawing(olo_rex_link::agents::AgentCli::Agy, Some(WORKING), vec![frame.to_owned()]).await;
             *target.screen.lock().unwrap() = json!({ "content": IDLE });
             let result = target.ask("send", &["worker", body, "--paste", "--enter", "--json"]).await;
             let typed = target.writes.lock().unwrap();
-            if body == whole {
+            if submit {
                 assert_eq!(typed.as_slice(), [body, "\r"], "{result:?}");
                 assert!(result.ok && result.data["delivered"] == true, "{result:?}");
             } else {
@@ -11625,6 +11628,28 @@ mod box_tests {
     }
 
     #[tokio::test]
+    async fn a_verified_send_never_uses_a_quoted_codex_prompt_for_return() {
+        const IDLE: &str = "────────────────────────\n› \n────────────────────────\n  GPT-5.5 default · ~/work\n";
+        const WORKING: &str = "• Working (2s • esc to interrupt)\n────────────────────────\n› Implement {feature}\n────────────────────────\n  GPT-5.5 default · ~/work\n";
+        let body = "Check the notes.";
+        let visible = IDLE.replace("› ", &format!("› {body}"));
+        let partial = format!("{visible}› My own draft");
+        for (frames, returns) in [(vec![partial.clone()], 0), (vec![visible, partial], 1)] {
+            let target = MessageTarget::redrawing(olo_rex_link::agents::AgentCli::Codex, Some(WORKING), frames).await;
+            *target.screen.lock().unwrap() = json!({ "content": IDLE });
+            let result = target.ask("send", &["worker", body, "--paste", "--enter", "--json"]).await;
+            let typed = target.writes.lock().unwrap();
+            if returns == 0 {
+                assert_eq!(typed.as_slice(), [body], "{result:?}");
+                assert!(!result.ok, "{result:?}");
+            } else {
+                assert_eq!(typed.as_slice(), [body, "\r"], "{result:?}");
+                assert_eq!(result.data["delivered"], false, "{result:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn send_checks_the_whole_codex_draft_when_a_line_starts_with_a_prompt_mark() {
         const IDLE: &str = "• Done.\n────────────────────────\n› \n────────────────────────\n  GPT-5.5 default · ~/work\n";
         const WORKING: &str = "• Working (2s • esc to interrupt)\n────────────────────────\n› Implement {feature}\n────────────────────────\n  GPT-5.5 default · ~/work\n";
@@ -11642,6 +11667,21 @@ mod box_tests {
                 assert_eq!(typed.as_slice(), [body], "{result:?}");
                 assert!(!result.ok, "{result:?}");
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reference_does_not_paste_over_a_draft_that_quotes_a_hint() {
+        use olo_rex_link::agents::AgentCli;
+        for (cli, screen) in [
+            (AgentCli::Agy, "> Keep my edits.\n  › Ask Codex to do anything\n────────────────────────\n? for shortcuts\n"),
+            (AgentCli::Codex, "────────────────────────\n› Ask Codex to do anything\n────────────────────────\n  GPT-5.5 default · ~/work\n› Keep my edits."),
+        ] {
+            let target = MessageTarget::new(cli, Some(screen)).await;
+            *target.screen.lock().unwrap() = json!({ "content": screen });
+            let result = target.ask("tell", &["block:blk-sa-w", "Please check the logs.", "--wait", "0"]).await;
+            assert_eq!(result.code, 3, "{cli:?}: {result:?}");
+            assert!(target.writes.lock().unwrap().is_empty(), "{cli:?} received input");
         }
     }
 

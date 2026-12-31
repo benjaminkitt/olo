@@ -198,9 +198,9 @@ fn paste_settle_delay(body_len: usize) -> Duration {
 
 /// Extracts the active chat input field text (searching up to 120 lines above a
 /// bottom ruled box `────\n❯|>\n...\n────`, or from the bottom active unruled
-/// prompt line downward) as `(joined_collapsed_text, has_pasted_marker)`.
-/// Returns `None` if no chat input field is visible/drawn on the screen.
-fn extract_input_field(screen: &str) -> Option<(String, bool)> {
+/// prompt line downward) as `(text, has_pasted_marker)`. Only the message
+/// check can compare a word split across rows of a clipped Antigravity field.
+fn extract_input_field(screen: &str, message_for: Option<olo_agent_screen::Agent>) -> Option<(String, bool)> {
     let lines: Vec<&str> = screen.lines().collect();
     let is_rule = |l: &str| {
         let t = l.trim();
@@ -243,6 +243,15 @@ fn extract_input_field(screen: &str) -> Option<(String, bool)> {
                 }
                 let joined = parts.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
                 return Some((joined, pasted));
+            }
+        } else if message_for == Some(olo_agent_screen::Agent::Antigravity) {
+            // The upper rule scrolled away. A mark on a continuation
+            // row is part of the draft, even if it quotes another CLI.
+            let mut rows = lines[..bottom].iter().map(|line| line.trim()).filter(|line| !line.is_empty());
+            if let Some(first) = rows.next().and_then(|line| line.strip_prefix('>')) {
+                let field = std::iter::once(first.trim()).chain(rows).collect::<Vec<_>>().join("\n");
+                let pasted = field.contains("[Pasted text #");
+                return Some((field, pasted));
             }
         }
     }
@@ -308,7 +317,7 @@ enum FieldState {
     VisibleHasDraft,
     /// Input field is visibly drawn and empty / CLI placeholder only.
     VisibleCleared,
-    /// Input field is visibly drawn and holds different text (not `body`).
+    /// A different draft is visible, or a newer prompt obscures the one we could read.
     VisibleDifferentDraft,
     /// Input field is absent/undrawn (inconclusive — never `VisibleCleared`!).
     Undrawn,
@@ -368,8 +377,13 @@ fn message_field(agent: olo_agent_screen::Agent, screen: &str, message: &str, pa
         }
         field
     } else {
-        let Some((field, marker)) = extract_input_field(screen) else { return FieldState::Undrawn };
-        if allow_hint && is_exact_cli_placeholder(&field, marker) && !field.starts_with("Try \"") {
+        // A second, incomplete Codex prompt rules out the older frame.
+        // Undrawn permits the first Return, so refuse this redraw explicitly.
+        if agent == olo_agent_screen::Agent::Codex && olo_agent_screen::codex_prompt_below_frame(screen) {
+            return FieldState::VisibleDifferentDraft;
+        }
+        let Some((field, marker)) = extract_input_field(screen, Some(agent)) else { return FieldState::Undrawn };
+        if allow_hint && !field.contains('\n') && is_exact_cli_placeholder(&field, marker) && !field.starts_with("Try \"") {
             return FieldState::VisibleCleared;
         }
         field
@@ -400,7 +414,7 @@ fn message_field(agent: olo_agent_screen::Agent, screen: &str, message: &str, pa
 /// exact known CLI placeholder hint (never matching user drafts like
 /// `"Ask the release owner first"` — Astra #6).
 fn input_field_is_empty_or_placeholder(screen: &str) -> bool {
-    extract_input_field(screen).is_some_and(|(field, pasted)| is_exact_cli_placeholder(&field, pasted))
+    extract_input_field(screen, None).is_some_and(|(field, pasted)| is_exact_cli_placeholder(&field, pasted))
 }
 
 /// Whether process `pid` asks through an agent's server for all its
@@ -7015,7 +7029,7 @@ fn is_safe_reason_target_for_enter(agent: olo_agent_screen::Agent, now: &super::
     if !is_safe_reason_target(agent, now) {
         return false;
     }
-    let Some((field, pasted)) = extract_input_field(&now.screen) else {
+    let Some((field, pasted)) = extract_input_field(&now.screen, None) else {
         return false;
     };
     if pasted {
@@ -7202,7 +7216,7 @@ mod ops_tests {
             "› Fix the parser\n• Working (2s • esc to interrupt)\n› Ask Codex to do anything\n\n  gpt-5.4-codex high · /var/tmp/work · Fix the parser\n  ← for agents · ? for shortcuts\n";
         assert_ne!(codex(codex_submitted, "Fix the parser"), FieldState::VisibleHasDraft);
         assert!(input_field_is_empty_or_placeholder(codex_submitted));
-        assert_eq!(extract_input_field(codex_submitted), Some(("Ask Codex to do anything".into(), false)));
+        assert_eq!(extract_input_field(codex_submitted, None), Some(("Ask Codex to do anything".into(), false)));
 
         // 6. Antigravity CLI mode placeholder is recognized as empty/placeholder, while a user draft is rejected!
         let agy_placeholder = format!("{rule}\n> Accept-edits mode: file edits auto-approved (shift+tab to cycle)\n{rule}\n? for shortcuts\n");
