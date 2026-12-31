@@ -16412,12 +16412,12 @@ spaces when another filter changes. Four tests, each failing on main
     the daemon for a terminal's mode (echo, canonical) and whether its
     foreground process is the one it started, which the daemon can say
     of a PTY it owns. A feature, and a change to the protocol.
-  - [ ] **Passwords describes a terminal when Armada asks to import
-    items.** Its approval dialog names the `op` command instead of
-    Olo Agent Armada. A read grant follows the session ID and terminal
-    number. Deskbar starts each app in a new session. Check which
-    requests can share an app’s grant, then explain its scope in the
-    dialog. Direct SSH sign-in already uses the app’s name.
+  - [x] **What the local Passwords prompt allows (`4dd5bd1fe`).**
+    An Armada import runs a command. Passwords names the command,
+    its parent and its folder when known. A command with no terminal
+    shares approval with other commands in the same session that also
+    have no terminal. The prompt names both password reads and SSH
+    signing when both are enabled. Writes have a separate approval.
   - [x] **The Fleet in rows: a line between a ship and the one it waits
     on crosses the names between them.** Seen in a third of the screen's
     width (three ships a row). Left out in rows; and in the top-down chart
@@ -16965,6 +16965,10 @@ spaces when another filter changes. Four tests, each failing on main
     reach past a hard limit lowered after a descriptor opened (no path
     lowers it in the daemon).
   - **Armada host and window updates from the December 7 review.**
+    - [ ] Pruning an agent can leave its old terminal readable.
+      In a private test, a new agent with the same name showed the
+      old text before its first start. Retire the terminal only
+      after the removal succeeds. Keep the Activity records.
     - [x] Two daemons cannot use the same state folder through
       different sockets or folder names. The lock stays with the
       daemon across a compatible update (`550f44ed1`). A delayed
@@ -17000,11 +17004,10 @@ spaces when another filter changes. Four tests, each failing on main
     - [ ] Decide whether the standard Kit alert should add a heading
       above its message. Its title goes on the window tab. Custom
       dialogs can use `alert_title` (`615d566fd`, `5190cb5fa`).
-  - [ ] **The toolchain's clippy fails `-D warnings` in `olo-images`
-    and `olo-onepassword`** (met 2026-12-07, checking the keys bundle):
-    `chunks_exact_to_as_chunks` and `type_complexity` in the images
-    crate, `unnecessary_to_owned` in onepassword's fake. A `-D warnings`
-    run ends there, before the packages it was asked for: fix them.
+  - [x] **Image and 1Password lints.** All targets in `olo-images`
+    and `olo-onepassword` passed Clippy with `--no-deps` and
+    `-D warnings`. The image conversion and animation corrections
+    are in `e91c845fd`. The 1Password fake already passed.
   - [x] **History in short Agent Screens panes.** The shared player
     and action list stay inside the tab, including in Armada's
     716 × 112 point pane.
@@ -20575,11 +20578,11 @@ spaces when another filter changes. Four tests, each failing on main
     guessed `oa events` and `oa inbox TREE`).
   - [x] An older live-screen helper now directs Armada users to
     Armada ▸ Set Up This Host Again… for the named host.
-  - [ ] `crates/rex-vt` fails `jato dev clippy -p olo-rex-vt --all-targets -- -D warnings`
-    at `HEAD` with the pinned toolchain (`field_reassign_with_default`
-    twelve times, `chunks_exact_to_as_chunks` twice,
-    `should_implement_trait` once, in `terminal.rs` and
-    `snapshot.rs`): with ARMADA-HOST-1 B, a commit of its own.
+  - [x] **Rex terminal lints (`2ed7c01b3`).** All `olo-rex-vt` targets
+    passed Clippy with `--no-deps` and `-D warnings`. The incremental
+    decoder keeps its public `next()` API. The only lint exception
+    is on that method because its return type differs from the
+    standard iterator's.
   - [x] All twelve translation catalogs include the Providers
     heading, sign-in choices and status messages. A German test
     checks the program list. The catalog scan checks keys and
@@ -21954,7 +21957,9 @@ spaces when another filter changes. Four tests, each failing on main
   - Opus visual #17 (before this change): "Text used as buttons, in two colours: 'Mark All Read' (grey text in the Unread band) and 'Cleared (0)' (blue text in the status bar). Olo's controls are bevelled buttons and menus; these are web links, and they don't even share a colour role. Move them to Edit ▸ Mark All Read and View ▸ Show Cleared, or make them small bevelled buttons." (With nothing cleared the link is gone now; the kit's `LinkButton` drawn disabled is still a link's blue.)
   - Opus visual #10: "Three button heights for the same actions: toast 19.5pt; Cards 19pt; History row and 'Clear All' 23.5pt. Use one height everywhere: the house 23pt." (Toast and cards keep `Button::small`, the same height in both; a toast of regular buttons doesn't fit two of Screenshot's.)
 - **Agents service follow-ups from the Update 11 reviews.**
-  - **Rex launch receipts.** When both replies were lost in the
+  - **Rex launch receipts.** A command too large for Rex never
+    enters its send queue. That refusal no longer blocks recovery
+    of the next launch (`8708b4541`). When both replies were lost in the
     private check, the service recovered one start from the creating
     client’s ID, the new window and the matching session revision.
     A disconnect, missing ownership evidence or overlapping starts
@@ -31788,6 +31793,33 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Armada starts and updates (`9130192e9`).**~~ Starting the same
+  command twice during an update now records both exits in order.
+  If the database refuses the exit event, the state change rolls
+  back with it. A fresh agent can reuse a name without waiting for
+  the previous agent’s server. In a private upgrade from December 5,
+  a genuine wait survived, the command resumed once and the update
+  completed on the original request. A newly discovered issue with
+  a removed agent’s terminal text remains open.
+- ~~**Project briefs and paste in Armada (`9130192e9`, `c6e023507`).**~~
+  A project import reads the operator’s brief files before saving
+  the first entry. During a host change, Armada cancels a paste
+  until the new terminal appears. The private checks used two
+  hosts with matching project, agent and terminal names.
+- ~~**Rex launches and queued pastes (`8708b4541`, `2e7b7198b`).**~~
+  A local size refusal no longer counts as an unanswered launch.
+  Discarding a paste because its destination changed leaves Auto
+  Approve alone. A paste sent to the current pane stops the timer.
+- ~~**Passwords and Sound (`4dd5bd1fe`).**~~ The local approval prompt
+  explains what a command can do and how long access lasts. Sound
+  distinguishes a missing server, denied access and a failed device
+  list. Private tests checked device recovery without playing audio.
+  The silent startup on the CachyOS laptop still needs a hardware check.
+- ~~**Portable tests (`145a3c5f0`, `98a0b12d5`).**~~ Activity checks a
+  CPU available to its own child. Its helper also passed the test
+  with a reused process number. The default app tests use their own
+  MIME tables, including two competing rules for Word documents.
 
 - ~~**Phone replies during a reconnect (`2e06ae2fb`, `063a7981d`).**~~
   A sent group message can supply a second country code after the
