@@ -458,7 +458,11 @@ mod tests {
             enabled: true,
             checked: false,
         };
-        let menus = commands::Menus { app_id: "olo.tracker".into(), entries: vec![entry("File", "Open", Some("⌘O")), entry("File", "Get Info…", Some("⌘I")), entry("Edit", "Select All", None)] };
+        let menus = commands::Menus {
+            app_id: "olo.tracker".into(),
+            entries: vec![entry("File", "Open", Some("⌘O")), entry("File", "Get Info…", Some("⌘I")), entry("Edit", "Select All", None)],
+            ..Default::default()
+        };
         let mac = KeyboardProfile::default();
         let g = groups(&mac, Some(&menus), Some("olo.tracker"), &[]);
         assert_eq!(g[0], Group { title: "Tracker: File".into(), rows: vec![Row::new("Open", "⌘O"), Row::new("Get Info", "⌘I")] });
@@ -494,7 +498,7 @@ mod tests {
         let profile = KeyboardProfile::default();
         let entry = |command: &str| commands::Entry { path: vec!["File".into()], label: "New App…".into(), command: command.into(), keys: Some("⌘N".into()), enabled: true, checked: false };
         for (app, command) in [("olo.otalk.0123456789abcdef01234567", "otalk:new"), ("olo.otalk.new-app", "new"), ("olo.deskbar", "otalk-new-app")] {
-            let mut menus = commands::Menus { app_id: app.into(), entries: vec![entry(command)] };
+            let mut menus = commands::Menus { app_id: app.into(), entries: vec![entry(command)], ..Default::default() };
             let cards = |menus: &commands::Menus| groups(&profile, Some(menus), Some(app), &[]);
             assert_eq!(cards(&menus)[0].rows[0].title, "New App");
             assert!(crate::sources::remove_otalk_commands(&mut menus));
@@ -522,7 +526,7 @@ mod tests {
         let mut mac = KeyboardProfile::default();
         mac.hyper.key = shortcuts::HyperKey::CapsLock;
         let entry = |label: &str, keys: &str| commands::Entry { path: vec!["View".into()], label: label.into(), command: label.to_lowercase(), keys: Some(keys.into()), enabled: true, checked: false };
-        let menus = commands::Menus { app_id: "olo.tracker".into(), entries: vec![entry("Sidebar", "✦I"), entry("Icons", "⌘I")] };
+        let menus = commands::Menus { app_id: "olo.tracker".into(), entries: vec![entry("Sidebar", "✦I"), entry("Icons", "⌘I")], ..Default::default() };
         let g = groups(&mac, Some(&menus), Some("olo.tracker"), &[]);
         for text in ["⌃⌥⌘I", "✦I"] {
             let hits = found(&g, text).unwrap();

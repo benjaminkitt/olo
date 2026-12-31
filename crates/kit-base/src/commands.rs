@@ -82,6 +82,10 @@ pub struct Entry {
 pub struct Menus {
     pub app_id: String,
     pub entries: Vec<Entry>,
+    /// Whether the app handles the profile's Quit shortcut in windows
+    /// without their own Quit command. Older apps leave this out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quit_shortcut: Option<bool>,
 }
 
 /// One thing in a window: a widget, or text drawn there.
@@ -740,7 +744,7 @@ pub fn serve_with_focus(pid: u32, served: Served, focused: Option<Box<dyn Fn() -
             };
             let Some((s, line)) = read_request(s) else { continue };
             let answer = match serde_json::from_str::<Ask>(&line) {
-                Ok(Ask::Menus(_)) => serde_json::to_string(&Menus { app_id: served.app_id.clone(), entries: (served.menus)() }),
+                Ok(Ask::Menus(_)) => serde_json::to_string(&Menus { app_id: served.app_id.clone(), entries: (served.menus)(), quit_shortcut: None }),
                 Ok(Ask::Invoke(cmd)) => {
                     tracing::info!(command = %page_key(&cmd).unwrap_or(&cmd), by = %peer(&s), "asked to choose a command");
                     serde_json::to_string(&serde_json::json!({ "ok": (served.invoke)(&cmd) }))

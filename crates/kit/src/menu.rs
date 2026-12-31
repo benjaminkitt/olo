@@ -797,7 +797,7 @@ impl Menu {
         }
         let mut entries = Vec::new();
         walk(self, true, &mut Vec::new(), &mut entries);
-        olo_kit_base::commands::Menus { app_id: app_id.into(), entries }
+        olo_kit_base::commands::Menus { app_id: app_id.into(), entries, quit_shortcut: None }
     }
 }
 

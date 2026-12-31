@@ -519,7 +519,7 @@ fn menus(surface: Option<u32>) -> Menus {
     });
     found.sort_by_key(|(active, _)| !*active);
     let entries = found.into_iter().next().map(|(_, menus)| menus.iter().flat_map(|menu| menu.entries(&app_id).entries).collect()).unwrap_or_default();
-    Menus { app_id, entries }
+    Menus { app_id, entries, quit_shortcut: Some(crate::menu::app_quits()) }
 }
 
 /// Which window takes a menu command, of the windows that answered
