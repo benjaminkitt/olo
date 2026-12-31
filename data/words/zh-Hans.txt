@@ -19444,6 +19444,9 @@ Screen is blank.
 Screen name is too long (at most {} bytes).
 屏幕名称过长（最多 {} 字节）。
 
+Screen status is unavailable. Select the screen again to retry.
+无法获取屏幕状态。请重新选择屏幕以重试。
+
 Screens
 屏幕
 
@@ -39198,6 +39201,15 @@ Cut off
 
 Cut off: start it again
 已断开：请重新启动
+
+This agent is no longer available. Copy your edits before closing.
+此智能体已不可用。请在关闭窗口前复制所做的更改。
+
+Can’t start agents
+无法启动智能体
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada 无法创建启动智能体所需的套接字。请在主机上运行“oa status”以查看需要检查的文件夹。
 
 {} cut off at logout
 {} 个注销时断开

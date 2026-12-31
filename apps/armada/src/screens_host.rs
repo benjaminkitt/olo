@@ -18,6 +18,9 @@
 //! (The daemon painted a picture and called it a screen until 2026-12-04: no compositor
 //! was ever started.)
 
+mod agent_follows;
+pub(crate) use agent_follows::AgentFollows;
+
 use std::{
     os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd},
     os::unix::net::UnixStream,
@@ -103,6 +106,8 @@ pub(crate) fn relay_command(run: &str, asked: &[&str], once: bool) -> String {
 /// to stop, the telling ends at once (its program on the host with it), whatever it waits on.
 #[derive(Default)]
 pub struct Following {
+    pub(crate) names: std::collections::BTreeSet<String>,
+    ended: AtomicBool,
     stopped: AtomicBool,
     wake: tokio::sync::Notify,
     /// The program on this computer that tells, while it runs.
@@ -110,6 +115,14 @@ pub struct Following {
 }
 
 impl Following {
+    pub(crate) fn for_names(names: std::collections::BTreeSet<String>) -> Self {
+        Self { names, ..Default::default() }
+    }
+
+    pub(crate) fn is_ended(&self) -> bool {
+        self.ended.load(Ordering::Acquire)
+    }
+
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
         self.wake.notify_one();

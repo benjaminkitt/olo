@@ -19581,6 +19581,9 @@ La pantalla está en blanco.
 Screen name is too long (at most {} bytes).
 El nombre de la pantalla es demasiado largo (máximo de {} bytes).
 
+Screen status is unavailable. Select the screen again to retry.
+Estado de la pantalla no disponible. Vuelve a seleccionarla para reintentar.
+
 Screens
 Pantallas
 
@@ -39614,6 +39617,15 @@ Sin conexión
 
 Cut off: start it again
 Aislado: vuelve a iniciarlo
+
+This agent is no longer available. Copy your edits before closing.
+Este agente ya no está disponible. Copie sus cambios antes de cerrar la ventana.
+
+Can’t start agents
+No se pueden iniciar agentes
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada no puede crear los sockets que los agentes necesitan para iniciarse. Ejecute «oa status» en el host para ver qué carpetas debe comprobar.
 
 {} cut off at logout
 {} caen al salir

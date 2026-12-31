@@ -19855,6 +19855,9 @@ Screen is blank.
 Screen name is too long (at most {} bytes).
 Имя экрана слишком длинное (не более {} байт).
 
+Screen status is unavailable. Select the screen again to retry.
+Состояние экрана недоступно. Чтобы повторить попытку, снова выберите экран.
+
 Screens
 Экраны
 
@@ -40446,6 +40449,15 @@ Cut off
 
 Cut off: start it again
 Отрезан: перезапустите его
+
+This agent is no longer available. Copy your edits before closing.
+Этот агент больше недоступен. Скопируйте свои изменения перед закрытием окна.
+
+Can’t start agents
+Не удаётся запустить агентов
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada не может создать сокеты для запуска агентов. Выполните «oa status» на узле, чтобы узнать, какие папки нужно проверить.
 
 {} cut off at logout
 {} уйдут при выходе

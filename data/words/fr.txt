@@ -19581,6 +19581,9 @@ L’écran est vide.
 Screen name is too long (at most {} bytes).
 Le nom de l’écran est trop long ({} octets au maximum).
 
+Screen status is unavailable. Select the screen again to retry.
+État de l’écran indisponible. Resélectionnez l’écran pour réessayer.
+
 Screens
 Écrans
 
@@ -39614,6 +39617,15 @@ Connexion perdue
 
 Cut off: start it again
 Coupé : redémarrez-le
+
+This agent is no longer available. Copy your edits before closing.
+Cet agent n’est plus disponible. Copiez vos modifications avant de fermer la fenêtre.
+
+Can’t start agents
+Démarrage des agents impossible
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada ne peut pas créer les sockets nécessaires au démarrage des agents. Exécutez « oa status » sur l’hôte pour savoir quels dossiers vérifier.
 
 {} cut off at logout
 {} perdus à la sortie

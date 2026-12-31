@@ -19581,6 +19581,9 @@ Het scherm is leeg.
 Screen name is too long (at most {} bytes).
 De schermnaam is te lang (maximaal {} bytes).
 
+Screen status is unavailable. Select the screen again to retry.
+Schermstatus niet beschikbaar. Selecteer het scherm opnieuw om het nog eens te proberen.
+
 Screens
 Schermen
 
@@ -39614,6 +39617,15 @@ Verbinding verbroken
 
 Cut off: start it again
 Afgesneden: start opnieuw
+
+This agent is no longer available. Copy your edits before closing.
+Deze agent is niet meer beschikbaar. Kopieer uw wijzigingen voordat u het venster sluit.
+
+Can’t start agents
+Kan geen agenten starten
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada kan de sockets die nodig zijn om agenten te starten niet aanmaken. Voer ‘oa status’ uit op de host om te zien welke mappen u moet controleren.
 
 {} cut off at logout
 {} weg bij afmelden

@@ -19581,6 +19581,9 @@ A tela está em branco.
 Screen name is too long (at most {} bytes).
 O nome da tela é longo demais (máximo de {} bytes).
 
+Screen status is unavailable. Select the screen again to retry.
+Status da tela indisponível. Selecione a tela de novo para tentar novamente.
+
 Screens
 Telas
 
@@ -39614,6 +39617,15 @@ Conexão perdida
 
 Cut off: start it again
 Isolado: inicie-o de novo
+
+This agent is no longer available. Copy your edits before closing.
+Este agente não está mais disponível. Copie suas alterações antes de fechar a janela.
+
+Can’t start agents
+Não é possível iniciar agentes
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+O Armada não consegue criar os soquetes necessários para iniciar os agentes. Execute “oa status” no host para ver quais pastas verificar.
 
 {} cut off at logout
 {} caem ao sair

@@ -52,6 +52,8 @@ const COMPACT_HEADER_H: f32 = 28.0;
 const NARROW_HEADER_WRAP_W: f32 = 460.0;
 const INLINE_TABS_W: f32 = 640.0;
 const HEADER_BTN_GAP: f32 = 8.0;
+const ACTION_MIN: f32 = 96.0;
+const INLINE_ICON: f32 = 16.0;
 const COMPACT_WELL_PAD: f32 = 6.0;
 
 /// Adaptive chrome layout derived from `(pane_w, pane_h)` so short horizontal
@@ -110,6 +112,16 @@ fn plan_pane_chrome(pane_w: f32, pane_h: f32, is_live_running: bool, live_only_w
 }
 
 impl PaneChromeLayout {
+    // Both the drawn pane and the host's preview estimate use these margins.
+    fn outer_insets(mut self, supplied_by_host: bool) -> (Self, f32) {
+        if supplied_by_host {
+            self.outer_py = 0.0;
+            (self, 0.0)
+        } else {
+            (self, m::WINDOW_INSET)
+        }
+    }
+
     fn tab_content_height(self, height: f32, hide_header_actions: bool) -> f32 {
         let header = if hide_header_actions {
             HEADER_H
@@ -137,14 +149,23 @@ pub fn fits_tab_rows(width: f32, height: f32) -> bool {
 /// disconnected screens keep the state word first. If no whole part fits, the
 /// dot alone gives the status.
 fn status_said_whole(label: &str, tone: CompactStatusTone, fits: impl Fn(&str) -> bool) -> Option<String> {
-    if !matches!(tone, CompactStatusTone::Running | CompactStatusTone::Muted) || fits(label) {
+    if fits(label) {
         return Some(label.to_owned());
+    }
+    if !matches!(tone, CompactStatusTone::Running | CompactStatusTone::Muted) {
+        return None;
     }
     match label.split_once(" · ") {
         Some((_, whose)) if tone == CompactStatusTone::Running && fits(whose) => Some(whose.to_owned()),
         Some((state, _)) if fits(state) => Some(state.to_owned()),
         _ => None,
     }
+}
+
+fn status_dot_label(g: &mut Painter, label: SharedString, left: Pixels, row: Bounds<Pixels>) {
+    let at = Bounds::new(point(left, row.top()), size(px(13.0), row.size.height));
+    g.note_cut(label.clone(), at);
+    agent::record(g, agent::Node::label(label, at));
 }
 
 const CONTROL_LABELS: [&str; 3] = ["Take Control", "Taking Control…", "Stop Controlling"];
@@ -472,6 +493,8 @@ pub enum Tab {
 }
 
 impl Tab {
+    const RUNNING: [Self; 4] = [Self::Live, Self::History, Self::Stats, Self::Passwords];
+
     pub fn label(self) -> &'static str {
         match self {
             Tab::Live => "Live",
@@ -754,7 +777,7 @@ impl PaneState {
     }
 
     fn tabs(&self) -> Vec<Tab> {
-        if self.is_running() { vec![Tab::Live, Tab::History, Tab::Stats, Tab::Passwords] } else { vec![Tab::History, Tab::Stats, Tab::Passwords] }
+        if self.is_running() { Tab::RUNNING.to_vec() } else { vec![Tab::History, Tab::Stats, Tab::Passwords] }
     }
 
     fn controlling(&self) -> bool {
@@ -1703,6 +1726,7 @@ pub struct ScreenPane {
     /// host's to ask, where something of its own names the screen ([`LIVE_ONLY_H`]).
     live_only_when_cramped: bool,
     beside_sheet: bool,
+    host_insets: bool,
     /// Whether the header subtitle includes `· W × H` (`true` for standalone
     /// Agent Screens; `false` when embedded in Rex which displays size + zoom
     /// in its status bar — Opus Minor).
@@ -1774,6 +1798,7 @@ impl ScreenPane {
             hide_header_actions: false,
             live_only_when_cramped: false,
             beside_sheet: false,
+            host_insets: false,
             show_header_size: true,
             watching: None,
             hide_close_delay: Duration::from_secs(5),
@@ -1837,6 +1862,15 @@ impl ScreenPane {
     pub fn set_live_only_when_cramped(&mut self, live_only: bool, cx: &mut Cx<Self>) {
         if self.live_only_when_cramped != live_only {
             self.live_only_when_cramped = live_only;
+            cx.invalidate();
+        }
+    }
+
+    /// Use the host's margins around the header and tabs. By default the
+    /// pane leaves room around itself, as it does in a separate window.
+    pub fn set_host_insets(&mut self, supplied: bool, cx: &mut Cx<Self>) {
+        if self.host_insets != supplied {
+            self.host_insets = supplied;
             cx.invalidate();
         }
     }
@@ -2044,7 +2078,7 @@ impl ScreenPane {
             }
         }
         if let (Some(pane_w), Some(pane_h)) = (self.width, self.height) {
-            return analytical_live_fit_scale(pane_w, pane_h, self.hide_header_actions, self.live_only_when_cramped, sw as f32, sh as f32);
+            return analytical_live_fit_scale(pane_w, pane_h, self.hide_header_actions, self.live_only_when_cramped, self.host_insets, sw as f32, sh as f32);
         }
         None
     }
@@ -3211,6 +3245,12 @@ impl ScreenPane {
         (label, if info.is_running() { CompactStatusTone::Running } else { CompactStatusTone::Muted })
     }
 
+    // With no picture, Live already centers its placeholder or the
+    // longer reconnecting message. Keep other notices in the header.
+    fn status_in_live_well(&self, info: &ScreenInfo, label: &str, has_shot: bool) -> bool {
+        self.shown_tab() == Tab::Live && !info.capabilities.host_disconnected && !has_shot && label == self.state.live_placeholder()
+    }
+
     /// Single-row compact strip placed right of the TabView's tabs on short wide
     /// horizontal tiles (`tile-h-third`, Opus #7 / Neon-look #12 / Astra #22).
     fn compact_inline_bar(&mut self, info: &ScreenInfo, cx: &mut Cx<Self>) -> Element {
@@ -3222,30 +3262,31 @@ impl ScreenPane {
         let control_label = control_label(controlling, self.state.control_pending);
         // Keep the compact buttons above the page border when the 22 pt tab
         // strip lands between device pixels.
-        let control_btn = Button::new(control_label).small().id("take-control").min_width(control_width(true).max(104.0)).enabled(can_control).on_click(cx.listener(|p: &mut ScreenPane, _, cx| {
+        let control_btn = Button::new(control_label).small().id("take-control").min_width(inline_control_width()).enabled(can_control).on_click(cx.listener(|p: &mut ScreenPane, _, cx| {
             if p.state.controlling() || p.state.control_pending {
                 p.stop_controlling(cx);
             } else {
                 p.take_control(cx);
             }
         }));
-        let overflow_btn = Button::new("Screen").menu().small().id("screen-overflow").min_width(0.0).on_click(cx.listener(|p: &mut ScreenPane, _, cx| {
+        let overflow_btn = inline_screen_menu().on_click(cx.listener(|p: &mut ScreenPane, _, cx| {
             let at = cx.mouse_position();
             p.open_screen_menu_at(at, cx);
         }));
 
         let title = SharedString::from(info.display_name().to_owned());
         let (status_label, status_tone) = self.compact_inline_status(info);
+        let in_well = self.status_in_live_well(info, &status_label, has_shot);
         let status_label = SharedString::from(status_label);
         let title_at = self.title_at.clone();
         let face = canvas(move |g, r| {
             title_at.set(Default::default());
             olo_kit::review::own_grid(g, r);
             let p = theme::palette();
-            let icon_sz = 16.0_f32;
+            let icon_sz = INLINE_ICON;
             let icon = style::snap(g, Bounds { origin: point(r.left(), r.center().y - px(icon_sz / 2.0)), size: size(px(icon_sz), px(icon_sz)) });
             icons::paint(g, icon, "agent-screens");
-            let x = icon.right() + px(6.0);
+            let x = icon.right() + px(m::TIGHT);
             let avail = (r.right() - x).max(px(0.0));
             if avail < px(24.0) {
                 return;
@@ -3284,7 +3325,7 @@ impl ScreenPane {
                 };
                 let text_room = (r.right() - text_x).max(px(0.0));
                 let fits = |t: &str| style::text_width(t.to_owned(), style::SMALL_SIZE, style::ui_font(weight)) <= text_room;
-                match if text_room >= px(24.0) { status_said_whole(&status_label, status_tone, fits) } else { None } {
+                match if !in_well && text_room >= px(24.0) { status_said_whole(&status_label, status_tone, fits) } else { None } {
                     // (Said whole to an agent where a part of it is drawn: "lead’s screen"
                     // alone lost what the dot says, that it runs.)
                     Some(label) => {
@@ -3292,7 +3333,7 @@ impl ScreenPane {
                         agent::record(g, agent::Node::label(status_label.clone(), st_r));
                     }
                     // (Drawn as its dot alone, said whole to an agent.)
-                    None => agent::record(g, agent::Node::label(status_label.clone(), Bounds { origin: point(sx, r.top()), size: size(px(13.0), r.size.height) })),
+                    None => status_dot_label(g, status_label.clone(), sx, r),
                 }
             }
         })
@@ -3332,6 +3373,7 @@ impl ScreenPane {
         let limited = show_restart_limit(&info);
         let has_location = info.capabilities.show_location || screen_host_label(&info).is_some();
         let compact_status = layout.hide_subtitle.then(|| self.compact_inline_status(&info));
+        let in_well = compact_status.as_ref().is_some_and(|(label, _)| self.status_in_live_well(&info, label, self.live.read(cx).has_shot()));
         let title = SharedString::from(info.display_name().to_owned());
         let renaming_now = self.renaming.is_some();
         let hide_sub = layout.hide_subtitle;
@@ -3390,14 +3432,14 @@ impl ScreenPane {
                         let text_x = sx + px(13.0);
                         let text_room = (r.right() - text_x).max(px(0.0));
                         let fits = |t: &str| style::text_width(t.to_owned(), style::SMALL_SIZE, style::ui_font(weight)) <= text_room;
-                        match if text_room >= px(24.0) { status_said_whole(label, tone, fits) } else { None } {
+                        match if !in_well && text_room >= px(24.0) { status_said_whole(label, tone, fits) } else { None } {
                             Some(said) => {
                                 let baseline = style::baseline_at(g, title_y, title_pt);
                                 let st_r = style::label_on_baseline_fit(g, text_x, baseline, style::Align::Left, said, style::SMALL_SIZE, style::ui_font(weight), ink, text_room);
                                 agent::record(g, agent::Node::label(label.clone(), st_r));
                             }
                             // (Drawn as its dot alone, said whole to an agent.)
-                            None => agent::record(g, agent::Node::label(label.clone(), Bounds { origin: point(sx, r.top()), size: size(px(13.0), r.size.height) })),
+                            None => status_dot_label(g, label.clone().into(), sx, r),
                         }
                     }
                 }
@@ -3511,7 +3553,6 @@ impl ScreenPane {
             return div().w_full().h(px(HEADER_H)).flex_shrink_0().flex().flex_row().items_center().child(face).into_any_element();
         }
 
-        const ACTION_MIN: f32 = 96.0;
         let shot = Button::new("Take Screenshot…").min_width(ACTION_MIN).enabled(self.can_shoot(cx)).on_click(cx.listener(|p: &mut ScreenPane, _, cx| p.ask_screenshot(cx)));
         let start_btn = (!running).then(|| {
             let busy = self.state.busy();
@@ -4473,10 +4514,10 @@ impl View for ScreenPane {
         let labels: Vec<SharedString> = tabs.iter().map(|t| SharedString::from(t.label())).collect();
         let i = tabs.iter().position(|t| *t == shown).unwrap_or(0);
         let mut tab_view = TabView::new("screen-tabs", labels, i);
-        let mut inset = m::WINDOW_INSET;
+        let (layout, mut inset) = layout.outer_insets(self.host_insets);
         if self.beside_sheet && !running || pane_w < NARROW_HEADER_WRAP_W {
             let whole = tab_view.whole_width();
-            inset = ((pane_w - whole) / 2.0).floor().clamp(0.0, m::WINDOW_INSET);
+            inset = ((pane_w - whole) / 2.0).floor().clamp(0.0, inset);
             if pane_w < whole {
                 tab_view = tab_view.fit_names();
             }
@@ -4568,9 +4609,9 @@ impl View for ScreenPane {
         } else {
             tab_view.child(content).into_any_element()
         };
-        if inline_recording || !editing_title && layout.compact_inline_tabs && shown == Tab::Live {
-            let tab_outer_w = pane_w - 2.0 * inset;
-            let tabs_right = tab_view_tabs_right_edge(&tab_strs, tab_outer_w);
+        let inline = inline_recording || !editing_title && layout.compact_inline_tabs && shown == Tab::Live;
+        let tab_outer_w = pane_w - 2.0 * inset;
+        if inline && let Some(left) = inline_bar_left(&tab_strs, tab_outer_w, self.host_insets && shown == Tab::Live) {
             let inline_bar = self.compact_inline_bar(&info, cx);
             return div()
                 .size_full()
@@ -4586,7 +4627,7 @@ impl View for ScreenPane {
                         .flex()
                         .flex_col()
                         .child(div().flex_1().min_h_0().child(tab_body))
-                        .child(div().absolute().top_0().left(px(tabs_right + 14.0)).right_0().h(px(olo_kit::widgets::TAB_HEIGHT)).child(inline_bar)),
+                        .child(div().absolute().top_0().left(px(left)).right_0().h(px(olo_kit::widgets::TAB_HEIGHT)).child(inline_bar)),
                 )
                 .into_any_element();
         }
@@ -4602,6 +4643,28 @@ enum CompactStatusTone {
     Warning,
     Error,
     Muted,
+}
+
+fn inline_control_width() -> f32 {
+    control_width(true).max(104.0)
+}
+
+fn inline_screen_menu() -> Button {
+    Button::new("Screen").menu().small().id("screen-overflow").min_width(0.0)
+}
+
+/// Use the existing short header if the translated buttons would
+/// squeeze the screen name into the gap between them and the last tab.
+fn inline_bar_left(tabs: &[&str], width: f32, reserve_title: bool) -> Option<f32> {
+    let left = tab_view_tabs_right_edge(tabs, width) + 14.0;
+    if reserve_title {
+        let buttons = inline_control_width() + HEADER_BTN_GAP + inline_screen_menu().natural_width();
+        let face = INLINE_ICON + m::TIGHT + ACTION_MIN;
+        if width - left < face + m::SPACING + buttons {
+            return None;
+        }
+    }
+    Some(left)
 }
 
 /// Exact right edge of the last rendered tab in `TabView::places` (matching
@@ -4675,33 +4738,38 @@ fn truncate_command_clean(g: &mut Painter, cmd: &str, font_size: f32, font: &olo
 /// the screen or under it). `live_only_when_cramped` as the host would set it
 /// ([`ScreenPane::set_live_only_when_cramped`]).
 pub fn fit_scale_in(pane_w: f32, pane_h: f32, live_only_when_cramped: bool, screen_w: f32, screen_h: f32) -> Option<f32> {
-    analytical_live_fit_scale(pane_w, pane_h, false, live_only_when_cramped, screen_w, screen_h)
+    analytical_live_fit_scale(pane_w, pane_h, false, live_only_when_cramped, false, screen_w, screen_h)
 }
 
-fn analytical_live_fit_scale(pane_w: f32, pane_h: f32, hide_header_actions: bool, live_only_when_cramped: bool, sw: f32, sh: f32) -> Option<f32> {
+/// Like [`fit_scale_in`] when the host already provides the outside
+/// margins ([`ScreenPane::set_host_insets`]).
+pub fn fit_scale_in_page(pane_w: f32, pane_h: f32, live_only_when_cramped: bool, screen_w: f32, screen_h: f32) -> Option<f32> {
+    analytical_live_fit_scale(pane_w, pane_h, false, live_only_when_cramped, true, screen_w, screen_h)
+}
+
+fn analytical_live_fit_scale(pane_w: f32, pane_h: f32, hide_header_actions: bool, live_only_when_cramped: bool, host_insets: bool, sw: f32, sh: f32) -> Option<f32> {
     if pane_w <= 0.0 || pane_h <= 0.0 || sw <= 0.0 || sh <= 0.0 {
         return None;
     }
-    let layout = plan_pane_chrome(pane_w, pane_h, true, live_only_when_cramped);
+    let (layout, inset) = plan_pane_chrome(pane_w, pane_h, true, live_only_when_cramped).outer_insets(host_insets);
+    let tab_outer_w = (pane_w - 2.0 * inset).max(1.0);
     let tab_h = olo_kit::widgets::TAB_HEIGHT;
     let frame_pts = 2.0_f32;
     let (well_w, well_h) = if layout.live_only {
         (pane_w, pane_h)
-    } else if layout.compact_inline_tabs {
-        let tab_outer_w = (pane_w - 2.0 * m::WINDOW_INSET).max(1.0);
-        let tab_outer_h = (pane_h - 12.0).max(1.0);
+    } else if layout.compact_inline_tabs && (!host_insets || inline_bar_left(&Tab::RUNNING.map(Tab::label), tab_outer_w, true).is_some()) {
+        let tab_outer_h = (pane_h - 2.0 * layout.outer_py).max(1.0);
         let w = (tab_outer_w - 2.0 * frame_pts - 2.0 * COMPACT_WELL_PAD).max(1.0);
         let h = (tab_outer_h - tab_h - 2.0 * frame_pts - 2.0 * COMPACT_WELL_PAD).max(1.0);
         (w, h)
     } else if layout.hide_footer_caption {
-        let tab_outer_w = (pane_w - 2.0 * m::WINDOW_INSET).max(1.0);
         let tab_outer_h = (pane_h - 2.0 * layout.outer_py - COMPACT_HEADER_H - layout.outer_gap).max(1.0);
         let w = (tab_outer_w - 2.0 * frame_pts - 2.0 * COMPACT_WELL_PAD).max(1.0);
         let h = (tab_outer_h - tab_h - 2.0 * frame_pts - 2.0 * COMPACT_WELL_PAD).max(1.0);
         (w, h)
     } else {
         let live_gap = if layout.outer_gap < m::SPACING { layout.outer_gap } else { m::SPACING };
-        let w = (pane_w - 4.0 * m::WINDOW_INSET).max(1.0);
+        let w = (tab_outer_w - 2.0 * m::WINDOW_INSET).max(1.0);
         let tab_content_h = layout.tab_content_height(pane_h, hide_header_actions).max(1.0);
         let h = (tab_content_h - live_gap - m::CONTROL_HEIGHT).max(1.0);
         (w, h)
@@ -5608,6 +5676,59 @@ mod tests {
                 assert_eq!(pressed, Some(expected), "local {local}, scale {scale:?}");
             }
             window.close();
+        }
+    }
+
+    #[test]
+    fn a_compact_live_header_keeps_the_failure_in_the_well_and_the_tip_on_its_dot() {
+        use olo_kit::lint::{HANG_GUARD, drawn, until_drawn};
+        let _lint = olo_kit::lint::Lint::new();
+        const LOST: &str = "Connection to host screen lost.";
+        const NOTICE: &str = "Waiting for the host to allow control of this screen.";
+        const SHORT: &str = "View only";
+        // A separate header with ample room and an inline header with
+        // a different warning that would end halfway through a word.
+        for (width, reason) in [(600.0, None), (780.0, Some(NOTICE)), (600.0, Some(SHORT))] {
+            let (callbacks, watched) = mpsc::channel();
+            let mut source = MockSource::remote_running("machine", "host", "Review notes", reason.is_none(), reason);
+            Arc::get_mut(&mut source).unwrap().live_callbacks = Some(callbacks);
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Live", width, 190.0), |cx| ScreenPane::new(Tab::Live, cx));
+            change_pane(&window, move |pane, cx| pane.set_source(Some(source), cx));
+            let live = watched.recv_timeout(HANG_GUARD).unwrap();
+            live(LiveEvent::Status(LiveStatus::Disconnected(LOST.into())));
+            until_drawn(&window, "lost screen", |pane, _| matches!(&pane.state.live_status, LiveStatus::Disconnected(msg) if msg == LOST));
+            let (lines, nodes, tips, lost_width, short_width) = drawn(&window, |cx| {
+                let lines = olo_kit::review::drawn_text(cx);
+                let lost = style::text_width(LOST, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
+                let short = style::text_width(SHORT, style::SMALL_SIZE, style::ui_font(FontWeight::BOLD));
+                (lines, cx.agent_nodes(), cx.cut_texts(), f32::from(lost), f32::from(short))
+            });
+            window.close();
+            // Review keeps a sample of each line. Match the painted words
+            // to the full agent label and measure them in the window's font.
+            let painted = |name: &str| {
+                lines
+                    .iter()
+                    .filter_map(|line| {
+                        let mid = line.rect.center();
+                        let at = point(px(mid.x), px(mid.y));
+                        let named = nodes.iter().any(|n| n.role == "Label" && n.name.as_ref().map(SharedString::as_str) == Some(name) && n.bounds.contains(&at));
+                        let cut = tips.iter().any(|(area, full)| area.contains(&at) && full.as_str() == name);
+                        named.then_some((line.rect.width(), cut))
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert!(matches!(painted(LOST).as_slice(), [(w, false)] if (*w - lost_width).abs() < 1.0), "{width} pt: {lines:?}");
+            if reason == Some(SHORT) {
+                assert!(matches!(painted(SHORT).as_slice(), [(w, false)] if (*w - short_width).abs() < 1.0), "{width} pt: {lines:?}");
+            } else {
+                assert!(painted(NOTICE).is_empty(), "{width} pt: {lines:?}");
+                let label = reason.unwrap_or(LOST);
+                let dot = nodes
+                    .iter()
+                    .any(|n| n.role == "Label" && n.name.as_ref().map(SharedString::as_str) == Some(label) && tips.iter().any(|(at, full)| at.contains(&n.bounds.center()) && full.as_str() == label));
+                assert!(dot, "the dot must still tell the whole status to agents and on hover");
+            }
         }
     }
 
@@ -6759,10 +6880,10 @@ mod tests {
         assert!(v_third.wrap_buttons);
 
         // Opus #1 / Neon-look #1: analytical zoom scale tracks tile dimensions immediately.
-        let s_full = analytical_live_fit_scale(960.0, 620.0, false, false, 1440.0, 900.0).unwrap();
-        let s_vhalf = analytical_live_fit_scale(640.0, 620.0, false, false, 1440.0, 900.0).unwrap();
-        let s_vthird = analytical_live_fit_scale(426.0, 620.0, true, false, 1440.0, 900.0).unwrap();
-        let s_hhalf = analytical_live_fit_scale(1000.0, 275.0, false, false, 1440.0, 900.0).unwrap();
+        let s_full = analytical_live_fit_scale(960.0, 620.0, false, false, false, 1440.0, 900.0).unwrap();
+        let s_vhalf = analytical_live_fit_scale(640.0, 620.0, false, false, false, 1440.0, 900.0).unwrap();
+        let s_vthird = analytical_live_fit_scale(426.0, 620.0, true, false, false, 1440.0, 900.0).unwrap();
+        let s_hhalf = analytical_live_fit_scale(1000.0, 275.0, false, false, false, 1440.0, 900.0).unwrap();
         assert!(s_full > s_vhalf && s_vhalf > s_vthird, "narrower tiles must decrease zoom scale: full={s_full} vhalf={s_vhalf} vthird={s_vthird}");
         assert!(s_hhalf < s_full, "shorter h-half tile must shrink zoom scale: hhalf={s_hhalf} full={s_full}");
         // A pane too short for its header and tabs (110 pt, under a sheet of its host's in a

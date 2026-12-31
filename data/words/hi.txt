@@ -19581,6 +19581,9 @@ Screen is blank.
 Screen name is too long (at most {} bytes).
 स्क्रीन का नाम बहुत लंबा है (अधिकतम {} बाइट)।
 
+Screen status is unavailable. Select the screen again to retry.
+स्क्रीन की स्थिति उपलब्ध नहीं है। फिर कोशिश करने के लिए स्क्रीन दोबारा चुनें।
+
 Screens
 स्क्रीन
 
@@ -39614,6 +39617,15 @@ Cut off
 
 Cut off: start it again
 कटा हुआ: इसे फिर से शुरू करें
+
+This agent is no longer available. Copy your edits before closing.
+यह एजेंट अब उपलब्ध नहीं है। विंडो बंद करने से पहले अपने बदलाव कॉपी कर लें।
+
+Can’t start agents
+एजेंट शुरू नहीं हो सकते
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada एजेंट शुरू करने के लिए ज़रूरी सॉकेट नहीं बना सकता। किन फ़ोल्डर की जाँच करनी है, यह देखने के लिए होस्ट पर “oa status” चलाएँ।
 
 {} cut off at logout
 {} लॉग आउट पर कटेंगे

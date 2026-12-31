@@ -19444,6 +19444,9 @@ Screen is blank.
 Screen name is too long (at most {} bytes).
 画面名が長すぎます（最大 {} バイト）。
 
+Screen status is unavailable. Select the screen again to retry.
+画面の状態を取得できません。画面を再選択して再試行してください。
+
 Screens
 画面
 
@@ -39198,6 +39201,15 @@ Cut off
 
 Cut off: start it again
 切り離されました：再起動してください
+
+This agent is no longer available. Copy your edits before closing.
+このエージェントは利用できなくなりました。閉じる前に編集内容をコピーしてください。
+
+Can’t start agents
+エージェントを起動できません
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada はエージェントの起動に必要なソケットを作成できません。ホストで「oa status」を実行し、確認が必要なフォルダを調べてください。
 
 {} cut off at logout
 {}件がログアウトで切断

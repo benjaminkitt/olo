@@ -19581,6 +19581,9 @@ Der Bildschirm ist leer.
 Screen name is too long (at most {} bytes).
 Der Bildschirmname ist zu lang (höchstens {} Byte).
 
+Screen status is unavailable. Select the screen again to retry.
+Bildschirmstatus nicht verfügbar. Wählen Sie den Bildschirm erneut aus.
+
 Screens
 Bildschirme
 
@@ -39614,6 +39617,15 @@ Getrennt
 
 Cut off: start it again
 Abgeschnitten: neu starten
+
+This agent is no longer available. Copy your edits before closing.
+Dieser Agent ist nicht mehr verfügbar. Kopieren Sie Ihre Änderungen vor dem Schließen.
+
+Can’t start agents
+Agentenstart nicht möglich
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada kann die für den Agentenstart nötigen Sockets nicht erstellen. Führen Sie auf dem Host „oa status“ aus, um zu sehen, welche Ordner Sie prüfen sollten.
 
 {} cut off at logout
 {} weg bei Logout

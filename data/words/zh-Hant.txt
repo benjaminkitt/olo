@@ -19444,6 +19444,9 @@ Screen is blank.
 Screen name is too long (at most {} bytes).
 螢幕名稱過長（最多 {} 位元組）。
 
+Screen status is unavailable. Select the screen again to retry.
+無法取得螢幕狀態。請重新選擇螢幕再試一次。
+
 Screens
 螢幕
 
@@ -39198,6 +39201,15 @@ Cut off
 
 Cut off: start it again
 已斷開：請重新啟動
+
+This agent is no longer available. Copy your edits before closing.
+此代理程式已無法使用。請在關閉視窗前複製您所做的更改。
+
+Can’t start agents
+無法啟動代理程式
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada 無法建立啟動代理程式所需的通訊端。請在主機上執行「oa status」，查看需要檢查哪些檔案夾。
 
 {} cut off at logout
 {} 個登出時中斷

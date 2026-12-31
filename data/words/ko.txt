@@ -19444,6 +19444,9 @@ Screen is blank.
 Screen name is too long (at most {} bytes).
 화면 이름이 너무 깁니다(최대 {}바이트).
 
+Screen status is unavailable. Select the screen again to retry.
+화면 상태를 확인할 수 없습니다. 화면을 다시 선택해 재시도하세요.
+
 Screens
 화면
 
@@ -39198,6 +39201,15 @@ Cut off
 
 Cut off: start it again
 끊김: 다시 시작하세요
+
+This agent is no longer available. Copy your edits before closing.
+이 에이전트는 더 이상 사용할 수 없습니다. 창을 닫기 전에 수정한 내용을 복사하세요.
+
+Can’t start agents
+에이전트를 시작할 수 없음
+
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
+Armada가 에이전트 시작에 필요한 소켓을 만들 수 없습니다. 호스트에서 “oa status”를 실행하여 어떤 폴더를 확인해야 하는지 알아보세요.
 
 {} cut off at logout
 {}개 로그아웃 시 끊김

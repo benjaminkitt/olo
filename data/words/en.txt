@@ -6479,6 +6479,7 @@ Screen Recordings
 Screen Saver
 Screen is blank.
 Screen name is too long (at most {} bytes).
+Screen status is unavailable. Select the screen again to retry.
 Screens
 Screens on this computer
 Screens on {}
@@ -13064,6 +13065,9 @@ Choose a response
 Content filter
 Cut off
 Cut off: start it again
+This agent is no longer available. Copy your edits before closing.
+Can’t start agents
+Armada can’t create the sockets agents need to start. Run “oa status” on the host to see which folders to check.
 {} cut off at logout
 {} disconnected
 Decision
