@@ -48205,6 +48205,12 @@ Chrome 只剩一個視窗。若要在這個視窗中開啟「{}」，請按 A �
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome 開啟了 {} 個視窗。若要開啟「{}」，請按一下預覽或按預覽上標示的字母鍵。
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+無法在該視窗中開啟連結。請選擇一個視窗再試一次，或按一下「新增視窗」。
+
+If you pick an Incognito window, the link opens in a regular one.
+如果選擇無痕視窗，連結會在一般視窗中開啟。
+
 Members
 成員
 

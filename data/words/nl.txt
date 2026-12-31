@@ -48675,6 +48675,12 @@ Er is nog één Chrome-venster open. Druk op A of klik op het voorbeeld om ‘{}
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Er zijn {} Chrome-vensters open. Klik op een voorbeeld of druk op de bijbehorende letter om ‘{}’ te openen.
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+De link kan niet in dat venster worden geopend. Kies een venster om het opnieuw te proberen of klik op Nieuw venster.
+
+If you pick an Incognito window, the link opens in a regular one.
+Als u een incognitovenster kiest, wordt de link in een gewoon venster geopend.
+
 Members
 Leden
 

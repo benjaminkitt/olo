@@ -48675,6 +48675,12 @@ Nur ein Chrome-Fenster ist noch geöffnet. Drücken Sie A oder klicken Sie auf d
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 In Chrome sind {} Fenster geöffnet. Um „{}“ zu öffnen, klicken Sie auf eine Vorschau oder drücken Sie den angezeigten Buchstaben.
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+Der Link konnte in diesem Fenster nicht geöffnet werden. Wählen Sie ein Fenster, um es erneut zu versuchen, oder klicken Sie auf „Neues Fenster“.
+
+If you pick an Incognito window, the link opens in a regular one.
+Wenn Sie ein Inkognitofenster wählen, wird der Link in einem normalen Fenster geöffnet.
+
 Members
 Mitglieder
 

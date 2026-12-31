@@ -48675,6 +48675,12 @@ Chrome has one window left. To open “{}” there, press A or click the preview
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome ha {} finestre aperte. Per aprire “{}”, fai clic su un’anteprima o premi la lettera indicata.
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+Impossibile aprire il link in quella finestra. Scegli una finestra per riprovare o fai clic su Nuova finestra.
+
+If you pick an Incognito window, the link opens in a regular one.
+Se scegli una finestra di navigazione in incognito, il link si apre in una finestra normale.
+
 Members
 Membri
 

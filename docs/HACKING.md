@@ -38621,7 +38621,27 @@ then focus alone if the title no longer matches. The picker checks
 app_server's focus again after receiving a ticket, then sends the link
 to the same profile. The extension consumes the ticket and only opens
 a tab if its window still has focus. If the pick fails, the picker
-refreshes its list. With no windows left it offers Cancel and New Window.
+says so and refreshes its list, the windows left where they were. With no
+windows left it offers Cancel and New Window.
+
+The Chrome installed on the computer has no extension of Olo's, so there
+is nobody to ask for a ticket. The chosen window is brought forward and
+the link is handed to Chrome (`Choice::InFront`), which opens it in the
+window used last of the profile used last. `--profile-directory` is left
+out, since it could name another profile. The window comes forward twice,
+with the picker in front in between (`bring_forward_again`). After Chrome
+opened a link in a window that stayed behind, it can miss the next one
+that comes forward, and it then opens the link in the window used before.
+Tried with Chrome 159 on an agent screen, its extensions off, on random
+runs of links opened behind and windows brought forward, in two profiles:
+once, 18 of 21 links opened in the window chosen; twice, 60 of 60.
+
+An Incognito window is the exception. Chrome hands a link to a regular
+window, and nothing it tells app_server (app id, title) says that a
+window is Incognito, so without the extension the picker warns of it.
+With an extension running that has no ticket for the window, the pick
+fails instead of opening the link in another window.
+
 New Window opens a regular window. A file goes straight to Chrome. Tried on
 agent screens with Chrome's own windows on pages of a loopback server:
 eight links each in the window chosen by its letter (two of them with

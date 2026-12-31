@@ -49615,6 +49615,12 @@ Chrome has one window left. To open “{}” there, press A or click the preview
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 В одном из {} окон Chrome можно открыть ссылку «{}». Щёлкните по миниатюре или нажмите указанную на ней букву.
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+Не удалось открыть ссылку в этом окне. Выберите окно, чтобы повторить попытку, или нажмите «Создать окно».
+
+If you pick an Incognito window, the link opens in a regular one.
+Если выбрать окно в режиме инкогнито, ссылка откроется в обычном окне.
+
 Members
 Участники
 

@@ -48675,6 +48675,12 @@ Chrome की एक ही विंडो खुली है। उसमे�
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome की {} विंडो खुली हैं। “{}” खोलने के लिए किसी प्रीव्यू पर क्लिक करें या उस पर दिख रहा अक्षर दबाएँ।
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+उस विंडो में लिंक नहीं खुल सका। फिर से कोशिश करने के लिए कोई विंडो चुनें या नई विंडो पर क्लिक करें।
+
+If you pick an Incognito window, the link opens in a regular one.
+गुप्त विंडो चुनने पर लिंक सामान्य विंडो में खुलता है।
+
 Members
 सदस्य
 

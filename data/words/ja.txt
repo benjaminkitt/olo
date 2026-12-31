@@ -48205,6 +48205,12 @@ Chrome のウィンドウが 1つだけ開いています。「{}」をそこで
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome のウィンドウが {}個開いています。「{}」を開くには、プレビューをクリックするか、表示された文字のキーを押してください。
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+そのウィンドウでリンクを開けませんでした。ウィンドウを選んでもう一度試すか、「新しいウィンドウ」を選んでください。
+
+If you pick an Incognito window, the link opens in a regular one.
+シークレットウィンドウを選ぶと、リンクは通常のウィンドウで開きます。
+
 Members
 メンバー
 

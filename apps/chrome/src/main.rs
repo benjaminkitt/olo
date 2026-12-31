@@ -490,6 +490,9 @@ fn main() {
             if windows.len() >= 2 {
                 match choose::ask(pid, &link, windows) {
                     choose::Choice::Cancel | choose::Choice::Opened => return,
+                    // Chrome opens a link in the window used last of the
+                    // profile used last: the one just brought forward.
+                    choose::Choice::InFront => args.retain(|a| !a.starts_with("--profile-directory=")),
                     choose::Choice::NewWindow => args.insert(0, "--new-window".to_owned()),
                 }
             }

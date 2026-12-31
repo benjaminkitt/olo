@@ -48205,6 +48205,12 @@ Chrome 只剩一个窗口。要在此窗口中打开“{}”，请按 A 键或�
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome 打开了 {} 个窗口。要打开“{}”，请点按预览或按预览上标明的字母键。
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+无法在该窗口中打开链接。请选择一个窗口重试，或点按“新建窗口”。
+
+If you pick an Incognito window, the link opens in a regular one.
+如果选择无痕窗口，链接会在普通窗口中打开。
+
 Members
 成员
 

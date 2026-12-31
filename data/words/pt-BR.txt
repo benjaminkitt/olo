@@ -48675,6 +48675,12 @@ Só resta uma janela do Chrome. Para abrir “{}” nela, pressione A ou clique 
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 O Chrome tem {} janelas abertas. Para abrir “{}”, clique em uma prévia ou pressione a letra indicada.
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+Não foi possível abrir o link nessa janela. Escolha uma janela para tentar de novo ou clique em Nova janela.
+
+If you pick an Incognito window, the link opens in a regular one.
+Se você escolher uma janela anônima, o link será aberto em uma janela normal.
+
 Members
 Membros
 

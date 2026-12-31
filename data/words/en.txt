@@ -16066,6 +16066,8 @@ Which Window Should Open the Link?
 Chrome has no open windows. “{}” will open in a new one.
 Chrome has one window left. To open “{}” there, press A or click the preview.
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+If you pick an Incognito window, the link opens in a regular one.
 Members
 Login server
 Shared server

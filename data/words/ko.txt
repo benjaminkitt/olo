@@ -48205,6 +48205,12 @@ Chrome 창이 하나만 남았습니다. 이 창에서 “{}”을 열려면 A �
 Chrome has {} windows. To open “{}”, click a preview or press its letter.
 Chrome 창이 {}개 열려 있습니다. “{}”을 열려면 미리보기를 클릭하거나 표시된 문자 키를 누르세요.
 
+The link couldn’t be opened in that window. Pick a window to try again, or choose New Window.
+해당 창에서 링크를 열 수 없습니다. 다시 시도할 창을 선택하거나 새 창을 클릭하세요.
+
+If you pick an Incognito window, the link opens in a regular one.
+시크릿 창을 선택하면 링크가 일반 창에서 열립니다.
+
 Members
 구성원
 
