@@ -365,7 +365,7 @@ impl Site {
         Ok(rule)
     }
 
-    fn already_managed(&self, pair: &[Device; 2]) -> Check<()> {
+    fn check_ownership(&self, pair: &[Device; 2], fields: &[Fields; 2]) -> Check<()> {
         for (i, entry) in fs::read_dir(self.directory(RULES, false)?).map_err(|_| FILES)?.enumerate() {
             if i >= 4096 {
                 return Err(FILES);
@@ -374,7 +374,10 @@ impl Site {
             let name = entry.file_name();
             let Some(key) = name.to_str().and_then(|s| s.strip_prefix(RULE)).and_then(|s| s.strip_suffix(".rules")) else { continue };
             let rule = self.read_rule(&receipt(key)?)?;
-            if pair.iter().any(|dev| rule.devices.contains(&dev.permanent)) {
+            // A second dock's rule can name Wi-Fi without owning either
+            // setting. Undo of the first rule may already have freed Wi-Fi.
+            let owned = pair.each_ref().map(|dev| rule.devices.iter().zip(rule.fields).any(|(&id, flags)| id == dev.permanent && flags.contains(&true)));
+            if owned == [true; 2] || owned.into_iter().zip(fields).any(|(held, write)| held && write.contains(&true)) {
                 return Err(MANUAL);
             }
         }
@@ -674,13 +677,13 @@ impl Site {
         stop(closed)?;
         let _lock = self.lock()?;
         let pair = self.confirmed(problem)?;
-        self.already_managed(&pair)?;
         let manual = Manual::read(self)?;
         transaction(self, |changes| {
             let mut fields = [[false; 2]; 2];
             for (slot, dev) in pair.iter().enumerate() {
                 fields[slot] = self.plan(changes, dev, [true; 2], &manual, true)?;
             }
+            self.check_ownership(&pair, &fields)?;
             if changes.values.is_empty() {
                 return Err(CHANGED);
             }

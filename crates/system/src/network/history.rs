@@ -52,7 +52,7 @@ pub enum EventKind {
     Lease(Ipv4Addr),
     DhcpFailed,
     Conflict { address: Ipv4Addr, peer_mac: Option<String> },
-    RouteLost,
+    DefaultRoute { ifindex: u32, gateway: Ipv4Addr, metric: u32, removed: bool },
     DnsFailed,
     CheckSucceeded,
 }
@@ -293,19 +293,22 @@ pub fn from_message(message: &str, interface: Option<&str>, profile: Option<&str
         };
         (name, kind)
     } else {
-        // A change of primary connection alone says nothing about
-        // removal of a route. Count only the kernel's removal signal.
+        // A primary connection change alone says nothing about a loss.
+        // Keep additions too so we can recognize a change in priority.
         let (name, route) = component(line, "platform")?.strip_prefix(": (")?.split_once(") ")?;
-        let route = route.strip_prefix("signal: route   4 removed: type unicast ")?;
+        let (change, route) = route.strip_prefix("signal: route   4 ")?.split_once(": type unicast ")?;
+        let removed = match change {
+            "removed" => true,
+            "  added" => false,
+            _ => return None,
+        };
         let route = route.strip_prefix("table 254 ").unwrap_or(route);
         let (via, dev) = route.strip_prefix("0.0.0.0/0 via ")?.split_once(" dev ")?;
-        address(via)?;
+        let gateway = address(via)?;
         let (index, rest) = dev.split_once(" metric ")?;
-        if index.parse::<u32>().ok()? == 0 {
-            return None;
-        }
-        rest.split_ascii_whitespace().next()?.parse::<u32>().ok()?;
-        (name, EventKind::RouteLost)
+        let ifindex = index.parse::<u32>().ok().filter(|i| *i != 0)?;
+        let metric = rest.split_ascii_whitespace().next()?.parse().ok()?;
+        (name, EventKind::DefaultRoute { ifindex, gateway, metric, removed })
     };
     if name.is_empty()
         || name.len() >= libc::IFNAMSIZ
@@ -537,10 +540,13 @@ mod tests {
     }
 
     #[test]
-    fn only_a_removed_default_route_or_a_failed_dns_lookup_counts() {
+    fn only_main_table_default_routes_and_failed_dns_lookups_count() {
         let lost = "platform: (dock0) signal: route   4 removed: type unicast 0.0.0.0/0 via 192.0.2.1 dev 4 metric 100 mss 0 rt-src dhcp";
-        assert_eq!(kind(lost), Some(EventKind::RouteLost));
-        assert_eq!(kind(&lost.replace("removed", "  added")), None);
+        let gateway = Ipv4Addr::new(192, 0, 2, 1);
+        assert_eq!(kind(lost), Some(EventKind::DefaultRoute { ifindex: 4, gateway, metric: 100, removed: true }));
+        assert_eq!(kind(&lost.replace("removed", "  added")), Some(EventKind::DefaultRoute { ifindex: 4, gateway, metric: 100, removed: false }));
+        assert_eq!(kind(&lost.replace("dev 4", "dev 0")), None);
+        assert_eq!(kind(&lost.replace("route   4", "route   6")), None);
         assert_eq!(kind(&lost.replace("0.0.0.0/0", "192.0.2.0/24")), None);
         assert_eq!(kind(&lost.replace("unicast", "unicast table 100")), None);
         assert_eq!(kind("policy: set 'Workshop' (wifi0) as default for IPv4 routing and DNS"), None);

@@ -159,7 +159,33 @@ fn network(example: &str) -> Report {
     report
 }
 
+// Two saved repairs that a person can tell apart only by their order.
+// No helper, saved files or device events take part.
+#[cfg(debug_assertions)]
+fn paired() -> bool {
+    std::env::var("OLO_DOCTOR_DEMO").as_deref() == Ok("network-pairs") && std::env::var("OLO_TEST_DESKTOP").as_deref() == Ok("1") && std::env::var("OLO_DOCTOR_HELPER").as_deref() == Ok("off")
+}
+
 pub fn report() -> Report {
+    #[cfg(debug_assertions)]
+    if paired() {
+        let mut report = Report::default();
+        for (i, suffix) in ["", ":saved:1"].into_iter().enumerate() {
+            let receipt = serde_json::from_value(serde_json::json!({"generation": vec![i as u8; 32]})).expect("demo receipt");
+            crate::applied::Applied {
+                id: format!("{CONFLICT}{suffix}"),
+                title: "Ethernet is interfering with Wi-Fi".into(),
+                label: "Fix…".into(),
+                root: true,
+                at: 1_797_500_000,
+                undo: vec![crate::fix::Step::Network(Box::new(crate::network::Repair::RestoreArp(receipt)))],
+                kept: vec![],
+                network_adapters: Some(["wlan0".into(), "enp4s0".into()]),
+            }
+            .show_in(&mut report);
+        }
+        return report;
+    }
     if let Ok(example @ ("network" | "network-renew" | "network-manager" | "network-started")) = std::env::var("OLO_DOCTOR_DEMO").as_deref() {
         return network(example);
     }
@@ -325,6 +351,10 @@ pub fn slow() -> bool {
 /// What a fix does here: nothing, after a moment (`said`: its word of
 /// what it is doing, where it is `slow`).
 pub fn fix(id: &str, said: &mut dyn FnMut(String)) -> Vec<Result<(), String>> {
+    #[cfg(debug_assertions)]
+    if paired() {
+        return vec![Err("The network repair was canceled.".into())];
+    }
     if slow() {
         said("Writing what it changes".into());
         std::thread::sleep(Duration::from_secs(240));

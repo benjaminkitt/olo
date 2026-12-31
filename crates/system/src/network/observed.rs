@@ -15,6 +15,8 @@ pub struct Family {
     pub dns: Vec<String>,
     /// True only for a reported default route in the main table.
     pub default: Option<bool>,
+    /// True when the complete route list is known to be empty.
+    pub routes_empty: bool,
     pub metric: Option<u32>,
     pub never_default: Option<bool>,
     pub ignore_auto_routes: Option<bool>,
@@ -26,6 +28,8 @@ pub struct Family {
     pub dhcp: Option<bool>,
     pub lease_address: Option<String>,
     pub lease_router: Option<String>,
+    /// A list of routers cannot identify a particular lost default.
+    pub multiple_lease_routers: bool,
     /// Expiration in Unix seconds, only if the lease states an absolute time.
     pub expiry: Option<i64>,
     pub addresses_known: bool,
@@ -137,14 +141,15 @@ fn apply_wired(device: &str, profile: &str, identity: Option<&WiredProfile>, ori
     let mut saved: Settings = wire.call(profile, CONNECTION, "GetSettings", &())?;
     let connection = saved.get("connection").ok_or_else(changed)?;
     let uuid = text(connection, "uuid").ok_or_else(changed)?;
+    let before = addressing_of(&saved);
     if text(connection, "type").as_deref() != Some("802-3-ethernet")
         || d.uuid.as_ref().is_some_and(|id| id != &uuid)
         || identity.is_some_and(|id| id.uuid != uuid)
-        || original.is_some_and(|(_, was)| addressing_of(&saved) != *was)
+        || original.is_some_and(|(_, was)| before != *was)
     {
         return Err(changed());
     }
-    write_addressing(&mut saved, original.map(|(_, was)| was), ipv4)?;
+    write_addressing(&mut saved, &before, ipv4)?;
     let check = || {
         let link = wire.all(device, DEVICE)?;
         let active = field::<OwnedObjectPath>(&link, "ActiveConnection").ok_or_else(changed)?;
@@ -188,6 +193,7 @@ pub struct Observation {
     pub primary_device: Option<String>,
     pub connectivity: Option<u32>,
     pub split_dns: Option<bool>,
+    pub external_tunnels_only: bool,
     pub complex: bool,
     pub paths: Vec<String>,
     pub wireless_enabled: Option<bool>,
@@ -356,16 +362,30 @@ impl Wire<'_> {
             ..Observation::default()
         };
         let mut actives = HashMap::new();
+        let mut tunnels = HashSet::new();
         if let Some(paths) = field::<Vec<OwnedObjectPath>>(&root, "ActiveConnections") {
             for path in paths {
                 let active = self.all(path.as_str(), ACTIVE).unwrap_or_default();
                 o.paths.push(path.to_string());
-                o.complex |= complex_active(&active);
+                // Only an external TUN without a default can be independent
+                // of Ethernet. Verify its device before allowing that exception.
+                if text(&active, "Type").as_deref() == Some("tun")
+                    && field::<u32>(&active, "State") == Some(2)
+                    && field::<u32>(&active, "StateFlags").is_some_and(|flags| flags & EXTERNAL != 0)
+                    && ["Vpn", "Default", "Default6"].iter().all(|key| field::<bool>(&active, key) == Some(false))
+                    && object(&active, "Controller").is_none()
+                    && object(&active, "Master").is_none()
+                {
+                    tunnels.insert(path.to_string());
+                } else {
+                    o.complex |= complex_active(&active);
+                }
                 actives.insert(path.to_string(), active);
             }
         } else {
             o.complex = true;
         }
+        let has_tunnels = !tunnels.is_empty();
         let mut portals = HashMap::new();
         for path in devices {
             let p = path.as_str();
@@ -390,7 +410,16 @@ impl Wire<'_> {
             }
             let device = self.device(p, &props, source, aps, &mut o.paths, &mut portals);
             if device.device.kind != Kind::Other || device.active.is_some() {
-                o.complex |= device.active.is_some() && device.physical == Some(false);
+                if let Some(path) = &device.active
+                    && device.physical == Some(false)
+                {
+                    o.complex |= !tunnels.remove(path)
+                        || device.device.kind != Kind::Other
+                        || !device.device.connected()
+                        || !source.is_some_and(|s| active_device(s, p, Kind::Other))
+                        || device.v4.addresses.is_empty()
+                        || [&device.v4, &device.v6].iter().any(|f| !f.addresses_known || !f.routes_empty || !f.gateway_known || f.gateway.is_some());
+                }
                 o.devices.push(device);
             }
         }
@@ -406,6 +435,8 @@ impl Wire<'_> {
                 o.complex = true;
             }
         }
+        o.external_tunnels_only = has_tunnels && !o.complex && tunnels.is_empty();
+        o.complex |= has_tunnels;
         o.split_dns = split_dns(&root, self.all(DNS_PATH, DNS).ok().as_ref());
         o.links = links(&o, &portals, text(&root, "ConnectivityCheckUri"));
         if let Some(path) = o.links.wifi_device.as_ref().map(|d| &d.path)
@@ -521,6 +552,7 @@ impl Wire<'_> {
         let Some(path) = field::<OwnedObjectPath>(device, if v6 { "Ip6Config" } else { "Ip4Config" }) else { return family };
         if path.as_str() == "/" {
             family.default = Some(false);
+            family.routes_empty = true;
             family.addresses_known = true;
             family.gateway_known = true;
             family.dns_known = true;
@@ -545,6 +577,7 @@ impl Wire<'_> {
             family.gateway_known = value.is_empty() || family.gateway.is_some();
         }
         if let Some(rows) = take::<Rows>(&mut ip, "RouteData") {
+            family.routes_empty = rows.is_empty();
             read_routes(&mut family, &rows, v6);
         }
         if let Some(rows) = take::<Rows>(&mut ip, "NameserverData") {
@@ -573,7 +606,10 @@ impl Wire<'_> {
         let mut reply = self.all(path.as_str(), if v6 { DHCP6 } else { DHCP4 }).ok()?;
         let options = take::<Props>(&mut reply, "Options")?;
         family.lease_address = address(&options, if v6 { "ip6_address" } else { "ip_address" }, v6).map(|a| a.to_string());
-        family.lease_router = text(&options, "routers").and_then(|s| s.split_ascii_whitespace().find_map(|s| ip_address(s, v6))).map(|a| a.to_string());
+        if let Some(routers) = text(&options, "routers") {
+            family.multiple_lease_routers = routers.split_ascii_whitespace().nth(1).is_some();
+            family.lease_router = routers.split_ascii_whitespace().find_map(|s| ip_address(s, v6)).map(|a| a.to_string());
+        }
         family.expiry = positive_seconds(&options, "expiry");
         if family.lease_address.is_some() || family.expiry.is_some() || positive_seconds(&options, "dhcp_lease_time").is_some() {
             family.dhcp = Some(true);

@@ -78,8 +78,38 @@ impl Applied {
         self.network_adapters.as_ref().filter(|names| Self::valid_names(names))
     }
 
-    pub(crate) fn repair_time(&self) -> String {
-        olo_kit::clock::full(self.at as i64, olo_kit::clock::twenty_four_hour())
+    pub(crate) fn repair_time(&self, report: Option<&Report>) -> String {
+        use olo_kit::clock;
+        let h24 = clock::twenty_four_hour();
+        let mut when = clock::full(self.at as i64, h24);
+        let Some(report) = report.filter(|r| r.applied.len() > 1) else { return when };
+        // Docks can reuse both interface names. Show seconds only where
+        // needed, then number same-second repairs in Fixed's display order.
+        let names = self.adapter_names();
+        let (mut seconds, mut position, mut count) = (false, 0, 0);
+        for other in report.undo.iter().filter_map(|u| report.applied.get(&u.id)) {
+            if other.adapter_names() != names || !matches!(crate::network::step(&other.undo), Some(crate::network::Repair::RestoreArp(_))) {
+                continue;
+            }
+            if other.at != self.at && clock::full(other.at as i64, h24) != when {
+                continue;
+            }
+            if other.at % 60 != self.at % 60 && when != "—" {
+                seconds = true;
+            } else {
+                count += 1;
+                if other.id == self.id {
+                    position = count;
+                }
+            }
+        }
+        if seconds {
+            let t = clock::local(self.at as i64);
+            let date = clock::written_date(t.year, (t.month + 1) as u8, t.day as u8, true, true);
+            let time = clock::time(t.hour as u32, t.minute as u32, Some(t.second as u32), h24);
+            when = clock::with_time(&date, &time);
+        }
+        if count > 1 && position > 0 { olo_kit::tr!("{} ({})", when, olo_kit::tr!("{} of {}", position, count)) } else { when }
     }
 
     fn from_fix(id: &str, title: &str, fix: &Fix) -> Self {
@@ -105,14 +135,14 @@ impl Applied {
 
     /// When the repair ran, what Undo changes and what stays in place.
     pub fn line(&self) -> String {
-        self.line_for(&self.undo)
+        self.line_for(&self.undo, None)
     }
 
     /// A saved repair can outlive the device it changed. Describe the
     /// steps Doctor can still perform, keeping the original for removal.
-    pub(crate) fn line_for(&self, steps: &[Step]) -> String {
+    pub(crate) fn line_for(&self, steps: &[Step], report: Option<&Report>) -> String {
         if let Some(repair) = crate::network::step(steps) {
-            let when = if matches!(repair, crate::network::Repair::RestoreArp(_)) { self.repair_time() } else { olo_kit::when::day(self.at as i64, olo_kit::when::now()) };
+            let when = if matches!(repair, crate::network::Repair::RestoreArp(_)) { self.repair_time(report) } else { olo_kit::when::day(self.at as i64, olo_kit::when::now()) };
             return format!("{when}  {}", olo_kit::words::tr(repair.undo_line()));
         }
         let when = olo_kit::when::day(self.at as i64, olo_kit::when::now());
@@ -389,10 +419,10 @@ fn record(mut entry: Applied, keep: impl FnOnce(&Applied)) -> io::Result<()> {
         entry.id = RTKIT_INSTALL.into();
     }
     update(|entries| {
-        // A different receiver can appear at a port while its previous
-        // occupant is away. Keep the original ID intact for an Undo in
-        // flight. Reusing the same receipt still replaces only that row.
-        if crate::port::power_history(&entry.id, &entry.undo) {
+        // A replacement receiver can reuse a port. Different docks can
+        // cause the same finding on one Wi-Fi profile. Keep the original
+        // ID intact for an Undo in flight. Only replace the same receipt.
+        if crate::port::power_history(&entry.id, &entry.undo) || matches!(crate::network::step(&entry.undo), Some(crate::network::Repair::RestoreArp(_))) {
             let prefix = format!("{}:saved:", entry.id);
             if let Some(previous) = entries.iter().find(|a| (a.id == entry.id || a.id.starts_with(&prefix)) && a.undo == entry.undo) {
                 entry.id.clone_from(&previous.id);
@@ -721,6 +751,42 @@ pub(crate) mod tests {
     fn installed_rule(path: &Path, contents: &str) {
         std::fs::write(path, contents).unwrap();
         std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    }
+
+    #[test]
+    fn a_second_dock_on_the_same_profile_keeps_both_arp_undos() {
+        if !own_history("a_second_dock_on_the_same_profile_keeps_both_arp_undos") {
+            return;
+        }
+        // The finding ID and both interface names can stay the same.
+        // The installed rules have different generation receipts.
+        let entry = |n: u8| {
+            let receipt = serde_json::from_value(serde_json::json!({"generation": vec![n; 32]})).unwrap();
+            Applied {
+                root: true,
+                network_adapters: Some(["wifi0".into(), "dock0".into()]),
+                undo: vec![Step::Network(Box::new(crate::network::Repair::RestoreArp(receipt)))],
+                kept: vec![],
+                ..fix("network-000000000000000000000001")
+            }
+        };
+        let (first, second) = (entry(1), entry(2));
+        add(first.clone()).unwrap();
+        add(second.clone()).unwrap();
+        add(second.clone()).unwrap();
+        let mut report = Report::default();
+        for saved in all() {
+            saved.show_in(&mut report);
+        }
+        assert_eq!(report.undo.len(), 2);
+        let old = Applied::selected(&report, &report.undo[0].id).unwrap();
+        let new = Applied::selected(&report, &report.undo[1].id).unwrap();
+        assert_eq!(old, first);
+        assert_eq!(new.undo, second.undo);
+        remove(&new).unwrap();
+        assert_eq!(all(), [first]);
+        remove(&old).unwrap();
+        assert!(all().is_empty());
     }
 
     #[test]

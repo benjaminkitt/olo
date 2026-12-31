@@ -490,7 +490,7 @@ impl Doctor {
             if self.scanning || self.network.confirming.is_some() || self.network.verify || self.busy() {
                 return;
             }
-            let (action, message) = check.repair.confirmation(network::problem(report, id), report.applied.get(id));
+            let (action, message) = check.repair.confirmation(report, id);
             let to = cx.messenger();
             // Both Return and Escape take Cancel. Opening or closing the
             // alert never starts the helper.
@@ -1395,7 +1395,7 @@ impl View for Doctor {
                         };
                         let mut text = div().flex().flex_col().gap(px(m::TIGHT)).child(StringView::new(title).wrap(true).color(ink.text));
                         if let Some(a) = saved {
-                            text = text.child(StringView::new(a.line_for(&u.fix.steps)).wrap(true).color(ink.dim));
+                            text = text.child(StringView::new(a.line_for(&u.fix.steps, Some(r))).wrap(true).color(ink.dim));
                         }
                         if let Some(e) = error {
                             text = text.child(StringView::new(failure(&e.reason)).wrap(true).color(style::c(p.failure)));
@@ -2013,10 +2013,19 @@ pub(crate) mod tests {
 
     #[test]
     fn network_undo_identifies_the_selected_adapters_even_on_the_same_day() {
+        network_undo_pairs("app::tests::network_undo_identifies_the_selected_adapters_even_on_the_same_day", false);
+    }
+
+    #[test]
+    fn network_undo_distinguishes_two_repairs_with_the_same_names_and_time() {
+        network_undo_pairs("app::tests::network_undo_distinguishes_two_repairs_with_the_same_names_and_time", true);
+    }
+
+    fn network_undo_pairs(test: &str, same: bool) {
         use crate::applied::{self, Applied};
         use olo_kit::lint;
         let home = crate::test_dir::new("doctor-pairs-");
-        if lint::own_program_with("app::tests::network_undo_identifies_the_selected_adapters_even_on_the_same_day", |child| {
+        if lint::own_program_with(test, |child| {
             child
                 .env_clear()
                 .env("HOME", home.path())
@@ -2032,11 +2041,12 @@ pub(crate) mod tests {
         }
         let _lint = lint::Lint::new();
         olo_kit::words::set("en");
-        let pairs = [("dock-laboratory", "wifi-laboratory"), ("lan's2", "radio-two")];
+        let first = ("dock-laboratory", "wifi-laboratory");
+        let pairs = [first, if same { first } else { ("lan's2", "radio-two") }];
         for (i, (local, peer)) in pairs.iter().enumerate() {
             let mut snapshot = *checks::look().network.unwrap();
             let problem = &mut snapshot.problems[0];
-            let id = format!("network-{i:024x}");
+            let id = format!("network-{:024x}", if same { 0 } else { i });
             problem.id.clone_from(&id);
             problem.local.as_mut().unwrap().interface = (*local).into();
             problem.peer.as_mut().unwrap().interface = (*peer).into();
@@ -2067,9 +2077,11 @@ pub(crate) mod tests {
             assert!(visible.contains(local) && visible.contains(peer), "{visible}");
             // Both the title and its Undo note wrap in a vertical third.
             let labels = || nodes.iter().filter(|n| n.role == "Label" && !n.offscreen);
-            let title = labels().find(|n| n.name.as_deref().is_some_and(|s| s.contains(local))).unwrap();
+            let title = labels().filter(|n| n.name.as_deref().is_some_and(|s| s.contains(local))).nth(if same { i } else { 0 }).unwrap();
             let note = labels().find(|n| n.y > title.y && n.name.as_deref().is_some_and(|s| s.contains("2026"))).unwrap();
             assert!(note.y - title.y - title.height >= m::TIGHT - 1., "{title:?} {note:?}");
+            let order = format!("{} of 2", i + 1);
+            assert_eq!(note.name.as_deref().unwrap().contains(&order), same, "{note:?}");
             let button = nodes.iter().filter(|n| n.role == "Button" && n.name.as_deref() == Some("Undo") && !n.offscreen).nth(i).unwrap();
             let at = olo_kit::point(px(button.x + button.width * 0.5), px(button.y + button.height * 0.5));
             lint::drawn(&window, move |cx| cx.headless_click(at)).recv_timeout(lint::DRAWN_GUARD).unwrap();
@@ -2077,9 +2089,26 @@ pub(crate) mod tests {
             let alert = lint::drawn(&window, |cx| cx.update_main_view(|d: &mut Doctor, cx| d.network.confirming.unwrap().handle(cx)).unwrap());
             lint::settle(&alert);
             let text = lint::nodes(&alert).into_iter().filter_map(|n| n.name).collect::<Vec<_>>().join(" ");
-            assert!(text.contains(local) && text.contains(peer) && !text.contains(pairs[1 - i].0), "{text}");
+            assert!(text.contains(local) && text.contains(peer), "{text}");
+            assert_eq!(text.contains(&order), same, "{text}");
+            let other = if same { format!("{} of 2", 2 - i) } else { pairs[1 - i].0.to_owned() };
+            assert!(!text.contains(&other), "{text}");
             lint::drawn(&alert, |cx| cx.headless_key("escape")).recv_timeout(lint::DRAWN_GUARD).unwrap();
             lint::until_drawn(&window, "the canceled undo", |d, _| d.network.confirming.is_none());
+        }
+        if same {
+            // One second apart within the same minute, the saved times
+            // distinguish the repairs without adding a count.
+            window.update(|d, cx| {
+                let report = d.report.as_mut().unwrap();
+                report.applied.get_mut(&report.undo[1].id).unwrap().at += 1;
+                cx.invalidate();
+            });
+            lint::settle(&window);
+            let notes: Vec<_> = lint::nodes(&window).into_iter().filter_map(|n| n.name).filter(|s| s.contains("2026")).collect();
+            assert_eq!(notes.len(), 2, "{notes:?}");
+            assert_ne!(notes[0], notes[1]);
+            assert!(notes.iter().all(|s| !s.contains(" of 2")), "{notes:?}");
         }
         window.close();
         assert_eq!(applied::all(), saved);

@@ -47,11 +47,28 @@ impl Candidate {
     fn eligible(&self, health: &super::health::Health) -> bool {
         use super::health::Issue;
         let Some(current) = health.device(&self.device) else { return false };
+        // Doctor also stays quiet when it cannot identify a physical
+        // link. That silence alone cannot justify changing the route.
         self.matches(current)
+            && super::health::physical(current)
+            && health.devices.iter().all(|d| d.active.is_none() || d.device.kind == super::Kind::Other || !d.complex)
+            && (!health.complex || health.external_tunnels_only && self.separate_tunnels(health))
+            && current.v4.gateway_known
             && current.v4.default == Some(false)
             && current.v4.gateway.is_none()
             && !current.behind_portal()
             && health.problem(&self.device).is_none_or(|p| matches!(p.issue, Issue::MissingRoute | Issue::RepeatedLoss))
+    }
+
+    fn separate_tunnels(&self, health: &super::health::Health) -> bool {
+        health.devices.iter().filter(|d| d.device.kind == super::Kind::Other && d.active.is_some()).all(|d| {
+            d.v4.addresses.iter().all(|network| {
+                let Some((ip, prefix)) = network.split_once('/') else { return false };
+                let (Ok(ip), Ok(prefix @ 1..=32)) = (ip.parse::<Ipv4Addr>(), prefix.parse::<u32>()) else { return false };
+                let mask = u32::MAX << (32 - prefix.min(self.lease.prefix));
+                u32::from(ip) & mask != u32::from(self.lease.address) & mask
+            })
+        })
     }
 
     pub(super) fn same_activation(&self, other: &Self) -> bool {

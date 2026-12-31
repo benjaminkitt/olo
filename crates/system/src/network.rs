@@ -1315,7 +1315,10 @@ pub fn addressing_of(s: &Settings) -> Addressing {
 
 /// `v` written into `s`'s IPv4 settings.
 pub fn set_addressing_in(s: &mut Settings, v: &Addressing) -> Result<()> {
-    write_addressing(s, None, v)
+    // Earlier clients only supplied the edited values. Compare them
+    // with the profile we just read to retain fields they never showed.
+    let before = addressing_of(s);
+    write_addressing(s, &before, v)
 }
 
 // GetSettings can return two representations. When both are sent,
@@ -1344,34 +1347,32 @@ fn detailed_ip_settings(ip: &mut HashMap<String, OwnedValue>) -> Result<()> {
 
 /// The Ethernet panel edits one address and a few other fields. Keep the
 /// original NetworkManager values wherever the person made no change.
-fn write_addressing(s: &mut Settings, before: Option<&Addressing>, v: &Addressing) -> Result<()> {
+fn write_addressing(s: &mut Settings, before: &Addressing, v: &Addressing) -> Result<()> {
     v.check().map_err(zbus::Error::Failure)?;
-    if let Some(old) = before {
-        for name in ["ipv4", "ipv6"] {
-            if let Some(ip) = s.get_mut(name) {
-                detailed_ip_settings(ip)?;
-            }
-        }
-        // A legacy-only list has no editable row in the panel. Refuse
-        // to discard it or submit a gateway the daemon would ignore.
-        if (old.manual != v.manual || old.address != v.address || old.gateway != v.gateway)
-            && let Some(ip) = s.get_mut("ipv4")
-            && let Some(legacy) = ip.remove("addresses")
-            && !Vec::<Vec<u32>>::try_from(legacy)?.is_empty()
-        {
-            return Err(zbus::Error::Failure(LEGACY_ADDRESSES.into()));
+    for name in ["ipv4", "ipv6"] {
+        if let Some(ip) = s.get_mut(name) {
+            detailed_ip_settings(ip)?;
         }
     }
-    if before.is_none_or(|b| b.manual != v.manual || b.address != v.address) {
+    // A legacy-only list has no editable row in the panel. Refuse
+    // to discard it or submit a gateway the daemon would ignore.
+    if (before.manual != v.manual || before.address != v.address || before.gateway != v.gateway)
+        && let Some(ip) = s.get_mut("ipv4")
+        && let Some(legacy) = ip.remove("addresses")
+        && !Vec::<Vec<u32>>::try_from(legacy)?.is_empty()
+    {
+        return Err(zbus::Error::Failure(LEGACY_ADDRESSES.into()));
+    }
+    if before.manual != v.manual || before.address != v.address {
         let ip = s.entry("ipv4".into()).or_default();
         ip.insert("method".into(), owned(Value::from(if v.manual { "manual" } else { "auto" }))?);
         // Prefer address-data. NetworkManager ignores it if addresses is present.
         ip.remove("addresses");
-        let mut rows = match (before, ip.remove("address-data")) {
-            (Some(_), Some(value)) => Vec::<HashMap<String, OwnedValue>>::try_from(value)?,
-            _ => Vec::new(),
+        let mut rows = match ip.remove("address-data") {
+            Some(value) => Vec::<HashMap<String, OwnedValue>>::try_from(value)?,
+            None => Vec::new(),
         };
-        let had_first = before.is_some_and(|b| b.manual) && !rows.is_empty();
+        let had_first = before.manual && !rows.is_empty();
         if v.manual {
             if !had_first {
                 rows.insert(0, HashMap::new());
@@ -1386,14 +1387,14 @@ fn write_addressing(s: &mut Settings, before: Option<&Addressing>, v: &Addressin
             ip.insert("address-data".into(), owned(Value::from(rows))?);
         }
     }
-    if before.is_none_or(|b| b.manual != v.manual || b.gateway != v.gateway) {
+    if before.manual != v.manual || before.gateway != v.gateway {
         let ip = s.entry("ipv4".into()).or_default();
         ip.remove("gateway");
         if v.manual && !v.gateway.is_empty() {
             ip.insert("gateway".into(), owned(Value::from(v.gateway.as_str()))?);
         }
     }
-    if before.is_none_or(|b| b.dns != v.dns) {
+    if before.dns != v.dns {
         let ip = s.entry("ipv4".into()).or_default();
         for k in ["dns", "dns-data", "ignore-auto-dns"] {
             ip.remove(k);
@@ -1404,14 +1405,14 @@ fn write_addressing(s: &mut Settings, before: Option<&Addressing>, v: &Addressin
             ip.insert("ignore-auto-dns".into(), owned(Value::from(true))?);
         }
     }
-    if v.ipv6 != Ipv6::Manual && before.is_none_or(|b| b.ipv6 != v.ipv6) {
+    if v.ipv6 != Ipv6::Manual && before.ipv6 != v.ipv6 {
         let ip6 = s.entry("ipv6".into()).or_default();
         for k in ["addresses", "address-data", "gateway"] {
             ip6.remove(k);
         }
         ip6.insert("method".into(), owned(Value::from(v.ipv6.method()))?);
     }
-    if before.is_none_or(|b| b.mtu != v.mtu) {
+    if before.mtu != v.mtu {
         let kind = get(s, "connection", "type").and_then(|v| String::try_from(v.clone()).ok()).unwrap_or_default();
         if matches!(kind.as_str(), "802-3-ethernet" | "802-11-wireless") {
             s.entry(kind).or_default().insert("mtu".into(), owned(Value::from(v.mtu))?);

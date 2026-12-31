@@ -79,7 +79,8 @@ impl Repair {
         }
     }
 
-    pub(crate) fn confirmation(&self, problem: Option<&Problem>, saved: Option<&crate::applied::Applied>) -> (&'static str, String) {
+    pub(crate) fn confirmation(&self, report: &Report, id: &str) -> (&'static str, String) {
+        let problem = problem(report, id);
         let adapter = || problem.and_then(|p| p.local.as_ref()).map(|d| d.interface.as_str()).unwrap_or_default();
         match self {
             Self::Apply(request) => match request.action {
@@ -92,13 +93,13 @@ impl Repair {
             },
             Self::RestoreArp(_) => {
                 let mut message = words::tr("Restore the previous ARP settings? Doctor will leave later changes alone.").to_owned();
-                if let Some(saved) = saved {
+                if let Some(saved) = report.applied.get(id) {
                     message.push_str("\n\n");
                     if let Some([local, peer]) = saved.adapter_names() {
                         message.push_str(&olo_kit::tr!("Adapters at the time of repair: {} and {}", local, peer));
                         message.push('\n');
                     }
-                    message.push_str(&saved.repair_time());
+                    message.push_str(&saved.repair_time(Some(report)));
                 }
                 ("Undo", message)
             }

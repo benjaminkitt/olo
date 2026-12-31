@@ -99,6 +99,10 @@ impl Dock {
     }
 
     fn view(&self) -> Health {
+        self.view_with_protection(None)
+    }
+
+    fn view_with_protection(&self, protected: Option<Kind>) -> Health {
         let mut history = self.history.clone();
         history.events.sort_by_key(|e| e.monotonic_us);
         let endpoints = self
@@ -117,8 +121,8 @@ impl Dock {
                     addresses: d.v4.addresses.clone(),
                     gateway: d.v4.gateway.clone(),
                     metric: d.v4.metric,
-                    arp_ignore: Some(0),
-                    arp_announce: Some(0),
+                    arp_ignore: Some(if protected == Some(d.device.kind) { 1 } else { 0 }),
+                    arp_announce: Some(if protected == Some(d.device.kind) { 2 } else { 0 }),
                 })
             })
             .collect();
@@ -143,6 +147,44 @@ fn two_reports_of_one_conflict_preserve_the_identified_peer_and_incident() {
     d.conflict(2171, "02:00:00:00:33:01");
     let p = d.problem();
     assert_eq!((p.issue, p.action), (Issue::Conflict, None));
+}
+
+#[test]
+fn a_replacement_dock_can_answer_for_an_already_protected_radio() {
+    let mut d = Dock::new();
+    d.snapshot.devices[0].v4.default = Some(true);
+    d.snapshot.devices[0].v4.connectivity = Some(4);
+    d.snapshot.devices[1].v4.default = Some(false);
+    d.snapshot.devices[1].v4.connectivity = Some(3);
+    let conflict = |mac: &str| format!("device (wifi0): conflict detected for IP address 192.0.3.45 with host {mac}");
+    d.add(2168, Some(WIFI), &conflict("02:00:00:00:01:01"));
+    let first = d.view().problem("/wifi0").unwrap().request().unwrap();
+    assert_eq!(first.action, Action::LimitArp);
+
+    d.add(30_000, Some(WIFI), "dhcp4 (wifi0): state changed new lease, address=192.0.3.45");
+    let replacement = "02:00:00:00:01:02";
+    d.snapshot.devices[0].permanent_mac = Some(replacement.into());
+    d.snapshot.devices[0].current_mac = Some(replacement.into());
+    d.connect(60_000);
+    d.add(60_168, Some(WIFI), &conflict(replacement));
+    let view = d.view_with_protection(Some(Kind::Wifi));
+    let problem = view.problem("/wifi0").unwrap();
+    let second = problem.request().unwrap();
+    assert_eq!(problem.peer.as_ref().unwrap().permanent_mac.as_deref(), Some(replacement));
+    assert_eq!(second.action, Action::LimitArp);
+    assert_eq!(first.id, second.id);
+    assert_ne!(first.incident, second.incident);
+
+    // Undoing the first fix can leave only the second dock protected.
+    d.snapshot.devices[1].v4.default = Some(true);
+    d.snapshot.devices[1].v4.connectivity = Some(4);
+    d.snapshot.devices[0].v4.default = Some(false);
+    d.snapshot.devices[0].v4.connectivity = Some(3);
+    d.conflict(90_000, RADIO);
+    let view = d.view_with_protection(Some(Kind::Ethernet));
+    let reversed = view.problem("/dock0").unwrap();
+    assert_eq!((reversed.issue, reversed.action), (Issue::SelfConflict, Some(Action::LimitArp)));
+    assert_eq!(reversed.conflict_mac.as_deref(), Some(RADIO));
 }
 
 #[test]
@@ -280,6 +322,101 @@ fn route_loss_after_activation_counts_but_teardown_does_not() {
     d.add(60_280, Some(WIRED), "device (dock0): state change: deactivating -> disconnected (reason 'user-requested', managed-type: 'full')");
     d.connect(90_000);
     assert!(d.view().problems.is_empty());
+}
+
+#[test]
+fn a_replacement_dock_does_not_inherit_journal_losses() {
+    let mut d = Dock::new();
+    d.snapshot.devices[0].v4.default = Some(true);
+    d.snapshot.devices[0].v4.connectivity = Some(4);
+    d.snapshot.devices[0].v4.metric = Some(100);
+    let old = LOST.replace("dev 4", "dev 3");
+    d.add(2260, Some(WIRED), &old);
+    d.add(30_000, None, &old);
+    d.add(40_000, Some(WIRED), "device (dock0): state change: activated -> disconnected (reason 'carrier-changed', managed-type: 'full')");
+    d.connect(60_000);
+    assert!(d.view().problems.is_empty(), "the new dock reused the name and profile");
+
+    d.add(60_260, None, LOST);
+    assert!(d.view().problems.is_empty(), "only one loss on the current dock");
+    d.add(90_000, Some(WIRED), LOST);
+    let view = d.view();
+    let [p] = &view.problems[..] else { panic!("{view:?}") };
+    assert_eq!((p.issue, p.current, p.action), (Issue::RepeatedLoss, false, None));
+    assert_eq!(p.times_ms, [EPOCH + 60_260, EPOCH + 90_000]);
+
+    d.snapshot.devices[0].v4.never_default = Some(true);
+    assert!(d.view().problems.is_empty());
+    d.snapshot.devices[0].v4.never_default = Some(false);
+    d.snapshot.devices[0].v4.policy_routing = Some(true);
+    assert!(d.view().problems.is_empty());
+    d.snapshot.devices[0].v4.policy_routing = Some(false);
+    d.snapshot.devices[0].v4.method = Some("disabled".into());
+    d.snapshot.devices[0].v6.default = Some(true);
+    d.snapshot.devices[0].v6.connectivity = Some(4);
+    assert!(d.view().problems.is_empty());
+}
+
+#[test]
+fn withdrawals_of_other_priorities_do_not_make_a_route_loss_recur() {
+    let mut d = Dock::new();
+    let zero = LOST.replace("metric 100", "metric 0");
+    d.add(30_000, None, LOST);
+    d.add(60_000, None, &zero);
+    d.snapshot.devices[0].v4.route_metric = Some(-1);
+    let p = d.problem();
+    assert_eq!((p.issue, p.action), (Issue::MissingRoute, Some(Action::Renew)));
+    assert_eq!(p.times_ms, [EPOCH + 60_000]);
+
+    d.add(90_000, None, LOST);
+    d.add(120_000, None, &zero.replace("192.0.2.1", "192.0.2.254"));
+    d.snapshot.devices[0].v4.route_metric = Some(0);
+    assert_eq!(d.problem().times_ms, [EPOCH + 60_000]);
+    let f = &mut d.snapshot.devices[0].v4;
+    f.route_metric = Some(-1);
+    f.default = Some(true);
+    f.connectivity = Some(4);
+    f.metric = Some(0);
+    assert!(d.view().problems.is_empty());
+
+    d.snapshot.devices[0].v4.metric = Some(100);
+    let view = d.view();
+    let [p] = &view.problems[..] else { panic!("{view:?}") };
+    assert_eq!(p.times_ms, [EPOCH + 30_000, EPOCH + 90_000]);
+    d.snapshot.devices[0].v4.gateway_known = false;
+    assert!(d.view().problems.is_empty());
+    d.snapshot.devices[0].v4.gateway_known = true;
+    d.snapshot.devices[0].v4.multiple_lease_routers = true;
+    assert!(d.view().problems.is_empty());
+}
+
+#[test]
+fn changing_service_order_keeps_genuine_losses_and_ignores_metric_replacements() {
+    let mut d = Dock::new();
+    d.snapshot.devices[0].v4.default = Some(true);
+    d.snapshot.devices[0].v4.connectivity = Some(4);
+    d.snapshot.devices[0].v4.metric = Some(100);
+    let added = LOST.replace("removed", "  added");
+    let lower = added.replace("metric 100", "metric 200");
+    let removed = LOST.replace("metric 100", "metric 200");
+    // Reapply the order twice. Either route can change first.
+    let changes: [(u64, &str); 8] = [(30_000, LOST), (30_010, &lower), (40_000, &removed), (40_010, &added), (60_000, &lower), (60_010, LOST), (70_000, &removed), (70_010, &added)];
+    for (at, message) in changes {
+        d.history.events.extend(from_message(message, None, None, EPOCH + at, at * 1000));
+    }
+    assert!(d.view().problems.is_empty());
+
+    // A quick recovery at the same metric, an unrelated addition and
+    // a much later fallback still leave three distinct losses.
+    d.add(90_000, None, LOST);
+    d.add(90_010, None, &added);
+    d.add(120_000, None, LOST);
+    d.add(120_010, None, &lower.replace("dev 4", "dev 9"));
+    d.add(150_000, None, LOST);
+    d.add(170_000, None, &lower);
+    let view = d.view();
+    let [p] = &view.problems[..] else { panic!("{view:?}") };
+    assert_eq!(p.times_ms, [EPOCH + 90_000, EPOCH + 120_000, EPOCH + 150_000]);
 }
 
 #[test]

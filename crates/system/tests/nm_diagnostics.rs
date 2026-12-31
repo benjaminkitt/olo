@@ -384,6 +384,67 @@ fn an_old_conflict_or_a_permanent_only_match_cannot_authorize_local_changes() {
 }
 
 #[test]
+fn route_repair_rechecks_physical_ethernet_and_the_active_network() {
+    use network::repair::{Outcome, attempt, candidates, for_panel};
+
+    isolated(&["--dock"], || {
+        tell("wired missing");
+        let pending = candidates().unwrap().pop().expect("ordinary Ethernet lost its routes");
+        for case in ["dock virtual-nic", "dock vpn", "dock vlan", "dock policy"] {
+            tell(case);
+            let view = health::scan();
+            let link = view.device(&pending.device).unwrap();
+            assert!(pending.matches(link), "{case} changed the lease or activation");
+            assert_eq!(link.v4.default, Some(false));
+            assert!(view.complex || link.complex);
+            assert!(candidates().unwrap().is_empty(), "{case} was offered to the automatic worker");
+            assert!(for_panel(&view).unwrap().is_empty(), "{case} was offered to the panel");
+            for automatic in [false, true] {
+                assert_eq!(attempt(&pending, automatic).unwrap(), Outcome::Obsolete, "{case}");
+            }
+            assert_eq!(state(&tell("state"), "enp3s0")["attempts"], 0);
+        }
+        // This external TUN has no routes and its address is outside
+        // the dock subnet. A tunnel inside that subnet is not independent.
+        tell("dock vm");
+        let mut view = health::scan();
+        assert!(view.complex);
+        assert_eq!(candidates().unwrap(), [pending.clone()]);
+        assert_eq!(for_panel(&view).unwrap(), [pending.clone()]);
+        let tunnel = view.devices.iter_mut().find(|d| d.device.interface == "vnet0").unwrap();
+        tunnel.v4.addresses = vec!["10.64.9.77/32".into()];
+        assert!(for_panel(&view).unwrap().is_empty());
+
+        tell("dock healthy");
+        let mut view = health::scan();
+        assert_eq!(for_panel(&view).unwrap(), [pending.clone()]);
+        // A partial ActiveConnections read can leave every visible device looking ordinary.
+        view.complex = true;
+        assert!(for_panel(&view).unwrap().is_empty());
+        view.complex = false;
+        let link = view.devices.iter_mut().find(|d| d.device.path == pending.device).unwrap();
+        link.physical = None;
+        assert!(for_panel(&view).unwrap().is_empty(), "the panel could not establish the adapter type");
+
+        // The wired lease stays the same while Wi-Fi starts using policy routing.
+        let wifi = view.devices.iter().find(|d| d.device.interface == "wlan0").unwrap();
+        network::update_profile(wifi.profile.as_deref().unwrap(), |settings| {
+            settings.get_mut("ipv4").unwrap().insert("route-table".into(), 120u32.into());
+            Ok(())
+        })
+        .unwrap();
+        network::reapply(&wifi.device.path).unwrap();
+        let now = health::scan();
+        assert_eq!(now.device(&wifi.device.path).unwrap().v4.policy_routing, Some(true));
+        assert!(pending.matches(now.device(&pending.device).unwrap()));
+        assert!(candidates().unwrap().is_empty());
+        assert!(for_panel(&now).unwrap().is_empty());
+        assert_eq!(attempt(&pending, true).unwrap(), Outcome::Obsolete);
+        assert_eq!(state(&tell("state"), "enp3s0")["attempts"], 0);
+    });
+}
+
+#[test]
 fn route_repair_waits_for_a_dock_address_conflict_to_clear() {
     use network::repair::{Outcome, attempt, candidates};
     isolated(&["--dock"], || {
@@ -1031,6 +1092,31 @@ fn ethernet_rechecks_saved_settings_before_writing_only_the_edited_fields() {
         expected.get_mut("802-3-ethernet").unwrap().insert("mtu".into(), 1460u32.into());
         assert_eq!(network::profile_settings(profile).unwrap(), expected);
         assert_eq!(state(&tell("state"), "enp3s0")["reapplied"], 3);
+
+        // A pre-upgrade panel can still submit its edit to a new helper.
+        // It cannot display the extra addresses on this DHCP profile.
+        // NetworkManager may also send labels as a parallel array.
+        network::update_profile(profile, |settings| {
+            let ip = settings.get_mut("ipv4").unwrap();
+            let mut rows = Vec::<HashMap<String, zvariant::OwnedValue>>::try_from(ip.remove("address-data").unwrap()).unwrap();
+            for row in &mut rows {
+                row.remove("label");
+            }
+            ip.insert("address-data".into(), Z::from(rows).try_to_owned().unwrap());
+            ip.insert("address-labels".into(), Z::from(vec!["enp3s0:1", "enp3s0:2"]).try_to_owned().unwrap());
+            Ok(())
+        })
+        .unwrap();
+        let older = network::Addressing { mtu: 1472, ..mtu_only };
+        let checked = json!({"checked_profile": {"device": path, "profile": profile, "identity": identity, "ipv4": older}});
+        assert_eq!(submit(&checked), json!({"ok": true}));
+        expected.get_mut("802-3-ethernet").unwrap().insert("mtu".into(), 1472u32.into());
+        assert_eq!(network::profile_settings(profile).unwrap(), expected, "the older MTU edit lost address labels or other saved fields");
+
+        let dns = network::Addressing { dns: vec!["192.0.2.54".into()], ..older };
+        assert_eq!(submit(&json!({"profile": {"device": path, "profile": profile, "ipv4": dns}})), json!({"ok": true}));
+        expected.get_mut("ipv4").unwrap().insert("dns".into(), Z::from(vec![u32::from_ne_bytes([192, 0, 2, 54])]).try_to_owned().unwrap());
+        assert_eq!(network::profile_settings(profile).unwrap(), expected, "the older DNS edit changed the address list or router");
     });
 }
 
