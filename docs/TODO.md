@@ -27,27 +27,41 @@ release candidate's layouts before publication.
 ## Working on now
 
 - **Screenshot on two displays ([#354](https://github.com/benmyles/olo/issues/354)).**
-  A full-screen window hides the picker and gets the drag. Return
-  can ignore a frame on the first display. Moving a preset frame
-  takes the picture too soon. Check the right edge at 1.5× and a
-  pen that was hovering when the picker opened.
-  Check where clicks go through a transparent area and which window
-  owns a menu drawn over a neighbor.
-- **Lens and Flip on two displays.** The screen saver can put the
-  laptop's picture on a projector. Check a replacement display
-  with the same name and a reload while a picture is being written.
+  The picker is visible again. Finish checking Return when the
+  other display gets the keyboard, moving a preset, rescaling
+  and unplugging a screen. Dragging from the very edge now starts
+  a selection. At 1.5× it can still lose the last column. A delayed
+  picture can appear on a replacement display with the same name.
 - **Try Voice Processing ([#353](https://github.com/benmyles/olo/issues/353)).**
-  A silent recording looks usable and the list hides the cause of
-  a failed setting. After you change microphones, Try It can still ask for the
-  unplugged one. Losing a stream can freeze the recording timer.
-  Moving it can mix two microphones. Check the selected audio
-  during playback and keep other changes when saving. Test the
-  model files at build time too ([#352](https://github.com/benmyles/olo/pull/352)).
-- **Token Manager after a retry.** Confirmation of an old reset can
-  clear a newer refusal. In short windows the port number is
-  visible again but the explanation can still end mid-sentence.
-- **Replacing a desktop socket.** Cleanup can remove a newer
-  socket when the file system reuses the old one’s inode number.
+  Distinguish a silent take from a failed setting. Keep one input
+  per recording and check for a disconnect, a stalled stream or a
+  change in the selected microphone. Short tiles lose the warning
+  or the playback controls. Some results still appear in English.
+- **Token Manager in a short window.** Keep the port number beside
+  another warning. The full explanation needs to remain readable
+  without advertising a click. Restore the focused button on reload.
+- **Display settings after a reconnect.** An earlier preview can
+  reach the next display on the same port. Changing the refresh
+  rate can also undo a change of resolution. Check HDR and Revert.
+- **Phone after a reconnect.** A preview can outlive the message it
+  summarizes. Keep messages from different databases apart, handle
+  group details arriving separately and withdraw an old reply if
+  the sender or recipients change.
+- **Auto Approve in Rex and Terminal.** A blank numbered option in
+  the middle of a list can start the countdown too soon. Changing
+  the last wrapped line or moving to another answer and back can
+  still send Return.
+- **Kache builds.** Refresh can miss a build that finishes during a
+  read. Include incremental builds in the project list and totals.
+- **Sound after reconnecting.** Check the startup sound and AirPods
+  when the audio service or output changes. A delayed Stop can mute
+  a new microphone and a previous volume can replace a manual change.
+- **Input and startup.** Check the finger rest counted as a click
+  delay, two mice reporting out of order, unrelated old frame times,
+  a Remote Desktop cursor whose click point moved and a fingerprint
+  reader still starting during a remote login. Check for false alarm
+  messages when the desktop watchdog fails to start. An empty
+  `XDG_DATA_HOME` can change which graphics card Browser uses.
 - **Local model speed with Kept Core ([#351](https://github.com/benmyles/olo/issues/351)).**
   Ollama can start ten workers when only nine processors are
   available. The report says seven worked well on that laptop.
@@ -21850,6 +21864,9 @@ spaces when another filter changes. Four tests, each failing on main
     service while it is recovering that reset. Once the provider
     confirms the grant is gone, the older reply cannot replace a
     fresh reading. Tests cover all four orders of send and reply.
+    A grant missing from a paused or incomplete report now stays
+    pending after restart. A retry also checks whether the provider
+    already deducted the credit (`a89dcc9bc`).
     Check whether a provider can confirm nine distinct scopes
     on one account while an older reply is still in flight
     (Astra R3 1 and 10). The test with nine grants rearranges
@@ -31853,6 +31870,35 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Screenshot and full-screen windows (#354, contributed in pull
+  request #355, `1880b6df9`).**~~ The picker now receives drags over a
+  full-screen window. The palette and emoji picker also appear there.
+  Menus and their child surfaces take priority over covered windows.
+  Clicks through a transparent hole stay away from hidden panels.
+  A pen that was already hovering starts its next stroke on the
+  visible surface. Registering it before or after the app connects
+  uses the same lock order (`c7397fce3`).
+- ~~**Lens and Flip with two displays (`1880b6df9`, `c7397fce3`).**~~ Only the
+  source display gets the desktop picture. A newly connected screen
+  stays black until the saver covers it. Replacing a display under
+  the same name does not give it the old picture or restart the
+  lock delay.
+- ~~**Voice model files (contributed in pull request #352,
+  `00bc35323`).**~~ A build with a Git LFS pointer in place of either
+  noise model now stops and explains how to fetch it.
+- ~~**Token Manager after a lost reply (`a89dcc9bc`).**~~ Confirmation of
+  earlier use leaves newer refusals in place. A stale or incomplete
+  list cannot settle the request. A grant already debited in the
+  refreshed balance keeps its remaining credits.
+- ~~**A replacement desktop socket (`583991c35`).**~~ The old server
+  keeps the original file open until cleanup. Reusing the old
+  name for a new socket or a symbolic link leaves it in place.
+- ~~**Reopening a graphics display (`2189a4012`).**~~ The last owner
+  could close a display after another thread had reopened it.
+  The display now stays open until both owners release it. A test
+  makes a new graphics context current after the older handle
+  goes away.
 
 - ~~**Token Manager in a short tile (`bebd1c003`).**~~
   A stopped gateway left the account list and graph with less room
