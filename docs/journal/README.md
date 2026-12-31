@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### DeskCalc keeps the plus sign in line
+
+*02:14*
+
+The plus key still flashes as you type. Its label stays level with the other keys.
+
+![DeskCalc keeps the plus sign in line](2026-12-31/021410-deskcalc-keeps-the-plus-sign-in-line.png)
+
+### DeskCalc’s plus sign slips out of line
+
+*02:14*
+
+Typing “+” after 355/113 moved the keypad label one pixel down and to the right.
+
+![DeskCalc’s plus sign slips out of line](2026-12-31/021409-deskcalc-s-plus-sign-slips-out-of-line.png)
+
 ### SSH Agent Forwarding in Build Tally
 
 *02:06*

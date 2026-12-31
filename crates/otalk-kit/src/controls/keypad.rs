@@ -409,16 +409,16 @@ fn face(key: Key, p: &Palette, down: bool, hovered: bool) -> (Rgba, Rgba, Rgba) 
 pub(super) fn key(n: &Node, cx: &mut Cx<Window>, inputs: &Inputs, math: bool) -> Element {
     let full = if n.string("label").is_empty() { n.label() } else { n.string("label") };
     let label = style::one_line(full).into_owned();
-    let pressed = n.flag("selected") || inputs.flashed(&label);
+    let pushed = n.flag("selected") || inputs.flashed(&label);
     let role = role(n, math);
-    let paint = style::key((&label, pressed, role));
+    let paint = style::key((&label, pushed, role));
     let single = n.callbacks.contains_key("press");
     let double = n.callbacks.contains_key("double_press");
     let enabled = !n.flag("disabled") && (single || double || gestures::enabled(n));
     let target = n.key.clone();
     let button = control_canvas(move |g, b, state| {
         let p = theme::palette();
-        let down = state.pressed || pressed;
+        let down = state.pressed || pushed;
         let (top, bottom, ink) = face(role, &p, down, state.hovered);
         let base = if role == Key::Result { top } else { p.control_background };
         let inner = style::inset(g, b, 1.);
@@ -429,7 +429,9 @@ pub(super) fn key(n: &Node, cx: &mut Cx<Window>, inputs: &Inputs, math: bool) ->
         } else {
             style::bevel(g, inner, style::c(p.shine), style::shade(&p, base, 1.2));
         }
-        let offset = if down { px(1.) } else { px(0.) };
+        // As on a kit button, only the pointer moves the label.
+        // A typed or selected key keeps the sunken face and the row's baseline.
+        let offset = if state.pressed && !pushed { style::hairline(g) } else { px(0.) };
         let size = (f32::from(b.size.height) * 0.42).clamp(10., 28.).round();
         let c = b.center();
         let room = (b.size.width - px(4.)).max(px(0.));
@@ -582,6 +584,57 @@ mod tests {
 
     fn command(window: &WindowHandle<Window>, command: &'static str) {
         assert!(lint::drawn(window, move |cx| cx.update_main_view(|w: &mut Window, cx| w.controls.inputs.command(command, cx)).unwrap()));
+    }
+
+    #[test]
+    fn keypad_labels_stay_level_until_a_pointer_press_and_return_on_release() {
+        let _lint = lint::Lint::new();
+        let hub = open_source(
+            r#"app Numbers {
+                state line = "2+3"
+                view {
+                    Panel {
+                        Readout(id: "display") {
+                            Field(line, id: "entry", name: "Expression", focus: true, change: t => line = t)
+                        }
+                        Keypad(columns: 3) {
+                            Button("3", press: () => line += "3")
+                            Button("+", selected: true, press: () => line += "+")
+                            Button("=", name: "Equals", press: () => line = "5")
+                        }
+                    }
+                }
+            }"#,
+        );
+        let window = &hub.windows[&1];
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            // A single row as tall as the compact keys below an update notice.
+            lint::drawn(window, move |cx| {
+                cx.set_headless_scale(scale);
+                cx.resize_window(olo_kit::size(px(266.), px(123.)));
+            });
+            lint::until_drawn(window, "the compact keypad", move |_, cx| cx.scale_factor() == scale && !cx.resize_pending() && (f32::from(cx.viewport_size().height) - 123.).abs() < 1.);
+            let nodes = lint::nodes(window);
+            let key = nodes.iter().find(|n| n.name.as_deref() == Some("Equals")).unwrap();
+            let at = point(px(key.x + key.width / 2.), px(key.y + key.height / 2.));
+            let press = |down| lint::drawn(window, move |cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+            let position = || {
+                let ink = lint::drawn(window, review::drawn_text);
+                let label = |key: &str| ink.iter().find(|text| text.label == key).unwrap();
+                let baseline = label("3").baseline;
+                assert_eq!(baseline, label("+").baseline, "{scale}× {ink:?}");
+                let equals = label("=");
+                ((equals.left * scale).round(), ((equals.baseline - baseline) * scale).round())
+            };
+            let (x, y) = position();
+            assert_eq!(y, 0.);
+            press(true);
+            let shift = style::line_pixels(scale);
+            assert_eq!(position(), (x + shift, shift), "{scale}×");
+            press(false);
+            assert_eq!(position(), (x, y), "{scale}×");
+        }
+        window.close();
     }
 
     #[test]
