@@ -6,6 +6,46 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### Stop in a narrow pane
+
+*02:39*
+
+In this 200-point pane, the Russian Stop button fits under the countdown. Both stay inside the pane.
+
+![Stop in a narrow pane](2026-12-31/023925-stop-in-a-narrow-pane.png)
+
+### A fan at rest
+
+*02:39*
+
+The second fan reported zero. Activity Monitor shows that measured speed even when the first fan has no reading.
+
+![A fan at rest](2026-12-31/023925-a-fan-at-rest.png)
+
+### A missing fan reading
+
+*02:39*
+
+When the graphics card goes to sleep and no fan reports its speed, Activity Monitor shows a dash.
+
+![A missing fan reading](2026-12-31/023925-a-missing-fan-reading.png)
+
+### Aligned fields in Edit Host
+
+*02:39*
+
+At 175% scale, the three fields now begin and end on the same pixels.
+
+![Aligned fields in Edit Host](2026-12-31/023925-aligned-fields-in-edit-host.png)
+
+### The file count follows Tracker’s language
+
+*02:39*
+
+The German drag label reads “3 Objekte” for three files. Dragging one file still shows its name.
+
+![The file count follows Tracker’s language](2026-12-31/023925-the-file-count-follows-tracker-s-language.png)
+
 ### Picking a window without the Chrome extension
 
 *02:04*
