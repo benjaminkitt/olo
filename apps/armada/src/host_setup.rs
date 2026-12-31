@@ -2632,7 +2632,13 @@ fn limits_read_sh(mode: SetupMode) -> String {
 for k in {keys}; do
   echo "LIM_$k=$(cat "/proc/sys/$(printf '%s' "$k" | tr . /)" 2>/dev/null)"
 done
-echo "LIM_SYSCTL_RO=$(awk '$2 == "/proc/sys" && $4 ~ /(^|,)ro(,|$)/ {{ print 1; exit }}' /proc/self/mounts 2>/dev/null)"
+# A container can expose /proc as a single writable mount. Its kernel
+# limits still belong to the machine running the container.
+if [ -s /run/systemd/container ]; then
+  echo LIM_SYSCTL_RO=1
+else
+  echo "LIM_SYSCTL_RO=$(awk '$2 == "/proc/sys" && $4 ~ /(^|,)ro(,|$)/ {{ print 1; exit }}' /proc/self/mounts 2>/dev/null)"
+fi
 echo "LIM_FIRST=$(nofile 1)"
 echo "LIM_PRLIMIT=$(command -v prlimit >/dev/null 2>&1 && echo 1 || echo 0)"
 echo "LIM_UNIT=$SVC_NOFILE"
@@ -6668,6 +6674,29 @@ done"#
     }
 
     #[test]
+    fn a_container_keeps_its_own_sign_in_limits_without_changing_the_shared_kernel() {
+        let host = FakeHost::new("container-limits", 0);
+        // The plan needs a download option on builds that don't carry
+        // the daemon. No install step runs in this test.
+        host.program("bin/curl", "exit 1");
+        host.file("proc/self/mounts", "proc /proc proc rw,nosuid,nodev,noexec 0 0\n");
+        host.file("proc/sys/fs/inotify/max_user_instances", "128\n");
+        host.file("proc/sys/fs/nr_open", "524288\n");
+        let req = sample_req(SetupTarget::Remote { address: "sam@203.0.113.7".into(), auth: SshAuth::Auto }, SetupMode::DedicatedUser);
+        let script = probe_script(req.mode, None).replace("/proc/", &format!("{}/proc/", host.dir.display()));
+        let limits = || {
+            let probe = parse_probe_output(&host.run(&script).unwrap(), false, None);
+            plan_setup(&probe, &req).unwrap().into_iter().find(|s| s.id == "file-limits").map(|s| s.action)
+        };
+        assert!(matches!(limits(), Some(StepAction::RaiseLimits { kernel: true, .. })));
+
+        host.file("run/systemd/container", "podman\n");
+        assert!(matches!(limits(), Some(StepAction::RaiseLimits { kernel: false, signins: Some(524_288), files: 524_288, .. })));
+        host.file("etc/security/limits.conf", "olo-agent-armada - nofile 524288\n");
+        assert_eq!(limits(), None, "Set Up asked to raise file-watch limits on the container's parent");
+    }
+
+    #[test]
     fn setup_confirm_shows_the_same_conditional_cleanup_it_runs() {
         for as_dedicated in [false, true] {
             let step = StepAction::CleanTempByAge { target_user: DEFAULT_HOST_USER.into(), as_dedicated, days: TEMP_DAYS };
@@ -10326,26 +10355,30 @@ PROBE"#);
         assert!(ok, "{out}");
     }
 
-    /// Bash runs each test message. Draw Codex's prompt with room for
-    /// the wrapped sender and the command above the shortcut hint.
-    /// This stand-in writes no transcript. After Bash runs the command,
-    /// echo its header with an indented continuation and end the turn.
-    /// A bare prompt left the second message in the inbox. Counting
-    /// visible ends alone stops working once the first scrolls away.
-    const CODEX_STAND_IN: &str = r#"#!/bin/sh
-export HISTFILE=/dev/null
-export PS1='› '
-export PROMPT_COMMAND='
-    printf "\033[J"
-    entry=$(fc -ln -1 2>/dev/null)
-    if [[ $entry == *"[Message from "*"; id "*"]"* ]]; then
-        header=${entry#*\[}
-        header=${header%%]*}
-        printf "› [%s;\n  id %s]\n  Worked for <1s\n" "${header%; id *}" "${header##*; id }"
-    fi
-    printf "────────────────────────\n\n\n\n\n────────────────────────\n  ← for agents · ? for shortcuts\033[5A\r"
-'
-exec /bin/bash --noprofile --norc -i
+    /// Show the paste in Codex's field before waiting for Return. The
+    /// message carries the output name and the probe arguments. Bash
+    /// must not execute the sender or the reply instructions. Its
+    /// history split these lines and lost the ID of the completed turn,
+    /// so the next message stayed in Armada's inbox.
+    const CODEX_STAND_IN: &str = r#"#!/bin/bash
+stty -echo -icanon
+while true; do
+    printf "\033[?2004h\033[J────────────────────────\n\n\n\n\n────────────────────────\n  ← for agents · ? for shortcuts\033[5A\r› "
+    IFS= read -rd '~' start || break
+    IFS= read -rd $'\033' entry || break
+    IFS= read -rd '~' end || break
+    [[ $start == $'\033[200' && $end == '[201' ]] || break
+    printf '%s' "$entry"
+    IFS= read -r submit || break
+    header=${entry%%$'\n'*}
+    read -ra fields <<< "${entry#*$'\n'}"
+    out=${fields[0]}
+    [[ $header == "[Message from "*"; id "*"]" && $out =~ ^probes/[0-9]+\.out$ ]] || continue
+    sh probes/probe.sh "${fields[@]:1}" > "$out.part" 2>&1
+    mv "$out.part" "$out"
+    header=${header%]}
+    printf "\n› %s;\n  id %s]\n  Worked for <1s\n" "${header%; id *}" "${header##*; id }"
+done
 "#;
 
     /// What the vault and identity test runs in an agent's run, a line each: NAME:what.
@@ -10443,8 +10476,8 @@ esac
         let run_in = |handle: &str, args: &str| -> String {
             n.set(n.get() + 1);
             let out = format!("probes/{}.out", n.get());
-            let line = format!("sh probes/probe.sh {args} > {out}.part 2>&1; mv {out}.part {out}");
             if handle == "term-1" {
+                let line = format!("sh probes/probe.sh {args} > {out}.part 2>&1; mv {out}.part {out}");
                 let typed = connect().call(Request::PtyInput {
                     tree_id: "work".into(),
                     handle: handle.into(),
@@ -10457,7 +10490,7 @@ esac
                 });
                 assert!(typed.is_ok(), "nothing could be typed in {handle}: {typed:?}");
             } else {
-                let (sent, said) = host.oa(&format!("send work {handle} '{line}'"));
+                let (sent, said) = host.oa(&format!("send work {handle} '{out} {args}'"));
                 assert!(sent, "nothing could be typed in {handle}: {said}");
             }
             let deadline = std::time::Instant::now() + Duration::from_secs(60);
