@@ -693,6 +693,35 @@ fn a_launch_uses_the_space_on_its_destination_display() {
 }
 
 #[test]
+#[ignore = "live: headless app_server with Wayland clients"]
+fn a_display_shrinking_keeps_the_bottom_of_a_dialog_in_reach() {
+    let server = Server::start("2560x1600");
+    let scale = |factor| {
+        let Reply::Settings { mut settings } = server.request(&Request::GetSettings) else { panic!("no settings") };
+        settings.display.scale = factor;
+        for display in settings.display.outputs.values_mut() {
+            display.scale = None;
+        }
+        assert!(matches!(server.request(&Request::SetSettings { settings }), Reply::Ok));
+    };
+    scale(1.);
+    let mut app = App::connect(&server, "rescale");
+    let owner = app.open("owner", (400, 300), None);
+    let dialog = app.open("dialog", (480, 620), Some(owner));
+    server.place("dialog", (973, 264));
+    app.draw(dialog, (480, 620));
+    let before = server.frame("dialog");
+    let parent = server.frame("owner");
+    scale(2.);
+    let room = server.room();
+    assert_eq!((room.width, room.height), (1280, 800));
+    let after = server.frame("dialog");
+    assert_eq!((after.width, after.height), (before.width, before.height));
+    assert_eq!((after.x + after.width, after.y + after.height), (room.width, room.height));
+    assert_eq!(server.frame("owner"), parent);
+}
+
+#[test]
 #[ignore = "live: a Wayland dialog loses its parent"]
 fn a_dialog_without_its_parent_keeps_its_corner_when_it_grows() {
     let server = Server::start("2560x1600");

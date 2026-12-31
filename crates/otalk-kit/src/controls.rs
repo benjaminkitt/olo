@@ -139,7 +139,7 @@ impl Controls {
             self.rooms.retain(|key, _| live.contains(key.as_str()));
             self.month.retain(&live);
         }
-        let scrolling = || view.walk().filter_map(|n| if scrolls(n) || n.kind == "ToggleMatrix" { Some(n) } else { layout::preview_form(n) });
+        let scrolling = || view.walk().filter_map(|n| if scrolls(n) || n.kind == "ToggleMatrix" { Some(n) } else { layout::preview_form(n).or_else(|| n.native_inspector()) });
         let present: HashSet<_> = scrolling().map(|n| (n.key.as_str(), n.kind == "ToggleMatrix")).collect();
         self.scroll.retain(|key, _| present.contains(&(key.as_str(), false)));
         self.matrices.retain(|key, _| present.contains(&(key.as_str(), true)));
@@ -258,13 +258,25 @@ impl Controls {
         self.rooms.retain(|_, room| room.height.is_some());
     }
 
-    pub(crate) fn draw(&self, view: &View, gestures: &gestures::Gestures, viewport: (f32, f32), cx: &mut Cx<Window>) -> Element {
+    pub(crate) fn draw(&self, view: &View, gestures: &gestures::Gestures, viewport: (f32, f32), fitting_alert: bool, cx: &mut Cx<Window>) -> Element {
         // A status row can appear before the app during an update. Keep
         // the controls attached so a second press still hits the same
         // native button under Olo's double-click guard.
-        let mut root = div().id("otalk-content").flex().flex_col().flex_1().min_h_0().min_w_0();
-        let nodes = view.nodes.iter().filter(|n| !matches!(n.kind.as_str(), "Title" | "Commands"));
-        let flow = Flow::root(viewport, nodes.clone().nth(1).is_none());
+        let mut root = div().id("otalk-content").flex().flex_col().min_w_0();
+        let nodes = view.nodes.iter().filter(|n| !matches!(n.kind.as_str(), "Title" | "WindowStyle" | "Commands"));
+        // Measure fixed rows at their natural height, even inside a lone
+        // Panel. A list or editor fills its pane and needs room to shrink.
+        let measure =
+            fitting_alert && !nodes.clone().any(|n| !n.flag("away") && (layout::fill_stack(n, false) || scrolls(n) || n.number("grow").is_some_and(|v| v > 0.) || n.number("fill_height").is_some()));
+        let flow = Flow::root(viewport, !measure && nodes.clone().nth(1).is_none());
+        root = if measure { root.flex_shrink_0() } else { root.flex_1().min_h_0() };
+        if fitting_alert {
+            root = root.on_layout_bounds_changed(move |b, cx| {
+                // Use the unscrolled position so scrolling cannot change the range.
+                let bottom = if measure { b.bottom() } else { b.top() + px(Self::SHALLOW_HEIGHT) };
+                olo_kit::set_content_height(cx, Some(f32::from(bottom)));
+            });
+        }
         for node in nodes {
             let item = self.element(node, false, false, gestures, flow, cx);
             root = root.child(if layout::fill_stack(node, false) { item.flex_grow() } else { item });
@@ -333,10 +345,131 @@ impl Controls {
             | Control::UsageMap
             | Control::FolderView
             | Control::ActivityBrowser
+            | Control::RemoteDisplay
+            | Control::VectorCanvas
+            | Control::WaveEditor
+            | Control::SheetEditor
+            | Control::ComparisonView
+            | Control::DatabaseBrowser
+            | Control::FontBrowser
+            | Control::PaintCanvas
+            | Control::DocumentModel
             | Control::TerminalLayout
             | Control::CapturePreview
             | Control::CaptureDestination
-            | Control::CaptureActions => self.platform.element(n),
+            | Control::CaptureActions
+            | Control::CaptureCaption
+            | Control::CopyScreenshot
+            | Control::ScreenRecording
+            | Control::TakeScreenshot
+            | Control::SaveScreenshot
+            | Control::UsageModel
+            | Control::FolderModel
+            | Control::DisplayModel
+            | Control::VaultModel
+            | Control::MonitorModel => self.platform.element(n, flow, cx),
+            Control::RexHostTool | Control::RexSessionTool | Control::RexSetupTool => self.platform.rex_tool(n, cx),
+            Control::UsagePath
+            | Control::UsageSplit
+            | Control::UsageRings
+            | Control::UsageList
+            | Control::UsageStatus
+            | Control::UsageDetails
+            | Control::UsageGuide
+            | Control::UsageCollector
+            | Control::RexVault
+            | Control::VaultNavigation
+            | Control::VaultTools
+            | Control::VaultLink
+            | Control::VaultAction
+            | Control::VaultSearch
+            | Control::VaultEntries
+            | Control::VaultStatus
+            | Control::PasswordPicker
+            | Control::VaultScope
+            | Control::VaultLifetime
+            | Control::RexSessionColor
+            | Control::PaneHeaderAction
+            | Control::MinimizedPaneAction
+            | Control::FolderNavigator
+            | Control::FolderBack
+            | Control::FolderForward
+            | Control::FolderUp
+            | Control::FolderHome
+            | Control::FolderLocation
+            | Control::FolderRefresh
+            | Control::FolderQuickLook
+            | Control::FolderInfo
+            | Control::FolderItems
+            | Control::FolderStatus
+            | Control::FolderCount
+            | Control::FolderFreeSpace
+            | Control::DisplayLogin
+            | Control::RemoteBadge
+            | Control::RemoteGuidance
+            | Control::ComputerField
+            | Control::AccountField
+            | Control::RemotePassword
+            | Control::ConnectionIssue
+            | Control::ConnectButton
+            | Control::RemoteScreen
+            | Control::DisplayBar
+            | Control::ConnectedComputer
+            | Control::RemoteDimensions
+            | Control::SecureAttention
+            | Control::DisconnectButton
+            | Control::MonitorNavigation
+            | Control::ReadingGrid
+            | Control::ResourceTile
+            | Control::ResourceGraph
+            | Control::ResourceValue
+            | Control::BusyProcesses
+            | Control::ProcessTools
+            | Control::ProcessSearch
+            | Control::ProcessFilters
+            | Control::ProcessTree
+            | Control::ProcessList
+            | Control::ProcessStatus
+            | Control::ProcessActions
+            | Control::InspectProcess
+            | Control::QuitProcess
+            | Control::ForceQuitProcess
+            | Control::ProcessorUse
+            | Control::ProcessorCores
+            | Control::ProcessorSpeeds
+            | Control::IdleStates
+            | Control::SystemLoad
+            | Control::MemoryUse
+            | Control::CompressedSwap
+            | Control::MemoryPressure
+            | Control::MemoryCounters
+            | Control::DriveActivity
+            | Control::VolumeSpace
+            | Control::StoragePressure
+            | Control::NetworkLinks
+            | Control::NetworkPrograms
+            | Control::NetworkConnections
+            | Control::GraphicsLoad
+            | Control::GraphicsReadings
+            | Control::GraphicsPrograms
+            | Control::DisplayFrames
+            | Control::FrameCapture
+            | Control::PointerReports
+            | Control::TouchpadReports
+            | Control::InputCounts
+            | Control::CommandSuggestions
+            | Control::SuggestionLatency
+            | Control::SuggestionTraining
+            | Control::BatteryLevel
+            | Control::FanSpeeds
+            | Control::SensorReadings
+            | Control::ComputerInfo
+            | Control::ResourcePressure
+            | Control::KernelSettings
+            | Control::SupervisorStatus
+            | Control::SupervisorFindings
+            | Control::BackgroundJobs
+            | Control::GraphCollection => return div().hidden(),
             Control::ThemeTool => self.platform.theme_tool(n, cx),
             Control::ColorPicker => colors::draw(n, flow, &self.color_pick, cx),
             Control::TerminalTool => self.platform.terminal_tool(n, cx),
@@ -374,7 +507,7 @@ impl Controls {
                 let horizontal = kind == "Row";
                 let share = kind != "Rich" && !scrolls(n);
                 let child_flow = flow.stack(n);
-                let children = n.children.iter().filter(|c| c.kind != "Title").map(|child| {
+                let children = n.children.iter().filter(|c| !matches!(c.kind.as_str(), "Title" | "WindowStyle")).map(|child| {
                     let item = self.element(child, horizontal, selected, gestures, child_flow, cx);
                     // Virtual rows are positioned absolutely, so their list
                     // and any section around it have no intrinsic width.
@@ -415,11 +548,26 @@ impl Controls {
                     && let Some(icon) = art::subject(n.string("subject"))
                 {
                     if flow.solo {
-                        let mut figure = div().flex().flex_col().items_center().gap(px(m::SPACING));
+                        let line = style::line_row(label_size(n, flow));
+                        let mut figure = div().flex().flex_col().items_center().min_h(px(line));
                         if flow.show_illustration() {
-                            figure = figure.child(art::picture(icon, if flow.short() { 48. } else { 64. }));
+                            // Let the picture give way first when an action
+                            // wraps or another button needs its own line.
+                            let side = if flow.short() { 48. } else { 64. };
+                            let picture = canvas(move |g, b| {
+                                let room = f32::from(b.size.width).min(f32::from(b.size.height) - m::SPACING);
+                                if let Some(size) = [64., 48., 32., m::CONTROL_HEIGHT].into_iter().find(|&size| size <= room) {
+                                    let center = point(b.center().x, b.center().y - px(m::SPACING / 2.));
+                                    icons::paint(g, style::snap_centred(g, center, size, size), icon);
+                                }
+                            })
+                            .paint_key(style::key(("figure", icon)))
+                            .w(px(side))
+                            .h(px(side + m::SPACING))
+                            .min_h_0();
+                            figure = figure.child(picture);
                         }
-                        figure.child(label.w_full())
+                        figure.child(label.w_full().flex_shrink_0())
                     } else {
                         let size = if flow.short() {
                             20.
@@ -461,7 +609,8 @@ impl Controls {
             Control::Button => {
                 let full = if n.string("label").is_empty() { n.label() } else { n.string("label") };
                 let label = if flow.shorten { components::short_label(n) } else { full };
-                let mut button = Button::new(label.to_owned()).id(key.clone()).enabled(presses || twice || gestures::enabled(n)).default(n.string("kind") == "main");
+                let main = n.string("kind") == "main";
+                let mut button = Button::new(label.to_owned()).id(key.clone()).enabled(presses || twice || gestures::enabled(n)).default(main);
                 if n.props.contains_key("selected") {
                     button = if flow.document { button.document_tab(n.flag("selected")) } else { button.pushed(n.flag("selected")) };
                 }
@@ -486,10 +635,20 @@ impl Controls {
                             return;
                         }
                         cx.stop_propagation();
-                        if twice && (e.click_count() == 2 || (!presses && e.is_keyboard())) {
-                            w.invoke(&target, "double_press", vec![], cx);
+                        let action = if twice && (e.click_count() == 2 || (!presses && e.is_keyboard())) {
+                            "double_press"
                         } else if presses {
-                            w.invoke(&target, "press", vec![], cx);
+                            "press"
+                        } else {
+                            return;
+                        };
+                        if main && matches!(e, ClickEvent::Keyboard(k) if k.button == olo_kit::KeyboardButton::Enter) {
+                            if let Some(button) = w.component_node(&target) {
+                                let guard = gestures::Guard::DefaultButton(Box::new(button.clone()));
+                                w.invoke_guarded(&target, action, vec![], guard, cx);
+                            }
+                        } else {
+                            w.invoke(&target, action, vec![], cx);
                         }
                     }));
                 }
@@ -533,7 +692,231 @@ impl Controls {
                 div().flex().items_center().gap(px(flow.command_gap.unwrap_or(m::SPACING))).min_w_0().child(self.inputs.draw(n, flow.problem, cx).flex_1().min_w_0()).child(clear)
             }
             Control::Field | Control::Editor => self.inputs.draw(n, flow.problem, cx),
-            Control::Title => return div().hidden(),
+            Control::Title | Control::WindowStyle => return div().hidden(),
+            // Parts have no independent authority. Only a validated
+            // DocumentModel sends their description to its native view.
+            Control::ToolStrip
+            | Control::ToolButton
+            | Control::VectorPickers
+            | Control::VectorStroke
+            | Control::VectorWidth
+            | Control::VectorFill
+            | Control::VectorZoom
+            | Control::VectorDesk
+            | Control::VectorPage
+            | Control::VectorPalette
+            | Control::VectorTool
+            | Control::VectorInspector
+            | Control::VectorPanel
+            | Control::VectorGeometry
+            | Control::VectorColors
+            | Control::VectorEffects
+            | Control::VectorType
+            | Control::VectorLayers
+            | Control::VectorLayerOrder
+            | Control::VectorObjects
+            | Control::ArtboardSize
+            | Control::ArtboardOrder
+            | Control::ArtboardGuides
+            | Control::VectorHistory
+            | Control::VectorSymbols
+            | Control::VectorTemplate
+            | Control::VectorStatus
+            | Control::ArtboardPicker
+            | Control::VectorFileStatus
+            | Control::VectorDimensions
+            | Control::AudioWorkspace
+            | Control::AudioInspector
+            | Control::TrackTimeline
+            | Control::RecordingStatus
+            | Control::AudioNotice
+            | Control::AudioZoom
+            | Control::AudioTransport
+            | Control::RecordButton
+            | Control::PlaybackButton
+            | Control::StopButton
+            | Control::PauseRecording
+            | Control::RepeatPlayback
+            | Control::PlaybackSpeed
+            | Control::RecordingLevels
+            | Control::AudioButton
+            | Control::RecordingSource
+            | Control::StereoInput
+            | Control::InputGain
+            | Control::HeadphoneMonitor
+            | Control::TrackSelector
+            | Control::TrackName
+            | Control::TrackMute
+            | Control::TrackSolo
+            | Control::ChannelRouting
+            | Control::TrackVolume
+            | Control::StereoPan
+            | Control::MasterVolume
+            | Control::SelectionGain
+            | Control::EqualizerBand
+            | Control::CompressorThreshold
+            | Control::CompressorRatio
+            | Control::NoiseFloor
+            | Control::SilenceDuration
+            | Control::FramePosition
+            | Control::MarkerName
+            | Control::MarkerList
+            | Control::TranscriptList
+            | Control::TranscriptDetail
+            | Control::RecordingMetadata
+            | Control::RecordingFolder
+            | Control::RecordingSearch
+            | Control::RecordingList
+            | Control::AudioHistory
+            | Control::SheetGrid
+            | Control::CellAddress
+            | Control::FormulaBar
+            | Control::FormulaAction
+            | Control::SheetTabs
+            | Control::WorkbookTitle
+            | Control::SelectionSummary
+            | Control::FormulaHints
+            | Control::SheetProgress
+            | Control::SheetSplit
+            | Control::SheetInspector
+            | Control::CellTypography
+            | Control::CellColors
+            | Control::NumberFormats
+            | Control::SheetSettings
+            | Control::RangeNames
+            | Control::CellDimensions
+            | Control::SortRows
+            | Control::RowFilter
+            | Control::CellValidation
+            | Control::FindCells
+            | Control::PivotFields
+            | Control::ChartPreview
+            | Control::ChartSettings
+            | Control::PrintArea
+            | Control::PrintHeaders
+            | Control::SheetHistory
+            | Control::SheetCommand
+            | Control::ComparisonArea
+            | Control::ComparisonSource
+            | Control::SwapSources
+            | Control::FolderReturn
+            | Control::DiffLines
+            | Control::DiffEditor
+            | Control::MergeProgress
+            | Control::MergeChoice
+            | Control::SaveMergeResult
+            | Control::FolderEntries
+            | Control::ComparedImage
+            | Control::ComparisonStatus
+            | Control::ChangeNavigation
+            | Control::FolderDifferenceFilter
+            | Control::InspectEntry
+            | Control::ImageMix
+            | Control::ImageZoom
+            | Control::ComparisonInspector
+            | Control::ComparisonOptions
+            | Control::ComparisonSetting
+            | Control::ComparisonPattern
+            | Control::ApplyPatterns
+            | Control::FolderCopyPreview
+            | Control::ComparisonHistory
+            | Control::GitRevisions
+            | Control::GitFile
+            | Control::GitRevision
+            | Control::GitCompare
+            | Control::GitMergeBase
+            | Control::ImageThreshold
+            | Control::ImageRegions
+            | Control::PixelInspector
+            | Control::DatabaseStart
+            | Control::ConnectionPicker
+            | Control::DatabaseSplit
+            | Control::TableNavigator
+            | Control::TableFilter
+            | Control::DataGrid
+            | Control::RowActions
+            | Control::PageNavigation
+            | Control::SchemaDefinition
+            | Control::SqlTabs
+            | Control::SqlEditor
+            | Control::SqlActions
+            | Control::SqlMessages
+            | Control::ResultTabs
+            | Control::TransactionBar
+            | Control::TransactionReview
+            | Control::OperationList
+            | Control::ChangePreview
+            | Control::TransactionActions
+            | Control::RelationshipInspector
+            | Control::RelationshipMap
+            | Control::RelationshipList
+            | Control::RelationshipActions
+            | Control::FontSplit
+            | Control::FontPanel
+            | Control::FontScope
+            | Control::FontSearch
+            | Control::FontList
+            | Control::VariationAxes
+            | Control::OpenTypeFeatures
+            | Control::FontFavorite
+            | Control::FontCollections
+            | Control::PinnedFaces
+            | Control::FontHistory
+            | Control::FontClassFilter
+            | Control::FontWeightFilter
+            | Control::FontLanguageFilter
+            | Control::FontGroupFilter
+            | Control::FontFacePicker
+            | Control::SpecimenRole
+            | Control::SpecimenEditor
+            | Control::SpecimenSize
+            | Control::FontProofActions
+            | Control::GlyphSearch
+            | Control::FontFileName
+            | Control::FontProof
+            | Control::FontStatus
+            | Control::FontManagement
+            | Control::BitmapDesk
+            | Control::BitmapSurface
+            | Control::BitmapToolbox
+            | Control::BitmapTool
+            | Control::BitmapInspector
+            | Control::BitmapPanel
+            | Control::BitmapSwatches
+            | Control::LayerHeading
+            | Control::LayerList
+            | Control::LayerBlend
+            | Control::LayerOpacity
+            | Control::LayerVisibility
+            | Control::LayerAlpha
+            | Control::LayerMask
+            | Control::LayerOrder
+            | Control::LayerText
+            | Control::BrushHardness
+            | Control::BrushSpacing
+            | Control::BrushOpacity
+            | Control::BrushSmoothing
+            | Control::BrushPressure
+            | Control::ColorTolerance
+            | Control::CloneSource
+            | Control::BitmapInks
+            | Control::HueWheel
+            | Control::InkChannel
+            | Control::InkPalette
+            | Control::RecentInks
+            | Control::InkRamps
+            | Control::BitmapFilter
+            | Control::FilterCurve
+            | Control::FilterSettings
+            | Control::ApplyFilter
+            | Control::BitmapHistory
+            | Control::BitmapNavigator
+            | Control::BitmapStatus
+            | Control::BitmapTitle
+            | Control::BitmapDimensions
+            | Control::BitmapZoom
+            | Control::BitmapInkMenu
+            | Control::BitmapAction => return div().hidden(),
         };
         // A callback can replace a slider with an icon under the same
         // source key before mouse-up. Retire the slider's held state.

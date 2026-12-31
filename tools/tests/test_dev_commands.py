@@ -31,7 +31,7 @@ class TestRunners(unittest.TestCase):
                 result = subprocess.run([sys.executable, tool, *args], cwd=self.root,
                                         env={"PATH": str(self.root)}, text=True, capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("test-changed [BASE]", result.stdout)
+                self.assertRegex(result.stdout, r"test-changed .*\[BASE\]")
 
     def budget(self, tool, args, env):
         # Keep the driver's normally shared log parent in the test folder.
@@ -565,9 +565,10 @@ class StayHome(unittest.TestCase):
                 library = dict(record, executable=None, profile=dict(test=False), target=dict(kind=["cdylib"]), filenames=[path])
                 other = dict(library, manifest_path=str(root / "other/Cargo.toml"), filenames=["/wrong/other.so"])
                 build.return_value.stdout = "\n".join(map(json.dumps, (record, library, other)))
-                found = programs(["helper"], root, manifest)
+                found = programs(["helper"], root, manifest, jobs=3)
                 self.assertEqual(build.call_args.args[0], [
-                    *runner, "--no-run", "--manifest-path", manifest, "-p", "helper", "--features", "helper/local", "--message-format=json",
+                    *runner, "--no-run", "-j", "3", "--manifest-path", manifest, "-p", "helper",
+                    "--features", "helper/local", "--message-format=json",
                 ])
                 self.assertEqual(found, [("tools/helper lib helper", root / "tools/helper", "/target/test", path)])
                 build.return_value.stdout = json.dumps(record)

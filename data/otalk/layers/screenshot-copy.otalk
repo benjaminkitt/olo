@@ -1,0 +1,37 @@
+// @layer {"id":"screenshot-copy","name":"Quick copy","app":"screenshot","origin":"olo","version":1,"host":[1,1],"base":[3,3]}
+// @add copy-only
+keep copyOnly = false "Keep only New Screenshot and Copy to Clipboard in the footer"
+// @after capture-menu
+        Button("Quick Copy", id: "quick-copy", selected: copyOnly,
+            press: () => copyOnly = !copyOnly) for line screenshot.copy
+// @replace delay-preset
+fn delayPreset() -> Int? for lines screenshot.options, screenshot.copy { 3 }
+// @replace capture-actions
+view captureActions(showRecording: Bool) for lines screenshot.preview, screenshot.presets, screenshot.copy {
+    ActionBar(id: "actions", name: "Screenshot actions", position: .end) {
+        if !copyOnly && showRecording { ScreenRecording(id: "record-screen") }
+        if window.roomy { Space() }
+        TakeScreenshot(id: "take-picture")
+        CopyScreenshot(id: "copy-picture")
+        if !copyOnly { SaveScreenshot(id: "save-picture") }
+    }
+}
+// @spec
+- Quick Copy keeps New Screenshot and Copy to Clipboard in the footer. Use 3 s sets the delay without taking a screenshot. {screenshot.copy}
+// @checks
+check screenshot.copy "Prepare a short delay and put the copy controls together." {
+    expect screen.has("delay-preset")
+    click("delay-preset")
+    expect screen.text("Delay") == "3"
+    click("quick-copy")
+    expect !screen.has("record-screen")
+    expect !screen.has("save-picture")
+    resize(330, 207)
+    expect screen.has("take-picture")
+    expect screen.has("copy-picture")
+    expect screen.count("preview") == 1
+    restart()
+    expect screen.checked("quick-copy")
+    click("quick-copy")
+    expect screen.has("save-picture")
+}

@@ -375,6 +375,11 @@ pub fn render_server_panel<V: crate::Holds>(
     )
 }
 
+/// Confirmations and failures use the same translated action title.
+pub fn action_title(action: &Action) -> String {
+    action_name(action, false)
+}
+
 /// A setting has a translated name of its own. Keep account names
 /// intact even if they happen to be words in the catalog.
 fn action_name(action: &Action, working: bool) -> String {
@@ -470,7 +475,7 @@ pub fn render_stage(
                 ],
                 button_row().child(button("Cancel", ServerDo::Close)).child(button("Try Again", ServerDo::Again).default(true)),
             ),
-            Stage::RootKey { keys, .. } if keys.is_empty() => wrap(
+            Stage::RootKey { .. } if managed.passwords_target().is_some() => wrap(
                 "key",
                 vec![
                     alert_title("Olo Passwords has no SSH keys to offer").into_element(),
@@ -580,7 +585,7 @@ pub fn render_stage(
             let title: SharedString = match (action, &server.newer) {
                 (Action::Update, Some(newer)) => olo_kit::tr!("Update Rex on {} to {}?", managed.name, newer).into(),
                 (Action::ChangeChannel(channel), _) => olo_kit::tr!("Switch Rex on {} to {}?", managed.name, channel.name()).into(),
-                _ => olo_kit::tr!("{} on {}?", action_name(action, false), managed.name).into(),
+                _ => olo_kit::tr!("{} on {}?", action_title(action), managed.name).into(),
             };
             let mut said = vec![alert_title(title).into_element()];
             // (What it costs first, in the warning's colour and no other
@@ -740,7 +745,7 @@ fn confirm_changes(action: &Action, server: &Server) -> Option<Vec<olo_rex_clien
 /// Repeat the Tweaks button without its ellipsis. The plain “Put Back”
 /// key refers to restoring an archived notification.
 pub(crate) fn button_label(label: &'static str) -> String {
-    if label == "Put Back" { olo_kit::words::tr("Put Back…").trim_end_matches('…').to_owned() } else { olo_kit::words::tr(label).to_owned() }
+    if label == "Put Back" { olo_kit::words::command_name(olo_kit::words::tr("Put Back…")).to_owned() } else { olo_kit::words::tr(label).to_owned() }
 }
 
 /// Who writes the settings on the host for `action`: the connected account

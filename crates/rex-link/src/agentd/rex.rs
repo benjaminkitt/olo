@@ -131,8 +131,11 @@ pub struct Rex {
     pub(super) answer_within: Duration,
 }
 
-async fn upgraded(socket: &Path, path: &str, protocol: &str) -> Result<WebSocketStream<UnixStream>, RexErr> {
-    let stream = tokio::time::timeout(Duration::from_secs(5), UnixStream::connect(socket)).await.map_err(|_| RexErr::Timeout)?.map_err(|e| RexErr::Closed(format!("{}: {e}", socket.display())))?;
+async fn opened(socket: &Path) -> Result<UnixStream, RexErr> {
+    tokio::time::timeout(Duration::from_secs(5), UnixStream::connect(socket)).await.map_err(|_| RexErr::Timeout)?.map_err(|e| RexErr::Closed(format!("{}: {e}", socket.display())))
+}
+
+async fn upgraded(stream: UnixStream, path: &str, protocol: &str) -> Result<WebSocketStream<UnixStream>, RexErr> {
     let req = http::Request::builder()
         .uri(format!("ws://localhost{path}"))
         .header("Host", "localhost")
@@ -153,12 +156,17 @@ impl Rex {
     /// name) and begins: the answers to what is asked come back through
     /// the handle, everything else through the events.
     pub async fn connect(socket: &Path) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<Event>), RexErr> {
-        let mut ws = upgraded(socket, "/api/control", CONTROL).await?;
+        Self::connect_on(socket, opened(socket).await?, "Olo agents", true).await
+    }
+
+    /// Keep the connection whose peer the vault verified before the handshake.
+    pub async fn connect_on(socket: &Path, stream: UnixStream, name: &str, observe: bool) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<Event>), RexErr> {
+        let mut ws = upgraded(stream, "/api/control", CONTROL).await?;
         let hello = json!({
             "type": "hello",
             "api_revision": API_REVISION,
             "api_min_revision": 1,
-            "client": { "kind": "service", "platform": "linux", "name": "Olo agents", "version": env!("CARGO_PKG_VERSION") },
+            "client": { "kind": "service", "platform": "linux", "name": name, "version": env!("CARGO_PKG_VERSION") },
         });
         ws.send(Message::Text(hello.to_string().into())).await.map_err(|e| RexErr::Closed(e.to_string()))?;
         let welcome = tokio::time::timeout(Duration::from_secs(5), async {
@@ -190,7 +198,7 @@ impl Rex {
         let control_pid = ws.get_ref().peer_cred().ok().and_then(|peer| peer.pid()).filter(|pid| *pid > 0);
         let (tx, rx) = mpsc::unbounded_channel();
         let (events_tx, events) = mpsc::unbounded_channel();
-        tokio::spawn(run(ws, rx, events_tx));
+        tokio::spawn(run(ws, rx, events_tx, observe));
         Ok((Arc::new(Self { tx, next: AtomicU64::new(1), socket: socket.to_owned(), max_message, control_pid, keyed_creation, creation_owner, answer_within: ANSWER_WITHIN }), events))
     }
 
@@ -417,7 +425,7 @@ impl Rex {
         let ticket = self.call("data.connect", json!({ "session_id": session, "block_id": block, "data_ref_id": "terminal", "subprotocol": TERMINAL })).await?;
         let ticket = ticket["ticket"].as_str().ok_or_else(|| RexErr::Protocol("data.connect gave no ticket".into()))?;
         let raw = unbase64url(ticket).filter(|t| t.len() == 16).ok_or_else(|| RexErr::Protocol("a ticket that isn't 16 bytes".into()))?;
-        let mut ws = upgraded(&self.socket, "/api/data", TERMINAL).await?;
+        let mut ws = upgraded(opened(&self.socket).await?, "/api/data", TERMINAL).await?;
         let mut hello = vec![0x01u8];
         hello.extend_from_slice(&raw);
         ws.send(Message::Binary(hello.into())).await.map_err(|e| RexErr::Closed(e.to_string()))?;
@@ -478,7 +486,7 @@ fn unbase64url(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-async fn run(mut ws: WebSocketStream<UnixStream>, mut rx: mpsc::UnboundedReceiver<Out>, events: mpsc::UnboundedSender<Event>) {
+async fn run(mut ws: WebSocketStream<UnixStream>, mut rx: mpsc::UnboundedReceiver<Out>, events: mpsc::UnboundedSender<Event>, observe: bool) {
     let mut pending: HashMap<String, oneshot::Sender<Result<Value, RexErr>>> = HashMap::new();
     let why = loop {
         tokio::select! {
@@ -512,7 +520,9 @@ async fn run(mut ws: WebSocketStream<UnixStream>, mut rx: mpsc::UnboundedReceive
                             let Some(reply) = v["id"].as_str().and_then(|id| pending.remove(id)) else { continue };
                             let _ = reply.send(answer(&mut v));
                         }
-                        Some("event") => {
+                        // A vault lookup only needs responses and the
+                        // connection ending. Never collect agent activity.
+                        Some("event") if observe => {
                             let mut inner = v["payload"].take();
                             let kind = inner["type"].as_str().unwrap_or_default().to_owned();
                             let mut payload = inner["payload"].take();

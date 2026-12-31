@@ -74,7 +74,7 @@ pub use status::{BASELINE_TO_BAR, STATUS_GAP, StatusBar, level_bar};
 pub use strip::{STRIP_FADED, STRIP_HEIGHT, STRIP_ROW, STRIP_SIDE_HEAD, STRIP_SIDE_MAX, STRIP_SIDE_MIN, STRIP_SIDE_WIDTH, StripAction, StripGroup, StripTab, TabStrip};
 pub use tabs::{TAB_HEIGHT, TabView, tabs_width};
 pub use text_control::TextControl;
-pub use text_field::{FieldMessage, PasteAsked, TextField, TextFieldEvent, text_field};
+pub use text_field::{ByteLimitExceeded, FieldMessage, PasteAsked, TextField, TextFieldEvent, text_field};
 pub use text_view::{TextView, text_view};
 pub use thumbs::{Thumbnail, ThumbnailPicker};
 pub use timeline::Timeline;

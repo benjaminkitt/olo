@@ -1,0 +1,8 @@
+{
+  "display.name": "Anzeigen",
+  "display.options.0": "Werte",
+  "display.options.1": "Formeln",
+  "hint.content.case.0": "Wählen Sie eine Zelle aus. Das Ergebnis steht unten.",
+  "hint.content.case.1": "Beginnen Sie Formeln mit =, etwa =SUM(A1:A4).",
+  "sheet.name": "Tabelle"
+}

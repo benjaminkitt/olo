@@ -1,0 +1,8 @@
+{
+  "display.name": "दिखाएँ",
+  "display.options.0": "मान",
+  "display.options.1": "फ़ॉर्मूले",
+  "hint.content.case.0": "नीचे परिणाम देखने के लिए कोई सेल चुनें।",
+  "hint.content.case.1": "फ़ॉर्मूला = से शुरू करें, जैसे =SUM(A1:A4)।",
+  "sheet.name": "स्प्रेडशीट"
+}

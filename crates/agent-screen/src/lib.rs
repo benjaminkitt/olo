@@ -548,11 +548,10 @@ pub fn field_span(agent: Agent, screen: &str) -> Option<(usize, usize)> {
     let edge_under = |row: usize| lines[row + 1..].iter().position(|l| !l.trim().is_empty() && drawn_only(l)).map_or(row, |at| row + 1 + at);
     match agent {
         Agent::Claude => claude_field_row(&lines).map(|row| (edge_over(row), edge_under(row))),
-        Agent::Codex => codex_ruled_field(&lines).or_else(|| {
-            // (Its field unruled, before 0.174: from its prompt down to its status line.)
-            let (row, end) = codex_unruled_field(&lines)?;
-            Some((edge_over(row), end.unwrap_or(lines.len()) - 1))
-        }),
+        Agent::Codex => match codex_field(&lines)? {
+            CodexField::Ruled { top, bottom } => Some((top, bottom)),
+            CodexField::Unruled { row, end, after_rules } => Some((if after_rules { row } else { edge_over(row) }, end.unwrap_or(lines.len()) - 1)),
+        },
         Agent::Antigravity => agy_input_box(&lines).map(|(top, bottom, _)| (top, bottom)),
     }
 }
@@ -1395,6 +1394,17 @@ fn boxed_choice(row: &str) -> bool {
     said.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.len() <= 2 && n.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// A multiline draft can quote a prompt at the text column. Only the
+/// first prompt owns the field when both rules enclose the quotation.
+fn claude_quoting_field(lines: &[&str], mark: usize) -> Option<usize> {
+    if !lines[mark].starts_with("  ") {
+        return None;
+    }
+    let (top, bottom) = ruled_input_box_spans(lines).into_iter().last()?;
+    let field = top + 1;
+    (field < mark && mark < bottom && lines[field].starts_with('❯')).then_some(field)
+}
+
 /// Claude Code's own input field on `lines`: the row of its "❯", or of its older boxed
 /// field's "│ >". The field is the last "❯" line under a rule whose rows run down to the
 /// field's lower rule, with nothing under that rule but its footer: no other rule, no
@@ -1407,13 +1417,16 @@ fn claude_field_row(lines: &[&str]) -> Option<usize> {
         let t = l.trim();
         t.contains("────") && (t.starts_with('─') || t.ends_with('─'))
     };
-    if let Some(boxed) = lines.iter().rposition(|l| {
+    let boxed = lines.iter().rposition(|l| {
         let t = l.trim_start();
         t.starts_with("│ >") || t.starts_with("│ ❯")
-    }) {
-        return Some(boxed);
-    }
-    let mark = lines.iter().rposition(|l| l.trim_start().starts_with('❯'))?;
+    });
+    let mark = boxed.or_else(|| lines.iter().rposition(|l| l.trim_start().starts_with('❯')))?;
+    let mark = match claude_quoting_field(lines, mark) {
+        Some(field) => field,
+        None if boxed.is_some() => return Some(mark),
+        None => mark,
+    };
     let ruled_above = lines[..mark].iter().rev().find(|l| !l.trim().is_empty()).is_some_and(|l| rule(l));
     let lower = mark + 1 + lines[mark + 1..].iter().position(|l| rule(l))?;
     let footer_only = lines[lower + 1..].iter().all(|l| !rule(l) && !l.trim_start().starts_with('❯'));
@@ -1476,6 +1489,9 @@ pub fn at_prompt(agent: Agent, screen: &str) -> bool {
     if agent == Agent::Codex
         && let Some((top, bottom)) = codex_ruled_field(&lines)
     {
+        if codex_later_mark(&lines, bottom) {
+            return codex_field(&lines).is_some();
+        }
         let field = lines[top + 1].trim_start().trim_start_matches(['›', '»']).trim_start();
         return !numbered(field) && codex_ready_under(&lines, bottom);
     }
@@ -1997,17 +2013,66 @@ fn codex_field_len(rows: &[&str]) -> Option<usize> {
     end
 }
 
-/// The prompt and the first row after the draft, if the footer is visible.
-/// Codex indents continuation rows. A quoted prompt on one of them belongs
-/// to the draft. The entire pane can have a left margin too.
-fn codex_unruled_field(lines: &[&str]) -> Option<(usize, Option<usize>)> {
-    let row = prompt_line_indices(Agent::Codex, lines).into_iter().rev().min_by_key(|&i| lines[i].len() - lines[i].trim_start().len())?;
+fn codex_later_mark(lines: &[&str], bottom: usize) -> bool {
+    lines[bottom + 1..].iter().any(|line| line.trim_start().starts_with(['›', '»']))
+}
+
+/// Codex has drawn another prompt or choice below the last framed field.
+/// If the active field cannot be read, the frame belongs to the history
+/// and must not be used as a fallback for sending a message.
+pub fn codex_prompt_below_frame(screen: &str) -> bool {
+    let lines: Vec<_> = screen.lines().collect();
+    codex_ruled_field(&lines).is_some_and(|(_, bottom)| codex_later_mark(&lines, bottom))
+}
+
+enum CodexField {
+    Ruled { top: usize, bottom: usize },
+    Unruled { row: usize, end: Option<usize>, after_rules: bool },
+}
+
+/// A previous answer can quote a whole ruled prompt. If another prompt
+/// follows its lower rule, only a field with its own footer can take over.
+fn codex_field(lines: &[&str]) -> Option<CodexField> {
+    let start = if let Some((top, bottom)) = codex_ruled_field(lines) {
+        if !codex_later_mark(lines, bottom) {
+            return Some(CodexField::Ruled { top, bottom });
+        }
+        bottom + 1
+    } else {
+        0
+    };
+    // Codex indents continuation rows. A quoted prompt on one of them
+    // belongs to the draft. The whole pane can have a left margin too.
+    let rows = &lines[start..];
+    let row = start + prompt_line_indices(Agent::Codex, rows).into_iter().rev().min_by_key(|&i| rows[i].len() - rows[i].trim_start().len())?;
     let end = codex_field_len(&lines[row + 1..]).map(|n| row + 1 + n);
-    Some((row, end))
+    if start > 0 {
+        // A redraw or a chooser below the old field can leave an incomplete
+        // prompt. Never use the old hint as proof the new field is empty.
+        let footer = end?;
+        let status = without_codex_warning(lines[footer].trim());
+        let hint = "← for agents · ? for shortcuts";
+        if status != hint && !status.contains("% left") && codex_footer_parts(status, true).is_none() {
+            return None;
+        }
+        let margin = lines[row].len() - lines[row].trim_start().len();
+        if lines[row + 1..footer].iter().any(|line| line.trim_start().starts_with(['›', '»']) && line.len() - line.trim_start().len() <= margin)
+            || lines[footer + 1..].iter().any(|line| {
+                let text = without_codex_warning(line.trim());
+                !text.is_empty() && text != hint && text != "? for shortcuts"
+            })
+        {
+            return None;
+        }
+    }
+    Some(CodexField::Unruled { row, end, after_rules: start > 0 })
 }
 
 fn codex_input(lines: &[&str]) -> Option<(usize, Option<usize>)> {
-    codex_ruled_field(lines).map(|(top, bottom)| (top + 1, Some(bottom))).or_else(|| codex_unruled_field(lines))
+    match codex_field(lines)? {
+        CodexField::Ruled { top, bottom } => Some((top + 1, Some(bottom))),
+        CodexField::Unruled { row, end, .. } => Some((row, end)),
+    }
 }
 
 /// `agent`'s own field at its prompt ([`at_prompt`]) with nothing of
@@ -2725,28 +2790,19 @@ fn feedback_draft_at(agent: Agent, screen: &str) -> Option<(usize, String)> {
     if agent != Agent::Claude || !screen.contains('0') {
         return None;
     }
+    feedback_draft_rows(&screen.lines().collect::<Vec<_>>())
+}
+
+fn feedback_draft_rows(lines: &[&str]) -> Option<(usize, String)> {
     // Start at the field. A long unsent message can put the keys far
     // above the footer. An example in the answer can have its own border.
-    let lines: Vec<&str> = screen.lines().collect();
     // The keys can arrive before Claude draws the lower rule. Require
     // a field marker even then so a quoted example box cannot claim it.
     let mark = lines.iter().rposition(|l| {
         let t = l.trim_start();
         t.starts_with('❯') || t.starts_with("│ >") || t.starts_with("│ ❯")
     })?;
-    let offer = feedback_keys_above(&lines, mark);
-    if offer.is_some() || !lines[mark].starts_with("  ") {
-        return offer;
-    }
-    // A multiline draft can quote a prompt at the text column. Look
-    // above the field only when both rules enclose the quoted mark
-    // and the first row has Claude Code’s own prompt.
-    let (top, bottom) = ruled_input_box_spans(&lines).into_iter().last()?;
-    let field = top + 1;
-    if field >= mark || mark >= bottom || !lines[field].starts_with('❯') {
-        return None;
-    }
-    feedback_keys_above(&lines, field)
+    feedback_keys_above(lines, mark).or_else(|| feedback_keys_above(lines, claude_quoting_field(lines, mark)?))
 }
 
 /// Claude Code can briefly show only the keys while it redraws the
@@ -3543,7 +3599,7 @@ fn folder_trust_choices(lines: &[&str], countdown: bool) -> Option<TrustReading>
     // lines apart and total chooser height <= 8 lines) so echoed historical
     // choices in scrollback are NEVER mixed with the live dialog (Astra #8).
     let last_choice_idx = all_choices.last()?.0;
-    if input_spans.iter().any(|&(top, _)| top > last_choice_idx) {
+    if input_spans.iter().any(|&(top, _)| top > last_choice_idx) || feedback_draft_rows(&lines[last_choice_idx + 1..]).is_some() {
         return None;
     }
     let mut choices: Vec<(usize, bool, String)> = Vec::new();
@@ -3572,6 +3628,11 @@ fn folder_trust_choices(lines: &[&str], countdown: bool) -> Option<TrustReading>
     let dialog_add_dir_header = dialog_lower.contains("adding a new directory") && (dialog_lower.contains("yes, add") || dialog_lower.contains("is this a directory you created or one you trust"));
     let dialog_codex_access = dialog_lower.contains("folder access") && dialog_lower.contains("trust this folder");
     let dialog_codex_trust = (dialog_lower.contains("do you trust the contents of this directory") && dialog_lower.contains("yes, continue")) || dialog_codex_access;
+    // A later Codex prompt owns Return, even when the transcript still
+    // shows the folder and both answers from a trust dialog.
+    if dialog_codex_trust && codex_dialog_ended(&lines[last_choice_idx + 1..]) {
+        return None;
+    }
     let asked = dialog_add_dir_header
         || dialog_codex_trust
         || dialog_lower.contains("is this a project you created or one you trust")
@@ -3873,6 +3934,12 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
         None
     })?;
 
+    // Claude can show an entire menu pasted into a multiline draft.
+    // Its marker looks just like a real choice.
+    if agent == Agent::Claude && line_in_spans(q_idx, &ruled_input_box_spans(lines)) {
+        return None;
+    }
+
     // The question found is the last one on the screen. Where an earlier
     // one stands above it with a marked answer between them, the last is
     // one an answer quotes (a transcript of a chooser, in a command an
@@ -3945,9 +4012,15 @@ fn tool_choices(agent: Agent, lines: &[&str], countdown: bool) -> Option<Approva
     // (a code review's 29: "constrain footer candidates to the actual
     // menu").
     let last_answer = answers.last().map_or(0, |a| a.0);
-    // A command can itself print a prompt. Keep all the command text
-    // and the checks for nested choices above the last answer.
-    if agent == Agent::Codex && codex_dialog_ended(&rest[last_answer + 1..]) {
+    // A command can quote a prompt above the answers. Check only below
+    // them. For Antigravity, require a complete chat box holding a draft.
+    let below = &rest[last_answer + 1..];
+    let in_history = match agent {
+        Agent::Codex => codex_dialog_ended(below),
+        Agent::Claude => claude_field_row(below).is_some_and(|i| !boxed_choice(below[i])) || feedback_draft_rows(below).is_some(),
+        Agent::Antigravity => agy_input_box(below).is_some_and(|(top, bottom, chat)| chat && !agy_chat_text(&below[top + 1..bottom]).is_some_and(|text| text.is_empty() || agy_mode_hint(text))),
+    };
+    if in_history {
         return None;
     }
     // (No further in than the answers' own column: a row of a last answer's
@@ -7275,8 +7348,17 @@ mod tests {
         );
         assert!(approvable_for(Agent::Claude, &format!("● Bash(ls)\n{asked}")).is_some() && !feedback_draft_in_front(Agent::Claude, &format!("● Bash(ls)\n{asked}")));
         let under_the_box = format!("● Bash(ls)\n{asked}{boxed}");
-        assert!(parse_approval(Agent::Claude, &under_the_box).is_some(), "the case is one where the question is still read");
+        assert!(parse_approval(Agent::Claude, &under_the_box).is_none(), "the old question was offered through the feedback draft");
+        assert!(!field_empty(Agent::Claude, &under_the_box), "a message could reach the feedback keys");
         assert!(feedback_draft_in_front(Agent::Claude, &under_the_box) && approvable_for(Agent::Claude, &under_the_box).is_none());
+        // Claude can paint the feedback keys and cursor before the lower border.
+        let partial = under_the_box.strip_suffix(format!("{rule}\n  ? for shortcuts\n").as_str()).unwrap();
+        assert!(feedback_draft_in_front(Agent::Claude, partial));
+        assert!(parse_approval(Agent::Claude, partial).is_none());
+        let trust = " Accessing workspace:\n /var/tmp/new\n Quick safety check: Is this a project you created or one you trust?\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n";
+        assert!(parse_folder_trust_for(Agent::Claude, trust).is_some());
+        let trust = format!("{trust}  1 to review · 2 to send · 0 to dismiss\n{rule}\n❯ ");
+        assert!(parse_folder_trust_for(Agent::Claude, &trust).is_none());
         // (A question asked under the box's keys is the one in front: answered as ever.)
         let over_the_question = format!("● Done.\n\n  1 to review · 2 to send · 0 to dismiss\n{asked}");
         assert!(!feedback_draft_in_front(Agent::Claude, &over_the_question) && approvable_for(Agent::Claude, &over_the_question).is_some());
@@ -7293,6 +7375,12 @@ mod tests {
         assert!(approvable_for(Agent::Claude, &format!("● Bash(ls)\n{asked}{quoted}")).is_none());
         let ordinary = quoted.replace("1 to review · 2 to send · 0 to dismiss", "0 warnings");
         assert!(feedback_draft(Agent::Claude, &ordinary).is_none());
+        // A quoted mark cannot give an earlier menu the keyboard back.
+        let behind = format!("● Bash(ls)\n{asked}{ordinary}");
+        assert!(parse_approval(Agent::Claude, &behind).is_none());
+        assert!(approvable_for(Agent::Claude, &behind).is_none());
+        assert_eq!(field_text(Agent::Claude, &behind).as_deref(), Some("a first line\n❯ No, exit\na third"));
+        assert!(approvable_for(Agent::Claude, &format!("{ordinary}{asked}")).is_some());
         assert!(feedback_draft(Agent::Claude, &format!("{quoted}{ordinary}")).is_none());
         assert!(feedback_draft(Agent::Claude, &quoted.replace("❯ a first line", "An example")).is_none());
         let tall = typed.replace("  a third\n", &"  more text\n".repeat(50));
@@ -7973,6 +8061,33 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
     }
 
     #[test]
+    fn a_codex_draft_below_a_quoted_field_owns_the_prompt() {
+        let agent = Agent::Codex;
+        let hint = "Ask Codex to do anything";
+        let frame = |old: &str| format!("────────────\n› {old}\n────────────\n");
+        let footer = "  GPT-5.5 default · ~/work\n  ← for agents · ? for shortcuts";
+        for (old, current, empty) in [(hint, "Keep my changes", false), ("Old text", hint, true)] {
+            let screen = format!("{}› {current}\n{footer}", frame(old));
+            assert_eq!(field_span(agent, &screen), Some((3, 3)));
+            assert_eq!(field_text(agent, &screen).as_deref(), Some(current));
+            assert_eq!(field_empty(agent, &screen), empty);
+        }
+        let draft = format!("{}   » Keep my changes\n     › {hint}\n{footer}", frame(hint));
+        assert_eq!(field_span(agent, &draft), Some((3, 4)));
+        assert_eq!(field_text(agent, &draft), Some(format!("Keep my changes\n› {hint}")));
+        assert!(!field_empty(agent, &draft));
+        for tail in
+            ["› Partly drawn", "› 1. Yes\n  2. No\n  Press enter to confirm or esc to cancel", "› \n  ? for shortcuts", "› \n  GPT-5.5 default · ~/work\n  ← for agents · ? for shortcuts\n  More text"]
+        {
+            let screen = format!("{}{tail}", frame(hint));
+            assert!(!at_prompt(agent, &screen), "{screen}");
+            assert!(!field_empty(agent, &screen));
+            assert_eq!(field_text(agent, &screen), None);
+            assert_eq!(field_span(agent, &screen), None);
+        }
+    }
+
+    #[test]
     fn a_quoted_codex_hint_belongs_to_the_draft() {
         let agent = Agent::Codex;
         let hint = "Ask Codex to do anything";
@@ -8074,15 +8189,18 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
         let lock = include_str!("../tests/fixtures/codex-0.174.0-open-elsewhere.txt");
         let review = include_str!("../tests/fixtures/codex-0.174.0-hooks-review.txt");
         let page = include_str!("../tests/fixtures/codex-0.174.0-hooks-review-page.txt");
+        let access = include_str!("../tests/fixtures/codex-0.174.0-folder-access.txt").trim_end();
         let command = "  Would you like to run the following command?\n\n  $ make pears\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel";
         let work = "◦ Working (42s • esc to interrupt)";
         let field = "──────────────────\n› Ask Codex to do anything\n──────────────────\n  GPT-5.5 default · ~/orchard";
         let mut mistaken = Vec::new();
-        for (name, quote) in [("lock", lock), ("hooks", review), ("page", page), ("command", command)] {
+        for (name, quote) in [("lock", lock), ("hooks", review), ("page", page), ("command", command), ("folder", access)] {
             for (place, below, state) in [("work", work, State::Working), ("field", field, State::Idle), ("unruled", "› ", State::Idle)] {
                 let screen = format!("• The manual shows this example.\n{quote}\n{below}");
                 if codex_open_elsewhere(&screen).is_some()
                     || codex_hooks_review(&screen).is_some()
+                    || parse_folder_trust_for(Agent::Codex, &screen).is_some()
+                    || approvable_for(Agent::Codex, &screen).is_some()
                     || parse_approval(Agent::Codex, &screen).is_some()
                     || has_approval_fragment(Agent::Codex, &screen)
                     || parse_question(Agent::Codex, &screen).is_some()
@@ -8094,8 +8212,34 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
             }
         }
         assert!(mistaken.is_empty(), "quoted Codex dialogs read as live: {mistaken:?}");
+        let draft = format!("{access}\n› Keep my edits\n  GPT-5.5 default · ~/orchard");
+        assert_eq!(field_text(Agent::Codex, &draft).as_deref(), Some("Keep my edits"));
+        assert!(!field_empty(Agent::Codex, &draft));
+        assert!(approvable_for(Agent::Codex, &draft).is_none());
+        let current = format!("{field}\n{access}");
+        assert_eq!(approvable_for(Agent::Codex, &current).map(|ask| ask.down), Some(0));
         let live = format!("{work}\n{command}");
         assert_eq!(parse_approval(Agent::Codex, &live).unwrap().command.as_deref(), Some("make pears"));
+    }
+
+    #[test]
+    fn a_complete_draft_below_a_tool_menu_owns_return() {
+        let claude = "● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel";
+        // A multiline draft can contain a complete copy of a question.
+        let pasted = format!("{AGY_RULE}\n❯ Explain this menu\n{claude}\n{AGY_RULE}\n  ? for shortcuts");
+        assert!(parse_approval(Agent::Claude, &pasted).is_none());
+        assert!(approvable_for(Agent::Claude, &pasted).is_none());
+        let agy = agy_asking();
+        for (agent, menu, mark) in [(Agent::Claude, claude, '❯'), (Agent::Antigravity, agy.trim_end(), '>')] {
+            let field = format!("{AGY_RULE}\n{mark} Keep my edits\n{AGY_RULE}\n  ? for shortcuts");
+            let draft = format!("{menu}\n{field}");
+            assert!(field_span(agent, &draft).is_some());
+            assert!(!field_empty(agent, &draft));
+            assert!(parse_approval(agent, &draft).is_none(), "{draft}");
+            assert!(approvable_for(agent, &draft).is_none(), "{draft}");
+            let current = format!("{field}\n{menu}");
+            assert_eq!(approvable_for(agent, &current).map(|ask| ask.down), Some(0), "{current}");
+        }
     }
 
     /// Antigravity at its prompt under its notice of auto mode ("esc to dismiss") asks

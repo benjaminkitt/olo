@@ -1,0 +1,12 @@
+[Unit]
+Description=OTalk Secrets Vault socket for UID %i
+ConditionPathExists=/etc/olo-rex-vault/%i
+
+[Socket]
+ListenStream=/run/olo-rex-vault-%i.sock
+SocketUser=%i
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

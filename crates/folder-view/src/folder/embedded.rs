@@ -2,12 +2,14 @@
 //! selection. The parent chooses a view and supplies the window menu bar.
 
 use super::*;
+use olo_kit::parts::Part;
 
 pub(super) struct Hosted {
     id: u64,
     navigator: bool,
     restored: bool,
     requested: Option<(ViewMode, bool)>,
+    layout: Option<Arc<Part>>,
 }
 
 impl Drop for Hosted {
@@ -48,7 +50,65 @@ pub(super) fn mode_name(view: ViewMode) -> &'static str {
     }
 }
 
+// Standalone Tracker, panes in other native apps and older OTalk packages
+// share the same controls in their original order.
+fn original() -> &'static Part {
+    fn group(kind: &str, children: Vec<Part>) -> Part {
+        Part { kind: kind.into(), children, ..Part::default() }
+    }
+    fn leaf(kind: &str) -> Part {
+        group(kind, Vec::new())
+    }
+    static TREE: std::sync::OnceLock<Part> = std::sync::OnceLock::new();
+    TREE.get_or_init(|| {
+        let mut location = leaf("FolderLocation");
+        location.props.insert("editable".into(), true.into());
+        let mut count = leaf("FolderCount");
+        count.props.insert("selection".into(), true.into());
+        group(
+            "FolderModel",
+            vec![
+                group("FolderNavigator", vec![leaf("FolderBack"), leaf("FolderForward"), leaf("FolderUp"), location, leaf("FolderRefresh")]),
+                leaf("FolderItems"),
+                group("FolderStatus", vec![count, leaf("FolderFreeSpace")]),
+            ],
+        )
+    })
+}
+
 impl FolderWin {
+    /// The host supplies only checked display choices. Changing the
+    /// arrangement never opens a location or invokes a file action.
+    pub fn set_composition(&mut self, tree: Option<Arc<Part>>, cx: &mut Cx<Self>) {
+        let Some(hosted) = &mut self.hosted else { return };
+        if hosted.layout == tree {
+            return;
+        }
+        hosted.layout = tree;
+        self.nav_press = None;
+        self.nav_hover = None;
+        if self.path_edit.is_some() && !self.can_edit_location() {
+            self.end_path_edit(cx);
+        }
+        cx.invalidate();
+    }
+
+    pub(super) fn folder_layout(&self) -> &Part {
+        self.hosted.as_ref().and_then(|h| h.layout.as_deref()).unwrap_or_else(|| original())
+    }
+
+    pub(super) fn fixed_view(&self) -> bool {
+        self.hosted.is_some() && self.folder_layout().find("FolderItems").is_some_and(|p| p.flag("fixed"))
+    }
+
+    pub(super) fn has_navigator(&self) -> bool {
+        self.folder_layout().find("FolderNavigator").is_some_and(|p| !p.children.is_empty())
+    }
+
+    pub(super) fn can_edit_location(&self) -> bool {
+        self.navigator_visible() && self.folder_layout().find("FolderLocation").is_some_and(|p| p.flag("editable"))
+    }
+
     pub fn embedded(cx: &mut Cx<Self>) -> Self {
         Self::open_hosted(None, cx)
     }
@@ -68,7 +128,7 @@ impl FolderWin {
         let navigator = saved.as_ref().is_none_or(|s| s.navigator);
         crate::holder().register(id, cx.messenger());
         let mut window = Self::new(id, path, view, crate::hidden(), cx);
-        window.hosted = Some(Hosted { id, navigator, restored: saved.is_some(), requested: None });
+        window.hosted = Some(Hosted { id, navigator, restored: saved.is_some(), requested: None, layout: None });
         if let Some(saved) = saved {
             window.restore_kept(saved);
         }
@@ -123,20 +183,27 @@ impl FolderWin {
     /// the caller. Only a changed request should override the native choice.
     pub fn configure(&mut self, view: &str, navigator: bool, cx: &mut Cx<Self>) {
         let Some(style) = mode(view) else { return };
+        let fixed = self.fixed_view();
+        let has_navigator = self.has_navigator();
         let Some(hosted) = &mut self.hosted else { return };
         let previous = hosted.requested.replace((style, navigator));
         // A new window starts with its own copy of the source defaults.
         // Its opening folder and display come from the native window.
         if previous.is_none() && hosted.restored {
-            if self.view != style {
-                cx.emit(mode_name(self.view).to_owned());
-            }
-            if hosted.navigator != navigator {
+            if hosted.navigator != navigator && has_navigator {
                 cx.emit(navigator_event(hosted.navigator));
+            }
+            if self.view != style {
+                if fixed {
+                    self.set_view(style);
+                    cx.invalidate();
+                } else {
+                    cx.emit(mode_name(self.view).to_owned());
+                }
             }
             return;
         }
-        let change_mode = self.view != style && previous.is_none_or(|p| p.0 != style);
+        let change_mode = self.view != style && (fixed || previous.is_none_or(|p| p.0 != style));
         if hosted.navigator != navigator && previous.is_none_or(|p| p.1 != navigator) {
             hosted.navigator = navigator;
             cx.invalidate();
@@ -148,10 +215,13 @@ impl FolderWin {
     }
 
     pub(super) fn navigator_visible(&self) -> bool {
-        self.hosted.as_ref().map_or_else(crate::show_navigator, |h| h.navigator)
+        self.hosted.as_ref().map_or_else(crate::show_navigator, |h| h.navigator && self.has_navigator())
     }
 
     pub(super) fn toggle_navigator(&mut self, cx: &mut Cx<Self>) {
+        if !self.has_navigator() {
+            return;
+        }
         let Some(hosted) = &mut self.hosted else { return };
         hosted.navigator = !hosted.navigator;
         cx.emit(navigator_event(hosted.navigator));

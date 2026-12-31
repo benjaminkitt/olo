@@ -510,21 +510,19 @@ fn head_title_and_status(shown: &Shown) -> (String, Option<Light>, bool, String)
     (title, Some(light), false, parts.join("  ·  "))
 }
 
-fn foot_summary(shown: &Shown) -> (Option<Light>, bool, String) {
-    use olo_kit::words::{count, tr};
-    if shown.applying {
-        return (None, true, tr("Applying settings…").to_owned());
-    }
-    if let Some(err) = &shown.error {
-        return (Some(Light::Down), false, err.clone());
+// Progress and errors belong in the header. Keep the choices beside
+// Apply while the host writes them, then show what actually changed.
+fn foot_summary(shown: &Shown) -> Option<String> {
+    use olo_kit::words::count;
+    if shown.checking || shown.error.is_some() {
+        return None;
     }
     if let Some(note) = &shown.applied_note {
-        // The header already carries the green status dot in the resolved state.
-        return (None, false, note.clone());
+        return Some(note.clone());
     }
     let pending = shown.ordered_pending();
     if pending.is_empty() {
-        return (None, false, tr("Same as this computer.").to_owned());
+        return None;
     }
     let (mut copy_n, mut merge_n, mut skip_n) = (0usize, 0usize, 0usize);
     for it in &pending {
@@ -548,7 +546,7 @@ fn foot_summary(shown: &Shown) -> (Option<Light>, bool, String) {
     if rem_saves > 0 {
         parts.push(count(rem_saves as u64, "Remember 1 choice", "Remember {n} choices"));
     }
-    (None, false, parts.join("  ·  "))
+    Some(parts.join("  ·  "))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -980,32 +978,14 @@ pub fn render_carry_panel<V: Holds>(
         .on_select(move |i, cx| on_tab(&CarryDo::Tab(*i), cx));
 
     // 4. Footer: Check Again bottom-left (as in Account), right-aligned plan/result caption, and Cancel+Apply (or default Close when resolved).
-    let (foot_light, foot_busy, foot_text) = foot_summary(shown);
     let can_apply = shown.can_apply();
     let on_check = on_do.clone();
     let on_close = on_do.clone();
     let on_apply = on_do.clone();
     let check_btn = Button::new(olo_kit::words::tr("Check Again").to_string()).id("carry-check").min_width(std_btn_w).enabled(!busy).on_click(move |_, cx| on_check(&CarryDo::Check, cx));
 
-    let plan_right = foot_light.is_none() && !foot_busy;
-    let foot_label = if plan_right {
-        StringView::new(foot_text).size(style::SMALL_SIZE).beside(style::PLAIN_SIZE).dim(true).height(m::CONTROL_HEIGHT)
-    } else {
-        StringView::new(foot_text).size(style::SMALL_SIZE).beside(style::PLAIN_SIZE).dim(foot_light != Some(Light::Down)).cut(true).height(m::CONTROL_HEIGHT)
-    };
-    let foot_status = if plan_right {
-        div().flex_1().min_w_0().flex().flex_row().items_center().justify_end().child(foot_label)
-    } else {
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(m::TIGHT))
-            .children(if foot_busy { Some(parts::busy_of(parts::LIGHT)) } else { foot_light.map(parts::light) })
-            .child(div().flex_1().min_w_0().child(foot_label))
-    };
+    let summary = foot_summary(shown).map(|text| StringView::new(text).size(style::SMALL_SIZE).beside(style::PLAIN_SIZE).dim(true).cut(true).height(m::CONTROL_HEIGHT));
+    let foot_status = div().flex_1().min_w_0().flex().flex_row().items_center().justify_end().children(summary);
 
     let mut foot = div().w_full().flex().flex_row().items_center().pr(px(3.0)).child(check_btn).child(div().w(px(12.0))).child(foot_status).child(div().w(px(12.0)));
 

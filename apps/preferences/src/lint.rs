@@ -146,9 +146,8 @@ pub(super) fn click(window: &olo_kit::WindowHandle<PanelView>, role: &'static st
     for queued in rx.recv_timeout(HANG_GUARD).unwrap() {
         queued.recv_timeout(HANG_GUARD).unwrap();
     }
-    // The display acknowledges an input event when it queues it. The
-    // looper can still be showing the previous frame, even after the
-    // handler invalidates the view. Read the tree after the next draw.
+    // The display acknowledges queued input before the window draws the
+    // result. Read the controls in the frame that includes the release.
     olo_kit::lint::drawn(window, |cx| olo_kit::agent::tree(cx).nodes)
 }
 

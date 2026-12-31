@@ -89,6 +89,7 @@ impl Recording {
             "Olo",
             start,
             source,
+            None,
             1,
             (RATE, 20),
             "Trying voice processing",
@@ -214,12 +215,22 @@ fn floats(data: &[u8]) -> Vec<f32> {
 /// A record stream of `source` on a connection of its own: at `rate`, a
 /// fragment every `ms`, kept on that source when `no_move`.
 fn open(source: Option<&str>, channels: u8, format: (u32, u32), name: &str, start: &CaptureStart, fixed: bool, sink: impl RecordSink) -> Result<Capture, String> {
-    open_as("Olo", source, channels, format, name, start, fixed, sink)
+    open_as("Olo", source, channels, format, name, start, fixed, None, sink)
 }
 
 /// [`open`], the stream named for `app`.
 #[allow(clippy::too_many_arguments)]
-fn open_as(app: &str, source: Option<&str>, channels: u8, format: (u32, u32), name: &str, start: &CaptureStart, fixed: bool, sink: impl RecordSink) -> Result<Capture, String> {
+fn open_as(
+    app: &str,
+    source: Option<&str>,
+    channels: u8,
+    format: (u32, u32),
+    name: &str,
+    start: &CaptureStart,
+    fixed: bool,
+    direct_on_input_index: Option<u32>,
+    sink: impl RecordSink,
+) -> Result<Capture, String> {
     let (rate, ms) = format;
     if start.is_cancelled() {
         return Err("microphone startup canceled".into());
@@ -239,6 +250,7 @@ fn open_as(app: &str, source: Option<&str>, channels: u8, format: (u32, u32), na
         }),
         buffer_attr: BufferAttr { fragment_size: (rate / 1000 * ms * 4).max(4) * u32::from(channels), ..Default::default() },
         flags: StreamFlags { adjust_latency: true, no_move: fixed, ..Default::default() },
+        direct_on_input_index,
         props: props_of(app, name),
         ..Default::default()
     };
@@ -370,7 +382,24 @@ impl Capture {
     /// `lost` must not wait for the stream or drop the capture: the
     /// client's thread runs it.
     pub fn start_fixed(start: &CaptureStart, source: &str, channels: u8, name: &str, got: impl FnMut(&[f32]) + Send + 'static, lost: impl FnOnce(String) + Send + 'static) -> Result<Capture, String> {
-        Capture::start_fixed_as("Olo", start, Some(source), channels, (RATE, 40), name, got, lost).map(|(capture, _)| capture)
+        Capture::start_fixed_as("Olo", start, Some(source), None, channels, (RATE, 40), name, got, lost).map(|(capture, _)| capture)
+    }
+
+    /// Capture only the selected playback stream through its output monitor.
+    /// PulseAudio reserves the all-ones index for the whole monitor.
+    pub fn start_stream(
+        start: &CaptureStart,
+        monitor: &str,
+        index: u32,
+        channels: u8,
+        name: &str,
+        got: impl FnMut(&[f32]) + Send + 'static,
+        lost: impl FnOnce(String) + Send + 'static,
+    ) -> Result<Capture, String> {
+        if index == u32::MAX || monitor.is_empty() || !(1..=2).contains(&channels) {
+            return Err("Choose a playing stream and its output monitor.".into());
+        }
+        Capture::start_fixed_as("Olo", start, Some(monitor), Some(index), channels, (RATE, 40), name, got, lost).map(|(capture, _)| capture)
     }
 
     /// [`Capture::start_fixed`] at `rate` samples a second, a fragment
@@ -392,7 +421,7 @@ impl Capture {
         got: impl FnMut(&[f32]) + Send + 'static,
         lost: impl FnOnce(String) + Send + 'static,
     ) -> Result<Capture, String> {
-        Capture::start_fixed_as(app, start, Some(source), channels, (rate, ms), name, got, lost).map(|(capture, _)| capture)
+        Capture::start_fixed_as(app, start, Some(source), None, channels, (rate, ms), name, got, lost).map(|(capture, _)| capture)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -400,6 +429,7 @@ impl Capture {
         app: &str,
         start: &CaptureStart,
         source: Option<&str>,
+        stream_index: Option<u32>,
         channels: u8,
         format: (u32, u32),
         name: &str,
@@ -408,7 +438,7 @@ impl Capture {
     ) -> Result<(Capture, FixedState), String> {
         let state = Arc::new(Mutex::new(Fixed::Checking(None)));
         let sink = MicrophoneSink { got, lost: Some(lost), fixed: Some(state.clone()) };
-        let mut capture = open_as(app, source, channels, format, name, start, true, sink)?;
+        let mut capture = open_as(app, source, channels, format, name, start, true, stream_index, sink)?;
         // Keep an unconfirmed stream out of the normal delete path. On
         // refusal its own connection closes without waiting for the server.
         let stream = capture.stream.take().unwrap();

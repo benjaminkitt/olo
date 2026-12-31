@@ -20,6 +20,7 @@ struct Device {
 };
 
 Device selected;
+bool software = false;
 
 bool hasDisplay()
 {
@@ -45,8 +46,8 @@ dev_t number(const char* path)
 
 Device compositor(const OloLaunch& launch)
 {
-    // An empty offer includes headless desktops and Agent Screens. Avoid
-    // querying any driver there. Linear buffers (modifier zero) are valid.
+    // Linear buffers (modifier zero) are valid. Ignore the implicit-layout
+    // sentinel when checking whether this display offered any layouts.
     if (!launch.gpu_device || !launch.modifiers || !launch.modifier_count
         || std::none_of(launch.modifiers, launch.modifiers + launch.modifier_count,
             [](uint64_t modifier) { return modifier != DRM_FORMAT_MOD_INVALID; })
@@ -82,22 +83,40 @@ Device compositor(const OloLaunch& launch)
 
 }
 
-bool configure(CefRefPtr<CefCommandLine> line, const OloLaunch& launch)
+bool select(const OloLaunch& launch)
 {
+    // The host allows an empty offer only for an explicit software launch.
+    // Reject an incomplete or unusable hardware offer before CEF starts.
+    software = !launch.modifier_count && !launch.gpu_device;
     selected = compositor(launch);
-    if (!enabled()) {
+    return software || enabled();
+}
+
+void configure(CefRefPtr<CefCommandLine> line)
+{
+    if (software) {
         line->AppendSwitchWithValue("ozone-platform", "headless");
         line->AppendSwitch("disable-gpu");
         line->AppendSwitch("disable-accelerated-video-decode");
-        return false;
+        return;
     }
+    if (!enabled())
+        return;
 
     // Ozone Wayland passes this node to its GPU process. The GL-EGL backend
     // of ANGLE uses the resulting GBM device for the native EGL display too.
     line->AppendSwitchWithValue("ozone-platform", "wayland");
+    // These pages have no native Wayland window. Ozone's per-window
+    // scale would replace the kit scale from GetScreenInfo with 1.
+    auto disabled = line->GetSwitchValue("disable-features").ToString();
+    if (!disabled.empty())
+        disabled += ',';
+    line->RemoveSwitch("disable-features");
+    line->AppendSwitchWithValue("disable-features", disabled + "WaylandFractionalScaleV1");
     line->AppendSwitchWithValue("render-node-override", selected.path);
     line->AppendSwitchWithValue("use-angle", "gl-egl");
-    return true;
+    line->AppendSwitch("disable-software-rasterizer");
+    line->AppendSwitch("enable-gpu-rasterization");
 }
 
 bool enabled()
@@ -122,6 +141,8 @@ bool matchesDisplay(EGLDisplay display)
     if (!extensions)
         return false;
     std::string_view names(extensions);
+    if (names.find("EGL_MESA_device_software") != std::string_view::npos)
+        return false;
     if (names.find("EGL_EXT_device_drm_render_node") != std::string_view::npos)
         return number(queryDevice(device, EGL_DRM_RENDER_NODE_FILE_EXT)) == selected.render;
     // Older drivers can return either node for EGL_DRM_DEVICE_FILE_EXT.

@@ -1054,23 +1054,27 @@ impl FolderWin {
     }
 }
 
-/// A picture or icon at its own device size. A portrait can be too tall
-/// for the wide box. Ask the thumbnail worker for the smaller size.
-fn preview_picture(g: &mut Painter, e: &Entry, center: Point<Pixels>, width: f32, height: f32) {
+/// Draw at the image's device size and return any project summary.
+/// Ask the worker for a smaller image if a portrait is too tall.
+fn preview_picture(g: &mut Painter, e: &Entry, center: Point<Pixels>, width: f32, height: f32) -> Option<std::sync::Arc<str>> {
     let p = theme::palette();
     let scale = g.scale_factor();
-    let thumb = if e.kind == Kind::Image && !fs::is_remote(&e.path) && height >= crate::thumbs::TINY as f32 {
+    let thumb = if (e.kind == Kind::Image || e.kind.is_project()) && !fs::is_remote(&e.path) && height >= crate::thumbs::TINY as f32 {
         let limit = (height * scale).round() as u32;
-        crate::thumbs::get(e, (width * scale).round() as u32).and_then(|img| if img.size(0).height.0 as u32 > limit { crate::thumbs::get(e, limit) } else { Some(img) })
+        items::small_of(e).and_then(|of| {
+            let get = |side| crate::thumbs::of(e, of, side, 1.0);
+            let thumb = get((width * scale).round() as u32)?;
+            if thumb.size.1 > limit { get(limit) } else { Some(thumb) }
+        })
     } else {
         None
     };
-    if let Some(img) = thumb {
-        let s = img.size(0);
-        let image = style::snap_centred(g, center, s.width.0 as f32 / scale, s.height.0 as f32 / scale);
-        let _ = g.paint_image(image, Default::default(), img, 0, false);
+    if let Some(thumb) = thumb {
+        let image = style::snap_centred(g, center, thumb.size.0 as f32 / scale, thumb.size.1 as f32 / scale);
+        let _ = g.paint_image(image, Default::default(), thumb.image, 0, false);
         let edge = Bounds::from_corners(point(image.left() - px(1.0), image.top() - px(1.0)), point(image.right() + px(1.0), image.bottom() + px(1.0)));
         style::frame_rect(g, edge, style::shade(&p, p.document_background, 1.15));
+        thumb.summary
     } else {
         let side = height.min(PREVIEW_ICON);
         let icon = style::snap_centred(g, center, side, side);
@@ -1078,6 +1082,7 @@ fn preview_picture(g: &mut Painter, e: &Entry, center: Point<Pixels>, width: f32
         if let Some(done) = e.progress() {
             items::paint_progress(g, icon, done, &p);
         }
+        None
     }
 }
 
@@ -1094,9 +1099,11 @@ fn draw_preview(g: &mut Painter, e: &Entry, shown: Bounds<Pixels>) {
     if rows == 0 || width < px(items::ICON) {
         return;
     }
+    // The preview fits its own column. The file rows beside it scroll independently.
+    olo_kit::review::container(g, shown);
     let p = theme::palette();
     let bold = style::ui_font(FontWeight::BOLD);
-    let name = items::wrap_lines(&e.shown().name, &bold, width, rows);
+    let name = items::wrap_lines(&style::one_line(&e.shown().name), &bold, width, rows);
     // Fit the facts to the visible part of the preview, before choosing
     // the picture. A narrow pane can use a second line for the value.
     let plain = style::ui_font(FontWeight::NORMAL);
@@ -1143,13 +1150,21 @@ fn draw_preview(g: &mut Painter, e: &Entry, shown: Bounds<Pixels>) {
     // Leave a gap before the next label, including when sizing the picture.
     let between = if stacked { m::TIGHT } else { 0. };
     let gaps = facts.iter().flatten().count().saturating_sub(1);
+    let facts_height = lines as f32 * m::LABEL_ROW + gaps as f32 * between;
     let room = f32::from(bottom - y) - name.len() as f32 * line - m::SPACING;
-    let height = room - (1 + lines) as f32 * m::LABEL_ROW - m::SPACING - gaps as f32 * between;
+    let mut height = room - m::LABEL_ROW - m::SPACING - facts_height;
+    // Keep room for up to two project lines. A smaller thumbnail still
+    // supplies the summary, but below TINY we can only draw the icon.
+    let tiny = crate::thumbs::TINY as f32;
+    if height >= tiny + m::SPACING + m::LABEL_ROW && matches!(items::small_of(e), Some(crate::thumbs::Of::Project(_))) && !fs::is_remote(&e.path) {
+        height = (height - m::SPACING - 2.0 * m::LABEL_ROW).max(tiny);
+    }
     let sizes = [PREVIEW_IMAGE * 0.75, 128.0, PREVIEW_ICON, 64.0, items::ICON, 32.0, items::MINI];
     let x = shown.center().x;
+    let mut summary = None;
     if let Some(h) = sizes.into_iter().find(|&h| h <= height && px(h) <= width) {
         let w = if h == PREVIEW_IMAGE * 0.75 && width >= px(PREVIEW_IMAGE) { PREVIEW_IMAGE } else { h };
-        preview_picture(g, e, point(x, y + px(h / 2.0)), w, h);
+        summary = preview_picture(g, e, point(x, y + px(h / 2.0)), w, h);
         y += px(h + m::SPACING);
     }
     for line_text in name {
@@ -1162,6 +1177,16 @@ fn draw_preview(g: &mut Painter, e: &Entry, shown: Bounds<Pixels>) {
     }
     style::label_fit(g, x, y + px(m::LABEL_ROW / 2.0), Align::Center, e.kind_text(), style::PLAIN_SIZE, plain.clone(), style::disabled_text(&p), width);
     y += px(m::LABEL_ROW + m::SPACING);
+    if let Some(note) = summary {
+        // A date can need three lines including its label.
+        let room = bottom - y - px(facts_height + m::SPACING);
+        let rows = (f32::from(room) / m::LABEL_ROW).floor().clamp(0.0, 2.0) as usize;
+        let lines = items::project_lines(e.kind, &note, width, rows);
+        if let Some(at) = items::paint_project(g, &lines, point(x, y + px(m::LABEL_ROW / 2.0)), Align::Center, width, m::LABEL_ROW, style::c(p.document_text)) {
+            olo_kit::agent::record(g, olo_kit::agent::Node::label(note, at));
+            y += px(lines.len() as f32 * m::LABEL_ROW + m::SPACING);
+        }
+    }
     let split = x.min(shown.right() - inset - values - gap).max(shown.left() + inset + keys + gap);
     let (kx, key_align, vx, value_align) = if stacked { (x, Align::Center, x, Align::Center) } else { (split - gap, Align::Right, split + gap, Align::Left) };
     let step = px(m::LABEL_ROW);
@@ -1169,6 +1194,13 @@ fn draw_preview(g: &mut Painter, e: &Entry, shown: Bounds<Pixels>) {
         let extra = usize::from(stacked) + usize::from(parts.is_some());
         if y + step * (1 + extra) as f32 > bottom {
             break;
+        }
+        if stacked {
+            // Each line is centered across the preview. Its left edge depends on the words.
+            for row in 0..=extra {
+                let top = y + step * row as f32;
+                olo_kit::review::band(g, Bounds::from_corners(point(shown.left(), top), point(shown.right(), top + step)));
+            }
         }
         let key = style::label(g, kx, y + step / 2., key_align, k, style::SMALL_SIZE, plain.clone(), style::disabled_text(&p));
         if stacked {

@@ -474,6 +474,8 @@ fn the_active_app_keeps_its_recessed_row_while_deskbar_has_the_drag() {
 
 #[test]
 fn german_tray_tips_describe_power_volume_and_the_standby_link() {
+    use olo_system::network::Kind;
+
     let home = crate::test_dir::new("tray-tips-");
     if own_program_with(std::thread::current().name().unwrap(), |child| {
         child.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_LANGUAGE", "de").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
@@ -488,7 +490,8 @@ fn german_tray_tips_describe_power_volume_and_the_standby_link() {
         desk.status.battery = Some(status::Battery { percent: 73, plugged: true, charging: true });
         desk.status.wifi = Some(status::Wifi { ssid: Some("Studio".into()), bars: 2 });
         desk.status.wired = Some(status::Wired { speed: Some(1000) });
-        desk.status.primary = Some(olo_system::network::Kind::Ethernet);
+        desk.status.primary = Some(Kind::Ethernet);
+        desk.status.fallback = Some(Kind::Wifi);
         desk.status.volume = Some(status::Volume { muted: false, level: 0.42 });
         desk.status.notifications = Some(olo_protocol::NotificationState { quiet: true, unread: 2, ..Default::default() });
     }
@@ -496,6 +499,14 @@ fn german_tray_tips_describe_power_volume_and_the_standby_link() {
     for text in ["73% · lädt", "Studio", "Ethernet ist in Gebrauch", "Lautstärke 42%", "2 ungelesen"] {
         assert!(labels.iter().any(|(s, _)| s.contains(text)), "Missing {text} in {labels:?}");
     }
+    bar.model.read().status.fallback = None;
+    assert!(bar.named().iter().any(|(s, _)| s == "Studio"), "Wi-Fi carries its own traffic");
+    {
+        let mut desk = bar.model.read();
+        desk.status.primary = Some(Kind::Wifi);
+        desk.status.fallback = Some(Kind::Ethernet);
+    }
+    assert!(bar.named().iter().any(|(s, _)| s.starts_with("Ethernet") && s.contains("WLAN ist in Gebrauch")));
 }
 
 #[test]

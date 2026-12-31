@@ -8,7 +8,7 @@ fn hostPages(flags: List<Text>) -> List<Text> for line rex.hosts {
         pages.add("ports")
     }
     if flags.contains("ready") && flags.contains("forward") { pages.add("temporary") }
-    if flags.contains("saved") || flags.contains("ssh") || flags.contains("login") || flags.contains("pair") || flags.contains("signin") {
+    if flags.contains("remote") || flags.contains("saved") || flags.contains("ssh") || flags.contains("login") || flags.contains("pair") || flags.contains("signin") {
         pages.add("account")
     }
     if flags.contains("ready") && flags.contains("server") { pages.add("server") }
@@ -63,7 +63,7 @@ fn hostGuidance(page: Text, flags: List<Text>) -> Text for line rex.hosts {
         if flags.contains("pair") { return "Compare the codes on both devices before you accept an invitation." }
         if flags.contains("ssh") { return "Choose the agent Olo Rex Client uses for SSH connections." }
         if flags.contains("login") { return "Save a different login account as a separate host." }
-        return "Removing a saved host disconnects it and removes its permissions."
+        return "Removing an address clears its desktop permissions. Check vault access in Host Sync."
     }
     if page == "server" {
         if flags.contains("anonymous") { return "A listener accepts connections without signing in. Review Device Access before sharing this server." }
@@ -92,6 +92,7 @@ fn hostGuidance(page: Text, flags: List<Text>) -> Text for line rex.hosts {
     "Use this computer or connect to a saved host."
 }
 
+// @id host-operations
 fn hostOperations(page: Text, flags: List<Text>) -> List<Text> for line rex.hosts {
     var tools: List<Text> = []
     if flags.is_empty || flags.contains("blocked") { return tools }
@@ -105,6 +106,7 @@ fn hostOperations(page: Text, flags: List<Text>) -> List<Text> for line rex.host
             }
         }
         tools.add("host-add")
+        tools.add("host-hosts")
     }
     if page == "sessions" {
         if flags.contains("session") { tools.add("host-sessions") }
@@ -120,6 +122,7 @@ fn hostOperations(page: Text, flags: List<Text>) -> List<Text> for line rex.host
         if flags.contains("listening") { tools.add("host-stop-forward") }
     }
     if page == "account" {
+        if flags.contains("remote") { tools.add("host-account") }
         if flags.contains("signin") { tools.add("host-sign-in") }
         if flags.contains("pair") { tools.add("host-pair") }
         if flags.contains("ssh") { tools.add("host-agent") }
@@ -130,7 +133,9 @@ fn hostOperations(page: Text, flags: List<Text>) -> List<Text> for line rex.host
         }
     }
     if page == "permissions" {
+        tools.add("host-remote-access")
         if flags.contains("local") || flags.contains("saved") { tools.add("host-grants") }
+        if flags.contains("remote") { tools.add("host-ssh-forwarding") }
         if flags.contains("ready") && flags.contains("server") { tools.add("host-access") }
     }
     if page == "server" && flags.contains("ready") && flags.contains("server") {
@@ -161,6 +166,22 @@ fn hostOperations(page: Text, flags: List<Text>) -> List<Text> for line rex.host
     }
     tools
 }
+// @end
+
+// @id host-action
+view hostTool(tool: Text) for line rex.hosts {
+    if tool == "host-new-session" || tool == "host-sessions" {
+        RexSessionTool(tool.drop(5), name: tool, id: tool)
+    } else {
+        let target = match tool {
+            "host-add" => "add-host"
+            "host-grants" => "permissions"
+            _ => tool.drop(5)
+        }
+        RexHostTool(target, name: tool, id: tool)
+    }
+}
+// @end
 
 // @id host-tools
 view hostTools(page: Text, flags: List<Text>) for line rex.hosts {
@@ -177,7 +198,7 @@ view hostTools(page: Text, flags: List<Text>) for line rex.hosts {
         if !tools.is_empty {
             Toolbar(density: .compact) {
                 for tool in tools {
-                    TerminalTool(tool, name: tool, id: tool)
+                    hostTool(tool)
                 }
             }
         }
@@ -188,8 +209,8 @@ view hostTools(page: Text, flags: List<Text>) for line rex.hosts {
                     id: "access-sharing", lines: 5)
             }
             Toolbar(density: .compact) {
-                TerminalTool("host-sound", name: "Sound Preferences…", id: "host-sound")
-                TerminalTool("host-notifications", name: "Notifications…", id: "host-notifications")
+                RexHostTool("sound", name: "Sound Preferences…", id: "host-sound")
+                RexHostTool("notifications", name: "Notifications…", id: "host-notifications")
             }
         }
     }

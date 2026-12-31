@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "billing",
+  "publisher": "olo",
+  "version": 1,
+  "host": [1, 1],
+  "entry": "app.otalk",
+  "name": "Billing",
+  "icon": "calculator",
+  "operations": [],
+  "dependencies": {"hours": 1},
+  "access": ["Project(name) read", "Charge read", "Charge(begins, minutes) change", "Hours.openEntry"],
+  "features": ["lenses", "offers"]
+}

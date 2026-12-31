@@ -524,7 +524,7 @@ impl View for Panel {
             Event::Review(Ok(import)) => {
                 if let Some(question) = import.confirmation() {
                     let target = cx.messenger();
-                    widgets::alert::open_protected_alert("Import Theme…", "warning", &question, &["Keep Both", "Cancel"], move |choice| {
+                    widgets::alert::open_protected_alert_over(cx.window_id(), "Import Theme…", "warning", &question, &["Keep Both", "Cancel"], move |choice| {
                         target.send(if choice == Some(0) { Event::Accept(import.clone()) } else { Event::Theme(None) });
                     });
                 } else {

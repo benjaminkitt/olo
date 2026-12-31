@@ -1,0 +1,307 @@
+app Compare {
+    title "Compare (otalk)"
+    icon "otalk-compare"
+    width 960
+    height 616
+
+    keep mode = "files" "What to compare"
+    keep toolsVisible = true "Show the comparison tools"
+    keep sourcesVisible = true "Show the source paths"
+    keep navigationVisible = true "Show the status and navigation controls"
+    keep stackPanes = false "Stack the editors and images"
+    keep resultFirst = false "Put the merge result above the sources"
+
+    // @id compare-choose
+    action chooseComparison(next: Text) for lines compare.selection, compare.views {
+        mode = knownComparison(next)
+        // @anchor changed-comparison
+    }
+    // @end
+
+    action nextComparison() for line compare.layout {
+        let views = if comparisonKind(mode) == 2 { imageViews() } else { textViews() }
+        let next = (views.index_of(mode) ?? 0) + 1
+        chooseComparison(if next < views.count { views[next] } else { views[0] })
+    }
+
+    action resetLayout() for line compare.layout {
+        toolsVisible = true
+        sourcesVisible = true
+        navigationVisible = true
+        stackPanes = false
+        resultFirst = false
+    }
+
+    view for lines compare.mode, compare.selection, compare.views, compare.layout, compare.controls {
+        let active = preferredComparison(knownComparison(mode))
+        let kind = comparisonKind(active)
+        let roomForNavigation = active != "edit" || !stackPanes || window.height >= 316
+        layoutCommands(kind)
+        Panel(density: .compact) {
+            comparisonOptions(active)
+            DocumentModel(provider: "compare", mode: active, id: "comparison", name: "Comparison", value: active,
+                change: next => chooseComparison(next)) {
+                comparisonLayout(active, kind, toolsVisible, sourcesVisible, navigationVisible && roomForNavigation, stackPanes, resultFirst)
+            }
+        }
+    }
+}
+
+fn textViews() -> List<Text> for line compare.views {
+    ["files", "edit", "unified", "merge"]
+}
+
+fn imageViews() -> List<Text> for line compare.views {
+    ["images", "reveal", "overlay", "blink", "difference"]
+}
+
+fn knownComparison(saved: Text) -> Text for line compare.selection {
+    if textViews().contains(saved) || saved == "folders" || imageViews().contains(saved) { saved } else { "files" }
+}
+
+// @id preferred-comparison
+fn preferredComparison(active: Text) -> Text for line compare.views { active }
+// @end
+
+fn comparisonKind(active: Text) -> Int for line compare.mode {
+    if active == "folders" { 1 } else { if imageViews().contains(active) { 2 } else { 0 } }
+}
+
+// @id comparison-options
+view comparisonOptions(active: Text) for lines compare.mode, compare.views {
+    let kinds = ["files", "folders", "images"]
+    let index = comparisonKind(active)
+    let fileModes = textViews()
+    let imageModes = imageViews()
+    Toolbar {
+        Choices(["Files", "Folders", "Images"], index, id: "mode", name: "Compare",
+            presentation: if window.narrow { .menu } else { .auto },
+            change: i => chooseComparison(kinds[i]))
+        if index == 0 {
+            Choices(["Paired", "Edit", "Unified", "Merge"], fileModes.index_of(active) ?? 0,
+                id: "text-view", name: "Text view", presentation: if window.wide { .auto } else { .menu },
+                change: i => chooseComparison(fileModes[i]))
+        }
+        if index == 2 {
+            Choices(["Paired", "Reveal", "Overlay", "Blink", "Difference"], imageModes.index_of(active) ?? 0,
+                id: "image-view", name: "Image view", presentation: if window.wide { .auto } else { .menu },
+                change: i => chooseComparison(imageModes[i]))
+        }
+    }
+}
+// @end
+
+// @id comparison-layout-commands
+view layoutCommands(kind: Int) for lines compare.layout, compare.controls {
+    Commands("Layout", id: "layout") {
+        Button("Next View", id: "next-view", disabled: kind == 1, press: nextComparison)
+        // @anchor comparison-commands
+        Button("Stack Panes", id: "stack", selected: stackPanes, disabled: kind == 1, press: () => stackPanes = !stackPanes)
+        Button("Merge Result First", id: "result-first", selected: resultFirst, disabled: kind != 0, press: () => resultFirst = !resultFirst)
+        Line()
+        Button("Show Tools", id: "show-tools", selected: toolsVisible, press: () => toolsVisible = !toolsVisible)
+        Button("Show Sources", id: "show-sources", selected: sourcesVisible, press: () => sourcesVisible = !sourcesVisible)
+        Button("Show Navigation", id: "show-navigation", selected: navigationVisible, press: () => navigationVisible = !navigationVisible)
+        Line()
+        Button("Reset Layout", id: "reset-layout", press: resetLayout)
+    }
+}
+// @end
+
+// @id comparison-layout
+view comparisonLayout(active: Text, kind: Int, tools: Bool, sources: Bool, movement: Bool, stacked: Bool, resultAbove: Bool) for lines compare.layout, compare.controls {
+    if tools { comparisonTools(kind) }
+    if sources { comparisonSources() }
+    ComparisonArea(grow: 1, id: "comparison-area") {
+        comparisonInspector(kind)
+        comparisonContent(active, kind, stacked, resultAbove)
+    }
+    if movement { navigation(active, kind) }
+}
+// @end
+
+// @id comparison-sources
+view comparisonSources() for line compare.controls {
+    Row(id: "sources") {
+        FolderReturn()
+        ComparisonSource("left", grow: 1)
+        if window.width >= 520 { SwapSources() }
+        ComparisonSource("right", grow: 1)
+    }
+}
+// @end
+
+// @id comparison-content
+view comparisonContent(active: Text, kind: Int, stacked: Bool, resultAbove: Bool) for lines compare.views, compare.layout {
+    if kind == 0 {
+        DiffLines(grow: 1)
+        if active == "merge" && resultAbove { mergeResult() }
+        if active == "edit" || active == "merge" {
+            if stacked {
+                Column(grow: 1, id: "stacked-editors") { pairedEditors() }
+            } else {
+                Row(grow: 1, id: "paired-editors") { pairedEditors() }
+            }
+        }
+        if active == "merge" && !resultAbove { mergeResult() }
+    }
+    if kind == 1 { FolderEntries(grow: 1) }
+    if kind == 2 {
+        if active == "images" {
+            if stacked {
+                Column(grow: 1, id: "stacked-images") { pairedImages() }
+            } else {
+                Row(grow: 1, id: "paired-images") { pairedImages() }
+            }
+        } else { ComparedImage("both", grow: 1) }
+    }
+}
+// @end
+
+view pairedEditors() for line compare.layout {
+    DiffEditor("left", grow: 1)
+    DiffEditor("right", grow: 1)
+}
+
+view pairedImages() for line compare.layout {
+    ComparedImage("left", grow: 1)
+    ComparedImage("right", grow: 1)
+}
+
+// @id merge-result
+view mergeResult() for lines compare.layout, compare.views {
+    Row(id: "merge-actions") {
+        MergeProgress(grow: 1)
+        MergeChoice("left")
+        MergeChoice("right")
+        if window.width >= 620 {
+            MergeChoice("both")
+            MergeChoice("base")
+        }
+        SaveMergeResult()
+    }
+    DiffEditor("result", grow: 1, id: "merge-result")
+}
+// @end
+
+// @id comparison-navigation
+view navigation(active: Text, kind: Int) for line compare.controls {
+    Row(id: "navigation") {
+        ComparisonStatus(grow: 1)
+        if kind == 0 { ChangeNavigation() }
+        if kind == 1 {
+            if window.width >= 496 { FolderDifferenceFilter() }
+            InspectEntry()
+        }
+        if kind == 2 {
+            if active == "reveal" || active == "overlay" { ImageMix() }
+            ImageZoom()
+        }
+    }
+}
+// @end
+
+// @id comparison-tools
+view comparisonTools(kind: Int) for line compare.controls {
+    ToolStrip(name: "Comparison tools", id: "comparison-tools") {
+        ToolButton("session-open", "folder-open")
+        if kind == 0 { textTools() }
+        if kind == 1 { folderTools() }
+        if kind == 2 { imageTools() }
+        Line()
+        ToolButton("refresh", "restart")
+        ToolButton("inspector", "preferences", toggle: true)
+    }
+}
+// @end
+
+view textTools() for line compare.controls {
+    ToolButton("git", "development")
+    Line()
+    ToolButton("edit", "styled-edit", toggle: true)
+    ToolButton("unified", "page-view", toggle: true)
+    ToolButton("fold", "list-bullets", toggle: true)
+    Line()
+    ToolButton("copy-left", "indent-less")
+    ToolButton("copy-right", "indent-more")
+    ToolButton("choose-base", "header-footer")
+    Line()
+    ToolButton("undo", "undo")
+    ToolButton("redo", "redo")
+    ToolButton("history", "list-numbers")
+    ToolButton("save", "save-document")
+}
+
+view folderTools() for line compare.controls {
+    ToolButton("inspect-files", "document")
+    ToolButton("inspect-images", "image")
+    Line()
+    ToolButton("sync-left", "indent-less")
+    ToolButton("sync-right", "indent-more")
+    ToolButton("changes-only", "list-bullets", toggle: true)
+}
+
+view imageTools() for line compare.controls {
+    ToolButton("images", "windows", toggle: true)
+    ToolButton("reveal", "page-view", toggle: true)
+    ToolButton("overlay", "image", toggle: true)
+    ToolButton("blink", "video", toggle: true)
+    ToolButton("difference", "show-image", toggle: true)
+    Line()
+    ToolButton("previous", "indent-less")
+    ToolButton("next", "indent-more")
+}
+
+// @id comparison-inspector
+view comparisonInspector(kind: Int) for line compare.controls {
+    ComparisonInspector(id: "inspector") {
+        ComparisonOptions() {
+            if kind == 0 { textOptions() }
+            if kind == 1 { folderOptions() }
+            if kind == 2 {
+                ImageThreshold()
+                ImageRegions()
+                PixelInspector()
+            }
+            ComparisonSetting("automatic")
+        }
+        if kind == 0 { ComparisonHistory() }
+        GitRevisions() {
+            GitFile()
+            GitRevision("left")
+            GitRevision("right")
+            GitCompare()
+            GitMergeBase()
+        }
+    }
+}
+// @end
+
+// @id text-settings
+view textOptions() for line compare.controls {
+    Text("Ignore", emphasis: true, id: "ignore-heading")
+    ComparisonSetting("ignore-spaces")
+    ComparisonSetting("ignore-case")
+    ComparisonSetting("ignore-endings")
+    ComparisonPattern("ignore")
+    ApplyPatterns()
+    Text("Text", emphasis: true, id: "text-heading")
+    ComparisonSetting("words")
+    ComparisonSetting("syntax")
+    ComparisonSetting("numbers")
+    ComparisonSetting("sync-scroll")
+    ComparisonSource("base")
+}
+// @end
+
+// @id folder-settings
+view folderOptions() for line compare.controls {
+    ComparisonPattern("include")
+    ComparisonPattern("exclude")
+    ApplyPatterns()
+    ComparisonSetting("changes-only")
+    Text("Synchronize", emphasis: true, id: "sync-heading")
+    FolderCopyPreview("right")
+    FolderCopyPreview("left")
+}
+// @end

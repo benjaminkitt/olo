@@ -175,10 +175,10 @@ impl Snapshot {
         if pages.is_empty() { Self::Summary(windows::diagnostics(host, developer)) } else { Self::Pages(pages) }
     }
 
-    pub(super) fn open(self) {
+    pub(super) fn open(self, parent: olo_kit::WindowId) {
         match self {
             Self::Summary(text) => {
-                widgets::alert::open_protected_alert(TITLE, "info", &text, &["OK"], |_| {});
+                widgets::alert::open_protected_alert_over(parent, TITLE, "info", &text, &["OK"], |_| {});
             }
             Self::Pages(pages) => {
                 let options = WindowOptions::new(olo_kit::words::of_text(TITLE), 460., 244.).floating().min_size(330., 207.);

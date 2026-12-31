@@ -63,7 +63,7 @@ fn a_middle_ellipsis_maps_back_to_the_original_suffix() {
 fn a_click_in_a_shortened_filename_edits_the_visible_suffix() {
     use olo_interface::{MouseButton, point};
 
-    const FILE: &str = "January February March April May June 版-471.png";
+    const FILE: &str = "  January February March April May June 版-471.png";
     let _lint = crate::lint::Lint::new();
     for scale in [1., 1.25, 1.5, 1.75, 2.] {
         let window = crate::open_window(crate::WindowOptions::new("Name", 168., 80.), |cx| Form { field: text_field(cx, |f| f.name("Name").with_text(FILE).path()), changes: 0 });
@@ -77,7 +77,7 @@ fn a_click_in_a_shortened_filename_edits_the_visible_suffix() {
             let b = field.drawn.get().unwrap();
             let line = field.line.borrow();
             let line = line.as_ref().unwrap();
-            assert!(line.text.starts_with("Jan") && line.text.contains('…') && line.text.ends_with("471.png"), "{}", line.text);
+            assert!(line.text.starts_with("  Jan") && line.text.contains('…') && line.text.ends_with("471.png"), "{}", line.text);
             point(b.origin.x + line.x_for_index(line.text.len() - 4), b.center().y)
         });
         for down in [true, false] {
@@ -218,6 +218,43 @@ fn the_caret_leaves_the_first_letter_of_an_empty_fields_hint_visible() {
 }
 
 #[test]
+fn an_empty_field_shortens_its_hint_only_while_the_caret_needs_room() {
+    use crate::{FontWeight, lint, review, style};
+    use olo_interface::{MouseButton, point, px, size};
+
+    const FULL: &str = "Find a font family or style";
+    const SHORT: &str = "Find";
+    let _lint = lint::Lint::new();
+    let window = crate::open_window(crate::WindowOptions::new("Fonts", 280., 28.), |cx| Form { field: text_field(cx, |f| f.name("Font search").hint(FULL).compact_hint(SHORT)), changes: 0 });
+    set_active(&window, true);
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        lint::drawn(&window, move |cx| cx.set_headless_scale(scale));
+        lint::until_drawn(&window, "the search field's scale", move |_, cx| cx.scale_factor() == scale);
+        let at = lint::drawn(&window, move |cx| {
+            // The full hint and caret fit side by side. One device pixel between them would put the hint over the edge.
+            let full = style::text_width(FULL, style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL));
+            let width = px(((f32::from(full) * scale).ceil() + style::line_pixels(scale)) / scale);
+            cx.resize_window(size(width, px(28.)));
+            point(width * 0.5, px(14.))
+        });
+        lint::until_drawn(&window, "the resized search field", |_, cx| !cx.resize_pending());
+        let check = |expected: &str| {
+            let lines = lint::drawn(&window, review::drawn_text);
+            assert_eq!(lines.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), [expected], "{scale}×");
+        };
+        check(FULL);
+        let deadline = Instant::now() + lint::DRAWN_GUARD;
+        for down in [true, false] {
+            on(&window, deadline, move |_, cx| cx.headless_button(at, MouseButton::Left, down)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        }
+        check(SHORT);
+        on(&window, deadline, |_, cx| cx.blur());
+        check(FULL);
+    }
+    window.close();
+}
+
+#[test]
 fn the_caret_fits_after_the_last_right_aligned_digit() {
     use crate::{lint, style};
 
@@ -304,6 +341,49 @@ fn changing_a_fields_font_and_label_keeps_its_composition() {
             assert_eq!(field.text(), "A");
         });
     });
+    window.close();
+}
+
+#[test]
+fn a_byte_limit_rejects_the_whole_composition_and_preserves_the_selection_and_redo() {
+    use super::ByteLimitExceeded;
+
+    let _lint = crate::lint::Lint::new();
+    let deadline = Instant::now() + crate::lint::DRAWN_GUARD;
+    let (limit, notices) = mpsc::channel();
+    let window = crate::open_window(crate::WindowOptions::new("Label", 240., 80.), move |cx| {
+        let field = text_field(cx, |f| {
+            let mut f = f.with_text("A1B");
+            f.set_byte_limit(Some(5));
+            f
+        });
+        cx.subscribe(&field, move |_: &mut Form, _: &ByteLimitExceeded, _| limit.send(()).unwrap());
+        cx.subscribe(&field, |form: &mut Form, e: &TextFieldEvent, _| {
+            if matches!(e, TextFieldEvent::Changed) {
+                form.changes += 1;
+            }
+        });
+        Form { field, changes: 0 }
+    });
+    on(&window, deadline, |form, cx| {
+        form.field.focus(cx);
+        form.field.update(cx, |f, cx| f.set_selection(1..2, cx));
+    });
+    let input = |event| on(&window, deadline, move |_, cx| cx.headless_text_input(event));
+    input(TextInputEvent::Insert("田".into()));
+    on(&window, deadline, |form, cx| form.field.update(cx, TextField::undo_step));
+    input(TextInputEvent::Mark("田中".into()));
+    input(TextInputEvent::Unmark);
+    on(&window, deadline, |form, cx| {
+        let field = form.field.read(cx);
+        assert_eq!(field.text(), "A1B");
+        assert_eq!(field.selection(), 1..2);
+        assert!(!field.is_composing() && !field.can_undo() && field.can_redo());
+        assert_eq!(form.changes, 2);
+        form.field.update(cx, TextField::redo_step);
+    });
+    assert_eq!(notices.try_iter().count(), 1);
+    assert_eq!(on(&window, deadline, |form, cx| form.field.read(cx).text().to_owned()), "A田B");
     window.close();
 }
 
@@ -422,8 +502,18 @@ fn an_input_method_replaces_whole_letters_round_the_caret() {
     // An empty edit adds neither a notification nor an undo step.
     assert_eq!(replaced(2, 0, 0, ""), "Ao");
     assert_eq!(on(&window, deadline, |form, _| form.changes), 3);
-    on(&window, deadline, |form, cx| form.field.update(cx, |f, cx| f.undo_step(cx)));
-    assert_eq!(on(&window, deadline, |form, cx| form.field.read(cx).text().to_owned()), "Aøé");
+    // Insertions form one word. The earlier replacement keeps its own Undo step.
+    on(&window, deadline, |_, cx| {
+        for letter in ["r", "t", "a"] {
+            cx.headless_text_input(TextInputEvent::ReplaceSurrounding { before: 0, after: 0, text: letter.into() });
+        }
+    });
+    let text = || on(&window, deadline, |form, cx| form.field.read(cx).text().to_owned());
+    assert_eq!(text(), "Aorta");
+    on(&window, deadline, |form, cx| form.field.update(cx, TextField::undo_step));
+    assert_eq!(text(), "Ao");
+    on(&window, deadline, |form, cx| form.field.update(cx, TextField::undo_step));
+    assert_eq!(text(), "Aøé");
     window.close();
 }
 
@@ -544,6 +634,36 @@ fn a_shown_secret_stays_out_of_the_input_method_and_leaves_the_clipboard() {
     });
     check("the input method keeps what was shown", hidden.is_none());
     plain.close();
+
+    let private = crate::open_window(crate::WindowOptions::new("Vault", 240., 80.), |cx| {
+        let field = text_field(cx, |f| f.name("Name").private_input());
+        cx.subscribe(&field, |v: &mut Form, event: &TextFieldEvent, _| {
+            if matches!(event, TextFieldEvent::Typed(_)) {
+                v.changes += 1;
+            }
+        });
+        Form { field, changes: 0 }
+    });
+    on(&private, deadline, |form, cx| form.field.focus(cx));
+    on(&private, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Insert(SECRET.into())));
+    on(&private, deadline, |_, cx| cx.headless_text_input(TextInputEvent::ReplaceSurrounding { before: SECRET.len(), after: 0, text: CUT.into() }));
+    for key in ["ctrl-a", "ctrl-c", "ctrl-x", "ctrl-z"] {
+        press(&private, key);
+    }
+    check("a private name appeared on the clipboard", copied() == Some(ClipboardItem::new_string(SECRET.into())));
+    check("a private name was cut or undone", text_of(&private) == CUT);
+    check("typed private text escaped the field", on(&private, deadline, |v, cx| v.changes == 0 && !v.field.read(cx).can_undo()));
+    check("a private name reached the input method", told(&private) == (Some(TextPurpose::Password), None));
+    const MULTILINE: &str = "\nentry\r\nsecond line  \n";
+    on(&private, deadline, |form, cx| {
+        form.field.update(cx, |f, cx| {
+            f.clear_secret(cx);
+            f.set_password(true, cx);
+            f.insert(MULTILINE, cx);
+        });
+    });
+    check("a masked private paste lost line endings", text_of(&private) == MULTILINE);
+    private.close();
 
     let field = open(true);
     let secret = (Some(TextPurpose::Password), None);
@@ -795,6 +915,39 @@ fn what_an_input_method_composes_over_a_selection_undoes_in_one_step() {
             assert_eq!(shown(&window), ("one two".to_owned(), 4..7), "password field: {password}");
         }
     }
+    window.close();
+}
+
+#[test]
+fn multiline_highlighting_follows_input_and_excludes_composition() {
+    use std::{
+        rc::Rc,
+        sync::{Arc, Mutex},
+    };
+    let _lint = crate::lint::Lint::new();
+    let seen = Arc::new(Mutex::new(String::new()));
+    let observed = seen.clone();
+    let window = crate::open_window(crate::WindowOptions::new("Query", 220., 100.), move |cx| {
+        let field = text_field(cx, |f| f.multiline(false).with_text("SELECT '東京'\n"));
+        field.update(cx, |f, cx| {
+            f.set_colors(
+                Some(Rc::new(move |text, p| {
+                    *observed.lock().unwrap() = text.to_owned();
+                    vec![(0..6, crate::style::c(p.navigation_base))]
+                })),
+                cx,
+            )
+        });
+        field.focus(cx);
+        Form { field, changes: 0 }
+    });
+    let deadline = Instant::now() + crate::lint::DRAWN_GUARD;
+    crate::lint::settle(&window);
+    assert_eq!(*seen.lock().unwrap(), "SELECT '東京'\n");
+    on(&window, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Mark("仮".into())));
+    assert_eq!(*seen.lock().unwrap(), "SELECT '東京'\n");
+    on(&window, deadline, |_, cx| cx.headless_text_input(TextInputEvent::Insert("FROM towns".into())));
+    assert_eq!(*seen.lock().unwrap(), "SELECT '東京'\nFROM towns");
     window.close();
 }
 

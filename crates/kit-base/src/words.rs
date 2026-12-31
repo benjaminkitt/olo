@@ -33,7 +33,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex, OnceLock, RwLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -419,18 +419,30 @@ impl ChosenLanguage {
         }
         self.catalog = catalog;
         TRANSLATING.store(self.catalog.is_some(), Ordering::Release);
+        GENERATION.fetch_add(1, Ordering::Release);
         true
     }
 }
 
 static NOW: RwLock<ChosenLanguage> = RwLock::new(ChosenLanguage { catalog: None, explicit: 0 });
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 /// Whether there is one: English asks nothing more than this.
 static TRANSLATING: AtomicBool = AtomicBool::new(false);
 
+static CATALOGS: OnceLock<Mutex<HashMap<&'static str, Arc<Catalog>>>> = OnceLock::new();
+
+/// A window can still display its previous title while a language change
+/// reaches the screen. Check only catalogs already used in this process.
+/// Never load a catalog or record the supplied text.
+pub fn matches_loaded(key: &'static str, text: &str) -> bool {
+    key == text
+        || !text.is_empty()
+            && CATALOGS.get().is_some_and(|catalogs| catalogs.lock().unwrap_or_else(|e| e.into_inner()).values().any(|catalog| catalog.words.get(key).is_some_and(|entry| entry.text == text)))
+}
+
 /// The retained catalog for each language.
 fn catalog(language: &'static Language) -> Arc<Catalog> {
-    static READ: OnceLock<Mutex<HashMap<&'static str, Arc<Catalog>>>> = OnceLock::new();
-    let read = READ.get_or_init(Default::default);
+    let read = CATALOGS.get_or_init(Default::default);
     if let Some(catalog) = read.lock().unwrap_or_else(|e| e.into_inner()).get(language.code) {
         return catalog.clone();
     }
@@ -504,6 +516,12 @@ impl PreparedLanguage {
             now.publish(self.catalog);
         }
     }
+}
+
+/// Changes only when a new language takes effect. A worker can detect
+/// a switch away and back while it was preparing translated text.
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Acquire)
 }
 
 /// The language chosen.
@@ -764,12 +782,7 @@ pub fn tr_together<const N: usize>(texts: [&'static str; N]) -> (&'static Langua
 /// (an alert's message, handed on as `&str`): None in English, and
 /// where the language has none.
 pub fn lookup(text: &str) -> Option<&'static str> {
-    let out = if TRANSLATING.load(Ordering::Acquire) {
-        let now = NOW.read().unwrap_or_else(|e| e.into_inner());
-        now.catalog.as_ref().and_then(|c| c.words.get(text)).map(|e| e.text).filter(|t| !t.is_empty())
-    } else {
-        None
-    };
+    let out = lookup_private(text);
     if watched() {
         note(text);
         said(out.unwrap_or(text));
@@ -778,6 +791,16 @@ pub fn lookup(text: &str) -> Option<&'static str> {
         }
     }
     out
+}
+
+/// Translate an exact match without recording the input. A protected
+/// question can already contain private names supplied by the user.
+pub fn lookup_private(text: &str) -> Option<&'static str> {
+    if !TRANSLATING.load(Ordering::Acquire) {
+        return None;
+    }
+    let now = NOW.read().unwrap_or_else(|e| e.into_inner());
+    now.catalog.as_ref().and_then(|c| c.words.get(text)).map(|e| e.text).filter(|t| !t.is_empty())
 }
 
 /// `pattern` with its `{}` filled from `parts` in turn, and `{0}`,
@@ -929,6 +952,23 @@ pub fn grouped_count(n: u64, one: &'static str, other: &'static str) -> String {
 /// Choose the plural form from the full count and show `digits` in place of `{n}`.
 pub fn formatted_count(n: u64, one: &'static str, other: &'static str, digits: &str) -> String {
     count_with_digits(n, one, other, digits, None)
+}
+
+/// The unit next to a number field. Both patterns use `{n}` because
+/// the field already shows the number. Keep the other forms for sizing.
+pub fn unit_forms(n: u64, one: &'static str, other: &'static str) -> (String, Vec<String>) {
+    let counting = current().counting;
+    let samples: &[u64] = match counting {
+        Counting::Other => &[],
+        Counting::OneOther | Counting::UpToOneOther => &[1, 2],
+        Counting::Slavic => &[1, 2, 5],
+    };
+    let label = |number| count_in(number, one, other, "", None).trim().to_owned();
+    let shown = label(n);
+    said(&shown);
+    let form = counting.form(n);
+    let others = samples.iter().copied().filter(|&sample| counting.form(sample) != form).map(label).collect();
+    (shown, others)
 }
 
 fn count_with_digits(n: u64, one: &'static str, other: &'static str, digits: &str, key: Option<&'static str>) -> String {
@@ -1368,7 +1408,12 @@ mod tests {
         assert_eq!(tr_keyed("Mail Archive", "Archive"), "Archive");
         assert_eq!(count_keyed("{n} board items", 2, "1 item", "{n} items"), "2 items");
         assert_eq!((tr("Cancel"), count(1, "{n} item", "{n} items"), count(3, "{n} item", "{n} items")), ("Cancel", "1 item".to_owned(), "3 items".to_owned()));
-        assert!(set("de") && !set("de_DE"));
+        let original = generation();
+        assert!(set("de"));
+        let german = generation();
+        assert_ne!(original, german);
+        assert!(!set("de_DE"));
+        assert_eq!(generation(), german);
         assert_eq!(current().code, "de");
         assert_eq!(tr("Cancel"), "Abbrechen");
         assert_eq!(tr_keyed("Mail Archive", "Archive"), "Archiv");
@@ -1410,6 +1455,7 @@ mod tests {
         assert_eq!(tr("A word no catalog has"), "A word no catalog has");
         assert_eq!(crate::tr!("A word no catalog has, {} times", 3), "A word no catalog has, 3 times");
         assert!(set("") && current().code == "en");
+        assert_ne!(generation(), original, "a pending translation crossed two language changes");
         assert_eq!(tr("Cancel"), "Cancel");
     }
 }

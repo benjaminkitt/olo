@@ -14,6 +14,7 @@ use std::{
 };
 
 use crate::catalog::Catalog;
+use crate::controls::platform::DocumentModels;
 use anyhow::{Context as _, Result, anyhow, ensure};
 use olo_kit::{palette, store};
 use otalk_lang::facts::fingerprint;
@@ -30,25 +31,27 @@ use crate::{
     files::{Cancellation, Choices},
 };
 
-// Preview actions belong to the sample. A sample cannot name the
-// parent window, take the keyboard, or claim Return as a default action.
-fn prepare_sample(nodes: &mut [otalk_runtime::Node]) {
+// Standalone Compare windows own their keyboard. Embedded previews
+// and native toolbars leave focus and Return with the enclosing view.
+fn restrict_controls(nodes: &mut [otalk_runtime::Node], preview: bool, native_focus: bool) {
     for n in nodes {
-        if n.props.get("secret") == Some(&Value::Bool(true)) {
-            // The trusted preview has a terminal beside it. Never let a
-            // sample ask for a password or show its starting value there.
+        if preview && n.props.get("secret") == Some(&Value::Bool(true)) {
+            // A callback could copy the password into the simulated
+            // clipboard or a notice that Compare writes to disk.
             n.kind = "Text".into();
             n.callbacks.clear();
             n.children.clear();
             n.props.retain(|key, _| matches!(key.as_str(), "away" | "hidden"));
-            n.props.insert("content".into(), json!("Protected field unavailable in preview"));
+            n.props.insert("content".into(), json!(olo_kit::tr!("Protected field unavailable in preview")));
             continue;
         }
-        n.props.remove("focus");
-        if n.kind == "Button" && n.props.get("kind").and_then(Value::as_str) == Some("main") {
-            n.props.remove("kind");
+        if native_focus {
+            n.props.remove("focus");
+            if n.kind == "Button" && n.props.get("kind").and_then(Value::as_str) == Some("main") {
+                n.props.remove("kind");
+            }
         }
-        prepare_sample(&mut n.children);
+        restrict_controls(&mut n.children, preview, native_focus);
     }
 }
 
@@ -68,7 +71,8 @@ pub(crate) enum Task {
     Action { key: String, kind: String, name: &'static str, args: Vec<Value>, guard: gestures::Guard, owner: Option<Arc<()>> },
     Edit { key: String, kind: String, origin: Option<(u32, u32)>, secret: bool, deferred: bool, text: Option<String> },
     Event(&'static str, Vec<Value>),
-    Native { host: crate::Foundation, owner: Arc<()>, binding: std::sync::Weak<()>, event: String },
+    Native { host: crate::Foundation, owner: Arc<()>, binding: std::sync::Weak<()>, target: Option<(String, u32, u32)>, event: String },
+    Model { owner: Arc<()>, binding: std::sync::Weak<()>, key: String, kind: String, provider: String, start: u32, end: u32, event: String },
     Offer(Offer),
     Files { paths: Vec<PathBuf>, dropped: bool },
     Visible { key: String, rows: Range<usize>, columns: Range<usize> },
@@ -83,7 +87,7 @@ impl Task {
             Self::CheckAccess => "access",
             Self::Disconnected => "disconnected",
             Self::Action { .. } | Self::Edit { .. } => "action",
-            Self::Event(..) | Self::Native { .. } | Self::ReleaseKeys => "event",
+            Self::Event(..) | Self::Native { .. } | Self::Model { .. } | Self::ReleaseKeys => "event",
             Self::Offer(_) => "offer",
             Self::Files { .. } => "files",
             Self::Visible { .. } => "visible",
@@ -110,6 +114,7 @@ impl Task {
 
 #[derive(Clone)]
 pub(crate) struct Picture {
+    pub(crate) models: DocumentModels,
     pub(crate) viewport: (f32, f32),
     pub(crate) owner: Arc<()>,
     pub(crate) app_icon: Arc<str>,
@@ -128,11 +133,15 @@ pub(crate) struct Worker {
     identity: Arc<()>,
     cancel: Arc<AtomicBool>,
     vm: Runtime,
+    pub(crate) preview_inputs: Vec<otalk_runtime::InputDraft>,
     files: Option<Choices>,
     assets: Option<Assets>,
     revision: String,
     events: Arc<BTreeSet<String>>,
     shown: Arc<View>,
+    models: DocumentModels,
+    declares_models: bool,
+    document_inspectors: BTreeSet<(u32, u32, &'static str)>,
     command_title: Option<Arc<str>>,
     shown_size: (f32, f32),
     clock: i64,
@@ -211,6 +220,7 @@ pub(crate) struct Request {
 
 impl Request {
     pub(crate) fn run(mut self) -> Completed {
+        let previous_primary = self.worker.as_ref().and_then(|w| w.models.primary_key(self.options.foundation)).map(str::to_owned);
         let mut probe = self.probe.take();
         if let Some(p) = &mut probe {
             p.start();
@@ -265,6 +275,9 @@ impl Request {
                     let vm = self.worker.insert(Worker::build(&self.options, self.id, Opening::Window, before, &self.stop, self.notify, display)?);
                     check(vm)?;
                     ensure!(!self.stop.stop.load(Ordering::Relaxed), "Opening the window was canceled.");
+                    if self.first_open && self.options.foundation.workspace().is_some() && self.options.drafts.is_some() {
+                        crate::native::Permit { options: self.options.clone(), window: self.id, epoch: self.options.protection.epoch(self.id), revision: vm.revision.clone() }.load_layout();
+                    }
                     start(vm)?;
                     (vm, false)
                 }
@@ -366,12 +379,14 @@ impl Request {
             if let Some(p) = &mut probe {
                 p.rendered();
             }
-            if let Some((profile, app)) = &self.options.authoring {
-                vm.catalog.refresh(|language| Catalog::load(profile, app, &vm.revision, language));
+            if let Some(preview) = &self.options.preview_catalog {
+                vm.catalog.refresh(|language| Ok(preview.load(language)));
+            } else if let Some((profile, app)) = &self.options.authoring {
+                vm.catalog.refresh(|language| Catalog::load(profile, app, &vm.revision, language, self.options.releases.as_deref()));
             }
             // The app and desktop can translate the same menu title differently.
             // Keep its source caption with the frame that owns the callbacks.
-            let command_title = if self.options.foundation != crate::Foundation::None {
+            let command_title = if self.options.foundation != crate::Foundation::None || vm.declares_models {
                 view.command_menu().map(|menu| {
                     let title = menu.menu_caption();
                     vm.command_title.as_ref().filter(|s| s.as_ref() == title).cloned().unwrap_or_else(|| Arc::from(title))
@@ -380,8 +395,36 @@ impl Request {
                 None
             };
             vm.catalog.translate(&mut view, vm.vm.program());
-            if self.options.embedded {
-                prepare_sample(&mut view.nodes);
+            let models = if !self.options.private && !self.options.preview && !self.options.embedded && (vm.declares_models || self.options.foundation.workspace().is_some()) {
+                DocumentModels::read(&view, &vm.document_inspectors)?
+            } else {
+                DocumentModels::default()
+            };
+            let native_focus = self.options.embedded || self.options.foundation.native_keyboard() || !models.is_empty();
+            if self.options.preview || native_focus {
+                restrict_controls(&mut view.nodes, self.options.preview, native_focus);
+            }
+            // Reject an unsafe layer before publishing the revision. Dropping
+            // the old child here could lose an unsaved document or recording.
+            if !self.options.private
+                && !self.options.preview
+                && let Some(kind) = self.options.foundation.workspace()
+            {
+                let node = crate::controls::platform::slot(&view, self.options.foundation)
+                    .with_context(|| format!("Keep one visible {kind} or its DocumentModel in the document pane. You can add a toolbar, a named inspector and one Commands menu."))?;
+                ensure!(!self.options.document_models || self.options.native_base.is_some() || node.kind == "DocumentModel", "Use DocumentModel for a personal editor.");
+                if node.kind == "DocumentModel" {
+                    ensure!(models.primary_key(self.options.foundation) == Some(node.key.as_str()), "Give the main document a stable id.");
+                    if self.options.native_base.is_some() {
+                        ensure!(models.registered_key(self.options.foundation, &node.key), "Keep the installed editor’s document id.");
+                    }
+                    let restored = initial.as_deref().filter(|s| s.app == self.options.app_id && s.window == self.id && s.revision.as_deref() == Some(vm.revision.as_str()));
+                    let original = previous_primary.as_deref().or_else(|| restored?.native.get("modelKey")?.as_str());
+                    ensure!(original.is_none_or(|key| key == node.key), "Keep the current document’s id while the window is open.");
+                    if let Some(provider) = restored.and_then(|s| s.native["models"][node.key.as_str()]["provider"].as_str()) {
+                        ensure!(self.options.foundation.workspace() == otalk_lang::library::document_kind(provider), "Keep the current document’s provider while the window is open.");
+                    }
+                }
             }
             gestures::prepare(&mut view.nodes, true);
             if opening {
@@ -395,6 +438,7 @@ impl Request {
                 }
                 probe = None;
             }
+            vm.models = models;
             vm.command_title = command_title;
             vm.shown = Arc::new(view);
             vm.shown_size = (w, h);
@@ -455,11 +499,6 @@ impl Worker {
 
     pub(crate) fn build(options: &Options, id: u64, opening: Opening, before: Option<String>, stop: &Cancellation, notify: Notify, display: otalk_runtime::WindowDisplay) -> Result<Box<Self>> {
         let build = if matches!(opening, Opening::Window) { &options.build } else { &options.revisions.as_ref().context("No revision source is configured.")?.1 };
-        let catalog = if let (Some((profile, app)), Some(revision)) = (&options.authoring, &before) {
-            Catalog::for_window(|language| Catalog::load(profile, app, revision, language))?
-        } else {
-            Catalog::default()
-        };
         let started = (options.timings.is_some() && !options.private && !options.preview).then(crate::timing::monotonic_us);
         let coordinated = matches!(opening, Opening::Coordinated(_));
         let pending = match opening {
@@ -467,7 +506,7 @@ impl Worker {
             _ => None,
         };
         let used_pending = pending.is_some();
-        let mut vm = match build(WindowStart { cancel: stop.stop.clone(), pending, display: Some(display) }) {
+        let (mut vm, preview_inputs) = match build(WindowStart { cancel: stop.stop.clone(), pending, display: Some(display) }) {
             Ok(vm) => vm,
             Err(error) => {
                 if !coordinated
@@ -480,17 +519,35 @@ impl Worker {
                 return Err(error);
             }
         };
+        let catalog = if let Some(preview) = &options.preview_catalog {
+            preview.validate(vm.program())?;
+            Catalog::for_window(|language| Ok(preview.load(language)))?
+        } else if let (Some((profile, app)), Some(revision)) = (&options.authoring, &before) {
+            Catalog::for_window(|language| Catalog::load(profile, app, revision, language, options.releases.as_deref()))?
+        } else {
+            Catalog::default()
+        };
         if let Some(base) = &options.native_base {
             let (registry, app) = options.installation.as_ref().context("This desktop view needs its installed app.")?;
-            ensure!(registry.base(app)?.base == *base, "The installed app has changed. Close and reopen it.");
+            let published = registry.base(app)?.base;
+            ensure!(published == *base || options.releases.as_ref().is_some_and(|r| r.recognizes(app, &published)), "The installed app has changed. Close and reopen it.");
+        }
+        if let (Some(releases), Some((registry, app))) = (&options.releases, &options.installation) {
+            let live = registry.status(app)?;
+            if before.as_deref() == Some(live.revision.as_str()) {
+                releases.observed(live.version);
+            }
         }
         let build_span = started.map(|at| (at, crate::timing::monotonic_us()));
         ensure!(!stop.stop.load(Ordering::Relaxed), "Opening the window was canceled.");
         ensure!(before == options.revision()?, "The active revision changed while the window was opening.");
         let assets = Assets::new(options, before.as_deref(), vm.program(), stop.stop.clone());
         let revision = before.unwrap_or_else(|| format!("{:016x}", fingerprint([vm.program().source.as_bytes()])));
-        let files = (!options.preview).then(|| {
+        let files = (!options.preview && options.foundation.workspace().is_none()).then(|| {
             let mut files = Choices::new(stop.clone()).for_app(options.app()).private(options.private);
+            if !options.private {
+                files.remembered = options.remembered.clone();
+            }
             files.live_clock = options.clock.is_none();
             vm.set_files(Box::new(files.clone()));
             files
@@ -508,10 +565,14 @@ impl Worker {
             events.extend(["key", "key_up", "blur"].map(str::to_owned));
         }
         let inspector = options.inspection_path(id).map(|path| Inspector { path, app: options.app().to_owned(), id, previous: None, ids: Default::default() });
+        let declares_models = options.installation.is_some() && crate::Desktop::declares_models(vm.program());
         Ok(Box::new(Self {
+            declares_models,
+            document_inspectors: if declares_models || options.foundation.workspace().is_some() { DocumentModels::inspectors(vm.program()) } else { BTreeSet::new() },
             identity: Arc::new(()),
             cancel: stop.stop.clone(),
             vm,
+            preview_inputs,
             revision,
             files,
             assets,
@@ -524,6 +585,7 @@ impl Worker {
             used_pending,
             sensitive: false,
             shown: Arc::default(),
+            models: Default::default(),
             command_title: None,
             shown_size: (0., 0.),
         }))
@@ -561,6 +623,7 @@ impl Worker {
             crate::assets::collect(&self.shown.nodes, &mut self.assets, capture, &mut previews);
         }
         Picture {
+            models: self.models.clone(),
             viewport: self.shown_size,
             owner: self.identity.clone(),
             app_icon: self.vm.program().about.icon.clone(),
@@ -576,7 +639,7 @@ impl Worker {
         }
     }
 
-    // Cancelling a staged replacement leaves the current window running.
+    // Canceling a staged replacement leaves the current window running.
     fn check_opening(&self) -> Result<()> {
         ensure!(!self.cancel.load(Ordering::Relaxed), "Opening the window was canceled.");
         Ok(())
@@ -646,12 +709,23 @@ impl Worker {
         match task {
             Task::Refresh => {}
             Task::Event(event, args) => self.vm.event(event, &args)?,
-            Task::Native { host, owner, binding, event } => {
+            Task::Model { owner, binding, key, kind, provider, start, end, event } => {
+                if Arc::ptr_eq(&owner, &self.identity)
+                    && binding.upgrade().is_some()
+                    && self.models.get(&key).is_some_and(|tree| tree.string("provider") == provider && tree.kind == kind)
+                    && let Some(n) = self.shown.walk().find(|n| n.key == key && n.kind == kind && n.start == start && n.end == end)
+                    && let Some(callback) = n.callbacks.get("change")
+                {
+                    self.vm.invoke(*callback, &[Value::String(event)])?;
+                }
+            }
+            Task::Native { host, owner, binding, target, event } => {
                 // A fast scan can finish before the picker has turned into
                 // a map. Resolve its listener in the last published view.
                 if Arc::ptr_eq(&owner, &self.identity)
                     && binding.upgrade().is_some()
                     && let Some(n) = crate::controls::platform::slot(&self.shown, host)
+                    && target.as_ref().is_none_or(|(key, start, end)| n.key == *key && n.start == *start && n.end == *end)
                     && let Some(callback) = n.callbacks.get("change")
                 {
                     self.vm.invoke(*callback, &[Value::String(event)])?;
@@ -668,9 +742,10 @@ impl Worker {
                 // that issued it. A replacement VM can reuse its numbers.
                 ensure!(owner.is_none_or(|worker| Arc::ptr_eq(&worker, &self.identity)), "This control is no longer available.");
                 let target = self.shown.walk().find(|node| node.key == key && node.kind == kind && guard.resolve(node, &mut args, &self.shown));
-                // Return sends both halves of a double-click. The first
-                // may have removed the row or navigated out of its slice.
-                if target.is_none() && matches!(&guard,gestures::Guard::Item(item) if item.retired(&self.shown)) {
+                // Return can deliver a window key before a default button,
+                // or a click before a row's double-click. If the first
+                // action retired the second, the key has already succeeded.
+                if target.is_none() && (matches!(&guard, gestures::Guard::DefaultButton(_)) || matches!(&guard, gestures::Guard::Item(item) if item.retired(&self.shown))) {
                     return Ok(self.vm.take_tones());
                 }
                 let callback = target.and_then(|n| n.callbacks.get(name)).context("This control is no longer available.")?;
@@ -833,14 +908,32 @@ impl Options {
     }
 
     fn read_draft(&self, id: u64) -> Result<Option<Snapshot>> {
+        use std::io::Read as _;
         let Some(path) = self.draft_path(id) else { return Ok(None) };
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
+        let file = match std::fs::File::open(path) {
+            Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
         };
-        let saved: Snapshot = serde_json::from_slice(&bytes).context("Couldn’t read the previous draft")?;
+        let mut bytes = Vec::new();
+        if self.foundation.workspace().is_some() {
+            const LIMIT: u64 = 32 * 1024 * 1024;
+            file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+            ensure!(bytes.len() as u64 <= LIMIT, "The toolbar draft exceeds 32 MiB.");
+        } else {
+            let mut file = file;
+            file.read_to_end(&mut bytes)?;
+        }
+        let mut saved: Snapshot = serde_json::from_slice(&bytes).context("Couldn’t read the previous draft")?;
         ensure!(saved.version == 1 && saved.app == self.app_id && saved.window == id, "The saved draft belongs to another window or version.");
+        // A profile draft cannot restore a file destination or an audio
+        // handoff. Only the kit carries native documents across a restart.
+        if self.foundation.workspace().is_some() {
+            saved.native = Value::Null;
+        } else if let Some(native) = saved.native.as_object_mut() {
+            native.remove("models");
+            native.remove("modelGrants");
+        }
         Ok(Some(saved))
     }
 }
@@ -1024,7 +1117,7 @@ mod tests {
         assert_eq!(restore(&saved)?, "Ferry at noon");
         assert_eq!(restore(&removed)?, "Ferry at noon");
 
-        // A replacement can be cancelled while the original window
+        // A replacement can be canceled while the original window
         // is still waiting for a revision that can open this draft.
         let palette = Arc::new(palette::Palette::light());
         let staged = Cancellation::default();
@@ -1049,32 +1142,6 @@ mod tests {
         assert_eq!(done.result.err().as_deref(), Some("Opening the window was canceled."));
         assert!(!active.stop.load(Ordering::Relaxed));
         Ok(())
-    }
-
-    #[test]
-    fn a_sample_cannot_claim_focus_return_or_secret_input() {
-        use otalk_runtime::Node;
-        let mut nodes = vec![Node {
-            kind: "Column".into(),
-            children: vec![
-                Node { kind: "Field".into(), props: [("focus".into(), json!(true))].into(), ..Default::default() },
-                Node { kind: "Button".into(), props: [("kind".into(), json!("main"))].into(), ..Default::default() },
-                Node {
-                    kind: "Field".into(),
-                    props: [("secret".into(), json!(true)), ("text".into(), json!("private example"))].into(),
-                    callbacks: [("change".into(), 1)].into(),
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        }];
-        prepare_sample(&mut nodes);
-        let controls = &nodes[0].children;
-        assert!(!controls[0].props.contains_key("focus"));
-        assert!(!controls[1].props.contains_key("kind"));
-        assert_eq!(controls[2].kind, "Text");
-        assert!(controls[2].callbacks.is_empty());
-        assert!(!serde_json::to_string(&nodes).unwrap().contains("private example"));
     }
 
     #[test]

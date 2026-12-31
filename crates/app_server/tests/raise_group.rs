@@ -257,8 +257,11 @@ fn program() {
         // opened them.
         let a = app.open_window(WindowSpec::new("Folder A", 240.0, 160.0), folder("Folder A"));
         let b = app.open_window(WindowSpec::new("Folder B", 240.0, 160.0), folder("Folder B"));
-        act.add(&a);
+        // Viewer reserves the active file's place before adding the
+        // other documents. These windows may reach the display in any order.
+        let front = act.place();
         act.add(&b);
+        front.add(&a);
         // A new window with a place: it opens behind.
         let c = WindowSpec { raise_group: Some(act.place()), ..WindowSpec::new("Folder C", 240.0, 160.0) };
         app.open_window(c, folder("Folder C"));

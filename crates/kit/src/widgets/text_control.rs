@@ -65,7 +65,7 @@ impl TextControl {
     /// `LABEL_GAP`): what goes under the field and with it (an inline
     /// error) starts there.
     pub fn label_room(label: &str) -> f32 {
-        f32::from(style::text_width(crate::words::of(label.to_owned()), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + m::LABEL_GAP
+        f32::from(style::text_width(crate::words::of_text(label), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + m::LABEL_GAP
     }
 }
 
@@ -190,6 +190,82 @@ mod tests {
         check("Destination");
         window.update(|form, cx| form.address.update(cx, |field, cx| field.set_unlabelled(true, cx)));
         assert!(lint::drawn(&window, |cx| crate::agent::tree(cx).nodes.iter().all(|n| n.role != "TextInput")));
+        window.close();
+    }
+
+    #[test]
+    fn only_the_field_with_the_keyboard_paints_a_ring_after_the_form_changes() {
+        struct Login {
+            fields: [Child<TextField>; 3],
+            intro: bool,
+        }
+
+        impl View for Login {
+            type Message = ();
+
+            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+                let mut form = div().flex().flex_col().gap(px(m::SPACING));
+                if self.intro {
+                    form = form.child("Remote Desktop").child("Enter the computer name.");
+                }
+                for field in &self.fields {
+                    form = form.child(TextControl::new(cx, field));
+                }
+                form
+            }
+        }
+
+        let _lint = lint::Lint::new();
+        let window = open_window(WindowOptions::new("Login", 360., 220.), |cx| Login {
+            fields: [cx.new_view(|_| TextField::new().name("Computer")), cx.new_view(|_| TextField::new().name("Username")), cx.new_view(|_| TextField::new().name("Password").password(true))],
+            intro: true,
+        });
+        let activate = |active| {
+            lint::drawn(&window, move |cx| cx.headless_active(active));
+            lint::until_drawn(&window, "the login window to change activation", move |_, cx| cx.is_window_active() == active);
+        };
+        let check = |expected, ring| {
+            let marked = lint::drawn(&window, |cx| {
+                let ink = style::c(theme::palette().keyboard_navigation);
+                let fills = review::drawn_fills(cx);
+                // The ring spans the field. A caret with the same color does not.
+                cx.agent_nodes()
+                    .into_iter()
+                    .filter(|n| n.role.ends_with("Input"))
+                    .enumerate()
+                    .filter_map(|(row, n)| {
+                        let painted = fills.iter().any(|f| {
+                            f.color == [ink.h, ink.s, ink.l, ink.a]
+                                && f.rect.width() >= f32::from(n.bounds.size.width)
+                                && (f32::from(n.bounds.top())..f32::from(n.bounds.bottom())).contains(&f.rect.center().y)
+                        });
+                        (n.focused || painted).then_some((row, n.focused, painted))
+                    })
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(marked, [(expected, true, ring)]);
+        };
+        activate(true);
+        window.update(|form, cx| form.fields[0].focus(cx));
+        check(0, true);
+        // The Password row now sits where Computer was. Computer still has the keyboard.
+        window.update(|form, cx| {
+            form.intro = false;
+            cx.invalidate();
+        });
+        check(0, true);
+        let swap = || {
+            window.update(|form, cx| {
+                form.fields.swap(0, 2);
+                cx.invalidate();
+            });
+        };
+        swap();
+        check(2, true);
+        // Moving the focused row in a background window must leave every ring hidden.
+        activate(false);
+        swap();
+        check(0, false);
         window.close();
     }
 

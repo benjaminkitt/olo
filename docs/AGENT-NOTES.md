@@ -130,21 +130,24 @@ describe the incidents in which they were used.
   To see them on a private desktop, set
   `RUST_LOG=info,app_server::headless=debug` before starting
   `tsession`. Keep that setting out of performance runs.
-- **Test a change to Browser's window with the released engine.** A
-  change that touches only `apps/browser` needs no Ladybird build. Check
-  `git log TAG..HEAD -- crates/browser-engine tools/browser/adapter
-  tools/browser/patches` first: it must list nothing. Unpack the
-  release and copy its set from `share/olo/Browser/Engine/Versions/`
-  into `$TMPDIR`. Replace `bin/olo-browser` and `bin/olo-browser-engine`
-  with your dev builds, copy `data/words/*.txt` over
-  `share/olo/words/` (the set reads its own catalogs, so new words stay
-  English without this) and delete `Browser.json` and `Browser.sig`.
-  Link the worker to the adapter as `stage-engine` does (`patchelf
-  --set-rpath '$ORIGIN/../lib' --add-needed libolo-ladybird.so`), or it
-  stops at once with exit status 1. `target/debug/olo-browser-package
-  develop DIR` signs the set and prints the key for
-  `OLO_BROWSER_ENGINE_DEV_KEY`. Sign again after each rebuild. A second
-  set with the old window gives the failing run of the same check.
+- **Test a Browser window change with the released adapters.** For
+  edits confined to `apps/browser`, check `git diff TAG -- crates/browser-engine
+  tools/browser` and look for new files there. If the engine code or
+  pins differ, [stage a fresh set](BROWSER.md#build-a-test-copy).
+  Otherwise copy the release's entire `share/olo/Browser/Engine/Versions/DIGEST`
+  directory to a new test directory under `$TMPDIR`. Work on that copy.
+  Replace `bin/olo-browser` with your development build and copy the
+  current `data/words/*.txt` to `share/olo/words/`. Browser reads the
+  catalogs from its own set.
+  Replace each included worker with a separate copy of your development
+  `olo-browser-engine`. Leave `lib/chromium/olo-browser-engine` as built.
+  For Ladybird run `patchelf --set-rpath '$ORIGIN/../lib' --add-needed
+  libolo-ladybird.so bin/olo-browser-engine` in the test directory.
+  After each rebuild, remove `Browser.json` and `Browser.sig` from the
+  test copy. Run the development build's `olo-browser-package develop DIR`
+  and set `OLO_BROWSER_ENGINE_DEV_KEY` to the public key it prints.
+  Run `olo-browser-package verify DIR` before the private desktop check.
+  Keep a separate copy of the previous build to reproduce the failure.
 - **Give each page of a Browser check its own title.** A check that waits
   for a title can be satisfied by the page before it, and its click then
   lands there (`tools/browser/open-check`).
@@ -3045,10 +3048,14 @@ a pane shows nothing of them.
   `terminal ownership changed … reason=create|disconnect|disown`; a
   stream's end, `request complete … path=/api/data … duration=…`; a
   command started, `no shell trampoline, starting command directly …
-  command=…` (this account's login shell is brush, which Rex has no
-  trampoline for, so every `rex run` command is its terminal's first
-  process here, `--shell=none` or not). It does not say when a block's
-  command ends or why.
+  command=…`. The journal does not say when a block's command ends or why.
+- **Check the first terminal frame if an agent exits on startup.** With
+  Rex 1.0.0-snapshot.2912 and Brush, an interactive shell can exit with
+  `error: failed to source file: +m` before the agent starts. Brush reads
+  a shell option as a filename. The agents service sets `shell` to
+  `none` because it already supplies the program, arguments and
+  `path_prepend`. Rex still gives the program a terminal. Leave the
+  user's login shell alone.
 - **What a hang-up looks like to the command, measured on a private
   server:** a resize is SIGWINCH from the kernel (`si_code` 128) and
   nothing else; a tab closed through the server
@@ -5635,6 +5642,11 @@ Learned on the second pass (2026-11-20):
   dropped 20,000 times) failed at once, and passes with `LOCK_UN`
   before the close. Whoever comes after a holder that died asks more
   than once, for the same reason.
+  Tracker used to skip Trash recovery while a child held the folder
+  open. Use `olo_files::kept::Locked` to release the lock on drop.
+  In tests, keep a `File::try_clone` open across that drop. Check that
+  a live owner blocks recovery and the copy alone does not.
+  This exercises the real startup path without racing a child process.
 - **An edit script over several files: assert everything, then write
   everything.** A Python edit that writes file A, then fails an
   assertion on file B, leaves half a change (three times in one
@@ -6215,6 +6227,15 @@ Pro 14" (M1 Pro, 2021: J314s)". What met an agent working on it:
   computer to list devices (thirteen libraries here, NVIDIA's waking
   its card each time). A crash "at exit" in a test with all tests
   passed: `coredumpctl info PID` and look at every thread.
+- **Check the process status after Close.** A private Browser passed
+  every frame check and then crashed. The display had acknowledged
+  Quit in 9 ms. Vulkan was still unloading drivers when the old
+  two-second wait ended. In the core, main's instruction pointer no
+  longer belonged to a mapped library. A second run saved the live
+  process's memory map and identified `libEGL_nvidia`. The display
+  thread was in `vkDestroyInstance`. `tools/browser/installed-check`
+  now waits for the UI process and checks its exit status. A readable
+  pidfd alone also reports a crash.
 - **What std's backtrace reads to name a frame** (the crash report's,
   `Backtrace::force_capture`; tried 2026-12-10 with a probe and a
   release olo-armada made to panic, `OLO_CRASH_CHECK=panic`): the
@@ -6509,7 +6530,11 @@ their host's"):
      `tsession` sets both to a private address and keeps
      `OLO_REX_AGENTS_DIR` in its own folder. To use a test server,
      pass its socket path to `tsession run` as `REX_SERVER_SOCKET`.
-     `tools/dev/test-tsession-home` checks both clients’ settings.
+     A cold Quick Terminal launch comes from app_server and misses a
+     `run` override. The private Rex test gives the same server a
+     second listener on `$TSESSION_DIR/test-rex.sock` and starts that
+     desktop with `--private-rex`. `tools/dev/test-tsession-home` checks
+     both clients’ settings and rejects links to another socket.
   Put right by retiring the wrong service and asking once through the
   installed helper from the real environment (`~/.local/share/olo/
   rex-link/olo-rex-link-ID-ARCH agent retire`, then `… agent list`):
@@ -10345,6 +10370,14 @@ With `--map-root-user` tsession looks for its busd in root's home, and
 doesn't start. `unshare` goes on after a `SIGTERM`, so a limit on it is
 `timeout -s KILL`.
 
+The same applies to `olo-screen stop`. Separate `OLO_SCREENS_STATE`
+and `XDG_RUNTIME_DIR` folders isolate the descriptors. Stop also looks
+for sessions that started before they could write a descriptor. A test
+in Jato's user namespace could see a running Agent Screen outside the
+test but could not read its environment. Stop correctly refused the
+cleanup. Give the CLI and both test sessions a private process list
+as in `apps/screen/tests/screens_state_isolation.rs`.
+
 ## A click can come before what it is for is on the screen (2026-12-26)
 
 An app's tree (`{"tree":true}`) lists a surface's controls once they are
@@ -10431,34 +10464,149 @@ reported “build paths changed” for unrelated dependencies. With
 the default feature list taken into account, the same 15 packages
 exported 18 programs in a single build.
 
-### Check the video track when changing Chromium
+## When Rex says a LAN host hasn’t answered (2026-12-29)
 
-Chromium 158 can play an MP4's AAC track to completion without showing
-a single HEVC picture. In Browser, run `tools/browser/codec-check` with
-`--engine chromium --h264 --hevc --aac` and a new picture directory.
-It checks pixels at the end and after two seeks. Ladybird's separate
-libavcodec cannot supply a missing decoder to CEF.
+Check the time of the interruption against both ends. A desktop
+with a live gigabit cable used Wi-Fi because NetworkManager still
+had the Ethernet lease and address, but its subnet and default
+routes were gone. The DHCP router option and the active IP4Config
+gateway can disagree. Service Order shows the preferred order, and
+its check mark shows which link Olo can confirm is carrying traffic.
 
-Dawn in the Chromium source archive runs its own Go compiler. A GOROOT
-from the login shell paired that compiler with the host's Go tools and
-stopped source generation. Keep the host GOROOT out of the SDK build.
+Compare round trips to the same host over each interface. Check the
+route and active SSH connections after recovery. Rex times the oldest
+unanswered input. A later stall can have a different cause even if
+the banner looks the same. In this case the route and round trips
+stayed healthy during a second stall while the host ran out of swap.
 
-Run the same codec check with `TSESSION_GPU=1`. On NVIDIA, Chromium
-selected an XB30 shared buffer for software-decoded Main 10 frames.
-The page and its canvas showed black even though the video reported
-the right dimensions, time and frame count. Sending the original I010
-planes to Chromium's texture uploader kept GPU presentation working.
+For regression tests, NetworkManager 1.58 could still report the old
+gateway 200 ms after losing the routes. Later, its active connection
+still claimed to be primary after the gateway had gone. Follow the IP
+configuration signals and check the leased address, gateway and route
+list on the same device. Keep all fault injection on a private bus.
 
-### Reusing Ladybird's build helpers
+## QA for an OTalk change and a publisher update (2026-12-29)
 
-On the second build of the same Ladybird pin in a different directory,
+Run the staged app in a disposable profile after checking the draft.
+In Listening Log, the checked tree included the formula bar, grid and
+sheet tabs. A form scroller in the inspector left the actual grid with
+zero height. Inspect a visible cell and type into it. Switch to another
+pane, reload and return to the cell. Repeat once while a new permission
+decision is pending. A temporary choice should leave a second window
+waiting for its own answer. **Always Allow** should unlock the same
+service in both windows. Revoke it under **Change App ▸ Review Access…**
+while both editors have unsaved work. Check both drafts after granting
+access again, then close and reopen the app in the same profile.
+
+For a document request, keep a client waiting at a protected question
+in one window. Change the selection, revoke access in the other window
+and answer the old question. The old revision must never authorize the
+edit. Use a fresh profile for the next run. The one-host rule applies
+even when two test desktops point at the same app directory.
+
+Check the OTalk handoff and the kit's binary upgrade together.
+
+```sh
+jato dev test -p otalk-kit -p olo-kit --features olo-kit/lint --lib -- workspace_first_model a_checked_restart
+```
+
+The OTalk test adds a sheet after launch and blocks the kit's restore
+file in a private runtime directory while the profile draft stays
+writable. The move must return a refusal and leave 53 in cell A1.
+The test then restores the sheet from the private handoff and checks
+that a new revision asks for access again. The kit test retries a
+failed upgrade. It must recover edits made after the failed write
+and clear the upgrade waiting marker.
+
+To review an older installation, use the exact package under
+`crates/otalk-examples/history` and export the new one with the same
+host's `samples` command. An agent invoking a menu from a test can leave
+the pointer resting exactly over a new dialog's button. Move the
+pointer to the title tab before opening **Change App** as a user would.
+Olo guards a click on a button that appeared under a stationary pointer.
+
+For a saved agent request, verify the draft from the real **Ask for a
+Change** window. Use the named profile with `requests`, `outline`,
+`batch`, `preview` and `reply`. Check the returned ID, effects and
+revision. A checked reply enables comparison without changing the
+running app. A test that waits only for **Refresh Review** can miss the
+successful reply, which already shows **Compare**.
+
+Check an OTalk review on a second display with a document on each
+display. Open **Review Access** on one and **Review Update…** on the
+other. Reload in both orders. Check the Wayland parent, the full frame
+including the title tab, the display and keyboard focus. The saved key
+alone cannot match a dialog whose parent disappeared. The first layout
+of its owner is a safe time to reopen it. Never infer the intended
+owner from the keyboard in a worker.
+
+Move **Ask for a Change** near a corner occupied by Deskbar and continue
+to the agent chooser. The larger window needs room for its frame on
+that display. Check once before a reload and once after. Keep an empty
+surface out of placement calculations until the client provides a real
+size. An early resize request once left DeskCalc at one pixel square.
+Also check a deliberate overlap and a change of display origin. Those
+must preserve the user's placement.
+
+Check a personal Rex tool twice, with Rex closed and with its window
+behind the app. A first launch creates the app's private Rex profile.
+The installer owns the record store in its unpublished directory.
+Asking the live broker to open that store too used to fail before
+the first tool appeared. A test that stopped at Cancel missed this.
+Try it from a 58-byte runtime path too. The app's launch and offer
+sockets both need to fit.
+
+The second click must raise the existing Rex window. Check the focused
+surface on the private desktop, then try a different tool and revoke
+the first one. A background Rex process needs the Wayland activation
+token from the calling window. Keep that token out of script events
+and saved state.
+
+## Check the video track when changing Chromium
+
+Chromium 158 can play an MP4's AAC track to the end without showing
+a single HEVC picture. Run `tools/browser/codec-check` with a fresh
+picture directory and `--engine chromium --h264 --hevc --aac`. The
+check reads the HEVC pixels at the end and after two seeks. Ladybird's
+separate libavcodec cannot supply a missing decoder to CEF.
+
+Repeat with `--gpu` to set `TSESSION_GPU=1` and require DMA-BUF frames.
+On NVIDIA, Chromium selected an XB30 shared buffer for Main 10 frames
+decoded in software. The video and canvas were black even though the
+dimensions, time and frame count looked right. Passing the original
+I010 planes to Chromium's texture uploader kept GPU presentation working.
+
+Dawn runs the Go compiler from the Chromium source archive. An inherited
+`GOROOT` paired that compiler with the host's Go tools and stopped source
+generation. Keep the host's `GOROOT` out of the SDK build.
+
+## Chromium file choices
+
+Chromium checks the paths of read-only upload copies. If `TMPDIR` points
+under `/run` or into the user's cache, a site's `showOpenFilePicker()`
+can abort after the user clicks Open. The ordinary worker now uses its
+own temporary folder under `/var/tmp`, with `/tmp` as a fallback.
+`tools/browser/handles-check` tests a cache directory and checks that
+declining a folder leaves no copies of the files behind.
+
+## Reusing Ladybird's build helpers
+
+On a second build of the same Ladybird pin in a different directory,
 a cached Rust helper looked for the IPC generator in the first checkout.
-The build now reads `LADYBIRD_SOURCE_DIR` when the helper runs. Test a
-pin change with a second source directory and the same build cache.
+The helper now reads `LADYBIRD_SOURCE_DIR` when it runs. Test a pin
+change with a second source directory and the same build cache.
 
-Chromium checks the paths of read-only upload copies. If `TMPDIR` is
-under `/run` or the user's cache, a site calling `showOpenFilePicker()`
-can get an abort after the user clicks Open. The normal worker now
-uses a private temporary folder on disk. `tools/browser/handles-check`
-exercises this with a cache directory and checks that declining a
-folder leaves no copies of the files behind.
+## When a Viewer test reports success and crashes on exit (2026-12-30)
+
+Check the child process's exit status. In one core dump, the main
+thread was freeing the Intel driver in `_dl_fini` while a video worker
+was in `vaInitialize`. In a second, `vaInitialize` crashed while an
+`atexit` handler was already waiting for the worker. Stop playback
+at the end of the program's looper and at the end of each resident
+lint. Keep driver setup and probing outside the playback lock so the
+window can close while the driver starts.
+
+When repeating an exported Viewer test away from its build folder,
+point `OLO_DATA` to the checkout's `data` directory. Otherwise an older
+installed catalog can leave the playback controls translated and the
+new trim controls in English.

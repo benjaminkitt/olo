@@ -61,6 +61,11 @@ shows. The list toolbar follows the list. The Back button appears when
 the list gives up its place. Keep the return action in the app so it
 can decide whether to preserve a draft or ask before discarding it.
 
+If a total or command must stay visible during editing, put it in
+a `Toolbar()` directly under `Workspace` and omit `scope`. Try a
+330 × 207 preview with the form open as well as a wide preview.
+Check that the total and any disabled controls still appear.
+
 For a document and Find results, pair `Pane(.document)` with
 `Pane(.inspector)`. Use `TabBar(scope: .document)` for the open files.
 For a chooser like Billing’s projects, pair a `.navigator` with a
@@ -118,6 +123,16 @@ shows it. When a long name won’t fit, the idle field shows both ends
 with an ellipsis in the middle. Hover or edit to see the full name.
 Checks and screen readers still get the full text.
 
+A short hint can keep an example legible in a narrow tile. For example,
+`Field(query, name: "Find character", hint: "Name, character or U+0041",
+compact_hint: "A or U+0041", change: text => query = text)` shows the
+full hint in the empty field when it fits. Otherwise the kit tries
+the short one. If neither fits, the field stays blank. Its name
+stays the same.
+Preview the empty field in a wide window and a narrow tile. Both
+`props.hint` and `props.compact_hint` appear at either size. The kit
+chooses which one to draw from the space inside the field.
+
 A `DatePicker` accepts a typed date or a day from the calendar. If the
 window has one date field and enough room, Olo can show the month
 below the field. Otherwise it opens a popup. Press Alt+Down to enter
@@ -138,6 +153,12 @@ that specify `selected`. `ActionBar` puts actions at the end. Use one
 `.main` button for the usual action. Put `Space()` between groups if
 you need a separate action on the left. Buttons can wrap to another row.
 
+When a control lets Enter reach the window, OTalk runs `on key` first.
+If it succeeds and the same default button is still enabled with the
+same label, Enter presses it. Put Save in the button's `press` handler
+so one press saves once. If Enter closes a confirmation, it cannot
+also press the Save button that appears in its place.
+
 Give a long button a `short` caption if one is clear. A toolbar of
 buttons measures the translated labels, then tries short captions and
 smaller text at the same button height. A short window can move trailing
@@ -153,6 +174,12 @@ Give a control an ID and keep it when the layout changes. For the
 `Choices` with ID `preset` in Mixer, put `"preset.options.0": "Speech"`
 in `catalogs/en.json` and `"preset.options.0": "Sprache"` in
 `catalogs/de.json`. Translate each option at its original index.
+
+App Update lists new and revised rules from `spec.md`. For a rule
+ending in `{calculator.modes}`, use `spec.calculator.modes` in the
+catalogs. Give the English entry the exact prose without the bullet,
+the rule ID or the markup around editable values. If someone rewrites
+the rule, Olo shows the new text until the English entry matches again.
 
 For a button with a changing label, use a case for each possible caption.
 For example, give `Button(if done { "Done" } else { "Next" }, id: "advance")`
@@ -247,6 +274,13 @@ rows with the same height.
 | A consequence to review | Show `Confirmation` while the decision is pending. Supply both handlers. Cancel is the default. |
 | Work that can take time | Run a task. Bind `Progress` to the number done and the total, with a callback to cancel the task. |
 | A few figures at a glance | Put `Metric` readings in a `Dashboard`. The available width determines the number of columns. |
+
+For a `Confirmation` with `id: "discard"`, preview the buttons with
+`{"op":"click","key":"discard/cancel"}` and
+`{"op":"click","key":"discard/accept"}`. Test them in separate
+previews. Cancel stays the default when its label says Keep Editing.
+To include the question in a reply, stop the shared steps when
+the confirmation appears. Try its buttons in `draft_steps`.
 
 ## Browse and edit
 
@@ -483,11 +517,17 @@ into a menu when the labels need more room.
 
 Put a single editable `Field` inside a `Readout` for a calculation.
 Supply the previous expression and any error as `previous` and
-`problem`. A `Keypad` preserves button order and the requested column
+`problem`. For a message from `expression_error`, set
+`localize_problem: true`. Olo translates the message and a matching
+`value`. Your checks see the original message. Leave this option off
+for text someone entered or a message from your own app.
+A `Keypad` preserves button order and the requested column
 count as the window changes size. For DeskCalc the five columns hold
 four rows of basic keys or eight rows of scientific keys. Use a
 top-level `Commands` group with buttons and separators to offer choices
-in the context menu and Command Palette.
+in the context menu and Command Palette. Right-click or press Shift+F10
+to open the popup. In a regular installed window, **Change App** at
+the bottom opens the editing and review commands.
 
 For a settings window put a `Preview` and a `Form` in a `Split`. The
 form scrolls independently when space is short. Put a unit, such as
@@ -536,24 +576,61 @@ Set `empty` for a grid with no cells and `problem` to explain an error.
 Omit `change` or set a `locked` message to allow browsing without
 edits. Tab skips a disabled grid.
 
-## Built-in desktop views
+## Desktop controls
 
-These installed examples have a matching Rust component. Change these
-examples with layers. Copying a component into another app or renaming
-a package cannot grant access. Safe, private and preview windows show
-an explanation in place of a native view.
+Use `otalk guide models` for a complete app with two services.
+Keep data and operations inside the service. Describe the panes, commands,
+filters and callbacks in OTalk. A preview works with example data.
+Adding controls to a personal app asks for approval when it opens.
+File reads, recording, sign-in and process actions keep their own
+confirmation and selection rules.
 
-| Example | Shipped controls | Layer target |
+For a running app, ask the client for an `outline`. Match its package
+version before writing a layer. Keep the IDs of the document, its
+controls and its service when rearranging them.
+
+| App | Examples of parts | Places to edit |
 | --- | --- | --- |
-| Tracker | `FolderView` reports view changes. | `initial-navigator` sets Navigator visibility when a window opens. |
-| DiskUsage | `VolumePicker` and `UsageMap` share one scan. Show one at a time. | `initial-collector` sets the Collector’s initial visibility. |
-| Activity | `ActivityBrowser` reports the selected section. | `page-order` lists the sections to put first. |
-| Screenshot | Keep `CapturePreview`, `CaptureDestination` and `CaptureActions` together. | `delay-preset` adds a button for a delay of 0 to 60 seconds. |
-| Rex | `TerminalLayout` binds the navigator, panes, status, menus, keys, commands and settings to one workspace. | `workspace-navigator` sets the list order and preview sizes. |
+| Tracker | `FolderModel`, `FolderNavigator`, `FolderItems` | `tracker-navigator`, `tracker-status` |
+| DiskUsage | `VolumePicker`, `UsageModel`, `UsageRings` | `scan-layout`, `measurement-commands` |
+| Activity | `MonitorModel`, `ResourceGraph`, `ProcessList` | `activity-overview`, `monitor-commands`, `process-browser` |
+| Remote Desktop | `DisplayModel`, `DisplayLogin`, `RemoteScreen` | `display-parts`, `display-login`, `display-bar` |
+| Draw | `VectorPage`, `VectorPalette`, `VectorInspector` | `palette-tools`, `drawing-inspector` |
+| Sound Recorder | `AudioTransport`, `TrackTimeline`, `AudioInspector` | `transport`, `sound-inspector` |
+| Tables | `SheetGrid`, `FormulaBar`, `SheetTabs` | `formula-line`, `sheet-footer` |
+| Compare | `ComparisonSource`, `DiffLines`, `ComparedImage` | `comparison-layout`, `comparison-sources` |
+| Databases | `TableNavigator`, `DataGrid`, `SqlEditor` | `database-records`, `database-inspector` |
+| Font Book | `FontPanel`, `FontProof`, `FontSplit` | `font-preview`, `font-filters` |
+| Paint | `BitmapSurface`, `BitmapToolbox`, `BitmapInspector` | `paint-workspace`, `paint-side-panel` |
+| Screenshot | `CapturePreview`, `TakeScreenshot`, `SaveScreenshot` | `capture-actions`, `delay-preset` |
+| Rex | `TerminalLayout`, `WindowStyle`, `RexSetupTool` | `session-swatches`, `session-window-style` |
+| DeskCalc | `Keypad` and the result menu | `result-commands` |
 
-DeskCalc (`calculator`) uses a `Keypad`. Keep the base intact to preserve its
-window settings and shortcuts. In version 2, extend `result-commands` to
-add a context menu command. Run `otalk guide` for layer examples.
+In Remote Desktop the service handles sign-in, certificate approval,
+drawing and input. The script receives only changes in phase,
+including `idle`, `connecting`, `certificate`, `authenticating`, `connected`
+and `failed`. Hiding the screen disconnects it. Restoring a window
+shows the connection form. A script cannot read the address, username,
+password, keystrokes or pixels.
+
+Each file editor is a `DocumentModel`. Pass the provider name and a
+mode. Pair a changing tool with a `change` handler. Preserve the original
+ID and one primary surface in a shipped editor. In a new app you can put
+several models side by side, hide them and resume editing by ID. See
+`guide models` for the required surfaces. These are the accepted modes.
+
+| Provider | Mode |
+| --- | --- |
+| `draw` | `select`, `rectangle`, `ellipse`, `diamond`, `line`, `arrow`, `text`, `pen`, `nodes`, `elbow`, `pan`, `library`, `guides`, `square`, `circle`, `straight`, `horizontal-guide`, `direct`. Append `:grid`, `:smart` or `:grid-smart` for snapping. |
+| `recorder` | `linear`, `auto` or `quiet`. Add a panel such as `:mixer`, `:tracks`, `:input`, `:effects`, `:markers`, `:transcript`, `:library` or `:history`. |
+| `tables` | `values`, `formulas`, `format`, `data`, `charts`, `history`, `sheet`, `rules`, `find`, `pivot`, `page` |
+| `compare` | `files`, `folders`, `images`, `edit`, `unified`, `merge`, `overlay`, `reveal`, `blink`, `difference` |
+| `databases` | `browse`, `schema`, `query` |
+| `fontbook` | `specimen`, `glyphs`, `info`, `compare`, `pair`, `interface`, `compare:languages`, `compare:figures`, `pair:editorial` |
+| `paint` | `brush`, `pixel`, `line`, `box`, `erase`, `fill`, `pick`, `select`, `move`, `ellipse`, `lasso`, `wand`, `color`, `gradient`, `airbrush`, `clone`, `smudge`, `text`, `pan`. Append a slash and 1, 3, 5, 9, 15, 25 or 49, as in `"brush/5"`. |
+
+Paint and Draw report the tool name alone. Keep width and snapping
+in separate variables and rebuild the mode when the tool changes.
 
 In Rex, leave the terminal mounted when a tool opens. Keep the same
 `TerminalLayout` id and change the panels around it. Place the tab strip,

@@ -1,6 +1,6 @@
 //! The worker's main thread owns the engine's event loop. An adapter
 //! crash leaves the Browser window and its restore data live.
-use crate::{Launch, wire};
+use crate::{Backend, Launch, wire};
 use libloading::Library;
 use rustix::io::{FdFlags, fcntl_setfd};
 use std::{
@@ -13,6 +13,11 @@ use std::{
 };
 
 type Callback = unsafe extern "C" fn(*mut c_void, *const u8, usize, *const c_int, usize) -> c_int;
+
+// The same GPU-capable adapter serves the desktop and software screens.
+// Bit 4 says that OloLaunch includes the desktop's GPU device number.
+const REQUIRED_FEATURES: u64 = 1 | 4;
+const DMA_BUF: u64 = 2;
 
 #[repr(C)]
 struct Options {
@@ -74,7 +79,9 @@ pub fn serve() -> Result<i32, Box<dyn std::error::Error>> {
         || !launch.profile.is_absolute()
         || launch.modifiers.len() > crate::MAX_MODIFIERS
         || launch.memory_limit_mib == 0
-        || launch.software.is_some_and(|software| software != launch.modifiers.is_empty())
+        || launch.software.unwrap_or(false) != launch.modifiers.is_empty()
+        || (launch.modifiers.is_empty() && launch.gpu.is_some())
+        || (launch.backend == Backend::Chromium && !launch.modifiers.is_empty() && launch.gpu.unwrap_or(0) == 0)
     {
         return Err("Invalid Browser launch".into());
     }
@@ -121,16 +128,17 @@ pub fn serve() -> Result<i32, Box<dyn std::error::Error>> {
         let (Some(open), Some(run), Some(close)) = (api.open, api.run, api.close) else {
             return Err("Incomplete Browser adapter".into());
         };
-        // Require the base ABI, DMA-BUF and explicit GPU selection even
-        // on a software screen. An incomplete package must fail its smoke test.
-        let supported = api.features & 7 == 7;
         if api.revision.is_null()
             || api.protocol.is_null()
             || CStr::from_ptr(api.revision).to_bytes() != backend.revision().as_bytes()
             || CStr::from_ptr(api.protocol).to_bytes() != backend.protocol().as_bytes()
-            || !supported
+            || api.features & REQUIRED_FEATURES != REQUIRED_FEATURES
         {
             return Err(format!("Browser and {} have different versions or features", backend.name()).into());
+        }
+        if api.features & DMA_BUF == 0 {
+            wire::send(&socket, br#"{"type":"gpu_unsupported"}"#, &[])?;
+            return Err(format!("Browser needs a {} build with DMA-BUF support", backend.name()).into());
         }
         crate::package::check_profile(&launch.profile)?;
         let handle = open(&options);

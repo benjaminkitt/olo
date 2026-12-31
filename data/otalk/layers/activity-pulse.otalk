@@ -1,0 +1,26 @@
+// @layer {"id":"activity-pulse","name":"Processor and network","app":"activity","origin":"olo","version":1,"host":[1,1],"base":[3,3]}
+// @add pulse-enabled
+keep pulse = false "Show the network and CPU graphs in Overview"
+// @after monitor-commands
+Button("Network and CPU Graphs", id: "show-pulse", selected: pulse, press: () => pulse = !pulse)
+// @replace activity-overview
+view overview(style: Text, captions: Bool, legend: Bool, busy: Bool) for lines activity.pages, activity.layout {
+    if pulse {
+        ResourceGraph(["net-rx", "net-tx"], legend: legend, height: 108, id: "traffic")
+        ResourceGraph(["cpu", "cpu-system", "cpu-iowait"], legend: legend, height: 90, id: "processor")
+        ResourceValue("memory", id: "working-memory")
+    } else {
+        overviewTiles(style, captions, legend)
+    }
+    if busy { BusyProcesses(rows: 4, id: "busy-processes") }
+}
+// @checks
+check activity.layout "Switch from live traffic graphs to the usual overview." {
+    expect screen.has("show-pulse")
+    click("Network and CPU Graphs")
+    expect screen.has("traffic")
+    expect screen.has("working-memory")
+    click("Network and CPU Graphs")
+    expect !screen.has("processor")
+    expect screen.has("network-tile")
+}

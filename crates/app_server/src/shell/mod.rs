@@ -229,13 +229,13 @@ fn end_fullscreen_on_unmap(window: &WindowElement) -> bool {
 /// keyboard but was never seen, and Setup waited for it.
 pub fn in_front_of_fullscreen(space: &Space<WindowElement>, output: &Output, full: &WindowElement) -> Vec<WindowElement> {
     let Some(region) = space.output_geometry(output) else { return Vec::new() };
-    above_fullscreen(space, full).filter(|w| space.element_bbox(w).is_some_and(|b| region.overlaps(b))).cloned().collect()
+    above_fullscreen(space, full, region).filter(|w| space.element_bbox(w).is_some_and(|b| region.overlaps(b))).cloned().collect()
 }
 
-/// Input and drawing use the same stacking order. Only drawing has to
-/// include the shadow of a menu just beyond the display's edge.
-pub(crate) fn above_fullscreen<'a>(space: &'a Space<WindowElement>, full: &'a WindowElement) -> impl Iterator<Item = &'a WindowElement> {
-    space.elements().rev().take_while(move |w| *w != full).filter(|w| !w.meta().fullscreen.get())
+/// Input and drawing both exclude Scrolling columns kept on another display.
+/// Only drawing includes the shadow of a menu beyond the display's edge.
+pub(crate) fn above_fullscreen<'a>(space: &'a Space<WindowElement>, full: &'a WindowElement, region: Rectangle<i32, Logical>) -> impl Iterator<Item = &'a WindowElement> {
+    space.elements().rev().take_while(move |w| *w != full).filter(move |w| !w.meta().fullscreen.get() && w.kept_to().is_none_or(|clip| clip.overlaps(region)))
 }
 
 impl<BackendData: Backend> BufferHandler for AnvilState<BackendData> {
@@ -352,6 +352,27 @@ impl<BackendData: Backend> CompositorHandler for AnvilState<BackendData> {
 }
 
 impl<BackendData: Backend + 'static> AnvilState<BackendData> {
+    /// The first placement and the last check after reload must agree
+    /// even if the display or the window changed size in between.
+    pub(crate) fn rechecked_location(&self, window: &WindowElement, saved: &crate::layout::Placement) -> Point<i32, Logical> {
+        let at = self.saved_location(saved);
+        if !self.own_size(window) || window.meta().fullscreen.get() || window.meta().pip.get() || window.meta().confined.borrow().is_some() {
+            return at;
+        }
+        let Some(geo) = self.space.element_geometry(window) else { return at };
+        let frame = Rectangle::new(at, geo.size);
+        let Some(output) = self.saved_display(saved).or_else(|| self.frame_output(window, Some(frame))) else { return at };
+        let Some(display) = self.space.output_geometry(&output) else { return at };
+        let previous = if saved.width > 0 && saved.height > 0 { Rectangle::new(at, window.outer_size((saved.width, saved.height).into())) } else { frame };
+        // Keep an intentional overhang while the tab remains in reach.
+        // Keep the buttons visible when a dialog used to fit on this display.
+        let used_to_fit = saved.screen.as_ref().is_some_and(|(_, [_, _, w, h])| Rectangle::new(display.loc, (*w, *h).into()).contains_rect(previous));
+        let spills_over = used_to_fit && !display.contains_rect(frame) && window.0.toplevel().is_some_and(groups::is_dialog);
+        let bring_in = !self.groups.has(window) && (!tiling::in_reach(frame, display) || spills_over);
+        let map = layer_map_for_output(&output);
+        wm::fit_after_resize(&map, display, (!bring_in).then_some((window, previous)), frame).loc
+    }
+
     fn commit_inner(&mut self, surface: &WlSurface) {
         // (A key or a click followed to the display: this may be its
         // program's answer. One comparison when none is followed.)
@@ -843,6 +864,19 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         })
     }
 
+    /// A live toplevel, including a window parked or waiting for a
+    /// display or its parent. Wayland requests can arrive in any of
+    /// these states, even before the window draws for the first time.
+    pub(crate) fn registered_toplevel(&self, surface: &WlSurface) -> Option<WindowElement> {
+        use smithay::wayland::{compositor::get_role, shell::xdg::XDG_TOPLEVEL_ROLE};
+        if !surface.is_alive() || get_role(surface) != Some(XDG_TOPLEVEL_ROLE) {
+            return None;
+        }
+        let find = |list: &[WindowElement]| list.iter().find(|w| w.wl_surface().is_some_and(|s| *s == *surface)).cloned();
+        let found = self.window_for_surface(surface).or_else(|| find(&self.parked.0.borrow())).or_else(|| find(&self.waiting_for_display));
+        found.or_else(|| find(&self.waiting_for_parent)).filter(|w| w.alive())
+    }
+
     pub fn window_for_surface(&self, surface: &WlSurface) -> Option<WindowElement> {
         self.space.elements().find(|window| window.wl_surface().map(|s| &*s == surface).unwrap_or(false)).cloned()
     }
@@ -905,9 +939,8 @@ pub(crate) const ON_SCREEN_MARGIN: i32 = 8;
 /// all of it (tab included) is on the screen it is mostly on, where it
 /// can be: a window opened at the cascade position that is taller than
 /// the room below it moves up instead of hanging off the bottom. Windows
-/// the user is resizing, ones put back where they were, and a size the
-/// window was asked to take (zoomed, tiled, unzoomed: Olo placed it) are
-/// left alone.
+/// the user is resizing and sizes Olo chose are left alone. After a
+/// reload, keep the window where it was unless Deskbar hides its tab.
 ///
 /// An app doesn't make its window bigger than the screen, or change the
 /// size Olo holds it to (`held`, width and height: zoomed, tiled): it is
@@ -921,25 +954,25 @@ fn keep_on_screen(space: &mut Space<WindowElement>, surface: &WlSurface, window:
         return;
     }
     let Some(geo) = space.element_geometry(window) else { return };
-    if geo.size.w <= 0 || geo.size.h <= 0 {
+    // An initial empty commit has only a decorator. Wait for the
+    // client's first buffer before recording the size or placing it.
+    if geo.size.is_empty() || !window.meta().placed.get() {
         return;
     }
-    let changed = with_states(surface, |states| {
+    let previous = with_states(surface, |states| {
         let data = states.data_map.get_or_insert(|| RefCell::new(SurfaceData::default()));
         let mut data = data.borrow_mut();
         if data.fitted == Some(geo.size) || !matches!(data.resize_state, ResizeState::NotResizing) {
-            return false;
+            return None;
         }
-        data.fitted = Some(geo.size);
-        true
+        Some(data.fitted.replace(geo.size))
     });
-    if !changed {
-        return;
-    }
+    let Some(previous) = previous else { return };
     // (Worked out before taking the surface's lock again.)
     let content = window.inner_size(geo.size);
     let asked = window.0.toplevel().and_then(|t| t.with_committed_state(|s| s.and_then(|s| s.size)));
-    if asked == Some(content) {
+    let restored = previous.is_none() && window.meta().put_back.get();
+    if asked == Some(content) && !restored {
         return;
     }
     let Some(toplevel) = window.0.toplevel() else { return };
@@ -962,22 +995,29 @@ fn keep_on_screen(space: &mut Space<WindowElement>, surface: &WlSurface, window:
             return;
         }
     }
-    let overlap = |o: &Output| space.output_geometry(o).and_then(|g| g.intersection(geo)).map_or(0, |r| r.size.w as i64 * r.size.h as i64);
-    let middle = (geo.loc + geo.size.downscale(2).to_point()).to_f64();
-    let Some(zone) = space.output_under(middle).next().or_else(|| space.outputs().filter(|o| overlap(o) > 0).max_by_key(|o| overlap(o))).or_else(|| space.outputs().next()).and_then(|o| {
-        let g = space.output_geometry(o)?;
-        let z = layer_map_for_output(o).non_exclusive_zone();
-        Some(Rectangle::new(g.loc + z.loc, z.size))
-    }) else {
+    // A dialog growing past the right edge can put its new centre on a
+    // second display. Keep it on the display where it opened.
+    let before = Rectangle::new(geo.loc, previous.unwrap_or(geo.size));
+    let overlap = |o: &Output| space.output_geometry(o).and_then(|g| g.intersection(before)).map_or(0, |r| r.size.w as i64 * r.size.h as i64);
+    let middle = (before.loc + before.size.downscale(2).to_point()).to_f64();
+    let Some(output) = space.output_under(middle).next().or_else(|| space.outputs().filter(|o| overlap(o) > 0).max_by_key(|o| overlap(o))).or_else(|| space.outputs().next()).cloned() else {
         return;
     };
+    let Some(display) = space.output_geometry(&output) else { return };
+    let map = layer_map_for_output(&output);
+    let z = map.non_exclusive_zone();
+    let zone = Rectangle::new(display.loc + z.loc, z.size);
     const MARGIN: i32 = ON_SCREEN_MARGIN;
     // (Put back where it was, it stays there: but not with its foot off
     // the display, as a window put back at a place it had on another
     // scale was, its bottom border and scroll arrow gone: Opus's and
     // Neon's looks, 2026-11-29.)
-    if window.meta().put_back.replace(false) && zone.contains(geo.loc) && geo.loc.y + geo.size.h + MARGIN <= zone.loc.y + zone.size.h {
-        return;
+    // A window that changes its own size can leave the saved position.
+    // The resize leaves its identity as a returning window intact.
+    let fits = zone.contains(geo.loc) && geo.size.w <= zone.size.w && geo.loc.y + geo.size.h + MARGIN <= zone.loc.y + zone.size.h;
+    let stay = restored && (asked == Some(content) || fits || zone.contains_rect(geo) && groups::is_dialog(toplevel));
+    if asked != Some(content) {
+        window.meta().put_back.set(false);
     }
     // A side it took as it was asked is Olo's too: a window put in a
     // group is asked for the group's size, and one that can't be as
@@ -987,20 +1027,34 @@ fn keep_on_screen(space: &mut Space<WindowElement>, surface: &WlSurface, window:
     let keep_h = hold_h || asked.is_some_and(|a| a.h == content.h);
     // Too big for the screen: as big as fits (or as small as it can be).
     let room = |span: i32, frame: i32, least: i32, now: i32| (span - 2 * MARGIN - frame).max(least).min(now);
-    let fitting = Size::from((
-        if keep_w { content.w } else { room(zone.size.w, geo.size.w - content.w, least.w, content.w) },
-        if keep_h { content.h } else { room(zone.size.h, geo.size.h - content.h, least.h, content.h) },
-    ));
-    if fitting != content {
-        toplevel.with_pending_state(|s| s.size = Some(fitting));
-        toplevel.send_configure();
-    }
     let fit = |pos: i32, len: i32, lo: i32, span: i32| {
         let hi = lo + span;
         if pos + len + MARGIN > hi { (hi - len - MARGIN).max(lo + MARGIN).min(pos) } else { pos }
     };
-    let x = fit(geo.loc.x, geo.size.w, zone.loc.x, zone.size.w);
-    let y = fit(geo.loc.y, geo.size.h, zone.loc.y, zone.size.h);
+    let mut next = geo;
+    if !stay {
+        next.loc.x = fit(geo.loc.x, geo.size.w, zone.loc.x, zone.size.w);
+        next.loc.y = fit(geo.loc.y, geo.size.h, zone.loc.y, zone.size.h);
+        if !keep_w {
+            next.size.w += room(zone.size.w, geo.size.w - content.w, least.w, content.w) - content.w;
+        }
+        if !keep_h {
+            next.size.h += room(zone.size.h, geo.size.h - content.h, least.h, content.h) - content.h;
+        }
+    }
+    if !hold_w && !hold_h && (restored || previous.is_some()) {
+        next = wm::fit_after_resize(&map, display, Some((window, before)), next);
+    }
+    drop(map);
+    if next.size != geo.size {
+        let size = window.inner_size(next.size);
+        let fitting = Size::from((size.w.max(least.w).min(content.w), size.h.max(least.h).min(content.h)));
+        if fitting != content {
+            toplevel.with_pending_state(|s| s.size = Some(fitting));
+            toplevel.send_configure();
+        }
+    }
+    let (x, y) = (next.loc.x, next.loc.y);
     if (x, y) != (geo.loc.x, geo.loc.y) {
         let loc = space.element_location(window).unwrap_or_default();
         space.relocate_element(window, loc + Point::from((x - geo.loc.x, y - geo.loc.y)));
@@ -1392,14 +1446,15 @@ pub fn fixup_positions(space: &mut Space<WindowElement>, display: &olo_protocol:
     // be under none, or another) and where on it, so screens moving in the
     // arrangement take their windows along.
     let was = |o: &Output| o.user_data().get::<Arranged>().and_then(|a| a.0.get()).or_else(|| space.output_geometry(o));
-    let on: Vec<(WindowElement, Output, Point<i32, Logical>, Rectangle<i32, Logical>)> = space
+    let on: Vec<_> = space
         .elements()
         .filter_map(|w| {
             let loc = space.element_location(w)?;
             let f = space.element_geometry(w)?;
             let middle = (f.loc + f.size.downscale(2).to_point()).to_f64();
             let o = outputs.iter().find(|o| was(o).is_some_and(|g| g.to_f64().contains(middle))).cloned().or_else(|| space.output_under(middle).next().cloned())?;
-            Some((w.clone(), o.clone(), loc - was(&o)?.loc, f))
+            let old = was(&o)?;
+            Some((w.clone(), o, loc - old.loc, f, old))
         })
         .collect();
     for (output, at) in outputs.iter().zip(positions) {
@@ -1416,18 +1471,29 @@ pub fn fixup_positions(space: &mut Space<WindowElement>, display: &olo_protocol:
             a.0.set(space.output_geometry(o));
         }
     }
-    for (w, o, offset, f) in on {
+    for (w, o, offset, f, old) in on {
         if let Some(g) = space.output_geometry(&o) {
             let mut to = g.loc + offset;
             // Its screen got smaller under it: in from the side it went
             // past, so it stays on its own screen (not the one beside).
             let at = to + (f.loc - space.element_location(&w).unwrap_or(to));
             let middle = (at + f.size.downscale(2).to_point()).to_f64();
-            if !g.to_f64().contains(middle) {
-                let fit = |pos: i32, len: i32, lo: i32, span: i32| if len <= span { pos.clamp(lo, lo + span - len) } else { lo };
-                let x = fit(at.x, f.size.w, g.loc.x, g.size.w);
-                let y = fit(at.y, f.size.h, g.loc.y, g.size.h);
-                to += Point::from((x - at.x, y - at.y));
+            let frame = Rectangle::new(at, f.size);
+            // A dialog's buttons can go off screen while its tab and
+            // centre are still visible. Keep a dialog that fitted before
+            // the change on its display, including its bottom edge.
+            if (g.size.w < old.size.w || g.size.h < old.size.h)
+                && old.contains_rect(f)
+                && w.meta().placed.get()
+                && !w.meta().fullscreen.get()
+                && !w.meta().pip.get()
+                && w.meta().confined.borrow().is_none()
+                && w.0.toplevel().is_some_and(groups::is_dialog)
+            {
+                let map = layer_map_for_output(&o);
+                to += wm::fit_after_resize(&map, g, None, frame).loc - at;
+            } else if !g.to_f64().contains(middle) {
+                to += xdg::kept_in(frame, g) - at;
             }
             if let Some(from) = space.element_location(&w) {
                 tiling::shift_remembered(&w, to - from);

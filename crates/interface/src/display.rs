@@ -163,6 +163,10 @@ pub(crate) struct Follows {
     closing: bool,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("the parent window has closed")]
+pub(crate) struct ParentClosed;
+
 impl OnDisplay {
     pub(crate) fn open_window(&mut self, id: WindowId, params: WindowParams, link: WindowLink) -> Result<crate::stage::Opened> {
         let fullscreen = params.fullscreen;
@@ -174,7 +178,13 @@ impl OnDisplay {
             Some(c) => c.parent_for(&params),
             None => params.opener.filter(|opener| !params.no_parent && self.stages.get(opener).is_some_and(|stage| !stage.is_closed())),
         });
-        let owner = params.opener.filter(|_| !params.closes_with_parent && matches!(params.kind, crate::WindowKind::Normal | crate::WindowKind::Floating | crate::WindowKind::PopUp));
+        // The owner may have closed while the dialog's looper started.
+        // A dependent dialog must not outlive it, even for its first frame.
+        if params.independent && follows == Some(None) {
+            return Err(ParentClosed.into());
+        }
+        let owner =
+            params.opener.filter(|_| !params.independent && !params.closes_with_parent && matches!(params.kind, crate::WindowKind::Normal | crate::WindowKind::Floating | crate::WindowKind::PopUp));
         let looper = link.looper.clone();
         let window = self.client.open_window(id, params)?;
         // (Asked for with its first commit: app_server gives it the
@@ -336,6 +346,7 @@ thread_local! {
 /// The display thread, as other threads know it.
 pub(crate) struct Display {
     commands: calloop::channel::Sender<Command>,
+    ending: Mutex<Option<Ending>>,
     /// The program's text system (fonts, shaping, glyphs): one, shared by
     /// every window's looper.
     pub(crate) text_system: Arc<TextSystem>,
@@ -349,10 +360,16 @@ pub(crate) struct Display {
 }
 
 static DISPLAY: OnceLock<Display> = OnceLock::new();
-/// The display thread has ended, its windows and connection gone.
-static ENDED: AtomicBool = AtomicBool::new(false);
-/// Who waits for that (`wait_until_ended`), woken as it ends.
-static WAITING: Mutex<Option<std::thread::Thread>> = Mutex::new(None);
+
+/// Quit waits for two different events. The compositor deadline only
+/// applies until dispatch ends. Native cleanup must finish before exit.
+struct Ending {
+    interrupt: Box<dyn FnOnce() + Send>,
+    stopped: mpsc::Receiver<()>,
+    released: mpsc::Receiver<()>,
+    thread: std::thread::JoinHandle<()>,
+}
+
 /// The titles of windows the headless display refuses, one window each
 /// ([`refuse_headless_window`]).
 static REFUSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -417,7 +434,9 @@ pub(crate) fn display() -> &'static Display {
 impl Display {
     fn start() -> Display {
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
-        std::thread::Builder::new()
+        let (left, stopped) = mpsc::channel();
+        let (done, released) = mpsc::channel();
+        let thread = std::thread::Builder::new()
             .name("display".into())
             .spawn(move || {
                 // Frames are drawn here: on a fast core at a high clock,
@@ -477,10 +496,22 @@ impl Display {
                 // (The displays there are as it starts, with it: whoever asks
                 // first, a screen saver covering each, gets them all.)
                 let displays: Vec<(Option<String>, crate::Bounds<crate::Pixels>, u64)> = client.displays().iter().map(|d| (d.name(), d.bounds(), d.arrival())).collect();
-                let _ = ready_tx.send((commands, text_system, headless, displays, early));
+                let signal = client.with_common(|common| common.signal.clone());
+                #[cfg(target_os = "linux")]
+                let disconnect = client.wayland().map(WaylandClient::disconnect_on_timeout);
+                let interrupt: Box<dyn FnOnce() + Send> = Box::new(move || {
+                    signal.stop();
+                    signal.wakeup();
+                    #[cfg(target_os = "linux")]
+                    if let Some(disconnect) = disconnect {
+                        disconnect();
+                    }
+                });
+                let _ = ready_tx.send((commands, text_system, headless, displays, early, interrupt));
                 let client = Rc::new(client);
                 ON_DISPLAY.with(|d| *d.borrow_mut() = Some(OnDisplay { client: client.clone(), stages: HashMap::new(), follows: HashMap::new(), owned_by: HashMap::new() }));
                 client.run();
+                let _ = left.send(());
                 // What's left goes with the thread (windows first, then
                 // the connection).
                 ON_DISPLAY.with(|d| {
@@ -488,36 +519,50 @@ impl Display {
                         on.stages.clear();
                     }
                 });
+                #[cfg(target_os = "linux")]
+                let gpu = client.wayland().and_then(WaylandClient::take_display_gpu);
                 drop(client);
-                ENDED.store(true, Ordering::Release);
-                if let Some(waiting) = WAITING.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                    waiting.unpark();
+                #[cfg(target_os = "linux")]
+                if let Some(gpu) = gpu {
+                    gpu.release_on_display();
                 }
+                let _ = done.send(());
             })
             .expect("no thread for the display");
-        let (commands, text_system, headless, displays, held) = ready_rx.recv().expect("the display thread ended as it began");
+        let (commands, text_system, headless, displays, held, interrupt) = ready_rx.recv().expect("the display thread ended as it began");
         let events = Mutex::new(Events { to: None, held });
-        Display { commands, text_system, headless, next_window: AtomicU64::new(1), events, displays: Mutex::new(displays) }
+        let ending = Mutex::new(Some(Ending { interrupt, stopped, released, thread }));
+        Display { commands, ending, text_system, headless, next_window: AtomicU64::new(1), events, displays: Mutex::new(displays) }
     }
 
-    /// Waits for the display thread to end (asked to stop), `most` at
-    /// most: a program that's quitting never hangs on it. (None: however
-    /// long it takes, asleep meanwhile: a program running on for what it
-    /// copied.)
+    /// Leave the compositor connection open while this app still owns the
+    /// clipboard. Otherwise an unresponsive compositor has `most` to reply.
     pub(crate) fn wait_until_ended(&self, most: Option<std::time::Duration>) {
-        *WAITING.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::thread::current());
-        let until = most.map(|most| std::time::Instant::now() + most);
-        while !ENDED.load(Ordering::Acquire) {
-            match until {
-                None => std::thread::park(),
-                Some(until) => {
-                    let now = std::time::Instant::now();
-                    if now >= until {
-                        break;
-                    }
-                    std::thread::park_timeout(until - now);
-                }
+        let Some(Ending { interrupt, stopped, released, thread }) = self.ending.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+        let stuck = match most {
+            Some(wait) => matches!(stopped.recv_timeout(wait), Err(mpsc::RecvTimeoutError::Timeout)),
+            None => {
+                let _ = stopped.recv();
+                false
             }
+        };
+        if stuck {
+            interrupt();
+        } else {
+            drop(interrupt);
+        }
+        // The Vulkan loader can unload libraries as it destroys the
+        // instance. Running libc exit handlers in parallel can jump into
+        // a library that was just unmapped. A hung driver leaves only
+        // the kernel to finish after the kit has saved the app's state.
+        const DRIVER_GUARD: std::time::Duration = std::time::Duration::from_secs(10);
+        if matches!(released.recv_timeout(DRIVER_GUARD), Err(mpsc::RecvTimeoutError::Timeout)) {
+            log::error!("the display did not finish shutting down in 10 seconds");
+            // SAFETY: _exit takes no pointers and runs no exit callbacks.
+            unsafe { libc::_exit(libc::EXIT_FAILURE) };
+        }
+        if let Err(panic) = thread.join() {
+            std::panic::resume_unwind(panic);
         }
     }
 

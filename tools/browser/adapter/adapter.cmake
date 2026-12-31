@@ -20,7 +20,20 @@ target_link_libraries(LibMediaCodecs PRIVATE PkgConfig::OLO_DAV1D)
 add_library(ladybird SHARED "${OLO_ADAPTER}/Adapter.cpp")
 add_dependencies(ladybird hubipc)
 target_link_libraries(ladybird PRIVATE LibFileSystem LibUnicode)
+# The native builder and packager can be different machines. Identify
+# the adapter and backports independently of build paths and timestamps.
+get_filename_component(olo_browser "${OLO_ADAPTER}" DIRECTORY)
+file(GLOB olo_inputs LIST_DIRECTORIES false RELATIVE "${olo_browser}" CONFIGURE_DEPENDS
+    "${OLO_ADAPTER}/*" "${olo_browser}/patches/*.patch" "${olo_browser}/patches/*.diff")
+set(olo_manifest "")
+foreach(olo_source IN LISTS olo_inputs)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${olo_browser}/${olo_source}")
+    file(SHA256 "${olo_browser}/${olo_source}" digest)
+    string(APPEND olo_manifest "${digest}  ${olo_source}\n")
+endforeach()
+string(SHA256 olo_adapter_sha256 "${olo_manifest}")
 target_compile_definitions(ladybird PRIVATE
+    OLO_ADAPTER_SHA256="${olo_adapter_sha256}"
     OLO_LADYBIRD_REVISION="${OLO_LADYBIRD_REVISION}"
     OLO_HUB_SHA256="${olo_protocol}")
 create_ladybird_bundle(ladybird)

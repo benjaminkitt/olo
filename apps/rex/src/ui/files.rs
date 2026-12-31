@@ -100,7 +100,7 @@ impl RexWindow {
                             }
                             let (tx, rx) = oneshot::channel();
                             let answer = Mutex::new(Some(tx));
-                            let window = widgets::alert::open_protected_alert("Open Link", "warning", &question, &["Open", "Cancel"], move |chosen| {
+                            let window = widgets::alert::open_protected_alert_over(cx.window_id(), "Open Link", "warning", &question, &["Open", "Cancel"], move |chosen| {
                                 if let Some(tx) = answer.lock().unwrap_or_else(|e| e.into_inner()).take() {
                                     let _ = tx.send(chosen);
                                 }
@@ -1063,6 +1063,7 @@ pub(super) fn browser_menu(key: &BlockKey, cell: Cell, at: Point<Pixels>, win: W
                 }
                 let Some(action) = cmd.strip_prefix("files.browser.").and_then(|s| s.parse::<usize>().ok()).and_then(|i| actions.get(i)) else { return };
                 let (pane, name, args) = (pane.clone(), action.name.clone(), action.args.clone());
+                let parent = window.id();
                 let run = move || {
                     let (pane, name, args) = (pane.clone(), name.clone(), args.clone());
                     window.update(move |v, _| {
@@ -1073,7 +1074,7 @@ pub(super) fn browser_menu(key: &BlockKey, cell: Cell, at: Point<Pixels>, win: W
                 };
                 if action.destructive {
                     let message = olo_kit::tr!("{} in this file browser?", action.title);
-                    widgets::alert::open_protected_alert("File Browser", "warning", &message, &["Continue", "Cancel"], move |answer| {
+                    widgets::alert::open_protected_alert_over(parent, "File Browser", "warning", &message, &["Continue", "Cancel"], move |answer| {
                         if answer == Some(0) {
                             run();
                         }

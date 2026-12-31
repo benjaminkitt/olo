@@ -1,0 +1,21 @@
+{
+  "canvas.name": "Imagen",
+  "size.name": "Grosor del trazo",
+  "size.options.0": "1 px",
+  "size.options.1": "3 px",
+  "size.options.2": "5 px",
+  "size.options.3": "9 px",
+  "size.options.4": "15 px",
+  "size.options.5": "25 px",
+  "size.options.6": "49 px",
+  "tool.name": "Herramienta",
+  "tool.options.0": "Pincel",
+  "tool.options.1": "Píxel",
+  "tool.options.2": "Línea",
+  "tool.options.3": "Rectángulo",
+  "tool.options.4": "Goma",
+  "tool.options.5": "Rellenar",
+  "tool.options.6": "Tomar color",
+  "tool.options.7": "Seleccionar",
+  "width-label.content": "Ancho"
+}

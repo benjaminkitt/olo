@@ -66,7 +66,7 @@ mod pane_map;
 mod quick_terminal;
 pub mod status_parts;
 pub use embedded::{TerminalLayout, TerminalSheet, TerminalSurface};
-pub use pane_controls::{PaneControl, WorkspaceArea};
+pub use pane_controls::{PaneControl, PaneHeader, WorkspaceArea};
 pub(crate) use quick_terminal::load_quick_terminal;
 pub use quick_terminal::{PinnedWorkspace, toggle_quick_terminal};
 mod copy_history;
@@ -78,6 +78,7 @@ mod migration;
 pub(crate) mod migration_review;
 pub(crate) use migration::SOURCES as MIGRATION_SOURCES;
 pub mod navigation_rail;
+pub mod vault_controls;
 mod notice;
 mod notification;
 pub(crate) mod preferences;
@@ -163,10 +164,9 @@ pub struct SavedAppState {
 }
 
 /// Auto Approve on or off for a pane (`said`: its name, for the
-/// question). Turning it on is the person's (Terminal's rule): asked for
-/// through the commands socket (an agent, the palette), they are asked
-/// first in an alert whose Return is Cancel, so an agent can't answer its
-/// own questions; turning it off needs no asking.
+/// question). Only the user can turn it on. A command from the palette
+/// or an agent opens a protected alert. Return and Escape both cancel.
+/// Turning it off takes effect immediately.
 pub fn toggle_auto_approve(hub: &Arc<RexHub>, key: &BlockKey, said: &str) {
     let on = !hub.help(key).auto_approve;
     if !on || !olo_kit::agent::invoking() {
@@ -181,8 +181,8 @@ pub fn toggle_auto_approve(hub: &Arc<RexHub>, key: &BlockKey, said: &str) {
         secs
     );
     let (hub, key) = (hub.clone(), key.clone());
-    olo_kit::widgets::open_app_alert("Olo Rex Client", "warning", &message, &["Turn On", "Cancel"], move |chosen| {
-        if chosen == Some(0) {
+    widgets::alert::open_protected_alert("Olo Rex Client", "warning", &message, &["Turn On", "Cancel"], move |chosen| {
+        if chosen == Some(0) && !agent::invoking() {
             hub.set_help(&key, |h| h.auto_approve = true);
         }
     });
@@ -540,6 +540,9 @@ pub fn init_app(mut settings: Settings, _initial_cwd: Option<String>, _restored:
     })));
     hub.start_screens_service();
     crate::manage::spawn(&hub);
+    if crate::alternate::personal() {
+        return;
+    }
 
     // Named agents may ask for approval. Only an explicit operation
     // should contact one, never the startup diagnostics.
@@ -750,7 +753,7 @@ pub fn move_changed() {
     crate::asks::move_changed();
     crate::manage::changed();
     if matches!(crate::moving::current().map(|m| m.stage), Some(Stage::Done { .. } | Stage::Failed { .. } | Stage::WentBack { .. })) && !crate::manage::shown(olo_rex_manage::Page::Move) {
-        olo_kit::app_menu::open_settings("rex/move");
+        crate::alternate::open_settings("rex/move");
     }
 }
 
@@ -864,16 +867,20 @@ fn open_host(hub: &Arc<RexHub>, key: &str) {
 /// shown" (a thing put on it, a screen stopped) is done to this one, and
 /// is done whether or not Preferences comes up to show it.
 fn open_host_with_tab(hub: &Arc<RexHub>, key: &str, tab: Option<&str>) {
+    let _ = host_for_command(hub, key, tab);
+}
+
+fn host_for_command(hub: &Arc<RexHub>, key: &str, tab: Option<&str>) -> Option<crate::host::Shown> {
     let tab = tab.filter(|tab| crate::host::tab_named(tab).is_some());
     if !show_host(hub, Some(key), tab) {
-        return;
+        return None;
     }
-    // Keep a command test inside its private workspace.
+    let mut shown = crate::host::current().filter(|s| s.key == key)?;
+    shown.screen_operation = hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(key).filter(|h| h.host_instance_id == shown.host_instance_id)?.screen_operation();
+    // Keep command tests inside the private workspace.
     #[cfg(not(test))]
-    olo_kit::app_menu::open_settings(&match tab {
-        Some(tab) => format!("rex/host:{key}:{tab}"),
-        None => format!("rex/host:{key}"),
-    });
+    crate::alternate::open_settings(&format!("rex/{}", olo_rex_manage::host_tab(key, tab)));
+    Some(shown)
 }
 
 /// The account's page shows otherwise (another host, a step begun or
@@ -907,7 +914,7 @@ fn open_server(hub: &Arc<RexHub>, key: &str) {
         return routes::server::open(key, false);
     }
     if managed_host(hub, key).is_some() {
-        olo_kit::app_menu::open_settings(&format!("rex/host:{key}:server"));
+        crate::alternate::open_settings(&format!("rex/{}", olo_rex_manage::host_tab(key, Some("server"))));
     }
 }
 
@@ -918,7 +925,7 @@ fn open_server_for_update(hub: &Arc<RexHub>, key: &str) {
         return routes::server::open(key, true);
     }
     if managed_host(hub, key).is_some() {
-        olo_kit::app_menu::open_settings(&format!("rex/host:{key}:server-update"));
+        crate::alternate::open_settings(&format!("rex/{}", olo_rex_manage::host_tab(key, Some("server-update"))));
     }
 }
 
@@ -926,17 +933,25 @@ fn open_server_for_update(hub: &Arc<RexHub>, key: &str) {
 /// the host it is of, how that host stands, and what else the page is
 /// drawn from. None while it is of no host, or the host is gone.
 pub fn host_page(hub: &Arc<RexHub>) -> Option<olo_rex_panels::records::HostPage> {
-    let shown = crate::host::current()?;
+    let mut shown = crate::host::current()?;
     let (stands, live) = {
         let st = hub.state.lock().unwrap_or_else(|e| e.into_inner());
-        if st.hosts.get(&shown.key)?.host_instance_id != shown.host_instance_id {
-            return None;
-        }
+        let host = st.hosts.get(&shown.key).filter(|h| h.host_instance_id == shown.host_instance_id)?;
+        shown.screen_operation = host.screen_operation();
         (st.host_stands(&shown.key)?, st.host_screens.get(&shown.key).is_some_and(crate::activity_screens::host_supports_live_stream))
     };
     let tweaks = crate::server::tweaks_for(hub, &shown);
     let tweak_confirmation = tweaks.as_ref().and_then(|record| (matches!(record.stage, crate::server::Stage::Confirm { .. }) && record.confirm_id != 0).then_some(record.confirm_id));
-    Some(olo_rex_panels::records::HostPage { managed: managed_host(hub, &shown.key).is_some(), live, tweaks, tweak_confirmation, backup_page: crate::backup::page_for(&shown.key), shown, stands })
+    Some(olo_rex_panels::records::HostPage {
+        managed: managed_host(hub, &shown.key).is_some(),
+        bound_controls: true,
+        live,
+        tweaks,
+        tweak_confirmation,
+        backup_page: crate::backup::page_for(&shown.key),
+        shown,
+        stands,
+    })
 }
 
 /// The Host page is of the host `key` from now, at the tab named where
@@ -996,15 +1011,12 @@ pub fn show_server(hub: &Arc<RexHub>, key: Option<&str>, update: bool) -> bool {
 
 /// Use a snapshot of the host that offered Update All. Release the hub
 /// lock before dispatching any change, since each one takes it again.
-fn update_host_components(hub: &Arc<RexHub>, key: &str, offer: Option<(u64, &[crate::hub::HostThing])>) {
-    use crate::hub::HostThing;
-    let Some(shown) = crate::host::current().filter(|shown| shown.key == key) else { return };
-    if offer.is_some_and(|(id, _)| id != shown.host_instance_id) {
-        return;
-    }
+fn update_host_components(hub: &Arc<RexHub>, key: &str, instance: u64, offered: Option<&[crate::hub::HostThing]>) {
+    use crate::hub::{HostOp, HostThing};
+    let Some(shown) = crate::host::current().filter(|s| s.key == key && s.host_instance_id == instance) else { return };
     let stands = {
         let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.hosts.get(key).is_none_or(|h| h.host_instance_id != shown.host_instance_id) {
+        if state.hosts.get(key).is_none_or(|h| h.host_instance_id != instance || h.conn_state != crate::hub::HostConnState::Connected) {
             return;
         }
         state.host_stands(key)
@@ -1012,14 +1024,14 @@ fn update_host_components(hub: &Arc<RexHub>, key: &str, offer: Option<(u64, &[cr
     let Some(stands) = stands else { return };
     let behind: Vec<_> = [HostThing::Helper, HostThing::Commands, HostThing::Skill, HostThing::Pool]
         .into_iter()
-        .filter(|thing| offer.is_none_or(|(_, offered)| offered.contains(thing)))
+        .filter(|thing| offered.is_none_or(|things| things.contains(thing)))
         .filter(|&thing| {
             let row = crate::host_panel::thing_stands(&stands, &shown, thing);
             row.behind && !row.busy
         })
         .collect();
     if !behind.is_empty() {
-        crate::host::update_all(hub, &behind);
+        crate::host::change_all(hub, key, instance, &behind, HostOp::Update);
     }
 }
 
@@ -1036,6 +1048,7 @@ pub fn host_do(hub: &Arc<RexHub>, what: crate::host_panel::HostDo) {
         match crate::server::tweaks_for(&hub, &shown) {
             None if matches!(what, HostDo::Tweak(ServerDo::Again)) => return begin_tweaks(&hub),
             None => return,
+            Some(record) if matches!(what, HostDo::Tweak(ServerDo::OpenPasswords)) && record.passwords_target().is_none() => return,
             Some(record) if matches!(what, HostDo::ConfirmTweak(id) if id == 0 || id != record.confirm_id) => return,
             Some(record) => match record.stage {
                 crate::server::Stage::Working { .. } => return,
@@ -1055,10 +1068,9 @@ pub fn host_do(hub: &Arc<RexHub>, what: crate::host_panel::HostDo) {
                 open_account(&hub, &shown.key);
             }
         }
-        // Earlier pages named no host. A delayed Start could even look like
-        // Install after switching hosts. Send the current page back instead.
+        // The manage socket binds older controls to their original host.
         HostDo::Change(crate::hub::HostThing::Pool, _) | HostDo::UpdateAll(_) => host_changed(),
-        HostDo::Change(thing, op) => crate::host::change(&hub, thing, op),
+        HostDo::Change(..) | HostDo::RemoveAll(_) | HostDo::ScreensDefault(_) | HostDo::ScreensCancel => return,
         HostDo::ChangePool { host_key, host_instance_id, op } => {
             let current = hub
                 .state
@@ -1067,11 +1079,13 @@ pub fn host_do(hub: &Arc<RexHub>, what: crate::host_panel::HostDo) {
                 .hosts
                 .get(&host_key)
                 .is_some_and(|h| h.host_instance_id == host_instance_id && h.conn_state == crate::hub::HostConnState::Connected);
-            if current && crate::host::current().is_some_and(|shown| shown.key == host_key && shown.host_instance_id == host_instance_id) {
-                crate::host::change(&hub, crate::hub::HostThing::Pool, op);
+            if current {
+                let action = HostDo::Change(crate::hub::HostThing::Pool, op);
+                let request = crate::host_panel::HostRequest { host_key, host_instance_id, screen_operation: 0, action };
+                let _ = crate::host::host_request(&hub, request);
             }
         }
-        HostDo::UpdateAllOn { host_key, host_instance_id, things } => update_host_components(&hub, &host_key, Some((host_instance_id, &things))),
+        HostDo::UpdateAllOn { host_key, host_instance_id, things } => update_host_components(&hub, &host_key, host_instance_id, Some(&things)),
         HostDo::Check => {
             crate::host::check(&hub);
             if let Some(shown) = crate::host::current() {
@@ -1103,7 +1117,7 @@ pub fn host_do(hub: &Arc<RexHub>, what: crate::host_panel::HostDo) {
         // (Preferences ▸ Rex, on Hosts, with this host chosen.)
         HostDo::Permissions => {
             let key = crate::host::current().map(|shown| shown.key).unwrap_or_default();
-            olo_kit::app_menu::open_settings(&format!("rex/host:{key}"));
+            crate::alternate::open_settings(&format!("rex/{}", olo_rex_manage::host_tab(&key, None)));
         }
         // (The host's own Token Manager, in a window of its own.)
         HostDo::OpenPool => {
@@ -1112,7 +1126,6 @@ pub fn host_do(hub: &Arc<RexHub>, what: crate::host_panel::HostDo) {
             }
         }
         HostDo::AskAll(asking) => crate::host::ask_all(asking),
-        HostDo::RemoveAll(things) => crate::host::remove_all(&hub, &things),
         HostDo::Tab(tab) => {
             crate::host::show_tab(tab);
             begin_tweaks(&hub);
@@ -1140,8 +1153,6 @@ pub fn host_do(hub: &Arc<RexHub>, what: crate::host_panel::HostDo) {
         HostDo::ConfirmTweak(_) => crate::server::for_tweaks(|| crate::server::go(&hub)),
         HostDo::TweakKey(i) => crate::server::for_tweaks(|| crate::server::choose_key(i)),
         HostDo::TweakEveryone(on) => crate::server::for_tweaks(|| crate::server::everyone(on)),
-        HostDo::ScreensDefault(on_host) => crate::host::screens_default(&hub, on_host),
-        HostDo::ScreensCancel => crate::host::cancel_screens(&hub),
         HostDo::ScreenStop { host_key, host_instance_id, name, expected_started, expected_pid } => crate::host::stop_screen(&hub, &host_key, host_instance_id, &name, expected_started, expected_pid),
         HostDo::ScreenLook { host_key, host_instance_id, host_label, name, expected_started, expected_pid } => {
             open_host_screen_live_in_rex(&hub, &host_key, host_instance_id, &host_label, &name, expected_started, expected_pid);
@@ -1227,7 +1238,9 @@ fn server_do(hub: &Arc<RexHub>, what: crate::server_panel::ServerDo) {
         ServerDo::Refresh => crate::server::read_log(hub, None, None),
         // (As DiskBackup opens it: the app that runs takes the launch, and comes to the front.)
         ServerDo::OpenPasswords => {
-            let _ = olo_xdg::spawn_detached("olo-passwords");
+            if crate::server::current().is_some_and(|managed| managed.passwords_target().is_some()) {
+                let _ = olo_xdg::spawn_detached("olo-passwords");
+            }
         }
         ServerDo::Copy => {
             if let Some(lines) = crate::server::current().and_then(|m| m.log).filter(|lines| !lines.is_empty()) {
@@ -1246,7 +1259,7 @@ fn server_do(hub: &Arc<RexHub>, what: crate::server_panel::ServerDo) {
 pub fn open_for_manage(hub: &Arc<RexHub>, window: olo_rex_manage::Window, key: Option<&str>) -> bool {
     use olo_rex_manage::Window;
     if window == Window::AddHost {
-        olo_kit::app_menu::open_settings("rex/add-host");
+        crate::alternate::open_settings("rex/add-host");
         return true;
     }
     let Some(key) = key.filter(|key| far_host(hub, key)) else { return false };
@@ -1516,13 +1529,13 @@ impl Feedback {
 
 /// `--settings`: Rex's settings are the desktop's, Preferences ▸ Rex.
 pub fn open_settings_from_cli() {
-    olo_kit::app_menu::open_settings("rex");
+    crate::alternate::open_settings("rex");
 }
 
 /// `--hosts`, `--diagnostics`, `--qr`: what was a window of the app's is
 /// a section of its pane in Preferences.
 pub fn open_section_from_cli(section: &str) {
-    olo_kit::app_menu::open_settings(&format!("rex/{section}"));
+    crate::alternate::open_settings(&format!("rex/{section}"));
 }
 
 pub fn open_workspace_window(restored: Option<SavedWorkspaceState>) {
@@ -3992,6 +4005,16 @@ impl RexWindow {
         cx.invalidate();
     }
 
+    fn host_setting(&mut self, hub: &Arc<RexHub>, key: &str, tab: &str, action: crate::host_panel::HostDo, cx: &mut olo_kit::Cx<Self>) {
+        let result = host_for_command(hub, key, Some(tab)).ok_or_else(|| olo_kit::tr!("No host “{}”", key).to_string()).and_then(|shown| {
+            let request = crate::host_panel::HostRequest { host_key: shown.key, host_instance_id: shown.host_instance_id, screen_operation: shown.screen_operation, action };
+            crate::host::host_request(hub, request)
+        });
+        if let Err(why) = result {
+            self.message(WinMsg::Said(why), cx);
+        }
+    }
+
     /// Execute any of the ~105 Rex actions cleanly.
     fn local_action(&mut self, action: &str, cx: &mut olo_kit::Cx<Self>) {
         if let Some(id) = action.strip_prefix("files.menu.") {
@@ -4118,13 +4141,13 @@ impl RexWindow {
                 // Each workspace caches its panes separately from its menu.
                 broadcast_to_role(WinRole::Workspace, || WinMsg::Redraw);
             }
-            "app.settings" => olo_kit::app_menu::open_settings("rex"),
+            "app.settings" => crate::alternate::open_settings("rex"),
             // (Keep It Going's settings had a window of the app's own: they
             // are the pane's Agents now, and what asked for the window by
             // its command, a key of the person's or an agent, gets that.)
-            "agent.settings" => olo_kit::app_menu::open_settings("rex/Agents"),
-            "app.hosts" => olo_kit::app_menu::open_settings("rex/hosts"),
-            "app.add_host" => olo_kit::app_menu::open_settings("rex/add-host"),
+            "agent.settings" => crate::alternate::open_settings("rex/Agents"),
+            "app.hosts" => crate::alternate::open_settings("rex/hosts"),
+            "app.add_host" => crate::alternate::open_settings("rex/add-host"),
             "host.manage" => open_host(&hub, &self.active_host),
             "host.move" => open_move(&hub, &self.active_host),
             c if c.starts_with("host.move:") => open_move(&hub, c.trim_start_matches("host.move:")),
@@ -4136,7 +4159,7 @@ impl RexWindow {
             // reach each tab as the person does, its page being hidden to
             // them until chosen.)
             c if c.starts_with("host.manage:") => {
-                let rest = c.trim_start_matches("host.manage:");
+                let rest = &c["host.manage:".len()..];
                 let (key, tab) = match rest.rsplit_once(':').filter(|(_, t)| crate::host::tab_named(t).is_some()) {
                     Some((key, tab)) => (key, Some(tab)),
                     None => (rest, None),
@@ -4149,21 +4172,25 @@ impl RexWindow {
             // skill|all`, `host.ready.stop`. In the Account window,
             // where it shows.)
             "host.account" => open_account(&hub, &self.active_host),
-            c if c.starts_with("host.account:") => open_account(&hub, c.trim_start_matches("host.account:")),
+            c if c.starts_with("host.account:") => open_account(&hub, &c["host.account:".len()..]),
             // (Agent settings batch conflict review & per-item agent API:
             // `host.carry:KEY` opens & inspects differences, exposing them as JSON
             // on the window's `carry-diff` node; `host.carry.choose:KEY:{JSON}` sets
             // choices; `host.carry.apply:KEY` or `host.carry.apply:KEY:{JSON}` applies;
             // `host.carry.forget:KEY` or `host.carry.forget:KEY:ITEM_ID` forgets.)
-            "host.carry" => crate::asks::open_carry(&hub, &self.active_host),
-            c if c.starts_with("host.carry:") => crate::asks::open_carry(&hub, c.trim_start_matches("host.carry:")),
+            c if c == "host.carry" || c.starts_with("host.carry:") => {
+                let key = c.strip_prefix("host.carry:").unwrap_or(&self.active_host);
+                if let Err(why) = crate::asks::open_carry(&hub, key, None) {
+                    Feedback::start(self.id).failed(why);
+                }
+            }
             c if c.starts_with("host.carry.choose:") => {
                 let rest = c.trim_start_matches("host.carry.choose:");
                 if let Some((key, json)) = rest.split_once(':')
-                    && crate::carry::current().is_some_and(|s| s.key == key)
+                    && let Some(instance) = crate::carry::selected(key)
                     && let Ok(batch) = serde_json::from_str::<crate::carry::AgentChoiceBatch>(json)
                 {
-                    crate::carry::apply_agent_batch(key, &batch);
+                    crate::carry::apply_agent_batch(key, instance, &batch);
                 }
             }
             c if c.starts_with("host.carry.apply:") => {
@@ -4172,21 +4199,26 @@ impl RexWindow {
                     Some((k, j)) => (k, Some(j)),
                     None => (rest, None),
                 };
-                if crate::carry::current().is_some_and(|s| s.key == key) {
-                    if let Some(j) = json
-                        && let Ok(batch) = serde_json::from_str::<crate::carry::AgentChoiceBatch>(j)
-                    {
-                        crate::carry::apply_agent_batch(key, &batch);
+                if let Some(instance) = crate::carry::selected(key) {
+                    if let Some(why) = crate::carry::blocked(key, instance, true) {
+                        Feedback::start(self.id).failed(why);
+                    } else {
+                        let accepted = json.is_none_or(|j| serde_json::from_str::<crate::carry::AgentChoiceBatch>(j).is_ok_and(|batch| crate::carry::apply_agent_batch(key, instance, &batch)));
+                        if !accepted || !crate::carry::apply(&hub, key, instance) {
+                            Feedback::start(self.id).failed(crate::asks::account_changed());
+                        }
                     }
-                    crate::carry::apply(&hub, key);
                 }
             }
             c if c.starts_with("host.carry.forget:") => {
                 let rest = c.trim_start_matches("host.carry.forget:");
-                match rest.split_once(':') {
+                let result = match rest.split_once(':') {
                     Some((key, item_id)) if !item_id.is_empty() => crate::carry::forget(&hub, key, Some(&[item_id.to_owned()])),
                     Some((key, _)) => crate::carry::forget(&hub, key, None),
                     None => crate::carry::forget(&hub, rest, None),
+                };
+                if let Err(why) = result {
+                    Feedback::start(self.id).failed(why);
                 }
             }
             "host.ready.stop" => crate::account::stop(&hub),
@@ -4200,16 +4232,16 @@ impl RexWindow {
             // (The person's repositories: their window in Preferences,
             // and its form for a new one or for the one at a place in
             // the list.)
-            "host.repos" => olo_kit::app_menu::open_settings("rex/repos"),
-            "host.repos.add" => olo_kit::app_menu::open_settings("rex/repos:add"),
+            "host.repos" => crate::alternate::open_settings("rex/repos"),
+            "host.repos.add" => crate::alternate::open_settings("rex/repos:add"),
             c if c.starts_with("host.repos.edit:") => {
                 if let Ok(i) = c.trim_start_matches("host.repos.edit:").parse::<usize>() {
-                    olo_kit::app_menu::open_settings(&format!("rex/repos:edit:{i}"));
+                    crate::alternate::open_settings(&format!("rex/repos:edit:{i}"));
                 }
             }
             c if c.starts_with("host.ready:") => {
-                let mut parts = c.trim_start_matches("host.ready:").rsplitn(2, ':');
-                if let (Some(what), Some(key)) = (parts.next(), parts.next()) {
+                // A saved host key can itself begin with the command prefix.
+                if let Some((key, what)) = c["host.ready:".len()..].rsplit_once(':') {
                     let changed = || WinMsg::Said(olo_kit::words::tr("The host or its connection changed. Choose the host again.").into());
                     if !crate::asks::open_account(&hub, key) {
                         self.message(changed(), cx);
@@ -4241,16 +4273,16 @@ impl RexWindow {
             // looked at or stopped: `host.screen:KEY:look|stop:NAME`; Olo
             // being put there for its screens, stopped: `host.cancel:KEY:screens`.)
             c if c.starts_with("host.screen:") => {
-                let mut parts = c.trim_start_matches("host.screen:").rsplitn(3, ':');
+                let mut parts = c["host.screen:".len()..].rsplitn(3, ':');
                 if let (Some(name), Some(what @ ("look" | "stop")), Some(key)) = (parts.next(), parts.next(), parts.next()) {
-                    open_host_with_tab(&hub, key, Some("screens"));
-                    if let Some(shown) = crate::host::current().filter(|shown| shown.key == key) {
+                    if let Some(shown) = host_for_command(&hub, key, Some("screens")) {
                         let (started, pid) = hub
                             .state
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .hosts
                             .get(key)
+                            .filter(|h| h.host_instance_id == shown.host_instance_id)
                             .and_then(|h| h.screens.as_ref())
                             .and_then(|s| s.rows.iter().find(|r| r.name == name && r.running))
                             .map(|r| (r.started, r.pid))
@@ -4260,24 +4292,19 @@ impl RexWindow {
                         } else {
                             open_host_screen_live_in_rex(&hub, &shown.key, shown.host_instance_id, &shown.name, name, started, pid);
                         }
+                    } else {
+                        self.message(WinMsg::Said(olo_kit::tr!("No host “{}”", key).to_string()), cx);
                     }
                 }
             }
             c if c.starts_with("host.cancel:") => {
-                if let Some((key, "screens")) = c.trim_start_matches("host.cancel:").rsplit_once(':') {
-                    open_host_with_tab(&hub, key, Some("screens"));
-                    if crate::host::current().is_some_and(|shown| shown.key == key) {
-                        crate::host::cancel_screens(&hub);
-                    }
+                if let Some((key, "screens")) = c["host.cancel:".len()..].rsplit_once(':') {
+                    self.host_setting(&hub, key, "screens", crate::host_panel::HostDo::ScreensCancel, cx);
                 }
             }
             c if c.starts_with("host.screens:") => {
-                let rest = c.trim_start_matches("host.screens:");
-                if let Some((key, word @ ("host" | "desktop"))) = rest.rsplit_once(':') {
-                    open_host_with_tab(&hub, key, Some("screens"));
-                    if crate::host::current().is_some_and(|shown| shown.key == key) {
-                        crate::host::screens_default(&hub, word == "host");
-                    }
+                if let Some((key, word @ ("host" | "desktop"))) = c["host.screens:".len()..].rsplit_once(':') {
+                    self.host_setting(&hub, key, "screens", crate::host_panel::HostDo::ScreensDefault(word == "host"), cx);
                 }
             }
             // (A host's Token Manager window, Manage… in its Host window:
@@ -4308,22 +4335,23 @@ impl RexWindow {
                 if let Some((key, thing)) = thing {
                     // (On the tab that shows it: a host's screens have
                     // their own, the rest are Olo's integration.)
-                    open_host_with_tab(&hub, &key, Some(if thing == crate::hub::HostThing::Screens { "screens" } else { "olo" }));
-                    if crate::host::current().is_some_and(|shown| shown.key == key) {
-                        crate::host::change(&hub, thing, op);
-                    }
+                    let tab = if thing == crate::hub::HostThing::Screens { "screens" } else { "olo" };
+                    self.host_setting(&hub, &key, tab, crate::host_panel::HostDo::Change(thing, op), cx);
                 }
             }
             c if c.starts_with("host.update-all:") => {
-                let key = c.trim_start_matches("host.update-all:");
-                open_host_with_tab(&hub, key, Some("olo"));
-                update_host_components(&hub, key, None);
+                let key = &c["host.update-all:".len()..];
+                let Some(shown) = host_for_command(&hub, key, Some("olo")) else {
+                    self.message(WinMsg::Said(olo_kit::tr!("No host “{}”", key).to_string()), cx);
+                    return;
+                };
+                update_host_components(&hub, key, shown.host_instance_id, None);
             }
             "host.server" => open_server(&hub, &self.active_host),
             // (A host named by its key: for agents, and the window's pictures.)
             c if c.starts_with("host.server:") => open_server(&hub, c.trim_start_matches("host.server:")),
-            "app.forward_port" => olo_kit::app_menu::open_settings("rex/ports"),
-            "app.pair_device" => olo_kit::app_menu::open_settings("rex/remote-access"),
+            "app.forward_port" => crate::alternate::open_settings("rex/ports"),
+            "app.pair_device" => crate::alternate::open_settings("rex/remote-access"),
             "app.quit" => {
                 self.exit_screen_for_navigation(cx);
                 shutdown_app();
@@ -4766,6 +4794,20 @@ impl RexWindow {
                 cx.invalidate();
                 cx.stop_propagation();
             }
+            return;
+        }
+
+        // Sidebar controls bubble keys to this workspace. Tab and
+        // Shift+Tab belong to the kit here. Return and Space must not
+        // reach a running shell behind a focused control either.
+        let key = &e.keystroke;
+        if matches!(key.key.as_str(), "tab" | "enter" | "space")
+            && !key.modifiers.control
+            && !key.modifiers.alt
+            && !key.modifiers.platform
+            && crate::alternate::profile().is_some()
+            && !self.focus.is_focused(cx)
+        {
             return;
         }
 
@@ -5376,6 +5418,11 @@ impl RexWindow {
         }
         let previous = self.active_session.clone();
         let sess_info = self.resolve_active_session();
+        // Resolving can select a neighbor or clear the last session.
+        // Report the session displayed by this frame.
+        if crate::alternate::profile().is_some() {
+            self.report_session(cx);
+        }
         self.present_pinned_tab(sess_info.as_ref());
         let elsewhere = sess_info.as_ref().and_then(|(_, session)| self.elsewhere(session));
         self.presentation.ghost = elsewhere.is_some();
@@ -5397,7 +5444,7 @@ impl RexWindow {
             let selected = sess_info.as_ref().filter(|_| !self.presentation.ghost && self.active_screen.is_none());
             self.presentation.guide.focus(selected, self.presentation.pinned.is_some(), cx);
         }
-        self.watch_last_tab(sess_info.as_ref());
+        self.watch_last_tab(cx.window_id(), sess_info.as_ref());
         self.note_shown(sess_info.as_ref());
         let mut focus_changed = false;
         let mut active_changed = false;
@@ -5841,7 +5888,7 @@ impl RexWindow {
         // status bar under it, whose words went under its grip, and not
         // over side-tab rows when the sidebar is collapsed.
         if !self.side_pane.alone() && !(is_side_strip && matches!(side_layout, SidePanes::Rest)) {
-            body_row = body_row.child(side_divider_within(&self.side_pane, side_w, "Rex Sidebar", cx.msg_with(|_: &()| WinMsg::SidebarMoved)));
+            body_row = body_row.child(side_divider_within(&self.side_pane, side_w, olo_kit::words::tr("Rex Sidebar"), cx.msg_with(|_: &()| WinMsg::SidebarMoved)));
         }
 
         if let Some(model) = preferences.as_deref() {
@@ -7540,29 +7587,19 @@ impl View for RexWindow {
                     return;
                 };
                 let targets = if with_agents { hub.minder_and_its_agents(&host_key, &session_id, &window_id) } else { vec![window_id.clone()] };
-                let agents_n = targets.len().saturating_sub(1);
-                let (alert_title, msg, btn) = if with_agents && agents_n > 0 {
-                    (
-                        "Stop Minder and Its Subagents",
-                        format!(
-                            "Stop “{title}” and its {}?\n\nThis interrupts the minded subagents first, then stops the minder. Their tabs will close.",
-                            olo_kit::words::count(agents_n as u64, "1 subagent", "{n} subagents")
-                        ),
-                        "Stop Minder & Its Subagents",
-                    )
-                } else {
-                    ("Stop Minder", format!("Stop “{title}”?\n\nThis interrupts the minder and closes its tab. Any subagents it minds continue under their parent tab."), "Stop Minder")
-                };
+                let count = targets.len().saturating_sub(1);
                 let window = self.id;
-                olo_kit::widgets::open_alert(cx, alert_title, "warning", &msg, &[btn, "Cancel"], move |choice, _| {
-                    if *choice == Some(0) {
+                confirm_stop(
+                    cx,
+                    move || stop_minder_prompt(&title, count),
+                    move || {
                         if with_agents {
                             hub.stop_subagents_in_order_pinned(&host_key, pin.clone(), &session_id, targets.clone(), Feedback::start(window));
                         } else {
                             hub.stop_subagent_pinned(&host_key, pin.clone(), &session_id, &window_id, false, false, Feedback::start(window));
                         }
-                    }
-                });
+                    },
+                );
             }
             WinMsg::TreeMenuClosed => {
                 if self.open_tree_tab.take().is_some() {
@@ -7587,16 +7624,15 @@ impl View for RexWindow {
                     return;
                 };
                 let running_wids = stop_order(&children);
-                let (named, msg, btn) = stop_children_prompt(&children);
                 let hub = the_hub().clone();
-                // Destructive action on the left (plain); Cancel on the right as the safe BeOS default (Return & Esc).
                 let window = self.id;
-                olo_kit::widgets::open_alert(cx, named, "warning", &msg, &[btn, "Cancel"], move |choice, _| {
-                    if *choice == Some(0) {
-                        // (One after the other, minders last: `stop_order`.)
+                confirm_stop(
+                    cx,
+                    move || stop_children_prompt(&children),
+                    move || {
                         hub.stop_subagents_in_order_pinned(&host_key, pin.clone(), &session_id, running_wids.clone(), Feedback::start(window));
-                    }
-                });
+                    },
+                );
             }
             WinMsg::OpenPaneTranscript(bk, title) => {
                 let hub = the_hub().clone();
@@ -8303,6 +8339,7 @@ impl Drop for RexWindow {
         wins().map.remove(&self.id);
         if self.role == WinRole::Workspace {
             files::picker::changed();
+            vault_controls::configure(self.id, None);
             activity_window::close(self.id);
         }
         if self.presentation.pinned.is_some() {
@@ -8610,7 +8647,7 @@ impl View for PanesView {
                 let (fl_title, fl_folder, fl_activity, fl_runs) = float_said(&bk, &b.label, is_local);
                 let fl_help = crate::hub::help_of(&bk);
                 let bk_menu = bk.clone();
-                let copy = (width >= pane_controls::WITH_COPY).then(|| pane_controls::copy_button(win_id, &bk, &fl_title, focused, "float"));
+                let copy = cx.window_state::<pane_controls::PaneHeader>().shows_copy(width).then(|| pane_controls::copy_button(win_id, &bk, &fl_title, focused, "float"));
                 let bars = crate::alternate::profile().map(|_| preferences::appearance::Bars::new(&crate::settings::otalk::current(), &active_theme)).unwrap_or_default();
                 let init_bounds = fl.bounds;
                 // Brought to the front and typed into: by a press anywhere on it.
@@ -9093,7 +9130,7 @@ fn render_single_pane(
                         the_hub().split_pane(&hk_ob, &sid_ob, &bid_ob, "right", None);
                     }))
                     .child(Button::new("Connect Remote Host…").on_click(|_, _| {
-                        olo_kit::app_menu::open_settings("rex/hosts");
+                        crate::alternate::open_settings("rex/hosts");
                     })),
             );
     }
@@ -9116,9 +9153,9 @@ fn render_single_pane(
         headers.revealed.as_ref() == Some(&bk) || (hover && headers.hovered.as_ref() == Some(&bk))
     };
     let header_el: Option<Element> = if show_header || temporary {
-        let buttons = *cx.window_state::<pane_controls::PaneButtons>();
+        let buttons = *cx.window_state::<pane_controls::PaneHeader>();
         let width = pane_w - (pad.0 - crate::settings::PADDING.0).max(0.);
-        let mut space = buttons.header(win_id, &bk, &title, focused, width);
+        let mut space = buttons.header(width);
         let zoom_pill = zoomed.then(|| olo_kit::words::tr("Zoomed")).filter(|label| space.link(label));
         let git_pill = git_info.and_then(|gi| {
             let b = gi.branch?;
@@ -9174,7 +9211,7 @@ fn render_single_pane(
             // were bevelled wells drawn here, which read as fields
             // to type in.)
             // The port stays clickable when another pane has the keyboard.
-            bar = bar.child(widgets::LinkButton::new(pp).beside(style::PLAIN_SIZE).id(format!("rex-ports-{}", bk.block_id)).on_click(move |_, _| olo_kit::app_menu::open_settings("rex/ports")));
+            bar = bar.child(widgets::LinkButton::new(pp).beside(style::PLAIN_SIZE).id(format!("rex-ports-{}", bk.block_id)).on_click(move |_, _| crate::alternate::open_settings("rex/ports")));
         }
         if let Some(zp) = zoom_pill {
             let z = bk_zoom.clone();
@@ -9183,7 +9220,7 @@ fn render_single_pane(
             }));
         }
         let target = cx.window_state::<Option<Rc<pane_controls::TabTarget>>>().as_ref();
-        let bar = buttons.append(bar, &bk, space, focused, win_id, target);
+        let bar = buttons.append(bar, &bk, &title, space, focused, win_id, target);
         Some(bar)
     } else {
         None
@@ -11524,6 +11561,35 @@ fn stop_children_count(agents: usize, commands: usize, menu: bool) -> String {
     }
 }
 
+// Both Return and Escape cancel the request. Only the first button
+// stops the tabs that this question named when it opened.
+fn confirm_stop(cx: &mut olo_kit::WindowCx, describe: impl Fn() -> (&'static str, String, &'static str) + 'static, stop: impl Fn() + 'static) {
+    let (title, message, action) = describe();
+    let buttons = [action, "Cancel"];
+    if let Some(window) = olo_kit::widgets::open_alert(cx, title, "warning", &message, &buttons, move |choice, _| {
+        if *choice == Some(0) {
+            stop();
+        }
+    }) {
+        window.update(cx, |alert, _| alert.follow_language(title, &buttons, move || describe().1));
+    }
+}
+
+fn stop_minder_prompt(title: &str, agents: usize) -> (&'static str, String, &'static str) {
+    let name = olo_kit::tr!("“{}”", title);
+    if agents == 0 {
+        let heading = olo_kit::tr!("Stop {}?", name);
+        let body = olo_kit::tr!("This interrupts {}. Its tab will close.", name);
+        let rest = olo_kit::tr!("Any subagents it minds continue under their parent tab.");
+        return ("Stop Minder", format!("{heading}\n\n{body}\n{rest}"), "Stop Minder");
+    }
+    let targets = olo_kit::tr!("{} and {}", name, stop_children_count(agents, 0, false));
+    let heading = olo_kit::tr!("Stop {}?", targets);
+    let order = olo_kit::tr!("Rex interrupts each subagent before stopping the minder.");
+    let close = olo_kit::tr!("Their tabs will close.");
+    ("Stop Minder and Its Subagents", format!("{heading}\n\n{order}\n{close}"), "Stop Minder & Its Subagents")
+}
+
 fn stop_children_prompt(children: &[RunningChild]) -> (&'static str, String, &'static str) {
     let names: Vec<_> = children.iter().map(|c| olo_kit::tr!("“{}”", c.name)).collect();
     let list = match names.as_slice() {
@@ -11818,7 +11884,6 @@ fn render_activity_screen_row_with_menu(
     let tip_text = tip_parts.join(" — ");
     olo_kit::tip::retext(cx, tip_key.clone(), tip_text.clone());
 
-    let id_click = item.id.clone();
     let id_dbl = item.id.clone();
     let item_menu = item.clone();
     let menu_row_key = format!("scr:{}", item.id.key());
@@ -11855,11 +11920,7 @@ fn render_activity_screen_row_with_menu(
         clickable: true,
         ..Default::default()
     };
-    let open_cb = cx.msg(if keyboard.is_some() {
-        WinMsg::open_activity_screen(&item, false)
-    } else {
-        WinMsg::OpenScreen { id: id_click, tab: None, take_control: false, expected: ScreenOpenExpectation::default() }
-    });
+    let open_cb = cx.msg(WinMsg::open_activity_screen(&item, false));
     let on_click = Rc::new(move |click: &ClickInfo, cx: &mut WindowCx| {
         if click.count >= 2 {
             crate::activity_screens::open_in_agent_screens(&id_dbl, win_id);
@@ -12321,20 +12382,56 @@ mod child_words_tests {
         let _lint = olo_kit::lint::Lint::new();
         let group = [kid("Open", false), kid("Γ", false), kid("tail -f log", true)];
         olo_kit::words::set("de");
-        let (title, message, action) = stop_children_prompt(&group);
-        let window = olo_kit::widgets::open_app_alert(title, "warning", &message, &[action, "Cancel"], |_| {});
-        olo_kit::lint::settle(&window);
-        let nodes = olo_kit::lint::nodes(&window);
-        window.close();
-        let labels = nodes.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>().join(" ");
-        let buttons = nodes.iter().filter(|n| n.role == "Button").filter_map(|n| n.name.as_deref()).collect::<Vec<_>>();
+        let shown = |(title, message, action): (&str, String, &str)| {
+            let window = olo_kit::widgets::open_app_alert(title, "warning", &message, &[action, "Cancel"], |_| {});
+            olo_kit::lint::settle(&window);
+            let title = olo_kit::lint::drawn(&window, |cx| cx.window_title().to_string());
+            let nodes = olo_kit::lint::nodes(&window);
+            window.close();
+            let labels = nodes.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>().join(" ");
+            let buttons = nodes.iter().filter(|n| n.role == "Button").filter_map(|n| n.name.clone()).collect::<Vec<_>>();
+            (title, labels, buttons)
+        };
+        let (_, labels, buttons) = shown(stop_children_prompt(&group));
         assert_eq!(stop_children_label(&group), "2 Unteragenten und 1 Befehl stoppen …");
         assert!(labels.contains("2 Unteragenten und 1 Befehl stoppen?") && labels.contains("„Open“, „Γ“ und „tail -f log“"), "{labels}");
         assert!(labels.contains("Die zugehörigen Tabs werden geschlossen."), "{labels}");
         assert_eq!(buttons, ["Alle stoppen", "Abbrechen"]);
+
+        let (title, labels, buttons) = shown(stop_minder_prompt("Open", 2));
+        assert_eq!(title, olo_kit::words::tr("Stop Minder and Its Subagents"));
+        assert!(labels.contains("„Open“ und 2 Unteragenten stoppen?") && labels.contains("Die zugehörigen Tabs werden geschlossen."), "{labels}");
+        assert_eq!(buttons, [olo_kit::words::tr("Stop Minder & Its Subagents"), "Abbrechen"]);
+        let (title, labels, buttons) = shown(stop_minder_prompt("Open", 0));
+        assert_eq!(title, olo_kit::words::tr("Stop Minder"));
+        assert!(labels.contains("„Open“ stoppen?") && labels.contains(olo_kit::words::tr("Any subagents it minds continue under their parent tab.")), "{labels}");
+        assert_eq!(buttons, [olo_kit::words::tr("Stop Minder"), "Abbrechen"]);
+
+        // The tab is called Open. Changing languages must leave the
+        // name, the subagent count and the Cancel action intact.
+        let (title, message, action) = stop_minder_prompt("Open", 2);
+        let (answer, result) = std::sync::mpsc::channel();
+        let review = olo_kit::widgets::open_app_alert(title, "warning", &message, &[action, "Cancel"], move |choice| {
+            answer.send(choice).unwrap();
+        });
+        review.update(move |alert, _| alert.follow_language(title, &[action, "Cancel"], || stop_minder_prompt("Open", 2).1));
+        olo_kit::lint::settle(&review);
+        olo_kit::words::set("en");
+        review.update(|_, cx| cx.invalidate());
+        olo_kit::lint::settle(&review);
+        let after = olo_kit::lint::nodes(&review);
+        assert!(after.iter().any(|node| node.name.as_deref() == Some("Stop “Open” and 2 subagents?")), "{after:?}");
+        let escaped = olo_kit::lint::drawn(&review, |cx| {
+            assert_eq!(cx.window_title(), "Stop Minder and Its Subagents");
+            cx.headless_key("escape")
+        });
+        escaped.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap();
+        assert_eq!(result.recv_timeout(olo_kit::lint::HANG_GUARD).unwrap(), Some(1));
+
         olo_kit::words::set("ru");
         assert_eq!(stop_children_label(&[kid("Open", false), kid("Γ", false)]), "Остановить 2 субагентов…");
         olo_kit::words::set("en");
+        assert!(shown(stop_minder_prompt("Open", 1)).1.contains("Stop “Open” and 1 subagent?"));
         assert_eq!(stop_children_prompt(&group).1, "Stop 2 subagents and 1 command?\n\nThis interrupts “Open”, “Γ”, and “tail -f log”.\nTheir tabs will close.");
         assert_eq!(stop_children_prompt(&group[2..]).1, "Stop “tail -f log”?\n\nThis interrupts “tail -f log”. Its tab will close.");
     }
@@ -13056,6 +13153,63 @@ mod activity_tests {
         }
         click_breadcrumb(&desk.window, "Studio West");
         until_drawn(&desk.window, "the host behind the screen", |v: &mut RexWindow, _| v.active_screen.is_none() && v.active_host == "local");
+    }
+
+    #[test]
+    fn a_docked_activity_click_keeps_the_screen_that_was_drawn() {
+        use olo_kit::lint::drawn;
+        use olo_screen_pane::rex_sock::RexHostConn;
+        let Some(desk) = client_tests::Desk::open_otalk("ui::activity_tests::a_docked_activity_click_keeps_the_screen_that_was_drawn") else { return };
+        assert!(crate::server::demo_mode());
+        {
+            let mut state = desk.hub.state.lock().unwrap();
+            let mut host = crate::hub::HostRuntime::test_connected("studio", HashMap::new());
+            host.screens_conn_id = 1;
+            state.settings.sidebar_mode = SidebarMode::Activity;
+            state.host_order.push("studio".into());
+            state.host_screens.insert(
+                "studio".into(),
+                crate::screens_sock::LiveHostScreens {
+                    host_instance_id: host.host_instance_id,
+                    conn_id: 1,
+                    rev: 1,
+                    conn_state: RexHostConn::Connected,
+                    has_follow_snapshot: true,
+                    screens: vec![serde_json::from_value(json!({"name":"qa", "state":"running", "pid":701, "started":42, "width":128, "height":64})).unwrap()],
+                    ..Default::default()
+                },
+            );
+            state.hosts.insert("studio".into(), host);
+            state.screens_rev += 1;
+        }
+        let click = |replace: bool| {
+            drawn(&desk.window, |cx| {
+                cx.update_main_view(|v: &mut RexWindow, cx| {
+                    v.side_pane.set_collapsed(false);
+                    v.message(WinMsg::Redraw, cx);
+                })
+                .unwrap()
+            });
+            let hub = desk.hub.clone();
+            let (at, press) = drawn(&desk.window, move |cx| {
+                let at = cx.agent_nodes().into_iter().find(|n| n.role == "ListItem" && n.name.as_ref().map(|name| name.as_str()) == Some("qa")).expect("the docked screen").bounds.center();
+                if replace {
+                    // The hub has seen a new process. The row under the pointer
+                    // still shows the old one with the same name and start time.
+                    let mut state = hub.state.lock().unwrap();
+                    let live = state.host_screens.get_mut("studio").unwrap();
+                    live.screens[0].pid = Some(702);
+                    live.rev += 1;
+                    state.screens_rev += 1;
+                }
+                (at, cx.headless_button(at, MouseButton::Left, true))
+            });
+            press.recv_timeout(Duration::from_secs(3)).unwrap();
+            drawn(&desk.window, move |cx| cx.headless_button(at, MouseButton::Left, false)).recv_timeout(Duration::from_secs(3)).unwrap();
+            drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, _| v.active_screen.as_ref().map(|s| s.bound_pid)).unwrap())
+        };
+        assert_eq!(click(true), None, "the old click opened a replacement screen");
+        assert_eq!(click(false), Some(Some(702)), "the repainted row should open the new screen");
     }
 
     #[test]

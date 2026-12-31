@@ -1,0 +1,24 @@
+check databases.views "Keep the selected view across window sizes and restarts." {
+    expect screen.text("browser") == "browse"
+    click("Schema")
+    resize(346, 220)
+    expect screen.checked("Schema")
+    expect screen.text("browser") == "schema"
+    click("Query")
+    restart()
+    expect screen.checked("Query")
+    expect screen.text("browser") == "query"
+    click("Browse")
+    expect screen.text("browser") == "browse"
+}
+
+check databases.return "Switch between a query and its schema." {
+    click("Schema")
+    click("Query")
+    click("Previous View")
+    expect screen.checked("Schema")
+    resize(346, 220)
+    click("Previous View")
+    expect screen.checked("Query")
+    expect screen.text("browser") == "query"
+}

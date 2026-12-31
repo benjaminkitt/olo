@@ -1,0 +1,159 @@
+// Only presentation choices cross into this view. The client keeps the pinned tab.
+record QuickLayout {
+    display: Text = "Active"
+    edge: Text = "Top"
+    colors: Text = "Inherit"
+    controls: Text = "Always"
+    hide: Bool = false
+    sizing: Text = "Medium"
+    width: Int = 70
+    height: Int = 50
+}
+record QuickEdit { before: QuickLayout, after: QuickLayout }
+
+state quickOpen = false
+state quickLoaded = false
+state quickBlocked = false
+state quickShortcut: Text? = none
+state quickPage = 0
+state quickSaved = QuickLayout()
+state quickBase = QuickLayout()
+state quickDraft = QuickLayout()
+
+action revertQuick() for line rex.quick {
+    quickBase = quickSaved
+    quickDraft = quickSaved
+}
+
+action receiveQuick(text: Text) for line rex.quick {
+    let incoming: QuickLayout? = from_text(text)
+    let next = incoming else { return }
+    let replace = !quickLoaded || quickDraft == quickBase || quickDraft == next
+    quickSaved = next
+    quickLoaded = true
+    if replace { revertQuick() }
+}
+
+action showQuick() for lines rex.quick, rex.setup, rex.hosts {
+    pauseSetup()
+    hostPage = ""
+    quickOpen = true
+}
+
+view quickPosition() for line rex.quick {
+    let edges = ["Top", "Bottom", "Left", "Right", "Free"]
+    let displays = ["Active", "Pointer", "Primary"]
+    Toolbar(density: .compact) {
+        if !window.narrow { Text("Pin to edge", id: "quick-edge-title") }
+        Choices(["Top", "Bottom", "Left", "Right", "Floating window"], edges.index_of(quickDraft.edge) ?? 0,
+            name: "Pin to edge", id: "quick-edge", presentation: .menu, change: i => quickDraft.edge = edges[i])
+        if quickDraft.edge != "Free" {
+            if !window.narrow { Text("Display", id: "quick-display-title") }
+            Choices(["Active window", "Pointer", "Primary display"], displays.index_of(quickDraft.display) ?? 0,
+                name: "Display", id: "quick-display", presentation: .menu, change: i => quickDraft.display = displays[i])
+        }
+    }
+    if !window.short {
+        Text("The display and window type change the next time you open Quick Terminal.", lines: 2, id: "quick-next")
+    }
+}
+
+view quickSize() for line rex.quick {
+    if quickDraft.edge == "Free" {
+        Text("Floating windows remember their size.", lines: 2, id: "quick-free")
+    } else {
+        let sizes = ["Small", "Medium", "Large", "Percent"]
+        Toolbar(density: .compact) {
+            Choices(["Small", "Medium", "Large", "Percent of display"], sizes.index_of(quickDraft.sizing) ?? 1,
+                presentation: .menu, name: "Size", id: "quick-size", change: i => {
+                    quickDraft.sizing = sizes[i]
+                    if quickDraft.sizing != "Percent" {
+                        quickDraft.width = 70
+                        quickDraft.height = 50
+                    }
+                })
+        }
+        if quickDraft.sizing == "Percent" {
+            FieldRow(density: .compact) {
+                Toolbar(density: .compact) {
+                    Slider(quickDraft.width, from: 10, to: 100, step: 1, name: "Width", id: "quick-width", change: n => quickDraft.width = round(n))
+                    Text("{quickDraft.width}%", digits: true)
+                }
+                Toolbar(density: .compact) {
+                    Slider(quickDraft.height, from: 10, to: 100, step: 1, name: "Height", id: "quick-height", change: n => quickDraft.height = round(n))
+                    Text("{quickDraft.height}%", digits: true)
+                }
+            }
+            if !window.short {
+                Text("Quick Terminal needs at least 320 × 220 points.", lines: 2, id: "quick-minimum")
+            }
+        }
+    }
+}
+
+view quickAppearance() for line rex.quick {
+    let colors = ["Inherit", "Light", "Dark"]
+    let controls = ["Always", "Hover", "Hidden"]
+    Toolbar(density: .compact) {
+        if !window.narrow { Text("Colors", id: "quick-colors-title") }
+        Choices(["Use Rex colors", "Light", "Dark"], colors.index_of(quickDraft.colors) ?? 0,
+            presentation: .menu, name: "Colors", id: "quick-colors", change: i => quickDraft.colors = colors[i])
+        if !window.narrow { Text("Controls", id: "quick-controls-title") }
+        Choices(["Always show", "Show on hover", "Hide"], controls.index_of(quickDraft.controls) ?? 0,
+            presentation: .menu, name: "Controls", id: "quick-controls", change: i => quickDraft.controls = controls[i])
+    }
+}
+
+view quickChanges() for line rex.quick {
+    Button("Defaults", id: "quick-defaults", disabled: !quickLoaded || quickBase != quickSaved || quickDraft == QuickLayout(), press: () => quickDraft = QuickLayout())
+    Button("Revert", id: "quick-revert", disabled: quickDraft == quickSaved, press: revertQuick)
+}
+
+// @id quick-terminal-settings
+view quickSettings() for line rex.quick {
+    let stale = quickBase != quickSaved
+    Panel(density: .compact) {
+        Toolbar(density: .compact) {
+            if !window.narrow { Text("Quick Terminal", emphasis: true, id: "quick-heading") }
+            if quickShortcut == none {
+                Choices(["Position", "Size", "Appearance", "When inactive"], quickPage, name: "Quick Terminal settings",
+                    presentation: .menu, id: "quick-page", change: i => quickPage = i)
+            } else {
+                Choices(["Position", "Size", "Appearance", "When inactive", "Shortcut"], quickPage, name: "Quick Terminal settings",
+                    presentation: .menu, id: "quick-page", change: i => quickPage = i)
+            }
+        }
+        if stale {
+            Text("Quick Terminal settings changed in another window. Revert to see the saved choices.", lines: 3, id: "quick-conflict")
+        } else if quickLoaded {
+            if quickPage == 0 { quickPosition() }
+            if quickPage == 1 { quickSize() }
+            if quickPage == 2 { quickAppearance() }
+            if quickPage == 3 {
+                Check(quickDraft.hide, label: "Hide when inactive", id: "quick-blur", change: on => quickDraft.hide = on)
+                Text("Hiding Quick Terminal leaves its programs running.", lines: 2, id: "quick-keep")
+            }
+            if quickPage == 4 {
+                if let keys = quickShortcut {
+                    Toolbar(density: .compact) {
+                        TerminalTool("quick-shortcut", name: "Keyboard Shortcuts…", id: "quick-key-edit")
+                        if quickBlocked { Text("Shortcut unavailable", id: "quick-blocked") }
+                        else if keys.is_empty { Text("Not assigned", id: "quick-unbound") }
+                        else { Text(keys, id: "quick-key") }
+                    }
+                    Text("Select “Show or Hide Quick Terminal” and press Return.", lines: 3, id: "quick-key-help")
+                }
+            }
+        }
+        ActionBar(density: .compact) {
+            if window.narrow {
+                CommandMenu("Changes", id: "quick-edits") { quickChanges() }
+            } else { quickChanges() }
+            Space()
+            TerminalTool("quick-apply", data: to_text(QuickEdit(before: quickBase, after: quickDraft)),
+                name: "Apply", id: "quick-apply", disabled: !quickLoaded || stale || quickDraft == quickSaved)
+            Button("Done", id: "quick-done", disabled: quickDraft != quickSaved, press: () => quickOpen = false)
+        }
+    }
+}
+// @end

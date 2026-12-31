@@ -1,0 +1,8 @@
+{
+  "browser.name": "Base de données",
+  "previous.label": "Vue précédente",
+  "view-mode.name": "Vue",
+  "view-mode.options.0": "Données",
+  "view-mode.options.1": "Schéma",
+  "view-mode.options.2": "Requête"
+}

@@ -160,7 +160,15 @@ impl RaiseGroup {
     /// thread, even when it was opened just now. (One closed meanwhile
     /// is left out.)
     pub fn add<V: crate::View>(&mut self, window: &WindowHandle<V>) {
-        let (place, id) = (self.place(), window.id());
+        self.place().add(window);
+    }
+}
+
+impl RaisePlace {
+    /// Give an open window this reserved place, as [`RaiseGroup::add`]
+    /// does for the next place. The reservation can only be taken once.
+    pub fn add<V: crate::View>(self, window: &WindowHandle<V>) {
+        let (place, id) = (self, window.id());
         window.with(move |_| {
             display().post(move |on| {
                 let Some((at, told)) = place.take() else { return };

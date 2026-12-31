@@ -9,6 +9,7 @@ mod serial;
 mod session_end;
 mod sight;
 mod window;
+mod window_style;
 
 pub(crate) use client::*;
 pub(crate) use client::{lock_session_on_display, session_end_answer, session_end_let_go, session_end_quit, unlock_session_on_display};

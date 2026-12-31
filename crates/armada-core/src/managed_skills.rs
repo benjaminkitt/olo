@@ -162,13 +162,22 @@ fn readers(row: &Installed) -> Vec<CliKind> {
 
 // The registry holds text. Keep ordinary paths as they were and preserve
 // every byte of other names in a file URI. Only object() supplies a path to open.
-fn saved_folder(state: &Path, row: &Installed) -> String {
-    let path = revision_folder(state, row);
-    path.into_os_string().into_string().unwrap_or_else(|path| url::Url::from_file_path(path).expect("the daemon's state folder is absolute").to_string())
+fn saved_folder(path: &Path) -> String {
+    path.to_str().map(str::to_owned).unwrap_or_else(|| url::Url::from_file_path(path).expect("the daemon's state folder is absolute").to_string())
 }
 
 fn location(state: &Path, row: &Installed, harnesses: Vec<CliKind>) -> CopyAt {
-    CopyAt { folder: saved_folder(state, row), harnesses, conflict: false }
+    let path = revision_folder(state, row);
+    let folder_bytes = path.to_str().is_none().then(|| path.as_os_str().as_bytes().to_vec());
+    CopyAt { folder: saved_folder(&path), folder_bytes, harnesses, conflict: false }
+}
+
+// Some daemons record only the URI. If raw bytes are present, both
+// representations must identify this installation.
+fn saved_here(state: &Path, row: &Installed) -> bool {
+    let Some(copy) = row.copies.first() else { return false };
+    let path = revision_folder(state, row);
+    copy.folder_bytes.as_deref().is_none_or(|bytes| bytes == path.as_os_str().as_bytes()) && copy.folder == saved_folder(&path)
 }
 
 // Check both the index and HEAD. A user may have staged a formerly
@@ -216,6 +225,10 @@ impl ArmadaEngine {
         }
         let tree = row.projects.first().map_or("", String::as_str);
         let location = location(&self.state_dir, &row, readers(&row));
+        // A byte path is exact even when two folders display the same name.
+        if row.copies.iter().any(|c| c.folder_bytes.is_some() && c.folder_bytes != location.folder_bytes) {
+            return Ok(());
+        }
         if !row.copies.is_empty() && row.copies.iter().all(|c| c.folder == location.folder) {
             return Ok(());
         }
@@ -223,15 +236,19 @@ impl ArmadaEngine {
         if row.copies.iter().any(|c| c.folder.starts_with("file:///")) {
             return Ok(());
         }
-        // Older daemons saved a relative path or the displayed name of a
-        // non-UTF-8 path. Verify the local object before updating that entry.
-        // The displayed name may lead to a different folder. Never open it.
+        // Older daemons saved a relative path or a display name, sometimes
+        // with the original bytes. Verify the local object before replacing
+        // that entry. Never open the displayed name of a non-UTF-8 path.
         if let [copy] = row.copies.as_slice()
             && (Path::new(&copy.folder).is_relative() || (self.state_dir.to_str().is_none() && revision_folder(&self.state_dir, &row).to_string_lossy() == copy.folder))
             && check(&row, &object(&self.state_dir, &row)).is_ok()
         {
             row.copies = vec![location];
             return self.db.save_integration(&row.id, &row.projects, "skill", &row.name, Some(&row)).map_err(db);
+        }
+        // Only the old checkout installer stored ordinary paths here.
+        if row.copies.iter().any(|c| c.folder_bytes.is_some()) {
+            return Ok(());
         }
         let roots = if tree.is_empty() { vec![self.home_dir.clone()] } else { self.project_folders(tree)? };
         let paths: Vec<_> = row

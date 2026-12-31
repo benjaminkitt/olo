@@ -895,6 +895,7 @@ struct MenuPress<C> {
     client: C,
     input: Serial,
     returned: Option<Serial>,
+    deferred: bool,
     at: std::time::Instant,
 }
 
@@ -930,7 +931,7 @@ impl<F, C: PartialEq> MenuBook<F, C> {
     // generates a newer enter serial before the app can raise its panel.
     // Remember the exact input we delivered, only for that return.
     pub(crate) fn press(&mut self, client: C, input: Serial) {
-        self.press = Some(MenuPress { client, input, returned: None, at: std::time::Instant::now() });
+        self.press = Some(MenuPress { client, input, returned: None, deferred: false, at: std::time::Instant::now() });
     }
 
     fn returned(&mut self, owner: &C, enter: Serial) {
@@ -942,6 +943,21 @@ impl<F, C: PartialEq> MenuBook<F, C> {
         } else {
             self.press = None;
         }
+    }
+
+    /// The popup has gone but its idle callback has yet to return the
+    /// keyboard. Only the input delivered to this menu may wait for it.
+    pub(crate) fn defer_activation(&mut self, client: &C, input: Serial) -> bool {
+        let Some(press) = &mut self.press else { return false };
+        if !self.gone.as_ref().is_some_and(|(g, owner)| *g == self.generation && owner == client) || press.deferred || press.returned.is_some() || press.client != *client || press.input != input {
+            return false;
+        }
+        press.deferred = true;
+        true
+    }
+
+    pub(crate) fn activation_returned(&self, client: &C, input: Serial) -> bool {
+        self.press.as_ref().is_some_and(|p| p.deferred && p.returned.is_some() && p.client == *client && p.input == input)
     }
 
     pub(crate) fn take_activation(&mut self, client: &C, input: Serial, enter: Serial) -> bool {
@@ -1612,7 +1628,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if window.meta().put_back.get() || window.meta().pip.get() || window.meta().launch_place.borrow().is_some() {
             return None;
         }
-        if window.0.toplevel().is_some_and(|t| t.parent().is_some()) || super::groups::is_parentless_alert(window) {
+        if super::groups::placed_as_dialog(window) {
             return None;
         }
         if window.meta().fullscreen.get() || self.is_zoomed(window) || Self::tiled(window).is_some() || self.settings.tiling.app_pin(&window.app_id()).is_some() {
@@ -1670,7 +1686,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if self.settings.tiling.new_window_place() != olo_protocol::NewWindowPlace::Center {
             return;
         }
-        if window.0.toplevel().is_some_and(|t| t.parent().is_some()) || super::groups::is_parentless_alert(window) || crate::layout::opens_under_pointer(surface) {
+        if super::groups::placed_as_dialog(window) || crate::layout::opens_under_pointer(surface) {
             return;
         }
         if window.meta().fullscreen.get() || self.is_zoomed(window) || Self::tiled(window).is_some() {
@@ -1911,7 +1927,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 _ => (None, None),
             };
             if self.restore_placement(surface) && !self.hold_for_parent(window) {
-                self.place_alert(window, document.as_ref());
+                self.place_independent_dialog(window, document.as_ref());
                 // The kit destroys xdg_dialog before xdg_toplevel. Check
                 // the modal hint here, while both are still present.
                 if let Some(layer) = desktop

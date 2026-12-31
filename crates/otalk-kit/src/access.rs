@@ -1,9 +1,14 @@
 //! Only the trusted host can ask for an access review. A script can't
 //! provide the reason, choose the operation or see the decision.
 
-use std::sync::Arc;
+use std::{
+    net::Shutdown,
+    os::unix::net::UnixStream,
+    sync::{Arc, OnceLock, Weak, mpsc},
+    time::Duration,
+};
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use olo_kit::{
     Cx, Element, ParentElement as _, Styled as _, div, metrics as m, px,
     widgets::{Button, Tone, alert_card},
@@ -18,7 +23,46 @@ pub struct AccessRequest {
 }
 
 type Check = Box<dyn Fn() -> Result<Option<AccessRequest>> + Send + Sync>;
-type Review = Box<dyn Fn(&AccessRequest) -> Result<()> + Send + Sync>;
+type Review = Box<dyn Fn(&AccessRequest, ReviewWindow) -> Result<()> + Send + Sync>;
+
+/// A one-use export of the window where the person requested the
+/// review. Only that window keeps the broker connection alive.
+pub struct ReviewWindow {
+    handle: mpsc::Receiver<Option<String>>,
+    owner: Weak<Pending>,
+}
+
+#[derive(Default)]
+pub(crate) struct Pending(OnceLock<UnixStream>);
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if let Some(socket) = self.0.take() {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
+}
+
+impl ReviewWindow {
+    pub(crate) fn export(cx: &olo_kit::WindowCx, slot: &mut Option<Arc<Pending>>) -> Self {
+        let owner = Arc::downgrade(slot.insert(Arc::default()));
+        let (send, handle) = mpsc::channel();
+        cx.export_handle(move |handle| {
+            let _ = send.send(handle);
+        });
+        Self { handle, owner }
+    }
+
+    /// On the host worker, attach the helper's lifetime to the panel.
+    /// A window closed before its export arrives cannot start a review.
+    pub fn connect(self, broker: &std::path::Path) -> Result<(UnixStream, String)> {
+        let handle = self.handle.recv_timeout(Duration::from_secs(5)).ok().flatten().context("The review window is unavailable.")?;
+        let owner = self.owner.upgrade().context("The review window closed.")?;
+        let socket = UnixStream::connect(broker)?;
+        owner.0.set(socket.try_clone()?).map_err(|_| anyhow::anyhow!("A review is already open."))?;
+        Ok((socket, handle))
+    }
+}
 
 pub(crate) struct Hooks {
     pub(crate) check: Check,
@@ -26,13 +70,13 @@ pub(crate) struct Hooks {
 }
 
 impl Hooks {
-    fn run(&self, expected: Option<AccessRequest>) -> Result<Option<AccessRequest>> {
+    fn run(&self, expected: Option<(AccessRequest, ReviewWindow)>) -> Result<Option<AccessRequest>> {
         let current = (self.check)()?;
-        if let Some(request) = expected
+        if let Some((request, window)) = expected
             && current.as_ref() == Some(&request)
             && let Some(review) = &self.review
         {
-            review(&request)?;
+            review(&request, window)?;
             (self.check)()
         } else {
             Ok(current)
@@ -68,6 +112,7 @@ impl Denied {
 
 #[derive(Default)]
 pub(crate) struct Panel {
+    reviewing: Option<Arc<Pending>>,
     request: Option<AccessRequest>,
     failure: Option<String>,
     busy: bool,
@@ -108,7 +153,7 @@ impl Panel {
             self.pending = true;
             return;
         }
-        let wanted = if review { self.request.clone() } else { None };
+        let wanted = self.request.clone().filter(|_| review).map(|request| (request, ReviewWindow::export(cx, &mut self.reviewing)));
         self.busy = true;
         cx.invalidate();
         let epoch = self.epoch;
@@ -120,6 +165,7 @@ impl Panel {
             return false;
         }
         let previous = self.shown();
+        self.reviewing = None;
         self.busy = false;
         match response {
             Ok(request) => {

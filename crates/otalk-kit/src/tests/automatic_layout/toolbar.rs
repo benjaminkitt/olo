@@ -1,6 +1,40 @@
 use super::*;
 
 #[test]
+fn a_search_field_uses_the_current_compact_hint_only_when_needed() {
+    let _lint = Lint::new();
+    let hub = open_source(
+        r#"app Fonts {
+            state query = ""
+            state prompt = "Find"
+            view { Panel {
+                Toolbar {
+                    Field(query, "Find a font family or style", text => query = text,
+                        name: "Font search", search: true, compact_hint: prompt)
+                    Button("By family", press: () => prompt = "Family")
+                }
+            } }
+        }"#,
+    );
+    let w = &hub.windows[&1];
+    let check = |width, expected: &str| {
+        let nodes = room(w, width, 220, 1.5);
+        let field = part(&nodes, "TextInput", "Font search");
+        assert!(field.enabled);
+        assert_eq!(field.value.as_deref(), Some(""));
+        let ink = lint::drawn(w, review::drawn_text);
+        let hints = ink.iter().filter(|t| matches!(t.label.as_str(), "Find" | "Family" | "Find a font family or style")).map(|t| t.label.as_str()).collect::<Vec<_>>();
+        assert_eq!(hints, [expected], "{width} pt, {ink:?}");
+    };
+    check(320, "Find");
+    click_button(w, "By family");
+    check(320, "Family");
+    check(840, "Find a font family or style");
+    check(320, "Family");
+    w.close();
+}
+
+#[test]
 fn search_and_its_clear_button_share_the_toolbar_spacing() {
     let _lint = Lint::new();
     for density in ["compact", "regular", "relaxed"] {
@@ -219,6 +253,44 @@ fn a_toolbar_keeps_each_caption_with_its_menu_when_the_pairs_wrap() {
             near(named(&nodes, "Fixed label").width, 100., "explicit width");
             for word in ["Oben", "Hauptbildschirm"] {
                 assert!(ink.iter().any(|t| t.label == word), "{word:?} at {width}, {scale}×");
+            }
+        }
+    }
+    w.close();
+}
+
+#[test]
+fn a_toolbar_shares_space_between_translated_choices_and_wraps_the_caption_with_its_control() {
+    let _lint = Lint::new();
+    let hub = open_source(
+        r#"app Studio {
+            state tab = 0
+            state scale = 0
+            view { Panel {
+                Toolbar {
+                    Choices(["Spuren", "Eingang", "Mischpult", "Effekte", "Marken", "Transkript", "Mediathek", "Verlauf"],
+                        tab, presentation: .segments, name: "Bearbeitung", change: i => tab = i)
+                    Text("Wellenform", align: .end)
+                    Choices(["Voller Bereich", "An Spitzen anpassen", "Leise Stellen betonen"],
+                        scale, presentation: .segments, name: "Skalierung der Wellenform", change: i => scale = i)
+                }
+            } }
+        }"#,
+    );
+    let w = &hub.windows[&1];
+    for scale in SCALES {
+        for width in [1104, 346, 1280] {
+            let nodes = room(w, width, 480, scale);
+            let first = named(&nodes, if width == 346 { "Bearbeitung" } else { "Spuren" });
+            let label = named(&nodes, "Wellenform");
+            let choice = named(&nodes, if width == 1280 { "Voller Bereich" } else { "Skalierung der Wellenform" });
+            near(label.y + label.height / 2., choice.y + choice.height / 2., "waveform caption");
+            assert!(right(label) <= choice.x);
+            inside(choice, width, 480);
+            if width == 346 {
+                assert!(label.y >= bottom(first));
+            } else {
+                near(first.y, choice.y, "editing panel and waveform scale");
             }
         }
     }

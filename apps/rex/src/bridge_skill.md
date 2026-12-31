@@ -1,6 +1,6 @@
 ---
 name: olo-rex-bridge
-description: Read this before using any `olo` command on a Rex host or handling a `rex-agent://`, `rex-screen://` or `rex://` reference. Find connected hosts, sessions and agent references with `olo agent targets`. Send a message with `olo agent tell` and check whether it arrived. Never type into another agent's pane. Use `olo agent` to manage named Rex child tabs running Claude Code, Codex, Antigravity or a command. If the project calls for native subagents, use the current harness even in a Rex terminal. This skill also covers opening links or local pages in the person's browser (`olo open`), file transfers (`olo send`, `olo get`), Olo Passwords (`olo op read`), notifications, the clipboard and graphical apps (`olo screen`).
+description: Read this before using any `olo` command on a Rex host or handling a `rex-agent://`, `rex-screen://` or `rex://` reference. Find connected hosts, sessions and agent references with `olo agent targets`. Send a message with `olo agent tell` and check whether it arrived. Never type into another agent's pane. Use `olo agent` to manage named Rex child tabs running Claude Code, Codex, Antigravity or a command. If the project calls for native subagents, use the current harness even in a Rex terminal. This skill also covers opening links or local pages in the person's browser (`olo open`), file transfers (`olo send`, `olo get`), OTalk Secrets Vault (`olo vault`), Olo Passwords (`olo op read`), notifications, the clipboard and graphical apps (`olo screen`).
 ---
 
 # The Olo desktop, from this host
@@ -15,10 +15,16 @@ if it had run here:
 account's own already had that name; the command itself is
 `~/.claude/skills/olo-rex-bridge/olo`.)
 
-Desktop requests need a connection to Olo Rex Client and the person's
-permission for this host (Olo Rex Client ▸ Preferences… ▸ Hosts).
-If a request fails, tell the person why. You can start, watch and stop
-Rex child tabs on this host without a desktop.
+Desktop commands need a connection to Olo Rex Client and the person's
+permission for this host in Olo Rex Client ▸ Preferences… ▸ Hosts.
+If a desktop command returns status 69, check the connection and
+permission. Tell the person why the request failed.
+
+While the desktop is offline, you can start, watch and stop Rex child
+tabs on this host. `olo vault` can read entries already synced for this
+session while their grants remain valid. `olo agent targets` needs a
+connected desktop. The desktop also verifies the host in a
+`rex-agent://` reference before sending a message.
 
 ## What is here
 
@@ -30,6 +36,7 @@ Rex child tabs on this host without a desktop.
 | Watch, answer, approve or stop agents in your Rex child tabs | `olo agent watch`, `send`, `approve`, `stop` | Subagents in Rex |
 | Show the person a link, or a page of a server you run here | `olo open URL` | Desktop integration commands |
 | Use a graphical app or a browser yourself | `olo screen …` | Desktop integration commands |
+| Use an entry shared with this session | `olo vault list`, `olo vault read ID` | OTalk Secrets Vault |
 | Read a secret from the person's Olo Passwords | `olo op read op://…` | Desktop integration commands |
 | Move files to or from the desktop; a notification; the clipboard | `olo send`, `olo get`, `olo sync`, `olo notify`, `olo clipboard` | Desktop integration commands |
 | See whether Remote Desktop is on and who is connected; disconnect it or turn it off | `olo remote-desktop status`, `disconnect`, `off` | Desktop integration commands |
@@ -605,6 +612,37 @@ rex do olo.ui -C "$client" -s "$session" -b "$REX_BLOCK" --args '{"request":"{\"
   file. Opening that file with `olo ui open FILE.otpanel` creates a new
   panel for the calling program.
 
+## OTalk Secrets Vault
+
+Use the vault only for work the person authorized. Run these commands
+inside the Rex session that received access. `olo vault --help` shows
+the syntax.
+
+- `olo vault list` and `olo vault list --json` return a JSON array with
+  each granted entry's `id`, `name` and `last_read_at`. The time is Unix
+  seconds or `null` if this session has no recent read on the host.
+- Pipe `olo vault read ID` directly to a program that accepts the value
+  on standard input. The command adds no newline and refuses a terminal
+  or file. Never print a value, put it in a command line or include it
+  in a message, transcript or log.
+
+The host checks the calling process and its Rex terminal on every
+request. A session grant covers that session's tabs. A host grant
+covers every session on this host. The person can also grant access
+on every host. Timed grants expire on the host even while the desktop is
+offline. Changes on the desktop take effect here at the next sync.
+
+By default the host keeps its copy encrypted in memory. After Rex or
+the host restarts, reconnect the desktop to sync again. If an
+administrator enabled the protected service, grants for all sessions
+can resume without the desktop. A grant for one session always ends
+when Rex restarts. If access fails (status 69), tell the person which
+task needs it.
+
+Use the ID from `olo vault list` for a shared OTalk entry. Olo Passwords
+handles `op://` references separately. `olo op` asks for approval on
+the desktop.
+
 ## Desktop integration commands
 
 - **A link in the person's browser**: `olo open https://example.com`.
@@ -714,10 +752,10 @@ rex do olo.ui -C "$client" -s "$session" -b "$REX_BLOCK" --args '{"request":"{\"
   on the desktop): read the values with `olo op read` or `olo op inject`
   and run the command here.
 - **Plain `op` on an Olo host.** Olo’s `op read` and `op inject` look
-  in the host’s vaults first. Only missing references go to the
-  connected desktop. A lock or refusal stops the lookup. An explicit
-  account or an Agent Screen keeps it local. `op run` looks up
-  references the same way and runs the program on this host.
+  in the host’s Olo Passwords vaults first. Only missing references go
+  to the connected desktop. A lock or refusal stops the lookup. An
+  explicit account or an Agent Screen keeps it local. `op run` looks
+  up references the same way and runs the program on this host.
   Use `olo-op` for local Passwords only and `olo op` for the desktop.
   If several Olo desktops are attached, set `REX_CLIENT` to the
   client ID from `rex client ls --json`.
@@ -784,23 +822,22 @@ rex do olo.ui -C "$client" -s "$session" -b "$REX_BLOCK" --args '{"request":"{\"
     kept as a stopped one and starts again as it was); `start NAME
     --keep` for one that must outlive the tab that started it (another
     agent's to go on with), which then stays until it is stopped.
-    The person has all of this in Rex too (the Host window's Screens
-    tab: Install, Update, Remove, what the host lacks, which screens
-    `olo screen` means here by default, and a list of this host's
-    screens, where they can look at one of yours as it is now, a
-    picture, and stop it: give a screen a title that says what it is
-    for, `olo screen --on host rename NAME "TITLE"`, since that list
-    shows it).
-    The person can't watch a host's screen live from their desktop yet,
-    nor take it over: show
-    what you did with a picture (`look`), or all of it as a video of
-    its actions with the waits between them cut (`olo screen --on host
-    history NAME --export OUT.mp4`, made in under a second with no GPU),
-    which `olo send OUT.mp4` saves on their desktop.
-  Use the host's when the work is the host's own (a server here, a page
-  to test, a program to drive) or the desktop is away; the desktop's
-  when the person should watch or take over, or the task needs what is
-  theirs (their sign-ins, their Passwords).
+  - The host's **Screens** tab in Rex lists its screens, missing tools,
+    default location and available actions, including Install, Update,
+    Remove and Stop Screen. Give the screen a useful title with
+    `olo screen --on host rename NAME "TITLE"`.
+    If the connected host supports streaming, the person can watch a
+    running screen with **Look at Screen** on that tab or **Show Screen**
+    in Activity. Some hosts allow viewing only. **Take Control** needs
+    a live picture and a host that can confirm control and block agent
+    input. Leave input to the person until they release control.
+    If live viewing is unavailable, use `olo screen --on host look NAME`
+    for a picture or `olo screen --on host history NAME --export OUT.mp4`
+    for a video. With the desktop connected, `olo send OUT.mp4` sends
+    the video there.
+  Use a host screen for work on this host or while the desktop is away.
+  Use a desktop screen for the person's sign-ins or Passwords, or if
+  they need to watch or take control and this host lacks that support.
 - Also `olo notify TITLE [BODY]` (a notification on the desktop, which
   leads back to this pane), `olo clipboard TEXT` (copied there) and
   `olo paste` (what is copied there, as text).

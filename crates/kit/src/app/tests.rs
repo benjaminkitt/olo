@@ -3,6 +3,98 @@ use crate::widgets::SCROLL_BAR;
 
 #[cfg(feature = "lint")]
 #[test]
+fn protected_questions_stay_out_of_both_word_logs() {
+    use crate::lint::{self, drawn};
+    use crate::widgets::alert::{open_app_alert, open_protected_alert};
+
+    let home = crate::test_dir::new("protected-words");
+    let seen = home.path().join("seen");
+    let unseen = home.path().join("unseen");
+    if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        child.env_clear().env("HOME", home.path()).env("TMPDIR", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_WORDS_SEEN", &seen).env("OLO_WORDS_UNSEEN", &unseen);
+    })
+    .is_some()
+    {
+        let seen = std::fs::read_to_string(seen).unwrap();
+        let unseen = std::fs::read_to_string(unseen).unwrap();
+        assert!(seen.contains("Public example") && unseen.contains("Public update"));
+        assert!(!seen.contains("PrivateMarker") && !unseen.contains("PrivateMarker"));
+        return;
+    }
+
+    let _lint = lint::Lint::new();
+    let public = open_app_alert("Example", "info", "Public example", &["OK"], |_| {});
+    drawn(&public, |_| ());
+    public.update(|alert, cx| alert.set_message("Public update".into(), cx));
+    drawn(&public, |_| ());
+    public.close();
+
+    let private = open_protected_alert("Passwords", "warning", "Use PrivateMarker?\n\nPrivateMarker details\n• PrivateMarker value", &["Allow", "Cancel"], |_| {});
+    drawn(&private, |_| ());
+    private.update(|alert, cx| alert.set_message("PrivateMarker update".into(), cx));
+    assert!(drawn(&private, |cx| crate::agent::tree(cx).nodes.is_empty()));
+    private.close();
+}
+
+#[cfg(feature = "lint")]
+#[test]
+fn a_separate_dialog_follows_the_parent_it_was_opened_over() {
+    use crate::{
+        file_panel::{self, FilePanel, PanelResult},
+        lint::{Lint, drawn, on},
+        widgets::alert::open_protected_alert_over,
+    };
+    use std::sync::mpsc::{self, channel};
+
+    const WAIT: Duration = Duration::from_secs(30);
+    struct Panel;
+    impl View for Panel {
+        type Message = ();
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            div().size_full().into_element()
+        }
+    }
+
+    let _lint = Lint::new();
+    let folder = tempfile::tempdir().unwrap();
+    let document = || open_window(WindowOptions::new("Document", 420., 300.), |_| Panel);
+    let first = document();
+    let other = document();
+    let parent = drawn(&first, |cx| cx.window_id());
+    drawn(&other, |_| ());
+    let review = open_window_over(parent, WindowOptions::new("Review", 320., 200.).dialog(), |_| Panel);
+    let (choose, choices) = channel();
+    let question = open_protected_alert_over(parent, "Allow One Edit?", "warning", "Edit A1?", &["Allow Once", "Cancel"], move |choice| {
+        let _ = choose.send(choice);
+    });
+    let (answer, answers) = channel();
+    let panel = file_panel::show_over(parent, "Open", FilePanel::open(folder.path()), move |a| {
+        let _ = answer.send(a.result);
+    });
+    drawn(&review, |_| ());
+    drawn(&question, |_| ());
+    drawn(&panel, |_| ());
+    let close = |w: &WindowHandle<Panel>| on(w, |cx| cx.close_window_seen()).unwrap().recv_timeout(WAIT).unwrap();
+    close(&other);
+    assert!(drawn(&question, |cx| crate::agent::tree(cx).nodes.is_empty()));
+    drawn(&panel, |_| ());
+    close(&first);
+    assert!(matches!(choices.recv_timeout(WAIT), Err(mpsc::RecvTimeoutError::Disconnected) | Ok(None)));
+    assert!(matches!(answers.recv_timeout(WAIT), Ok(PanelResult::Cancelled)));
+    // A worker can finish preparing the panel after its parent closes.
+    // It still needs an answer, without putting a stray panel on screen.
+    let (late, result) = channel();
+    let unopened = file_panel::show_over(parent, "Open", FilePanel::open(folder.path()), move |a| {
+        let _ = late.send(a.result);
+    });
+    assert!(on(&unopened, |_| ()).is_none());
+    assert!(matches!(result.recv_timeout(WAIT), Ok(PanelResult::Cancelled)));
+    drawn(&review, |_| ());
+    close(&review);
+}
+
+#[cfg(feature = "lint")]
+#[test]
 fn a_fitted_row_counts_its_padding_once_with_a_spacer() {
     use crate::metrics as m;
     struct Row(std::sync::mpsc::Sender<Pixels>);
@@ -196,9 +288,21 @@ fn a_display_change_keeps_the_width_the_view_just_requested() {
         cx.resize_window(now(632., 518.));
     });
     lint::settle(&window);
-    let fitted = lint::drawn(&window, |cx| cx.viewport_size());
+    assert_eq!(lint::drawn(&window, |cx| cx.viewport_size()), now(632., 518.));
+
+    // At 1.25× the 630 pt window has a 788 px buffer. Fit its height
+    // here and move it to a 1.5× display. A 946 px buffer would blur.
+    lint::drawn(&window, |cx| {
+        cx.set_headless_scale(1.25);
+        cx.resize_window(now(788. / 1.25, 600.));
+    });
+    lint::until_drawn(&window, "the capped height at 1.25×", |_, cx| cx.scale_factor() == 1.25 && cx.viewport_size().height == px(518.));
+    lint::settle(&window);
+    lint::drawn(&window, |cx| cx.set_headless_scale(1.5));
+    lint::until_drawn(&window, "the 1.5× display", |_, cx| cx.scale_factor() == 1.5);
+    let drawn = lint::drawn(&window, |cx| (f32::from(cx.viewport_size().width) * cx.scale_factor()).round());
     window.close();
-    assert_eq!(fitted, now(632., 518.));
+    assert_eq!(drawn, 945.);
 }
 
 /// A fitted view chooses its layout using the room inside the Frame.

@@ -105,14 +105,30 @@ pub fn compile(registry: &Registry, draft: &Draft) -> Result<Arc<Program>> {
     Ok(compile_with_imports(registry, draft)?.0)
 }
 
+/// Compile the source, pictures and layer ranges together. A comparison
+/// may need all three, including when the app changes during the review.
+pub struct PreparedPreview {
+    pub program: Arc<Program>,
+    pub dependencies: Vec<Arc<Program>>,
+    pub effective: Effective,
+}
+
+impl PreparedPreview {
+    pub fn new(registry: &Registry, draft: &Draft, fixture: &mut otalk_check::Fixture) -> Result<Self> {
+        let imports = Imports::resolve(registry, draft)?;
+        let effective = draft.effective()?;
+        let program = Arc::new(effective.compile(&imports.interfaces)?);
+        registry.check_source_name(&draft.base.manifest.id, &program.name)?;
+        fixture.settings.extend(effective.settings.clone());
+        Ok(Self { program, dependencies: imports.programs, effective })
+    }
+}
+
 /// Resolve the dependency graph once. Both the sandbox and the isolated
 /// store must use the same versions, even during a concurrent update.
 pub fn prepare_preview(registry: &Registry, draft: &Draft, fixture: &mut otalk_check::Fixture) -> Result<(Arc<Program>, Vec<Arc<Program>>)> {
-    let imports = Imports::resolve(registry, draft)?;
-    let effective = draft.effective()?;
-    let program = Arc::new(effective.compile(&imports.interfaces)?);
-    fixture.settings.extend(effective.settings);
-    Ok((program, imports.programs))
+    let PreparedPreview { program, dependencies, .. } = PreparedPreview::new(registry, draft, fixture)?;
+    Ok((program, dependencies))
 }
 
 /// A package trial can install this source into a new profile. Require
@@ -124,13 +140,19 @@ pub fn prepare_trial(registry: &Registry, draft: &Draft, fixture: &mut otalk_che
     Ok((program, imports.programs))
 }
 
-pub(crate) fn options(effective: &Effective, imports: &Imports, observed: Option<&LiveInputs>) -> Result<Options> {
+pub(crate) fn access_digest(effective: &Effective, observed: Option<&LiveInputs>) -> Result<String> {
     // Saved checks start with empty, synthetic records. Ordinary live edits
     // do not change their inputs. Grants and schema changes do.
-    let access = (&effective.access, &effective.layer_access, observed.map(|o| (&o.schema, &o.grants)));
-    let access = hex::encode(Sha256::digest(serde_json::to_vec(&access)?));
+    // A new layer with no permissions has no effect on access. Its
+    // source still contributes to the digest of the checked program.
+    let requests: BTreeMap<_, _> = effective.layer_access.iter().filter(|(_, grants)| !grants.is_empty()).collect();
+    let access = (&effective.access, requests, observed.map(|o| (&o.schema, &o.grants)));
+    Ok(hex::encode(Sha256::digest(serde_json::to_vec(&access)?)))
+}
+
+pub(crate) fn options(effective: &Effective, imports: &Imports, observed: Option<&LiveInputs>) -> Result<Options> {
     Ok(Options {
-        access,
+        access: access_digest(effective, observed)?,
         dependency_revisions: imports.revisions.clone(),
         settings: effective.settings.clone(),
         dependencies: imports.programs.clone(),
@@ -190,7 +212,9 @@ impl Checking {
 pub fn validate(registry: &Registry, draft: &Draft) -> Result<Validation> {
     // An unpacked source check has no installation to observe.
     let observed = if draft.expected.is_some() { registry.observe(&draft.base.manifest.id)? } else { None };
-    Ok(submit(registry, draft, &draft.effective()?, observed.as_ref(), false)?.finish(None, None))
+    let checking = submit(registry, draft, &draft.effective()?, observed.as_ref(), false)?;
+    registry.check_source_name(&draft.base.manifest.id, &checking.program.name)?;
+    Ok(checking.finish(None, None))
 }
 
 pub(crate) fn require_pass(report: &Report) -> Result<()> {

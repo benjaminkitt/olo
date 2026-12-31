@@ -1,0 +1,97 @@
+// @id workspace-keys
+view workspaceKeys() for line rex.keys {
+    KeyBindings(name: "Shortcuts") {
+        // Use the matching Olo shortcuts on each keyboard profile.
+        KeyBinding("client.window.new", keys: "cmd+n", profile: "rex.new-window")
+        KeyBinding("client.tab.new", keys: "cmd+t", profile: "rex.new-tab")
+        KeyBinding("pane.close", keys: "cmd+w", profile: "rex.close-pane")
+        KeyBinding("client.tab.close", keys: "alt+cmd+w", profile: "rex.close-tab")
+
+        KeyBinding("pane.copy", keys: "cmd+c", profile: "rex.copy")
+        KeyBinding("pane.paste", keys: "cmd+v", profile: "rex.paste")
+        KeyBinding("pane.select_all", keys: "cmd+a", profile: "rex.select-all")
+        KeyBinding("client.find.open", keys: "cmd+f", profile: "rex.find")
+        KeyBinding("client.find.next", keys: "cmd+g", profile: "rex.find-again")
+        KeyBinding("client.find.previous", keys: "alt+cmd+g", profile: "rex.find-previous")
+        KeyBinding("terminal.clear_scrollback", keys: "cmd+k", profile: "rex.clear")
+        KeyBinding("client.font.increase", keys: "cmd+=", profile: "rex.bigger")
+        KeyBinding("client.font.decrease", keys: "cmd+-", profile: "rex.smaller")
+        KeyBinding("client.font.reset", keys: "cmd+0", profile: "rex.default-size")
+
+        KeyBinding("client.navigate.back", keys: "cmd+[", profile: "rex.back")
+        KeyBinding("client.navigate.forward", keys: "cmd+]", profile: "rex.forward")
+        KeyBinding("client.tab.previous", keys: "alt+cmd+[", profile: "rex.prev-tab")
+        KeyBinding("client.tab.next", keys: "alt+cmd+]", profile: "rex.next-tab")
+        KeyBinding("client.tab.previous", keys: "ctrl+shift+tab", profile: "previous-tab")
+        KeyBinding("client.tab.next", keys: "ctrl+tab", profile: "next-tab")
+        for n in 1...9 {
+            KeyBinding("client.tab.goto", keys: "cmd+{n}", profile: "rex.tab-{n}", args: "\{\"index\":{n}\}")
+        }
+
+        KeyBinding("pane.split.right", keys: "cmd+d", profile: "rex.split-right")
+        KeyBinding("pane.split.down", keys: "alt+cmd+d", profile: "rex.split-down")
+        KeyBinding("pane.zoom", keys: "shift+cmd+enter", profile: "rex.zoom-pane")
+        KeyBinding("client.sidebar.toggle", keys: "alt+cmd+s", profile: "rex.sidebar")
+        KeyBinding("terminal.copy_mode", keys: "alt+cmd+c", profile: "rex.copy-mode")
+        KeyBinding("agent.jump_next_blocked", keys: "cmd+j", profile: "rex.next-waiting")
+
+        macShortcuts()
+    }
+}
+// @end
+
+// @id mac-shortcuts
+view macShortcuts() for line rex.keys {
+    // These alternatives leave Keyboard preferences in charge. A profile
+    // ID links an extra key to the menu shortcut it goes with.
+
+    // Windows and sessions
+    KeyBinding("client.window.new", keys: "shift+cmd+n", platform: "mac", profile: "rex.new-window")
+    KeyBinding("client.window.close", keys: "shift+cmd+w", platform: "mac", profile: "app.close")
+    KeyBinding("client.palette.toggle", keys: "shift+cmd+p", platform: "mac")
+    KeyBinding("client.diagnostics", keys: "shift+cmd+,", platform: "mac")
+    KeyBinding("client.notice.dismiss", keys: "shift+cmd+.", platform: "mac")
+    KeyBinding("session.new.on_host", keys: "alt+cmd+n", platform: "mac", profile: "rex.new-session")
+    KeyBinding("session.undo_close", keys: "shift+cmd+t", platform: "mac")
+    KeyBinding("client.tab.next", keys: "shift+cmd+]", platform: "mac", profile: "rex.next-tab")
+    KeyBinding("client.tab.previous", keys: "shift+cmd+[", platform: "mac", profile: "rex.prev-tab")
+    KeyBinding("client.tab.unread", keys: "alt+cmd+u", platform: "mac")
+
+    // Pane placement
+    KeyBinding("pane.split.left", keys: "shift+cmd+left", platform: "mac")
+    KeyBinding("pane.split.right", keys: "shift+cmd+right", platform: "mac", profile: "rex.split-right")
+    KeyBinding("pane.split.up", keys: "shift+cmd+up", platform: "mac")
+    KeyBinding("pane.split.down", keys: "shift+cmd+down", platform: "mac", profile: "rex.split-down")
+    KeyBinding("pane.split.down", keys: "shift+cmd+d", platform: "mac", profile: "rex.split-down")
+    KeyBinding("pane.split.auto", keys: "cmd+enter", platform: "mac", profile: "rex.split-to-fit")
+    KeyBinding("pane.focus.left", keys: "alt+cmd+left", platform: "mac", profile: "rex.focus-left")
+    KeyBinding("pane.focus.right", keys: "alt+cmd+right", platform: "mac", profile: "rex.focus-right")
+    KeyBinding("pane.focus.up", keys: "alt+cmd+up", platform: "mac", profile: "rex.focus-up")
+    KeyBinding("pane.focus.down", keys: "alt+cmd+down", platform: "mac", profile: "rex.focus-down")
+    KeyBinding("pane.move.left", keys: "alt+shift+cmd+left", platform: "mac")
+    KeyBinding("pane.move.right", keys: "alt+shift+cmd+right", platform: "mac")
+    KeyBinding("pane.move.up", keys: "alt+shift+cmd+up", platform: "mac")
+    KeyBinding("pane.move.down", keys: "alt+shift+cmd+down", platform: "mac")
+    KeyBinding("pane.float", keys: "alt+cmd+enter", platform: "mac")
+    KeyBinding("pane.minimize_floating", keys: "alt+cmd+m", platform: "mac")
+    KeyBinding("pane.minimize_all_floating", keys: "alt+shift+cmd+enter", platform: "mac")
+
+    // The terminal and its history
+    KeyBinding("client.find.previous", keys: "shift+cmd+g", platform: "mac", profile: "rex.find-previous")
+    KeyBinding("pane.copy_mode.enter", keys: "shift+cmd+c", platform: "mac", profile: "rex.copy-mode")
+    KeyBinding("client.prompt.previous", keys: "cmd+up", platform: "mac")
+    KeyBinding("client.prompt.next", keys: "cmd+down", platform: "mac")
+    KeyBinding("client.scroll.page_up", keys: "cmd+pageup", platform: "mac")
+    KeyBinding("client.scroll.page_down", keys: "cmd+pagedown", platform: "mac")
+    KeyBinding("client.scroll.top", keys: "cmd+home", platform: "mac")
+    KeyBinding("client.scroll.bottom", keys: "cmd+end", platform: "mac")
+    KeyBinding("client.quick_look", keys: "cmd+y", platform: "mac", profile: "rex.quick-look")
+
+    // View controls
+    KeyBinding("client.sidebar.toggle", keys: "cmd+/", platform: "mac", profile: "rex.sidebar")
+    KeyBinding("client.sidebar.activity.toggle", keys: "cmd+.", platform: "mac")
+    KeyBinding("client.sidebar.filter.focus", keys: "alt+cmd+f", platform: "mac")
+    KeyBinding("client.toolbar.reveal", keys: "alt+cmd+t", platform: "mac")
+    KeyBinding("client.pane_header.reveal", keys: "alt+shift+cmd+t", platform: "mac")
+}
+// @end

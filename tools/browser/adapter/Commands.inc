@@ -803,8 +803,6 @@ ErrorOr<void> Connection::dispatch(JsonObject const& command, Vector<IPC::File> 
             }
         }
         async_view_answer_permission_request(view, request, outcome);
-    } else if (type == "fallback"sv) {
-        async_view_set_presents_from_cpu_memory(view, true);
     } else {
         return Error::from_string_literal("The engine does not support this action");
     }

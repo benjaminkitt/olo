@@ -50,6 +50,7 @@ struct Shown {
     about: Option<std::rc::Rc<dyn Fn(&mut WindowCx) -> Option<String>>>,
     extend: Option<ExtendTree>,
     reply: Option<mpsc::Sender<CommandReply>>,
+    activation: Option<String>,
 }
 
 enum CommandReply {
@@ -65,6 +66,7 @@ pub(crate) struct Privacy {
     owner: std::rc::Rc<std::cell::Cell<bool>>,
     epoch: std::rc::Rc<std::cell::Cell<u64>>,
     inherited: bool,
+    protected_views: std::rc::Rc<std::cell::Cell<usize>>,
 }
 
 pub fn protect(cx: &mut WindowCx, protected: bool) {
@@ -74,14 +76,32 @@ pub fn protect(cx: &mut WindowCx, protected: bool) {
     }
 }
 
+/// A private child keeps its window off the commands socket while
+/// mounted. Another child or the window can hold protection independently.
+#[must_use]
+pub struct PrivateView(Privacy);
+
+pub fn private_view(cx: &mut WindowCx) -> PrivateView {
+    let privacy = cx.window_state::<Privacy>();
+    privacy.protected_views.set(privacy.protected_views.get() + 1);
+    privacy.epoch.set(privacy.epoch.get().wrapping_add(1));
+    PrivateView(privacy.clone())
+}
+
+impl Drop for PrivateView {
+    fn drop(&mut self) {
+        self.0.protected_views.set(self.0.protected_views.get() - 1);
+    }
+}
+
 fn protected(cx: &mut WindowCx) -> bool {
     let privacy = cx.window_state::<Privacy>();
-    privacy.inherited || privacy.owner.get()
+    privacy.inherited || privacy.owner.get() || privacy.protected_views.get() != 0
 }
 
 pub(crate) fn popup_privacy(cx: &mut WindowCx) -> Privacy {
     let mut privacy = cx.window_state::<Privacy>().clone();
-    privacy.inherited |= privacy.owner.get();
+    privacy.inherited |= privacy.owner.get() || privacy.protected_views.get() != 0;
     privacy
 }
 
@@ -207,10 +227,12 @@ pub fn tree(cx: &mut WindowCx) -> WindowTree {
             parent: Some(1),
             role: n.role.into(),
             name,
+            // Keep spaces and final line breaks when a client checks its
+            // edit. An empty input has a value even after the last deletion.
             value: match n.role {
                 "PasswordInput" => None,
-                // Indentation and blank lines belong to the document.
                 "TextInput" | "MultilineTextInput" => n.value.as_ref().map(ToString::to_string),
+                "Cell" => n.value.as_ref().filter(|v| !v.is_empty()).map(ToString::to_string),
                 _ => text(&n.value),
             },
             detail: if password { None } else { text(&n.detail) },
@@ -442,12 +464,12 @@ fn answer(query: Query) {
             let _ = reply.send(menus(Some(surface)));
         }
         Query::Invoke(command, reply) => {
-            if let Some(result) = invoke(command, None) {
+            if let Some(result) = invoke(command, None, None) {
                 let _ = reply.send(result);
             }
         }
         Query::InvokeIn(ask, reply) => {
-            if let Some(result) = invoke(ask.command, Some(ask.surface)) {
+            if let Some(result) = invoke(ask.command, Some(ask.surface), ask.activation) {
                 let _ = reply.send(result);
             }
         }
@@ -536,7 +558,7 @@ fn taker<W>(mut windows: Vec<(bool, W, Option<u32>)>, surface: Option<u32>) -> O
 }
 
 /// Gives `command` to the window that takes it ([`taker`]).
-fn invoke(command: String, surface: Option<u32>) -> Option<InvocationResult> {
+fn invoke(command: String, surface: Option<u32>, activation: Option<String>) -> Option<InvocationResult> {
     // Skip menu popups (`NotReviewed`): a popup is active while open, so
     // targeting it instead of its owner attaches any opened alert/dialog to
     // the popup, which then closes the alert when the popup dismisses.
@@ -564,11 +586,16 @@ fn invoke(command: String, surface: Option<u32>) -> Option<InvocationResult> {
             let _ = reply.send(CommandReply::Done(refusal));
             return;
         }
-        cx.window_state::<Shown>().reply = Some(reply);
+        let shown = cx.window_state::<Shown>();
+        shown.reply = Some(reply);
+        // Only a single Wayland string fits here. Keep the token local
+        // to this command, including when the app defers its reply.
+        shown.activation = activation.as_ref().filter(|t| !t.is_empty() && t.len() <= 4096 && !t.contains('\0')).cloned();
         INVOKING.with(|i| i.set(true));
         // The kit runs commands such as About and Keyboard Shortcuts.
         let taken = crate::app_menu::run(&command, cx) || cx.command(&command);
         INVOKING.with(|i| i.set(false));
+        cx.window_state::<Shown>().activation = None;
         if let Some(reply) = cx.window_state::<Shown>().reply.take() {
             let _ = reply.send(CommandReply::Done(InvocationResult::Handled(taken)));
         }
@@ -593,6 +620,13 @@ thread_local! {
 /// asks the person first when it's turned on this way.
 pub fn invoking() -> bool {
     INVOKING.with(|i| i.get())
+}
+
+/// Take the menu's activation once, while handling the command. The
+/// compositor decides whether it may focus a window. It never confers
+/// permission to act on a person's behalf.
+pub fn take_invocation_activation(cx: &mut WindowCx) -> Option<String> {
+    cx.window_state::<Shown>().activation.take()
 }
 
 /// Take responsibility for the result of this socket command. Return the
@@ -892,6 +926,11 @@ mod tests {
 
             fn command(&mut self, command: &str, cx: &mut Cx<Self>) -> bool {
                 self.0.fetch_add(1, Relaxed);
+                assert!(invoking());
+                if command == "review" {
+                    assert_eq!(take_invocation_activation(cx).as_deref(), Some("menu-selection"));
+                }
+                assert_eq!(take_invocation_activation(cx), None);
                 if command.starts_with("web ") {
                     let reply: std::sync::mpsc::Sender<bool> = defer_invocation(cx).unwrap();
                     if command == "web finish" {
@@ -924,7 +963,7 @@ mod tests {
             });
         })
         .unwrap();
-        let ask = |command: &str| invoke(command.into(), None);
+        let ask = |command: &str| invoke(command.into(), None, None);
         assert_eq!(ask("save"), Some(InvocationResult::Disabled));
         assert_eq!(calls.load(Relaxed), 0);
         assert_eq!(ask("copy"), Some(InvocationResult::Handled(true)));
@@ -935,13 +974,27 @@ mod tests {
         assert_eq!(ask("web drop"), None);
 
         let before = on(&window, |cx| {
+            let first = private_view(cx);
+            let second = private_view(cx);
+            let popup = popup_privacy(cx);
+            drop(first);
+            assert!(tree(cx).nodes.is_empty());
             protect(cx, true);
+            drop(second);
+            assert!(popup.inherited);
             cx.window_state::<MenuState>().asked
         })
         .unwrap();
         assert_eq!(ask("save"), Some(InvocationResult::Handled(false)));
         assert_eq!(on(&window, |cx| cx.window_state::<MenuState>().asked), Some(before));
         assert_eq!(calls.load(Relaxed), 4);
+        on(&window, |cx| {
+            protect(cx, false);
+            cx.window_state::<MenuState>().busy = false;
+        })
+        .unwrap();
+        assert_eq!(invoke("review".into(), None, Some("menu-selection".into())), Some(InvocationResult::Handled(true)));
+        assert_eq!(invoke("copy".into(), None, Some("bad\0token".into())), Some(InvocationResult::Handled(true)));
         on(&window, |cx| {
             protect(cx, false);
             crate::menu::offer_asked(cx, offered(), |cx| {
@@ -1073,7 +1126,12 @@ mod tests {
                     .flex_col()
                     .child(bar)
                     .child(TextControl::new(cx, &self.0))
+                    .child(div().h(px(25.)).agent("TextInput", "Via").agent_value(""))
+                    .child(div().h(px(25.)).agent("TextInput", "Booking reference"))
+                    .child(div().h(px(25.)).agent("MultilineTextInput", "Requests").agent_value(""))
                     .child(div().h(px(25.)).agent("MultilineTextInput", "Notes").agent_value("\t \n\n"))
+                    .child(div().h(px(25.)).agent("Cell", "Seat").agent_value(""))
+                    .child(div().h(px(25.)).agent("Cell", "Route").agent_value("  "))
                     .child(div().h(px(25.)).agent("PasswordInput", "Passcode").agent_value("private test value"))
             }
         }
@@ -1109,10 +1167,20 @@ mod tests {
         assert!(on(&window, |cx| tree(cx).nodes.iter().all(|n| n.role != "PasswordInput" || n.value.is_none())).unwrap());
         let field = shown.nodes.iter().find(|n| n.name.as_deref() == Some("Destination")).unwrap();
         assert_eq!(field.value.as_deref(), Some("  Canberra  "));
-        assert!(shown.nodes.iter().any(|n| n.role == "MultilineTextInput" && n.value.as_deref() == Some("\t \n\n")));
+        for (role, name, value) in [
+            ("TextInput", "Via", Some("")),
+            ("TextInput", "Booking reference", None),
+            ("MultilineTextInput", "Requests", Some("")),
+            ("MultilineTextInput", "Notes", Some("\t \n\n")),
+            ("Cell", "Seat", None),
+            ("Cell", "Route", Some("  ")),
+        ] {
+            let node = shown.nodes.iter().find(|n| n.role == role && n.name.as_deref() == Some(name)).unwrap();
+            assert_eq!(node.value.as_deref(), value, "{name}");
+        }
         let field = field.id;
         assert!(commands::focus(pid, field));
-        assert_eq!(invoke("show-ticket".into(), None), Some(InvocationResult::Handled(true)));
+        assert_eq!(invoke("show-ticket".into(), None, None), Some(InvocationResult::Handled(true)));
         assert!(!menus(None).entries.is_empty());
 
         let popup = on(&window, |cx| {
@@ -1132,12 +1200,12 @@ mod tests {
         assert!(!reviews(true).iter().any(|r| matches!(r.title.as_str(), "Trip options" | "Travel plans")));
         assert!(!frames().iter().any(|f| matches!(f.title.as_str(), "Trip options" | "Travel plans")));
         assert!(!commands::focus(pid, field));
-        assert_eq!(invoke("show-ticket".into(), None), Some(InvocationResult::Handled(false)));
+        assert_eq!(invoke("show-ticket".into(), None, None), Some(InvocationResult::Handled(false)));
 
         olo_interface::ask_windows(WAIT, move |cx| (cx.window_id() == popup).then(|| cx.close_window()));
         on(&window, |cx| protect(cx, false)).unwrap();
         assert!(visible("Travel plans"));
-        assert_eq!(invoke("show-ticket".into(), None), Some(InvocationResult::Handled(true)));
+        assert_eq!(invoke("show-ticket".into(), None, None), Some(InvocationResult::Handled(true)));
         window.close();
     }
 

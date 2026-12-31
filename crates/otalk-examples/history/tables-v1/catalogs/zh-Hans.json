@@ -1,0 +1,8 @@
+{
+  "display.name": "显示",
+  "display.options.0": "值",
+  "display.options.1": "公式",
+  "hint.content.case.0": "选择单元格即可在下方查看结果。",
+  "hint.content.case.1": "公式以 = 开头，例如 =SUM(A1:A4)。",
+  "sheet.name": "电子表格"
+}

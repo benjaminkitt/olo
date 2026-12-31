@@ -333,10 +333,93 @@ def exercise_rendering(session, title, target, intent, *, check, wait_for, save_
         check(guard() == pid and bounds() == geometry, "The caret test changed its shell or grid.")
         check(terminal("write", data="\r")["bytes_written"] == 1, "The next caret position was not requested.")
     wait_for("the Studio prompt after the ligature", lambda: lines()[-2:] == ["weights", prompt])
-    set_value(CURSOR + "style", "underline")
     check(all(abs(b - a - geometry["cw"]) <= 1 for a, b in zip(offsets, offsets[1:])),
           "The ligature swallowed a caret position.")
     record("ligature_caret", x=offsets, advance=geometry["cw"], unchanged_outside_bar=True)
+
+    # Mark the requested column on the next line. Both halves of the
+    # wide letter should show the same block, so its pixels alone cannot
+    # tell us whether the terminal has processed the next input.
+    set_value(CURSOR + "style", "block")
+    write(r"printf '\033[2J\033[H\033[2mM\033[0m界\033[38;2;14;24;34;48;2;14;24;34m─\033[0m░▒▓'; "
+          r"""for c in 1 2 3 4 5 6 7; do printf '\033[2;1H\033[2K\033[%sG\033[48;2;246;202;66m \033[0m\033[1;%sH' "$c" "$c"; """
+          r"IFS= read -r -t 45 || break; done; " + glyph_sample + "\r")
+    x, y, ch = geometry["x"], geometry["y"], geometry["ch"]
+
+    def block_at(column):
+        image = shot()
+        if distance(image.getpixel((x + column*cw + cw//2, y + ch + ch//2)), HIGHLIGHT) > 8:
+            return
+        first, end = (1, 3) if column in (1, 2) else (column, column + 1)
+        return image.crop((x + first*cw + 1, y + 2, x + end*cw - 1, y + ch - 2))
+
+    def cursor_edges(column, phase):
+        active = phase != "blurred"
+        live = next((w for w in session.screen() if w["id"] == owner["id"] and w["surface"] == owner["surface"]), None)
+        if not live or live["focused"] != active or live.get("settling"):
+            return
+        # shot() would activate the original window and dismiss the outline.
+        with tempfile.TemporaryDirectory(dir=desk) as folder:
+            path = Path(folder) / "pane.png"
+            session.ipc("screenshot", window=owner["id"], border=False, path=str(path), format="png")
+            with Image.open(path) as frame:
+                sample = frame.crop((x, y, x + 4*cw, y + 2*ch)).convert("RGB")
+        if distance(sample.getpixel((column*cw + cw//2, ch + ch//2)), HIGHLIGHT) > 8:
+            return
+        pink = [(i, j) for i in range(4*cw) for j in range(ch)
+                if distance(sample.getpixel((i, j)), (238, 90, 192)) <= 12]
+        # Exclude the border of each individual cell. A narrow outline
+        # can have a vertical edge through the center of the wide letter.
+        interior = sum(3 <= i % cw < cw - 3 and 3 <= j < ch - 3 for i, j in pink)
+        if not pink or bool(interior) != active:
+            return
+        left, right = min(i for i, _ in pink), max(i for i, _ in pink) + 1
+        sample.save(Path("/out") / f"cursor-{column}-{phase}.png")
+        return dict(left=left, right=right, width=right-left, interior=interior)
+
+    positions = {}
+    def focus_check(column):
+        def edges(phase):
+            return wait_for(f"the {phase} cursor on cell {column+1}", lambda: cursor_edges(column, phase), 6)
+
+        active = edges("active")
+        action("client.diagnostics")
+        dialog = session.front("Olo Rex Client Diagnostics")
+        check(dialog["pid"] == owner["pid"] and dialog["id"] != owner["id"],
+              "Expected the inspector for the private Studio window.")
+        try:
+            blurred = edges("blurred")
+        finally:
+            session.ipc("close", id=dialog["id"])
+        check(session.front(title)["surface"] == owner["surface"], "Focus returned to another window.")
+        positions[column] = dict(active=active, blurred=blurred, restored=edges("restored"))
+        record("block_focus", expected=[cw, 3*cw], columns=positions)
+
+    blocks = []
+    for column in range(7):
+        blocks.append(wait_for(f"the block cursor at column {column+1}", lambda: block_at(column), 5))
+        if column in (1, 2):
+            focus_check(column)
+        check(guard() == pid and bounds() == geometry, "The block cursor test changed its shell or grid.")
+        check(terminal("write", data="\r")["bytes_written"] == 1, "The next block position was not requested.")
+    wait_for("the Studio prompt after the block cursor", lambda: lines()[-2:] == ["weights", prompt])
+    set_value(CURSOR + "style", "underline")
+    # The imported cursor is pink (#ee5ac0) with dark ink. Check the two
+    # halves separately so a single-cell cursor cannot pass by shifting.
+    red = [image.getextrema()[0] for image in blocks]
+    shades = [median(image)[0] for image in blocks[4:]]
+    shift = changed(blocks[1], blocks[2])
+    halves = [blocks[1].crop((i, 0, i + cw - 1, ch - 4)) for i in (0, cw - 1)]
+    pink = [sum(n for n, rgb in half.getcolors(cw*ch) if distance(rgb, (238, 90, 192)) <= 8) for half in halves]
+    record("block_caret", red_ranges=red, shades=shades, wide_shift=shift, pink_pixels=pink)
+    check(red[0][0] < 120 and red[0][1] > 220, "The block covered the faint suggestion.")
+    check(red[1][0] < 120 and not shift and min(pink) > cw, "The cursor split the wide letter.")
+    for column, stages in positions.items():
+        for phase, edges in stages.items():
+            check(abs(edges["left"] - cw) <= 2 and abs(edges["right"] - 3*cw) <= 2,
+                  f"The {phase} block on cell {column+1} moved off the wide letter: {edges}.")
+    check(red[3][0] > 220, "The block revealed line art whose ink matched the background.")
+    check(shades[0] > shades[1] > shades[2], "The block lost the three levels of shading.")
     set_value(FONT + "ligatures", False)
     wait_for("individual glyphs", lambda: not changed(sample_row(), regular), 5)
     geometry = resize_for(family, before[PREFIX + family], lambda g: g["cw"] < base)

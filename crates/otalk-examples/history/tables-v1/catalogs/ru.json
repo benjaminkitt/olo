@@ -1,0 +1,8 @@
+{
+  "display.name": "Показать",
+  "display.options.0": "Значения",
+  "display.options.1": "Формулы",
+  "hint.content.case.0": "Выберите ячейку, чтобы увидеть результат внизу.",
+  "hint.content.case.1": "Начните формулу со знака =, например =SUM(A1:A4).",
+  "sheet.name": "Таблица"
+}

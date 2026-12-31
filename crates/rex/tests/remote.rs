@@ -145,6 +145,30 @@ case!(ssh_direct_exec_and_known_host, {
     Ok(())
 });
 
+case!(ssh_exec_background_helper_stays_with_the_signed_in_account, {
+    use helper::{Asked, Build, Stands, ask_connected, put_connected};
+    let host = endpoint("fixture", Some(Ask::new(true, None)));
+    host.reach().await?;
+    let RexEndpoint::Ssh { pool, target, .. } = host else { unreachable!() };
+    let signed_in = pool.verified(&target).expect("the fixture signed in");
+    let mut other = signed_in.clone();
+    other.user.push_str("-other");
+    let id = "test";
+    let builds = [Build { system: "Linux", machines: &["x86_64", "aarch64"], bytes: b"#!/bin/sh\ntest \"$1\" = --version\n" }];
+    assert!(ask_connected(&pool, &target, &other, id, &builds).await.is_err());
+    assert!(put_connected(&pool, &target, &other, id, &builds[0]).await.is_err());
+    let Ok(Asked::Needs(build)) = ask_connected(&pool, &target, &signed_in, id, &builds).await.unwrap() else { panic!("expected a new account") };
+    assert!(matches!(put_connected(&pool, &target, &signed_in, id, build).await, Ok(Stands::Installed { .. })));
+    assert!(matches!(ask_connected(&pool, &target, &signed_in, id, &builds).await, Ok(Ok(Asked::Here))));
+    pool.close(&target).await;
+    // The fixture still accepts this account. A fresh login would succeed.
+    assert!(ask_connected(&pool, &target, &signed_in, id, &builds).await.is_err());
+    assert!(put_connected(&pool, &target, &signed_in, id, build).await.is_err());
+    assert!(!pool.has_live_session(&target));
+    pool.reach(&target, None).await?;
+    Ok(())
+});
+
 case!(ssh_changed_key, {
     let known = Path::new("/fixture/home/.ssh/known_hosts");
     let wrong = format!("# an old pin\n\n[127.0.0.1]:2222 {}", fs::read_to_string("/fixture/identity.pub")?);

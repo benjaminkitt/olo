@@ -29,11 +29,9 @@ const ON_A_HOST: [&str; 3] = ["crates/rex-link/src/main.rs", "crates/pool/src/bi
 /// Programs whose main does one thing that must come before anything is
 /// set up, then installs the report before anything else.
 ///
-/// Agent Armada's daemon hands one mode to other code: it is also each
-/// sandbox's first process (`sandbox-init`, the init of the sandbox's own
-/// process namespace), which forks before any thread, and which the
-/// report's handlers would open to an agent's `kill -ABRT 1` and its
-/// journal to the host's.
+/// Armada starts each run under `agent-init`. Older daemons call it
+/// `sandbox-init` during an upgrade. The initializer must fork without
+/// inheriting the crash handlers or the journal socket.
 ///
 /// olo-session takes the pipe olo-login started it with
 /// (`olo_system::fds::exec_failed`). It knows the pipe only by its number,
@@ -41,7 +39,16 @@ const ON_A_HOST: [&str; 3] = ["crates/rex-link/src/main.rs", "crates/pool/src/bi
 /// `install` opens the journal's socket where stderr goes nowhere.
 ///
 /// The OTalk worker must start before the desktop crash log opens.
-const INIT_FIRST: [(&str, &str); 3] = [
+///
+/// Doctor's ARP hook runs as root under udev. Only the device event
+/// dispatch and exit may precede the desktop crash reporter.
+const INIT_FIRST: [(&str, &str); 4] = [
+    (
+        "apps/doctor/src/main.rs",
+        r#"if let Some(code) = olo_doctor::network_arp::dispatch() {
+               std::process::exit(code);
+           }"#,
+    ),
     (
         "apps/otalk/src/main.rs",
         r#"if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("sandbox-init")) {
@@ -53,10 +60,10 @@ const INIT_FIRST: [(&str, &str); 3] = [
     ),
     (
         "apps/armadad/src/main.rs",
-        r#"let mut raw_args = std::env::args_os();
+        r#"let mut raw_args = std::env::args_os().peekable();
            let argv0 = raw_args.next().unwrap_or_default();
-           let Some(args) = olo_armadad::cli::text_arguments(raw_args) else { return std::process::ExitCode::from(2) };
-           if matches!(args.first().map(String::as_str), Some("agent-init" | "sandbox-init")) {
+           if matches!(raw_args.peek().and_then(|arg| arg.to_str()), Some("agent-init" | "sandbox-init")) {
+               let Some(args) = olo_armadad::cli::text_arguments(raw_args) else { return std::process::ExitCode::from(2) };
                std::process::exit(olo_armada_pty::init::main(&args[1..]));
            }"#,
     ),
@@ -264,6 +271,7 @@ fn only_the_allowed_startup_code_can_precede_install() {
     for (_, init) in INIT_FIRST {
         let check = |body: &str| installs_first(main_bodies(&format!("pub fn main() {{ {body} }}")).next().unwrap(), init);
         assert!(check(&format!("/* tracing /* nested */ */ {init} // set_var\nolo_crash::install(); /* done */")));
+        assert!(!check(&format!("olo_crash::install(); {init}")));
         assert!(!check(&format!("extra();\n{init}\nolo_crash::install();")));
         assert!(!check(&format!("{init}\nextra(); olo_crash::install();")));
         assert!(!check(&format!("{init}\n}}\nfn later() {{ olo_crash::install();")));

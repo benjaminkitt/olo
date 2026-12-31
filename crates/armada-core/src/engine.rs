@@ -935,6 +935,8 @@ pub struct ArmadaEngine {
     #[cfg(test)]
     look_hold: deliver::AgentHold,
     #[cfg(test)]
+    requested_looks: Mutex<HashMap<String, mpsc::Sender<()>>>,
+    #[cfg(test)]
     force_reraise: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     reraise_hold: deliver::AgentHold,
@@ -1557,6 +1559,9 @@ struct RunMarks {
     /// A fixed line typed and its prompt hook said nothing of it: none is typed again until
     /// a hook of this run answers.
     hook_silent: bool,
+    /// A fixed-line prompt hook owns the line until it has taken its
+    /// messages. Overlapping reports of this run share the same token.
+    fixed_prompt: std::sync::Weak<()>,
     /// A prompt hook can arrive after Claude's field was cleared and
     /// its screen says Working. Keep the quota prompt's selection for it.
     late_quota: Option<Vec<String>>,
@@ -1647,6 +1652,10 @@ struct RunMarks {
 }
 
 impl RunMarks {
+    fn fixed_prompt_pending(&self) -> bool {
+        self.fixed_prompt.strong_count() != 0
+    }
+
     fn retire_typed(&mut self, silent: bool) {
         if let Some(typed) = self.typed.take()
             && silent
@@ -1688,6 +1697,7 @@ impl RunMarks {
             prompt: PromptProgress::default(),
             claude_prompt: None,
             hook_silent: false,
+            fixed_prompt: std::sync::Weak::new(),
             late_quota: None,
             limit_met: false,
             agy_error_id: None,
@@ -2464,6 +2474,8 @@ impl ArmadaEngine {
             clock_waits: Mutex::new(HashMap::new()),
             #[cfg(test)]
             look_hold: deliver::AgentHold::default(),
+            #[cfg(test)]
+            requested_looks: Mutex::default(),
             #[cfg(test)]
             force_reraise: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
@@ -3658,7 +3670,11 @@ impl ArmadaEngine {
             }
 
             let mut workers = monitor::Pool::<State>::new(weak.clone(), |queue| {
-                while let Some(mut look) = queue.next() {
+                while let Some(look) = queue.next() {
+                    // Return the reader's slot before waking a test that may ask for another pass.
+                    #[cfg(test)]
+                    let _done = queue.engine.upgrade().and_then(|eng| eng.requested_looks.lock().unwrap().remove(&look.session.pty_id)).map(tests::LookDone);
+                    let mut look = look;
                     if let Some(eng) = queue.engine.upgrade() {
                         let sess = look.session.clone();
                         // (Before anything else is asked of it: a terminal that lives
@@ -19631,7 +19647,7 @@ esac
         until("each showing what reads as a box", 30, &|| ["sh-a", "sh-r"].iter().all(|h| screen_of(h).contains("Esc to cancel")));
         // (Ten looks of the watch more: Auto Approve with no countdown, and an allow rule,
         // answer at their first.)
-        watch_starts(&eng, 10);
+        watch_passes(&eng, 10);
         let seen: Vec<_> = ["sh-a", "sh-r"].iter().map(|h| (h, eng.db.get_agent("t", h).unwrap().state, screen_of(h))).collect();
         for (handle, state, screen) in &seen {
             assert!(!screen.contains("got<"), "{handle} was typed at:\n{screen}\n{seen:#?}");
@@ -30712,7 +30728,7 @@ exec cat > "$PWD/keys""#;
             assert_eq!(reply.error_code.as_deref(), Some("persons_dialog"), "{:?}", reply.error);
         }
         eng.turn_clock(10_000);
-        watch_starts(&eng, 2);
+        watch_passes(&eng, 1);
         assert_eq!(state(), AgentState::WaitingQuestion(q));
         assert_eq!(std::fs::read_to_string(work.join("keys")).unwrap(), "");
         show(&work, 1, CLAUDE_IDLE);
@@ -30744,7 +30760,7 @@ exec cat > "$PWD/keys""#;
         show(&work, 0, screen.trim_end_matches('\n'));
         until("the Command Center was read as a person's", 30, &|| matches!(view().state, AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(dialog)));
         eng.turn_clock(10_000);
-        watch_starts(&eng, 2);
+        watch_passes(&eng, 1);
         let now = view();
         assert!(matches!(&now.state, AgentState::WaitingQuestion(q) if q.dialog.as_deref() == Some(dialog)) && now.auto_answer.is_none(), "{:?} {:?}", now.state, now.auto_answer);
         assert_eq!(std::fs::read_to_string(work.join("keys")).unwrap_or_default(), "");
@@ -30808,7 +30824,7 @@ exec cat > "$PWD/keys""#;
             assert!(left()[n].contains(why), "{command}: {:?}", left());
             until(&format!("{command} raised"), 30, &|| raised() == n + 1);
             eng.turn_clock(10_000);
-            watch_starts(&eng, 5);
+            watch_passes(&eng, 5);
             assert_eq!(keys(), "", "{command}: typed at");
             assert_eq!(left().len(), n + 1, "{command}: said again");
         }
@@ -30866,7 +30882,7 @@ exec cat > "$PWD/keys""#;
                 left().len() == n + 1
             });
             assert!(left()[n].contains(why), "{command}: {:?}", left());
-            watch_starts(&eng, 5);
+            watch_passes(&eng, 5);
             assert_eq!(keys(), "", "{command}: typed at");
             assert_eq!(left().len(), n + 1, "{command}: said again");
         }
@@ -30914,7 +30930,7 @@ exec cat > "$PWD/keys""#;
         show(&work, 0, &codex_box("make deploy-one"));
         until("read as its box", 30, &|| matches!(&stored().state, AgentState::WaitingApproval(b) if b.command.as_deref() == Some("make deploy-one")));
         eng.turn_clock(10_000);
-        watch_starts(&eng, 5);
+        watch_passes(&eng, 5);
         assert_eq!(std::fs::read_to_string(work.join("keys")).unwrap_or_default(), "", "typed at");
         assert!(!events_of(&eng, EventKind::ApprovalResolved).iter().any(|e| e.handle.as_deref() == Some("pi-1")), "answered");
         let _ = eng.handle(RpcEnvelope { id: 5, caller: CallerContext::operator(), request: Request::AgentStop { tree_id: "site".into(), handle: "pi-1".into(), tree_subtree: false } });
@@ -30952,19 +30968,42 @@ exec cat > "$PWD/keys""#;
         }
     }
 
-    /// The heartbeat marks the start of a scan, so two changes guarantee
-    /// a full scan after the redraw.
-    fn watch_starts(eng: &ArmadaEngine, count: usize) {
-        for _ in 0..count {
-            let at = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-            wake_monitor(eng);
-            until("the next terminal scan", WATCH_HANG_GUARD_SECS, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) != at);
+    pub(super) struct LookDone(pub(super) mpsc::Sender<()>);
+
+    impl Drop for LookDone {
+        fn drop(&mut self) {
+            if !std::thread::panicking() {
+                let _ = self.0.send(());
+            }
         }
     }
 
-    /// Leave two complete passes to catch a repeated key or event.
+    /// A heartbeat may skip a busy reader. Wait for each live terminal to finish
+    /// a look that began after the test changed its screen or transcript.
+    fn watch_passes(eng: &ArmadaEngine, count: usize) {
+        let deadline = Instant::now() + Duration::from_secs(WATCH_HANG_GUARD_SECS);
+        for _ in 0..count {
+            let mut waiting = Vec::new();
+            let mut requests = eng.requested_looks.lock().unwrap();
+            for pty in eng.ptys.all().into_iter().filter(|pty| pty.is_alive()) {
+                let (done, ready) = mpsc::channel();
+                assert!(requests.insert(pty.pty_id.clone(), done).is_none());
+                waiting.push((pty, ready));
+            }
+            drop(requests);
+            assert!(!waiting.is_empty(), "no live terminal to scan");
+            wake_monitor(eng);
+            for (pty, ready) in waiting {
+                if let Err(why) = ready.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    panic!("waiting for the reader of {}/{} to finish its scan: {why}", pty.tree_id, pty.handle);
+                }
+            }
+        }
+    }
+
+    /// Leave the watch enough passes to catch a repeated key or event.
     fn three_looks(eng: &Arc<ArmadaEngine>) {
-        watch_starts(eng, 3);
+        watch_passes(eng, 3);
     }
 
     /// A message from sam, a person, to `pi-1`: its receipt.
@@ -32167,7 +32206,26 @@ exec cat > "$PWD/keys""#;
         // still (its harness would answer it with its limit, spent).
         send(&sam, "b-1", "fourth, sam's, at its line");
         until("its line typed for a person's message", 15, &|| lines_typed() == 2);
+        // The stand-in records keys but sends no hook until we ask. Leave
+        // an earlier report waiting so this late prompt goes through the
+        // sender check. Run a watcher's delivery attempt at that point.
+        let key = ("site".to_owned(), "b-1".to_owned());
+        until("the fixed line waiting for its late hook", 15, &|| eng.with_run(&key, |m| m.typed.is_none() && m.hook_silent));
+        let caller = agent_caller(&eng, "site", "b-1");
+        let start = serde_json::json!({"hook_event_name":"SessionStart","session_id":"deferred-start"});
+        let prior = eng.place_heard(&caller, CliKind::Claude, &start).unwrap();
+        let watcher = eng.clone();
+        follow::AFTER_REPORT_PROBE.with(|probe| {
+            *probe.borrow_mut() = Some(Box::new(move || {
+                let stored = watcher.db.get_agent("site", "b-1").unwrap();
+                let sess = watcher.ptys.get("site", "b-1").unwrap();
+                let (screen, unfaint) = sess.active_bottom_text_unfaint(u16::MAX);
+                let _ = watcher.type_kept(&stored, &stored.state, &sess, &screen, &unfaint);
+            }));
+        });
         let got = given();
+        prior.passed_over();
+        assert!(follow::AFTER_REPORT_PROBE.with(|probe| probe.borrow().is_none()), "the watcher never tried during the late hook");
         assert!(got.contains("fourth, sam's, at its line") && !got.contains("third, an agent's at its line") && !got.contains("second, an agent's at its menu"), "{got}");
         three_looks(&eng);
         assert_eq!(lines_typed(), 2, "its line typed again for what an agent sent");
@@ -32194,13 +32252,11 @@ exec cat > "$PWD/keys""#;
         assert!(["second, an agent's at its menu", olo_armada_proto::KEEP_GOING_DEFAULT, "third, an agent's at its line", "fifth, an agent's past its reset", "sixth, sam's past its reset"].iter().all(|w| got.contains(w)), "{got}");
         until("given past its reset", DELIVERY_HANG_GUARD_SECS, &|| kept().is_empty());
         // The hook can empty the inbox before the watcher saves Working for
-        // that delivery. Idle then still belongs to the previous scan. The
-        // heartbeat starts a scan, so let the current one finish first.
-        watch_starts(&eng, 1);
+        // that delivery. A fresh scan starts after that save.
         // The prompt still shows the expired limit. It should read idle
         // on the first full scan after delivery and stay idle on the next.
         for _ in 0..2 {
-            watch_starts(&eng, 1);
+            watch_passes(&eng, 1);
             assert_eq!(state(), AgentState::Idle);
             assert_eq!(lines_typed(), 3, "typed another line after delivery");
         }
@@ -33214,7 +33270,7 @@ exec cat > "$PWD/keys""#;
         until("left for a person", 30, &|| left().len() == 1);
         assert_eq!(left()[0], "An allow rule left b-1's box for a person: Claude Code kept it after its hook’s allow");
         eng.turn_clock(10_000);
-        watch_starts(&eng, 5);
+        watch_passes(&eng, 5);
         assert_eq!((&keys()[before..], left().len(), pressed()), ("", 1, 0), "typed at, or said again");
         let _ = ask(&eng, &CallerContext::operator(), Request::AgentStop { tree_id: "site".into(), handle: "b-1".into(), tree_subtree: false });
     }

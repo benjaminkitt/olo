@@ -46,6 +46,7 @@ class Desktop:
         self.measure = runpy.run_path(HERE / "measure")
         self.ts = self.measure["TS"]
         self.directory = Path(self.ts["sdir"](name))
+        self.children = []
 
     def command(self, action, *args):
         subprocess.run(["/usr/bin/python3", ROOT / "tools/dev/tsession", action, self.name, *map(str, args)],
@@ -68,13 +69,24 @@ class Desktop:
     def window(self):
         return next((w for w in self.windows() if w["focused"]), None)
 
-    def launch(self, *urls, env=None):
+    @staticmethod
+    def browser_command(urls, env, binary=None):
         assignments = [f"{k}={v}" for k, v in (env or {}).items()]
         # A rebuild can replace target/debug while a long check is running.
         # Use the UI that was signed with the engine under test.
-        root = (env or {}).get("OLO_BROWSER_ENGINE") or os.environ["OLO_BROWSER_ENGINE"]
-        binary = Path(root).resolve(strict=True) / "bin/olo-browser"
-        self.command("run", *assignments, binary, *urls)
+        if binary is None:
+            root = (env or {}).get("OLO_BROWSER_ENGINE") or os.environ["OLO_BROWSER_ENGINE"]
+            binary = Path(root).resolve(strict=True) / "bin/olo-browser"
+        return [*assignments, str(binary), *map(str, urls)]
+
+    def spawn_browser(self, *urls, env=None, binary=None):
+        """Keep the test as Browser's parent so it can check the exit status."""
+        process = self.ts["run"](self.name, self.browser_command(urls, env, binary))
+        self.children.append(process)
+        return process
+
+    def launch(self, *urls, env=None):
+        self.command("run", *self.browser_command(urls, env))
         return until(lambda: self.mapped(self.window()), 45)
 
     def navigate(self, url):
@@ -422,6 +434,9 @@ def private(size="1280x800", *flags, first_run=False):
                 yield desk
             finally:
                 desk.command("stop")
+                # Reap a direct child even if its check failed before Close.
+                for process in desk.children:
+                    process.wait(timeout=5)
     finally:
         os.environ.clear()
         os.environ.update(saved)

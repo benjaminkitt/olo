@@ -4,13 +4,13 @@
 use std::rc::Rc;
 
 use olo_kit::{
-    Child, ClickEvent, Cx, Element, IntoElement as _, ParentElement as _, Styled as _, WindowCx, div, metrics as m, px, style, theme,
-    widgets::{Button, Column, ColumnListView, ListModel, StringView, TextControl, TextField},
+    Child, ClickEvent, Cx, Element, FontWeight, IntoElement as _, ParentElement as _, Styled as _, WindowCx, clock, div, metrics as m, px, style, theme,
+    widgets::{Button, Column, ColumnListView, ListModel, SCROLL_BAR, StringView, TextControl, TextField},
 };
 
 use crate::{
     model::RestoreEntry,
-    words::{restore_size, tilde, when},
+    words::{counted, restore_size, tilde, when},
 };
 
 /// One snapshot listed in the Restore window's left pane.
@@ -31,6 +31,34 @@ pub enum RestoreUiAct {
     RestoreHere,
     RestoreTo,
     Stop,
+}
+
+// Reserve a whole timestamp in the current language and clock style.
+// Sampling the calendar keeps the column stable as the list scrolls.
+fn timestamp_width(scale: f32) -> f32 {
+    thread_local! {
+        static LAST: std::cell::Cell<Option<(u64, f32)>> = const { std::cell::Cell::new(None) };
+    }
+    let font = style::ui_font(FontWeight::NORMAL);
+    let width = |text: &str| style::text_width_app(text, style::PLAIN_SIZE, &font);
+    let h24 = clock::twenty_four_hour();
+    let key = style::key((olo_kit::words::current().code, clock::date_order() as u8, h24, &font, scale.to_bits()));
+    if let Some((_, value)) = LAST.get().filter(|(old, _)| *old == key) {
+        return value;
+    }
+    let [am, pm] = [10, 22].map(|hour| clock::time(hour, 58, None, h24));
+    let time = if width(&am) >= width(&pm) { am } else { pm };
+    let mut widest = width(&olo_kit::tr!("Yesterday {}", time)).max(width(&olo_kit::tr!("Today {}", time)));
+    for weekday in 0..7 {
+        widest = widest.max(width(&format!("{} {time}", clock::weekday_name(weekday, true))));
+    }
+    for month in 1..=12 {
+        let day = clock::written_date(2000, month, 28, true, true);
+        widest = widest.max(width(&clock::with_time(&day, &time)));
+    }
+    let measured = widest.ceil() + 2. * m::CELL_INSET + 1.;
+    LAST.set(Some((key, measured)));
+    measured
 }
 
 /// Shared Restore layout: Snapshots list on the left, directory browser on the
@@ -56,27 +84,27 @@ pub fn render_restore<V: olo_kit::View>(
     let vw = f32::from(cx.viewport_size().width);
     let vh = f32::from(cx.viewport_size().height);
     let stacked = vw > 0.0 && vw < 580.0;
-    let snap_w = if vw > 0.0 && vw < 720.0 { 220.0 } else { 300.0 };
+    let timestamp = timestamp_width(cx.scale_factor());
+    let available = (vw - 2. * m::WINDOW_INSET - m::SPACING).max(0.);
+    // Keep the summary's usual 150 points plus the frame and scroll bar
+    // when the file browser has room beside it.
+    let snap_w = (timestamp + 150. + SCROLL_BAR + 4.).min(available * 0.45).max(220.);
     type OnRestoreAct = Rc<dyn Fn(&RestoreUiAct, &mut WindowCx)>;
     let on_act: OnRestoreAct = Rc::new(on_act);
 
     let cell_snaps = snapshots.clone();
     let snaps_list_model = snaps_model.clone();
     let on_pick_snap = on_act.clone();
-    let snap_cols = if stacked {
-        vec![Column::new("Backed Up", 130.0), Column::new("What", (vw - 170.0).max(120.0))]
-    } else if snap_w < 260.0 {
-        vec![Column::new("Backed Up", 104.0), Column::new("What", 96.0)]
-    } else {
-        vec![Column::new("Backed Up", 130.0), Column::new("What", 150.0)]
-    };
+    // The final column fills the list up to the scroll bar.
+    let snap_cols = vec![Column::new("Backed Up", timestamp).no_sort().fits_title(), Column::new("What", 96.).no_sort().fits_title()];
     let snaps = ColumnListView::new(cx, "snapshots", snaps_model, snap_cols, snapshots.len(), move |_: &V, cell, g| {
         let Some(s) = cell_snaps.get(cell.row) else { return };
         match cell.column {
             0 => cell.text(g, when(s.time)),
-            _ => cell.text(g, format!("{} files, {} new", s.files, restore_size(s.new_bytes))),
+            _ => cell.text(g, olo_kit::tr!("{}, {} new", counted(s.files, "1 file", "{n} files"), restore_size(s.new_bytes))),
         }
     })
+    .fit_columns()
     .on_select(move |_: &(), cx| {
         if let Some(i) = snaps_list_model.state().cursor {
             on_pick_snap(&RestoreUiAct::SelectSnapshot(i), cx);
@@ -85,11 +113,15 @@ pub fn render_restore<V: olo_kit::View>(
 
     let cell_entries = entries.clone();
     let on_open = on_act.clone();
-    let file_cols = if stacked {
-        vec![Column::new("Name", 170.0), Column::new("Size", 76.0).right(), Column::new("Modified", 110.0)]
-    } else {
-        vec![Column::new("Name", 260.0), Column::new("Size", 90.0).right(), Column::new("Modified", 150.0)]
-    };
+    // Give up space in Name before cutting the size or the time.
+    let mut size = Column::new("Size", if stacked { 76. } else { 90. }).right().no_sort().fits_title();
+    let mut modified = Column::new("Modified", timestamp).no_sort().fits_title();
+    size.min_width = size.width;
+    modified.min_width = modified.width;
+    let mut name = Column::new("Name", 24.).no_sort().fits_title();
+    name.min_width = name.width + m::LIST_ROW;
+    name.width = if stacked { 170. } else { 260. };
+    let file_cols = vec![name, size, modified];
     let files = ColumnListView::new(cx, "files", files_model, file_cols, entries.len(), move |_: &V, cell, g| {
         let Some(n) = cell_entries.get(cell.row) else { return };
         match cell.column {
@@ -98,6 +130,7 @@ pub fn render_restore<V: olo_kit::View>(
             _ => cell.text(g, when(n.mtime / 1_000_000_000)),
         }
     })
+    .fit_columns()
     .on_select(on_select_files)
     .on_open(move |row: &usize, cx| on_open(&RestoreUiAct::OpenDir(*row), cx));
 
@@ -131,7 +164,7 @@ pub fn render_restore<V: olo_kit::View>(
         let here_btn = Button::new("Restore").default(any).enabled(any).on_click(move |_: &ClickEvent, cx| on_here(&RestoreUiAct::RestoreHere, cx));
         let dest = TextControl::new(cx, field).label("Restore to:").divider(74.0);
         if stacked {
-            div().w_full().flex().flex_col().gap(px(m::TIGHT)).child(div().w_full().child(dest)).child(action_btns.w_full().child(to_btn).child(here_btn)).into_element()
+            div().w_full().flex().flex_col().gap(px(m::SPACING)).child(div().w_full().child(dest)).child(action_btns.w_full().child(to_btn).child(here_btn)).into_element()
         } else {
             div().w_full().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(dest)).child(action_btns.child(to_btn).child(here_btn)).into_element()
         }

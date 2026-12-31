@@ -79,6 +79,13 @@ pub trait Document {
     fn paragraph(&mut self, _range: Range<usize>) -> Paragraph {
         Paragraph::default()
     }
+    /// Check or adapt a proposed insertion, including a paste or input
+    /// method update. Return None to preserve the text and selection.
+    /// Returning text with a different length also moves the caret to
+    /// the end when it followed the original insertion.
+    fn prepare_edit<'a>(&mut self, _editor: &Editor, _range: Range<usize>, text: &'a str) -> Option<std::borrow::Cow<'a, str>> {
+        Some(std::borrow::Cow::Borrowed(text))
+    }
     /// Replace bytes `range` with `text` (typing, deleting, pasting, a
     /// drop); the selection was `selection` (for undo).
     fn replace(&mut self, range: Range<usize>, text: &str, selection: Range<usize>);
@@ -1469,7 +1476,7 @@ impl Editor {
     /// stays: text put in a cell is one line (tabs and newlines become
     /// spaces), and the tabs and newlines going are put back after it, so
     /// cells and rows empty rather than join.
-    fn edit(&mut self, doc: &mut dyn Document, range: Range<usize>, text: &str) {
+    fn edit(&mut self, doc: &mut dyn Document, range: Range<usize>, text: &str) -> bool {
         let (a, b) = (self.para_of(range.start), self.para_of(range.end));
         if !(a..=b).any(|i| self.paras[i].set.row.is_some()) {
             return self.edit_raw(doc, range, text, text.len());
@@ -1484,23 +1491,26 @@ impl Editor {
             self.prefer_next = false;
             self.h_pos = None;
             self.reveal = true;
-            return;
+            return false;
         }
         let caret = clean.len();
-        self.edit_raw(doc, range, &(clean + &kept), caret);
+        self.edit_raw(doc, range, &(clean + &kept), caret)
     }
 
     /// Replace bytes `range` with `text` as it is, the caret `caret` bytes
     /// into it.
-    fn edit_raw(&mut self, doc: &mut dyn Document, range: Range<usize>, text: &str, caret: usize) {
+    fn edit_raw(&mut self, doc: &mut dyn Document, range: Range<usize>, text: &str, caret: usize) -> bool {
+        let Some(input) = doc.prepare_edit(self, range.clone(), text) else { return false };
+        let caret = if caret == text.len() { input.len() } else { input.floor_char_boundary(caret.min(input.len())) };
         let sel = self.selection();
-        doc.replace(range.clone(), text, sel);
-        self.replaced(doc.text(), range.clone(), text.len());
+        doc.replace(range.clone(), &input, sel);
+        self.replaced(doc.text(), range.clone(), input.len());
         self.anchor = range.start + caret;
         self.caret = self.anchor;
         self.prefer_next = false;
         self.h_pos = None;
         self.reveal = true;
+        true
     }
 
     /// The caret's cell, if it is in a table's row: the row's paragraph,
@@ -1555,10 +1565,14 @@ impl Editor {
         let end = self.span(i).end;
         let ending = self.line_ending(i);
         let row = format!("{ending}{}", "\t".repeat(n.saturating_sub(1)));
+        let before = (self.anchor, self.caret);
         self.anchor = end;
         self.caret = end;
-        self.edit_raw(doc, end..end, &row, ending.len());
-        true
+        let changed = self.edit_raw(doc, end..end, &row, ending.len());
+        if !changed {
+            (self.anchor, self.caret) = before;
+        }
+        changed
     }
 
     /// Works out what shows in `view` (the editor's box in the window):
@@ -1916,15 +1930,13 @@ impl Editor {
                         text.insert(0, '\r');
                         caret += usize::from(caret != 0);
                     }
-                    self.edit_raw(doc, r, &text, caret);
-                    return true;
+                    return self.edit_raw(doc, r, &text, caret);
                 }
                 // In a table, a row below.
                 if let Some((i, cs, _)) = self.cell(doc) {
                     return self.add_row(doc, i, cs.len());
                 }
-                self.edit(doc, sel, ending);
-                return true;
+                return self.edit(doc, sel, ending);
             }
             Cmd::Tab(back) => {
                 if o.editable && doc.key(if back { EditKey::BackTab } else { EditKey::Tab }, sel.clone()) {
@@ -1937,12 +1949,10 @@ impl Editor {
                 if o.editable
                     && let Some((r, text, caret)) = doc.types(if back { EditKey::BackTab } else { EditKey::Tab }, sel.clone())
                 {
-                    self.edit_raw(doc, r, &text, caret);
-                    return true;
+                    return self.edit_raw(doc, r, &text, caret);
                 }
                 if o.editable && !back {
-                    self.edit(doc, sel, "\t");
-                    return true;
+                    return self.edit(doc, sel, "\t");
                 }
                 return false;
             }
@@ -1966,16 +1976,14 @@ impl Editor {
                 if r.is_empty() {
                     return false;
                 }
-                self.edit(doc, r, "");
-                return true;
+                return self.edit(doc, r, "");
             }
             Cmd::DeleteToLineStart if o.editable => {
                 let r = if sel.is_empty() { self.row_end(doc, sh, false).0..self.caret } else { sel };
                 if r.is_empty() {
                     return false;
                 }
-                self.edit(doc, r, "");
-                return true;
+                return self.edit(doc, r, "");
             }
             Cmd::SelectAll => {
                 self.anchor = 0;
@@ -1987,8 +1995,7 @@ impl Editor {
                     doc.copied(sel.clone());
                     olo_interface::clipboard::write(ClipboardItem::new_string(doc.text()[sel.clone()].to_owned()));
                     if matches!(k, Cmd::Cut) && o.editable {
-                        self.edit(doc, sel, "");
-                        return true;
+                        return self.edit(doc, sel, "");
                     }
                 }
                 return false;
@@ -1996,10 +2003,7 @@ impl Editor {
             Cmd::Paste if o.editable => {
                 let Some(item) = self.pasted.take() else { return false };
                 return match doc.paste_owned(item, sel.clone()) {
-                    Some(t) if !t.is_empty() => {
-                        self.edit(doc, sel, &t.replace("\r\n", "\n").replace('\r', "\n"));
-                        true
-                    }
+                    Some(t) if !t.is_empty() => self.edit(doc, sel, &t.replace("\r\n", "\n").replace('\r', "\n")),
                     // (The document took it: a picture.)
                     None => {
                         self.relayout_near();
@@ -2120,6 +2124,14 @@ impl Editor {
         let line = |v: f32| ((v * s).floor() + 0.5) / s;
         // The text's width (a shade and a rule go across it).
         let text_w = self.look.and_then(|l| l.0).unwrap_or(self.width.max(self.widest));
+        // Text layout rounds the wrap width to whole points. Use the
+        // viewport edge for the fill so it meets the scroll bar on the
+        // same device pixel, including when a line number gutter is shown.
+        let mut shade_right = f32::from(origin.x) + o.margin.0 + text_w;
+        if o.pages.is_none() {
+            let margin = self.gutter.map_or(o.margin.0, |g| g.0);
+            shade_right = shade_right.max(f32::from(view.right()) - margin);
+        }
         // The text in one layer: one place in the scene for all its
         // glyphs, lines and fills (each glyph its own, outside one, made
         // painting a page's worth cost milliseconds). Fills go under
@@ -2141,7 +2153,7 @@ impl Editor {
                 let y0 = f32::from(origin.y) + o.margin.1 + self.top(*i);
                 let y1 = f32::from(origin.y) + o.margin.1 + self.top(*i + 1);
                 let left = f32::from(origin.x) + o.margin.0 + set.left;
-                let right = f32::from(origin.x) + o.margin.0 + text_w - set.right;
+                let right = shade_right - set.right;
                 let mut add = |x0: f32, x1: f32, c: Hsla| match fills.iter_mut().find(|f| f.0 == x0 && f.1 == x1 && f.4 == c && (f.3 - y0).abs() < 0.01) {
                     Some(f) => f.3 = y1,
                     None => fills.push((x0, x1, y0, y1, c)),
@@ -2984,8 +2996,7 @@ fn drag<V: EditorHost>(host: &mut V, key: usize, e: &MouseMoveEvent, cx: &mut Cx
                     let mut changed = false;
                     host.editor(key, cx, &mut |ed, doc, cx| {
                         if ed.shown.o.editable && range.end <= doc.text().len() {
-                            ed.edit(doc, range.clone(), "");
-                            changed = true;
+                            changed = ed.edit(doc, range.clone(), "");
                             cx.invalidate();
                         }
                     });
@@ -3067,18 +3078,18 @@ fn typed<V: EditorHost>(host: &mut V, key: usize, e: &TextInputEvent, cx: &mut C
                 if text == "\n" || text == "\r" {
                     return;
                 }
-                let r = ed.marked.take().unwrap_or(ed.selection());
+                let r = ed.marked.clone().unwrap_or(ed.selection());
                 if text.is_empty() && r.is_empty() {
                     return;
                 }
-                ed.edit(doc, r, text);
+                changed = ed.edit(doc, r, text);
                 ed.show_caret(key, cx);
-                changed = true;
             }
             TextInputEvent::Mark(text) => {
                 let r = ed.marked.clone().unwrap_or(ed.selection());
-                ed.edit_raw(doc, r.clone(), text, text.len());
-                ed.marked = (!text.is_empty()).then(|| r.start..r.start + text.len());
+                if ed.edit_raw(doc, r.clone(), text, text.len()) {
+                    ed.marked = (ed.caret > r.start).then_some(r.start..ed.caret);
+                }
             }
             TextInputEvent::Unmark => ed.marked = None,
             TextInputEvent::DeleteMarked => {
@@ -3091,7 +3102,7 @@ fn typed<V: EditorHost>(host: &mut V, key: usize, e: &TextInputEvent, cx: &mut C
             TextInputEvent::ReplaceSurrounding { before, after, text } => {
                 let sel = ed.selection();
                 let r = if ed.marked.is_some() || !sel.is_empty() {
-                    ed.marked.take().unwrap_or(sel)
+                    ed.marked.clone().unwrap_or(sel)
                 } else {
                     let all = doc.text();
                     let (mut start, mut end) = (sel.start.saturating_sub(*before), sel.start.saturating_add(*after).min(all.len()));
@@ -3105,9 +3116,8 @@ fn typed<V: EditorHost>(host: &mut V, key: usize, e: &TextInputEvent, cx: &mut C
                 };
                 // (Nothing deleted and nothing put in changes nothing.)
                 if !r.is_empty() || !text.is_empty() {
-                    ed.edit(doc, r, text);
+                    changed = ed.edit(doc, r, text);
                     ed.show_caret(key, cx);
-                    changed = true;
                 }
             }
         }
@@ -3332,6 +3342,74 @@ fn word_at(t: &str, at: usize) -> Range<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(feature = "lint")]
+    fn shaded_lines_and_both_scrollbars_meet_at_each_fractional_scale() {
+        use crate::lint::{Lint, drawn, until_drawn};
+        struct Source(String);
+        impl Document for Source {
+            fn text(&self) -> &str {
+                &self.0
+            }
+            fn spans(&mut self, range: Range<usize>, out: &mut Vec<Span>) {
+                out.push(Span::new(range.len(), style::mono_font(olo_interface::FontWeight::NORMAL), style::PLAIN_SIZE));
+            }
+            fn paragraph(&mut self, range: Range<usize>) -> Paragraph {
+                Paragraph { shade: (range.start > 0).then(|| style::c(theme::palette().control_background)), ..Default::default() }
+            }
+            fn replace(&mut self, range: Range<usize>, with: &str, _: Range<usize>) {
+                self.0.replace_range(range, with);
+            }
+        }
+        struct Code {
+            editor: Editor,
+            source: Source,
+            inset: f32,
+        }
+        impl EditorHost for Code {
+            fn editor(&mut self, _: usize, cx: &mut Cx<Self>, f: &mut dyn FnMut(&mut Editor, &mut dyn Document, &mut Cx<Self>)) {
+                f(&mut self.editor, &mut self.source, cx);
+            }
+            fn editor_shown(&self, _: usize) -> Option<(&Editor, &str)> {
+                Some((&self.editor, self.source.text()))
+            }
+        }
+        impl View for Code {
+            type Message = ();
+            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+                let options = Options { wrap: false, line_numbers: Some(style::DETAIL_SIZE), ..Default::default() };
+                div().relative().size_full().child(div().absolute().left(px(3.)).top(px(5.)).right(px(self.inset)).bottom(px(self.inset)).child(view(self, 0, options, cx)))
+            }
+        }
+        let _lint = Lint::new();
+        let w = crate::open_window(crate::WindowOptions::new("Code", 530., 235.), |_| {
+            let source = Source("day\nlight\nnight\n".into());
+            let mut editor = Editor::new();
+            editor.reset(source.text());
+            Code { editor, source, inset: 1. }
+        });
+        let mut failures = vec![];
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            drawn(&w, move |cx| cx.set_headless_scale(scale));
+            until_drawn(&w, "editor on the new pixel grid", move |_, cx| cx.scale_factor() == scale);
+            for inset in [1., 2., 3., 4.] {
+                w.update(move |v, cx| {
+                    v.inset = inset;
+                    cx.invalidate();
+                });
+                let parts = drawn(&w, crate::review::drawn_parts);
+                assert!(parts.scrolls.len() >= 3, "expected a scroll view with two bars");
+                for finding in olo_kit_base::layout_review::review(&parts, 530., 235., scale) {
+                    if finding.kind == "seam" {
+                        failures.push(finding.text);
+                    }
+                }
+            }
+        }
+        w.close();
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
 
     #[test]
     fn rows_cells_and_columns() {

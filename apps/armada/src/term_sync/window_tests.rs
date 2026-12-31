@@ -1788,11 +1788,11 @@ fn an_agent_started_again_after_a_gap_leaves_its_last_screen() {
 
         let expected = if news_first {
             let mut waits = agent("a", AgentState::Starting);
-            let wait = olo_armada_proto::StartWait { at_ms: 0, why: "Codex is busy".into() };
-            let at = crate::start_wait_time(&wait);
-            waits.start_waits = Some(wait);
+            let delay = olo_armada_proto::StartWait { at_ms: 0, why: "Codex is busy".into() };
+            let message = olo_kit::tr!("{} starts at {}: {}.", "a", crate::start_wait_time(&delay), delay.why);
+            waits.start_waits = Some(delay);
             push(&window, ServerPush::AgentUpdated(waits));
-            olo_kit::tr!("{} starts at {}: {}.", "a", at, "Codex is busy")
+            message
         } else {
             push(&window, output("a", "p2", 1, b"Again"));
             olo_kit::tr!("{} isn’t running. Start it to see its terminal.", "a")

@@ -161,6 +161,9 @@ fn glob_match(pattern: &[char], name: &[char]) -> bool {
 /// A backup of Olo's settings (Preferences ▸ Backup opens it).
 pub const SETTINGS_BACKUP: &str = "application/x-olo-backup";
 
+/// An editable multitrack project. It needs a project reader to play it.
+pub const RECORDER_PROJECT: &str = "audio/x-olo-recorder";
+
 /// The type the file name suggests, if any: highest weight wins, then the
 /// longest pattern (so `*.tar.gz` beats `*.gz`).
 pub fn from_name(name: &str) -> Option<String> {
@@ -174,6 +177,26 @@ pub fn from_name(name: &str) -> Option<String> {
     // The person's own kinds first (Preferences ▸ Default Apps).
     if let Some(m) = own_kind_of(name) {
         return Some(m);
+    }
+    if lower.ends_with(".olodraw") {
+        return Some("application/x-olo-draw".into());
+    }
+    if lower.ends_with(".olopaint") {
+        return Some("application/x-olo-paint".into());
+    }
+    if lower.ends_with(".olotables") {
+        return Some("application/x-olo-tables".into());
+    }
+    if lower.ends_with(".olorec") {
+        return Some(RECORDER_PROJECT.into());
+    }
+    if lower.ends_with(".olocompare") {
+        return Some("application/x-olo-compare".into());
+    }
+    // Shared MIME databases can list only .sqlite3. Databases saves
+    // .sqlite too. Leave generic .db files to content detection.
+    if lower.ends_with(".sqlite") || lower.ends_with(".sqlite3") {
+        return Some("application/vnd.sqlite3".into());
     }
     from_name_globs(name)
 }
@@ -251,6 +274,7 @@ pub fn for_path(path: &Path) -> String {
 fn sniff(head: &[u8]) -> &'static str {
     const MAGIC: &[(&[u8], &str)] = &[
         (b"%PDF-", "application/pdf"),
+        (b"SQLite format 3\0", "application/vnd.sqlite3"),
         (b"\x89PNG\r\n\x1a\n", "image/png"),
         (b"\xff\xd8\xff", "image/jpeg"),
         (b"GIF8", "image/gif"),
@@ -344,6 +368,7 @@ mod tests {
     #[test]
     fn sniffing() {
         assert_eq!(sniff(b"%PDF-1.7"), "application/pdf");
+        assert_eq!(sniff(b"SQLite format 3\0\x10\0"), "application/vnd.sqlite3");
         assert_eq!(sniff(b"hello\n"), "text/plain");
         assert_eq!(sniff(b"\x00\x01\x02"), "application/octet-stream");
         assert_eq!(sniff("héllo".as_bytes()), "text/plain");

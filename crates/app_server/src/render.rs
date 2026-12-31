@@ -908,7 +908,7 @@ where
         let mut front = Vec::new();
         let mut menus = Vec::new();
         if let Some(region) = space.output_geometry(output) {
-            for w in crate::shell::above_fullscreen(space, &window) {
+            for w in crate::shell::above_fullscreen(space, &window, region) {
                 let Some(bbox) = space.element_bbox(w) else { continue };
                 if !region.overlaps(with_menu_shadow(bbox)) {
                     continue;

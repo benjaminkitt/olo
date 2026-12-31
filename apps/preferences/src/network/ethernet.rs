@@ -10,7 +10,7 @@ use olo_kit::{
 };
 use olo_system::network::{self as nm, AddressingError, Device, Kind, Status};
 
-use super::{Extra, Request, State, field, state_of};
+use super::{Candidate, Extra, Problem, RepairNotice, Request, State, field, state_of};
 use crate::{PanelView, form::Ui};
 
 // (On the 4-point grid: whole device pixels at every scale, so a menu's
@@ -21,13 +21,33 @@ const ROUTER_EXAMPLE: &str = "192.168.1.1";
 
 #[derive(Clone, PartialEq, Eq)]
 struct Target {
+    owner: Option<String>,
     path: String,
     profile: Option<String>,
     identity: Option<nm::observed::WiredProfile>,
 }
 
+impl Target {
+    // A key press or click can arrive after the next snapshot was
+    // published and before the panel has drawn the new controls.
+    fn current<'a>(&self, st: &State, shared: &'a super::Shared) -> Option<&'a nm::Addressing> {
+        let status = shared.status.as_ref()?.as_ref().ok()?;
+        let profile = self.profile.as_deref()?;
+        if shared.busy
+            || st.eth.device.as_ref() != Some(&self.path)
+            || st.eth.loaded.as_ref().is_none_or(|(current, _)| current != self)
+            || status.owner != self.owner
+            || nm::observed::WiredProfile::find(&status.health.devices, &self.path, profile) != self.identity
+        {
+            return None;
+        }
+        shared.extra.ipv4.iter().find(|(device, path, _)| *device == self.path && path == &self.profile)?.2.as_ref()
+    }
+}
+
 /// Preserve unfinished entries too, including a partially typed address or MTU.
 struct Draft {
+    before: nm::Addressing,
     manual: bool,
     address: String,
     gateway: String,
@@ -65,6 +85,27 @@ impl Edit {
         }
     }
 
+    fn edited_fields(&self, cx: &WindowCx) -> bool {
+        self.loaded.as_ref().is_some_and(|(_, saved)| self.edited(cx).as_ref().ok() != Some(saved))
+    }
+
+    // A draft on another visible adapter still needs Apply or Revert.
+    // Unplugging it must not prevent repair on a different dock.
+    fn unsaved(&self, cx: &WindowCx, status: &Status) -> bool {
+        let current = self.loaded.as_ref().filter(|_| self.edited_fields(cx)).map(|(t, _)| t);
+        if current.is_none() && self.drafts.is_empty() {
+            return false;
+        }
+        if current.is_some_and(|t| t.identity.is_none() && status.devices.iter().any(|d| d.path == t.path)) {
+            return true;
+        }
+        status.health.devices.iter().any(|d| {
+            let Some(profile) = &d.profile else { return false };
+            let Some(id) = nm::observed::WiredProfile::find(&status.health.devices, &d.device.path, profile) else { return false };
+            current.and_then(|t| t.identity.as_ref()) == Some(&id) || self.drafts.contains_key(&id)
+        })
+    }
+
     pub(super) fn leave(&mut self, cx: &WindowCx) {
         if let Some((target, saved)) = self.loaded.take()
             && let Some(identity) = target.identity
@@ -73,6 +114,7 @@ impl Edit {
             self.drafts.insert(
                 identity,
                 Draft {
+                    before: saved,
                     manual: self.manual,
                     address: self.address.read(cx).text().to_owned(),
                     gateway: self.gateway.read(cx).text().to_owned(),
@@ -84,12 +126,13 @@ impl Edit {
         }
     }
 
-    fn show(&mut self, target: Target, saved: &nm::Addressing, d: &Device, cx: &mut WindowCx) {
+    fn show(&mut self, target: Target, saved: &nm::Addressing, d: &Device, router: Option<&str>, cx: &mut WindowCx) {
         if self.loaded.as_ref().is_some_and(|(was, _)| *was != target) {
             self.leave(cx);
         }
         if self.loaded.as_ref().is_none_or(|(_, was)| was != saved && self.edited(cx).as_ref().ok() == Some(was)) {
             let draft = target.identity.as_ref().and_then(|id| self.drafts.remove(id)).unwrap_or_else(|| Draft {
+                before: saved.clone(),
                 manual: saved.manual,
                 address: saved.address.clone(),
                 gateway: saved.gateway.clone(),
@@ -102,12 +145,17 @@ impl Edit {
             for (f, text) in [(&self.address, draft.address), (&self.gateway, draft.gateway), (&self.dns, draft.dns), (&self.mtu, draft.mtu)] {
                 f.update(cx, |f, cx| f.set_text(text, cx));
             }
+            self.loaded = Some((target, draft.before));
         }
-        self.loaded = Some((target, saved.clone()));
+        // A successful Apply can arrive as a signal. Keep a dirty draft's
+        // original settings until the saved values actually match it.
+        if self.loaded.as_ref().is_some_and(|(_, was)| was != saved) && self.edited(cx).as_ref().ok() == Some(saved) {
+            self.loaded.as_mut().unwrap().1.clone_from(saved);
+        }
         // The disabled fields follow the lease, even if the saved profile did not change.
         if !self.manual {
-            for (field, value) in [(&self.address, d.addresses.first()), (&self.gateway, d.gateway.as_ref())] {
-                let value = value.map(String::as_str).unwrap_or_default();
+            for (field, value) in [(&self.address, d.addresses.first().map(String::as_str)), (&self.gateway, router)] {
+                let value = value.unwrap_or_default();
                 if field.read(cx).text() != value {
                     field.update(cx, |f, cx| f.set_text(value.to_owned(), cx));
                 }
@@ -161,6 +209,70 @@ fn state_text(d: &Device, behind: bool) -> String {
     }
 }
 
+fn pending_tab(ethernet: bool, order: bool) -> Option<&'static str> {
+    if ethernet {
+        Some("Ethernet")
+    } else if order {
+        Some("Service Order")
+    } else {
+        None
+    }
+}
+
+pub(super) fn no_router(d: &Device, status: &Status, extra: &Extra) -> bool {
+    d.connected()
+        && d.gateway.is_none()
+        && !d.addresses.is_empty()
+        && extra.repairs.is_some()
+        && !status.portal.as_ref().is_some_and(|p| p.device == d.path)
+        && status.health.device(&d.path).is_none_or(|o| o.v4.gateway_known && o.v4.default == Some(false) && o.v4.lease_router.is_none())
+}
+
+/// Keep Doctor on the same incident and Repair on the same lease, even
+/// when the list of adapters changes after the window draws.
+pub(super) fn repair_row(ui: &mut Ui, st: &State, status: &Status, extra: &Extra, busy: bool, candidate: &Candidate, report: Option<(&Problem, String)>) {
+    use olo_kit::words::tr;
+
+    let link = st.link;
+    let pending = pending_tab(st.eth.unsaved(ui.cx, status), st.order.pending.as_ref().is_some_and(|order| *order != extra.conf.order));
+    let target = candidate.clone();
+    let repair = ui.on_click_view(move |v, cx| {
+        let Some(st) = state_of(v) else { return };
+        let mut shared = link.shared.lock().unwrap();
+        let Some(Ok(status)) = &shared.status else { return };
+        if shared.busy
+            || st.eth.unsaved(cx, status)
+            || st.order.pending.as_ref().is_some_and(|order| *order != shared.extra.conf.order)
+            || !status.devices.iter().any(|d| shared.extra.candidate(d) == Some(&target))
+        {
+            return;
+        }
+        shared.busy = link.tx.send(Request::Repair(Box::new(target.clone()))).is_ok();
+        drop(shared);
+        cx.notify();
+    });
+    let button = Button::new("Repair Ethernet").id("repair-ethernet").agent_value(candidate.interface.clone()).enabled(!busy && pending.is_none()).on_click(repair);
+    let notice = extra.last_repair.as_ref().filter(|(c, _)| c == candidate).map(|(_, result)| *result);
+    let doctor = report.as_ref().map(|(p, _)| Button::new("Open Doctor…").on_click(super::doctor(link, p)));
+    let text = match (notice, report) {
+        (Some(RepairNotice::Submitted), _) if !busy && pending.is_none() => format!("{} · {}", candidate.interface, tr("Repair requested. The default IPv4 route is still missing.")),
+        (_, Some((_, note))) if !status.health.device(&candidate.device).is_some_and(|d| d.v6.default == Some(true)) => note,
+        _ => format!("{} · {}", candidate.interface, tr("No default IPv4 route")),
+    };
+    let label = StringView::new(text).wrap(true).color(olo_kit::style::c(olo_kit::theme::palette().failure));
+    ui.add(div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w_0().child(label)).children(doctor).child(button));
+    if let Some(tab) = pending {
+        ui.note(olo_kit::tr!("Apply or revert your changes in {} first.", tr(tab)));
+    } else if !busy {
+        match notice {
+            Some(RepairNotice::Submitted) => {}
+            Some(RepairNotice::Blocked) => ui.problem_note("NetworkManager didn’t allow the repair."),
+            Some(RepairNotice::Failed) => ui.problem_note("Ethernet couldn’t be repaired."),
+            None => ui.note("Olo can retry automatically while this connection is active."),
+        }
+    }
+}
+
 pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: bool) {
     let wired: Vec<Device> = status.devices.iter().filter(|d| d.kind == Kind::Ethernet).cloned().collect();
     if wired.is_empty() {
@@ -182,7 +294,8 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
             }
             cx.notify();
         });
-        header = header.child(MenuField::new("ethernet-adapter", names, index).label("Adapter:").divider(DIVIDER).on_change(pick));
+        let can_leave = !e.edited_fields(ui.cx) || e.loaded.as_ref().is_some_and(|(target, _)| target.identity.is_some());
+        header = header.child(MenuField::new("ethernet-adapter", names, index).label("Adapter:").divider(DIVIDER).enabled(!busy && can_leave).on_change(pick));
     }
     let d = wired[index].clone();
     let path = d.path.clone();
@@ -201,24 +314,31 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         "Status:",
         div().flex().flex_row().items_center().gap(px(m::SPACING)).child(div().flex_1().min_w(px(0.0)).child(StringView::new(state_text(&d, portal.is_some())).wrap(true))).child(action),
     )));
-    if let Some(p) = portal {
-        ui.add(super::labelled(DIVIDER, "", super::portal_line(p)));
-    } else if let Some(problem) = status.health.problem(&d.path) {
-        super::problem_row(ui, link, problem);
-    }
+    let repair = extra.candidate(&d);
+    let router = repair.map(|c| c.router().to_string()).or_else(|| d.gateway.clone());
 
     // The connection's IPv4 settings.
-    let (profile, saved) = extra.ipv4.iter().find(|(p, ..)| *p == d.path).map(|(_, p, v)| (p.clone(), v.clone())).unwrap_or((None, nm::Addressing::default()));
+    let (profile, saved) = extra.ipv4.iter().find(|(p, ..)| *p == d.path).map(|(_, p, v)| (p.clone(), v.as_ref())).unwrap_or((None, None));
     let identity = profile.as_deref().and_then(|p| nm::observed::WiredProfile::find(&status.health.devices, &d.path, p));
-    let target = Target { path: d.path.clone(), profile: profile.clone(), identity };
-    e.show(target.clone(), &saved, &d, ui.cx);
+    let target = Target { owner: status.owner.clone(), path: d.path.clone(), profile, identity };
+    if let Some(saved) = saved {
+        e.show(target.clone(), saved, &d, router.as_deref(), ui.cx);
+    } else if e.loaded.as_ref().is_some_and(|(was, _)| was.path != target.path || was.owner != target.owner || target.profile.is_some() && *was != target) {
+        e.leave(ui.cx);
+    }
+    let loaded = e.loaded.as_ref().filter(|(current, _)| *current == target).map(|(_, value)| value);
+    let conflict = saved.zip(loaded).is_some_and(|(now, was)| now != was);
+    let editable = saved.is_some() && target.profile.is_some() && target.owner.is_some() && !conflict;
     let manual = e.manual;
     for (f, example) in [(&e.address, ADDRESS_EXAMPLE), (&e.gateway, ROUTER_EXAMPLE)] {
-        if f.read(ui.cx).enabled() != manual {
-            f.update(ui.cx, |f, cx| {
-                f.set_hint(if manual { example } else { "" }, cx);
-                f.set_enabled(manual, cx);
-            });
+        f.update(ui.cx, |f, cx| {
+            f.set_hint(if manual { example } else { "" }, cx);
+            f.set_enabled(manual && editable, cx);
+        });
+    }
+    for f in [&e.dns, &e.mtu] {
+        if f.read(ui.cx).enabled() != editable {
+            f.update(ui.cx, |f, cx| f.set_enabled(editable, cx));
         }
     }
     let edited = e.edited(ui.cx);
@@ -236,9 +356,31 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
             AddressingError::Dns(server) => olo_kit::tr!("“{}” isn’t an IPv4 address.", server),
         })
     });
-    let changed = (profile.is_some() && edited.as_ref().is_ok_and(|a| *a != saved)) || edited.is_err();
+    let changed = loaded.is_some_and(|was| edited.as_ref().ok() != Some(was));
+    let visible = loaded.is_some();
+    let problem = status.health.problem(&d.path);
+    if let Some(p) = portal {
+        ui.add(super::labelled(DIVIDER, "", super::portal_line(p)));
+    } else if let Some(candidate) = repair {
+        repair_row(ui, st, status, extra, busy, candidate, problem.map(|p| (p, super::explanation(p))));
+    } else if let Some(p) = problem {
+        super::problem_row(ui, link, p);
+    } else if no_router(&d, status, extra) {
+        ui.note("No IPv4 router");
+    }
+    let e = &st.eth;
     let (address, gateway, dns, mtu, ipv6) = (&e.address, &e.gateway, &e.dns, &e.mtu, e.ipv6);
     ui.bbox("TCP/IP", |ui| {
+        let retry = saved.is_none().then(|| {
+            Button::new("Try Again").enabled(!busy).on_click(move |_, _| {
+                let _ = link.tx.send(Request::Refresh);
+            })
+        });
+        if !visible {
+            ui.problem_note("NetworkManager couldn’t read this connection’s settings.");
+            ui.add(div().flex().flex_row().justify_end().children(retry));
+            return;
+        }
         let how: Vec<SharedString> = ["Using DHCP", "Manually"].into_iter().map(SharedString::from).collect();
         let choose = ui.on_view(|v, i: &usize, cx| {
             if let Some(st) = state_of(v) {
@@ -246,9 +388,10 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
             }
             cx.notify();
         });
-        ui.add(MenuField::new("ethernet-ipv4", how, usize::from(manual)).label("Configure IPv4:").divider(DIVIDER).enabled(profile.is_some()).on_change(choose));
+        ui.add(MenuField::new("ethernet-ipv4", how, usize::from(manual)).label("Configure IPv4:").divider(DIVIDER).enabled(editable).on_change(choose));
         ui.add(TextControl::new(ui.cx, address).label("IP address:").divider(DIVIDER));
-        ui.add(TextControl::new(ui.cx, gateway).label("Router:").divider(DIVIDER));
+        let router_label = if repair.is_some() && !manual { "DHCP router:" } else { "Router:" };
+        ui.add(TextControl::new(ui.cx, gateway).label(router_label).divider(DIVIDER));
         ui.add(TextControl::new(ui.cx, dns).label("DNS servers:").divider(DIVIDER));
         let choices = ipv6_choices(ipv6);
         let names: Vec<SharedString> = choices.iter().map(|(_, n)| SharedString::from(*n)).collect();
@@ -259,32 +402,46 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
             }
             cx.notify();
         });
-        ui.add(MenuField::new("ethernet-ipv6", names, at).label("Configure IPv6:").divider(DIVIDER).enabled(profile.is_some()).on_change(pick6));
+        ui.add(MenuField::new("ethernet-ipv6", names, at).label("Configure IPv6:").divider(DIVIDER).enabled(editable).on_change(pick6));
         ui.add(TextControl::new(ui.cx, mtu).label("MTU:").divider(DIVIDER));
-        ui.note(if profile.is_none() {
-            "Connect it once to have settings of its own."
+        if saved.is_none() {
+            ui.problem_note("NetworkManager couldn’t read this connection’s settings.");
+        } else if conflict {
+            ui.problem_note("These settings changed elsewhere. Choose Revert to load them.");
+        } else if target.profile.is_none() {
+            ui.note("Connect it once to have settings of its own.");
         } else {
-            "Leave the DNS servers empty to use the network’s. DNS servers set for every link (the DNS tab) take the place of these."
-        });
-        if let (true, Err(why)) = (changed, &valid) {
-            ui.problem_note(why.clone());
-        }
-        let revert = ui.on_click_view(|v, cx| {
-            if let Some(st) = state_of(v) {
-                st.eth.loaded = None;
+            ui.note("Leave the DNS servers empty to use the network’s. DNS servers set for every link (the DNS tab) take the place of these.");
+            if let (true, Err(why)) = (changed, &valid) {
+                ui.problem_note(why.clone());
             }
-            cx.notify();
+        }
+        let revert_target = target.clone();
+        let revert = ui.on_click_view(move |v, cx| {
+            if let Some(st) = state_of(v)
+                && revert_target.current(st, &st.link.shared.lock().unwrap()).is_some()
+            {
+                st.eth.loaded = None;
+                cx.notify();
+            }
         });
-        let (profile, device) = (profile.clone(), d.path.clone());
+        let can_apply = editable && changed && valid.is_ok() && !busy;
+        let before = saved.cloned();
         let apply = ui.on_click_view(move |v, cx| {
             let Some(st) = state_of(v) else { return };
-            if st.eth.loaded.as_ref().is_some_and(|(current, _)| *current == target)
-                && let (Some(profile), Ok(ipv4)) = (profile.clone(), st.eth.edited(cx))
-                && ipv4.check().is_ok()
-            {
-                let _ = st.link.tx.send(Request::Addressing { device: device.clone(), profile, identity: target.identity.clone(), ipv4 });
+            let (Some(profile), Some(owner), Some(before)) = (&target.profile, &target.owner, &before) else { return };
+            let mut shared = st.link.shared.lock().unwrap();
+            if !can_apply || target.current(st, &shared) != Some(before) || st.eth.loaded.as_ref().is_none_or(|(_, was)| was != before) {
+                return;
             }
-            cx.notify();
+            let Ok(ipv4) = st.eth.edited(cx) else { return };
+            if ipv4.check().is_ok() && &ipv4 != before {
+                let request =
+                    Request::Addressing { device: target.path.clone(), profile: profile.clone(), owner: owner.clone(), identity: target.identity.clone(), before: Box::new(before.clone()), ipv4 };
+                shared.busy = st.link.tx.send(request).is_ok();
+                drop(shared);
+                cx.notify();
+            }
         });
         ui.add(
             div()
@@ -292,8 +449,9 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
                 .flex_row()
                 .gap(px(m::SPACING))
                 .child(div().flex_1())
-                .child(Button::new("Revert").enabled(changed && !busy).on_click(revert))
-                .child(Button::new("Apply").default(changed).enabled(changed && valid.is_ok() && !busy).on_click(apply))
+                .children(retry)
+                .child(Button::new("Revert").enabled(saved.is_some() && changed && !busy).on_click(revert))
+                .child(Button::new("Apply").default(can_apply).enabled(can_apply).on_click(apply))
                 .into_element(),
         );
     });
@@ -304,5 +462,6 @@ pub fn ui(ui: &mut Ui, st: &mut State, status: &Status, extra: &Extra, busy: boo
         .find(|(interface, _)| interface == &d.interface)
         .map(|&(_, (r, s))| olo_kit::tr!("{} received, {} sent", olo_kit::files::format_size(r), olo_kit::files::format_size(s)))
         .unwrap_or_else(|| none.clone());
-    super::rows(ui, DIVIDER, &[("Hardware address:", if d.hw_address.is_empty() { none.clone() } else { d.hw_address.clone() }), ("Interface:", d.interface.clone()), ("Traffic:", traffic)]);
+    let divider = DIVIDER.max(crate::form::divider_for(&["Hardware address:", "Interface:", "Traffic:"]));
+    super::rows(ui, divider, &[("Hardware address:", if d.hw_address.is_empty() { none.clone() } else { d.hw_address.clone() }), ("Interface:", d.interface.clone()), ("Traffic:", traffic)]);
 }

@@ -1,0 +1,275 @@
+app SoundRecorder {
+    title "Sound Recorder (otalk)"
+    icon "otalk-recorder"
+    width 960
+    height 600
+
+    keep scale = "linear" "How to draw the waveform"
+    keep inspector = "tracks" "Last sound editing panel"
+
+    keep ruler = true "Show time below the tracks"
+    keep markerFlags = true "Show markers above the tracks"
+    keep splitChannels = true "Show both stereo channels"
+    keep edits = true "Show the editing toolbar"
+    keep transportFirst = false "Place the transport above the tracks"
+    keep preset = "flat" "Starting settings for effects"
+
+    action showPanel(next: Text) for lines recorder.scale, recorder.tools {
+        if ["linear", "auto", "quiet"].contains(next) {
+            scale = next
+            inspector = "tracks"
+            return
+        }
+        if ["tracks", "input", "mixer", "effects", "markers", "transcript", "library", "history"].contains(next) {
+            inspector = next
+        }
+    }
+
+    action loadPreset(next: Text) for line recorder.presets {
+        preset = next
+        inspector = "effects"
+    }
+
+    view for lines recorder.scale, recorder.tools, recorder.editor, recorder.layout, recorder.presets {
+        let modes = ["linear", "auto", "quiet"]
+        let tools = ["tracks", "input", "mixer", "effects", "markers", "transcript", "library", "history"]
+        let index = modes.index_of(scale) ?? 0
+        let selected = tools.index_of(inspector) ?? 0
+        let mode = if selected == 0 { modes[index] } else { "{modes[index]}:{tools[selected]}" }
+        Commands("Presets", id: "preset-menu") {
+            Button("Flat", id: "flat", selected: preset == "flat", press: () => loadPreset("flat"))
+            Button("Speech", id: "speech", selected: preset == "speech", press: () => loadPreset("speech"))
+            Button("Field Recording", id: "field", selected: preset == "field", press: () => loadPreset("field"))
+            Line()
+            Button("Time Ruler", id: "ruler", selected: ruler, press: () => ruler = !ruler)
+            Button("Marker Flags", id: "flags", selected: markerFlags, press: () => markerFlags = !markerFlags)
+            Button("Separate Stereo Channels", id: "channels", selected: splitChannels,
+                press: () => splitChannels = !splitChannels)
+            Line()
+            Button("Show Edit Toolbar", id: "edits", selected: edits, press: () => edits = !edits)
+            Button("Transport Above Tracks", id: "transport-first", selected: transportFirst,
+                press: () => transportFirst = !transportFirst)
+            // @anchor recorder-presets
+        }
+        Panel(density: .compact) {
+            waveformOptions(modes, index, tools, selected)
+            DocumentModel(provider: "recorder", mode: mode, id: "editor", name: "Recording", value: mode,
+                change: next => showPanel(next)) {
+                AudioNotice()
+                if edits && window.height >= 384 { editTools() }
+                RecordingStatus()
+                if transportFirst { transport() }
+                AudioWorkspace {
+                    if selected > 0 { soundInspector(tools[selected], settings(preset)) }
+                    TrackTimeline(ruler: ruler, markers: markerFlags, channels: splitChannels, id: "timeline")
+                }
+                if !transportFirst { transport() }
+            }
+        }
+    }
+}
+
+record WaveformLayout { panelSegments: Bool, scaleSegments: Bool, scaleLabel: Bool }
+
+// @id waveform-layout
+fn waveformLayout(width: Num, wide: Bool, roomy: Bool) -> WaveformLayout for lines recorder.tools, recorder.scale {
+    WaveformLayout(panelSegments: wide, scaleSegments: width >= 1060, scaleLabel: roomy)
+}
+// @end
+
+// @id waveform-options
+view waveformOptions(modes: List<Text>, index: Int, tools: List<Text>, selected: Int) for lines recorder.tools, recorder.scale {
+    let layout = waveformLayout(window.width, window.wide, window.roomy)
+    Toolbar {
+        Choices(["Tracks", "Input", "Mixer", "Effects", "Markers", "Transcript", "Library", "History"], selected,
+            name: "Editing panel", id: "panel", presentation: if layout.panelSegments { .segments } else { .menu },
+            change: i => showPanel(tools[i]))
+        if layout.scaleLabel {
+            Text("Waveform", id: "scale-label", align: .end)
+        } else { Space() }
+        Choices(["Full scale", "Fit peaks", "Quiet detail"], index, id: "scale",
+            name: "Waveform scale", presentation: if layout.scaleSegments { .segments } else { .menu },
+            change: i => scale = modes[i])
+    }
+}
+// @end
+
+// @id edit-tools
+view editTools() for line recorder.layout {
+    Row {
+        ToolStrip(id: "edit-tools") {
+            ToolButton("new-recording", "new-document")
+            ToolButton("open", "folder-open")
+            ToolButton("save", "save-document")
+            Line()
+            ToolButton("undo", "undo")
+            ToolButton("redo", "redo")
+            Line()
+            ToolButton("cut", "cut")
+            ToolButton("copy", "copy")
+            ToolButton("paste", "paste")
+            Line()
+            ToolButton("show-input", "microphone", toggle: true)
+            ToolButton("show-mixer", "sound", toggle: true)
+            ToolButton("show-markers", "ruler", toggle: true)
+            ToolButton("show-transcript", "text", toggle: true)
+            Space()
+        }
+        AudioZoom()
+    }
+}
+// @end
+
+// @id transport
+view transport() for lines recorder.editor, recorder.layout {
+    AudioTransport(id: "transport") {
+        RecordButton(id: "record")
+        PlaybackButton()
+        StopButton(id: "stop")
+        PauseRecording()
+        RecordingLevels()
+        RepeatPlayback()
+        if window.width >= 620 { PlaybackSpeed() }
+        Space()
+        AudioButton("show-input")
+        AudioButton("open")
+        AudioButton("trim")
+        AudioButton("export")
+        AudioButton("save")
+    }
+}
+// @end
+
+// @id sound-inspector
+view soundInspector(panel: Text, values: EffectSettings) for lines recorder.tools, recorder.presets {
+    let scroll = ["input", "mixer", "effects"].contains(panel)
+    AudioInspector(scroll: scroll, id: "sound-inspector") {
+        if panel == "input" { inputSettings() }
+        if panel == "mixer" { mixer() }
+        if panel == "effects" { effects(values) }
+        if panel == "markers" { markers() }
+        if panel == "transcript" {
+            AudioButton("transcribe")
+            TranscriptList()
+            TranscriptDetail()
+        }
+        if panel == "library" { recordings() }
+        if panel == "history" { AudioHistory() }
+    }
+}
+// @end
+
+// @id input-settings
+view inputSettings() for line recorder.editor {
+    RecordingSource()
+    Row {
+        AudioButton("devices")
+        StereoInput()
+    }
+    InputGain()
+    HeadphoneMonitor()
+    AudioButton("clear-clipping")
+}
+// @end
+
+// @id mixer
+view mixer() for line recorder.tools {
+    TrackSelector()
+    TrackName()
+    Row {
+        TrackMute()
+        TrackSolo()
+    }
+    ChannelRouting(selection: false)
+    TrackVolume()
+    StereoPan()
+    MasterVolume()
+    Row {
+        AudioButton("new-track")
+        AudioButton("remove-track")
+    }
+}
+// @end
+
+record EffectSettings {
+    gain: Num, bass: Num, middle: Num, treble: Num,
+    threshold: Num, ratio: Num, floor: Num, gap: Num
+}
+
+// @id effect-settings
+fn settings(preset: Text) -> EffectSettings for line recorder.presets {
+    standardSettings(preset)
+}
+// @end
+
+fn standardSettings(preset: Text) -> EffectSettings for line recorder.presets {
+    if preset == "speech" {
+        return EffectSettings(gain: 4, bass: -4, middle: 3, treble: 1, threshold: -20, ratio: 3, floor: -44, gap: 700)
+    }
+    if preset == "field" {
+        return EffectSettings(gain: 2, bass: -2, middle: 0, treble: 2, threshold: -12, ratio: 2, floor: -60, gap: 1500)
+    }
+    EffectSettings(gain: 3, bass: 0, middle: 0, treble: 0, threshold: -18, ratio: 4, floor: -48, gap: 500)
+}
+
+// @id effects
+view effects(values: EffectSettings) for lines recorder.tools, recorder.presets {
+    Text("Level", id: "level", emphasis: true)
+    Row {
+        AudioButton("fade-in")
+        AudioButton("fade-out")
+    }
+    SelectionGain(db: values.gain)
+    Row {
+        AudioButton("gain")
+        AudioButton("normalize")
+    }
+    Text("Equalizer", id: "equalizer", emphasis: true)
+    EqualizerBand("low", db: values.bass)
+    EqualizerBand("middle", db: values.middle)
+    EqualizerBand("high", db: values.treble)
+    AudioButton("tone")
+    Text("Compressor", id: "compressor", emphasis: true)
+    CompressorThreshold(db: values.threshold)
+    CompressorRatio(ratio: values.ratio)
+    AudioButton("compress")
+    Text("Noise and silence", id: "noise", emphasis: true)
+    NoiseFloor(db: values.floor)
+    AudioButton("noise")
+    SilenceDuration(ms: values.gap)
+    AudioButton("silence")
+    Text("Channels", id: "routing", emphasis: true)
+    ChannelRouting(selection: true)
+    AudioButton("route")
+    AudioButton("reset-fx")
+}
+// @end
+
+// @id markers
+view markers() for line recorder.tools {
+    Row {
+        MarkerName()
+        AudioButton("marker")
+    }
+    Row {
+        FramePosition()
+        AudioButton("go")
+    }
+    Row {
+        AudioButton("previous-marker")
+        AudioButton("next-marker")
+        AudioButton("remove-marker")
+    }
+    MarkerList()
+}
+// @end
+
+// @id recordings
+view recordings() for line recorder.tools {
+    RecordingMetadata()
+    RecordingFolder()
+    RecordingSearch()
+    RecordingList()
+    AudioButton("open-recording")
+}
+// @end

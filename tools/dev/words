@@ -14,8 +14,9 @@
       when TMPDIR is unset.
       A word handed to a widget through a helper of the file's own (a
       closure's or a function's first parameter: `button("Undo Move", …)`)
-      is gathered as the widget's. In protocol, armada-core, armada-proto
-      and pool, put /* words */ immediately before a string the app translates.
+      is gathered as the widget's. For messages from protocol, armada-core,
+      armada-proto, pool, otalk-runtime, rex or rex-panels, put /* words */
+      immediately before a string the receiving app translates.
 
   words self-test
       The gatherer on a tree of its own: a helper's words gathered, an
@@ -84,17 +85,25 @@ WORDS = os.path.join(ROOT, "data/words")
 SCRATCH = os.path.join(os.path.abspath(os.environ.get("TMPDIR") or "/var/tmp"), "olo-words")
 
 
-def english():
-    # (Each word once, where it first stands: a line written twice made its entry twice
-    # in every catalog a merge wrote.)
-    seen = set()
-    return [w for w in open(os.path.join(WORDS, "en.txt")).read().split("\n") if w and not (w in seen or seen.add(w))]
+def english(*, unique=False):
+    # Gathering can combine repeated words. A catalog merge must catch
+    # two branches adding the same key before it rewrites any translation.
+    seen = {}
+    with open(os.path.join(WORDS, "en.txt")) as source:
+        for line in source:
+            word = line.rstrip("\n")
+            if not word:
+                continue
+            if unique and word in seen:
+                sys.exit(f"words: en.txt: duplicate key: {word[:80]}")
+            seen[word] = None
+    return list(seen)
 
 
 FORM_TAGS = ("one:", "few:", "many:", "other:")
 
 
-def catalog(lang):
+def catalog(lang, *, unique=False):
     """LANG's entries: English → translation (forms apart by " ¦ ")."""
     path = os.path.join(WORDS, lang + ".txt")
     if not os.path.exists(path):
@@ -107,6 +116,8 @@ def catalog(lang):
         if len(lines) < 2:
             continue
         en, rest = lines[0], lines[1:]
+        if unique and en in out:
+            sys.exit(f"words: {lang}.txt: duplicate key: {en[:80]}")
         out[en] = " ¦ ".join(rest) if rest[0].startswith(FORM_TAGS) else rest[0]
     return out, header
 
@@ -230,7 +241,7 @@ MARKER = "/* words */"
 def producer_keys():
     """English sent to an app that translates it. The wire keeps Rust's original text."""
     keys = set()
-    for crate in ("protocol", "armada-core", "armada-proto", "pool"):
+    for crate in ("protocol", "armada-core", "armada-proto", "pool", "otalk-runtime", "rex", "rex-panels"):
         for path in glob.glob(os.path.join(ROOT, "crates", crate, "src/**/*.rs"), recursive=True):
             src = open(path).read()
             if MARKER not in src:
@@ -398,6 +409,19 @@ def self_test():
                 f.write("for {n} days\nother: {n} 日間\n\nThey changed.\nother: 変更されました。\n")
             if missing("ru") != ["for {n} days", "{n} files", "They changed."] or missing("ja") != ["{n} files", "{n} folders"]:
                 sys.exit("words self-test: FAIL: wrong missing counts for Russian or Japanese")
+            # A clean Git merge can put one key in two different places.
+            for lang, extra in (("en", "Save\n"), ("de", "\nSave\nSpeichern\n")):
+                Path(d, "en.txt").write_text("Save\nFind\n" + (extra if lang == "en" else ""))
+                target = Path(d, "de.txt")
+                before = "# Deutsch\n\nSave\nSichern\n\nFind\nSuchen\n" + (extra if lang == "de" else "")
+                target.write_text(before)
+                try:
+                    merge("de", [], None)
+                except SystemExit as error:
+                    if f"{lang}.txt" not in str(error) or "Save" not in str(error) or target.read_text() != before:
+                        raise
+                else:
+                    sys.exit(f"words self-test: FAIL: accepted two entries for Save in {lang}.txt")
         finally:
             WORDS = words
     want = {"Undo Move", "Try Again", "Disk space", "Mail Archive", "Start…", "Olo Passwords has no SSH keys to offer", "Backup Service", "Start Service", "This file is no longer there."} | marked
@@ -841,11 +865,11 @@ def same_parts(english, said):
 
 
 def merge(lang, files, header, *, check_only=False):
-    pairs, own_header = catalog(lang)
+    pairs, own_header = catalog(lang, unique=True)
     header = header or own_header
     if not header:
         sys.exit(f"words: {lang} has no catalog yet: give it a --header \"# …\"")
-    words = english()
+    words = english(unique=True)
     problems = []
     given = set()
     for path in files:

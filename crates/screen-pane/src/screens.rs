@@ -1083,7 +1083,7 @@ fn strays(rt_dir: &Path, name: &str) -> Result<Vec<StrayCandidate>, String> {
     };
     let mut out = Vec::new();
     for pid in owned_session_pids(unverifiable)? {
-        let Some(process) = settled_session_process(pid, None).map_err(|_| unverifiable())? else { continue };
+        let Some(process) = settled_session_process(pid, None).map_err(|e| format!("{} ({})", unverifiable(), e.kind()))? else { continue };
         let Some(screen) = process.screen_name() else { continue };
         if !listed_in(&process.environ, here) {
             continue;
@@ -1591,9 +1591,18 @@ pub fn get(name: &str) -> Result<Screen, String> {
 }
 
 pub(crate) fn get_in(runtime_screens_dir: &Path, name: &str) -> Result<Screen, String> {
+    get_if_running_in(runtime_screens_dir, name)?.ok_or_else(|| format!("there's no screen {name:?} (olo-screen list)"))
+}
+
+/// Distinguish an absent screen from one whose session or descriptor cannot be verified.
+pub fn get_if_running(name: &str) -> Result<Option<Screen>, String> {
+    get_if_running_in(&dir(), name)
+}
+
+fn get_if_running_in(runtime_screens_dir: &Path, name: &str) -> Result<Option<Screen>, String> {
     match inspect_screen_in(runtime_screens_dir, name) {
-        InspectScreen::Running(screen) => Ok(screen),
-        InspectScreen::Stopped => Err(format!("there's no screen {name:?} (olo-screen list)")),
+        InspectScreen::Running(screen) => Ok(Some(screen)),
+        InspectScreen::Stopped => Ok(None),
         InspectScreen::Error(e) => Err(e),
     }
 }
@@ -2064,23 +2073,22 @@ fn settled_session_process(pid: i32, ticks: Option<u64>) -> std::io::Result<Opti
     if pid <= 0 {
         return Err(std::io::ErrorKind::InvalidData.into());
     }
-    // During exec or exit, procfs can briefly return an empty command
-    // line or only part of the environment before the pidfd signals exit.
+    // During exec or exit, procfs can briefly refuse the environment
+    // or return an incomplete record before the pidfd signals exit.
     // Recheck this PID alone. A live process with incomplete data still
     // blocks the change after at most 63 ms of waits.
     let mut delays = [1, 2, 4, 8, 16, 32].into_iter();
     let mut pinned = None;
     loop {
-        match read_session_process(pid, ticks) {
+        let incomplete = match read_session_process(pid, ticks) {
             Ok(Some(process)) if process.environ_complete => return Ok(Some(process)),
             Ok(None) => return Ok(None),
-            Err(error) if error.kind() != std::io::ErrorKind::UnexpectedEof => {
-                return if process_exited(pid) { Ok(None) } else { Err(error) };
-            }
-            _ => {}
-        }
+            Ok(Some(_)) => std::io::ErrorKind::InvalidData.into(),
+            Err(error) if matches!(error.kind(), std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::PermissionDenied) => error,
+            Err(error) => return if process_exited(pid) { Ok(None) } else { Err(error) },
+        };
         let Some(ms) = delays.next() else {
-            return if process_exited(pid) { Ok(None) } else { Err(std::io::ErrorKind::InvalidData.into()) };
+            return if process_exited(pid) { Ok(None) } else { Err(incomplete) };
         };
         let delay = Duration::from_millis(ms);
         #[cfg(test)]
@@ -5083,19 +5091,34 @@ mod tests {
     }
 
     #[test]
-    fn stray_cleanup_refuses_an_unidentified_session_until_it_exits() {
-        use std::os::unix::process::CommandExt as _;
-        if safety_fixture(concat!(module_path!(), "::stray_cleanup_refuses_an_unidentified_session_until_it_exits")) {
+    fn stray_cleanup_requires_a_complete_observation_or_a_confirmed_exit() {
+        if safety_fixture(concat!(module_path!(), "::stray_cleanup_requires_a_complete_observation_or_a_confirmed_exit")) {
             return;
         }
-        // During exec the session can have its command name before its
-        // environment is readable. Reproduce that view without a timing race.
-        std::fs::copy("/usr/bin/sleep", "./olo-session").unwrap();
-        let session = SafetySession(Command::new("./olo-session").arg0("olo-session").arg("30").env_clear().spawn().unwrap());
-        session.wait_ready(|| read_process_field(session.pid(), "comm").is_ok_and(|comm| comm == b"olo-session\n"));
+        // Keep the fixture identifiable to other programs. Only the
+        // observer in this test sees a partial or refused environment.
+        let session = SafetySession::with_settings("other", Some(&settings_path(&dir(), "other")));
+        let pid = session.pid();
         let _life = lock_lifecycle_in(&dir(), "qa").unwrap();
+        let empty = with_process_read_override(move |p, field| (p == pid && field == "environ").then(|| (Vec::new(), false)), || end_strays(&dir(), "qa"));
+        assert!(empty.is_err());
+        let deny = move |on: bool| UNREADABLE_PROCESS_FIELDS.with(|slot| *slot.borrow_mut() = on.then_some((pid, &["environ"])));
+        deny(true);
         assert!(end_strays(&dir(), "qa").is_err());
-        assert!(!process_exited(session.pid()));
+        // Linux can refuse the first read while a session changes programs.
+        let mut first = true;
+        let settled = with_process_read_override(
+            move |p, field| {
+                if p == pid && field == "cmdline" {
+                    deny(std::mem::take(&mut first));
+                }
+                None
+            },
+            || end_strays(&dir(), "qa"),
+        );
+        deny(false);
+        settled.unwrap();
+        assert!(!process_exited(pid));
         drop(session);
         end_strays(&dir(), "qa").unwrap();
     }

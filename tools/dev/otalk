@@ -534,6 +534,9 @@ class Session:
                 for tree in trees:
                     nodes = [n for n in tree["nodes"] if not n.get("offscreen")]
                     last = nodes
+                    # Palette can draw its focused field before app_server gives the layer the keyboard.
+                    if not tree.get("active"):
+                        continue
                     if not any(n["role"] == "TextInput" and n.get("name") == "Search" and (n.get("value") or "") == query for n in nodes):
                         continue
                     current = (pid, tree["surface"])

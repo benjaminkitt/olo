@@ -124,6 +124,12 @@ pub enum Job {
         batch: crate::undo::Batch,
         tag: Option<Tag>,
     },
+    /// Only a click on the current Passwords confirmation sends this job.
+    ApproveVault {
+        incoming: Box<Incoming>,
+        remember: bool,
+    },
+    AppSsh(crate::app_ssh::Work),
     /// Answer another app (Chrome's extension): `candidates` are the logins
     /// saved for its page (for a passkey to sign with: the one chosen);
     /// `vault` is where a new one goes.
@@ -571,11 +577,12 @@ fn saved_for(v: &Vault, item: Item, created: bool) -> Reply {
 /// written.
 fn refuse(job: Job, e: &Error, pending: usize, reply: &impl Fn(Reply), answer: &impl Fn(Box<Incoming>, Response)) {
     match job {
+        Job::AppSsh(work) => work.decline(),
         Job::Create { params, editor, .. } => reply(not_saved(editor.map(|(n, _)| n), &params.title, e)),
         Job::Put { item, editor, .. } => reply(not_saved(editor, &item.title, e)),
         Job::Get { item, .. } => reply(Reply::Missing { item, error: describe(e) }),
         Job::GetMany(items) => items.into_iter().for_each(|(_, item)| reply(Reply::Missing { item, error: describe(e) })),
-        Job::Cli { incoming } | Job::Keychain { incoming, .. } | Job::OtpRead { incoming, .. } | Job::OtpSave { incoming, .. } => answer(incoming, error(e)),
+        Job::ApproveVault { incoming, .. } | Job::Cli { incoming } | Job::Keychain { incoming, .. } | Job::OtpRead { incoming, .. } | Job::OtpSave { incoming, .. } => answer(incoming, error(e)),
         Job::Sync { .. } | Job::Approve { .. } | Job::Planned(_) | Job::SyncDone(_) => reply(Reply::Sync(SyncState::Failed { message: describe(e), pending })),
         _ => reply(Reply::Error(describe(e))),
     }
@@ -765,15 +772,23 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
             proxy.send(DraftCheck { serial, generation: gen_of_job, sealed: session.draft.is_some() });
             continue;
         }
-        if gen_of_job < generation {
+        let fresh = || current.load(Ordering::Acquire) == gen_of_job;
+        if gen_of_job < generation || matches!(&job, Job::AppSsh(work) if !fresh() || vault.is_none() || !work.live()) {
+            // The approval's socket worker may still be watching for a disconnect.
+            if let Job::AppSsh(work) = job {
+                work.decline();
+            }
             continue;
         }
-        let fresh = || current.load(Ordering::Acquire) == gen_of_job;
         // Finish edits the person saved. A later sync will compare any
         // remote changes with those edits after a Close.
         // A queued request, export or sync plan cannot cross a lock.
         match &job {
-            Job::Cli { incoming } | Job::Keychain { incoming, .. } | Job::OtpRead { incoming, .. } | Job::OtpSave { incoming, .. } if !fresh() || incoming.gone() => continue,
+            Job::ApproveVault { incoming, .. } | Job::Cli { incoming } | Job::Keychain { incoming, .. } | Job::OtpRead { incoming, .. } | Job::OtpSave { incoming, .. }
+                if !fresh() || incoming.gone() =>
+            {
+                continue;
+            }
             Job::Open(_) | Job::Cleanup | Job::SaveFile { .. } | Job::Allow { .. } | Job::Sync { .. } | Job::Approve { .. } if !fresh() => continue,
             _ => {}
         }
@@ -781,7 +796,7 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
         if matches!(job, Job::Get { .. }) && queue.iter().any(|(_, j)| matches!(j, Job::Get { .. })) {
             continue;
         }
-        copies_due = !matches!(job, Job::Get { .. } | Job::GetMany(_) | Job::AnnounceUnlock | Job::DraftTaken | Job::Close { .. } | Job::Cli { .. } | Job::Sync { .. } | Job::Decline);
+        copies_due = !matches!(job, Job::Get { .. } | Job::GetMany(_) | Job::AnnounceUnlock | Job::DraftTaken | Job::Close { .. } | Job::Cli { .. } | Job::AppSsh(_) | Job::Sync { .. } | Job::Decline);
         // What's shared with an agent screen is read only.
         if vault.as_ref().is_some_and(Vault::is_shared)
             && matches!(
@@ -819,6 +834,9 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
         };
         let answer = |incoming: Box<Incoming>, response| {
             if fresh() && !incoming.gone() {
+                if matches!(response, Response::Vault { .. }) && (!incoming.vault_peer() || !fresh()) {
+                    return incoming.reply(Response::Declined);
+                }
                 incoming.reply(response);
             }
         };
@@ -932,6 +950,12 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                 session.close(forget);
                 vault = None;
                 renames = crate::undo::Renames::default();
+                let marker = olo_keychain::rex::lock_path();
+                if let Some(dir) = marker.parent()
+                    && let Ok(file) = tempfile::NamedTempFile::new_in(dir)
+                {
+                    let _ = file.persist(marker);
+                }
                 continue;
             }
             Job::Reset => {
@@ -1318,7 +1342,19 @@ fn worker(rx: mpsc::Receiver<(u64, Job)>, back: mpsc::Sender<(u64, Job)>, proxy:
                     tracing::warn!("could not tell widgets that Passwords unlocked: {e}");
                 }
             }
+            Job::AppSsh(work) => work.run(v, fresh, &reply),
+            Job::ApproveVault { incoming, remember } => {
+                let response = match &incoming.request {
+                    Request::Vault { query } if incoming.vault_peer() => v.rex_reply(query, Some(remember)),
+                    _ => Response::Declined,
+                };
+                answer(incoming, response);
+            }
             Job::Keychain { incoming, candidates, vault } => {
+                if matches!(incoming.request, Request::Vault { .. }) && !incoming.vault_peer() {
+                    answer(incoming, Response::Declined);
+                    continue;
+                }
                 let response = keychain(v, &incoming.request, &candidates, &vault, &reply);
                 // A login or passkey saved: searched and offered from now.
                 if matches!(response, Response::Saved { .. } | Response::PasskeyCreated { .. }) {
@@ -1816,6 +1852,9 @@ fn keychain(c: &mut Vault, request: &Request, candidates: &[(String, String)], v
         }
         // (Its own jobs: `OtpRead`, `OtpSave`.)
         Request::OtpScan { .. } => Response::Error { message: "unexpected".into() },
+        // The app's SSH requests must have a live app_ssh::Work.
+        Request::AppSsh { .. } => Response::Declined,
+        Request::Vault { query } => c.rex_reply(query, None),
         // What's shared with agent screens (the app checked who asks).
         Request::Shares => shares(c),
         Request::SetShares { everywhere, screen } => {
@@ -1886,6 +1925,61 @@ mod tests {
     use onepassword::{AutofillBehavior, ItemCategory, ItemCreateParams, ItemField, ItemFieldType, Website};
 
     use crate::vault::Vault;
+
+    #[test]
+    fn retrying_add_after_deletion_cannot_restore_a_passwords_link() {
+        use super::{Job, session::Session};
+        use crate::{edit::Editor, vault::draft::Draft};
+        use olo_keychain::rex::{Query, Reply};
+
+        let dir = crate::test_dir::TestDir::new("deleted-add");
+        let file = dir.join("passwords.vault");
+        let key = crate::test_app::verified_key();
+        let mut v = Vault::verified(file.clone(), &key, None).unwrap();
+        let mut editor = Editor::new_item(ItemCategory::Login, v.vaults()[0].id.clone(), Some("first".into()));
+        editor.change(|e| e.title = "Maps".into());
+        let request = |e: &mut Editor| {
+            assert!(e.press_save());
+            let Some(Job::Create { params, editor: Some((_, creation)), .. }) = e.save_job(None) else { panic!("expected Add") };
+            (params, creation)
+        };
+        let (params, creation) = request(&mut editor);
+        let mut session = Session::default();
+        // This snapshot cannot know whether the worker published the Add.
+        session.draft = Draft::seal(&v, 1, &editor);
+        let first = v.add(&params, Some(&creation)).unwrap();
+        let owner = "rex/test".to_owned();
+        let Response::Vault { reply: Reply::Choices(ref selected) } = v.rex_reply(&Query::List, None) else { panic!("no choices") };
+        assert_eq!(selected.len(), 1);
+        let link = Query::Link { owner: owner.clone(), app: "rex".into(), scope: None, proof: None, selected: selected.clone() };
+        let Response::Vault { reply: Reply::Entries { ref records, .. } } = v.rex_reply(&link, Some(false)) else { panic!("no link") };
+        let refresh = Query::Refresh { owner, approved: vec![records[0].approved.clone()] };
+        v.data.shares.everywhere.push(first.id.clone());
+
+        // The editor missed the reply. Its retry can still update the
+        // original row until someone deletes it.
+        editor.end_save();
+        let (params, retry) = request(&mut editor);
+        assert_eq!(v.add(&params, Some(&retry)).unwrap().id, first.id);
+        v.delete(&first.vault_id, &first.id).unwrap();
+        editor.end_save();
+        let (params, retry) = request(&mut editor);
+        assert!(v.add(&params, Some(&retry)).is_err());
+        drop(v);
+
+        // Rex was closed for the deletion. Its first refresh sees the new Add.
+        let mut v = Vault::verified(file, &key, None).unwrap();
+        let mut editor = session.draft(&v, 2).unwrap();
+        editor.put_value("password", "second".into(), false);
+        let (params, retry) = request(&mut editor);
+        let new = v.add(&params, Some(&retry)).unwrap();
+        assert_ne!(new.id, first.id);
+        assert!(!v.data.shares.of(None).contains(&new.id));
+        assert!(matches!(v.rex_reply(&link, Some(false)), Response::Declined));
+        let Response::Vault { reply: Reply::Entries { ref records, ref removed, .. } } = v.rex_reply(&refresh, None) else { panic!("no refresh") };
+        assert!(records.is_empty());
+        assert_eq!(removed, &[selected[0].id.clone()]);
+    }
 
     #[test]
     fn retrying_add_after_two_locks_keeps_the_id_assigned_during_the_first_lock() {

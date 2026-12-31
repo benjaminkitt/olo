@@ -39,7 +39,7 @@ def article(desk, binary):
     with memory["origins"](1) as (site,), ExitStack() as stack:
         url = f"http://127.0.0.1:{site.server_port}/night"
         started = clock()
-        launch["launch"](desk, binary, url)
+        process = desk.spawn_browser(url, binary=binary)
         with site.cond:
             if not site.cond.wait_for(lambda: site.present, 45):
                 raise RuntimeError("Night watch did not load its image and run its script")
@@ -52,7 +52,7 @@ def article(desk, binary):
         desk.wait_title("Night watch")
         if site.loads != 1:
             raise RuntimeError(f"Expected a single load, got {site.loads}")
-        family(desk, window["pid"], stack).close()
+        family(desk, window["pid"], stack, process).close()
         return dict(script_ms=round((site.present[0] - started) * 1000, 2),
                     pixels_by_ms=round((visible - started) * 1000, 2))
 

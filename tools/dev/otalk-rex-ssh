@@ -130,7 +130,7 @@ def exercise_ssh(session, owner, studio, studio_tab, intent, invoke, remote, *, 
         with ThreadPoolExecutor(max_workers=1) as worker:
             request = worker.submit(failed_connect, "ssh error: SSH authentication canceled")
             try:
-                question = wait_for("the first host-key question", lambda: prompt() or request.done(), 12)
+                question = wait_for("the first host-key question", lambda: ((w := prompt()) and w["focused"] and w) or request.done(), 12)
                 check(isinstance(question, dict) and question["focused"] and not request.done(),
                       "Expected a pending protected sign-in question.")
                 session.pid = owner["pid"]
@@ -201,6 +201,24 @@ def exercise_ssh(session, owner, studio, studio_tab, intent, invoke, remote, *, 
         selected("local", studio, studio_tab)
         record("restore agent", custom=True, stopped_path=True, grants_changed=False, automatic=False)
 
+    def retire():
+        auto = dict(id=HOST, label="Cove", endpoint=address, connect_at_start=True)
+        ip, port = bridge.server_address
+        changed = dict(auto, label="Harbor", endpoint=f"http://{ip}:{port}", connect_at_start=False)
+        for cause, rows in (("removed", []), ("replaced", [changed])):
+            install([auto])
+            question = wait_for("automatic SSH sign-in", lambda: (w := prompt()) and w["focused"] and w, 12)
+            try:
+                install(rows)
+                wait_for("the old address to release Sign In", lambda: not prompt(), 8)
+                check(not apps(remote) and not known.exists(), "Changing a host saved a key or connected.")
+                guard_local()
+                record(cause, retired=True, automatic=True, connected=False)
+            finally:
+                if (prompt() or {}).get("id") == question["id"]:
+                    session.ipc("close", id=question["id"])
+                install([])
+
     def independent():
         # Start Connect from the palette so other commands can still use the local queue.
         other = "host:harbor"
@@ -227,13 +245,17 @@ def exercise_ssh(session, owner, studio, studio_tab, intent, invoke, remote, *, 
         session.find(address, picker, role="Label")
         session.click("Connect", picker)
         session.gone(picker)
-        question = wait_for("Cove to ask about signing in", prompt, 12)
+        question = wait_for("Cove to ask about signing in", lambda: (w := prompt()) and w["focused"] and w, 12)
 
-        def pending():
-            questions = [w for w in session.screen() if w["title"] == "Sign In"]
+        def pending(*, signing_in=False):
+            windows = session.screen()
+            questions = [w for w in windows if w["title"] == "Sign In"]
             check(len(questions) == 1 and all(questions[0][k] == question[k] for k in ("id", "pid", "surface"))
                   and not any(t.get("surface") == question["surface"] for t in session.menu(tree=True)),
                   "The pending question changed or lost its protection.")
+            expected = question if signing_in else owner
+            check(any(w["focused"] and all(w[k] == expected[k] for k in ("id", "pid", "surface")) for w in windows),
+                  f"Expected the keyboard in {expected['title']}.")
             session.find("Cove", title, role="Button", value="Connecting…")
             guard_local()
 
@@ -251,8 +273,8 @@ def exercise_ssh(session, owner, studio, studio_tab, intent, invoke, remote, *, 
         bridge.verify_request = available
         thread.start()
         try:
-            check(question["focused"] and session.front(title)["id"] == owner["id"],
-                  "The sign-in question or workspace was replaced.")
+            pending(signing_in=True)
+            session.front(title)
             pending()
             records = install([ssh_row, web_row])
             wait_for("Harbor to retry the private bridge", lambda: attempts >= 2, 12)
@@ -288,14 +310,24 @@ def exercise_ssh(session, owner, studio, studio_tab, intent, invoke, remote, *, 
             check(action("disconnect", host=other) == {"disconnected":other}, "Disconnect chose the wrong host.")
             wait_for("Harbor to disconnect", lambda: not apps(remote), 10)
             pending()
+            session.ipc("activate", id=question["id"])
+            wait_for("the same sign-in window to take focus", lambda: (w := prompt()) and w["id"] == question["id"] and w["focused"])
+            pending(signing_in=True)
+            session.front(title)
+            pending()
             record("switch while signing in", retried=True, selected_guest=True, returned=True,
-                   same_prompt=True, same_job=True, grants_changed=False)
+                   same_prompt=True, refocused=True, same_job=True, grants_changed=False)
         finally:
             # Refuse only the original private question. Never answer it with a key.
             if (prompt() or {}).get("id") == question["id"]:
                 session.ipc("close", id=question["id"])
-        wait_for("Cove to finish canceling", lambda: not prompt() and session.locate(
-            "Cove", title, role="Button", value="Disconnected: ssh error: SSH authentication canceled"), 10)
+
+        def canceled():
+            current = prompt()
+            check(not current or current["id"] == question["id"], "Closing Sign In asked about the same host key twice.")
+            return not current and session.locate("Cove", title, role="Button", value="Disconnected: ssh error: SSH authentication canceled")
+
+        wait_for("Cove to finish canceling", canceled, 10)
         check((not known.exists() or known.stat().st_size == 0) and not apps(remote), "Canceling changed the guest.")
         install([])
         guard_local()
@@ -316,6 +348,7 @@ def exercise_ssh(session, owner, studio, studio_tab, intent, invoke, remote, *, 
         pid = wait_for("the private job", child, 8)
         check(Path(f"/proc/{pid}/exe").samefile("/usr/bin/sleep"), "Unexpected private job.")
         try:
+            retire()
             independent()
             saved = install([dict(id=HOST, label="Cove", endpoint=address, connect_at_start=False)])
             check(not apps(remote) and not any(saved[0]["grants"].values()), "Saving the address connected or granted access.")

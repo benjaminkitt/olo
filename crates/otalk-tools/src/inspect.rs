@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use otalk_check::Fixture;
-use otalk_lang::{Diagnostic, Location, Position, Program, SourceIndex, SourceMap, Span, files};
+use otalk_lang::{Diagnostic, Location, Position, Program, SourceIndex, SourceMap, Span, files, index::Target};
 use otalk_package::{Draft, Effective, Layer, Registry};
 use otalk_spec::{ParsedSpec, Spec};
 use serde::Deserialize;
@@ -40,6 +40,11 @@ pub(crate) fn map<'a>(app: &str, revision: &str, source: &'a str, ends: usize, e
     map
 }
 
+pub(crate) fn extension_point(line: &str) -> Option<(&'static str, &str)> {
+    let line = line.trim();
+    if let Some(id) = line.strip_prefix("// @id ") { Some(("replace", id.trim())) } else { line.strip_prefix("// @anchor ").map(|id| ("after", id.trim())) }
+}
+
 fn index(app: &str, draft: &Draft, p: &Program, e: &Effective) -> SourceIndex {
     SourceIndex::new(p, &map(app, draft.expected.as_deref().unwrap_or(""), &p.source, p.ends, e))
 }
@@ -70,7 +75,6 @@ fn specifications(parsed: &ParsedSpec, map: &SourceMap<'_>) -> BTreeMap<String, 
 // A rule's dependency list also contains helpers used by other rules.
 // Source navigation starts at the declarations tagged by the author.
 fn implementations(program: &Program, index: &SourceIndex, draft: &Draft, effective: &Effective) -> BTreeMap<String, Vec<Location>> {
-    use otalk_lang::index::Target;
     let mut result = BTreeMap::<String, Vec<Location>>::new();
     let mut skipped = BTreeSet::new();
     for (decl, def) in program.declarations.iter().zip(&index.definitions) {
@@ -272,6 +276,7 @@ pub(crate) fn list(registry: &Registry) -> Result<Value> {
 fn capabilities() -> Value {
     json!([
         "discover",
+        "outline",
         "requests",
         "reply",
         "guide",
@@ -324,6 +329,185 @@ impl<'a> Inspection<'a> {
         Reviews::current(registry, self.app, &otalk_check::Inputs::new(&self.program, &input))
     }
 
+    /// A small index for an edit. Skip the record schema, history, live
+    /// settings and proof reports that a full discovery request includes.
+    pub fn outline(&self, query: &str) -> Result<Value> {
+        ensure!(query.len() <= 160 && !query.chars().any(char::is_control), "Use up to 160 bytes of plain text to find an extension point.");
+        let query = query.trim().to_lowercase();
+        let terms: Vec<_> = query.split_whitespace().collect();
+        let matches = |text: &str| {
+            terms.is_empty() || {
+                let folded = text.to_lowercase();
+                terms.iter().all(|term| folded.contains(term))
+            }
+        };
+        let base = &self.draft.base;
+        let declarations = self.index.definitions.iter().map(|def| (def.id.as_str(), def)).collect::<BTreeMap<_, _>>();
+        let anchors = self.effective.source.lines().filter_map(|l| l.trim().strip_prefix("// @anchor ")).collect::<BTreeSet<_>>();
+        let mut private = None;
+        let mut points = Vec::new();
+        let mut total = 0;
+        for (path, bytes) in &base.files {
+            if path != files::APP && (!files::is_name(path) || files::is_checks(path)) {
+                continue;
+            }
+            let module = std::str::from_utf8(bytes)?;
+            // Anchors often name an insertion point after the last item
+            // in a menu. Make its enclosing caption searchable too.
+            let mut containers: Vec<(usize, &str)> = Vec::new();
+            for (i, line) in module.lines().enumerate() {
+                let code = line.trim();
+                if code.is_empty() {
+                    continue;
+                }
+                let indent = line.len() - line.trim_start().len();
+                while containers.last().is_some_and(|(col, _)| *col >= indent) {
+                    containers.pop();
+                }
+                let Some((op, id)) = extension_point(code) else {
+                    if code.ends_with('{') && !code.starts_with("//") {
+                        containers.push((indent, code));
+                    }
+                    continue;
+                };
+                let def = declarations.get(id).copied();
+                let members = if op == "after" { &[][..] } else { self.effective.layer_declarations(&self.program, id) };
+                let body = match members {
+                    [first, .., last] => first.at.to(last.at).of(&self.program.source),
+                    _ => def.and_then(|d| snippet(&self.effective, &d.at)).unwrap_or_default(),
+                };
+                let context = if op == "after" { containers.last().map(|(_, code)| *code) } else { None };
+                if !matches(id) && !matches(body) && !matches(path) && !context.is_some_and(matches) {
+                    continue;
+                }
+                total += 1;
+                if points.len() == 32 {
+                    continue;
+                }
+                let mut point = json!({"target":id,"operation":op,"path":path,"line":i+1});
+                // Keep the original marker hint for older clients. A new
+                // layer must fit the currently enabled composition.
+                let mut operations = Vec::new();
+                if op == "after" {
+                    if anchors.contains(id) {
+                        operations.extend(["before", "after"]);
+                    }
+                } else {
+                    let history = self.effective.history.get(id).map(Vec::as_slice).unwrap_or_default();
+                    if let Some(layer) = history.last().and_then(|change| change.layer.as_deref()) {
+                        point["current_layer"] = json!(layer);
+                    }
+                    let replaced = history.iter().any(|c| matches!(c.operation.as_str(), "replace" | "setting"));
+                    let callable = |d: &otalk_lang::index::Declaration| match (d.kind, d.target) {
+                        ("fn" | "view" | "action" | "task", Target::Function(f)) => {
+                            ![self.program.view, self.program.menus, self.program.busy].contains(&Some(f)) && self.program.can_call_across_layers(f)
+                        }
+                        _ => false,
+                    };
+                    let private_state = members.iter().any(|d| match d.target {
+                        Target::Function(f) => private.get_or_insert_with(|| self.program.functions_using_private_state()).contains(&f),
+                        _ => false,
+                    });
+                    let mut hints = Vec::new();
+                    match members {
+                        [d] if d.kind == "setting" && !replaced => operations.push("setting"),
+                        [first, ..] if members.iter().all(callable) => {
+                            if members.len() > 1 {
+                                point["declarations"] = json!(members.iter().map(|d| &d.name).collect::<Vec<_>>());
+                                hints.push("Read this entire @id block and keep every declaration in order. A replacement covers them all. A base call would reach only the first.");
+                            } else if let Target::Function(f) = first.target
+                                && !private_state
+                            {
+                                operations.push("extend");
+                                point["extend_requires"] = json!(if self.program.funcs[f as usize].inputs.is_empty() { "base()" } else { "base(...)" });
+                            }
+                            if !replaced {
+                                operations.push("replace");
+                            }
+                        }
+                        [] => hints.push("Edit the source file directly. This block has no matching layer declaration."),
+                        _ => {}
+                    }
+                    if private_state {
+                        point["private_state"] = true.into();
+                        hints.push("A new layer cannot access the original private state by copying this body. Choose a narrower view with ordinary inputs.");
+                    }
+                    if !hints.is_empty() {
+                        point["hint"] = hints.join(" ").into();
+                    }
+                }
+                point["operations"] = json!(operations);
+                if let Some(code) = context {
+                    point["inside"] = json!(&code[..code.floor_char_boundary(240)]);
+                }
+                if let Some(d) = def {
+                    point["name"] = json!(d.name);
+                    if !terms.is_empty() && !body.is_empty() {
+                        point["source"] = json!(&body[..body.floor_char_boundary(560)]);
+                        if body.len() > 560 {
+                            point["truncated"] = true.into();
+                        }
+                    }
+                }
+                points.push(point);
+            }
+        }
+        // A button that appears only during an edit may have an inline
+        // callback and no layer marker. Point back to the declaring view
+        // even when a layer supplied the line inside it.
+        let mut hits = Vec::new();
+        if !terms.is_empty() {
+            let mut locations = None;
+            for decl in &self.program.declarations {
+                if !matches!(decl.target, Target::Function(_)) || decl.kind == "check" {
+                    continue;
+                }
+                let mut offset = decl.at.start as usize;
+                for line in decl.at.of(&self.program.source).split_inclusive('\n') {
+                    let from = offset;
+                    offset += line.len();
+                    let text = line.trim();
+                    if text.is_empty() || text.starts_with("//") || !matches(text) {
+                        continue;
+                    }
+                    let start = from + line.len() - line.trim_start().len();
+                    let locations = locations.get_or_insert_with(|| map(self.app, &self.index.revision, &self.program.source, self.program.ends, &self.effective));
+                    let at = locations.locate(Span::new(start, start + text.len()));
+                    hits.push(json!({"definition":decl.id,"path":at.file,"line":at.start.line,"text":&text[..text.floor_char_boundary(320)]}));
+                    break;
+                }
+                if hits.len() == 8 {
+                    break;
+                }
+            }
+        }
+        let spec = Spec::read(&self.effective.spec);
+        let rules = spec
+            .lines()
+            .filter(|line| matches(&line.id) || matches(&line.words()))
+            .take(12)
+            .map(|line| json!({"id":line.id,"text":line.words().chars().take(240).collect::<String>()}))
+            .collect::<Vec<_>>();
+        let layers = self
+            .draft
+            .layers
+            .iter()
+            .map(|layer| {
+                let info = layer.info();
+                json!({"id":info.id,"name":info.name,"base":info.base,"enabled":!self.draft.disabled.contains(&info.id)})
+            })
+            .collect::<Vec<_>>();
+        let checks = self
+            .index
+            .checks
+            .iter()
+            .filter(|check| matches(&check.rule) || matches(&check.name))
+            .take(8)
+            .map(|check| json!({"rule":check.rule,"name":check.name,"path":check.at.file,"line":check.at.start.line}))
+            .collect::<Vec<_>>();
+        Ok(json!({"app":self.app,"version":base.manifest.version,"layers":layers,"targets":points,"total_targets":total,"matches":hits,"rules":rules,"checks":checks}))
+    }
+
     pub fn discover(&self, registry: &Registry, catalog: &Catalog) -> Result<Value> {
         let draft = self.draft;
         let effective = &self.effective;
@@ -332,6 +516,18 @@ impl<'a> Inspection<'a> {
         let revision = draft.expected.as_deref().context("The app is not installed.")?;
         let last_verified = reviews.last_verified(registry, self.app, revision, self.index.rules.keys().map(String::as_str), Some(&history))?;
         let layers: Vec<_> = draft.layers.iter().map(Layer::info).collect();
+        let descriptions: BTreeMap<_, _> = draft
+            .layers
+            .iter()
+            .filter_map(|layer| {
+                // A layer can start with a bullet in the app's last
+                // section. Supply that section when reading it alone.
+                let text = layer.specification()?;
+                let own = Spec::read(&format!("##\n{}", &text[..text.floor_char_boundary(8192)]));
+                let lines = own.lines().take(4).map(|line| line.words().chars().take(160).collect::<String>()).collect::<Vec<_>>();
+                Some((&layer.info().id, lines))
+            })
+            .collect();
         let fixture = Fixture { settings: effective.settings.clone(), ..Default::default() };
         let settings = otalk_check::settings(self.program.clone(), &fixture, &self.imports.programs)?;
         let files: Vec<_> = draft.base.files.keys().collect();
@@ -349,7 +545,7 @@ impl<'a> Inspection<'a> {
             "version":crate::VERSION,"capabilities":capabilities(),"manifest":draft.base.manifest,
             "rules":self.index.rules,"text":rules,"specifications":specifications(&parsed, &map),"implementations":implementations(&self.program,&self.index,draft,effective),
             "definitions":self.index.definitions,
-            "checks":self.index.checks,"settings":settings,"layers":layers,"disabled":draft.disabled,
+            "checks":self.index.checks,"settings":settings,"layers":layers,"disabled":draft.disabled,"layer_descriptions":descriptions,
             "dependencies":draft.base.manifest.dependencies,"files":files,"access":access,
             "history":history,"reviews":{"replay":reviews.replay,"last_verified":last_verified,"reports":reviews.reports},"schema":schema_of(&self.program),"imported_schemas":dependencies,
             "diagnostics":self.index.validate_spec(&parsed, &map),
@@ -372,7 +568,7 @@ impl<'a> Inspection<'a> {
     }
 
     pub fn definition(&self, registry: &Registry, id: &str) -> Result<Value> {
-        let definition = self.index.definition(id).context("There is no definition with that ID.")?;
+        let definition = self.index.definition(id).context("No definition has that name or ID. For a control, send outline with its label or key and use the definition in result.matches.")?;
         let id = definition.id.as_str();
         let base = registry.base(self.app)?;
         let published = base.effective()?;

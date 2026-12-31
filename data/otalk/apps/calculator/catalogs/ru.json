@@ -1,0 +1,13 @@
+{
+  "spec.calculator.errors": "Если вычисление не удалось, DeskCalc объяснит ошибку на вашем языке. Выражение останется на дисплее, и вы сможете его исправить.",
+  "spec.calculator.modes": "Щёлкните правой кнопкой мыши или нажмите Shift+F10, чтобы выбрать клавиатуру или открыть «Изменить приложение». DeskCalc запомнит выбранную клавиатуру.",
+  "degrees.label": "Градусы",
+  "display.name": "Дисплей",
+  "entry.name": "Выражение",
+  "keypad-basic.label": "Обычная клавиатура",
+  "keypad-compact.label": "Без клавиатуры",
+  "keypad-scientific.label": "Инженерная клавиатура",
+  "keys.name": "Клавиатура",
+  "options.label": "DeskCalc",
+  "radians.label": "Радианы"
+}

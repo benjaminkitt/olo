@@ -2197,6 +2197,45 @@ fn harness_fix6_the_watch_records_a_conversation_no_other_agent_has() {
     }
 }
 
+/// Let the old look finish after the replacement is admitted. Read the result
+/// once the watcher has reported the exit, before the new run is published.
+fn replace_during_look(eng: &ArmadaEngine, held: Release<'_>) -> SessionLineage {
+    let id = eng.ptys.get("site", "b-1").unwrap().pty_id.clone();
+    let finished = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let (at_publication, ready, publish) = pause();
+        let next = scope.spawn(move || {
+            BEFORE_RESUME_PUBLICATION.with(|hook| *hook.borrow_mut() = Some(at_publication));
+            start(eng, "b-1")
+        });
+        // wait_previous_exit wakes the PTY watchers after registering this
+        // terminal. Its reader must finish the held look to report the exit.
+        let registration = scope.spawn(|| {
+            let _release = held;
+            loop {
+                let seen = eng.ptys.joined();
+                if eng.end_tells.state.lock().unwrap().replacing.contains_key(&id) {
+                    return true;
+                }
+                if finished.load(Ordering::Acquire) {
+                    return false;
+                }
+                eng.ptys.wait_for_another(seen);
+            }
+        });
+        let reached = ready.recv_timeout(REACHED_WITHIN);
+        // A refused start or a timeout must release the waiting thread too.
+        finished.store(true, Ordering::Release);
+        eng.ptys.wake_watchers();
+        let registered = registration.join().unwrap();
+        let before = reached.is_ok().then(|| eng.db.get_agent("site", "b-1").unwrap().lineage);
+        let _ = publish.send(());
+        let started = next.join().unwrap();
+        assert!(registered && reached.is_ok() && started.ok, "replacement of {id} registered {registered}, before publication {reached:?}, start {started:?}");
+        before.unwrap()
+    })
+}
+
 #[test]
 fn harness_fix6_the_watch_follows_nothing_onto_a_replacement() {
     let (eng, dir) = test_engine();
@@ -2211,23 +2250,7 @@ fn harness_fix6_the_watch_follows_nothing_onto_a_replacement() {
     assert!(eng.turn_end_hold.reached(60), "its turn's end wasn't looked at");
     // The watch has read what the run holds. The run ends, and another start is admitted.
     ends_by_itself(&eng);
-    let (admitted, reserved, publish) = pause();
-    let at_admission = std::thread::scope(|scope| {
-        let eng = &*eng;
-        let next = scope.spawn(move || {
-            BEFORE_RESUME_PUBLICATION.with(|hook| *hook.borrow_mut() = Some(admitted));
-            start(eng, "b-1")
-        });
-        reserved.recv_timeout(REACHED_WITHIN).unwrap();
-        let tick = eng.monitor_heartbeat_ms.load(Ordering::Relaxed);
-        drop(held);
-        until("the interrupted look completed", 30, &|| eng.monitor_heartbeat_ms.load(Ordering::Relaxed) > tick);
-        let now = eng.db.get_agent("site", "b-1").unwrap().lineage;
-        publish.send(()).unwrap();
-        let started = next.join().unwrap();
-        assert!(started.ok, "{started:?}");
-        now
-    });
+    let at_admission = replace_during_look(&eng, held);
     drop(untold);
     assert_eq!((at_admission.conversation_id.as_deref(), at_admission.unsure), (Some(RECORDED), None));
     assert_eq!(eng.db.get_agent("site", "b-1").unwrap().lineage.conversation_id.as_deref(), Some(RECORDED));
@@ -2462,28 +2485,13 @@ fn harness_fix7_a_conversation_found_late_never_undoes_a_fresh_choice() {
         found_and_held(&eng, &dir, cli);
         let untold = eng.hold_end_tells();
         ends_by_itself(&eng);
-        let recorded = || eng.db.get_agent("site", "b-1").unwrap().lineage.conversation_id;
         let after = if cli == CliKind::Codex {
             let chosen = choose(&eng, "b-1", None);
             assert!(chosen.ok, "{chosen:?}");
             looked(&eng, held);
-            recorded()
+            eng.db.get_agent("site", "b-1").unwrap().lineage.conversation_id
         } else {
-            let (admitted, reserved, publish) = pause();
-            std::thread::scope(|scope| {
-                let eng = &*eng;
-                let start = scope.spawn(move || {
-                    BEFORE_RESUME_PUBLICATION.with(|hook| *hook.borrow_mut() = Some(admitted));
-                    start(eng, "b-1")
-                });
-                reserved.recv_timeout(REACHED_WITHIN).unwrap();
-                looked(eng, held);
-                let after = recorded();
-                publish.send(()).unwrap();
-                let started = start.join().unwrap();
-                assert!(started.ok, "{started:?}");
-                after
-            })
+            replace_during_look(&eng, held).conversation_id
         };
         drop(untold);
         outcomes.push((next, after));

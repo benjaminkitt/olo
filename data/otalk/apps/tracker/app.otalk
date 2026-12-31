@@ -9,11 +9,38 @@ app Tracker {
         effect "New windows use the {n} view."
     }
 
-    state layout = Layout(mode: initialView, navigator: initialNavigator(initialView))
+    keep fixedMode = "" "The view to keep when the window reopens"
+    keep compact = false "Show fewer navigation buttons"
+    keep countSelection = true "Include the selection in the item count"
+    keep showSpace = true "Show free space beside the item count"
 
-    view for lines tracker.view, tracker.navigator {
-        FolderView(mode: layout.mode, navigator: layout.navigator, id: "folder",
-            name: "Folder", value: description(layout), change: event => layout = changed(layout, event))
+    state layout = openingLayout(initialView, fixedMode)
+
+    action pinView() for line tracker.options {
+        layout = projected(layout, fixedMode)
+        fixedMode = if fixedMode.is_empty { layout.mode } else { "" }
+    }
+
+    view for lines tracker.view, tracker.navigator, tracker.options, tracker.status {
+        let visible = projected(layout, fixedMode)
+        Commands("Layout", id: "layout-menu") {
+            // @anchor tracker-commands
+            Button("Keep This View", id: "keep-view", selected: !fixedMode.is_empty,
+                press: () => pinView())
+            Button("Compact Navigator", id: "compact-nav", selected: compact,
+                press: () => compact = !compact)
+            Line()
+            Button("Count Selected Items", id: "count-selected", selected: countSelection,
+                press: () => countSelection = !countSelection)
+            Button("Show Free Space", id: "show-space", selected: showSpace,
+                press: () => showSpace = !showSpace)
+        }
+        FolderModel(mode: visible.mode, navigator: visible.navigator, id: "folder",
+            name: "Folder", value: description(visible), change: event => layout = changed(projected(layout, fixedMode), event)) {
+            folderNavigator(compact)
+            FolderItems(fixed: !fixedMode.is_empty, id: "items")
+            folderStatus(countSelection, showSpace)
+        }
     }
 }
 
@@ -22,6 +49,11 @@ record Layout { mode: Text, navigator: Bool = true }
 // @id initial-navigator
 fn initialNavigator(mode: Text) -> Bool for line tracker.navigator { true }
 // @end
+
+fn openingLayout(initial: Text, fixed: Text) -> Layout for lines tracker.view, tracker.navigator, tracker.options {
+    let mode = projected(Layout(mode: initial), fixed).mode
+    Layout(mode: mode, navigator: initialNavigator(mode))
+}
 
 fn changed(current: Layout, event: Text) -> Layout for lines tracker.view, tracker.navigator {
     match event {
@@ -41,3 +73,32 @@ fn description(layout: Layout) -> Text for lines tracker.view, tracker.navigator
     }
     if layout.navigator { "{label} with Navigator" } else { label }
 }
+
+// @id tracker-display
+fn projected(current: Layout, fixed: Text) -> Layout for lines tracker.view, tracker.options {
+    if ["columns", "list", "icons", "mini"].contains(fixed) {
+        Layout(mode: fixed, navigator: current.navigator)
+    } else { current }
+}
+// @end
+
+// @id tracker-navigator
+view folderNavigator(short: Bool) for lines tracker.navigator, tracker.options {
+    FolderNavigator(id: "navigator") {
+        FolderBack(id: "back")
+        if !short { FolderForward(id: "forward") }
+        FolderUp(id: "up")
+        FolderLocation(editable: true, id: "location")
+        FolderRefresh(id: "refresh")
+    }
+}
+// @end
+
+// @id tracker-status
+view folderStatus(includeSelection: Bool, free: Bool) for line tracker.status {
+    FolderStatus(id: "status") {
+        FolderCount(selection: includeSelection, id: "count")
+        if free && !window.narrow { FolderFreeSpace(id: "space") }
+    }
+}
+// @end

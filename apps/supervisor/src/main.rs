@@ -2965,6 +2965,16 @@ mod look_tests {
             self.script.id() as i32
         }
 
+        // A build can pass Supervisor's batch class and idle I/O priority
+        // to the shell. Clear those before it starts jobs. Its nice stays.
+        fn clear_inherited_priority(&self) {
+            if priority::at_our_level(self.pid()).unwrap() {
+                let nice = priority::nice_of(self.pid()).unwrap();
+                assert!(priority::restore(self.pid(), &mut priority::left_behind()));
+                assert_eq!(priority::nice_of(self.pid()), Some(nice));
+            }
+        }
+
         /// The script at `path` run by it, else a program that waits: its
         /// pid. (Another such script does what is asked of this one from
         /// then on.)
@@ -3166,6 +3176,7 @@ mod look_tests {
                 (std::fs::File::from_raw_fd(master), std::fs::File::from_raw_fd(slave))
             };
             let mut shell = Shell::started(dir.path(), name, false, Some(slave));
+            shell.clear_inherited_priority();
             let job = shell.run(Some(&Shell::script(dir.path(), "tab-build")));
             (shell, master, job)
         };
@@ -3186,6 +3197,8 @@ mod look_tests {
         }
         scan.passed.push(terminal);
         let normal = priority::scheduling(first).unwrap();
+        assert!(!priority::at_our_level(first).unwrap(), "the selected build started lowered");
+        assert_eq!(priority::scheduling(second).unwrap(), normal, "the builds started with different priorities");
         let lowered = |pid| priority::scheduling(pid).unwrap() != normal;
         TerminalTab::publish(Some(a.pid())).unwrap();
         assert_eq!(TerminalTab::shell_for(terminal, start + 1), None);
@@ -3205,11 +3218,7 @@ mod look_tests {
     fn foreground_job(through_shell: bool) {
         let dir = fixtures::scratch("olo-supervisor-front-");
         let mut terminal = Shell::start(dir.path(), "my-terminal");
-        // A build can pass Supervisor's mark to this shell. Give the
-        // fixture its own starting class before it starts any jobs.
-        if priority::at_our_level(terminal.pid()).unwrap() {
-            assert!(priority::restore(terminal.pid(), &mut priority::left_behind()));
-        }
+        terminal.clear_inherited_priority();
         let other = if through_shell { terminal.run(Some(&Shell::script(dir.path(), "shell"))) } else { terminal.run_beside() };
         // The desktop's own Supervisor lowers rustc as soon as it starts.
         let compiler = "test-compiler";
@@ -3217,8 +3226,12 @@ mod look_tests {
         let helper = terminal.run(None);
         let mut sup = supervisor_under(terminal.pid(), compiler, &dir.path().join("state.json"));
         let settings = PerformanceSettings { priorities: true, background_limit: false, background_memory: false, ..sup.settings.lock().unwrap().clone() };
-        let priorities = || (priority::scheduling(job).unwrap(), priority::nice_of(job).unwrap());
-        let before = priorities();
+        // A build can start with Supervisor's background mark. The foreground
+        // scan should restore it. Exercise that case even outside a build.
+        if through_shell {
+            assert!(priority::lower(job, None, &mut None).lowered());
+        }
+        let nice = priority::nice_of(job).unwrap();
         turn_to(&sup, Some(terminal.pid()));
         let mut looker = sample::Looker::for_test(Some(2));
         let first = sample::processes(sup.uid, 1.0, &mut looker, Some(terminal.pid()));
@@ -3228,16 +3241,27 @@ mod look_tests {
         let second = sample::processes(sup.uid, 2.0, &mut looker, Some(terminal.pid()));
         assert!(second.cut_short);
         assert_eq!(second.procs.iter().map(|p| p.pid).collect::<Vec<_>>(), [job, helper]);
+        // Check this Supervisor's report. The desktop can independently
+        // change the kernel priorities of the test runner's children.
+        let check_job = |sup: &Supervisor, lowered: bool| {
+            let state = SupervisorState::read_from(&sup.state);
+            let jobs = if lowered { &state.lowered } else { &state.background };
+            let shown = jobs.iter().find(|p| p.pid == job && p.start == second.procs[0].start).expect("the sampled compiler in the expected list");
+            assert_eq!(shown.is_lowered(), lowered);
+            if !lowered {
+                assert_eq!((shown.nice_before, shown.nice), (nice, nice));
+            }
+        };
         sup.take_look(&settings, &second, 2.0);
-        assert_eq!(priorities(), before);
+        check_job(&sup, false);
         // A scan that reached the end can still miss the terminal and shell.
         let skipped = sample::Look { procs: second.procs.clone(), passed: vec![terminal.pid()], unread: vec![other], cut_short: false };
         sup.take_look(&settings, &skipped, 2.5);
-        assert_eq!(priorities(), before, "one missed parent lowered the front terminal's build");
+        check_job(&sup, false);
         // A later process at the terminal's PID does not protect the job.
         let start = sup.windows.lock().unwrap().front.as_ref().unwrap().start;
         fixtures::while_told(terminal.pid(), Some(start + 1), || sup.take_look(&settings, &second, 3.0));
-        assert!(sup.lowered[&job].shown.is_lowered());
+        check_job(&sup, true);
     }
 
     #[test]

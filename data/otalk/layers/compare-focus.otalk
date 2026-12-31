@@ -1,0 +1,82 @@
+// @layer {"id":"compare-focus","name":"Review changes","app":"compare","origin":"olo","version":2,"host":[1,1],"base":[2,3]}
+// @add review-layout
+keep reviewOnly = false "Put sources below the comparison with fewer controls"
+// @add review-view
+state reviewView = false
+// @add review-pair
+action reviewPair() for line compare.focus {
+    reviewOnly = true
+    reviewView = true
+}
+// @extend preferred-comparison
+fn preferredComparison(active: Text) -> Text for lines compare.views, compare.focus {
+    if reviewOnly && reviewView {
+        if comparisonKind(active) == 0 { return "unified" }
+        if comparisonKind(active) == 2 { return "difference" }
+    }
+    base(active)
+}
+// @after changed-comparison
+reviewView = false
+// @after comparison-commands
+Button("Review Changes", id: "review-changes", press: reviewPair)
+Button("Compact Review", id: "compact-review", selected: reviewOnly, press: () => reviewOnly = !reviewOnly)
+// @replace comparison-layout
+view comparisonLayout(active: Text, kind: Int, tools: Bool, sources: Bool, movement: Bool, stacked: Bool, resultAbove: Bool) for lines compare.layout, compare.controls, compare.focus {
+    if reviewOnly {
+        if movement { navigation(active, kind) }
+        ComparisonArea(grow: 1, id: "comparison-area") {
+            ComparisonInspector(id: "inspector") {
+                ComparisonOptions() {
+                    if kind == 0 {
+                        ComparisonSetting("ignore-spaces")
+                        ComparisonSetting("ignore-case")
+                        ComparisonSetting("ignore-endings")
+                    }
+                    if kind == 1 { ComparisonSetting("changes-only") }
+                    if kind == 2 { PixelInspector() }
+                    ComparisonSetting("automatic")
+                }
+            }
+            comparisonContent(active, kind, stacked, resultAbove)
+        }
+        if sources { comparisonSources() }
+        if tools {
+            ToolStrip(id: "review-tools", name: "Review tools") {
+                ToolButton("refresh", "restart")
+                if kind == 0 { ToolButton("fold", "list-bullets", toggle: true) }
+                if kind == 1 { ToolButton("changes-only", "list-bullets", toggle: true) }
+                if kind == 2 { ToolButton("reveal", "page-view", toggle: true) }
+                ToolButton("inspector", "preferences", toggle: true)
+            }
+        }
+    } else {
+        if tools { comparisonTools(kind) }
+        if sources { comparisonSources() }
+        ComparisonArea(grow: 1, id: "comparison-area") {
+            comparisonInspector(kind)
+            comparisonContent(active, kind, stacked, resultAbove)
+        }
+        if movement { navigation(active, kind) }
+    }
+}
+// @spec
+- Review Changes switches to a unified diff or image difference, puts navigation first and moves the inputs and tools below the results. {compare.focus}
+// @checks
+check compare.focus "Use the review preset without replacing either source." {
+    expect screen.has("review-changes")
+    click("review-changes")
+    expect screen.text("comparison") == "unified"
+    expect screen.has("review-tools")
+    expect !screen.has("comparison-tools")
+    resize(346, 220)
+    click("Images")
+    click("review-changes")
+    expect screen.text("comparison") == "difference"
+    restart()
+    expect screen.checked("compact-review")
+    click("compact-review")
+    expect screen.has("comparison-tools")
+    expect !screen.has("review-tools")
+    expect screen.count("comparison") == 1
+}

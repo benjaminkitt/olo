@@ -1,0 +1,26 @@
+[package]
+name = "olo-tables"
+description = "Spreadsheet editor for OTalk Tables"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ab_glyph = "0.2"
+chrono = "0.4"
+csv = "1.4"
+encoding_rs = "0.8"
+fontdb = "0.23"
+olo-kit.workspace = true
+olo-print = { workspace = true, features = ["kit"] }
+olo-xdg.workspace = true
+regex = "1"
+roxmltree = "0.20"
+rpds = "1.2.1"
+serde.workspace = true
+serde_json.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+calamine = "0.37"
+olo-kit = { workspace = true, features = ["lint"] }

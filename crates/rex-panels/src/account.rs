@@ -137,11 +137,19 @@ pub struct Doing {
     pub of: Option<String>,
 }
 
+/// A zero ID keeps the original message shape for an older peer.
+pub(crate) fn legacy_instance(id: &u64) -> bool {
+    *id == 0
+}
+
 /// What the window is of, and at.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Shown {
     /// The host's key in the hub.
     pub key: String,
+    /// The host behind the saved key when Rex prepared this page.
+    #[serde(default, skip_serializing_if = "legacy_instance")]
+    pub host_instance_id: u64,
     /// The name it goes by, as the window opened (its title's).
     pub name: String,
     pub doing: Option<Doing>,

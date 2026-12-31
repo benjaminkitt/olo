@@ -1,0 +1,8 @@
+{
+  "display.name": "Show",
+  "display.options.0": "Values",
+  "display.options.1": "Formulas",
+  "hint.content.case.0": "Select a cell to see its result below.",
+  "hint.content.case.1": "Start a formula with =, as in =SUM(A1:A4).",
+  "sheet.name": "Spreadsheet"
+}

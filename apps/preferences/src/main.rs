@@ -442,7 +442,17 @@ impl Prefs {
         if panels.is_empty() && files.is_empty() {
             self.open_launcher(None);
         }
-        for p in &panels {
+        for (index, p) in panels.iter().enumerate() {
+            // Raising a panel requests an asynchronous activation token.
+            // When the last request opens a child, that token can arrive
+            // after the child opens and take the keyboard back.
+            if index + 1 == panels.len()
+                && let Some(panel) = Panel::from_arg(p)
+                && ((panel == Panel::Rex && tab.as_deref().is_some_and(rex::opens_window)) || (panel == Panel::Integrations && add_imap))
+                && self.window_of(panel).is_some()
+            {
+                continue;
+            }
             self.open(p);
         }
         // A tab alone: the panel opens on it (Deskbar's Ethernet menu:
@@ -536,7 +546,12 @@ impl Prefs {
         // (Each pane's section, by the pane's and the section's names: a
         // build with other sections finds the one it has, or its first.)
         let sections: Vec<(&str, &str)> = kept.iter().filter(|k| !k.kept_section.is_empty()).map(|k| (k.kept_pane.as_str(), k.kept_section.as_str())).collect();
-        serde_json::to_string(&(open, power, rex, sections)).ok()
+        let panels = (open, power, rex, sections);
+        if let Some(account) = views.iter().find_map(|s| serde_json::from_str::<rex_live::SavedAccount>(s).ok()) {
+            serde_json::to_string(&(panels, account)).ok()
+        } else {
+            serde_json::to_string(&panels).ok()
+        }
     }
 }
 
@@ -899,10 +914,7 @@ impl View for PanelView {
                     if !matches!(self.page(), panel::Page::Browser(browser::Page::Tabs)) {
                         return;
                     }
-                    cx.agent_nodes()
-                        .iter()
-                        .position(|n| n.enabled && n.role == "ComboBox" && n.name.as_ref().is_some_and(|s| s.as_str() == name))
-                        .is_some_and(|index| cx.focus_agent_node(index))
+                    cx.agent_nodes().iter().position(|n| n.enabled && n.role == "ComboBox" && n.name.as_ref().is_some_and(|s| s.as_str() == name)).is_some_and(|index| cx.focus_agent_node(index))
                 } else {
                     true
                 };
@@ -943,6 +955,15 @@ impl View for PanelView {
 /// panel's argument each; none, the launcher), what Power's and Olo Rex
 /// Client's keep, and each pane's section by (pane, section).
 type Restored = (Vec<String>, Option<power::Saved>, Option<rex::Saved>, Vec<(String, String)>);
+
+// A scoped account can stay open after its host pane closes. Preserve
+// earlier panel snapshots unchanged when no account window is present.
+fn restored_windows(s: &str, profile: olo_rex_manage::Profile) -> Option<(Restored, Option<String>)> {
+    if let Ok((panels, account)) = serde_json::from_str::<(Restored, rex_live::SavedAccount)>(s) {
+        return Some((panels, account.host_for(profile)));
+    }
+    restored(s).filter(|(open, ..)| !open.is_empty()).map(|panels| (panels, None))
+}
 
 fn restored(s: &str) -> Option<Restored> {
     serde_json::from_str::<Restored>(s)
@@ -1430,12 +1451,24 @@ fn main() {
     {
         std::process::exit(code);
     }
-    if instance::forward(APP_ID, &args) {
+    let (profile, launch) = match olo_rex_manage::Profile::preferences_request(&args) {
+        Ok(request) => request,
+        Err(why) => {
+            eprintln!("olo-preferences: {why}");
+            std::process::exit(1);
+        }
+    };
+    let instance_id = profile.preferences_id(APP_ID);
+    if instance::forward(&instance_id, &args) {
         return;
     }
-    olo_kit::run(APP_ID, move |cx| {
+    rex_live::set_profile(profile);
+    // The kit reuses the original arguments on reload. They include the
+    // scoped panel name, so an upgrade reconnects to exactly this client.
+    let app_id = instance_id.clone();
+    olo_kit::run(&app_id, move |cx| {
         let proxy = olo_kit::proxy();
-        instance::listen(APP_ID, proxy.clone());
+        instance::listen(&instance_id, proxy.clone());
         let server = server::Server::start(proxy.clone());
         let _ = PREFS.set(Mutex::new(Prefs {
             settings: None,
@@ -1455,11 +1488,11 @@ fn main() {
         // answer draws the page again through `prefs()`, so it starts
         // once that is there.)
         styled_edit::look_ahead();
-        let restored = olo_kit::restored_state().and_then(|s| restored(&s)).filter(|(open, ..)| !open.is_empty());
+        let restored = olo_kit::restored_state().and_then(|s| restored_windows(&s, profile));
         {
             let mut p = prefs();
             match restored {
-                Some((open, saved, rex, sections)) => {
+                Some(((open, saved, rex, sections), account)) => {
                     for name in open {
                         if name.is_empty() {
                             p.open_launcher(sections.iter().find(|(pane, _)| pane.is_empty()).map(|(_, s)| s.clone()));
@@ -1484,8 +1517,11 @@ fn main() {
                             }
                         }
                     }
+                    if let Some(key) = account {
+                        rex_windows::open_account(p.window_of(Panel::Rex).map(|w| w.id()), &key);
+                    }
                 }
-                None => p.handle_args(&args),
+                None => p.handle_args(&launch),
             }
         }
         olo_kit::message_handler(cx, move |message, _| {
@@ -1514,7 +1550,14 @@ fn main() {
                 Err(m) => m,
             };
             let message = match message.downcast::<Launch>() {
-                Ok(launch) => return prefs().handle_args(&launch.args),
+                Ok(launch) => {
+                    if let Ok((target, args)) = olo_rex_manage::Profile::preferences_request(&launch.args)
+                        && target == profile
+                    {
+                        prefs().handle_args(&args);
+                    }
+                    return;
+                }
                 Err(m) => m,
             };
             if let Ok(msg) = message.downcast::<Msg>() {

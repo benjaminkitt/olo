@@ -1,0 +1,13 @@
+{
+  "spec.calculator.errors": "Si falla un cálculo, DeskCalc explica el error en tu idioma. La expresión sigue en pantalla para que puedas editarla.",
+  "spec.calculator.modes": "Haz clic con el botón derecho o pulsa Shift+F10 para elegir un teclado numérico o abrir «Modificar app». DeskCalc recuerda qué teclado elegiste.",
+  "degrees.label": "Grados",
+  "display.name": "Pantalla",
+  "entry.name": "Expresión",
+  "keypad-basic.label": "Teclado básico",
+  "keypad-compact.label": "Sin teclado numérico",
+  "keypad-scientific.label": "Teclado científico",
+  "keys.name": "Teclado numérico",
+  "options.label": "DeskCalc",
+  "radians.label": "Radianes"
+}

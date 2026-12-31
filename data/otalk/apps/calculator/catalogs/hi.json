@@ -1,0 +1,13 @@
+{
+  "spec.calculator.errors": "अगर गणना नहीं हो पाती, तो DeskCalc आपकी भाषा में गड़बड़ी समझाता है। व्यंजक डिस्प्ले पर रहता है ताकि आप उसे बदल सकें।",
+  "spec.calculator.modes": "कीपैड चुनने या “ऐप बदलें” खोलने के लिए राइट-क्लिक करें या Shift+F10 दबाएँ। DeskCalc आपका चुना हुआ कीपैड याद रखता है।",
+  "degrees.label": "डिग्री",
+  "display.name": "डिस्प्ले",
+  "entry.name": "व्यंजक",
+  "keypad-basic.label": "सामान्य कीपैड",
+  "keypad-compact.label": "बिना कीपैड",
+  "keypad-scientific.label": "वैज्ञानिक कीपैड",
+  "keys.name": "कीपैड",
+  "options.label": "DeskCalc",
+  "radians.label": "रेडियंस"
+}

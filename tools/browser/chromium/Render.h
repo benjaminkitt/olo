@@ -11,7 +11,6 @@ using Json = nlohmann::json;
 class Render : public CefRenderHandler {
 public:
     bool enableGpu();
-    void fallback();
     void resize(const Json& command);
     void setVisible(bool visible);
     bool releaseFrame(uint64_t lease);
@@ -46,8 +45,8 @@ private:
 
     void paint(CefRefPtr<CefBrowser>, PaintElementType, const RectList&, const unsigned char*, int width, int height,
         const CefAcceleratedPaintInfo*);
-    void useBitmap();
-    void discardBuffers(bool keepPopup = false);
+    void failGpu();
+    void discardBuffers();
     void damage(const CefRect&);
     void blendPopup(Buffer&);
 
@@ -55,7 +54,7 @@ private:
     CefRect bounds_ { 0, 0, 1, 1 };
     CefRect view_ { 0, 0, 1, 1 };
     std::unique_ptr<GpuFrames> gpu_;
-    bool accelerated_ = false;
+    bool gpuFailed_ = false;
     uint64_t capture_ = 0;
     bool deferred_ = false;
     std::array<Buffer, 2> buffers_;

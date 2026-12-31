@@ -123,7 +123,7 @@ fn initial_event(socket: &OwnedFd) -> io::Result<Event> {
     let (body, files) = wire::receive(socket, &mut buffer)?;
     net::sockopt::set_socket_timeout(socket, net::sockopt::Timeout::Recv, None)?;
     let event: Event = serde_json::from_slice(body)?;
-    if !matches!(event.change, Change::Ready { .. }) || !files.is_empty() || event.id.is_some() {
+    if !matches!(event.change, Change::Ready { .. } | Change::GpuUnsupported) || !files.is_empty() || event.id.is_some() || event.view != 0 {
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(event)
@@ -228,7 +228,7 @@ impl Engine {
     pub fn start(
         options: Launch,
         check: Option<Verification>,
-        attach: impl FnMut(u32) -> io::Result<u32> + Send + 'static,
+        attach: impl FnOnce(u32) -> io::Result<u32> + Send + 'static,
         mut deliver: impl FnMut(Event) -> bool + Send + 'static,
     ) -> io::Result<Self> {
         let outbox = Arc::new(Outbox::default());
@@ -284,66 +284,6 @@ fn download_folder() -> Option<std::path::PathBuf> {
     Some(folder)
 }
 
-fn run(mut launch: Launch, check: Option<Verification>, mut attach: impl FnMut(u32) -> io::Result<u32>, outbox: &Arc<Outbox>, deliver: &mut dyn FnMut(Event) -> bool) -> Result<(), Failure> {
-    let mut last = Instant::now();
-    let mut shown = None;
-    let progress = |done: u64, total: u64| {
-        if outbox.state.lock().unwrap().closed {
-            return false;
-        }
-        let percent = (done.saturating_mul(100) / total.max(1)).min(100) as u8;
-        if shown != Some(percent) && last.elapsed() >= Duration::from_millis(150) {
-            last = Instant::now();
-            shown = Some(percent);
-            return deliver(Event { id: None, view: 0, change: Change::Checking(percent) });
-        }
-        true
-    };
-    let (set, marker) = match check {
-        Some(check) if check.root == launch.root => check.finish(progress),
-        _ => package::Installation::for_browser(&launch.root, progress).map(|set| (set, None)),
-    }
-    .map_err(Failure::Verification)?;
-    set.require_backend(launch.backend).map_err(|error| match error.kind() {
-        io::ErrorKind::Unsupported => Failure::Missing,
-        _ => Failure::Verification(error),
-    })?;
-    if let Some(task) = marker
-        && !launch.private
-    {
-        let file = task.join().map_err(|_| io::Error::other("Browser profile setup stopped"))??;
-        file.publish(&launch.profile)?;
-    }
-    if shown.is_some_and(|p| p < 100) && !deliver(Event { id: None, view: 0, change: Change::Checking(100) }) {
-        return Ok(());
-    }
-    launch.root.clone_from(&set.root);
-    // Wait for Ready before sending any page commands. A GPU driver can
-    // fail during startup, before the engine can offer bitmap frames.
-    // Only an unopened queue can be retried without repeating a request.
-    let mut started = false;
-    // Even a software launch runs Ladybird's system probe. Use the
-    // desktop for the loader filter, but send no device to the adapter
-    // without compatible layouts.
-    let desktop = launch.gpu;
-    if launch.modifiers.is_empty() {
-        launch.gpu = None;
-    }
-    let result = worker(&mut launch, desktop, &mut attach, outbox, deliver, &mut started);
-    if !started
-        && !launch.modifiers.is_empty()
-        && let Err(Failure::Exited(status)) = &result
-        && !matches!((launch.backend, status.code()), (Backend::Chromium, Some(21 | 24)) | (Backend::Ladybird, Some(1)))
-        && !outbox.state.lock().unwrap().closed
-    {
-        launch.software = Some(true);
-        launch.gpu = None;
-        launch.modifiers.clear();
-        return worker(&mut launch, desktop, &mut attach, outbox, deliver, &mut started);
-    }
-    result
-}
-
 /// A Vulkan instance can open the proprietary NVIDIA driver before
 /// Ladybird can match the desktop's DRM device to its Vulkan UUID.
 fn worker_command(backend: Backend, root: &Path, desktop: Option<u64>, system: &Path, var: impl Fn(&str) -> Option<OsString>) -> Process {
@@ -393,20 +333,53 @@ fn driver_chosen(system: &Path, var: impl Fn(&str) -> Option<OsString>) -> bool 
     [home, data, Some(system.join("etc"))].into_iter().flatten().any(|dir| !dir.is_absolute() || dir.join("vulkan/loader_settings.d/vk_loader_settings.json").try_exists().unwrap_or(true))
 }
 
-fn worker(
-    launch: &mut Launch,
-    desktop: Option<u64>,
-    attach: &mut dyn FnMut(u32) -> io::Result<u32>,
-    outbox: &Arc<Outbox>,
-    deliver: &mut dyn FnMut(Event) -> bool,
-    started: &mut bool,
-) -> Result<(), Failure> {
+fn run(mut launch: Launch, check: Option<Verification>, attach: impl FnOnce(u32) -> io::Result<u32>, outbox: &Arc<Outbox>, deliver: &mut dyn FnMut(Event) -> bool) -> Result<(), Failure> {
+    let mut last = Instant::now();
+    let mut shown = None;
+    let progress = |done: u64, total: u64| {
+        if outbox.state.lock().unwrap().closed {
+            return false;
+        }
+        let percent = (done.saturating_mul(100) / total.max(1)).min(100) as u8;
+        if shown != Some(percent) && last.elapsed() >= Duration::from_millis(150) {
+            last = Instant::now();
+            shown = Some(percent);
+            return deliver(Event { id: None, view: 0, change: Change::Checking(percent) });
+        }
+        true
+    };
+    let (set, marker) = match check {
+        Some(check) if check.root == launch.root => check.finish(progress),
+        _ => package::Installation::for_browser(&launch.root, progress).map(|set| (set, None)),
+    }
+    .map_err(Failure::Verification)?;
+    set.require_backend(launch.backend).map_err(|error| match error.kind() {
+        io::ErrorKind::Unsupported => Failure::Missing,
+        _ => Failure::Verification(error),
+    })?;
+    if let Some(task) = marker
+        && !launch.private
+    {
+        let file = task.join().map_err(|_| io::Error::other("Browser profile setup stopped"))??;
+        file.publish(&launch.profile)?;
+    }
+    if shown.is_some_and(|p| p < 100) && !deliver(Event { id: None, view: 0, change: Change::Checking(100) }) {
+        return Ok(());
+    }
+    launch.root.clone_from(&set.root);
+
     let private = Private::prepare(launch.private)?;
     if let Some(dir) = &private {
         launch.profile = dir.path().join("Profile");
     }
     let (parent, child_socket) = wire::pair()?;
-    let mut process = worker_command(launch.backend, &launch.root, desktop, Path::new("/"), |name| std::env::var_os(name));
+    // Ladybird probes Vulkan even on a software launch. The loader can
+    // use the desktop's identity, but a bitmap request carries no device.
+    let mut process = worker_command(launch.backend, &launch.root, launch.gpu, Path::new("/"), |name| std::env::var_os(name));
+    let software = launch.software.unwrap_or(false);
+    if software {
+        launch.gpu = None;
+    }
     if launch.agent {
         process.env("OLO_BROWSER_MASK_FIELDS", "1");
     }
@@ -507,26 +480,35 @@ fn worker(
     }
     let mut child = process.stdin(Stdio::from(child_socket)).stdout(Stdio::null()).spawn()?;
     drop(process);
+    let mut announced = false;
     let result = attach(child.id()).and_then(|page_limit_mib| {
         launch.memory_limit_mib = page_limit_mib;
         let lease = private.as_ref().map(Private::lease);
         wire::send(&parent, &serde_json::to_vec(&launch)?, lease.as_slice())?;
         let event = outbox.ready(&parent)?;
-        *started = true;
+        announced = true;
+        // Browser explains a missing GPU feature or a failed GPU startup.
+        // Only an engine in the requested mode can receive page commands.
+        let ready = matches!(event.change, Change::Ready { gpu, .. } if gpu != software);
         if !deliver(event) {
             return Ok(());
+        }
+        if !ready {
+            return Err(io::ErrorKind::InvalidData.into());
         }
         exchange(&parent, outbox, deliver)
     });
     let _ = net::shutdown(&parent, Shutdown::Both);
-    if *started {
+    if announced {
         outbox.finish();
     } else if outbox.state.lock().unwrap().closed || result.as_ref().is_err_and(|e| matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::InvalidData)) {
         let _ = child.kill();
     }
     let exit = child.wait()?;
     drop(scratch);
-    if !exit.success() {
+    // When the receiver stopped the run it already handled the final
+    // event. Do not replace that error with the worker's exit status.
+    if result.is_err() && !exit.success() {
         return Err(Failure::Exited(exit));
     }
     result.map_err(Failure::Other)
@@ -678,6 +660,16 @@ mod tests {
         }
         drop(peer);
         worker.join().unwrap().unwrap_err();
+    }
+
+    #[test]
+    fn a_worker_can_report_missing_gpu_support_before_ready() {
+        let (socket, worker) = wire::pair().unwrap();
+        let outbox = Outbox::default();
+        wire::send(&worker, br#"{"type":"gpu_unsupported"}"#, &[]).unwrap();
+        assert!(matches!(outbox.ready(&socket).unwrap().change, Change::GpuUnsupported));
+        wire::send(&worker, br#"{"type":"fallback"}"#, &[]).unwrap();
+        assert!(matches!(outbox.ready(&socket), Err(error) if error.kind() == io::ErrorKind::InvalidData));
     }
 
     #[test]

@@ -372,7 +372,7 @@ fn shown(managed: &mut Managed, mut server: Server) {
 async fn could_not_look(hub: &Arc<RexHub>, managed: &Managed, failed: Failed) -> Stage {
     hub.forget_ssh(&managed.target.as_root(managed.root_key.clone())).await;
     if failed.refused {
-        let (keys, olo_agent) = hub.agent_keys().await;
+        let (keys, olo_agent) = RexHub::agent_keys(&managed.target).await;
         let chosen = managed.root_key.as_ref().and_then(|tried| keys.iter().position(|k| k.fingerprint == *tried)).unwrap_or(0);
         return Stage::RootKey { keys, chosen, olo_agent };
     }
@@ -494,11 +494,21 @@ pub fn show_log(hub: &Arc<RexHub>) {
     read_log(hub, Some(of), None);
 }
 
-/// A step's title after "Couldn’t" ("Stop the shared server": "stop the
-/// shared server").
-fn after_couldnt(title: &str) -> String {
-    let mut letters = title.chars();
-    letters.next().map(|first| first.to_lowercase().chain(letters).collect()).unwrap_or_default()
+pub(crate) fn action_failure(host: &str, action: &Action, why: String, said: String) -> Stage {
+    let what = match action {
+        Action::Tune(kinds) if kinds.len() == 1 => olo_kit::tr!("Couldn’t apply “{}” on {}", olo_kit::words::tr(kinds[0].title()), host),
+        _ => {
+            let title = crate::server_panel::action_title(action);
+            // A translated title can start with the account name. Keep its case.
+            let title = if olo_kit::words::current().code == "en" { olo_kit::words::mid_sentence(&title) } else { title };
+            olo_kit::tr!("Couldn’t {} on {}", title, host)
+        }
+    };
+    let log = match action {
+        Action::Start(service) | Action::Restart(service) | Action::Stop(service) => Some(*service),
+        _ => None,
+    };
+    Stage::Failed { what, why, said, icon: "stop".into(), log }
 }
 
 /// How a service that was to run stands after it didn't: said under
@@ -631,15 +641,7 @@ fn run_action<R: olo_rex_client::provision::Runner + Send + 'static>(hub: &Arc<R
                         m.read = Some(std::time::Instant::now());
                         m.log = None;
                     }
-                    let log = match &action {
-                        Action::Start(service) | Action::Restart(service) | Action::Stop(service) => Some(*service),
-                        _ => None,
-                    };
-                    let what = match &action {
-                        Action::Tune(kinds) if kinds.len() == 1 => olo_kit::tr!("Couldn’t apply “{}” on {}", olo_kit::words::tr(kinds[0].title()), m.name),
-                        _ => olo_kit::tr!("Couldn’t {} on {}", after_couldnt(&olo_kit::words::of(action.title())), m.name),
-                    };
-                    m.stage = Stage::Failed { what: what.into(), why, said: tools, icon: "stop".into(), log };
+                    m.stage = action_failure(&m.name, &action, why, tools);
                 });
             }
         }
@@ -973,13 +975,12 @@ pub fn demo(named: &str) -> Option<Managed> {
             ..base
         },
         "failed-limits" => Managed {
-            stage: Stage::Failed {
-                what: olo_kit::tr!("Couldn’t apply “{}” on {}", olo_kit::words::tr("Brush shell"), base.name).into(),
-                why: olo_kit::words::tr("Brush couldn’t be downloaded from GitHub; nothing was installed.").into(),
-                said: "curl: (6) Could not resolve host: github.com".into(),
-                icon: "stop".into(),
-                log: None,
-            },
+            stage: action_failure(
+                &base.name,
+                &Action::Tune(vec![olo_rex_client::tune::Tune::Shell]),
+                olo_kit::words::tr("Brush couldn’t be downloaded from GitHub; nothing was installed.").to_owned(),
+                "curl: (6) Could not resolve host: github.com".into(),
+            ),
             ..base
         },
         // (Nobody listed yet: as the package ships the file.)
@@ -1215,6 +1216,27 @@ mod tests {
         hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.insert("build".into(), host);
         crate::ui::host_do(&hub, crate::host_panel::HostDo::Tab(crate::host::TWEAKS));
         Some(hub)
+    }
+
+    #[test]
+    fn a_refused_root_login_keeps_the_agent_that_was_asked() {
+        let Some(hub) = host_tweaks("limits") else { return };
+        // Neither test socket has keys. Change Preferences after the
+        // server window selected its agent but before the refusal.
+        let passwords = olo_xdg::ssh_agent_socket();
+        let other = olo_xdg::runtime_dir().join("other.sock");
+        let select = |socket: &std::path::Path| {
+            hub.state.lock().unwrap().settings.ssh_agent_socket = Some(socket.to_string_lossy().into_owned());
+        };
+        for (asked, now, offered) in [(&passwords, &other, true), (&other, &passwords, false)] {
+            let mut server = demo("nokeys").unwrap();
+            select(asked);
+            server.target = hub.with_agent(server.target);
+            select(now);
+            let failed = Failed { refused: true, ..Default::default() };
+            let stage = hub.rt.block_on(could_not_look(&hub, &server, failed));
+            assert!(matches!(stage, Stage::RootKey { keys, olo_agent, .. } if keys.is_empty() && olo_agent == offered));
+        }
     }
 
     // Run the confirmed command against a private folder. The reload and
@@ -1571,7 +1593,10 @@ mod tests {
 
     #[test]
     fn what_didnt_go_says_how_the_service_stands_and_every_stage_is_there() {
-        assert_eq!(after_couldnt("Stop the shared server"), "stop the shared server");
+        let failure = action_failure("build", &Action::Stop(Service::Shared), String::new(), String::new());
+        let Stage::Failed { what, log, .. } = failure else { panic!("expected a server failure") };
+        assert_eq!(what, "Couldn’t stop the shared server on build");
+        assert_eq!(log, Some(Service::Shared));
         let stopped = demo("unused").unwrap().server.unwrap();
         assert_eq!(still(Some(&stopped), &Action::Start(Service::Shared)), "The shared server isn’t running. Nothing else was changed.");
         let running = demo("login").unwrap().server.unwrap();

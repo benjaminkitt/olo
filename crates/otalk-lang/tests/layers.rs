@@ -97,3 +97,35 @@ fn only_an_omitted_record_field_reaches_the_field_default() {
     let origins = p.uses[p.view.unwrap() as usize].implicit.iter().filter(|(target, _)| *target == default).map(|(_, at)| at.of(app)).collect::<Vec<_>>();
     assert_eq!(origins, ["Summary()"]);
 }
+
+fn audit_fragment(app: &str, fragment: &str) -> Result<(), Problem> {
+    let start = app.find(fragment).unwrap();
+    let layer = start..start + fragment.len();
+    let program = compile(Inputs { app, ..Default::default() }).unwrap_or_else(|e| panic!("{}", e.show()));
+    program.audit_layers(|at| layer.contains(&(at.start as usize)).then(|| "palette".to_owned()))
+}
+
+#[test]
+fn a_replacement_view_cannot_pass_a_callback_to_the_base_view() {
+    let chooser = r#"view chooser(names: List<Text>, pick: (Int) -> Nothing) { Choices(names, 0, change: pick) }"#;
+    let call = "chooser(names, i => last = names[i])";
+    let layer = format!("state last = \"\"\nview tools(names: List<Text>) {{ {call} }}");
+    let definitions = format!("{chooser}\n{layer}");
+    let app = format!("app Draw {{\n{definitions}\nview {{ tools([\"Pen\", \"Arrow\"]) }}\n}}");
+    let problem = audit_fragment(&app, &layer).unwrap_err();
+    assert!(problem.say.contains("callback"), "{problem:?}");
+    assert_eq!(problem.at.of(&app), call);
+
+    // The base can still pass a list to a self-contained layer. Its own
+    // two views may freely pass callbacks to each other.
+    audit_fragment(&app, &definitions).unwrap();
+}
+
+#[test]
+fn an_inserted_loop_must_keep_its_captured_callback_in_the_same_frame() {
+    let button = r#"for title in ["A", "B"] { Button(title, press: () => pick(title)) }"#;
+    let app = format!("app Draw {{ action pick(title: Text) {{}}\nview {{ {button} }} }}");
+    let problem = audit_fragment(&app, button).unwrap_err();
+    assert!(problem.say.contains("captures local values"), "{problem:?}");
+    assert_eq!(problem.at.of(&app), "() => pick(title)");
+}

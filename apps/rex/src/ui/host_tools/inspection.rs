@@ -362,6 +362,7 @@ impl View for Inspection {
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        cx.set_window_title(olo_kit::words::of(self.topic.title()));
         let mut body = div().w_full().flex().flex_col().p(px(m::WINDOW_INSET)).gap(px(m::SECTION)).on_key_down(cx.listener(|_: &mut Self, event: &KeyDownEvent, cx| {
             if event.keystroke.key == "escape" {
                 cx.stop_propagation();

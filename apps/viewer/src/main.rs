@@ -24,7 +24,7 @@ use std::{
     collections::{BTreeSet, VecDeque},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, Weak,
+        Arc, Mutex, OnceLock, Weak, mpsc,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
@@ -374,8 +374,10 @@ impl FileWatch {
         self.files.put(&self.worker, files, |worker, files| {
             let mut paths = files.clone();
             paths.extend(files.iter().filter_map(|p| p.parent().map(Path::to_path_buf)));
+            // Watch tests pause on the folder. Leave a pause on the file
+            // for the worker that checks which recording it opened.
             #[cfg(test)]
-            for path in &paths {
+            for path in paths.difference(&files) {
                 key_tests::answers(path);
             }
             if let Some(watch) = worker.state::<olo_kit::watch::Watch>() {
@@ -786,6 +788,10 @@ impl Hub {
 
     /// [`Self::open_file`], shown as it was (after an upgrade in place).
     fn open_file_as(&mut self, path: PathBuf, edit: Option<EditRequest>, speed: Option<f64>, shown: Shown) {
+        self.open_file_at(path, edit, speed, shown, None);
+    }
+
+    fn open_file_at(&mut self, path: PathBuf, edit: Option<EditRequest>, speed: Option<f64>, shown: Shown, place: Option<olo_kit::RaisePlace>) {
         self.docs.retain(|d| d.window.is_open());
         let edit = shown.recording.filter(|r| r.edit).map(|r| EditRequest::Recording(r.id)).or(edit);
         if let Some(doc) = self.docs.iter().find(|d| d.path == path) {
@@ -804,7 +810,11 @@ impl Hub {
                 });
                 return;
             }
-            olo_kit::raise(Some(&doc.window));
+            if let Some(place) = place {
+                place.add(&doc.window);
+            } else {
+                olo_kit::raise(Some(&doc.window));
+            }
             if let Some(edit) = edit {
                 doc.window.messenger().send(DocMsg::EditVideo(edit));
             }
@@ -816,6 +826,9 @@ impl Hub {
         let (w, h) = shown.size.unwrap_or((720.0, 560.0));
         let (w, h) = at_least((w.round(), h.round()), least);
         let mut options = WindowOptions::new(title, w, h).min_size(least.0, least.1);
+        if let Some(place) = place {
+            options = options.raised_at(place);
+        }
         // A look floats over the panel that asked, as Quick Look does:
         // never a tile or a tab.
         if self.shared.look {
@@ -872,21 +885,39 @@ impl Hub {
             }
             return;
         }
-        let mut opened = false;
         // `--edit`: a video opened in its editor (Screenshot's card's Edit).
         let edit = args.iter().any(|a| a == "--edit");
-        for a in args.iter().filter(|a| !a.starts_with("--")) {
+        let mut files = args.iter().filter(|a| !a.starts_with("--")).map(|a| {
             let p = PathBuf::from(a);
-            let p = match (p.is_absolute(), cwd) {
+            match (p.is_absolute(), cwd) {
                 (false, Some(cwd)) => cwd.join(p),
                 _ => p,
-            };
-            self.open_file(p, edit, None);
-            opened = true;
+            }
+        });
+        let Some(first) = files.next() else {
+            self.docs.retain(|d| d.window.is_open());
+            if self.docs.is_empty() {
+                self.open_panel();
+            }
+            return;
+        };
+        let mut rest = files.peekable();
+        if rest.peek().is_none() && self.docs.is_empty() {
+            return self.open_file(first, edit, None);
         }
-        self.docs.retain(|d| d.window.is_open());
-        if !opened && self.docs.is_empty() {
-            self.open_panel();
+        // Keep first-seen order for Save All. Quick Look names its
+        // selection last, so reserve places from the end. A later launch
+        // with one file can also supersede a batch still opening.
+        let paths = std::iter::once(first).chain(rest).collect::<Vec<_>>();
+        let mut group = olo_kit::RaiseGroup::new();
+        let mut places = std::collections::BTreeMap::new();
+        for path in paths.iter().rev() {
+            places.entry(path).or_insert_with(|| (!group.is_full()).then(|| group.place()));
+        }
+        for path in &paths {
+            if let Some(place) = places.remove(path) {
+                self.open_file_at(path.clone(), edit.then_some(EditRequest::Video), None, Shown::default(), place);
+            }
         }
     }
 
@@ -1271,7 +1302,9 @@ impl Doc {
         }
         let Content::Pdf(v) = &self.content else { return };
         let opened = v.update(cx, |v, cx| v.event(ev, cx));
-        if opened && !self.sized {
+        // Presentation sizes the page without the toolbars. Leave that
+        // fit or a pending return to the ordinary window to full_screen_state.
+        if opened && !self.sized && !self.presenting && self.before_presenting.is_none() {
             self.sized = true;
             let s = screen_of(cx);
             let tallest = self.shared.look.then(olo_kit::screen_room);
@@ -2288,9 +2321,9 @@ impl Doc {
                 return;
             }
         }
-        // A tile can outlast Presentation, or Presentation can outlast
-        // the tile. A saved size means we already fit the floating window.
-        let needs_size = self.presenting != self.before_presenting.is_some();
+        // The return size survives Next File. Each new PDF still needs
+        // one fit when the window is free, even after an upgrade.
+        let needs_size = if self.presenting { !self.sized || self.before_presenting.is_none() } else { self.before_presenting.is_some() };
         if !full && self.full_screen_request.is_none() && (was_full || needs_size) {
             self.size_for_presentation(cx);
         }
@@ -2311,9 +2344,12 @@ impl Doc {
                 let (pw, ph) = g.size;
                 let k = (f32::from(had.width) / pw.max(1.0)).min(f32::from(had.height) / ph.max(1.0));
                 self.before_presenting = Some(had);
+                self.sized = true;
                 cx.resize_window(size(px((pw * k).round()), px((ph * k).round())));
             }
         } else if let Some(had) = self.before_presenting.take() {
+            // Escape can arrive before the new PDF opens.
+            self.sized = true;
             cx.resize_window(had);
         }
     }
@@ -3665,15 +3701,27 @@ fn ask_for_step(by: isize) {
     tell_panel(format!("step {by}"));
 }
 
+enum PanelWrite {
+    Line(String),
+    Flushed(mpsc::Sender<()>),
+}
+
+static PANEL_WRITER: OnceLock<mpsc::Sender<PanelWrite>> = OnceLock::new();
+
 /// One writer keeps the panel's steps in order even when its pipe fills.
 fn tell_panel(line: String) {
     use std::io::Write as _;
-    use std::sync::{OnceLock, mpsc};
-    static WRITER: OnceLock<mpsc::Sender<String>> = OnceLock::new();
-    let send = WRITER.get_or_init(|| {
+    let send = PANEL_WRITER.get_or_init(|| {
         let (send, lines) = mpsc::channel();
         if let Err(error) = std::thread::Builder::new().name("viewer-panel".to_owned()).spawn(move || {
             for line in lines {
+                let line = match line {
+                    PanelWrite::Line(line) => line,
+                    PanelWrite::Flushed(done) => {
+                        let _ = done.send(());
+                        continue;
+                    }
+                };
                 let mut out = std::io::stdout().lock();
                 if let Err(error) = writeln!(out, "{line}").and_then(|_| out.flush()) {
                     tracing::warn!("Viewer lost its file panel: {error}");
@@ -3685,7 +3733,15 @@ fn tell_panel(line: String) {
         }
         send
     });
-    let _ = send.send(line);
+    let _ = send.send(PanelWrite::Line(line));
+}
+
+/// Only after the window closes. Give the reader the last step, but
+/// let Viewer quit even if the panel has stopped reading its pipe.
+fn finish_panel(within: std::time::Duration) -> bool {
+    let Some(writer) = PANEL_WRITER.get() else { return true };
+    let (done, received) = mpsc::channel();
+    writer.send(PanelWrite::Flushed(done)).is_ok() && received.recv_timeout(within).is_ok()
 }
 
 fn main() {
@@ -3774,6 +3830,9 @@ fn main() {
         }
         olo_kit::message_handler(app, move |message, _| hub.message(message));
     });
+    if follow && !finish_panel(std::time::Duration::from_secs(1)) {
+        tracing::warn!("Viewer could not finish sending its last selection to the file panel");
+    }
 }
 
 #[cfg(test)]
@@ -5593,22 +5652,17 @@ mod key_tests {
         waits: std::sync::mpsc::Receiver<()>,
     }
     static STALLED: Mutex<Option<Stalled>> = Mutex::new(None);
-    /// Whether it is asked now.
-    static ASKED: AtomicBool = AtomicBool::new(false);
 
     pub(super) fn answers(path: &Path) {
         let stalled = STALLED.lock().unwrap().take_if(|stalled| stalled.path == path);
         if let Some(Stalled { told, waits, .. }) = stalled {
-            ASKED.store(true, Ordering::Release);
             let _ = told.send(());
             let _ = waits.recv_timeout(HANG_GUARD);
-            ASKED.store(false, Ordering::Release);
         }
     }
 
-    /// The disk `path` is on doesn't answer from here on: a wait until it is asked, and what lets
-    /// it answer once dropped. (The window draws nothing as its worker asks, so
-    /// [`olo_kit::lint::until_drawn`] alone could wait for that for good.)
+    /// Wait for the worker to ask about `path`, then send or drop its reply to let it continue.
+    /// Sending checks that this worker was still waiting when the window responded.
     pub(super) fn stall(path: &Path) -> (impl Fn(), std::sync::mpsc::Sender<()>) {
         let (told, asked) = std::sync::mpsc::channel();
         let (answer, waits) = std::sync::mpsc::channel();
@@ -5629,8 +5683,8 @@ mod key_tests {
         let (asked, answer) = stall(&path);
         let window = open(path.clone(), false);
         asked();
-        olo_kit::lint::until_drawn(&window, "the window while the disk is asked", |d, _| ASKED.load(Ordering::Acquire) && matches!(d.content, Content::Loading));
-        drop(answer);
+        olo_kit::lint::until_drawn(&window, "the window while the disk is asked", |d, _| matches!(d.content, Content::Loading));
+        answer.send(()).expect("the disk worker stopped waiting before the window responded");
         loaded(&window, "far-away.png");
 
         // Crossing the drag threshold starts a read for apps that accept
@@ -5641,7 +5695,7 @@ mod key_tests {
         let (tx, rx) = std::sync::mpsc::channel();
         window.with(move |cx| tx.send(cx.headless_button(cx.mouse_position(), MouseButton::Left, false)).unwrap());
         let released = rx.recv_timeout(std::time::Duration::from_secs(3)).ok().and_then(|done| done.recv_timeout(std::time::Duration::from_secs(3)).ok());
-        drop(answer);
+        answer.send(()).expect("the disk worker stopped waiting before the window responded");
         assert!(released.is_some(), "the picture read blocked the release");
 
         let told = |path: &Path| {
@@ -5652,11 +5706,11 @@ mod key_tests {
         image::RgbaImage::from_pixel(20, 20, image::Rgba([20, 50, 110, 255])).save(&path).unwrap();
         told(&path);
         asked();
-        olo_kit::lint::until_drawn(&window, "the window while the disk is asked again", |d, _| ASKED.load(Ordering::Acquire) && matches!(d.content, Content::Other(_)));
+        olo_kit::lint::until_drawn(&window, "the window while the disk is asked again", |d, _| d.looking.is_some() && matches!(d.content, Content::Other(_)));
         // (Written once more meanwhile: what is there at the end is what shows.)
         picture_fixture(&path);
         told(&path);
-        drop(answer);
+        answer.send(()).expect("the disk worker stopped waiting before the window responded");
         let last = files::Identity::at(&path).unwrap();
         olo_kit::lint::until_drawn(&window, "the file as it was last written", move |d, cx| d.looking.is_none() && d.shown_file(cx) == last);
         loaded(&window, "far-away.png");
@@ -5678,8 +5732,8 @@ mod key_tests {
         olo_kit::lint::until_drawn(&window, "the save to end", |d, _| !d.writes_pending() && file_name(&d.path) == "saved.png");
         told(&saved);
         asked();
-        olo_kit::lint::until_drawn(&window, "the window while the disk is asked of its save", |_, _| ASKED.load(Ordering::Acquire));
-        drop(answer);
+        olo_kit::lint::until_drawn(&window, "the window while the disk is asked of its save", |d, _| d.looking.is_some());
+        answer.send(()).expect("the disk worker stopped waiting before the window responded");
         olo_kit::lint::until_drawn(&window, "the answer", |d, _| d.looking.is_none());
         let (tx, rx) = std::sync::mpsc::channel();
         window.update(move |d, _| {
@@ -6081,8 +6135,16 @@ mod key_tests {
         // (In a program of its own, whose output is read: what a look that
         // follows a panel tells the panel goes to its standard output.)
         if let Some(stdout) = olo_kit::lint::own_program(&format!("key_tests::{TEST}")) {
-            let told: Vec<&str> = stdout.lines().filter(|l| l.starts_with("step ")).collect();
-            assert_eq!(told, ["step 1", "step 1"], "what the looks told their panels: ↓, not ← or ↓ typed in Find, and Go ▸ Next File where the look only shows");
+            let told: Vec<_> = stdout
+                .lines()
+                .filter_map(|line| {
+                    if let Some((_, path)) = line.split_once("showing ") {
+                        return Path::new(path).file_name()?.to_str();
+                    }
+                    line.starts_with("step ").then_some(line)
+                })
+                .collect();
+            assert_eq!(told, ["a.txt", "step 1", "c.txt", "step 1"], "Each look should ask for the next file once. Find should keep its arrow keys.");
             return;
         }
         let _lint = olo_kit::lint::Lint::new();
@@ -6144,6 +6206,7 @@ mod key_tests {
         stepped.expect("the panel held the Viewer window");
         assert_eq!(press(&look, "home").0, "c.txt", "Go ▸ Next File in a look that only shows");
         look.close();
+        assert!(finish_panel(HANG_GUARD), "the file panel never received the last step");
     }
 
     #[test]
@@ -6456,6 +6519,17 @@ mod key_tests {
         press(&window, "p");
         assert_eq!(settled_size(), tile);
         assert_eq!(configure(original, free), slide);
+        // The fitted page leaves a later manual resize alone. Reloading
+        // the document in a tile fits it again once Restore finishes.
+        let manual = size(px(637.), px(499.));
+        assert_eq!(configure(manual, moving), manual);
+        assert_eq!(configure(manual, free), manual);
+        assert_eq!(configure(tile, tiled), tile);
+        window.update(|d, cx| d.load(d.path.clone(), cx));
+        olo_kit::lint::until_drawn(&window, "the reloaded PDF", |d, cx| matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+        assert_eq!(settled_size(), tile);
+        assert_eq!(configure(manual, moving), manual);
+        assert_eq!(configure(manual, free), slide);
         press(&window, "escape");
         assert_eq!(settled_size(), original);
 
@@ -6481,6 +6555,8 @@ mod key_tests {
         let shown = serde_json::from_str(r#"{"presenting":true,"before":[802.4,562.4]}"#).unwrap();
         let restored = open_shown(path, false, false, shown);
         olo_kit::lint::until_drawn(&restored, "the restored PDF", |d, cx| matches!(&d.content, Content::Pdf(v) if v.read(cx).loaded()));
+        olo_kit::lint::settle(&restored);
+        assert_eq!(olo_kit::lint::drawn(&restored, |cx| cx.viewport_size()), slide);
         press(&restored, "escape");
         olo_kit::lint::settle(&restored);
         assert_eq!(olo_kit::lint::drawn(&restored, |cx| cx.viewport_size()), original);
@@ -6495,7 +6571,7 @@ mod key_tests {
         let dir = crate::test_dir::new("viewer-next-file-");
         let first = dir.path().join("First.pdf");
         pdf_of(&first, 1);
-        pdf_of(&dir.path().join("Second.pdf"), 1);
+        pdf_with_size(&dir.path().join("Second.pdf"), 1, 400, 300);
         picture_fixture(&dir.path().join("Third.png"));
         let window = open(first, false);
         let pdf = |name: &'static str| {
@@ -6517,8 +6593,11 @@ mod key_tests {
         lint::settle(&window);
         window.update(|d, cx| d.run("next-file", cx));
         pdf("Second.pdf");
+        let landscape = size(px(749.), px(562.));
+        assert_eq!(lint::drawn(&window, |cx| cx.viewport_size()), landscape);
         window.update(|d, cx| d.load(d.path.clone(), cx));
         pdf("Second.pdf");
+        assert_eq!(lint::drawn(&window, |cx| cx.viewport_size()), landscape);
         let second = saved();
         assert!(second.presenting);
         assert_eq!(second.before, Some((802., 562.)));
@@ -6544,6 +6623,10 @@ mod key_tests {
 
     /// A PDF of `pages` blank pages, 300 × 400 points each.
     fn pdf_of(path: &Path, pages: usize) {
+        pdf_with_size(path, pages, 300, 400);
+    }
+
+    fn pdf_with_size(path: &Path, pages: usize, width: i32, height: i32) {
         use lopdf::{Dictionary, Document, Object, Stream};
         let mut doc = Document::with_version("1.7");
         let tree = doc.new_object_id();
@@ -6553,7 +6636,7 @@ mod key_tests {
                 let mut page = Dictionary::new();
                 page.set("Type", "Page");
                 page.set("Parent", tree);
-                page.set("MediaBox", vec![0.into(), 0.into(), 300.into(), 400.into()]);
+                page.set("MediaBox", vec![0.into(), 0.into(), width.into(), height.into()]);
                 page.set("Contents", content);
                 Object::Reference(doc.add_object(page))
             })

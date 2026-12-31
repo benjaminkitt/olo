@@ -59,7 +59,7 @@ fn current_demos_require_a_matching_id_and_complete_package() -> Result<()> {
     }
     let exported = otalk_examples::samples()?;
     for (id, _) in FIRST_RELEASES {
-        assert_eq!(exported.iter().filter(|p| p.manifest.id == id).map(|p| p.manifest.version).collect::<Vec<_>>(), [2]);
+        assert_eq!(exported.iter().filter(|p| p.manifest.id == id).map(|p| p.manifest.version).collect::<Vec<_>>(), [latest(id)]);
         let mut wrong = demo(id)?;
         wrong.manifest.version = 1;
         assert!(!matches_demo_base(id, &wrong)?);
@@ -68,6 +68,55 @@ fn current_demos_require_a_matching_id_and_complete_package() -> Result<()> {
     assert!(!matches_demo_base("calculator", &screenshot)?);
     screenshot.manifest.id = "other".into();
     assert!(!matches_demo_base("other", &screenshot)?);
+    Ok(())
+}
+
+fn latest(id: &str) -> u32 {
+    match id {
+        "rex" => 5,
+        "calculator" | "activity" | "tracker" | "diskusage" | "screenshot" => 3,
+        "compare" | "databases" | "draw" | "fontbook" | "paint" | "recorder" | "tables" => 3,
+        _ => 2,
+    }
+}
+
+#[test]
+fn archived_workspaces_can_upgrade_and_rollback_without_trusting_a_modified_source() -> Result<()> {
+    for id in ["activity", "tracker", "diskusage", "screenshot", "rdp", "rex", "calculator", "draw", "recorder", "tables", "compare", "databases", "fontbook", "paint"] {
+        for version in 1..latest(id) {
+            let previous = Package::open(Path::new(env!("CARGO_MANIFEST_DIR")).join("history").join(format!("{id}-v{version}")))?;
+            assert_eq!(previous.manifest.version, version);
+            let mut changed = previous.clone();
+            changed.files.get_mut("app.otalk").unwrap().push(b' ');
+            assert!(!matches_demo_base(id, &changed)?);
+            let folder = tempfile::tempdir()?;
+            let registry = Registry::new(folder.path());
+            let current = demo(id)?;
+            assert_eq!(current.manifest.version, latest(id));
+            // A direct jump can include changes absent from the notes for
+            // the last release. A missing key in all catalogs evades parity checks.
+            let english = current.release_notes(&previous, "en");
+            for name in current.files.keys() {
+                if let Some(code) = name.strip_prefix("catalogs/").and_then(|n| n.strip_suffix(".json")).filter(|&code| code != "en") {
+                    let notes = current.release_notes(&previous, code);
+                    assert_eq!(notes.len(), english.len(), "{id} {version} in {code}");
+                    for (text, note) in english.iter().zip(notes) {
+                        assert_ne!(text, &note, "An English update note reached {id} {version} in {code}");
+                    }
+                }
+            }
+            for (version, op) in [(&previous, "install"), (&current, "update")] {
+                registry.activate(&registry.propose(version.clone())?, op, proof)?;
+                let installed = registry.edit(id)?;
+                assert!(matches_demo_base(id, &installed.base)?);
+                let program = std::sync::Arc::new(installed.effective()?.compile(&[])?);
+                let checks = otalk_check::Runner::default().run(program, &Default::default());
+                assert!(checks.passed(), "{id} {:?}", checks.evidence);
+            }
+            registry.activate(&registry.rollback(id)?, "rollback", proof)?;
+            assert!(registry.edit(id)?.base == previous);
+        }
+    }
     Ok(())
 }
 
@@ -81,7 +130,7 @@ fn bundled_launch_recognizes_earlier_pure_otalk_packages() -> Result<()> {
         let id = package.manifest.id.as_str();
         assert!(matches_bundled_base(id, &package)?);
         assert!(!matches_bundled_base("rex", &package)?);
-        assert!(!matches_demo_base(id, &package)?);
+        assert_eq!(matches_demo_base(id, &package)?, id == "fieldbook");
         package.files.get_mut("app.otalk").unwrap().push(b' ');
         assert!(!matches_bundled_base(id, &package)?);
     }
@@ -117,14 +166,80 @@ fn proof(source: &Effective) -> Result<Proof> {
 }
 
 #[test]
+fn upgrading_rex_keeps_a_custom_navigator_and_the_session_colors_layer() -> Result<()> {
+    fn permissions(app: &mut otalk_runtime::Runtime, host: &str) -> Result<Vec<String>> {
+        for event in [host, "hosts:permissions"] {
+            let change = app.render(760., 540.)?.walk().find(|n| n.key == "workspace").unwrap().callbacks["change"];
+            app.invoke(change, &[event.into()])?;
+        }
+        let view = app.render(346., 220.)?;
+        Ok(view.walk().filter(|n| n.kind == "RexHostTool").map(|n| n.props["action"].as_str().unwrap().to_owned()).collect())
+    }
+
+    let folder = tempfile::tempdir()?;
+    let registry = Registry::new(folder.path());
+    let history = Path::new(env!("CARGO_MANIFEST_DIR")).join("history");
+    let mut install = registry.propose(Package::open(history.join("rex-v4"))?)?;
+    let original = Layer::parse(&std::fs::read_to_string(history.join("layers/rex-swatches-v2.otalk"))?)?;
+    let navigator = std::fs::read_to_string(history.join("rex-v4/navigation.otalk"))?
+        .replace("// @id workspace-navigator", "// @replace workspace-navigator")
+        .replace("// @end", "")
+        .replace("HostTree(preview_rows: 4)", "HostTree(preview_rows: 2)");
+    let personal = Layer::parse(&format!(
+        r#"// @layer {{"app":"rex","id":"my-rail","name":"My lists","origin":"local","version":1,"host":[1,1],"base":[4,5]}}
+{navigator}
+"#
+    ))?;
+    install.put(original.clone())?;
+    install.put(personal.clone())?;
+    registry.activate(&install, "install", proof)?;
+    let mut update = registry.propose(demo("rex")?)?;
+    let (_, source) = otalk_examples::demo_layers().into_iter().find(|(id, _)| *id == "rex-swatches").unwrap();
+    update.put(Layer::parse(source)?)?;
+    registry.activate(&update, "update", proof)?;
+    let current = registry.edit("rex")?;
+    assert!(current.layers.contains(&personal));
+    let program = std::sync::Arc::new(current.effective()?.compile(&[])?);
+    let checks = otalk_check::Runner::default().run(program.clone(), &Default::default());
+    assert!(checks.passed(), "{:?}", checks.evidence);
+    let mut app = otalk_runtime::Runtime::new(program)?;
+    app.open()?;
+    let view = app.render(1080., 700.)?;
+    assert!(view.walk().any(|n| n.kind == "HostTree" && n.props["preview_rows"] == 2));
+    assert!(view.walk().any(|n| n.kind == "VaultLink"));
+    let remote = "hosts:remote saved ready ssh server";
+    assert_eq!(permissions(&mut app, remote)?, ["remote-access", "permissions", "ssh-forwarding", "access", "sound", "notifications"]);
+    assert!(permissions(&mut app, "hosts:remote saved offline ssh")?.iter().any(|tool| tool == "ssh-forwarding"));
+    assert!(!permissions(&mut app, "hosts:local ready server")?.iter().any(|tool| tool == "ssh-forwarding"));
+
+    // A person can keep the previous list of actions without replacing
+    // the page, change handlers or personal navigator.
+    let old = std::fs::read_to_string(history.join("rex-v4/hosts.otalk"))?;
+    let operations = &old[old.find("fn hostOperations(").unwrap()..old.find("// @id host-action").unwrap()];
+    let mut draft = current.clone();
+    draft.put(Layer::parse(&format!(
+        r#"// @layer {{"app":"rex","id":"my-actions","name":"My actions","origin":"local","version":1,"host":[1,1],"base":[5,5]}}
+// @replace host-operations
+{operations}
+"#
+    ))?)?;
+    let mut customized = otalk_runtime::Runtime::new(std::sync::Arc::new(draft.effective()?.compile(&[])?))?;
+    customized.open()?;
+    assert_eq!(permissions(&mut customized, remote)?, ["remote-access", "permissions", "access", "sound", "notifications"]);
+    registry.activate(&registry.rollback("rex")?, "rollback", proof)?;
+    assert_eq!(registry.edit("rex")?.layers, [original, personal]);
+    Ok(())
+}
+
+#[test]
 fn upgrading_and_rolling_back_preserve_enabled_and_disabled_layers() -> Result<()> {
     let root = tempfile::tempdir()?;
     let registry = Registry::new(root.path());
     for (id, _) in FIRST_RELEASES {
         let previous = first(id)?;
         let current = demo(id)?;
-        assert_eq!(current.manifest.version, 2);
-        let personal = layer(id, "personal", 2)?;
+        assert_eq!(current.manifest.version, latest(id));
+        let personal = layer(id, "personal", latest(id))?;
         let parked = layer(id, "parked", 1)?;
         let mut install = registry.propose(previous.clone())?;
         if id == "tracker" {
@@ -189,7 +304,7 @@ fn an_incompatible_layer_keeps_the_running_version_and_a_local_edit_stays_local(
         registry.activate(&edited, "edit", proof)?;
         registry.activate(&registry.propose(next)?, "update", proof)?;
         let updated = registry.edit(id)?;
-        assert_eq!(updated.base.manifest.version, 2);
+        assert_eq!(updated.base.manifest.version, latest(id));
         assert_eq!(updated.base.files["spec.md"], expected, "{id} should keep both the incoming rules and the local blank line");
         assert!(!matches_demo_base(id, &updated.base)?);
         assert_eq!(updated.layers, [old_layer]);

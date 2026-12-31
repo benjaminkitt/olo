@@ -66,6 +66,9 @@ enum NavBtn {
     Forward,
     Up,
     Refresh,
+    Home,
+    QuickLook,
+    Info,
 }
 
 /// Delay before showing a pending spinner for a slow inline address submission
@@ -886,15 +889,19 @@ impl FolderWin {
             .item("Icon View", c("view-icons"))
             .key("1")
             .checked(self.view == ViewMode::Icons)
+            .enabled(!self.fixed_view())
             .item("Mini Icon View", c("view-mini"))
             .key("2")
             .checked(self.view == ViewMode::MiniIcons)
+            .enabled(!self.fixed_view())
             .item("List View", c("view-list"))
             .key("3")
             .checked(self.view == ViewMode::List)
+            .enabled(!self.fixed_view())
             .item("Column View", c("view-columns"))
             .key("4")
             .checked(self.view == ViewMode::Columns)
+            .enabled(!self.fixed_view())
             .separator()
             .item("Show Hidden Files", c("hidden"))
             .checked(self.hidden)
@@ -1248,6 +1255,9 @@ impl FolderWin {
     /// path well, pre-filled with the current location (selected for quick
     /// replacement or editing).
     pub(crate) fn begin_path_edit(&mut self, cx: &mut Cx<Self>) {
+        if self.hosted.is_some() && !self.can_edit_location() {
+            return;
+        }
         self.pending_edit = None;
         self.path_edit_gen = self.path_edit_gen.wrapping_add(1);
         self.path_resolver.cancel_active();
@@ -1703,15 +1713,19 @@ impl FolderWin {
             .item("Icon View", "view-icons")
             .key("1")
             .checked(self.view == ViewMode::Icons)
+            .enabled(!self.fixed_view())
             .item("Mini Icon View", "view-mini")
             .key("2")
             .checked(self.view == ViewMode::MiniIcons)
+            .enabled(!self.fixed_view())
             .item("List View", "view-list")
             .key("3")
             .checked(self.view == ViewMode::List)
+            .enabled(!self.fixed_view())
             .item("Column View", "view-columns")
             .key("4")
             .checked(self.view == ViewMode::Columns)
+            .enabled(!self.fixed_view())
             .separator()
             .item("Get Info", "info")
             .key("i");
@@ -1843,15 +1857,19 @@ impl FolderWin {
             .item("Icon View", "view-icons")
             .key("1")
             .checked(self.view == ViewMode::Icons)
+            .enabled(!self.fixed_view())
             .item("Mini Icon View", "view-mini")
             .key("2")
             .checked(self.view == ViewMode::MiniIcons)
+            .enabled(!self.fixed_view())
             .item("List View", "view-list")
             .key("3")
             .checked(self.view == ViewMode::List)
+            .enabled(!self.fixed_view())
             .item("Column View", "view-columns")
             .key("4")
             .checked(self.view == ViewMode::Columns)
+            .enabled(!self.fixed_view())
             .separator()
             .submenu(
                 Menu::new("Sort By")
@@ -1869,6 +1887,7 @@ impl FolderWin {
             )
             .item("Show Navigator", "navigator")
             .checked(self.navigator_visible())
+            .enabled(self.has_navigator())
             .item("Show Hidden Files", "hidden")
             .checked(self.hidden)
             .separator()
@@ -1977,15 +1996,19 @@ impl FolderWin {
             .item("Icon View", "view-icons")
             .keyed_as("files:view-icons")
             .checked(self.view == ViewMode::Icons)
+            .enabled(!self.fixed_view())
             .item("Mini Icon View", "view-mini")
             .keyed_as("files:view-mini")
             .checked(self.view == ViewMode::MiniIcons)
+            .enabled(!self.fixed_view())
             .item("List View", "view-list")
             .keyed_as("files:view-list")
             .checked(self.view == ViewMode::List)
+            .enabled(!self.fixed_view())
             .item("Column View", "view-columns")
             .keyed_as("files:view-columns")
             .checked(self.view == ViewMode::Columns)
+            .enabled(!self.fixed_view())
             .separator();
         if in_trash { menu.item("Empty Trash…", "empty-trash").enabled(olo_kit::tracker::can_empty_trash()) } else { menu.item("Upload…", "upload").keyed_as("files.upload") }
     }
@@ -2000,15 +2023,19 @@ impl FolderWin {
             .item("Icon View", "view-icons")
             .keyed_as("files:view-icons")
             .checked(self.view == ViewMode::Icons)
+            .enabled(!self.fixed_view())
             .item("Mini Icon View", "view-mini")
             .keyed_as("files:view-mini")
             .checked(self.view == ViewMode::MiniIcons)
+            .enabled(!self.fixed_view())
             .item("List View", "view-list")
             .keyed_as("files:view-list")
             .checked(self.view == ViewMode::List)
+            .enabled(!self.fixed_view())
             .item("Column View", "view-columns")
             .keyed_as("files:view-columns")
             .checked(self.view == ViewMode::Columns)
+            .enabled(!self.fixed_view())
             .separator()
             .item("Show Hidden Files", "hidden")
             .keyed_as("files:hidden")
@@ -2026,7 +2053,10 @@ impl FolderWin {
             (_, true) => self.item_menu(can_paste),
             (_, false) => self.background_menu(can_paste),
         };
-        if self.pane.is_some() {
+        if self.hosted.is_some() {
+            menu.set_command_profile("olo.tracker");
+            menu::resolve(std::slice::from_mut(&mut menu), false);
+        } else if self.pane.is_some() {
             menu::resolve(std::slice::from_mut(&mut menu), olo_kit_base::keys::terminal_app());
         }
         let me = cx.view_ref();
@@ -2734,7 +2764,8 @@ impl FolderWin {
     /// shafted arrows, a sunken path well 6 pt to their right (clickable to edit
     /// inline, with a quiet host prefix inside the well on remote `rex://`
     /// folders), and a Refresh button 6 pt past the well.
-    fn navigator_bar(&self, cx: &mut Cx<Self>) -> Element {
+    fn navigator_bar(&self, cx: &mut Cx<Self>) -> Option<Element> {
+        let controls = self.folder_layout().find("FolderNavigator")?;
         let loc = self.location();
         let remote = fs::rex_path(&loc);
         let can_back = self.can_go(-1);
@@ -2836,6 +2867,15 @@ impl FolderWin {
                             g.paint_path(path, ink);
                         }
                     }
+                    NavBtn::Home | NavBtn::Info | NavBtn::QuickLook => {
+                        let icon = match btn {
+                            NavBtn::Home => "home",
+                            NavBtn::Info => "info",
+                            _ => "page-view",
+                        };
+                        let glyph = style::snap_centred(g, point(b.center().x + off, b.center().y + off), 16., 16.);
+                        olo_kit::icons::paint_faded(g, glyph, icon, if enabled { 1. } else { 0.45 });
+                    }
                     NavBtn::Refresh => {
                         // 300° clockwise arc opening at top-right (2 o'clock → 12 o'clock),
                         // with the exact same open chevron head as ← → ↑ at 12 o'clock
@@ -2890,7 +2930,13 @@ impl FolderWin {
                 MouseButton::Left,
                 cx.listener(move |f: &mut FolderWin, _: &MouseUpEvent, cx| {
                     if f.nav_press.take() == Some(btn) && enabled {
-                        f.run(cmd, cx);
+                        if f.hosted.is_some() {
+                            if !f.otalk_command(cmd, cx) {
+                                cx.invalidate();
+                            }
+                        } else {
+                            f.run(cmd, cx);
+                        }
                     } else {
                         cx.invalidate();
                     }
@@ -2899,166 +2945,180 @@ impl FolderWin {
             olo_kit::tip::on(el, format!("nav-{cmd}"), tip)
         };
 
-        let shown_path = fs::shown_place(&loc);
-        let path_well: Element = if let Some(pe) = &self.path_edit {
-            let scale = cx.scale_factor();
-            let line_pt = style::line_pixels(scale) / scale;
-            let bevel_inset = 2.0 * line_pt;
-            let has_error = pe.error.is_some();
-            let mut inner = div().absolute().inset(px(bevel_inset)).flex().flex_row().items_center();
-            if let Some(host) = &pe.remote_host {
-                let regular = style::ui_font(FontWeight::NORMAL);
-                let est_well_w = (f32::from(cx.viewport_size().width) - 148.0).max(120.0);
-                let max_prefix_w = (est_well_w * 0.40).min(HOST_MAX_W);
-                let max_host_w = (max_prefix_w - (HOST_PAD_L + HOST_DOT_D + HOST_DOT_GAP + HOST_PAD_R)).max(24.0);
-                let host_fit = style::fit_with(&olo_kit::thread_text_system(), SharedString::from(host.clone()), style::SMALL_SIZE, &regular, px(max_host_w));
-                let host_w = f32::from(style::text_width(host_fit.clone(), style::SMALL_SIZE, regular));
-                let chip_w = (((HOST_PAD_L + HOST_DOT_D + HOST_DOT_GAP + host_w + HOST_PAD_R).max(24.0) + line_pt) * scale).round() / scale;
-                let chip = canvas(move |g, b| {
-                    let p = theme::palette();
-                    let line = style::hairline(g);
-                    let div_x = style::snap_coord(g, b.right() - line);
-                    let baseline = style::snap_coord(g, b.center().y + px(0.5 + style::SMALL_SIZE * style::CAP_HEIGHT / 2.0));
-                    paint_remote_host_chip(g, Bounds::from_corners(b.origin, point(div_x, b.bottom())), div_x, baseline, &host_fit, is_connecting, is_disconnected, &p);
-                })
-                .flex_shrink_0()
-                .w(px(chip_w))
-                .h_full();
-                inner = inner.child(chip);
-            }
-            // `.pt(px(1.0))` shifts TextField's center down by 0.5 pt so the 14 pt
-            // selection highlight sits symmetrically (1 pt above / 1 pt below) inside
-            // the 16 pt cavity and matches display-mode text with zero vertical shift.
-            inner = inner.child(div().flex_1().min_w_0().h_full().pt(px(1.0)).pl(px(NAV_TEXT_PAD_L)).pr(px(if pe.pending_shown { 2.0 } else { 5.0 })).child(&pe.field));
-            if pe.pending_shown {
-                let started = pe.pending_since.unwrap_or_else(Instant::now);
-                let spinner = canvas(move |g, b| {
-                    let phase = (started.elapsed().as_secs_f32() * 7.5) % std::f32::consts::TAU;
-                    g.paint_again_within(PATH_SPINNER_TICK.as_secs_f64());
-                    let p = theme::palette();
-                    let dark = p.mode == olo_theme::ThemeMode::Dark;
-                    let ink = style::c(if dark { olo_theme::rgb(0x8C, 0x9D, 0xB3) } else { olo_theme::rgb(0x5E, 0x6E, 0x84) });
-                    let scale = g.scale_factor();
-                    let sw = px((1.4 * scale).round().max(1.0) / scale);
-                    let c = b.center();
-                    let r = 4.0_f32;
-                    let mut arc = PathBuilder::stroke(sw);
-                    let steps = 18;
-                    for s in 0..=steps {
-                        let a = phase + (s as f32 / steps as f32) * 1.5 * std::f32::consts::PI;
-                        let pt = point(c.x + px(r * a.cos()), c.y + px(r * a.sin()));
-                        if s == 0 {
-                            arc.move_to(pt);
-                        } else {
-                            arc.line_to(pt);
+        let mut location = controls.find("FolderLocation").map(|part| {
+            let editable = part.flag("editable");
+            let shown_path = fs::shown_place(&loc);
+            let path_well: Element = if let Some(pe) = &self.path_edit {
+                let scale = cx.scale_factor();
+                let line_pt = style::line_pixels(scale) / scale;
+                let bevel_inset = 2.0 * line_pt;
+                let has_error = pe.error.is_some();
+                let mut inner = div().absolute().inset(px(bevel_inset)).flex().flex_row().items_center();
+                if let Some(host) = &pe.remote_host {
+                    let regular = style::ui_font(FontWeight::NORMAL);
+                    let est_well_w = (f32::from(cx.viewport_size().width) - 148.0).max(120.0);
+                    let max_prefix_w = (est_well_w * 0.40).min(HOST_MAX_W);
+                    let max_host_w = (max_prefix_w - (HOST_PAD_L + HOST_DOT_D + HOST_DOT_GAP + HOST_PAD_R)).max(24.0);
+                    let host_fit = style::fit_with(&olo_kit::thread_text_system(), SharedString::from(host.clone()), style::SMALL_SIZE, &regular, px(max_host_w));
+                    let host_w = f32::from(style::text_width(host_fit.clone(), style::SMALL_SIZE, regular));
+                    let chip_w = (((HOST_PAD_L + HOST_DOT_D + HOST_DOT_GAP + host_w + HOST_PAD_R).max(24.0) + line_pt) * scale).round() / scale;
+                    let chip = canvas(move |g, b| {
+                        let p = theme::palette();
+                        let line = style::hairline(g);
+                        let div_x = style::snap_coord(g, b.right() - line);
+                        let baseline = style::snap_coord(g, b.center().y + px(0.5 + style::SMALL_SIZE * style::CAP_HEIGHT / 2.0));
+                        paint_remote_host_chip(g, Bounds::from_corners(b.origin, point(div_x, b.bottom())), div_x, baseline, &host_fit, is_connecting, is_disconnected, &p);
+                    })
+                    .flex_shrink_0()
+                    .w(px(chip_w))
+                    .h_full();
+                    inner = inner.child(chip);
+                }
+                // `.pt(px(1.0))` shifts TextField's center down by 0.5 pt so the 14 pt
+                // selection highlight sits symmetrically (1 pt above / 1 pt below) inside
+                // the 16 pt cavity and matches display-mode text with zero vertical shift.
+                inner = inner.child(div().flex_1().min_w_0().h_full().pt(px(1.0)).pl(px(NAV_TEXT_PAD_L)).pr(px(if pe.pending_shown { 2.0 } else { 5.0 })).child(&pe.field));
+                if pe.pending_shown {
+                    let started = pe.pending_since.unwrap_or_else(Instant::now);
+                    let spinner = canvas(move |g, b| {
+                        let phase = (started.elapsed().as_secs_f32() * 7.5) % std::f32::consts::TAU;
+                        g.paint_again_within(PATH_SPINNER_TICK.as_secs_f64());
+                        let p = theme::palette();
+                        let dark = p.mode == olo_theme::ThemeMode::Dark;
+                        let ink = style::c(if dark { olo_theme::rgb(0x8C, 0x9D, 0xB3) } else { olo_theme::rgb(0x5E, 0x6E, 0x84) });
+                        let scale = g.scale_factor();
+                        let sw = px((1.4 * scale).round().max(1.0) / scale);
+                        let c = b.center();
+                        let r = 4.0_f32;
+                        let mut arc = PathBuilder::stroke(sw);
+                        let steps = 18;
+                        for s in 0..=steps {
+                            let a = phase + (s as f32 / steps as f32) * 1.5 * std::f32::consts::PI;
+                            let pt = point(c.x + px(r * a.cos()), c.y + px(r * a.sin()));
+                            if s == 0 {
+                                arc.move_to(pt);
+                            } else {
+                                arc.line_to(pt);
+                            }
                         }
-                    }
-                    if let Ok(path) = arc.build() {
-                        g.paint_path(path, ink);
-                    }
-                })
-                .flex_shrink_0()
-                .w(px(16.0))
-                .h_full();
-                inner = inner.child(spinner);
-            }
-            let field_ref = pe.field.downgrade();
-            olo_kit::control_canvas(move |g, b, state| {
-                let p = theme::palette();
-                style::fill_rect(g, style::inset(g, b, 2.0), style::c(p.document_background));
-                if has_error {
-                    let d = style::snap(g, b);
-                    let w = style::hairline(g);
-                    style::bevel(g, d, style::tint(p.panel_background, 1.147), style::c(p.shine));
-                    let inner_b = Bounds::from_corners(point(d.origin.x + w, d.origin.y + w), point(d.right() - w, d.bottom() - w));
-                    style::frame_rect(g, inner_b, style::c(p.failure));
-                } else {
-                    style::sunken(g, b, &p, state.focused);
+                        if let Ok(path) = arc.build() {
+                            g.paint_path(path, ink);
+                        }
+                    })
+                    .flex_shrink_0()
+                    .w(px(16.0))
+                    .h_full();
+                    inner = inner.child(spinner);
                 }
-            })
-            .paint_key(has_error as u64)
-            .relative()
-            .w_full()
-            .h(px(NAV_BTN_H))
-            .keeps_focus()
-            .focus_within()
-            .on_mouse_down(MouseButton::Left, move |_, cx| {
-                field_ref.focus(cx);
-            })
-            .on_focus_changed(cx.listener(|f: &mut FolderWin, has: &bool, cx| {
-                if !*has {
-                    f.end_path_edit_from_blur(cx);
-                }
-            }))
-            .child(inner)
-            .into_any_element()
-        } else {
-            let path_tip: SharedString = match &remote {
-                Some(rex) => {
-                    let status = if is_connecting {
-                        olo_kit::words::tr("Connecting…")
-                    } else if is_disconnected {
-                        olo_kit::words::tr("Not connected")
-                    } else {
-                        olo_kit::words::tr("Connected")
-                    };
-                    format!("{} · {} · {}", self.host_shown(rex), status, olo_kit::words::tr("Click to edit location")).into()
-                }
-                None => "Click to edit location".into(),
-            };
-            let host_shown = remote.as_ref().map(|rex| self.host_shown(rex)).unwrap_or_default();
-            let hosted = self.hosted.is_some();
-            olo_kit::tip::on(
-                canvas(move |g, b| {
+                let field_ref = pe.field.downgrade();
+                olo_kit::control_canvas(move |g, b, state| {
                     let p = theme::palette();
-                    let line = style::hairline(g);
-                    style::fill_rect(g, b, style::c(p.document_background));
-                    // Inside the 2-hairline BeOS sunken bevel.
-                    let cavity = Bounds::from_corners(point(b.left() + line * 2.0, b.top() + line * 2.0), point(b.right() - line * 2.0, b.bottom() - line * 2.0));
-                    let font = style::ui_font(FontWeight::NORMAL);
-                    let cy = cavity.center().y;
-                    // Matches edit-mode TextField baseline (shifted +0.5 pt) for zero vertical shift on click.
-                    let baseline = style::snap_coord(g, cy + px(0.5 + style::SMALL_SIZE * style::CAP_HEIGHT / 2.0));
-                    let doc_ink =
-                        if is_disconnected { style::c(olo_theme::readable(mix(p.document_text, p.document_background, 0.40), p.document_background, 4.8)) } else { style::c(p.document_text) };
-                    if let Some(rex) = &remote {
-                        let max_prefix_w = (f32::from(cavity.size.width) * 0.40).min(HOST_MAX_W);
-                        let max_host_w = (max_prefix_w - (HOST_PAD_L + HOST_DOT_D + HOST_DOT_GAP + HOST_PAD_R)).max(24.0);
-                        let host_fit = style::fit_with(&olo_kit::thread_text_system(), SharedString::from(host_shown.clone()), style::SMALL_SIZE, &font, px(max_host_w));
-                        let host_w = f32::from(style::text_width(host_fit.clone(), style::SMALL_SIZE, font.clone()));
-                        let badge_w = (HOST_PAD_L + HOST_DOT_D + HOST_DOT_GAP + host_w + HOST_PAD_R).min(f32::from(cavity.size.width) - 24.0).max(24.0);
-                        let div_x = style::snap_coord(g, cavity.left() + px(badge_w));
-                        paint_remote_host_chip(g, Bounds::from_corners(cavity.origin, point(div_x, cavity.bottom())), div_x, baseline, &host_fit, is_connecting, is_disconnected, &p);
-
-                        let path_x = div_x + line + px(NAV_TEXT_PAD_L);
-                        let avail = (cavity.right() - px(6.0) - path_x).max(px(0.0));
-                        paint_path_tail(g, path_x, baseline, &rex.path, style::SMALL_SIZE, font, doc_ink, avail);
-                    } else if hosted {
-                        embedded::paint_location(g, cavity, baseline, &shown_path, font, doc_ink);
+                    style::fill_rect(g, style::inset(g, b, 2.0), style::c(p.document_background));
+                    if has_error {
+                        let d = style::snap(g, b);
+                        let w = style::hairline(g);
+                        style::bevel(g, d, style::tint(p.panel_background, 1.147), style::c(p.shine));
+                        let inner_b = Bounds::from_corners(point(d.origin.x + w, d.origin.y + w), point(d.right() - w, d.bottom() - w));
+                        style::frame_rect(g, inner_b, style::c(p.failure));
                     } else {
-                        let path_x = cavity.left() + px(NAV_TEXT_PAD_L);
-                        let avail = (cavity.right() - px(6.0) - path_x).max(px(0.0));
-                        paint_path_tail(g, path_x, baseline, &shown_path, style::SMALL_SIZE, font, doc_ink, avail);
+                        style::sunken(g, b, &p, state.focused);
                     }
-                    style::sunken(g, b, &p, false);
-                    olo_kit::agent::record(
-                        g,
-                        olo_kit::agent::Node { role: "Button", name: Some(format!("Path: {shown_path}").into()), bounds: b, enabled: true, clickable: true, ..Default::default() },
-                    );
                 })
+                .paint_key(has_error as u64)
+                .relative()
                 .w_full()
                 .h(px(NAV_BTN_H))
-                .cursor(CursorStyle::IBeam)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|f: &mut FolderWin, _: &MouseDownEvent, cx| {
-                        f.begin_path_edit(cx);
-                    }),
-                ),
-                "nav-path",
-                path_tip,
-            )
-        };
+                .keeps_focus()
+                .focus_within()
+                .on_mouse_down(MouseButton::Left, move |_, cx| {
+                    field_ref.focus(cx);
+                })
+                .on_focus_changed(cx.listener(|f: &mut FolderWin, has: &bool, cx| {
+                    if !*has {
+                        f.end_path_edit_from_blur(cx);
+                    }
+                }))
+                .child(inner)
+                .into_any_element()
+            } else {
+                let path_tip: SharedString = match &remote {
+                    _ if !editable => shown_path.clone().into(),
+                    Some(rex) => {
+                        let status = if is_connecting {
+                            olo_kit::words::tr("Connecting…")
+                        } else if is_disconnected {
+                            olo_kit::words::tr("Not connected")
+                        } else {
+                            olo_kit::words::tr("Connected")
+                        };
+                        format!("{} · {} · {}", self.host_shown(rex), status, olo_kit::words::tr("Click to edit location")).into()
+                    }
+                    None => "Click to edit location".into(),
+                };
+                let host_shown = remote.as_ref().map(|rex| self.host_shown(rex)).unwrap_or_default();
+                let hosted = self.hosted.is_some();
+                olo_kit::tip::on(
+                    canvas(move |g, b| {
+                        let p = theme::palette();
+                        let line = style::hairline(g);
+                        style::fill_rect(g, b, style::c(p.document_background));
+                        // Inside the 2-hairline BeOS sunken bevel.
+                        let cavity = Bounds::from_corners(point(b.left() + line * 2.0, b.top() + line * 2.0), point(b.right() - line * 2.0, b.bottom() - line * 2.0));
+                        let font = style::ui_font(FontWeight::NORMAL);
+                        let cy = cavity.center().y;
+                        // Matches edit-mode TextField baseline (shifted +0.5 pt) for zero vertical shift on click.
+                        let baseline = style::snap_coord(g, cy + px(0.5 + style::SMALL_SIZE * style::CAP_HEIGHT / 2.0));
+                        let doc_ink =
+                            if is_disconnected { style::c(olo_theme::readable(mix(p.document_text, p.document_background, 0.40), p.document_background, 4.8)) } else { style::c(p.document_text) };
+                        if let Some(rex) = &remote {
+                            let max_prefix_w = (f32::from(cavity.size.width) * 0.40).min(HOST_MAX_W);
+                            let max_host_w = (max_prefix_w - (HOST_PAD_L + HOST_DOT_D + HOST_DOT_GAP + HOST_PAD_R)).max(24.0);
+                            let host_fit = style::fit_with(&olo_kit::thread_text_system(), SharedString::from(host_shown.clone()), style::SMALL_SIZE, &font, px(max_host_w));
+                            let host_w = f32::from(style::text_width(host_fit.clone(), style::SMALL_SIZE, font.clone()));
+                            let badge_w = (HOST_PAD_L + HOST_DOT_D + HOST_DOT_GAP + host_w + HOST_PAD_R).min(f32::from(cavity.size.width) - 24.0).max(24.0);
+                            let div_x = style::snap_coord(g, cavity.left() + px(badge_w));
+                            paint_remote_host_chip(g, Bounds::from_corners(cavity.origin, point(div_x, cavity.bottom())), div_x, baseline, &host_fit, is_connecting, is_disconnected, &p);
+
+                            let path_x = div_x + line + px(NAV_TEXT_PAD_L);
+                            let avail = (cavity.right() - px(6.0) - path_x).max(px(0.0));
+                            paint_path_tail(g, path_x, baseline, &rex.path, style::SMALL_SIZE, font, doc_ink, avail);
+                        } else if hosted {
+                            embedded::paint_location(g, cavity, baseline, &shown_path, font, doc_ink);
+                        } else {
+                            let path_x = cavity.left() + px(NAV_TEXT_PAD_L);
+                            let avail = (cavity.right() - px(6.0) - path_x).max(px(0.0));
+                            paint_path_tail(g, path_x, baseline, &shown_path, style::SMALL_SIZE, font, doc_ink, avail);
+                        }
+                        style::sunken(g, b, &p, false);
+                        olo_kit::agent::record(
+                            g,
+                            olo_kit::agent::Node {
+                                role: if editable { "Button" } else { "Label" },
+                                name: Some(format!("Path: {shown_path}").into()),
+                                bounds: b,
+                                enabled: true,
+                                clickable: editable,
+                                ..Default::default()
+                            },
+                        );
+                    })
+                    .w_full()
+                    .h(px(NAV_BTN_H))
+                    .cursor(if editable { CursorStyle::IBeam } else { CursorStyle::Arrow })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |f: &mut FolderWin, _: &MouseDownEvent, cx| {
+                            if editable {
+                                f.begin_path_edit(cx);
+                            }
+                        }),
+                    ),
+                    "nav-path",
+                    path_tip,
+                )
+            };
+            div().flex_1().min_w_0().child(path_well)
+        });
 
         let bg = canvas(|g, b| {
             let p = theme::palette();
@@ -3069,31 +3129,33 @@ impl FolderWin {
         .absolute()
         .inset_0();
 
-        div()
-            .relative()
-            .w_full()
-            .h(px(NAV_HEIGHT))
-            .px(px(m::CELL_INSET))
-            .flex()
-            .flex_row()
-            .items_center()
-            .child(bg)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(m::TIGHT))
-                    .flex_shrink_0()
-                    .child(nav_button(NavBtn::Back, "Back", "Back", can_back, "back", cx))
-                    .child(nav_button(NavBtn::Forward, "Forward", "Forward", can_fwd, "forward", cx))
-                    .child(nav_button(NavBtn::Up, "Up", "Open Parent", can_up, "parent", cx)),
-            )
-            .child(div().w(px(6.0)).flex_shrink_0())
-            .child(div().flex_1().min_w_0().child(path_well))
-            .child(div().w(px(6.0)).flex_shrink_0())
-            .child(nav_button(NavBtn::Refresh, "Refresh", "Refresh", can_refresh, "reload", cx))
-            .into_any_element()
+        // A leading picture shares the file icons' left edge. The
+        // surrounding button extends half its extra width to each side.
+        let inset = if controls.children.first().is_some_and(|p| matches!(p.kind.as_str(), "FolderHome" | "FolderInfo" | "FolderQuickLook")) {
+            m::SPACING - (NAV_BTN_W - items::MINI) / 2.
+        } else {
+            m::CELL_INSET
+        };
+        let mut row = div().relative().w_full().h(px(NAV_HEIGHT)).px(px(inset)).flex().flex_row().items_center().gap(px(m::TIGHT)).child(bg);
+        let selected = !self.current().1.selected.is_empty() && self.path_edit.is_none();
+        for control in &controls.children {
+            let item = match control.kind.as_str() {
+                "FolderBack" => nav_button(NavBtn::Back, "Back", "Back", can_back, "back", cx),
+                "FolderForward" => nav_button(NavBtn::Forward, "Forward", "Forward", can_fwd, "forward", cx),
+                "FolderUp" => nav_button(NavBtn::Up, "Up", "Open Parent", can_up, "parent", cx),
+                "FolderHome" => nav_button(NavBtn::Home, "Home", "Home", true, "go-home", cx),
+                "FolderRefresh" => nav_button(NavBtn::Refresh, "Refresh", "Refresh", can_refresh, "reload", cx),
+                "FolderQuickLook" => nav_button(NavBtn::QuickLook, "Quick Look", "Quick Look", selected, "quick-look", cx),
+                "FolderInfo" => nav_button(NavBtn::Info, "Get Info", "Get Info", true, "info", cx),
+                "FolderLocation" => {
+                    let Some(well) = location.take() else { continue };
+                    well
+                }
+                _ => continue,
+            };
+            row = row.child(item);
+        }
+        Some(row)
     }
 
     /// Designed empty/error state shown inside the document canvas when a remote
@@ -3203,14 +3265,19 @@ impl FolderWin {
             .into_any_element()
     }
 
-    /// The bar along the bottom: the count on the left, free space on the
-    /// right (BeOS put the count beside the scroll bar). A scroll bar and
+    /// The status row normally shows the count on the left and free space
+    /// on the right. A layer can reverse them or omit either. A scroll bar and
     /// its etched edge tall: the small text's line under the edge (as
     /// tall as a bar, it ran a line past the window's bottom). The edge
     /// is two lines of device pixels, so what's under it is the scroll
     /// bar's height at every scale (at 1.5× it was a pixel taller), and
     /// it's that the text is centred in.
     fn count_bar(&self, cx: &WindowCx) -> Element {
+        let layout = self.folder_layout().find("FolderStatus");
+        let count_part = layout.and_then(|p| p.find("FolderCount"));
+        let show_selected = count_part.is_some_and(|p| p.flag("selection"));
+        let show_free = layout.is_some_and(|p| p.find("FolderFreeSpace").is_some());
+        let free_first = layout.and_then(|p| p.children.first()).is_some_and(|p| p.kind == "FolderFreeSpace");
         let (entries, list) = self.current();
         let omitted = self.active_pane().map_or(self.omitted_names, |p| p.omitted_names);
         let n = entries.len();
@@ -3242,8 +3309,10 @@ impl FolderWin {
                 olo_kit::tr!("Loading… {}", items(found))
             };
             (label, true, false)
+        } else if count_part.is_none() {
+            (String::new(), false, false)
         } else {
-            let text = match (n, list.selected.len()) {
+            let text = match (n, if show_selected { list.selected.len() } else { 0 }) {
                 (n, 0) => items(n as u64),
                 (n, s) => olo_kit::tr!("{} of {} selected", style::integer(s as u64), style::integer(n as u64)),
             };
@@ -3254,7 +3323,7 @@ impl FolderWin {
                 (text, false, false)
             }
         };
-        let free = if self.error.is_some() || error_count { None } else { self.free_space() };
+        let free = if !show_free || self.error.is_some() || error_count { None } else { self.free_space() };
         let free = free.map(|bytes| olo_kit::tr!("{} free", fs::format_size(bytes))).unwrap_or_default();
         let status = [(count.into(), None), (free.into(), Some(0))];
         // (The list view's own sunken frame edges it: an etched edge
@@ -3277,9 +3346,14 @@ impl FolderWin {
             // Readable secondary ink (>= 4.8:1 in both light and dark modes).
             let quiet_ink = style::c(olo_theme::readable(mix(p.panel_text, p.panel_background, 0.38), p.panel_background, 4.8));
             let err_ink = style::c(olo_theme::readable(p.failure, p.panel_background, 4.8));
-            let avail = (b.size.width - px(2.0 * m::CELL_INSET)).max(px(0.0));
+            let left = b.left() + px(m::CELL_INSET);
+            let right = b.right() - px(m::CELL_INSET);
+            let avail = (right - left).max(px(0.));
             let mut parts = style::status_parts(&status, px(m::SPACING), avail);
-            if let Some(count) = parts.next() {
+            // A layout may show free space alone. Empty parts are omitted.
+            let count = if status[0].0.is_empty() { None } else { parts.next() };
+            let free = parts.next();
+            if let Some(count) = count {
                 let ink = if error_count {
                     err_ink
                 } else if muted_count {
@@ -3287,12 +3361,13 @@ impl FolderWin {
                 } else {
                     style::c(p.panel_text)
                 };
-                // In line with the list's first column (its icons) above.
-                let at = style::label_fit(g, b.left() + px(m::CELL_INSET), cy, Align::Left, count.clone(), style::SMALL_SIZE, font.clone(), ink, avail);
+                let (x, align) = if free_first && free.is_some() { (right, Align::Right) } else { (left, Align::Left) };
+                let at = style::label_fit(g, x, cy, align, count.clone(), style::SMALL_SIZE, font.clone(), ink, avail);
                 olo_kit::agent::record(g, olo_kit::agent::Node::label(count.clone(), at));
             }
-            if let Some(text) = parts.next() {
-                let at = style::label(g, b.right() - px(m::CELL_INSET), cy, Align::Right, text.clone(), style::SMALL_SIZE, font, quiet_ink);
+            if let Some(text) = free {
+                let (x, align) = if free_first { (left, Align::Left) } else { (right, Align::Right) };
+                let at = style::label(g, x, cy, align, text.clone(), style::SMALL_SIZE, font, quiet_ink);
                 olo_kit::agent::record(g, olo_kit::agent::Node::label(text.clone(), at));
             }
         })
@@ -3486,6 +3561,9 @@ impl FolderWin {
 
     /// A command from the menus, a context menu, a key, an agent.
     pub fn run(&mut self, cmd: &str, cx: &mut Cx<Self>) {
+        if self.fixed_view() && matches!(cmd, "view-list" | "view-icons" | "view-mini" | "view-columns") {
+            return;
+        }
         if cmd == "empty-trash" && !olo_kit::tracker::can_empty_trash() {
             return;
         }
@@ -3864,7 +3942,7 @@ impl FolderWin {
                 return;
             }
             "edit-location" => {
-                if self.navigator_visible() {
+                if self.can_edit_location() {
                     self.begin_path_edit(cx);
                 } else {
                     ask(FolderAsk::GoTo(self.location()));
@@ -4100,11 +4178,18 @@ pub fn dated_row_key(e: &Entry) -> u64 {
     style::key((row_key(e), olo_kit_base::files::time_format()))
 }
 
+// The Find window and the current folder use the same file shortcuts
+// even when a different native view supplies the host's default keys.
+pub(crate) fn folder_shortcut(command: &str) -> Option<olo_kit_base::keys::Shortcut> {
+    let owner = crate::holder().hosted().then_some("olo.tracker");
+    olo_kit_base::keys::known_for(owner, command, false)?.keys?.0
+}
+
 /// Delete and F2 trash and rename in a view as well as the menus' keys,
 /// unless they are the menus' keys for it already (Windows'), which would
 /// do it twice.
 pub fn plain_extra(command: &str, key: &str) -> bool {
-    olo_kit_base::keys::shortcut(command).is_none_or(|s| !(s.key == olo_kit::keys::evdev(key) && !s.command && !s.alt && !s.shift))
+    folder_shortcut(command).is_none_or(|s| !(s.key == olo_kit::keys::evdev(key) && !s.command && !s.alt && !s.shift))
 }
 
 impl View for FolderWin {
@@ -4409,7 +4494,7 @@ impl View for FolderWin {
                 cx.set_window_title(fs::display_name(&loc));
             }
         }
-        if !self.navigator_visible() && self.path_edit.is_some() {
+        if self.path_edit.is_some() && !self.can_edit_location() {
             self.end_path_edit(cx);
         }
         // The keyboard: an edited name's or address bar's field has it
@@ -4433,7 +4518,7 @@ impl View for FolderWin {
         self.poll_while_loading(cx);
         self.tell_app();
         let bar = (self.pane.is_none() && self.hosted.is_none()).then(|| MenuBar::of(self, cx, |v, cx| v.menus(cx, crate::can_paste(), &crate::places(), &crate::undo_names())));
-        let nav = self.navigator_visible().then(|| self.navigator_bar(cx));
+        let mut nav = if self.navigator_visible() { self.navigator_bar(cx) } else { None };
         let body: Element = match (&self.error, self.view) {
             (Some(err), _) => self.error_view(err, cx),
             (None, ViewMode::List) => self.list_view(cx),
@@ -4454,15 +4539,31 @@ impl View for FolderWin {
         if self.view != ViewMode::List && self.path_edit.is_some() {
             root = root.tab_stop();
         }
-        root.on_key_down(cx.listener(|f: &mut FolderWin, e: &KeyDownEvent, cx| f.key_down(e, cx)))
+        root = root
+            .on_key_down(cx.listener(|f: &mut FolderWin, e: &KeyDownEvent, cx| f.key_down(e, cx)))
             // The mouse's back and forward buttons.
             .on_mouse_down(MouseButton::Navigate(NavigationDirection::Back), cx.listener(|f: &mut FolderWin, _: &MouseDownEvent, cx| f.go(-1, cx)))
             .on_mouse_down(MouseButton::Navigate(NavigationDirection::Forward), cx.listener(|f: &mut FolderWin, _: &MouseDownEvent, cx| f.go(1, cx)))
-            .children(bar)
-            .children(nav)
-            .child(div().flex_1().min_h_0().relative().flex().flex_col().on_mouse_down(MouseButton::Left, cx.listener(|f: &mut FolderWin, _: &MouseDownEvent, cx| f.end_path_edit(cx))).child(body))
-            .child(self.count_bar(cx))
-            .into_any_element()
+            .children(bar);
+        let mut items =
+            Some(div().flex_1().min_h_0().relative().flex().flex_col().on_mouse_down(MouseButton::Left, cx.listener(|f: &mut FolderWin, _: &MouseDownEvent, cx| f.end_path_edit(cx))).child(body));
+        let mut has_status = false;
+        for part in &self.folder_layout().children {
+            match part.kind.as_str() {
+                "FolderNavigator" => root = root.children(nav.take()),
+                "FolderItems" => root = root.children(items.take()),
+                "FolderStatus" if !has_status && !part.children.is_empty() => {
+                    has_status = true;
+                    root = root.child(self.count_bar(cx));
+                }
+                _ => {}
+            }
+        }
+        // An incomplete layout cannot hide a path error or a pending lookup.
+        if !has_status && self.path_edit.as_ref().is_some_and(|edit| edit.error.is_some() || edit.pending_shown) {
+            root = root.child(self.count_bar(cx));
+        }
+        root.into_any_element()
     }
 }
 
@@ -5160,25 +5261,7 @@ mod tests {
         for n in [1, 1023, 1023 * 1024 + 900 * 1024 / 1000, 1023 * 1024 * 1024 + 1000 * 1024, 999 << 40] {
             fits(&format_size(n), 1);
         }
-        let kinds = [
-            Kind::Folder,
-            Kind::Text,
-            Kind::Image,
-            Kind::Audio,
-            Kind::Video,
-            Kind::Archive,
-            Kind::Pdf,
-            Kind::Application,
-            Kind::Executable,
-            Kind::Document,
-            Kind::WordDocument,
-            Kind::RichText,
-            Kind::OpenDocumentText,
-            Kind::Spreadsheet,
-            Kind::Presentation,
-            Kind::Font,
-            Kind::SettingsBackup,
-        ];
+        let kinds = Kind::ALL;
         for kind in kinds.iter().map(|k| k.name()).chain(["Broken Link", "Downloading", "Downloading, 99%"]) {
             fits(kind, 3);
         }

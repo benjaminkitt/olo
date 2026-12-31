@@ -1,0 +1,20 @@
+check recorder.scale "Keep the same scale in a narrow window and after reopening." {
+    expect screen.checked("Full scale")
+    click("Fit peaks")
+    resize(346, 220)
+    expect screen.checked("Fit peaks")
+    click("Quiet detail")
+    resize(720, 408)
+    restart()
+    expect screen.checked("Quiet detail")
+}
+
+check recorder.editor "Only the waveform scale passes to the editor." {
+    expect screen.text("editor") == "linear"
+    click("Quiet detail")
+    expect screen.text("editor") == "quiet"
+    click("Fit peaks")
+    expect screen.text("editor") == "auto"
+    click("Full scale")
+    expect screen.text("editor") == "linear"
+}

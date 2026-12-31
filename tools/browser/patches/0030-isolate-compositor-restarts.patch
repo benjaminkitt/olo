@@ -1,0 +1,151 @@
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -2228,7 +2228,6 @@
+     // A Compositor started from the cached facts is relaunched with the features the system has now.
+     if (m_compositor_client && m_platform_feature_decisions->features_for(FeatureProcess::Compositor).to_byte_string() != m_compositor_launched_features) {
+         dbgln("The Compositor's platform features changed, relaunching it");
+-        m_compositor_relaunch_is_planned = true;
+         m_compositor_client->shutdown();
+     }
+
+@@ -2460,19 +2459,13 @@
+     if (Core::EventLoop::current().was_exit_requested())
+         return;
+
+-    bool counts_as_crash = !exchange(m_compositor_relaunch_is_planned, false);
+-
+-    // A Compositor started from cached facts may have died of what changed since they were cached, so it is held until
+-    // the probe reports. It only counts as a crash if the probe leaves it with the same features.
+-    if (counts_as_crash && m_system_probe && !m_system_probe->has_finished()) {
+-        when_platform_features_are_current([this] {
+-            auto features = m_platform_feature_decisions->features_for(FeatureProcess::Compositor).to_byte_string();
+-            relaunch_compositor_process(features == m_compositor_launched_features);
+-        });
+-        return;
+-    }
+-
+-    relaunch_compositor_process(counts_as_crash);
++    // The probe can finish before the disconnect, while recovery is
++    // queued, or after this call. Replacing a Compositor launched with
++    // stale features costs no restart in any of those cases.
++    when_platform_features_are_current([this] {
++        auto features = m_platform_feature_decisions->features_for(FeatureProcess::Compositor).to_byte_string();
++        relaunch_compositor_process(features == m_compositor_launched_features);
++    });
+ }
+
+ void Application::relaunch_compositor_process(bool counts_as_crash)
+diff --git a/Libraries/LibWebView/Application.h b/Libraries/LibWebView/Application.h
+--- a/Libraries/LibWebView/Application.h
++++ b/Libraries/LibWebView/Application.h
+@@ -701,8 +701,6 @@
+     Optional<CompositorGpuDevice> m_compositor_gpu_device;
+     Vector<CompositorGpuDeviceCallback> m_callbacks_awaiting_compositor_gpu_device;
+     size_t m_compositor_restart_count { 0 };
+-    // Set when the Browser ends a Compositor to relaunch it with other features, which does not count as a crash.
+-    bool m_compositor_relaunch_is_planned { false };
+     ByteString m_compositor_launched_features;
+     bool m_compositor_gpu_painting_enabled { true };
+
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -2411,19 +2411,41 @@
+         m_compositor_presentation_client->async_set_client_gpu_presentation_capability(false, 0);
+ }
+
++// The UI hands a backing store back by page and bitmap number. Pages
++// survive a Compositor restart but the new bitmaps start at zero again.
++// Give each Compositor its own range of page numbers on that connection.
++u64 Application::presentation_page_id(u64 page_id) const
++{
++    Checked<u64> owner { m_presentation_page_base };
++    owner += page_id;
++    return owner.value();
++}
++
++Optional<Web::PageId> Application::page_for_presentation_id(u64 owner) const
++{
++    if (owner <= m_presentation_page_base)
++        return {};
++    return Web::PageId { owner - m_presentation_page_base };
++}
++
+ void Application::handle_compositor_process_death()
+ {
+     m_compositor_client = nullptr;
+     if (m_compositor_presentation_client) {
+         m_compositor_presentation_client->on_death = nullptr;
+-        // The client can go before it hears that the connection closed, and the snapshots it waits for never come.
++        // Drop queued allocations. A snapshot may have been requested
++        // after the connection died but before we heard of its death.
++        m_compositor_presentation_client->shutdown();
+         m_compositor_presentation_client->fail_pending_frame_snapshots();
++        m_presentation_page_base = presentation_page_id(m_next_page_or_compositor_context_id);
+     }
+     m_compositor_presentation_client = nullptr;
+
+     // Nothing will forward or hand back the input events the dead compositor still held.
+     WebContentClient::for_each_client([](WebContentClient& client) {
+         client.for_each_page([](WebContentPage& page) {
++            // A hidden page can still hold an installation for its next view.
++            (void)page.take_presented_backing_stores();
+             if (page.displays_tab())
+                 page.view().discard_input_events_routed_through_lost_compositor({});
+             return IterationDecision::Continue;
+diff --git a/Libraries/LibWebView/Application.h b/Libraries/LibWebView/Application.h
+--- a/Libraries/LibWebView/Application.h
++++ b/Libraries/LibWebView/Application.h
+@@ -289,6 +289,8 @@
+     ErrorOr<IPC::TransportHandle> connect_new_compositor_canvas_client();
+     // Counts the Compositor processes that were launched, so that a client can tell which one it is connected to.
+     u64 compositor_generation() const { return m_compositor_generation; }
++    u64 presentation_page_id(u64 page_id) const;
++    Optional<Web::PageId> page_for_presentation_id(u64 owner) const;
+     void register_compositor_context(WebContentClient&, Web::CompositorContextId, Optional<Web::PageId> page_id);
+     ErrorOr<void> try_register_compositor_context(WebContentClient&, Web::CompositorContextId, Optional<Web::PageId> page_id);
+     void update_compositor_viewport(Web::CompositorContextId, Gfx::IntSize viewport_size, double device_pixel_ratio, Compositing::WindowResizingInProgress = Compositing::WindowResizingInProgress::No);
+@@ -692,6 +694,7 @@
+     OwnPtr<ImageDecoderManager> m_image_decoder_manager;
+     RefPtr<CompositorClient> m_compositor_client;
+     u64 m_compositor_generation { 0 };
++    u64 m_presentation_page_base { 0 };
+     RefPtr<CompositorPresentationClient> m_compositor_presentation_client;
+     u64 m_compositor_presentation_id { 0 };
+     // IDs are never reused, so one from before a Compositor restart names no layer of the new process.
+diff --git a/Services/Hub/ConnectionFromUI.cpp b/Services/Hub/ConnectionFromUI.cpp
+--- a/Services/Hub/ConnectionFromUI.cpp
++++ b/Services/Hub/ConnectionFromUI.cpp
+@@ -211,7 +211,10 @@
+ void ConnectionFromUI::release_backing_store(u64 page_id, i32 bitmap_id)
+ {
+     // NB: A page can outlive its view, and a view can stop showing a page, so this goes by the page.
+-    Web::PageId id { page_id };
++    auto owner = Application::the().page_for_presentation_id(page_id);
++    if (!owner.has_value())
++        return;
++    auto id = *owner;
+     auto client = WebView::WebContentClient::client_for_compositor_context_id(Web::compositor_context_id_for_page(id));
+     if (!client.has_value())
+         return;
+diff --git a/Services/Hub/View.cpp b/Services/Hub/View.cpp
+--- a/Services/Hub/View.cpp
++++ b/Services/Hub/View.cpp
+@@ -43,7 +43,7 @@
+         TRY(check_installed_backing_stores(backing_stores));
+         track_installed_backing_stores(bitmap_ids);
+         if (auto* ui = ConnectionFromUI::the())
+-            ui->async_view_install_backing_stores(m_view.view_id(), m_view.page().id().value(), move(bitmap_ids), move(backing_stores));
++            ui->async_view_install_backing_stores(m_view.view_id(), Application::the().presentation_page_id(m_view.page().id().value()), move(bitmap_ids), move(backing_stores));
+         m_view.did_install_backing_stores_in_ui();
+         return {};
+     }
+@@ -79,6 +79,6 @@
+         }
+         auto result = PageBackingStores::present(bitmap_id, size, device_pixel_ratio);
+         if (auto* ui = ConnectionFromUI::the())
+-            ui->async_view_present_backing_store(m_view.view_id(), m_view.page().id().value(), bitmap_id, size, device_pixel_ratio);
++            ui->async_view_present_backing_store(m_view.view_id(), Application::the().presentation_page_id(m_view.page().id().value()), bitmap_id, size, device_pixel_ratio);
+         return result;
+     }

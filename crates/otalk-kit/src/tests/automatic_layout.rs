@@ -14,6 +14,8 @@ mod form_stops;
 mod item_list;
 #[path = "automatic_layout/list_navigation.rs"]
 mod list_navigation;
+#[path = "automatic_layout/models.rs"]
+mod models;
 #[path = "automatic_layout/toggle_matrix.rs"]
 mod toggle_matrix;
 #[path = "automatic_layout/toolbar.rs"]
@@ -280,6 +282,121 @@ fn the_whole_form_reflows_together_at_every_display_scale() {
 }
 
 #[test]
+fn an_alert_above_fixed_rows_scrolls_only_when_the_actions_would_be_cut_off() {
+    let _lint = Lint::new();
+    let hub = sample(
+        r#"app Travel {
+            state minutes = 0
+            state saves = 0
+            on key(k) { if k.name == "Enter" { minutes = 60 / minutes } }
+            view { Panel {
+                Text("Saves  {saves}", name: "Saves")
+                Text("Minutes  {minutes}", name: "Minutes")
+                ActionBar {
+                    Button("Set Duration", press: () => minutes = 15)
+                    Button("Clear", press: () => minutes = 0)
+                    Button("Save", kind: .main, press: () => saves += 1)
+                }
+            } }
+        }"#,
+    );
+    let w = &hub.windows[&1];
+    for height in [334, 220] {
+        room(w, 400, height, 1.);
+        on(w, |_, cx| cx.headless_key("enter")).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        lint::until_drawn(w, "the failed time calculation", |w, _| w.error.is_some() && w.running.is_none() && w.queue.is_empty());
+        let tree = || lint::drawn(w, |cx| olo_kit::agent::tree(cx).nodes);
+        let top = tree();
+        inspect(&top, &["Dismiss", "Retry"], 400, height);
+        assert_eq!(top.iter().any(|n| n.role == "ScrollBar" && !n.offscreen), height == 220, "{top:#?}");
+        if height == 220 {
+            let at = olo_kit::point(px(8.), px(80.));
+            on(w, move |_, cx| cx.headless_wheel(at, olo_kit::point(px(0.), px(400.)))).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        }
+        inspect(&tree(), &["Saves", "Minutes", "Set Duration", "Clear", "Save"], 400, height);
+        click_button(w, "Clear");
+    }
+    w.close();
+}
+
+#[test]
+fn a_failed_action_in_a_short_window_keeps_the_draft_and_its_controls_separate() {
+    let _lint = Lint::new();
+    let hub = sample(
+        r#"app Entries {
+            state project = ""
+            state start = "09:00"
+            state end = "10:00"
+            state note = "Meeting"
+            state units = 0
+            state saves = 0
+            view { Panel { Form {
+                Labeled("Project") { Field(project, id:"project", name:"Project field", focus:true, change:t=>project=t) }
+                FieldRow {
+                    Labeled("Start") { Field(start, name:"Start field", change:t=>start=t) }
+                    Labeled("End") { Field(end, name:"End field", change:t=>end=t) }
+                }
+                Editor(note, name:"Note", change:t=>note=t)
+                ActionBar {
+                    Button("Check", id:"validate", press:()=>units=60/units)
+                    Button("Save Entry", kind:.main, press:()=>saves+=1)
+                }
+            } } }
+        }"#,
+    );
+    let w = &hub.windows[&1];
+    room(w, 360, 240, 1.);
+    on(w, |_, cx| cx.headless_text_input(TextInputEvent::Insert("Garden".into())));
+    wait(w);
+    press(w, "select-all");
+    let selection = input_state(w, "project");
+    assert_eq!(selection["focused"], true);
+    let fields = ["Project field", "Start field", "End field", "Note", "Check", "Save Entry"];
+    for (height, action) in [(240, "Dismiss"), (240, "Retry"), (560, "Dismiss")] {
+        room(w, 360, height, 1.);
+        press(w, "otalk:validate");
+        lint::until_drawn(w, "the failed check", |w, _| w.error.is_some());
+        let tree = || lint::drawn(w, |cx| olo_kit::agent::tree(cx).nodes);
+        inspect(&tree(), &["Dismiss", "Retry", "Project field", "Start field"], 360, height);
+        let scroll = |dy| {
+            let at = olo_kit::point(px(8.), px(80.));
+            on(w, move |_, cx| cx.headless_wheel(at, olo_kit::point(px(0.), px(dy)))).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        };
+        if height == 240 {
+            scroll(500.);
+        }
+        inspect(&tree(), &fields, 360, height);
+        if action == "Retry" {
+            // Correcting the entry hides the scroller. A second failure
+            // must start at the message, even after editing at the bottom.
+            on(w, |_, cx| cx.headless_text_input(TextInputEvent::Insert("Compost".into())));
+            wait(w);
+            assert_eq!(read(w, "Project field"), "Compost");
+            press(w, "otalk:validate");
+            lint::until_drawn(w, "the next failed check", |w, _| w.error.is_some());
+        } else if height == 240 {
+            // Trying the same action again must reveal even an identical error.
+            press(w, "otalk:validate");
+            lint::until_drawn(w, "the repeated check", |w, _| w.running.is_none() && w.queue.is_empty());
+        }
+        inspect(&tree(), &["Dismiss", "Retry"], 360, height);
+        click_button(w, action);
+        inspect(&tree(), &fields, 360, height);
+        if action == "Retry" {
+            assert_eq!(read(w, "Project field"), "Compost");
+            press(w, "select-all");
+            on(w, |_, cx| cx.headless_text_input(TextInputEvent::Insert("Garden".into())));
+            wait(w);
+            press(w, "select-all");
+        }
+        assert_eq!(input_state(w, "project"), selection);
+        assert_eq!(read(w, "Project field"), "Garden");
+        assert_eq!(on(w, |w, _| w.picture.as_ref().unwrap().state["saves"].clone()), 0);
+    }
+    w.close();
+}
+
+#[test]
 fn form_reflow_keeps_selection_composition_and_undo_and_removes_hidden_pairs() {
     let _lint = Lint::new();
     let hub = sample(FORM);
@@ -340,6 +457,37 @@ fn review_waits_for_the_worker_to_choose_the_panes_for_this_width() {
     wait(&w);
     assert_eq!(read(&w, "Mode"), "List");
     assert!(!pending());
+    w.close();
+}
+
+#[test]
+fn tool_segments_fold_before_the_width_menu_leaves_its_caption() {
+    let _lint = Lint::new();
+    let hub = open_source(
+        r#"app Tools {
+        state tool = 0
+        state width = 0
+        view { Panel(density: .compact) {
+            Toolbar {
+                Choices(["Pinsel", "Pixel", "Linie", "Rechteck", "Radierer", "Füllen", "Pipette", "Auswahl"],
+                    tool, name: "Werkzeug", presentation: .segments, change: i => tool = i)
+                Text("Breite", align: .end)
+                Choices(["1 px", "49 px"], width, name: "Strichstärke", presentation: .menu, change: i => width = i)
+            }
+        } }
+    }"#,
+    );
+    let w = &hub.windows[&1];
+    for scale in SCALES {
+        for width in [720, 976] {
+            let nodes = room(w, width, 560, scale);
+            let field = named(&nodes, "Strichstärke");
+            let tool = named(&nodes, if width == 720 { "Werkzeug" } else { "Pinsel" });
+            near(field.y, tool.y, "tool and stroke width");
+            let caption = named(&nodes, "Breite");
+            assert!(caption.y >= field.y && caption.y < field.y + field.height);
+        }
+    }
     w.close();
 }
 
@@ -687,7 +835,7 @@ fn notes_follow_their_inputs_and_keep_the_form_and_action_gaps() {
     let removed = named(&before, "Berth 12 is occupied.").height + m::TIGHT;
     near(named(&before, "Availability").y - named(&after, "Availability").y, removed, "clearing an error also removes its gap");
     click_button(w, "Delete");
-    assert!(named(&lint::nodes(w), "Berth input").value.is_none());
+    assert_eq!(named(&lint::nodes(w), "Berth input").value.as_deref(), Some(""));
     assert!(on(w, |w, _| w.picture.as_ref().unwrap().state["berth"] == ""));
     w.close();
 }
@@ -889,7 +1037,8 @@ const PANES: &str = r#"app Accounts {
         Panel(density: .compact) {
             Split(balance: .even, density: .regular) {
                 Section(title: "Clients", name: "Filter pane") {
-                    Field(query, name: "Filter", id: "filter", hint: "Find a client", change: t => query = t)
+                    Field(query, name: "Filter", id: "filter", hint: "Find a client by name, email address or telephone number",
+                        compact_hint: "Find a client", change: t => query = t)
                 }
                 Section(title: "Notes", name: "Notes pane") {
                     Editor(note, id: "notes", name: "Notes editor", change: t => note = t,
@@ -1191,7 +1340,7 @@ fn weekday_tracks_share_an_axis_and_larger_outputs_share_their_labels_baseline()
 }
 
 #[test]
-fn a_single_figure_and_its_one_action_stay_together_when_the_window_grows() {
+fn a_single_figure_and_its_actions_stay_together_as_the_window_changes() {
     let _lint = Lint::new();
     let hub = open_source(
         r#"app Count {
@@ -1199,23 +1348,50 @@ fn a_single_figure_and_its_one_action_stay_together_when_the_window_grows() {
         view {
             Panel {
                 Text("{count}", name: "Total", style: .figure, subject: .counter)
-                ActionBar { Button("Add one", press: () => count += 1) }
+                ActionBar {
+                    Button("Add one", press: () => count += 1)
+                    if count > 1 { Button("Reset", press: () => count = 0) }
+                }
+                if count == 1 { Button("Reset", press: () => count = 0) }
             }
         }
     }"#,
     );
     let w = &hub.windows[&1];
-    for scale in SCALES {
-        for (width, height) in [(320, 240), (330, 207), (480, 432), (840, 560), (320, 144)] {
-            let nodes = room(w, width, height, scale);
-            inspect(&nodes, &["Total", "Add one"], width, height);
-            let total = named(&nodes, "Total");
-            let add = named(&nodes, "Add one");
-            near(total.x + total.width / 2., add.x + add.width / 2., "figure and action");
-            near(width as f32 / 2., add.x + add.width / 2., "window and action");
-            assert!(bottom(total) < add.y && add.y - bottom(total) <= m::SECTION + 1., "{total:?} {add:?}");
+    for value in ["0", "1"] {
+        for scale in SCALES {
+            for (width, height) in [(320, 240), (330, 207), (480, 432), (840, 560), (320, 144)] {
+                let nodes = room(w, width, height, scale);
+                let labels: &[&str] = if value == "0" { &["Total", "Add one"] } else { &["Total", "Add one", "Reset"] };
+                inspect(&nodes, labels, width, height);
+                let total = named(&nodes, "Total");
+                let add = named(&nodes, "Add one");
+                assert_eq!(total.value.as_deref(), Some(value));
+                let ink = lint::drawn(w, review::drawn_text);
+                near(ink.iter().find(|t| t.label == value).unwrap().size, style::TITLE_SIZE, "figure size");
+                near(total.x + total.width / 2., add.x + add.width / 2., "figure and action");
+                near(width as f32 / 2., add.x + add.width / 2., "window and action");
+                assert!(bottom(total) < add.y && add.y - bottom(total) <= m::SECTION + 1., "{total:?} {add:?}");
+                if value == "1" {
+                    let reset = named(&nodes, "Reset");
+                    near(width as f32 / 2., reset.x + reset.width / 2., "added action");
+                    assert!(bottom(add) < reset.y && reset.y - bottom(add) <= m::SECTION + 1., "{add:?} {reset:?}");
+                }
+            }
         }
+        click_button(w, "Add one");
     }
+    // On the second increment both buttons occupy the same default bar.
+    let nodes = room(w, 320, 240, 1.);
+    inspect(&nodes, &["Total", "Add one", "Reset"], 320, 240);
+    let add = named(&nodes, "Add one");
+    let reset = named(&nodes, "Reset");
+    near(add.y, reset.y, "shared action row");
+    near(add.x, 320. - right(reset), "action bar margins");
+    click_button(w, "Reset");
+    let nodes = room(w, 320, 240, 1.);
+    absent(&nodes, &["Reset"]);
+    assert_eq!(named(&nodes, "Total").value.as_deref(), Some("0"));
     w.close();
 }
 
@@ -2260,7 +2436,7 @@ const ARCADE: &str = r#"app Arcade {
     view for line arcade.play {
         Commands("Game") { Button("Reset", press: () => score = "0") }
         Panel {
-            Readout(previous: "High score", problem: "") {
+            Readout(previous: "High score", problem: "", localize_problem: true) {
                 Field(score, change: s => score = s, name: "Points")
             }
             Playfield(world_width: 100, world_height: 80, camera: 5, landscape: false, framed: false, name: "World") {
@@ -2280,9 +2456,38 @@ const COMPONENTS: &str = r#"app Components {
             ColorPicker(ink, name: "Ink", change: color => ink = color)
             ThemeTool("load", data: "current", name: "Load", change: s => label=s)
             ActivityBrowser("Overview", ["Overview", "CPU"], change: s => label=s)
+            RemoteDisplay("1280x800", true, change: s => label=s)
+            VectorCanvas("select", change: s => label=s)
+            WaveEditor("linear", change: s => label=s)
+            SheetEditor("values", change: s => label=s)
+            ComparisonView("files", change: s => label=s)
+            DatabaseBrowser("browse", change: s => label=s)
+            FontBrowser("specimen", change: s => label=s)
+            PaintCanvas("brush/5", change: s => label=s)
+            VaultModel(id: "private") {
+                VaultNavigation(pages: ["history", "entries"])
+                VaultTools { VaultAction("new"); VaultAction("passwords"); VaultAction("history") }
+                VaultSearch()
+                VaultEntries(source: true)
+                VaultStatus()
+                PasswordPicker(account: true)
+            }
             TerminalTool("devices")
             TerminalTool("quick-apply", data: to_text(label), name: "Apply")
-            TerminalLayout(navigation: "sessions", setup: "welcome", resume: "welcome", change: s => label=s) {
+            TerminalLayout(navigation: "sessions", setup: "welcome", resume: "welcome", session_color: "", change: s => label=s) {
+                RexVault(preview: true) {
+                    VaultLink(position: "top")
+                    VaultNavigation(pages: ["entries", "access", "hosts", "history"])
+                    VaultSearch()
+                    VaultTools {
+                        VaultAction("share"); VaultAction("access"); VaultAction("revoke")
+                        VaultAction("hosts"); VaultAction("history")
+                    }
+                    VaultEntries()
+                    VaultStatus()
+                    VaultScope(all_hosts: true)
+                    VaultLifetime([15, 60], always: true, custom: true)
+                }
                 Navigator(mode: "sessions") {
                     NavigationItem("Sessions", key: "sessions", icon: "terminal") { HostTree(preview_rows: 2); NavigationAction("Add Host…", command: "app.add_host") }
                     NavigationItem("Activity", key: "activity", icon: "pulse") { ActivityList(preview_rows: 4, minimap: true) }
@@ -2409,6 +2614,7 @@ fn the_native_gallery_exercises_every_registered_control_argument_and_choice() {
         (PORTIONS, "Portions"),
         (ARCADE, "Coin"),
         (COMPONENTS, "Heading"),
+        (models::SERVICES, "Native controls"),
         (MANIFEST, "Totals"),
         (small_dashboard.as_str(), "Totals"),
         (large_dashboard.as_str(), "Totals"),
@@ -2436,6 +2642,7 @@ fn the_native_gallery_exercises_every_registered_control_argument_and_choice() {
         }
         w.close();
     }
+    models::documents(&mut seen);
     let gaps = expected().difference(&seen).cloned().collect::<Vec<_>>();
     assert!(gaps.is_empty(), "Add native gallery examples for {}", gaps.join(", "));
 }

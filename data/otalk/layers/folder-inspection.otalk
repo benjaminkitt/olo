@@ -1,0 +1,43 @@
+// @layer {"id":"folder-inspection","name":"Folder inspection","app":"tracker","origin":"olo","version":1,"host":[1,1],"base":[3,3]}
+// @add inspection-tools
+keep inspectItems = true "Show Quick Look and Get Info in the Navigator"
+// @add inline-edit
+keep inlineEdit = false "Let me type a location in the Navigator"
+// @after tracker-commands
+Button("Show Inspection Tools", id: "show-inspection", selected: inspectItems,
+    press: () => inspectItems = !inspectItems)
+Button("Edit Location Inline", id: "edit-inline", selected: inlineEdit,
+    press: () => inlineEdit = !inlineEdit)
+Line()
+// @replace tracker-navigator
+view folderNavigator(short: Bool) for lines tracker.navigator, tracker.options, tracker.inspection {
+    FolderNavigator(id: "navigator") {
+        FolderHome(id: "home")
+        FolderBack(id: "back")
+        if !short { FolderForward(id: "forward") }
+        if !window.narrow { FolderUp(id: "up") }
+        FolderLocation(editable: inlineEdit, id: "location")
+        if inspectItems {
+            FolderQuickLook(id: "quick-look")
+            if !window.narrow { FolderInfo(id: "info") }
+        }
+        FolderRefresh(id: "refresh")
+    }
+}
+// @spec
+- The Navigator offers Home and Quick Look. Wide windows also show Get Info. Layout can turn on location editing. {tracker.inspection}
+// @checks
+check tracker.inspection "Keep Quick Look beside a read-only location when a tile becomes narrow." {
+    resize(780, 520)
+    expect screen.has("home")
+    expect screen.has("info")
+    expect !screen.checked("edit-inline")
+    resize(336, 220)
+    expect screen.has("quick-look")
+    expect !screen.has("info")
+    click("edit-inline")
+    click("show-inspection")
+    expect !screen.has("quick-look")
+    expect screen.checked("edit-inline")
+    expect screen.count("items") == 1
+}

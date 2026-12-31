@@ -354,6 +354,12 @@ fn retrying_add_after_publication_preserves_the_login_and_any_later_edit() {
     let mut login = ItemCreateParams::new(onepassword::ItemCategory::Login, &vault, "Travel");
     let creation = Creation::new(&vault);
 
+    // Before rename there is no login yet. Retry must still insert it.
+    STOP.set(Some(("BeforePublish", false)));
+    assert!(v.add(&login, Some(&creation)).is_err());
+    assert!(v.unwritten() && v.recover(false).unwrap());
+    assert!(v.items(&vault).is_empty());
+
     // Interrupt the save after rename, at the directory sync.
     STOP.set(Some(("Published", false)));
     assert!(v.add(&login, Some(&creation)).is_err());

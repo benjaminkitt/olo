@@ -33,6 +33,10 @@ use std::{
     cell::Cell,
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use olo_keychain::{ScreenShares, shared};
@@ -50,6 +54,7 @@ pub(crate) mod draft;
 pub(crate) mod migrate;
 pub(crate) mod receipt;
 mod sealed;
+mod rex;
 
 const MAGIC: &[u8; 4] = b"TABV";
 const FORMAT: u8 = 1;
@@ -354,6 +359,8 @@ pub struct Vault {
     pub data: Data,
     /// The last write failed: `data` has what isn't in the file.
     unwritten: Cell<bool>,
+    // A lock or restart retires pending requests. Keep only proof digests.
+    selections: rex::Selections,
     /// The ids 1Password has given vaults and items made here, since this
     /// was opened: the new one by the one it had.
     pub renamed: HashMap<String, String>,
@@ -387,11 +394,24 @@ pub struct Creation {
     vault: String,
     at: DateTime<Utc>,
     retired: bool,
+    // Only the editor that reserved this ID can insert it, and only
+    // until the first rename succeeds. A sealed draft can predate
+    // publication, so a restored copy can only retry an existing row.
+    #[serde(skip)]
+    may_insert: Arc<AtomicBool>,
 }
 
 impl Creation {
     pub fn new(vault: &str) -> Self {
-        Self { id: new_id(), vault: vault.to_owned(), at: Utc::now(), retired: false }
+        Self { id: new_id(), vault: vault.to_owned(), at: Utc::now(), retired: false, may_insert: Arc::new(AtomicBool::new(true)) }
+    }
+
+    fn retired_in(&self, vault: &Vault) -> bool {
+        self.retired || vault.renamed.contains_key(&self.id) || vault.data.tombstones.iter().any(|t| t.id == self.id)
+    }
+
+    pub fn needs_new_id(&self, vault: &Vault) -> bool {
+        !vault.unwritten() && !self.retired_in(vault) && vault.entry(&self.id).is_none()
     }
 
     pub fn renamed(&mut self, ids: &HashMap<String, String>) -> bool {
@@ -621,7 +641,7 @@ impl Vault {
     }
 
     fn over(protected: Option<sealed::Store>, key: Zeroizing<[u8; 32]>, file: PathBuf, data: Data) -> Vault {
-        Vault { protected, sync_lost: false, key, file, data, unwritten: Cell::new(false), renamed: HashMap::new() }
+        Vault { protected, sync_lost: false, key, file, data, unwritten: Cell::new(false), selections: Default::default(), renamed: HashMap::new() }
     }
 
     /// Open a version 1 copy. Only the legacy tests omit the key file.
@@ -750,7 +770,7 @@ impl Vault {
         // failed. Only the untouched local creation can be retried.
         let mut installed = None;
         if let Some(c) = creation {
-            if c.retired || self.renamed.contains_key(&c.id) || self.data.tombstones.iter().any(|t| t.id == c.id) {
+            if c.retired_in(self) {
                 return Err(fail(ITEM_CHANGED));
             }
             for (at, e) in self.data.entries.iter().enumerate().filter(|(_, e)| e.item.id == c.id) {
@@ -766,6 +786,9 @@ impl Vault {
                     return Err(fail(ITEM_CHANGED));
                 }
                 installed = Some(at);
+            }
+            if installed.is_none() && !c.may_insert.load(Ordering::Acquire) {
+                return Err(fail(ITEM_CHANGED));
             }
         }
         let mut fields = params.fields.clone();
@@ -798,7 +821,11 @@ impl Vault {
         } else {
             self.data.entries.push(entry);
         }
-        self.save()?;
+        self.save_noting_rename(|| {
+            if let Some(c) = creation {
+                c.may_insert.store(false, Ordering::Release);
+            }
+        })?;
         Ok(item)
     }
 

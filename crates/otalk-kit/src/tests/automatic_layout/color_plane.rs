@@ -24,6 +24,39 @@ pub(super) const CHANNELS: &str = r##"app Paint {
 }"##;
 
 #[test]
+fn translated_rgb_fields_fit_both_the_panel_and_a_narrower_picker() {
+    crate::catalog::test_language::in_language("pt-BR", || {
+        let _lint = Lint::new();
+        let hub = open_source(
+            r#"app Colors {
+            state ink = #ffb480
+            view {
+                Panel(pad: 16) {
+                    ColorPicker(ink, id: "full", name: "Full", change: next => ink = next)
+                    ColorPicker(ink, id: "narrow", name: "Narrow", width: 160, change: next => ink = next)
+                }
+            }
+        }"#,
+        );
+        let window = &hub.windows[&1];
+        for scale in SCALES {
+            let nodes = room(window, 320, 320, scale);
+            let mut fields: Vec<_> = nodes.iter().filter(|n| n.role == "TextInput" && !n.offscreen).collect();
+            fields.sort_by(|a, b| a.y.total_cmp(&b.y));
+            assert_eq!(fields.len(), 6);
+            for (picker, width) in fields.chunks_exact(3).zip([288., 160.]) {
+                for field in picker {
+                    near(field.x, picker[0].x, "RGB field alignment");
+                    near(right(field), 16. + width - m::TEXT_INSET, "RGB values at the edge of the picker");
+                    assert!(field.width >= 24., "{field:?} at {scale}×");
+                }
+            }
+        }
+        window.close();
+    });
+}
+
+#[test]
 fn the_color_plane_has_room_beside_two_aligned_channel_rows() {
     let _lint = Lint::new();
     for source in [CHANNELS.to_owned(), CHANNELS.replace("Adjust channel", "Kanal anpassen").replace("Hue", "Farbton").replace("Saturation", "Sättigung").replace("Lightness", "Helligkeit")] {

@@ -1,0 +1,17 @@
+{
+  "actions.label": "प्रक्रिया की कार्रवाइयाँ दिखाएँ",
+  "all-readings.label": "सभी माप",
+  "browser.name": "गतिविधि",
+  "busiest.label": "सबसे व्यस्त प्रक्रियाएँ दिखाएँ",
+  "captions.label": "विवरण दिखाएँ",
+  "compute.label": "CPU और मेमोरी",
+  "cores.label": "CPU कोर दिखाएँ",
+  "defaults.label": "लेआउट रीसेट करें",
+  "filters.label": "प्रक्रिया फ़िल्टर दिखाएँ",
+  "io.label": "नेटवर्क और ड्राइव",
+  "layout-menu.label": "लेआउट",
+  "legends.label": "संकेत दिखाएँ",
+  "navigation.label": "नेविगेशन दिखाएँ",
+  "show-pulse.label": "नेटवर्क और CPU के ग्राफ़",
+  "spec.activity.layout": "“लेआउट” में चुनें कि “अवलोकन” में कौन से माप और प्रक्रिया सूची के बगल में कौन से नियंत्रण दिखें। मूल विकल्प बहाल करने के लिए “लेआउट रीसेट करें” चुनें।"
+}

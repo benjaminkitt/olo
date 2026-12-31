@@ -36,6 +36,10 @@ fn private_folder(path: &Path) -> Result<bool> {
     Ok(false)
 }
 
+fn skill_argument(path: &Path) -> Result<String> {
+    path.to_str().map(str::to_owned).ok_or_else(|| error(/* words */ "The folder path isn’t valid UTF-8."))
+}
+
 fn add(argv: &mut Vec<String>, flag: &str, value: String) {
     let at = argv.iter().position(|v| v == "--").unwrap_or(argv.len());
     argv.splice(at..at, [flag.to_owned(), value]);
@@ -440,7 +444,7 @@ fn codex(engine: &ArmadaEngine, home: &Path, found: io::Result<InHome>, revision
                 symlink(dest, path).map_err(links_failed)?;
             }
         } else {
-            disabled.push(path.join("SKILL.md").to_string_lossy().into_owned());
+            disabled.push(skill_argument(&path.join("SKILL.md"))?);
         }
     }
     Ok((registry.lock().unwrap().revision == revision).then_some(disabled))
@@ -510,7 +514,7 @@ impl ArmadaEngine {
     fn skills_to_launch(&self, agent: &StoredAgent) -> Result<(Vec<Installed>, Vec<Installed>)> {
         let m = &agent.manifest;
         let all = self.db.all_skills().map_err(db)?;
-        let rows: Vec<_> = all.into_iter().filter(|r| readers(r).contains(&m.cli) && valid_revision(r) && r.copies.first().is_some_and(|c| c.folder == saved_folder(&self.state_dir, r))).collect();
+        let rows: Vec<_> = all.into_iter().filter(|r| readers(r).contains(&m.cli) && valid_revision(r) && saved_here(&self.state_dir, r)).collect();
         let mut picked = BTreeMap::new();
         if !agent.lineage.is_fork && !agent.lineage.read_only_fork {
             for r in &rows {
@@ -561,7 +565,7 @@ impl ArmadaEngine {
         match m.cli {
             CliKind::Pi => {
                 for row in &selected {
-                    add(argv, "--skill", object(state, row).to_str().ok_or_else(unreadable)?.to_owned());
+                    add(argv, "--skill", skill_argument(&object(state, row))?);
                 }
             }
             CliKind::Antigravity => agy(rules, run, &selected, state, argv)?,
@@ -577,7 +581,7 @@ impl ArmadaEngine {
                     // a relative path must never stand in for this one.
                     let hash = hex(Sha256::new().chain_update(state.as_os_str().as_bytes()).chain_update(serde_json::to_vec(&(plugin, key)).unwrap()).finalize());
                     let bundle = state.join("skills/bundles").join(&hash);
-                    let argument = bundle.to_str().ok_or_else(unreadable)?;
+                    let argument = skill_argument(&bundle)?;
                     let manifest = format!(r#"{{"name":"{plugin}"}}"#);
                     if !bundle.exists() {
                         publish(&bundle, |stage| {
@@ -593,7 +597,7 @@ impl ArmadaEngine {
                     if !claude_plugin(&bundle, state, manifest.as_bytes(), &group).unwrap_or(false) {
                         return Err(error("The saved Claude plugin has changed. Check the skills/bundles folder on the host."));
                     }
-                    add(argv, "--plugin-dir", argument.to_owned());
+                    add(argv, "--plugin-dir", argument);
                 }
             }
             CliKind::Codex | CliKind::Command => unreachable!(),

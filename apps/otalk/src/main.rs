@@ -6,6 +6,7 @@ mod broker;
 mod bundled;
 mod context;
 mod desktop;
+mod documents;
 mod editor;
 mod exchange;
 mod host;
@@ -44,11 +45,13 @@ const HELP: &str = "\
   rex commands                Inspect local command declarations for the connected server
   rex keymap                  Inspect shortcuts, including your own arguments
   rex perform                 Read one local Rex intent as JSON from standard input
+  document APP [--window ID]  Read one JSON request on stdin. Reads and each kind of edit have separate permissions.
   open rex --quick-terminal   Show or hide the pinned local terminal
   open rex /path/to/folder    Open a local folder in the installed client
   provider-demo planner|availability   Use synthetic records
   probe APP [--safe]          Render once without returning any record values
   open APP [--safe] [--private] [--new-window] [--file /path] [--timings]
+  open compare --file /left --file /right   Compare two files or folders
   new-app [ID]                Ask a local agent to build an app or resume a draft
   new-apps | review-app ID    List drafts or inspect a checked submission
   discard-app ID             Retire a new app request and keep its source
@@ -88,7 +91,7 @@ const HELP: &str = "\
   offer FILE | send ALIAS ADDRESS FILE SHA256 | receive ALIAS ADDRESS SHA256
   inbox | received SHA256
   client                      Read versioned JSON requests, one per line
-  guide [TOPIC]               Start with guide api for agent requests
+  guide [TOPIC]               Use change for requests, update for conflicts, models for new apps
 
 Use a separate profile for tests. Removing an app preserves its data and personal source.
 ";
@@ -113,10 +116,31 @@ fn main() {
     olo_crash::install();
     art::register();
     otalk_sandbox::enable();
-    if let Err(e) = run(terminal::app_arguments(std::env::args().skip(1).collect())) {
+    otalk_package::Registry::observe_source_owner(|root, name| {
+        let records = root.join(".records");
+        if records.try_exists()? {
+            profile::private(&records)?;
+        }
+        otalk_store::Store::source_owner(&records, name)
+    });
+    if let Err(e) = arguments().and_then(|args| run(terminal::app_arguments(args))) {
         eprintln!("{}", json!({"ok":false,"error":format!("{e:#}")}));
         std::process::exit(1);
     }
+}
+
+fn arguments() -> Result<Vec<String>> {
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    let at = if args.first().is_some_and(|flag| flag == "--profile") { 2 } else { 0 };
+    let opening = args.get(at).is_some_and(|command| command == "open");
+    args.into_iter()
+        .enumerate()
+        .map(|(i, arg)| match arg.into_string() {
+            Ok(text) => Ok(text),
+            Err(file) if opening && i >= at + 2 && Path::new(&file).is_absolute() => Ok(olo_kit::instance::file_argument(Path::new(&file))),
+            Err(_) => bail!("Use UTF-8 for options and app names. Give open an absolute file path."),
+        })
+        .collect()
 }
 
 fn output<T: Serialize>(value: &T) -> Result<()> {
@@ -250,6 +274,18 @@ fn run(args: Vec<String>) -> Result<()> {
         ["inspect-layer", path] => return output(&Layer::open(path)?.preview()?),
         ["pack", source, file] => return output(&Package::open(source)?.pack(file)?),
         ["pack-layer", source, file] => return output(&Layer::open(source)?.pack(file)?),
+        _ => (),
+    }
+    if let ["bundled", rest @ ..] = args {
+        let [id] = rest else { bail!("Choose one bundled app.") };
+        ensure!(path.is_none(), "Use open to choose a specific profile.");
+        return bundled::open(id);
+    }
+    // A desktop app can install a private Rex profile long after startup.
+    // Use the same host registration for initial and later installs.
+    otalk_package::observe_live_inputs(broker::live_inputs);
+    otalk_package::coordinate_activation(activation::coordinate);
+    match args {
         ["demo", id, "--no-open"] => {
             let path = path.context("Choose a new profile with --profile for this demo.")?;
             return output(&broker::initialize_demo(path, id)?);
@@ -273,8 +309,6 @@ fn run(args: Vec<String>) -> Result<()> {
             if id == "inspector" {
                 return broker::inspector(&Profile::new(Some(path))?);
             }
-            otalk_package::observe_live_inputs(broker::live_inputs);
-            otalk_package::coordinate_activation(activation::coordinate);
             return desktop::open(Profile::new(Some(path))?, id, &[]);
         }
         ["demo", ..] => bail!("Choose one demo or a sample profile and an app. See {} help.", program_name()),
@@ -284,16 +318,11 @@ fn run(args: Vec<String>) -> Result<()> {
         }
         _ => (),
     }
-    if let ["bundled", rest @ ..] = args {
-        let [id] = rest else { bail!("Choose one bundled app.") };
-        ensure!(path.is_none(), "Use open to choose a specific profile.");
-        return bundled::open(id);
-    }
-    otalk_package::observe_live_inputs(broker::live_inputs);
-    otalk_package::coordinate_activation(activation::coordinate);
     let profile = Profile::new(path)?;
     let reg = profile.registry();
     match args {
+        ["document", id] => output(&documents::call(&profile, id, None)?),
+        ["document", id, "--window", n] => output(&documents::call(&profile, id, Some(n))?),
         ["rex", "inventory" | "commands" | "keymap" | "perform"] => output(&terminal::call(&profile, args[1])?),
         ["new-app"] | ["new-app", _] => new_window::open(profile, args.get(1).copied()),
         ["new-apps"] => output(&new_app::list(&profile)?),
@@ -322,7 +351,7 @@ fn run(args: Vec<String>) -> Result<()> {
                     "--safe" | "--private" | "--new-window" | "--timings" => (),
                     "--quick-terminal" if *id == "rex" => (),
                     link if *id == "rex" && link.starts_with("rex://") => (),
-                    path if Path::new(path).is_absolute() => (),
+                    path if olo_kit::instance::argument_path(path).is_some() => (),
                     _ => bail!("Unknown option {flag}."),
                 }
             }

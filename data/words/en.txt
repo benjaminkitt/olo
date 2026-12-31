@@ -404,6 +404,10 @@ Agent Screens waits for running screens to stop: {}.
 Agent Screens will update automatically once {} stops. Running screens were not interrupted.
 Agent Screens:
 Agent Settings
+Another client is comparing agent settings. Close that comparison, then try again.
+Close the agent settings comparison, then try again.
+Compare settings on “{}”
+{}, {} new
 Agent Settings on “{}”
 Merge
 Remembered
@@ -500,8 +504,8 @@ Allow Once
 Allow Realtime
 Allow Sleep
 Allow Sleep (awake until {})
+Allow This Session
 Allow This Terminal
-Allow This Terminal lets it add and change items without asking until Passwords locks.
 Allow it on the phone
 Allow programs on “{}” to sign in with your SSH keys? A terminal there asks, through {}.
 Allow rule
@@ -792,7 +796,6 @@ Asked by
 Asked by “{}” from {} in {}.
 Asked by “{}” from {}.
 Asked by “{}”.
-Asked now:
 Asking
 Asking GitHub for Olo's releases…
 Asking Olo Rex Client…
@@ -1790,6 +1793,7 @@ Cyan
 Cycles
 Czech
 DNS
+DNS Servers by Connection
 DNS servers:
 DSL
 Daemon
@@ -4621,6 +4625,7 @@ Permanent MAC address:
 Address assignment:
 Lease expires:
 Internet access:
+Last check passed
 Default route:
 Route priority:
 IPv4
@@ -6284,6 +6289,8 @@ Resuming the backup
 Return
 Reused Password
 Revert
+Restore the host list and permissions from when you opened this panel?
+Rex will remove or replace saved addresses in all profiles. Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
 Revert to Saved
 Revert to Saved…
 Revert to the last saved version of “{}”?
@@ -7056,6 +7063,11 @@ Stop Deleting
 Stop Ignoring
 Stop Minder & Its Subagents…
 Stop Minder…
+Stop Minder
+Stop Minder and Its Subagents
+Stop Minder & Its Subagents
+Rex interrupts each subagent before stopping the minder.
+Any subagents it minds continue under their parent tab.
 Stop Process
 Stop Recording
 Sharing your screen
@@ -10081,6 +10093,7 @@ sudo said no
 {} least, {} now
 {} left
 {} left Token Manager.
+{} lets commands add, edit, move and restore items without asking again.
 {} likely from {}
 {} link clipping.txt
 {} made the project “{}”, in {}
@@ -12495,6 +12508,10 @@ Browser couldn’t prepare a PDF of this page.
 Browser couldn’t read the document tree.
 Browser couldn’t save your choice. Try again.
 Browser couldn’t verify {}. Reinstall Browser, then check again.
+This Ladybird build lacks GPU support. Update Olo to use Browser.
+Browser couldn’t start GPU rendering. Check your graphics driver and reload the page.
+Browser couldn’t display this page on the GPU. Reload the page to try again.
+Browser couldn’t display the video on the GPU. The video returned to its tab.
 Browser couldn’t verify the site’s certificate.
 Browser doesn’t trust the issuer of this certificate.
 Browser engine
@@ -12594,7 +12611,6 @@ Find on this page
 Finish on your phone.
 Free memory after 20 minutes in the background
 From your last session
-GPU unavailable. Using software rendering.
 Generate Password
 Generate a 24-character password and fill this field?
 Get Code
@@ -13766,6 +13782,18 @@ No custom kinds
 Assigning an existing extension moves it to this kind.
 No Ethernet adapter
 Plug in a USB or Thunderbolt adapter to see its settings.
+No IPv4 router
+No default IPv4 route
+Repair Ethernet
+Move services into the order you prefer. The check mark shows the one in use.
+Ethernet has no default IPv4 route.
+Ethernet has no default IPv4 route. Wi-Fi is in use.
+Olo can retry automatically while this connection is active.
+Apply or revert your changes in {} first.
+Repair requested. The default IPv4 route is still missing.
+NetworkManager didn’t allow the repair.
+Ethernet couldn’t be repaired.
+DHCP router:
 Starting a hotspot disconnects this adapter from Wi-Fi.
 Olo keeps the WireGuard keys and uses only the VPN’s DNS while connected.
 Olo uses the first connected service. New services go last.
@@ -14596,6 +14624,7 @@ The original file was kept as “{}”.
 Couldn’t finish saving “{}”.
 The original file was kept in this folder as “{}”.
 The original file was kept in “{}” as “{}”.
+The existing picture will be lost.
 Replace “{}”?
 The original file will be kept in this folder as “{}”.
 The original file will be kept in “{}” as “{}”.
@@ -15141,7 +15170,7 @@ Refresh Sessions
 Remote host
 Remote {} → {}
 Remove Host…
-Remove “{}” ({}) from saved hosts? This disconnects the host and removes its grants. Its programs keep running.
+Remove “{}” ({}) and its desktop permissions? Rex disconnects this address in every profile. Programs keep running. Copies from another vault may still work.
 Rename Pane…
 Repeat Character Search
 Repeat Search
@@ -16169,6 +16198,2112 @@ Your own Rex server keeps its limits.
 {}’s Rex server gets its new limits when it next starts. Restarting it ends every tab’s program, so it isn’t restarted for you.
 {}’s own Rex server keeps its limits.
 “{}” is removed from “accounts” and “defaults”.
+Computer:
+Host name or IP address
+Use the account and Remote Desktop password on the other computer.
+Verify the certificate
+Compare this SHA-256 fingerprint with the one on the remote computer before signing in.
+Connect Once
+Ctrl+Alt+Delete
+Enter a computer name or IP address. Use a port from 1 to 65535.
+Enter a user name or a domain and user name separated by a backslash.
+Enter the Remote Desktop password.
+Sign-in failed. Check the user name, domain and password.
+The remote computer took too long to connect.
+The remote computer closed the RDP connection.
+The remote computer’s certificate changed. Check its fingerprint before trying again.
+Remote Desktop requires TLS and Network Level Authentication.
+Couldn’t connect to the remote computer.
+The remote computer’s certificate is invalid.
+Check the computer name and port, then try again.
+The remote computer denied access to this account.
+Change your password on the remote computer before signing in.
+The remote computer has locked this account.
+The remote computer couldn’t verify this account.
+The connection failed during sign-in.
+The remote computer took too long to sign you in.
+0 rows
+1 face found
+1 family
+1 glyph
+1 pixel differs
+1920 × 1080 px
+512 × 512 px
+64 × 64 px
+640 × 400 px
+A or U+0041
+A quoted field has text after its closing quote.
+A quoted field is missing its closing quote.
+A sheet can hold 524,288 fields and 8 MiB of CSV text.
+A sheet can hold 524,288 fields and 8 MiB of CSV or TSV text.
+Actual Pixels
+Add Layer
+Add Row…
+Add a row to “{}”
+Aligning lines…
+All Fonts
+Another file has replaced this database. Open it again.
+Another program changed this file. Use Save As to keep both versions.
+Apps will lose access to this copy. You can restore the file from Removed in Font Book.
+Arrow
+Ascender
+Average
+Axis
+BLOB (hex)
+BLOB · {} bytes
+Both files are empty.
+Both files have the same bytes.
+Both folders are empty.
+Bring to Front
+Browse
+Cells
+Cells can hold up to 32 KiB of text and can’t contain a null character.
+Change {} of {}
+Changed
+Character width
+Characters
+Check the files in this folder. A copy remains under “{}”.
+Check the value in “{}”.
+Checking font…
+Checking {} items…
+Choose Left
+Choose Left…
+Choose Right
+Choose Right…
+Choose a CSV file up to 8 MiB.
+Choose a TrueType or OpenType font for this account.
+Choose a WAV file with up to 256 MiB of audio.
+Choose a database in the file panel.
+Choose a different file for the PNG. This file holds your painting’s layers.
+Choose a different name for the SVG to keep your editable drawing.
+Choose a drawing saved by Draw (.olodraw).
+Choose a drawing tool
+Choose a file name.
+Choose a file smaller than 48 MiB.
+Choose a folder for the new database.
+Choose a folder. “{}” is not a folder or is a link.
+Choose a font for your account. Font Book can only change files in its own folders.
+Choose a font to preview without installing it.
+Choose a mono or stereo PCM or 32-bit float WAV file.
+Choose a name ending in “.{}”.
+Choose a name that no file uses yet.
+Choose a regular SQLite file.
+Choose a regular file or a folder.
+Choose a regular font file up to 64 MiB.
+Choose a still PNG image. Paint can’t edit animated PNGs.
+Choose a value type.
+Choose a visible layer with opacity above zero to paint.
+Choose another name for the recording.
+Choose folders with at most 64 levels of subfolders.
+Choose one or two files or folders.
+Choose two files or two folders.
+Choosing a file…
+Clear Layer
+Clear Selection
+Clearing…
+Click a character to copy it.
+Click a shape to label it or click the page to add text.
+Click an object to select it or drag to move it.
+Collection
+Column
+Columns:
+Compare
+Compare Again
+Compare as Files
+Compare as Images
+Compare the selected pair of files.
+Compare two files
+Compare two folders
+Compare two images
+Comparing bytes · {} MiB
+Comparing files…
+Comparing folders…
+Comparing images…
+Comparing line {}…
+Comparing pixels · {}%
+Comparing “{}” · {} MiB
+Constraints
+Copied {} in Font Book
+Copy Row
+Couldn’t compare these items
+Couldn’t export “{}”.
+Couldn’t make a preview of these images.
+Couldn’t open the file panel.
+Couldn’t open “{}”.
+Couldn’t open “{}”. {}
+Couldn’t read
+Couldn’t read the left folder. {}
+Couldn’t read the right folder. {}
+Couldn’t read “{}” as an image. {}
+Couldn’t read “{}”. {}
+Couldn’t save “{}”.
+Count
+Create Table
+Create a table to start adding rows.
+Creating database…
+Cutting…
+Definition
+Delete Row…
+Delete row {} from “{}”?\n\n{}\n\nYou can’t undo this deletion.
+Descender
+Deselect
+Designer
+Diamond
+Difference
+Differences Only
+Differences only
+Discard the SQL query?
+Discard the unfinished edit and the SQL query?
+Discard the unfinished edit?
+Drag a handle to resize. Double-click to edit a label.
+Drag an end to change where the line meets a shape.
+Drag from one shape to another to connect them.
+Drag to draw a diamond. Press Escape to select it.
+Drag to draw a rectangle. Hold Shift for a square.
+Drag to draw an ellipse. Hold Shift for a circle.
+Drag to select audio. Shift and the arrow keys adjust the selection.
+Draw (otalk)
+Draw Document
+Draw Line
+Draw can open drawings up to 1 MiB.
+Draw can’t open this version of the document or read all its shapes.
+Draw can’t write to this file. Use Save As to choose another name.
+Draw couldn’t save the file safely here. Choose another folder.
+Drawing tools
+Duplicate Layer
+Edit Cell
+Edit Label…
+Edit Row…
+Edit a row in “{}”
+Ellipse
+Enter a cell such as B4 or a range such as A1:C8.
+Enter a decimal number.
+Enter a finite number.
+Enter a label
+Enter a table name of up to 256 bytes.
+Enter a whole number.
+Enter one short SELECT statement.
+Enter two hexadecimal digits per byte.
+Exchange the left and right sides.
+Export PNG
+Export PNG…
+Export SVG
+Export SVG…
+Exporting PNG…
+Exporting SVG…
+Face in collection
+Family
+Files match · {}
+Fill
+Fill Down
+Fill Right
+Filled
+Filling…
+Find a font
+Find changed and missing files, including those in subfolders.
+Find character
+Finding fonts…
+First difference at byte {} (0x{})
+Fit
+Fit to Window
+Fixed Width
+Fixed width
+Folders match
+Follow changes line by line, or see where the bytes first differ.
+Font Book
+Font Book can remove and restore fonts in its own folders.
+Font Book couldn’t change this font.
+Font Book couldn’t locate your account’s data folder.
+Font Book couldn’t open a file panel.
+Font Book couldn’t open the confirmation window.
+Font Book will copy this file into your account’s fonts folder. The original stays where it is.
+Font Book will move this file back into your account’s fonts folder.
+Font Info
+Font weight
+Fonts
+Formula bar
+Full name
+Generated
+Glyphs
+Go to Cell…
+Go to cell
+Hexadecimal bytes
+Hidden
+Hold Shift for a horizontal or vertical line.
+Images
+Insert Row
+Insert a SUM formula for the selected range.
+Install Font
+Install Font…
+Install “{} {}” for your account?
+Integer
+Keep only the selected audio
+Label
+Label:
+Large values are read-only.
+Layer
+Layer name
+Layer name:
+Layer {}
+Layers
+Leave blank for the column default
+Left image
+Left only
+Left size
+Left…
+Line Width
+Loading font…
+Manufacturer
+Maximum
+Minimum
+Missing row ID.
+Mono
+My Fonts
+New Canvas
+New Database
+New Database…
+New Recording
+New Table…
+New drawing
+New table
+Next Change
+No differences.
+No matching fonts
+No removed fonts
+No tables yet
+No values have changed.
+Open Database
+Open Database…
+Open Drawing
+Open Font
+Open WAV File
+Open a SQLite database to browse its tables and edit rows.
+Open a SQLite database to inspect its schema.
+Open a SQLite database to inspect its tables, views and indexes.
+Open a SQLite database to run a read-only query.
+Open a drawing from the File menu.
+Opened file
+Opening database…
+Opening drawing…
+Opening file panel…
+Opening microphone…
+Opening the file panel…
+Opening “{}”…
+Outline
+Paint
+Paint can open images up to 4,096 pixels per side with up to 36 MiB of layer pixels.
+Paint couldn’t find the file.
+Paint couldn’t finish replacing the file. Check “{}” in the same folder.
+Paint couldn’t restore this painting.
+Paint couldn’t save the file here. Choose another folder.
+Painting
+Pasting…
+Path
+Pixels match
+Play the selection or start at the cursor
+Playback stopped because the output is unavailable.
+PostScript name
+Press Enter to apply the label or Escape to cancel.
+Previous Change
+Primary key {}
+Proportional
+Query
+Query results
+Read-only query
+Reading audio…
+Reading database…
+Reading folder…
+Reading “{}”…
+Ready to record
+Real
+Recalculate
+Recording stopped at 256 MiB. Save this take before starting another.
+Recording stopped because the audio could not be written fast enough.
+Recording.wav
+Rectangle
+Refresh the database to see the latest rows.
+Refresh the row before editing.
+Remove Font
+Remove Font…
+Remove Layer
+Remove “{} {}” from your account?
+Removed
+Removed fonts appear here.
+Rename Layer…
+Required
+Restore Font
+Restore Font…
+Restore “{} {}” to your account?
+Restoring recording…
+Return to the folder comparison.
+Right image
+Right only
+Right size
+Right…
+Row {}
+Rows {} to {}
+Run Query
+Run a read-only SELECT or WITH statement.
+Run one SELECT or WITH statement. Results appear here in pages of 64 rows.
+Running query…
+SELECT …
+SQL definitions
+SQL query
+SQL view
+SQLite computes this value.
+SQLite could not identify this row.
+SQLite could not read the columns.
+Sample text
+Save Drawing
+Save Recording As
+Save Row
+Save the CSV file as UTF-8 text before opening it.
+Saving changes…
+Saving drawing…
+Schema
+See both images at the same scale and mark pixels that differ.
+Select a range with an empty cell below it for the result.
+Select fewer cells to copy.
+Separate columns with commas. The table gets an integer id automatically.
+Separate the columns with commas. Use one word for each column name.
+Sheet
+Show Difference
+Show Formulas
+Show Waveform
+Side by Side
+Skipped link
+Slate
+Sound Recorder
+Special file
+Specimen
+Sphinx of black quartz, judge my vow.
+Start recording from the default microphone
+Start the query with SELECT or WITH.
+Stereo
+Styles
+Sum
+Swap Sides
+Table name
+Table name:
+Table or view
+Tables
+Tables and views
+Tables can’t safely save here. Choose a different folder.
+Tables saves formulas in the CSV file. Other programs may evaluate them.
+Tables supports 65,536 rows and 1,024 columns.
+Tables with triggers are read-only.
+That name is already in use. Choose a new file name.
+The WAV file contains no audio.
+The cell is outside the sheet.
+The clipboard couldn’t accept the selection. No cells were cleared.
+The destination already has a file with that name. Font Book left both files in place.
+The destination changed. Choose the file again.
+The destination no longer exists.
+The drawing contains a shape that can’t be saved.
+The file changed during comparison.
+The file changed during the save. Check “{}” before saving again.
+The file changed during the save. Check “{}” before trying again.
+The file changed on disk. Choose another name to keep both versions.
+The file changed on disk. Use Save As to choose where to save your changes.
+The file changed while Draw was reading it. Open it again.
+The file changed while Paint was reading it. Open it again.
+The file changed while Tables was reading it. Open it again.
+The file no longer exists.
+The font file changed. Refresh the list and try again.
+The item disappeared during comparison.
+The microphone is off on a test desktop.
+The microphone stopped sending audio.
+The new table already includes an id column.
+The query returned no rows.
+The recording could not be restored.
+The recording ended before all the samples could be saved.
+The recording is too large to restore.
+The row has changed. Refresh the table before editing it again.
+The schema has changed. Refresh the database before editing.
+The table has changed since the window closed. Databases left it untouched.
+The table no longer exists.
+The two images need more than 16 megapixels when aligned.
+These folders are too large. Compare a pair of subfolders instead.
+This WAV file contains invalid samples.
+This affects all {} faces in the collection.
+This change would affect other rows. SQLite rolled it back.
+This database has too many tables or an unusually long table name.
+This database is read-only.
+This drawing exceeds the 1 MiB limit.
+This face has no matching character.
+This file changed while it was opening. Choose it again.
+This file doesn’t contain a readable TrueType or OpenType font.
+This file is incomplete or uses a format Paint can’t read.
+This file is read-only. Use Save As to choose another file.
+This file is read-only. Use Save As to save a copy.
+This file no longer exists.
+This page has 768 objects. Delete one to add another.
+This table has more than 256 columns.
+This table has no rows.
+This table has too many definitions to show.
+This table hides its row ID.
+Try another name or collection.
+Type changed
+Type to replace NULL
+Units per em
+Untitled.csv
+Updating fonts…
+Use INTEGER, REAL, TEXT, BLOB or NUMERIC.
+Use at most 255 columns in addition to id.
+Use at most 4 KiB per value and 8 KiB per row.
+Use one read-only query without parameters.
+Use the .wav extension for a WAV file.
+Use the default microphone or open a WAV file.
+Value or formula
+Value type
+Views are read-only.
+Waiting for audio…
+Waveform
+White marks changed pixels.
+name TEXT, price REAL
+{} differ · {} skipped
+{} faces found
+{} families
+{} glyphs
+{} of {} differ
+{} pixels differ
+{} selected. Trim keeps the selection.
+{} skipped
+{} · Modified
+{} · Sum {} · Count {}
+{} · Unsaved
+{}… · {} bytes
+“{}” is too large. Choose an image under 64 MiB and 16 megapixels.
+Paint Background
+Couldn’t open these items
+Choose up to 32 items with absolute paths.
+Closing…
+This file isn’t a readable SQLite database.
+A pivot table groups by this column.
+A pivot table uses all the data you would delete.
+A pivot table uses this measure.
+A workbook can contain up to 128 sheets.
+AAC export needs libfdk-aac. You can export a WAV file instead.
+Above and Left of Selection
+Across
+Activate
+Activate for This Session…
+Activate “{} {}” for this session?
+Active Sheet
+Active Sheet as CSV…
+Active for this session
+Add Audio Track
+Add Audio Track…
+Add Chart
+Add Column
+Add Foreign Key
+Add Marker
+Add Mask
+Add Page
+Add Row
+Add Shape
+Add Sheet
+Add Tag
+Add Template
+Add Track
+Add a page
+Add marker
+Add to Collection
+Add to Favorites
+Add track
+Adding audio…
+Adjust Axis
+Adjustment
+Adjustments
+Airbrush
+Align
+Alignment
+All Files
+All classes
+All collections
+All columns
+All languages
+All tags
+All unsaved edits and conflict choices in this comparison will be lost.
+All weights
+Allow One Edit?
+Allow One Read?
+Alternates
+Amount
+An agent wants to read this document. The reply can include its contents.
+An agent wants to run “{}” on this document. No file will be saved.
+Another window is updating the font collections.
+Apply Changes
+Apply EQ
+Apply Filters
+Apply Gain
+Apply Mask
+Apply Patch
+Apply Patch…
+Apply Pattern
+Apply Routing
+Apply gain
+Apply these changes?
+Approval Flow
+Approved?
+Arabic
+Arrange
+Artboard
+Ascending
+Assets
+Audio Project
+Back Up Database
+Back Up Database…
+Bar
+Base
+Bass
+Begin Transaction
+Bilinear
+Black point
+Blend Mode
+Blink
+Block size
+Blur
+Borders
+Both
+Both copies were kept. Check “{}”. {}
+Brush
+Bytes {} to {}
+CSV keeps the active sheet’s entries only. It omits formatting, charts, rules and other sheets.
+Canvas Size
+Canvas Size…
+Cell
+Cell color
+Cell size
+Cell value
+Change Chart
+Change Handles
+Change Layer
+Change Object
+Change Size
+Change Weight
+Change title
+Changed regions
+Channel routing
+Channels
+Chart
+Chart Type
+Chart {}
+Charts
+Charts…
+Check Integrity
+Check the font, size and number format.
+Check the list entries, limits or condition.
+Check the number or enter a color as #RRGGBB.
+Check these tables: {}
+Checkbox
+Checking database…
+Checking patch context…
+Checking the destination…
+Chinese
+Choose Common Ancestor
+Choose Common Ancestor…
+Choose Folder…
+Choose Git File…
+Choose PNG, JPEG, WebP, TIFF, BMP or GIF for the exported image.
+Choose Recordings Folder
+Choose UTF-8 text up to 8 MiB.
+Choose WAV, FLAC, MP3, AAC, M4A or Ogg.
+Choose a File in a Git Working Tree
+Choose a GIMP palette with up to 64 colors.
+Choose a PDF file.
+Choose a Tables workbook to keep all sheets, formatting and charts.
+Choose a UTF-8 patch.
+Choose a UTF-8 text file.
+Choose a Value
+Choose a Whisper Model
+Choose a chart.
+Choose a column inside the selected range.
+Choose a column width from 16 to 2,048 points.
+Choose a common ancestor first.
+Choose a completion
+Choose a delimiter that gives at most 1,024 columns.
+Choose a destination other than the opposite file.
+Choose a destination within the sheet.
+Choose a different file for the image. This file holds your painting’s layers.
+Choose a different file to keep the original workbook.
+Choose a different name to keep your editable drawing.
+Choose a file in a Git working tree.
+Choose a file in this working tree.
+Choose a file up to 24 MiB.
+Choose a font size from 5 to 96.
+Choose a highlight color.
+Choose a larger sheet or a smaller type size.
+Choose a local Whisper model
+Choose a local Whisper model in GGML format.
+Choose a margin from 0 to 144 points.
+Choose a mono or stereo recording.
+Choose a name ending in “.gpl”.
+Choose a named range.
+Choose a page range within this sheet.
+Choose a pivot table to refresh.
+Choose a recordings folder
+Choose a row height from 12 to 1,024 points.
+Choose a shape to add it to this page.
+Choose a smaller print area or fewer repeating headers.
+Choose a smaller range or a valid cell format.
+Choose a source with a header, data rows and the selected columns.
+Choose a supported specimen edit.
+Choose a unified patch for one file.
+Choose a unique sheet name of up to 63 characters.
+Choose a valid operation and text range.
+Choose a valid saved comparison.
+Choose a visible pixel layer or mask.
+Choose a visible, unlocked layer to draw.
+Choose an audio file smaller than 256 MiB.
+Choose an audio file to add as a track.
+Choose at least one column to import.
+Choose at least two rows and a column to sort by.
+Choose fewer files. Together they exceed 128 MiB.
+Choose fewer groups or column labels for this pivot table.
+Choose one or two files, two folders or a pair and their common ancestor.
+Choose two separate folders.
+Choose up to 128 repeating rows.
+Choose up to 32 repeating columns.
+Choose up to {} font files at a time.
+Class
+Clear Clipping
+Clear Formatting
+Clear Guides
+Clear Recent Files
+Click for a corner or drag for a curve. Click the first point to close the path. Enter finishes an open path.
+Clip
+Clone stamp
+Close Query Tab
+Close a query tab before opening another.
+Close or Open Path
+Cloud
+Collection or tag
+Collections
+Color wheel
+Colors per channel
+Column Type
+Column type
+Combine Paths
+Combining paths…
+Comma
+Commit all {} operations? You can’t undo them after they’re saved.
+Commit saves all operations together.
+Commit this transaction before adding more changes.
+Committing changes…
+Commit…
+Common ancestor
+Compact Database
+Compact Database…
+Compact this database? SQLite rebuilds the file and may change row IDs.
+Compare Git Revisions…
+Compare Schemas
+Compare Schemas…
+Comparing Git revisions…
+Comparison tools
+Complete Word
+Compressor
+Condition
+Conditional Color
+Conflict {} of {} · {} unresolved
+Connect to Server
+Connect to Server…
+Connections are read-only and require a trusted TLS certificate. The password stays in memory until you disconnect.
+Connector
+Contrast
+Convert SVG masks, clips and filters to paths before importing.
+Convert to Path
+Copied specimen
+Copy Change to Left
+Copy Change to Right
+Copy Left Image
+Copy Merged
+Copy Right Image
+Copy Specimen
+Copy a WAV recording first.
+Copy a bitmap image first.
+Copy drawing objects, an image or text to paste here.
+Copy from “{}” to “{}”
+Copy these changes before closing.
+Copy to Left
+Copy to Right
+Copying image…
+Copying objects…
+Couldn’t discard the recovery copy.
+Couldn’t open this file.
+Couldn’t read Git revision “{}”. {}
+Couldn’t read the recovery folder.
+Couldn’t recover this document.
+Couldn’t restore this working copy.
+Couldn’t save a recovery copy.
+Couldn’t update recent files.
+Create Chart…
+Create Index
+Create Pivot Table
+Create file
+Create folder
+Crop to Selection
+Currency
+Curves
+Custom Size…
+Darken
+Dashed
+Database tools
+Database type:
+Database:
+Deactivate
+Deactivate Font…
+Deactivate “{} {}”?
+Default value
+Define
+Define Name
+Define Name…
+Delete Columns
+Delete Layer
+Delete Node
+Delete Page
+Delete Rows
+Delete Sheet
+Delete rows
+Delimited Text
+Delimiter
+Descending
+Desktop · {}
+Discard Changes…
+Discard Copy
+Discard all pending changes and unsaved queries?
+Discard all pending changes?
+Discard all unsaved queries?
+Discard all {} pending operations?
+Discard changes?
+Discard the unsaved query in this tab?
+Discretionary ligatures
+Distraction-Free Mode
+Distribute
+Distribute Horizontally
+Distribute Vertically
+Drag a node or handle. Double-click an edge to add a node or a node to change its handles.
+Drag a vertical guide. Hold Shift for a horizontal guide or Alt to remove one.
+Drag around objects or Shift-click to select several.
+Draw Path
+Draw Shape
+Draw can open files up to 32 MiB.
+Draw couldn’t copy the selected objects.
+Drop Column
+Drop Index
+Dropdown List
+Dropping a column deletes all its values.
+Duplicate Sheet
+Duplicates
+Edit Both Sides
+Edit Label
+Edit Mask
+Edit Nodes
+Edit Path
+Edit Range
+Edit Row
+Edit Schema…
+Edit Specimen
+Edit Text…
+Edit marker
+Edit metadata
+Edit notes
+Edit or rasterize the text before painting on this layer.
+Edit “{}”
+Effects
+Embed the linked images in the SVG before importing.
+Encoding
+English
+Enter a branch, tag or commit.
+Enter a column letter, such as B.
+Enter a page size from 48 to 16384 pt.
+Enter a server, port, database, username and password.
+Enter a six-digit hexadecimal color, such as #486481.
+Enter a value or condition to filter by.
+Enter text to find.
+Enter text, a font and a size from 1 to 512 pixels.
+Equalizer
+Eraser
+Example
+Example data
+Example notebook
+Example SSD
+Integrated graphics
+Excel Workbook…
+Exclude files and folders
+Exclude names
+Export Audio
+Export Audio…
+Export CSV
+Export CSV…
+Export Image
+Export Image…
+Export JSON
+Export JSON…
+Export PDF
+Export PDF…
+Export Patch
+Export Patch…
+Export filtered rows
+Exported {} rows.
+Exporting audio…
+Exporting drawing…
+Fade In
+Fade Out
+Fade in
+Fade out
+Families
+Favorite
+Fill Series
+Filter Families
+Filter Rows
+Filter by Value
+Filter rows
+Filters
+Find and Replace
+Find and Replace…
+Find recordings
+Finding character…
+Finding inputs…
+Finding recordings…
+Finding…
+Finish Path
+Finish the current operation first.
+Firewall
+First Column
+Fit Images
+Fit Project
+Fit to width
+Flatten Image
+Flowchart
+Flower Study
+Fold Unchanged Lines
+Follow Key
+Follow Key…
+Font Book couldn’t copy the specimen.
+Font Book couldn’t locate a private folder for these fonts.
+Font Book will delete the temporary copy. The original stays where it is.
+Font Inspector
+Font Tools
+Font family
+Font size
+For AAC, use a standard sample rate between 8 and 48 kHz.
+For Excel, use sheet names up to 31 characters without brackets, slashes, colons, question marks or asterisks.
+Foreign key
+Format Cells
+Format Cells…
+Format SQL
+Freeze Panes
+From table
+From the ferry we could see the whole city. Sunlight reflected off the upper floors and the last of the fog lifted from the bay.
+From “{}”
+Gain
+Gamma × 100
+Git
+Go to Range
+Go to frame
+Gradient
+Grayscale
+Greek
+Grid lines
+Group by
+Hardness
+Header row
+Heading
+Headphone monitoring
+Headphones disconnected.
+Hebrew
+Height:
+Hexadecimal
+Hide Columns
+Hide Inspector
+Hide Panels
+Hide Rows
+Highlight Whole Words
+Highlight whole words
+Highlights
+Hindi
+Hue
+Ignore Case
+Ignore Line Endings
+Ignore Whitespace
+Ignore pattern
+Image Size
+Image Size…
+Import CSV
+Import CSV…
+Import JSON
+Import JSON…
+Import SVG
+Import SVG…
+Import Text
+Import Text…
+Import rows
+Import {} rows
+Include names
+Input gain
+Input or Output
+Input unavailable
+Insert Columns
+Insert Node
+Insert Rows
+Inserting here would push data off the sheet.
+Inspect Value…
+Inspector
+Install Fonts
+Install {} font files for your account? The originals stay where they are.
+Integrity Check
+Internet
+Intersect
+Invert Colors
+Keep at least one row and column visible.
+Keep at least one sheet in the workbook.
+Keep original in “{}”
+Korean
+Landscape
+Language sample
+Lasso
+Layer Mask
+Left branch
+Left revision
+Left text
+Levels
+Library
+Lighten
+Line endings
+Line {}, column {} · {}
+Lining
+List items
+Loading fonts…
+Loading image…
+Lock Alpha
+Lock Object
+Locked
+Lower
+Magic wand
+Margin
+Marker name
+Marker {}
+Markers
+Master volume
+Merge Down
+Merge from Git Base
+Merge result
+Merging changes…
+Middle
+Midrange
+Midtones
+Minimum gap
+Missing characters
+Mixer
+Monospace
+Mountain Lake
+Move Columns
+Move Layer
+Move Left
+Move Page
+Move Right
+Move Rows
+Move Selection Here
+Move clip
+Move the clip to a gap long enough to hold it.
+Move to Layer
+Multiply
+Name, character or U+0041
+Named ranges
+Navigator
+Nearest neighbor
+Needs Review
+New Query Tab
+New Shapes
+New name
+Next Marker
+Next Region
+No change selected.
+No conflict selected.
+No differences with these filters.
+No fonts are available.
+No indexes
+No markers
+No matching cells.
+No matching columns, tables or keywords.
+No matching font
+No matching recordings
+No numeric values
+No objects on this layer
+No pending changes.
+No quiet section matches these settings.
+No tables found
+No transcript
+Noise and silence
+Noise floor
+Normalize
+Number format
+Numerals
+Objects
+Office Network
+Oldstyle
+Opacity (%)
+Open Comparison
+Open Comparison…
+Open Palette
+Open Palette…
+Open Query
+Open Query…
+Open Recent
+Open Recording
+Open a copy of “{}” with your unsaved changes? The original file will stay unchanged.
+Open or record audio first.
+Open these comparison inputs?
+Open two text files first.
+OpenDocument Spreadsheet…
+OpenType
+Opening comparison…
+Opening input…
+Operation
+Optimize Database
+Optimize Database…
+Outside image
+Overlay
+Page Setup
+Page Setup…
+Page height
+Page width
+Paint and Font Book can use a temporary copy until you deactivate it or sign out.
+Paint couldn’t copy the image to the clipboard.
+Paint couldn’t save the palette. Choose another file.
+Palette
+Pan
+Paper
+Parent table
+Paste Specimen
+Paste rows
+Pasting objects…
+Patch context differs at line {}.
+Pen
+Pencil
+Pending changes
+Pending changes · {}
+Percent
+Pick color
+Pie
+Pin Face
+Pin View
+Pin up to three faces, then choose another family to compare. Pair uses the first pin for body text.
+Pinned Faces
+Pinned View
+Pivot Table
+Pivot Table…
+Pixel
+Pixel Art
+Pixel Grid
+Pixelate
+Place Guide
+Place Image
+Place Image…
+Place the text inside the canvas.
+Plan
+Plan {}
+Posterize
+Preparing folder changes…
+Preparing rows…
+Preparing specimen…
+Preparing the comparison…
+Preparing the patch…
+Preview Left to Right…
+Preview Right to Left…
+Previous Marker
+Previous Region
+Print Specimen
+Print area
+Printing…
+Processing audio…
+Processing file…
+Properties
+Proposed migration
+Publish
+Query History
+Query plan
+Query {}
+Queue
+Radius
+Raise
+Range name
+Rasterize Text
+Ratio
+Reading Git branches…
+Reading clipboard…
+Reading query…
+Reading relationships…
+Reading text…
+Reading value…
+Recent
+Record a new track at the cursor
+Recording source
+Recording tools
+Recordings
+Recover
+Recover Document
+Recover Documents
+Recovered changes
+Reduce Noise
+Reduce noise
+Refresh Automatically
+Refresh Inputs
+Refresh Pivot Table
+Refresh automatically
+Region {} of {} · ({}, {}) to ({}, {})
+Regular expression
+Related rows
+Relationships
+Relationships…
+Remote tables are read-only.
+Remove Chart
+Remove Effects
+Remove Fonts
+Remove Fonts…
+Remove Guide
+Remove Mask
+Remove Name
+Remove Rules
+Remove Silence
+Remove Track
+Remove effects
+Remove from Favorites
+Remove marker
+Remove silence
+Remove track
+Remove {} files from your account? You can restore them from Removed.
+Rename Column
+Rename Layer
+Rename Page
+Rename Sheet
+Rename track
+Reopen Olo Rex Client (otalk) with the same profile to reconnect this window.
+Repeat columns
+Repeat rows
+Replace Text
+Replace and keep backup
+Replace the selected swatch
+Resampling
+Reset Clone Source
+Reset Typography
+Resize Cells
+Resize Page
+Resize Selection
+Resize Selection…
+Resolve Conflict
+Restore Fonts
+Restore Fonts…
+Restore {} font files to your account?
+Result {}
+Review Changes…
+Review SQL…
+Review the schema changes and back up your database before running this migration.
+Revise
+Right branch
+Right revision
+Right text
+Roll Back…
+Rotate
+Rotation
+Router
+Row
+Rule
+Run a SELECT to see its rows. SQLite writes go to review.
+SQL completion
+SQL statement
+SQLite compacted the database.
+SQLite found no foreign keys.
+SQLite found no integrity or foreign key errors.
+SQLite updated the query planner statistics.
+Sans serif
+Saturation
+Save Comparison
+Save Comparison…
+Save Left
+Save Left As
+Save Merge Result
+Save Migration
+Save Migration…
+Save Palette
+Save Palette…
+Save Project As
+Save Query
+Save Query As…
+Save Result…
+Save Right
+Save Right As
+Save Value
+Save Value…
+Save a Tables workbook to keep charts, rules, pivot settings and the print layout.
+Save or discard your edits before switching comparisons.
+Save the result separately to keep both inputs and the common ancestor.
+Saved Comparison
+Saved PDF
+Saved. Backup in “{}”.
+Saving file…
+Saving query…
+Scatter
+Script
+Search column
+Search table
+Select a family.
+Select a shorter section to copy.
+Select a shorter section to join.
+Select a shorter section to remove silence.
+Select a smaller range to fill.
+Select by color
+Select fewer cells to format.
+Select one SQL statement to run.
+Selecting…
+Selection only
+Semicolon
+Sent to printer
+Set Cell
+Set Rule
+Set peak to −1 dB
+Shadow
+Shadows
+Shapes
+Sharpen
+Sheet Options…
+Sheet name
+Shorten the specimen or reduce the type size.
+Show All Columns
+Show All Rows
+Show Inspector
+Show Line Numbers
+Show Object
+Show Query Plan
+Show line numbers
+Show rulers
+Show {} families
+Skipped columns use their SQLite defaults.
+Smooth or Corner
+Smoothing
+Smudge
+Solo
+Some formatting could not be preserved.
+Some formulas use features outside Tables. Check the results before saving.
+Some text can’t be read with this encoding. Choose another encoding.
+Sort Rows
+Sort and Filter
+Sort and Filter…
+Sound Recorder couldn’t recognize this audio file.
+Specimen edits appear here.
+Specimen text
+Split
+Spreadsheet Tools
+Stage
+Start or End
+Start the name with a letter or underscore. A name can’t be a cell address.
+Stroke
+Stylistic alternates
+Subtract
+Summarize by
+Swap Colors
+Swap channels
+Synchronize
+Synchronize Scrolling
+Synchronize scrolling
+Syntax Highlighting
+Syntax highlighting
+System font
+Tab · {}
+Table checksums match
+Tables omits macros and links to other workbooks.
+Tables opens the cell data. Some drawings, filters and page settings are omitted.
+Tables skipped names that refer to formulas or unsupported ranges.
+Tablet pressure
+Tabular
+Templates
+Temporary
+Text Style
+Text color
+Text comparison supports 100,000 lines and 16 KiB per line.
+Thai
+That playback stream has ended. Refresh the inputs.
+The AAC encoder couldn’t finish this recording.
+The backup is ready.
+The channel count or sample rate changes partway through this file.
+The clipboard did not accept the recording.
+The clipboard doesn’t contain a valid range.
+The clipboard has no text or table that fits this sheet.
+The database server took too long to respond.
+The decoded recording would exceed 256 MiB.
+The destination folder is missing.
+The edit history is too large for one project.
+The encoder couldn’t finish the audio file.
+The encoder couldn’t open this format at the recording’s sample rate.
+The encoder couldn’t write all the audio samples.
+The file changed. Check “{}” before exporting again.
+The files changed on disk. Save a copy before refreshing.
+The font collections file is full.
+The image is incomplete or too complex for Draw.
+The library already contains a copy of this font data.
+The merge exceeds 8 MiB or 10,000 conflicts.
+The merged text exceeds 8 MiB.
+The new column references the parent table’s primary key.
+The page range is outside the specimen.
+The pasted range would extend past the sheet.
+The patch exceeds 20 MiB.
+The patched file exceeds 8 MiB.
+The print area has no visible cells.
+The repeating headers fill the page. Choose fewer rows or columns.
+The replacement would make a cell too long.
+The result is empty or too complex. The original shapes are unchanged.
+The result is too complex for this page.
+The schemas match.
+The secure connection failed. Check the server name, certificate and sign-in details.
+The selected group column is empty.
+The selection is already at the edge.
+The selection is no longer available.
+The selection is silent.
+The selection is too large for this page.
+The selection would be outside the canvas.
+The series exceeds the numeric range.
+The server could not complete this read-only request.
+The source sheet is missing.
+The text would be too small. Turn off Fit to Width or select a smaller print area.
+The transcript is too long for this project.
+The value in {} doesn’t meet the validation rule.
+The workbook exceeds 24 MiB.
+There are no changes to export.
+There are no files to copy in this direction.
+This Sound Recorder project is damaged or incomplete.
+This comparison changed. Read it again.
+This document is unavailable.
+This drawing exceeds the 32 MiB limit.
+This encoder needs libsndfile 1.2 or later. You can export a WAV file instead.
+This file has no supported audio track.
+This font family is unavailable.
+This font has damaged tables. Open it in Font Info to review them.
+This project has no room for another take.
+This recording contains invalid samples.
+This recording contains no audio.
+This selection cannot take another effect.
+This text layer is too large. Reduce the size or shorten the text.
+This version is read-only.
+This version of Tables can’t read that workbook format.
+This workbook contains too many cells.
+This workbook has an invalid sheet, format or range.
+This workbook has too many names.
+This workbook is incomplete or damaged.
+This workbook is too large to open in Tables.
+Threshold
+Threshold · {}
+To table
+To “{}”
+Tolerance
+Tool Options
+Top Row
+Total
+Track
+Track mix
+Track name
+Track volume
+Track {}
+Tracker couldn’t read this project.
+Tracks
+Transaction
+Transcribe
+Transcribe…
+Transcribing locally…
+Transcription needs audio at 8 kHz or higher.
+Transform
+Transform Selection
+Treble
+Turkish
+Two files have the same name or font data. Choose one copy.
+Ukrainian
+Undo this resolution to choose another version.
+Unfinished edit
+Unfreeze Panes
+Unified Diff
+Union
+Unique
+Unlock alpha or rasterize the text before moving selected pixels.
+Unpin
+Unpin Face
+Unpin a face before adding another.
+Unsaved documents are available.
+Update query planner statistics for this database?
+Updated {} of {} files. Stopped at “{}”.\n{}
+Updating database…
+Use .olorec for a Sound Recorder project.
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv.
+Use .olotables to keep every sheet and format. A plain sheet can also be saved as .csv or .tsv.
+Use Base
+Use Both
+Use Color
+Use Import Text to choose the file’s character encoding.
+Use Left
+Use Right
+Use Selection
+Use a .{} file name for this export.
+Use a pattern of at most 1,024 bytes.
+Use an .olotables name to save the workbook, or choose an export format.
+Use for Body
+Use shorter filename filters.
+Use up to 144 points of margin, 128 rows and 32 columns.
+Validation
+Validation…
+Value format
+Values
+Vertical Bar
+Wait for Compare to finish aligning the text.
+Web Application
+Weight
+Whisper found no speech in this mix.
+White
+White point
+Whitespace
+Width:
+Workbook
+Working tree
+Workstation
+Write “{}”
+Writing {} of {} · {}
+Writing…
+Yes, No
+Zoom in, then drag to pan.
+Zoom to Selection
+Zoom · {}%
+pause
+track
+tracks
+{} isn’t a date.
+{} isn’t a number.
+{} of {} operations completed. “{}” · {}
+{} operations
+{} operations completed.
+{} regions
+{} tracks
+{} · Window {} · Tab {}
+{} · {} × {} · {} sheets
+{}\n\n{} operations will run. Compare will keep backups for all {} files it replaces. Stopping leaves completed operations in place.
+{}… ({} bytes in all)
+“{}” changed after it was opened. Review the comparison again.
+“{}” is protected, linked or not a regular file. Save a copy elsewhere.
+36 pt / 16 pt
+A foreign key refers to a missing column.
+A foreign key refers to a missing table.
+A number is not finite.
+Allow Native Controls?
+Allow “{}” to use {} in this window?
+Broad wash
+Brush presets
+Check the cell value.
+Check the size and encoding of the imported values.
+Choose Use Sample to keep a proof in your draft.
+Choose a BLOB.
+Choose a UTF-8 SQL file.
+Choose a column.
+Choose a complete value.
+Choose a destination column.
+Choose a destination folder.
+Choose a file action.
+Choose a filter column.
+Choose a nonempty cell.
+Choose a read-only SELECT without locks or file operations.
+Choose a read-only query.
+Choose a relationship for this table.
+Choose a row with a complete foreign key.
+Choose a row.
+Choose a search column.
+Choose a single SELECT without session variables or escape sequences.
+Choose a sort column.
+Choose a table with at most 256 visible columns.
+Choose a table, index or row change.
+Choose a table.
+Choose a width on the toolbar to adjust the brush.
+Choose an editable column.
+Choose an editable row.
+Choose at most 256 columns.
+Choose up to 256 columns.
+Clean edge
+Compact Viewer
+Compare Languages
+Compare Numbers
+Connect to View
+Couldn’t open Rex
+Discard…
+Editorial Pair
+Enter a name.
+Fine ink
+Generated columns are read-only.
+Give each column a short, nonempty name.
+Import a smaller batch of rows.
+Index lookup
+Ink and wash
+Invalid decimal value.
+Invalid text value.
+Make the window larger to see the computer and account.
+Map at least one column.
+Map each destination column only once.
+Move the contents of {} before expanding the pivot table.
+Open a database.
+Open the original SQLite table to inspect a large value.
+Open this Rex tool?
+Paste fewer rows at a time.
+Paste up to 1 MiB at a time.
+Paste up to 1,024 rows and 256 columns at a time.
+PostgreSQL environment settings override this connection. Remove the overrides before connecting.
+Presets
+Proofs
+Recovered changes can only be copied.
+Recovered copy of “{}”
+Refresh the row.
+Remote Desktop needs a complete sign-in form and session bar.
+Remove comments and use the server’s identifier quotes.
+Select a BLOB or text value.
+Select complete rows that haven’t been deleted.
+Session Color…
+Show 1 family
+Show Edit Shortcuts
+Show Layer Colors
+Show Presets
+Show Proofs
+Show Toolbox
+Subquery
+Tabular Numbers
+Tabular numbers apply to pinned faces too.
+Temporary index
+The backup took too long. Try again when the database is idle.
+The controls can connect to a database and run queries you choose.
+The controls can connect to a remote desktop you choose.
+The controls can preview fonts and ask to install or remove them.
+The controls can record audio when you press Record. The app receives display choices only.
+The controls can request a screenshot.
+The controls can show local folders and file details.
+The controls show running programs and their resource use.
+The database is busy. Try the backup again.
+The file contains no rows.
+The filter column no longer exists.
+The key column no longer exists.
+The migration script is too large.
+The night ferry
+The parent key is incomplete.
+The paste extends beyond the editable rows on this page.
+The paste extends beyond the last column.
+The pending changes are full.
+The previous pivot range is unknown. Create a new pivot table.
+The row is unchanged or too large.
+The schema is too large to compare.
+The table changed. Refresh the database.
+The tables have no matching columns. Write an explicit data conversion before changing this schema.
+This change would break a foreign key.
+This database has too many relationships to draw.
+This document action isn’t available.
+This edit isn’t available.
+This file is too large. Choose a smaller file.
+This statement would change other rows.
+Use Sample
+Use hexadecimal bytes in $blob.
+Use one statement of at most 32 KiB.
+Use one write without parameters or RETURNING.
+View Once
+View only
+You can browse folders and create, move or remove files here. The app receives view settings only.
+You can open, edit and save documents here. The app receives tool and display choices only.
+“{}” may open a terminal in this app’s own Rex profile. Shared preferences stay closed. The app can’t see your sessions or choices.
+“{}” opens shared desktop preferences and may open a terminal in this app’s own Rex profile. The app can’t see your hosts or choices.
+{n} layers
+{n} pages
+{n} objects
+Open Result Query
+Open a SQLite database to run queries and review changes.
+All windows now use version {}. To restore version {}, right-click the app’s title tab and choose “{}”.
+App Update
+App Versions…
+Binary file ({} bytes)
+Both you and Olo changed this item. Choose which version to keep.
+Cancel Edit
+Checking the app and your layers…
+Choose a version of {}
+Choose how to handle the older layer.
+Closing the comparison…
+Closing the review discards your combined text. Your running app stays unchanged.
+Combined source
+Comparison closed.
+Current version
+Discard Combined Source?
+Included with Olo
+Join Clips
+Layer · {}
+Letter case
+No file in this version.
+No update is available.
+Olo combined changes to different lines in {}. Review the result before updating.
+Olo found local source edits. Review how they combine with the update.
+Olo restored version {} and its layers. To update again, right-click the app’s title tab and choose “{}”.
+Open Edit Source to see the whole file.
+Personal layer
+Preparing both versions…
+Previous version
+Proposed version
+Removed in this version.
+Restore Previous Version?
+Restore the app and its layers from before the update. Later edits stay in source history. Your documents stay in place.
+Restore version {}
+Restore version {} and its layers in every window? Your documents stay in place.
+Restoring the previous version…
+Review canceled.
+Some layers were written for an earlier version. Try them with this update or turn them off. Olo keeps their source.
+Stop Comparing
+The app stayed on its current version. Check the details in Overview.
+The comparison uses example data.
+The layer’s author has not marked it as compatible with this version. Try it with the new app or turn it off.
+The proposed app did not pass its checks.
+The proposed app keeps local source edits. Native services may ask for approval when it opens.
+The update asks for {}. You choose what to allow.
+The update includes this layer. You can turn it off and check the update again.
+The update no longer asks for {}.
+This app already has the version included with Olo. You can review earlier edits in Edit Source.
+This app changed. Refresh the review before continuing.
+This app’s publisher or original source has changed. Check its source before updating.
+This change would interrupt {}.
+This layer was written for version {}.
+This layer was written for versions {} through {}.
+This layer will be off. Its source and settings stay in your profile.
+Try Layer
+Update App?
+Update all open windows from version {} to {}? To go back later, right-click the app’s title tab and choose “{}”.
+Update to version {}
+Updating the open windows…
+Use Combined
+Use Update
+Version {} is active.
+Version {} is available from Olo.
+What changed
+You already turned this layer off. It will stay off.
+Your app
+Your documents stayed open.
+You’re using version {}. Olo includes version {}. Review the changes here or choose Later to keep your version.
+{} checks passed. No permissions changed.
+Save the open documents before replacing this editor.
+Select at least one visible cell.
+Some unsaved documents need permission to reopen. Cancel and review access to save them, or discard their changes.
+Copy an image to paste here.
+Enter a font weight from 1 to 1000.
+Paste as Image
+Agent’s proposal
+Answer the agent’s questions in the terminal. To reopen this review, right-click the app’s title tab and choose “{}”.
+Ask an Agent…
+Ask for a Revision…
+Cancel Request
+Cancel the update request?
+Changes to this app
+Check for Reply
+Describe what you’d like the agent to change.
+Hide Code
+Keep Waiting
+Olo can keep your changes with this update.
+Only you can approve the update.
+Please review my changes against the new version. Ask me about conflicts before deciding what to keep, adapt or drop. Explain the result in plain language.
+Preparing the update for an agent…
+Review the proposal and compare the two versions. Nothing has changed yet.
+Review with an agent
+Show Code
+Some of your changes need a decision. An agent can help you keep them, adapt them or leave them out of this update.
+The agent can no longer submit a reply to this request. Your app will stay as it is.
+The agent will ask about conflicts and propose an update. You decide whether to use it.
+The agent’s proposal didn’t pass the checks. Ask for a revision or keep your current version.
+The update needs your input.
+This proposal is out of date. Refresh the review before continuing.
+Waiting for your agent
+Your changes
+Your instructions
+Access Not Saved
+Access changed. Review the current permissions.
+Access revoked.
+Access updated.
+Add {}
+Align Bottom
+Align Middle
+Align Top
+Allow This Edit?
+Allow This Read?
+Allow activity readings?
+Allow in This Window
+Allow “{}” to control “{}” with this certificate each time you sign in?
+Allow “{}” to use {}?
+Allow “{}” to view “{}” with this certificate each time you sign in?
+Always Allow lets this app take screenshots in any of its windows, including when you open the app.
+Always Allow applies to all current and future windows of this app.
+Always Allow has no time limit. You can revoke this permission in Review Access.
+Always Allow lets any local client in this account read all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+Always Allow lets any local client in this account use “{}” on all documents opened in {}, now and on later launches. You can revoke access in Review Access.
+Always Allow lets “{}” open this tool each time you choose it.
+Always Allow…
+Always allowed
+App permissions
+CPU, memory and process readings
+Change {}
+Choose Permission…
+Control {}
+Copy Change
+Copy text to the clipboard
+Couldn’t save this permission.
+Couldn’t save this permission. Olo will ask again.
+Delete {}
+Duplicate Page
+Fields “{}”
+Layer “{}”
+Command:
+Host default
+Run this command?
+Live process monitoring
+Loading permissions…
+Lock Layer
+OTalk Access
+OTalk couldn’t save this choice. Try again or choose “Allow” for now.
+OTalk hides these controls. Allow access again to continue editing unsaved documents.
+Olo will ask again before allowing this access.
+Olo will ask before opening this tool again. Existing windows stay open.
+Olo will disconnect sessions using this permission and ask again next time.
+On behalf of “{}”
+Open {} in Rex
+Read Documents
+Read {}
+Review canceled. Access is unchanged.
+Revoke
+Revoke Access?
+Revoke Access…
+Revoke “{}” for “{}”?
+Revoke…
+Revoking access…
+Screenshot countdown
+Take Now
+Taking the screenshot in {n} seconds.
+Show a picture of the active window in this OTalk window?
+Show a picture of the screen under the pointer in this OTalk window?
+Screenshot previews
+Select Layer
+Select Page
+Show notices
+Take a screenshot?
+The app says “{}”
+The countdown lasts {n} seconds.
+This app requests no permissions.
+This permission changed. Review it again.
+Trust this certificate?
+Use {} controls
+Use {} from {}
+View {}
+Waiting for confirmation…
+You can review the picture before copying or saving it.
+You’ll still need your password.
+entries
+projects
+{} ({}) requests “{}”
+“Allow” applies here until you close this window or edit the app. “Always Allow” covers all {} controls in this app, including new windows and updates. You can revoke it in Review Access.
+“{}” can inspect processes, open files and environment variables your account can read.
+“{}” can read CPU and memory use and the names and IDs of your processes.
+“{}” will show a screenshot of the active window.
+“{}” will show a screenshot of the screen under the pointer.
+Olo will stop live monitoring and close the process inspectors.
+Olo will cancel any countdown. Existing screenshot previews stay open.
+A pending schema change affects this table. In Review Changes, copy any edits you need. Undo later operations, then commit the schema change.
+Commit this operation? You can’t undo it after it’s saved.
+Discard this pending operation?
+Exported 1 row.
+Import 1 row
+Merging these layers would change the picture. Flatten Image keeps the visible picture and removes hidden layers.
+This text is too long for one layer. Split it into shorter sections.
+This would split the pivot table. Insert or move rows or columns outside it.
+The font file changed. Reopen it to update this preview.
+Checks passed.
+Review record access again after accepting this change.
+The app requests new access.
+Data changes
+Your request
+Added items
+Removed items
+Reordered
+The example shows the same text.
+Proposed
+No new permissions requested.
+Enabled
+Requires {}
+Used by {}
+Requested access
+No personal layers are installed.
+Enable “{}”
+Disable “{}”
+Back to Layers
+Choose Check to test this change.
+Review the results.
+Resolve the conflicts first.
+Draft
+Recovered draft
+Reviewing layer changes…
+Preparing a preview…
+Loading revision…
+Opening the guide…
+Check the latest edit.
+Preview without your records
+Safe start command copied.
+Preparing layer…
+Layer exported.
+Finish the current edit before asking for a change.
+Enter a layer name.
+Couldn’t create a layer ID. Try again.
+Installed source
+Revision history
+Safe start
+New access
+Rules
+New Layer
+Export Layer…
+Discard Draft…
+Enable Layer
+Disable Layer
+Move Earlier
+Move Later
+Duplicate Layer…
+Remove Layer…
+Copy Safe Start Command
+Check first.
+OTalk skipped checks for disabled layers.
+Active checks passed.
+Sort the pivot table and the rows around it separately.
+Change Request
+Inconclusive
+OTalk tried the same steps in both versions with sample data.
+OTalk tried extra steps in the proposed version using sample data.
+Base app
+Current app
+The files changed on disk. Use Redo, then Save As before Compare Again.
+What should change in {}?
+Request for {}
+Requested change
+Describe what should change and how to check it.
+Ask with Rex
+Save here for later
+Your records and notes stay out of the prompt.
+No reply yet. Your request is saved here.
+Edit canceled.
+Request cleared.
+Request saved.
+Request saved here.
+Write a request of up to 16 KiB.
+Checking for a reply…
+Saving the request…
+The app changed since you asked. Review your request before asking again.
+Opening the agent picker…
+Choose an agent in Rex.
+Choose an agent in Rex. Your request is saved here.
+Rex couldn’t open. Your request is saved here.
+Request not saved. {}
+Check canceled.
+The review is still open.
+Review the reply before accepting it.
+The reply failed its checks. The app is unchanged.
+The reply changed. Refresh the review.
+Refresh Review
+Applying the reply…
+The reply is no longer available.
+Apply canceled.
+Close Preview
+Opening the preview windows…
+Closing the preview…
+Preview open
+If Agent Screens has control, choose “Stop Controlling” and try again.
+Couldn’t close the preview. {}
+Preview closed.
+Preview canceled.
+Couldn’t open the preview windows. {}
+No source files changed.
+Changed files
+Preview screen “{}”
+The two windows use sample records.
+Game
+Expression is nested too deeply
+Expression is too long
+Personal server
+Shared server mode
+Login server mode
+The login server lets in only the accounts its file lists. Adds these entries to /etc/rex/accounts.jsonc:
+Set Up Account Items {}
+Their sessions will run as {}, with that account’s own files and rights.
+"{}" is taken out of "accounts" and "defaults"
+Rex Sidebar
+Olo’s bridge
+“{}” was written for version {}. Ask the agent to check it with version {}.
+“{}” was written for versions {} through {}. Ask the agent to check it with version {}.
+The agent can adapt your changes, keep the parts you want or leave them out. You approve the result.
+The app changed. Copy your edits before discarding this draft.
+Resume Request…
+Help me turn “{}” back on in version {}. Adapt it if needed and check that my other changes still work.
+Access…
+Add Selected…
+Add from Passwords
+Add from Passwords…
+All Entries
+All hosts
+All sessions
+All trusted hosts and sessions
+Always
+Check host identity
+Choose items here, then approve the selection in Passwords.
+Connect to this host over SSH
+Create a secret or add items from Passwords.
+Delete Entries?
+Deleted
+Deleted entry
+Deleting the selection also revokes its grants. Original items stay in Passwords. Offline hosts receive the change when they sync.
+Edit Secrets
+Enter a secret value.
+Keep the name within 256 bytes.
+Keep the secret value within 64 KiB.
+Remove hidden control characters from the name.
+Entries {} · Hosts synced {}
+Entry added
+Entry deleted
+Entry edited
+Entry shared
+Entry updated from Passwords
+Entry {} of {}. Leave the value blank to keep it.
+Expired
+Expires
+Grant revoked
+Helper disabled
+Host Sync
+Host disabled
+Host enabled
+How long should access last?
+In memory
+Leave the value blank to keep it.
+Lifetime
+Linked updates paused
+List selection
+Loading Passwords…
+New Secret
+New Secret…
+New entries stay private until you share them.
+Next expiration
+No changes yet
+No expiration
+No hosts
+No items available from Passwords
+No matching grants
+No matching sessions or hosts
+No secrets yet
+Not shared
+Offline
+One host
+One session
+Only this session receives the new grant. It ends if the session ends or its Rex server restarts.
+Open Olo Passwords to update linked entries.
+Programs can read these secrets without asking again. An offline host keeps access until the grant expires or the host receives your revocation.
+Protected
+Protected hosts can restore grants for all sessions after a restart. In-memory hosts need one desktop connection. Grants for individual sessions end when Rex restarts.
+Revoke all access to the selection? Offline hosts apply the change when they sync.
+Revoke the selected grants? Other grants still apply. Offline hosts receive the change when they sync.
+Revoked
+Search access
+Search entries
+Search history
+Search hosts
+Secret value
+Secrets Vault
+Select one session or a group. You’ll review access before sharing.
+Selected Entries
+Share Secrets
+Share Secrets?
+Share the selection with this destination?
+Share with
+Share with All Hosts
+Some hosts still need to sync. Check Host Sync.
+Storage unknown
+Sync status
+Sync failed
+Sync pending
+Synced
+This entry stays in this app’s vault.
+This includes future sessions on every trusted host with the helper enabled, including hosts you add later.
+This includes future sessions on this host.
+Type of change
+Unavailable host
+Unavailable session
+Unlock Passwords to update linked entries.
+Unlock Passwords to review linked entries before resuming access.
+Unlock the screen to use the vault.
+Until revoked
+Update the host helper
+Updated from Passwords
+Updating the vault…
+Waiting for approval in Passwords…
+Who can use these entries?
+You can manage this app’s private vault. Only you can add entries from Passwords. The app can’t read them or share them with Rex.
+{} selected of {}
+{} · Changes pending
+An entry or its access changed. Save a private copy of your changes, or close this window and choose Edit again.
+An entry or its access changed. Close this window and choose Edit again to see the latest version.
+Check the name, the value and when sharing ends.
+Couldn’t open or save the vault.
+Couldn’t verify the encrypted vault.
+Each new entry needs a value. These copies start with no access grants.
+Edit this entry in Passwords.
+Link to Vault
+Link {} to Rex’s Secrets Vault? Rex will keep encrypted copies and follow changes. You choose which hosts can use them in Rex.
+Link {} to the Secrets Vault for OTalk app “{}”? Its private vault will keep encrypted copies and follow changes.
+Linked password
+Removed host {}
+That entry is already in the vault.
+The host or session changed. Choose it again.
+The selection changed. Review it and try again.
+The sharing period ended before you approved it. Choose Review to set a new end time.
+The selection is too large for the vault.
+The vault refused this request.
+Unlock the login keyring to open the vault.
+Wait for the current vault change to finish.
+“{}” in “{}”
+Add Another
+Custom…
+Minutes
+Hours
+Days
+Enter a number from 1 to {}.
+Entry {} of {}.
+Remove Entry
+{n} entries
+{n} grants
+{n} selected fields
+Edit {n} Custom Entries…
+Pause Access…
+Resume Access…
+Pause pending
+Access paused
+Access resumed
+Pause Access?
+Resume Access?
+Pause Access
+Resume Access
+These hosts lose access when they next sync. Your grants stay in the vault.
+Programs in these sessions can read entries covered by active grants again. This includes grants for all hosts. Linked entries need Passwords to be unlocked.
+Pause and Remove
+Pause vault access for “{}” ({})? Rex can’t sync now. The original host can use its copies until they expire or it syncs.
+Pause vault access for “{}” ({}) in this profile and remove the address from all Rex clients here? Rex waits for the host to confirm. Programs keep running.
+Rex kept the address. Check the original host in Host Sync. Remove it when you see “Access paused”.
+Remove “{}” ({}) from this desktop? Vault copies can still work offline. To stop sharing first, pause access in the original OTalk profile and wait for “Access paused” in Host Sync.
+Check the SSH account and saved address. Reconnect the original server to sync.
+Check the host helper and use the OTalk profile that first synced this host.
+{n} hosts
+The vault closed and cleared this draft.
+Always Allow skips this question for fields you select in this app. You can revoke it in Review Access.
+Link the Passwords fields I select
+Passwords will ask again the next time you link fields. Existing links and host access stay as they are.
+Couldn’t remember this choice. No fields were linked.
+Link Selected
+Linking selected fields…
+You’ve allowed links from Passwords. Review Access lets you change this.
+Paused after restore
+The host had a different copy. Review the grants before you resume access.
+Rex paused access after a restore. Open Host Sync to review it.
+This removes the selected entries from this app’s vault. Original items stay in Passwords.
 This account has an unanswered reset request. Confirm before discarding it.
 The reset request or account changed. Review the account and try again.
 Sync one account at a time when several have unanswered reset requests.
@@ -16182,10 +18317,45 @@ The selection changed. Close this window and choose the items again.
 The item changed or was removed. Check the list and try again.
 This vault is no longer available. Check the vault list and try again.
 Passwords couldn’t sync these changes because two items have the same ID.
+Private Preview
+Copy fields from {n} records into a private preview of “{}”?
+Draft {}
+OTalk links only
+Only this draft runs. The isolated window keeps the copy in memory until you close it. It uses local IDs and sample text. It sends nothing and saves no changes.
+Apply this mapping to “{}”? It changes which records the app uses. Review access separately.
+OTalk update billing · In wide, short windows, Previous and Next stay above the list. Billing groups entries by start week, 100 per page. Clear or finish the draft to switch weeks.
+OTalk update fieldbook · The calendar marks saved outings. Enter a site to see its dates. Press Alt+Down in Date, move with the arrow keys and press Enter. Escape cancels.
+OTalk update fieldbook · Correct the species, count or note in place. If the saved sighting has changed, Fieldbook keeps your draft and disables Save Changes and Remove.
+OTalk update fieldbook · Press Ctrl+N for a new sighting. Press Enter in a field or Ctrl+S in a visible form to save.
 No SSH key available
 Start or unlock your SSH agent and check that it has a key for {}.
 {} can’t use sudo without a password. Rex will sign in as {} with an SSH key before making any changes.
 Lets apps ask Olo Passwords for logins and SSH keys.
+Allow “{}” ({}) to forward your SSH agent to {}?
+All programs in that remote account can list your public keys and their names and request signatures. Your private keys stay here.
+Allow Once lasts for this connection. Always Allow covers future connections from this app to this account. You can revoke access in Review Access.
+SSH agent for {}
+Open Olo Passwords and choose it for SSH and Git in Preferences ▸ Security ▸ Password Manager.
+This opens SSH Agent Forwarding in this app’s Rex profile. Forwarding requires separate approval in Passwords for this app and the remote account.
+SSH Agent Forwarding…
+SSH Agent Forwarding
+Verified SSH account
+Choose a saved SSH host.
+Connect to this host to verify the SSH account.
+Rex is verifying the SSH account…
+Turn on “{}” in Host Permissions.
+SSH agent forwarding is unavailable in this window.
+Forwarding is off. Ask Passwords to allow this app to use your SSH agent on this account.
+Waiting for your choice in Passwords…
+Allowed for this connection only.
+Allowed for this account, including when this app reconnects.
+The SSH agent is available on this host.
+The SSH agent is not available on this host right now.
+Stopping SSH agent forwarding…
+Request Access…
+Olo will stop forwarding the SSH agent to this account. The terminal will stay open.
+First row
+Last row
 Olo couldn’t confirm whether {} received your typing.
 Token Manager changed on the host. Check its status before trying again.
 Token Manager on this host is newer. Update Olo on this computer.
@@ -16205,7 +18375,6 @@ OpenDocument presentation
 PowerPoint presentation
 OpenDocument spreadsheet
 Excel spreadsheet
-{n} pages
 {n} slides
 {n} sheets
 {n} glyphs
@@ -16228,6 +18397,18 @@ Tracker couldn’t verify that “{}” is the same item.
 A different item now has the name “{}”.
 Olo can’t verify the Kept Core settings for system services. It will leave them unchanged.
 The processor list for system services is out of date.
+Pause requested
+Resume requested
+Revocation requested
+Sharing requested
+Session end
+Until this session ends
+No later than {}
+NetworkManager couldn’t read this connection’s settings.
+These settings changed elsewhere. Choose Revert to load them.
+Olo can’t change the address or router without losing other saved addresses.
+“{}” keeps your version and leaves the request open. To stop replies, choose “{}”, then “{}”.
+To request a change to this layer, choose “{}”, then “{}”.
 “{}” recorded only silence. Check that this is the right microphone and that it’s on.
 The recording is silent. Check that the microphone is on.
 Olo heard sound but couldn’t measure your voice. Try speaking for a few seconds.

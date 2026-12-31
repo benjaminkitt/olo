@@ -9,7 +9,8 @@ namespace Gpu {
 
 // One worker runs one profile. Configure it before Chromium starts the GPU
 // process, and use that same render node for the page's frame copies.
-bool configure(CefRefPtr<CefCommandLine>, const OloLaunch&);
+bool select(const OloLaunch&);
+void configure(CefRefPtr<CefCommandLine>);
 bool enabled();
 const std::string& renderNode();
 bool matchesDisplay(EGLDisplay);

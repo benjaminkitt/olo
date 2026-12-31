@@ -9,7 +9,7 @@ use std::{
 use olo_kit::{
     app_kit::pool,
     commands::{self, InWindow},
-    window_actions::Authoring,
+    window_actions::{Activation, Authoring},
 };
 
 use super::*;
@@ -20,7 +20,15 @@ pub(super) fn app_name(app: &str, entry: Option<&DesktopEntry>, windows: &[Windo
     if entry.is_none() && Authoring::supports(app) {
         // A private otalk window publishes only its manifest title. The
         // custom name belongs to this window alone.
-        let title = windows.iter().find(|w| w.app_id == app && !w.title.trim().is_empty()).map_or("otalk", |w| w.title.trim());
+        // Restoring the Source or Access window first must not rename
+        // the app. Use the shorter title only if a sibling publishes it.
+        let mut titles = windows.iter().filter(|w| w.app_id == app).map(|w| w.title.trim()).filter(|t| !t.is_empty());
+        let mut title = titles.next().unwrap_or("otalk");
+        for sibling in titles {
+            if title.strip_prefix(sibling).is_some_and(|tail| tail.starts_with(" · ")) {
+                title = sibling;
+            }
+        }
         return (Authoring::display_name(title), Some("application".into()));
     }
     olo_xdg::apps::app_name(app, entry)
@@ -98,7 +106,8 @@ impl Target {
         self.actions.append(menu, Some(&self.title))
     }
 
-    fn invoke(&self, command: &str, access: &OTalk) {
+    fn invoke(&self, command: &str, access: &OTalk, activation: Option<Activation>) {
+        let activation = activation.and_then(Activation::wait);
         // Listing the windows can outlast a settings change.
         if !self.window.present(&windows()) || !access.enabled() {
             return;
@@ -106,7 +115,7 @@ impl Target {
         if command == "new-window" && self.new_window {
             let _ = commands::invoke_window(self.window.pid, self.window.surface, command);
         } else {
-            self.actions.invoke(command);
+            self.actions.invoke_with_activation(command, activation);
         }
     }
 }
@@ -170,7 +179,7 @@ impl Answers {
             }
             w.name = None;
             w.emoji = None;
-            w.title = if self.private.iter().any(|window| window.matches(w)) { "Private window" } else { "Window" }.into();
+            w.title = if self.private.iter().any(|window| window.matches(w)) { olo_kit::tr!("Private Window") } else { olo_kit::tr!("Window") }.into();
         }
         self.target.filter(|t| t.window.present(current))
     }
@@ -278,11 +287,12 @@ fn show_team(cx: &mut WindowCx, view: &ViewRef<BarView>, model: &Model, key: &st
     let menu = model.read().team_menu(team, target.as_ref().map(|(_, target)| target));
     let (model, team_key) = (model.clone(), team.key.clone());
     let drawn: Vec<u64> = team.windows.iter().map(|w| w.id).collect();
-    open_menu_for(cx, view, key, r, menu, target.as_ref().map(|(access, _)| access.clone()), move |cmd, _| {
+    open_menu_for(cx, view, key, r, menu, target.as_ref().map(|(access, _)| access.clone()), move |cmd, cx| {
         if cmd.starts_with("authoring:") || (cmd == "new-window" && target.is_some()) {
             if let Some((access, target)) = target.clone() {
+                let activation = target.actions.activation(cmd, cx);
                 let cmd = cmd.to_owned();
-                pool::run(move || target.invoke(&cmd, &access)).detach();
+                pool::run(move || target.invoke(&cmd, &access, activation)).detach();
             }
         } else {
             model.update(|d| d.team_command(&team_key, cmd, &drawn));
@@ -302,7 +312,7 @@ enum Launch {
 impl Launch {
     fn start(&self, access: &OTalk) {
         match self {
-            Self::Active(target) => target.invoke("authoring:otalk-new-app", access),
+            Self::Active(target) => target.invoke("authoring:otalk-new-app", access, None),
             Self::Pilot(path) if pilot().as_ref() == Some(path) && access.enabled() => {
                 if let Err(e) = olo_xdg::open::spawn(&[path.clone().into_os_string(), "new-app".into()]) {
                     tracing::warn!("launch otalk: {e}");
@@ -414,8 +424,10 @@ mod tests {
     fn the_app_row_prefers_its_entry_then_its_own_title() {
         let mut w = window(1, "Hours");
         w.name = Some("Personal diary".into());
-        let windows = [w];
+        let windows = [window(2, "Hours · Source"), w];
         assert_eq!(app_name(APP, None, &windows), ("Hours".into(), Some("application".into())));
+        let custom = [window(3, "Family · Trips"), window(4, "Family · Trips · Source")];
+        assert_eq!(app_name(APP, None, &custom).0, "Family · Trips");
         let installed = DesktopEntry { name: "Timesheet".into(), icon: Some("calendar".into()), ..Default::default() };
         assert_eq!(app_name(APP, Some(&installed), &windows), ("Timesheet".into(), Some("calendar".into())));
         assert_eq!(app_name("olo.otalk.new-app", None, &windows), olo_xdg::apps::app_name("olo.otalk.new-app", None));
@@ -444,11 +456,11 @@ mod tests {
         let target = answers.team(&mut shown, &windows, &enabled().access()).unwrap();
         assert_eq!((target.actions.pid(), target.actions.surface()), (32, 102));
         assert!(target.new_window && target.actions.can_create());
-        assert_eq!(shown.windows[2].title, "Private window");
+        assert_eq!(shown.windows[2].title, olo_kit::tr!("Private Window"));
         assert!(shown.windows[2].emoji.is_none() && shown.windows[2].name.is_none());
         let menu = target.append(Menu::new("Hours").item("Move All", "move")).separator().item("Close All", "close-all");
         let Some(MenuItem::Submenu(changes)) = menu.items.get(2) else { panic!("Expected Change App") };
-        assert_eq!(changes.title, "Change App");
+        assert_eq!(changes.title, olo_kit::tr!("Change App"));
         assert!(changes.items.iter().any(|item| matches!(item, MenuItem::Submenu(s) if s.detail.as_ref().is_some_and(|title| title == "Week"))));
         assert!(!menu.items.iter().any(|item| matches!(item, MenuItem::Action(a) if a.command.contains(CREATE))));
         assert!(matches!(menu.items.last(), Some(MenuItem::Action(a)) if a.command == "close-all"));
@@ -475,18 +487,21 @@ mod tests {
         answers.record(selected, &original, &[entry("otalk-source")], false);
         let mut shown = team(&[original]);
         assert!(answers.team(&mut shown, &[], &enabled().access()).is_none());
-        assert_eq!(shown.windows[0].title, "Window");
+        assert_eq!(shown.windows[0].title, olo_kit::tr!("Window"));
     }
 
     #[test]
     fn private_and_unanswered_windows_offer_no_authoring() {
-        let windows = [window(1, "Private notes"), window(2, "No reply"), window(3, "Hours · Source")];
-        let mut answers = Answers::default();
-        answers.record(Window::of(&windows[0]).unwrap(), &windows[0], &[], false);
-        answers.record(Window::of(&windows[2]).unwrap(), &windows[2], &[entry("undo")], false);
-        let mut shown = team(&windows);
-        assert!(answers.team(&mut shown, &windows, &enabled().access()).is_none());
-        assert_eq!(shown.windows.iter().map(|w| w.title.as_str()).collect::<Vec<_>>(), ["Private window", "Window", "Hours · Source"]);
+        crate::test_language::in_language("de", || {
+            let windows = [window(1, "Private notes"), window(2, "No reply"), window(3, "Save")];
+            let mut answers = Answers::default();
+            answers.record(Window::of(&windows[0]).unwrap(), &windows[0], &[], false);
+            answers.record(Window::of(&windows[2]).unwrap(), &windows[2], &[entry("undo")], false);
+            let mut shown = team(&windows);
+            assert!(answers.team(&mut shown, &windows, &enabled().access()).is_none());
+            // Only the placeholders belong to Deskbar. The public title is app data.
+            assert_eq!(shown.windows.iter().map(|w| w.title.as_str()).collect::<Vec<_>>(), ["Privates Fenster", "Fenster", "Save"]);
+        });
     }
 
     #[test]
@@ -506,12 +521,12 @@ mod tests {
         let mut shown = team(&windows);
         assert!(answer().team(&mut shown, &windows, &previous).is_none());
         assert_eq!(shown.windows[0].id, 1);
-        assert_eq!(shown.windows[0].title, "Window");
+        assert_eq!(shown.windows[0].title, olo_kit::tr!("Window"));
         assert!(shown.windows[0].name.is_none());
         let mut shown = team(&windows);
         let current = answer().team(&mut shown, &windows, &apps.access()).unwrap();
         assert!(current.new_window);
-        assert!(current.append(Menu::new("Hours")).items.iter().any(|i| matches!(i, MenuItem::Submenu(m) if m.title == "Change App")));
+        assert!(current.append(Menu::new("Hours")).items.iter().any(|i| matches!(i, MenuItem::Submenu(m) if m.title == olo_kit::tr!("Change App"))));
     }
 
     #[test]

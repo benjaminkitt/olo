@@ -1,0 +1,17 @@
+{
+  "actions.label": "プロセスの操作を表示",
+  "all-readings.label": "すべての測定値",
+  "browser.name": "アクティビティ",
+  "busiest.label": "負荷の高いプロセスを表示",
+  "captions.label": "説明を表示",
+  "compute.label": "CPUとメモリ",
+  "cores.label": "CPUコアを表示",
+  "defaults.label": "レイアウトをリセット",
+  "filters.label": "プロセスのフィルターを表示",
+  "io.label": "ネットワークとドライブ",
+  "layout-menu.label": "レイアウト",
+  "legends.label": "凡例を表示",
+  "navigation.label": "ナビゲーションを表示",
+  "show-pulse.label": "ネットワークとCPUのグラフ",
+  "spec.activity.layout": "「レイアウト」で「概要」に表示する測定値と、プロセス一覧の横に置くコントロールを選べます。「レイアウトをリセット」で最初の設定に戻ります。"
+}

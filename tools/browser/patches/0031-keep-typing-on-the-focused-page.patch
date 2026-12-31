@@ -1,0 +1,68 @@
+diff --git a/Libraries/LibWebView/ViewImplementation.h b/Libraries/LibWebView/ViewImplementation.h
+--- a/Libraries/LibWebView/ViewImplementation.h
++++ b/Libraries/LibWebView/ViewImplementation.h
+@@ -1148,6 +1148,9 @@
+         // Unset while the event waits for the compositor to decide where an earlier key event goes.
+         bool sent { false };
+
++        // A non-scrolling key sent to the focused page over its own connection.
++        bool direct_typing { false };
++
+         // Set while the compositor decides whether it consumes the event, forwards it or hands it back. A compositor
+         // that dies forwards none of the events still marked this way.
+         bool routed_through_compositor { false };
+@@ -1173,7 +1176,7 @@
+     };
+     Optional<ClipboardWrite> m_last_clipboard_write_by_a_page;
+     void send_queued_input_events();
+-    void send_input_event(size_t index);
++    void send_input_event(size_t index, bool follows_only_typing);
+     bool may_scroll_for_key_event_in_compositor(size_t index) const;
+     Optional<size_t> index_of_input_in_flight_giving_user_activation_to(WebContentPage const&) const;
+
+diff --git a/Libraries/LibWebView/ViewImplementation.cpp b/Libraries/LibWebView/ViewImplementation.cpp
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -1670,6 +1670,7 @@
+ void ViewImplementation::send_queued_input_events()
+ {
+     bool has_earlier_pinch_yet_to_zoom = false;
++    bool follows_only_typing = true;
+     for (size_t index = 0; index < m_pending_input_events.size(); ++index) {
+         // Pinches in different processes share the tab's visual viewport. A later pinch must not zoom it before an
+         // earlier frame has dispatched its wheel event and, if uncanceled, returned for the zoom. A pinch the
+@@ -1677,7 +1678,10 @@
+         if (m_pending_input_events[index].event.has<Web::PinchEvent>() && has_earlier_pinch_yet_to_zoom)
+             continue;
+         if (!m_pending_input_events[index].sent)
+-            send_input_event(index);
++            send_input_event(index, follows_only_typing);
++        // Pages can finish input out of order. An earlier click can still be changing the focus.
++        auto const& pending = m_pending_input_events[index];
++        follows_only_typing = follows_only_typing && pending.direct_typing && !pending.forwarded_to_child_frame && pending.endpoint == page();
+         if (auto const* pinch_event = m_pending_input_events[index].event.get_pointer<Web::PinchEvent>())
+             has_earlier_pinch_yet_to_zoom = !pinch_event->async_zoom_performed_default_action;
+         if (m_pending_input_events[index].awaits_compositor_dispatch())
+@@ -1712,15 +1716,18 @@
+     return true;
+ }
+
+-void ViewImplementation::send_input_event(size_t index)
++void ViewImplementation::send_input_event(size_t index, bool follows_only_typing)
+ {
+     auto& pending = m_pending_input_events[index];
+     pending.sent = true;
+     pending.event.visit(
+         [&](Web::KeyEvent const& event) {
+-            // The compositor scrolls for the event when it may, then forwards the event to WebContent behind the scroll
+-            // updates that produced, or hands it back for direct dispatch.
+-            if (pending.endpoint == page() && page().handle_and_dispatch_key_event_in_compositor(event, may_scroll_for_key_event_in_compositor(index)))
++            // Keep ordinary typing on the page connection across a compositor restart. Both edges of
++            // a scroll key follow the compositor's scroll updates. Never redirect input on a focus change.
++            pending.direct_typing = follows_only_typing && pending.endpoint == page()
++                && !Web::is_keyboard_scroll_key(event.key, Web::UIEvents::Mod_None)
++                && traversable().has_system_focus() && pending.endpoint == focused_navigable_host();
++            if (!pending.direct_typing && pending.endpoint == page() && page().handle_and_dispatch_key_event_in_compositor(event, may_scroll_for_key_event_in_compositor(index)))
+                 pending.routed_through_compositor = true;
+             else
+                 pending.endpoint->async_key_event(event.clone_without_browser_data());

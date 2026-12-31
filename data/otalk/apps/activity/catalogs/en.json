@@ -1,3 +1,17 @@
 {
-  "browser.name": "Activity"
+  "actions.label": "Show Process Actions",
+  "all-readings.label": "All Readings",
+  "browser.name": "Activity",
+  "busiest.label": "Show Busiest Processes",
+  "captions.label": "Show Captions",
+  "compute.label": "CPU and Memory",
+  "cores.label": "Show CPU Cores",
+  "defaults.label": "Reset Layout",
+  "filters.label": "Show Process Filters",
+  "io.label": "Network and Drives",
+  "layout-menu.label": "Layout",
+  "legends.label": "Show Legends",
+  "navigation.label": "Show Navigation",
+  "show-pulse.label": "Network and CPU Graphs",
+  "spec.activity.layout": "In Layout, choose the readings for Overview and which controls appear beside the process list. Reset Layout restores the original choices."
 }

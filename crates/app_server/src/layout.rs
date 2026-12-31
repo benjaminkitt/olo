@@ -474,7 +474,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             closed_here: false,
             at: now(),
             pid: meta.owner.borrow().as_ref().map_or(0, |(pid, _)| *pid),
-            transient: Self::transient(w),
+            transient: crate::shell::groups::placed_as_dialog(w),
             parent: self.parent_id(w),
             parent_slot: 0,
             client: meta.owner.borrow().as_ref().map(|(_, c)| c.clone()),
@@ -528,12 +528,6 @@ impl<B: Backend + 'static> AnvilState<B> {
         let o = self.display_of(w)?;
         let g = self.space.output_geometry(&o)?;
         Some((o.name(), [g.loc.x, g.loc.y, g.size.w, g.size.h]))
-    }
-
-    /// An alert or a dialog: it names a parent, or is an alert that names
-    /// none.
-    fn transient(w: &WindowElement) -> bool {
-        w.0.toplevel().is_some_and(|t| t.parent().is_some()) || crate::shell::groups::is_parentless_alert(w)
     }
 
     /// The id of the window `w` names as its parent (0: none): the one it
@@ -801,7 +795,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         // An alert or a dialog of an app started again is a new one: in
         // the middle of the screen or over its parent, not where the last
         // one was (which may have been on a screen of another size).
-        let transient = Self::transient(window);
+        let transient = crate::shell::groups::placed_as_dialog(window);
         // The app started again: its old process is gone.
         let restarted = |e: &Placement| {
             !transient && age(e) < RESTART_KEEP.as_secs() && e.pid > 0 && owner.as_ref().is_some_and(|(pid, _)| e.pid != *pid) && !std::path::Path::new(&format!("/proc/{}", e.pid)).exists()
@@ -957,6 +951,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             self.bundles.claim(window.id(), &window.app_id(), restore_key(&window).as_deref(), &p);
         }
         self.restored.push((window.clone(), p.clone()));
+        meta.used_saved_place.set(true);
         meta.put_back.set(true);
         self.auto_note_returning(&window);
         meta.slot.set(p.slot);
@@ -1003,6 +998,14 @@ impl<B: Backend + 'static> AnvilState<B> {
         *meta.grouping.borrow_mut() = grouping;
         if p.tab_order > 0 {
             meta.tab_order.set(p.tab_order);
+        }
+        // A wider floating dialog can move its center onto the next
+        // display. Fit it on the saved display before refit chooses one.
+        if !in_tile && !p.zoomed && window.0.toplevel().is_some_and(crate::shell::groups::is_dialog) {
+            let fitted = self.rechecked_location(&window, &p);
+            if fitted != at {
+                self.space.relocate_element(&window, fitted);
+            }
         }
         // The displays may have changed since it was there: in its tile on
         // the display it is on, or else onto one if it is out of reach. A
@@ -1251,14 +1254,14 @@ impl<B: Backend + 'static> AnvilState<B> {
         }
     }
 
-    /// Place a parentless alert over the document that had the keyboard
+    /// Place an independent dialog or alert over the document that had the keyboard
     /// when it opened, if both belong to the same app on the same
     /// connection. This chooses a position only. An alert of the app
     /// still outlives the document. A service or a desktop alert opens
     /// in the middle of the display under the pointer.
-    pub(crate) fn place_alert(&mut self, window: &WindowElement, document: Option<&WindowElement>) {
+    pub(crate) fn place_independent_dialog(&mut self, window: &WindowElement, document: Option<&WindowElement>) {
         use smithay::reexports::wayland_server::Resource as _;
-        if !crate::shell::groups::is_parentless_alert(window) {
+        if window.0.toplevel().is_some_and(|t| t.parent().is_some()) || !crate::shell::groups::placed_as_dialog(window) {
             return;
         }
         if let Some(doc) = document
@@ -1388,7 +1391,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         // it, unplaced: `hold_for_parent`.)
         let drawn = |f: &WindowElement| (f.meta().placed.get() || self.waiting_for_parent.contains(f)) && !f.meta().no_buffer.get() && !self.held(f);
         let focused = self.focused_window().filter(|f| f != window)?;
-        let new_or_alert = crate::shell::groups::is_alert(&focused) || !focused.meta().put_back.get();
+        let new_or_alert = crate::shell::groups::is_alert(&focused) || !focused.meta().used_saved_place.get();
         let names_it = new_or_alert && focused.0.toplevel().and_then(|t| t.parent()).is_some_and(|p| window.wl_surface().as_deref() == Some(&p));
         let client = |w: &WindowElement| w.wl_surface().and_then(|s| s.client()).map(|c| c.id());
         let its_apps_alert = crate::shell::groups::is_parentless_alert(&focused) && client(&focused).is_some() && client(&focused) == client(window);
@@ -1397,7 +1400,7 @@ impl<B: Backend + 'static> AnvilState<B> {
         // IDs follow creation order on this server, unlike draw order.
         let new_panel = reloading
             && focused.id() > window.id()
-            && !focused.meta().put_back.get()
+            && !focused.meta().used_saved_place.get()
             && focused.meta().returning.borrow().is_none()
             && !self.quiet(&focused)
             && focused.0.toplevel().is_some_and(|t| t.parent().is_none() && crate::shell::groups::is_dialog(t));
@@ -1847,8 +1850,13 @@ impl<B: Backend + 'static> AnvilState<B> {
             // Where its parent is is where it comes back, minimized or
             // not: never left naming a display its parent has left
             // (`display_of` reads `parked_on`).
+            let output = display.name();
+            if window.meta().workspace.get() != Some(ws) || window.meta().parked_on.borrow().as_ref() != Some(&output) {
+                // Show Desktop on the destination never hid this child.
+                window.meta().hidden_for_desktop.set(None);
+            }
             window.meta().workspace.set(Some(ws));
-            *window.meta().parked_on.borrow_mut() = Some(display.name());
+            *window.meta().parked_on.borrow_mut() = Some(output);
             if !there && !window.meta().minimized.get() {
                 // (Back with its parent; over it, without the keyboard.)
                 self.unpark(window);
@@ -2057,7 +2065,7 @@ impl<B: Backend + 'static> AnvilState<B> {
             // (Where it was to go: its place on its display as the
             // displays are now, as `restore_placement` put it, not the
             // place saved: Astra's review, 2026-11-29.)
-            let target = self.saved_location(&p);
+            let target = self.rechecked_location(&window, &p);
             let place_ok = minimized || shown.is_none() || shown == Some(target);
             let ok = place_ok && workspace == p.workspace && minimized == p.minimized && (shown.is_none() || wanted_display.is_none() || on == wanted_display);
             if ok {

@@ -249,7 +249,7 @@ pub fn go(hub: &Arc<RexHub>) {
         if let Err(failed) = reached {
             hub.forget_ssh(&setup.target.as_root(setup.root_key.clone())).await;
             if failed.refused {
-                let (keys, olo_agent) = hub.agent_keys().await;
+                let (keys, olo_agent) = RexHub::agent_keys(&setup.target).await;
                 // (The one tried, if one was chosen; else the first.)
                 let chosen = setup.root_key.as_ref().and_then(|tried| keys.iter().position(|k| k.fingerprint == *tried)).unwrap_or(0);
                 set(turn, Stage::RootKey { steps, keys, chosen, olo_agent });

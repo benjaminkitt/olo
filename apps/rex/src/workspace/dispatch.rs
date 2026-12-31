@@ -160,7 +160,7 @@ impl RexHubInner {
     /// A pane can change folders without sending another prompt. Read
     /// the live process on its own host, then verify the original tab.
     pub(super) async fn split_options(&self, host: &str, ctrl: &ControlClient, sid: &str, tab: &str, anchor: &str, options: Option<Value>) -> Result<(SessionView, Option<Value>), String> {
-        let dirs = tokio::time::timeout(CREATE_WINDOW_CWD_TIMEOUT, self.creation_folders(host, ctrl, sid, anchor)).await.ok().flatten();
+        let dirs = self.live_folders(host, ctrl, sid, anchor).await;
         let latest = ctrl.session_view(sid).await.map_err(|e| e.to_string())?.payload;
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let local = state.hosts.get(host).filter(|h| h.control.as_ref().is_some_and(|c| c.same_connection(ctrl))).and_then(|h| h.sessions.get(sid));

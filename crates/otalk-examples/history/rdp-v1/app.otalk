@@ -1,0 +1,40 @@
+app RemoteDesktop {
+    title "Remote Desktop (otalk)"
+    icon "remote-desktop"
+    width 920
+    height 648
+
+    keep resolution = "1280x800" "Resolution for the next connection"
+    keep fit = true "Fit the remote desktop to the window"
+    state phase = "idle"
+
+    on updated for line rdp.session { phase = "idle" }
+
+    view for lines rdp.session, rdp.resolution, rdp.scale {
+        let sizes = ["1280x800", "1600x900", "1920x1080"]
+        let index = sizes.index_of(resolution) ?? 0
+        Panel(density: .compact) {
+            displayOptions(sizes, index)
+            RemoteDisplay(sizes[index], fit, id: "display", name: "Remote desktop", value: phase,
+                change: next => phase = next)
+        }
+    }
+}
+
+// @id display-options
+view displayOptions(sizes: List<Text>, index: Int) for lines rdp.scale, rdp.resolution, rdp.session {
+    let active = phase != "idle" && phase != "failed"
+    Toolbar {
+        Choices(["Fit to window", "Actual pixels"], if fit { 0 } else { 1 },
+            name: "Scale", id: "scale", presentation: if window.roomy { .auto } else { .menu },
+            change: i => fit = i == 0)
+        if window.narrow {
+            Text(if active { "Next" } else { "Size" }, id: "size-label", align: .end)
+        } else {
+            Text(if active { "Next connection" } else { "Resolution" }, id: "resolution-label", align: .end)
+        }
+        Choices(["1280 × 800", "1600 × 900", "1920 × 1080"], index,
+            name: "Resolution", id: "resolution", presentation: .menu, change: i => resolution = sizes[i])
+    }
+}
+// @end

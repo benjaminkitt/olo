@@ -1,0 +1,17 @@
+// @id workspace-status
+view workspaceStatus() for line rex.status {
+    StatusLine() {
+        StatusItem("host", name: "Host")
+        StatusItem("folder", name: "Current Folder", detail: true)
+        StatusItem("grid", name: "Terminal Size")
+        StatusItem("transfer", name: "File Transfer")
+        StatusItem("transcript", name: "Transcript")
+        StatusItem("connection", name: "Connection")
+        StatusItem("helper", name: "Typing helper", detail: true)
+        StatusItem("bridge", name: "Olo’s bridge", detail: true)
+        StatusItem("skill", name: "Skill for agents", detail: true)
+        StatusItem("pool", name: "Token Manager", detail: true)
+        StatusItem("backup", name: "Backups", detail: true)
+    }
+}
+// @end

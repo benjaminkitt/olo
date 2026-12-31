@@ -10,16 +10,20 @@ mod author;
 mod bridge;
 mod catalog;
 mod controls;
+mod document_requests;
 mod drafts;
 mod editor;
+mod ending;
 mod files;
 mod inputs;
+mod native;
 mod opening;
 mod permissions;
 pub mod program_panel;
 mod table;
 mod timing;
 mod tones;
+mod updates;
 mod worker;
 
 use std::{
@@ -28,9 +32,12 @@ use std::{
     sync::{Arc, atomic::AtomicBool, mpsc},
 };
 
-pub use access::AccessRequest;
+pub use access::{AccessRequest, ReviewWindow};
 pub use author::preview_controls;
+pub use catalog::PreviewCatalog;
 use bridge::{Message, Snapshot, Window};
+pub use document_requests::DocumentRequest;
+use drafts::{Owner, Panel};
 use olo_kit::{Proxy, WindowHandle, WindowOptions, instance};
 pub use olo_rex::automation as terminal_automation;
 pub use olo_rex::program_ui;
@@ -41,6 +48,7 @@ pub fn accepts_terminal_link(raw: &str) -> Result<bool, String> {
     olo_rex::HostedRex::accepts_link(raw)
 }
 pub use opening::opening_size;
+use otalk_runtime::InputDraft;
 use otalk_sandbox::{PendingWindow, Runtime};
 use serde_json::Value;
 
@@ -53,7 +61,12 @@ pub struct WindowStart {
     pub display: Option<otalk_runtime::WindowDisplay>,
 }
 
-type Build = Arc<dyn Fn(WindowStart) -> anyhow::Result<Runtime> + Send + Sync>;
+type Build = Arc<dyn Fn(WindowStart) -> anyhow::Result<(Runtime, Vec<InputDraft>)> + Send + Sync>;
+
+fn ordinary_builder<R: Into<Runtime>>(build: impl Fn(WindowStart) -> anyhow::Result<R> + Send + Sync + 'static) -> Build {
+    Arc::new(move |start| Ok((build(start)?.into(), Vec::new())))
+}
+
 type Import = Arc<dyn Fn(u64, &mut Runtime) -> anyhow::Result<()> + Send + Sync>;
 type Rendered = Arc<dyn Fn(&str, bool) + Send + Sync>;
 
@@ -71,13 +84,21 @@ pub struct ChangeRequest {
 #[derive(Clone, Debug)]
 pub struct Permission {
     pub label: String,
+    /// Show field limits alongside the selected operation so they wrap
+    /// without making the menu wider than the screen.
+    pub detail: Option<String>,
     pub operation: String,
+    pub can_revoke: bool,
 }
 
 /// The trusted desktop owns the preview and confirmation windows.
 /// The kit runs these calls outside the editor and app loopers.
 pub trait TrustedHost: Send + Sync {
     fn compare(&self, draft: &str) -> anyhow::Result<String>;
+    /// An answer includes the host's receipt for the question and saved edits.
+    fn compare_reviewed(&self, _reply: &otalk_tools::requests::CheckedReply, _token: &otalk_tools::requests::ReviewToken, _cancel: otalk_check::StopFlag) -> anyhow::Result<String> {
+        anyhow::bail!("This host cannot open a checked reply.")
+    }
     /// Use the same example records as Compare, even when someone has
     /// edited their local copy of those records.
     fn review_example(&self) -> anyhow::Result<otalk_check::Fixture> {
@@ -86,9 +107,14 @@ pub trait TrustedHost: Send + Sync {
     fn stop_preview(&self, screen: &str) -> anyhow::Result<()>;
     fn permissions(&self) -> anyhow::Result<Vec<Permission>>;
     /// Open a separate protected confirmation for either decision.
-    fn review(&self, operation: &str, revoke: bool) -> anyhow::Result<()>;
+    fn review(&self, operation: &str, revoke: bool, window: ReviewWindow) -> anyhow::Result<()>;
     /// Post a new request, or get the checked draft ID for a prior one.
     fn ask(&self, request: &ChangeRequest) -> anyhow::Result<Option<String>>;
+    /// Hosts with saved explanations return the words belonging to the
+    /// exact draft. A host that only has the ID can still offer a review.
+    fn ask_with_summary(&self, request: &ChangeRequest) -> anyhow::Result<Option<otalk_tools::requests::CheckedReply>> {
+        Ok(self.ask(request)?.map(|draft| otalk_tools::requests::CheckedReply { draft, summary: None, example: None }))
+    }
     fn choose_agent(&self, _request: &ChangeRequest, _cancel: &AtomicBool) -> anyhow::Result<()> {
         anyhow::bail!("This host can only save requests here.")
     }
@@ -137,6 +163,7 @@ pub struct Desktop {
     force_window: bool,
     terminal_link: Option<String>,
     offers: Option<mpsc::Receiver<Offer>>,
+    document_requests: Option<mpsc::Receiver<DocumentRequest>>,
     barriers: Option<mpsc::Receiver<Barrier>>,
     files: Vec<PathBuf>,
 }
@@ -163,6 +190,13 @@ impl EmbeddedPreview {
         self.0.update(cx, Window::show_sample)
     }
 
+    /// Put the sample app’s Commands menu in its own header. Give each
+    /// visible pane a separate button ID. The child handles every choice
+    /// in its own worker without adding commands to the parent window.
+    pub fn commands<V: olo_kit::View>(&self, id: &'static str, room: f32, cx: &mut olo_kit::Cx<V>) -> Option<olo_kit::Element> {
+        self.0.update(cx, |window, cx| controls::keypad::sample_button(window, id, room, cx))
+    }
+
     pub fn body(&self) -> olo_kit::Element {
         Self::surface(Some(self), None)
     }
@@ -182,8 +216,8 @@ impl EmbeddedPreview {
     }
 }
 
-/// The desktop picks a native foundation after checking the installed
-/// base. A package cannot request one by naming a control or app.
+/// The desktop chooses a foundation for an installed app. Personal
+/// document models also need the window's protected approval.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum Foundation {
     #[default]
@@ -191,26 +225,44 @@ pub enum Foundation {
     Files,
     Storage,
     Activity,
+    RemoteDisplay,
     Rex,
     Capture,
     Calculator,
+    VectorCanvas,
+    WaveEditor,
+    SheetEditor,
+    ComparisonView,
+    DatabaseBrowser,
+    FontBrowser,
+    PaintCanvas,
 }
 
 pub fn prepare_folder_previews() {
     olo_tracker::HostedFolders::prepare_previews();
 }
 
+pub use controls::platform::rex_tools::open_rex_tool;
+pub(crate) type RexToolsLaunch = Arc<dyn Fn(&'static str, Option<String>) -> Result<(), String> + Send + Sync>;
+
 struct Options {
+    releases: Option<Arc<updates::Releases>>,
+    rex_tools: Option<RexToolsLaunch>,
     foundation: Foundation,
     native_base: Option<otalk_package::Package>,
     assets: Option<assets::Source>,
     app_id: String,
     title: String,
+    preview_title: Option<&'static str>,
     size: (f32, f32),
     build: Build,
     clock: Option<(i64, std::time::Instant)>,
     drafts: Option<PathBuf>,
+    document_files: native::Files,
+    document_models: bool,
+    added_models: AtomicBool,
     protection: drafts::Protection,
+    remembered: olo_kit::app_access::RememberedAccess,
     revisions: Option<(PathBuf, Build)>,
     installation: Option<(otalk_package::Registry, String)>,
     refresh: Option<PathBuf>,
@@ -223,16 +275,10 @@ struct Options {
     rendered: Option<Rendered>,
     private: bool,
     preview: bool,
+    comparison: bool,
+    preview_catalog: Option<PreviewCatalog>,
     embedded: bool,
     timings: Option<PathBuf>,
-}
-
-impl Options {
-    fn window_title(&self) -> &str {
-        // Only the bundled Activity window gets Olo’s translation.
-        // Other packages can use that same name for their own app.
-        if self.foundation == Foundation::Activity && self.title == "Activity (otalk)" { olo_kit::words::tr("Activity (otalk)") } else { &self.title }
-    }
 }
 
 impl Desktop {
@@ -250,18 +296,54 @@ impl Desktop {
 
     /// Supply the measured size and palette when building the first window.
     pub fn with_start<R: Into<Runtime>>(app_id: &str, title: &str, build: impl Fn(WindowStart) -> anyhow::Result<R> + Send + Sync + 'static) -> Self {
+        Self::with_builder(app_id, title, ordinary_builder(build))
+    }
+
+    /// Start a simulated comparison where the checked steps left it,
+    /// including unfinished numbers and dates in this window.
+    pub fn comparison(app_id: &str, title: &str, build: impl Fn(Arc<AtomicBool>) -> anyhow::Result<(Runtime, Vec<InputDraft>)> + Send + Sync + 'static) -> Self {
+        let mut desktop = Self::with_builder(app_id, title, Arc::new(move |start| build(start.cancel))).preview();
+        desktop.options.comparison = true;
+        desktop
+    }
+
+    /// Keep the version visible at the start of a comparison tab, even
+    /// when the app changes its title or there’s no room for the full name.
+    pub fn comparison_side(mut self, side: otalk_tools::PreviewSide) -> Self {
+        self.options.preview_title = Some(match side {
+            otalk_tools::PreviewSide::Before => olo_kit::words::en("Before"),
+            otalk_tools::PreviewSide::After => olo_kit::words::en("After"),
+        });
+        self.preview()
+    }
+
+    /// Keep the private preview label in the desktop language. Only
+    /// the installed name can follow it, even if the draft sets a title.
+    pub fn private_preview(mut self) -> Self {
+        self.options.preview_title = Some(olo_kit::words::en("Private Preview"));
+        self.private(true).preview()
+    }
+
+    fn with_builder(app_id: &str, title: &str, build: Build) -> Self {
         Self {
             options: Options {
+                releases: None,
+                rex_tools: None,
                 foundation: Foundation::None,
                 native_base: None,
                 assets: None,
                 app_id: app_id.into(),
                 title: title.into(),
+                preview_title: None,
                 size: (700.0, 520.0),
-                build: Arc::new(move |start| build(start).map(Into::into)),
+                build,
                 clock: None,
                 drafts: None,
+                document_files: native::Files::default(),
+                document_models: false,
+                added_models: AtomicBool::new(false),
                 protection: drafts::Protection::default(),
+                remembered: Default::default(),
                 revisions: None,
                 installation: None,
                 refresh: None,
@@ -274,10 +356,13 @@ impl Desktop {
                 rendered: None,
                 private: false,
                 preview: false,
+                comparison: false,
+                preview_catalog: None,
                 embedded: false,
                 timings: None,
             },
             offers: None,
+            document_requests: None,
             terminal: None,
             quick: false,
             force_window: false,
@@ -287,16 +372,40 @@ impl Desktop {
         }
     }
 
+    pub fn rex_tools_root(mut self, root: &std::path::Path, launch: impl Fn(&std::path::Path, &'static str, Option<String>) -> Result<(), String> + Send + Sync + 'static) -> Self {
+        let root = root.to_path_buf();
+        self.options.rex_tools = Some(Arc::new(move |action, token| launch(&root, action, token)));
+        self
+    }
+
     pub fn foundation(mut self, foundation: Foundation, base: otalk_package::Package) -> Self {
         self.options.foundation = foundation;
         self.options.native_base = Some(base);
         self
     }
 
-    /// Prepare the installed terminal profile before the UI starts.
-    pub fn terminal_profile(mut self, dir: &std::path::Path, quick: bool, force_window: bool, link: Option<&str>) -> anyhow::Result<Self> {
-        anyhow::ensure!(self.options.foundation == Foundation::Rex && !self.options.private && !self.options.preview, "Only an installed terminal app can open this profile.");
+    /// Prepare the installed terminal profile before the UI starts. A personal
+    /// tool's SSH decisions belong to its verified caller. Vault stays local.
+    pub fn terminal_profile(
+        mut self,
+        dir: &std::path::Path,
+        quick: bool,
+        force_window: bool,
+        link: Option<&str>,
+        ssh: Option<(olo_kit::app_access::RememberedAccess, String, String)>,
+    ) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            self.options.foundation == Foundation::Rex && !self.options.private && !self.options.preview && !self.options.embedded,
+            "Only an installed terminal app can open this profile."
+        );
+        if self.options.native_base.as_ref().is_some_and(|base| base.manifest.id == "rex") {
+            olo_rex::vault_controls::set_rex_access(self.options.remembered.clone());
+            if let Some((access, app_id, app)) = ssh {
+                olo_rex::app_ssh::install(access, app_id, app);
+            }
+        }
         self.terminal = Some(olo_rex::HostedRex::prepare(dir)?);
+        olo_rex::TerminalSurface::prepare_session_colors(dir);
         self.quick = quick;
         self.force_window = force_window;
         self.terminal_link = link.map(str::to_owned);
@@ -344,7 +453,7 @@ impl Desktop {
     /// A candidate can prepare while the current window is still editing.
     /// Cancelling its build leaves that window's VM running.
     pub fn cancellable_revisions<R: Into<Runtime>>(mut self, path: impl Into<PathBuf>, build: impl Fn(Arc<AtomicBool>) -> anyhow::Result<R> + Send + Sync + 'static) -> Self {
-        self.options.revisions = Some((path.into(), Arc::new(move |start| build(start.cancel).map(Into::into))));
+        self.options.revisions = Some((path.into(), ordinary_builder(move |start| build(start.cancel))));
         self.options.installation = None;
         self
     }
@@ -353,7 +462,7 @@ impl Desktop {
     /// changes in a private window with no authoring controls. Ordinary
     /// windows can start an empty process while the publisher saves.
     pub fn sandboxed_revisions(mut self, registry: &otalk_package::Registry, app: &str, build: impl Fn(WindowStart) -> anyhow::Result<Runtime> + Send + Sync + 'static) -> anyhow::Result<Self> {
-        self.options.revisions = Some((registry.active_path(app)?, Arc::new(build)));
+        self.options.revisions = Some((registry.active_path(app)?, ordinary_builder(build)));
         self.options.installation = Some((registry.clone(), app.into()));
         Ok(self)
     }
@@ -363,8 +472,8 @@ impl Desktop {
         self
     }
 
-    /// Open the caller's selected files in the first new window. The
-    /// process receiving a forwarded launch gets the same selection.
+    /// Open the caller's selection in a new window. Native document apps
+    /// open a window per file, or per pair or three-way merge in Compare.
     pub fn open_files(mut self, paths: Vec<PathBuf>) -> Self {
         self.files = paths;
         self
@@ -400,6 +509,13 @@ impl Desktop {
         self
     }
 
+    /// Share a native permission book across the windows of this
+    /// installation. The VM never receives the book or its path.
+    pub fn remembered_access(mut self, access: olo_kit::app_access::RememberedAccess) -> Self {
+        self.options.remembered = access;
+        self
+    }
+
     pub fn trusted_host(mut self, host: impl TrustedHost + 'static) -> Self {
         self.options.trusted = Some(Arc::new(host));
         self
@@ -408,7 +524,16 @@ impl Desktop {
     /// Ask the host which records this window needs. The host opens a
     /// protected review when the user chooses Review Access. Both calls
     /// run outside the window looper and the app's script.
-    pub fn access(mut self, check: impl Fn() -> anyhow::Result<Option<AccessRequest>> + Send + Sync + 'static, review: impl Fn(&AccessRequest) -> anyhow::Result<()> + Send + Sync + 'static) -> Self {
+    pub fn access(self, check: impl Fn() -> anyhow::Result<Option<AccessRequest>> + Send + Sync + 'static, review: impl Fn(&AccessRequest) -> anyhow::Result<()> + Send + Sync + 'static) -> Self {
+        self.access_over(check, move |request, _| review(request))
+    }
+
+    /// Like [`Self::access`], with the native window for a separate review helper.
+    pub fn access_over(
+        mut self,
+        check: impl Fn() -> anyhow::Result<Option<AccessRequest>> + Send + Sync + 'static,
+        review: impl Fn(&AccessRequest, ReviewWindow) -> anyhow::Result<()> + Send + Sync + 'static,
+    ) -> Self {
         self.options.access = Some(Arc::new(access::Hooks { check: Box::new(check), review: Some(Box::new(review)) }));
         self
     }
@@ -446,6 +571,12 @@ impl Desktop {
         self
     }
 
+    /// Use the checked package’s captions without opening a profile.
+    pub fn preview_catalog(mut self, catalog: PreviewCatalog) -> Self {
+        self.options.preview_catalog = Some(catalog);
+        self.preview()
+    }
+
     /// Prepare a synthetic preview for a trusted parent. Use
     /// [`EmbeddedPreview::preparing`] until [`EmbeddedPreview::present`]
     /// succeeds, then show [`EmbeddedPreview::body`]. A hidden pane waits
@@ -463,15 +594,19 @@ impl Desktop {
     fn isolate_preview(&mut self) {
         self.files.clear();
         self.offers = None;
+        self.document_requests = None;
         self.barriers = None;
         let options = &mut self.options;
         options.foundation = Foundation::None;
         options.native_base = None;
+        options.document_models = false;
         options.drafts = None;
         options.revisions = None;
         options.installation = None;
+        options.remembered = Default::default();
         options.refresh = None;
         options.subscription = None;
+        options.releases = None;
         options.authoring = None;
         options.trusted = None;
         options.access = None;
@@ -482,7 +617,7 @@ impl Desktop {
     }
 
     pub fn run(self) {
-        let args: Vec<_> = self.files.iter().filter_map(|path| path.to_str().map(str::to_owned)).collect();
+        let args: Vec<_> = self.files.iter().map(|path| instance::file_argument(path)).collect();
         if !self.options.preview && instance::forward(&self.options.app_id, &args) {
             return;
         }
@@ -505,26 +640,58 @@ impl Desktop {
         if self.options.private || self.options.installation.is_none() || self.options.foundation == Foundation::Rex && self.terminal.is_none() {
             self.options.foundation = Foundation::None;
             self.options.native_base = None;
+            self.options.document_models = false;
+            self.options.remembered = Default::default();
         }
-        let options = Arc::new(self.options);
+        let mut options = self.options;
         let terminal = options.foundation == Foundation::Rex;
         let id = options.app_id.clone();
+        let installed = if options.document_models && options.foundation == Foundation::None && !options.embedded { options.revision().ok().flatten() } else { None };
         match options.foundation {
             Foundation::Storage => olo_kit::keys::use_command_profile("olo.disk-usage"),
             Foundation::Files => olo_kit::keys::use_command_profile("olo.tracker"),
             Foundation::Activity => olo_kit::keys::use_command_profile("olo.activity"),
             Foundation::Rex => olo_kit::keys::use_command_profile("olo.rex"),
+            host if host.workspace_profile().is_some() => olo_kit::keys::use_command_profile(host.workspace_profile().unwrap()),
             Foundation::Calculator => olo_kit::keys::use_command_profile("olo.deskcalc"),
+            _ if options.document_models => olo_kit::keys::use_command_profile("olo.otalk"),
             _ => {}
         }
         olo_kit::app_menu::set_app_name(options.title.clone());
         olo_kit::run(&id, |app| {
             let proxy = olo_kit::proxy();
+            let mut saved = if preview { vec![] } else { olo_kit::restored_state().and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok()).unwrap_or_default() };
+            if terminal && let Some(rex) = self.terminal.take() {
+                rex.start(&mut saved);
+            }
+            // The original window may have grown a second model since it
+            // opened. Determine its tab host before starting any looper.
+            let saved: Vec<_> = saved.into_iter().map(|data| serde_json::from_str::<Snapshot>(&data).map_err(|_| data)).collect();
+            if let Some(revision) = installed.as_deref() {
+                for window in saved.iter().filter_map(|s| s.as_ref().ok()) {
+                    options.resume_document_host(window, revision);
+                }
+                if let Some(profile) = options.foundation.workspace_profile() {
+                    olo_kit::keys::use_command_profile(profile);
+                }
+            }
+            let options = Arc::new(options);
+            options.register_upgrade();
+            if options.foundation.workspace().is_some() || options.document_models {
+                ending::serve(app, proxy.clone());
+            }
+            if options.accepts_documents()
+                && let Some(requests) = self.document_requests.take()
+            {
+                document_requests::serve(proxy.clone(), requests);
+            }
             let mut folders = (options.foundation == Foundation::Files).then(olo_tracker::HostedFolders::new);
-            if folders.is_some() {
+            let mut services = options.document_models && !options.private && !options.preview && options.installation.is_some();
+            if folders.is_some() || services {
+                olo_tracker::HostedFolders::prepare_host();
                 olo_kit::upgrade_waits_while(olo_tracker::HostedFolders::busy);
             }
-            let mut activity = (options.foundation == Foundation::Activity).then(olo_activity::HostedActivity::new);
+            let mut activity = (options.foundation == Foundation::Activity || services).then(olo_activity::HostedActivity::new);
             let mut hub = Hub::new(options, proxy.clone());
             if let Some(barriers) = self.barriers {
                 let to = proxy.clone();
@@ -541,27 +708,25 @@ impl Desktop {
                     }
                 });
             }
-            let mut saved = if preview {
-                vec![]
-            } else {
-                let options = Arc::downgrade(&hub.options);
-                olo_kit::on_upgrade(move |windows| options.upgrade()?.handoff(windows));
-                olo_kit::restored_state().and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok()).unwrap_or_default()
-            };
-            if terminal && let Some(rex) = self.terminal.take() {
-                rex.start(&mut saved);
-            }
+            let mut dialogs = Vec::new();
             for data in saved {
-                if let Ok(snapshot) = serde_json::from_str::<Snapshot>(&data)
-                    && snapshot.app == id
-                    && snapshot.version == 1
-                    && !hub.options.private
-                {
-                    hub.open(Some(snapshot));
-                } else if let Ok(work) = serde_json::from_str::<author::Work>(&data)
-                    && hub.options.authoring.as_ref().is_some_and(|(_, id)| id == &work.app)
-                {
-                    hub.author("otalk-source", Some(work));
+                match data {
+                    Ok(snapshot) if snapshot.app == id && snapshot.version == 1 && !hub.options.private => hub.open(Some(snapshot)),
+                    Err(data) => {
+                        if let Ok(work) = serde_json::from_str::<author::Work>(&data)
+                            && hub.options.authoring.as_ref().is_some_and(|(_, id)| id == &work.app)
+                        {
+                            hub.author("otalk-source", Some(work), None);
+                        } else if let Ok(panel) = serde_json::from_str::<drafts::Panel>(&data)
+                            && hub.options.authoring.as_ref().is_some_and(|(_, id)| panel.for_app(id))
+                        {
+                            match panel {
+                                Panel::Ask(work) => hub.author("otalk-ask", Some(work), None),
+                                dialog => dialogs.push(dialog),
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
             if hub.windows.is_empty() {
@@ -580,9 +745,28 @@ impl Desktop {
                     hub.launch(self.files);
                 }
             }
-            olo_kit::message_handler(app, move |message, _| {
-                if let Some(launch) = message.downcast_ref::<instance::Launch>() {
-                    let files = launch.args.iter().map(PathBuf::from).filter(|path| path.is_absolute()).collect();
+            for dialog in dialogs {
+                hub.restore_dialog(dialog);
+            }
+            olo_kit::message_handler(app, move |message, app| {
+                if matches!(message.downcast_ref::<HubEvent>(), Some(HubEvent::ModelsAdded)) {
+                    // A live update can add a first editor. No watcher,
+                    // sampler or document starts here. Each window still
+                    // requests permission for the particular model.
+                    if !services && hub.options.models_ready() {
+                        services = true;
+                        olo_kit::keys::use_command_profile("olo.otalk");
+                        if hub.options.foundation.workspace().is_none() {
+                            ending::serve(app, hub.proxy.clone());
+                        }
+                        if folders.is_none() {
+                            olo_tracker::HostedFolders::prepare_host();
+                            olo_kit::upgrade_waits_while(olo_tracker::HostedFolders::busy);
+                        }
+                        activity.get_or_insert_with(olo_activity::HostedActivity::new);
+                    }
+                } else if let Some(launch) = message.downcast_ref::<instance::Launch>() {
+                    let files = launch.args.iter().filter_map(|arg| instance::argument_path(arg)).collect();
                     if terminal && launch.args.as_slice() == ["--quick-terminal"] {
                         olo_rex::toggle_quick_terminal();
                     } else if terminal
@@ -599,9 +783,15 @@ impl Desktop {
                     hub.event(*message.downcast::<HubEvent>().unwrap());
                 } else if message.is::<Offer>() {
                     hub.offer(*message.downcast::<Offer>().unwrap());
-                } else if let Some(folders) = &mut folders {
+                } else if services && folders.is_none() && olo_tracker::HostedFolders::is_request(message.as_ref()) {
+                    folders.insert(olo_tracker::HostedFolders::new()).message(message);
+                } else if let Some(folders) = &mut folders
+                    && olo_tracker::HostedFolders::accepts(message.as_ref())
+                {
                     folders.message(message);
-                } else if let Some(activity) = &mut activity {
+                } else if let Some(activity) = &mut activity
+                    && olo_activity::HostedActivity::accepts(message.as_ref())
+                {
                     activity.message(message);
                 } else if terminal {
                     if message.is::<olo_rex::ShowWorkspace>() {
@@ -627,10 +817,57 @@ impl Desktop {
     }
 }
 
+impl Options {
+    // Other packages and explicit Title controls can use the same name.
+    fn manifest_title(&self) -> &str {
+        if self.foundation == Foundation::Activity && self.title == "Activity (otalk)" { olo_kit::words::tr("Activity (otalk)") } else { &self.title }
+    }
+
+    fn window_title(&self) -> String {
+        self.labeled_title(self.manifest_title())
+    }
+
+    fn preview_label(&self) -> Option<&'static str> {
+        self.preview_title.map(olo_kit::words::tr)
+    }
+
+    fn labeled_title(&self, name: &str) -> String {
+        if let Some(label) = self.preview_label() { format!("{label} · {name}") } else { name.to_owned() }
+    }
+
+    fn register_upgrade(self: &Arc<Self>) {
+        if self.preview || self.embedded {
+            return;
+        }
+        let save = Arc::downgrade(self);
+        olo_kit::on_upgrade(move |windows| save.upgrade()?.handoff(windows));
+        if !self.private && self.installation.is_some() {
+            // An update can add the first editor after launch. Its unsaved
+            // document travels only in the kit handoff, never in the draft.
+            let needs = Arc::downgrade(self);
+            olo_kit::upgrade_requires_state_while(move || needs.upgrade().is_some_and(|options| options.foundation.workspace().is_some() || options.models_ready()));
+        }
+    }
+
+    fn models_ready(&self) -> bool {
+        self.document_models || self.added_models.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
 enum HubEvent {
+    ModelsAdded,
+    Document(document_requests::Pick),
+    Session(ending::Check),
     OpenFolder(String),
+    OpenDocuments(Vec<PathBuf>),
+    Compared(Vec<PathBuf>, usize, olo_kit::ExpectedWindow),
     New,
-    Author(String),
+    Author(Owner, String, Option<String>),
+    VaultAccess(u64, olo_rex::vault_controls::ReviewOrigin),
+    RestoreDialog(Box<Panel>),
+    UpdateNotice,
+    AccessChanged,
+    RecordAccessChanged(u64),
     Closed(u64),
     Refresh,
     Changed,
@@ -660,7 +897,14 @@ struct Broker {
 
 enum WindowTarget {
     Folder(String),
+    Documents(Vec<PathBuf>),
     Terminal(olo_rex::NewWorkspace),
+}
+
+// A third file is the common ancestor. A folder following a pair
+// belongs to another comparison. Call on a worker.
+fn comparison_count(paths: &[PathBuf]) -> usize {
+    if paths.len() == 3 && paths.iter().all(|path| path.is_file()) { 3 } else { 2 }
 }
 
 struct Hub {
@@ -668,10 +912,12 @@ struct Hub {
     proxy: Proxy,
     windows: BTreeMap<u64, WindowHandle<Window>>,
     author: Option<WindowHandle<author::Author>>,
+    updates: Option<WindowHandle<updates::Updater>>,
     access: Option<WindowHandle<permissions::Access>>,
     next: u64,
     turn: u64,
     decision: Option<Decision>,
+    session: Option<Box<olo_kit::save_all::Act<bool, (), ()>>>,
     launches: Vec<(Vec<PathBuf>, Option<WindowTarget>)>,
     _watches: Vec<olo_kit::watch::Watch>,
 }
@@ -679,6 +925,14 @@ struct Hub {
 impl Hub {
     fn new(options: Arc<Options>, proxy: Proxy) -> Self {
         let mut watches = Vec::new();
+        if options.remembered.enabled() {
+            let to = proxy.clone();
+            options.remembered.on_change(move || to.send(HubEvent::AccessChanged));
+            if options.rex_tools.is_some() {
+                // The app's own Rex process can change its forwarding decision.
+                options.remembered.watch_external();
+            }
+        }
         for (path, active) in [(options.refresh.as_ref(), false), (options.revisions.as_ref().map(|r| &r.0), true)] {
             if let Some(path) = path {
                 let to = proxy.clone();
@@ -689,7 +943,7 @@ impl Hub {
                 }
             }
         }
-        Self { options, proxy, windows: BTreeMap::new(), author: None, access: None, next: 1, turn: 0, decision: None, launches: Vec::new(), _watches: watches }
+        Self { options, proxy, windows: BTreeMap::new(), author: None, updates: None, access: None, next: 1, turn: 0, decision: None, session: None, launches: Vec::new(), _watches: watches }
     }
 
     fn terminal_link(&mut self, raw: &str) {
@@ -720,7 +974,36 @@ impl Hub {
     }
 
     fn launch(&mut self, paths: Vec<PathBuf>) {
-        self.launch_window(paths, None)
+        if paths.is_empty() || self.options.foundation.workspace().is_none() {
+            return self.launch_window(paths, None);
+        }
+        if self.options.private || self.options.preview {
+            return;
+        }
+        if paths.len() > 32 || paths.iter().any(|path| !path.is_absolute()) {
+            olo_kit::widgets::open_app_alert("Couldn’t open these items", "warning", "Choose up to 32 items with absolute paths.", &["OK"], |_| {});
+            return;
+        }
+        // A launch never replaces the document in a running window.
+        // Keep paths off the worker queue, even during a live update.
+        let compare = self.options.foundation == Foundation::ComparisonView;
+        if compare && paths.len() == 3 {
+            let to = self.proxy.clone();
+            let hold = olo_kit::expect_window();
+            olo_kit::app_kit::pool::run(move || {
+                let count = comparison_count(&paths);
+                to.send(HubEvent::Compared(paths, count, hold));
+            })
+            .detach();
+        } else {
+            self.open_groups(&paths, if compare { 2 } else { 1 });
+        }
+    }
+
+    fn open_groups(&mut self, paths: &[PathBuf], count: usize) {
+        for files in paths.chunks(count) {
+            self.launch_window(Vec::new(), Some(WindowTarget::Documents(files.to_vec())));
+        }
     }
 
     fn launch_window(&mut self, paths: Vec<PathBuf>, target: Option<WindowTarget>) {
@@ -759,8 +1042,13 @@ impl Hub {
         }
         self.next = self.next.max(id.saturating_add(1));
         let options = self.options.clone();
+        if let Some(kind) = options.foundation.workspace()
+            && let Some(saved) = state.as_ref().filter(|s| s.version == 1 && s.app == options.app_id)
+        {
+            options.document_files.reserve_tabs(id, kind, &saved.native);
+        }
         let (w, h) = state.as_ref().map_or(options.size, |s| s.size);
-        let spec = WindowOptions::new(options.window_title().to_owned(), w, h).restore_key(id.to_string());
+        let spec = WindowOptions::new(options.window_title(), w, h).restore_key(id.to_string());
         let spec = match options.foundation {
             Foundation::Calculator => spec.min_size(216., 84.).floating(),
             Foundation::Files => spec.min_size(240., 160.),
@@ -771,7 +1059,8 @@ impl Hub {
                 };
                 pin.map_or_else(|| spec.min_size(346., 220.), |p| p.options())
             }
-            Foundation::Activity | Foundation::Storage => spec.min_size(346., 220.),
+            Foundation::Activity | Foundation::Storage | Foundation::RemoteDisplay => spec.min_size(346., 220.),
+            host if host.workspace().is_some() => spec.min_size(346., 220.),
             _ => spec.min_size(320., 176.),
         };
         let to = self.proxy.clone();
@@ -779,29 +1068,95 @@ impl Hub {
             let mut window = Window::new(id, options, to, state, cx);
             match target {
                 Some(WindowTarget::Folder(state)) => window.controls.platform.new_folder(state),
+                Some(WindowTarget::Documents(files)) => window.documents = files,
                 Some(WindowTarget::Terminal(request)) => window.controls.platform.workspace = Some(request),
                 None => {}
             }
             window
         });
         self.windows.insert(id, handle);
+        if self.session.is_some() {
+            self.answer_session(ending::Check::Opened(id));
+        }
         if let Some(choice) = &mut self.decision {
             choice.waiting.insert(id);
             self.windows[&id].messenger().send(Message::Prepare(self.turn));
         }
     }
 
-    fn author(&mut self, command: &str, restore: Option<author::Work>) {
-        let Some((profile, app)) = &self.options.authoring else { return };
-        if self.options.private {
+    fn parent(&self, owner: Owner) -> Option<olo_kit::WindowId> {
+        match owner {
+            Owner::Document(id) => self.windows.get(&id).filter(|w| w.is_open()).map(WindowHandle::id),
+            Owner::Author => self.author.as_ref().filter(|w| w.is_open()).map(WindowHandle::id),
+        }
+    }
+
+    // The display creates each surface on its own looper. Restore the
+    // dialog after the owner's first layout so the compositor can match
+    // the saved parent even before keyboard focus returns.
+    fn restore_dialog(&mut self, mut panel: Panel) {
+        let owner = match &mut panel {
+            Panel::Update(owner, _) | Panel::Access(owner) => owner,
+            Panel::Ask(_) => return,
+        };
+        let proxy = self.proxy.clone();
+        let reopen = move |panel| {
+            move |cx: &mut olo_kit::WindowCx| {
+                cx.after_flush(move |_| proxy.send(HubEvent::RestoreDialog(Box::new(panel))));
+            }
+        };
+        if let Owner::Author = owner
+            && let Some(w) = self.author.as_ref().filter(|w| w.is_open())
+        {
+            w.with(reopen(panel));
             return;
         }
-        if command == "otalk-access" {
-            if let Some(window) = self.access.as_ref().filter(|w| w.is_open()) {
-                window.with(|cx| cx.activate_window());
-            } else if let Some(host) = self.options.trusted.clone() {
-                self.access = Some(permissions::open(&self.options.title, host));
-            }
+        let document = match *owner {
+            Owner::Document(id) => self.windows.get_key_value(&id).filter(|(_, w)| w.is_open()),
+            Owner::Author => None,
+        };
+        // A protected document can be left out of the handoff. Its
+        // review can still open over the new, empty document.
+        if let Some((&id, window)) = document.or_else(|| self.windows.iter().find(|(_, w)| w.is_open())) {
+            *owner = Owner::Document(id);
+            window.with(reopen(panel));
+        }
+    }
+
+    // A title menu or Deskbar received the click on a different
+    // connection. Its activation belongs to the panel the person chose.
+    fn bring_forward<V: olo_kit::View>(window: &WindowHandle<V>, activation: Option<String>) {
+        window.with(move |cx| match activation {
+            Some(token) => cx.activate_window_with_token(&token),
+            None => cx.activate_window(),
+        });
+    }
+
+    fn review(&mut self, owner: Owner, resume: Option<updates::Resume>, activation: Option<String>) {
+        if self.options.private || self.options.authoring.is_none() {
+            return;
+        }
+        if let Some(window) = self.updates.as_ref().filter(|w| w.is_open()) {
+            Self::bring_forward(window, activation);
+        } else if let (Some(source), Some(host)) = (self.options.releases.clone(), self.options.trusted.clone()) {
+            self.updates = Some(updates::open(&self.options.title, source, host, self.proxy.clone(), resume, owner, self.parent(owner)));
+        }
+    }
+
+    fn access(&mut self, owner: Owner, activation: Option<String>) {
+        if self.options.private || self.options.authoring.is_none() {
+            return;
+        }
+        if let Some(window) = self.access.as_ref().filter(|w| w.is_open()) {
+            Self::bring_forward(window, activation);
+        } else if let Some(host) = self.options.trusted.clone() {
+            self.access = Some(permissions::open(&bridge::model_access::requester(&self.options), host, owner, self.parent(owner), self.options.remembered.clone()));
+        }
+    }
+
+    fn author(&mut self, command: &str, restore: Option<author::Work>, activation: Option<String>) {
+        let Some((profile, app)) = &self.options.authoring else { return };
+        if self.options.private {
             return;
         }
         if let Some(window) = &self.author
@@ -813,7 +1168,7 @@ impl Hub {
                 "otalk-layers" => author::Msg::Tab(2),
                 _ => author::Msg::Tab(0),
             });
-            window.with(|cx| cx.activate_window());
+            Self::bring_forward(window, activation);
         } else {
             let actions = self.options.trusted.clone().map(|host| author::Actions { host, hub: self.proxy.clone() });
             self.author = Some(author::open(profile, app, &self.options.title, command, restore, actions));
@@ -888,11 +1243,71 @@ impl Hub {
 
     fn event(&mut self, event: HubEvent) {
         match event {
+            HubEvent::Session(check) => self.answer_session(check),
+            HubEvent::Document(pick) => self.document_request(pick),
             HubEvent::New => self.launch(Vec::new()),
             HubEvent::OpenFolder(state) if self.options.foundation == Foundation::Files => self.launch_window(Vec::new(), Some(WindowTarget::Folder(state))),
-            HubEvent::Author(command) => self.author(&command, None),
+            HubEvent::OpenDocuments(paths) if self.options.foundation.workspace().is_some() => self.launch(paths),
+            HubEvent::Compared(paths, count, _hold) if self.options.foundation == Foundation::ComparisonView => self.open_groups(&paths, count),
+            HubEvent::Author(owner, command, activation) => match command.as_str() {
+                "otalk-update" => self.review(owner, None, activation),
+                "otalk-access" => self.access(owner, activation),
+                _ => self.author(&command, None, activation),
+            },
+            HubEvent::VaultAccess(id, origin) => {
+                if self.options.foundation == Foundation::Rex
+                    && !self.options.private
+                    && self.options.authoring.is_some()
+                    && self.windows.get(&id).is_some_and(|w| w.is_open())
+                    && let Some(parent) = origin.parent()
+                    && let Some(host) = self.options.trusted.clone()
+                {
+                    if let Some(window) = self.access.as_ref().filter(|w| w.is_open()) {
+                        Self::bring_forward(window, None);
+                    } else {
+                        let window = permissions::open_for_vault(&bridge::model_access::requester(&self.options), host, parent, self.options.remembered.clone());
+                        origin.attach(window.clone());
+                        self.access = Some(window);
+                    }
+                }
+            }
+            HubEvent::RestoreDialog(dialog) => match *dialog {
+                Panel::Update(owner, resume) => self.review(owner, Some(resume), None),
+                Panel::Access(owner) => self.access(owner, None),
+                Panel::Ask(_) => {}
+            },
+            HubEvent::AccessChanged => {
+                if self.options.foundation == Foundation::Rex {
+                    olo_rex::vault_controls::rex_access_changed();
+                }
+                for window in self.windows.values() {
+                    window.messenger().send(Message::AccessChanged);
+                }
+                if let Some(review) = &self.access {
+                    review.messenger().send(permissions::Msg::Reload);
+                }
+            }
+            HubEvent::RecordAccessChanged(source) => {
+                // Every open window gets the same change. Refresh the
+                // permission labels once, through the first open window.
+                if let Some(review) = &self.access
+                    && review.is_open()
+                    && let Some((&first, _)) = self.windows.iter().find(|(_, w)| w.is_open())
+                    && first == source
+                {
+                    review.messenger().send(permissions::Msg::Reload);
+                }
+            }
+            HubEvent::UpdateNotice => {
+                for window in self.windows.values() {
+                    window.messenger().send(Message::UpdateNotice);
+                }
+            }
             HubEvent::Closed(window) => {
                 self.windows.remove(&window);
+                if self.session.is_some() {
+                    self.answer_session(ending::Check::Closed(window));
+                }
                 if let Some(choice) = &mut self.decision {
                     choice.waiting.remove(&window);
                 }
@@ -997,6 +1412,12 @@ impl Hub {
         if let Some(choice) = self.decision.take() {
             for window in self.windows.values() {
                 window.messenger().send(Message::Decision(self.turn, result.clone()));
+            }
+            if result.is_ok()
+                && let Some(revision) = choice.revision
+                && let Some(editor) = self.author.as_ref().filter(|window| window.is_open())
+            {
+                editor.messenger().send(author::Msg::Installed(revision));
             }
             if let Some(broker) = choice.broker {
                 if let Some(ready) = broker.ready {

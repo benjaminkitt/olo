@@ -1436,6 +1436,11 @@ fn header(title: &str, category: ItemCategory, vault: &str, action: Option<Butto
     let (face_title, face_sub) = (title.clone(), sub.clone());
     let face = canvas(move |g, b| {
         let p = theme::palette();
+        if g.has_ext() {
+            // The icon occupies the square before the title, even when
+            // the action wraps below it.
+            olo_kit::review::band(g, Bounds { origin: b.origin, size: size(px(x), px(x)) });
+        }
         icons::paint(g, Bounds { origin: b.origin + point(px(inset), px(inset)), size: size(px(48.0), px(48.0)) }, icon(category));
         if !beside_title {
             let room = (b.right() - b.left() - px(x + inset)).max(px(0.0));

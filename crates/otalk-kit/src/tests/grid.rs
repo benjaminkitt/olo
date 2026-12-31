@@ -2,15 +2,24 @@ use super::*;
 
 #[test]
 fn clearing_a_table_leaves_the_first_row_available_by_keyboard_and_button() {
+    if lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+        child.env("OLO_LANGUAGE", "en").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+    })
+    .is_some()
+    {
+        return;
+    }
     let _lint = Lint::new();
     let hub = sample(
         r#"app Deliveries {
             state chosen = 2
+            state query = ""
             view {
                 Panel {
-                    DataTable(["Station"], filled(16, with: ["Park"]), id: "trains", selected: chosen, select: i => chosen = i)
+                    DataTable(["Station"], filled(16, with: ["Park"]), id: "trains", query: query, selected: chosen, select: i => chosen = i)
                     Text("{chosen}", name: "Selection")
                     Button("Clear selection", id: "clear", press: () => chosen = -1)
+                    Button("Filter", id: "filter", press: () => query = "Hill")
                 }
             }
         }"#,
@@ -36,12 +45,29 @@ fn clearing_a_table_leaves_the_first_row_available_by_keyboard_and_button() {
     type_key(window, "up");
     assert_eq!(read(window, "Selection"), "15");
     clear();
-    let first = center(window, "First");
-    for down in [true, false] {
-        click_at(window, first, olo_kit::MouseButton::Left, down);
-    }
-    wait(window);
+    let shows = |text: &str| lint::nodes(window).iter().any(|n| n.role == "Label" && n.name.as_deref() == Some(text) && !n.offscreen);
+    let jump = |button: &str, position: &str| {
+        let at = center(window, button);
+        for down in [true, false] {
+            click_at(window, at, olo_kit::MouseButton::Left, down);
+        }
+        wait(window);
+        assert!(shows(position), "Missing {position} after {button}");
+    };
+    jump("First", "1 of 16");
     assert_eq!(read(window, "Selection"), "0");
+    jump("Last", "16 of 16");
+
+    assert!(olo_kit::words::set("zh-Hans"));
+    olo_kit::refresh_all_windows();
+    lint::drawn(window, |_| ());
+    wait(window);
+    assert!(shows("16 / 16"));
+    jump("第一行", "1 / 16");
+    jump("最后一行", "16 / 16");
+    press(window, "otalk:filter");
+    wait(window);
+    assert!(shows("无匹配项"));
     window.close();
 }
 

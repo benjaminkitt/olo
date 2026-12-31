@@ -49,6 +49,7 @@ type Refusing = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 #[derive(Default)]
 struct Hooks {
     save: Option<Save>,
+    requires_state: Option<Busy>,
     restart_args: Option<Vec<std::ffi::OsString>>,
     private: Option<Arc<Private>>,
     check: Option<Arc<Check>>,
@@ -110,6 +111,20 @@ fn hooks() -> &'static Mutex<Hooks> {
 /// it, an app with one window carries that window's state as it is.
 pub fn on_upgrade(save: impl Fn(Vec<String>) -> Option<String> + Send + Sync + 'static) {
     hooks().lock().unwrap_or_else(|e| e.into_inner()).save = Some(Arc::new(save));
+}
+
+/// Keep the current process if the kit cannot write a nonempty snapshot
+/// while `required` is true. A host can start carrying documents after
+/// launch. While they do, every window must also have time to answer
+/// before the kit calls [`on_upgrade`]. A window may still return None.
+/// This does not replace [`on_upgrade_check`] or require a binary check.
+pub fn upgrade_requires_state_while(required: impl Fn() -> bool + Send + Sync + 'static) {
+    hooks().lock().unwrap_or_else(|e| e.into_inner()).requires_state = Some(Arc::new(required));
+}
+
+fn requires_state() -> bool {
+    let required = hooks().lock().unwrap_or_else(|e| e.into_inner()).requires_state.clone();
+    required.is_some_and(|required| required())
 }
 
 /// Leave the launch arguments out when the kit re-executes this app.
@@ -294,8 +309,8 @@ pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: olo_kit_base::com
         let _ = reply.send(Moved::failed(crate::tr!("{} is busy. Try moving its windows again later.", app_name())));
         return;
     }
-    // The whole app: said first (it is under way), then re-executed there
-    // with its state, once the answer has gone.
+    // A whole-app move can still fail while writing the snapshot.
+    // Answer once the new image has everything it needs to start.
     let binary = match Binary::current().for_exec() {
         Ok(binary) => binary,
         Err(e) => {
@@ -303,16 +318,7 @@ pub(crate) fn move_to(to: olo_kit_base::moving::MoveTo, reply: olo_kit_base::com
             return;
         }
     };
-    if let Err(e) = reply.send(Moved { ok: true, error: None, pid: Some(std::process::id()) }) {
-        tracing::warn!("staying on this display because the move reply failed: {e}");
-        if let Some((_, _, check)) = &binary.checked {
-            (check.failed)();
-        }
-        return;
-    }
-    tracing::info!("moving to another display");
-    let state = saved_state();
-    binary.exec_with(state, false, None, Some(&env), None);
+    binary.exec_with(saved_state(), false, None, Some(&env), None, Some(reply));
 }
 
 /// The state the previous version left (once; None if it left none).
@@ -325,13 +331,17 @@ const STATE_WAIT: Duration = Duration::from_secs(2);
 
 /// What the app carries over, asked now: of its windows, then of it.
 /// (Not from a looper: it waits for them.)
-fn saved_state() -> Option<String> {
-    let states = olo_interface::ask_windows(STATE_WAIT, |cx| cx.save_state());
+fn saved_state() -> std::io::Result<Option<String>> {
+    let states = if requires_state() {
+        olo_interface::ask_windows_complete(STATE_WAIT, |cx| cx.save_state()).ok_or(std::io::ErrorKind::TimedOut)?
+    } else {
+        olo_interface::ask_windows(STATE_WAIT, |cx| cx.save_state())
+    };
     let save = hooks().lock().unwrap_or_else(|e| e.into_inner()).save.clone();
-    match save {
+    Ok(match save {
         Some(save) => save(states),
         None => (states.len() == 1).then(|| states.into_iter().next()).flatten(),
-    }
+    })
 }
 
 /// The first wait before a busy app is asked again whether it's free
@@ -403,17 +413,17 @@ fn until_free_or(wait: Duration) {
 /// only a fresh start makes them again. Lost again within [`GPU_AGAIN`]
 /// of that start, the GPU is broken rather than reset, and the app ends
 /// rather than go round for ever.
-fn lost_compositor(binary: &Binary) {
+fn lost_compositor(binary: &Binary) -> bool {
     if handed_connection() {
         tracing::warn!("the connection the compositor handed this program is gone: ending");
         olo_interface::quit();
-        return;
+        return false;
     }
     let gpu = olo_interface::gpu_device_lost();
     if gpu && gpu_lost_before().is_some_and(|at| at.elapsed().unwrap_or_default() < GPU_AGAIN) {
         tracing::error!("the GPU device is lost again within {} s of the last time: ending", GPU_AGAIN.as_secs());
         olo_interface::quit();
-        return;
+        return false;
     }
     // A protocol error is this program's own (a request the compositor
     // refused), and starting again repeats it: a 1 × 1 point layer
@@ -430,7 +440,7 @@ fn lost_compositor(binary: &Binary) {
     {
         tracing::error!("a protocol error ({e}) {n} times in a row, each soon after starting: ending rather than start again");
         olo_interface::quit();
-        return;
+        return false;
     }
     if gpu {
         tracing::warn!("the GPU device is lost: re-executing to start anew, with the state saved");
@@ -442,7 +452,7 @@ fn lost_compositor(binary: &Binary) {
     // A GPU reset also replaces this process. Let writers finish before
     // taking the snapshot in either case.
     wait_until_free();
-    let Ok(binary) = binary.for_exec() else { return };
+    let Ok(binary) = binary.for_exec() else { return true };
     let state = saved_state();
     // The person's app on an agent screen that has gone goes back to
     // their display.
@@ -456,12 +466,14 @@ fn lost_compositor(binary: &Binary) {
         std::process::exit(0);
     }
     let reason = (!gpu && errors.is_none() && env.is_none()).then_some(UpgradeReason::Compositor);
-    binary.exec_with(state, gpu, errors.map(|(_, n)| n), env.as_ref(), reason);
-    // A resident pool still has work even without a compositor. Its
-    // failure hook resumed that work and it can take a later update.
-    if binary.checked.is_none() {
-        olo_interface::quit();
+    binary.exec_with(state, gpu, errors.map(|(_, n)| n), env.as_ref(), reason, None);
+    // Work can outlive the connection. Keep the upgrade watcher so a
+    // later signal can retry the handover even for the same binary.
+    if binary.checked.is_some() || requires_state() {
+        return true;
     }
+    olo_interface::quit();
+    false
 }
 
 /// The way back to the person's display, if this is their app on an
@@ -619,10 +631,29 @@ struct Next {
 }
 
 impl Next {
+    fn failed(&self) {
+        if let Some((_, _, check)) = &self.checked {
+            (check.failed)();
+        }
+    }
+
     /// Replaces this process with the binary now on disk, handing it
     /// `state` (and, when the GPU device was lost, when that was), with
     /// the environment `env` changes (another display's: a move).
-    fn exec_with(&self, state: Option<String>, gpu_lost: bool, protocol_errors: Option<u32>, env: Option<&olo_kit_base::moving::MoveTo>, reason: Option<UpgradeReason>) {
+    fn exec_with(
+        &self,
+        state: std::io::Result<Option<String>>,
+        gpu_lost: bool,
+        protocol_errors: Option<u32>,
+        env: Option<&olo_kit_base::moving::MoveTo>,
+        reason: Option<UpgradeReason>,
+        reply: Option<olo_kit_base::commands::MoveReply>,
+    ) {
+        use olo_kit_base::{moving::Moved, restore};
+
+        // The command listener and the upgrade watcher share one PID file.
+        static EXEC: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _exec = EXEC.lock().unwrap_or_else(|e| e.into_inner());
         let mut cmd = std::process::Command::new(&self.path);
         if let Some(args) = &hooks().lock().unwrap_or_else(|e| e.into_inner()).restart_args {
             cmd.args(args);
@@ -633,19 +664,33 @@ impl Next {
         if let Some(env) = env {
             olo_kit_base::moving::apply(env, &mut cmd);
         }
-        // A checked app can resume work if we cannot hand it over.
-        // Only a file written for this attempt counts as saved state.
-        let checked = self.checked.as_ref().filter(|_| state.as_ref().is_some_and(|s| !s.is_empty()));
-        if checked.is_some() {
-            cmd.env_remove(olo_kit_base::restore::ENV);
-        }
-        olo_kit_base::restore::hand_over(&mut cmd, state.as_deref());
-        if let Some((_, _, check)) = checked
-            && !cmd.get_envs().any(|(key, value)| key == olo_kit_base::restore::ENV && value.is_some())
-        {
-            tracing::warn!("keeping the running version because its window state could not be saved");
-            (check.failed)();
-            return;
+        // Only a file written here may reach the new image. A move
+        // request can itself have supplied a stale restore variable.
+        cmd.env_remove(restore::ENV);
+        let required = state.is_err() || self.checked.is_some() || requires_state();
+        let _file = match state.and_then(|state| restore::try_hand_over(&mut cmd, state.as_deref())) {
+            Ok(file) => file,
+            Err(e) if required || reply.is_some() => {
+                if reason == Some(UpgradeReason::Binary) {
+                    // The session may otherwise stop the old binary.
+                    restore::mark_waiting(true);
+                }
+                self.failed();
+                tracing::warn!("keeping the running version because its window state could not be saved: {e}");
+                if let Some(reply) = reply {
+                    let _ = reply.send(Moved::failed(with_error(crate::tr!("{} couldn’t restart on the other screen.", app_name()), e)));
+                }
+                return;
+            }
+            Err(_) => None,
+        };
+        if let Some(reply) = reply {
+            if let Err(e) = reply.send(Moved { ok: true, error: None, pid: Some(std::process::id()) }) {
+                tracing::warn!("staying on this display because the move reply failed: {e}");
+                self.failed();
+                return;
+            }
+            tracing::info!("moving to another display");
         }
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
         if gpu_lost {
@@ -664,6 +709,7 @@ impl Next {
             let hook = hooks().lock().unwrap_or_else(|e| e.into_inner()).private.clone()?;
             (hook.prepare)(why, &self.path).map(|reader| (hook, reader))
         });
+        restore::mark_waiting(false);
         let e = if let Some((hook, reader)) = private {
             let error = olo_xdg::exec_private(&mut cmd, reader.as_fd());
             drop(reader);
@@ -672,9 +718,10 @@ impl Next {
         } else {
             olo_xdg::exec_self(&cmd)
         };
-        if let Some((_, _, check)) = &self.checked {
-            (check.failed)();
+        if required && reason == Some(UpgradeReason::Binary) {
+            restore::mark_waiting(true);
         }
+        self.failed();
         tracing::warn!(?e, "could not start the upgraded binary; carrying on");
     }
 }
@@ -682,7 +729,7 @@ impl Next {
 fn upgrade_binary(binary: &Binary) {
     wait_until_free();
     if let Ok(next) = binary.for_exec() {
-        next.exec_with(saved_state(), false, None, None, Some(UpgradeReason::Binary));
+        next.exec_with(saved_state(), false, None, None, Some(UpgradeReason::Binary), None);
     }
     let failed = hooks().lock().unwrap_or_else(|e| e.into_inner()).failed.clone();
     if let Some(failed) = failed {
@@ -696,6 +743,8 @@ pub(crate) fn init() {
     if std::env::var_os("OLO_SESSION").is_none() {
         return;
     }
+    olo_kit_base::restore::mark_waiting(false);
+    olo_interface::on_looper_exit(|| olo_kit_base::restore::mark_waiting(false));
     let mut fds = [0; 2];
     // SAFETY: a pipe, and a process-wide handler that only writes to it.
     let read = unsafe {
@@ -732,17 +781,18 @@ pub(crate) fn init() {
             use std::io::Read as _;
             let mut read = read;
             let mut buf = [0u8; 16];
+            let mut reconnect = false;
             loop {
                 let n = match read.read(&mut buf) {
                     Ok(n) if n > 0 => n,
                     _ => return,
                 };
-                if buf[..n].contains(&LOST) {
-                    lost_compositor(&binary);
-                    if hooks().lock().unwrap_or_else(|e| e.into_inner()).check.is_some() {
-                        continue;
+                if reconnect || buf[..n].contains(&LOST) {
+                    reconnect = lost_compositor(&binary);
+                    if !reconnect {
+                        return;
                     }
-                    return;
+                    continue;
                 }
                 if !binary.changed() {
                     continue;
@@ -771,12 +821,34 @@ mod tests {
         let root = scratch.path();
         let test = "upgrade::tests::a_failed_binary_upgrade_can_resume_work_without_a_candidate_check";
         if crate::lint::own_program_with(test, |command| {
-            command.env("HOME", root).env("XDG_CONFIG_HOME", root).env("XDG_STATE_HOME", root).env("XDG_RUNTIME_DIR", root);
+            command.env_clear().env("HOME", root).env("XDG_CONFIG_HOME", root).env("XDG_STATE_HOME", root).env("XDG_RUNTIME_DIR", root).env("OLO_HEADLESS", "1");
         })
         .is_some()
         {
             return;
         }
+
+        use olo_interface::{Cx, Element, IntoElement as _, View, WindowSpec, div};
+        use std::sync::mpsc;
+        struct Draft(Option<mpsc::Receiver<()>>);
+        impl View for Draft {
+            type Message = ();
+
+            fn body(&mut self, _: &mut Cx<Self>) -> Element {
+                div().into_element()
+            }
+
+            fn save_state(&mut self, _: &mut Cx<Self>) -> Option<String> {
+                if let Some(release) = self.0.take() {
+                    release.recv_timeout(Duration::from_secs(20)).expect("release the late window");
+                }
+                Some("draft".to_owned())
+            }
+        }
+        let _app = crate::lint::Lint::new();
+        let (release, wait) = mpsc::channel();
+        let window = olo_interface::open_window(WindowSpec::new("Draft", 240., 160.), move |_| Draft(Some(wait)));
+        crate::lint::drawn(&window, |_| ());
 
         let taking_work = Arc::new(AtomicBool::new(true));
         let due = taking_work.clone();
@@ -785,10 +857,23 @@ mod tests {
         on_upgrade_failed(move || {
             assert!(!failed.swap(true, Ordering::Relaxed), "the attempted upgrade had not stopped admission");
         });
+        on_upgrade(|_| panic!("the host was asked to save an incomplete set of windows"));
+        upgrade_requires_state_while(|| true);
         let binary = Binary { path: root.join("missing-binary"), id: None };
         assert!(binary.for_exec().unwrap().checked.is_none());
         upgrade_binary(&binary);
+        assert!(taking_work.load(Ordering::Relaxed), "the timeout left admission closed");
+        assert!(olo_kit_base::restore::waiting_marker(std::process::id()).is_file());
+
+        release.send(()).unwrap();
+        on_upgrade(|mut windows| {
+            assert_eq!(windows, ["draft"]);
+            windows.pop()
+        });
+        upgrade_binary(&binary);
+        window.close();
         assert!(taking_work.load(Ordering::Relaxed), "the failed upgrade left admission closed");
+        assert!(!olo_xdg::runtime_dir().join(format!("olo-restore-{}.json", std::process::id())).exists(), "exec failed but left the draft behind");
     }
 
     /// An upgrade waiting for a busy app asks it again after a quarter of
@@ -851,7 +936,7 @@ mod tests {
                 restart_with_args(vec!["--profile".into(), "/home/test/One folder".into(), "open".into(), "quiz".into()]);
             }
             let next = Binary { path: std::env::temp_dir().join("next"), id: None }.for_exec().unwrap();
-            next.exec_with(None, false, None, None, Some(UpgradeReason::Binary));
+            next.exec_with(Ok(None), false, None, None, Some(UpgradeReason::Binary), None);
             panic!("exec failed");
         }
         for mode in ["keep", "omit", "pin"] {
@@ -934,11 +1019,14 @@ mod tests {
     #[cfg(feature = "lint")]
     #[test]
     fn a_checked_restart_keeps_work_when_the_restore_file_cannot_be_written() {
-        use olo_kit_base::restore::ENV;
+        use olo_kit_base::{
+            commands, moving,
+            restore::{ENV, waiting_marker},
+        };
         let mut home = None;
         let test = "upgrade::tests::a_checked_restart_keeps_work_when_the_restore_file_cannot_be_written";
         if crate::lint::own_program_with(test, |cmd| {
-            let root = home.insert(crate::test_dir::new("restore-failure-")).path();
+            let root = home.insert(crate::test_dir::with_limit("restore-failure-", 107 - "/olo-menus-4294967295.sock".len())).path();
             let stale = root.join("old.json");
             std::fs::write(&stale, "old").unwrap();
             cmd.env_clear().env("HOME", root).env("TMPDIR", root).env("XDG_RUNTIME_DIR", root).env("XDG_CONFIG_HOME", root).env("XDG_STATE_HOME", root).env(ENV, stale);
@@ -950,9 +1038,11 @@ mod tests {
 
         let root = std::env::temp_dir();
         let file = root.join(format!("olo-restore-{}.json", std::process::id()));
+        let marker = waiting_marker(std::process::id());
         let attempted = root.join("attempted");
         if attempted.exists() {
             assert_eq!(std::env::var_os(ENV).as_deref(), Some(file.as_os_str()), "restarted without a fresh restore file");
+            assert!(!marker.exists(), "a successful retry still looks blocked");
             assert_eq!(restored_state().as_deref(), Some("draft after retry"));
             assert!(restored_state().is_none() && !file.exists());
             assert_eq!(std::fs::read(root.join("old.json")).unwrap(), b"old");
@@ -974,11 +1064,26 @@ mod tests {
         std::fs::write(&attempted, b"").unwrap();
         // A directory prevents a file write even when the test runs as root.
         std::fs::create_dir(&file).unwrap();
-        let upgrade = |state: &str| binary.for_exec().unwrap().exec_with(Some(state.to_owned()), false, None, None, Some(UpgradeReason::Binary));
+        on_upgrade(|_| Some("draft".into()));
+        let _listener = commands::listen(|query| {
+            if let commands::Query::Move(to, reply) = query {
+                move_to(to, reply);
+            }
+        })
+        .unwrap();
+        let to = moving::MoveTo { set: vec![(ENV.into(), root.join("old.json").to_string_lossy().into_owned())], ..Default::default() };
+        let moved = moving::ask(std::process::id(), &to);
+        assert!(!moved.ok && moved.pid.is_none() && moved.error.as_deref().is_some_and(|e| !e.is_empty() && e != moving::NO_ANSWER), "{moved:?}");
+        assert!(editing.load(Ordering::SeqCst), "the move left the original window frozen");
+        assert!(!marker.exists(), "the move was mistaken for a binary upgrade");
+
+        let upgrade = |state: &str| binary.for_exec().unwrap().exec_with(Ok(Some(state.to_owned())), false, None, None, Some(UpgradeReason::Binary), None);
         upgrade(&state);
         assert!(editing.load(Ordering::SeqCst), "the running copy still refused edits");
         state.push_str(" after retry");
-        std::fs::remove_dir(file).unwrap();
+        assert!(marker.is_file(), "the session can still retire the only running copy");
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, "a previous process had this PID").unwrap();
         upgrade(&state);
         panic!("the next restart did not replace the running copy");
     }
@@ -1033,7 +1138,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         symlink("/bin/false", path).unwrap();
         let moved = (route == "move").then(|| olo_kit_base::moving::MoveTo { set: vec![("OLO_TEST_MOVED".into(), "yes".into())], ..Default::default() });
-        binary.exec_with(None, route == "gpu", None, moved.as_ref(), reason);
+        binary.exec_with(Ok(None), route == "gpu", None, moved.as_ref(), reason, None);
         panic!("exec failed");
     }
 }

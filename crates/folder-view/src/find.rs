@@ -369,7 +369,7 @@ impl FindWin {
         // The menu's keys, as there is no menu bar to take them (the Find
         // field keeps its own).
         for c in ["parent", "open", "quick-look"] {
-            if olo_kit_base::keys::shortcut(c).is_some_and(|s| olo_kit::keys::pressed(&s, k)) {
+            if crate::folder::folder_shortcut(c).is_some_and(|s| olo_kit::keys::pressed(&s, k)) {
                 self.run(c, cx);
                 cx.stop_propagation();
                 return;

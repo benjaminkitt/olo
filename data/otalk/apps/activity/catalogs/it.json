@@ -1,0 +1,17 @@
+{
+  "actions.label": "Mostra azioni dei processi",
+  "all-readings.label": "Tutte le misurazioni",
+  "browser.name": "Attività",
+  "busiest.label": "Mostra processi più attivi",
+  "captions.label": "Mostra descrizioni",
+  "compute.label": "CPU e memoria",
+  "cores.label": "Mostra core della CPU",
+  "defaults.label": "Ripristina disposizione",
+  "filters.label": "Mostra filtri dei processi",
+  "io.label": "Rete e unità",
+  "layout-menu.label": "Disposizione",
+  "legends.label": "Mostra legende",
+  "navigation.label": "Mostra navigazione",
+  "show-pulse.label": "Grafici di rete e CPU",
+  "spec.activity.layout": "In “Disposizione” scegli quali misurazioni mostrare in “Panoramica” e quali comandi affiancare all’elenco dei processi. Per tornare alle scelte iniziali, usa “Ripristina disposizione”."
+}

@@ -184,8 +184,10 @@ def check(desk, server, data, phase, scratch):
     env = {"XDG_DATA_HOME": str(data)}
     old = dict(env)
     if "OLO_BROWSER_OLD_ENGINE" in os.environ:
+        # A signed release uses its own verification key. Never pass the
+        # development key of the new build to the previous one.
         old.update(OLO_BROWSER_ENGINE=os.environ["OLO_BROWSER_OLD_ENGINE"],
-                   OLO_BROWSER_ENGINE_DEV_KEY=os.environ["OLO_BROWSER_OLD_KEY"])
+                   OLO_BROWSER_ENGINE_DEV_KEY=os.environ.get("OLO_BROWSER_OLD_KEY", ""))
 
     def command(*args, success=True):
         binary = Path(os.environ["OLO_BROWSER_ENGINE"]) / "bin/olo-browser"
@@ -196,7 +198,15 @@ def check(desk, server, data, phase, scratch):
         return result.stdout
 
     def report(action, label, previous="-"):
-        result = until(lambda: server.reports[action, label], 35)
+        try:
+            result = until(lambda: server.reports[action, label], 35)
+        except TimeoutError:
+            message = "Browser could not open the page."
+            names = [node.get("name") for node in desk.nodes()] if desk.window() else []
+            if message in names:
+                start = names.index(message)
+                raise AssertionError(f"{phase} {action} {label}: {names[start:start + 2]}") from None
+            raise
         current = label if action == "save" else previous
         print(action, label, result)
         assert result == [(previous, previous, current, current)]
@@ -261,7 +271,10 @@ def check(desk, server, data, phase, scratch):
         command("--profile=../Aster", success=False)
         command("profiles", "open", "0" * 32, success=False)
         saved = (root / "Profiles.json").read_bytes(), digest(root / "Profiles")
-        desk.launch(base + "/read/Older", *([] if old != env else ["--profile=original"]), env=old)
+        # Named profiles already existed in some older releases. Their
+        # default is now Aster. Pre-profile versions ignore options that
+        # start with a dash, so keep the ID in the same argument.
+        desk.launch("--profile=original", base + "/read/Older", env=old)
         live = report("read", "Older", "Original")
         until(lambda: marked(live, "Original"))
         quit_browser(desk)

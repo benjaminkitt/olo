@@ -33,6 +33,11 @@ pub struct Session {
 }
 
 impl Session {
+    /// A local command's process session, with or without a terminal.
+    pub fn is_local(self) -> bool {
+        self.sid >= 0
+    }
+
     /// Olo's own apps that sign in to hosts by themselves (Rex, the
     /// Token Manager, which keeps its pool on a host in step with no
     /// window and no terminal): one leave for them all, so the pool's
@@ -94,22 +99,22 @@ pub fn asker(pid: i32) -> Asker {
     Asker { command, parent, cwd }
 }
 
-/// The sessions the person has allowed.
+/// When each session was approved and when it last used that approval.
+type Approvals = HashMap<Session, (Instant, Instant)>;
+
+/// Reading and signing share one approval. A terminal's changes have
+/// their own approval and lifetime.
 #[derive(Default)]
 pub struct Grants {
-    allowed: HashMap<Session, (Instant, Instant)>,
-    /// Sessions whose changes (`op item create`, `edit`, `delete`,
-    /// `move`) the person let through until Passwords locks (Allow Until
-    /// Locked), as long as they may read too.
-    writes: std::collections::HashSet<Session>,
+    allowed: Approvals,
+    writes: Approvals,
 }
 
 impl Grants {
-    /// Whether `session` may ask now (and it just did).
-    pub fn check(&mut self, session: Session) -> bool {
+    fn use_approval(approvals: &mut Approvals, session: Session) -> bool {
         let now = Instant::now();
-        self.allowed.retain(|_, (since, last)| now - *since < MOST && now - *last < IDLE);
-        match self.allowed.get_mut(&session) {
+        approvals.retain(|_, (since, last)| now - *since < MOST && now - *last < IDLE);
+        match approvals.get_mut(&session) {
             Some((_, last)) => {
                 *last = now;
                 true
@@ -118,21 +123,29 @@ impl Grants {
         }
     }
 
+    pub fn check(&mut self, session: Session) -> bool {
+        Self::use_approval(&mut self.allowed, session)
+    }
+
     pub fn allow(&mut self, session: Session) {
         let now = Instant::now();
         self.allowed.insert(session, (now, now));
     }
 
-    /// Whether `session` may change items now without being asked (and
-    /// it just asked).
+    /// Archive and Delete always need their own answer.
     pub fn check_writes(&mut self, session: Session) -> bool {
-        self.check(session) && self.writes.contains(&session)
+        Self::use_approval(&mut self.writes, session)
     }
 
-    /// `session` may change items until Passwords locks.
     pub fn allow_writes(&mut self, session: Session) {
-        self.allow(session);
-        self.writes.insert(session);
+        let now = Instant::now();
+        self.writes.insert(session, (now, now));
+    }
+
+    /// The services available to local commands changed.
+    pub fn clear_local(&mut self) {
+        self.allowed.retain(|session, _| !session.is_local());
+        self.writes.retain(|session, _| !session.is_local());
     }
 
     /// Locking ends every session's permission.
@@ -926,6 +939,28 @@ mod tests {
         assert!(!g.check(Session { sid: me.sid + 1, tty: me.tty }));
         g.clear();
         assert!(!g.check(me));
+    }
+
+    #[test]
+    fn reading_and_writing_expire_independently() {
+        let session = Session { sid: 42, tty: 7 };
+        let mut grants = Grants::default();
+        let now = Instant::now();
+        for expired in [(now - IDLE, now - IDLE), (now - MOST, now)] {
+            grants.writes.insert(session, expired);
+            grants.allow(session);
+            assert!(grants.check(session));
+            assert!(!grants.check_writes(session), "a read approval revived expired writes");
+
+            grants.allowed.insert(session, expired);
+            grants.allow_writes(session);
+            assert!(grants.check_writes(session));
+            assert!(!grants.check(session), "a write approval revived expired reads and signing");
+        }
+        grants.allow(session);
+        assert!(grants.check_writes(session) && grants.check(session));
+        grants.clear();
+        assert!(!grants.check(session) && !grants.check_writes(session));
     }
 }
 

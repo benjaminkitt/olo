@@ -3,7 +3,7 @@
 use super::{Node, Props, Window, art, platform};
 use crate::bridge::gestures::{Guard, Picker, PopupButton, buttons, caption as label, current_tab};
 use olo_kit::{
-    ClickEvent, Corner, Cx, Element, IntoElement as _, Menu, SharedString, menu, metrics as m,
+    ClickEvent, Corner, Cx, Element, IntoElement as _, Menu, SharedString, Styled as _, menu, metrics as m, px,
     widgets::{Button, MenuField, Segment, SegmentedControl, button_width_of, segmented_width},
 };
 use serde_json::Value;
@@ -17,13 +17,22 @@ fn options(n: &Node) -> impl Iterator<Item = &str> {
     n.props.get("options").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)
 }
 
+fn choice_labels(n: &Node) -> Vec<SharedString> {
+    options(n).map(|s| s.to_owned().into()).collect()
+}
+
+pub(super) fn menu_width(n: &Node) -> f32 {
+    let width = MenuField::new(n.key.clone(), choice_labels(n), n.usize("chosen")).natural_width();
+    available(n, width)
+}
+
 fn field_name(n: &Node, fallback: &'static str) -> SharedString {
     if n.label().is_empty() { fallback.into() } else { n.label().to_owned().into() }
 }
 
 pub(super) fn choices(n: &Node, flow: super::layout::Flow<'_>, cx: &mut Cx<Window>) -> Element {
     let room = available(n, flow.width);
-    let labels: Vec<SharedString> = options(n).map(|s| s.to_owned().into()).collect();
+    let labels = choice_labels(n);
     let chosen = n.usize("chosen");
     let enabled = !labels.is_empty() && n.callbacks.contains_key("change");
     let segments = match n.string("presentation") {
@@ -46,7 +55,7 @@ pub(super) fn choices(n: &Node, flow: super::layout::Flow<'_>, cx: &mut Cx<Windo
             let control = SegmentedControl::new(n.key.clone(), items, chosen).width(width).enabled(enabled).on_choose(change).into_element();
             let icon = n.props.get("subjects").and_then(|list| list.get(chosen)).and_then(Value::as_str).and_then(art::subject);
             if let Some(icon) = icon.filter(|_| width + m::SPACING + 28. <= room) {
-                return art::alongside(control, icon, 28.);
+                return art::alongside(control, icon, 28.).w(px(width + m::SPACING + 28.));
             }
             return control;
         }
@@ -65,6 +74,7 @@ fn action(button: &Node) -> Option<&'static str> {
 enum Dispatch {
     Button(&'static str),
     Tool((u32, u32), Arc<platform::TerminalTarget>),
+    Personal(Arc<platform::rex_tools::Request>),
 }
 
 // A fresh render assigns new callback IDs. Keep the source keys and
@@ -81,18 +91,23 @@ impl Command {
         Self { key: button.key.clone(), label: label(button).to_owned().into(), event: action(button).map(Dispatch::Button), selected: button.flag("selected") }
     }
 
-    fn entries(parent: &Node, kept: usize, platform: &platform::Platform) -> Vec<Self> {
+    fn entries(parent: &Node, kept: usize, w: &Window) -> Vec<Self> {
         let toolbar = parent.kind == "Toolbar";
         parent
             .children
             .iter()
-            .filter(|n| !n.flag("away") && (n.kind == "Button" || toolbar && n.kind == "TerminalTool"))
+            .filter(|n| !n.flag("away") && (n.kind == "Button" || toolbar && matches!(n.kind.as_str(), "TerminalTool" | "RexHostTool" | "RexSessionTool" | "RexSetupTool")))
             .skip(kept)
             .map(|n| {
                 if n.kind == "Button" {
                     return Self::new(n);
                 }
-                let event = platform.terminal_target(n).map(|target| Dispatch::Tool((parent.start, parent.end), Arc::new(target)));
+                let event = w
+                    .controls
+                    .platform
+                    .terminal_target(n)
+                    .map(|target| Dispatch::Tool((parent.start, parent.end), Arc::new(target)))
+                    .or_else(|| platform::rex_tools::Request::from_menu(w, parent, n).map(|r| Dispatch::Personal(Arc::new(r))));
                 Self { key: n.key.clone(), label: platform::terminal_title(n).into(), selected: false, event }
             })
             .collect()
@@ -101,13 +116,19 @@ impl Command {
     fn invoke(&self, w: &mut Window, parent: &str, kind: &'static str, caption: &str, tab: Option<&str>, cx: &mut Cx<Window>) {
         let event = match &self.event {
             Some(Dispatch::Button(event)) => *event,
+            Some(Dispatch::Personal(request)) => {
+                if !olo_kit::agent::invoking() {
+                    w.controls.platform.choose_tool(platform::MenuTool::Personal(request.clone()), cx);
+                }
+                return;
+            }
             Some(Dispatch::Tool(origin, target)) => {
                 let choice = platform::ToolChoice { parent: parent.to_owned(), caption: caption.to_owned(), origin: *origin, key: self.key.clone(), target: target.clone(), revision: w.revision_id() };
                 // The provider must see the agent flag on a scripted call.
                 if olo_kit::agent::invoking() {
                     choice.invoke(w, cx);
                 } else {
-                    w.controls.platform.choose_tool(choice, cx);
+                    w.controls.platform.choose_tool(platform::MenuTool::Terminal(choice), cx);
                 }
                 return;
             }
@@ -169,7 +190,7 @@ pub(super) fn compact_toolbar(n: &Node, width: f32, gap: f32, short: bool) -> Op
     let mut overflow = short;
     let mut tools = false;
     let more = Button::new("More").menu().natural_width();
-    for child in n.children.iter().filter(|child| !child.flag("away") && !matches!(child.kind.as_str(), "Title" | "Commands")) {
+    for child in n.children.iter().filter(|child| !child.flag("away") && !matches!(child.kind.as_str(), "Title" | "WindowStyle" | "Commands")) {
         if explicit_width(child) || inset(child) > 0. {
             return None;
         }
@@ -189,7 +210,7 @@ pub(super) fn compact_toolbar(n: &Node, width: f32, gap: f32, short: bool) -> Op
                 full += before + button.natural_width();
                 small += before + button.small().natural_width();
             }
-            "TerminalTool" => {
+            "TerminalTool" | "RexHostTool" | "RexSessionTool" | "RexSetupTool" => {
                 // Native buttons keep the provider's full title and pitch.
                 full += before + Button::new(platform::terminal_title(child)).natural_width();
                 tools = true;
@@ -255,7 +276,7 @@ fn popup(n: &Node, kind: &'static str, kept: usize, room: f32, cx: &mut Cx<Windo
             }
             cx.stop_propagation();
             let Some(node) = w.component_node(&key).filter(|node| node.kind == kind && label(node) == caption) else { return };
-            let entries = Command::entries(node, kept, &w.controls.platform);
+            let entries = Command::entries(node, kept, w);
             let mut popup = Menu::new(title.clone());
             for item in &entries {
                 popup = popup.item(item.label.clone(), format!("otalk:{}", item.key)).checked(item.selected).enabled(item.event.is_some());

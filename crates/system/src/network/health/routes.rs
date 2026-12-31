@@ -35,7 +35,7 @@ fn key(d: &ObservedDevice, inputs: &Readings) -> Option<String> {
         || !dhcp(d)
         || !expected_v4(&d.v4)
         || !inputs.order.first().is_some_and(|s| s.kind() == d.device.kind)
-        || [d.v4.connectivity, d.v6.connectivity].contains(&Some(2))
+        || d.behind_portal()
         || !assigned(&d.v4, address(d.v4.lease_address.as_deref()?)?)
     {
         return None;

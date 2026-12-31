@@ -1,0 +1,80 @@
+// @layer {"id":"tables-analysis","name":"Selection analysis","app":"tables","origin":"olo","version":2,"host":[1,1],"base":[2,3]}
+// @add results-layout
+keep resultsFirst = false "Put the selection result before the sheet picker"
+// @add analysis-preset
+keep statistic = "average" "Statistic to insert beside the formula bar"
+// @add choose-statistic
+action chooseStatistic(kind: Text) for line tables.analysis {
+    resultsFirst = true
+    statistic = if kind == "count" { "count" } else { "average" }
+}
+// @after workbook-commands
+        Line()
+        Button("Average First", id: "average-first", selected: resultsFirst && statistic == "average",
+            press: () => chooseStatistic("average"))
+        Button("Count First", id: "count-first", selected: resultsFirst && statistic == "count",
+            press: () => chooseStatistic("count"))
+        Button("Standard Order", id: "usual-order", selected: !resultsFirst, press: () => resultsFirst = false)
+// @replace formula-line
+view formulaLine(aggregate: Text, help: Bool, colors: Bool) for lines tables.layout, tables.formulas, tables.analysis {
+    if resultsFirst {
+        Row(id: "analysis-entry") {
+            FormulaAction(statistic, id: "insert-{statistic}")
+            FormulaBar(completion: help, references: colors, grow: 1, id: "formula")
+            CellAddress(id: "address")
+        }
+    } else {
+        Row(id: "entry") {
+            CellAddress(id: "address")
+            FormulaBar(completion: help, references: colors, grow: 1, id: "formula")
+            FormulaAction(aggregate, id: "quick-{aggregate}")
+        }
+    }
+}
+// @replace sheet-footer
+view sheetFooter(help: Bool, summary: Bool, totals: Bool) for lines tables.layout, tables.formulas, tables.analysis {
+    if resultsFirst {
+        Row(id: "analysis-status") {
+            SheetProgress()
+            if help { FormulaHints(id: "hints") }
+            if summary { SelectionSummary(statistics: true, id: "summary") }
+            SheetTabs(id: "sheets")
+        }
+    } else {
+        Row(id: "status") {
+            SheetProgress()
+            if help { FormulaHints(id: "hints") }
+            SheetTabs(id: "sheets")
+            WorkbookTitle(id: "title")
+            if summary { SelectionSummary(statistics: totals, id: "summary") }
+        }
+    }
+}
+// @after before-sorting
+if resultsFirst {
+    PivotFields(id: "analysis-groups")
+    SheetCommand("create-pivot")
+    Line()
+}
+// @spec
+- Average First and Count First move the quick formula to the left and put pivot controls before sorting. Standard Order restores the usual controls. {tables.analysis}
+// @checks
+check tables.analysis "Change the entry order and reuse pivot fields in Data." {
+    expect screen.has("average-first")
+    click("average-first")
+    expect screen.has("insert-average")
+    expect !screen.has("title")
+    click("Data")
+    expect screen.has("analysis-groups")
+    expect screen.has("filter")
+    click("count-first")
+    resize(346, 220)
+    expect screen.has("insert-count")
+    expect screen.count("cells") == 1
+    restart()
+    expect screen.has("insert-count")
+    click("usual-order")
+    expect !screen.has("analysis-groups")
+    expect screen.has("title")
+    expect screen.has("quick-sum")
+}

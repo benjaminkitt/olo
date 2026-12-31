@@ -212,26 +212,31 @@ impl KeymapEngine {
     }
 
     pub(crate) fn apply_desktop(&self, menus: &mut [Menu]) {
-        if self.desktop.removed.is_empty() || self.desktop.generation != Some(crate::alternate::keyboard_generation()) {
+        if self.desktop.generation != Some(crate::alternate::keyboard_generation()) || (self.desktop.removed.is_empty() && self.desktop.workspace.is_none()) {
             return;
         }
-        fn clear(menu: &mut Menu, removed: &[&str]) {
+        fn update(menu: &mut Menu, map: &KeymapEngine) {
             for item in &mut menu.items {
                 match item {
-                    MenuItem::Action(a) if removed.contains(&a.keyed_as.unwrap_or(&a.command)) => {
+                    MenuItem::Action(a) if map.desktop.removed.contains(&a.keyed_as.unwrap_or(&a.command)) => {
                         // Keep the command clickable. An empty profile key
                         // prevents MenuBar::resolve from adding it back.
                         a.keyed_as = Some("");
                         a.shortcut = None;
                         a.keys = None;
                     }
-                    MenuItem::Submenu(m) => clear(m, removed),
+                    MenuItem::Action(a) if a.command.as_ref() == "close" && a.keyed_as.is_none() && a.shortcut.is_none() && a.keys.is_none() => {
+                        // Rex handles the workspace chord. Show its label
+                        // without also installing a menu accelerator.
+                        a.keys = map.shortcut_label("client.window.close", &olo_kit_base::keys::profile()).map(Into::into);
+                    }
+                    MenuItem::Submenu(m) => update(m, map),
                     _ => {}
                 }
             }
         }
         for menu in menus {
-            clear(menu, &self.desktop.removed);
+            update(menu, self);
         }
     }
 }

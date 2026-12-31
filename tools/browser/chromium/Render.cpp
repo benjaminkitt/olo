@@ -67,41 +67,26 @@ bool Render::Buffer::allocate(size_t bytes)
 
 bool Render::enableGpu()
 {
-    auto* page = static_cast<Page*>(this);
-    // A window's capture type is fixed at creation. Once an unreadable
-    // texture forces a reload, request CEF's bitmap callback for new views.
-    if (!Gpu::enabled() || page->owner.textureFailed)
-        return false;
-    const auto& options = page->owner.options;
-    gpu_ = GpuFrames::create({ options.modifiers, options.modifier_count });
-    accelerated_ = bool(gpu_);
-    if (!accelerated_)
-        page->send("fallback");
-    return accelerated_;
+    auto& owner = static_cast<Page*>(this)->owner;
+    const auto& options = owner.options;
+    gpu_ = std::move(owner.firstFrames);
+    if (!gpu_)
+        gpu_ = GpuFrames::create({ options.modifiers, options.modifier_count });
+    if (!gpu_)
+        failGpu();
+    return bool(gpu_);
 }
 
-void Render::useBitmap()
+void Render::failGpu()
 {
-    if (!accelerated_)
+    if (gpuFailed_)
         return;
-    accelerated_ = false;
-    // A compositor rejection can arrive while the other image is in use.
-    // Retire both IDs and repopulate the next free slot in its entirety.
-    discardBuffers(true);
+    gpuFailed_ = true;
+    discardBuffers();
     static_cast<Page*>(this)->send("fallback");
 }
 
-void Render::fallback()
-{
-    if (!accelerated_)
-        return;
-    useBitmap();
-    auto* page = static_cast<Page*>(this);
-    if (page->browser && page->visible)
-        page->browser->GetHost()->Invalidate(PET_VIEW);
-}
-
-void Render::discardBuffers(bool keepPopup)
+void Render::discardBuffers()
 {
     // Stage caches a wl_buffer by (installation, bitmap). A new mapping
     // needs a fresh key even when the tab returns at its previous size.
@@ -112,11 +97,9 @@ void Render::discardBuffers(bool keepPopup)
     }
     if (gpu_)
         gpu_->discard();
-    if (!keepPopup) {
-        popupBounds_ = {};
-        popupClip_ = {};
-        std::vector<unsigned char>().swap(popupPixels_);
-    }
+    popupBounds_ = {};
+    popupClip_ = {};
+    std::vector<unsigned char>().swap(popupPixels_);
     capture_ = 0;
     deferred_ = false;
 }
@@ -279,7 +262,7 @@ void Render::OnAcceleratedPaint(CefRefPtr<CefBrowser> browser, PaintElementType 
     CefRect coded(0, 0, extra.coded_size.width, extra.coded_size.height);
     CefRect visible(extra.visible_rect);
     CefRect content(extra.content_rect);
-    if (page->closing || !page->visible || content.IsEmpty())
+    if (gpuFailed_ || page->closing || !page->visible || content.IsEmpty())
         return;
     bool valid = gpu_ && info.plane_count >= 1 && info.plane_count <= 4
         && (info.format == CEF_COLOR_TYPE_BGRA_8888 || info.format == CEF_COLOR_TYPE_RGBA_8888)
@@ -289,9 +272,7 @@ void Render::OnAcceleratedPaint(CefRefPtr<CefBrowser> browser, PaintElementType 
         valid = plane.fd >= 0 && plane.offset <= INT_MAX && plane.stride > 0 && plane.stride <= INT_MAX;
     }
     if (!valid) {
-        page->owner.textureFailed = true;
-        useBitmap();
-        page->send("error", { { "message", "Chromium returned an invalid page texture" } });
+        failGpu();
         return;
     }
     // Video capture can pad the allocation and letterbox an old frame
@@ -303,22 +284,8 @@ void Render::paint(CefRefPtr<CefBrowser> browser, PaintElementType type, const R
     const unsigned char* src, int width, int height, const CefAcceleratedPaintInfo* info)
 {
     auto* page = static_cast<Page*>(this);
-    if (page->closing || !page->visible || width < 1 || height < 1)
+    if (gpuFailed_ || page->closing || !page->visible || width < 1 || height < 1)
         return;
-    auto copy = [&](unsigned char* dst, int dstWidth, CefRect area) {
-        if (info) {
-            area.x += info->extra.content_rect.x;
-            area.y += info->extra.content_rect.y;
-            if (gpu_->read(*info, area, dst, dstWidth))
-                return true;
-            page->owner.textureFailed = true;
-            useBitmap();
-            page->send("error", { { "message", "Chromium could not read the page texture" } });
-            return false;
-        }
-        copyRect(dst, dstWidth, src + (area.y * width + area.x) * 4, width, area.width, area.height);
-        return true;
-    };
     if (type == PET_POPUP) {
         if (popupBounds_.IsEmpty() || width > maxDimension || height > maxDimension)
             return;
@@ -329,9 +296,16 @@ void Render::paint(CefRefPtr<CefBrowser> browser, PaintElementType type, const R
         auto& clip = popupClip_;
         popupPixels_.resize(size_t(clip.width) * clip.height * 4);
         if (!clip.IsEmpty()) {
-            if (!copy(popupPixels_.data(), clip.width, { clip.x - x, clip.y - y, clip.width, clip.height })) {
-                popupClip_ = {};
-                return;
+            CefRect area(clip.x - x, clip.y - y, clip.width, clip.height);
+            if (info) {
+                area.x += info->extra.content_rect.x;
+                area.y += info->extra.content_rect.y;
+                if (!gpu_->readPopup(*info, area, popupPixels_.data(), clip.width)) {
+                    failGpu();
+                    return;
+                }
+            } else {
+                copyRect(popupPixels_.data(), clip.width, src + (area.y * width + area.x) * 4, width, area.width, area.height);
             }
             damage(clip);
             if (gpu_)
@@ -344,6 +318,12 @@ void Render::paint(CefRefPtr<CefBrowser> browser, PaintElementType type, const R
     if (width < pixelWidth() || height < pixelHeight()
         || width != std::ceil(view_.width * float(scale_)) || height != std::ceil(view_.height * float(scale_)))
         return;
+    // A bitmap for the current page means CEF lost accelerated painting.
+    // A separate popup or a stale frame from a resize cannot decide this.
+    if (page->owner.options.modifier_count && !info) {
+        failGpu();
+        return;
+    }
     // Ink and paper change in separate renderer commands. Keep the last
     // complete frame on screen until both have painted. The next paint
     // refreshes both slots as each lease returns to Browser.
@@ -351,9 +331,6 @@ void Render::paint(CefRefPtr<CefBrowser> browser, PaintElementType type, const R
         damage(bounds_);
         return;
     }
-    // A software popup or stale paint says nothing about the current page.
-    if (!info)
-        useBitmap();
     if (info && info->extra.has_capture_counter) {
         if (info->extra.capture_counter != capture_ + 1)
             damage(bounds_);
@@ -384,19 +361,20 @@ void Render::paint(CefRefPtr<CefBrowser> browser, PaintElementType type, const R
         return;
     size_t slot = it - buffers_.begin();
     const GpuFrames::Frame* frame = nullptr;
-    if (accelerated_) {
-        frame = gpu_->draw(slot, *info, bounds_, buffer.dirty, popupClip_, popupPixels_.data());
-        if (!frame)
-            useBitmap();
-    }
     auto rect = buffer.dirty;
-    if (!frame) {
+    if (info) {
+        frame = gpu_->draw(slot, *info, bounds_, rect, popupClip_, popupPixels_.data());
+        if (!frame) {
+            failGpu();
+            return;
+        }
+    } else {
         if (!buffer.pixels && !buffer.allocate(size_t(pixelWidth()) * pixelHeight() * 4)) {
             page->send("error", { { "message", "Chromium could not allocate a page bitmap" } });
             return;
         }
-        if (!copy(buffer.pixels + (rect.y * pixelWidth() + rect.x) * 4, pixelWidth(), rect))
-            return;
+        copyRect(buffer.pixels + (rect.y * pixelWidth() + rect.x) * 4, pixelWidth(),
+            src + (rect.y * width + rect.x) * 4, width, rect.width, rect.height);
         blendPopup(buffer);
     }
     buffer.dirty = {};

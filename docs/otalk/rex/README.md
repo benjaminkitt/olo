@@ -13,6 +13,7 @@ or host page to show. Its other files have distinct responsibilities.
 | OTalk source | Choices you can change |
 | --- | --- |
 | `navigation.otalk` | Session and Activity order, captions, marks and footer actions |
+| `vault.otalk` | Secrets Vault actions, their order, search, columns, sharing scopes and time choices |
 | `panes.otalk` | Tab strip orientation, search and breadcrumb order, pane buttons, taskbar, cursor and empty action |
 | `status.otalk` | Location details, transfer status and service indicators |
 | `menus.otalk` | Menu and item order, sections, contextual groups and live tab list |
@@ -21,6 +22,7 @@ or host page to show. Its other files have distinct responsibilities.
 | `diagnostics.otalk` | Pages, labels and fields in the selected host’s private report |
 | `preferences.otalk` | Editors for 88 reference settings and the local Undo Close time limit |
 | `themes.otalk` | Palette source, RGB ramps, hue and saturation wheel, lightness, swatches, preview, undo and discard |
+| `session.otalk` | Per-session color picker, saved choices, reset, presets and the window's color roles |
 | `quick-terminal.otalk` | Display, edge, size, controls, colors, the desktop shortcut and whether to hide an inactive terminal |
 | `hosts.otalk` | Available tools, guidance and recovery steps for each connection state |
 
@@ -37,6 +39,257 @@ If a confirmation needs an answer, the command leaves the windows alone.
 The Diagnostics window stays private. A Quick Terminal pinned to a screen
 edge has its own shortcut.
 
+## Give each session a color
+
+Choose **View ▸ Session Color…**. The picker changes the active
+window's border, menu highlight and focus rings. Select another
+session to use its own color. Two Rex windows showing the same
+session follow the same choice. **Reset** clears the choice for
+the selected session.
+
+Extend `session-swatches` in a personal layer to add named presets.
+Rex shows the first three even when you tile the window on the left
+or right half of the desktop. In a narrow column or a short tile,
+use the color wheel.
+
+To choose which controls use that color, replace
+`session-window-style`. For example, use
+`WindowStyle(menu_highlight: chosen, active_border: chosen)` to
+keep focus rings in the desktop color. A layer can test
+`chosen.hex` to restrict that behavior to a particular color.
+The picker returns lowercase hexadecimal text. Use `otalk guide rex`
+to test switching sessions in a preview. An opaque session key
+identifies a color choice without exposing the terminal contents.
+
+## Set up a host
+
+Choose **Hosts ▸ Add Host…** or select a remote host and choose
+**Hosts ▸ Set Up This Host’s Account…**. The OTalk client opens its
+own Preferences connection for the selected host. Its profile has
+its own management socket. Switching to a different profile or the
+standalone client cannot answer that request.
+
+The **Host Tools** panel uses the same host selection as the menu.
+For a personal app, `RexHostTool("account")`, `RexSetupTool("setup")`
+and `RexSessionTool("colors")` open specific tools after approval.
+**Open Rex** allows one launch. Choose **Always Allow** if you want
+that tool to open whenever you click its button in this app. Use
+**Change App ▸ Review Access…** to revoke the choice. Each tool has
+its own permission. Opening a tool leaves pairing, running commands
+and changing host permissions up to you. The script cannot set the
+destination or inspect your account details.
+
+## SSH agent forwarding
+
+Forwarding lets **any program running as the remote account** ask
+the SSH agent in Olo Passwords to sign in to other computers.
+This includes programs outside the current terminal.
+The private keys stay on this computer. OTalk scripts cannot see the
+account details or keys. The SSH agent you choose in Rex Preferences
+handles your own sign-in to the host. That sign-in and any fields you
+share through Secrets Vault give no forwarding permission.
+
+1. In OTalk Rex, select a remote host and choose **View ▸ Host Tools**.
+   Open **Permissions** and choose **SSH Agent Forwarding…**. In a
+   personal app, click its forwarding button. **Open Rex** allows
+   one launch. **Always Allow** here remembers only the tool launch.
+2. If Rex asks for a saved SSH host, use **Switch Hosts…** or
+   **Add Host…**. Choose **Connect** if needed. If the host blocks
+   forwarding, open **Host Permissions…** and review **Sign in to other
+   hosts with your SSH keys**. This setting applies across Rex clients
+   on this desktop.
+3. Check **Verified SSH account** and choose **Request Access…**.
+   In Passwords, check the app and account. **Allow Once** ends when
+   you disconnect. **Always Allow** can cover later connections from
+   this installation to the same saved host, account, hostname, port
+   and host key. **Cancel** leaves forwarding off.
+
+Use **Stop** for a single connection or **Revoke** for a remembered
+choice. You can also right-click the originating app’s title tab and
+choose **Change App ▸ Review Access…**. Under **Always allowed**,
+select **SSH agent for …** with the account you want, choose
+**Revoke Access…** and confirm **Revoke**. Revoking the tool launch
+alone leaves forwarding in place. Stopping forwarding keeps the
+terminal open. It cannot undo a completed sign-in.
+
+Passwords must be unlocked and serving as your SSH agent. Check
+**Olo Passwords** and **Use this manager for SSH and Git** in
+**Preferences ▸ Security**. Locking Passwords blocks new signatures.
+If a lock interrupts the question, unlock Passwords and request
+access again.
+
+## Secrets Vault
+
+Choose **Secrets Vault** beside **Add Host…** in the Sessions sidebar.
+In a narrow sidebar, the button moves below **Add Host…**. The vault
+opens in its own window and leaves the terminal in place. Choose the
+button again to bring the vault or its open dialog forward. All windows,
+hosts and sessions in this OTalk Rex profile use the same vault.
+
+Use **Entries** to create, find and select secrets. **Access** lists
+the grants saved in this vault. **History** lists desktop changes
+and requests by time. **Host Sync** shows which hosts have confirmed
+your latest changes.
+
+In a small window, choose a page from the menu beside the search
+field. Ctrl+Tab and Ctrl+Shift+Tab step through the same pages.
+Esc returns to Entries. On Entries it closes the vault.
+
+* **New Secret…** creates a private entry. **Add Another** collects
+  more entries before you save. Use **Edit…** for names and values
+  you created here. Leave the value empty to keep it. If someone
+  changes an entry or its access while you edit, **Save a Copy…**
+  keeps your draft in the editor. Give each copy a value and choose
+  **Save**. Only the originals keep their grants.
+* **Add from Passwords…** lets you select fields in Olo Passwords.
+  Choose **Link to Vault** for this selection. **Always Allow** skips
+  that question for fields you select later in this installation of
+  Rex, across all windows in this profile. You still pick the fields
+  each time. Changes in Passwords follow the link. Deleting a link
+  in Rex leaves the original in Passwords.
+* Select a range with Shift, or use **Select All**, **Invert
+  Selection** and **Select None** in the context menu. Right-click
+  the selection to act on the group. Choose **Access…** to show
+  grants for **Selected Entries**. To see every grant again, switch
+  to **All Entries**.
+  You can revoke individual grants there or revoke all access to
+  the selected entries from the main list.
+
+To bring the Passwords question back, right-click the Rex title tab
+and choose **Change App ▸ Review Access…**. Under **Always allowed**,
+revoke **Link the Passwords fields I select**. This keeps the fields
+you already linked and the access you already granted. To stop sharing
+those fields, select them in **Secrets Vault** and revoke access.
+
+### Choose a destination
+
+Choose **Share…** for one or more entries. A dialog opens above
+the list. A grant for one session covers its tabs and programs.
+A grant for one host covers its present and future sessions.
+**All trusted hosts and sessions** includes hosts you add later
+with the helper enabled. Check the account, host and scope in the
+confirmation. If more than one grant applies, a program keeps
+access while any grant is valid.
+
+Below the destination list, choose a duration under **Share For**.
+Choose **Custom…** to enter minutes, hours or days. The end time
+appears alongside the selected destination. A timed session grant
+ends at that time or when the session ends, whichever comes first.
+For one session, choosing **Always** shows **Until this session ends**
+in the review and **Session end** under **Expires**. For a host or
+all hosts, **Always** sets no time limit.
+
+Choose **Review…** to check the entries, scope and end time before
+you share. To use the keyboard, press Enter on the destination to
+choose a duration, then Enter again to review it.
+**Cancel** in the review returns to the destination and duration.
+If the time runs out while you review, Rex returns there without
+sharing. Choose **Review…** again to check the new end time.
+Cancel again to return to the list. Opening **Add from Passwords…**
+also leaves the list in place. Both dialogs preserve your search
+and selection.
+
+Locking the desktop locks the vault and pauses syncing. Locking
+Passwords alone pauses updates to linked values. You can still
+revoke access to those entries while Passwords is locked. Neither
+lock withdraws a copy the host already received.
+
+An offline host can keep using its last copy. The host enforces
+each grant’s end time even while the desktop is offline. Edits,
+pauses and revocations take effect on that host when it next syncs.
+Revocation cannot take back values a program has already read.
+
+The local host uses a private socket. Remote delivery uses the
+authenticated SSH helper for the selected account. A web or relay
+connection alone cannot deliver entries. Connect to the same Rex
+server over SSH and enable the current host helper.
+
+### Pause access or remove a host
+
+**Disconnect** leaves the host’s programs running with their vault
+access intact. To stop sharing, open **Secrets Vault ▸ Host Sync**
+in the OTalk profile that shared the entries. Select the host and
+choose **Pause Access…**. When the host syncs, it pauses every grant
+on that host, including grants for all hosts. Other hosts keep their
+access. The original grants and their end times stay in the vault.
+
+**History** shows **Pause requested** as soon as you confirm.
+In **Host Sync**, **Pause pending** means the original host still
+needs to sync. Wait for **Access paused** there before removing the
+address. If you chose **Always** for a host or all hosts, a copy on
+an offline host can remain usable indefinitely.
+
+Rex clients on this desktop share saved hosts and desktop permissions.
+Each OTalk profile has its own vault. One profile cannot clear another
+profile’s copy. In the sharing profile, select the host and choose
+**Host Tools ▸ Account ▸ Remove Host…** to pause access and wait for
+confirmation before removal. The separate Rex client opens Preferences
+for host management. Removing an address in Preferences skips the wait.
+
+If you already removed the last address, add the original SSH account
+and server again and connect. A different display name is fine. After
+the host confirms the pause, choose **Resume Access…** to review the
+entries, destinations and end times that still apply. Unlock Passwords
+if the list includes linked entries. If the list changes, review it
+again. To leave out an entry, cancel and revoke its grant in **Access…**.
+
+### When a server changes
+
+If **Host Sync** says **Check host identity**, Rex can show a working
+terminal while withholding vault updates. Check the SSH account,
+host key, Rex socket and server identity. To finish a pending pause,
+restore the original connection. **Sync Now** retries delivery to the
+verified server. It cannot make a replacement match the old one.
+
+For a replacement server, review grants for **All trusted hosts and
+sessions** before connecting. Those grants cover new hosts too. Add
+the verified replacement as a separate host. Grants made specifically
+to the old host or its sessions stay with the original. If the old
+host can no longer sync, any unexpired copies there may still work.
+
+### Use a shared entry
+
+In a session with access, `olo vault list` shows the entries and their
+IDs. `olo vault read ID` sends the exact value to a program's standard
+input through a pipe. It refuses to display a value in the terminal
+or redirect it to a file. It adds no newline. Keep the value out of
+commands, transcripts and logs. Existing `olo op` requests still go
+to the desktop for separate approval.
+
+Grant access only to computers and accounts you trust. The broker
+checks the requesting process against the live terminal on each read.
+The administrator and programs with control of the same account remain
+trusted. Use separate operating system accounts for untrusted work.
+
+### After a restart
+
+In **Host Sync**, look for the storage type beside **Synced**.
+
+* **In memory** is the default. Restarting the host or Rex server
+  clears its encrypted copy. Reconnect the desktop once to sync
+  again. Unlock Passwords to restore linked entries.
+* **Protected** means an administrator has enabled the
+  [protected host service](../../../crates/rex-link/systemd/README.md).
+  It can restore unexpired grants for all sessions on that host
+  while the desktop is offline.
+
+In either case, restarting the Rex server ends grants for individual
+sessions. A new session with the same name needs its own grant.
+
+For a desktop backup keep the vault directory, including `secrets.vault`
+and `latest.vault`, together with the matching login keyring and profile.
+The encrypted files alone cannot recover your entries. Restoring every
+copy of the data and its separate revision record to the same earlier
+point also rolls back what the software knows about later changes.
+
+If the restored desktop and a verified host have different vault
+histories, Rex pauses sharing and sends an empty copy to that host.
+In **Host Sync**, wait for the host to confirm the pause. A disconnected
+host can still use its previous copy until it syncs or the grants expire.
+Check what the backup restored before choosing **Resume Access…**.
+Cancel keeps access paused. Rex cannot recover newer desktop edits
+from the host.
+
 ## Move Activity
 
 Choose **View ▸ Activity Window** and drag the window by its title tab.
@@ -47,10 +300,16 @@ stays beside that row.
 
 ## Share a pane reference
 
-In the pane header, click **Copy Reference** beside the split buttons.
-You can also right-click the header or tab and choose **Copy Reference**.
-A split tab lists each terminal pane by title, even when you’ve zoomed
-in on one pane.
+In the default pane header, click **Copy Reference** beside the split
+buttons. You can also right-click the header or tab and choose
+**Copy Reference**. A split tab lists each terminal pane by title,
+even when you’ve zoomed in on one pane.
+
+In version 5 of the OTalk Rex app, the `pane-header-actions` block
+in `panes.otalk` puts `PaneHeaderAction("pane.copy_ref")` before
+`pane.split.right`.
+A layer can move the button, show it alone or omit it while keeping
+both split buttons. The menus still offer **Copy Reference**.
 
 To copy from another session, right-click it in **Sessions**. Choose
 **Copy Reference**, then the tab and pane if asked. Your current session
@@ -355,7 +614,7 @@ Undo history and runs on its own.
 | `drop-conflicts` | Refuse a file and folder collision, move the destination and retry from a server without `olo-rex-link`. |
 | `browser-keys` | Move the browser selection with **j**, bind **j** to Find and remove the binding. Check which action runs on each press. |
 | `relay` | Drag from the second server into the open folder in another Rex window. Check both files and the child folder. |
-| `ssh` | Refuse a sign-in, select a private SSH agent, reconnect, disconnect and restore the saved choices. |
+| `ssh` | Remove or replace a host during automatic sign-in. Switch hosts and return to the same protected question. Refuse once, select a private SSH agent, reconnect, disconnect and restore the saved choices. |
 | `sessions` | Duplicate labels, stale selections, boundaries, denied actions and the restored sidebar |
 | `windows` | Check full screen and a second workspace. Hide both workspaces with Preferences, Shortcuts and Diagnostics open. Keep focus on a pending Close Tab question. |
 | `program-panels` | Run the bridge in two private terminals. Exercise the four examples, a rejected update, decisions, a sibling pane and program exit. This case needs Preferences and runs at one scale. |
@@ -400,6 +659,11 @@ Update. The report in `codex-discovery.json` counts the matches for
 
 The SSH case uses the OpenSSH test tools in an isolated network
 with its own account, socket, home and keys.
+
+In the `quick` case app_server launches the client from a shortcut.
+The test starts the private desktop with `--private-rex` and gives
+its Rex server a second listener on `$TSESSION_DIR/test-rex.sock`.
+The shortcut and the test driver must reach the same shell.
 
 The restart case uses a copy of
 the executable. It changes the release offer while two shells are busy,

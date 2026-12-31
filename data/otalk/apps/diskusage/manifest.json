@@ -2,7 +2,7 @@
   "format": 1,
   "id": "diskusage",
   "publisher": "olo",
-  "version": 2,
+  "version": 3,
   "host": [1, 1],
   "entry": "app.otalk",
   "name": "DiskUsage (otalk)",

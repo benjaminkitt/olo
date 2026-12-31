@@ -455,15 +455,23 @@ async fn current_folder(hub: &RexHub, pin: &Source, session: &SessionView) -> Op
     (dir.starts_with('/') && !dir.ends_with(" (deleted)") && !dir.contains('\0')).then(|| dir.to_owned())
 }
 
-async fn approve(command: &str, host: &Host, folder: Option<&str>, permit: &Permit) -> Result<(), String> {
+async fn approve(parent: olo_kit::WindowId, command: &str, host: &Host, folder: Option<&str>, permit: &Permit) -> Result<(), String> {
     if command.trim().is_empty() || command.contains('\0') {
         return Err("Supply a command line.".into());
     }
-    let directory = folder.unwrap_or("Host default");
-    let message = format!("Run this command on {:?} ({:?})?\nFolder: {directory:?}\nCommand: {command:?}", host.name, host.id);
+    let directory = folder.unwrap_or_else(|| olo_kit::tr!("Host default"));
+    let message = format!(
+        "{}\n{} {:?} ({:?})\n{} {directory:?}\n{} {command:?}",
+        olo_kit::tr!("Run this command?"),
+        olo_kit::tr!("Host:"),
+        host.name,
+        host.id,
+        olo_kit::tr!("Folder:"),
+        olo_kit::tr!("Command:"),
+    );
     let (send, receive) = tokio::sync::oneshot::channel();
     let choice = std::sync::Mutex::new(Some(send));
-    let alert = widgets::alert::open_protected_alert("Run Command", "warning", &message, &["Run", "Cancel"], move |button| {
+    let alert = widgets::alert::open_protected_alert_over(parent, "Run Command", "warning", &message, &["Run", "Cancel"], move |button| {
         if let Some(reply) = choice.lock().unwrap_or_else(|e| e.into_inner()).take() {
             let _ = reply.send(button == Some(0));
         }
@@ -509,7 +517,7 @@ async fn create(
         };
         if let Some(line) = &command {
             permit.waiting()?;
-            approve(line, host, folder.as_deref(), &permit).await?;
+            approve(workspace.handle.id(), line, host, folder.as_deref(), &permit).await?;
         }
         if !workspace.handle.is_open() || !pin.current(&hub.state.lock().unwrap_or_else(|e| e.into_inner())) {
             return Err("The window or host changed.".into());
@@ -604,7 +612,7 @@ async fn dispatch(workspace: Workspace, intent: Intent, caller: Permit) -> Resul
                 let (id, args) = inventory_for(&target.owner.selection, include_args)?.action(requested)?;
                 let start = permit.clone();
                 let run = in_window(&workspace, move |view, cx| {
-                    target.check(view, &id)?;
+                    target.check(view, &id, args.as_ref())?;
                     start.invoke(|| view.run_command(&id, args, cx))
                 })
                 .await?;
@@ -669,7 +677,7 @@ impl RexWindow {
         if last_activated() != self.id || request.activation != cx.asked_forward() || Instant::now() >= request.until || !cx.is_window_active() {
             return;
         }
-        if request.owner.check(self, &request.action) != Ok(keymap::KeyTarget::Client)
+        if request.owner.check(self, &request.action, request.args.as_ref()) != Ok(keymap::KeyTarget::Client)
             || request.pane.check().is_err()
             || PalettePicker::source(&request.action, self).is_none_or(|pane| pane.key != request.pane.key)
         {
@@ -701,7 +709,7 @@ impl CommandTarget {
         Ok(Self { owner, source, config })
     }
 
-    fn check(&self, view: &RexWindow, action: &str) -> Result<keymap::KeyTarget, String> {
+    fn check(&self, view: &RexWindow, action: &str, args: Option<&Value>) -> Result<keymap::KeyTarget, String> {
         let before = &self.owner.selection;
         let changed = "The workspace changed. Choose the command again.";
         if self.owner.id != view.id || view.active_host != before.host || view.active_session != before.session {
@@ -719,7 +727,20 @@ impl CommandTarget {
             return Err(changed.into());
         }
         if let Some(id) = &before.session {
-            let session = state.hosts.get(&before.host).and_then(|h| h.sessions.get(id)).ok_or(changed)?;
+            let Some(session) = state.hosts.get(&before.host).and_then(|h| h.sessions.get(id)) else {
+                // An offline workspace keeps the session ID to restore. Connect and
+                // Disconnect check the named host and its connection in host_actions.
+                if self.source.is_none()
+                    && before.tab.is_none()
+                    && before.block.is_none()
+                    && target == keymap::KeyTarget::Client
+                    && matches!(action, "client.host.connect" | "client.host.disconnect")
+                    && args.and_then(|a| a["host"].as_str()).is_some_and(|host| !host.trim().is_empty())
+                {
+                    return Ok(target);
+                }
+                return Err(changed.into());
+            };
             let tab = session.active_window().or_else(|| session.windows.first());
             if tab.map(|w| &w.window_id) != before.tab.as_ref() || selected_block(session) != before.block.as_deref() {
                 return Err(changed.into());
@@ -749,7 +770,7 @@ impl CommandTarget {
     pub(crate) fn open_setting(&self, id: &'static str) {
         let target = self.clone();
         self.owner.handle.update(move |view, _| {
-            let opened = target.check(view, id).and_then(|kind| {
+            let opened = target.check(view, id, None).and_then(|kind| {
                 if kind != keymap::KeyTarget::Client || !id.starts_with("client.setting.") {
                     return Err("Unknown setting.".into());
                 }
@@ -764,7 +785,7 @@ impl CommandTarget {
     pub(crate) fn run(&self, action: String, args: Option<Value>) {
         let target = self.clone();
         self.owner.handle.update(move |view, cx| {
-            let kind = match target.check(view, &action) {
+            let kind = match target.check(view, &action, args.as_ref()) {
                 Ok(kind) => kind,
                 Err(reason) => {
                     ProviderRun::refused(reason).local(view.id);

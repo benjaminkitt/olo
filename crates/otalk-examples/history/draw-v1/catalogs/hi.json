@@ -1,0 +1,12 @@
+{
+  "drawing.name": "चित्र",
+  "snap.label": "ग्रिड से संरेखित करें",
+  "tool.name": "चित्र बनाने का टूल",
+  "tool.options.0": "चुनें",
+  "tool.options.1": "आयत",
+  "tool.options.2": "दीर्घवृत्त",
+  "tool.options.3": "समचतुर्भुज",
+  "tool.options.4": "रेखा",
+  "tool.options.5": "तीर",
+  "tool.options.6": "टेक्स्ट"
+}

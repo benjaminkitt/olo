@@ -141,3 +141,30 @@ fn lists_report_visible_messages_alongside_their_values_and_keep_row_order() {
         "#,
     );
 }
+
+#[test]
+fn section_and_choice_names_follow_the_available_navigation_in_display_order() {
+    run(
+        r#"
+            MonitorModel(draft, ["Network", "Memory", "Overview"], name: "Monitor", change: s => draft = s) {
+                if selected < 0 { MonitorNavigation() }
+                ResourceValue("memory")
+            }
+            ActivityBrowser("CPU", ["CPU", "Graphs"], name: "Earlier", change: s => note = s)
+            Choices(["Daily", "Weekly"], 0, name: "Interval", change: i => selected = i)
+            Choices(["Hidden"], 0, hidden: true, change: i => selected = i)
+        "#,
+        r#"
+            expect screen.names("ListItem") == ["Network", "Memory", "Overview", "CPU", "Graphs"]
+            expect screen.names("Option") == ["Daily", "Weekly"]
+            expect screen.names().take(4) == ["Monitor", "Network", "Memory", "Overview"]
+            click("Network")
+            expect screen.checked("Network")
+            resize(346, 220)
+            expect screen.names("ListItem").first == "Network"
+            click("Weekly")
+            expect screen.names("ListItem") == ["CPU", "Graphs"]
+            expect !screen.has("Memory")
+        "#,
+    );
+}

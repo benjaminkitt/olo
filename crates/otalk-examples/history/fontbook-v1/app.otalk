@@ -1,0 +1,28 @@
+app FontBook {
+    title "Font Book (otalk)"
+    icon "font"
+    width 900
+    height 620
+
+    keep mode = "specimen" "Font preview"
+
+    view for lines fontbook.views, fontbook.library {
+        let pages = ["specimen", "glyphs", "info"]
+        let index = pages.index_of(mode) ?? 0
+        Panel(density: .compact) {
+            fontViews(pages, index)
+            FontBrowser(pages[index], name: "Font library", id: "browser", value: pages[index],
+                change: next => mode = next)
+        }
+    }
+}
+
+// @id font-views
+view fontViews(pages: List<Text>, index: Int) for line fontbook.views {
+    Toolbar {
+        Choices(["Specimen", "Glyphs", "Font Info"], index, id: "mode", name: "View",
+            presentation: if window.narrow { .menu } else { .auto },
+            change: i => mode = pages[i])
+    }
+}
+// @end

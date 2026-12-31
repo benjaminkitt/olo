@@ -1,3 +1,12 @@
 {
-  "folder.name": "Folder"
+  "compact-nav.label": "Compact Navigator",
+  "count-selected.label": "Count Selected Items",
+  "edit-inline.label": "Edit Location Inline",
+  "folder.name": "Folder",
+  "keep-view.label": "Keep This View",
+  "layout-menu.label": "Layout",
+  "show-inspection.label": "Show Inspection Tools",
+  "show-space.label": "Show Free Space",
+  "spec.tracker.options": "Keep This View reopens the current view. Compact Navigator leaves out Forward. Both choices are in Layout.",
+  "spec.tracker.status": "Layout can show the selected item count and free space. Narrow tiles keep the item count."
 }

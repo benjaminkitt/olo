@@ -83,50 +83,92 @@ pub struct Source {
 }
 
 impl Source {
-    /// Both samplers send the original names. Translate only Olo's part
-    /// of a label, keeping the device name and any driver labels intact.
+    /// The window keeps the original names from both samplers. Rebuild
+    /// the translated labels when it receives sources or changes language.
     pub fn show_name(&mut self, original: &str) {
         use olo_kit::words::{lookup, tr, tr_keyed};
 
         self.name = match self.group {
             Group::Main | Group::Pressure => lookup(original).unwrap_or(original).to_owned(),
-            Group::Frequencies => {
-                let Some(cpu) = original.strip_prefix("CPU ").and_then(|s| s.strip_suffix(" frequency")) else { return };
-                olo_kit::tr!("CPU {} frequency", cpu)
+            Group::Cpus | Group::Frequencies => {
+                let core = self.group == Group::Cpus;
+                let Some(n) = self.key.strip_prefix(if core { "cpu" } else { "freq" }).and_then(|n| n.parse::<usize>().ok()).and_then(|n| n.checked_add(1)) else { return };
+                if core { olo_kit::tr!("CPU {}", n) } else { olo_kit::tr!("CPU {} frequency", n) }
             }
-            Group::Disks | Group::Network | Group::Gpu => {
-                let Some((device, metric)) = original.rsplit_once(" · ") else { return };
-                let metric = match (self.group, metric) {
-                    (Group::Disks, "Read") => tr_keyed("Disk Read", "Read"),
-                    (Group::Disks, "Written") => tr_keyed("Disk Written", "Written"),
-                    (Group::Network, "In") => tr_keyed("Network In", "In"),
-                    (Group::Network, "Out") => tr_keyed("Network Out", "Out"),
-                    (Group::Gpu, "Power") => tr_keyed("Electrical Power", "Power"),
-                    (Group::Gpu, "Clock") => tr_keyed("GPU Clock", "Clock"),
-                    (Group::Disks | Group::Gpu, "Busy") => tr("Busy"),
-                    (Group::Gpu, "Jobs") => tr("Jobs"),
-                    (Group::Gpu, "Render") => tr("Render"),
-                    (Group::Gpu, "Media") => tr("Media"),
-                    (Group::Gpu, "Graphics") => tr("Graphics"),
-                    (Group::Gpu, "Encoder") => tr("Encoder"),
-                    (Group::Gpu, "Decoder") => tr("Decoder"),
-                    (Group::Gpu, "Temperature") => tr("Temperature"),
-                    (Group::Gpu, "Memory") => tr("Memory"),
+            // Live and example labels differ, but their keys both contain
+            // the exact device name, including any colons in it.
+            Group::Disks | Group::Network => {
+                let Some((device, reading)) = self.key.split_once(':').and_then(|(_, rest)| rest.rsplit_once(':')) else { return };
+                let label = match (self.group, reading) {
+                    (Group::Disks, "read") => tr_keyed("Disk Read", "Read"),
+                    (Group::Disks, "write") => tr_keyed("Disk Written", "Written"),
+                    (Group::Disks, "busy") => tr("Busy"),
+                    (Group::Network, "rx") => tr_keyed("Network In", "In"),
+                    (Group::Network, "tx") => tr_keyed("Network Out", "Out"),
                     _ => return,
                 };
-                format!("{device} · {metric}")
+                format!("{device} · {label}")
             }
-            Group::Sensors if self.key.starts_with("hwmon:tas2764:") || self.key.starts_with("hwmon:tas2770:") => {
-                let Some(kind) = original.strip_prefix("Speaker amp ") else { return };
-                olo_kit::tr!("Speaker amp {}", kind)
+            Group::Gpu => {
+                let Some((model, reading)) = original.rsplit_once(" · ") else { return };
+                let label = match reading {
+                    "Busy" => tr("Busy"),
+                    "Jobs" => tr("Jobs"),
+                    "Power" => tr_keyed("Electrical Power", "Power"),
+                    "Render" => tr("Render"),
+                    "Media" => tr("Media"),
+                    "Clock" => tr_keyed("GPU Clock", "Clock"),
+                    "Graphics" => tr("Graphics"),
+                    "Encoder" => tr("Encoder"),
+                    "Decoder" => tr("Decoder"),
+                    "Temperature" => tr("Temperature"),
+                    "Memory" => tr("Memory"),
+                    _ => return,
+                };
+                format!("{model} · {label}")
             }
-            Group::Sensors if self.key.starts_with("hwmon:nvme:") => {
-                // Other NVMe sensors keep the driver label after the SSD prefix.
-                let Some(number) = original.strip_prefix("Composite") else { return };
-                format!("{}{number}", tr("SSD temperature"))
-            }
-            Group::Cpus | Group::Sensors => return,
+            // Preserve the distinction between NVMe’s “Composite” and
+            // a driver label of “temperature” for both sensor layouts.
+            Group::Sensors => return,
         };
+    }
+
+    pub(super) fn display_name(&self, route: crate::Route) -> String {
+        // The example and its comparison use the same short captions.
+        if route == crate::Route::Example
+            && matches!(self.group, Group::Main | Group::Gpu | Group::Sensors)
+            && let Some(series) = crate::example::example_series(&self.key)
+        {
+            return olo_kit::words::tr(series.name).to_owned();
+        }
+        if self.group == Group::Sensors { self.sensor_label(false) } else { self.name.clone() }
+    }
+
+    // A sensor card already names the quantity. Shorten only labels we
+    // generated, keeping driver labels and duplicate sensor numbers intact.
+    pub(super) fn sensor_label(&self, compact: bool) -> String {
+        use olo_kit::words::{tr, tr_keyed};
+
+        let Some(chip) = self.key.strip_prefix("hwmon:").and_then(|s| s.split(':').next()) else { return self.name.clone() };
+        let (name, number) = match self.name.rsplit_once(' ') {
+            Some((s, n)) if n.parse::<usize>().is_ok() => (s, &self.name[s.len()..]),
+            _ => (self.name.as_str(), ""),
+        };
+        let quantity = || match self.unit {
+            Unit::Celsius => tr("Temperature"),
+            Unit::Watts => tr_keyed("Electrical Power", "Power"),
+            _ => tr("Fans"),
+        };
+        let label = match (chip, name) {
+            ("nvme", "Composite") => (if compact { "SSD" } else { tr("SSD temperature") }).to_owned(),
+            ("macsmc_battery", _) if compact => tr("Battery").to_owned(),
+            ("macsmc_battery", _) if self.unit == Unit::Watts => tr("Battery power").to_owned(),
+            ("macsmc_battery", _) => format!("{} · {}", tr("Battery"), quantity()),
+            ("tas2764" | "tas2770", _) if compact => olo_kit::tr!("Speaker amp {}", "").trim_end().to_owned(),
+            ("tas2764" | "tas2770", _) => olo_kit::tr!("Speaker amp {}", quantity()),
+            _ => return self.name.clone(),
+        };
+        format!("{label}{number}")
     }
 }
 

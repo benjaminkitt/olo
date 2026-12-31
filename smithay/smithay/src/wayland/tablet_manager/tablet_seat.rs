@@ -36,8 +36,8 @@ impl<D: TabletSeatHandler + 'static> TabletSeat<D> {
                 .new_instance::<D>(client, dh, seat, tablet.clone(), desc);
         }
 
-        // Register the client and take the current tools together. Reading
-        // their focus must happen outside the seat lock, as in add_wp_tool.
+        // Register this client and take the list of existing tools together.
+        // As in add_wp_tool_with_grab, release the seat before locking a tool.
         inner.instances.push(seat.downgrade());
         let tools: Vec<_> = inner.tools.values().cloned().collect();
         drop(inner);

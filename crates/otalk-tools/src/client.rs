@@ -7,15 +7,16 @@ use std::sync::{Arc, Mutex, atomic::Ordering, mpsc};
 
 use anyhow::{Context, Result, bail, ensure};
 use olo_files::file::{open_regular, read_bounded};
-use otalk_check::{Fixture, Step, StopFlag, preview_with};
+use otalk_check::{Fixture, PreviewStepError, Step, StopFlag, preview_with};
 use otalk_package::{Draft, Receipt, Registry};
 use serde_json::{Value, json};
 
 use crate::{
-    Event, Operation, Request, Response, VERSION,
+    Event, Operation, PreviewPosition, PreviewSide, Problem, Request, Response, VERSION,
     changes::{self, Changes},
     inspect::{self, Inspection},
     mapping::{self, Catalog},
+    requests::{CheckedReply, ReviewToken},
     reviews::Reviews,
     trial::Trial,
     validation::{self, Imports},
@@ -53,6 +54,11 @@ pub(crate) fn private(path: &Path) -> Result<()> {
 struct Activity {
     pending: BTreeMap<String, (String, StopFlag, Event)>,
     subscribers: Vec<mpsc::SyncSender<Event>>,
+}
+
+enum Script<'a> {
+    Preview { steps: &'a [Step], draft_steps: &'a [Step] },
+    Example(&'a crate::ReplyExample),
 }
 
 /// Clones share cancellation and events. One-shot clients in the same profile
@@ -161,6 +167,14 @@ impl Client {
         Ok([crate::requests::path(&self.registry, app, question)?, self.registry.active_path(app)?])
     }
 
+    /// Check the short gap between posting a request and installing
+    /// its file watch. An unanswered request needs no extra UI refresh.
+    pub fn still_waiting(&self, app: &str, id: &str, base: &str) -> Result<bool> {
+        let path = crate::requests::path(&self.registry, app, id)?;
+        let item: Value = serde_json::from_slice(&read(&path)?)?;
+        Ok(item["id"] == id && item["base"] == base && item["reply"].is_null() && self.registry.status(app)?.revision == base)
+    }
+
     /// Subscribe before reading the answer. The source and the edits used
     /// to reproduce it live in separate files.
     pub fn review_paths(&self, app: &str, draft: &str) -> Result<[PathBuf; 2]> {
@@ -170,13 +184,54 @@ impl Client {
     }
 
     pub fn review_reply(&self, app: &str, draft: &str, base: &str, example: &Fixture, cancel: StopFlag) -> Result<crate::requests::Review> {
+        self.review_saved(app, draft, base, None, example, cancel)
+    }
+
+    /// Render a submitted example again on the checked versions. A reply
+    /// without steps shows the usual example that opens in Compare.
+    pub fn review_proposal(&self, app: &str, request: &str, reply: &CheckedReply, base: &str, opening: &Fixture, cancel: StopFlag) -> Result<crate::requests::Review> {
+        reply.check()?;
+        self.review_saved(app, &reply.draft, base, Some((request, reply)), opening, cancel)
+    }
+
+    /// Bind an interactive comparison to the exact answer the editor showed.
+    /// Recheck around screen startup without holding a file lock while
+    /// opening the windows. A withdrawal must also retire an opening screen.
+    pub fn preview_guard<'a>(&'a self, draft: &'a Draft, reply: &'a CheckedReply, review: &'a ReviewToken) -> Result<impl Fn() -> Result<()> + 'a> {
+        let app = &draft.base.manifest.id;
+        let (request, _) = review.question.as_ref().context("Open the checked reply before comparing it.")?;
+        let (changes, path, bytes) = self.read_edits(app, &draft.id)?;
+        let mut current = ReviewToken::new(draft, &changes)?;
+        current.bind(&self.registry, draft, request, reply)?;
+        ensure!(&current == review, "The reply changed. Refresh the review.");
+        let verify = move || {
+            self.registry.with_saved(draft, || {
+                ensure!(read(&path)? == bytes, "The reply changed. Refresh the review.");
+                review.check_question(&self.registry, app)
+            })
+        };
+        verify()?;
+        Ok(verify)
+    }
+
+    fn review_saved(&self, app: &str, draft: &str, base: &str, answer: Option<(&str, &CheckedReply)>, opening: &Fixture, cancel: StopFlag) -> Result<crate::requests::Review> {
         let live = self.registry.edit(app)?;
         ensure!(live.expected.as_deref() == Some(base), "The app changed. Read its current revision.");
         let trial = Trial { id: draft, registry: &self.registry, cancel: cancel.clone(), notify: &|_| {}, catalog: &self.catalog };
         let (candidate, changes, checked) = self.inspect_saved(&live, draft, &trial)?;
-        let preview = if checked.verified.is_some() { Some(self.preview(&live, Some(&candidate), example, &[], &[], cancel)?) } else { None };
+        let mut token = ReviewToken::new(&candidate, &changes)?;
+        if let Some((request, reply)) = answer {
+            token.bind(&self.registry, &candidate, request, reply)?;
+        }
+        let preview = if checked.verified.is_none() {
+            None
+        } else if let Some(example) = answer.and_then(|(_, reply)| reply.example.as_ref()) {
+            Some(self.reply_example(&live, &candidate, example, cancel)?)
+        } else {
+            Some(self.preview(&live, Some(&candidate), opening, Script::Preview { steps: &[], draft_steps: &[] }, cancel)?)
+        };
         let files = crate::requests::changed_files(&live, &candidate);
-        let token = crate::requests::review_token(&candidate, &changes)?;
+        token.check_question(&self.registry, app)?;
         self.registry.with_saved(&candidate, || Ok(()))?;
         Ok(crate::requests::Review { checked: checked.result, preview, files, token })
     }
@@ -216,14 +271,14 @@ impl Client {
 
     /// Accept the same draft and check expectations that produced the
     /// visible comparison. The normal activation checks still run.
-    pub fn apply_reviewed(&self, request: Request, review: &str, cancel: StopFlag) -> Response {
+    pub fn apply_reviewed(&self, request: Request, review: &ReviewToken, cancel: StopFlag) -> Response {
         if !matches!(request.operation, Operation::Apply { .. }) {
             return Response::empty(request.id).fail("invalid_request", "Only Apply can accept a reviewed draft.");
         }
         self.request_with_review(request, Some(review), cancel)
     }
 
-    fn request_with_review(&self, request: Request, review: Option<&str>, token: StopFlag) -> Response {
+    fn request_with_review(&self, request: Request, review: Option<&ReviewToken>, token: StopFlag) -> Response {
         let id = request.id.clone();
         let empty = Response::empty(id.clone());
         if request.version != VERSION {
@@ -247,18 +302,51 @@ impl Client {
         response
     }
 
-    fn once(&self, req: &Request, token: StopFlag, review: Option<&str>) -> Result<Response> {
+    fn once(&self, req: &Request, token: StopFlag, review: Option<&ReviewToken>) -> Result<Response> {
         if !req.operation.writes() {
             return Ok(self.dispatch(req, token, &|_| Ok(()), None));
         }
-        let payload = if let Some(review) = review { serde_json::to_vec(&(req, review))? } else { serde_json::to_vec(req)? };
+        let payload = match review {
+            Some(ReviewToken { saved, question: Some(question) }) => serde_json::to_vec(&(req, saved, question))?,
+            Some(review) => serde_json::to_vec(&(req, &review.saved))?,
+            None => serde_json::to_vec(req)?,
+        };
         if payload.len() > MAX_REQUEST {
             return Ok(Response::empty(req.id.clone()).fail("too_large", "A request can contain up to 4 MiB."));
         }
-        crate::journal::once(&self.registry, &self.folder("requests")?, req, &payload, |reserve| self.dispatch(req, token, reserve, review))
+        let mut replay = true;
+        let response = crate::journal::once(&self.registry, &self.folder("requests")?, req, &payload, |reserve| {
+            replay = false;
+            self.dispatch(req, token, reserve, review)
+        })?;
+        // A cached receipt must expire with the question, even if the agent
+        // repeats its original call after cancellation or a desktop upgrade.
+        if replay
+            && response.ok
+            && let Operation::Reply { request, draft, summary, example } = &req.operation
+        {
+            let base = req.base.as_deref().unwrap_or_default();
+            let answer = crate::requests::current_answer(&self.registry, &req.app, request, base);
+            if !matches!(answer, Ok(Some(reply)) if reply.draft == *draft && reply.summary == *summary && reply.example == *example) {
+                return Ok(Response::empty(req.id.clone()).fail("conflict", "The saved reply changed. Reopen the change request."));
+            }
+        }
+        if response.ok
+            && let Operation::UpdatePlan { request, summary, example, .. } = &req.operation
+        {
+            let base = req.base.as_deref().unwrap_or_default();
+            let answer = crate::requests::update_answer(&self.registry, &req.app, request, base);
+            if !answer.is_ok_and(|answer| match answer {
+                Some((draft, reply)) => Some(draft.id.as_str()) == response.result["draft"].as_str() && reply.summary == *summary && reply.example == *example,
+                None => response.result["draft"].is_null(),
+            }) {
+                return Ok(Response::empty(req.id.clone()).fail("conflict", "This update question or its answer changed. Reopen App Update."));
+            }
+        }
+        Ok(response)
     }
 
-    fn dispatch(&self, req: &Request, token: StopFlag, reserve: &dyn Fn(&Receipt) -> Result<()>, review: Option<&str>) -> Response {
+    fn dispatch(&self, req: &Request, token: StopFlag, reserve: &dyn Fn(&Receipt) -> Result<()>, review: Option<&ReviewToken>) -> Response {
         let mut response = Response::empty(req.id.clone());
         let notify = |event| self.notify(event);
         let trial = Trial { id: &req.id, registry: &self.registry, cancel: token.clone(), notify: &notify, catalog: &self.catalog };
@@ -296,7 +384,15 @@ impl Client {
             response.revision = live.expected.clone();
             if (req.operation.writes()
                 || req.base.is_some()
-                || matches!(req.operation, Operation::Preview { draft: Some(_), .. } | Operation::PlanLayer { .. } | Operation::ReadEffective { .. } | Operation::InspectSource { .. }))
+                || matches!(
+                    req.operation,
+                    Operation::UpdateInfo { .. }
+                        | Operation::UpdatePlan { .. }
+                        | Operation::Preview { draft: Some(_), .. }
+                        | Operation::PlanLayer { .. }
+                        | Operation::ReadEffective { .. }
+                        | Operation::InspectSource { .. }
+                ))
                 && req.base != live.expected
             {
                 code = "conflict";
@@ -315,13 +411,30 @@ impl Client {
             };
             match &req.operation {
                 Operation::Requests => crate::requests::pending(&self.registry, app),
-                Operation::Reply { request, draft } => {
+                Operation::UpdateInfo { request, path } => {
+                    code = "rejected";
+                    crate::update::info(&trial, &live, request, path.as_deref())
+                }
+                Operation::UpdatePlan { request, choices, edits, summary, example, submit } => {
+                    code = "rejected";
+                    let submission = submit.then_some(summary.as_deref().unwrap_or_default());
+                    crate::update::plan(&trial, &live, request, choices, edits, example.as_ref(), submission)
+                }
+                Operation::Reply { request, draft, summary, example } => {
+                    ensure!(!request.starts_with("update-"), "Use update_plan to answer an App Update request.");
+                    let reply = CheckedReply { draft: draft.clone(), summary: summary.clone(), example: example.clone() };
+                    reply.check()?;
                     let base = req.base.as_deref().context("Send the active revision in base.")?;
                     code = "rejected";
                     let (candidate, _, checked) = self.inspect_saved(&live, draft, &trial)?;
                     ensure!(checked.verified.is_some(), "This draft did not pass the requested checks. Repair it before replying.");
                     trial.running()?;
-                    crate::requests::reply_checked(&self.registry, app, base, request, &candidate, &trial.cancel)
+                    if let Some(example) = &reply.example {
+                        code = "invalid_request";
+                        self.reply_example(&live, &candidate, example, trial.cancel.clone())?;
+                        code = "rejected";
+                    }
+                    crate::requests::reply_checked(&self.registry, app, base, request, &candidate, &trial.cancel, reply)
                 }
                 Operation::Read { path, draft } => {
                     let text = if let Some(id) = draft { self.read_draft(app, id, path)? } else { changes::read(&live, path)? };
@@ -354,7 +467,7 @@ impl Client {
                     changes.extend(&live, edits)?;
                     self.batch(&live, &changes, &trial)
                 }
-                Operation::Preview { fixture, steps, draft_steps, .. } => self.preview(&live, proposed.as_ref(), fixture, steps, draft_steps, token.clone()),
+                Operation::Preview { fixture, steps, draft_steps, .. } => self.preview(&live, proposed.as_ref(), fixture, Script::Preview { steps, draft_steps }, token.clone()),
                 Operation::Discard { draft } => {
                     let changes = self.changes(app, draft)?;
                     let [edits, source] = self.review_paths(app, draft)?;
@@ -373,13 +486,15 @@ impl Client {
                     code = "rejected";
                     let candidate = self.saved(&live, draft, &changes)?;
                     if let Some(token) = review {
-                        ensure!(crate::requests::review_token(&candidate, &changes)? == token, "The reply changed. Refresh the review before accepting it.");
+                        ensure!(ReviewToken::new(&candidate, &changes)?.saved == token.saved, "The reply changed. Refresh the review before accepting it.");
+                        token.check_question(&self.registry, app)?;
                     }
                     // The registry rechecks the candidate under its lock.
                     // The reviewed edits also contain the expected failures.
                     let publish = || {
-                        if review.is_some() {
+                        if let Some(token) = review {
                             ensure!(read(&path)? == bytes, "The reply changed. Refresh the review before accepting it.");
+                            token.check_question(&self.registry, app)?;
                         }
                         trial.running()
                     };
@@ -419,6 +534,7 @@ impl Client {
                 _ => {
                     let view = Inspection::new(&self.registry, app, &live)?;
                     match &req.operation {
+                        Operation::Outline { query } => view.outline(query),
                         Operation::Discover => Ok(self.catalog.describe(view.discover(&self.registry, &self.catalog)?)),
                         Operation::Locate { control } => view.locate(&self.root, req.window.as_deref(), control),
                         Operation::Rule { rule } => view.rule(&self.registry, &self.catalog, rule),
@@ -470,7 +586,14 @@ impl Client {
                     code = "conflict";
                     response.revision = Some(status.revision);
                 }
-                response.fail(code, error.to_string())
+                let preview = error.downcast_ref::<PreviewPosition>().copied().filter(|_| code == "invalid_request");
+                let message = match error.downcast_ref::<PreviewStepError>() {
+                    Some(step) if preview.is_some() => format!("{error} {}", step.cause),
+                    Some(step) => step.cause.to_string(),
+                    None => error.to_string(),
+                };
+                response.error = Some(Problem { code: code.into(), message, preview });
+                response
             }
         }
     }
@@ -496,27 +619,26 @@ impl Client {
         Ok(result)
     }
 
-    fn preview(&self, live: &Draft, proposed: Option<&Draft>, fixture: &Fixture, steps: &[Step], draft_steps: &[Step], cancel: StopFlag) -> Result<Value> {
+    fn reply_example(&self, live: &Draft, proposed: &Draft, example: &crate::ReplyExample, cancel: StopFlag) -> Result<Value> {
+        let fixture = example.fixture()?;
+        self.preview(live, Some(proposed), &fixture, Script::Example(example), cancel)
+    }
+
+    fn preview(&self, live: &Draft, proposed: Option<&Draft>, fixture: &Fixture, script: Script<'_>, cancel: StopFlag) -> Result<Value> {
+        let (steps, draft_steps) = match script {
+            Script::Preview { steps, draft_steps } => (steps, draft_steps),
+            Script::Example(example) => (example.steps.as_slice(), example.draft_steps.as_slice()),
+        };
+        let run = if matches!(script, Script::Example(_)) { otalk_check::preview_example_with } else { preview_with };
         ensure!(draft_steps.is_empty() || proposed.is_some(), "Supply a draft to use draft_steps.");
-        let render = |draft: &Draft, steps: &[Step]| -> Result<_> {
+        let render = |draft: &Draft, side: PreviewSide| -> Result<_> {
             let mut inputs = fixture.clone();
             let (program, dependencies) = validation::prepare_preview(&self.registry, draft, &mut inputs)?;
-            preview_with(program, &inputs, steps, &dependencies, cancel.clone())
+            let sequence = side.sequence(steps, draft_steps);
+            run(program, &inputs, &sequence, &dependencies, cancel.clone()).map_err(|error| side.step_error(steps.len(), error))
         };
-        let before = render(live, steps)?;
-        let after = proposed
-            .map(|draft| {
-                if draft_steps.is_empty() {
-                    render(draft, steps)
-                } else if steps.is_empty() {
-                    render(draft, draft_steps)
-                } else {
-                    // One replay keeps the draft's state and checks the step
-                    // and input limits across the entire sequence.
-                    render(draft, &[steps, draft_steps].concat())
-                }
-            })
-            .transpose()?;
+        let before = render(live, PreviewSide::Before)?;
+        let after = proposed.map(|draft| render(draft, PreviewSide::After)).transpose()?;
         Ok(json!({"before":before,"after":after}))
     }
 }
@@ -535,7 +657,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cancelling_a_reviewed_reply_while_windows_vote_prevents_publication() -> Result<()> {
+    fn cancelling_or_changing_a_reviewed_reply_while_windows_vote_prevents_publication() -> Result<()> {
         let home = tempfile::tempdir()?;
         let client = Client::new(home.path());
         let registry = &client.registry;
@@ -552,11 +674,15 @@ mod tests {
             "version":1,"id":"answer","op":"reply","app":"counter","base":first.revision,"draft":draft,"request":"label-id"
         }))?);
         ensure!(reply.ok);
-        let review = client.review_reply("counter", draft, &first.revision, &Fixture::default(), StopFlag::default())?;
+        let reply = crate::requests::ask_with_summary(registry, "counter", "label-id", &first.revision, None, "Give the number a stable ID.")?.unwrap();
+        let inspect = || client.review_proposal("counter", "label-id", &reply, &first.revision, &Fixture::default(), StopFlag::default());
+        let review = inspect()?;
+        let saved = registry.load("counter", draft)?;
+        let preview = client.preview_guard(&saved, &reply, &review.token)?;
         // Hold the vote on this thread until the pending change arrives.
         enum Vote {
             Cancel(Client),
-            Edit(PathBuf),
+            Edit(PathBuf, Vec<u8>),
         }
         thread_local! {
             static VOTING: std::cell::RefCell<Option<Vote>> = const { std::cell::RefCell::new(None) };
@@ -569,7 +695,7 @@ mod tests {
                     }))?);
                     ensure!(cancel.ok && cancel.result["cancelled"] == true);
                 }
-                Some(Vote::Edit(path)) => save(&path, b"{}")?,
+                Some(Vote::Edit(path, bytes)) => save(&path, &bytes)?,
                 None => return Ok(Box::new(|_| Ok(()))),
             }
             let decision = root.join("decision");
@@ -586,17 +712,32 @@ mod tests {
         assert_eq!(ask()?.as_deref(), Some(draft));
         let edits = client.path("counter", draft)?;
         let original = read(&edits)?;
-        VOTING.set(Some(Vote::Edit(edits.clone())));
+        VOTING.set(Some(Vote::Edit(edits.clone(), b"{}".to_vec())));
         let stale = client.apply_reviewed(Request { id: "stale".into(), ..request.clone() }, &review.token, StopFlag::default());
         assert_eq!(stale.error.unwrap().code, "rejected");
         assert_eq!(registry.status("counter")?.revision, first.revision);
+        assert!(preview().is_err());
         save(&edits, &original)?;
-        let refreshed = client.review_reply("counter", draft, &first.revision, &Fixture::default(), StopFlag::default())?;
+        preview()?;
+        let question = crate::requests::path(registry, "counter", "label-id")?;
+        let original = read(&question)?;
+        let mut altered: Value = serde_json::from_slice(&original)?;
+        altered["reply"]["summary"] = json!("A different explanation arrived while the windows were saving.");
+        fs::remove_file(home.path().join("decision"))?;
+        VOTING.set(Some(Vote::Edit(question.clone(), serde_json::to_vec(&altered)?)));
+        let changed = client.apply_reviewed(Request { id: "changed".into(), ..request.clone() }, &review.token, StopFlag::default());
+        assert_eq!(fs::read_to_string(home.path().join("decision"))?, "false");
+        assert_eq!(changed.error.unwrap().code, "rejected");
+        assert_eq!(registry.status("counter")?.revision, first.revision);
+        assert!(preview().is_err());
+        save(&question, &original)?;
+        let refreshed = inspect()?;
         assert_eq!(refreshed.token, review.token);
         let retry = client.apply_reviewed(Request { id: "retry".into(), ..request }, &refreshed.token, StopFlag::default());
         assert!(retry.ok, "{retry:?}");
         assert_eq!(retry.result["decision"]["draft"], draft);
         assert_ne!(registry.status("counter")?.revision, first.revision);
+        assert!(preview().is_err());
         Ok(())
     }
 
@@ -626,7 +767,7 @@ mod tests {
         candidate.base.files.insert("app.otalk".into(), text.as_bytes().to_vec());
         registry.save(&candidate, "new label")?;
         save(&client.path("counter", draft)?, &serde_json::to_vec(&changes)?)?;
-        let apply = |id: &str, token: &str| {
+        let apply = |id: &str, token: &ReviewToken| {
             client.apply_reviewed(
                 Request { version: VERSION, app: "counter".into(), id: id.into(), base: Some(first.revision.clone()), window: None, operation: Operation::Apply { draft: draft.into() } },
                 token,

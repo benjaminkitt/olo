@@ -1580,22 +1580,25 @@ fn what_was_cut_and_moved_never_takes_the_place_of_a_newer_copy() {
     }
     let id = "ops-clipboard";
     let (window, win) = file_manager(id, &host, "b.txt");
-    let cut = |name: &'static str| {
+    let cut = |name: &str| {
         olo_folder_view::copy_clip(cut_clip(id, &host, &[name]));
-        let (to, cut) = (armada_path(id, "~/to"), armada_path(id, &format!("~/{name}")));
+        armada_path(id, &format!("~/{name}"))
+    };
+    let paste = |cut| {
+        let to = armada_path(id, "~/to");
         ask(&window, move |app, cx| {
             let files = IncomingFiles::Cut(vec![cut]);
             app.file_manager_asked(Some(win), FolderAsk::Incoming { win, from: to.clone(), connection: crate::file_manager::connection_of(&to), dest: to, files }, cx);
         });
     };
-    cut("a.txt");
+    paste(cut("a.txt"));
     settle(&window, Choice::Stop);
     let moved = forms(&on_clipboard());
     let copied = olo_kit_base::clipboard::FILES.iter().find_map(|mime| moved.iter().find(|(m, _)| m == mime).and_then(|(m, data)| olo_kit_base::clipboard::copied_files(m, data)));
     assert_eq!(copied, Some((vec![armada_path(id, "~/to/a.txt")], false)), "what moved isn’t there to paste again");
     promise_in(&moved);
 
-    cut("b.txt");
+    paste(cut("b.txt"));
     olo_kit::lint::until_drawn(&window, "the paste to ask", |app, _| app.home_ops.iter().any(|op| matches!(op.phase, Phase::Conflict)));
     let newer = olo_kit::ClipboardItem::new_string("copied since".into());
     olo_kit::clipboard::write(newer.clone());
@@ -1607,15 +1610,21 @@ fn what_was_cut_and_moved_never_takes_the_place_of_a_newer_copy() {
     // its own promise is what other apps paste it by.)
     let (tell, copied) = mpsc::channel();
     let newer = armada_path(id, "~/to/a.txt");
-    cut("c.txt");
+    // Cut makes a promise too. Install the hook after Cut, before
+    // Paste can start the move that replaces the promise.
+    let item = cut("c.txt");
     *crate::file_manager::PROMISING.lock().unwrap() = Some(Box::new(move || {
         let clip = olo_folder_view::holder().clip_of(&[newer], None).expect("a clip of it");
         let offer = promise_in(&clip);
         olo_folder_view::copy_clip(clip);
         tell.send(offer).unwrap();
     }));
+    paste(item);
     settle(&window, Choice::Stop);
-    let copied = copied.recv_timeout(HANG_GUARD).expect("what moved was never put on the clipboard");
+    // This read follows the display's attempt to replace the Cut.
+    // The other File Manager's write may still be queued behind it.
+    drop(on_clipboard());
+    let copied = copied.try_recv().expect("the other File Manager never got to copy");
     window.close();
     assert_eq!(promise_in(&forms(&on_clipboard())), copied);
     assert!(promise::hold(&copied.token).is_some(), "the newer copy can’t be pasted in another app");

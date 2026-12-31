@@ -11,7 +11,7 @@ fn plain(n: &Node) -> bool {
         })
 }
 
-fn text(n: &Node) -> bool {
+pub(super) fn text(n: &Node) -> bool {
     n.kind == "Text" && n.usize("lines") <= 1 && !n.flag("wrap") && n.callbacks.is_empty() && !gestures::enabled(n) && plain(n)
 }
 

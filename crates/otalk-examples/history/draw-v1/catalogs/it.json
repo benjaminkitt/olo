@@ -1,0 +1,12 @@
+{
+  "drawing.name": "Disegno",
+  "snap.label": "Aggancia alla griglia",
+  "tool.name": "Strumento di disegno",
+  "tool.options.0": "Seleziona",
+  "tool.options.1": "Rettangolo",
+  "tool.options.2": "Ellisse",
+  "tool.options.3": "Rombo",
+  "tool.options.4": "Linea",
+  "tool.options.5": "Freccia",
+  "tool.options.6": "Testo"
+}

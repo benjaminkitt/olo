@@ -61,27 +61,50 @@ impl Default for Tabs {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum HeaderAction {
     Zoom,
     Float,
     Minimize,
+    CopyReference,
     Right,
     Down,
     Close,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct PaneButtons([Option<HeaderAction>; 6]);
+impl HeaderAction {
+    fn button(self) -> (&'static str, Option<Glyph>) {
+        match self {
+            Self::Zoom => ("Zoom", None),
+            Self::Float => ("Float", None),
+            Self::Minimize => ("Minimize Floating Pane", Some(Glyph::Minimize)),
+            Self::CopyReference => ("Copy Reference", Some(Glyph::Copy)),
+            Self::Right => ("Split Right", Some(Glyph::SplitRight)),
+            Self::Down => ("Split Down", Some(Glyph::SplitDown)),
+            Self::Close => ("Close Pane", Some(Glyph::Close)),
+        }
+    }
+}
 
-impl Default for PaneButtons {
+#[derive(Clone, Copy, Default)]
+struct HeaderFocus {
+    zoomed: bool,
+    floating: bool,
+    can_minimize: bool,
+}
+
+/// The ordered pane controls, independent of any session or clipboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PaneHeader([Option<HeaderAction>; 7]);
+
+impl Default for PaneHeader {
     fn default() -> Self {
-        Self([Some(HeaderAction::Right), Some(HeaderAction::Down), Some(HeaderAction::Close), None, None, None])
+        Self([Some(HeaderAction::CopyReference), Some(HeaderAction::Right), Some(HeaderAction::Down), Some(HeaderAction::Close), None, None, None])
     }
 }
 
 const WITH_SPLITS: f32 = 230.;
-pub(super) const WITH_COPY: f32 = WITH_SPLITS + widgets::GLYPH_BUTTON.0 + m::TIGHT;
+const WITH_COPY: f32 = WITH_SPLITS + widgets::GLYPH_BUTTON.0 + m::TIGHT;
 
 pub(super) fn copy_button(window: WinId, bk: &BlockKey, title: &str, focused: bool, location: &str) -> Element {
     let chosen = the_hub().pane_reference(bk, title);
@@ -97,9 +120,10 @@ pub(super) fn copy_button(window: WinId, bk: &BlockKey, title: &str, focused: bo
 
 /// Keep a readable title and room for the buttons. A long host name
 /// or Git branch must never push a control out of its pane.
+#[derive(Clone, Copy)]
 pub(super) struct HeaderSpace {
     available: f32,
-    copy: Option<Element>,
+    copy: bool,
 }
 
 impl HeaderSpace {
@@ -121,27 +145,31 @@ impl HeaderSpace {
     }
 }
 
-impl PaneButtons {
-    // Both native and OTalk headers request Split. Leave a customized
-    // header with no split controls alone.
-    pub(super) fn header(self, window: WinId, bk: &BlockKey, title: &str, focused: bool, width: f32) -> HeaderSpace {
-        let split = width >= WITH_COPY && self.visible(width).any(|action| matches!(action, HeaderAction::Right | HeaderAction::Down));
-        let copy = split.then(|| copy_button(window, bk, title, focused, "pane"));
-        let available = width - if split { widgets::GLYPH_BUTTON.0 + m::TIGHT } else { 0. };
+impl PaneHeader {
+    pub(super) fn shows_copy(self, width: f32) -> bool {
+        width >= WITH_COPY && self.0.contains(&Some(HeaderAction::CopyReference))
+    }
+
+    pub(super) fn header(self, width: f32) -> HeaderSpace {
+        // Reserve the icon before fitting optional labels. It keeps the
+        // position the layout gave it even when other actions disappear.
+        let copy = self.shows_copy(width);
+        let available = width - if copy { widgets::GLYPH_BUTTON.0 + m::TIGHT } else { 0. };
         HeaderSpace { available, copy }
     }
 
     fn parse(actions: &[String]) -> Result<Self, String> {
-        let mut buttons = [None; 6];
+        let mut buttons = [None; 7];
         for (i, name) in actions.iter().enumerate() {
             let action = match name.as_str() {
                 "pane.zoom" => HeaderAction::Zoom,
                 "pane.float" => HeaderAction::Float,
                 "pane.minimize_floating" => HeaderAction::Minimize,
+                "pane.copy_ref" => HeaderAction::CopyReference,
                 "pane.split.right" => HeaderAction::Right,
                 "pane.split.down" => HeaderAction::Down,
                 "pane.close" => HeaderAction::Close,
-                _ => return Err("PaneGrid accepts pane.zoom, pane.float, pane.minimize_floating, pane.split.right, pane.split.down and pane.close.".into()),
+                _ => return Err("PaneGrid accepts pane.zoom, pane.float, pane.minimize_floating, pane.copy_ref, pane.split.right, pane.split.down and pane.close.".into()),
             };
             if buttons.contains(&Some(action)) {
                 return Err("Use each PaneGrid action once.".into());
@@ -151,59 +179,76 @@ impl PaneButtons {
         Ok(Self(buttons))
     }
 
-    fn visible(self, width: f32) -> impl Iterator<Item = HeaderAction> {
+    fn visible(self, space: HeaderSpace, focused: Option<HeaderFocus>) -> impl Iterator<Item = HeaderAction> {
+        let mut spare = space.available - 260.;
         self.0.into_iter().flatten().filter(move |a| match a {
-            HeaderAction::Zoom | HeaderAction::Float | HeaderAction::Minimize => width >= 260.,
-            HeaderAction::Right | HeaderAction::Down => width >= WITH_SPLITS,
-            HeaderAction::Close => width >= split_fit::WITH_CLOSE,
+            HeaderAction::Zoom | HeaderAction::Float => {
+                let Some(pane) = focused else { return false };
+                if spare < 0. || (*a == HeaderAction::Zoom && pane.zoomed) || (*a == HeaderAction::Float && pane.floating) {
+                    return false;
+                }
+                let text = olo_kit::words::tr(a.button().0);
+                let cost = f32::from(style::text_width(text.to_string(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + 2. * m::TIGHT;
+                if cost > spare {
+                    return false;
+                }
+                spare -= cost;
+                true
+            }
+            HeaderAction::Minimize => focused.is_some_and(|pane| pane.floating && pane.can_minimize) && space.available >= 260.,
+            HeaderAction::CopyReference => space.copy,
+            HeaderAction::Right | HeaderAction::Down => space.available >= WITH_SPLITS,
+            HeaderAction::Close => space.available >= split_fit::WITH_CLOSE,
         })
     }
 
-    pub(super) fn append(self, mut bar: Element, bk: &BlockKey, mut space: HeaderSpace, focused: bool, window: WinId, current: Option<&Rc<TabTarget>>) -> Element {
-        let mut spare = space.available - 260.;
-        for action in self.visible(space.available) {
-            if matches!(action, HeaderAction::Right | HeaderAction::Down) {
-                bar = bar.children(space.copy.take());
+    /// Show the controls of a focused, unzoomed tiled pane at its normal
+    /// padding, without a host name, branch or port beside its title.
+    pub fn preview(self, width: f32) -> impl Iterator<Item = (&'static str, Option<Glyph>)> {
+        self.visible(self.header(width), Some(HeaderFocus::default())).map(|action| {
+            let (name, glyph) = action.button();
+            (olo_kit::words::tr(name), glyph)
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn append(self, mut bar: Element, bk: &BlockKey, title: &str, space: HeaderSpace, focused: bool, window: WinId, current: Option<&Rc<TabTarget>>) -> Element {
+        let current = current.filter(|c| focused && c.matches(bk));
+        let focus = current.map(|c| HeaderFocus { zoomed: c.zoomed, floating: c.floating, can_minimize: c.can_minimize });
+        for action in self.visible(space, focus) {
+            let (label, glyph) = action.button();
+            if action == HeaderAction::CopyReference {
+                bar = bar.child(copy_button(window, bk, title, focused, "pane"));
+                continue;
             }
-            let (title, glyph, key) = match action {
-                HeaderAction::Zoom | HeaderAction::Float | HeaderAction::Minimize => {
-                    let Some(current) = current.filter(|c| focused && c.matches(bk)) else { continue };
-                    let label = match action {
-                        HeaderAction::Zoom if !current.zoomed => "Zoom",
-                        HeaderAction::Float if !current.floating => "Float",
-                        HeaderAction::Minimize if current.floating && current.can_minimize => {
-                            let tab = current.clone();
-                            bar = bar.child(GlyphButton::new("Minimize Floating Pane", Glyph::Minimize).id(format!("rex-minimize-{}", bk.block_id)).on_click(move |_, _| {
-                                tab.apply(crate::workspace::Edit::Minimize { all: false });
-                            }));
-                            continue;
-                        }
-                        _ => continue,
-                    };
-                    let text = olo_kit::words::tr(label);
-                    let cost = f32::from(style::text_width(text.to_string(), style::PLAIN_SIZE, style::ui_font(FontWeight::NORMAL))).ceil() + 2. * m::TIGHT;
-                    if cost > spare {
-                        continue;
-                    }
-                    spare -= cost;
-                    let tab = current.clone();
-                    let id = format!("rex-{label}-{}", bk.block_id);
-                    bar = bar.child(widgets::LinkButton::new(label).id(id).size(style::PLAIN_SIZE).on_click(move |_, _| {
-                        tab.apply(if action == HeaderAction::Zoom { crate::workspace::Edit::Zoom } else { crate::workspace::Edit::Float });
+            let Some(glyph) = glyph else {
+                let Some(tab) = current.cloned() else { continue };
+                let id = format!("rex-{label}-{}", bk.block_id);
+                bar = bar.child(widgets::LinkButton::new(label).id(id).size(style::PLAIN_SIZE).on_click(move |_, _| {
+                    tab.apply(if action == HeaderAction::Zoom { crate::workspace::Edit::Zoom } else { crate::workspace::Edit::Float });
+                }));
+                continue;
+            };
+            let key = match action {
+                HeaderAction::Minimize => {
+                    let Some(tab) = current.cloned() else { continue };
+                    bar = bar.child(GlyphButton::new(label, glyph).id(format!("rex-minimize-{}", bk.block_id)).on_click(move |_, _| {
+                        tab.apply(crate::workspace::Edit::Minimize { all: false });
                     }));
                     continue;
                 }
-                HeaderAction::Right => ("Split Right", Glyph::SplitRight, "split-right"),
-                HeaderAction::Down => ("Split Down", Glyph::SplitDown, "split-down"),
-                HeaderAction::Close => ("Close Pane", Glyph::Close, "close-pane"),
+                HeaderAction::Right => "split-right",
+                HeaderAction::Down => "split-down",
+                HeaderAction::Close => "close-pane",
+                HeaderAction::Zoom | HeaderAction::Float | HeaderAction::CopyReference => unreachable!(),
             };
             let target = bk.clone();
-            let button = GlyphButton::new(title, glyph).id(format!("rex-{key}-{}", bk.block_id)).quiet(!focused).on_click(move |_, _| match action {
+            let button = GlyphButton::new(label, glyph).id(format!("rex-{key}-{}", bk.block_id)).quiet(!focused).on_click(move |_, _| match action {
                 HeaderAction::Right | HeaderAction::Down => {
                     let direction = if action == HeaderAction::Right { "right" } else { "down" };
                     the_hub().split_pane(&target.host_key, &target.session_id, &target.block_id, direction, None);
                 }
-                HeaderAction::Zoom | HeaderAction::Float | HeaderAction::Minimize => unreachable!(),
+                HeaderAction::Zoom | HeaderAction::Float | HeaderAction::Minimize | HeaderAction::CopyReference => unreachable!(),
                 HeaderAction::Close => workspace_actions::close_target(window, &target.host_key, &target.session_id, None, Some(&target.block_id)),
             });
             bar = bar.child(button);
@@ -238,7 +283,7 @@ impl CursorOptions {
 pub struct WorkspaceArea {
     rows: [Option<Row>; 4],
     tabs: Option<Tabs>,
-    buttons: PaneButtons,
+    buttons: PaneHeader,
     cursor: CursorOptions,
     dock: Option<Dock>,
     empty: Empty,
@@ -249,7 +294,7 @@ impl Default for WorkspaceArea {
         Self {
             rows: [Some(Row::Tabs), Some(Row::Breadcrumbs), Some(Row::Find), Some(Row::Panes)],
             tabs: Some(Tabs::default()),
-            buttons: PaneButtons::default(),
+            buttons: PaneHeader::default(),
             cursor: CursorOptions::default(),
             dock: None,
             empty: Empty::NewTab,
@@ -258,6 +303,10 @@ impl Default for WorkspaceArea {
 }
 
 impl WorkspaceArea {
+    pub fn pane_header(&self) -> PaneHeader {
+        self.buttons
+    }
+
     pub fn new(parts: Vec<PaneControl>) -> Result<Self, String> {
         let mut area = Self { tabs: None, rows: [None; 4], ..Self::default() };
         for (index, part) in parts.into_iter().enumerate() {
@@ -278,7 +327,7 @@ impl WorkspaceArea {
                 PaneControl::FindBar => Row::Find,
                 PaneControl::PaneGrid { actions, empty, corner, taskbar } => {
                     area.dock = Dock::parse(&corner, &taskbar)?;
-                    area.buttons = PaneButtons::parse(&actions)?;
+                    area.buttons = PaneHeader::parse(&actions)?;
                     area.empty = match empty.as_str() {
                         "" | "client.tab.new" => Empty::NewTab,
                         "session.new" => Empty::NewSession,
@@ -351,8 +400,8 @@ impl WorkspaceArea {
         let dock = cx.window_state::<Option<Dock>>();
         let moved = *dock != self.dock;
         *dock = self.dock;
-        if moved || *cx.window_state::<PaneButtons>() != self.buttons || *cx.window_state::<terminal_pane::CursorLook>() != cursor {
-            *cx.window_state::<PaneButtons>() = self.buttons;
+        if moved || *cx.window_state::<PaneHeader>() != self.buttons || *cx.window_state::<terminal_pane::CursorLook>() != cursor {
+            *cx.window_state::<PaneHeader>() = self.buttons;
             *cx.window_state::<terminal_pane::CursorLook>() = cursor;
             if let Some(child) = child {
                 child.update(cx, |_, cx| cx.invalidate());
@@ -620,7 +669,7 @@ impl RexWindow {
                 let words: Vec<String> = [what, help_words(&tab_help)].into_iter().flatten().collect();
                 strip_tabs.push(StripTab {
                     label: label.into(),
-                    faded: marks.get(&shown).map(|reason| (*reason).into()),
+                    faded: marks.get(&shown).map(|reason| olo_kit::words::tr(reason).into()),
                     icon: icon_fn,
                     status: (!words.is_empty()).then(|| words.join("; ").into()),
                     unread: tab_unread,
@@ -830,7 +879,7 @@ mod tests {
 
     fn area(strip: Option<PaneControl>) -> WorkspaceArea {
         let mut parts: Vec<_> = strip.into_iter().collect();
-        parts.extend([PaneControl::Breadcrumbs, PaneControl::FindBar, grid(&["pane.split.right", "pane.split.down", "pane.close"], "client.tab.new")]);
+        parts.extend([PaneControl::Breadcrumbs, PaneControl::FindBar, grid(&["pane.copy_ref", "pane.split.right", "pane.split.down", "pane.close"], "client.tab.new")]);
         WorkspaceArea::new(parts).unwrap()
     }
 
@@ -900,12 +949,14 @@ mod tests {
         assert!(!tabs.new_tab && !tabs.child_tabs && !tabs.icons);
         assert_eq!(area.rows, [Some(Row::Tabs), Some(Row::Breadcrumbs), Some(Row::Panes), Some(Row::Find)]);
         assert_eq!(area.empty_action(), Some(("New Session", "session.new")));
-        assert_eq!(area.buttons.visible(400.).collect::<Vec<_>>(), [HeaderAction::Close, HeaderAction::Down]);
-        assert_eq!(area.buttons.visible(split_fit::WITH_CLOSE).collect::<Vec<_>>(), [HeaderAction::Close]);
-        assert_eq!(area.buttons.visible(split_fit::WITH_CLOSE - 1.).count(), 0);
+        let header = area.pane_header();
+        let glyphs = |width| header.preview(width).filter_map(|(_, glyph)| glyph).collect::<Vec<_>>();
+        assert_eq!(glyphs(400.), [Glyph::Close, Glyph::SplitDown]);
+        assert_eq!(glyphs(split_fit::WITH_CLOSE), [Glyph::Close]);
+        assert!(glyphs(split_fit::WITH_CLOSE - 1.).is_empty());
         let quiet = WorkspaceArea::new(vec![PaneControl::Breadcrumbs, PaneControl::FindBar, grid(&[], "none")]).unwrap();
         assert!(quiet.empty_action().is_none());
-        assert_eq!(quiet.buttons.visible(500.).count(), 0);
+        assert_eq!(quiet.pane_header().preview(500.).count(), 0);
     }
 
     #[test]

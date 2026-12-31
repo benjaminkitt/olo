@@ -57,7 +57,12 @@ impl Pilot {
 fn tracker_applies_the_saved_view_to_each_new_window() {
     let pilot = Pilot::new();
     pilot.ok("folders", &["demo", "tracker", "--no-open"]);
-    let layout = || pilot.ok("folders", &["preview", "tracker"])["preview"]["view"]["nodes"][0]["props"]["mode"].clone();
+    let layout = || {
+        let preview = pilot.ok("folders", &["preview", "tracker"]);
+        let nodes = preview["preview"]["view"]["nodes"].as_array().unwrap();
+        let folder = nodes.iter().find(|n| n["key"] == "folder").expect("a folder in the new window");
+        folder["props"]["mode"].clone()
+    };
     assert_eq!(layout(), "columns");
     pilot.ok("folders", &["setting", "tracker", "initialView", r#""icons""#]);
     assert_eq!(layout(), "icons");
@@ -142,6 +147,59 @@ fn client_refuses_grants_and_stale_requests_even_after_restart() {
 }
 
 #[test]
+fn duplicate_app_declarations_leave_the_installed_source_and_agent_draft_intact() -> anyhow::Result<()> {
+    let p = Pilot::new();
+    let package = |dir: &str, id: &str, title: &str, source: &str, version| {
+        let mut package = otalk_package::Package::create(source, title, "local")?;
+        package.manifest.id = id.into();
+        package.manifest.version = version;
+        package.write_dir(p.0.path().join(dir))
+    };
+    package("first", "original", "Counter", "meter", 1)?;
+    package("another", "second", "Other", "meter", 1)?;
+    package("same-title", "third", "Counter", "counter", 1)?;
+    package("upgrade", "third", "Counter", "meter", 2)?;
+    let first = p.ok("atlas", &["install", "first"]);
+    let refused = |action, dir| {
+        let output = p.run("atlas", &[action, dir], None);
+        assert!(!output.status.success(), "{action} {dir}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    for action in ["check-source", "install"] {
+        let error = refused(action, "another");
+        assert!(["original", "second", "app Meter", "app.otalk"].iter().all(|s| error.contains(*s)), "{error}");
+    }
+    assert_eq!(p.ok("atlas", &["list"]), json!([first]));
+    p.ok("atlas", &["probe", "original"]);
+    let third = p.ok("atlas", &["install", "same-title"]);
+    p.ok("atlas", &["probe", "third"]);
+    let base = &third["revision"];
+    let batch = p.request(json!({"id":"rename","op":"batch","version":1,"app":"third","base":base,
+        "edits":[{"edit":"replace","path":"app.otalk","old":"app Counter","new":"app Meter"}]}));
+    let draft = &batch["result"]["draft"];
+    assert_eq!(batch["result"]["valid"], false, "{batch}");
+    assert!(batch["result"]["diagnostics"].to_string().contains("original"));
+    let apply = p.request(json!({"id":"apply","op":"apply","version":1,"app":"third","base":base,"draft":draft}));
+    assert_eq!(apply["ok"], false, "{apply}");
+    assert!(refused("update", "upgrade").contains("app Meter"));
+    let saved = p.request(json!({"id":"read","op":"read","version":1,"app":"third","draft":draft,"path":"app.otalk"}));
+    assert!(saved["result"]["text"].as_str().unwrap().contains("app Meter"));
+    assert_eq!(p.ok("atlas", &["status", "third"]), third);
+    assert_eq!(p.ok("atlas", &["status", "original"]), first);
+    p.ok("atlas", &["probe", "third"]);
+
+    // The update changes the receipt immediately. The record store still
+    // has the old name until the next launch.
+    package("renamed", "original", "Counter", "tally", 2)?;
+    p.ok("atlas", &["update", "renamed"]);
+    assert!(refused("install", "another").contains("original"));
+    p.ok("atlas", &["probe", "original"]);
+    p.ok("atlas", &["install", "another"]);
+    p.ok("atlas", &["probe", "second"]);
+    Ok(())
+}
+
+#[test]
 fn exported_package_installs_offline_and_removal_keeps_its_identity() {
     let p = Pilot::new();
     p.ok("sender", &["init", "blank"]);
@@ -208,6 +266,40 @@ fn deskbar_registration_is_explicit_per_profile_and_never_takes_the_default() {
     assert!(file.takes_files() && file.mime_types.contains(&"text/plain".into()));
     assert_eq!(file.startup_wm_class.as_deref(), b["desktop"].as_str());
     assert_eq!(file.id, b["desktop"]);
+    // Tracker must be able to pass a pair to Compare and distinguish a
+    // layered Paint document from the PNG that Paint can also import.
+    for (id, names) in [
+        ("compare", &["paths.txt", "a.png", "review.olocompare"][..]),
+        ("paint", &["layers.olopaint", "a.png", "photo.jpg", "art.webp"]),
+        ("draw", &["shapes.olodraw", "icon.svg"]),
+        ("tables", &["orders.csv", "work.olotables", "april.xlsx", "weeks.ods"]),
+        ("recorder", &["voice.wav", "take.olorec", "mix.flac", "words.mp3"]),
+        ("databases", &["Library.sqlite", "Library.sqlite3"]),
+        ("fontbook", &["Face.ttf", "Family.ttc"]),
+    ] {
+        pilot.ok(id, &["demo", id, "--no-open"]);
+        let registration = pilot.ok(id, &["register", id]);
+        olo_xdg::experimental::set_otalk_enabled(true);
+        let entry = olo_xdg::desktop_entry::parse_file(Path::new(registration["path"].as_str().unwrap())).unwrap();
+        assert!(entry.takes_files());
+        // Tracker expands the registered launcher before the app passes
+        // the same path to an already open window.
+        use std::os::unix::ffi::OsStrExt;
+        for bytes in [b"100% #1\n\xff".as_slice(), b"literal%20space "] {
+            let path = root.join(std::ffi::OsStr::from_bytes(bytes));
+            let launch = olo_xdg::open::command_line(&entry, &olo_xdg::open::Target::Path(path.clone())).unwrap();
+            let argument = launch.last().unwrap().to_str().expect("the launcher takes text arguments");
+            let first = olo_kit::instance::argument_path(argument).unwrap();
+            assert_eq!(first, path, "{id}");
+            let next = olo_kit::instance::file_argument(&first);
+            assert_eq!(olo_kit::instance::argument_path(&next).unwrap(), path, "{id}");
+        }
+        olo_xdg::experimental::set_otalk_enabled(false);
+        assert!(olo_xdg::open::command_line(&entry, &olo_xdg::open::Target::Path(root.join(names[0]))).is_none());
+        for name in names {
+            assert!(entry.mime_types.contains(&olo_xdg::mime::from_name(name).unwrap()), "{name}");
+        }
+    }
     pilot.ok("one", &["disable", "notebook"]);
     assert!(!one.exists() && two.is_file());
     assert!(!pilot.run("one", &["register", "notebook"], None).status.success());

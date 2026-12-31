@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "tables",
+  "publisher": "olo",
+  "version": 3,
+  "host": [1, 1],
+  "entry": "app.otalk",
+  "name": "Tables (otalk)",
+  "icon": "otalk-tables",
+  "operations": [],
+  "access": []
+}

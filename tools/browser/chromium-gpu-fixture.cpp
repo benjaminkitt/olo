@@ -39,6 +39,26 @@ dev_t number(const char* path)
     return st.st_rdev;
 }
 
+void checkModes(dev_t node)
+{
+    OloLaunch launch {};
+    auto line = CefCommandLine::CreateCommandLine();
+    check(Gpu::select(launch), "An explicit software launch was refused");
+    Gpu::configure(line);
+    check(!Gpu::enabled() && line->HasSwitch("disable-gpu") && line->GetSwitchValue("ozone-platform") == "headless",
+        "Only a software launch should disable Chromium acceleration");
+
+    launch.gpu_device = node;
+    check(!Gpu::select(launch), "A device with no offered layout requested software");
+    uint64_t invalid = DRM_FORMAT_MOD_INVALID;
+    launch.modifier_count = 1;
+    launch.modifiers = &invalid;
+    check(!Gpu::select(launch), "A hardware launch with no usable layout was accepted");
+    launch.modifiers = &modifier;
+    launch.gpu_device = 0;
+    check(!Gpu::select(launch), "A layout without a device was accepted");
+}
+
 void selectNode(dev_t offered, dev_t expected)
 {
     auto line = CefCommandLine::CreateCommandLine();
@@ -47,11 +67,14 @@ void selectNode(dev_t offered, dev_t expected)
     launch.modifiers = &modifier;
     launch.modifier_count = 1;
     if (!expected) {
-        check(!Gpu::configure(line, launch) && line->HasSwitch("disable-gpu") && !GpuFrames::create({ &modifier, 1 }),
+        check(!Gpu::select(launch) && !Gpu::enabled() && !GpuFrames::create({ &modifier, 1 }),
             "An unrelated device allowed GPU rendering");
         return;
     }
-    check(Gpu::configure(line, launch) && !line->HasSwitch("disable-gpu"), "The offered GPU was refused");
+    check(Gpu::select(launch), "The offered GPU was refused");
+    Gpu::configure(line);
+    check(!line->HasSwitch("disable-gpu") && line->HasSwitch("disable-software-rasterizer")
+        && line->HasSwitch("enable-gpu-rasterization"), "A hardware launch permitted software rasterization");
     check(number(line->GetSwitchValue("render-node-override").ToString().c_str()) == expected
         && number(Gpu::renderNode().c_str()) == expected, "Chromium and its frame copies must use the compositor's GPU");
 }
@@ -178,11 +201,11 @@ void exercise(gbm_device* device)
     frames->discard();
     verify(&held, 90, true);
     close(held.files[0]);
-    // The bitmap must contain the latest source. Leave a row gap to test pitch.
+    // A clipped popup must contain the latest source. Leave a row gap to test pitch.
     unsigned char bitmap[24] {};
-    check(frames->read(info, { 5, 7, 2, 2 }, bitmap, 3), "The software fallback could not read the source");
+    check(frames->readPopup(info, { 5, 7, 2, 2 }, bitmap, 3), "The popup transfer could not read the source");
     check(bitmap[0] == 221 && bitmap[8] == 0 && bitmap[12] == 221 && bitmap[13] == 8 && bitmap[14] == 5,
-        "The software fallback lost the current frame or ignored its stride");
+        "The popup transfer lost the current frame or ignored its stride");
     close(info.planes[0].fd);
 }
 
@@ -210,6 +233,7 @@ int main(int argc, char** argv)
     modifier = *selected;
     auto renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
     std::printf("Checking %s on %s with modifier %#llx.\n", argv[1], renderer, static_cast<unsigned long long>(modifier));
+    checkModes(node);
     selectNode(number("/dev/null"), 0);
     drmDevicePtr device = nullptr;
     check(drmGetDevice2(fd, 0, &device) == 0, "Cannot identify the DRM card");
@@ -223,5 +247,5 @@ int main(int argc, char** argv)
     eglTerminate(display);
     gbm_device_destroy(gbm);
     close(fd);
-    std::printf("%s passed GPU selection, independent frame copies, popup and bitmap fallback.\n", argv[1]);
+    std::printf("%s passed GPU selection, independent frame copies and popup transfers.\n", argv[1]);
 }

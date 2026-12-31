@@ -1,0 +1,8 @@
+{
+  "editor.name": "录音",
+  "scale.name": "波形比例",
+  "scale.options.0": "满量程",
+  "scale.options.1": "适应峰值",
+  "scale.options.2": "突出弱音",
+  "scale-label.content": "波形"
+}

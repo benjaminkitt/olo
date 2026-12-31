@@ -140,10 +140,11 @@ def exercise(session, title, target, intent, sample, block, prompt, terminal, *,
 
     def view_set(name, suffix):
         files = {}
+        orange = (214, 117, 43)
         for index, label in enumerate(("A.png", "B." + suffix, "C.png")):
             path = sample / label
             with path.open("xb") as out:
-                image = Image.new("RGB", (270 + 20 * index, 160), [(46, 93, 169), (214, 117, 43), (31, 139, 114)][index])
+                image = Image.new("RGB", (270 + 20 * index, 160), [(46, 93, 169), orange, (31, 139, 114)][index])
                 image.save(out, format=path.suffix[1:].upper())
             files[label] = (path, path.stat(), path.read_bytes())
         selected = "B." + suffix
@@ -181,8 +182,26 @@ def exercise(session, title, target, intent, sample, block, prompt, terminal, *,
         focused = [w["title"] for w in opened if w["focused"]]
         processes = len({w["pid"] for w in opened})
         record(name, selection=selected, focused=focused, processes=processes, images=sorted(files), cancel=True)
-        session.kit("shot", session.out / f"viewer-{name}.png")
-        check(processes == 1 and focused == [selected], f"Viewer launched {processes} times and focused {focused}.")
+        shot = session.out / f"viewer-{name}.png"
+        if processes != 1 or focused != [selected]:
+            session.kit("shot", shot)
+            raise RuntimeError(f"Viewer launched {processes} times and focused {focused}.")
+
+        # The image control can exist while the decoder is still working.
+        # Wait for B's pixels without activating, moving or resizing a window.
+        def pictured():
+            active = next((w for w in documents(files) if w["focused"]), None)
+            if not active:
+                return False
+            check(active["title"] == selected, "Another image took focus while the selection was loading.")
+            rect = active["content"]
+            centre = tuple(round(session.args.scale * (rect[start] + rect[size] / 2)) for start, size in (("x", "width"), ("y", "height")))
+            session.kit("shot", shot)
+            with Image.open(shot) as picture:
+                rgb = picture.getpixel(centre)[:3]
+            return all(abs(a - b) <= 4 for a, b in zip(rgb, orange))
+
+        wait_for("the selected orange image in Viewer", pictured, 12)
         for window in sorted(opened, key=lambda w: w["focused"]):
             check(any((w["id"], w["pid"], w["surface"]) == (window["id"], window["pid"], window["surface"])
                       for w in documents(files)), "A Viewer document changed.")

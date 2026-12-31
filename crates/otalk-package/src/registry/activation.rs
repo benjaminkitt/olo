@@ -14,7 +14,41 @@ fn published(result: &Result<Receipt>) -> bool {
     result.is_ok() || result.as_ref().is_err_and(|error| error.is::<SyncFailed>())
 }
 
+type SourceOwner = fn(&Path, &str) -> Result<Option<String>>;
+static SOURCE_OWNER: OnceLock<SourceOwner> = OnceLock::new();
+
 impl Registry {
+    /// A renamed app can still hold its old name in the record store until
+    /// its next launch. This reader can run under the publication lock.
+    /// It must read the catalog directly without contacting the broker.
+    pub fn observe_source_owner(read: SourceOwner) {
+        let _ = SOURCE_OWNER.set(read);
+    }
+
+    /// Check the compiled `app` declaration. Display titles can repeat.
+    pub fn check_source_name(&self, id: &str, name: &str) -> Result<()> {
+        self.check_name_change(self.current(id)?.as_ref(), id, name)
+    }
+
+    fn check_name_change(&self, current: Option<&Receipt>, id: &str, name: &str) -> Result<()> {
+        if current.is_some_and(|r| r.installed && r.enabled && r.source_name == name) {
+            return Ok(());
+        }
+        let installed = self.list()?;
+        if let Some(peer) = installed.iter().find(|r| r.enabled && r.id != id && r.source_name == name) {
+            bail!("{} already declares `app {name}`. In {id}, choose a different name after `app` in app.otalk.", peer.id);
+        }
+        if !self.staging
+            && let Some(read) = SOURCE_OWNER.get()
+            && let Some(owner) = read(&self.root, name)?
+            && owner != id
+        {
+            ensure!(installed.iter().any(|r| r.enabled && r.id == owner), "The name `app {name}` is unavailable. Choose a different name in app.otalk.");
+            bail!("The record store still uses `app {name}` for {owner}. Open {owner} to finish its update, then try {id} again.");
+        }
+        Ok(())
+    }
+
     fn install_receipt(&self, receipt: &Receipt, write: impl FnOnce(&Path, &[u8]) -> Result<()>) -> Result<()> {
         let app = &receipt.id;
         if let Err(error) = write(&self.active_path(app)?, &encode_json(receipt)?) {
@@ -154,7 +188,7 @@ impl Registry {
             Ok(candidate) => {
                 let phases: &[Phase] = if editor.is_err() {
                     &[Phase::Ready, Phase::Cancelled]
-                } else if immediate && COORDINATOR.get().is_some() {
+                } else if immediate && self.coordinator().is_some() {
                     &[Phase::Ready, Phase::Waiting]
                 } else {
                     &[Phase::Ready]
@@ -196,6 +230,7 @@ impl Registry {
         // the program publish. An app can also advertise file actions.
         proof.offers.retain(|name, _| m.operations.contains(name));
         ensure!(effective.matches(&proof.source, proof.ends), "Run the checks against this exact draft.");
+        self.check_name_change(live.as_ref(), &m.id, &proof.source_name)?;
         let revision = Revision {
             format: REVISION_FORMAT,
             parent: draft.expected.clone(),
@@ -323,7 +358,7 @@ impl Registry {
     /// The guard runs under the registry lock before publishing the receipt.
     /// It must not take that lock again or wait for the windows.
     pub fn commit_checked(&self, candidate: &Candidate, current: &LiveInputs, guard: impl FnOnce() -> Result<()>) -> Result<Receipt> {
-        let Some(coordinate) = COORDINATOR.get() else { return self.decide(candidate, current, guard) };
+        let Some(coordinate) = self.coordinator() else { return self.decide(candidate, current, guard) };
         self.waiting(candidate)?;
         let finish = match coordinate(&self.root, candidate) {
             Ok(finish) => finish,
@@ -379,6 +414,8 @@ impl Registry {
             guard()?;
             return Ok(current.clone());
         }
+        // Another app could have taken the name while the windows voted.
+        self.check_name_change(live.as_ref(), app, &receipt.source_name)?;
         if let Some(current) = &live {
             self.check_consumers(current, &receipt)?;
         }
@@ -421,6 +458,7 @@ impl Registry {
         self.control(id, |s| {
             ensure!(s.installed, "Install {id} before enabling it.");
             if enabled {
+                self.check_name_change(Some(s), id, &s.source_name)?;
                 self.dependencies(&self.edit(id)?.base)?;
             } else {
                 self.can_disable(id)?;
@@ -470,6 +508,7 @@ impl Registry {
             layer_sha256: effective.layer_sha256,
             ..live.clone()
         };
+        self.check_name_change(Some(live), &live.id, &restored.source_name)?;
         self.check_imports(&restored, &prior)?;
         self.check_consumers(live, &restored)?;
         if !failed.from_editor {

@@ -18,7 +18,9 @@ fn open(width: f32) -> (Hub, mpsc::Receiver<HubEvent>) {
 }
 
 fn at(window: &WindowHandle<Window>, name: &str) -> Point<Pixels> {
-    let field = lint::nodes(window).into_iter().find(|n| n.name.as_deref() == Some(name)).unwrap();
+    // A pause can add Cancel to the menu bar on the next frame.
+    let nodes = lint::drawn(window, |cx| olo_kit::agent::tree(cx).nodes);
+    let field = nodes.iter().find(|n| n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("Missing {name} in {nodes:?}"));
     point(px(field.x + 8.), px(field.y + 8.))
 }
 

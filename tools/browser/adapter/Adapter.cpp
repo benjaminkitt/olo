@@ -44,6 +44,10 @@
 #    error "Olo Browser requires Vulkan DMA-BUF support. Run tools/browser/build-engine --check-deps on the native builder."
 #endif
 
+// stage-engine checks the linked library before signing, including
+// when a newer CMake cache sits next to an older binary.
+[[gnu::used, gnu::retain]] static constexpr char s_adapter_inputs[] = "olo-browser-dmabuf:" OLO_ADAPTER_SHA256;
+
 struct OloEngine {
     explicit OloEngine(OloLaunch const& launch)
         : options(launch)
@@ -249,15 +253,12 @@ ErrorOr<int> OloEngine::drive()
     info.reports_scroll_momentum = true;
     info.supports_selection_clipboard = false;
     info.preferred_languages.append(TRY(String::from_utf8(StringView(options.language, strlen(options.language)))));
+    for (size_t i = 0; i < options.modifier_count; ++i)
+        info.presentation_drm_format_modifiers.append(options.modifiers[i]);
     if (options.gpu_device && options.modifier_count) {
         info.presentation_gpu_device = presentation_gpu(options.gpu_device);
         if (!info.presentation_gpu_device.has_value())
-            warnln("Vulkan did not find the desktop's GPU ({}:{}), so Ladybird will use software rendering", major(options.gpu_device), minor(options.gpu_device));
-    }
-    bool gpu = info.presentation_gpu_device.has_value();
-    if (gpu) {
-        for (size_t i = 0; i < options.modifier_count; ++i)
-            info.presentation_drm_format_modifiers.append(options.modifiers[i]);
+            warnln("Vulkan did not find the desktop's GPU ({}:{}), so Ladybird chooses one", major(options.gpu_device), minor(options.gpu_device));
     }
 
     IPC::MessageBuffer buffer;
@@ -271,7 +272,7 @@ ErrorOr<int> OloEngine::drive()
     args.append(ByteString::formatted("--web-content-memory-limit={}", options.memory_limit_mib));
     if (getenv("OLO_BROWSER_SYNTHETIC_INPUTS"))
         args.append("--synthetic-capture-inputs"sv);
-    if (!gpu)
+    if (!options.modifier_count)
         args.append("--force-cpu-painting"sv);
 
     auto sockets = TRY(Core::System::socketpair(AF_LOCAL, SOCK_STREAM | SOCK_CLOEXEC, 0));

@@ -121,9 +121,10 @@ fn local_creation_folders(process: TerminalProcessSnapshot) -> Vec<String> {
 }
 
 impl RexHubInner {
-    /// A missing reply allows a cached folder. An empty list after an
-    /// unlink means the server must choose its default folder.
-    pub(super) async fn creation_folders(&self, host: &str, ctrl: &ControlClient, sid: &str, bid: &str) -> Option<Vec<String>> {
+    /// A missing reply allows a cached folder. After an unlink, an empty
+    /// list tells New Tab, Split and Tracker to use their defaults.
+    pub(super) async fn live_folders(&self, host: &str, ctrl: &ControlClient, sid: &str, bid: &str) -> Option<Vec<String>> {
+        let deadline = tokio::time::Instant::now() + CREATE_WINDOW_CWD_TIMEOUT;
         let key = BlockKey { host_key: host.into(), session_id: sid.into(), block_id: bid.into() };
         let (local, pending) = {
             let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -134,12 +135,21 @@ impl RexHubInner {
             });
             (local, pending)
         };
-        let reply = ctrl.terminal_process(sid, bid).await.ok()?;
+        let reply = tokio::time::timeout_at(deadline, ctrl.terminal_process(sid, bid)).await.ok()?.ok()?;
         let process = &reply.payload;
         let marked = process.foreground.iter().chain(&process.child).any(|p| p.cwd.as_deref().is_some_and(|d| d.ends_with(" (deleted)")));
         let mut folders = if local && marked {
             let snapshot = process.clone();
-            tokio::task::spawn_blocking(move || local_creation_folders(snapshot)).await.unwrap_or_default()
+            let mut verify = tokio::task::spawn_blocking(move || local_creation_folders(snapshot));
+            match tokio::time::timeout_at(deadline, &mut verify).await {
+                Ok(Ok(folders)) => folders,
+                _ => {
+                    // Keep a live alternate such as the parent shell. A slow
+                    // inode check cannot make a stale launch path usable.
+                    verify.abort();
+                    cwds_from_process(Some(process)).into_iter().filter(|d| d.starts_with('/') && !d.contains('\0')).collect()
+                }
+            }
         } else {
             cwds_from_process(Some(process))
         };

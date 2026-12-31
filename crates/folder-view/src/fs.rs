@@ -63,7 +63,7 @@ pub struct Shown {
     // listing, even when the item's disk has stopped answering.
     pub(crate) created: Option<SystemTime>,
     source: ListingSource,
-    /// Local pictures and video frames may change without a new file date.
+    /// Pictures, videos and projects can change without a new file date.
     pub thumbnail: u64,
     texts: std::sync::OnceLock<std::sync::Arc<ShownTexts>>,
     look: std::sync::OnceLock<u64>,
@@ -663,7 +663,7 @@ fn entry_checked(path: &Path, launchers: Option<&LauncherRead>) -> std::io::Resu
     let program = if is_link { link.as_deref().map(PathBuf::as_path) } else { Some(path) };
     let icon = if is_dir || broken { None } else { program.and_then(app_icon) };
     let kind = kind_for(downloading.as_ref().map_or(path, |(done, _)| done.as_path()), is_dir, mode);
-    let thumbnail = if matches!(kind, Kind::Image | Kind::Video) { crate::thumbs::version(&meta) } else { 0 };
+    let thumbnail = if matches!(kind, Kind::Image | Kind::Video) || kind.is_project() { crate::thumbs::version(&meta) } else { 0 };
     Ok(Some(Entry {
         name,
         path: path.to_owned(),

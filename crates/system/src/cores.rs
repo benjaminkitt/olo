@@ -1288,7 +1288,12 @@ fn kernel_thread_stat(stat: &str) -> bool {
     // (After the name, which may hold spaces and parentheses: its flags
     // are the seventh field on.)
     let Some(rest) = stat.rsplit_once(')').map(|(_, r)| r) else { return true };
-    rest.split_whitespace().nth(6).and_then(|f| f.parse::<u64>().ok()).is_none_or(|flags| flags & 0x0020_0000 != 0)
+    rest.split_whitespace().nth(6).and_then(kernel_thread_flag).unwrap_or(true)
+}
+
+/// PF_KTHREAD in the flags field of /proc/PID/stat.
+pub(crate) fn kernel_thread_flag(field: &str) -> Option<bool> {
+    field.parse::<u64>().ok().map(|flags| flags & 0x0020_0000 != 0)
 }
 
 /// What a sweep did.

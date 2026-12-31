@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "fontbook",
+  "publisher": "olo",
+  "version": 1,
+  "host": [1, 1],
+  "entry": "app.otalk",
+  "name": "Font Book (otalk)",
+  "icon": "font",
+  "operations": [],
+  "access": []
+}

@@ -67,11 +67,12 @@ Button(label: Text, kind: ButtonKind, short: Text) | Use `.main` for the default
 Check(on: Bool, label: Text, change: (Bool) -> Nothing) | requires on | Checkbox
 Switch(on: Bool, label: Text, change: (Bool) -> Nothing) | requires on | Toggle switch
 Choices(options: List<Text>, chosen: Int, change: (Int) -> Nothing, presentation: ChoiceStyle, subjects: List<ItemSubject>) | requires options chosen change | Select one option. The host switches between segments and a menu. Use presentation to suggest a style. Supply one subject per option to illustrate the current choice. The labels stay visible when space is short.
-Field(text: Text, hint: Text, change: (Text) -> Nothing, enter: () -> Nothing, many_lines: Bool, focus: Bool, size: Num, mono: Bool, bare: Bool, at_end: Bool, secret: Bool, search: Bool, path: Bool) | requires text | Give the field a name or a hint. Set `search` to include a Clear button. For a file name or path, pass the text first and set `path: true` to shorten the middle of a long value while a single-line field is idle.
+Field(text: Text, hint: Text, change: (Text) -> Nothing, enter: () -> Nothing, many_lines: Bool, focus: Bool, size: Num, mono: Bool, bare: Bool, at_end: Bool, secret: Bool, search: Bool, path: Bool, compact_hint: Text) | requires text | Give the field a name or a hint. An empty single-line field can show a shorter `compact_hint` when its `hint` does not fit. Compare `props.hint` and `props.compact_hint` in a preview. The kit chooses which to draw. `screen.text` reads the field’s value. Set `search` to include a Clear button. For a file name or path, pass the text first and set `path: true` to shorten the middle of a long value while a single-line field is idle.
 Editor(text: Text, hint: Text, change: (Text) -> Nothing, focus: Bool, size: Num, reveal: Int, reveal_id: Int) | requires text | Native editor. A change to `reveal_id` scrolls to paragraph `reveal`, counted from one.
 Slider(value: Num, from: Num, to: Num, step: Num, change: (Num) -> Nothing) | requires value | Range slider, from 0 to 1 by default
 Bar(share: Num, steps: Int, audio: Bool) | requires share | Give the bar a share from 0 to 1. For countable progress use 2 to 64 steps. Use `audio` only for a sound level.
 Title(text: Text) | requires text | Set the title in the window tab
+WindowStyle(accent: Color, menu_highlight: Color, active_border: Color, focus_ring: Color) | Set colors for this window. Place one WindowStyle at the top of the view. The accent sets all three colors. Set individual colors to override it. Leave out WindowStyle to use the desktop palette.
 Panel(density: Density) { } | Fills the window and adds native insets and spacing. Set `density` to `.compact`, `.regular` or `.relaxed` to adjust spacing.
 Section(title: Text, density: Density) { } | Groups related controls under an optional `title`. Use `density` to adjust the spacing between controls.
 Form(density: Density, labels: LabelPosition) { } | Aligns the labels of its `Labeled` fields. Set `labels` to `.auto` to follow available space, `.above` or `.beside`. Use `density` to adjust spacing.
@@ -90,7 +91,7 @@ Help(content: Text) | requires content | An explanation of its parent field or s
 Problem(content: Text) | requires content | A validation message for the containing field or section. It follows the field when its label moves.
 DataTable(headings: List<Text>, records: List<List<Text>>, selected: Int, select: (Int) -> Nothing, query: Text, unsortable: List<Int>, empty: Text, keys: List<Text>, states: List<ItemState>, state_column: Int, primary_column: Int) | requires headings records | Show records with sortable headings. Row selections use the original record index. Provide unique keys to preserve selection across replacements. Use query to filter every column. List any column indexes that have no meaningful order in unsortable. Pair states in original record order with state_column. Use primary_column for the most important value. Column numbers start at zero.
 CommandMenu(label: Text) { } | requires label | Put related Button commands in a native menu. Keep primary actions visible outside the menu.
-Confirmation(question: Text, action: Text, accept: () -> Nothing, cancel: () -> Nothing, detail: Text, cancel_label: Text) | requires question action accept cancel | Ask before a consequential action. The host groups the question, optional consequence and buttons. Cancel is the default.
+Confirmation(question: Text, action: Text, accept: () -> Nothing, cancel: () -> Nothing, detail: Text, cancel_label: Text) | requires question action accept cancel | Ask before a consequential action. The host groups the question, optional consequence and buttons. Cancel is the default. For id "discard", the preview button keys are "discard/cancel" and "discard/accept".
 Progress(label: Text, done: Int, total: Int, cancel: () -> Nothing) | requires label done total | Report completed work and the total. Supply cancel for a task that can stop.
 Metric(label: Text, reading: Text, detail: Text) | requires label reading | A named figure with an optional explanation. A Dashboard groups metrics by the space available.
 Property(label: Text, reading: Text, result: Bool) | requires label reading | A read-only value. In a Form it shares the label column with inputs. Set result on the main output of a calculation.
@@ -99,8 +100,8 @@ Keypad(columns: Int) { } | requires columns | Group buttons into equal keys. The
 Breakdown(labels: List<Text>, amounts: List<Int>, selected: Int, select: (Int) -> Nothing, total: Int, groups: List<Text>, unit: Text, keys: List<Text>, selected_key: Text, select_key: (Text) -> Nothing, empty: Text) | requires labels amounts | Compare up to 512 quantities. Omit unit for bytes, use an empty unit for counts or name the unit. Set total to show part of a larger whole. Give each item a group for automatic subtotals. Select by source index or by stable key.
 Trend(samples: List<Num>) | requires samples | Plot recent percentages on a fixed scale. Use a negative sample for a missing reading. The latest value appears above the plot.
 Preview(token: Text) | requires token | Fit a PNG from the package with a token such as assets/portrait.png, or show the last picture approved in this window. An empty token shows the empty state.
-Readout(previous: Text, problem: Text) { } | A right-aligned editable display. Put one Field inside. A calculation or an error has its own line.
-Commands(label: Text) { } | requires label | Offer buttons through a menu and the Command Palette. A utility with a Readout offers these commands on right click.
+Readout(previous: Text, problem: Text, localize_problem: Bool) { } | A right-aligned editable display. Put one Field inside. Use localize_problem for messages from expression_error. The field and previous line keep their original text.
+Commands(label: Text) { } | requires label | Offer buttons through a menu and the Command Palette. Right-click or press Shift+F10 to open the popup.
 Playfield(world_width: Num, world_height: Num, camera: Num, landscape: Bool, framed: Bool) { } | requires world_width world_height | Use a game coordinate system scaled to the available area. The camera is the visible left edge. Put Sprite children inside. Set landscape: false for your own artwork and framed: false to draw an inline score on the panel.
 Sprite(image: Text, x: Num, y: Num, w: Num, h: Num, frame: Int, flipped: Bool, pixels: List<Text>, palette: List<Color>) | requires image x y w h | Draw a sprite at world position x and y. Pixel rows use hexadecimal indices into the palette. A dot leaves the background visible.
 VolumePicker(action: Text, change: (Text) -> Nothing) | Choose a volume or folder to measure in DiskUsage.
@@ -115,7 +116,19 @@ DayTrack(spans: List<DaySpan>) | requires spans | Show one day of local time. Na
 Stepper(value: Int, from: Int, to: Int, step: Int, change: (Int) -> Nothing, focus: Bool, enter: () -> Nothing, edit: (Int?) -> Nothing) | requires value to | Set a whole number with an entry and two buttons. The lower limit defaults to zero and the step to one. Use change to commit on Enter or blur. Use edit to receive each number while typing and none for an invalid entry. Omit both for a read-only count.
 DatePicker(value: Date?, earliest: Date, latest: Date, marks: List<Date>, mark: Text, change: (Date?) -> Nothing) | requires value | Type a date or pick one from a month. Put the field inside Labeled or supply a name. Start with none or a date between earliest and latest, including both days. Use marks for up to 512 dates and mark for their shared description. Clearing the field or entering an invalid date sends none. Omit change for a read-only date.
 ToggleMatrix(rows: List<Text>, columns: List<Text>, values: List<List<Bool>>, current: Int, row_keys: List<Text>, column_keys: List<Text>, short_rows: List<Text>, short_columns: List<Text>, empty: Text, locked: Text, problem: Text, change: (Int, Int, Bool) -> Nothing) | requires rows columns values | Give each row one boolean per column. Use at most 128 rows, 128 columns and 4,096 cells. The change handler receives the row and column starting at zero and the new checked state. Set current to a column index or -1. A locked message or missing handler makes the matrix read-only.
-TerminalLayout(navigation: Text, setup: Text, resume: Text, change: (Text) -> Nothing) { } | Lay out the active terminal window. Set resume to the page Get Started opens next. A trusted provider supplies live surfaces and reports changes to navigation and available tools.
+TerminalLayout(navigation: Text, setup: Text, resume: Text, session_color: Text, change: (Text) -> Nothing) { } | Lay out the active terminal window. Set resume to the page Get Started opens next. A trusted provider supplies live surfaces and reports changes to navigation and available tools. In Rex, change receives session:<key> when the current session changes. Use the opaque key to remember a setting for this session. An empty key clears the selection. To share an accent between windows, send the key, a colon and a color like #377CAE in session_color. Use an empty color to reset. Each window receives session-color:<key>:<color>.
+RexVault(preview: Bool) { } | Arrange the trusted vault in TerminalLayout. VaultLink opens it. The preview flag only changes the sample drawing.
+VaultLink(position: Text) | Put the Secrets Vault button after Add Host in the Sessions footer. It wraps below Add Host when needed. Set position to "top" to place it above Sessions and Activity. A click opens or raises the separate vault window and grants no access.
+VaultModel() { } | Arrange a private vault for this installed app. The owner must approve it. Entry names, secret values, selections and changes stay in native controls.
+VaultNavigation(pages: List<Text>) | requires pages | Arrange the vault tabs in order. Include entries once. The vault opens on Entries wherever its tab sits. Both vaults can offer history. Only Rex can offer access and hosts. Each extra tab needs its own visible VaultAction. Checks can read the declared order with screen.names("VaultPage").
+VaultTools() { } | Set the order of VaultAction buttons and menu items.
+VaultAction(action: Text) | requires action | Offer new, passwords, edit, delete, sync, history, select-all, select-none or invert. Rex can also offer share, access, revoke and hosts. Only a person can invoke these actions.
+VaultSearch() | Filter the visible vault entries in a private field.
+VaultEntries(source: Bool) | Display vault entries with multiple selection. Show the source when there is room.
+VaultStatus() | Display selection and synchronization status.
+PasswordPicker(account: Bool) | Let the person choose entries in Passwords. Show the account column when there is room.
+VaultScope(all_hosts: Bool) | Offer a single session or all sessions on one host. Enabling all_hosts adds a separate choice for every trusted host.
+VaultLifetime(minutes: List<Int>, always: Bool, custom: Bool) | requires minutes | Offer up to eight durations in minutes. Enable custom durations or Always separately. The person must choose a lifetime and approve each grant.
 Navigator(mode: Text) { } | A collapsible list of related destinations. Put one list in each NavigationItem.
 NavigationItem(label: Text, key: Text, icon: Text) { } | requires label key | Offer a named view in the navigator.
 NavigationAction(label: Text, command: Text) | requires label command | Add a user action to this list.
@@ -146,3 +159,114 @@ ThemeTool(operation: Text, data: Text, change: (Text) -> Nothing) | requires ope
 ReportBook() { } | Define one to four protected report pages in a terminal workspace.
 ReportPage(title: Text) { } | requires title | Put a group of report values on a tab. The first available tab opens first.
 ReportValue(label: Text, source: Text) | requires label source | Label a native report value. The app never receives its contents.
+RemoteDisplay(resolution: Text, fit: Bool, change: (Text) -> Nothing) | requires resolution fit change | Show the native connection form and remote desktop in the installed rdp app. Use 1280x800, 1600x900 or 1920x1080. Set fit to true to fit the desktop to the window. The callback receives only the connection phase.
+VectorCanvas(mode: Text, change: (Text) -> Nothing) | requires mode change | Edit Draw shapes and diagrams. Use select, rectangle, ellipse, diamond, line, arrow, text, pen, nodes, elbow, pan, library or guides. Append :grid, :smart or :grid-smart to choose snapping. Changes report the tool name. The square, circle, straight, horizontal-guide and direct variants constrain individual tools.
+WaveEditor(mode: Text, change: (Text) -> Nothing) | requires mode change | Show Sound Recorder's waveform at linear, auto or quiet scale. A suffix such as :mixer opens a panel. Recording, playback and file actions belong to the native editor.
+SheetEditor(mode: Text, change: (Text) -> Nothing) | requires mode change | Edit a spreadsheet in Tables. Choose values, formulas, format, data, charts or history. Only the display mode goes to the app.
+ComparisonView(mode: Text, change: (Text) -> Nothing) | requires mode change | Choose files, folders, images, edit, unified, merge, overlay, reveal, blink or difference in Compare. The native view handles both sources and shows the differences.
+DatabaseBrowser(mode: Text, change: (Text) -> Nothing) | requires mode change | Use browse, schema or query in Databases. The native view owns the SQLite connection and edits.
+FontBrowser(mode: Text, change: (Text) -> Nothing) | requires mode change | Choose specimen, glyphs, info, compare, pair or interface in Font Book. The native browser handles fonts and previews. Use compare:languages, compare:figures or pair:editorial for a proof preset.
+PaintCanvas(mode: Text, change: (Text) -> Nothing) | requires mode change | Edit a layered bitmap in Paint. Pair brush, pixel, line, box, erase, fill, pick, select, move, ellipse, lasso, wand, color, gradient, airbrush, clone, smudge, text or pan with a width of 1, 3, 5, 9, 15, 25 or 49 pixels, as in brush/5. Changes report the tool name.
+DocumentModel(provider: Text, mode: Text, change: (Text) -> Nothing) { } | requires provider mode change | Compose an editor from controls for draw, recorder, tables, compare, databases, fontbook or paint. Give each model a stable id. The callback reports the selected tool or mode. The user chooses documents and decides which actions to allow.
+CaptureCaption() | Show the capture dimensions, progress or error separately from CapturePreview.
+CopyScreenshot() | Copy the current screenshot to the clipboard on a direct press.
+ScreenRecording() | Open the native screen recording menu on a direct press.
+TakeScreenshot() | Ask for a screenshot through the native permission prompt.
+SaveScreenshot() | Save the preview to the chosen folder. Confirm before replacing a file.
+UsageModel(action: Text, collector: Bool, change: (Text) -> Nothing) { } | Arrange private controls for one folder scan. The app receives navigation states only.
+UsagePath() | Show the folder being measured. Keep its last folders visible when space is short.
+UsageSplit() { } | Place the size list and rings side by side or stack them to fit a narrow window.
+UsageRings(depth: Int) | Explore file sizes in one to five concentric rings.
+UsageList(files: Bool) | List folder entries by size with optional file counts.
+UsageStatus() | Show scan progress, the selected size or a total for the current folder.
+UsageDetails() | Show the selected path, the active scan path or an explanation of items that need review.
+UsageGuide() | Explain how to use the rings and the Collector when both are visible.
+UsageCollector(compact: Bool) | Review items dragged into the Collector or use its short form.
+RexHostTool(action: Text) | requires action | Offer hosts, add-host, account, permissions, remote-access or ssh-forwarding. The user chooses the host in Rex. Opening a tool in a personal app requires permission. SSH agent forwarding needs separate approval in Passwords for the app and verified remote account.
+RexSessionTool(action: Text) | requires action | Offer sessions, new-session, colors, palette or shortcuts. A personal app can request sessions or colors in its separate profile after approval.
+RexSetupTool(step: Text) | requires step | Offer Get Started with setup, or open a specific native tool in the installed Rex guide. The user confirms before a personal app opens its own guide.
+RexSessionColor(session: Text, color: Text) | requires session color | Inside TerminalLayout, request an accent for the current opaque session. Leave color empty to restore the default.
+PaneHeaderAction(command: Text) | requires command | Add a recognized button to the pane header inside WorkspaceArea.
+MinimizedPaneAction(action: Text) | requires action | Add restore_all or a corner choice for minimized panes in WorkspaceArea.
+FolderModel(mode: Text, navigator: Bool, change: (Text) -> Nothing) { } | requires mode navigator change | Arrange a native folder browser and optional navigation and status rows. Choose columns, list, icons or mini. Folder names and selection stay private.
+FolderNavigator() { } | Arrange the Back, Forward, Up, Home, Location, Refresh and inspection controls in any order.
+FolderBack() | Visit the previous folder in the native history.
+FolderForward() | Visit the next folder in the native history.
+FolderUp() | Go to the parent folder or step back one column.
+FolderHome() | Go to Home when the user presses the button.
+FolderLocation(editable: Bool) | Show the current location. Set editable to true to let the user type a path directly into Tracker.
+FolderRefresh() | Refresh the current folder.
+FolderQuickLook() | Preview the selected item on request.
+FolderInfo() | Show Get Info for the current selection or folder on request.
+FolderItems(fixed: Bool) | Set fixed to true to keep the model’s chosen view. Display and navigate the native file list, icon grid or folder columns.
+FolderStatus() { } | Arrange item and free space counts. Progress and errors take priority.
+FolderCount(selection: Bool) | Count the folder’s items. Set selection to true to show how many are selected.
+FolderFreeSpace() | Show free disk space when the volume supplies it.
+DisplayModel(resolution: Text, fit: Bool, change: (Text) -> Nothing) { } | requires resolution fit change | Arrange a native Remote Desktop sign-in form, remote screen and session controls. Choose 1280x800, 1600x900 or 1920x1080. Only the phase reaches the callback.
+DisplayLogin() { } | Arrange the sign-in fields, optional heading and instructions, error and Connect button. Keep the computer above the account and password.
+RemoteBadge() | Show the Remote Desktop icon and heading when the form has room.
+RemoteGuidance() | Explain which account and password to enter.
+ComputerField() | Enter a computer name or address in the native sign-in form.
+AccountField() | Enter the remote username in the native sign-in form.
+RemotePassword() | Enter a password in a private field. The form clears the password when connecting.
+ConnectionIssue() | Explain a failed connection inside the native sign-in form.
+ConnectButton() | Request a connection with a direct press. Certificate approval always remains in the native view.
+RemoteScreen(view_only: Bool) | Show the remote desktop. Set view_only to prevent keyboard and pointer input for this connection.
+DisplayBar() { } | Arrange the computer name, optional dimensions and session buttons above or below the remote screen.
+ConnectedComputer() | Identify the computer for the current session.
+RemoteDimensions() | Show the remote desktop width and height in pixels when space permits.
+SecureAttention() | Offer Ctrl+Alt+Delete for an interactive connection.
+DisconnectButton() | End the current connection on a direct press.
+MonitorModel(section: Text, sections: List<Text>, change: (Text) -> Nothing) { } | requires section | Arrange live system readings. Select a page and the parts to show. Monitoring starts only after approval. The change callback receives a page name.
+MonitorNavigation(width: Num, headings: Bool) | Show the chosen pages in a sidebar or a menu when the window is narrow. Set headings to false for a flat list. A page order that splits a group also uses a flat list.
+ReadingGrid(columns: Int) { } | Arrange one to four columns of ResourceTile controls. A narrow window uses fewer columns.
+ResourceTile(source: Text, graph: Bool, legend: Bool, caption: Bool, navigate: Bool) | requires source | Show CPU, Memory, Network, Disks, GPU or Sensors. Set graph, legend, caption or navigate to false to hide that feature.
+ResourceGraph(sources: List<Text>, legend: Bool, height: Num) | requires sources | Plot one to eight named system readings. Sources share a unit. A legend shows the most recent values.
+ResourceValue(source: Text) | requires source | Display one reading with its name, unit and current value.
+BusyProcesses(rows: Int) | Show up to twelve busy processes now or at a point picked on a graph.
+ProcessTools() { } | Arrange the process search, filters and tree switch.
+ProcessSearch() | Search the native list without exposing names or queries to the app.
+ProcessFilters() | Choose among the process filters available on this computer.
+ProcessTree() | Switch between flat and hierarchical process lists.
+ProcessList() | List processes with sortable columns and native selection.
+ProcessStatus() | Count processes and threads and show current CPU usage.
+ProcessActions() { } | Group user actions for the process selection.
+InspectProcess() | Open the native inspector for a selected process.
+QuitProcess() | Ask the selected applications to quit.
+ForceQuitProcess() | Ask for confirmation before stopping the selection.
+ProcessorUse() | Follow processor use, kernel time and I/O wait.
+ProcessorCores() | Compare the activity of the individual cores.
+ProcessorSpeeds() | Show the frequency of each cluster of cores.
+IdleStates() | Show the time each processor spends in idle states.
+SystemLoad() | Show current and recent system load.
+MemoryUse() | Show RAM, cache and swap use.
+CompressedSwap() | Inspect compressed memory and swap.
+MemoryPressure() | Follow stalls while memory is scarce.
+MemoryCounters() | Browse the system memory counters.
+DriveActivity() | Show throughput and use for each drive.
+VolumeSpace() | Show free and used space on mounted volumes.
+StoragePressure() | Follow stalls while waiting for storage.
+NetworkLinks() | Graph incoming and outgoing traffic per interface.
+NetworkPrograms() | List programs using the network.
+NetworkConnections() | Browse open connections without revealing addresses to the script.
+GraphicsLoad() | Track work on each graphics processor.
+GraphicsReadings(power: Bool, memory: Bool, clock: Bool, temperature: Bool) | Compare power, memory use, clock speed and temperature.
+GraphicsPrograms() | List programs using graphics processors.
+DisplayFrames() | Inspect rendering times for each screen.
+FrameCapture() | Choose how to capture a dropped frame.
+PointerReports() | Follow pointer reports and gaps.
+TouchpadReports() | Show touchpad activity and missed reports.
+InputCounts() | Show keyboard and pointing device activity.
+CommandSuggestions() | Compare accepted and offered command suggestions.
+SuggestionLatency() | Track the time to offer a suggestion.
+SuggestionTraining() | Inspect the local suggestion model’s training progress.
+BatteryLevel() | Inspect battery health, charge and power.
+FanSpeeds() | Show the readings and current control mode for fans.
+SensorReadings() | Inspect temperatures, voltages and other available sensors.
+ComputerInfo() | Show operating system, processor and uptime.
+ResourcePressure() | Follow processor, memory and I/O stalls.
+KernelSettings() | Inspect tunable kernel settings. Changing a value requires a native confirmation.
+SupervisorStatus() | Inspect the supervisor’s state and choose its settings.
+SupervisorFindings() | Show recent findings from the supervisor.
+BackgroundJobs() | Show the processes moved to the background.
+GraphCollection(editable: Bool) | Follow the user's graph collection. Set editable to false to hide the graph editor controls.

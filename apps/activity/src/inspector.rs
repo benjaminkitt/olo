@@ -160,6 +160,9 @@ impl Inspector {
         let at = self.shared.clock.elapsed().as_secs_f64();
         if let Some(p) = &seen.proc {
             let h = Rc::make_mut(&mut self.history);
+            if self.shared.route == crate::Route::Example && h.is_empty() {
+                h.extend(crate::example::process_history(at, p.cpu));
+            }
             h.push_back((at, p.cpu));
             while h.front().is_some_and(|(t, _)| *t < at - crate::KEEP_SECONDS) {
                 h.pop_front();
@@ -214,7 +217,7 @@ impl Inspector {
 
     fn current_menus(&self) -> Vec<Menu> {
         if self.shared.route == crate::Route::Example {
-            return vec![Menu::new("File").item("Close", "close").key("w")];
+            return vec![Menu::new("File").app_items(None).item("Close", "close").key("w")];
         }
         let nices: Vec<i32> = self.seen.proc.iter().map(|p| p.nice).collect();
         let procs: Vec<&Proc> = self.seen.proc.iter().collect();
@@ -282,12 +285,12 @@ impl Inspector {
 
     fn general(&self, me: &Me, d: &Details, proc: Option<&Proc>, width: f32) -> Element {
         let p = theme::palette();
-        let status = |k: &str| d.status.iter().find(|(n, _)| n == k).map(|(_, v)| v.parse::<u64>().map(style::integer).unwrap_or_else(|_| v.clone())).unwrap_or_default();
+        let status = |k: &str| d.status.iter().find(|(n, _)| n == k).map(|(_, v)| v.parse::<u64>().map(style::integer).unwrap_or_else(|_| v.clone()));
         let parent = proc.map(|pr| pr.ppid).unwrap_or(0);
         let parent_name = self.seen.parent.as_ref().map(|(_, name)| format!("{name} ")).unwrap_or_default();
         let io = |k: &str| d.io.as_ref().and_then(|io| io.iter().find(|(n, _)| n == k).map(|(_, v)| *v));
         // A kernel thread has no program or folder, even to root.
-        let unreadable = if proc.is_some_and(kernel) { tr("None: a kernel thread") } else { tr("Needs full access") };
+        let unreadable = if proc.is_some_and(Proc::is_kernel_thread) { tr("None: a kernel thread") } else { tr("Needs full access") };
         let mut rows: Vec<(&str, String)> = vec![
             ("Program", d.exe.clone().unwrap_or_else(|| unreadable.into())),
             ("Command", if d.command.is_empty() { "—".into() } else { d.command.join(" ") }),
@@ -307,7 +310,9 @@ impl Inspector {
             None => "—".into(),
         };
         rows.push(("Cores", cores));
-        rows.push(("Context switches", olo_kit::tr!("{} voluntary, {} forced", status("voluntary_ctxt_switches"), status("nonvoluntary_ctxt_switches"))));
+        if let (Some(voluntary), Some(forced)) = (status("voluntary_ctxt_switches"), status("nonvoluntary_ctxt_switches")) {
+            rows.push(("Context switches", olo_kit::tr!("{} voluntary, {} forced", voluntary, forced)));
+        }
         if let (Some(r), Some(w)) = (io("read_bytes"), io("write_bytes")) {
             rows.push(("Disk", olo_kit::tr!("{} read, {} written", format_size(r), format_size(w))));
         }
@@ -321,15 +326,17 @@ impl Inspector {
         // Priority, as one more fact (its field's text on the values'
         // line), and the parent.
         let facts: Vec<_> = rows.into_iter().map(|(label, value)| (olo_kit::words::of(label), SharedString::from(value))).collect();
-        let label_w = facts_label_width(facts.iter().map(|(label, _)| label.as_ref()).chain([tr("Priority")]));
+        let label_w = facts_label_width(facts.iter().map(|(label, _)| label.as_ref()));
         let (dim, text) = (style::disabled_text(&p), c(p.panel_text));
         let nice = proc.map_or(0, |pr| pr.nice);
         let options: Vec<SharedString> = PRIORITIES.iter().map(|(n, name)| SharedString::from(format!("{} ({n})", tr(name)))).collect();
         let chosen = PRIORITIES.iter().position(|(n, _)| *n == nice).unwrap_or_else(|| PRIORITIES.iter().position(|(n, _)| *n >= nice).unwrap_or(3));
         let process = self.process;
         let nice_me = *me;
-        // Its choice on the values' line.
-        let divider = label_w - m::TEXT_INSET;
+        // MenuField snaps its frame before adding the text inset. On the
+        // 4-point grid the frame lands on a whole pixel at every scale.
+        let divider = (label_w - m::TEXT_INSET).max(olo_kit::widgets::divider_for(&["Priority"]));
+        let divider = (divider / 4.0).ceil() * 4.0;
         let field = MenuField::new(SharedString::from(format!("inspect-nice-{}", process.pid)), options, chosen)
             .enabled(self.shared.route != crate::Route::Example)
             .label("Priority")
@@ -351,7 +358,7 @@ impl Inspector {
             row = row.child(field.width(width.min(divider + 200.0)));
         }
         let height = dashboard::facts_height(facts.len());
-        let facts = ScrollView::new(&self.facts_scroll).auto_hide(true).border(false).child(Facts::new(facts).colors(dim, text));
+        let facts = ScrollView::new(&self.facts_scroll).auto_hide(true).border(false).child(Facts::new(facts).label_width(divider + m::TEXT_INSET).colors(dim, text));
         div().flex().flex_col().size_full().child(div().h(px(height)).min_h_0().child(facts)).child(row).into_any_element()
     }
 
@@ -632,10 +639,6 @@ fn text_cells<const N: usize>(cells: Rc<Vec<[String; N]>>) -> impl Fn(&Inspector
     }
 }
 
-fn kernel(p: &Proc) -> bool {
-    p.pid == 2 || p.ppid == 2
-}
-
 /// A limit's name for people ("Max cpu time" is "CPU time").
 fn limit_name(name: &str) -> String {
     let n = name.trim_start_matches("Max ");
@@ -796,6 +799,9 @@ impl View for Inspector {
         let p = theme::palette();
         let process = self.process;
         let pid = process.pid;
+        if self.shared.route == crate::Route::Example {
+            cx.set_window_title(crate::example::inspector_title(&self.name));
+        }
         let proc = self.seen.proc.clone();
         let bar = MenuBar::of(self, cx, |v, _| v.current_menus());
         let height = f32::from(cx.viewport_size().height);
@@ -811,7 +817,7 @@ impl View for Inspector {
         }
         .into();
         let figs: Option<SharedString> = proc.as_ref().map(|pr| {
-            let memory = if kernel(pr) { olo_kit::words::tr("a kernel thread").to_owned() } else { format_size(pr.memory) };
+            let memory = if pr.is_kernel_thread() { olo_kit::words::tr("a kernel thread").to_owned() } else { format_size(pr.memory) };
             format!("{} CPU · {memory}", style::percent(pr.cpu, 1)).into()
         });
         let words = canvas(move |g, b| {
@@ -831,7 +837,7 @@ impl View for Inspector {
         .min_w_0()
         .h_full();
         let mut head = div().flex().flex_row().gap(px(m::SPACING)).h(px(HEAD)).flex_shrink_0().child(words);
-        let graph = if !show_head || self.history.is_empty() {
+        let graph = if !show_head || self.history.len() < 2 {
             div().into_any_element()
         } else {
             let top = self.history.iter().map(|(_, v)| *v).fold(100.0, f64::max);

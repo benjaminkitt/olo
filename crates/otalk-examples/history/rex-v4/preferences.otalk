@@ -1,0 +1,138 @@
+// @id workspace-preferences
+view workspacePreferences() for line rex.preferences {
+    let scope = if step == "styling" { "prefs-interface" } else { "all" }
+    PreferenceBook(title: "Olo Rex Client Preferences", search: scope) {
+        PreferenceSection("Startup", id: "prefs-general", category: "General") {
+            PreferenceItem("client.setting.interface.app_icon.selection", label: "App icon", editor: "choice", keywords: "launcher icon")
+            PreferenceItem("client.setting.interface.app_icon.show_app_icon", label: "Show the app in Deskbar", editor: "choice", keywords: "launcher tray visibility")
+            PreferenceItem("client.setting.interface.launch.show_window", label: "Open a window at startup", editor: "switch", keywords: "login launch startup quick terminal")
+        }
+        PreferenceSection("SSH", id: "prefs-remote", category: "Remote hosts") {
+            PreferenceItem("client.setting.remote_hosts.ssh.custom_path", label: "Custom socket", editor: "text", keywords: "agent socket path 1Password Bitwarden YubiKey GnuPG GPG", detail: "Enter the agent’s absolute socket path.")
+            PreferenceItem("client.setting.remote_hosts.ssh.agent", label: "SSH agent", editor: "choice", detail: "Add agents under “Custom socket”.")
+        }
+        PreferenceSection("Appearance", id: "prefs-interface", category: "Interface") {
+            PreferenceItem("client.setting.interface.appearance.scheme", label: "Appearance", editor: "choice", keywords: "light dark night automatic")
+            PreferenceItem("client.setting.interface.appearance.style", label: "Window style", editor: "choice", keywords: "classic glass")
+            PreferenceItem("client.setting.interface.appearance.tint", label: "Use a tint", editor: "switch")
+            PreferenceItem("client.setting.interface.animation.style", label: "Animation", editor: "choice")
+        }
+        PreferenceSection("Window", id: "prefs-window", category: "Interface") {
+            PreferenceItem("client.setting.interface.toolbar.layout", label: "Tab position", editor: "choice", keywords: "top left right vertical horizontal edge")
+            PreferenceItem("client.setting.interface.toolbar.auto_hide_toolbar", label: "Show the toolbar", editor: "choice", keywords: "hide hover reveal")
+            PreferenceItem("client.setting.interface.window.sidebar_text_size", label: "Sidebar text size", editor: "slider")
+            PreferenceItem("client.setting.interface.window.window_width", label: "Keep the window width", editor: "switch", keywords: "resize terminal grid", detail: "Keep the outer width fixed when the sidebar opens or closes.")
+            PreferenceItem("client.setting.interface.window.sidebar_swipe", label: "Swipe to show the sidebar", editor: "choice", keywords: "trackpad gesture Alt")
+        }
+        PreferenceSection("Tabs", id: "prefs-tabs", category: "Interface") {
+            PreferenceItem("client.setting.interface.tab_behavior.fill", label: "Fill the tab strip", editor: "switch")
+            PreferenceItem("client.setting.interface.tabs.color", label: "Tab colors", editor: "choice")
+            PreferenceItem("client.setting.interface.tabs.shell_icon_theme", label: "Shell icons", editor: "choice")
+            PreferenceItem("client.setting.interface.tabs.count", label: "Pane icons per tab", editor: "tab_icons", keywords: "limit")
+            PreferenceItem("client.setting.terminal.titles.prefer_generated", label: "Prefer generated tab titles", editor: "switch")
+            PreferenceItem("client.setting.interface.tab_closing.last_tab", label: "When the last tab closes", editor: "choice", keywords: "keep session")
+            PreferenceItem("client.setting.interface.undo_close.confirm", label: "Confirm before closing", editor: "choice", keywords: "ask before quitting")
+            PreferenceItem("client.setting.interface.undo_close.seconds", label: "Undo Close time limit (seconds)", editor: "slider",
+                keywords: "recover reopen pane tab session", detail: "Closed programs keep running for this long. Set 0 to end them immediately.")
+        }
+        PreferenceSection("Panes", id: "prefs-panes", category: "Interface") {
+            PreferenceItem("client.setting.interface.panes.density", label: "Pane spacing", editor: "choice")
+            PreferenceItem("client.setting.interface.panes.headers", label: "Pane headers", editor: "choice")
+            PreferenceItem("client.setting.interface.active_panes.active_border", label: "Outline the active pane", editor: "switch", keywords: "border focus")
+            PreferenceItem("client.setting.interface.active_panes.active_border_color", label: "Outline color", editor: "choice")
+            PreferenceItem("client.setting.interface.active_panes.active_border_opacity", label: "Outline opacity", editor: "slider")
+            PreferenceItem("client.setting.interface.active_panes.active_border_animation", label: "Outline animation", editor: "choice")
+            PreferenceItem("client.setting.interface.inactive_panes.content_opacity", label: "Inactive text opacity", editor: "slider")
+            PreferenceItem("client.setting.interface.inactive_panes.surface_opacity", label: "Inactive background opacity", editor: "slider", keywords: "fade dim")
+        }
+        PreferenceSection("Padding", id: "prefs-padding", category: "Interface") {
+            PreferenceItem("client.setting.interface.pane_padding.horizontal", label: "Horizontal padding", editor: "slider", keywords: "left right margin")
+            PreferenceItem("client.setting.interface.pane_padding.vertical", label: "Vertical padding", editor: "slider", keywords: "top bottom margin")
+            PreferenceItem("client.setting.interface.pane_padding.color", label: "Padding color", editor: "choice")
+            PreferenceItem("client.setting.interface.pane_padding.program_background", label: "Use the program background", editor: "switch")
+        }
+        PreferenceSection("Focus", id: "prefs-focus", category: "Interface") {
+            PreferenceItem("client.setting.interface.splits_focus.autobalance", label: "Balance splits automatically", editor: "switch")
+            PreferenceItem("client.setting.interface.splits_focus.focus_follows_mouse", label: "Focus follows the pointer", editor: "switch", keywords: "mouse hover")
+            PreferenceItem("client.setting.interface.keyboard_trackpad.use_gestures", label: "Trackpad gestures", editor: "switch", keywords: "swipe pinch zoom")
+        }
+        PreferenceSection("Palettes", id: "prefs-themes", category: "Themes") {
+            PreferenceItem("client.setting.themes.light.palette", label: "Light colors", editor: "palette", keywords: "import Ghostty iTerm2")
+            PreferenceItem("client.setting.themes.light.extended_palette", label: "Extended light palette", editor: "switch")
+            PreferenceItem("client.setting.themes.dark.palette", label: "Dark colors", editor: "palette", keywords: "import Ghostty iTerm2 night")
+            PreferenceItem("client.setting.themes.dark.extended_palette", label: "Extended dark palette", editor: "switch")
+        }
+        PreferenceSection("Typography", id: "prefs-terminal", category: "Terminal") {
+            PreferenceItem("client.setting.terminal.typography.font", label: "Font", editor: "text", keywords: "typeface family")
+            PreferenceItem("client.setting.terminal.typography.size", label: "Text size", editor: "slider", keywords: "font size zoom bigger smaller")
+            PreferenceItem("client.setting.terminal.typography.style", label: "Font style", editor: "text")
+            PreferenceItem("client.setting.terminal.typography.line_height", label: "Line height", editor: "slider", keywords: "row spacing")
+        }
+        PreferenceSection("Font styles", id: "prefs-fonts", category: "Terminal") {
+            PreferenceItem("client.setting.terminal.advanced_fonts.character_spacing", label: "Character spacing", editor: "text", keywords: "tracking letter spacing width")
+            PreferenceItem("client.setting.terminal.advanced_fonts.ligatures", label: "Ligatures", editor: "switch")
+            PreferenceItem("client.setting.terminal.advanced_fonts.bold_italic", label: "Bold and italic", editor: "choice")
+            PreferenceItem("client.setting.terminal.advanced_fonts.synthesize", label: "Synthesize missing faces", editor: "switch")
+            PreferenceItem("client.setting.terminal.advanced_fonts.smoothing", label: "Font smoothing", editor: "switch")
+            PreferenceItem("client.setting.terminal.advanced_fonts.fallback_fonts", label: "Fallback fonts", editor: "text", keywords: "missing glyphs symbols")
+        }
+        PreferenceSection("Colors", id: "prefs-colors", category: "Terminal") {
+            PreferenceItem("client.setting.terminal.colors.contrast", label: "Increase text contrast", editor: "switch",
+                detail: "Forcing theme colors always adjusts contrast.")
+            PreferenceItem("client.setting.terminal.colors.palette", label: "Force theme palette for text", editor: "switch",
+                keywords: "RGB ANSI extended", detail: "Use the nearest theme color and adjust contrast.")
+            PreferenceItem("client.setting.terminal.colors.bold_bright", label: "Bright colors for bold text", editor: "choice")
+            PreferenceItem("client.setting.terminal.colors.display_p3", label: "Display P3 when available", editor: "switch",
+                keywords: "wide gamut", detail: "Read theme and program RGB as Display P3. Convert to sRGB if needed.")
+        }
+        PreferenceSection("Cursor", id: "prefs-cursor", category: "Terminal") {
+            PreferenceItem("client.setting.terminal.cursor.blink", label: "Cursor blink", editor: "choice")
+            PreferenceItem("client.setting.terminal.cursor.interval", label: "Blink interval", editor: "slider", keywords: "custom speed milliseconds", detail: "Choose a custom blink rate to use this interval.")
+            PreferenceItem("client.setting.terminal.cursor.style", label: "Cursor style", editor: "choice")
+            PreferenceItem("client.setting.terminal.cursor.force", label: "Override the program cursor", editor: "switch", keywords: "caret shape")
+            PreferenceItem("client.setting.terminal.cursor.shaders", label: "Cursor effects", editor: "switch")
+            PreferenceItem("client.setting.terminal.cursor.shader", label: "Cursor effect", editor: "choice")
+        }
+        PreferenceSection("Selection", id: "prefs-selection", category: "Terminal") {
+            PreferenceItem("client.setting.terminal.selection.copy_on_select", label: "Copy on selection", editor: "switch", keywords: "clipboard automatic")
+            PreferenceItem("client.setting.terminal.selection.play_animation_on_copy", label: "Show copy feedback", editor: "switch", keywords: "clipboard notice")
+            PreferenceItem("client.setting.terminal.selection.foreground", label: "Selection text", editor: "choice")
+            PreferenceItem("client.setting.terminal.selection.background", label: "Selection background", editor: "choice")
+            PreferenceItem("client.setting.terminal.selection.corners", label: "Round selection corners", editor: "switch")
+        }
+        PreferenceSection("Input", id: "prefs-input", category: "Terminal") {
+            PreferenceItem("client.setting.terminal.keyboard.sequence_hints", label: "Show shortcut hints", editor: "switch", keywords: "key chord shortcut")
+            PreferenceItem("client.setting.terminal.keyboard.option", label: "Alt key", editor: "choice", keywords: "option meta compose")
+            PreferenceItem("client.setting.terminal.scrolling.smooth", label: "Smooth scrolling", editor: "switch")
+            PreferenceItem("client.setting.terminal.resizing.smooth", label: "Smooth resizing", editor: "switch")
+        }
+        PreferenceSection("Sessions", id: "prefs-sessions", category: "Terminal") {
+            PreferenceItem("client.setting.terminal.new_sessions.default_folder", label: "New session folder", editor: "text", keywords: "working directory path")
+            PreferenceItem("client.setting.terminal.shell.command", label: "Shell command", editor: "text", keywords: "startup executable")
+            PreferenceItem("client.setting.terminal.path_browser.recent_paths", label: "Keep recent paths", editor: "switch")
+            PreferenceItem("client.setting.terminal.links.custom_schemes", label: "Other link types", editor: "choice", keywords: "URLs trusted handlers")
+        }
+        PreferenceSection("Alerts", id: "prefs-notifications", category: "Notifications") {
+            PreferenceItem("client.setting.notifications.overview.position", label: "Notice position", editor: "choice", keywords: "corner location")
+            PreferenceItem("client.setting.notifications.activity.tab_activity", label: "Show activity in tabs", editor: "switch")
+            PreferenceItem("client.setting.notifications.activity.idle_in_activity", label: "Show idle panes in Activity", editor: "switch")
+            PreferenceItem("client.setting.notifications.activity.system_notifications", label: "Show system notifications", editor: "switch")
+            PreferenceItem("client.setting.notifications.activity.dock_badge", label: "Show a count in Deskbar", editor: "switch", keywords: "badge unread")
+            PreferenceItem("client.setting.notifications.activity.sounds", label: "Play sounds", editor: "switch")
+            PreferenceItem("client.setting.notifications.activity.sound_volume", label: "Sound volume", editor: "slider")
+            PreferenceItem("client.setting.notifications.macos.terminal_notifications", label: "Terminal notifications", editor: "switch", keywords: "OSC desktop alerts")
+        }
+        PreferenceSection("Activity", id: "prefs-activity", category: "Notifications") {
+            PreferenceItem("client.setting.notifications.activity.status_working", label: "Working", editor: "channels")
+            PreferenceItem("client.setting.notifications.activity.status_blocked", label: "Waiting for input", editor: "channels", keywords: "blocked attention prompt")
+            PreferenceItem("client.setting.notifications.activity.status_error", label: "Failed", editor: "channels", keywords: "error")
+            PreferenceItem("client.setting.notifications.activity.status_done", label: "Done", editor: "channels", keywords: "completed finished")
+        }
+        PreferenceSection("Experiments", id: "prefs-developer", category: "Developer") {
+            PreferenceItem("client.setting.developer.mode.enabled", label: "Developer mode", editor: "switch")
+            PreferenceItem("client.setting.developer.experimental.terminal_anchor", label: "Terminal alignment", editor: "choice", keywords: "align top bottom grid")
+            PreferenceItem("client.setting.developer.experimental.new_quick_switcher", label: "Combined search", editor: "switch", keywords: "switcher find", detail: "Search sessions, panes and active programs in one list.")
+        }
+    }
+}
+// @end

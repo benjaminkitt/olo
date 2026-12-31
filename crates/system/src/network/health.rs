@@ -563,7 +563,7 @@ impl Snapshot<'_> {
         }
         // NetworkManager already offers its Sign In action. A portal is
         // neither a duplicate address nor a failed DNS configuration.
-        if [f.connectivity, d.v6.connectivity].contains(&Some(2)) {
+        if d.behind_portal() {
             return None;
         }
         let recent = || current_events(d, self.inputs).filter(|e| self.inputs.now - e.monotonic_us <= INCIDENT_WINDOW);
@@ -729,6 +729,17 @@ fn diagnose(mut scan: Observation, inputs: Readings) -> Health {
     }
     problems.sort_by_key(|p| (!p.current, p.action.is_none(), p.confidence != Confidence::Confirmed));
     Health { primary: scan.primary_device.take(), devices: scan.devices, order: inputs.order, problems, connectivity: scan.connectivity, complex: scan.complex, available: true }
+}
+
+/// A second history request can arrive while another worker is still
+/// reading. Defer repair in that interval. Older systems without readable
+/// history still have NetworkManager's current link and lease evidence.
+pub(super) fn for_route_repair(scan: Observation) -> Option<Health> {
+    let inputs = evidence::read(&scan);
+    if inputs.history.coverage == Coverage::Partial && inputs.history.events.is_empty() {
+        return None;
+    }
+    Some(diagnose(scan, inputs))
 }
 
 pub(super) fn inspect(scan: &mut Observation) -> Health {

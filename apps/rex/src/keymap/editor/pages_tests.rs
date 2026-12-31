@@ -55,6 +55,14 @@ fn each_page_lists_only_real_commands_in_the_requested_order() {
 #[test]
 fn a_command_named_in_full_beats_a_page_keyword_but_keeps_the_page_accessible() {
     let mut config = browser();
+    // Pasting a translated menu title should still select the command
+    // when a page also matches every word, including the ellipsis.
+    let translated = [row("session.switch", "Sitzung wechseln …")];
+    config.pages[0].keywords.push("Sitzung wechseln oder schließen …".into());
+    let pasted = "sitzung wechseln …";
+    let found = matches(&config, None, &translated, &KeymapLayer::default(), pasted);
+    assert_eq!(found.named_command(&config.pages, &translated, pasted, 0), Some(1));
+
     config.pages[0].keywords.extend(["switch".into(), "sessions".into()]);
     let mut rows = [row("session.switch", "Switch Sessions…")];
     let matches = matches(&config, None, &rows, &KeymapLayer::default(), "switch sessions");

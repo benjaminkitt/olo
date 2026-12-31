@@ -1,5 +1,9 @@
 # Edit an otalk app
 
+For an app update conflict, use `otalk guide update`. Ask which features to adapt or drop and wait for the person's answer.
+For other pending requests use `otalk guide change` and the compact `outline` request. For new compositions use `otalk guide models`. For a Rex change use `otalk guide rex`.
+For a remembered menu choice use `otalk guide layers`. For a read or edit in a running document window use `otalk guide documents`.
+
 The editing protocol and host API are both at version 1. Run
 `otalk --profile /absolute/path client` with an experimental profile you
 control. Send one JSON object per line. The reply includes the request
@@ -10,6 +14,30 @@ An unsupported version returns `unsupported_version` and the host's version.
 Opening a window requires **Enable OTalk** in **Preferences ▸ Experimental**
 on that desktop. Leave the choice to the user. You can run the client,
 check source and preview a draft without opening a window.
+
+## Review access
+
+The person can allow a request temporarily, choose **Always Allow**
+when offered or decline. **Always Allow** remembers only the access
+described in that prompt for that app in this profile. A compatible
+update in place can keep it. A new installation, another publisher or
+a copy in a different profile needs its own decisions. Letting a
+personal app show Tables controls leaves permission for an agent to
+read Tables documents unchanged.
+
+Agents must never approve their own requests. Stop on refusal or
+revocation. A remembered choice can skip a prompt in other windows
+and on later launches. Stay within the task the person requested.
+
+To review a decision, right-click the title tab or the app's Deskbar
+button and choose **Change App ▸ Review Access…**. For a game, use
+**Change Game**. Under **Always allowed**, select the action, choose
+**Revoke Access…**, then **Revoke** or **Cancel**. For records, use
+**App permissions**. When one app asks another for records, the app
+providing the records lists decisions for each caller separately.
+See `otalk guide documents` for document actions,
+`otalk guide models` for services and `otalk guide data` for records
+and requests from another app.
 
 ## Build a native window
 
@@ -37,6 +65,13 @@ For games, run `otalk guide games`. It includes a playable example
 and a checked layer for Sam with a new course and a different jump.
 
 ## Trace a feature
+
+For a control that appears only during an edit, search `outline`
+with its source label or explicit ID. Each `result.matches` entry gives a short
+source line, its path, a one-based line number and the `definition`
+that contains it. The list has up to eight matches, one per declaration.
+Use `result.targets` to see which layer operations are available.
+See `otalk guide calculator` for a complete DeskCalc command.
 
 Send `discover` without an app to list installed apps and their public
 kinds and offers. Give it an app ID to list source files, rules, checks,
@@ -116,6 +151,10 @@ version. For a layer tested only with version 2 of the app, use
 `"base":[2,2]` in the header. Keep the active revision in the request’s
 `base`.
 
+In the starter counter, `outline` with `"query":"Add one"` finds the
+view. Read its `definition` to spot `// @anchor buttons`. Search again
+with `"query":"buttons"` to see the available layer operations.
+
 This layer adds a hint at the counter's `buttons` anchor. Its new example
 must fail at the stated assertion on the old app and pass on the new
 one. Without `expect`, the same examples must pass on both versions.
@@ -138,22 +177,40 @@ Encode the layer as a JSON string in place of `"$layer"`. Read
 before applying. A successful request with `valid: false` has saved
 the draft for repair. Use `result.draft` for `$draft`.
 
+Read `result.summary.unchecked_layers` for edits to disabled layers.
+Checks run on the enabled code. To test a disabled layer, try a
+separate batch that enables it. Keep the person's choice in the
+draft you send.
+
 ```jsonl
 {"version":1,"id":"edit","op":"batch","app":"$app","base":"$base","edits":[{"edit":"write","path":"layers/hint.otalk","text":"$layer"}],"expect":[{"rule":"countHint","name":"Read the hint","assertion":"screen.has(\"Each press adds one.\")"}]}
-{"version":1,"id":"try","op":"preview","app":"$app","base":"$base","draft":"$draft","steps":[],"draft_steps":[{"op":"expect","key":"counter-hint","text":"Each press adds one."}]}
+{"version":1,"id":"try","op":"preview","app":"$app","base":"$base","draft":"$draft","fixture":{"width":440,"height":340},"steps":[],"draft_steps":[{"op":"expect","key":"counter-hint","text":"Each press adds one."}]}
 {"version":1,"id":"keep","op":"apply","app":"$app","base":"$base","draft":"$draft"}
 ```
 
-The preview runs `steps` on the active app and the draft. To try a new
-control, put its steps in `draft_steps`. They run on the draft after
-the shared steps. Here the draft alone has the `counter-hint` label.
+Set the preview size in `fixture.width` and `fixture.height`. Keep both
+step lists at the top level. OTalk runs `steps` on both versions, then
+`draft_steps` on the draft. Only the draft has the `counter-hint` label.
 Both lists together can contain up to 1024 steps.
+
+A saved check can use `click("Add one")`. A preview click uses the
+button’s exact `key`. Copy it from the preview tree with `"steps":[]`.
+For this counter, use `{"op":"click","key":"Panel[0]/ActionBar[1]/Button[0]"}`.
+Generated keys can change when controls move.
+
+If replay stops at a step, `error.preview.side` names the active app
+(`before`) or draft (`after`). Use `error.preview.index` to look up
+the step in `error.preview.list` (`steps` or `draft_steps`). The index
+starts at zero in each list. The message counts from one. To see the
+controls available at that point, replay up to the preceding step.
 
 For a `DatePicker`, use an ISO date in a preview step such as
 `{"op":"fill","key":"day","text":"2028-02-29"}`. Try an invalid
 date too. For `2028-02-30`, the preview keeps the typed date in the
 field’s `props.reading` and sets `props.value` to `null`. If the date is
 required, check that the Save button’s `props.disabled` is `true`.
+In a saved check, pair `expect screen.has("Save")` with
+`expect !screen.enabled("Save")`. A missing button also returns false.
 
 For a `ColorPicker`, fill the RGB channels together with six hex digits
 after `#`. For example, `{"op":"fill","key":"accent","text":"#00cc10"}`
@@ -165,8 +222,10 @@ include proposed record edits and file saves. They omit changes to
 `keep` values. To check a new Fieldbook outing, reopen it in a later
 step of the same preview. A separate preview starts over.
 
-Code changes cannot grant access. If a change needs more access, the
-person who owns the profile must review it. A passing assertion says
+Code changes cannot grant access. Check `result.summary.new_access`
+for additional permissions. If `result.summary.recheck_access` is true,
+the person should review record access again after accepting the
+change, even with no new fields. A passing assertion says
 nothing about the appearance of the window. Review that separately on
 an isolated Olo screen.
 
@@ -209,7 +268,17 @@ that calls the previous version with `base`.
 Run `otalk guide checks` for actions and assertions. The `check` request
 runs saved checks. A `check` edit in a `batch` adds a check to the draft.
 Use a new name under the rule. Reusing the rule ID and name replaces
-that check’s steps.
+that check’s steps. Rule IDs use dotted names, as in `hours.this_week`.
+Control keys can also contain hyphens, as in `this-week`.
+
+For Activity, `screen.names("ListItem")` includes the section names
+in order when navigation is visible. `screen.names("Option")` gives
+the option labels of `Choices` controls. For the overview, check tile
+order with `screen.names("ResourceTile")`. A check can set an app’s
+`keep` with `given monitorStyle = "compute"`. Use `fixture.settings` only
+for declared settings. Check what the app shows
+without calling the app's private functions. See `otalk guide update`
+for an example that checks the first section and the page that opens.
 
 To try this example offline, choose a new absolute path for `$profile`
 and run `otalk --profile "$profile" demo upkeep --no-open`. Start the
@@ -234,56 +303,10 @@ For a personal layer that only tests an existing rule, put
 `// @checks` directly after the layer header. Include the whole
 `check` declaration there. This needs no anchor or new rule.
 
-## Add a DeskCalc command
-
-In `calculator` version 2, a personal layer can add a command to the
-right-click menu. Send `definition` for `resultCommands` and check that
-`result.definition.id` is `result-commands`. Keep the shipped files
-intact so DeskCalc keeps its window settings and keyboard shortcuts.
-
-    {"version":1,"id":"square-find","op":"definition","app":"calculator","definition":"resultCommands"}
-
-The layer supplies a label, a distinct ID and an arithmetic suffix.
-DeskCalc wraps the displayed answer in parentheses, appends the suffix
-and evaluates once. The layer receives no expression or history.
-Commands stay disabled until a calculation succeeds. There is room
-for 25 extra commands across all layers.
-
-```otalk-layer
-// @layer {"id":"square","name":"Square Result","app":"calculator","origin":"local","version":1,"host":[1,1],"base":[2,2]}
-// @extend result-commands
-fn resultCommands() -> List<ResultCommand> for lines calculator.keys, calculator.square {
-    base().with(ResultCommand(id: "square", label: "Square Result", suffix: "^2"))
-}
-// @spec
-- Square the displayed answer from the context menu. {calculator.square}
-// @checks
-check calculator.square "Square a negative answer" {
-    fill("Expression", with: "3-8")
-    press("Enter")
-    expect screen.has("Square Result")
-    click("Square Result")
-    expect screen.text("Expression") == "25"
-    expect screen.text("Display") == "(-5)^2 ="
-    press("Up")
-    expect screen.text("Expression") == "(-5)^2"
-}
-```
-
-Use the active `revision` for `$base` and the JSON-escaped layer text
-for `$layer`. Check `result.valid` and use `result.draft` for `$draft`.
-
-    {"version":1,"id":"square-edit","op":"batch","app":"calculator","base":"$base","edits":[{"edit":"write","path":"layers/square.otalk","text":"$layer"}],"expect":[{"rule":"calculator.square","name":"Square a negative answer","assertion":"screen.has(\"Square Result\")"}]}
-    {"version":1,"id":"square-look","op":"preview","app":"calculator","base":"$base","draft":"$draft","steps":[{"op":"fill","key":"entry","text":"3-8"},{"op":"press","key":"Enter"},{"op":"expect","key":"entry","text":"-5"}],"draft_steps":[{"op":"click","key":"result-square"},{"op":"expect","key":"entry","text":"25"}]}
-
-If the draft gives the wrong answer, find the failed assertion in
-`result.report.evidence`. Read `layers/square.otalk` with the draft ID
-and send `repair` with the corrected suffix.
-
 ## Try layers in Tracker, DiskUsage, Activity and Screenshot
 
-Use version 2 of the chosen demo. Keep the shipped files intact so the
-desktop recognizes its native controls. Take `$app` and `$id` from the
+Use version 2 or 3 of the chosen demo. Keep its edit points so
+the same layer works after an update. Take `$app` and `$id` from the
 layer header and `$base` from the app's `discover` reply. Encode the whole
 layer as a JSON string for `$layer`.
 
@@ -300,7 +323,7 @@ defaults. With `initialView` set to `columns`, `props.navigator` on
 `folder` changes from `true` to `false`.
 
 ```otalk-layer
-// @layer {"id":"quiet-folders","name":"Quiet folders","app":"tracker","origin":"local","version":1,"host":[1,1],"base":[2,2]}
+// @layer {"id":"quiet-folders","name":"Quiet folders","app":"tracker","origin":"local","version":1,"host":[1,1],"base":[2,3]}
 // @extend initial-navigator
 fn initialNavigator(mode: Text) -> Bool for line tracker.navigator {
     if mode == "columns" { false } else { base(mode) }
@@ -315,7 +338,7 @@ Start new windows with the Collector hidden. Send the picker a synthetic
 `ready` event to see `props.collector` on `usage` without scanning a disk.
 
 ```otalk-layer
-// @layer {"id":"more-space","name":"Show the Collector on demand","app":"diskusage","origin":"local","version":1,"host":[1,1],"base":[2,2]}
+// @layer {"id":"more-space","name":"Show the Collector on demand","app":"diskusage","origin":"local","version":1,"host":[1,1],"base":[2,3]}
 // @replace initial-collector
 fn initialCollector() -> Bool for line diskusage.details { false }
 ```
@@ -329,7 +352,7 @@ and check that `props.section` on `browser` stays `CPU` while the order
 in `props.sections` changes.
 
 ```otalk-layer
-// @layer {"id":"graphs-first","name":"Graphs first","app":"activity","origin":"local","version":1,"host":[1,1],"base":[2,2]}
+// @layer {"id":"graphs-first","name":"Graphs first","app":"activity","origin":"local","version":1,"host":[1,1],"base":[2,3]}
 // @replace page-order
 fn pageOrder() -> List<Text> for line activity.pages {
     ["Graphs", "Memory"]
@@ -345,7 +368,7 @@ seconds. The button replaces even an invalid entry when pressed.
 It never starts a capture.
 
 ```otalk-layer
-// @layer {"id":"quick-delay","name":"Delay preset","app":"screenshot","origin":"local","version":1,"host":[1,1],"base":[2,2]}
+// @layer {"id":"quick-delay","name":"Delay preset","app":"screenshot","origin":"local","version":1,"host":[1,1],"base":[2,3]}
 // @replace delay-preset
 fn delayPreset() -> Int? for line screenshot.options { 5 }
 ```
@@ -354,11 +377,31 @@ fn delayPreset() -> Int? for line screenshot.options { 5 }
 
 ## Answer a local request
 
-Send `requests` with the app ID to read pending changes someone requested
-in the editor. Prepare a draft with `batch` and check the result. Send
+Send `requests` with the app ID to find the named question. For an ID
+beginning with `update-<version>-`, follow `otalk guide update`. Ask about
+each conflict in everyday language before proposing an `update_plan`.
+The person decides whether to install it.
+
+For other requests, prepare a draft with `batch` and check the result. Send
 `reply` with the app ID, current `base`, request ID in `request` and the
 checked draft ID in `draft`. The reply stays in this profile. The person
 who requested the change can review and apply that exact draft later.
+Use the optional `summary` to explain the result and answer the person's
+questions. Keep it to one line of plain text, up to 1,000 UTF-8 bytes.
+OTalk shows it under **Agent’s proposal** after the access notice.
+An `example` requires a `summary`. Put `width`, `height` and the step lists
+from your preview request directly in `example`. Leave out `fixture`.
+OTalk runs `example.steps` once on each version with empty records,
+then continues the proposal with `example.draft_steps`.
+Put a new command there and mention it in the summary. If nothing
+precedes it, omit `example.steps` or use `[]`. Use 1 to 32 steps in
+total and at most 8,192 bytes of JSON for the example. Optional `width`
+and `height` use whole points. Leave out personal data, secret input,
+files, grants and network requests. See `guide change` for checked
+replies and older hosts. Omit `example` for the usual sample records.
+Check that `result.applied` is false. The answered question leaves the
+pending `requests` list. The person can use **Compare** to try the
+examples or **Show Details** to see the changed files and checks.
 
 ## Create a kind or match one
 

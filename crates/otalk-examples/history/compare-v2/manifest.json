@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "compare",
+  "publisher": "olo",
+  "version": 2,
+  "host": [1, 1],
+  "entry": "app.otalk",
+  "name": "Compare (otalk)",
+  "icon": "query",
+  "operations": [],
+  "access": []
+}

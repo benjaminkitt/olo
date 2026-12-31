@@ -1,4 +1,4 @@
-# otalk pilot notes, December 27, 2026
+# OTalk pilot notes, December 30, 2026
 
 This is a draft for a separate Linux x86_64 pilot. Extracting it leaves
 Olo's installed programs, startup and default handlers alone.
@@ -23,6 +23,37 @@ The OTalk versions of Activity, Calculator, DiskUsage, Screenshot and
 Tracker now expose more of their behavior in editable source. Try
 changing Screenshot’s initial delay or adding a square command to
 Calculator. The native apps keep their own settings and menus.
+
+[Try the seven new apps](PILOT.md#open-and-edit-files) on copies of your files.
+
+- In **Draw**, connect two shapes and move one. The line follows it.
+- Use **Sound Recorder** to trim a take and mix in another track.
+- In **Tables**, chart a few rows and filter the sheet. The chart
+  follows the visible rows.
+- In **Compare**, pick two drafts and their common ancestor. Resolve
+  the conflicts and save the result to a separate file.
+- In **Databases**, edit SQLite rows in a transaction or run a
+  read-only query on PostgreSQL or MySQL.
+- Pin two faces in **Font Book** to compare the same text in both.
+- In **Paint**, save a picture as `.olopaint` to keep the layers, masks
+  and text editable.
+
+**Remote Desktop** connects to an RDP server with Network Level
+Authentication. [Check the certificate fingerprint](PILOT.md#explore-other-layouts)
+before you view or control the remote screen.
+
+In [Olo Rex Client](PILOT.md#try-olo-rex-client-in-otalk), set up a
+host from **Hosts** and give each session a color under **View**.
+**Secrets Vault** opens in its own window. Select several entries
+and share them with one session, a host or all trusted hosts. After
+syncing, programs in those sessions can read the entries while your
+desktop is offline. Time limits still apply. A disconnected host
+receives revocations when it syncs again.
+
+After an Olo upgrade, choose **Change App ▸ Review Update…** to
+[try a new version](PILOT.md#bring-in-a-new-version-of-an-app).
+If a personal change conflicts, choose **Ask an Agent…** and describe
+what to keep. Compare the proposal with your app before you accept it.
 
 ## Tenth pilot build (r10)
 
@@ -219,4 +250,4 @@ the 95th percentile. A separate run of 25 edits with two windows took
 143 ms and 154 ms respectively, measured until both showed the change.
 Both runs included typing. Some frames also exceeded the 8.3 ms budget
 at 120 Hz. The tests used software rendering on a shared development
-machine. No existing app has been selected for conversion.
+machine.

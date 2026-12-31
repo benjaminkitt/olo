@@ -217,8 +217,10 @@ pub struct WindowMeta {
     /// When it asked to come forward with a handed-over token, if that
     /// was before it was placed: the display goes to it once it is.
     pub asked_for: Cell<Option<std::time::Instant>>,
-    /// Put back where it was: left there at its first size, though it
-    /// hangs off the screen, as long as its tab is on it.
+    /// This window used a saved place, including one from a layout
+    /// written before slots. It stays a returning window after a resize.
+    pub(crate) used_saved_place: Cell<bool>,
+    /// Keep the initial position until the app chooses another size.
     pub put_back: Cell<bool>,
     /// The saved place it was put back from (`Placement::slot`): its tile
     /// in a tree kept across the restart (0: none).
@@ -484,6 +486,7 @@ impl WindowElement {
             returning: std::cell::RefCell::new(None),
             launch_place: RefCell::new(None),
             asked_for: Cell::new(None),
+            used_saved_place: Cell::new(false),
             put_back: Cell::new(false),
             slot: Cell::new(0),
             was: Cell::new(0),
@@ -3096,7 +3099,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub fn place_on_app_workspace(&mut self, surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface) {
         let Some(w) = self.space.elements().find(|w| w.wl_surface().as_deref() == Some(surface)).cloned() else { return };
         let Some(ws) = self.settings.tiling.app_workspace(&w.app_id()) else { return };
-        if w.0.toplevel().is_some_and(|t| t.parent().is_some()) || crate::shell::groups::is_parentless_alert(&w) {
+        if crate::shell::groups::placed_as_dialog(&w) {
             return;
         }
         let Some(o) = self.window_output(&w) else { return };
@@ -3118,7 +3121,7 @@ impl<B: Backend + 'static> AnvilState<B> {
     pub fn place_by_app_pin(&mut self, surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface) {
         let Some(w) = self.space.elements().find(|w| w.wl_surface().as_deref() == Some(surface)).cloned() else { return };
         let Some(pin) = self.settings.tiling.app_pin(&w.app_id()) else { return };
-        if w.0.toplevel().is_some_and(|t| t.parent().is_some()) || crate::shell::groups::is_parentless_alert(&w) {
+        if crate::shell::groups::placed_as_dialog(&w) {
             return;
         }
         let auto = self.display_of(&w).or_else(|| self.window_output(&w)).is_some_and(|o| self.auto_on(&o, self.workspace_of(&w)));

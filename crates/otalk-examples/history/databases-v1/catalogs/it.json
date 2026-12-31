@@ -1,0 +1,8 @@
+{
+  "browser.name": "Database",
+  "previous.label": "Vista precedente",
+  "view-mode.name": "Vista",
+  "view-mode.options.0": "Dati",
+  "view-mode.options.1": "Schema",
+  "view-mode.options.2": "Query"
+}

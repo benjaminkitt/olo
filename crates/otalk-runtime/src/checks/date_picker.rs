@@ -32,6 +32,11 @@ impl DateEntry {
         (self.value.is_none() && !self.spelling.is_empty()).then_some(&self.spelling)
     }
 
+    pub(super) fn into_invalid(self) -> Option<(String, String)> {
+        self.invalid()?;
+        Some((self.spelling, time::iso_date(self.cursor)))
+    }
+
     fn update(&mut self, node: &Node) {
         if day(node, "value") != self.value {
             *self = Self::new(node);

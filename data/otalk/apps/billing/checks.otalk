@@ -97,9 +97,20 @@ check billing.charges "Only list entries that started in the selected week." {
     given Charge(job: Project.all()[0].id, begins: date(2026, 12, 21).at(0), minutes: 30)
     expect screen.has("30 min")
     expect !screen.has("90 min")
+    resize(720, 207)
+    expect screen.names("Button").take(3) == ["Previous", "Next", "Invoices"]
     click("Previous")
     expect screen.has("90 min")
     expect !screen.has("30 min")
     click("Next")
     expect screen.has("30 min")
+    click("Bill 21 Dec 2026 00:00")
+    expect screen.names("Button").take(3) == ["Previous", "Next", "Invoices"]
+    expect !screen.enabled("previous") && !screen.enabled("next")
+    click("Invoices")
+    expect !screen.has("Week of") && !screen.has("Previous") && !screen.has("Next")
+    click("Unbilled")
+    resize(408, 207)
+    expect screen.text("Draft minutes") == "30 min"
+    expect screen.text("Week of") == "21 Dec 2026"
 }

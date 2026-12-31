@@ -399,7 +399,17 @@ local asked = ({
   end,
 })[cmd]
 if not asked then
-  fail("usage: olo agent <start|list|status|read|watch|send|approve|stop|prune|focus> … | olo open URL | olo get rex://local/PATH [DEST] | olo ls rex://local/PATH | olo op ARGS… | olo screen ARGS… | olo forward ARGS… | olo send PATH… | olo sync ARGS… | olo run [--cwd DIR] -- COMMAND… | olo notify TITLE [BODY] | olo clipboard TEXT | olo paste | olo ui <open|update|next|close> …", 2)
+  fail([[usage: olo agent <start|list|status|read|watch|send|approve|stop|prune|focus> [ARGS…]
+       olo agent targets [--json]
+       olo agent tell REFERENCE (TEXT… | --file PATH) [--wait SECS] [--json]
+       olo vault list [--json]
+       olo vault read ID | PROGRAM
+       olo open URL | PATH
+       olo get rex://local/PATH [DEST] | olo ls rex://local/PATH
+       olo op ARGS… | olo screen ARGS… | olo forward ARGS…
+       olo send PATH… | olo sync ARGS… | olo run [--cwd DIR] -- COMMAND…
+       olo notify TITLE [BODY] | olo clipboard TEXT | olo paste
+       olo ui <open|update|next|close> …]], 2)
 end
 local action, a = asked()
 

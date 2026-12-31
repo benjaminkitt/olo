@@ -14,6 +14,85 @@ use crate::{Cx, Element, ParentElement as _, Styled as _, View, WindowSpec, canv
 const HANG_GUARD: Duration = Duration::from_secs(20);
 
 #[test]
+fn a_focus_listener_can_keep_the_keyboard_or_redirect_it_to_another_field() {
+    use crate::{FocusHandle, InteractiveElement as _, TextInputEvent, TextPurpose, control_canvas, px};
+
+    struct Form {
+        fields: [FocusHandle; 3],
+        redirect: (&'static str, bool, usize),
+        events: mpsc::Sender<(&'static str, &'static str)>,
+    }
+
+    impl View for Form {
+        type Message = ();
+
+        fn body(&mut self, _: &mut Cx<Self>) -> Element {
+            let mut form = div().size_full().flex().flex_col();
+            for (i, name) in ["A", "B", "C"].into_iter().enumerate() {
+                let [changes, keys, input] = std::array::from_fn(|_| self.events.clone());
+                let (origin, gaining, destination) = self.redirect;
+                let redirect = self.fields[destination].clone();
+                let field = control_canvas(move |g, bounds, state| {
+                    g.agent(crate::agent::Node { role: "TextInput", focused: state.focused, ..crate::agent::Node::label(name, bounds) });
+                })
+                .w_full()
+                .h(px(24.))
+                .track_focus(&self.fields[i])
+                .on_focus_changed(move |focused, cx| {
+                    changes.send((name, if *focused { "focus" } else { "blur" })).unwrap();
+                    if *focused {
+                        cx.set_ime_surrounding(name, 1, 1);
+                    }
+                    if name == origin && *focused == gaining {
+                        redirect.focus(cx);
+                        cx.headless_text_input(TextInputEvent::Insert("x".into()));
+                    }
+                })
+                .on_key_down(move |_, _| keys.send((name, "key")).unwrap())
+                .on_text_input(move |_, _| input.send((name, "text")).unwrap());
+                form = form.child(field);
+            }
+            form
+        }
+    }
+
+    crate::clock_tests::program();
+    // A can keep focus or pass it to C. B can also redirect to C on entry.
+    let observed = [("A", false, 0), ("A", false, 2), ("B", true, 2)].map(|redirect| {
+        let (events, heard) = mpsc::channel();
+        let fields = [FocusHandle::new(), FocusHandle::new(), FocusHandle::new()];
+        let target = fields[1].clone();
+        let window = crate::open_window(WindowSpec::new("Form", 160., 96.), move |cx| {
+            fields[0].focus(cx);
+            Form { fields, redirect, events }
+        });
+        let (sent, queued) = mpsc::channel();
+        window.with(move |cx| {
+            cx.flush_then(move |cx| {
+                target.focus(cx);
+                sent.send(cx.headless_key("down")).unwrap();
+            });
+        });
+        queued.recv_timeout(HANG_GUARD).unwrap().recv_timeout(HANG_GUARD).unwrap();
+        let (sent, drawn) = mpsc::channel();
+        window.with(move |cx| {
+            cx.flush_then(move |cx| {
+                let focused = cx.agent_nodes().into_iter().filter(|n| n.focused).filter_map(|n| n.name.map(|name| name.to_string())).collect::<Vec<_>>();
+                sent.send((focused, cx.input_method_told())).unwrap();
+            });
+        });
+        let (focused, ime) = drawn.recv_timeout(HANG_GUARD).unwrap();
+        window.close();
+        (focused, ime, heard.try_iter().collect::<Vec<_>>())
+    });
+    let expected =
+        |name: &'static str| (vec![name.to_owned()], (Some(TextPurpose::Normal), Some(name.to_owned())), vec![("A", "focus"), ("A", "blur"), (name, "focus"), (name, "text"), (name, "key")]);
+    let mut via_b = expected("C");
+    via_b.2.splice(2..2, [("B", "focus"), ("B", "blur")]);
+    assert_eq!(observed, [expected("A"), expected("C"), via_b]);
+}
+
+#[test]
 fn a_view_handle_never_redirects_to_the_parent_or_a_replacement() {
     struct Part(u32, Option<crate::Child<Part>>);
     impl View for Part {

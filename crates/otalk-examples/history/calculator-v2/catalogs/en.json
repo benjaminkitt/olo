@@ -1,0 +1,11 @@
+{
+  "degrees.label": "Degrees",
+  "display.name": "Display",
+  "entry.name": "Expression",
+  "keypad-basic.label": "Basic Keypad",
+  "keypad-compact.label": "No Keypad",
+  "keypad-scientific.label": "Scientific Keypad",
+  "keys.name": "Keypad",
+  "options.label": "DeskCalc",
+  "radians.label": "Radians"
+}

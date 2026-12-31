@@ -361,6 +361,10 @@ pub struct FocusIn {
 pub struct InvokeIn {
     pub surface: u32,
     pub command: String,
+    /// The desktop can pass the activation from a menu selection to
+    /// the window that handles the command. Older clients omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activation: Option<String>,
 }
 
 /// app_server's word that a window of ours being moved is over another
@@ -835,7 +839,7 @@ pub fn menus_in(pid: u32, surface: u32) -> Option<Menus> {
 /// bar (its own Close, which may ask first). Blocks briefly: call it off
 /// the UI thread.
 pub fn invoke_in(pid: u32, surface: u32, command: &str) -> bool {
-    ask(pid, &Ask::InvokeIn(InvokeIn { surface, command: command.to_owned() })).and_then(|a| serde_json::from_str::<serde_json::Value>(&a).ok()).is_some_and(|v| v["ok"] == true)
+    ask(pid, &Ask::InvokeIn(InvokeIn { surface, command: command.to_owned(), activation: None })).and_then(|a| serde_json::from_str::<serde_json::Value>(&a).ok()).is_some_and(|v| v["ok"] == true)
 }
 
 /// What a program said to an ask for one of its windows alone
@@ -857,7 +861,13 @@ pub enum InWindow<T> {
 /// can't do that never does it in another window ([`Ask::InvokeWindow`]).
 /// Blocks briefly: call it off the UI thread.
 pub fn invoke_window(pid: u32, surface: u32, command: &str) -> InWindow<bool> {
-    let answer = ask(pid, &Ask::InvokeWindow(InvokeIn { surface, command: command.to_owned() })).and_then(|a| serde_json::from_str::<serde_json::Value>(&a).ok());
+    invoke_window_with_activation(pid, surface, command, None)
+}
+
+/// Like `invoke_window`, with the desktop's xdg-activation token for
+/// bringing an existing window forward after the menu closes.
+pub fn invoke_window_with_activation(pid: u32, surface: u32, command: &str, activation: Option<String>) -> InWindow<bool> {
+    let answer = ask(pid, &Ask::InvokeWindow(InvokeIn { surface, command: command.to_owned(), activation })).and_then(|a| serde_json::from_str::<serde_json::Value>(&a).ok());
     match answer {
         Some(v) if v["unscoped"] == true => InWindow::Unscoped,
         Some(v) if v.get("ok").is_some() => InWindow::Done(v["ok"] == true),
@@ -1014,12 +1024,13 @@ mod tests {
                 Query::Invoke(command, reply) => (command, reply),
                 Query::InvokeIn(ask, reply) => {
                     assert_eq!(ask.surface, 42);
+                    assert_eq!(ask.activation.as_deref(), (ask.command == "review").then_some("menu-selection"));
                     (ask.command, reply)
                 }
                 _ => panic!("expected an invocation"),
             };
             let result = match command.as_str() {
-                "save" => InvocationResult::Handled(true),
+                "save" | "review" => InvocationResult::Handled(true),
                 "save-after-redraw" => {
                     std::thread::spawn(move || {
                         std::thread::sleep(Duration::from_millis(600));
@@ -1044,12 +1055,13 @@ mod tests {
             ("print", json!({"ok": false, "error": "menu is temporarily unavailable"})),
             ("web submit", json!({"unconfirmed": true})),
         ] {
-            let scoped = InvokeIn { surface: 42, command: command.into() };
+            let scoped = InvokeIn { surface: 42, command: command.into(), activation: None };
             for request in [Ask::Invoke(command.into()), Ask::InvokeIn(scoped.clone()), Ask::InvokeWindow(scoped)] {
                 let reply = ask(pid, &request).expect("the socket replies");
                 assert_eq!(serde_json::from_str::<Value>(&reply).unwrap(), expected, "{command}");
             }
         }
+        assert_eq!(invoke_window_with_activation(pid, 42, "review", Some("menu-selection".into())), InWindow::Done(true));
         assert!(invoke(pid, "save-after-redraw"), "a busy app handled Save but the caller heard it failed");
     }
 

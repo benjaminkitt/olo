@@ -36,6 +36,20 @@ fn cancellation_after_confirmation_never_removes_a_saved_host() {
 }
 
 #[test]
+fn an_account_tool_always_asks_for_a_remote_host_and_rechecks_the_choice() {
+    let mut state = HubState::test_empty();
+    add_host(&mut state, "local", "Home", HostConnState::Connected);
+    state.hosts.get_mut("local").unwrap().is_local = true;
+    assert!(selection(&state, Operation::Account, None, "local").is_err());
+    add_host(&mut state, "work", "Office", HostConnState::Disconnected);
+    let Selection::Picker(choices) = selection(&state, Operation::Account, None, "work").unwrap() else { panic!("A tool cannot choose the account") };
+    assert_eq!(choices.len(), 1);
+    assert_eq!(choices[0].key, "work");
+    state.hosts.get_mut("work").unwrap().host_instance_id += 1;
+    assert!(choices[0].check(&state, Operation::Account).is_err());
+}
+
+#[test]
 fn a_saved_id_wins_over_a_label_and_duplicate_names_require_an_id() {
     let mut state = HubState::test_empty();
     add_host(&mut state, "one", "Dev", HostConnState::Connected);

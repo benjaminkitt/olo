@@ -1,0 +1,12 @@
+{
+  "drawing.name": "Dessin",
+  "snap.label": "Aligner sur la grille",
+  "tool.name": "Outil de dessin",
+  "tool.options.0": "Sélectionner",
+  "tool.options.1": "Rectangle",
+  "tool.options.2": "Ellipse",
+  "tool.options.3": "Losange",
+  "tool.options.4": "Ligne",
+  "tool.options.5": "Flèche",
+  "tool.options.6": "Texte"
+}

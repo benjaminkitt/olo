@@ -25,6 +25,8 @@ fn the_row_count_is_readable_without_shadowing_a_cell() {
         r#"DataTable(["Count"], [["2"], ["5"]], name: "Inventory", select: i => chosen = i)"#,
         r#"
             expect screen.text("Inventory") == "2"
+            expect !screen.enabled("Inventory")
+            expect screen.enabled("2")
             click("2")
             expect screen.number("Source row") == 0
             click("5")

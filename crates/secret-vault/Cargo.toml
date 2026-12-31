@@ -1,0 +1,21 @@
+[package]
+name = "olo-secret-vault"
+description = "An app's encrypted secrets and the grants it sends to Rex hosts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
+ciborium = "0.2"
+getrandom = "0.3"
+indexmap = { version = "2", features = ["serde"] }
+rustix = { version = "1", features = ["fs", "process", "mm"] }
+serde.workspace = true
+serde_bytes = "0.11"
+sha2 = "0.10"
+thiserror.workspace = true
+zeroize = { version = "1", features = ["serde"] }
+
+[dev-dependencies]
+tempfile = "3"

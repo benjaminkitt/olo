@@ -156,6 +156,8 @@ def exercise(session, title, probe, invoke, registry, actions, *, target, rpc, h
             if not session.pid:
                 return
             for tree in session.menu(tree=True):
+                if not tree.get("active"):
+                    continue
                 nodes = [n for n in tree["nodes"] if not n.get("offscreen")]
                 if (any(n["role"] == "TextInput" and n.get("name") == "Search" and (n.get("value") or "") == query for n in nodes)
                         and any(n.get("name") == "Ctrl: " + scope for n in nodes)):

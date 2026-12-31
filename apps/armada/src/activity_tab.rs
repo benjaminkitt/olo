@@ -4663,8 +4663,9 @@ pub(crate) mod tests {
     #[test]
     fn no_mark_is_taken_while_an_upgrade_replaces_the_app() {
         use crate::activity_marks::{self, tests::Reopens};
-        use crate::projects::test_host::ask;
+        use crate::projects::test_host::{WAIT, ask};
         let (_lint, _reopens) = (olo_kit::lint::Lint::new(), Reopens);
+        assert!(activity_marks::finish(WAIT), "marks from a previous test are still pending");
         let (window, asked, _dir) = marking_window("activity-upgrading", vec![stopped(3), stopped(2), ActivityItem { seen: true, ..stopped(1) }]);
         let archives = || {
             ask(&window, |app, cx| {

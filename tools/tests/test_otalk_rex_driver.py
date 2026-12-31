@@ -49,7 +49,7 @@ class PrivateDesktop(unittest.TestCase):
         registered = set().union(*(selected(case) for case in singles | combined))
         files = {p.name.removeprefix("otalk-rex-"): p for p in DEV.glob("otalk-rex-*")}
         # These commands run outside the client desktop and must never mount in it.
-        external = {"coverage", "replay", "slow"}
+        external = {"coverage", "replay", "slow", "vault"}
         self.assertTrue(registered.isdisjoint(external))
         self.assertEqual(registered | external, set(files))
         for path in files.values():

@@ -120,7 +120,7 @@ impl RexWindow {
                     return self.window_action("app.close_window", cx);
                 } else if crate::alternate::profile().is_some() {
                     if !self.presentation.ghost
-                        && let Some(outcome) = self.close_workspace_selection(self.terminals_shown.get() && self.focus.is_focused(cx))
+                        && let Some(outcome) = self.close_workspace_selection(cx.window_id(), self.terminals_shown.get() && self.focus.is_focused(cx))
                     {
                         return Some(outcome);
                     }
@@ -158,7 +158,7 @@ impl RexWindow {
                 let id = self.id;
                 Some(ProviderRun::waiting(|permit| async move { tokio::task::spawn_blocking(move || toggle_visibility(id, &permit)).await.map_err(|e| e.to_string())? }))
             }
-            "app.diagnostics" if crate::alternate::profile().is_some() => Some(preferences::diagnostics(self)),
+            "app.diagnostics" if crate::alternate::profile().is_some() => Some(preferences::diagnostics(self, cx.window_id())),
             "app.diagnostics" => Some(blocking(|| {
                 preferences("rex", Some("diagnostics".into()))?;
                 Ok(Value::Null)
@@ -280,12 +280,7 @@ pub(super) fn blocking(perform: impl FnOnce() -> Result<Value, String> + Send + 
 }
 
 pub(super) fn preferences(panel: &str, tab: Option<String>) -> Result<(), String> {
-    let program = olo_xdg::find_program("olo-preferences").ok_or("Couldn’t find Preferences.")?;
-    let mut argv = vec![program.into_os_string(), panel.into()];
-    if let Some(tab) = tab {
-        argv.extend(["--tab".into(), tab.into()]);
-    }
-    olo_xdg::open::spawn(&argv).map_err(|e| e.to_string())
+    crate::alternate::preferences(panel, tab.as_deref())
 }
 
 // Opening a panel from a command need not follow a key or click.

@@ -7322,19 +7322,25 @@ mod tests {
             ask(&at.eng, &person("kim"), Request::PinRemove { tree_id: "site".into(), name: "build".into() }).unwrap();
             let rename = |name: &str| Request::ProjectEdit { tree_id: "site".into(), name: Some(name.into()), root_cwd: None, make_folder: false, accent: None };
             let make = |name: &str| Request::ProjectCreate { name: name.into(), root_cwd: at._dir.to_string_lossy().into_owned(), make_folder: false, accent: None };
-            let changed = |change| {
-                let why = ask(&at.eng, &person("kim"), change).unwrap_err();
-                assert!(why.contains("db_error") && why.contains("The change was made") && !why.contains("nothing was changed"), "{why}");
+            let send = |change| super::super::tests::ask(&at.eng, &person("kim"), change);
+            let kept = |change| {
+                let reply = send(change);
+                assert_eq!((reply.ok, reply.error_code.as_deref()), (false, Some("db_error")), "{:?}", reply.error);
+                let why = reply.error.as_deref().unwrap();
+                assert!(why.contains("The change was made") && !why.contains("nothing was changed"), "{why}");
             };
-            changed(rename("Shop Front"));
-            changed(make("Cellar"));
+            kept(rename("Front"));
+            kept(make("Cellar"));
             at.held(|| {
                 // The edit needs an immediate transaction across all attached databases.
                 // Creation writes to the main database before it reads the locked pin counts.
-                let refused = super::super::tests::ask(&at.eng, &person("kim"), rename("Back Room"));
+                let refused = send(rename("Shop Front"));
                 assert_eq!((refused.ok, refused.error_code.as_deref()), (false, Some("busy")), "{:?}", refused.error);
-                changed(make("Stock Room"));
+                assert!(refused.error.as_deref().unwrap().contains("nothing was changed"), "{:?}", refused.error);
+                assert_eq!(at.eng.db.get_tree("site").unwrap().name, "Front");
+                kept(make("Stock Room"));
             });
+            kept(rename("Shop Front"));
         });
         at.settled();
         let each = |trees: Vec<olo_armada_proto::TreeSummary>| trees.into_iter().filter(|t| t.tree_id != "t").map(|t| (t.name, t.pins_wanting)).collect::<Vec<_>>();

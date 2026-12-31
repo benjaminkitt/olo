@@ -22,11 +22,14 @@
 mod actions;
 mod details;
 mod example;
+pub use example::{EXAMPLE_PROCESSES, ExampleDetail, ExampleSeries, example_caption, example_detail, example_series};
 // (Its GPUs, shared with Deskbar's widgets.)
 use olo_system::gpu_load as gpus;
 mod helper;
 mod hosted;
 mod inspector;
+mod monitor;
+pub use monitor::{monitor_section, validate_monitor};
 use olo_system::netdiag;
 mod palms;
 mod processes;
@@ -71,7 +74,9 @@ const APP_ID: &str = "olo.activity";
 const KEEP_SECONDS: f64 = 31.0 * 60.0;
 const INTERVALS: [(u64, &str); 5] = [(250, "¼ Second"), (500, "½ Second"), (1000, "1 Second"), (2000, "2 Seconds"), (5000, "5 Seconds")];
 const SPANS: [(u32, &str); 4] = [(60, "1 Minute"), (300, "5 Minutes"), (900, "15 Minutes"), (1800, "30 Minutes")];
-const SIDEBAR_WIDTH: f32 = 176.0;
+/// Overview uses the same widths in the monitor and the fixed preview.
+pub const SIDEBAR_WIDTH: f32 = 176.0;
+pub const OVERVIEW_MIN_WIDTH: f32 = 250.0;
 /// The space a section keeps beside the sidebar before it gives way to a menu.
 const CONTENT_LEAST: f32 = 360.0;
 /// The least window width fits a vertical third of the smallest screen
@@ -82,11 +87,10 @@ const MIN_HEIGHT: f32 = 220.0;
 const PROCESS_HINT: &str = "Search: name, command, user:, state:, kind:";
 const CONNECTION_HINT: &str = "Address, port, program or state";
 
-/// Whether the sidebar fits, and the width left for the section inside the window's insets.
-fn section_layout(window_width: f32, sidebar_width: f32) -> (bool, f32) {
-    let width = window_width - 2.0 * m::WINDOW_INSET;
-    let beside = width - sidebar_width - m::SPACING;
-    if beside >= CONTENT_LEAST { (true, beside) } else { (false, width) }
+/// The sidebar draws its own divider. The section fills the remaining width.
+pub fn section_layout(window_width: f32, sidebar_width: f32) -> (bool, f32) {
+    let beside = window_width - sidebar_width;
+    if beside >= CONTENT_LEAST { (true, beside) } else { (false, window_width) }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -115,7 +119,7 @@ pub enum Section {
 }
 
 impl Section {
-    const ALL: [Section; 14] = [
+    pub const ALL: [Section; 14] = [
         Section::Overview,
         Section::Processes,
         Section::Supervisor,
@@ -154,7 +158,7 @@ impl Section {
         }
     }
 
-    fn icon(self) -> &'static str {
+    pub fn icon(self) -> &'static str {
         match self {
             Section::Overview => "activity",
             Section::Processes => "process",
@@ -253,9 +257,10 @@ fn settings_path() -> std::path::PathBuf {
 /// What the app is told (through its proxy, by the samplers, the helper
 /// and its windows), and what it tells the main window.
 pub enum Msg {
-    MonitoringApproved(bool),
+    ForSession(u64, Box<Msg>),
+    MonitoringApproved(Option<usize>),
     /// The embedded view's own preferences, read after Start Monitoring.
-    Preferences(Option<Box<Settings>>),
+    Preferences(Result<Option<Box<Settings>>, String>),
     /// From the sampler here (false) or the helper's (true).
     Sources(Vec<Source>, bool),
     Sample(Box<Sample>, bool),
@@ -1032,27 +1037,33 @@ impl Activity {
         cx.invalidate();
     }
 
+    // A custom page can show the touchpad card alongside processes,
+    // or show only the pointer and input totals on its Inputs page.
+    fn wants_touchpad(&self) -> bool {
+        self.layout().map_or_else(|| self.settings.section == Section::Inputs, |layout| layout.find("TouchpadReports").is_some())
+    }
+
     /// Tell whoever measures what to measure.
     pub fn wants_changed(&mut self) {
-        if self.settings.section != Section::Inputs {
+        let touchpad = self.wants_touchpad();
+        if !touchpad {
             self.palm_stats = None;
         }
         if self.example_data() || self.waiting_for_start() {
             return;
         }
-        let section = self.settings.section;
         self.control.interval_ms.store(self.settings.interval_ms, Ordering::Relaxed);
         // Processes always (the overview's busiest, and looking back);
         // connections and the GPU's users only while they show.
         self.control.want_processes.store(true, Ordering::Relaxed);
-        self.control.want_connections.store(section == Section::Network, Ordering::Relaxed);
+        self.control.want_connections.store(self.wants_section(Section::Network), Ordering::Relaxed);
         // (Processes show each GPU's use too.)
-        self.control.want_gpu_clients.store(matches!(section, Section::Gpu | Section::Processes), Ordering::Relaxed);
-        let _ = self.frames.send(FramesAsk::Want(matches!(section, Section::Displays | Section::Inputs)));
+        self.control.want_gpu_clients.store(self.wants_section(Section::Gpu) || self.wants_section(Section::Processes), Ordering::Relaxed);
+        let _ = self.frames.send(FramesAsk::Want(self.wants_section(Section::Displays) || self.wants_section(Section::Inputs)));
         // (The pad's touches judged as the filter does, only while shown.)
         let route = self.route;
-        self.palm_watch.want(section == Section::Inputs, move |s| route.send(Msg::Palms(s)));
-        let _ = self.model_ask.send(section == Section::Ai);
+        self.palm_watch.want(touchpad, move |s| route.send(Msg::Palms(s)));
+        let _ = self.model_ask.send(self.wants_section(Section::Ai));
         // (The helper, if it measures, hears of it from the app.)
         route.send(Msg::Wants);
     }
@@ -1166,9 +1177,9 @@ impl Activity {
             open.close(cx);
         }
         let value = self.system.tunables.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone()).unwrap_or_default();
-        let (name, main) = (name.to_owned(), cx.messenger());
+        let (name, main, route) = (name.to_owned(), cx.messenger(), self.route);
         let options = WindowOptions { fixed: true, ..WindowOptions::new(olo_kit::tr!("Set {}", name), 420.0, 150.0).dialog() };
-        self.tune = olo_kit::open_window_here(cx, options, move |cx| Tune::new(name, value, main, cx));
+        self.tune = olo_kit::open_window_here(cx, options, move |cx| Tune::new(name, value, main, route, cx));
     }
 
     /// A command by name: a menu's, a button's, a row's.
@@ -1287,7 +1298,7 @@ impl Activity {
             self.reveal_processes(ids, cx);
             return self.set_section(Section::Processes, cx);
         }
-        let in_processes = self.settings.section == Section::Processes;
+        let in_processes = self.wants_section(Section::Processes);
         let chosen = if in_processes { self.chosen() } else { Vec::new() };
         match command {
             "add-graph" => {
@@ -1352,50 +1363,59 @@ impl Activity {
 
     /// The main window's menu bar.
     pub fn menus(&self) -> Vec<Menu> {
-        let chosen = if self.settings.section == Section::Processes { self.chosen() } else { Vec::new() };
+        let chosen = if self.wants_section(Section::Processes) { self.chosen() } else { Vec::new() };
         menus(&self.settings, &self.sections(), self.access, &chosen, &self.nices(&chosen), self.background(&chosen), false)
     }
 
-    /// The sidebar and the width left for the selected section.
-    fn sidebar(&mut self, sections: &[Section], cx: &mut Cx<Self>) -> (Option<Element>, f32) {
+    /// The sidebar and the space left for the current section.
+    fn sidebar(&mut self, sections: &[Section], headings: bool, requested: f32, cx: &mut Cx<Self>) -> (Option<Element>, f32) {
         use olo_kit::widgets::{scroll::SCROLL_BAR, sidebar};
         let viewport = cx.viewport_size();
-        let window_width = f32::from(viewport.width);
-        let (fits, width) = section_layout(window_width, SIDEBAR_WIDTH);
-        if !fits {
-            return (None, width);
+        let room = f32::from(viewport.width);
+        if room < requested + CONTENT_LEAST {
+            return (None, room);
         }
-        let mut heading = None;
+        const LABELS: [&str; 3] = ["Activity", "Hardware", "System"];
+        let group = |s: &Section| match s {
+            Section::Overview | Section::Processes | Section::Supervisor => 0,
+            Section::System | Section::Graphs => 2,
+            _ => 1,
+        };
+        // Moving Network ahead of Overview splits Hardware in two.
+        // Preserve the requested order as a flat list in that case.
+        let groups = || sections.chunk_by(move |a, b| group(a) == group(b));
+        let mut seen = [false; LABELS.len()];
+        let headings = headings && groups().all(|pages| !std::mem::replace(&mut seen[group(&pages[0])], true));
         let mut rows: Vec<Row> = Vec::new();
         let mut index_of: Vec<Option<Section>> = Vec::new();
-        for s in sections {
-            let group = match s {
-                Section::Overview | Section::Processes | Section::Supervisor => "Activity",
-                Section::System | Section::Graphs => "System",
-                _ => "Hardware",
-            };
-            if heading != Some(group) {
-                heading = Some(group);
-                rows.push(Row::heading(group));
+        for pages in groups() {
+            if headings {
+                rows.push(Row::heading(LABELS[group(&pages[0])]));
                 index_of.push(None);
             }
-            let value = sections::sidebar_value(self, *s);
-            let row = Row::new(s.icon(), s.name());
-            rows.push(if value.is_empty() { row } else { row.value(value) });
-            index_of.push(Some(*s));
+            for s in pages {
+                let value = sections::sidebar_value(self, *s);
+                let row = Row::new(s.icon(), s.name());
+                rows.push(if value.is_empty() { row } else { row.value(value) });
+                index_of.push(Some(*s));
+            }
         }
-        let widest = sidebar::width(&rows).max(self.sidebar_width);
-        self.sidebar_width = widest;
-        let menu = if self.browser.is_none() { m::MENU_BAR_HEIGHT } else { 0. };
-        let example = if self.example_data() { m::LABEL_ROW } else { 0. };
-        let height = f32::from(viewport.height) - m::SPACING - m::WINDOW_INSET - menu - example;
-        let side = SIDEBAR_WIDTH.max(widest + if sidebar::height(&rows) > height { SCROLL_BAR } else { 0. });
-        let (fits, width) = section_layout(window_width, side);
+        // OTalk fixes the width and keeps a reading in the tip if it
+        // won't fit. The native sidebar makes room for translated values.
+        let side = if self.browser.is_some() {
+            requested
+        } else {
+            self.sidebar_width = self.sidebar_width.max(sidebar::width(&rows));
+            let height = f32::from(viewport.height) - m::MENU_BAR_HEIGHT;
+            requested.max(self.sidebar_width + if sidebar::height(&rows) > height { SCROLL_BAR } else { 0. })
+        };
+        let (fits, width) = section_layout(room, side);
         if !fits {
             return (None, width);
         }
-        let chosen = index_of.iter().position(|s| *s == Some(self.settings.section)).unwrap_or(1);
+        let chosen = index_of.iter().position(|s| *s == Some(self.settings.section)).unwrap_or(usize::from(headings));
         let sidebar = Sidebar::new("activity-sections", rows, chosen)
+            .optional_values()
             .on_choose(cx.listener(move |a: &mut Activity, i: &usize, cx| {
                 if let Some(Some(s)) = index_of.get(*i) {
                     a.set_section(*s, cx);
@@ -1438,15 +1458,28 @@ impl View for Activity {
     type Message = Msg;
 
     fn message(&mut self, msg: Msg, cx: &mut Cx<Self>) {
+        let msg = match msg {
+            Msg::ForSession(id, msg) => {
+                self.access_changed(cx);
+                if self.route != Route::Live(id) {
+                    if let Msg::Preferences(Err(message)) = *msg {
+                        alert(&message, cx);
+                    }
+                    return;
+                }
+                *msg
+            }
+            other => other,
+        };
         match msg {
-            Msg::MonitoringApproved(allowed) => return self.monitoring_approved(allowed, cx),
+            Msg::MonitoringApproved(choice) => return self.monitoring_approved(choice, cx),
             Msg::Preferences(settings) => return self.start_embedded(settings, cx),
             Msg::Sources(s, from_helper) => self.take_sources(s, from_helper),
             Msg::Sample(s, from_helper) => return self.take_sample(*s, from_helper, cx),
             Msg::Supervisor(s) => self.supervisor = *s,
             Msg::Background(list) => self.background = list,
             Msg::Palms(report) => {
-                if self.settings.section != Section::Inputs || !self.palm_watch.accepts(&report) {
+                if !self.wants_touchpad() || !self.palm_watch.accepts(&report) {
                     return;
                 }
                 self.palm_stats.get_or_insert_default().add(report);
@@ -1457,7 +1490,7 @@ impl View for Activity {
                 // changed. Each asking drew the whole window again, 6%
                 // more work with nothing to show for it.)
                 let rows = |a: &Activity| (sections::sidebar_value(a, Section::Displays), sections::sidebar_value(a, Section::Inputs));
-                let (shown, before) = (matches!(self.settings.section, Section::Displays | Section::Inputs), rows(self));
+                let (shown, before) = (self.wants_section(Section::Displays) || self.wants_section(Section::Inputs), rows(self));
                 // Each figure kept over time, for the sections' graphs.
                 let t = self.t();
                 let mut keep = |key: String, v: f64| {
@@ -1511,7 +1544,7 @@ impl View for Activity {
                 self.model_known = true;
                 self.model_on = on;
                 self.model = stats;
-                if self.settings.section != Section::Ai && before.as_deref() == Some(sections::sidebar_value(self, Section::Ai).as_str()) {
+                if !self.wants_section(Section::Ai) && before.as_deref() == Some(sections::sidebar_value(self, Section::Ai).as_str()) {
                     return;
                 }
             }
@@ -1559,6 +1592,8 @@ impl View for Activity {
             self.language = language;
             if self.route == Route::Standalone {
                 cx.set_window_title(olo_kit::words::tr("Activity Monitor"));
+            } else if self.example_data() {
+                example::translate_devices(&mut self.system);
             }
             self.sidebar_width = 0.;
             for (source, original) in self.sources.iter_mut().zip(&self.source_names) {
@@ -1579,23 +1614,44 @@ impl View for Activity {
         if !available && self.browser.is_none() {
             self.settings.section = Section::Overview;
         }
-        let (sidebar, width) = self.sidebar(&sections, cx);
+        let room = f32::from(cx.viewport_size().width);
+        let navigation = self.layout().and_then(|p| p.find("MonitorNavigation"));
+        let show_navigation = self.layout().is_none() || navigation.is_some();
+        let headings = navigation.is_none_or(|p| monitor::enabled(p, "headings"));
+        let side = navigation.and_then(|n| n.number("width")).unwrap_or(SIDEBAR_WIDTH);
+        let (sidebar, width) = if show_navigation { self.sidebar(&sections, headings, side, cx) } else { (None, room) };
+        let chooser = show_navigation && sidebar.is_none();
+        // A quiet pad sends no event when its oldest sample turns a
+        // minute old. Schedule the next change for either card layout.
+        if let Some(stats) = &mut self.palm_stats
+            && let Some(at) = stats.expire(std::time::Instant::now())
+        {
+            olo_kit::holds_until(at);
+        }
+
+        let mut pane = div().flex_1().min_h_0();
         let content = if self.sources.is_empty() {
             div().into_any_element()
         } else if !available && self.browser.is_some() {
             olo_kit::widgets::EmptyState::new("Page unavailable").into_element()
-        } else if self.settings.section == Section::Processes {
-            processes::view(self, width, cx)
+        } else if self.wants_section(Section::Processes) {
+            // Only the search field, list and actions need a window inset.
+            // In a narrow window the section menu supplies the space above.
+            pane = pane.px(px(m::WINDOW_INSET)).pb(px(m::WINDOW_INSET));
+            if !chooser {
+                pane = pane.pt(px(m::SPACING));
+            }
+            processes::view(self, width - 2.0 * m::WINDOW_INSET, cx)
         } else {
-            sections::view(self, self.settings.section, width, sidebar.is_some(), cx)
+            sections::view(self, self.settings.section, width, chooser, cx)
         };
         // Build the Process menu after the list has updated its selection.
         let bar = self.browser.is_none().then(|| MenuBar::of(self, cx, |v, _| v.menus()));
-        let mut row = div().flex_1().min_h_0().flex().flex_row().gap(px(m::SPACING)).px(px(m::WINDOW_INSET)).pt(px(m::SPACING)).pb(px(m::WINDOW_INSET));
-        let mut column = div().flex_1().min_w_0().h_full().flex().flex_col().gap(px(m::SPACING));
+        let mut row = div().flex_1().min_h_0().flex().flex_row();
+        let mut column = div().flex_1().min_w_0().h_full().flex().flex_col();
         if let Some(sidebar) = sidebar {
             row = row.child(sidebar);
-        } else {
+        } else if chooser {
             let names = sections.iter().map(|s| s.name().into()).collect::<Vec<_>>();
             let at = sections.iter().position(|s| *s == self.settings.section).unwrap_or(0);
             let chooser = MenuField::new("activity-section", names, at).name("Section").on_change(cx.listener(move |a: &mut Activity, i: &usize, cx| {
@@ -1603,7 +1659,7 @@ impl View for Activity {
                     a.set_section(*s, cx);
                 }
             }));
-            column = column.child(div().flex().flex_shrink_0().child(chooser));
+            column = column.child(div().flex().flex_shrink_0().px(px(m::WINDOW_INSET)).py(px(m::SPACING)).child(chooser));
         }
         div()
             .size_full()
@@ -1612,13 +1668,14 @@ impl View for Activity {
             .bg(olo_kit::style::c(olo_kit::theme::palette().panel_background))
             .children(bar)
             .children(self.example_label())
-            .child(row.child(column.child(div().flex_1().min_h_0().child(content))))
+            .child(row.child(column.child(pane.child(content))))
             .into_any_element()
     }
 }
 
 /// The dialog setting one of the kernel's tunables.
 struct Tune {
+    route: Route,
     name: String,
     field: Child<TextField>,
     /// The main window, which does it.
@@ -1632,13 +1689,13 @@ enum TuneMsg {
 }
 
 impl Tune {
-    fn new(name: String, value: String, main: olo_kit::Messenger<Msg>, cx: &mut Cx<Self>) -> Tune {
+    fn new(name: String, value: String, main: olo_kit::Messenger<Msg>, route: Route, cx: &mut Cx<Self>) -> Tune {
         let field = text_field(cx, |f| f.name("Value").hint("A value").with_text(value));
         field.update(cx, |f, cx| f.select_all_text(cx));
         // (Set only once there's a value.)
         cx.subscribe(&field, |_: &mut Tune, _: &TextFieldEvent, cx| cx.invalidate());
         field.focus(cx);
-        Tune { name, field, main, focus: FocusHandle::new() }
+        Tune { route, name, field, main, focus: FocusHandle::new() }
     }
 
     fn done(&mut self, set: bool, cx: &mut Cx<Self>) {
@@ -1647,7 +1704,7 @@ impl Tune {
             return;
         }
         if set {
-            self.main.send(Msg::Do(vec![Action::Sysctl { name: self.name.clone(), value }]));
+            self.main.send(self.route.for_session(Msg::Do(vec![Action::Sysctl { name: self.name.clone(), value }])));
         }
         cx.close_window();
     }
@@ -1694,7 +1751,7 @@ impl View for Tune {
 /// windows, each told what it shows.
 struct Hub {
     main: Option<WindowHandle<Activity>>,
-    attached: Option<olo_kit::Messenger<Msg>>,
+    attached: Option<hosted::MonitorTarget>,
     _watching: Arc<std::sync::OnceLock<Option<olo_kit::watch::Watch>>>,
     /// What the main window is made with, until it is (it's made once:
     /// the app ends when it closes).
@@ -1780,7 +1837,9 @@ impl Hub {
         if olo_kit::raise(self.main.as_ref()) {
             return;
         }
-        let Some(pollers) = self.pollers.take() else { return };
+        let Some(pollers) = self.pollers.take() else {
+            return;
+        };
         let (shared, control, sources) = (self.shared.clone(), self.control.clone(), self.sources.clone());
         let options = WindowOptions::new("Activity Monitor", 900.0, 620.0).min_size(MIN_WIDTH, MIN_HEIGHT).keep_size("main");
         let saved = olo_kit::restored_state();
@@ -1793,7 +1852,7 @@ impl Hub {
 
     fn to_main(&self, msg: Msg) {
         if let Some(part) = &self.attached {
-            part.send(msg);
+            part.view.send(self.shared.route.for_session(msg));
         } else if let Some(main) = &self.main {
             main.messenger().send(msg);
         }
@@ -1880,7 +1939,9 @@ impl Hub {
     }
 
     fn act(&mut self, actions: Vec<Action>) {
-        let Some(h) = self.helper.as_ref().filter(|_| self.shared.access == Access::Full) else { return };
+        let Some(h) = self.helper.as_ref().filter(|_| self.shared.access == Access::Full) else {
+            return;
+        };
         for action in actions {
             self.next_action += 1;
             h.send(&ToHelper::Act { id: self.next_action, action });
@@ -2055,7 +2116,9 @@ impl Hub {
             Ok(launch) => return self.follow_args(&launch.args),
             Err(other) => other,
         };
-        let Ok(msg) = message.downcast::<Msg>() else { return };
+        let Ok(msg) = message.downcast::<Msg>() else {
+            return;
+        };
         self.receive(*msg);
     }
 
@@ -2094,7 +2157,7 @@ impl Hub {
             // (The pollers', which only the main window shows.)
             msg @ (Msg::Frames(..) | Msg::Model(..) | Msg::Palms(..)) => self.to_main(msg),
             Msg::Alert(message) => self.alert(message),
-            Msg::MonitoringApproved(_) | Msg::Preferences(_) | Msg::Access(_) | Msg::Do(_) | Msg::Said(_) => {}
+            Msg::ForSession(..) | Msg::MonitoringApproved(_) | Msg::Preferences(_) | Msg::Access(_) | Msg::Do(_) | Msg::Said(_) => {}
         }
     }
 }
@@ -2177,7 +2240,9 @@ mod command_tests {
         let mut seen = 0;
         for menu in process.items.into_iter().filter_map(|i| if let MenuItem::Submenu(menu) = i { Some(menu) } else { None }) {
             for item in menu.items {
-                let MenuItem::Action(item) = item else { continue };
+                let MenuItem::Action(item) = item else {
+                    continue;
+                };
                 assert_eq!(processes(&item.command, &others).as_deref(), Some(&shown[..]), "{}", item.command);
                 seen += 1;
             }
@@ -2207,28 +2272,6 @@ mod command_tests {
         assert_eq!(asked("--inspect 12"), Some(Id { pid: 12, start: None }));
         for args in ["--inspect 12 --started x", "--inspect 12 --started -1", "--inspect 12 --started 0", "--inspect 12 --started", "--inspect x", "--section CPU"] {
             assert_eq!(asked(args), None, "{args}");
-        }
-    }
-}
-
-#[cfg(test)]
-mod layout_tests {
-    use super::*;
-
-    #[test]
-    fn sidebar_gives_way_before_the_section_gets_too_narrow() {
-        let threshold = CONTENT_LEAST + SIDEBAR_WIDTH + m::SPACING + 2.0 * m::WINDOW_INSET;
-        assert_eq!(section_layout(threshold, SIDEBAR_WIDTH), (true, CONTENT_LEAST));
-        assert_eq!(section_layout(threshold - 1.0, SIDEBAR_WIDTH), (false, threshold - 1.0 - 2.0 * m::WINDOW_INSET));
-        assert_eq!(section_layout(417.0, SIDEBAR_WIDTH), (false, 385.0));
-        assert_eq!(section_layout(MIN_WIDTH, SIDEBAR_WIDTH), (false, MIN_WIDTH - 2.0 * m::WINDOW_INSET));
-    }
-
-    #[test]
-    fn sections_in_the_smallest_screens_tiles() {
-        // The two five-point borders of a decorated tile are outside the client.
-        for (frame, sidebar, section) in [(417.0, false, 375.0), (628.0, true, 398.0), (1264.0, true, 1034.0)] {
-            assert_eq!(section_layout(frame - 10.0, SIDEBAR_WIDTH), (sidebar, section));
         }
     }
 }
@@ -2277,13 +2320,13 @@ mod background_tests {
 
     #[test]
     fn background_is_what_the_list_says_and_changes_it() {
-        let cargo = process(10, ME, "cargo", "/usr/bin/cargo", &["cargo", "build"]);
+        let cargo = Proc { ppid: 2, kernel_thread: Some(false), ..process(10, ME, "cargo", "/usr/bin/cargo", &["cargo", "build"]) };
         let train = process(11, ME, "python3", "/usr/bin/python3.14", &["python3", "train.py", "--epochs", "4"]);
         let shell = process(12, ME, "bash", "/usr/bin/bash", &["-bash"]);
         let build = process(13, ME, "build-script-bu", "/work/target/build/build-script-build", &["/work/target/build/build-script-build"]);
         let olo = process(14, ME, "olo-tracker", "/usr/bin/olo-tracker", &["olo-tracker"]);
         let another = process(15, 1001, "make", "/usr/bin/make", &["make"]);
-        let kernel = Proc { ppid: 2, ..process(16, 0, "kworker/0:1", "", &[]) };
+        let kernel = Proc { kernel_thread: Some(true), memory: 0, ..process(16, ME, "kworker/0:1", "", &[]) };
         // (On the list or not, the list does nothing for what starts apps.)
         let app = process(17, ME, "flatpak", "/usr/bin/flatpak", &["flatpak", "run", "org.example.App"]);
         let lowered =

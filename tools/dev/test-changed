@@ -2,9 +2,14 @@
 """The tests an item needs: its changed packages' fast tests, and only the
 changed modules' live ones.
 
-  tools/dev/test-changed [BASE]        (default: HEAD)
-  tools/dev/test-changed --populated-home [BASE]  (extra fast pass under stay-home)
+  tools/dev/test-changed [-j N] [--live-threads N] [BASE]  (default: HEAD)
+  tools/dev/test-changed --populated-home [-j N] [BASE]  (extra fast pass under stay-home)
   tools/dev/test-changed --self-test   (print commands for a fixture without building)
+
+Pass the same -j N as your build to keep Cargo's NUM_JOBS stable across
+the fast tests, helper builds and live tests.
+Use --live-threads N to limit concurrent live tests in each executable,
+for example when each test boots a separate virtual machine.
 
 Group the files in `git diff --name-only BASE`, and the new files git
 doesn't track yet, by Cargo workspace.
@@ -27,6 +32,8 @@ Keep the helpers in a private directory for the live tests. Cargo runs
 them with `OLO_LIVE_TARGET` set. Without Jato, Cargo keeps its target
 between commands.
 Append `-- --ignored --show-output NAME…` to run the selected live tests.
+A live marker naming tools/dev/pw-sandbox runs that package's unit tests
+serially on a private PipeWire server. The compiler keeps its usual HOME.
 Use this marker on each live test.
 
     #[ignore = "live: AREA …"]
@@ -55,6 +62,7 @@ whose release was never at hand read `ok` in every run, 2026-12-08).
 Only count live passes libtest reports. Jato can skip a previous pass.
 The whole suite (`tools/dev/test-budget`) runs before a release, not per item.
 """
+import argparse
 import fcntl
 import json
 import os
@@ -70,12 +78,20 @@ from pathlib import Path
 
 repo = Path(__file__).resolve().parent.parent.parent
 artifacts = runpy.run_path(str(Path(__file__).with_name("dev-artifacts")))
-populated = sys.argv[1:2] == ["--populated-home"]
-args = sys.argv[2:] if populated else sys.argv[1:]
-if args in (["-h"], ["--help"]):
-    print(__doc__.strip())
-    sys.exit(0)
-base = args[0] if args else "HEAD"
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("--populated-home", action="store_true")
+parser.add_argument("--self-test", action="store_true")
+parser.add_argument("-j", "--jobs", type=int, help="use this Cargo job count for every build and test")
+parser.add_argument("--live-threads", type=int, help="limit parallel live tests per executable")
+parser.add_argument("base", nargs="?", default="HEAD")
+options = parser.parse_args()
+if options.live_threads is not None and options.live_threads < 1:
+    parser.error("--live-threads needs a positive integer")
+if options.live_threads is not None and options.populated_home:
+    parser.error("--populated-home runs only fast tests")
+populated = options.populated_home
+base = options.base
+jobs = [] if options.jobs is None else ["-j", str(options.jobs)]
 
 # List the helpers each module needs as (package, binary) pairs.
 live_helpers = {
@@ -106,6 +122,30 @@ live_helpers = {
     "crates/app_server/tests/session_end.rs": [("olo-lock", "olo-lock")],
     "crates/remote-desktop/src/display.rs": [("app_server", "olo-app-server")],
 }
+
+# Cargo passes each executable and its test arguments to the runner.
+# Only the named unit test binaries need the private server. The sandbox
+# replaces HOME, so start it here, after the compiler has finished.
+sound_runner = r"""
+dir=$1
+suites=$2
+shift 2
+binary=${1##*/}
+if [[ " $suites " != *" ${binary%-*} "* ]]; then
+    exec "$@"
+fi
+trap '"$0" "$dir" stop' EXIT
+"$0" "$dir" start
+setup=$("$0" "$dir" env)
+eval "$setup"
+# One sound server belongs to this binary. Keep its tests serial even
+# when the other live tests have an explicit thread count.
+args=()
+for arg; do
+    [[ $arg == --test-threads=* ]] || args+=("$arg")
+done
+"${args[@]}" --test-threads=1
+"""
 
 def keep_helpers(command, directory, binaries, cwd):
     """Keep Jato's programs, or use the debug directory Cargo reports."""
@@ -168,7 +208,7 @@ def pam_tests():
     # Use both paths from the same build before another command replaces it.
     home = runpy.run_path(str(repo / "tools/dev/stay-home"))
     try:
-        found = home["programs"](["olo-pam-keyring"], repo)
+        found = home["programs"](["olo-pam-keyring"], repo, jobs=options.jobs)
     except SystemExit as error:
         if error.code != 2:
             raise
@@ -218,14 +258,20 @@ if "--export-executables" in args:
     export = base / "jato-fixture"
     export.mkdir(parents=True)
 if "--config" in args:
-    assert name == "jato"
     import tomllib
     index = args.index("--config")
     assert args[index + 2] == "--"
     runner = tomllib.loads(args[index + 1])["target"]["cfg(unix)"]["runner"]
-    assert runner[0] == "/usr/bin/env" and len(runner) == 2
-    var, kept = runner[1].split("=", 1)
-    assert var == "OLO_LIVE_TARGET" and Path(kept).is_absolute()
+    if runner[0] == "/usr/bin/env":
+        assert name == "jato"
+        var, kept = runner[1].split("=", 1)
+        assert var == "OLO_LIVE_TARGET" and Path(kept).is_absolute()
+    if "check_sound" in args:
+        import subprocess
+        for binary in ("one-0123", "olo_remote_desktop-abcd"):
+            subprocess.run([*runner, Path.cwd() / binary, *args[index+3:]], check=True)
+    else:
+        assert len(runner) == 2 and runner[0] == "/usr/bin/env"
     del args[index:index+2]
 root = Path(os.environ["TMPDIR"])
 if "-p" in args:
@@ -329,7 +375,7 @@ else:
             stub.chmod(0o700)
 
         tool.with_name("stay-home").write_text("""import os, sys
-def programs(packages, repo):
+def programs(packages, repo, jobs=None):
     assert packages == ["olo-pam-keyring"]
     return [("pam", repo, "test", None if os.environ["FAIL"] == "cdylib" else "module.so")]
 
@@ -342,7 +388,7 @@ if __name__ == "__main__":
     print("stay-home", *sys.argv[1:])
 """)
 
-        def check(expected, fail="", extra=False, export=False, custom=False):
+        def check(expected, fail="", extra=False, export=False, custom=False, flags=()):
             env = {"PATH": folder, "CHANGED": "\n".join(changed), "UNTRACKED": "\n".join(untracked), "FAIL": fail,
                    "CARGO_TARGET_DIR": "dev", "TMPDIR": folder, "OLO_LIVE_TARGET": "stale", "EXPORT": "yes" if export else "no",
                    "OLO_TEST_BIN_DIR": "stale", "OLO_TEST_CDYLIB": "stale"}
@@ -352,7 +398,7 @@ if __name__ == "__main__":
             (root / "built.json").unlink(missing_ok=True)
             (root / "calls").write_text("")
             args = ["--populated-home"] if extra else []
-            run = subprocess.run([sys.executable, tool, *args], cwd=root, env=env, capture_output=True, text=True)
+            run = subprocess.run([sys.executable, tool, *args, *flags], cwd=root, env=env, capture_output=True, text=True)
             commands = (root / "calls").read_text().splitlines()
             commands.extend(line for line in run.stdout.splitlines() if line.startswith("stay-home "))
             for i, call in enumerate(expected):
@@ -384,6 +430,8 @@ if __name__ == "__main__":
             sys.exit(f"test-changed self-test: wrong live results\n{report}")
         check(["stay-home --populated olo-crash one",
                "stay-home --populated --manifest-path tools/helper/Cargo.toml helper plugin"], extra=True)
+        check(["stay-home --populated -j 3 olo-crash one",
+               "stay-home --populated -j 3 --manifest-path tools/helper/Cargo.toml helper plugin"], extra=True, flags=["--jobs=3"])
         # The group plugin in the elevation workspace has no Rust test target.
         plugin = root / "tools/helper/plugin"
         with (plugin / "Cargo.toml").open("a") as f:
@@ -414,7 +462,9 @@ if __name__ == "__main__":
         changed.remove("apps/deskbar/src/return_test.rs")
         tests = f"{fast} -p armada -p olo-crash -p one -p phone"
         build = f"{build_prefix} -p olo-armadad -p olo-system --bin olo-armadad --bin phone-standin"
-        report = check([tests, build, tests + live + "another check_armada check_phone", *other])
+        commands = [tests, build, tests + live + "another check_armada check_phone", *other]
+        check([cmd.replace(" --", " -j 3 --", 1) for cmd in commands], flags=["-j3"])
+        report = check(commands)
         if "check_armada: no private host" not in report or "0 live test(s) passed" not in report:
             sys.exit(f"test-changed self-test: wrong helper test results\n{report}")
         changed.append("apps/deskbar/src/return_test.rs")
@@ -422,6 +472,32 @@ if __name__ == "__main__":
         build = f"{build_prefix} -p app_server -p olo-armadad -p olo-bus -p olo-system --bin olo-app-server --bin olo-armadad --bin olo-bus --bin phone-standin"
         selections = [tests, build, tests + live + "another check_armada check_deskbar check_phone", *other]
         check(selections)
+        # A private sound test runs beside other live tests with helpers.
+        sound = root / "crates/remote-desktop/src/tests.rs"
+        sound.parent.mkdir(parents=True)
+        (sound.parents[1] / "Cargo.toml").write_text('[package]\nname = "olo-remote-desktop"\n')
+        sound.write_text('#[ignore = "live: a private sound server (tools/dev/pw-sandbox)"]\nfn check_sound() {}\n')
+        for stub, script in [
+            (tool.with_name("pw-sandbox"), """case $2 in
+start) echo "$1" > "$TMPDIR/sound-dir" ;;
+env) echo "export HOME=$1/home" ;;
+stop) echo stopped > "$TMPDIR/sound-stop" ;;
+esac"""),
+            (root / "one-0123", '[[ -z ${HOME-} && $* == *--test-threads=2* && $* != *--test-threads=1* ]]'),
+            (root / "olo_remote_desktop-abcd", """[[ $HOME == /var/tmp/olo-sound-*/home && $* == *--test-threads=1* && $* != *--test-threads=2* && -d $OLO_LIVE_TARGET/debug ]]
+echo "test tests::check_sound ... ok" """),
+        ]:
+            stub.write_text("#!/bin/bash -e\n" + script + "\n")
+            stub.chmod(0o700)
+        changed.append(str(sound.relative_to(root)))
+        mixed = tests.replace("-p one", "-p olo-remote-desktop -p one")
+        limited = live + "--test-threads=2 "
+        report = check([mixed, build, mixed + limited + "another check_armada check_deskbar check_phone check_sound",
+                        helper, helper + limited + "check_helper check_plugin"], flags=["--live-threads", "2"])
+        if ("1 live test(s) passed" not in report or not (root / "sound-stop").exists()
+                or Path((root / "sound-dir").read_text().strip()).exists()):
+            sys.exit(f"test-changed self-test: wrong private sound run\n{report}")
+        changed.pop()
         (root / "jato").chmod(0o600)
         def plain(command):
             return command.replace("jato dev ", "cargo ", 1)
@@ -604,7 +680,7 @@ if __name__ == "__main__":
         check([plain(s) for s in gated])
         print("test-changed self-test: PASS")
 
-if base == "--self-test":
+if options.self_test:
     self_test()
     sys.exit(0)
 
@@ -830,14 +906,14 @@ for root, packages in sorted(workspaces.items()):
     if libraries := check_only.get(root):
         print(f"== check libraries without tests: {', '.join(sorted(libraries))}", flush=True)
         selectors = [word for package in sorted(libraries) for word in ("-p", package)]
-        if subprocess.run([*driver, "check", "--lib", *selectors], cwd=root).returncode:
+        if subprocess.run([*driver, "check", *jobs, "--lib", *selectors], cwd=root).returncode:
             failed.append(f"{relative} library check")
         packages = {name: files for name, files in packages.items() if name not in libraries}
         if not packages:
             continue
     if populated:
         workspace = [] if root == repo else ["--manifest-path", str(relative)]
-        command = [sys.executable, repo / "tools/dev/stay-home", "--populated", *workspace, *sorted(packages)]
+        command = [sys.executable, repo / "tools/dev/stay-home", "--populated", *jobs, *workspace, *sorted(packages)]
         print("== fast tests with a populated home", flush=True)
         if subprocess.run(command, cwd=repo).returncode:
             failed.append(f"{relative} populated home")
@@ -846,13 +922,13 @@ for root, packages in sorted(workspaces.items()):
         print("== fast tests: olo-pam-keyring and its module", flush=True)
         if not pam_tests():
             failed.append("olo-pam-keyring tests")
-        if subprocess.run([*driver, "test", "--doc", "-p", "olo-pam-keyring"], cwd=root).returncode:
+        if subprocess.run([*driver, "test", *jobs, "--doc", "-p", "olo-pam-keyring"], cwd=root).returncode:
             failed.append("olo-pam-keyring doc tests")
         packages.pop("olo-pam-keyring")
         if not packages:
             continue
     selectors = [word for package in sorted(packages) for word in ("-p", package)]
-    command = test_command(["test", "--no-fail-fast", *selectors, *test_features(root, packages)], cwd=root)
+    command = test_command(["test", *jobs, "--no-fail-fast", *selectors, *test_features(root, packages)], cwd=root)
     print(f"\n== fast tests: {', '.join(sorted(packages))}", flush=True)
     if subprocess.run(command, cwd=root).returncode:
         failed.append(f"{relative} fast tests (which, above: cargo names each failing test and target)")
@@ -863,11 +939,13 @@ for root, packages in sorted(workspaces.items()):
     if os.pathsep in os.path.realpath(scratch):
         scratch = "/var/tmp"
     temporary = tempfile.TemporaryDirectory(prefix="olo-live-", dir=scratch) if jato and helpers else nullcontext()
-    with temporary as kept:
-        live_command = command
+    sound = sorted({package.replace("-", "_") for package, _, why, _ in live if "tools/dev/pw-sandbox" in why})
+    private = tempfile.TemporaryDirectory(prefix="olo-sound-", dir="/var/tmp") if sound else nullcontext()
+    with temporary as kept, private as sound_dir:
+        runner = []
         live_env = None
         if helpers:
-            build = [*driver, "build"]
+            build = [*driver, "build", *jobs]
             directory = Path(kept).resolve() if kept else None
             destination = directory / "debug" if directory and artifacts["supports_export"]() else None
             if not destination:
@@ -895,14 +973,19 @@ for root, packages in sorted(workspaces.items()):
                 # Pass the temporary path only to test programs. A new
                 # environment value on the build would invalidate every
                 # compiler hit in Jato 0.23.
-                runner = json.dumps(["/usr/bin/env", f"OLO_LIVE_TARGET={directory}"], ensure_ascii=False)
-                live_command = [*command, "--config", f"target.'cfg(unix)'.runner={runner}"]
+                runner = ["/usr/bin/env", f"OLO_LIVE_TARGET={directory}"]
             else:
                 live_env = dict(os.environ, OLO_LIVE_TARGET=str(directory))
+        if sound:
+            runner.extend(["/bin/bash", "-ec", sound_runner, str(repo / "tools/dev/pw-sandbox"), sound_dir, " ".join(sound)])
+        live_command = command
+        if runner:
+            live_command = [*command, "--config", f"target.'cfg(unix)'.runner={json.dumps(runner, ensure_ascii=False)}"]
         names = sorted({name for _, name, _, _ in live})
+        threads = [] if options.live_threads is None else [f"--test-threads={options.live_threads}"]
         print(f"\n== live: {', '.join(names)}", flush=True)
         run = subprocess.Popen(
-            [*live_command, "--", "--ignored", "--show-output", *names],
+            [*live_command, "--", "--ignored", "--show-output", *threads, *names],
             cwd=root, env=live_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
         )
         # Each test's output follows "---- NAME stdout ----" in libtest's

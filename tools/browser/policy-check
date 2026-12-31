@@ -65,13 +65,13 @@ def exercise(broker):
     program = Path(os.environ["OLO_BROWSER_ENGINE"]) / "bin/olo-browser"
     with origins(2) as sites, desktop["private"]() as desk, ExitStack() as stack:
         urls = [f"http://127.0.0.{i + 1}:{site.server_port}/night" for i, site in enumerate(sites)]
-        desk.command("run", "OLO_BROWSER_TEST_FILES=" + ("broker" if broker else ""), program, *urls)
+        process = desk.spawn_browser(*urls, binary=program, env={"OLO_BROWSER_TEST_FILES": "broker" if broker else ""})
         for i, site in enumerate(sites):
             if i:
                 desk.next_tab()
             desktop["until"](lambda: bool(site.present), 35)
         root = desk.window()["pid"]
-        family = Family(desk, root, stack)
+        family = Family(desk, root, stack, process)
         inspect(desk, root, broker)
         family.close()
 

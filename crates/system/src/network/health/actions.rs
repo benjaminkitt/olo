@@ -80,6 +80,20 @@ pub fn renew_while(request: &Request, stopped: &dyn Fn() -> bool) -> Result<(), 
     if stopped() {
         return Err(CANCELED.into());
     }
+    if matches!(problem.issue, Issue::MissingRoute | Issue::RepeatedLoss) {
+        // Reapply can restore the default route without changing either
+        // object path. Don't interrupt that connection with a new lease
+        // if the route came back while Doctor was reading the journal.
+        let latest = super::super::observed::read(&c).map_err(|_| WRONG)?;
+        let current = for_route_repair(latest).ok_or(WRONG)?;
+        let link = current.device(&local.path).ok_or(WRONG)?;
+        if link.v4.lease_address != d.v4.lease_address || link.v4.lease_router != d.v4.lease_router || current.problem(&local.path).and_then(Problem::request).as_ref() != Some(request) {
+            return Err(WRONG.to_owned());
+        }
+        if stopped() {
+            return Err(CANCELED.into());
+        }
+    }
     let next: OwnedObjectPath = bus::call(&c, &owner, NM_PATH, NM, "ActivateConnection", &(profile, device, root)).map_err(|e| renewal_error(e, REFUSED))?;
     if next.as_str() == "/" {
         return Err(FAILED.to_owned());

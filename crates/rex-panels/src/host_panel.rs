@@ -279,6 +279,7 @@ pub struct Lead {
     pub section: usize,
     pub page: Element,
     pub width: f32,
+    pub problem: Option<String>,
 }
 
 pub struct Choices {
@@ -404,6 +405,22 @@ pub enum HostDo {
     Copy(String),
     /// An action emitted by the shared DiskBackup UI on the Backups tab.
     Backup(olo_diskbackup_ui::BackupAct),
+}
+
+/// The host and any active installation visible at the click.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct HostRequest {
+    pub host_key: String,
+    pub host_instance_id: u64,
+    #[serde(default, skip_serializing_if = "crate::account::legacy_instance")]
+    pub screen_operation: u64,
+    pub action: HostDo,
+}
+
+impl HostDo {
+    pub fn needs_target(&self) -> bool {
+        matches!(self, Self::ScreensDefault(_) | Self::ScreensCancel | Self::Change(..) | Self::UpdateAll(_) | Self::RemoveAll(_))
+    }
 }
 
 /// How a thing stands, on its line: its light, a word or two, and what
@@ -737,7 +754,7 @@ pub fn skill_for_said(stands: crate::records::SkillFor) -> (&'static str, bool) 
         SkillFor::Behind => ("Update available", true),
         SkillFor::NotThere => ("Not on this host", false),
         SkillFor::NeedsHelper => ("Needs the typing helper", true),
-        SkillFor::Theirs => ("Another skill of this name is there", true),
+        SkillFor::Theirs => ("Not managed", true),
         SkillFor::Off => ("Turned off on this host", false),
     }
 }
@@ -775,7 +792,7 @@ fn skill_lines(agents: &[crate::records::SkillFor; 3], width: f32) -> Element {
                 .child(div().w(px(name_w)).flex_shrink_0().child(StringView::new(agent.name()).size(style::SMALL_SIZE).dim(true).height(row)))
                 .child(div().w(px(said_w)).flex_shrink_0().child(if look { said } else { said.dim(true) }));
             if *stands != SkillFor::NotThere {
-                line = line.child(div().flex_1().min_w_0().child(StringView::new(reads(*agent).to_owned()).mono(true).size(MONO_SIZE).dim(true).cut(true).height(row)));
+                line = line.child(div().flex_1().min_w_0().child(StringView::new(reads(*agent).to_owned()).mono(true).size(MONO_SIZE).dim(true).cut(true).height(row).beside(style::SMALL_SIZE)));
             }
             line
         }))
@@ -1687,7 +1704,11 @@ pub fn render_host_panel<V: crate::Holds>(
         HostConnState::Connected if !host.ssh => Some(olo_kit::tr!("Nothing can be installed on {} from here: it isn’t reached over SSH.", host.name).into()),
         _ => None,
     };
-    let head = div().w_full().flex().flex_col().gap(px(m::TIGHT)).child(head).children(why.map(small));
+    let failure = lead.problem.as_ref().map(|text| {
+        let palette = olo_kit::theme::palette();
+        StringView::new(text.clone()).size(style::SMALL_SIZE).color(style::failure_ink(&palette, palette.panel_background)).wrap(true)
+    });
+    let head = div().w_full().flex().flex_col().gap(px(m::TIGHT)).child(head).children(why.map(small)).children(failure);
     let mut page = vec![head.into_element()];
 
     // (A sentence with a link in it, where its language puts it: the
@@ -1919,7 +1940,8 @@ pub fn render_host_panel<V: crate::Holds>(
         // is a choice's, and this window's lights have green and amber.)
         let putting = host.screens_doing.as_ref().map(|(_, far)| olo_kit::widgets::StatusBar::new(*far).bar_height(8.0).color(style::neutral_bar(&olo_kit::theme::palette())).into_element());
         let (note, policy, path) = if desktop_managed {
-            (olo_kit::words::tr("This host uses the Agent Screens tools from Olo Desktop."), "", None)
+            let note = olo_kit::words::tr("This host uses the Agent Screens tools from Olo Desktop.");
+            (if lead.problem.as_deref() == Some(note) { "" } else { note }, "", None)
         } else {
             (
                 olo_kit::words::tr("Puts Olo and Chrome on this host so agents’ screens can run on it."),

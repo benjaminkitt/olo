@@ -1,0 +1,12 @@
+{
+  "compact-nav.label": "Compacte navigatie",
+  "count-selected.label": "Geselecteerde onderdelen tellen",
+  "edit-inline.label": "Locatie in de balk bewerken",
+  "folder.name": "Map",
+  "keep-view.label": "Deze weergave behouden",
+  "layout-menu.label": "Indeling",
+  "show-inspection.label": "Inspectiegereedschap tonen",
+  "show-space.label": "Vrije ruimte tonen",
+  "spec.tracker.options": "‘Deze weergave behouden’ opent de volgende keer de huidige weergave. ‘Compacte navigatie’ verbergt ‘Vooruit’. Beide opties staan in ‘Indeling’.",
+  "spec.tracker.status": "Via ‘Indeling’ kun je het aantal geselecteerde onderdelen en de vrije ruimte tonen. In smalle tegels blijft het aantal onderdelen zichtbaar."
+}

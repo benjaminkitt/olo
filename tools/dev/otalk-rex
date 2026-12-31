@@ -250,13 +250,21 @@ def harness(session, block, name):
 
 
 @contextlib.contextmanager
-def server():
+def server(*, desktop=False):
+    extra = []
+    desktop_socket = WORK / "desk/test-rex.sock"
+    if desktop:
+        # A cold Quick Terminal starts from app_server's keyboard shortcut.
+        # Give that private desktop a listener on the same test server.
+        desktop_socket.parent.mkdir(mode=0o700)
+        extra = ["--extra-listen", "unix://" + str(desktop_socket)]
+
     def ready():
         check(child.poll() is None, "Rex stopped. See rex.log.")
-        return (WORK / "rex.sock").is_socket()
+        return (WORK / "rex.sock").is_socket() and (not desktop or desktop_socket.is_socket())
 
     with (OUT / "rex.log").open("wb") as log:
-        with subprocess.Popen([*REX, "server", "run", "--listen", ENDPOINT,
+        with subprocess.Popen([*REX, "server", "run", "--listen", ENDPOINT, *extra,
                                "--restore=false", "--state-dir", WORK / "rex-state"],
                               cwd=WORK, stdin=subprocess.DEVNULL, stdout=log, stderr=log) as child:
             try:
@@ -320,7 +328,7 @@ NEW = "New App"
 ASK = "Group the week by project."
 BRIEF = "Count booklets in bundles of five."
 APP = "Booklets"
-SOURCE = "Hours · Source"
+SOURCE = "Hours · Change Request"
 NOTE = "Review the tide chart, pier 3"
 DAYS = {"Week total": "6 h 45", "Monday total": "2 h 00", "Tuesday total": "1 h 15",
         "Wednesday total": "1 h 30", "Thursday total": "2 h 00"}
@@ -583,7 +591,7 @@ class Desktop(DEV["Session"]):
         check(saved["base"] == revision and saved["text"] == ASK and saved["id"] in prompt,
               "The prompt does not match the saved question.")
         self.click("Defer", SOURCE)
-        self.find("Request saved.", SOURCE)
+        self.gone(SOURCE)
         self.command("Source", "Ask for a Change…", "otalk-ask")
         self.find("Check for Reply", SOURCE, role="Button", enabled=True)
         self.find("Details", SOURCE, value=ASK)
@@ -604,8 +612,11 @@ class Desktop(DEV["Session"]):
         reply = self.client("reply", base=revision, request=saved["id"], draft=draft)
         check(not reply["applied"] and reply["draft"] == draft and reply["request"] == saved["id"],
               "The checked reply must wait for approval.")
-        self.click("Check for Reply", SOURCE)
         self.find("Accept", SOURCE, role="Button", enabled=True)
+        _, summary = self.find("Details", SOURCE)
+        check(ASK in summary["value"] and "Changed files" not in summary["value"], "The reply should open with the request and its example.")
+        self.click("Show Details", SOURCE)
+        self.find("Hide Details", SOURCE, role="Button", enabled=True)
         _, details = self.find("Details", SOURCE)
         for expected in (ASK, "Installed", "Proposed", "Changing groups keeps the weekly total."):
             check(expected in details["value"], f"The inline comparison omitted {expected}.")
@@ -615,6 +626,7 @@ class Desktop(DEV["Session"]):
         self.snapshot("reply", SOURCE)
         check(self.cli("status", "hours")["revision"] == revision, "The reply changed Hours before acceptance.")
         self.click("Accept", SOURCE)
+        self.gone(SOURCE)
         self.find("Atlas total", "Hours", value=PROJECTS["Atlas total"])
         self.front("Hours")
         self.wait(lambda nodes: totals(nodes) == PROJECTS and any(n.get("name") == "Note" and n.get("value") == NOTE for n in nodes))
@@ -2043,6 +2055,34 @@ def exercise_commands(session, title, target, intent, sample, invoke):
     diagnostics = wait_for("private diagnostics", lambda: protected("Olo Rex Client Diagnostics", previous))
     close(diagnostics)
     evidence["diagnostics"] = dict(surface=diagnostics["surface"], protected=True)
+
+    # Only the local Studio shell is running. The request comes through
+    # the menu socket, while the answer must come from the keyboard.
+    toggle = "agent.auto_approve_toggle"
+    request = dict(surface=owner["surface"], command=toggle)
+
+    def approval(on):
+        entries = session.menu(menus_window=owner["surface"])["entries"]
+        return any(e["command"] == toggle and e["enabled"] and e["checked"] == on for e in entries)
+
+    session.pid = owner["pid"]
+    for keys, enable in [((28,), False), ((1,), False), ((15, 57), True)]:
+        check(focused(True) and current() == active and tabs() == (active, original) and approval(False),
+              "Expected Auto Approve off in the original Studio pane.")
+        previous = {w["id"] for w in session.screen()}
+        check(session.menu(invoke_window=request)["ok"], "Studio declined the Auto Approve request.")
+        question = wait_for("private Auto Approve consent", lambda: protected("Olo Rex Client", previous))
+        check(not session.menu(menus_window=question["surface"])["entries"], "Consent exposed a command.")
+        for code in keys:
+            live = protected("Olo Rex Client", previous)
+            check(live and all(live[k] == question[k] for k in ("id", "pid", "surface")),
+                  "Auto Approve lost its original question.")
+            session.kit("key", code)
+        wait_for("the Auto Approve decision", lambda: focused(True) and approval(enable)
+                 and all(w["id"] != question["id"] for w in session.screen()))
+    check(session.menu(invoke_window=request)["ok"], "Studio declined to turn Auto Approve off.")
+    wait_for("Auto Approve off without another prompt", lambda: focused(True) and approval(False))
+    evidence["auto_approve"] = dict(protected=True, enter=False, escape=False, turn_on=True, restored=True)
 
     # About has the same title as Studio. Identify its new surface and
     # close it with OK. Escape opens the desktop's Software Update panel.
@@ -4090,7 +4130,10 @@ def exercise_layer(session, title, target, intent, sample):
         session.snapshot("layer-" + tag, title)
 
     path = WORK / "reverse-navigation.otalk"
-    path.write_text("""// @layer {"id":"reverse-navigation","name":"Activity first","app":"rex","origin":"local","version":1,"host":[1,1],"base":[1,1]}
+    version = session.cli("status", "rex")["version"]
+    layer = dict(id="reverse-navigation", name="Activity first", app="rex", origin="local",
+                 version=1, host=[1, 1], base=[version, version])
+    path.write_text("// @layer " + json.dumps(layer) + """
 // @replace workspace-navigator
 view workspaceNavigator(mode: Text) for line rex.navigator {
     Navigator(mode: mode) {
@@ -4513,7 +4556,7 @@ def workspace_controls(session, title, target):
               and session.ipc("get_settings")["settings"]["rex"] == guide_settings and not guide_settings["hosts"],
               "Expected the private setup desktop and only this computer.")
         session.click("Host Permissions…", title)
-        caption = "This computer · Olo Rex Client"
+        caption = "This computer · Olo Rex Client (otalk)"
         panel, _ = session.find(lambda n: n.get("name") == "Permissions" and n.get("selected"), caption, role="Tab")
         check(panel["pid"] != guide_owner["pid"] and Path(f"/proc/{panel['pid']}/exe").samefile("/target/debug/olo-preferences"),
               "Host Permissions did not open the private Preferences window.")
@@ -4771,8 +4814,10 @@ UPDATE_CASES = (["update-review"], ["update-accept"], ["update-install"])
 
 def workspace(args):
     """Run the installed OTalk client against our empty private server."""
+    quick = args.client_case == ["quick"]
     scratch = WORK / "desk"
-    scratch.mkdir(mode=0o700)
+    if not quick:
+        scratch.mkdir(mode=0o700)
     session = Desktop(scratch, args)
     session.env["REX_SERVER_SOCKET"] = ENDPOINT
     update = None
@@ -4816,7 +4861,6 @@ def workspace(args):
         window, nodes = session.inspect()
         return window if window and any(n["role"] == "Terminal" for n in nodes) else None
 
-    quick = args.client_case == ["quick"]
     bundled = args.client_case == ["deskbar"]
     if not quick and not bundled:
         session.cli("demo", "rex", "--no-open")
@@ -4832,7 +4876,7 @@ def workspace(args):
                   "The sRGB case requires the private software desktop.")
             session.env["OLO_HEADLESS_SRGB_ONLY"] = "1"
         session.kit("start", "2560x1600,3000x2000" if quick else "2560x1600", "--owner", os.getpid(), "--scale", args.scale,
-                    *(["--session"] if private_session else []))
+                    *(["--session"] if private_session else []), *(["--private-rex"] if quick else []))
         session.env.pop("OLO_HEADLESS_SRGB_ONLY", None)
         session.appearance(args.theme)
         session.env["OLO_REX_MANAGE_SOCK"] = session.desktop()["OLO_REX_MANAGE_SOCK"]
@@ -5244,7 +5288,7 @@ def exercise():
         check_unlisted_user()
     else:
         install_fakes(args.client_case in (["migration-agent"], ["migration-copy"]))
-    with server():
+    with server(desktop=args.client_case == ["quick"]):
         if args.identity_only:
             identity = rpc("server.whoami")
             check(isinstance(identity.get("principal"), dict), "The private server did not report a principal.")

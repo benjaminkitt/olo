@@ -286,8 +286,9 @@ impl WindowOptions {
 
     /// A dialog or alert that names no parent: opened from no window, it
     /// isn't given the window with the keyboard as its parent either.
-    /// An alert of an act whose window has gone opens so, in the middle of
-    /// the screen (app_server's `place_in_display_middle`).
+    /// An independent dialog opens over the app's active document or in
+    /// the middle of the display. It can go behind the document when the
+    /// user returns to it.
     pub fn no_parent(mut self) -> Self {
         self.no_parent = true;
         self
@@ -328,6 +329,9 @@ impl WindowOptions {
         let (w, h) = (w.max(1.0), h.max(1.0));
         let restore = self.restore_key.as_ref().map(|k| format!("restore:{}", k.split_whitespace().collect::<String>()));
         let mut tags: Vec<&str> = [(self.floating, "floating"), (self.under_pointer, "under-pointer")].into_iter().filter_map(|(on, tag)| on.then_some(tag)).collect();
+        if self.dialog == Some(olo_interface::Dialog::Plain) && self.no_parent && self.foreign_parent.is_none() {
+            tags.push("independent-dialog");
+        }
         tags.extend(restore.as_deref());
         let position = self.position_tag();
         tags.extend(position.as_deref());
@@ -451,6 +455,8 @@ pub enum FrameMessage {
     BarOpened,
     /// What it shows needs this height (`set_content_height`).
     ContentHeight(Option<f32>),
+    /// A new message at the top of the content needs attention.
+    ContentTop,
     /// The app measured new widths for a fixed window.
     FittedWidth { width: f32, narrowest: f32 },
     /// A new page replaces the one the user scrolled.
@@ -913,8 +919,17 @@ impl View for Frame {
             FrameMessage::ContentHeight(height) => {
                 if self.content_height != height {
                     self.content_height = height;
+                    if height.is_none() {
+                        // A future scroller must start with its own content.
+                        self.scroll.set_offset(cx, Default::default());
+                    }
                     cx.invalidate();
                 }
+            }
+            FrameMessage::ContentTop => {
+                let mut offset = self.scroll.offset();
+                offset.y = px(0.);
+                self.scroll.set_offset(cx, offset);
             }
             FrameMessage::FittedWidth { width, narrowest } => {
                 if let Some(fit) = self.fit.as_mut()
@@ -967,7 +982,9 @@ impl View for Frame {
             cx.after(Duration::ZERO, FrameMessage::Displays);
         }
         let mut shown = self.shown(cx);
-        if crate::chord::local() && let Some(panel) = crate::chord::inline(cx) {
+        if crate::chord::local()
+            && let Some(panel) = crate::chord::inline(cx)
+        {
             shown = shown.relative().child(panel);
         }
         // Over all of it: a control lit to say "here" (`spotlight`).
@@ -1163,6 +1180,12 @@ pub fn set_content_height(cx: &mut WindowCx, height: Option<f32>) {
     cx.send_root::<Frame>(FrameMessage::ContentHeight(height));
 }
 
+/// Reveal a message above the form without moving focus or scrolling
+/// the individual editors and lists inside the window.
+pub fn reveal_content_top(cx: &mut WindowCx) {
+    cx.send_root::<Frame>(FrameMessage::ContentTop);
+}
+
 /// Update the design width of a fixed window that fits its content,
 /// for example after a change of language. Give the same minimum width
 /// as at opening, or None for a layout that needs its full width.
@@ -1246,6 +1269,16 @@ pub fn open_or_raise<V: View>(kept: &mut Option<WindowHandle<V>>, options: Windo
 pub fn open_window<V: View>(options: WindowOptions, build: impl FnOnce(&mut Cx<V>) -> V + Send + 'static) -> WindowHandle<V> {
     let (spec, frame) = framed(options, build);
     olo_interface::open_window(spec, frame).retyped()
+}
+
+/// Open a window on its own looper over a parent identified by
+/// [`WindowCx::window_id`] or [`WindowHandle::id`]. Wait for the parent
+/// to open first. If it has gone, the new window opens on its own.
+/// With [`WindowOptions::closes_with_parent`] it closes when the parent
+/// closes and stays closed if the parent has already gone.
+pub fn open_window_over<V: View>(parent: WindowId, options: WindowOptions, build: impl FnOnce(&mut Cx<V>) -> V + Send + 'static) -> WindowHandle<V> {
+    let (spec, frame) = framed(options, build);
+    olo_interface::open_window_over(parent, spec, frame).retyped()
 }
 
 /// Opens a window on this window's own looper, showing the view `build`
@@ -1544,17 +1577,14 @@ pub fn run_with_settings(app_id: &str, build: impl FnOnce(&mut AppCx, Option<olo
     }
     // (This waits for app_server too, for 3 s at most.)
     let settings = theme::init();
-    // (Quit with what it copied still on the clipboard, it runs on for
-    // that alone: launches start a copy of their own meanwhile, and what
-    // it keeps is on disk.)
-    olo_interface::before_lingering(|| {
+    // Other copies can take launches while this one serves the clipboard
+    // or waits for the GPU. Save pending settings before either wait.
+    olo_interface::on_looper_exit(|| {
+        crate::roster::withdraw();
         olo_kit_base::instance::close();
         crate::kept::write();
         olo_kit_base::store::flush();
     });
-    // (A listed app goes from Deskbar when its looper ends, before it
-    // may linger for the clipboard.)
-    olo_interface::on_looper_exit(|| crate::roster::withdraw());
     olo_interface::run(app_id, move |app| {
         crate::kept::start(olo_interface::has_compositor());
         crate::agent::init();

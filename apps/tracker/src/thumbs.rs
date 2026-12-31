@@ -46,8 +46,13 @@ const VERSION: &str = "Thumb::Olo::Version";
 
 enum Slot {
     Loading,
-    /// (When it was last asked for, by the count of askings.)
-    Ready(Option<Thumb>, u64),
+    Ready { thumb: Option<Thumb>, last: u64, language: Option<u64> },
+}
+
+/// Only projects contain translated text. Keep one result per size,
+/// even when the desktop language changes repeatedly.
+fn project_language(of: Of) -> Option<u64> {
+    matches!(of, Of::Project(_)).then(olo_kit::words::generation)
 }
 
 /// How many are kept in memory (the icons of a few screenfuls: 96 pixels
@@ -60,6 +65,23 @@ const WAITING: usize = 240;
 static CACHE: Mutex<Option<HashMap<Key, Slot>>> = Mutex::new(None);
 static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static WAKE: OnceLock<Proxy> = OnceLock::new();
+
+/// Get Info can use the facts from a thumbnail at any scale.
+pub fn summary(entry: &crate::Entry) -> Option<Arc<str>> {
+    let version = Version::listed(entry)?;
+    let cache = CACHE.lock().ok()?;
+    cache.as_ref()?.iter().find_map(|((file, _, _, at), slot)| {
+        if file == &entry.path
+            && *at == Some(version)
+            && let Slot::Ready { thumb: Some(thumb), language: Some(language), .. } = slot
+            && *language == olo_kit::words::generation()
+        {
+            thumb.summary.clone()
+        } else {
+            None
+        }
+    })
+}
 
 /// Who to tell when one is ready (sent [`crate::ToHub::Thumb`]).
 pub fn init(proxy: Proxy) {
@@ -116,9 +138,16 @@ fn waiting() -> &'static (Mutex<Vec<(Key, Of)>>, Condvar) {
                     }
                 };
                 busy = true;
+                let language = project_language(of);
                 let made = make(&key.0, of, key.1, key.2 as f32 / 1000.0, key.3);
                 if let Ok(mut c) = CACHE.lock() {
-                    c.get_or_insert_with(HashMap::new).insert(key, Slot::Ready(made, ASKED.load(std::sync::atomic::Ordering::Relaxed)));
+                    let map = c.get_or_insert_with(HashMap::new);
+                    if language == project_language(of) {
+                        map.insert(key, Slot::Ready { thumb: made, last: ASKED.load(std::sync::atomic::Ordering::Relaxed), language });
+                    } else {
+                        // A visible project will ask again on the redraw.
+                        map.remove(&key);
+                    }
                 }
                 wake();
             }
@@ -237,6 +266,7 @@ fn keep(path: &Path, px: u32, at: Option<Version>, small: &image::RgbaImage) -> 
 fn whole(path: &Path, of: Of) -> Option<image::DynamicImage> {
     match of {
         Of::Picture => olo_images::open(path).ok().map(|(img, _)| img),
+        Of::Project(_) => None,
         Of::Video => {
             let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let Ok(olo_preview::Update::Body(olo_preview::Body::Media(m))) = olo_preview::media::video(path, &cancel) else { return None };
@@ -261,13 +291,23 @@ fn fitted(img: &image::RgbaImage, px: u32) -> image::RgbaImage {
 /// a side at `scale`, as the kit draws it (BGRA).
 fn make(path: &Path, of: Of, px: u32, scale: f32, at: Option<Version>) -> Option<Thumb> {
     let side = standard(px).1;
-    let small = match kept(path, px, at) {
-        Some(small) => small,
-        None => {
-            let small = fitted(&whole(path, of)?.to_rgba8(), side);
-            let _ = keep(path, px, at, &small);
-            small
-        }
+    // Project summaries can contain document titles and file names.
+    // Keep those with the image in the bounded memory cache only.
+    let (small, summary) = if let Of::Project(kind) = of {
+        let (image, note) = crate::projects::thumbnail(path, kind, px)?;
+        (image, Some(Arc::<str>::from(note)))
+    } else {
+        (
+            match kept(path, px, at) {
+                Some(small) => small,
+                None => {
+                    let small = fitted(&whole(path, of)?.to_rgba8(), side);
+                    let _ = keep(path, px, at, &small);
+                    small
+                }
+            },
+            None,
+        )
     };
     let whole = whole_times((small.width(), small.height()), scale);
     // (A tiny one as it is: its pixels drawn whole times, at paint.)
@@ -285,7 +325,7 @@ fn make(path: &Path, of: Of, px: u32, scale: f32, at: Option<Version>) -> Option
     for p in img.as_chunks_mut::<4>().0 {
         p.swap(0, 2);
     }
-    Some(Thumb { image: Arc::new(RenderImage::new([image::Frame::new(img)])), size, whole })
+    Some(Thumb { image: Arc::new(RenderImage::new([image::Frame::new(img)])), size, whole, summary })
 }
 
 /// The listed file made small for a box `px` device pixels a side at
@@ -297,19 +337,19 @@ pub fn of(entry: &crate::Entry, of: Of, px: u32, scale: f32) -> Option<Thumb> {
     let mut c = CACHE.lock().ok()?;
     let map = c.get_or_insert_with(HashMap::new);
     match map.get_mut(&key) {
-        Some(Slot::Ready(thumb, last)) => {
+        Some(Slot::Ready { thumb, last, language }) if *language == project_language(of) => {
             *last = asked;
             return thumb.clone();
         }
         Some(Slot::Loading) => return None,
-        None => {}
+        _ => {}
     }
     // Too many kept: those asked for longest ago go (a quarter of them).
     if map.len() > KEPT {
-        let mut ages: Vec<u64> = map.values().filter_map(|s| if let Slot::Ready(_, last) = s { Some(*last) } else { None }).collect();
+        let mut ages: Vec<u64> = map.values().filter_map(|s| if let Slot::Ready { last, .. } = s { Some(*last) } else { None }).collect();
         ages.sort_unstable();
         let cut = ages.get(ages.len() / 4).copied().unwrap_or(0);
-        map.retain(|_, s| !matches!(s, Slot::Ready(_, last) if *last <= cut));
+        map.retain(|_, s| !matches!(s, Slot::Ready { last, .. } if *last <= cut));
     }
     map.insert(key.clone(), Slot::Loading);
     let (queue, more) = waiting();
@@ -326,11 +366,64 @@ pub fn of(entry: &crate::Entry, of: Of, px: u32, scale: f32) -> Option<Thumb> {
     None
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use olo_folder_view::thumbs::THUMB;
+
+    #[test]
+    fn project_thumbnails_keep_file_kinds_exact_pixels_and_column_facts() {
+        let dir = crate::test_dir::new("tracker-projects-");
+        let mut png = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png, 2, 1);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder.set_color(png::ColorType::Rgba);
+            let mut out = encoder.write_header().unwrap();
+            out.write_image_data(&[200, 12, 8, 255, 12, 130, 1, 255]).unwrap();
+        }
+        let mut painting = b"OloPaint\x01".to_vec();
+        for n in [2u32, 1, 1, 0, 1] {
+            painting.extend_from_slice(&n.to_le_bytes());
+        }
+        painting.extend_from_slice(&[1, 100]);
+        painting.extend_from_slice(&(png.len() as u32).to_le_bytes());
+        painting.extend_from_slice(&png);
+        let waveform = vec![[-80, 65]; 256];
+        let summary = serde_json::to_vec(&serde_json::json!({"title":"Voice", "notes":"", "frames":44100,"rate":44100,"tracks":1,"waveform":waveform})).unwrap();
+        let mut recorder = b"OLREC1\r\n".to_vec();
+        recorder.extend_from_slice(&(summary.len() as u32).to_le_bytes());
+        recorder.extend_from_slice(&summary);
+        let book = br#"{"format":1,"active":0,"names":{},"sheets":[{"name":"Budget","csv":"Cash,32"}]}"#.to_vec();
+        let draw = br#"{"version":1,"objects":[]}"#.to_vec();
+        for (name, bytes, icon, mime, fact) in [
+            ("Diagram.olodraw", draw, "ruler", "application/x-olo-draw", "960"),
+            ("Map.OLOPAINT", painting, "image", "application/x-olo-paint", "2 × 1"),
+            ("Year.olotables", book, "spreadsheet", "application/x-olo-tables", "Budget"),
+            ("Music.olorec", recorder, "microphone", "audio/x-olo-recorder", "44100"),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            if name.ends_with(".olorec") {
+                // Large takes come after the summary and should stay unread.
+                std::fs::OpenOptions::new().write(true).open(&path).unwrap().set_len(200 << 20).unwrap();
+            }
+            let entry = crate::fs::entry_on_worker(&path).unwrap();
+            assert_eq!(crate::items::icon_of(&entry), icon, "{name}");
+            assert_eq!(olo_xdg::mime::from_name(name).as_deref(), Some(mime));
+            let of = crate::items::small_of(&entry).unwrap();
+            let thumb = make(&path, of, 80, 2., Version::listed(&entry)).unwrap_or_else(|| panic!("no thumbnail for {name}"));
+            assert!(thumb.summary.as_deref().unwrap().contains(fact), "{name}");
+            let info = olo_folder_view::Holder::project_summary(&crate::holder::Tracker { hosted: false }, &entry, &std::sync::atomic::AtomicBool::new(false));
+            assert_eq!(info, thumb.summary, "Get Info disagrees with the last column for {name}");
+            assert!(thumb.size.0.max(thumb.size.1) <= 80);
+            if name.ends_with(".OLOPAINT") {
+                assert_eq!(thumb.image.as_bytes(0).unwrap(), &[8, 12, 200, 255, 1, 130, 12, 255]);
+            }
+            std::fs::write(&path, b"broken project").unwrap();
+            assert!(make(&path, of, 80, 2., None).is_none());
+        }
+    }
 
     /// The cache's names, as every desktop makes them.
     #[test]
@@ -342,9 +435,132 @@ mod tests {
         assert_eq!([48, 128, 129, 256, 300, 512, 600].map(standard), [("normal", 128), ("normal", 128), ("large", 256), ("large", 256), ("x-large", 512), ("x-large", 512), ("xx-large", 1024)]);
     }
 
+    fn displayed_thumb(entry: &crate::Entry, px: u32) -> Thumb {
+        use std::time::{Duration, Instant};
+        let kind = crate::items::small_of(entry).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(thumb) = of(entry, kind, px, 1.) {
+                return thumb;
+            }
+            assert!(Instant::now() < deadline, "thumbnail did not arrive for {:?}", entry.path);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_language_change_updates_the_cached_workbook_and_open_info_but_reuses_photos() {
+        use olo_folder_view::info::InfoWin;
+        use olo_kit::{WindowOptions, lint, words};
+
+        let dir = crate::test_dir::new("preview-language-");
+        if !lint::own_program_in_own_state(std::thread::current().name().unwrap(), |child| {
+            child.env("XDG_CACHE_HOME", dir.path().join("cache"));
+        }) {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        words::set("en");
+        olo_folder_view::set_holder(crate::holder::Tracker { hosted: false });
+        let path = dir.path().join("Orders.olotables");
+        std::fs::write(&path, br#"{"format":1,"active":0,"names":{},"sheets":[{"name":"Budget","csv":"Cash,32"},{"name":"Costs","csv":"23"}]}"#).unwrap();
+        let book = crate::fs::entry(&path).unwrap();
+        let photo = dir.path().join("Lake.png");
+        image::RgbaImage::from_pixel(80, 60, image::Rgba([2, 3, 5, 255])).save(&photo).unwrap();
+        let photo = crate::fs::entry(&photo).unwrap();
+        let image = displayed_thumb(&photo, 80).image;
+
+        let preview = || displayed_thumb(&book, 80).summary.unwrap();
+        let original = preview();
+        assert!(original.starts_with("Budget") && original.ends_with("2 sheets"), "{original}");
+        let entry = book.clone();
+        let window = olo_kit::open_window(WindowOptions::new("Orders.olotables Info", 520., 300.), move |cx| InfoWin::new(1, entry, cx));
+        let shown = |title: &'static str, summary: &str| {
+            let full = format!("{} {summary}", words::tr("Project:"));
+            lint::until_drawn(&window, title, move |_, cx| cx.window_title() == title && cx.agent_nodes().iter().any(|n| n.name.as_ref().is_some_and(|s| s.as_str() == full.as_str())));
+        };
+        shown("Orders.olotables Info", &original);
+        for (language, title, count) in [("de", "Info zu Orders.olotables", "Blätter 2"), ("en", "Orders.olotables Info", "2 sheets")] {
+            words::set(language);
+            // Get Info checks the cache before a replacement thumbnail exists.
+            let summary = olo_folder_view::holder().project_summary(&book, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+            assert!(summary.starts_with("Budget") && summary.ends_with(count), "{summary}");
+            window.update(|_, cx| cx.invalidate());
+            shown(title, &summary);
+            assert_eq!(preview(), summary);
+            assert!(Arc::ptr_eq(&image, &displayed_thumb(&photo, 80).image));
+        }
+        window.close();
+    }
+
+    #[test]
+    fn replacing_or_editing_a_drawing_at_the_same_time_updates_the_icon_and_get_info() {
+        use olo_folder_view::{
+            info::{InfoMsg, InfoWin},
+            watch::Change,
+        };
+        use olo_kit::{WindowOptions, lint};
+        use std::{
+            os::unix::fs::MetadataExt as _,
+            time::{Duration, Instant, UNIX_EPOCH},
+        };
+
+        if !lint::own_program_in_own_state(std::thread::current().name().unwrap(), |_| {}) {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        olo_folder_view::set_holder(crate::holder::Tracker { hosted: false });
+        let dir = crate::test_dir::new("drawing-preview-");
+        let path = dir.path().join("Map.olodraw");
+        let at = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let save = |file: &Path, width: u32, height: u32| {
+            let page = serde_json::json!({"name":"","width":width,"height":height,"objects":[],"layers":[{}],"guides":[]});
+            std::fs::write(file, serde_json::json!({"version":2,"pages":[page]}).to_string()).unwrap();
+            std::fs::File::open(file).unwrap().set_modified(at).unwrap();
+        };
+        save(&path, 640, 480);
+        let entry = crate::fs::entry(&path).unwrap();
+        assert_eq!(displayed_thumb(&entry, 80).size, (80, 60));
+        let window = olo_kit::open_window(WindowOptions::new("Get Info", 520., 300.), move |cx| InfoWin::new(1, entry, cx));
+        let shown = |dimensions: &'static str| {
+            lint::until_drawn(&window, dimensions, move |_, cx| cx.agent_nodes().iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains(dimensions))));
+        };
+        shown("640 × 480 pt");
+        let changed = |dimensions, size| {
+            let entry = crate::fs::entry(&path).unwrap();
+            let item = Change::Item { dir: dir.path().to_owned(), path: path.clone(), entry: Some(entry.clone()) };
+            window.messenger().send(InfoMsg::Changed(Arc::new(vec![item])));
+            // Ask Get Info while the previous thumbnail is still the only one cached.
+            shown(dimensions);
+            assert_eq!(displayed_thumb(&entry, 80).size, size);
+        };
+        let replacement = dir.path().join("New.olodraw");
+        save(&replacement, 480, 640);
+        std::fs::rename(replacement, &path).unwrap();
+        changed("480 × 640 pt", (60, 80));
+
+        // The second save also keeps the inode and size. Let the filesystem
+        // distinguish the two writes even if its clock has coarse ticks.
+        let file = std::fs::File::open(&path).unwrap();
+        let change_time = || {
+            let m = file.metadata().unwrap();
+            (m.ctime(), m.ctime_nsec())
+        };
+        let before = change_time();
+        save(&path, 320, 320);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while change_time() == before {
+            assert!(Instant::now() < deadline, "the file change time never advanced");
+            std::thread::sleep(Duration::from_millis(5));
+            file.set_modified(at).unwrap();
+        }
+        changed("320 × 320 pt", (80, 80));
+        window.close();
+    }
+
     #[test]
     fn thumbnails_follow_quick_saves_and_replacements_that_keep_the_time() {
-        use std::time::{Duration, Instant, UNIX_EPOCH};
+        use std::time::{Duration, UNIX_EPOCH};
 
         let scratch = crate::test_dir::new("thumb-change-");
         if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
@@ -362,15 +578,9 @@ mod tests {
         };
         let displayed = |px| {
             let entry = crate::fs::entry(&file).unwrap();
-            let deadline = Instant::now() + Duration::from_secs(10);
-            loop {
-                if let Some(thumb) = of(&entry, Of::Picture, px, 1.) {
-                    let bgra = thumb.image.as_bytes(0).unwrap();
-                    return [bgra[2], bgra[1], bgra[0], bgra[3]];
-                }
-                assert!(Instant::now() < deadline, "thumbnail did not arrive");
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            let thumb = displayed_thumb(&entry, px);
+            let bgra = thumb.image.as_bytes(0).unwrap();
+            [bgra[2], bgra[1], bgra[0], bgra[3]]
         };
         let red = [255, 0, 0, 255];
         let blue = [0, 0, 255, 255];

@@ -3,6 +3,11 @@
 
 use super::*;
 
+#[path = "personal_tools.rs"]
+mod personal_tools;
+#[path = "session_colors.rs"]
+mod session_colors;
+
 #[derive(Default)]
 pub(super) struct Presentation {
     pub navigator: Option<navigation_rail::Navigator>,
@@ -25,6 +30,8 @@ pub(super) struct Presentation {
     pub waiting_for_tab: bool,
     pub presented_on: Option<olo_rex_client::ControlClient>,
     pub last_navigation: Option<&'static str>,
+    pub navigation_turn: u64,
+    pub(super) colors: session_colors::Colors,
     pub(super) guide: onboarding::Guide,
     pub waiting: Option<(&'static str, tokio::sync::oneshot::Sender<()>)>,
 }
@@ -61,6 +68,8 @@ impl HostVisits {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TerminalSheet {
+    Setup,
+    SessionColors,
     Appearance,
     QuickApply,
     QuickShortcut,
@@ -80,6 +89,8 @@ pub enum TerminalSheet {
 impl TerminalSheet {
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
+            "setup" => Self::Setup,
+            "session-colors" => Self::SessionColors,
             "appearance" => Self::Appearance,
             "quick-apply" => Self::QuickApply,
             "quick-shortcut" => Self::QuickShortcut,
@@ -100,6 +111,8 @@ impl TerminalSheet {
     pub fn title(self) -> &'static str {
         match self {
             Self::Host(_, title) => title,
+            Self::Setup => "Get Started…",
+            Self::SessionColors => "Session Color…",
             Self::Appearance => "Appearance…",
             Self::QuickApply => "Apply",
             Self::QuickShortcut => "Keyboard Shortcuts…",
@@ -130,16 +143,32 @@ pub struct TerminalSurface(Child<RexWindow>);
 impl TerminalSurface {
     pub fn new(cx: &mut WindowCx, saved: Option<&str>, request: Option<crate::NewWorkspace>) -> Self {
         let id = next_win_id();
-        let (restored, opened) = match request {
+        let (restored, mut opened) = match request {
             Some(request) => (request.state, request.opened),
             None => (saved.and_then(|s| serde_json::from_str(s).ok()), None),
         };
-        let child = cx.new_view(move |cx| {
+        let mut cancelled = false;
+        let child = cx.new_view(|cx| {
             let workspace = RexWindow::new_workspace(id, restored, cx);
             let selection = WorkspaceSelection { pinned: workspace.presentation.pinned.clone(), ..Default::default() };
-            wins().map.insert(id, WinSlot { role: WinRole::Workspace, handle: cx.view_handle(), selection });
+            // Register Quick Terminal and acknowledge the command together.
+            // The shortcut can hide it before the next frame. Restored tabs
+            // have no waiting command.
+            let mut windows = wins();
+            if let Some(pin) = selection.pinned.as_ref().filter(|p| p.quick())
+                && let Some(sender) = opened.take()
+                && !pin.acknowledge(id, sender)
+            {
+                cancelled = true;
+                return workspace;
+            }
+            windows.map.insert(id, WinSlot { role: WinRole::Workspace, handle: cx.view_handle(), selection });
             workspace
         });
+        if cancelled {
+            cx.close_window();
+            return Self(child);
+        }
         let active = cx.is_window_active();
         child.update(cx, |p, cx| {
             p.mount_presentation(cx);
@@ -152,11 +181,24 @@ impl TerminalSurface {
                 }
             });
         }
+        if crate::alternate::personal() {
+            cx.on_next_frame(move |_| personal_tools::mounted());
+        }
         Self(child)
     }
 
     pub fn subscribe<V: View>(&self, cx: &mut olo_kit::Cx<V>, change: impl Fn(&mut V, &String, &mut olo_kit::Cx<V>) + 'static) {
         cx.subscribe(&self.0, change);
+    }
+
+    /// Only the private window can request a review. The app's change
+    /// handler receives the open and close events separately.
+    pub fn on_vault_review<V: View>(&self, cx: &mut olo_kit::Cx<V>, review: impl Fn(&mut V, &vault_controls::ReviewOrigin, &mut olo_kit::Cx<V>) + 'static) {
+        cx.subscribe(&self.0, review);
+    }
+
+    pub fn retire_vault(&self, cx: &WindowCx) {
+        vault_controls::configure(self.0.read(cx).id, None);
     }
 
     pub fn element(&self) -> Element {
@@ -191,7 +233,12 @@ impl TerminalSurface {
         self.0.update(cx, |p, _| p.build_menu_bar())
     }
 
-    pub fn configure(&self, navigation: &str, setup: &str, layout: TerminalLayout, cx: &mut WindowCx) {
+    /// Remember the last sidebar change queued for the current app revision.
+    pub fn set_navigation_turn(&self, serial: u64, cx: &mut WindowCx) {
+        self.0.update(cx, |p, _| p.presentation.navigation_turn = serial);
+    }
+
+    pub fn configure(&self, navigation: &str, setup: &str, layout: TerminalLayout, serial: u64, cx: &mut WindowCx) {
         self.0.update(cx, |p, cx| {
             if crate::alternate::profile().is_some() {
                 p.presentation.guide.remember(&layout.resume);
@@ -209,6 +256,7 @@ impl TerminalSurface {
             let navigation = if navigation == "focus" || navigator.is_none() { "focus" } else { navigator.as_ref().and_then(|n| n.mode()).unwrap_or(navigation) };
             if p.presentation.navigator != navigator || p.presentation.panes != panes || p.presentation.status_parts != status || p.presentation.menus.as_ref() != menus.as_slice() {
                 if p.presentation.navigator != navigator {
+                    vault_controls::configure(p.id, navigator.as_ref().and_then(|n| n.vault.as_ref()));
                     activity_window::configure(p.id, navigator.as_ref());
                 }
                 p.presentation.navigator = navigator;
@@ -217,7 +265,9 @@ impl TerminalSurface {
                 p.presentation.menus = menus.into();
                 cx.invalidate();
             }
-            if p.presentation.pinned.is_some() || p.presentation.last_navigation == Some(navigation) {
+            // An older reply can still say "focus" after the user reopened
+            // the sidebar. Hiding it again would send typing to the terminal.
+            if serial < p.presentation.navigation_turn || p.presentation.pinned.is_some() || p.presentation.last_navigation == Some(navigation) {
                 return;
             }
             // A click can change the sidebar between a worker request and
@@ -275,6 +325,9 @@ impl TerminalSurface {
     pub fn open_tool(&self, sheet: TerminalSheet, data: &str, cx: &mut WindowCx) {
         self.0.update(cx, |p, cx| {
             let result = match sheet {
+                TerminalSheet::Setup => return p.execute_action("client.onboarding", None, cx),
+                TerminalSheet::SessionColors => return cx.emit("session-colors".to_owned()),
+                TerminalSheet::Host("host-ssh-forwarding", _) if !data.is_empty() || agent::invoking() => return,
                 TerminalSheet::Host(id, _) => return p.open_host_tool(id, cx),
                 TerminalSheet::QuickShortcut => {
                     if data.is_empty() && crate::alternate::desktop_profile() {
@@ -314,7 +367,11 @@ impl TerminalSurface {
     }
 
     pub fn close(&self, cx: &mut WindowCx) {
-        self.0.update(cx, |p, cx| p.window_closing(cx));
+        self.retire_vault(cx);
+        self.0.update(cx, |p, cx| {
+            p.retire_forwarding();
+            p.window_closing(cx);
+        });
     }
 
     pub fn drop_over(&self, offer: Option<&DropOffer>, at: Point<Pixels>, cx: &mut WindowCx) -> Option<DropAccept> {
@@ -330,7 +387,11 @@ impl TerminalSurface {
     }
 
     pub fn prepare_upgrade(&self, cx: &mut WindowCx) {
-        self.0.update(cx, |p, cx| p.release_screen(cx));
+        self.retire_vault(cx);
+        self.0.update(cx, |p, cx| {
+            p.retire_forwarding();
+            p.release_screen(cx);
+        });
     }
 }
 
@@ -447,13 +508,81 @@ mod navigation_tests {
     }
 
     #[test]
+    fn session_colors_follow_the_same_session_into_a_pinned_window_without_revealing_its_location() {
+        let Some(desk) = client_tests::Desk::open_otalk("ui::embedded::navigation_tests::session_colors_follow_the_same_session_into_a_pinned_window_without_revealing_its_location") else { return };
+        TerminalSurface::prepare_session_colors(crate::alternate::profile().unwrap());
+        for name in ["private-host", "another-host"] {
+            let mut host = crate::hub::HostRuntime::test_connected(name, Default::default());
+            host.session_summaries.push(olo_rex_client::SessionSummary { session_id: "private-session".into(), label: "Private name".into() });
+            desk.hub.state.lock().unwrap().hosts.insert(name.to_owned(), host);
+        }
+        let open = || {
+            olo_kit::open_window(WindowOptions::new("Colors", 760., 480.), |cx| {
+                let surface = TerminalSurface::new(cx, None, None);
+                surface.subscribe(cx, |w: &mut Host, event, _| {
+                    if event.starts_with("session:") || event.starts_with("session-color:") {
+                        w.requests.push(event.clone());
+                    }
+                });
+                Host { surface, requests: Vec::new() }
+            })
+        };
+        let drain = |w: &olo_kit::WindowHandle<Host>| drawn(w, |cx| cx.update_main_view(|w: &mut Host, _| std::mem::take(&mut w.requests)).unwrap());
+        let select = |w: &olo_kit::WindowHandle<Host>, host: &'static str, id: Option<&'static str>, pinned: bool| {
+            w.update(move |w, cx| {
+                w.requests.clear();
+                w.surface.0.update(cx, |v, cx| {
+                    v.presentation.pinned = pinned.then(|| serde_json::from_value(serde_json::json!({"address":{"host":host,"session":id,"tab":"hidden-tab"},"quick":true})).unwrap());
+                    v.active_host = if pinned { "other-host" } else { host }.into();
+                    v.active_session = if pinned { None } else { id.map(str::to_owned) };
+                    v.resolve_active_session();
+                    v.report_session(cx);
+                    v.report_session(cx);
+                });
+            });
+            drain(w)
+        };
+        let first = open();
+        let pin = open();
+        drawn(&first, |_| ());
+        drawn(&pin, |_| ());
+        let events = select(&first, "private-host", Some("private-session"), false);
+        assert_eq!(events.len(), 1);
+        let key = events[0].strip_prefix("session:").unwrap();
+        assert_eq!(key.len(), 32);
+        assert!(key.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_eq!(select(&pin, "private-host", Some("private-session"), true), events);
+        let request = format!("{key}:#2255aa");
+        let post = |request: String| {
+            first.update(move |w, cx| w.surface.session_color(&request, cx));
+            drawn(&first, |_| ());
+        };
+        post(request.clone());
+        assert!(drain(&pin).is_empty(), "the restored frame replayed a color request");
+        post(String::new());
+        post(request.clone());
+        post(request.clone());
+        assert_eq!(drain(&pin), [format!("session-color:{request}")]);
+        assert_ne!(select(&first, "another-host", Some("private-session"), false), events);
+        post(format!("{key}:"));
+        assert!(drain(&pin).is_empty(), "an old picker reset another session");
+        assert_eq!(select(&first, "private-host", Some("private-session"), false), events);
+        assert_eq!(select(&first, "local", None, false), ["session:"]);
+        first.close();
+        pin.close();
+    }
+
+    #[test]
     fn delayed_sidebar_replies_do_not_restart_the_navigation_cycle() {
-        let Some(desk) = client_tests::Desk::open("ui::embedded::navigation_tests::delayed_sidebar_replies_do_not_restart_the_navigation_cycle") else { return };
+        let Some(desk) = client_tests::Desk::open_otalk("ui::embedded::navigation_tests::delayed_sidebar_replies_do_not_restart_the_navigation_cycle") else { return };
         desk.hub.state.lock().unwrap().settings.sidebar_mode = SidebarMode::Sessions;
         let host = olo_kit::open_window(WindowOptions::new("Sidebar", 900., 600.), |cx| {
             let surface = TerminalSurface::new(cx, None, None);
-            surface.subscribe(cx, |host: &mut Host, event, _| {
+            let turn = std::cell::Cell::new(0);
+            surface.subscribe(cx, move |host: &mut Host, event, cx| {
                 if matches!(event.as_str(), "sessions" | "activity" | "focus") {
+                    turn.set(turn.get() + 1);
+                    host.surface.set_navigation_turn(turn.get(), cx);
                     host.requests.push(event.clone());
                 }
             });
@@ -461,48 +590,64 @@ mod navigation_tests {
         });
         let drain = || drawn(&host, |cx| cx.update_main_view(|view: &mut Host, _| std::mem::take(&mut view.requests)).unwrap());
         host.update(|app, cx| {
-            app.surface.configure("sessions", "", layout("sessions"), cx);
+            app.surface.configure("sessions", "", layout("sessions"), 0, cx);
             app.surface.0.update(cx, |v, cx| v.report_navigation(cx));
         });
         assert_eq!(drain(), ["sessions"]);
 
-        // Two user changes can reach the worker before the first reply.
-        host.update(|app, cx| {
-            app.surface.0.update(cx, |v, cx| {
-                v.side_pane.set_collapsed(true);
-                v.report_navigation(cx);
-                v.side_pane.set_collapsed(false);
-                v.report_navigation(cx);
-            });
-        });
+        // Hold both VM replies until the filter has reopened. Typing after
+        // the replies must still edit the query, never the terminal.
+        let command = |id: &'static str| host.update(move |app, cx| assert!(app.surface.command(id, cx)));
+        let insert = |text: &'static str| drawn(&host, move |cx| cx.headless_text_input(olo_kit::TextInputEvent::Insert(text.into())));
+        let filter = || {
+            drawn(&host, |cx| {
+                cx.agent_nodes()
+                    .into_iter()
+                    .find(|n| n.role == "TextInput" && n.name.as_ref().is_some_and(|name| name.as_str() == olo_kit::words::tr("Filter Sidebar")))
+                    .map(|n| (n.focused, n.value.as_ref().map_or("", |v| v.as_str()).to_owned()))
+            })
+        };
+        command("client.sidebar.filter.focus");
+        insert("build");
+        assert_eq!(filter(), Some((true, "build".into())));
+        command("client.sidebar.toggle");
+        assert_eq!(filter(), None);
+        command("client.sidebar.filter.focus");
+        assert_eq!(filter(), Some((true, "build".into())));
         let pending = drain();
         assert_eq!(pending, ["focus", "sessions"]);
-        for mode in pending {
-            host.update(move |app, cx| {
-                app.surface.configure(&mode, "", layout(&mode), cx);
-                app.surface.0.update(cx, |v, cx| {
-                    assert_eq!(v.side_pane.collapsed(), mode == "focus");
-                    if mode == "sessions" {
-                        // After both replies, narrowing the workspace keeps the terminal.
-                        assert!(matches!(v.side_pane.panes(900., 460.), SidePanes::Both(_)));
-                        assert!(v.shows_terminals(346.));
-                        v.side_pane.toggle();
-                        assert!(!v.shows_terminals(346.));
-                        v.side_pane.toggle();
-                        assert!(v.shows_terminals(346.));
-                        assert!(matches!(v.side_pane.panes(900., 460.), SidePanes::Both(_)));
-                    }
-                    v.report_navigation(cx);
-                });
-            });
+        for (serial, mode) in (2..).zip(pending) {
+            host.update(move |app, cx| app.surface.configure(&mode, "", layout(&mode), serial, cx));
+            drawn(&host, |_| ());
         }
-        assert_eq!(drain(), Vec::<String>::new());
+        insert(" logs");
+        assert_eq!(filter(), Some((true, "build logs".into())));
+        assert!(drain().is_empty());
+
+        // A later change from the app still hides and shows the sidebar.
+        host.update(|app, cx| app.surface.configure("focus", "", layout("focus"), 4, cx));
+        assert_eq!(filter(), None);
+        host.update(|app, cx| {
+            app.surface.configure("sessions", "", layout("sessions"), 5, cx);
+            app.surface.0.update(cx, |v, _| {
+                // Narrowing the workspace keeps the terminal in front.
+                assert!(matches!(v.side_pane.panes(900., 460.), SidePanes::Both(_)));
+                assert!(v.shows_terminals(346.));
+                v.side_pane.toggle();
+                assert!(!v.shows_terminals(346.));
+                v.side_pane.toggle();
+                assert!(v.shows_terminals(346.));
+                assert!(matches!(v.side_pane.panes(900., 460.), SidePanes::Both(_)));
+            });
+        });
+        assert_eq!(filter(), Some((false, "build logs".into())));
+        assert!(drain().is_empty());
 
         // A third choice reached the window before the worker's older
         // reply and has yet to be reported. Keep that choice intact.
         host.update(|app, cx| {
             app.surface.0.update(cx, |v, cx| v.local_action("app.view_activity", cx));
-            app.surface.configure("focus", "", layout("focus"), cx);
+            app.surface.configure("focus", "", layout("focus"), 6, cx);
             app.surface.0.update(cx, |v, cx| {
                 assert_eq!(v.navigation_mode(), "activity");
                 v.report_navigation(cx);

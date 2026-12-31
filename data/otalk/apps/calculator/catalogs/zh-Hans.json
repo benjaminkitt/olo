@@ -1,0 +1,13 @@
+{
+  "spec.calculator.errors": "计算失败时，DeskCalc 会用你的语言解释错误。表达式会保留在显示区，方便你修改。",
+  "spec.calculator.modes": "点击鼠标右键或按 Shift+F10，即可选择键盘区或打开“更改应用”。DeskCalc 会记住你选择的键盘区。",
+  "degrees.label": "度",
+  "display.name": "显示区",
+  "entry.name": "表达式",
+  "keypad-basic.label": "基础键盘",
+  "keypad-compact.label": "隐藏键盘区",
+  "keypad-scientific.label": "科学计算键盘",
+  "keys.name": "键盘区",
+  "options.label": "DeskCalc",
+  "radians.label": "弧度"
+}

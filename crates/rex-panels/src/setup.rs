@@ -79,6 +79,11 @@ pub struct Setup {
 }
 
 impl Setup {
+    /// Only an empty key list from Olo's own agent offers Open Passwords.
+    pub fn passwords_target(&self) -> Option<&SshTarget> {
+        matches!(&self.stage, Stage::RootKey { keys, olo_agent: true, .. } if keys.is_empty()).then_some(&self.target)
+    }
+
     /// The host, as the person typed it (no account, no port).
     pub fn host(&self) -> &str {
         &self.target.host
@@ -141,10 +146,10 @@ pub fn address(typed: &str) -> Address {
         return Address::Other;
     }
     match SshTarget::parse(typed) {
-        Err(_) => Address::Unfit("That isn’t an SSH address: ssh://you@host"),
+        Err(_) => Address::Unfit(/* words */ "That isn’t an SSH address: ssh://you@host"),
         Ok(target) => match target.user.as_deref() {
-            None => Address::Unfit("Name the account to connect as: ssh://you@host"),
-            Some("root") => Address::Unfit("Connect as your own account, not as root."),
+            None => Address::Unfit(/* words */ "Name the account to connect as: ssh://you@host"),
+            Some("root") => Address::Unfit(/* words */ "Connect as your own account, not as root."),
             Some(_) => Address::Ssh(target),
         },
     }

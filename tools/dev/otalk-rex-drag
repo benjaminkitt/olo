@@ -82,8 +82,13 @@ def exercise_drag(session, title, target, intent, sample, identifier, *, invoke,
 
         thread.start()
         connected = host_action("connect")
-        check(connected["host"] == key and connected["endpoint"] == endpoint and connected["api_revision"] >= 51,
-              "Expected the new file provider on the private bridge.")
+        check(connected["host"] == key and connected["endpoint"] == endpoint, "Connect picked the wrong private host.")
+        # Open URL uses a TCP tunnel for its callback. Only file transfers need the newer provider.
+        revision = connected["api_revision"]
+        if links:
+            check(revision >= 14, f"Open URL needs Rex API 14 for the callback tunnel. The bridge selected {revision}.")
+        else:
+            check(revision >= 51, f"File transfers need Rex API 51. The bridge selected {revision}.")
         wait_for("the Books session on Meridian", lambda: any(
             row["id"] == sid and row["host"] == key and row["remote"] for row in invoke("inventory")["sessions"]))
         [peer] = [c for c in remote("client.list", session_id=sid)["clients"]

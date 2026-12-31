@@ -42,6 +42,8 @@ pub mod agents;
 #[cfg(feature = "screen-process")]
 pub mod screen_process;
 pub mod screen_wire;
+#[cfg(feature = "vault")]
+pub mod vault;
 
 /// A person's pending Take Control or Stop. Agent actions check this
 /// lock only as they start, so an action already in progress can finish.

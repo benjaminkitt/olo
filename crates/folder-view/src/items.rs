@@ -60,6 +60,7 @@ pub fn small_of(e: &Entry) -> Option<crate::thumbs::Of> {
     match e.kind {
         olo_kit_base::files::Kind::Image => Some(crate::thumbs::Of::Picture),
         olo_kit_base::files::Kind::Video => Some(crate::thumbs::Of::Video),
+        kind if kind.is_project() && !e.broken && e.downloading.is_none() => Some(crate::thumbs::Of::Project(kind)),
         _ => None,
     }
 }
@@ -305,6 +306,66 @@ fn at_separator(line: &str, b: usize, last: bool, fits: impl Fn(&str) -> bool) -
 /// short with "…").
 pub fn wrap_lines(text: &str, font: &Font, width: Pixels, rows: usize) -> Vec<SharedString> {
     wrap(text, font, width, rows).into_iter().map(|(l, _)| l).collect()
+}
+
+/// Keep a project's trailing measurements together when they fit a line.
+/// Get Info and the column preview both show the full summary to agents.
+pub(super) fn project_lines(kind: fs::Kind, summary: &str, width: Pixels, rows: usize) -> Vec<SharedString> {
+    if rows == 0 {
+        return Vec::new();
+    }
+    let shown = style::one_line(summary);
+    let summary: &str = shown.as_ref();
+    let font = style::ui_font(FontWeight::NORMAL);
+    let fits = |text: &str| style::text_width(SharedString::new(text), style::PLAIN_SIZE, font.clone()) <= width;
+    if rows == 1 || fits(summary) {
+        return vec![SharedString::new(summary)];
+    }
+
+    // Only split off fields the editor supplies. Sheet names can contain
+    // their own middle dots, as can either name in a saved comparison.
+    let fields = match kind {
+        fs::Kind::Workbook | fs::Kind::Drawing | fs::Kind::Recording => 2,
+        fs::Kind::Painting => 1,
+        _ => 0,
+    };
+    let mut head = summary;
+    let mut facts = None;
+    for (at, separator) in summary.rmatch_indices(" · ").take(fields) {
+        let tail = &summary[at + separator.len()..];
+        if !fits(tail) {
+            break;
+        }
+        head = &summary[..at];
+        facts = Some(tail);
+    }
+    let mut lines = Vec::new();
+    let mut wrapper = olo_kit::text_system().line_wrapper(font, px(style::PLAIN_SIZE));
+    let mut start = 0;
+    let breaks = rows - 1 - usize::from(facts.is_some());
+    for end in wrapper.wrap_line(&[LineFragment::text(head)], width).take(breaks) {
+        lines.push(SharedString::new(head[start..end.ix].trim()));
+        start = end.ix;
+    }
+    lines.push(SharedString::new(head[start..].trim()));
+    if let Some(tail) = facts {
+        lines.push(SharedString::new(tail));
+    }
+    lines
+}
+
+/// A long final line can still show both ends of a comparison.
+pub(super) fn paint_project(g: &mut Painter, lines: &[SharedString], at: Point<Pixels>, align: Align, width: Pixels, leading: f32, ink: Hsla) -> Option<Bounds<Pixels>> {
+    let (first, rest) = lines.split_first()?;
+    let font = style::ui_font(FontWeight::NORMAL);
+    let mut draw = |line: &SharedString, y| style::label_fit_middle(g, at.x, y, align, line, style::PLAIN_SIZE, font.clone(), ink, width);
+    let mut bounds = draw(first, at.y);
+    let mut y = at.y;
+    for line in rest {
+        y += px(leading);
+        bounds = bounds.union(&draw(line, y));
+    }
+    Some(bounds)
 }
 
 /// `v` on the device pixel grid of the window this looper is working

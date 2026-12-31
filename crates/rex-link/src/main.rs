@@ -47,6 +47,8 @@ mod screen_stream;
 mod screens;
 #[cfg(feature = "sync")]
 mod sync;
+#[cfg(feature = "agents")]
+mod vault_host;
 #[cfg(feature = "sync")]
 mod watch;
 
@@ -106,8 +108,22 @@ impl Shared {
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--version") {
+        #[cfg(feature = "agents")]
+        if args.get(1).is_some_and(|arg| arg == "--vault") {
+            println!("olo-rex-link vault 1");
+            return;
+        }
         println!("olo-rex-link {}", olo_rex_link::VERSION);
         return;
+    }
+    if matches!(args.first().map(String::as_str), Some("vault" | "vault-sync" | "vault-serve" | "vault-service")) {
+        #[cfg(feature = "agents")]
+        std::process::exit(vault_host::run(&args));
+        #[cfg(not(feature = "agents"))]
+        {
+            eprintln!("olo-rex-link: built without the OTalk Secrets Vault");
+            std::process::exit(126);
+        }
     }
     // (`context`: the section Olo keeps in each coding agent's standing
     // instructions on this host, and the bridge's skill where the agents

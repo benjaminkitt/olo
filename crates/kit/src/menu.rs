@@ -135,6 +135,7 @@ pub struct Menu {
     /// before its triangle ([`Menu::detail`]): why it can't be opened.
     pub detail: Option<SharedString>,
     opener: Option<Opener>,
+    command_profile: Option<&'static str>,
     /// When requested, the lines of each note, laid out once as the menu opens.
     note_lines: Option<Vec<Vec<SharedString>>>,
     pub(crate) disabled: bool,
@@ -309,6 +310,12 @@ impl Action {
 impl Menu {
     pub fn new(title: impl Into<SharedString>) -> Menu {
         Menu { title: crate::words::ellipsis(crate::words::of(title)), ..Menu::default() }
+    }
+
+    /// For a standalone popup, choose the native app whose shortcuts
+    /// [`resolve`] should use. For a bar, use [`with_command_profile`].
+    pub fn set_command_profile(&mut self, owner: &'static str) {
+        self.command_profile = Some(owner);
     }
 
     /// Give the submenu itself a command. Handle it with
@@ -812,16 +819,31 @@ impl Menu {
     }
 }
 
+/// Use the named app's shortcuts for this bar. A host with several
+/// native views calls this when it builds the focused view's menus.
+/// For two-step shortcuts, enable local chords at startup with
+/// [`keys::use_command_profile`] as well.
+pub fn with_command_profile(mut menus: Vec<Menu>, owner: &'static str) -> Vec<Menu> {
+    if let Some(first) = menus.first_mut() {
+        first.set_command_profile(owner);
+    }
+    menus
+}
+
+pub(crate) fn command_profile(menus: &[Menu]) -> Option<&'static str> {
+    menus.first()?.command_profile
+}
+
 /// Gives `menus`' items the keys their commands have in the keyboard
 /// profile, as the platform writes them; a terminal-style window's
 /// (`raw`) as it presses them. Every app's keys (Copy, Close) go to items
 /// the app gave keys; the app's own in the profile go to its items
 /// whether or not it did. The menu bar does this to its menus.
 pub fn resolve(menus: &mut [Menu], raw: bool) {
-    fn walk(items: &mut [MenuItem], raw: bool) {
+    fn walk(items: &mut [MenuItem], raw: bool, owner: Option<&'static str>) {
         for item in items {
             match item {
-                MenuItem::Action(a) => match olo_kit_base::keys::known(crate::app_menu::keyed_as(a.keyed_as.unwrap_or(&a.command)), raw) {
+                MenuItem::Action(a) => match olo_kit_base::keys::known_for(owner, crate::app_menu::keyed_as(a.keyed_as.unwrap_or(&a.command)), raw) {
                     // Both steps appear in the label. Only single keys
                     // belong in the bar's ordinary shortcut lookup.
                     Some(known) if known.own || a.keyed_as.is_some() || a.shortcut.is_some() => {
@@ -841,20 +863,21 @@ pub fn resolve(menus: &mut [Menu], raw: bool) {
                 },
                 MenuItem::Submenu(m) => {
                     if let Some(o) = &mut m.opener {
-                        let known = olo_kit_base::keys::known(o.command, raw);
+                        let known = olo_kit_base::keys::known_for(owner, o.command, raw);
                         o.extra_control = known.as_ref().is_some_and(|binding| binding.extra_control);
                         let keys = known.and_then(|binding| binding.keys);
                         o.shortcut = keys.as_ref().and_then(|(s, _)| *s);
                         o.keys = keys.map(|(_, label)| label.into());
                     }
-                    walk(&mut m.items, raw);
+                    walk(&mut m.items, raw, owner);
                 }
                 MenuItem::Separator => {}
             }
         }
     }
+    let owner = command_profile(menus);
     for m in menus {
-        walk(&mut m.items, raw);
+        walk(&mut m.items, raw, owner);
     }
 }
 
@@ -2103,12 +2126,15 @@ impl MenuPopup {
 
     fn key_down(&mut self, e: &KeyDownEvent, cx: &mut Cx<Self>) {
         match e.keystroke.key.as_str() {
-            "down" => {
-                self.selected = self.step(1);
-                self.reveal();
-            }
-            "up" => {
-                self.selected = self.step(-1);
+            key @ ("down" | "up" | "home" | "end") => {
+                self.typing = TypeSelect::default();
+                if matches!(key, "home" | "end") {
+                    self.selected = None;
+                }
+                self.selected = self.step(if matches!(key, "down" | "home") { 1 } else { -1 });
+                if self.sub.as_ref().is_some_and(|(i, _)| Some(*i) != self.selected) {
+                    self.close_sub(cx);
+                }
                 self.reveal();
             }
             "right" => {
@@ -2861,8 +2887,7 @@ impl MenuBar {
         let titles = bar_titles(&menus);
         let pinned = cx.window_state::<BarPinned>().0;
         let (looper, window) = (cx.looper().handle(), cx.window_id());
-        let bar = cx.window_state::<Bar>();
-        bar.menus = menus;
+        let bar = replace_bar(cx, menus);
         // (Pinned, the frame draws the bar from the titles it last drew:
         // other titles, or none, are told it, or the old Edit opened the
         // new View by its place: Astra's and Neon's reviews, 2026-11-28.
@@ -2904,6 +2929,17 @@ struct MenusCurrent {
 /// ago (Terminal's Copy, by a selection just made), asking for the
 /// window's body isn't soon enough on a busy computer: say the menus
 /// first, then look. The bar's titles are as they were.
+// If focus changed hosts between two presses, a command in the new bar
+// may have the same name but act on a different object.
+fn replace_bar<'a>(cx: &'a mut WindowCx, menus: Vec<Menu>) -> &'a mut Bar {
+    if command_profile(&cx.window_state::<Bar>().menus) != command_profile(&menus) {
+        crate::chord::cancel(cx);
+    }
+    let bar = cx.window_state::<Bar>();
+    bar.menus = menus;
+    bar
+}
+
 /// The bar's menus brought up to date, where its window says them on
 /// demand ([`MenuBar::of`]): before a key is looked up in them, one
 /// opens, or they're told to the palette or an agent.
@@ -2912,9 +2948,9 @@ fn menus_now(cx: &mut WindowCx) -> MenusCurrent {
     let bar = cx.window_state::<Bar>();
     // (A view that makes no bar any more: none, its keys not taken.)
     if !bar.menus.is_empty() && !bar.here() {
-        bar.menus.clear();
-        bar.now = None;
+        replace_bar(cx, Vec::new()).now = None;
     }
+    let bar = cx.window_state::<Bar>();
     // (Never while one of the window's views is in use: they're as last
     // said then. A view's menus may read the very view whose handler
     // asks, taken out of the window while it runs, and reading it ended
@@ -2933,8 +2969,7 @@ fn menus_now(cx: &mut WindowCx) -> MenusCurrent {
         current.bar = true;
         resolve(&mut menus, raw);
         let pinned = cx.window_state::<BarPinned>().0;
-        let bar = cx.window_state::<Bar>();
-        bar.menus = menus;
+        let bar = replace_bar(cx, menus);
         // (Other titles while pinned: the frame draws them.)
         if pinned && bar.drawn_otherwise() {
             cx.send_root::<crate::app::Frame>(crate::app::FrameMessage::BarChanged);
@@ -2965,9 +3000,8 @@ pub(crate) fn bar_is_current(cx: &mut WindowCx) -> bool {
 
 pub fn menus_beginning(cx: &mut WindowCx, mut menus: Vec<Menu>) {
     let pinned = cx.window_state::<BarPinned>().0;
-    let bar = cx.window_state::<Bar>();
-    resolve(&mut menus, bar.raw);
-    bar.menus = menus;
+    resolve(&mut menus, cx.window_state::<Bar>().raw);
+    let bar = replace_bar(cx, menus);
     // (Other titles while pinned: the frame draws them.)
     if pinned && bar.drawn_otherwise() {
         cx.send_root::<crate::app::Frame>(crate::app::FrameMessage::BarChanged);
@@ -3139,12 +3173,10 @@ pub(crate) fn bar_menus(cx: &mut WindowCx) -> Vec<Menu> {
 pub(crate) fn window_menus(cx: &mut WindowCx) -> Vec<Menu> {
     let current = menus_now(cx);
     let bar = cx.window_state::<Bar>();
-    if bar.menus.is_empty() {
-        return cx.window_state::<Offered>().0.clone();
-    }
-    let mut menus = bar.menus.clone();
-    if current.bar
-        && bar.context.is_some()
+    let has_context = bar.context.is_some();
+    let (mut menus, current) = if bar.menus.is_empty() { (cx.window_state::<Offered>().0.clone(), current.offered) } else { (bar.menus.clone(), current.bar) };
+    if current
+        && has_context
         && let Some(extra) = context_now(cx)
     {
         menus.extend(extra);
@@ -3185,8 +3217,8 @@ pub(crate) fn invocation_refusal(cx: &mut WindowCx, command: &str) -> Option<olo
     context.known.contains(command).then_some(if extra.is_some() { InvocationResult::Disabled } else { InvocationResult::MenusUnavailable })
 }
 
-/// Call after making the window's [`MenuBar`] in [`View::body`]. The
-/// palette and agents can choose these commands through [`View::command`].
+/// Call after building a [`MenuBar`] or calling [`offer`] in [`View::body`].
+/// The palette and agents can choose these commands through [`View::command`].
 /// Their titles and shortcuts stay out of the bar.
 ///
 /// Use command names distinct from the bar's. The window asks for the
@@ -3196,13 +3228,19 @@ pub(crate) fn invocation_refusal(cx: &mut WindowCx, command: &str) -> Option<olo
 pub fn offer_context<V: View>(view: &mut V, cx: &mut Cx<V>, menus: impl Fn(&mut V, &mut Cx<V>) -> Vec<Menu> + 'static) {
     let said = menus(view, cx);
     let ask = cx.asks(move |v: &mut V, _: &(), cx: &mut Cx<V>| menus(v, cx));
-    let context = cx.window_state::<Bar>().context.get_or_insert_default();
+    let bar = cx.window_state::<Bar>();
+    let on_bar = bar.here();
+    let context = bar.context.get_or_insert_default();
+    context.on_bar = on_bar;
     context.remember(&said);
     context.now = Some(Rc::new(move |cx| ask(&(), cx)));
 }
 
 #[derive(Default)]
 struct ContextMenus {
+    // A former bar can leave its callbacks in this window. Its commands
+    // stop being available as soon as the bar leaves the view hierarchy.
+    on_bar: bool,
     now: Option<MenusNow>,
     // The kit still passes unlisted commands to the app. Keep the
     // names so a removed item can't become an unlisted command.
@@ -3235,10 +3273,11 @@ fn context_now(cx: &mut WindowCx) -> Option<Vec<Menu>> {
         return None;
     }
     let bar = cx.window_state::<Bar>();
-    if !bar.here() {
+    let context = bar.context.as_ref()?;
+    if context.on_bar != bar.here() {
         return None;
     }
-    let now = bar.context.as_ref()?.now.clone()?;
+    let now = context.now.clone()?;
     let menus = now(cx)?;
     let context = cx.window_state::<Bar>().context.as_mut()?;
     context.remember(&menus);
@@ -3254,7 +3293,7 @@ fn context_now(cx: &mut WindowCx) -> Option<Vec<Menu>> {
 /// nothing in Tracker's Quick Look, Ben, 2026-11-16).
 pub fn set_menus(cx: &mut WindowCx, mut menus: Vec<Menu>) {
     resolve(&mut menus, false);
-    *cx.window_state::<Offered>() = Offered(menus, None);
+    replace_offer(cx, Offered(menus, None));
 }
 
 /// [`set_menus`], the menus said from the window's view now and again
@@ -3274,7 +3313,17 @@ pub fn offer<V: olo_interface::View>(view: &mut V, cx: &mut olo_interface::Cx<V>
 /// stay as last said), as [`MenuBar::asked`].
 pub fn offer_asked(cx: &mut WindowCx, mut said: Vec<Menu>, now: impl Fn(&mut WindowCx) -> Option<Vec<Menu>> + 'static) {
     resolve(&mut said, olo_kit_base::keys::terminal_app());
-    *cx.window_state::<Offered>() = Offered(said, Some(Rc::new(now)));
+    replace_offer(cx, Offered(said, Some(Rc::new(now))));
+}
+
+fn replace_offer(cx: &mut WindowCx, menus: Offered) {
+    if let Some(context) = &mut cx.window_state::<Bar>().context
+        && !context.on_bar
+    {
+        // Keep the known command names to reject a stale invocation.
+        context.now = None;
+    }
+    *cx.window_state::<Offered>() = menus;
 }
 
 /// What a window offers without a bar ([`set_menus`]), and how to ask
@@ -3831,6 +3880,37 @@ mod tests {
         assert_eq!(seen(&first, |doc| doc.calls), 1);
         first.close();
         second.close();
+    }
+
+    #[test]
+    fn a_barless_window_publishes_its_own_change_menu_and_withdraws_stale_commands() {
+        use olo_kit_base::commands::InvocationResult::{Disabled, MenusUnavailable};
+        struct Keypad(bool);
+        impl View for Keypad {
+            type Message = ();
+            fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+                offer(self, cx, |_, _| vec![Menu::new("DeskCalc").item("Degrees", "degrees")]);
+                offer_context(self, cx, |v, _| if v.0 { vec![Menu::new("Source").item("Ask for a Change…", "otalk-ask")] } else { Vec::new() });
+                div()
+            }
+        }
+        let _lint = crate::lint::Lint::new();
+        let win = crate::open_window(crate::WindowOptions::new("DeskCalc", 320., 220.), |_| Keypad(true));
+        crate::lint::drawn(&win, |_| {});
+        asked(&win, |cx| {
+            assert!(bar_menus(cx).is_empty());
+            let entries = window_menus(cx).iter().flat_map(|m| m.entries("test").entries).collect::<Vec<_>>();
+            assert_eq!(entries.iter().map(|e| e.command.as_str()).collect::<Vec<_>>(), ["degrees", "otalk-ask"]);
+            assert_eq!(invocation_refusal(cx, "otalk-ask"), None);
+        });
+        seen(&win, |v| v.0 = false);
+        asked(&win, |cx| {
+            assert_eq!(window_menus(cx).len(), 1);
+            assert_eq!(invocation_refusal(cx, "otalk-ask"), Some(Disabled));
+            set_menus(cx, vec![]);
+            assert_eq!(invocation_refusal(cx, "otalk-ask"), Some(MenusUnavailable));
+        });
+        win.close();
     }
 
     #[test]
@@ -4983,10 +5063,17 @@ mod tests {
 
             // What can't be chosen is never gone to: an item that's off, a
             // heading, a note.
-            assert!(open(Menu::new("Edit").item("Paste", "paste").enabled(false).heading("Places").note("Pending").item("Close", "close")));
+            assert!(open(Menu::new("Edit").item("Paste", "paste").enabled(false).heading("Places").note("Pending").item("Close", "close").separator().item("Quit", "quit").note("Pending")));
             press(&window, &["p"]);
             assert_eq!(lit(&window), None, "went to Paste, Places or Pending");
-            in_menu(&window, |menu, cx| menu.close(cx));
+            press(&window, &["end"]);
+            assert_eq!(lit(&window).as_deref(), Some("Quit"));
+            press(&window, &["home"]);
+            assert_eq!(lit(&window).as_deref(), Some("Close"));
+            assert!(chose().is_empty());
+            press(&window, &["enter"]);
+            assert_eq!(chose(), ["close"]);
+            assert!(gone(&window));
 
             // A space inside a name being typed is part of the name.
             assert!(open(Menu::new("New").item("New Project…", "project").item("New Terminal", "terminal")));

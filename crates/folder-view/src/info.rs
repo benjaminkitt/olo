@@ -3,7 +3,10 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::SystemTime,
 };
 
@@ -39,6 +42,7 @@ fn info_height(rows: usize) -> f32 {
 pub enum InfoMsg {
     /// Its folder's size and how many items are in it, counted.
     DirSize(u64, u64),
+    Project(Arc<AtomicBool>, Option<Arc<str>>),
     /// It is in the Trash: where it came from, and when it was put there.
     Trashed(PathBuf, Option<std::time::SystemTime>),
     /// Changes seen on disk.
@@ -79,6 +83,9 @@ pub struct InfoWin {
     host: Option<String>,
     /// What the host said of it, once it has.
     details: Option<Details>,
+    project: Option<Arc<str>>,
+    reading: Option<Arc<AtomicBool>>,
+    language: u64,
 }
 
 impl InfoWin {
@@ -100,7 +107,29 @@ impl InfoWin {
                 }
             });
         }
-        InfoWin { id, entry, size: None, trashed: None, press: None, told: false, host: None, details: None }
+        let mut v = InfoWin { id, entry, size: None, trashed: None, press: None, told: false, host: None, details: None, project: None, reading: None, language: olo_kit::words::generation() };
+        v.read_project(cx);
+        v
+    }
+
+    fn read_project(&mut self, cx: &mut Cx<Self>) {
+        if let Some(previous) = self.reading.take() {
+            previous.store(true, Ordering::Release);
+        }
+        self.project = None;
+        if self.host.is_some() || !self.entry.kind.is_project() || self.entry.broken || self.entry.downloading.is_some() || fs::is_remote(&self.entry.path) {
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.reading = Some(cancel.clone());
+        let entry = self.entry.clone();
+        cx.work(
+            move || {
+                let summary = crate::holder().project_summary(&entry, &cancel);
+                (cancel, summary)
+            },
+            |(cancel, summary)| InfoMsg::Project(cancel, summary),
+        );
     }
 
     /// Of an item on host `host` (by its name), whose [`Details`] come by
@@ -171,6 +200,9 @@ impl InfoWin {
         };
         let location = fs::parent_of(&e.path).map(|p| fs::display_path(&p)).unwrap_or_default();
         let mut rows = vec![("Size:", size_text)];
+        if let Some(summary) = &self.project {
+            rows.push(("Project:", summary.to_string()));
+        }
         match &self.trashed {
             // (In the Trash: where it was, and when it went there, not the
             // Trash's own folder, which says nothing.)
@@ -195,12 +227,32 @@ impl View for InfoWin {
     fn message(&mut self, message: InfoMsg, cx: &mut Cx<Self>) {
         match message {
             InfoMsg::DirSize(b, n) => self.size = Some((b, n)),
+            InfoMsg::Project(cancel, summary) => {
+                if cancel.load(Ordering::Acquire) {
+                    return;
+                }
+                self.reading = None;
+                self.project = summary;
+            }
             InfoMsg::Trashed(from, when) => self.trashed = Some((from, when)),
             InfoMsg::Changed(changes) => {
                 let mut reread = Vec::new();
                 match crate::now_on_disk(&changes, &self.entry.path, &mut reread) {
                     Some(None) => return cx.close_window(),
-                    Some(Some(e)) => self.entry = e,
+                    Some(Some(e)) => {
+                        let changed = self.entry.path != e.path
+                            || self.entry.modified != e.modified
+                            || self.entry.shown.thumbnail != e.shown.thumbnail
+                            || self.entry.size != e.size
+                            || self.entry.kind != e.kind
+                            || self.entry.ident != e.ident
+                            || self.entry.downloading != e.downloading
+                            || self.entry.broken != e.broken;
+                        self.entry = e;
+                        if changed {
+                            self.read_project(cx);
+                        }
+                    }
                     None => {
                         if !reread.is_empty() {
                             to_hub(FolderAsk::Reread(reread));
@@ -216,10 +268,20 @@ impl View for InfoWin {
     }
 
     fn window_closing(&mut self, _: &mut Cx<Self>) {
+        if let Some(previous) = self.reading.take() {
+            previous.store(true, Ordering::Release);
+        }
         to_hub(FolderAsk::Closed(self.id));
     }
 
     fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+        let language = olo_kit::words::generation();
+        if self.language != language {
+            self.language = language;
+            cx.set_window_title(olo_kit::tr!("{} Info", self.entry.name));
+            self.entry.shown.clear();
+            self.read_project(cx);
+        }
         fs::refresh_launchers([&mut self.entry]);
         // An item's Info follows it: its folder is watched.
         if !self.told {
@@ -237,8 +299,19 @@ impl View for InfoWin {
             );
         }
         let (e, rows) = (self.entry.clone(), self.rows());
-        // The original folder and deletion date arrive after the window opens.
-        let height = info_height(rows.len()).ceil();
+        // Leave room for the widest translated label, including “Berechtigungen:”.
+        let font = || style::ui_font(FontWeight::NORMAL);
+        let keys: Vec<&str> = rows.iter().map(|(k, _)| olo_kit::words::tr(k)).collect();
+        let key_width = keys.iter().map(|k| style::text_width(k.to_string(), style::PLAIN_SIZE, font())).fold(px(INFO_KEY_WIDTH), |a, b| a.max(b)).ceil();
+        let leading = style::line_row(style::PLAIN_SIZE);
+        let project = if let Some((_, value)) = rows.iter().find(|(key, _)| *key == "Project:") {
+            let width = (cx.viewport_size().width - px(2.0 * m::WINDOW_INSET + m::LABEL_GAP) - key_width).max(px(1.0));
+            items::project_lines(e.kind, value, width, 3)
+        } else {
+            Vec::new()
+        };
+        let extra = leading * project.len().saturating_sub(1) as f32;
+        let height = (info_height(rows.len()) + extra).ceil();
         let content = canvas(move |g, b| {
             let p = theme::palette();
             let area = Bounds::from_corners(point(b.left() + px(m::WINDOW_INSET), b.top() + px(m::WINDOW_INSET)), point(b.right() - px(m::WINDOW_INSET), b.bottom() - px(m::WINDOW_INSET)));
@@ -248,7 +321,8 @@ impl View for InfoWin {
             let tx = icon.right() + px(m::SPACING);
             let cy = icon.center().y;
             let half = px((m::LABEL_ROW + m::TIGHT) / 2.0);
-            let at = style::label(g, tx, cy - half, Align::Left, e.label().to_owned(), style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD), style::c(p.panel_text));
+            let name = style::one_line(e.label()).into_owned();
+            let at = style::label_fit_name(g, tx, cy - half, Align::Left, name, style::PLAIN_SIZE, style::ui_font(FontWeight::BOLD), style::c(p.panel_text), area.right() - tx);
             olo_kit::agent::record(g, olo_kit::agent::Node::label(e.label().to_owned(), at));
             // (Its kind, told to agents as its name is: drawn alone, "Text"
             // was in no tree. QA 003.)
@@ -260,16 +334,20 @@ impl View for InfoWin {
             let lit = y + style::hairline(g);
             style::hline(g, area.left(), area.right(), lit, style::c(p.shine));
             let mut y = y + px(2.0 + m::SPACING);
-            // (As wide as the longest name of a row needs: "Berechtigungen:".)
-            let font = || style::ui_font(FontWeight::NORMAL);
-            let keys: Vec<&str> = rows.iter().map(|(k, _)| olo_kit::words::tr(k)).collect();
-            let key_width = keys.iter().map(|k| style::text_width(k.to_string(), style::PLAIN_SIZE, font())).fold(px(INFO_KEY_WIDTH), |a, b| a.max(b)).ceil();
-            for (k, (_, v)) in keys.iter().zip(&rows) {
+            for (k, (key, v)) in keys.iter().zip(&rows) {
                 let cy = y + px(m::LABEL_ROW / 2.0);
                 let kx = area.left() + key_width;
                 style::label(g, kx, cy, Align::Right, *k, style::PLAIN_SIZE, font(), style::disabled_text(&p));
                 let vx = kx + px(m::LABEL_GAP);
-                let at = style::label_fit(g, vx, cy, Align::Left, v.clone(), style::PLAIN_SIZE, font(), style::c(p.panel_text), (area.right() - vx).max(px(0.0)));
+                let width = (area.right() - vx).max(px(0.0));
+                let at = if *key == "Project:"
+                    && let Some(at) = items::paint_project(g, &project, point(vx, cy), Align::Left, width, leading, style::c(p.panel_text))
+                {
+                    y += px(extra);
+                    at
+                } else {
+                    style::label_fit(g, vx, cy, Align::Left, v.clone(), style::PLAIN_SIZE, font(), style::c(p.panel_text), width)
+                };
                 olo_kit::agent::record(g, olo_kit::agent::Node::label(format!("{k} {v}"), at));
                 y += px(m::LABEL_ROW + m::TIGHT);
             }
@@ -303,6 +381,54 @@ impl View for InfoWin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use olo_kit::{WindowOptions, lint, tr};
+
+    #[test]
+    fn get_info_shows_the_sheet_count_after_a_long_workbook_title() {
+        crate::test_language::in_language("en", || {
+            let _lint = lint::Lint::new();
+            let dir = crate::test_dir::new("workbook-info-");
+            let path = dir.path().join("Orders.olotables");
+            std::fs::write(&path, b"").unwrap();
+            let entry = fs::entry(&path).unwrap();
+            let options = WindowOptions::new("Get Info", 360., 80.).min_size(300., 80.).fits_content().floating();
+            let window = olo_kit::open_window(options, move |cx| InfoWin::new(1, entry, cx));
+            lint::drawn(&window, |cx| cx.set_headless_scale(1.5));
+            lint::until_drawn(&window, "initial Get Info", |v, cx| v.reading.is_none() && !cx.resize_pending());
+
+            let long = format!("Sep. · East\u{2028}Dock {}", "W".repeat(46));
+            for (language, title, count, group) in [("en", "Ferry terminal stock by week 20".to_owned(), 2, "2 sheets"), ("de", long, 18, "Blätter 18")] {
+                if olo_kit::words::set(language) {
+                    window.update(|_, cx| cx.invalidate());
+                    lint::until_drawn(&window, "Get Info in the new language", |v, _| v.reading.is_none());
+                }
+                let summary = tr!("{} · {} × {} · {} sheets", title, 4, 2, count);
+                let full = format!("{} {summary}", tr!("Project:"));
+                window.messenger().send(InfoMsg::Project(Arc::new(AtomicBool::new(false)), Some(summary.into())));
+                lint::until_drawn(&window, "updated project details", move |_, cx| {
+                    !cx.resize_pending() && cx.agent_nodes().iter().any(|n| n.name.as_ref().is_some_and(|s| s.as_str() == full.as_str()))
+                });
+
+                // The full agent label alone cannot reveal a split count or an ellipsis.
+                let lines = lint::drawn(&window, |cx| {
+                    let nodes = cx.agent_nodes();
+                    let row = |key: &str| nodes.iter().find(|n| n.name.as_ref().is_some_and(|s| s.as_str().starts_with(key))).unwrap().bounds;
+                    let project = row(tr!("Project:"));
+                    assert!(project.bottom() <= row(tr!("Where:")).top());
+                    olo_kit::review::drawn_text(cx)
+                        .into_iter()
+                        .filter(|t| px(t.left) >= project.left() && px(t.middle) >= project.top() && px(t.middle) <= project.bottom())
+                        .map(|t| t.label)
+                        .collect::<Vec<_>>()
+                });
+                assert!(lines.len() <= 3 && lines.last().is_some_and(|line| line.ends_with(group)), "{lines:?}");
+                if language == "de" {
+                    assert!(lines[0].starts_with("Sep. · East Dock"), "{lines:?}");
+                }
+            }
+            window.close();
+        });
+    }
 
     #[test]
     fn get_info_marks_missing_dates_without_hiding_the_known_one() {

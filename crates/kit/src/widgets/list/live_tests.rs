@@ -358,6 +358,47 @@ fn a_column_divider_keeps_dragging_when_the_rows_change() {
 }
 
 #[test]
+fn scrolling_and_resizing_keep_a_title_above_its_values() {
+    struct Sites {
+        list: ListModel,
+        width: f32,
+    }
+    impl View for Sites {
+        type Message = ();
+
+        fn body(&mut self, cx: &mut Cx<Self>) -> Element {
+            let columns = [Column::new("Species", 160.), Column::new("Site", 110.), Column::new("Date of the last winter survey by the river", 160.)];
+            let list = ColumnListView::new(cx, "survey-sites", &self.list, columns, 1, |_: &Self, cell, g| {
+                cell.text(g, ["Heron", "Willow Marsh", "March 12"][cell.column]);
+            })
+            .on_sort(|_, _| {});
+            div().size_full().child(div().w(px(self.width)).h_full().child(list))
+        }
+    }
+
+    let _lint = Lint::new();
+    let window = crate::open_window(crate::WindowOptions::new("Survey", 390., 160.), |_| Sites { list: ListModel::new(false), width: 360. });
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        drawn(&window, move |cx| cx.set_headless_scale(scale));
+        // Sorting must preserve the same scroll offset and snapped inset.
+        for (width, sort) in [(286., None), (286., Some((1, true))), (360., None), (360., Some((1, false)))] {
+            window.update(move |v, cx| {
+                v.width = width;
+                v.list.state_mut().sort = sort;
+                cx.invalidate();
+            });
+            crate::lint::settle(&window);
+            window.update(|v, cx| v.list.scroll().set_offset(cx, point(px(-23.08), px(0.))));
+            crate::lint::settle(&window);
+            let text = drawn(&window, crate::review::drawn_text);
+            let left = |label: &str| text.iter().find(|t| t.label == label).unwrap().left;
+            assert!((left(crate::words::tr("Site")) - left("Willow Marsh")).abs() < 0.01, "scale {scale}, width {width}, sort {sort:?}, {text:?}");
+        }
+    }
+    window.close();
+}
+
+#[test]
 fn a_table_keeps_its_layout_across_languages_and_untitled_columns() {
     const TEST: &str = "widgets::list::live_tests::a_table_keeps_its_layout_across_languages_and_untitled_columns";
     // Run the table twice so the English app can only get the arrangement from disk.

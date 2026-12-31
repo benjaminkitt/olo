@@ -142,6 +142,18 @@ impl<C> History<C> {
         self.redo.last()
     }
 
+    /// Steps in the order Undo would take them, starting with the next
+    /// change. A private handoff can keep the nearest steps that fit.
+    pub fn undo_steps(&self) -> impl Iterator<Item = &Step<C>> {
+        self.undo.iter().rev()
+    }
+
+    /// Steps in the order Redo would take them, starting with the next
+    /// change. Reading the steps leaves both stacks intact.
+    pub fn redo_steps(&self) -> impl Iterator<Item = &Step<C>> {
+        self.redo.iter().rev()
+    }
+
     /// The step to undo next, taken off.
     pub fn take_undo(&mut self) -> Option<Step<C>> {
         self.undo.pop()
