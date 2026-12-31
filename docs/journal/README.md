@@ -6,6 +6,62 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-31
 
+### Viewer after a sideways scroll
+
+*04:06*
+
+The planting tip closes as the harvest notes move into view. The line numbers stay on the left.
+
+![Viewer after a sideways scroll](2026-12-31/040644-viewer-after-a-sideways-scroll.png)
+
+### A long line in Viewer
+
+*04:06*
+
+The tip reveals the rest of the first line before a sideways scroll.
+
+![A long line in Viewer](2026-12-31/040644-a-long-line-in-viewer.png)
+
+### Armada’s SSH Key menu at 175%
+
+*04:06*
+
+The open menu covers the full field. The selected label keeps its position when you open the menu with the keyboard or pointer.
+
+![Armada’s SSH Key menu at 175%](2026-12-31/040644-armada-s-ssh-key-menu-at-175.png)
+
+### Kache after Refresh
+
+*04:06*
+
+In the demo, turning off copy-on-write changes the index details and the action offered after Refresh.
+
+![Kache after Refresh](2026-12-31/040643-kache-after-refresh.png)
+
+### A refused Kache save
+
+*04:06*
+
+Kache names the settings file and explains the permission problem in the window’s language.
+
+![A refused Kache save](2026-12-31/040643-a-refused-kache-save.png)
+
+### Retrying Undo in Doctor
+
+*04:06*
+
+The German warning names the file Doctor could not restore. Try Again repeats the failed Undo.
+
+![Retrying Undo in Doctor](2026-12-31/040643-retrying-undo-in-doctor.png)
+
+### Doctor keeps Undo after a failed restart
+
+*04:06*
+
+The settings changed, but the build cache stopped. Undo restores the previous file. Start It tries to start the service.
+
+![Doctor keeps Undo after a failed restart](2026-12-31/040643-doctor-keeps-undo-after-a-failed-restart.png)
+
 ### A wrapped path in a narrow Rex pane
 
 *03:26*
