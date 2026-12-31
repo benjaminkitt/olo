@@ -4688,14 +4688,14 @@ fn cwd_resolution_prefers_live_keeps_shell_fallback_filters_deleted_and_respects
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
         // Live host lookup beats stale cached `g.pwd`, keeping distinct shell fallback.
-        let got = resolve_new_window_cwd_candidates(None, vec!["/stale/home".into()], Duration::from_secs(1), || async { vec!["/live/fg".into(), "/live/shell".into()] }).await;
+        let got = resolve_new_window_cwd_candidates(None, vec!["/stale/home".into()], Duration::from_secs(1), || async { Some(vec!["/live/fg".into(), "/live/shell".into()]) }).await;
         assert_eq!(got, vec!["/live/fg", "/live/shell"]);
 
         // Explicit `cwd` skips live lookup and cached `g.pwd` entirely.
         let mut called = false;
         let got = resolve_new_window_cwd_candidates(Some("/explicit/dir".into()), vec!["/stale/home".into()], Duration::from_secs(1), || {
             called = true;
-            async { vec!["/live/cd/dir".into()] }
+            async { Some(vec!["/live/cd/dir".into()]) }
         })
         .await;
         assert_eq!(got, vec!["/explicit/dir"]);
@@ -4704,13 +4704,13 @@ fn cwd_resolution_prefers_live_keeps_shell_fallback_filters_deleted_and_respects
         // Timed-out live lookup falls back to cached candidates cleanly within deadline.
         let got = resolve_new_window_cwd_candidates(None, vec!["/cached/fallback".into()], Duration::from_millis(20), || async {
             tokio::time::sleep(Duration::from_secs(5)).await;
-            vec!["/too/late".into()]
+            Some(vec!["/too/late".into()])
         })
         .await;
         assert_eq!(got, vec!["/cached/fallback"]);
 
         // Empty live lookup falls back to cached candidates.
-        let got = resolve_new_window_cwd_candidates(None, vec!["/cached/fallback".into()], Duration::from_secs(1), || async { Vec::new() }).await;
+        let got = resolve_new_window_cwd_candidates(None, vec!["/cached/fallback".into()], Duration::from_secs(1), || async { None }).await;
         assert_eq!(got, vec!["/cached/fallback"]);
     });
 }
@@ -4824,7 +4824,7 @@ fn resolve_rex_binary_abs() -> Option<PathBuf> {
 /// - Drives real `RexHub::create_window` and asserts:
 ///   1. Placement immediately right of `w0` (`[w0, w_mid, w1]`).
 ///   2. Focus on `w_mid` and exactly 1 additional window.
-///   3. New tab's shell starts in `project-sub` (live lookup beats stale cache).
+///   3. New Tab follows a live folder whose name ends in ` (deleted)`.
 ///   4. `on_created` callback fires only after creation succeeds.
 /// - Exercises rapid double `Cmd+T` producing left-to-right chaining.
 /// - Exercises explicit stale/deleted `cwd` producing 1 usable shell tab.
@@ -4910,7 +4910,8 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
     assert!(rex_bin.is_absolute() && rex_bin.is_file(), "parent-resolved rex binary missing: {}", rex_bin.display());
 
     eprintln!("[phase] server_starting");
-    let sub_dir = dir.join("project-sub");
+    // A live folder can have the same name procfs gives an unlinked one.
+    let sub_dir = dir.join("project-sub (deleted)");
     std::fs::create_dir_all(&sub_dir).expect("create sub_dir");
     let addr = format!("unix://{}", sock.display());
     let child = std::process::Command::new(&rex_bin)
@@ -5005,7 +5006,7 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
             ctrl.terminal_write(&sid, &b0, &format!("cd {}\n", shell_quote(sub_dir.to_str().unwrap()))).await.map_err(|e| e.to_string())?;
             loop {
                 if let Ok(proc_res) = ctrl.terminal_process(&sid, &b0).await
-                    && cwd_from_process(Some(&proc_res.payload)).as_deref() == sub_dir.to_str()
+                    && proc_res.payload.child.as_ref().and_then(|child| child.cwd.as_deref()) == sub_dir.to_str()
                 {
                     break;
                 }
@@ -5057,7 +5058,7 @@ fn live_new_tab_placement_cwd_and_stale_dir_recovery() {
             let mut observed_cwd = None;
             for _ in 0..40 {
                 if let Ok(proc_res) = ctrl.terminal_process(&sid, &mid_block).await {
-                    observed_cwd = cwd_from_process(Some(&proc_res.payload));
+                    observed_cwd = proc_res.payload.child.and_then(|child| child.cwd);
                     if observed_cwd.as_deref() == sub_dir.to_str() {
                         break;
                     }

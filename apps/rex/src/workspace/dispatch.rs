@@ -91,7 +91,9 @@ impl RexHub {
     ) -> impl Future<Output = Reply> + Send + 'static + use<> {
         let pin = Pin::new(view);
         let site = if matches!(&submission, Submission::Now(Edit::Resize { .. } | Edit::Balance)) { pin.block.as_deref().and_then(|id| workspace::Site::read(view, id)).map(Box::new) } else { None };
-        let options = if matches!(&submission, Submission::Now(Edit::Split(_) | Edit::NewFloat | Edit::Arrange(_)) | Submission::Arrange(_)) {
+        let options = if matches!(&submission, Submission::Now(Edit::Split(_))) {
+            self.local_shell_opts(host, None)
+        } else if matches!(&submission, Submission::Now(Edit::NewFloat | Edit::Arrange(_)) | Submission::Arrange(_)) {
             let cwd = pin.block.as_ref().and_then(|id| {
                 let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 let key = BlockKey { host_key: host.to_owned(), session_id: pin.session.clone(), block_id: id.clone() };
@@ -158,14 +160,22 @@ impl RexHubInner {
     /// A pane can change folders without sending another prompt. Read
     /// the live process on its own host, then verify the original tab.
     pub(super) async fn split_options(&self, host: &str, ctrl: &ControlClient, sid: &str, tab: &str, anchor: &str, options: Option<Value>) -> Result<(SessionView, Option<Value>), String> {
-        let dirs = resolve_new_window_cwd_candidates(None, Vec::new(), CREATE_WINDOW_CWD_TIMEOUT, || self.creation_folders(host, ctrl, sid, anchor)).await;
+        let dirs = tokio::time::timeout(CREATE_WINDOW_CWD_TIMEOUT, self.creation_folders(host, ctrl, sid, anchor)).await.ok().flatten();
         let latest = ctrl.session_view(sid).await.map_err(|e| e.to_string())?.payload;
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let local = state.hosts.get(host).filter(|h| h.control.as_ref().is_some_and(|c| c.same_connection(ctrl))).and_then(|h| h.sessions.get(sid));
         if latest.session_id != sid || latest.find_block(anchor).is_none_or(|(w, _, _)| w.window_id != tab) || local.is_none_or(|v| v.revision > latest.revision) {
             return Err("The pane moved or closed.".into());
         }
-        Ok((latest, shell_opts_with_cwd(options, dirs.first().map(String::as_str))))
+        let dir = match dirs {
+            Some(folders) => folders.into_iter().next(),
+            None => state.blocks.get(&BlockKey { host_key: host.into(), session_id: sid.into(), block_id: anchor.into() }).and_then(|pane| {
+                let pane = pane.lock().unwrap_or_else(|e| e.into_inner());
+                let cwd = pane.cached_cwd();
+                is_usable_cwd(cwd).then(|| cwd.to_owned())
+            }),
+        };
+        Ok((latest, shell_opts_with_cwd(options, dir.as_deref())))
     }
 }
 
@@ -1330,7 +1340,27 @@ mod move_tests {
     #[test]
     fn a_queued_new_tab_rechecks_its_source_without_following_later_focus() {
         let hub = RexHub::test_offline(|_| {});
-        for case in ["gone", "event", "moved", "reconnect", "focus", "exit", "unverified", "plain", "stale", "legacy", "logical", "later", "checked", "superseded"] {
+        for case in [
+            "gone",
+            "event",
+            "moved",
+            "reconnect",
+            "focus",
+            "exit",
+            "unverified",
+            "plain",
+            "stale",
+            "legacy",
+            "logical",
+            "later",
+            "checked",
+            "superseded",
+            "unlinked",
+            "report-first",
+            "report-last",
+            "report-exit",
+            "other-job",
+        ] {
             hub.rt.block_on(async {
                 tokio::time::timeout(Duration::from_secs(4), create_while_moving(&hub, case)).await.unwrap_or_else(|_| panic!("Timed out in {case}"));
             });
@@ -1396,6 +1426,33 @@ mod move_tests {
             }
             pane.lock().unwrap().metadata_event(4, "child_exited", &json!({"exit_code":0}));
         }
+        let deleted = matches!(case, "unlinked" | "report-first" | "report-last" | "report-exit" | "other-job");
+        let mut lost = Value::Null;
+        if deleted {
+            let shell = |dir: &str| json!({"pid":123,"name":"brush","cwd":dir});
+            lost = json!({"child":shell("/work/Start (deleted)"),"foreground":shell("/work/Start (deleted)")});
+            let key = BlockKey { host_key: "lab".into(), session_id: "s".into(), block_id: "a".into() };
+            let mut pane = BlockRuntime::new(40, 12, &TerminalTheme::default());
+            let start = json!({"child":shell("/work/Start"),"foreground":shell("/work/Start")});
+            pane.process_snapshot(olo_rex_client::RpcResult { seq: 0, payload: serde_json::from_value(start).unwrap() });
+            let report = json!({"pwd":"/work/Project","owner":{"pid":123,"name":"brush"}});
+            if case == "other-job" {
+                lost["foreground"] = json!({"pid":124,"name":"editor","cwd":"/work/Other (deleted)"});
+            }
+            if !matches!(case, "report-last" | "unlinked") {
+                pane.metadata_event(0, "pwd_changed", &report);
+            }
+            if case != "unlinked" {
+                pane.foreground_changed(u64::from(case == "report-exit"), &json!({"foreground":lost["foreground"]}));
+            }
+            if case == "report-last" {
+                pane.metadata_event(0, "pwd_changed", &report);
+            }
+            if case == "report-exit" {
+                pane.metadata_event(2, "child_exited", &json!({"exit_code":0}));
+            }
+            hub.state.lock().unwrap().blocks.insert(key, Arc::new(Mutex::new(pane)));
+        }
         let _answer = hub.new_workspace_tab("lab", &initial);
         let HostWindowOp::CreateWindow { session_id, explicit_cwd, source_root_id, active_block_id, known_cwds, base_opts, feedback, permit, source, .. } = queue.try_recv().unwrap() else { panic!() };
         let work = hub.inner.start_create_window("lab", &ctrl, &endpoint, &session_id, explicit_cwd, source_root_id.as_deref(), active_block_id, known_cwds, base_opts, feedback, permit, source);
@@ -1423,7 +1480,13 @@ mod move_tests {
                     } else if case == "reconnect" {
                         host.control = Some(other.clone());
                     }
-                    if exited { json!({"last_exit":{"exit_code":0}}) } else { json!({"foreground":{"pid":123,"name":"shell","cwd":"/work/active"}}) }
+                    if exited || case == "report-exit" {
+                        json!({"last_exit":{"exit_code":0}})
+                    } else if deleted {
+                        lost.clone()
+                    } else {
+                        json!({"foreground":{"pid":123,"name":"shell","cwd":"/work/active"}})
+                    }
                 }
                 "session.view" => json!(latest),
                 "session.new_window" => {
@@ -1436,7 +1499,8 @@ mod move_tests {
                         "legacy" | "logical" => assert_eq!(cwd, "/work/Logical"),
                         "later" | "superseded" => assert_eq!(cwd, "/work/Newer"),
                         "checked" => assert_eq!(cwd, "/work/Checked"),
-                        "unverified" | "stale" => assert!(cwd.is_null(), "{case} chose {cwd}"),
+                        "report-first" | "report-last" | "report-exit" => assert_eq!(cwd, "/work/Project", "{case}"),
+                        "unverified" | "stale" | "unlinked" | "other-job" => assert!(cwd.is_null(), "{case} chose {cwd}"),
                         _ => panic!("New Tab used a stale source"),
                     }
                     json!({"window_id":"new","block_ids":["born"]})
@@ -1445,7 +1509,7 @@ mod move_tests {
             };
             reply.send(result).unwrap();
         };
-        assert_eq!(created, case == "focus" || exited);
+        assert_eq!(created, case == "focus" || exited || deleted);
         assert_eq!(result.and_then(|(tab, _)| tab).as_deref(), created.then_some("new"));
         assert!(wire.try_recv().is_err());
     }
