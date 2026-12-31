@@ -6,6 +6,110 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### The next shortcut hides Quick Terminal
+
+*16:49*
+
+Pressing Ctrl+F12 again returns the solid cursor to Studio’s Term Project tab. Quick Terminal stays in the Sessions list.
+
+![The next shortcut hides Quick Terminal](2026-12-30/164955-the-next-shortcut-hides-quick-terminal.png)
+
+### Quick Terminal opens above Studio
+
+*16:49*
+
+With Ctrl+F12 assigned to Quick Terminal, the first press opens a shell at the top of the screen. The solid blue cursor shows where typing goes.
+
+![Quick Terminal opens above Studio](2026-12-30/164955-quick-terminal-opens-above-studio.png)
+
+### Preferences shows the SSH error without offering a retry
+
+*16:49*
+
+The older Rex release reports the same failure for two actions. Preferences shows the reason under Harbor’s name and keeps Agent Screens marked “Installed”.
+
+![Preferences shows the SSH error without offering a retry](2026-12-30/164952-preferences-shows-the-ssh-error-without-offering.png)
+
+### Try Again used to request the wrong change
+
+*16:49*
+
+Choosing “On the host itself” failed. With an older Rex, Preferences said “Couldn’t update” and Try Again requested an update to the Agent Screens tools.
+
+![Try Again used to request the wrong change](2026-12-30/164949-try-again-used-to-request-the-wrong-change.png)
+
+### An older Preferences window warns about different releases
+
+*16:49*
+
+After a switch between hosts, Rex couldn’t tell which host the older window meant. Preferences asks you to reopen both programs.
+
+![An older Preferences window warns about different releases](2026-12-30/164948-an-older-preferences-window-warns-about-differen.png)
+
+### Rex asks you to choose the host again
+
+*16:49*
+
+The selected host changed before Rex received the request. The Screens page explains the refusal under Harbor’s name and keeps “On this computer” selected.
+
+![Rex asks you to choose the host again](2026-12-30/164945-rex-asks-you-to-choose-the-host-again.png)
+
+### Rex restores the full block cursor
+
+*16:49*
+
+When focus returns, the block covers both cells of 界. At 2× it spans 60 pixels and leaves the faint M beside it unchanged.
+
+![Rex restores the full block cursor](2026-12-30/164945-rex-restores-the-full-block-cursor.png)
+
+### Rex outlines both cells when focus leaves
+
+*16:49*
+
+The yellow marker points to the second cell of 界. The pink outline goes around the whole character.
+
+![Rex outlines both cells when focus leaves](2026-12-30/164945-rex-outlines-both-cells-when-focus-leaves.png)
+
+### Show Desktop restores only the Hours request
+
+*16:49*
+
+The change request has focus and still says “Show time by project today”. Hours and App Update stay minimized together on the second display.
+
+![Show Desktop restores only the Hours request](2026-12-30/164945-show-desktop-restores-only-the-hours-request.png)
+
+### App Update reopens over Hours
+
+*16:49*
+
+After a reload, the document and its App Update window return together on the first display. The unsent change request stays on the second.
+
+![App Update reopens over Hours](2026-12-30/164945-app-update-reopens-over-hours.png)
+
+### App Update came back without Hours
+
+*16:49*
+
+Show Desktop brought App Update back on the first display after Hours had moved to the second. The document stayed minimized.
+
+![App Update came back without Hours](2026-12-30/164944-app-update-came-back-without-hours.png)
+
+### Draw lines up Shadow with Line Width
+
+*16:49*
+
+The Shadow checkbox now starts at the left edge of the Line Width menu. Longer translations of “Dashed” still have room.
+
+![Draw lines up Shadow with Line Width](2026-12-30/164944-draw-lines-up-shadow-with-line-width.png)
+
+### Draw’s Shadow checkbox sat too far left
+
+*16:49*
+
+At 1.25×, the Shadow checkbox crowded the word “Dashed” and started to the left of the 3 pt menu above it.
+
+![Draw’s Shadow checkbox sat too far left](2026-12-30/164944-draw-s-shadow-checkbox-sat-too-far-left.png)
+
 ### Armada can start a new sign-in when Reconnect can’t find the old one
 
 *16:26*
