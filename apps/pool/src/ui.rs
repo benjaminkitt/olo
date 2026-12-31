@@ -4891,8 +4891,13 @@ impl PoolWindow {
         let since = t - span_mins * 60;
         let combined = merged_activity(local_activity);
         let clients_list: Vec<String> = combined.clients();
-        let lines: Vec<VecDeque<(f64, f64)>> = clients_list.iter().map(|cl| midpoints(&combined.series(cl, t, span_mins, step_mins))).collect();
-        let totals: Vec<_> = clients_list.iter().map(|cl| combined.totals(cl, since)).collect();
+        let (lines, totals): (Vec<_>, Vec<_>) = clients_list
+            .iter()
+            .map(|cl| {
+                let (steps, totals) = combined.series_with_totals(cl, t, span_mins, step_mins);
+                (midpoints(&steps), totals)
+            })
+            .unzip();
         let shown: Vec<usize> = (0..clients_list.len()).filter(|&i| i < PROVIDERS.len() || totals[i].requests > 0).collect();
         let mut draw_order = shown.clone();
         draw_order.sort_by(|&a, &b| totals[b].requests.cmp(&totals[a].requests).then_with(|| a.cmp(&b)));

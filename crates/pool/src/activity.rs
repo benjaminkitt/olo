@@ -4,7 +4,8 @@
 //! of the day for each client and reason adds a notice without changing
 //! those counts. Activity contains no credentials or request bodies. It
 //! is kept apart from the sealed accounts, in a plain file of its own
-//! (`state_dir()/pool-activity.json`), written at most once a minute.
+//! (`state_dir()/pool-activity.json`), saved once a minute and again
+//! before a handover if the counts or notices changed.
 
 use std::{collections::VecDeque, path::PathBuf};
 
@@ -71,6 +72,15 @@ pub struct Totals {
     pub output_tokens: u64,
 }
 
+impl Totals {
+    fn include(&mut self, minute: &Minute) {
+        self.requests += u64::from(minute.requests);
+        self.failed += u64::from(minute.failed);
+        self.input_tokens += minute.input_tokens;
+        self.output_tokens += minute.output_tokens;
+    }
+}
+
 pub fn path() -> PathBuf {
     olo_xdg::state_dir().join("pool-activity.json")
 }
@@ -96,14 +106,34 @@ impl Activity {
         true
     }
 
+    // A turn can finish before the initial activity read. It may
+    // belong to a minute already in the file.
+    pub(crate) fn merge_minutes(&mut self, minutes: VecDeque<Minute>) {
+        for row in minutes {
+            match self.position(row.minute, &row.client) {
+                Ok(i) => {
+                    let m = &mut self.minutes[i];
+                    m.requests = m.requests.saturating_add(row.requests);
+                    m.failed = m.failed.saturating_add(row.failed);
+                    m.input_tokens = m.input_tokens.saturating_add(row.input_tokens);
+                    m.output_tokens = m.output_tokens.saturating_add(row.output_tokens);
+                }
+                Err(at) => self.minutes.insert(at, row),
+            }
+        }
+    }
+
+    // The existing row or where a new one belongs.
+    fn position(&self, minute: i64, client: &str) -> Result<usize, usize> {
+        let at = self.minutes.partition_point(|m| m.minute <= minute);
+        self.minutes.range(..at).rev().take_while(|m| m.minute == minute).position(|m| m.client == client).map(|k| at - 1 - k).ok_or(at)
+    }
+
     /// Count request `r` in its minute.
     pub fn record(&mut self, r: &Request) {
         let minute = r.at.div_euclid(60);
         let client = if r.client.is_empty() { "Other" } else { r.client.as_str() };
-        // Kept in order: the place after every minute up to its own.
-        let at = self.minutes.partition_point(|m| m.minute <= minute);
-        let same = self.minutes.range(..at).rev().take_while(|m| m.minute == minute).position(|m| m.client == client).map(|k| at - 1 - k);
-        let i = same.unwrap_or_else(|| {
+        let i = self.position(minute, client).unwrap_or_else(|at| {
             self.minutes.insert(at, Minute { minute, client: client.to_owned(), ..Default::default() });
             at
         });
@@ -145,13 +175,21 @@ impl Activity {
     /// from its start to its end at its count (per minute, so a span's
     /// stretches of any length read the same), oldest first.
     pub fn series(&self, client: &str, now: i64, span: i64, bucket: i64) -> VecDeque<(f64, f64)> {
+        self.series_with_totals(client, now, span, bucket).0
+    }
+
+    /// The plotted rates and their legend count the same minutes, ending
+    /// with the current minute even if another computer's clock is ahead.
+    pub fn series_with_totals(&self, client: &str, now: i64, span: i64, bucket: i64) -> (VecDeque<(f64, f64)>, Totals) {
         let bucket = bucket.max(1);
         let end = now.div_euclid(60) + 1;
         let n = (span / bucket).max(1);
         let start = end - n * bucket;
         let mut counts = vec![0u32; n as usize];
+        let mut totals = Totals::default();
         for m in self.minutes.iter().filter(|m| m.client == client && m.minute >= start && m.minute < end) {
             counts[((m.minute - start) / bucket) as usize] += m.requests;
+            totals.include(m);
         }
         let mut out = VecDeque::with_capacity(counts.len() * 2);
         for (k, count) in counts.into_iter().enumerate() {
@@ -160,24 +198,26 @@ impl Activity {
             out.push_back((from as f64, rate));
             out.push_back(((from + bucket * 60) as f64 - 0.001, rate));
         }
-        out
+        (out, totals)
     }
 
     /// `client`'s totals since `since` (seconds).
     pub fn totals(&self, client: &str, since: i64) -> Totals {
         let first = since.div_euclid(60);
-        self.minutes.iter().filter(|m| m.client == client && m.minute >= first).fold(Totals::default(), |mut t, m| {
-            t.requests += m.requests as u64;
-            t.failed += m.failed as u64;
-            t.input_tokens += m.input_tokens;
-            t.output_tokens += m.output_tokens;
-            t
-        })
+        let mut totals = Totals::default();
+        for m in self.minutes.iter().filter(|m| m.client == client && m.minute >= first) {
+            totals.include(m);
+        }
+        totals
     }
 
     /// What was kept, if there is any.
     pub fn load() -> Activity {
-        let mut a: Activity = std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        Self::load_from(&path())
+    }
+
+    pub(crate) fn load_from(path: &std::path::Path) -> Activity {
+        let mut a: Activity = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         a.prune(crate::model::now());
         a.minutes.make_contiguous().sort_by_key(|m| m.minute);
         a
@@ -185,16 +225,19 @@ impl Activity {
 
     /// Keep it (if changed): a new file put in place of the old.
     pub fn save(&mut self) -> std::io::Result<()> {
+        self.save_to(&path())
+    }
+
+    pub(crate) fn save_to(&mut self, path: &std::path::Path) -> std::io::Result<()> {
         if !self.dirty {
             return Ok(());
         }
-        let path = path();
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, serde_json::to_vec(self).map_err(std::io::Error::other)?)?;
-        std::fs::rename(&tmp, &path)?;
+        std::fs::rename(&tmp, path)?;
         self.dirty = false;
         Ok(())
     }
@@ -207,6 +250,34 @@ mod tests {
 
     fn request(at: i64, client: &str, outcome: Outcome) -> Request {
         Request { at, model: "m".into(), client: client.into(), outcome, status: 200, ms: 1, usage: Usage { requests: 1, input_tokens: 10, output_tokens: 2 } }
+    }
+
+    #[test]
+    fn the_legend_counts_only_the_minutes_drawn() {
+        let noon = 12 * 3600;
+        let now = noon + 45;
+        for (span, bucket) in [(60, 1), (360, 5), (1440, 15)] {
+            // At 12:00:45, Last Hour starts at 11:01. A lone 11:00:05
+            // request used to appear in the legend above an empty graph.
+            let first = noon - (span - 1) * 60;
+            let mut a = Activity::default();
+            a.record(&request(first - 55, "Codex", Outcome::Failed));
+            let (empty, totals) = a.series_with_totals("Codex", now, span, bucket);
+            assert!(empty.iter().all(|&(_, rate)| rate == 0.0));
+            assert_eq!(totals, Totals::default());
+
+            // A minute from a host whose clock is ahead, then late arrivals.
+            a.record(&request(noon + 60, "Codex", Outcome::Failed));
+            a.record(&request(first, "Codex", Outcome::RateLimited));
+            a.record(&request(noon, "Claude Code", Outcome::Completed));
+            a.record(&request(now, "Codex", Outcome::Completed));
+            let (line, totals) = a.series_with_totals("Codex", now, span, bucket);
+            let rate = 1.0 / bucket as f64;
+            assert_eq!(line.front(), Some(&(first as f64, rate)));
+            assert_eq!(line.back().unwrap().1, rate);
+            assert_eq!(line.iter().step_by(2).filter(|p| p.1 > 0.0).count(), 2);
+            assert_eq!(totals, Totals { requests: 2, failed: 1, input_tokens: 20, output_tokens: 4 });
+        }
     }
 
     #[test]
