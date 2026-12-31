@@ -408,7 +408,7 @@ struct Writes {
     active: usize,
     finishing: bool,
     closed: bool,
-    // Only a handover needs the activity from its last vault snapshot.
+    // A handover or service stop keeps Activity through the last vault snapshot.
     activity: Option<Activity>,
     resume_sign_ins: Vec<Box<dyn FnOnce() + Send>>,
     // The pipe can close before the reader finishes its last record.
@@ -1111,10 +1111,10 @@ impl Shared {
         if self.drain.overlapping() || self.writes.lock().unwrap().predecessor.as_ref().is_some_and(|reader| !reader.is_finished()) {
             return Err(/* words */ "Wait for the last change to finish, then try again.".into());
         }
-        self.finish_saving(within, self.activity_writer.get().is_some())
+        self.finish_saving(within)
     }
 
-    fn finish_saving(&self, within: Duration, handover: bool) -> Result<LastSave, String> {
+    fn finish_saving(&self, within: Duration) -> Result<LastSave, String> {
         let end = std::time::Instant::now() + within;
         let left = || end.saturating_duration_since(std::time::Instant::now());
         let late = || "Token Manager couldn’t finish saving its accounts in time.".to_owned();
@@ -1129,12 +1129,13 @@ impl Shared {
         // The desktop keeps the guard across the kit's exec callbacks.
         let shared = self.me.get().and_then(std::sync::Weak::upgrade).ok_or("Token Manager has already stopped.")?;
         writes.finishing = true;
-        writes.activity = handover.then(Activity::default);
+        let with_activity = self.activity_writer.get().is_some();
+        writes.activity = with_activity.then(Activity::default);
         drop(writes);
         let last = LastSave { shared, stopped: false };
         // The periodic writer checks finishing before taking another copy.
         // Wait off the locks for its initial load or last pending write.
-        if handover && !self.activity_settled(None, left()) {
+        if with_activity && !self.activity_settled(None, left()) {
             return Err(late());
         }
         loop {
@@ -1170,7 +1171,7 @@ impl Shared {
 
     /// Stop only after the last vault write has succeeded.
     pub fn stop(&self, within: Duration) -> Result<(), String> {
-        let mut saved = self.finish_saving(within, false)?;
+        let mut saved = self.finish_saving(within)?;
         self.drain.retire();
         saved.stopped = true;
         Ok(())
@@ -8089,7 +8090,7 @@ mod tests {
         let next = Shared::new(store().read().unwrap(), Some(store()), fake(), move || {
             let _ = changed.send(());
         });
-        next.start_activity(activity);
+        next.start_activity(activity.clone());
         next.drain.took_over_from(old.drain.finishing().unwrap());
         next.follow_predecessor();
         old.drain.retire();
@@ -8099,7 +8100,13 @@ mod tests {
         next.keep(HANG_GUARD).unwrap();
         assert!(next.activity_settled(None, HANG_GUARD));
         assert_eq!(store().read().unwrap().accounts[0].total, Usage { requests: 3, input_tokens: 21, output_tokens: 8 });
-        assert_eq!(next.activity(totals), crate::activity::Totals { requests: 3, failed: 0, input_tokens: 21, output_tokens: 8 });
+        let all = crate::activity::Totals { requests: 3, failed: 0, input_tokens: 21, output_tokens: 8 };
+        assert_eq!(next.activity(totals), all);
+
+        // Stop before the next minute tick. Reopening Activity must
+        // still show the turn the previous copy sent through the pipe.
+        next.stop(HANG_GUARD).unwrap();
+        assert_eq!(totals(&Activity::load_from(&activity)), all);
     }
 
     #[test]

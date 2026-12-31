@@ -4,8 +4,9 @@
 //! of the day for each client and reason adds a notice without changing
 //! those counts. Activity contains no credentials or request bodies. It
 //! is kept apart from the sealed accounts, in a plain file of its own
-//! (`state_dir()/pool-activity.json`), saved once a minute and again
-//! before a handover if the counts or notices changed.
+//! (`state_dir()/pool-activity.json`). The worker saves changes once a
+//! minute and before a handover or service stop. If the write fails,
+//! the worker logs a warning and lets the handover or stop proceed.
 
 use std::{collections::VecDeque, path::PathBuf};
 
