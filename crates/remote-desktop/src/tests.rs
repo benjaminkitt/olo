@@ -39,7 +39,7 @@ use crate::{
 
 /// Only ends a broken test.
 const HANG_GUARD: Duration = Duration::from_secs(75);
-const PASSWORD: &str = "ABCDE-FGHJK-MNPQR-STUVW";
+pub(super) const PASSWORD: &str = "ABCDE-FGHJK-MNPQR-STUVW";
 
 /// Loopback addresses of a test's own, standing in for its Ethernet and
 /// Tailscale addresses (each test its own, so tests can run together).
@@ -644,16 +644,42 @@ async fn connect_with(addr: SocketAddr, how: SignIn, between: impl AsyncFnOnce()
 /// A device signed in, with what the service sent after the sign-in still
 /// to be read.
 async fn connect_framed(addr: SocketAddr, how: SignIn, between: impl AsyncFnOnce()) -> Result<ironrdp_tokio::TokioFramed<tokio_rustls::client::TlsStream<TcpStream>>, String> {
-    use ironrdp_tokio::{TokioFramed, connect_begin, connect_finalize, mark_as_upgraded, reqwest::ReqwestNetworkClient};
     let password = match how {
         SignIn::Wrong => "WRONG-WRONG-WRONG-WRONG",
         SignIn::With(password) => password,
         SignIn::Right | SignIn::SkipNla => PASSWORD,
     };
+    sign_in_framed(addr, client_config(password, how != SignIn::SkipNla), between, ironrdp_tokio::reqwest::ReqwestNetworkClient::new()).await
+}
+
+pub(super) async fn graphics_peer(addr: SocketAddr) -> Result<ironrdp_tokio::TokioFramed<tokio_rustls::client::TlsStream<TcpStream>>, String> {
+    struct LoopbackOnly;
+    impl ironrdp_tokio::NetworkClient for LoopbackOnly {
+        async fn send(&mut self, _: &ironrdp_connector::sspi::generator::NetworkRequest) -> ironrdp_connector::ConnectorResult<Vec<u8>> {
+            Err(ironrdp_connector::general_err!("unexpected network request during loopback sign-in"))
+        }
+    }
+    assert!(addr.ip().is_loopback());
+    let mut config = client_config(PASSWORD, true);
+    config.support_dyn_vc_gfx_protocol = true;
+    config.desktop_size = ironrdp_connector::DesktopSize { width: 640, height: 480 };
+    sign_in_framed(addr, config, async || {}, LoopbackOnly).await
+}
+
+async fn sign_in_framed(
+    addr: SocketAddr,
+    config: ironrdp_connector::Config,
+    between: impl AsyncFnOnce(),
+    mut network: impl ironrdp_tokio::NetworkClient,
+) -> Result<ironrdp_tokio::TokioFramed<tokio_rustls::client::TlsStream<TcpStream>>, String> {
+    use ironrdp_tokio::{TokioFramed, connect_begin, connect_finalize, mark_as_upgraded};
     let stream = TcpStream::connect(addr).await.map_err(|e| format!("connect: {e}"))?;
     let local = stream.local_addr().map_err(|e| e.to_string())?;
     let mut framed = TokioFramed::new(stream);
-    let mut connector = ironrdp_connector::ClientConnector::new(client_config(password, how != SignIn::SkipNla), local);
+    let mut connector = ironrdp_connector::ClientConnector::new(config, local);
+    if connector.config.support_dyn_vc_gfx_protocol {
+        connector.attach_static_channel(ironrdp_dvc::DrdynvcClient::new());
+    }
     let should_upgrade = connect_begin(&mut framed, &mut connector).await.map_err(|e| format!("negotiation: {e}"))?;
     between().await;
     let stream = framed.into_inner_no_leftover();
@@ -661,7 +687,7 @@ async fn connect_framed(addr: SocketAddr, how: SignIn, between: impl AsyncFnOnce
     let public_key = ironrdp_tls::extract_tls_server_public_key(&cert).ok_or("no public key")?.to_owned();
     let upgraded = mark_as_upgraded(should_upgrade, &mut connector);
     let mut framed = TokioFramed::new(stream);
-    connect_finalize(upgraded, connector, &mut framed, &mut ReqwestNetworkClient::new(), "localhost".into(), public_key, None).await.map_err(|e| format!("sign-in: {e}"))?;
+    connect_finalize(upgraded, connector, &mut framed, &mut network, "localhost".into(), public_key, None).await.map_err(|e| format!("sign-in: {e}"))?;
     Ok(framed)
 }
 
