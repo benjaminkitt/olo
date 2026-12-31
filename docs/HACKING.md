@@ -4017,6 +4017,27 @@ switched to two columns when the Frame added a bar, even though the page
 had the same width. The shorter layout dropped the bar and started the
 cycle again.
 
+When a window keeps a whole-point dimension or will return to a
+previous size, take it from `WindowCx::whole_point_window_size()`.
+For example, DeskCalc changes height when you switch keypads. A
+266-point width at 1.25× occupies 333 device pixels. The viewport
+measures 266.4 points. Asking for that width at 1.5× can make the
+window wider. Use the full viewport for drawing. Keep an intentional
+fractional size, such as the width of a picture-in-picture window,
+at its own precision. A resizable dialog that fills the viewport
+already fits. Only round up when its content needs more height.
+Compare the measured content with the root from the same layout.
+During a scale change, the old layout can still fill the previous
+viewport when the window already has its new size.
+
+`WindowCx::held_state()` tells a view whether the compositor holds
+the window in a tile, maximized or full screen. Check `resizing`
+too before saving a size or asking for one. Restore can clear the
+tiled sides while the window still has the tile's dimensions. The
+last configure can end the resize without changing the size. The
+stage delivers the state and size together. Use `headless_configure`
+in a window test to exercise both steps.
+
 A window that should open at the size it was last left at says so:
 `WindowOptions::keep_size("main")` (a name among the app's windows;
 `size` is its first). Its size is noted as it changes, in memory (a
@@ -6891,9 +6912,11 @@ it.
   If the colors are too close, a line in the title color marks the
   edge facing the content. The title keeps the content's ink if it
   reaches 4.5:1. Otherwise `chosen_folder` moves it toward whichever
-  of black and white gives more contrast. A tinted tab keeps its
-  outline along the content edge. Ungrouped tabs keep the content
-  colors. Terminal enables the tint by default. Change it in
+  of black and white gives more contrast. The Close mark needs
+  3:1. When replacing an unreadable color, aim for 20% more
+  contrast to allow for Night Light. A tinted tab keeps its outline
+  along the content edge. Ungrouped tabs keep the content fill.
+  Terminal enables the tint by default. Change it in
   Preferences ▸ Terminal ▸ Appearance ▸ Tabs. A tab with
   `faded: Some(why)` is left out of something the window shows
   (Terminal's Hide When Tiled): its icon and title drawn at
@@ -9069,6 +9092,14 @@ scope of their own as they start (`app-com.google.Chrome-<pid>.scope`,
 session's bus) the call fails quietly and the program stays where it
 was. `jato dev test -p olo-xdg scope -- --ignored` makes one real scope,
 for a 3-second `sleep`.
+
+A short-lived launcher must give the request time to reach the
+manager. `olo-open`, the Open button in Screenshot’s notification
+and Token Manager’s sign-in link launcher each collect their
+requests in `olo_xdg::scope::Pending`. Open all targets first, then
+call `finish()` once. The two-second deadline covers the whole batch.
+The apps keep running after the command returns. Desktop windows
+never wait for the manager.
 
 * **Other programs** (Chrome, GTK and Qt apps, terminals) connect to
   `wayland-N`, which belongs to `olo-wlproxy` (`crates/wlproxy`).
@@ -23661,7 +23692,10 @@ Screens' Export Video uses too).
 - **Editing** (the Viewer's `video_edit.rs`: Edit ▸ Edit Video…, ⌘E;
   `olo-viewer --edit PATH`, the card's Edit, which a running Viewer is
   handed): CleanShot X's editor, under the playing video (the window
-  grown by it, within its screen). A timeline: pictures along it (48
+  grown by it, within its screen). Done restores the size the player
+  had before the timeline opened. If you resize the editor, Viewer
+  keeps the new size. A tiled or full-screen window stays in place.
+  The timeline shows pictures from the video (48
   made in one pass by `olo_video::read::Video::pictures_near`, at the
   timeline's height for the window's scale, each tile the one made
   nearest its middle, one pixel a device pixel; made again when the
@@ -24945,7 +24979,13 @@ offer).
   black bands; its size comes back on leaving. A picture and a video
   have it too (their menu bar gone). What a window was showing (a PDF's
   page, Presentation and the size to go back to) is kept across an
-  upgrade in place (`Shown`, in `SavedDoc`).
+  upgrade in place (`Shown`, in `SavedDoc`). Viewer stores the
+  window size in whole points. Round sizes from older versions on
+  restore so repeated presentations keep the original dimensions
+  when you switch displays. Entering Presentation while tiled keeps
+  the tile's size. If you leave Presentation or close the video
+  timeline in a tile, Viewer waits for Restore to finish before
+  returning the window to its earlier size.
   **A page is shown a texture pixel to a device pixel, and a picture in
   it at full quality** (Ben, 2026-11-16: a PDF of 3840 × 2160 slides
   "is showing as lower quality with visible artifacts but if i use a
@@ -25164,7 +25204,12 @@ keys, Haiku's scientific rows above them, or none; the context menu
 switches keypads, angle units and copies/pastes. `expr.rs` is the whole
 calculator (lexer, recursive descent, `format` for 15 significant digits)
 and is unit-tested; keep new functions in `FUNCTIONS` and on the keypad
-together. After =, a digit starts afresh and an operator carries on.
+together. A function key supplies the opening parenthesis. The π key
+enters the number on its own. After =, a digit starts a new sum and
+an operator continues the old one. Arm `TextField::replace_next_typed`
+when displaying the result so Undo can restore it in one step.
+Moving the caret or selecting part of the number cancels that
+replacement. Keypad clicks leave focus in the field for the next key.
 On the desktop, `deskcalc.json` keeps the settings, last expression
 and history together. An Agent Screen starts with the desktop’s
 keypad and angle unit, then saves its own choices and calculations
@@ -28639,11 +28684,20 @@ What it looks for:
   administrator action on Intel systems. Doctor reports the configured
   UID and the running seat compositor's credentials separately. The
   graphics driver determines the actual queue priority.
-- **The system's services can run on the window server's core**
-  (advice, with the kept core on and systemd's drop-in missing or for
-  another core): Keep Them Off writes it and moves what runs now
-  (`apps/doctor/src/kept_core.rs`); with the kept core turned off and
-  the drop-in still there, Let Them Back removes it.
+- **Kept Core for system services.** When Olo reserves a core and
+  systemd has no drop-in for it, Keep Them Off writes the file
+  and moves running programs (`apps/doctor/src/kept_core.rs`).
+  If an older file lists processors that no longer match this
+  computer, choose Update. When Kept Core is off, Let Them Back
+  removes Olo's file. Review an outdated list separately before
+  changing it.
+
+  An administrator might have added a service setting or changed
+  the file's permissions. Doctor and Preferences leave a custom
+  or unreadable file alone. Check the file again before moving
+  any programs. Doctor keeps the Undo record but hides the action
+  until it can verify the file. The window server's own setting
+  remains available.
 - **Bluetooth not listening for the AirPods** (only with AirPods
   paired): BlueZ started without its experimental interfaces, where its
   advertisement monitor is. Fixed by a drop-in
@@ -33958,6 +34012,10 @@ Powerline's, `colors::graphic`). Per cell after faint and inverse;
 14 ns a cell legible already, 56 ns moved, and the last pair is kept
 (colors come in runs), on rows rebuilt only.
 
+A wide character occupies two cells. If a selection touches either
+cell, Copy includes the character and Terminal highlights both cells.
+Dragging backward onto the second cell must give the same result.
+
 Programs learn the colors by asking: OSC 4/10/11 are answered with the
 scheme's own (`session.rs`), and light or dark with DEC mode 2031 (as
 contour, Ghostty and kitty do, and Neovim reads): `CSI ? 996 n` is
@@ -36673,7 +36731,29 @@ deferred so the Tracker can update the window back):
   offset), never from where it was last drawn: a drawing is laid out
   where its content would be unscrolled, and the stage moves it.
   The column preview is keyed by its file and the thumbnails made
-  (`thumbs::made`).
+  (`thumbs::made`). Measure the visible part again after a horizontal
+  scroll. A narrow preview puts values under their labels and can
+  put the time under the date. Keep the time and AM or PM together.
+  Leave a gap between stacked fields and count those gaps before
+  sizing the thumbnail. A short window shows only complete rows.
+
+  File dates use signed time. One nanosecond before the Unix epoch
+  belongs to the previous second. Rex reports whole seconds rounded
+  down and a positive or zero fraction. A link needs its own valid
+  timestamps before a move can remove the original. Armada keeps
+  signed milliseconds, including zero. Use a dash when the date is
+  missing or the local calendar cannot represent it.
+
+  TAR listings and extraction both use the PAX modification time
+  when present. A time of `-0.25` belongs to the last second of
+  1969 in UTC. When writing a GNU TAR, extend the sign across all
+  12 bytes of a negative timestamp so other readers see the same date.
+
+  ZIP’s DOS date starts in 1980. Olo keeps earlier dates in the NTFS
+  time field, with a Unix timestamp too for 1970 through 1979. On
+  read, prefer a valid NTFS modification time, then an unambiguous
+  Unix time, then the DOS date. The list and extraction both use
+  whole seconds.
 - **Navigator bar and remote Rex hosts (`rex://HOST/PATH`)** (2026-11-25;
   `crates/kit-base/src/tracker.rs`, `crates/kit/src/go_to.rs`,
   `crates/rex-link/src/fs_op.rs`, `apps/rex/src/files_sock.rs`,
@@ -38750,8 +38830,9 @@ to the same profile. The extension consumes the ticket and only opens
 a tab if its window still has focus. If the pick fails, the picker
 explains the failure and refreshes the previews in their previous
 order. The selected window keeps its ID if it is still there. If it
-closed, Return waits for another choice. The picker offers Cancel and
-New Window even if every window closed.
+closed, Return waits for another choice. Update the fitted width with
+`olo_kit::set_fitted_width` when the grid gains or loses a column.
+The picker offers Cancel and New Window even if every window closed.
 
 **Without Olo’s extension**, the picker warns that Chrome opens a link
 in a regular window even when you choose an Incognito window. Chrome
@@ -41795,11 +41876,18 @@ things stand with the servers.
   too. A draft made from an occurrence says how the *event* repeats
   (made from the occurrence's own text, "Never", saving for all of them
   ended the series: found by trying it).
+  Calendar and To-Do use `event::stamp` on a new item. On an
+  existing item, `event::stamp_edit` updates `DTSTAMP` and
+  `LAST-MODIFIED`. Keep the original `CREATED` if present.
+  An imported event or task may have no known creation date.
 - **`editor.rs`**: the event's window (New Event…, ⌘N; an event
   double-clicked, or Return, or ⌘E): title, where, calendar (a new
   event's; one there stays in its own), All day, starts and ends as
   typed, Repeats (the usual ways; another way is said and left as it
   is) and Until, a reminder, notes. Moving the start moves the end.
+  Save reports the first invalid field. While the warning is visible,
+  changing a date, time, guest list or repeat setting checks it again.
+  A valid correction clears the warning before the next Save.
   Save hands the main window a `Saving`; for an occurrence of a
   repeating event the main window asks "only this one, or every one of
   them?" (Only This One is Return's: the smaller change). Delete asks
@@ -46240,9 +46328,37 @@ on `127.0.0.1:17892` (`OLO_POOL_PROXY_PORT`) as the clients' proxy.
   at a time, hovering says each one's rate; totals, failures and tokens
   in the legend), from `activity.rs`: each minute's requests by client,
   counted as each request ends and kept for a day in a plain file of its
-  own (`state_dir()/pool-activity.json`, only counts, so not in the
-  sealed vault), written at most once a minute. Below it, Codex's
-  service (`running::scan`): its version, since when, whether it is on
+  own (`state_dir()/pool-activity.json`). Activity keeps counts and
+  direct-use notices. During normal operation its worker writes at
+  most once a minute. For a handover the worker finishes earlier
+  writes and saves the minutes through the last account snapshot.
+  The retiring copy sends later requests and direct-use notices
+  through the handover pipe. A direct-use notice can reach Activity
+  before the vault opens. It adds no tokens to the totals. If launch
+  fails, the old copy keeps counting.
+
+  The legend counts the same minutes as the plotted line, including
+  the current minute. Recent Requests still uses exact timestamps.
+  A host whose clock is ahead cannot add future minutes to the
+  legend or the daily counts in `--status --json`.
+
+  Measure the space left below the warnings on all three tabs. Keep
+  account actions and the first row in reach. When a graph and its
+  legend won’t fit, leave the time range with Recent Requests.
+  On Service, reserve the switches and footer before making room for
+  Running Sessions. The list needs a heading and one complete row.
+  When the host name would hide the reason for a failure, show
+  “Unreachable” and keep the full message in the tip and accessibility
+  tree. Count the default button's focus ring along with its label
+  when deciding whether the warning's actions fit on one line.
+  A short window can fit the heading but cut off the port number.
+  Stack the buttons if the conflict message needs more than two
+  lines beside them.
+  Accounts uses short captions when needed. Each tip and button
+  value still names the full action.
+
+  The Service tab shows Codex’s service (`running::scan`), its version,
+  how long it has run, whether it is on
   the current settings, where its connections go, its conversations
   (title, folder, working or waiting for you), and **Restart**
   (`codex_daemon::restart_now`, on a worker thread); then each Claude
