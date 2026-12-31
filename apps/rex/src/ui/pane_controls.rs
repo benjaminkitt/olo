@@ -879,7 +879,7 @@ mod tests {
 
     fn area(strip: Option<PaneControl>) -> WorkspaceArea {
         let mut parts: Vec<_> = strip.into_iter().collect();
-        parts.extend([PaneControl::Breadcrumbs, PaneControl::FindBar, grid(&["pane.split.right", "pane.split.down", "pane.close"], "client.tab.new")]);
+        parts.extend([PaneControl::Breadcrumbs, PaneControl::FindBar, grid(&["pane.copy_ref", "pane.split.right", "pane.split.down", "pane.close"], "client.tab.new")]);
         WorkspaceArea::new(parts).unwrap()
     }
 
