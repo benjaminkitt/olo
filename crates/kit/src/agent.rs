@@ -227,11 +227,12 @@ pub fn tree(cx: &mut WindowCx) -> WindowTree {
             parent: Some(1),
             role: n.role.into(),
             name,
-            // Spaces and final line breaks are part of a document or
-            // filename. A client may use the value to check its next edit.
+            // Keep spaces and final line breaks when a client checks its
+            // edit. An empty input has a value even after the last deletion.
             value: match n.role {
                 "PasswordInput" => None,
-                "TextInput" | "MultilineTextInput" | "Cell" => n.value.as_ref().filter(|v| !v.is_empty()).map(ToString::to_string),
+                "TextInput" | "MultilineTextInput" => n.value.as_ref().map(ToString::to_string),
+                "Cell" => n.value.as_ref().filter(|v| !v.is_empty()).map(ToString::to_string),
                 _ => text(&n.value),
             },
             detail: if password { None } else { text(&n.detail) },
@@ -1125,7 +1126,12 @@ mod tests {
                     .flex_col()
                     .child(bar)
                     .child(TextControl::new(cx, &self.0))
+                    .child(div().h(px(25.)).agent("TextInput", "Via").agent_value(""))
+                    .child(div().h(px(25.)).agent("TextInput", "Booking reference"))
+                    .child(div().h(px(25.)).agent("MultilineTextInput", "Requests").agent_value(""))
                     .child(div().h(px(25.)).agent("MultilineTextInput", "Notes").agent_value("\t \n\n"))
+                    .child(div().h(px(25.)).agent("Cell", "Seat").agent_value(""))
+                    .child(div().h(px(25.)).agent("Cell", "Route").agent_value("  "))
                     .child(div().h(px(25.)).agent("PasswordInput", "Passcode").agent_value("private test value"))
             }
         }
@@ -1161,7 +1167,17 @@ mod tests {
         assert!(on(&window, |cx| tree(cx).nodes.iter().all(|n| n.role != "PasswordInput" || n.value.is_none())).unwrap());
         let field = shown.nodes.iter().find(|n| n.name.as_deref() == Some("Destination")).unwrap();
         assert_eq!(field.value.as_deref(), Some("  Canberra  "));
-        assert!(shown.nodes.iter().any(|n| n.role == "MultilineTextInput" && n.value.as_deref() == Some("\t \n\n")));
+        for (role, name, value) in [
+            ("TextInput", "Via", Some("")),
+            ("TextInput", "Booking reference", None),
+            ("MultilineTextInput", "Requests", Some("")),
+            ("MultilineTextInput", "Notes", Some("\t \n\n")),
+            ("Cell", "Seat", None),
+            ("Cell", "Route", Some("  ")),
+        ] {
+            let node = shown.nodes.iter().find(|n| n.role == role && n.name.as_deref() == Some(name)).unwrap();
+            assert_eq!(node.value.as_deref(), value, "{name}");
+        }
         let field = field.id;
         assert!(commands::focus(pid, field));
         assert_eq!(invoke("show-ticket".into(), None, None), Some(InvocationResult::Handled(true)));

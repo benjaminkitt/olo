@@ -748,10 +748,9 @@ def exercise_hosts(session, title, studio, intent, invoke, client_id, *, check, 
                       and outer["y"] < inner["y"] < outer["y"] + outer["height"],
                       f"Add Host opened at {inner} away from Preferences at {outer}.")
                 setup = "Set Rex up there if it needs it"
-                # The kit omits the value of an empty field.
                 for label in ("Address", "Name"):
                     current, field = session.find(label, caption, role="TextInput", enabled=True)
-                    check(same(form, current) and not field.get("value"), f"Expected an empty {label} field in Add Host.")
+                    check(same(form, current) and field.get("value") == "", f"Expected an empty {label} field in Add Host.")
                 session.find("Add", caption, role="Button", enabled=False)
                 check(not session.locate(setup, caption), "An empty address offered server setup.")
                 session.fill("Address", caption, "unix:///work/rex.sock")

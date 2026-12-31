@@ -835,7 +835,7 @@ fn notes_follow_their_inputs_and_keep_the_form_and_action_gaps() {
     let removed = named(&before, "Berth 12 is occupied.").height + m::TIGHT;
     near(named(&before, "Availability").y - named(&after, "Availability").y, removed, "clearing an error also removes its gap");
     click_button(w, "Delete");
-    assert!(named(&lint::nodes(w), "Berth input").value.is_none());
+    assert_eq!(named(&lint::nodes(w), "Berth input").value.as_deref(), Some(""));
     assert!(on(w, |w, _| w.picture.as_ref().unwrap().state["berth"] == ""));
     w.close();
 }

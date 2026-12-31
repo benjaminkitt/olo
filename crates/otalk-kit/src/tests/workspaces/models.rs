@@ -699,7 +699,8 @@ fn changing_scale_keeps_the_sign_in_form_but_another_display_starts_empty() -> a
     wait(w);
     assert!(!connect());
     for name in ["Computer", "Username"] {
-        assert!(nodes().into_iter().find(|n| n.role == "TextInput" && n.name.as_deref() == Some(name)).unwrap().value.is_none());
+        let field = nodes().into_iter().find(|n| n.role == "TextInput" && n.name.as_deref() == Some(name)).unwrap();
+        assert_eq!(field.value.as_deref(), Some(""), "{name}");
     }
     w.close();
     Ok(())

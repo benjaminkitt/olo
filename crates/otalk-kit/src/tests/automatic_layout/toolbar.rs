@@ -20,7 +20,8 @@ fn a_search_field_uses_the_current_compact_hint_only_when_needed() {
     let check = |width, expected: &str| {
         let nodes = room(w, width, 220, 1.5);
         let field = part(&nodes, "TextInput", "Font search");
-        assert!(field.enabled && field.value.is_none());
+        assert!(field.enabled);
+        assert_eq!(field.value.as_deref(), Some(""));
         let ink = lint::drawn(w, review::drawn_text);
         let hints = ink.iter().filter(|t| matches!(t.label.as_str(), "Find" | "Family" | "Find a font family or style")).map(|t| t.label.as_str()).collect::<Vec<_>>();
         assert_eq!(hints, [expected], "{width} pt, {ink:?}");

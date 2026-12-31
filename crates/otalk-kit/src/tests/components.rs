@@ -109,7 +109,7 @@ fn a_remote_display_only_reports_its_phase_to_the_installed_app() {
         idle();
         assert_eq!(read(w, "Events"), "idle/0");
         for field in ["Computer", "Username"] {
-            assert!(node(w, "TextInput", field).value.is_none());
+            assert_eq!(node(w, "TextInput", field).value.as_deref(), Some(""), "{field}");
         }
         assert!(node(w, "PasswordInput", "Password").value.is_none());
         assert!(!node(w, "Button", "Connect").enabled);
@@ -178,7 +178,7 @@ fn only_the_same_remote_display_restores_the_account_from_a_draft_or_handoff() -
             let other = open(saved);
             let w = &other.windows[&1];
             for field in ["Computer", "Username"] {
-                assert!(node(w, "TextInput", field).value.is_none(), "{source} restored {field} in a different display");
+                assert_eq!(node(w, "TextInput", field).value.as_deref(), Some(""), "{source}, {field} in a different display");
             }
             assert!(!node(w, "Button", "Connect").enabled);
             if cold {
