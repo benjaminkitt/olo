@@ -130,6 +130,35 @@ fn a_tray_meter_reports_the_whole_button_to_agents() {
     }
 }
 
+#[test]
+fn quota_rows_show_their_names_even_when_the_full_list_does_not_fit() {
+    use olo_protocol::deskbar::{Measure, Widget};
+
+    let home = crate::test_dir::new("quota-rows-");
+    if own_program_with(std::thread::current().name().unwrap(), |child| {
+        child.env_clear().env("HOME", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_LANGUAGE", "de").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+    })
+    .is_some()
+    {
+        return;
+    }
+    let bar = Bar::open(Spot::TopRight);
+    let pair = Widget::new(1, Measure::pool("claude", &["5-hour", "Weekly"]));
+    let quotas = Measure::pool("codex", &["5-hour", "Weekly", "Weekly Fable", "Weekly Opus", "Code Review Weekly"]);
+    let mut named = Widget::new(3, quotas.clone());
+    named.name = Some("Weekly".into());
+    bar.model.read().live.widgets = vec![pair, Widget::new(2, quotas), named];
+    bar.window.with(|cx| cx.refresh());
+    olo_kit::lint::settle(&bar.window);
+
+    // A blank row can still report its full name to agents. Check the text painted on that row too.
+    let (ink, nodes) = drawn(&bar.window, |cx| (olo_kit::review::drawn_text(cx), agent::tree(cx).nodes));
+    for (name, visible) in [("Claude 5 Stunden, Wöchentlich", "Claude 5h/Woche"), ("Codex 5 Stunden, Wöchentlich, Weekly Fable, Weekly Opus, Code Review Weekly", "Codex 5"), ("Weekly", "Weekly")] {
+        let row = nodes.iter().find(|n| n.role == "Meter" && n.name.as_deref() == Some(name)).unwrap_or_else(|| panic!("No meter named {name}"));
+        assert!(ink.iter().any(|t| (row.y..row.y + row.height).contains(&t.middle) && t.label.starts_with(visible)), "Missing {visible} in {ink:?}");
+    }
+}
+
 struct SlowFile {
     path: PathBuf,
     started: std::sync::mpsc::Sender<()>,

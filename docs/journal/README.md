@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Deskbar labels incoming and outgoing traffic in German
+
+*17:38*
+
+The network card names the measured interface, time span and both directions of traffic. A custom label keeps the spelling you chose.
+
+![Deskbar labels incoming and outgoing traffic in German](2026-12-30/173822-deskbar-labels-incoming-and-outgoing-traffic-in-.png)
+
+### Deskbar explains the CPU graph in Japanese
+
+*17:38*
+
+The card identifies the past minute and shows the current reading for each core.
+
+![Deskbar explains the CPU graph in Japanese](2026-12-30/173822-deskbar-explains-the-cpu-graph-in-japanese.png)
+
 ### Wi-Fi is available if Ethernet disconnects
 
 *17:04*
