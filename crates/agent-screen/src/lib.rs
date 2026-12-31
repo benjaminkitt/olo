@@ -2772,16 +2772,19 @@ fn feedback_draft_at(agent: Agent, screen: &str) -> Option<(usize, String)> {
     if agent != Agent::Claude || !screen.contains('0') {
         return None;
     }
+    feedback_draft_rows(&screen.lines().collect::<Vec<_>>())
+}
+
+fn feedback_draft_rows(lines: &[&str]) -> Option<(usize, String)> {
     // Start at the field. A long unsent message can put the keys far
     // above the footer. An example in the answer can have its own border.
-    let lines: Vec<&str> = screen.lines().collect();
     // The keys can arrive before Claude draws the lower rule. Require
     // a field marker even then so a quoted example box cannot claim it.
     let mark = lines.iter().rposition(|l| {
         let t = l.trim_start();
         t.starts_with('❯') || t.starts_with("│ >") || t.starts_with("│ ❯")
     })?;
-    feedback_keys_above(&lines, mark)
+    feedback_keys_above(lines, mark)
 }
 
 /// Claude Code can briefly show only the keys while it redraws the
@@ -3551,7 +3554,7 @@ fn folder_trust_choices(lines: &[&str]) -> Option<(FolderTrustPrompt, TrustMenu)
     // lines apart and total chooser height <= 8 lines) so echoed historical
     // choices in scrollback are NEVER mixed with the live dialog (Astra #8).
     let last_choice_idx = all_choices.last()?.0;
-    if input_spans.iter().any(|&(top, _)| top > last_choice_idx) {
+    if input_spans.iter().any(|&(top, _)| top > last_choice_idx) || feedback_draft_rows(&lines[last_choice_idx + 1..]).is_some() {
         return None;
     }
     let mut choices: Vec<(usize, bool, String)> = Vec::new();
@@ -3863,6 +3866,12 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
         None
     })?;
 
+    // Claude can show an entire menu pasted into a multiline draft.
+    // Its marker looks just like a real choice.
+    if agent == Agent::Claude && line_in_spans(q_idx, &ruled_input_box_spans(lines)) {
+        return None;
+    }
+
     // The question found is the last one on the screen. Where an earlier
     // one stands above it with a marked answer between them, the last is
     // one an answer quotes (a transcript of a chooser, in a command an
@@ -3940,7 +3949,7 @@ fn parse_tool_approval_rows(agent: Agent, lines: &[&str]) -> Option<ApprovalProm
     let below = &rest[last_answer + 1..];
     let in_history = match agent {
         Agent::Codex => codex_dialog_ended(below),
-        Agent::Claude => claude_field_row(below).is_some_and(|i| !boxed_choice(below[i])),
+        Agent::Claude => claude_field_row(below).is_some_and(|i| !boxed_choice(below[i])) || feedback_draft_rows(below).is_some(),
         Agent::Antigravity => agy_input_box(below).is_some_and(|(top, bottom, chat)| chat && !agy_chat_text(&below[top + 1..bottom]).is_some_and(|text| text.is_empty() || agy_mode_hint(text))),
     };
     if in_history {
@@ -7138,8 +7147,17 @@ mod tests {
         );
         assert!(approvable_for(Agent::Claude, &format!("● Bash(ls)\n{asked}")).is_some() && !feedback_draft_in_front(Agent::Claude, &format!("● Bash(ls)\n{asked}")));
         let under_the_box = format!("● Bash(ls)\n{asked}{boxed}");
-        assert!(parse_approval(Agent::Claude, &under_the_box).is_some(), "the case is one where the question is still read");
+        assert!(parse_approval(Agent::Claude, &under_the_box).is_none(), "the old question was offered through the feedback draft");
+        assert!(!field_empty(Agent::Claude, &under_the_box), "a message could reach the feedback keys");
         assert!(feedback_draft_in_front(Agent::Claude, &under_the_box) && approvable_for(Agent::Claude, &under_the_box).is_none());
+        // Claude can paint the feedback keys and cursor before the lower border.
+        let partial = under_the_box.strip_suffix(format!("{rule}\n  ? for shortcuts\n").as_str()).unwrap();
+        assert!(feedback_draft_in_front(Agent::Claude, partial));
+        assert!(parse_approval(Agent::Claude, partial).is_none());
+        let trust = " Accessing workspace:\n /var/tmp/new\n Quick safety check: Is this a project you created or one you trust?\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n";
+        assert!(parse_folder_trust_for(Agent::Claude, trust).is_some());
+        let trust = format!("{trust}  1 to review · 2 to send · 0 to dismiss\n{rule}\n❯ ");
+        assert!(parse_folder_trust_for(Agent::Claude, &trust).is_none());
         // (A question asked under the box's keys is the one in front: answered as ever.)
         let over_the_question = format!("● Done.\n\n  1 to review · 2 to send · 0 to dismiss\n{asked}");
         assert!(!feedback_draft_in_front(Agent::Claude, &over_the_question) && approvable_for(Agent::Claude, &over_the_question).is_some());
@@ -7991,6 +8009,10 @@ esc to cancel              accept-edits · Gemini 4 Neon · xhigh · 1 task(s) �
     #[test]
     fn a_complete_draft_below_a_tool_menu_owns_return() {
         let claude = "● Bash(ls)\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel";
+        // A multiline draft can contain a complete copy of a question.
+        let pasted = format!("{AGY_RULE}\n❯ Explain this menu\n{claude}\n{AGY_RULE}\n  ? for shortcuts");
+        assert!(parse_approval(Agent::Claude, &pasted).is_none());
+        assert!(approvable_for(Agent::Claude, &pasted).is_none());
         let agy = agy_asking();
         for (agent, menu, mark) in [(Agent::Claude, claude, '❯'), (Agent::Antigravity, agy.trim_end(), '>')] {
             let field = format!("{AGY_RULE}\n{mark} Keep my edits\n{AGY_RULE}\n  ? for shortcuts");

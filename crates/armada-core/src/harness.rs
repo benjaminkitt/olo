@@ -3363,6 +3363,16 @@ pub(crate) fn classify_screen_with_clock(cli: CliKind, screen_text: &str, prev_s
             .or_else(|| olo_agent_screen::parse_approval(agent, screen_text).map(|asked| approval_box(&asked, screen_text))),
         None => extract_approval_box(screen_text),
     };
+    // A feedback report can cover the last approval while the rest of
+    // the screen stays unchanged. Its keys take precedence even before
+    // Claude finishes drawing the field. A blank frame still keeps the box.
+    if cli == CliKind::Claude
+        && (olo_agent_screen::feedback_draft_in_front(olo_agent_screen::Agent::Claude, screen_text)
+            || ((read.is_some() || prev_state.on_box()) && olo_agent_screen::trailing_feedback_keys(screen_text).is_some()))
+    {
+        return (AgentState::Idle, compacted);
+    }
+
     if let Some(mut approval) = read {
         // (A folder to trust read again with its head cut just below its folder, the rest
         // of it still shown: the same dialog, read less. The reading that named its folder
@@ -3913,6 +3923,15 @@ pub(crate) fn choices_shown_in(box_: &ApprovalBox, lines: &[&str]) -> Option<usi
             marked.push(at);
         }
         from = found + 1;
+    }
+    // A manual trust answer reads the mark again immediately before
+    // sending its keys. A later field or report owns the keyboard.
+    if foot[from..].iter().any(|line| line.contains(['0', '❯']) || line.trim_start().starts_with("│ >")) {
+        let below = foot[from..].join("\n");
+        let claude = olo_agent_screen::Agent::Claude;
+        if olo_agent_screen::at_prompt(claude, &below) || olo_agent_screen::feedback_draft(claude, &below).is_some() || olo_agent_screen::trailing_feedback_keys(&below).is_some() {
+            return None;
+        }
     }
     (marked.len() == 1).then(|| marked[0])
 }
@@ -4933,6 +4952,31 @@ mod tests {
         for screen in [include_str!("../tests/fixtures/lead-quotes-a-trust-dialog-while-a-message-waits.txt"), include_str!("../tests/fixtures/lead-runs-a-command-that-names-a-dialogs-words.txt")] {
             let (state, _) = classify_screen(CliKind::Claude, screen, &AgentState::Working);
             assert!(!matches!(state, AgentState::WaitingApproval(_) | AgentState::WaitingQuestion(_)), "{state:?}\n{screen}");
+        }
+    }
+
+    #[test]
+    fn a_feedback_report_takes_the_keyboard_from_an_earlier_approval() {
+        let menu = " Bash command\n   ls\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel\n";
+        let trust = " Accessing workspace:\n /var/tmp/new\n Quick safety check: Is this a project you created or one you trust?\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n";
+        let keys = "  1 to review · 2 to send · 0 to dismiss\n";
+        let read = |screen: &str, before: &AgentState| classify_screen(CliKind::Claude, screen, before).0;
+        for question in [menu, trust] {
+            let prior = read(question, &AgentState::Working);
+            let AgentState::WaitingApproval(asked) = &prior else { panic!("{prior:?}") };
+            assert_eq!(read("", &prior), prior);
+            for field in ["", "────────\n❯ ", "────────\n❯ \n────────\n  ? for shortcuts"] {
+                let covered = format!("{question}{keys}{field}");
+                assert_eq!(read(&covered, &prior), AgentState::Idle, "{covered}");
+                assert_eq!(read(&covered, &AgentState::Idle), AgentState::Idle, "{covered}");
+                assert!(choices_shown(asked, &covered).is_none(), "{covered}");
+            }
+            let draft = format!("{question}────────\n❯ Keep my edits\n────────\n  ? for shortcuts");
+            assert!(choices_shown(asked, &draft).is_none());
+            assert!(!matches!(read(&draft, &prior), AgentState::WaitingApproval(_)));
+            let live = format!("{keys}{question}");
+            assert!(matches!(read(&live, &prior), AgentState::WaitingApproval(_)));
+            assert_eq!(choices_shown(asked, &live), Some(0));
         }
     }
 
