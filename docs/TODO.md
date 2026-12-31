@@ -4808,23 +4808,19 @@ spaces when another filter changes. Four tests, each failing on main
     Sound, Display, Power, Keyboard, Windows, AI, Olo Doctor and Agent
     Screens panes, tiled at 1×, 1.5× and 2×, found 0 errors in English
     and in German. I read every line and every picture.
-- **Found in review, for later.**
-  - In flight, builder-15's next item: English and cut words still left
-    in German windows. They include every Preferences pane's window
-    title but Windows', Display's three pop-up menus, Weather's cut card
-    titles and its English forecast lines and weekdays, a button in OS
-    Updates, and Agent Screens' Passwörter tab. The German word for the
-    display's panel should be "Panel", not "Bildschirm" (the Display
-    pane's own name). The item adds a lint that fails when a German run
-    shows English.
-  - Mail's dates show English weekdays in every language: `when::short`
-    formats them with Chrono's `%a`. Calendar's
-    `month::Day::weekday_name` reads the catalogs.
-  - Olo has no number format by language: German shows "8.8 mm" and
-    "4.7°C" with a point where German writes a comma.
-  - The Russian live lint of Keyboard ▸ Shortcuts finds Save As and
-    Command Key 4 pt apart at their right edges. The DiskBackup heading and Restore
-    now share a baseline at all five scales (`fb5d93bb1`).
+- **Language and layout checks from this review.**
+  - [x] The remaining German titles, menus, forecast labels and
+    buttons were corrected in `d46c92a69` and `b50e557e4`. The
+    German lint checks visible English labels (`326d33c9e`).
+  - [x] Mail reads weekday names from the calendar catalog
+    (`4b33787f3`, `045f19bf3`).
+  - [ ] Weather still uses English decimal marks in German, including
+    “8.8 mm” and “4.7°C”. The Kit’s number formatter supports German
+    (`6f27f5b3e`).
+  - [x] In Russian Keyboard ▸ Shortcuts, Command Key now reaches the
+    right edge of Delete beside Save As… (`26d9adccf`). All 36
+    measurements matched across five scales. The DiskBackup heading
+    and Restore button share a baseline at all five (`fb5d93bb1`).
 
 ### 14:23 UTC, 2026-12-11: A MacBook Pro 14" (M1 Pro) under Fedora Asahi: its keyboard's top row, its graphics, its power modes and its trackpad (pull requests #11 to #14)
 
@@ -31769,6 +31765,19 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- **OS Updates and Kit search** (`dcca5c96b`). Package commands use
+  the window language and count the selected packages. Both actions
+  fit with a long name. A short window keeps the package list visible
+  and lets you reach every repository by keyboard, pointer or wheel.
+  Private screens covered 90 package menus, 54 filter visits and
+  16 pointer selections. The Arch details message is in all 13
+  catalogs.
+- **StyledEdit’s import test** (`7d1947770`). Opening the first window
+  could switch the test to English after the import worker had made
+  a German alert. The private app now starts in German. Twenty runs
+  in a row showed one alert with the right file and reason, and none
+  opened a document without its pictures.
 
 - **Agent Screens** (`57d81e4aa`). Click and drag use the scale of the
   picture on screen. An invalid destination sends no input. A retired
