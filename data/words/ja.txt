@@ -48543,3 +48543,9 @@ Olo は入力した内容が {} に届いたか確認できませんでした。
 
 Token Manager changed. Check Providers.
 Token Manager が変更されました。「プロバイダー」を確認してください。
+
+Token Manager on this host is newer. Update Olo on this computer.
+このホストの Token Manager のほうが新しいバージョンです。このコンピューターの Olo を更新してください。
+
+This version of Olo can’t manage Token Manager on this host.
+このバージョンの Olo では、このホストの Token Manager を管理できません。

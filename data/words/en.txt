@@ -16179,3 +16179,5 @@ Start or unlock your SSH agent and check that it has a key for {}.
 Lets apps ask Olo Passwords for logins and SSH keys.
 Olo couldn’t confirm whether {} received your typing.
 Token Manager changed. Check Providers.
+Token Manager on this host is newer. Update Olo on this computer.
+This version of Olo can’t manage Token Manager on this host.

@@ -285,6 +285,11 @@ pub fn compute_host_update(check: &UpdateCheck<'_>) -> Option<HostUpdateBanner> 
         pool_behind = true;
         pool_from = ps.release.clone();
     }
+    // A pending daemon report can outlive the service it describes. A probe
+    // can rule out Update. Install and Start belong in Providers.
+    if pool_behind && let Some(probe) = check.pool_stands {
+        pool_behind = probe.running && probe.link.is_some() && probe.behind_for(true, app_rel);
+    }
     // (The daemon looks at a new program a moment after it runs.)
     pool_behind &= check.pool_update != PoolUpdate::Done;
     if pool_behind {
@@ -765,11 +770,41 @@ mod tests {
     fn issue209_current_host_pool_supersedes_stale_provider_status() {
         let rel = "v2026.12.10.3";
         let status = status_with(Some(rel), Some(current_pieces(rel)));
-        let old = olo_pool_ui::remote::PoolStands { installed: true, running: true, speaks: true, release: Some("v2026.12.07".into()), ..Default::default() };
+        let old = olo_pool_ui::remote::PoolStands { installed: true, running: true, link: Some("old".into()), speaks: true, release: Some("v2026.12.07".into()), ..Default::default() };
         let banner = compute_host_update(&UpdateCheck { connected: true, status: Some(&status), app_release: Some(rel), pool_stands: Some(&old), pool_carried: true, ..Default::default() });
         assert!(banner.is_none(), "the old provider snapshot put Token Manager back in the update bar: {banner:?}");
         let dev = compute_host_update(&UpdateCheck { connected: true, status: Some(&status), daemon_behind: true, pool_stands: Some(&old), pool_carried: true, ..Default::default() }).unwrap();
         assert!(!dev.summary.contains("Token Manager"), "a dev app also saw the old provider probe: {}", dev.summary);
+    }
+
+    #[test]
+    fn a_stale_daemon_report_cannot_offer_an_inapplicable_pool_update() {
+        let _lint = olo_kit::lint::Lint::new();
+        let release = "v2026.12.10.3";
+        let mut pieces = current_pieces(release);
+        pieces.pool.release = Some("v2026.12.07".into());
+        pieces.pool.sync = PieceSyncState::Pending { reason: "behind".into() };
+        let status = status_with(Some(release), Some(pieces));
+        for (answer, offer) in [
+            ("link old\nversion olo-pool-host 2\nstatus {\"accounts\":[]}\n", true),
+            ("link old\nversion olo-pool-host 2\nstopped\n", false),
+            ("none\n", false),
+            ("version olo-pool-host 2\nstatus {\"accounts\":[]}\n", false),
+            ("link future\nversion olo-pool-host 99\nstatus {\"accounts\":[]}\n", false),
+            ("link current\nversion olo-pool-host 3\nrelease v2026.12.10.3\nstatus {\"accounts\":[]}\n", false),
+        ] {
+            let pool = olo_pool_ui::remote::read_probe(answer);
+            let banner = compute_host_update(&UpdateCheck {
+                connected: true,
+                status: Some(&status),
+                app_release: Some(release),
+                pool_stands: Some(&pool),
+                pool_carried: true,
+                pool_updates_here: true,
+                ..Default::default()
+            });
+            assert_eq!(banner.map(|b| b.action), offer.then_some(Some(UpdateAction::UpdateTokenManager { rest: false })), "{answer}");
+        }
     }
 
     #[test]
@@ -780,7 +815,7 @@ mod tests {
         pieces.daemon_release = None;
         pieces.pool.release = None;
         let status = status_with(None, Some(pieces));
-        let pool = olo_pool_ui::remote::PoolStands { installed: true, running: true, speaks: true, current: false, ..Default::default() };
+        let pool = PoolStands { installed: true, running: true, link: Some("old".into()), speaks: true, current: false, ..Default::default() };
         let different = olo_pool_ui::remote::PoolStands { release: Some("v2026.12.07".into()), ..pool.clone() };
         for app_release in [None, Some("v2026.12.11")] {
             let check = |probe| compute_host_update(&UpdateCheck { connected: true, status: Some(&status), app_release, pool_stands: Some(probe), pool_carried: true, ..Default::default() });
@@ -797,7 +832,7 @@ mod tests {
         pieces.is_release = false;
         pieces.daemon_release = None;
         let status = status_with(None, Some(pieces));
-        let pool = olo_pool_ui::remote::PoolStands { installed: true, running: true, speaks: true, current: false, release: Some("v2026.12.10.3".into()), ..Default::default() };
+        let pool = PoolStands { installed: true, running: true, link: Some("old".into()), speaks: true, current: false, release: Some("v2026.12.10.3".into()), ..Default::default() };
         let old = olo_pool_ui::remote::PoolStands { release: Some("v2026.12.07".into()), ..pool.clone() };
         let check = |probe| compute_host_update(&UpdateCheck { connected: true, status: Some(&status), pool_stands: Some(probe), pool_carried: true, ..Default::default() });
         let banner = check(&pool).expect("the tagged pool is older than this dev build");
@@ -1154,7 +1189,7 @@ mod tests {
             })
             .map(|bar| bar.action)
         };
-        let stands = |current| Ok(PoolStands { installed: true, current, speaks: true, ..Default::default() });
+        let stands = |current| Ok(PoolStands { installed: true, running: true, link: Some("linked".into()), current, speaks: true, ..Default::default() });
         let update = Some(Some(UpdateAction::UpdateTokenManager { rest: false }));
         let mut pane = PoolPane::default();
         pane.answered(stands(false));
@@ -1275,7 +1310,7 @@ mod tests {
         );
 
         // 5. Dev builds (either side lacks release name): keep build-hash rule for daemon and pool.
-        let pool_dev = PoolStands { installed: true, current: false, speaks: true, release: Some("v2026.12.11".into()), ..Default::default() };
+        let pool_dev = PoolStands { installed: true, running: true, link: Some("previous".into()), current: false, speaks: true, release: Some("v2026.12.11".into()), ..Default::default() };
         let b = compute_host_update(&UpdateCheck {
             connected: true,
             status: Some(&st_newer),

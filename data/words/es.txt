@@ -49013,3 +49013,9 @@ Olo no pudo confirmar si {} recibió lo que escribiste.
 
 Token Manager changed. Check Providers.
 Token Manager ha cambiado. Revisa «Proveedores».
+
+Token Manager on this host is newer. Update Olo on this computer.
+El Token Manager de este host es más reciente. Actualiza Olo en este equipo.
+
+This version of Olo can’t manage Token Manager on this host.
+Esta versión de Olo no puede gestionar Token Manager en este host.

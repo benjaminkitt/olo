@@ -48543,3 +48543,9 @@ Olo 無法確認 {} 是否收到你輸入的內容。
 
 Token Manager changed. Check Providers.
 Token Manager 已變更。請檢查「供應商」。
+
+Token Manager on this host is newer. Update Olo on this computer.
+此主機上的 Token Manager 版本較新。請更新這台電腦上的 Olo。
+
+This version of Olo can’t manage Token Manager on this host.
+此版本的 Olo 無法管理此主機上的 Token Manager。

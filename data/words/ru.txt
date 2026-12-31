@@ -49953,3 +49953,9 @@ Olo не удалось подтвердить, получил ли {} введ�
 
 Token Manager changed. Check Providers.
 Token Manager изменился. Проверьте раздел «Провайдеры».
+
+Token Manager on this host is newer. Update Olo on this computer.
+На этом хосте установлена более новая версия Token Manager. Обновите Olo на этом компьютере.
+
+This version of Olo can’t manage Token Manager on this host.
+Эта версия Olo не может управлять Token Manager на этом хосте.

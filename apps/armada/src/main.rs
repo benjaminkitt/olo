@@ -24152,8 +24152,8 @@ mod heard_while_listed {
         // (Tried again from Providers, the bar's update is still only for a pool that is behind:
         // there is none here now, and none is put.)
         ask(&window, |app, cx| {
-            app.pool_pane.if_behind = true;
-            app.providers_message(crate::providers::ProvidersMsg::Install, cx);
+            app.pool_pane.change = Some(crate::providers::PoolChange::Update);
+            app.providers_message(crate::providers::ProvidersMsg::Retry, cx);
         });
         let by = std::time::Instant::now() + WAIT;
         while ask(&window, |app, _| app.pool_pane.doing.is_some()) {

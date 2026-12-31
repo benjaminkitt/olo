@@ -4381,7 +4381,16 @@ impl HubState {
                     let how = std::env::var("OLO_REX_DEMO_POOL").unwrap_or_default();
                     let installed = there && how != "none";
                     let running = installed && how != "stopped";
-                    Some(Ok(crate::pool::PoolStands { installed, running, current: !behind, speaks: true, accounts: running.then_some(3), off: how == "off", update_available: None }))
+                    Some(Ok(crate::pool::PoolStands {
+                        installed,
+                        running,
+                        current: !behind,
+                        speaks: true,
+                        accounts: running.then_some(3),
+                        off: how == "off",
+                        update_available: None,
+                        unavailable: None,
+                    }))
                 },
                 backup: {
                     use olo_diskbackup::host::{ProbeStatus, VERSION};
@@ -9342,6 +9351,10 @@ impl RexHub {
                 });
             (host.and_then(|h| Some((h.endpoint.clone()?, h.host_instance_id))), managed)
         };
+        if op == HostOp::Start && thing != HostThing::Pool {
+            done(Err(olo_kit::words::tr("Unavailable").into()));
+            return;
+        }
         // An older Preferences window can still offer the host bundle's
         // actions after the host has switched to the desktop.
         if desktop_managed {
@@ -9423,13 +9436,11 @@ impl RexHub {
                 // How it stands then is asked of the host.)
                 (HostThing::Pool, op) => {
                     let reach = crate::pool::Reach { ssh: pool.clone(), target: target.clone(), askpass: askpass.clone() };
-                    let done = match op {
-                        HostOp::Install | HostOp::Update => crate::pool::install(&reach).await,
-                        HostOp::Remove => crate::pool::remove(&reach).await,
-                    };
+                    let done = crate::pool::change(&reach, op).await;
                     inner.ask_the_pool(&host_key, &reach).await;
                     done
                 }
+                (_, HostOp::Start) => unreachable!("only Token Manager can be started"),
                 (HostThing::Skill, HostOp::Install | HostOp::Update) => run(script(&bridge::generate_remote_skill_install_script())).await,
                 (HostThing::Skill, HostOp::Remove) => run(script(bridge::REMOVE_SKILL)).await,
                 (HostThing::Commands, HostOp::Install | HostOp::Update) => run(script(&bridge::install_commands_script())).await,

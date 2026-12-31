@@ -1050,12 +1050,58 @@ elif what == "pool":
             print("     its row, pictured:", r.shot("pool-row"), flush=True)
             status = there()
             check("the pool on the far host says it is its own, and this build's", '"hosted":true' in status and '"version":3' in status and '"accounts":[]' in status, status[-160:])
-            # Put there again while it runs (an update's path: the hand-over): another process answers, the same pool.
-            was = r.far.ran('pgrep -u "$(id -u)" -f "$HOME/.local/share/olo/pool/[o]lo-pool-host serve" | sort -n | tr "\\n" " "').strip()
+            # Handover starts the next owner through /proc/self/fd. Read the PID and executable
+            # from the rig's own socket, since the process name can change across that handover.
+            import socket, struct
+            def owner():
+                try:
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                        sock.settimeout(3)
+                        sock.connect(f"{D}/state/olo/pool-host.sock")
+                        pid, _, _ = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+                        sock.sendall(b'{"do":"status","if_current":true}\n')
+                        with sock.makefile("rb") as reply:
+                            return pid, json.loads(reply.readline(65536))["executable"]
+                except (OSError, ValueError, KeyError):
+                    return None
+
+            # Dev builds compare the linked build ID. Give the running fixture a previous ID
+            # so Update has to put the carried executable back and change the live owner.
+            folder = f"{r.far.home}/.local/share/olo/pool"
+            link = f"{folder}/olo-pool-host"
+            build = os.readlink(link)
+            was = owner()
+            if not was or not build.startswith("olo-pool-host-") or "/" in build:
+                raise RuntimeError("the rig did not install a linked Token Manager")
+            # Turn the service itself off. A stopped owner's stale Update must leave
+            # the program in place until an explicit Start uses the existing link.
+            stopped = r.far.ran("""echo '{"do":"stop"}' | "$HOME/.local/share/olo/pool/olo-pool-host" ctl""")
+            if '"stopping":true' not in stopped or not r.wait(lambda: not os.path.exists(f"{D}/state/olo/pool-host.sock"), 15):
+                raise RuntimeError("the private host's Token Manager did not stop")
             r.invoke("host.update:far:pool")
-            handed = r.wait(lambda: (lambda now: now if now and now != was else None)(r.far.ran('pgrep -u "$(id -u)" -f "$HOME/.local/share/olo/pool/[o]lo-pool-host serve" | sort -n | tr "\\n" " "').strip()), 60, every=0.5)
+            idle = r.wait(lambda: (line() or "").startswith("Stopped"), 30)
+            check("Update left the stopped service alone", idle and not owner() and os.readlink(link) == build, line())
+            r.invoke("host.start:far:pool")
+            started = r.wait(owner, 30)
+            running = r.wait(lambda: (line() or "").startswith("Running"), 30)
+            check("Start used the same installation", started and started[0] != was[0] and started[1] == was[1] and running and os.readlink(link) == build, started)
+            if not started:
+                raise RuntimeError("the private host's Token Manager did not start")
+            was = started
+            previous = "olo-pool-host-previous"
+            os.rename(f"{folder}/{build}", f"{folder}/{previous}")
+            os.symlink(previous, f"{link}.next")
+            os.replace(f"{link}.next", link)
+            r.invoke("host.update:far:pool")
+            def successor():
+                now = owner()
+                if now and now[0] != was[0] and now[1] != was[1] and os.readlink(link) == build:
+                    file = os.stat(link)
+                    if now[1] == [file.st_dev, file.st_ino]:
+                        return now
+            handed = r.wait(successor, 60, every=0.5)
             again = r.wait(lambda: (lambda l: l if l and l.startswith("Running") else None)(line()), 60, every=0.5)
-            check("put there again while it runs: handed over to a copy, still running", handed and again and '"hosted":true' in there(), {"before": was, "after": handed, "row": again or line()})
+            check("the carried Token Manager took over the running service", handed and again and '"hosted":true' in there(), {"before": was, "after": handed, "row": again or line()})
             # Its own window, opened from Rex (the commands that follow are that window's: it is in front).
             r.invoke("host.pool:far")
             window = r.wait(lambda: next((w for w in r.windows() if str(w.get("title", "")).startswith("Token Manager on")), None), 20)

@@ -92,8 +92,8 @@ pub(crate) struct PoolPane {
     pub failed: Option<String>,
     /// Match the reply to the original install even after switching hosts.
     pub install: Option<u64>,
-    /// A retry from Providers must still check for an existing installation.
-    pub if_behind: bool,
+    /// Try Again repeats the same operation, even after switching hosts.
+    pub change: Option<PoolChange>,
     /// What an install that ended well left there, until the daemon has looked since.
     pub left: Option<PoolLeft>,
     /// How it stood before the last install, until it says how it stands since.
@@ -218,9 +218,31 @@ impl PoolPane {
         self.failed = done.err();
     }
 
+    /// Both a probe and the open Token Manager window can report a change.
+    /// Only the probe confirms what an operation left on the host.
+    fn observed(&mut self, stood: Result<PoolStands, String>) {
+        // If the host changed, replace Try Again with the action that now applies.
+        if self.failed.is_some()
+            && let (Some(change), Ok(s)) = (self.change, &stood)
+        {
+            let release = crate::update_bar::current_app_release();
+            let can_retry = match change {
+                PoolChange::Install => !s.installed,
+                PoolChange::Start => s.link.is_some() && !s.running && !s.newer_than(release.as_deref()),
+                PoolChange::Update => s.link.is_some() && s.running && s.behind_for(true, release.as_deref()),
+            };
+            if !can_retry {
+                self.failed = None;
+            }
+        }
+        self.stands = Some(stood);
+    }
+
     /// The pool's program answered how it stands, to its latest asking.
     pub(crate) fn answered(&mut self, stood: Result<PoolStands, String>) {
-        self.left = match (self.left, stood.as_ref().map(|s| s.behind_for(true, crate::update_bar::current_app_release().as_deref()))) {
+        let release = crate::update_bar::current_app_release();
+        let behind = stood.as_ref().map(|s| s.behind_for(true, release.as_deref()));
+        self.left = match (self.left, behind) {
             (Some(PoolLeft::Asking { told: true }), Ok(false)) => None,
             (Some(_), Ok(false)) => Some(PoolLeft::Current),
             (Some(PoolLeft::Asking { .. }), _) => Some(PoolLeft::Behind),
@@ -231,7 +253,7 @@ impl PoolPane {
         if stood.is_ok() && self.doing.is_none() {
             self.before = None;
         }
-        self.stands = Some(stood);
+        self.observed(stood);
     }
 
     /// The daemon told how its host's pieces stand: where it says another thing of the pool
@@ -400,15 +422,17 @@ impl ArmadaApp {
                 self.select_account_program(self.selected_program());
                 cx.invalidate();
             }
+            ProvidersMsg::ChangePool(change) => self.install_pool(change, cx),
             ProvidersMsg::Retry => {
-                self.pool_pane.stands = None;
-                self.probe_pool(Asked::Alone, cx);
-                cx.invalidate();
-            }
-            ProvidersMsg::Install => {
-                let installed = self.pool_pane.stands.as_ref().and_then(|s| s.as_ref().ok()).is_some_and(|s| s.installed);
-                let if_behind = self.pool_pane.failed.is_some() && self.pool_pane.if_behind;
-                self.install_pool(installed || if_behind, if_behind, cx);
+                if self.pool_pane.failed.is_some()
+                    && let Some(change) = self.pool_pane.change
+                {
+                    self.install_pool(change, cx);
+                } else {
+                    self.pool_pane.stands = None;
+                    self.probe_pool(Asked::Alone, cx);
+                    cx.invalidate();
+                }
             }
             ProvidersMsg::InstallSkills(cli) => {
                 // (As its button: the program on the host, its skills missing or older, none
@@ -469,23 +493,35 @@ impl ArmadaApp {
 
     /// Update the existing installation without starting a stopped service.
     pub(crate) fn update_pool(&mut self, cx: &mut Cx<Self>) {
-        self.install_pool(true, true, cx);
+        self.install_pool(PoolChange::Update, cx);
     }
 
-    /// The pool this app carries put on the host connected to, unless one is being put there.
-    /// `update`: over one that is there. `if_behind`: only where one is there, and behind.
-    fn install_pool(&mut self, update: bool, if_behind: bool, cx: &mut Cx<Self>) {
+    /// Only an explicit Install may put a missing service on the host.
+    fn install_pool(&mut self, change: PoolChange, cx: &mut Cx<Self>) {
         let (Some(conn), Some(host_id)) = (self.conn.clone(), self.connected_host_id.clone()) else { return };
-        if self.pool_pane.doing.is_some() {
+        if self.pool_pane.doing.is_some() || self.pool_is_the_desktops() {
+            return;
+        }
+        if matches!(change, PoolChange::Install) && !matches!(&self.pool_pane.stands, Some(Ok(s)) if !s.installed) {
+            self.probe_pool(Asked::Alone, cx);
             return;
         }
         let number = PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let app_release = crate::update_bar::current_app_release();
-        self.pool_pane.begin(number, if update { olo_kit::tr!("Updating…").into() } else { olo_kit::tr!("Installing…").into() });
-        self.pool_pane.if_behind = if_behind;
+        let label = match change {
+            PoolChange::Install => "Installing…",
+            PoolChange::Start => "Starting…",
+            PoolChange::Update => "Updating…",
+        };
+        self.pool_pane.begin(number, olo_kit::words::tr(label).into());
+        self.pool_pane.change = Some(change);
         let (shell, messenger) = (conn.shell(), cx.messenger());
         crate::transport::shell_runtime().spawn(async move {
-            let done = if if_behind { remote::update_existing(&shell, app_release.as_deref()).await } else { remote::install(&shell).await };
+            let done = match change {
+                PoolChange::Install => remote::install_missing(&shell).await,
+                PoolChange::Start => remote::start_existing(&shell, app_release.as_deref()).await,
+                PoolChange::Update => remote::update_existing(&shell, app_release.as_deref()).await,
+            };
             messenger.send(Msg::PoolInstalled(host_id, number, done));
         });
         cx.invalidate();
@@ -516,7 +552,7 @@ impl ArmadaApp {
         }
         let changed = self.pool_pane.stands.as_ref() != Some(&stood);
         if asked == Asked::Told {
-            self.pool_pane.stands = Some(stood);
+            self.pool_pane.observed(stood);
         } else {
             self.pool_pane.answered(stood);
         }
@@ -730,13 +766,13 @@ impl ArmadaApp {
             .item(if stand == Some(SkillsStand::Older) { "Update Skills" } else { "Install Skills" }, "providers.skills")
             .enabled(ready && self.skills_pane.doing.is_none() && matches!(stand, Some(SkillsStand::Older | SkillsStand::NotInstalled)));
         if managed.is_none() {
-            let label = match self.pool_line().2 {
-                Some("Install") => "Install Token Manager",
-                Some("Update") => "Update Token Manager",
-                Some("Start") => "Start Token Manager",
+            let (label, command) = match self.pool_line().2 {
+                Some("Install") => ("Install Token Manager", "providers.pool_install"),
+                Some("Update") => ("Update Token Manager", "providers.pool_update"),
+                Some("Start") => ("Start Token Manager", "providers.pool_start"),
                 _ => return menu,
             };
-            menu = menu.item(label, "providers.pool_install").enabled(self.conn.is_some());
+            menu = menu.item(label, command).enabled(self.conn.is_some());
         }
         menu
     }
@@ -749,8 +785,14 @@ impl ArmadaApp {
             return true;
         }
         let selected = self.selected_program();
-        if id == "providers.pool_install" {
-            self.providers_message(ProvidersMsg::Install, cx);
+        let change = match id {
+            "providers.pool_install" => Some(PoolChange::Install),
+            "providers.pool_update" => Some(PoolChange::Update),
+            "providers.pool_start" => Some(PoolChange::Start),
+            _ => None,
+        };
+        if let Some(change) = change {
+            self.providers_message(ProvidersMsg::ChangePool(change), cx);
             return true;
         }
         let Some(cli) = selected else { return false };
@@ -791,15 +833,22 @@ impl ArmadaApp {
         if self.pool_is_the_desktops() {
             return (format!("{}{serving}", olo_kit::words::tr("This computer’s Token Manager")), false, None);
         }
+        let release = crate::update_bar::current_app_release();
         match &self.pool_pane.stands {
             None => (olo_kit::words::tr("Asking the host…").into(), false, None),
             Some(Err(why)) => (olo_kit::tr!("The host couldn’t be asked: {}", why), true, Some("Try Again")),
             Some(Ok(s)) if !s.installed => (olo_kit::words::tr("Not installed. Agents on this host use each program’s own sign-in.").into(), false, remote::carried().then_some("Install")),
-            Some(Ok(s)) if !s.speaks => {
-                (olo_kit::words::tr("From an older Olo. Update it to manage it here: its accounts stay, and nothing it’s answering is cut.").into(), false, remote::carried().then_some("Update"))
+            Some(Ok(s)) if (!s.speaks || !s.running) && s.newer_than(release.as_deref()) => {
+                (olo_kit::words::tr("Token Manager on this host is newer. Update Olo on this computer.").into(), true, None)
+            }
+            Some(Ok(s)) if s.link.is_none() && (!s.running || s.behind_for(true, release.as_deref())) => {
+                (olo_kit::words::tr("This version of Olo can’t manage Token Manager on this host.").into(), true, None)
             }
             Some(Ok(s)) if !s.running => (olo_kit::words::tr("Installed, but its service isn’t running.").into(), true, Some("Start")),
-            Some(Ok(s)) if s.behind_for(remote::carried(), crate::update_bar::current_app_release().as_deref()) => {
+            Some(Ok(s)) if !s.speaks => {
+                (olo_kit::words::tr("This version of Olo can’t manage Token Manager on this host.").into(), true, s.behind_for(remote::carried(), release.as_deref()).then_some("Update"))
+            }
+            Some(Ok(s)) if s.behind_for(remote::carried(), release.as_deref()) => {
                 (format!("{}{serving} · {}", olo_kit::words::tr("Running"), olo_kit::words::tr("an update came with this Olo")), false, Some("Update"))
             }
             Some(Ok(s)) if s.off => (olo_kit::words::tr("Turned off. Every program uses its own sign-in.").into(), false, None),
@@ -1318,11 +1367,13 @@ impl ArmadaApp {
             pool_head = pool_head.child(div().flex_1().min_w_0().child(line_view.cut_words(true).beside(style::PLAIN_SIZE).height(m::LABEL_ROW)));
         }
         if let Some(label) = mend {
-            pool_head = pool_head.child(Button::new(label).default(self.page_default()).on_click(cx.msg(Msg::Providers(if label == "Try Again" && self.pool_pane.failed.is_none() {
-                ProvidersMsg::Retry
-            } else {
-                ProvidersMsg::Install
-            }))));
+            let action = match label {
+                "Install" => ProvidersMsg::ChangePool(PoolChange::Install),
+                "Update" => ProvidersMsg::ChangePool(PoolChange::Update),
+                "Start" => ProvidersMsg::ChangePool(PoolChange::Start),
+                _ => ProvidersMsg::Retry,
+            };
+            pool_head = pool_head.child(Button::new(label).default(self.page_default()).on_click(cx.msg(Msg::Providers(action))));
         }
         pool_head = pool_head.child(Button::new(self.pool_button()).enabled(self.conn.is_some() && self.pool_pane.doing.is_none()).on_click(cx.msg(Msg::Providers(ProvidersMsg::Manage))));
 
@@ -1517,6 +1568,13 @@ pub(super) fn said_height(said: &str, width: f32) -> f32 {
     (lines as f32 * style::SMALL_SIZE * style::LINE_HEIGHT).ceil() + m::TIGHT
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum PoolChange {
+    Install,
+    Update,
+    Start,
+}
+
 /// What the Providers tab's own controls say.
 #[derive(Clone)]
 pub(crate) enum ProvidersMsg {
@@ -1526,9 +1584,8 @@ pub(crate) enum ProvidersMsg {
     Context(usize, olo_kit::Point<olo_kit::Pixels>),
     Reviewed(std::sync::Weak<ArmadaConn>, Option<Page>, Result<Box<olo_armada_proto::programs::Editor>, String>),
     SelectProgram,
-    /// The pool's program put on the host (or put again: an update, a mending).
-    Install,
-    /// The host asked again how its pool stands.
+    ChangePool(PoolChange),
+    /// Retry the operation that failed or ask the host again.
     Retry,
     /// The pool's own window of the host opened.
     Manage,
@@ -1679,6 +1736,100 @@ mod tests {
         };
         assert!(!beside(width - 2.) && beside(width));
         width
+    }
+
+    #[test]
+    fn providers_offer_only_actions_that_match_the_host_program() {
+        let mut lint = olo_kit::lint::Lint::new();
+        let newer = "Token Manager on this host is newer. Update Olo on this computer.";
+        for (answer, status, action) in [
+            ("link old\nversion olo-pool-host 2\nstopped\n", "Installed, but its service isn’t running.", Some("Start")),
+            ("none\n", "Not installed. Agents on this host use each program’s own sign-in.", remote::carried().then_some("Install")),
+            ("version olo-pool-host 3\nstopped\n", "This version of Olo can’t manage Token Manager on this host.", None),
+            ("link next\nversion olo-pool-host 99\nstopped\n", newer, None),
+            ("link next\nversion olo-pool-host 3\nstatus {\"version\":99,\"accounts\":[]}\n", newer, None),
+            ("link old\nversion olo-pool-host 2\nstatus {\"accounts\":[]}\n", "This version of Olo can’t manage Token Manager on this host.", remote::carried().then_some("Update")),
+        ] {
+            let trees = lint.trees(&WindowOptions::new("Olo Agent Armada", 1280., 800.), move |cx| {
+                let shown = Shown { providers: vec![program(CliKind::Pi, true, None, SkillsStand::Current)], agents: vec![], pool: PoolStatus::default(), skills_refused: None };
+                let mut app = on_providers(shown, cx);
+                app.program_list.select_row(3);
+                app.pool_pane.answered(Ok(remote::read_probe(answer)));
+                app
+            });
+            let nodes = &trees[0].1;
+            assert!(nodes.iter().any(|n| n.name.as_deref() == Some(olo_kit::words::tr(status))), "{answer}");
+            for label in ["Install", "Start", "Update"] {
+                let shown = nodes.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr(label)));
+                assert_eq!(shown, action == Some(label), "{label} on {answer}");
+            }
+        }
+    }
+
+    #[test]
+    fn providers_replace_a_failed_update_when_token_manager_reports_a_stop() {
+        let mut lint = olo_kit::lint::Lint::new();
+        for (answer, button) in [("status {\"accounts\":[]}", "Try Again"), ("stopped", "Start")] {
+            let trees = lint.trees(&WindowOptions::new("Olo Agent Armada", 1280., 800.), move |cx| {
+                let shown = Shown { providers: vec![program(CliKind::Pi, true, None, SkillsStand::Current)], agents: vec![], pool: PoolStatus::default(), skills_refused: None };
+                let mut app = on_providers(shown, cx);
+                app.program_list.select_row(3);
+                app.connected_host_id = Some("box".into());
+                app.pool_pane.change = Some(PoolChange::Update);
+                app.pool_pane.ended(Err("The connection closed.".into()));
+                let report = remote::read_probe(&format!("link old\nversion olo-pool-host 2\n{answer}\n"));
+                app.message(Msg::PoolStood("box".into(), Ok(report), Asked::Told), cx);
+                app
+            });
+            for label in ["Try Again", "Start"] {
+                let shown = trees[0].1.iter().any(|n| n.role == "Button" && n.name.as_deref() == Some(olo_kit::words::tr(label)));
+                assert_eq!(shown, label == button, "{label} after {answer}");
+            }
+        }
+    }
+
+    #[test]
+    fn providers_recheck_update_and_start_without_installing_a_missing_service() {
+        use crate::heard_while_listed::{host, local, window_of};
+        use crate::projects::test_host::ask;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let _lint = olo_kit::lint::Lint::new();
+        let dir = crate::test_dir::TestDir::new("providers-change");
+        let sock = dir.join("host.sock");
+        let _host = host(&sock, true, vec![], vec![], vec![]);
+        let reply = Arc::new(std::sync::Mutex::new("link old\nversion olo-pool-host 2\nstatus {\"accounts\":[]}\n"));
+        let changed = Arc::new(AtomicBool::new(false));
+        let (answer, wrote) = (reply.clone(), changed.clone());
+        crate::transport::test_roads::shell_answers(&sock, move |command| {
+            if command.contains("olo-pool-host") {
+                if command.contains("--version") && command.contains("ctl") {
+                    return (true, (*answer.lock().unwrap()).into());
+                }
+                wrote.store(true, Ordering::Relaxed);
+            }
+            (false, String::new())
+        });
+        let window = window_of(vec![local("box", &sock)]);
+        olo_kit::lint::until_drawn(&window, "the old running service", |app, _| app.pool_pane.known().is_some_and(|s| s.running));
+        for (command, next, status) in [
+            ("providers.pool_update", "link old\nversion olo-pool-host 2\nstopped\n", "Installed, but its service isn’t running."),
+            ("providers.pool_start", "none\n", "Not installed. Agents on this host use each program’s own sign-in."),
+            ("providers.pool_install", "link next\nversion olo-pool-host 99\nstopped\n", "Token Manager on this host is newer. Update Olo on this computer."),
+        ] {
+            // The host changes after the offer appears and before the person chooses it.
+            *reply.lock().unwrap() = next;
+            ask(&window, move |app, cx| {
+                app.tab = MainTab::TokenPool;
+                app.program_list.select_row(3);
+                assert!(app.provider_command(command, cx));
+            });
+            olo_kit::lint::until_drawn(&window, status, move |app, _| app.pool_pane.doing.is_none() && app.pool_pane.stands == Some(Ok(remote::read_probe(next))));
+            let nodes = olo_kit::lint::nodes(&window);
+            assert!(nodes.iter().any(|n| n.name.as_deref() == Some(olo_kit::words::tr(status))), "{command} kept offering Try Again");
+            assert!(!changed.load(Ordering::Relaxed), "{command} tried to change the host");
+        }
+        window.close();
     }
 
     #[test]

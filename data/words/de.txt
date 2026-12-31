@@ -10287,7 +10287,7 @@ Its contacts haven’t come (Sync Contacts, on the phone)
 Seine Kontakte sind nicht gekommen („Kontakte synchronisieren“ am Telefon)
 
 Its conversation may have changed
-Seine Unterhaltung hat sich vielleicht geändert
+Unterhaltung vielleicht geändert
 
 Its conversation to choose
 Seine Unterhaltung ist zu wählen
@@ -18972,7 +18972,7 @@ Resume Updates
 Aktualisierungen fortsetzen
 
 Resumed another conversation
-Hat eine andere Unterhaltung fortgesetzt
+Andere Unterhaltung fortgesetzt
 
 Resumed conversation {}
 Gespräch {} fortgesetzt
@@ -49013,3 +49013,9 @@ Olo konnte nicht bestätigen, ob {} Ihre Eingabe erhalten hat.
 
 Token Manager changed. Check Providers.
 Token Manager hat sich geändert. Prüfen Sie „Anbieter“.
+
+Token Manager on this host is newer. Update Olo on this computer.
+Token Manager auf diesem Host ist neuer. Aktualisieren Sie Olo auf diesem Computer.
+
+This version of Olo can’t manage Token Manager on this host.
+Diese Version von Olo kann Token Manager auf diesem Host nicht verwalten.

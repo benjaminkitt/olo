@@ -49013,3 +49013,9 @@ Olo इसकी पुष्टि नहीं कर सका कि {} क�
 
 Token Manager changed. Check Providers.
 Token Manager बदल गया है। “प्रदाता” देखें।
+
+Token Manager on this host is newer. Update Olo on this computer.
+इस होस्ट पर Token Manager का नया संस्करण है। इस कंप्यूटर पर Olo अपडेट करें।
+
+This version of Olo can’t manage Token Manager on this host.
+Olo का यह संस्करण इस होस्ट पर Token Manager को प्रबंधित नहीं कर सकता।

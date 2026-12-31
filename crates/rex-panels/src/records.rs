@@ -125,6 +125,8 @@ pub enum HostThing {
 #[serde(rename_all = "snake_case")]
 pub enum HostOp {
     Install,
+    /// Start an existing Token Manager without installing a program.
+    Start,
     Update,
     Remove,
 }
@@ -250,6 +252,9 @@ pub struct PoolStands {
     /// Older clients send only the build and protocol checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update_available: Option<bool>,
+    /// Why Rex cannot start or update this host's Token Manager.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
 }
 
 impl PoolStands {
@@ -257,7 +262,7 @@ impl PoolStands {
     /// (`carried`: this Olo carries the pool's program for hosts at all,
     /// [`Carries::pool`]).
     pub fn behind(&self, carried: bool) -> bool {
-        self.installed && carried && self.update_available.unwrap_or(!(self.current && self.speaks))
+        self.installed && self.running && self.unavailable.is_none() && carried && self.update_available.unwrap_or(!(self.current && self.speaks))
     }
 }
 

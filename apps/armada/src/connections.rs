@@ -1247,7 +1247,7 @@ impl ArmadaApp {
                     live.pool.doing = self.pool_pane.doing.take();
                     live.pool.failed = self.pool_pane.failed.take();
                     live.pool.install = self.pool_pane.install.take();
-                    live.pool.if_behind = self.pool_pane.if_behind;
+                    live.pool.change = self.pool_pane.change;
                     live.pool.left = self.pool_pane.left.take();
                     live.pool.before = self.pool_pane.before.take();
                     if let Some(status) = &self.status {

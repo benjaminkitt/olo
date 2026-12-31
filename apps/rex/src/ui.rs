@@ -872,6 +872,8 @@ fn open_host_with_tab(hub: &Arc<RexHub>, key: &str, tab: Option<&str>) {
     if !show_host(hub, Some(key), tab) {
         return;
     }
+    // Keep a command test inside its private workspace.
+    #[cfg(not(test))]
     olo_kit::app_menu::open_settings(&match tab {
         Some(tab) => format!("rex/host:{key}:{tab}"),
         None => format!("rex/host:{key}"),
@@ -996,6 +998,35 @@ pub fn show_server(hub: &Arc<RexHub>, key: Option<&str>, update: bool) -> bool {
     true
 }
 
+/// Use a snapshot of the host that offered Update All. Release the hub
+/// lock before dispatching any change, since each one takes it again.
+fn update_host_components(hub: &Arc<RexHub>, key: &str, offer: Option<(u64, &[crate::hub::HostThing])>) {
+    use crate::hub::HostThing;
+    let Some(shown) = crate::host::current().filter(|shown| shown.key == key) else { return };
+    if offer.is_some_and(|(id, _)| id != shown.host_instance_id) {
+        return;
+    }
+    let stands = {
+        let state = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.hosts.get(key).is_none_or(|h| h.host_instance_id != shown.host_instance_id) {
+            return;
+        }
+        state.host_stands(key)
+    };
+    let Some(stands) = stands else { return };
+    let behind: Vec<_> = [HostThing::Helper, HostThing::Commands, HostThing::Skill, HostThing::Pool]
+        .into_iter()
+        .filter(|thing| offer.is_none_or(|(_, offered)| offered.contains(thing)))
+        .filter(|&thing| {
+            let row = crate::host_panel::thing_stands(&stands, &shown, thing);
+            row.behind && !row.busy
+        })
+        .collect();
+    if !behind.is_empty() {
+        crate::host::update_all(hub, &behind);
+    }
+}
+
 /// What a button of the Host page asks, done: from Preferences, which
 /// shows the page, over the manage socket (`manage::Asked`), on the
 /// app's own thread. (A kept folder is forgotten without asking here:
@@ -1028,8 +1059,17 @@ pub fn host_do(hub: &Arc<RexHub>, what: crate::host_panel::HostDo) {
                 open_account(&hub, &shown.key);
             }
         }
+        // Earlier pages named no host. A delayed Start could even look like
+        // Install after switching hosts. Send the current page back instead.
+        HostDo::Change(crate::hub::HostThing::Pool, _) | HostDo::UpdateAll(_) => host_changed(),
         HostDo::Change(thing, op) => crate::host::change(&hub, thing, op),
-        HostDo::UpdateAll(things) => crate::host::update_all(&hub, &things),
+        HostDo::ChangePool { host_key, host_instance_id, op } => {
+            let current = hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.get(&host_key).is_some_and(|h| h.host_instance_id == host_instance_id);
+            if current && crate::host::current().is_some_and(|shown| shown.key == host_key && shown.host_instance_id == host_instance_id) {
+                crate::host::change(&hub, crate::hub::HostThing::Pool, op);
+            }
+        }
+        HostDo::UpdateAllOn { host_key, host_instance_id, things } => update_host_components(&hub, &host_key, Some((host_instance_id, &things))),
         HostDo::Check => {
             crate::host::check(&hub);
             if let Some(shown) = crate::host::current() {
@@ -4193,7 +4233,7 @@ impl RexWindow {
             }
             // (One of Olo's things put on a host, updated, or taken off, for
             // agents: `host.put:KEY:helper|skill|commands|pool|screens`,
-            // `host.update:…`, `host.take:…`, `host.update-all:KEY`. On the host's
+            // `host.start:KEY:pool`, `host.update:…`, `host.take:…`, `host.update-all:KEY`. On the host's
             // page in Preferences, where it shows. And where an agent's screen opens there:
             // `host.screens:KEY:host|desktop`; one of the host's screens
             // looked at or stopped: `host.screen:KEY:look|stop:NAME`; Olo
@@ -4241,9 +4281,11 @@ impl RexWindow {
             // (A host's Token Manager window, Manage… in its Host window:
             // `host.pool:KEY`.)
             c if c.starts_with("host.pool:") => crate::pool::open(&hub, c.trim_start_matches("host.pool:")),
-            c if c.starts_with("host.put:") || c.starts_with("host.update:") || c.starts_with("host.take:") => {
+            c if c.starts_with("host.put:") || c.starts_with("host.update:") || c.starts_with("host.take:") || c.starts_with("host.start:") && c.ends_with(":pool") => {
                 let op = if c.starts_with("host.put:") {
                     crate::hub::HostOp::Install
+                } else if c.starts_with("host.start:") {
+                    crate::hub::HostOp::Start
                 } else if c.starts_with("host.update:") {
                     crate::hub::HostOp::Update
                 } else {
@@ -4273,20 +4315,7 @@ impl RexWindow {
             c if c.starts_with("host.update-all:") => {
                 let key = c.trim_start_matches("host.update-all:");
                 open_host_with_tab(&hub, key, Some("olo"));
-                if let Some(shown) = crate::host::current().filter(|shown| shown.key == key)
-                    && let Some(stands) = hub.state.lock().unwrap_or_else(|e| e.into_inner()).host_stands(key)
-                {
-                    let behind: Vec<crate::hub::HostThing> = [crate::hub::HostThing::Helper, crate::hub::HostThing::Commands, crate::hub::HostThing::Skill, crate::hub::HostThing::Pool]
-                        .into_iter()
-                        .filter(|&t| {
-                            let s = crate::host_panel::thing_stands(&stands, &shown, t);
-                            s.behind && !s.busy
-                        })
-                        .collect();
-                    if !behind.is_empty() {
-                        crate::host::update_all(&hub, &behind);
-                    }
-                }
+                update_host_components(&hub, key, None);
             }
             "host.server" => open_server(&hub, &self.active_host),
             // (A host named by its key: for agents, and the window's pictures.)
@@ -12536,6 +12565,87 @@ mod workspace_tests {
 #[cfg(test)]
 mod activity_tests {
     use super::*;
+
+    #[test]
+    fn a_queued_pool_start_stays_with_the_original_host() {
+        use crate::host_panel::HostDo;
+        use crate::hub::{HostOp, HostRuntime, HostThing};
+
+        let _guard = crate::host::TEST_LIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let hub = RexHub::test_offline(|_| {});
+        let host = HostRuntime::test_connected("build", Default::default());
+        let id = host.host_instance_id;
+        hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.insert("build".into(), host);
+        let queued = serde_json::to_value(HostDo::ChangePool { host_key: "build".into(), host_instance_id: id, op: HostOp::Start }).unwrap();
+        let send = || host_do(&hub, serde_json::from_value(queued.clone()).unwrap());
+        crate::host::open("other", "Other", id + 1);
+        send();
+        assert!(crate::host::current().unwrap().failed(HostThing::Pool).is_none());
+        crate::host::open("build", "Build", id);
+        send();
+        // The offline host has no endpoint. Only the matching click reaches that check.
+        assert_eq!(crate::host::current().unwrap().failed(HostThing::Pool).unwrap().0, HostOp::Start);
+        let replacement = HostRuntime::test_connected("build", Default::default());
+        crate::host::open("build", "Build", replacement.host_instance_id);
+        hub.state.lock().unwrap_or_else(|e| e.into_inner()).hosts.insert("build".into(), replacement);
+        send();
+        assert!(crate::host::current().unwrap().failed(HostThing::Pool).is_none());
+        crate::host::close();
+    }
+
+    #[test]
+    fn update_all_stays_with_the_host_that_offered_it_and_the_command_returns() {
+        use crate::host_panel::HostDo;
+        use crate::hub::{HostOp, HostRuntime, HostThing};
+        use olo_kit::lint::drawn;
+
+        const TEST: &str = "ui::activity_tests::update_all_stays_with_the_host_that_offered_it_and_the_command_returns";
+        let dir = crate::test_dir::new("rex-update-all-");
+        if olo_kit::lint::own_program_with(TEST, |cmd| {
+            cmd.env_clear().env("OLO_HEADLESS", "1").env("OLO_REX_DEMO", "1").env("OLO_REX_DEMO_HOST", "behind");
+            if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
+                cmd.env("LD_LIBRARY_PATH", path);
+            }
+            for key in ["HOME", "TMPDIR", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] {
+                cmd.env(key, dir.path());
+            }
+        })
+        .is_some()
+        {
+            return;
+        }
+        let desk = client_tests::Desk::open(TEST).unwrap();
+        let host = HostRuntime::test_connected("box", Default::default());
+        let id = host.host_instance_id;
+        desk.hub.state.lock().unwrap().hosts.insert("box".into(), host);
+        let action = HostDo::UpdateAllOn { host_key: "box".into(), host_instance_id: id, things: vec![HostThing::Commands] };
+        let wire = serde_json::to_value(action).unwrap();
+        let send = || host_do(&desk.hub, serde_json::from_value(wire.clone()).unwrap());
+        crate::host::open("other", "Other", id + 1);
+        send();
+        host_do(&desk.hub, HostDo::UpdateAll(vec![HostThing::Commands]));
+        host_do(&desk.hub, HostDo::Change(HostThing::Pool, HostOp::Install));
+        assert!(crate::host::current().unwrap().failed.is_empty());
+
+        // With no real endpoint, the offline host reports which requests reached it.
+        crate::host::open("box", "Box", id);
+        send();
+        let first = crate::host::current().unwrap();
+        assert_eq!(first.failed(HostThing::Commands).unwrap().0, HostOp::Update);
+        assert!(first.failed(HostThing::Skill).is_none(), "a newly outdated component was added to the offer");
+        let replacement = HostRuntime::test_connected("box", Default::default());
+        crate::host::open("box", "Box", replacement.host_instance_id);
+        desk.hub.state.lock().unwrap().hosts.insert("box".into(), replacement);
+        send();
+        assert!(crate::host::current().unwrap().failed.is_empty());
+
+        drawn(&desk.window, |cx| cx.update_main_view(|v: &mut RexWindow, cx| v.message(WinMsg::Command("host.update-all:box".into()), cx)).unwrap());
+        let second = crate::host::current().unwrap();
+        for thing in [HostThing::Commands, HostThing::Skill] {
+            assert_eq!(second.failed(thing).unwrap().0, HostOp::Update);
+        }
+        crate::host::close();
+    }
 
     #[test]
     fn deadlines_stop_confirmation_matches_the_local_launch() {

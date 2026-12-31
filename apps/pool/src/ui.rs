@@ -190,10 +190,14 @@ pub enum Act {
     SetRecordAside,
     /// The pool's service started again.
     Restart,
+    /// Ask again after a connection failure without starting a stopped service.
+    CheckService,
     /// A host's service that isn't running, started.
     Start,
     /// The pool put on a host that has none.
     Install,
+    /// Update a running pool. The host can change after the button appears.
+    Update,
     /// Sync from Desktop… (a host's window alone).
     Sync,
     /// The pool taken off its host, its accounts' sign-ins with it (a
@@ -244,6 +248,8 @@ pub enum Stands {
     /// A host whose pool is from an Olo before this one's, and speaks
     /// what this window can't: updated, it is shown.
     Outdated,
+    /// This Olo cannot manage the service or put a compatible build there.
+    Incompatible,
     /// A host that can't be reached now.
     Unreachable,
 }
@@ -1998,7 +2004,7 @@ impl Hub {
             Act::Restart => return self.proxy.send(Msg::Restart),
             // (A host's alone: this computer's pool is this app, started
             // and installed with Olo.)
-            Act::Start | Act::Install | Act::Sync | Act::Uninstall => return,
+            Act::CheckService | Act::Start | Act::Install | Act::Update | Act::Sync | Act::Uninstall => return,
         }
         self.tell();
     }
@@ -5383,6 +5389,7 @@ impl PoolWindow {
             Stands::NotInstalled => {
                 (olo_kit::words::tr("Not installed").to_string(), Some(olo_kit::tr!("{} has no Token Manager of its own yet. Install puts one there; its accounts are its own.", place).to_string()))
             }
+            Stands::Incompatible => (olo_kit::words::tr("Unsupported").to_string(), service.detail.clone()),
             Stands::Outdated => (
                 olo_kit::words::tr("Needs updating").to_string(),
                 Some(service.detail.clone().unwrap_or_else(|| olo_kit::tr!("{}’s Token Manager is from an older Olo. Update it to see and manage it here.", place).to_string())),
@@ -5404,10 +5411,10 @@ impl PoolWindow {
             _ if service.doing.is_some() => None,
             Stands::NotInstalled => Some(Button::new("Install").id("pool-install").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Install)))),
             Stands::Stopped => Some(Button::new("Start").id("pool-start").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Start)))),
-            Stands::Unreachable => Some(Button::new("Try Again").id("pool-start").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Start)))),
-            Stands::Outdated => Some(Button::new("Update").id("pool-update").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Install)))),
-            Stands::Running if service.update => Some(Button::new("Update").id("pool-update").on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Install)))),
-            Stands::Running | Stands::Checking => None,
+            Stands::Unreachable => Some(Button::new("Try Again").id("pool-start").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::CheckService)))),
+            Stands::Outdated => Some(Button::new("Update").id("pool-update").default(true).on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Update)))),
+            Stands::Running if service.update => Some(Button::new("Update").id("pool-update").on_click(cx.msg::<ClickEvent>(WinMsg::Do(Act::Update)))),
+            Stands::Running | Stands::Checking | Stands::Incompatible => None,
         }
     }
 
@@ -5436,7 +5443,7 @@ impl PoolWindow {
         let (lamp, state, bad, brief, detail): (Option<Light>, String, bool, Option<String>, Option<String>) = match (&service.doing, service.stands, &pool.error) {
             (Some(doing), ..) => (None, doing.clone(), false, None, None),
             (None, Stands::Checking, _) => (None, olo_kit::words::tr("Checking…").to_string(), false, None, None),
-            (None, stands @ (Stands::NotInstalled | Stands::Outdated | Stands::Unreachable | Stands::Stopped), _) => {
+            (None, stands @ (Stands::NotInstalled | Stands::Outdated | Stands::Incompatible | Stands::Unreachable | Stands::Stopped), _) => {
                 let (state, detail) = self.away().unwrap_or_default();
                 let lamp = match stands {
                     Stands::NotInstalled => Light::Off,
@@ -5923,7 +5930,7 @@ impl View for PoolWindow {
         let (pool, activity, running, uses) = self.snapshot();
         // (A host's service that isn't there to show: its tab says so.)
         let service = match self.told.service.stands {
-            Stands::Stopped | Stands::Unreachable => Some(Light::Down),
+            Stands::Stopped | Stands::Unreachable | Stands::Incompatible => Some(Light::Down),
             Stands::NotInstalled | Stands::Outdated => Some(Light::Waiting),
             Stands::Running | Stands::Checking => None,
         };
