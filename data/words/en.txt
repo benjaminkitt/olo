@@ -4521,6 +4521,52 @@ This network problem is no longer listed.
 Two adapters are answering for one address
 Uncertain
 Undo restores only ARP settings that still match Doctor’s changes.
+Undo restores {}.
+Undo removes {}.
+Undo installs {}.
+Undo creates the folder {}.
+Undo removes {} if the folder is empty.
+Undo sets {} to {}.
+Undo starts {}.
+Undo stops {}.
+Undo enables {}.
+Undo disables {}.
+Undo restarts {}.
+Undo reloads the systemd settings for {}.
+Undo makes {} the default boot target.
+Undo reloads the NetworkManager settings.
+Undo reloads the session bus settings.
+Undo restores {} for this session.
+Undo disables copy-on-write for {}.
+Undo restores copy-on-write for {}.
+Undo adds {} to the kernel command line.
+Undo removes {} from the kernel command line.
+Undo sets the login shell for {} to {}.
+Undo rebuilds the startup images.
+Undo moves running programs off CPUs {}.
+Undo lets programs use CPUs {} again.
+Undo sets the system crypto policy to {}.
+Undo restores the OpenSSH server settings.
+Undo restores the OpenSSH client settings.
+Undo lets the window server for account {} set priorities at the next sign-in.
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+Doctor couldn’t save the previous contents of {}.
+Doctor couldn’t save all the previous contents of {}.
+Doctor couldn’t read the previous value of {}.
+Doctor couldn’t tell whether {} used copy-on-write.
+The previous boot target is unknown.
+A session variable stays set until you sign out.
+The previous login shell for {} is unknown.
+Undo can’t roll back package updates.
+PackageKit and the dnf service stay installed.
+PackageKit stays installed.
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+The Thunderbolt device stays authorized. Use {} to revoke access.
+The SELinux labels stay in place.
+The new system accounts remain on the computer.
+Undo can’t restore the saved build {}.
+Swap returns at startup if it’s listed in {}.
+Doctor couldn’t read the previous system crypto policy.
 Undo stops NetworkManager only if this is still the service Doctor started.
 Updating the two adapters’ ARP settings
 Wi-Fi is interfering with Ethernet

@@ -13570,6 +13570,144 @@ Uncertain
 Undo restores only ARP settings that still match Doctor’s changes.
 “撤销”只会恢复 Doctor 更改后未再修改的 ARP 设置。
 
+Undo restores {}.
+“撤销”会恢复 {}。
+
+Undo removes {}.
+“撤销”会移除 {}。
+
+Undo installs {}.
+“撤销”会安装 {}。
+
+Undo creates the folder {}.
+“撤销”会创建文件夹 {}。
+
+Undo removes {} if the folder is empty.
+“撤销”只会在文件夹 {} 为空时将其移除。
+
+Undo sets {} to {}.
+“撤销”会将 {} 设为 {}。
+
+Undo starts {}.
+“撤销”会启动 {}。
+
+Undo stops {}.
+“撤销”会停止 {}。
+
+Undo enables {}.
+“撤销”会启用 {}。
+
+Undo disables {}.
+“撤销”会禁用 {}。
+
+Undo restarts {}.
+“撤销”会重启 {}。
+
+Undo reloads the systemd settings for {}.
+“撤销”会重新加载 {} 的 systemd 设置。
+
+Undo makes {} the default boot target.
+“撤销”会将 {} 设为默认启动目标。
+
+Undo reloads the NetworkManager settings.
+“撤销”会重新加载 NetworkManager 设置。
+
+Undo reloads the session bus settings.
+“撤销”会重新加载会话总线设置。
+
+Undo restores {} for this session.
+“撤销”会恢复本次会话的 {}。
+
+Undo disables copy-on-write for {}.
+“撤销”会为 {} 禁用写时复制。
+
+Undo restores copy-on-write for {}.
+“撤销”会为 {} 恢复写时复制。
+
+Undo adds {} to the kernel command line.
+“撤销”会将 {} 添加到内核命令行。
+
+Undo removes {} from the kernel command line.
+“撤销”会从内核命令行中移除 {}。
+
+Undo sets the login shell for {} to {}.
+“撤销”会将 {} 的登录 shell 设为 {}。
+
+Undo rebuilds the startup images.
+“撤销”会重新生成启动镜像。
+
+Undo moves running programs off CPUs {}.
+“撤销”会将 CPU {} 上运行的程序移到其他 CPU。
+
+Undo lets programs use CPUs {} again.
+“撤销”会允许程序重新使用 CPU {}。
+
+Undo sets the system crypto policy to {}.
+“撤销”会将系统加密策略设为 {}。
+
+Undo restores the OpenSSH server settings.
+“撤销”会恢复 OpenSSH 服务器设置。
+
+Undo restores the OpenSSH client settings.
+“撤销”会恢复 OpenSSH 客户端设置。
+
+Undo lets the window server for account {} set priorities at the next sign-in.
+选择“撤销”后，从下次登录起，账户 {} 的窗口服务器将可以设置优先级。
+
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+选择“撤销”后，从下次登录起，账户 {} 的窗口服务器将失去设置优先级的权限。
+
+Doctor couldn’t save the previous contents of {}.
+Doctor 无法保存 {} 更改前的内容。
+
+Doctor couldn’t save all the previous contents of {}.
+Doctor 无法完整保存 {} 更改前的内容。
+
+Doctor couldn’t read the previous value of {}.
+Doctor 无法读取 {} 更改前的值。
+
+Doctor couldn’t tell whether {} used copy-on-write.
+Doctor 无法确定 {} 之前是否使用了写时复制。
+
+The previous boot target is unknown.
+之前的启动目标未知。
+
+A session variable stays set until you sign out.
+有一个会话变量会一直保留到你退出登录。
+
+The previous login shell for {} is unknown.
+{} 之前的登录 shell 未知。
+
+Undo can’t roll back package updates.
+“撤销”无法将软件包恢复到更新前的版本。
+
+PackageKit and the dnf service stay installed.
+PackageKit 和 dnf 服务会继续保留在系统中。
+
+PackageKit stays installed.
+PackageKit 会继续保留在系统中。
+
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+“撤销”会保留 {} 仓库。你可以在“系统更新”中移除该仓库的发行软件包。
+
+The Thunderbolt device stays authorized. Use {} to revoke access.
+此 Thunderbolt 设备仍获授权。使用 {} 可撤销访问权限。
+
+The SELinux labels stay in place.
+SELinux 标签保持不变。
+
+The new system accounts remain on the computer.
+新增的系统账户会保留在这台电脑上。
+
+Undo can’t restore the saved build {}.
+“撤销”无法恢复已保存的构建版本 {}。
+
+Swap returns at startup if it’s listed in {}.
+如果 {} 中列出了交换空间，系统会在下次启动时重新启用它。
+
+Doctor couldn’t read the previous system crypto policy.
+Doctor 无法读取之前的系统加密策略。
+
 Undo stops NetworkManager only if this is still the service Doctor started.
 只有当前运行的 NetworkManager 仍是 Doctor 启动的实例时，“撤销”才会停止该服务。
 

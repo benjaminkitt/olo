@@ -13685,6 +13685,144 @@ Incerto
 Undo restores only ARP settings that still match Doctor’s changes.
 “Desfazer” só restaura as configurações de ARP que continuam como o Doctor as deixou.
 
+Undo restores {}.
+“Desfazer” restaura {}.
+
+Undo removes {}.
+“Desfazer” remove {}.
+
+Undo installs {}.
+“Desfazer” instala {}.
+
+Undo creates the folder {}.
+“Desfazer” cria a pasta {}.
+
+Undo removes {} if the folder is empty.
+“Desfazer” remove a pasta {} se estiver vazia.
+
+Undo sets {} to {}.
+“Desfazer” altera o valor de {} para {}.
+
+Undo starts {}.
+“Desfazer” inicia {}.
+
+Undo stops {}.
+“Desfazer” interrompe {}.
+
+Undo enables {}.
+“Desfazer” habilita {}.
+
+Undo disables {}.
+“Desfazer” desabilita {}.
+
+Undo restarts {}.
+“Desfazer” reinicia {}.
+
+Undo reloads the systemd settings for {}.
+“Desfazer” recarrega as configurações do systemd para {}.
+
+Undo makes {} the default boot target.
+“Desfazer” define {} como destino de inicialização padrão.
+
+Undo reloads the NetworkManager settings.
+“Desfazer” recarrega as configurações do NetworkManager.
+
+Undo reloads the session bus settings.
+“Desfazer” recarrega as configurações do barramento da sessão.
+
+Undo restores {} for this session.
+“Desfazer” restaura {} para esta sessão.
+
+Undo disables copy-on-write for {}.
+“Desfazer” desativa copy-on-write para {}.
+
+Undo restores copy-on-write for {}.
+“Desfazer” restaura copy-on-write para {}.
+
+Undo adds {} to the kernel command line.
+“Desfazer” adiciona {} à linha de comando do kernel.
+
+Undo removes {} from the kernel command line.
+“Desfazer” remove {} da linha de comando do kernel.
+
+Undo sets the login shell for {} to {}.
+“Desfazer” altera o shell de login de {} para {}.
+
+Undo rebuilds the startup images.
+“Desfazer” recria as imagens de inicialização.
+
+Undo moves running programs off CPUs {}.
+“Desfazer” move os programas em execução para outras CPUs e libera as CPUs {}.
+
+Undo lets programs use CPUs {} again.
+“Desfazer” permite que os programas voltem a usar as CPUs {}.
+
+Undo sets the system crypto policy to {}.
+“Desfazer” define a política de criptografia do sistema como {}.
+
+Undo restores the OpenSSH server settings.
+“Desfazer” restaura as configurações do servidor OpenSSH.
+
+Undo restores the OpenSSH client settings.
+“Desfazer” restaura as configurações do cliente OpenSSH.
+
+Undo lets the window server for account {} set priorities at the next sign-in.
+“Desfazer” permite que o servidor de janelas da conta {} defina prioridades no próximo login.
+
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+“Desfazer” revoga a permissão do servidor de janelas da conta {} para definir prioridades no próximo login.
+
+Doctor couldn’t save the previous contents of {}.
+O Doctor não conseguiu salvar o conteúdo anterior de {}.
+
+Doctor couldn’t save all the previous contents of {}.
+O Doctor não conseguiu salvar todo o conteúdo anterior de {}.
+
+Doctor couldn’t read the previous value of {}.
+O Doctor não conseguiu ler o valor anterior de {}.
+
+Doctor couldn’t tell whether {} used copy-on-write.
+O Doctor não conseguiu determinar se {} usavcopy-on-write.
+
+The previous boot target is unknown.
+O destino de inicialização anterior é desconhecido.
+
+A session variable stays set until you sign out.
+Uma variável da sessão mantém o valor até você sair da sessão.
+
+The previous login shell for {} is unknown.
+O shell de login anterior de {} é desconhecido.
+
+Undo can’t roll back package updates.
+“Desfazer” não pode reverter atualizações de pacotes.
+
+PackageKit and the dnf service stay installed.
+O PackageKit e o serviço do dnf continuam instalados.
+
+PackageKit stays installed.
+O PackageKit continua instalado.
+
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+“Desfazer” mantém o repositório {}. Você pode remover o pacote de versão dele em Atualizações do sistema.
+
+The Thunderbolt device stays authorized. Use {} to revoke access.
+O dispositivo Thunderbolt continua autorizado. Use {} para revogar o acesso.
+
+The SELinux labels stay in place.
+Os rótulos do SELinux são mantidos.
+
+The new system accounts remain on the computer.
+As novas contas do sistema permanecem no computador.
+
+Undo can’t restore the saved build {}.
+“Desfazer” não pode restaurar a compilação salva {}.
+
+Swap returns at startup if it’s listed in {}.
+A área de troca volta na inicialização se estiver listada em {}.
+
+Doctor couldn’t read the previous system crypto policy.
+O Doctor não conseguiu ler a política de criptografia anterior do sistema.
+
 Undo stops NetworkManager only if this is still the service Doctor started.
 “Desfazer” só interrompe o NetworkManager se a instância iniciada pelo Doctor ainda estiver em execução.
 

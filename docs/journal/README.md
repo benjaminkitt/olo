@@ -6,6 +6,22 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### The rule that Undo will remove
+
+*18:58*
+
+The Fixed list names the file to be removed. The details show the saved repair and when Doctor applied it.
+
+![The rule that Undo will remove](2026-12-30/185836-the-rule-that-undo-will-remove.png)
+
+### Doctor describes Undo in German
+
+*18:58*
+
+The USB controller changed after a simulated restart. Undo will remove the rule Doctor installed and leave the replacement controller alone.
+
+![Doctor describes Undo in German](2026-12-30/185836-doctor-describes-undo-in-german.png)
+
 ### Trying a resolution in Display
 
 *18:53*

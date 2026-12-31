@@ -103,28 +103,117 @@ impl Applied {
         report.applied.insert(id, self);
     }
 
-    /// "Today, “Present as Hands-Free”. Undo: writing /etc/… and
-    /// restarting bluetooth.service.", and what of it can't be undone.
+    /// When the repair ran, what Undo changes and what stays in place.
     pub fn line(&self) -> String {
-        if let Some(repair) = crate::network::step(&self.undo) {
+        self.line_for(&self.undo)
+    }
+
+    /// A saved repair can outlive the device it changed. Describe the
+    /// steps Doctor can still perform, keeping the original for removal.
+    pub(crate) fn line_for(&self, steps: &[Step]) -> String {
+        if let Some(repair) = crate::network::step(steps) {
             let when = if matches!(repair, crate::network::Repair::RestoreArp(_)) { self.repair_time() } else { olo_kit::when::day(self.at as i64, olo_kit::when::now()) };
             return format!("{when}  {}", olo_kit::words::tr(repair.undo_line()));
         }
-        let lower = |s: String| {
-            let mut c = s.chars();
-            c.next().map(|f| f.to_lowercase().chain(c).collect::<String>()).unwrap_or_default()
-        };
-        let what: Vec<String> = self.undo.iter().map(|s| lower(s.describe())).collect();
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-        let mut line = format!("{}, “{}”.", olo_kit::when::day(self.at as i64, now), self.label);
-        if !what.is_empty() {
-            line.push_str(&format!(" Undo: {}.", crate::app::and_list(&what)));
-        }
-        for k in &self.kept {
-            line.push(' ');
-            line.push_str(k);
+        let when = olo_kit::when::day(self.at as i64, olo_kit::when::now());
+        let mut line = olo_kit::tr!("{} · {}", when, olo_kit::words::of_said(&self.label));
+        let details = steps.iter().map(undo_action).chain(self.kept.iter().map(|note| kept_note(note))).collect::<Vec<_>>();
+        if !details.is_empty() {
+            line.push('\n');
+            line.push_str(&details.join(" "));
         }
         line
+    }
+}
+
+// The helper and command line use Step::describe in English. Build the
+// Fixed card from the inverse steps, inserting paths and values only
+// after choosing the translation.
+fn undo_action(step: &Step) -> String {
+    use crate::fix::UnitAction;
+    use olo_kit::tr;
+
+    let packages = |names: &[String]| match names.len() {
+        0..=3 => names.join(", "),
+        n => tr!("{} and {} more", names[..3].join(", "), n - 3),
+    };
+    match step {
+        Step::WriteFile { path, .. } | Step::CopyFile { to: path, .. } => tr!("Undo restores {}.", path.display()),
+        Step::RemoveFile { path } => tr!("Undo removes {}.", path.display()),
+        Step::MakeDir { path, .. } => tr!("Undo creates the folder {}.", path.display()),
+        Step::RemoveEmptyDir { path } => tr!("Undo removes {} if the folder is empty.", path.display()),
+        Step::WriteSysfs { path, value } | Step::UsbPower { path, value, .. } => tr!("Undo sets {} to {}.", path.display(), value),
+        Step::Unit { name, action } | Step::UserUnit { name, action } => match action {
+            UnitAction::Start => tr!("Undo starts {}.", name),
+            UnitAction::Stop => tr!("Undo stops {}.", name),
+            UnitAction::Enable => tr!("Undo enables {}.", name),
+            UnitAction::Disable => tr!("Undo disables {}.", name),
+            UnitAction::Restart => tr!("Undo restarts {}.", name),
+            UnitAction::Reload => tr!("Undo reloads the systemd settings for {}.", name),
+            UnitAction::MakeDefault => tr!("Undo makes {} the default boot target.", name),
+        },
+        Step::NetworkManagerReload => tr!("Undo reloads the NetworkManager settings.").into(),
+        Step::SessionBusReload => tr!("Undo reloads the session bus settings.").into(),
+        Step::SetSessionEnvironment { vars } => tr!("Undo restores {} for this session.", vars.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", ")),
+        Step::SetFileNoCow { path, nocow: true, .. } => tr!("Undo disables copy-on-write for {}.", path.display()),
+        Step::SetFileNoCow { path, nocow: false, .. } => tr!("Undo restores copy-on-write for {}.", path.display()),
+        Step::AddKernelArgument { arg, .. } => tr!("Undo adds {} to the kernel command line.", arg),
+        Step::RemoveKernelArgument { key, .. } => tr!("Undo removes {} from the kernel command line.", key),
+        Step::SetLoginShell { user, shell } => tr!("Undo sets the login shell for {} to {}.", user, shell.display()),
+        Step::RebuildInitramfs => tr!("Undo rebuilds the startup images.").into(),
+        Step::KeepOffCores { kept, on: true } => tr!("Undo moves running programs off CPUs {}.", olo_system::cores::format_list(kept)),
+        Step::KeepOffCores { kept, on: false } => tr!("Undo lets programs use CPUs {} again.", olo_system::cores::format_list(kept)),
+        Step::SetCryptoPolicy { policy } => tr!("Undo sets the system crypto policy to {}.", policy),
+        Step::OpenSsh { server: true, .. } => tr!("Undo restores the OpenSSH server settings.").into(),
+        Step::OpenSsh { server: false, .. } => tr!("Undo restores the OpenSSH client settings.").into(),
+        Step::SetCompositorGrant { uid, enabled: true } => tr!("Undo lets the window server for account {} set priorities at the next sign-in.", uid),
+        Step::SetCompositorGrant { uid, enabled: false } => tr!("Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.", uid),
+        Step::InstallPackages { names } => tr!("Undo installs {}.", packages(names)),
+        Step::RemovePackages { names } => tr!("Undo removes {}.", packages(names)),
+        // Preserve older steps that the current helper never records.
+        _ => step.describe(),
+    }
+}
+
+// Existing histories store the helper's English notes, including any
+// filename or account. Match only those complete messages.
+fn kept_note(note: &str) -> String {
+    use olo_kit::tr;
+
+    let part = |before: &str, after: &str| note.strip_prefix(before)?.strip_suffix(after);
+    if let Some(path) = part("What ", " held couldn't be kept.") {
+        return tr!("Doctor couldn’t save the previous contents of {}.", path);
+    }
+    if let Some(path) = part("Some of what ", " held couldn't be kept.") {
+        return tr!("Doctor couldn’t save all the previous contents of {}.", path);
+    }
+    if let Some(path) = part("What ", " was set to couldn't be read.") {
+        return tr!("Doctor couldn’t read the previous value of {}.", path);
+    }
+    if let Some(path) = part("Whether ", " used copy-on-write before couldn't be read.") {
+        return tr!("Doctor couldn’t tell whether {} used copy-on-write.", path);
+    }
+    if let Some(user) = part("", "'s login shell before isn't known.") {
+        return tr!("The previous login shell for {} is unknown.", user);
+    }
+    if let Some(name) = part("The ", " repository stays added (its release package can be removed in OS Updates).") {
+        return tr!("Undo keeps the {} repository. You can remove its release package in OS Updates.", name);
+    }
+    if let Some(name) = part("The kept build ", " is gone for good.") {
+        return tr!("Undo can’t restore the saved build {}.", name);
+    }
+    match note {
+        "What the computer started to before isn't known." => tr!("The previous boot target is unknown.").into(),
+        "A variable it sets for the session stays set until you log out." => tr!("A session variable stays set until you sign out.").into(),
+        "The packages stay updated: an update can't be taken back." => tr!("Undo can’t roll back package updates.").into(),
+        "PackageKit and dnf's service stay installed." => tr!("PackageKit and the dnf service stay installed.").into(),
+        "PackageKit stays installed." => tr!("PackageKit stays installed.").into(),
+        "The Thunderbolt device stays let in (boltctl forget takes it out)." => tr!("The Thunderbolt device stays authorized. Use {} to revoke access.", "boltctl forget"),
+        "The SELinux labels stay recorded." => tr!("The SELinux labels stay in place.").into(),
+        "The system users it made stay." => tr!("The new system accounts remain on the computer.").into(),
+        "Swap is back at the next start (or as /etc/fstab says once it's put back)." => tr!("Swap returns at startup if it’s listed in {}.", "/etc/fstab"),
+        "What the system crypto policy was before couldn't be read." => tr!("Doctor couldn’t read the previous system crypto policy.").into(),
+        _ => note.to_owned(),
     }
 }
 
@@ -285,6 +374,25 @@ pub fn add(mut entry: Applied) -> io::Result<()> {
         entry.id = RTKIT_INSTALL.into();
     }
     update(|entries| {
+        // A different receiver can appear at a port while its previous
+        // occupant is away. Keep the original ID intact for an Undo in
+        // flight. Reusing the same receipt still replaces only that row.
+        if crate::port::power_history(&entry.id, &entry.undo) {
+            let prefix = format!("{}:saved:", entry.id);
+            if let Some(previous) = entries.iter().find(|a| (a.id == entry.id || a.id.starts_with(&prefix)) && a.undo == entry.undo) {
+                entry.id.clone_from(&previous.id);
+            } else if entries.iter().any(|a| a.id == entry.id) {
+                let mut n = 1usize;
+                loop {
+                    let id = format!("{prefix}{n}");
+                    if entries.iter().all(|a| a.id != id) {
+                        entry.id = id;
+                        break;
+                    }
+                    n += 1;
+                }
+            }
+        }
         entries.retain(|a| a.id != entry.id);
         entries.push(entry);
         true
@@ -337,7 +445,7 @@ fn with_history_at(root: &Path, scan: impl FnOnce() -> Report) -> Report {
             .filter(|a| {
                 // A route can still be down after a successful ARP change.
                 // Only the saved settings establish whether Undo applies.
-                if crate::network::step(&a.undo).is_some() {
+                if crate::network::step(&a.undo).is_some() || crate::port::power_history(&a.id, &a.undo) {
                     return false;
                 }
                 if a.id == RTKIT_INSTALL {
@@ -359,6 +467,12 @@ fn with_history_at(root: &Path, scan: impl FnOnce() -> Report) -> Report {
         }
         read(&path())
     });
+    // The shared rule follows every matching controller. If the first
+    // PCI address changes, a computed Let It Sleep could still remove
+    // that rule and change unrelated hubs. Only offer the saved actions.
+    if current.as_ref().map_or(true, |entries| entries.iter().any(|a| crate::port::controller_history(&a.id, &a.undo))) {
+        report.undo.retain(|u| !u.id.starts_with("usb2:thunderbolt5:"));
+    }
     let current = match current {
         Ok(entries) => entries,
         Err(why) => {
@@ -381,7 +495,16 @@ fn with_history_at(root: &Path, scan: impl FnOnce() -> Report) -> Report {
         {
             continue;
         }
-        a.show_in(&mut report);
+        if crate::port::power_history(&a.id, &a.undo) {
+            // A rule may apply to several controllers. Prefer the saved
+            // values over a computed Undo that sets every hub to auto.
+            let Some(steps) = crate::port::undo_steps(root, &a.id, &a.undo) else { continue };
+            let id = format!("{PREFIX}{}", a.id);
+            report.undo.push(Undo { id: id.clone(), title: a.title.clone(), fix: Fix { label: "Undo".into(), root: a.root, steps } });
+            report.applied.insert(id, a);
+        } else {
+            a.show_in(&mut report);
+        }
     }
     report
 }
@@ -452,6 +575,43 @@ pub(crate) mod tests {
         assert!(!busy());
     }
 
+    #[test]
+    fn two_receivers_at_one_port_keep_independent_undo() {
+        if !own_history("two_receivers_at_one_port_keep_independent_undo") {
+            return;
+        }
+        use std::fs;
+        let scratch = crate::test_dir::new("doctor-receivers-");
+        let root = scratch.path();
+        let device = root.join("sys/bus/usb/devices/3-2");
+        let path = Path::new("/sys/bus/usb/devices/3-2/power/control");
+        let plug = |serial: &str| {
+            fs::create_dir_all(device.join("power")).unwrap();
+            fs::write(device.join("idVendor"), "1234").unwrap();
+            fs::write(device.join("idProduct"), "00aa").unwrap();
+            fs::write(device.join("serial"), serial).unwrap();
+            fs::write(device.join("power/control"), "on").unwrap();
+            let undo = crate::port::Power::read(root, path).unwrap().step(path.to_owned(), "auto");
+            Applied { title: serial.into(), undo: vec![undo], ..fix("autosuspend:3-2") }
+        };
+        let first = plug("one");
+        add(first.clone()).unwrap();
+        fs::rename(&device, root.join("away")).unwrap();
+        let second = plug("two");
+        add(second.clone()).unwrap();
+        add(second).unwrap();
+        let report = with_history_at(root, Report::default);
+        assert_eq!(report.applied.len(), 1);
+        let selected = report.applied.values().next().unwrap();
+        assert_eq!(selected.title, "two");
+        remove(selected).unwrap();
+        assert_eq!(all(), [first.clone()]);
+        fs::rename(&device, root.join("other")).unwrap();
+        fs::rename(root.join("away"), &device).unwrap();
+        let back = with_history_at(root, Report::default);
+        assert_eq!(back.applied.values().collect::<Vec<_>>(), [&first]);
+    }
+
     fn own_history(test: &str) -> bool {
         let dir = crate::test_dir::new("doctor-history-");
         olo_kit::lint::own_program_with(&format!("applied::tests::{test}"), |child| {
@@ -462,6 +622,152 @@ pub(crate) mod tests {
 
     fn fix(id: &str) -> Applied {
         Applied { id: id.into(), title: id.into(), label: "Fix".into(), at: 1, root: false, undo: vec![], kept: vec!["Kept".into()], network_adapters: None }
+    }
+
+    fn installed_rule(path: &Path, contents: &str) {
+        std::fs::write(path, contents).unwrap();
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    }
+
+    #[test]
+    fn a_port_only_undo_from_an_older_doctor_cannot_touch_a_replacement() {
+        if !own_history("a_port_only_undo_from_an_older_doctor_cannot_touch_a_replacement") {
+            return;
+        }
+        let scratch = crate::test_dir::new("doctor-power-history-");
+        let root = scratch.path();
+        let control = root.join("sys/bus/usb/devices/3-4/power/control");
+        std::fs::create_dir_all(control.parent().unwrap()).unwrap();
+        std::fs::write(&control, "on").unwrap();
+        let rule = root.join("etc/udev/rules.d/95-olo-input.rules");
+        std::fs::create_dir_all(rule.parent().unwrap()).unwrap();
+        installed_rule(&rule, crate::checks::INPUT_RULE);
+        let saved = root.join("unrelated");
+        std::fs::write(&saved, "leave me").unwrap();
+        let data = r#"[{"id":"autosuspend:3-4","title":"Mouse","label":"Keep It Awake","at":10,"root":true,
+            "undo":[{"WriteSysfs":{"path":"/sys/bus/usb/devices/3-4/power/control","value":"auto"}},
+            {"RemoveFile":{"path":"/etc/udev/rules.d/95-olo-input.rules"}}]}]"#;
+        std::fs::write(path(), data).unwrap();
+        let before = all();
+        let report = with_history_at(root, Report::default);
+        let steps = &report.action("applied:autosuspend:3-4").unwrap().steps;
+        assert!(matches!(&steps[..], [Step::RemoveFile { path }] if path.ends_with("95-olo-input.rules")));
+        assert_eq!(report.applied["applied:autosuspend:3-4"], before[0]);
+        assert_eq!(all(), before);
+        std::fs::write(&rule, "administrator edit").unwrap();
+        assert!(!crate::port::ready(root, &steps[0]));
+        assert!(with_history_at(root, Report::default).action("applied:autosuspend:3-4").is_none());
+        assert_eq!(all(), before);
+        assert_eq!(std::fs::read(rule).unwrap(), b"administrator edit");
+        assert_eq!(std::fs::read(control).unwrap(), b"on");
+        assert_eq!(std::fs::read(saved).unwrap(), b"leave me");
+    }
+
+    #[test]
+    fn an_absent_hub_keeps_its_exact_saved_power_setting() {
+        if !own_history("an_absent_hub_keeps_its_exact_saved_power_setting") {
+            return;
+        }
+        let scratch = crate::test_dir::new("doctor-hub-history-");
+        let root = scratch.path();
+        let slot = root.join("sys/bus/pci/devices/0000:11:00.0");
+        let hub = slot.join("usb7");
+        let control = hub.join("power/control");
+        std::fs::create_dir_all(control.parent().unwrap()).unwrap();
+        std::fs::write(slot.join("vendor"), "0x8086").unwrap();
+        std::fs::write(slot.join("device"), "0x5782").unwrap();
+        std::fs::write(&control, "on").unwrap();
+        let id = "usb2:thunderbolt5:0000:11:00.0";
+        let path = Path::new("/sys/bus/pci/devices/0000:11:00.0/usb7/power/control");
+        let change = crate::port::Power::read(root, path).unwrap().step(path.to_owned(), "auto");
+        let saved = Applied { undo: vec![change.clone()], ..fix(id) };
+        add(saved.clone()).unwrap();
+        let scan = || {
+            let mut report = Report::default();
+            report.undo.push(Undo { id: format!("{id}:undo"), title: "Computed".into(), fix: Fix { root: true, label: "Let It Sleep".into(), steps: vec![] } });
+            report
+        };
+        let undo = format!("applied:{id}");
+        std::fs::rename(&hub, root.join("unplugged")).unwrap();
+        let report = with_history_at(root, scan);
+        assert!(report.action(&undo).is_none());
+        assert!(report.undo.is_empty(), "the computed action would put a replacement hub to sleep");
+        assert_eq!(all(), [saved]);
+        std::fs::rename(root.join("unplugged"), &hub).unwrap();
+        let report = with_history_at(root, scan);
+        assert_eq!(report.undo.len(), 1);
+        assert_eq!(report.action(&undo).unwrap().steps, [change]);
+    }
+
+    #[test]
+    fn installing_only_the_thunderbolt_rule_preserves_preexisting_power_settings() {
+        if !own_history("installing_only_the_thunderbolt_rule_preserves_preexisting_power_settings") {
+            return;
+        }
+        let scratch = crate::test_dir::new("doctor-rule-only-");
+        let root = scratch.path();
+        let path = Path::new("/etc/udev/rules.d/75-olo-thunderbolt-usb.rules");
+        let rule = root.join(path.strip_prefix("/").unwrap());
+        std::fs::create_dir_all(rule.parent().unwrap()).unwrap();
+        installed_rule(&rule, crate::checks::THUNDERBOLT_USB_RULE);
+        let id = "usb2:thunderbolt5:0000:11:00.0";
+        // Every control was already on. Only the file needs undoing.
+        let change = Step::RemoveFile { path: path.into() };
+        let saved = Applied { undo: vec![change.clone()], ..fix(id) };
+        add(saved.clone()).unwrap();
+        let scan = |first: &str| {
+            let mut report = Report::default();
+            report.undo.push(Undo { id: format!("{first}:undo"), title: "Computed".into(), fix: Fix { root: true, label: "Let It Sleep".into(), steps: vec![] } });
+            report
+        };
+        for first in [id, "usb2:thunderbolt5:0000:22:00.0"] {
+            let report = with_history_at(root, || scan(first));
+            assert_eq!(report.undo.len(), 1);
+            assert_eq!(report.action(&format!("applied:{id}")).unwrap().steps, [change.clone()]);
+            assert_eq!(all(), [saved.clone()]);
+        }
+        std::fs::set_permissions(&rule, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+        assert!(with_history_at(root, Report::default).undo.is_empty());
+        installed_rule(&rule, "administrator edit");
+        assert!(with_history_at(root, Report::default).undo.is_empty());
+        assert_eq!(std::fs::read(rule).unwrap(), b"administrator edit");
+        assert_eq!(all(), [saved]);
+    }
+
+    #[test]
+    fn reboot_keeps_the_rule_undo_without_writing_a_new_controller() {
+        if !own_history("reboot_keeps_the_rule_undo_without_writing_a_new_controller") {
+            return;
+        }
+        let scratch = crate::test_dir::new("doctor-reboot-");
+        let root = scratch.path();
+        let boot = root.join("proc/sys/kernel/random/boot_id");
+        let rule = "/etc/udev/rules.d/75-olo-thunderbolt-usb.rules";
+        let path = Path::new("/sys/bus/pci/devices/0000:11:00.0/power/control");
+        let control = root.join(path.strip_prefix("/").unwrap());
+        let slot = control.parent().unwrap().parent().unwrap();
+        let file = root.join(&rule[1..]);
+        for p in [&boot, &file, &control] {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        }
+        installed_rule(&file, crate::checks::THUNDERBOLT_USB_RULE);
+        std::fs::write(&boot, "first").unwrap();
+        std::fs::write(slot.join("vendor"), "0x8086").unwrap();
+        std::fs::write(slot.join("device"), "0x5782").unwrap();
+        std::fs::write(&control, "auto").unwrap();
+        let change = crate::port::Power::read(root, path).unwrap().apply(root, path, "on").unwrap().unwrap();
+        std::fs::write(&control, "on").unwrap();
+        let remove = Step::RemoveFile { path: rule.into() };
+        let id = "usb2:thunderbolt5:0000:11:00.0";
+        let saved = Applied { undo: vec![change, remove.clone()], ..fix(id) };
+        add(saved.clone()).unwrap();
+        let undo = format!("applied:{id}");
+        assert_eq!(with_history_at(root, Report::default).action(&undo).unwrap().steps, saved.undo);
+        std::fs::write(&boot, "second").unwrap();
+        let report = with_history_at(root, Report::default);
+        assert_eq!(report.action(&undo).unwrap().steps, [remove]);
+        assert_eq!(report.applied[&undo], saved);
+        assert_eq!(std::fs::read(control).unwrap(), b"on");
     }
 
     #[test]

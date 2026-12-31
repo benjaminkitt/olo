@@ -20,4 +20,5 @@ serde_json.workspace = true
 libc = "0.2"
 
 [dev-dependencies]
+zbus = { version = "5.19", default-features = false, features = ["blocking-api", "async-io", "p2p"] }
 tempfile = "3"

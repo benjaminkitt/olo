@@ -28491,6 +28491,20 @@ What it looks for:
   Thunderbolt 5 ports' USB (below) and a Thunderbolt device let in
   (boltd is told to remember it, `Step::AllowThunderbolt`, where the
   kernel's `authorized` was written for the once).
+  Doctor checks the dock's sysfs identity and unique ID before
+  enrollment. If boltd fails, Doctor checks again before it allows
+  the current attachment once. A device without a unique ID can
+  only get that one-time permission.
+- **USB power and Undo.** `Step::UsbPower` records the attachment
+  and its setting. Check every controller and hub before changing
+  the rule, then check each open control again before writing.
+  A replacement at the same port cannot inherit the old setting.
+  A receiver with a matching vendor, product and serial number can
+  be recognized again. Keep the recorded values when a device goes
+  missing. A computed Let It Sleep action would set every hub to
+  `auto`, including ones that were already awake. When an older
+  receipt records only the port, restore the verified rule and
+  leave the unidentified device alone.
 - **rtkit** not running (the supervisor's priority tiers need it).
 - **Your own services get five times the desktop's share of the
   processor** (a problem, where the login session's scope weighs less
@@ -29886,8 +29900,8 @@ failed (-19)", ENODEV): AirPods sat at Connecting…, and rfkill's off and
 on didn't reach it (its driver couldn't send even the reset). What says
 so: the kernel's messages (`/dev/kmsg`, read as they come; root only, as
 `dmesg_restrict` is 1), a send failing with ENODEV, a command timing out
-or a hardware error, three within a minute (from before start only the
-last ten minutes'); and at start, BlueZ's adapter powered with its power
+or a hardware error, three within three minutes. At startup it also
+checks for a BlueZ adapter marked as powered with its power
 off or the other way round (`Adapter::not_answering`), twice five
 seconds apart. **And a transport that times out** (2026-12-01, the same
 controller): "Bluetooth: hci0: Failed to get mac access: (-62)", then
@@ -29910,6 +29924,22 @@ doesn't answer (`bluetooth-stuck-hci0`, from BlueZ: the person can't
 read the kernel's messages) and fixes it with `Step::RestartBluetooth`
 (as root, asking for the password), and Preferences ▸ Bluetooth says so
 over its list, with Open Olo Doctor.
+
+**Which device gets reset.** Doctor and the healer share
+`apps/wifi-heal/src/driver.rs`. They record the sysfs device, driver
+and binding with the failure. Both programs take the same nonblocking
+lock on `/sys/bus` before a reset and keep it through the last bind
+attempt. A second repair cannot mistake this temporary unbind for a
+failed probe. Before each write Olo checks that the device and driver
+still match. It also checks that no driver has taken the device before
+resetting or binding it. If a port, interface or controller name now
+refers to another device, the old request stops.
+
+The healer reads up to ten minutes of earlier kernel messages. It
+counts a failure from before startup only if the current device's
+udev initialization record predates the failure. Messages that
+cannot be matched stay in the log. Current BlueZ and PCI checks
+work independently of that history.
 
 **Contiguous DMA memory & unbound PCI Bluetooth recovery** (`memory.rs`,
 2026-12-03): on 2026-12-02 `btintel_pcie` (`0000:00:14.7`) timed out
@@ -29961,9 +29991,15 @@ after the firmware starts, and a regulatory change, were measured not to.
 /usr/local/libexec, never the person's own file, which anything running
 as them could replace) that follows NetworkManager's device states and
 wpa_supplicant's interface states as D-Bus signals, nothing polled.
-When a join fails after two or more tries to associate with none getting
-further, or a scan runs two minutes, it resets the chip and joins the
-same network again. On this chip a wrong password fails the same way
+The healer considers a reset if a join fails after two or more
+attempts and none established an association. It also checks scans
+that last two minutes. It asks the original supplicant whether
+the same interface is still scanning, then checks that the process
+still owns the D-Bus name. After a reset it gives the supplicant three
+seconds to take the interface back. Before retrying the earlier
+profile it checks that NetworkManager still reports the same device
+as disconnected with no active connection. A new join takes priority.
+On this chip a wrong password fails the same way
 (the firmware does the handshake), so the reset is the test: if the
 join after it fails alike, the chip wasn't at fault, which is recorded
 ("its password is most likely wrong"), and that network isn't reset for

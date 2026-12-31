@@ -13685,6 +13685,144 @@ Onzeker
 Undo restores only ARP settings that still match Doctor’s changes.
 ‘Ongedaan maken’ herstelt alleen de ARP-instellingen die sinds de wijziging door Doctor ongewijzigd zijn gebleven.
 
+Undo restores {}.
+‘Ongedaan maken’ herstelt {}.
+
+Undo removes {}.
+‘Ongedaan maken’ verwijdert {}.
+
+Undo installs {}.
+‘Ongedaan maken’ installeert {}.
+
+Undo creates the folder {}.
+‘Ongedaan maken’ maakt de map {} aan.
+
+Undo removes {} if the folder is empty.
+‘Ongedaan maken’ verwijdert de map {} als die leeg is.
+
+Undo sets {} to {}.
+‘Ongedaan maken’ stelt {} in op {}.
+
+Undo starts {}.
+‘Ongedaan maken’ start {}.
+
+Undo stops {}.
+‘Ongedaan maken’ stopt {}.
+
+Undo enables {}.
+‘Ongedaan maken’ schakelt {} in.
+
+Undo disables {}.
+‘Ongedaan maken’ schakelt {} uit.
+
+Undo restarts {}.
+‘Ongedaan maken’ start {} opnieuw.
+
+Undo reloads the systemd settings for {}.
+‘Ongedaan maken’ laadt de systemd-instellingen voor {} opnieuw.
+
+Undo makes {} the default boot target.
+‘Ongedaan maken’ stelt {} in als standaarddoel bij het opstarten.
+
+Undo reloads the NetworkManager settings.
+‘Ongedaan maken’ laadt de instellingen van NetworkManager opnieuw.
+
+Undo reloads the session bus settings.
+‘Ongedaan maken’ laadt de instellingen van de sessiebus opnieuw.
+
+Undo restores {} for this session.
+‘Ongedaan maken’ herstelt {} voor deze sessie.
+
+Undo disables copy-on-write for {}.
+‘Ongedaan maken’ schakelt kopiëren bij schrijven uit voor {}.
+
+Undo restores copy-on-write for {}.
+‘Ongedaan maken’ herstelt kopiëren bij schrijven voor {}.
+
+Undo adds {} to the kernel command line.
+‘Ongedaan maken’ voegt {} toe aan de opdrachtregel van de kernel.
+
+Undo removes {} from the kernel command line.
+‘Ongedaan maken’ verwijdert {} van de opdrachtregel van de kernel.
+
+Undo sets the login shell for {} to {}.
+‘Ongedaan maken’ stelt de aanmeldshell van {} in op {}.
+
+Undo rebuilds the startup images.
+‘Ongedaan maken’ maakt de opstartimages opnieuw aan.
+
+Undo moves running programs off CPUs {}.
+‘Ongedaan maken’ verplaatst actieve programma’s van CPU’s {} naar andere CPU’s.
+
+Undo lets programs use CPUs {} again.
+‘Ongedaan maken’ laat programma’s weer gebruikmaken van CPU’s {}.
+
+Undo sets the system crypto policy to {}.
+‘Ongedaan maken’ stelt het cryptobeleid van het systeem in op {}.
+
+Undo restores the OpenSSH server settings.
+‘Ongedaan maken’ herstelt de instellingen van de OpenSSH-server.
+
+Undo restores the OpenSSH client settings.
+‘Ongedaan maken’ herstelt de instellingen van de OpenSSH-client.
+
+Undo lets the window server for account {} set priorities at the next sign-in.
+Met ‘Ongedaan maken’ mag de vensterserver voor account {} vanaf de volgende aanmelding prioriteiten instellen.
+
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+Met ‘Ongedaan maken’ mag de vensterserver voor account {} vanaf de volgende aanmelding geen prioriteiten meer instellen.
+
+Doctor couldn’t save the previous contents of {}.
+Doctor kon de vorige inhoud van {} niet opslaan.
+
+Doctor couldn’t save all the previous contents of {}.
+Doctor kon de vorige inhoud van {} niet volledig opslaan.
+
+Doctor couldn’t read the previous value of {}.
+Doctor kon de vorige waarde van {} niet lezen.
+
+Doctor couldn’t tell whether {} used copy-on-write.
+Doctor kon niet vaststellen of kopiëren bij schrijven voor {} was ingeschakeld.
+
+The previous boot target is unknown.
+Het vorige opstartdoel is onbekend.
+
+A session variable stays set until you sign out.
+Een sessievariabele blijft ingesteld totdat u zich afmeldt.
+
+The previous login shell for {} is unknown.
+De vorige aanmeldshell van {} is onbekend.
+
+Undo can’t roll back package updates.
+‘Ongedaan maken’ kan pakketupdates niet terugdraaien.
+
+PackageKit and the dnf service stay installed.
+PackageKit en de dienst dnf blijven geïnstalleerd.
+
+PackageKit stays installed.
+PackageKit blijft geïnstalleerd.
+
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+‘Ongedaan maken’ behoudt de pakketbron {}. U kunt het bijbehorende releasepakket verwijderen via ‘Systeemupdates’.
+
+The Thunderbolt device stays authorized. Use {} to revoke access.
+Het Thunderbolt-apparaat blijft toegestaan. Gebruik {} om de toegang in te trekken.
+
+The SELinux labels stay in place.
+De SELinux-labels blijven behouden.
+
+The new system accounts remain on the computer.
+De nieuwe systeemaccounts blijven op de computer staan.
+
+Undo can’t restore the saved build {}.
+‘Ongedaan maken’ kan de opgeslagen versie {} niet herstellen.
+
+Swap returns at startup if it’s listed in {}.
+Het wisselgeheugen wordt bij het opstarten weer ingeschakeld als het in {} staat.
+
+Doctor couldn’t read the previous system crypto policy.
+Doctor kon het vorige cryptobeleid van het systeem niet lezen.
+
 Undo stops NetworkManager only if this is still the service Doctor started.
 ‘Ongedaan maken’ stopt NetworkManager alleen als de door Doctor gestarte instantie nog draait.
 

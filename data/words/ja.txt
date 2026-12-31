@@ -13570,6 +13570,144 @@ Uncertain
 Undo restores only ARP settings that still match Doctor’s changes.
 「元に戻す」は、Doctor が変更してから変わっていない ARP 設定だけを復元します。
 
+Undo restores {}.
+「元に戻す」で {} を復元します。
+
+Undo removes {}.
+「元に戻す」で {} を削除します。
+
+Undo installs {}.
+「元に戻す」で {} をインストールします。
+
+Undo creates the folder {}.
+「元に戻す」でフォルダー {} を作成します。
+
+Undo removes {} if the folder is empty.
+「元に戻す」を選ぶと、フォルダー {} が空の場合に限り削除されます。
+
+Undo sets {} to {}.
+「元に戻す」で {} を {} に設定します。
+
+Undo starts {}.
+「元に戻す」で {} を起動します。
+
+Undo stops {}.
+「元に戻す」で {} を停止します。
+
+Undo enables {}.
+「元に戻す」で {} を有効にします。
+
+Undo disables {}.
+「元に戻す」で {} を無効にします。
+
+Undo restarts {}.
+「元に戻す」で {} を再起動します。
+
+Undo reloads the systemd settings for {}.
+「元に戻す」で {} の systemd 設定を再読み込みします。
+
+Undo makes {} the default boot target.
+「元に戻す」で {} を既定の起動ターゲットに設定します。
+
+Undo reloads the NetworkManager settings.
+「元に戻す」で NetworkManager の設定を再読み込みします。
+
+Undo reloads the session bus settings.
+「元に戻す」でセッションバスの設定を再読み込みします。
+
+Undo restores {} for this session.
+「元に戻す」でこのセッションの {} を復元します。
+
+Undo disables copy-on-write for {}.
+「元に戻す」で {} のコピーオンライトを無効にします。
+
+Undo restores copy-on-write for {}.
+「元に戻す」で {} のコピーオンライトを再び有効にします。
+
+Undo adds {} to the kernel command line.
+「元に戻す」でカーネルのコマンドラインに {} を追加します。
+
+Undo removes {} from the kernel command line.
+「元に戻す」でカーネルのコマンドラインから {} を削除します。
+
+Undo sets the login shell for {} to {}.
+「元に戻す」で {} のログインシェルを {} に設定します。
+
+Undo rebuilds the startup images.
+「元に戻す」で起動イメージを再作成します。
+
+Undo moves running programs off CPUs {}.
+「元に戻す」で実行中のプログラムを CPU {} から別の CPU に移します。
+
+Undo lets programs use CPUs {} again.
+「元に戻す」でプログラムが CPU {} を再び使えるようになります。
+
+Undo sets the system crypto policy to {}.
+「元に戻す」でシステムの暗号ポリシーを {} に設定します。
+
+Undo restores the OpenSSH server settings.
+「元に戻す」で OpenSSH サーバーの設定を復元します。
+
+Undo restores the OpenSSH client settings.
+「元に戻す」で OpenSSH クライアントの設定を復元します。
+
+Undo lets the window server for account {} set priorities at the next sign-in.
+「元に戻す」を選ぶと、次回のサインインからアカウント {} のウィンドウサーバーが優先度を設定できるようになります。
+
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+「元に戻す」を選ぶと、次回のサインインからアカウント {} のウィンドウサーバーは優先度を設定できなくなります。
+
+Doctor couldn’t save the previous contents of {}.
+Doctor は {} の変更前の内容を保存できませんでした。
+
+Doctor couldn’t save all the previous contents of {}.
+Doctor は {} の変更前の内容を一部しか保存できませんでした。
+
+Doctor couldn’t read the previous value of {}.
+Doctor は {} の変更前の値を読み取れませんでした。
+
+Doctor couldn’t tell whether {} used copy-on-write.
+Doctor は {} でコピーオンライトが使われていたかどうかを確認できませんでした。
+
+The previous boot target is unknown.
+変更前の起動ターゲットは不明です。
+
+A session variable stays set until you sign out.
+セッション変数はサインアウトするまで設定されたままです。
+
+The previous login shell for {} is unknown.
+{} の変更前のログインシェルは不明です。
+
+Undo can’t roll back package updates.
+「元に戻す」ではパッケージを更新前の状態に戻せません。
+
+PackageKit and the dnf service stay installed.
+PackageKit と dnf サービスはインストールされたままです。
+
+PackageKit stays installed.
+PackageKit はインストールされたままです。
+
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+「元に戻す」を選んでもリポジトリ {} は残ります。リリースパッケージは「OSアップデート」で削除できます。
+
+The Thunderbolt device stays authorized. Use {} to revoke access.
+Thunderbolt デバイスは承認されたままです。アクセスを取り消すには {} を使ってください。
+
+The SELinux labels stay in place.
+SELinux のラベルはそのまま残ります。
+
+The new system accounts remain on the computer.
+新しいシステムアカウントはこのコンピューターに残ります。
+
+Undo can’t restore the saved build {}.
+「元に戻す」では保存済みのビルド {} を復元できません。
+
+Swap returns at startup if it’s listed in {}.
+{} にスワップの設定があれば、次回の起動時にスワップが再び有効になります。
+
+Doctor couldn’t read the previous system crypto policy.
+Doctor は変更前のシステムの暗号ポリシーを読み取れませんでした。
+
 Undo stops NetworkManager only if this is still the service Doctor started.
 「元に戻す」は、Doctor が起動した NetworkManager が引き続き動作している場合に限り、そのサービスを停止します。
 

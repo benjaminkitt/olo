@@ -13685,6 +13685,144 @@ Incerta
 Undo restores only ARP settings that still match Doctor’s changes.
 “Annulla” ripristina solo le impostazioni ARP rimaste come le ha configurate Doctor.
 
+Undo restores {}.
+“Annulla” ripristina {}.
+
+Undo removes {}.
+“Annulla” rimuove {}.
+
+Undo installs {}.
+“Annulla” installa {}.
+
+Undo creates the folder {}.
+“Annulla” crea la cartella {}.
+
+Undo removes {} if the folder is empty.
+“Annulla” rimuove la cartella {} se è vuota.
+
+Undo sets {} to {}.
+“Annulla” imposta {} su {}.
+
+Undo starts {}.
+“Annulla” avvia {}.
+
+Undo stops {}.
+“Annulla” arresta {}.
+
+Undo enables {}.
+“Annulla” attiva {}.
+
+Undo disables {}.
+“Annulla” disattiva {}.
+
+Undo restarts {}.
+“Annulla” riavvia {}.
+
+Undo reloads the systemd settings for {}.
+“Annulla” ricarica le impostazioni di systemd per {}.
+
+Undo makes {} the default boot target.
+“Annulla” imposta {} come destinazione di avvio predefinita.
+
+Undo reloads the NetworkManager settings.
+“Annulla” ricarica le impostazioni di NetworkManager.
+
+Undo reloads the session bus settings.
+“Annulla” ricarica le impostazioni del bus di sessione.
+
+Undo restores {} for this session.
+“Annulla” ripristina {} per questa sessione.
+
+Undo disables copy-on-write for {}.
+“Annulla” disattiva la copia in scrittura per {}.
+
+Undo restores copy-on-write for {}.
+“Annulla” ripristina la copia in scrittura per {}.
+
+Undo adds {} to the kernel command line.
+“Annulla” aggiunge {} alla riga di comando del kernel.
+
+Undo removes {} from the kernel command line.
+“Annulla” rimuove {} dalla riga di comando del kernel.
+
+Undo sets the login shell for {} to {}.
+“Annulla” imposta la shell di accesso di {} su {}.
+
+Undo rebuilds the startup images.
+“Annulla” ricrea le immagini di avvio.
+
+Undo moves running programs off CPUs {}.
+“Annulla” sposta i programmi in esecuzione dalle CPU {} ad altre CPU.
+
+Undo lets programs use CPUs {} again.
+“Annulla” consente ai programmi di usare di nuovo le CPU {}.
+
+Undo sets the system crypto policy to {}.
+“Annulla” imposta il criterio crittografico di sistema su {}.
+
+Undo restores the OpenSSH server settings.
+“Annulla” ripristina le impostazioni del server OpenSSH.
+
+Undo restores the OpenSSH client settings.
+“Annulla” ripristina le impostazioni del client OpenSSH.
+
+Undo lets the window server for account {} set priorities at the next sign-in.
+Con “Annulla”, dal prossimo accesso il server delle finestre dell’account {} potrà impostare le priorità.
+
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+Con “Annulla”, dal prossimo accesso il server delle finestre dell’account {} non potrà più impostare le priorità.
+
+Doctor couldn’t save the previous contents of {}.
+Doctor non ha potuto salvare il contenuto precedente di {}.
+
+Doctor couldn’t save all the previous contents of {}.
+Doctor non ha potuto salvare tutto il contenuto precedente di {}.
+
+Doctor couldn’t read the previous value of {}.
+Doctor non ha potuto leggere il valore precedente di {}.
+
+Doctor couldn’t tell whether {} used copy-on-write.
+Doctor non ha potuto stabilire se {} usasse la copia in scrittura.
+
+The previous boot target is unknown.
+La destinazione di avvio precedente è sconosciuta.
+
+A session variable stays set until you sign out.
+Una variabile di sessione rimane impostata finché non esci dall’account.
+
+The previous login shell for {} is unknown.
+La shell di accesso precedente di {} è sconosciuta.
+
+Undo can’t roll back package updates.
+“Annulla” non può ripristinare le versioni precedenti dei pacchetti aggiornati.
+
+PackageKit and the dnf service stay installed.
+PackageKit e il servizio dnf restano installati.
+
+PackageKit stays installed.
+PackageKit resta installato.
+
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+“Annulla” mantiene il repository {}. Puoi rimuovere il relativo pacchetto di rilascio in “Aggiornamenti di sistema”.
+
+The Thunderbolt device stays authorized. Use {} to revoke access.
+Il dispositivo Thunderbolt resta autorizzato. Usa {} per revocare l’accesso.
+
+The SELinux labels stay in place.
+Le etichette SELinux restano invariate.
+
+The new system accounts remain on the computer.
+I nuovi account di sistema restano sul computer.
+
+Undo can’t restore the saved build {}.
+“Annulla” non può ripristinare la versione salvata {}.
+
+Swap returns at startup if it’s listed in {}.
+Lo spazio di swap si riattiva all’avvio se è elencato in {}.
+
+Doctor couldn’t read the previous system crypto policy.
+Doctor non ha potuto leggere il criterio crittografico di sistema precedente.
+
 Undo stops NetworkManager only if this is still the service Doctor started.
 “Annulla” arresta NetworkManager solo se è ancora in esecuzione l’istanza avviata da Doctor.
 

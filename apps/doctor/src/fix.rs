@@ -74,17 +74,14 @@ pub enum Step {
     /// Set variables in the session's environment for what starts from
     /// now on: systemd's user manager's and D-Bus activation's
     /// (`olo_system::env::update_activation_environment`).
-    SetSessionEnvironment {
-        vars: Vec<(String, String)>,
-    },
+    SetSessionEnvironment { vars: Vec<(String, String)> },
     /// Write a value to a sysfs attribute. It lasts until the next
     /// restart (or the device's next plugging in): alone, only for what
     /// is meant to (applying now what a rule or a file written beside
     /// it does from then on).
-    WriteSysfs {
-        path: PathBuf,
-        value: String,
-    },
+    WriteSysfs { path: PathBuf, value: String },
+    /// The port alone cannot identify an attachment for Fix or Undo.
+    UsbPower { path: PathBuf, value: String, check: Box<crate::port::Power> },
     /// Let a Thunderbolt device in, for good: boltd told to remember it
     /// (`olo_system::bolt::enroll`, by its unique id), which lets it in
     /// now and whenever it's plugged in; without boltd, or if it says
@@ -93,6 +90,8 @@ pub enum Step {
     AllowThunderbolt {
         device: String,
         uid: String,
+        #[serde(default)]
+        seen: Option<crate::port::Attachment>,
     },
     /// Remove a file (already gone is fine).
     RemoveFile {
@@ -224,16 +223,10 @@ pub enum Step {
     /// Install `name` from its maker's latest GitHub release, its
     /// published SHA-256 checked, to `to` (`crate::releases`): a program
     /// the system's repositories don't carry (mise, worktrunk).
-    InstallRelease {
-        name: String,
-        release: crate::releases::Release,
-        to: PathBuf,
-    },
+    InstallRelease { name: String, release: crate::releases::Release, to: PathBuf },
     /// Remove a folder if it's empty (what a `MakeDir` made, undone: one
     /// with something in it is left).
-    RemoveEmptyDir {
-        path: PathBuf,
-    },
+    RemoveEmptyDir { path: PathBuf },
     /// Gone, and kept only to be refused: a graphics card and its driver
     /// started again in place (its modules unloaded, the card reset and
     /// found on the bus again). The unload can stay in the kernel for
@@ -241,40 +234,22 @@ pub enum Step {
     /// finding offers it any more, and one asked for by a Doctor from
     /// before (a window left open across an upgrade) is refused whole,
     /// before any step of its request is begun (`refused`).
-    RestartGpu {
-        address: String,
-        modules: Vec<String>,
-        services: Vec<String>,
-        in_use_by: Vec<String>,
-    },
-    /// Start a Bluetooth controller's hardware again: `device` (its sysfs
-    /// device) let go of by its `driver` (the driver's sysfs folder), reset
-    /// if it can be (a PCI function reset), and taken up again.
-    RestartBluetooth {
-        device: PathBuf,
-        driver: PathBuf,
-    },
+    RestartGpu { address: String, modules: Vec<String>, services: Vec<String>, in_use_by: Vec<String> },
+    /// Start the same controller Doctor saw, with the same driver.
+    RestartBluetooth { target: crate::driver::Target },
     /// Every running program's threads kept off processors `kept` (`on`;
     /// the kept core's, `olo_system::cores`), or let back on: as root,
     /// every process's (the kernel's own and realtime threads aside).
-    KeepOffCores {
-        kept: Vec<usize>,
-        on: bool,
-    },
+    KeepOffCores { kept: Vec<usize>, on: bool },
     /// Start one of Olo's own programs (`olo-…`) with these arguments,
     /// detached, as the person (never as root): its own command line
     /// does the fix (`olo-diskbackup --now`).
-    StartProgram {
-        argv: Vec<String>,
-    },
+    StartProgram { argv: Vec<String> },
     /// Remove a build of Olo kept to fall back to (`tools/keep-build.sh`):
     /// its folder, `home`/.local/olo-kept/`name`, and its entry on the
     /// login screen, as `keep-build.sh --remove` does. Nothing else:
     /// `name` is one plain word and the folder not a link.
-    RemoveKeptBuild {
-        home: PathBuf,
-        name: String,
-    },
+    RemoveKeptBuild { home: PathBuf, name: String },
     /// Turn swap off: every swap area in use (`/proc/swaps`), each with
     /// swapoff(2), which brings what's in it back into memory first (and
     /// fails, the area left on, where there isn't the memory). For now
@@ -353,7 +328,7 @@ impl Step {
             Step::Network(repair) => repair.progress().into(),
             Step::SessionBusReload => "Reloading the session bus's settings".into(),
             Step::SetSessionEnvironment { vars } => format!("Setting {} for the session", vars.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", ")),
-            Step::WriteSysfs { path, value } => format!("Setting {} to {value}", path.display()),
+            Step::WriteSysfs { path, value } | Step::UsbPower { path, value, .. } => format!("Setting {} to {value}", path.display()),
             Step::AllowThunderbolt { device, .. } => format!("Letting Thunderbolt device {device} in, now and from now on"),
             Step::RemoveFile { path } => format!("Removing {}", path.display()),
             Step::Unit { name, action } | Step::UserUnit { name, action } => {
@@ -372,9 +347,7 @@ impl Step {
             Step::SetFileNoCow { path, nocow: false, .. } => format!("Restoring copy-on-write on {}", path.display()),
             Step::Signal { process, .. } => format!("Stopping process {}", process.pid),
             Step::RestartGpu { address, .. } => format!("Starting the graphics card at {address} and its driver again"),
-            Step::RestartBluetooth { device, .. } => {
-                format!("Starting Bluetooth's hardware ({}) and its driver again", device.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default())
-            }
+            Step::RestartBluetooth { target } => format!("Starting Bluetooth's hardware ({}) and its driver again", target.id()),
             Step::AddShell { path } => format!("Listing {} in /etc/shells", path.display()),
             Step::AddKernelArgument { arg, .. } => format!("Starting the kernel with {arg}"),
             Step::RemoveKernelArgument { key, .. } => format!("Starting the kernel without {key}"),
@@ -417,6 +390,10 @@ impl Step {
     /// own, and on Arch, where the change holds the lock, could undo a
     /// package another program installed in between.)
     pub(crate) fn run_recorded(&self, progress: &mut dyn FnMut(String), stopped: &dyn Fn() -> bool) -> Result<Inverse, String> {
+        if let Step::UsbPower { path, value, check } = self {
+            let restore = check.apply(Path::new("/"), path, value).map_err(|e| format!("{}: {e}", self.describe()))?;
+            return Ok(Inverse::restore(restore.into_iter().collect()));
+        }
         if let Step::Network(repair) = self {
             return repair.run(stopped);
         }
@@ -522,6 +499,8 @@ impl Step {
     /// Do it (as whoever runs this).
     pub fn run(&self) -> Result<(), String> {
         let failed = |e: std::io::Error| format!("{}: {e}", self.describe());
+        // An earlier step may have waited for a device after preflight.
+        crate::port::check_write(Path::new("/"), self).map_err(failed)?;
         match self {
             Step::SetCompositorGrant { uid, enabled } => olo_system::caps::set_choice(Path::new("/"), 0, *uid, *enabled).map_err(failed),
             Step::EnrolRemoteDesktop { root, user, uid } => enrol_remote_desktop(root, user, *uid).map_err(|e| format!("{}: {e}", self.describe())),
@@ -536,17 +515,8 @@ impl Step {
                 olo_system::env::update_activation_environment(&pairs).map_err(|e| format!("{}: {e}", self.describe()))
             }
             Step::WriteSysfs { path, value } => std::fs::write(path, value).map_err(failed),
-            Step::AllowThunderbolt { device, uid } => {
-                let remembered = if uid.is_empty() { Err("it has no unique id".to_owned()) } else { olo_system::bolt::enroll(uid).map_err(|e| e.to_string()) };
-                match remembered {
-                    Ok(()) => Ok(()),
-                    // (Not remembered: in for this once, and said.)
-                    Err(why) => {
-                        tracing::warn!("doctor: boltd didn't remember Thunderbolt device {device} ({why}): allowed until it's unplugged");
-                        std::fs::write(Path::new("/sys/bus/thunderbolt/devices").join(device).join("authorized"), "1").map_err(failed)
-                    }
-                }
-            }
+            Step::UsbPower { path, value, check } => check.apply(Path::new("/"), path, value).map(|_| ()).map_err(failed),
+            Step::AllowThunderbolt { device, uid, seen } => crate::port::authorize(Path::new("/"), device, uid, seen, |uid| olo_system::bolt::enroll(uid).map_err(|e| e.to_string())).map_err(failed),
             Step::RemoveFile { path } => match std::fs::remove_file(path) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(failed(e)),
                 _ => Ok(()),
@@ -564,7 +534,7 @@ impl Step {
                 Err(e) => Err(failed(e)),
             },
             Step::RestartGpu { .. } => Err(GPU_RESTART_GONE.to_owned()),
-            Step::RestartBluetooth { device, driver } => restart_bluetooth(device, driver),
+            Step::RestartBluetooth { target } => restart_bluetooth(target),
             Step::KeepOffCores { kept, on } => {
                 let swept = crate::kept_core::sweep_all(kept, *on);
                 tracing::info!(processes = swept.processes, threads = swept.threads, failed = swept.failed, "{}", self.describe());
@@ -935,6 +905,7 @@ impl Step {
             | Step::LetOloOpenFiles { .. }
             | Step::ValidateSshdConfig
             | Step::Network(_)
+            | Step::UsbPower { .. }
             | Step::OpenPqcWizard => Inverse::default(),
         }
     }
@@ -1141,57 +1112,51 @@ fn copy_tree(from: &Path, to: &Path, mode: u32) -> std::io::Result<()> {
     Ok(())
 }
 
-/// A few names, and how many more ("kernel, linux-firmware and 4 more").
-/// As Olo's healer does it (apps/wifi-heal/src/bluetooth.rs, `reset`):
-/// unbound (if currently bound), reset where it can be, bound again —
-/// compacting/reclaiming contiguous memory on `ENOMEM`; BlueZ takes it up.
-fn restart_bluetooth(device: &Path, driver: &Path) -> Result<(), String> {
+/// Keep the shared reset lock through the sleeps and every memory retry.
+fn restart_bluetooth(target: &crate::driver::Target) -> Result<(), String> {
     restart_bluetooth_in(
-        device,
-        driver,
-        Path::new("/proc"),
+        target,
+        Path::new("/"),
         std::time::Duration::from_millis(500),
         || {
             // SAFETY: sync() flushes dirty pages before emergency cache drop.
             unsafe { libc::sync() };
         },
-        |bind_path, id| std::fs::write(bind_path, id),
+        |reset| reset.bind(),
     )
 }
 
-fn restart_bluetooth_in<S, B>(device: &Path, driver: &Path, proc_root: &Path, pause: std::time::Duration, mut sync_fn: S, mut try_bind: B) -> Result<(), String>
+fn restart_bluetooth_in<S, B>(target: &crate::driver::Target, root: &Path, pause: std::time::Duration, mut sync_fn: S, mut bind: B) -> Result<(), String>
 where
     S: FnMut(),
-    B: FnMut(&Path, &str) -> std::io::Result<()>,
+    B: FnMut(&crate::driver::Reset<'_>) -> std::io::Result<()>,
 {
-    let id = device.file_name().ok_or("no device name")?.to_string_lossy().into_owned();
-    if device.join("driver").exists() {
-        std::fs::write(driver.join("unbind"), &id).map_err(|e| format!("letting go of {id}: {e}"))?;
-        if !pause.is_zero() {
-            std::thread::sleep(pause);
-        }
+    if matches!(target.adapter(), crate::driver::Adapter::Wifi(_)) {
+        return Err("expected a Bluetooth controller".into());
     }
-    if device.join("reset").exists()
-        && let Err(e) = std::fs::write(device.join("reset"), "1")
-    {
-        tracing::info!("doctor: {id}'s reset: {e} (taken up again as it is)");
+    let id = target.id();
+    let reset = target.begin(&root.join("sys")).map_err(|e| format!("starting {id}: {e}"))?;
+    if target.was_bound() && !pause.is_zero() {
+        std::thread::sleep(pause);
     }
+    reset.reset_if_available(|e| tracing::info!("doctor: {id}'s reset: {e} (taken up again as it is)")).map_err(|e| format!("resetting {id}: {e}"))?;
     if !pause.is_zero() {
         std::thread::sleep(pause);
     }
-    let bind_path = driver.join("bind");
+    let proc_root = root.join("proc");
+    let mut try_bind = || bind(&reset);
     let is_oom = |e: &std::io::Error| e.raw_os_error() == Some(libc::ENOMEM) || e.kind() == std::io::ErrorKind::OutOfMemory;
     let write_vm = |name: &str, val: &str| {
         let _ = std::fs::write(proc_root.join("sys/vm").join(name), val);
     };
-    match try_bind(&bind_path, &id) {
+    match try_bind() {
         Ok(()) => return Ok(()),
         Err(e) if !is_oom(&e) => return Err(format!("taking up {id} again: {e}")),
         Err(_) => {}
     }
     // Step 1: pure compaction (zero cache evicted).
     write_vm("compact_memory", "1\n");
-    match try_bind(&bind_path, &id) {
+    match try_bind() {
         Ok(()) => {
             tracing::info!("doctor: bound {id} after compacting memory");
             return Ok(());
@@ -1202,7 +1167,7 @@ where
     // Step 2: reclaim unused slab objects (dentries/inodes) + compact.
     write_vm("drop_caches", "2\n");
     write_vm("compact_memory", "1\n");
-    match try_bind(&bind_path, &id) {
+    match try_bind() {
         Ok(()) => {
             tracing::info!("doctor: bound {id} after reclaiming slab caches and compacting memory");
             return Ok(());
@@ -1214,7 +1179,7 @@ where
     sync_fn();
     write_vm("drop_caches", "3\n");
     write_vm("compact_memory", "1\n");
-    try_bind(&bind_path, &id).map_err(|e| format!("taking up {id} again: {e}"))?;
+    try_bind().map_err(|e| format!("taking up {id} again: {e}"))?;
     tracing::info!("doctor: bound {id} after dropping clean caches and compacting memory");
     Ok(())
 }
@@ -1228,6 +1193,9 @@ pub(crate) const GPU_RESTART_GONE: &str =
 /// is begun, so nothing of a request that can't be finished is done (the
 /// programs quit and the services stopped ahead of a card's restart).
 pub(crate) fn refused(steps: &[Step]) -> Option<&'static str> {
+    if !steps.iter().all(|s| crate::port::ready(Path::new("/"), s)) {
+        return Some(olo_kit::en!("Stopped before anything was changed."));
+    }
     if steps.len() != 1 && steps.iter().any(|s| matches!(s, Step::Network(_))) {
         return Some(olo_kit::en!("Apply each network change separately."));
     }
@@ -2473,6 +2441,43 @@ mod tests {
         assert!(Step::Signal { process: Id::new(i32::MAX, 8812), signal: 0 }.run().is_ok());
     }
 
+    #[test]
+    fn queued_bluetooth_fix_does_not_unbind_a_new_controller_or_binding() {
+        use crate::driver::{Adapter, Target};
+        use std::{fs, os::unix::fs::symlink};
+
+        let scratch = crate::test_dir::new("doctor-bt-stale-");
+        let root = scratch.path();
+        let sys = root.join("sys");
+        let hci = sys.join("class/bluetooth/hci0");
+        let device = sys.join("devices/1-2");
+        let driver = sys.join("bus/usb/drivers/btusb");
+        for path in [&hci, &device, &driver] {
+            fs::create_dir_all(path).unwrap();
+        }
+        symlink(&device, hci.join("device")).unwrap();
+        symlink(&driver, device.join("driver")).unwrap();
+        fs::write(driver.join("unbind"), "").unwrap();
+        let target = Target::observe(&sys, Adapter::Bluetooth("hci0".into())).unwrap();
+        let request = serde_json::to_vec(&Step::RestartBluetooth { target }).unwrap();
+        let Step::RestartBluetooth { target } = serde_json::from_slice(&request).unwrap() else { unreachable!() };
+        let run = || restart_bluetooth_in(&target, root, std::time::Duration::ZERO, || panic!(), |reset| reset.bind());
+
+        // Another caller already completed the same reset during authorization.
+        fs::rename(device.join("driver"), device.join("old-link")).unwrap();
+        symlink(&driver, device.join("driver")).unwrap();
+        assert!(run().is_err());
+        assert_eq!(fs::read(driver.join("unbind")).unwrap(), b"");
+
+        // Same USB port and driver. Even the original driver link could
+        // survive a path swap in this fixture.
+        fs::rename(&device, sys.join("old")).unwrap();
+        fs::create_dir(&device).unwrap();
+        fs::rename(sys.join("old/old-link"), device.join("driver")).unwrap();
+        assert!(run().is_err());
+        assert_eq!(fs::read(driver.join("unbind")).unwrap(), b"");
+    }
+
     /// `restart_bluetooth` skips `unbind` when a controller was already left
     /// unbound, runs PCI reset, and progressively compacts/reclaims memory when
     /// `bind` fails with `ENOMEM`.
@@ -2487,18 +2492,23 @@ mod tests {
         std::fs::create_dir_all(&driver).unwrap();
         std::fs::create_dir_all(proc.join("sys/vm")).unwrap();
         std::fs::write(device.join("reset"), "").unwrap();
+        std::fs::write(driver.join("bind"), "").unwrap();
+        std::fs::write(device.join("class"), "0x0d1100").unwrap();
+        std::fs::write(device.join("vendor"), "0x8086").unwrap();
+        std::fs::create_dir_all(dir.join("sys/bus/pci/devices")).unwrap();
+        std::os::unix::fs::symlink(&device, dir.join("sys/bus/pci/devices/0000:00:14.7")).unwrap();
+        let target = crate::driver::Target::observe(&dir.join("sys"), crate::driver::Adapter::UnboundPci("0000:00:14.7".into())).unwrap();
 
         let mut synced = false;
         let mut attempts = 0usize;
         restart_bluetooth_in(
-            &device,
-            &driver,
-            &proc,
+            &target,
+            &dir,
             std::time::Duration::ZERO,
             || synced = true,
-            |bind_path, id| {
+            |reset| {
                 attempts += 1;
-                if attempts < 4 { Err(std::io::Error::from_raw_os_error(libc::ENOMEM)) } else { std::fs::write(bind_path, id) }
+                if attempts < 4 { Err(std::io::Error::from_raw_os_error(libc::ENOMEM)) } else { reset.bind() }
             },
         )
         .unwrap();
@@ -2508,6 +2518,27 @@ mod tests {
         assert!(synced);
         assert_eq!(std::fs::read_to_string(proc.join("sys/vm/drop_caches")).unwrap(), "3\n");
         assert_eq!(std::fs::read_to_string(proc.join("sys/vm/compact_memory")).unwrap(), "1\n");
+
+        // The first bind failed. While Olo was reclaiming memory another
+        // driver took the device. Nothing may write to bind again.
+        std::fs::write(driver.join("bind"), "").unwrap();
+        let mut first = true;
+        let result = restart_bluetooth_in(
+            &target,
+            &dir,
+            std::time::Duration::ZERO,
+            || panic!("stale retry dropped caches"),
+            |reset| {
+                if std::mem::take(&mut first) {
+                    std::os::unix::fs::symlink(&driver, device.join("driver")).unwrap();
+                    Err(std::io::Error::from_raw_os_error(libc::ENOMEM))
+                } else {
+                    reset.bind()
+                }
+            },
+        );
+        assert!(result.is_err());
+        assert!(std::fs::read(driver.join("bind")).unwrap().is_empty());
     }
 }
 

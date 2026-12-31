@@ -335,15 +335,6 @@ fn counted(n: usize, s: Severity, alone: bool) -> String {
     }
 }
 
-/// "a, b and c".
-pub(crate) fn and_list(parts: &[String]) -> String {
-    match parts {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => olo_kit::tr!("{} and {}", rest.join(", "), last),
-    }
-}
-
 /// What a fix of `s` is doing and has done: "Fixing…" and "Fixed.", a
 /// suggestion's "Applying…" and "Applied.".
 fn words(s: Option<Severity>) -> (&'static str, &'static str) {
@@ -1304,10 +1295,9 @@ impl View for Doctor {
                         } else {
                             curled(&u.title)
                         };
-                        let gap = if arp { m::TIGHT } else { 2.0 };
-                        let mut text = div().flex().flex_col().gap(px(gap)).child(StringView::new(title).wrap(true).color(ink.text));
+                        let mut text = div().flex().flex_col().gap(px(m::TIGHT)).child(StringView::new(title).wrap(true).color(ink.text));
                         if let Some(a) = saved {
-                            text = text.child(StringView::new(a.line()).wrap(true).color(ink.dim));
+                            text = text.child(StringView::new(a.line_for(&u.fix.steps)).wrap(true).color(ink.dim));
                         }
                         let mut side = div().flex().flex_col().items_end().gap(px(m::TIGHT)).child(
                             Button::new(label)
@@ -1881,6 +1871,52 @@ pub(crate) mod tests {
         assert!(checks::look().action(&id).is_some());
         assert_eq!(fix_from_the_command_line(&[id.clone(), yes]), 0);
         assert!(checks::look().find(&id).is_none());
+    }
+
+    #[test]
+    fn fixed_translates_the_available_undo_and_preserves_paths_in_the_receipt() {
+        use crate::applied::Applied;
+        use olo_kit::lint;
+
+        let home = crate::test_dir::new("doctor-fixed-");
+        if lint::own_program_with("app::tests::fixed_translates_the_available_undo_and_preserves_paths_in_the_receipt", |child| {
+            child.env_clear().env("HOME", home.path()).env("TMPDIR", home.path()).env("XDG_RUNTIME_DIR", home.path()).env("OLO_DOCTOR_HELPER", "off");
+            child.env("OLO_LANGUAGE", "de").env("OLO_DATA", concat!(env!("CARGO_MANIFEST_DIR"), "/../../data"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        olo_kit::words::set("de");
+        let file = "/etc/udev/rules.d/Olo's {0}.rules";
+        let old = "/sys/bus/pci/devices/0000:11:00.0/usb7/power/control";
+        let entry = Applied {
+            id: "usb2:thunderbolt5:0000:11:00.0".into(),
+            title: "A USB 2 device in a Thunderbolt 5 port may go unseen".into(),
+            label: "Keep It Awake".into(),
+            root: true,
+            at: 1_797_500_000,
+            undo: vec![Step::WriteSysfs { path: old.into(), value: "auto".into() }, Step::RemoveFile { path: file.into() }],
+            kept: vec![format!("What {file} held couldn't be kept.")],
+            network_adapters: None,
+        };
+        let mut report = Report::default();
+        entry.clone().show_in(&mut report);
+        report.undo[0].fix.steps = crate::port::undo_steps(home.path(), &entry.id, &entry.undo).unwrap();
+        let window = olo_kit::open_window(WindowOptions::new(TITLE, 417., 769.), move |_| Doctor { report: Some(report), show_fixed: true, ..Doctor::default() });
+        lint::settle(&window);
+        let nodes = lint::nodes(&window);
+        let shown = nodes.iter().filter(|n| n.role == "Label" && !n.offscreen).filter_map(|n| n.name.as_deref()).collect::<Vec<_>>().join(" ");
+        assert!(shown.contains("Aktiv halten") && !shown.contains("Keep It Awake") && !shown.contains("Undo:"), "{shown}");
+        assert!(shown.contains(&olo_kit::tr!("Undo removes {}.", file)) && shown.contains(&olo_kit::tr!("Doctor couldn’t save the previous contents of {}.", file)), "{shown}");
+        assert!(!shown.contains(old));
+        let labels = || nodes.iter().filter(|n| n.role == "Label" && !n.offscreen);
+        let title = labels().find(|n| n.name.as_deref().is_some_and(|s| s.contains("Thunderbolt 5"))).unwrap();
+        let note = labels().find(|n| n.name.as_deref().is_some_and(|s| s.contains(file))).unwrap();
+        assert!((note.y - title.y - title.height).round() >= m::TIGHT, "{title:?} {note:?}");
+        assert_eq!(entry.undo[1].describe(), format!("Removing {file}"));
+        window.close();
     }
 
     #[test]

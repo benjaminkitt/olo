@@ -13685,6 +13685,144 @@ Incierto
 Undo restores only ARP settings that still match Doctor’s changes.
 «Deshacer» solo restaura los ajustes de ARP que no hayan cambiado desde que Doctor los modificó.
 
+Undo restores {}.
+«Deshacer» restaura {}.
+
+Undo removes {}.
+«Deshacer» elimina {}.
+
+Undo installs {}.
+«Deshacer» instala {}.
+
+Undo creates the folder {}.
+«Deshacer» crea la carpeta {}.
+
+Undo removes {} if the folder is empty.
+«Deshacer» elimina la carpeta {} si está vacía.
+
+Undo sets {} to {}.
+«Deshacer» cambia el valor de {} a {}.
+
+Undo starts {}.
+«Deshacer» inicia {}.
+
+Undo stops {}.
+«Deshacer» detiene {}.
+
+Undo enables {}.
+«Deshacer» activa {}.
+
+Undo disables {}.
+«Deshacer» desactiva {}.
+
+Undo restarts {}.
+«Deshacer» reinicia {}.
+
+Undo reloads the systemd settings for {}.
+«Deshacer» vuelve a cargar la configuración de systemd para {}.
+
+Undo makes {} the default boot target.
+«Deshacer» establece {} como destino de arranque predeterminado.
+
+Undo reloads the NetworkManager settings.
+«Deshacer» vuelve a cargar la configuración de NetworkManager.
+
+Undo reloads the session bus settings.
+«Deshacer» vuelve a cargar la configuración del bus de sesión.
+
+Undo restores {} for this session.
+«Deshacer» restaura {} para esta sesión.
+
+Undo disables copy-on-write for {}.
+«Deshacer» desactiva copy-on-write para {}.
+
+Undo restores copy-on-write for {}.
+«Deshacer» restaura copy-on-write para {}.
+
+Undo adds {} to the kernel command line.
+«Deshacer» añade {} a la línea de comandos del kernel.
+
+Undo removes {} from the kernel command line.
+«Deshacer» elimina {} de la línea de comandos del kernel.
+
+Undo sets the login shell for {} to {}.
+«Deshacer» cambia el intérprete de inicio de sesión de {} a {}.
+
+Undo rebuilds the startup images.
+«Deshacer» vuelve a crear las imágenes de arranque.
+
+Undo moves running programs off CPUs {}.
+«Deshacer» mueve los programas en ejecución a otras CPU para liberar las CPU {}.
+
+Undo lets programs use CPUs {} again.
+«Deshacer» permite que los programas vuelvan a usar las CPU {}.
+
+Undo sets the system crypto policy to {}.
+«Deshacer» cambia la política criptográfica del sistema a {}.
+
+Undo restores the OpenSSH server settings.
+«Deshacer» restaura la configuración del servidor OpenSSH.
+
+Undo restores the OpenSSH client settings.
+«Deshacer» restaura la configuración del cliente OpenSSH.
+
+Undo lets the window server for account {} set priorities at the next sign-in.
+«Deshacer» permite que el servidor de ventanas de la cuenta {} ajuste las prioridades en el próximo inicio de sesión.
+
+Undo takes away the window server’s permission to set priorities for account {} at the next sign-in.
+«Deshacer» revoca el permiso del servidor de ventanas de la cuenta {} para ajustar las prioridades en el próximo inicio de sesión.
+
+Doctor couldn’t save the previous contents of {}.
+Doctor no pudo guardar el contenido anterior de {}.
+
+Doctor couldn’t save all the previous contents of {}.
+Doctor no pudo guardar todo el contenido anterior de {}.
+
+Doctor couldn’t read the previous value of {}.
+Doctor no pudo leer el valor anterior de {}.
+
+Doctor couldn’t tell whether {} used copy-on-write.
+Doctor no pudo determinar si {} usaba copy-on-write.
+
+The previous boot target is unknown.
+Se desconoce el destino de arranque anterior.
+
+A session variable stays set until you sign out.
+Una variable de sesión mantiene su valor hasta que cierres sesión.
+
+The previous login shell for {} is unknown.
+Se desconoce el intérprete de inicio de sesión anterior de {}.
+
+Undo can’t roll back package updates.
+«Deshacer» no puede revertir las actualizaciones de paquetes.
+
+PackageKit and the dnf service stay installed.
+PackageKit y el servicio de dnf siguen instalados.
+
+PackageKit stays installed.
+PackageKit sigue instalado.
+
+Undo keeps the {} repository. You can remove its release package in OS Updates.
+«Deshacer» conserva el repositorio {}. Puedes eliminar su paquete de versión en Actualizaciones del sistema.
+
+The Thunderbolt device stays authorized. Use {} to revoke access.
+El dispositivo Thunderbolt sigue autorizado. Usa {} para revocar el acceso.
+
+The SELinux labels stay in place.
+Las etiquetas de SELinux se conservan.
+
+The new system accounts remain on the computer.
+Las nuevas cuentas del sistema permanecen en el equipo.
+
+Undo can’t restore the saved build {}.
+«Deshacer» no puede restaurar la compilación guardada {}.
+
+Swap returns at startup if it’s listed in {}.
+La memoria de intercambio se reactiva al arrancar si figura en {}.
+
+Doctor couldn’t read the previous system crypto policy.
+Doctor no pudo leer la política criptográfica anterior del sistema.
+
 Undo stops NetworkManager only if this is still the service Doctor started.
 «Deshacer» solo detiene NetworkManager si sigue siendo la instancia que inició Doctor.
 

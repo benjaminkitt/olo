@@ -160,11 +160,11 @@ fn write_vm(proc_root: &Path, name: &str, val: &str) -> io::Result<()> {
     std::fs::write(proc_root.join("sys/vm").join(name), val)
 }
 
-/// Bind a device via `bind_path` (e.g. `/sys/bus/pci/drivers/btintel_pcie/bind`),
+/// Recheck the same unbound device before every bind attempt,
 /// progressively compacting/reclaiming memory and retrying if the kernel
 /// returns `ENOMEM`. Non-`ENOMEM` errors fail immediately without touching VM
 /// caches.
-pub fn bind_with_reclaim(bind_path: &Path, id: &str) -> Result<ReclaimLevel, io::Error> {
+pub fn bind_with_reclaim(reset: &crate::driver::Reset<'_>) -> Result<ReclaimLevel, io::Error> {
     bind_with_reclaim_in(
         Path::new("/proc"),
         || {
@@ -172,7 +172,7 @@ pub fn bind_with_reclaim(bind_path: &Path, id: &str) -> Result<ReclaimLevel, io:
             // can be reclaimed cleanly; it has no memory-safety preconditions.
             unsafe { libc::sync() };
         },
-        || std::fs::write(bind_path, id),
+        || reset.bind(),
     )
 }
 
