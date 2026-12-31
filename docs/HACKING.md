@@ -30646,7 +30646,8 @@ specifications):
 - `pbap`: the phone's contacts in one pull (`contacts`: names, numbers
   and addresses only, by the filter; the owner's own card, entry 0,
   passed over), vCards 2.1 and 3.0 read (`parse`), and whose a number is
-  however it's written (`key`: its last ten digits; `name_of`). **A
+  however it's written. `key` retains country codes outside North America.
+  `name_of` checks for ambiguous local numbers. **A
   phone's book has the same person more than once** (a card from each
   account it syncs; of Ben's 428 numbers, 68 were in several cards, 63
   of them under one name), so cards with one name (its letters and
@@ -30760,8 +30761,8 @@ specifications):
   and `Bearer.LE1`). An Android phone has not been tried: BlueZ would
   connect its messages over L2CAP (packets), in basic mode where OBEX
   over L2CAP means ERTM, which may want Olo to open the channel itself.
-  Groups' names (ANCS), and a store of conversations that outlives the
-  service, are also to come.
+  An iPhone's notification title and subtitle alone still don't
+  identify the group and its sender reliably across iOS versions.
 
 **`olo-phoned`** is the service (service.rs, in the crate's library;
 a real session's, `REAL_SHELL`): a program of its own, with nothing of
@@ -30784,9 +30785,11 @@ is fetched whole and told of, as one that comes), and its contacts are
 asked for, and again every 15 s for five minutes and then every five
 minutes until they come (`ask_contacts`). A message that comes
 (`FromSession::Came`: its listing's row for when, itself whole for its
-text) goes in its conversation (`thread_for`: one for each number or
-address, named by the contacts, else as the phone names the sender,
-else the number). **A message read from a listing whose text may be
+text) goes in its conversation. For a direct message, `thread_for`
+uses the address and shows the contact's name, the sender's name from
+the phone or the address. If the inbox omits the sender, the service
+asks for the originator's vCard even when the message is short and
+already read. **A message read from a listing whose text may be
 only its beginning** (`may_be_cut`: none, or 125 bytes and more: an
 iPhone's 128 cut where a character ends, an Android's 255) **is asked
 for whole**, once (`Cmd::Whole`; the ones kept from before too, the
@@ -30851,6 +30854,27 @@ phone that does each: `--tell set asleep`, `classic-gatt`, `deaf`,
   stand-in plays all three modes: `--tell set stuck yes`,
   `--tell set stuck-failed yes`, and `--tell set stuck-cycles N`
   (`--tell unstuck` counts).
+- **Group messages.** The service checks both the listing's recipients
+  and the full message's envelope. Two distinct recipient addresses in
+  either establish a group. Within that phone's message server, a valid
+  `conversation_id` can associate a shorter record with a known group.
+  Without an ID, known addresses must match as a set. The service keeps
+  contradictory evidence separate. It never guesses the owner's number
+  or matches texts by notification title, contents or time.
+  A changed nonzero MAP database identifier retires the old handles.
+  Old messages stay readable. Marking one read cannot mark a new
+  message that reused its handle.
+  Use the opaque `group:` key from `olo-phone --conversations` with
+  `--open`, `--read` or `--mark-read`. Groups have no direct reply address.
+  Read, copy and archive them in Phone. Reply on the phone. Both the
+  service and the command line reject requests to send to a group.
+  The service keeps message names separate from contact matches. When
+  a name becomes ambiguous, it can show the original sender again.
+  A queued reply checks its address against the latest listing.
+  `--call NAME` prefers an exact contact and requires a single number.
+  Before an upgrade the service saves any outstanding changes. If the
+  disk refuses the write, the service keeps answering and retries
+  with the latest history. Unpairing clears that phone’s pending save.
 - **Outgoing replies sent from the phone sync via MAP `sent` and MNS**
   (Ben, 2026-11-25): `map::Listed` parses `recipient_addressing` and
   `recipient_name`, `BMessage` parses `BENV` recipient vCards (`to_names`),
@@ -30969,20 +30993,29 @@ What his phone showed, and what's kept true since:
   (`phone-messages`, with why; its fix ends the service for the session
   to start afresh) is a problem it says; all well, it says so among
   what's fine.
-Conversations are kept in memory only: **nothing a message says is
-logged or written to disk**. It publishes
+
+**Private history.** The service stores one paired phone's messages,
+contacts, read state and handle information in
+`$XDG_STATE_HOME/olo/phone/kept.json` (normally
+`~/.local/state/olo/phone/kept.json`, mode 0600 in a 0700 directory).
+Group messages also keep the sender and recipient addresses and names
+supplied by the phone. Files from older releases remain readable.
+History survives a disconnect, restart or upgrade and has no age limit.
+A different phone cannot load it and replaces it on save. Unpairing
+removes the file when the adapter is still present. The service
+doesn't log message bodies.
+
+The service publishes
 `$XDG_RUNTIME_DIR/olo-phone.json` (`PhoneState`: the phone's name and
 kind, the link, whether its contacts came, its battery, how many
 conversations and unread, a count of codes; never a sender, a number, a
 text or a code) before it answers a request that changed it, and
 answers on `olo-phone.sock` (0600): `Status`, `Conversations`,
-`Contacts`, `Send` (to a number, an address or a conversation's key;
+`Contacts`, `Send` (to a number, an address or a direct conversation's key;
 answered when the phone has taken it), `MarkRead` (on the phone too),
 `Reconnect`, `Code`. Everything but `Status` is refused to a program on
-an agent's screen. Each message is told of in a notification of Olo's
-own, in the Message style, answered in place (the answer sent through
-the session; a failure said in the notification), with Mark as Read
-and, for one with a code, Copy Code. Settings are
+an agent's screen. Notifications offer Mark as Read and, for a code,
+Copy Code. Only direct messages offer an inline reply. Settings are
 `~/.config/olo/phone.json` (`PhoneSettings`, followed by inotify). At
 rest it is asleep on its channel: 0 wakeups a second.
 
@@ -31285,13 +31318,19 @@ ability to archive messages. if this can't be done for real on the
 phone due to protocol limitations then at least let me archive them in
 the phone app and have it remember. show the archived ones like we do
 in telegram. and i also need to be able to multi-select the threads
-from the messages list and bulk archive / unarchive"). The phone can't
-be told: MAP reads and sends, and an iPhone's has no archive (nor
-deletes). So Phone keeps its own (`~/.local/state/olo/phone/
-archived.json`: each conversation's key and when it was archived,
-written off the looper), and a conversation is archived until a
-message comes after that (`archived_in`): it's back among the rest, as
-Telegram's are, and leaves the file. As in Telegram: the archive's row
+from the messages list and bulk archive / unarchive"). Phone keeps its own
+archive because iPhone messages have no archive action over MAP. Each
+entry in `~/.local/state/olo/phone/archive-owners.json` records the
+phone, conversation key and time. A direct conversation also needs the
+same full address. The service identifies the phone in the reply that
+contains the list. If an older service omits the phone, new choices
+last only for the open list. The Kit writes private changes in order
+and finishes them before exit or upgrade.
+
+The old `archived.json` has no phone identities. Phone leaves it alone
+and shows those conversations until you archive them again. A newer
+message returns the conversation to the main list (`archived_in`).
+The archive has a row
 at the top of the conversations ("Archived", a few names, the unread
 among them), clicked for the archive with a band back over it
 ("‹ Archived Conversations"), View ▸ Archived Conversations; ⌘-click

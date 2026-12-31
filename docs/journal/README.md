@@ -6,6 +6,30 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Two conversations with different members
+
+*18:45*
+
+The same sender appears in two groups and a direct chat. Phone keeps the groups separate even when the phone lists their recipients in a different order.
+
+![Two conversations with different members](2026-12-30/184519-two-conversations-with-different-members.png)
+
+### Who received the group message
+
+*18:45*
+
+Members shows the names and numbers the phone supplied. Conversation takes you back to the messages.
+
+![Who received the group message](2026-12-30/184518-who-received-the-group-message.png)
+
+### Group messages stay out of private chats
+
+*18:45*
+
+Maple’s private message and the group conversation have separate rows. Phone names each sender and tells you where to reply to the whole group.
+
+![Group messages stay out of private chats](2026-12-30/184518-group-messages-stay-out-of-private-chats.png)
+
 ### Copy Mode in a narrow Rex window
 
 *18:16*

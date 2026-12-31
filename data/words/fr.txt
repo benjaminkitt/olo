@@ -17032,6 +17032,18 @@ Réglages du téléphone…
 Phone number:
 Numéro de téléphone :
 
+Reply to this group on your phone.
+Répondez à ce groupe depuis votre téléphone.
+
+Unknown sender
+Expéditeur inconnu
+
+Group: {}
+Groupe : {}
+
+Group conversation
+Conversation de groupe
+
 Pi
 Pi
 

@@ -16903,6 +16903,18 @@ Phone Settings…
 Phone number:
 电话号码：
 
+Reply to this group on your phone.
+请在手机上回复此群聊。
+
+Unknown sender
+未知发件人
+
+Group: {}
+群聊：{}
+
+Group conversation
+群聊
+
 Pi
 Pi
 

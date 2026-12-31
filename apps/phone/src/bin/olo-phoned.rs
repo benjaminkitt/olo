@@ -12,6 +12,5 @@ fn main() {
         println!("usage: olo-phoned\n  the session's phone service (started by the session); olo-phone asks it things");
         return;
     }
-    olo_phone::upgrade_on_signal();
     olo_phone::service::run();
 }

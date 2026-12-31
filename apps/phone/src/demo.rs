@@ -7,7 +7,7 @@ use olo_protocol::phone::{Conversation, Kind, Link, Message, Person, PhoneState}
 
 fn message(n: &mut u32, text: &str, at: i64, outgoing: bool, read: bool) -> Message {
     *n += 1;
-    Message { handle: format!("{:016X}", *n), text: text.into(), at, outgoing, read }
+    Message { handle: format!("{:016X}", *n), text: text.into(), at, outgoing, read, ..Default::default() }
 }
 
 /// The phone's state, its conversations (the latest first) and its
@@ -77,7 +77,14 @@ pub fn sample(now: i64, many: usize) -> (PhoneState, Vec<Conversation>, Vec<Pers
             let mut messages = Vec::new();
             for k in 0..3 {
                 n += 1;
-                messages.push(Message { handle: format!("{n:016X}"), text: SAID[(i + k) % 6].into(), at: now - ago - (3 - k as i64) * min, outgoing: (i + k) % 3 == 0, read: true });
+                messages.push(Message {
+                    handle: format!("{n:016X}"),
+                    text: SAID[(i + k) % 6].into(),
+                    at: now - ago - (3 - k as i64) * min,
+                    outgoing: (i + k) % 3 == 0,
+                    read: true,
+                    ..Default::default()
+                });
             }
             threads.push(Conversation { key: olo_system::phone::pbap::key(&number), name: name.clone(), address: number.clone(), messages });
             contacts.push(Person { name, phones: vec![number], emails: Vec::new() });
@@ -85,7 +92,7 @@ pub fn sample(now: i64, many: usize) -> (PhoneState, Vec<Conversation>, Vec<Pers
         let mut older = Vec::new();
         for k in 0..many.min(600) {
             n += 1;
-            older.push(Message { handle: format!("{n:016X}"), text: SAID[k % 6].into(), at: now - 40 * day + k as i64 * 40 * min, outgoing: k % 3 == 0, read: true });
+            older.push(Message { handle: format!("{n:016X}"), text: SAID[k % 6].into(), at: now - 40 * day + k as i64 * 40 * min, outgoing: k % 3 == 0, read: true, ..Default::default() });
         }
         older.append(&mut threads[0].messages);
         threads[0].messages = older;

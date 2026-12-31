@@ -5632,6 +5632,10 @@ Phone
 Phone Preferences…
 Phone Settings…
 Phone number:
+Reply to this group on your phone.
+Unknown sender
+Group: {}
+Group conversation
 Pi
 Pi uses the endpoints its own settings name.
 Pick a day

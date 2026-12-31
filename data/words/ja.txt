@@ -16903,6 +16903,18 @@ Phone Settings…
 Phone number:
 電話番号:
 
+Reply to this group on your phone.
+このグループにはスマートフォンで返信してください。
+
+Unknown sender
+不明な送信者
+
+Group: {}
+グループ：{}
+
+Group conversation
+グループチャット
+
 Pi
 Pi
 

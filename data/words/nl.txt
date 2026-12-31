@@ -17032,6 +17032,18 @@ Telefoon instellen…
 Phone number:
 Telefoonnummer:
 
+Reply to this group on your phone.
+Antwoord in deze groep via uw telefoon.
+
+Unknown sender
+Onbekende afzender
+
+Group: {}
+Groep: {}
+
+Group conversation
+Groepsgesprek
+
 Pi
 Pi
 
