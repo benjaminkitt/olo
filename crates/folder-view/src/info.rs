@@ -236,6 +236,7 @@ impl View for InfoWin {
                     Some(Some(e)) => {
                         let changed = self.entry.path != e.path
                             || self.entry.modified != e.modified
+                            || self.entry.shown.thumbnail != e.shown.thumbnail
                             || self.entry.size != e.size
                             || self.entry.kind != e.kind
                             || self.entry.ident != e.ident

@@ -7,6 +7,12 @@ use olo_kit::{
     words::tr_keyed,
 };
 
+/// The example opens with the monitor's built-in chart groups. A
+/// comparison never reads a saved monitor configuration.
+pub(super) fn collection() -> Vec<Piece> {
+    olo_activity::Settings::default().views.into_iter().map(|keys| Piece::Art(Scene::CollectionGraph(keys.iter().filter_map(|k| example_series(k).map(|s| s.key)).collect()))).collect()
+}
+
 pub(super) fn page(parts: Vec<Piece>) -> Piece {
     Piece::MonitorPage(Box::new(Piece::Stack(false, parts)))
 }
@@ -56,7 +62,7 @@ pub(super) fn tiles(g: &mut Painter, b: Rect, p: &Palette, max: usize, items: &[
 
 #[derive(Hash)]
 pub(super) struct Tile {
-    icon: &'static str,
+    icon: Option<&'static str>,
     caption: String,
     legend: bool,
 }
@@ -66,18 +72,23 @@ impl Tile {
         let section = Section::ALL.into_iter().find(|s| s.name() == source)?;
         let icon = if section == Section::Sensors { "power" } else { section.icon() };
         let caption = if caption { olo_activity::example_caption(section) } else { String::new() };
-        Some(Self { icon, caption, legend })
+        Some(Self { icon: Some(icon), caption, legend })
+    }
+
+    pub(super) fn graph() -> Self {
+        Self { icon: None, caption: String::new(), legend: true }
     }
 
     pub(super) fn icon(&self, g: &mut Painter, row: Rect, labels: f32, show_value: bool) -> f32 {
+        let Some(icon) = self.icon else { return 0. };
         if !show_value || row.size.height < px(m::LIST_ROW) || row.size.width < px(labels + m::LIST_ROW + 8.) {
             return 0.;
         }
         let at = point(row.left() + px(m::SPACING), icon_middle(g, row));
-        if icons::paint(g, style::snap_centred(g, at, 16., 16.), self.icon) { m::LIST_ROW } else { 0. }
+        if icons::paint(g, style::snap_centred(g, at, 16., 16.), icon) { m::LIST_ROW } else { 0. }
     }
 
-    pub(super) fn details(&self, g: &mut Painter, b: Rect, p: &Palette, keys: &[&str], plot: bool) -> Rect {
+    pub(super) fn details(&self, g: &mut Painter, b: Rect, p: &Palette, lines: &[(&ExampleSeries, Hsla)], plot: bool) -> Rect {
         let mut area = b;
         let reserve = if plot { m::LIST_ROW } else { 0. };
         let width = f32::from(b.size.width);
@@ -91,9 +102,9 @@ impl Tile {
         if !self.legend || h < reserve + charts::FACT_ROW + m::TIGHT {
             return area;
         }
-        let mut items: Vec<_> = keys.iter().enumerate().filter_map(|(i, key)| legend_item(p, key, i)).collect();
-        if keys == ["battery"] {
-            items.extend(legend_item(p, "battery-power", 1));
+        let mut items: Vec<_> = lines.iter().map(|&(series, color)| legend_item(series, color, self.icon.is_some())).collect();
+        if self.icon.is_some() && lines.len() == 1 && lines[0].0.key == "battery" {
+            items.extend(ExampleSeries::lines(p, &["battery-power"]).into_iter().map(|(s, color)| legend_item(s, color, true)));
         }
         let length = width - 2. * m::TIGHT;
         let fits = items.iter().all(|i| measure(i.name.as_str()) + measure(i.value.as_str()) + 2. * m::SPACING <= length);
@@ -109,9 +120,9 @@ impl Tile {
     }
 }
 
-fn legend_item(p: &Palette, key: &str, i: usize) -> Option<charts::LegendItem> {
-    let series = example_series(key)?;
-    let name = match key {
+fn legend_item(series: &ExampleSeries, color: Hsla, tile: bool) -> charts::LegendItem {
+    let name = match series.key {
+        _ if !tile => tr(series.name),
         "gpu-busy" | "cpu" => tr("Busy"),
         "memory" => tr("Used"),
         "net-rx" => tr_keyed("Network In", "In"),
@@ -121,22 +132,7 @@ fn legend_item(p: &Palette, key: &str, i: usize) -> Option<charts::LegendItem> {
         "battery-power" => tr_keyed("Electrical Power", "Power"),
         _ => tr(series.name),
     };
-    Some(charts::LegendItem { color: ink(p, key, i), name: name.into(), value: series.format(series.values[60]).into() })
-}
-
-pub(super) fn ink(p: &Palette, key: &str, j: usize) -> Hsla {
-    let ink = match key {
-        "memory" | "gpu-memory" => p.hue(Hue::Purple),
-        "net-rx" => p.hue(Hue::Teal),
-        "disk-read" => p.hue(Hue::Brown),
-        "gpu-busy" => p.hue(Hue::Pink),
-        "battery" => p.hue(Hue::Green),
-        "temperature" => p.hue(Hue::Orange),
-        "cpu-iowait" | "disk-write" | "swap" => olo_kit::palette::mix(style::neutral_bar_rgba(p), p.document_text, 0.5),
-        "cpu-system" | "cached" | "net-tx" | "battery-power" => style::neutral_bar_rgba(p),
-        _ => p.hue([Hue::Blue, Hue::Teal, Hue::Purple, Hue::Orange, Hue::Pink, Hue::Brown, Hue::Green, Hue::Gray][j % 8]),
-    };
-    style::c(ink)
+    charts::LegendItem { color, name: name.into(), value: series.format(series.values[60]).into() }
 }
 
 /// Separate the app's own page chooser from its picture. All remaining
@@ -346,7 +342,7 @@ pub(super) fn facts(g: &mut Painter, b: Rect, p: &Palette, card: &olo_activity::
             let start = measure(name) + m::SPACING;
             let room = f32::from(label.size.width) - start;
             if room > 3. * m::CONTROL_HEIGHT {
-                trace(g, slice(slice(row, true, start, room), false, 2., pitch - 4.), p, &[*key]);
+                trace(g, slice(slice(row, true, start, room), false, 2., pitch - 4.), &ExampleSeries::lines(p, &[*key]), false);
             }
         }
         describe(g, row, if head { "Heading" } else { "Status" }, name, (!value.is_empty()).then_some(value));

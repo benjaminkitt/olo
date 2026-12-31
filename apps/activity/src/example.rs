@@ -216,13 +216,13 @@ fn sources() -> &'static [ExampleSource] {
         ("memory", "Memory", Bytes, Red, Main, 4608. * MIB as f64),
         ("cached", "Cached", Bytes, Green, Main, 1024. * MIB as f64),
         ("swap", "Swap", Bytes, Orange, Main, 0.),
-        ("disk-read", "Read", Rate, Brown, Main, 3_200_000.),
-        ("disk-write", "Written", Rate, Pink, Main, 245_000.),
+        ("disk-read", "Disk read", Rate, Brown, Main, 3_200_000.),
+        ("disk-write", "Disk write", Rate, Pink, Main, 245_000.),
         ("disk:sda:read", "sda read", Rate, Blue, Disks, 3_200_000.),
         ("disk:sda:write", "sda written", Rate, Red, Disks, 245_000.),
         ("disk:sda:busy", "sda busy", Percent, Green, Disks, 5.8),
-        ("net-rx", "Network in", Rate, Teal, Main, 519_000.),
-        ("net-tx", "Network out", Rate, Purple, Main, 27_000.),
+        ("net-rx", "Network receive", Rate, Teal, Main, 519_000.),
+        ("net-tx", "Network send", Rate, Purple, Main, 27_000.),
         ("net:wlan0:rx", "wlan0 in", Rate, Teal, Network, 519_000.),
         ("net:wlan0:tx", "wlan0 out", Rate, Brown, Network, 27_000.),
         ("gpu-busy", "GPU", Percent, Purple, Gpu, 18.),
@@ -240,34 +240,48 @@ pub struct ExampleSeries {
     pub name: &'static str,
     pub values: [f64; 61],
     pub ceiling: f64,
+    /// Graph Collection scales each line independently over this minute.
+    pub graph_top: f64,
     unit: Unit,
 }
 
 impl ExampleSeries {
+    /// Pair the fixed readings with the monitor's line and legend colors.
+    /// Skip missing readings without shifting another reading's color.
+    pub fn lines(p: &olo_theme::Palette, keys: &[&str]) -> Vec<(&'static Self, olo_kit::Hsla)> {
+        static SOURCES: std::sync::OnceLock<Vec<Source>> = std::sync::OnceLock::new();
+        let sources = SOURCES.get_or_init(chart_sources);
+        let series = readings();
+        let indices = keys.iter().filter_map(|&key| sources.iter().position(|s| s.key == key));
+        crate::sections::line_colors(Route::Example, p, sources, indices).into_iter().map(|(i, ink)| (&series[i], olo_kit::style::c(ink))).collect()
+    }
+
     pub fn format(&self, value: f64) -> String {
         self.unit.format(value)
     }
 }
 
 pub fn example_series(key: &str) -> Option<&'static ExampleSeries> {
+    readings().iter().find(|s| s.key == key)
+}
+
+fn readings() -> &'static [ExampleSeries] {
     static SERIES: std::sync::OnceLock<Vec<ExampleSeries>> = std::sync::OnceLock::new();
-    SERIES
-        .get_or_init(|| {
-            sources()
-                .iter()
-                .map(|&(key, name, unit, _, _, last)| {
-                    let values = minute(key, unit, last);
-                    let ceiling = match unit {
-                        Unit::Percent => 100.,
-                        Unit::Bytes => 8192. * MIB as f64,
-                        _ => values.iter().copied().fold(1., f64::max) * 1.12,
-                    };
-                    ExampleSeries { key, name, values, ceiling, unit }
-                })
-                .collect()
-        })
-        .iter()
-        .find(|s| s.key == key)
+    SERIES.get_or_init(|| {
+        sources()
+            .iter()
+            .map(|&(key, name, unit, _, _, last)| {
+                let values = minute(key, unit, last);
+                let ceiling = match unit {
+                    Unit::Percent => 100.,
+                    Unit::Bytes => 8192. * MIB as f64,
+                    _ => values.iter().copied().fold(1., f64::max) * 1.12,
+                };
+                let graph_top = if unit == Unit::Percent { 100. } else { olo_kit::widgets::nice_ceiling(values.iter().copied().fold(0., f64::max)) };
+                ExampleSeries { key, name, values, ceiling, graph_top, unit }
+            })
+            .collect()
+    })
 }
 
 /// Each process accounts for the same share of the CPU graph as it
@@ -308,10 +322,13 @@ fn minute(key: &str, unit: Unit, last: f64) -> [f64; 61] {
     levels
 }
 
+fn chart_sources() -> Vec<Source> {
+    sources().iter().map(|&(key, name, unit, color, group, _)| Source { key: key.into(), name: name.into(), unit, color, group, max: (unit == Unit::Percent).then_some(100.) }).collect()
+}
+
 pub(super) fn populate(app: &mut Activity, cx: &mut Cx<Activity>) {
     let series = sources();
-    let sources = series.iter().map(|&(key, name, unit, color, group, _)| Source { key: key.into(), name: name.into(), unit, color, group, max: (unit == Unit::Percent).then_some(100.) });
-    app.take_sources(sources.collect(), false);
+    app.take_sources(chart_sources(), false);
     app.supervisor.running = true;
     let mut notebook = Box::new(system());
     translate_devices(&mut notebook);

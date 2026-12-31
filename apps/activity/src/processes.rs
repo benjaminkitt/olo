@@ -4,7 +4,10 @@
 //! change its priority. Rows are sorted only when the list or the query
 //! changes, not each frame, and only the rows on screen are drawn.
 
-use std::rc::Rc;
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use olo_kit::{
     Bounds, ClickEvent, Cx, Element, FontWeight, IntoElement as _, Menu, Painter, ParentElement as _, PathBuilder, Pixels, Point, SharedString, Styled as _, WindowCx, div,
@@ -49,6 +52,8 @@ pub struct Rows {
     pub refs: Vec<RowRef>,
     pub ids: Vec<Id>,
     pub names: Vec<SharedString>,
+    /// Each folded row represents only descendants kept by the search.
+    folded: HashMap<Id, Vec<Id>>,
 }
 
 /// A row: which process, how deep in the tree, whether it has children.
@@ -133,38 +138,116 @@ fn compare(col: usize, a: &Proc, b: &Proc) -> std::cmp::Ordering {
     o.then(a.pid.cmp(&b.pid))
 }
 
-/// The rows to show, sorted (and as a tree: each process under its
-/// parent, siblings sorted; a search keeps the matches' ancestors).
-fn make_rows(app: &Activity) -> Vec<RowRef> {
+/// A search in a tree keeps each match and the path to it. Folding
+/// affects which rows are drawn, never which paths the search kept.
+fn filtered(app: &Activity) -> (HashMap<i32, usize>, Vec<bool>) {
+    let procs = &app.processes;
+    let by_pid: HashMap<_, _> = if app.settings.tree { procs.iter().enumerate().map(|(i, p)| (p.pid, i)).collect() } else { HashMap::new() };
     let q = Query::parse(&app.settings.search, KEYS);
+    if q.is_empty() {
+        return (by_pid, vec![true; procs.len()]);
+    }
+    let mut keep: Vec<bool> = procs.iter().map(|p| matches(&q, p)).collect();
+    if app.settings.tree {
+        for (i, p) in procs.iter().enumerate() {
+            if keep[i] {
+                let mut pp = p.ppid;
+                while let Some(&j) = by_pid.get(&pp) {
+                    if keep[j] {
+                        break;
+                    }
+                    keep[j] = true;
+                    pp = procs[j].ppid;
+                }
+            }
+        }
+    }
+    (by_pid, keep)
+}
+
+impl Activity {
+    /// Apply a process link from another section. Open the path to each
+    /// live target and keep a search that still includes all of them.
+    pub(super) fn reveal_processes(&mut self, ids: Vec<Id>, cx: &mut Cx<Self>) {
+        if !self.settings.search.is_empty() || self.settings.tree && !self.collapsed.is_empty() {
+            let (by_pid, keep) = filtered(self);
+            let mut visited = HashSet::new();
+            let mut clear = false;
+            for (i, p) in self.processes.iter().enumerate().filter(|(_, p)| ids.contains(&p.id())) {
+                clear |= !keep[i];
+                let mut pp = p.ppid;
+                while let Some(&parent) = by_pid.get(&pp) {
+                    if parent == i || !visited.insert(parent) {
+                        break;
+                    }
+                    if self.collapsed.remove(&self.processes[parent].id()) {
+                        self.rows_cache.key = None;
+                    }
+                    pp = self.processes[parent].ppid;
+                }
+            }
+            if clear {
+                self.settings.search.clear();
+                self.search.update(cx, |field, cx| field.set_text("", cx));
+            }
+        }
+        self.selected = ids;
+        self.reveal_selected = true;
+    }
+
+    // A status strip can outlive its list. Keep the selection for when
+    // the list returns, but offer no process actions while it is hidden.
+    fn shows_process_list(&self) -> bool {
+        self.layout().is_none_or(|layout| layout.find("ProcessList").is_some())
+    }
+
+    /// Use the filtered tree behind the visible selection. A command can
+    /// arrive after a sample or a search change and before the next draw.
+    pub fn chosen(&self) -> Vec<Id> {
+        if self.selected.is_empty() || !self.shows_process_list() {
+            return Vec::new();
+        }
+        let pending;
+        let rows = match &self.rows_cache.key {
+            Some(k) if k.generation == self.generation && k.search == self.settings.search && k.tree == self.settings.tree => self.rows_cache.rows.as_ref(),
+            _ => {
+                pending = make_rows(self);
+                &pending
+            }
+        };
+        let mut out: Vec<_> = olo_kit::list::matching_rows(&self.selected, &rows.ids).map(|i| rows.ids[i]).collect();
+        for i in 0..out.len() {
+            if let Some(descendants) = rows.folded.get(&out[i]) {
+                out.extend_from_slice(descendants);
+            }
+        }
+        out
+    }
+}
+
+fn make_rows(app: &Activity) -> Rows {
+    let mut folded = HashMap::new();
+    let refs = sorted_rows(app, &mut folded);
+    let ids = refs.iter().map(|r| app.processes[r.index].id()).collect();
+    let names = refs.iter().map(|r| SharedString::from(app.processes[r.index].name.clone())).collect();
+    Rows { refs, ids, names, folded }
+}
+
+/// The rows to show, sorted globally in the list or among siblings in the tree.
+fn sorted_rows(app: &Activity, folded: &mut HashMap<Id, Vec<Id>>) -> Vec<RowRef> {
+    let (by_pid, keep) = filtered(app);
     let procs = &app.processes;
     let (col, asc) = app.settings.sort.unwrap_or((3, false));
     let cmp = |a: &usize, b: &usize| {
         let o = compare(col, &procs[*a], &procs[*b]);
         if asc { o } else { o.reverse() }
     };
-    let shown: Vec<bool> = procs.iter().map(|p| q.is_empty() || matches(&q, p)).collect();
     if !app.settings.tree {
-        let mut v: Vec<usize> = (0..procs.len()).filter(|&i| shown[i]).collect();
+        let mut v: Vec<usize> = (0..procs.len()).filter(|&i| keep[i]).collect();
         v.sort_by(cmp);
         return v.into_iter().map(|index| RowRef { index, depth: 0, children: false }).collect();
     }
-    let by_pid: std::collections::HashMap<i32, usize> = procs.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
-    // A match keeps its ancestors, to show where it is.
-    let mut keep = shown.clone();
-    for (i, p) in procs.iter().enumerate() {
-        if shown[i] {
-            let mut pp = p.ppid;
-            while let Some(&j) = by_pid.get(&pp) {
-                if keep[j] {
-                    break;
-                }
-                keep[j] = true;
-                pp = procs[j].ppid;
-            }
-        }
-    }
-    let mut children: std::collections::HashMap<i32, Vec<usize>> = Default::default();
+    let mut children: HashMap<i32, Vec<usize>> = Default::default();
     let mut roots = Vec::new();
     for (i, p) in procs.iter().enumerate().filter(|(i, _)| keep[*i]) {
         if p.ppid != p.pid && by_pid.get(&p.ppid).is_some_and(|&j| keep[j]) {
@@ -178,15 +261,19 @@ fn make_rows(app: &Activity) -> Vec<RowRef> {
         v.sort_by(cmp);
     }
     let mut out = Vec::with_capacity(procs.len());
-    let mut stack: Vec<(usize, u16)> = roots.into_iter().rev().map(|i| (i, 0)).collect();
-    while let Some((i, depth)) = stack.pop() {
-        let kids = children.get(&procs[i].pid);
-        out.push(RowRef { index: i, depth, children: kids.is_some_and(|k| !k.is_empty()) });
-        if let Some(kids) = kids
-            && !app.collapsed.contains(&procs[i].id())
-        {
+    let mut stack: Vec<(usize, u16, Option<Id>)> = roots.into_iter().rev().map(|i| (i, 0, None)).collect();
+    while let Some((i, depth, parent)) = stack.pop() {
+        let id = procs[i].id();
+        let kids = children.get(&id.pid);
+        if let Some(parent) = parent {
+            folded.entry(parent).or_default().push(id);
+        } else {
+            out.push(RowRef { index: i, depth, children: kids.is_some() });
+        }
+        if let Some(kids) = kids {
+            let parent = parent.or_else(|| app.collapsed.contains(&id).then_some(id));
             for &k in kids.iter().rev() {
-                stack.push((k, depth + 1));
+                stack.push((k, depth.saturating_add(1), parent));
             }
         }
     }
@@ -463,10 +550,7 @@ fn rows_now(app: &mut Activity, cx: &mut Cx<Activity>) -> Rc<Rows> {
         }
         rows
     } else {
-        let refs = make_rows(app);
-        let ids = refs.iter().map(|r| app.processes[r.index].id()).collect();
-        let names = refs.iter().map(|r| SharedString::from(app.processes[r.index].name.clone())).collect();
-        Rc::new(Rows { refs, ids, names })
+        Rc::new(make_rows(app))
     };
     let moved = app.rows_cache.rows.ids != rows.ids;
     if moved {
@@ -800,7 +884,9 @@ pub fn view(app: &mut Activity, width: f32, cx: &mut Cx<Activity>) -> Element {
         match kind {
             "ProcessTools" => content = content.children(controls.take()),
             "ProcessList" => {
-                if let Some(rows) = list.take() {
+                if app.shows_process_list()
+                    && let Some(rows) = list.take()
+                {
                     content = content.child(div().flex_1().min_h_0().child(self::list(app, rows, cx)));
                 }
             }
@@ -833,6 +919,48 @@ pub fn view(app: &mut Activity, width: f32, cx: &mut Cx<Activity>) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_status_only_monitor_cannot_act_on_a_selection_from_its_hidden_list() {
+        use olo_kit::{WindowHandle, WindowOptions, lint, parts::Part};
+        use std::sync::Arc;
+
+        let _lint = lint::Lint::new();
+        let part = |kind: &str| Part { kind: kind.into(), key: kind.into(), ..Default::default() };
+        let layout = |list: Option<Part>| {
+            let children = list.into_iter().chain([part("ProcessStatus")]).collect();
+            let tree = Part { children, ..part("MonitorModel") };
+            crate::monitor::validate_monitor(&tree).unwrap();
+            Arc::new(tree)
+        };
+        let full = layout(Some(part("ProcessList")));
+        let open = || {
+            let window = olo_kit::open_window(WindowOptions::new("Activity (otalk)", 900., 620.), Activity::example);
+            window.update(|app, cx| app.run("select:101", cx));
+            window
+        };
+        let show = |window: &WindowHandle<Activity>, tree| {
+            window.update(move |app, cx| app.set_composition(Some(tree), cx));
+            lint::drawn(window, |cx| {
+                let selected = cx.agent_nodes().iter().any(|n| n.role == "Row" && n.selected == Some(true));
+                let inspect = cx.update_main_view(|app: &mut Activity, _| app.otalk_menus().iter().any(|menu| menu.find_action("inspect-process").is_some_and(|a| a.enabled))).unwrap();
+                (selected, inspect)
+            })
+        };
+        let (first, second) = (open(), open());
+        assert_eq!(show(&first, full.clone()), (true, true));
+        assert_eq!(show(&second, full.clone()), (true, true));
+        assert_eq!(show(&first, layout(None)), (false, false));
+        for flag in ["hidden", "away"] {
+            let mut list = part("ProcessList");
+            list.props.insert(flag.into(), true.into());
+            assert_eq!(show(&first, layout(Some(list))), (false, false));
+        }
+        assert_eq!(show(&second, full.clone()), (true, true));
+        assert_eq!(show(&first, full), (true, true));
+        first.close();
+        second.close();
+    }
 
     #[test]
     fn a_reused_pid_cannot_inherit_the_selection() {

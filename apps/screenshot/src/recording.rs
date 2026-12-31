@@ -763,6 +763,48 @@ pub struct Made {
     pub id: Option<FileId>,
 }
 
+/// Commands report the system diagnostic in English. Only the window
+/// uses the file panel's words and the names Tracker shows.
+#[derive(Clone, Copy)]
+pub(super) enum SaveWords {
+    Command,
+    Window,
+}
+
+impl SaveWords {
+    pub(super) fn io(self, to: &Path, at: &Path, error: &std::io::Error) -> String {
+        use std::io::ErrorKind;
+        if matches!(self, Self::Command) {
+            return format!("{}: {error}", to.display());
+        }
+        match error.kind() {
+            ErrorKind::IsADirectory => olo_kit::tr!("“{}” is a folder. Choose another name, or open the folder to save in it.", olo_kit::save_folder::name(to)),
+            ErrorKind::NotADirectory => olo_kit::tr!("“{}” isn’t a folder.", olo_kit::save_folder::name(at)),
+            ErrorKind::FileTooLarge => olo_kit::words::tr("The file is too large.").to_owned(),
+            ErrorKind::NotFound | ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem | ErrorKind::StorageFull | ErrorKind::QuotaExceeded => {
+                olo_kit::widgets::FailureWords::file_error(to, at, error)
+            }
+            _ if error.raw_os_error() == Some(libc::ENAMETOOLONG) => olo_kit::words::tr("Its name is too long.").to_owned(),
+            _ => olo_kit::words::tr("The computer couldn’t read or write the file.").to_owned(),
+        }
+    }
+
+    pub(super) fn placing(self, to: &Path, error: &std::io::Error) -> String {
+        // put_at reports a changed file before or after the rename.
+        if matches!(self, Self::Window) && error.kind() == std::io::ErrorKind::Other && error.raw_os_error().is_none() {
+            return olo_kit::words::tr("The selected file changed.").to_owned();
+        }
+        self.io(to, to, error)
+    }
+
+    pub(super) fn no_name(self, path: &Path, command: impl FnOnce() -> String) -> String {
+        match self {
+            Self::Command => command(),
+            Self::Window => olo_kit::tr!("There’s no free name left for “{}” in this folder.", olo_kit::save_folder::name(path)),
+        }
+    }
+}
+
 /// Where a recording, a GIF, a trimmed copy or a picture is to go: `name` in
 /// its folder, over what's there only if `replace` (a name the person gave);
 /// else, that name taken, at the next free one ("… (2).mp4"), never over
@@ -776,19 +818,27 @@ pub struct Place {
     dir: Arc<std::fs::File>,
     name: OsString,
     replace: bool,
+    words: SaveWords,
     /// The permissions of the regular file that was there to be replaced.
     mode: Option<u32>,
 }
 
 impl Place {
     pub fn new(path: &Path, replace: bool) -> Result<Place, String> {
+        Self::with_words(path, replace, SaveWords::Command)
+    }
+
+    pub(super) fn with_words(path: &Path, replace: bool, words: SaveWords) -> Result<Place, String> {
         use std::os::unix::fs::OpenOptionsExt as _;
-        let (folder, name) = split(path)?;
+        let (folder, name) = split(path).map_err(|e| match words {
+            SaveWords::Command => e,
+            SaveWords::Window => olo_kit::words::tr("Invalid file name.").to_owned(),
+        })?;
         let folder = folder.to_owned();
         // (Held, not read: it may be one that can't be listed.)
         let held = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC).open(or_here(&folder));
-        let dir = Arc::new(held.map_err(|e| format!("{}: {e}", path.display()))?);
-        let mut place = Place { folder, dir, name: name.to_owned(), replace, mode: None };
+        let dir = Arc::new(held.map_err(|e| words.io(path, &folder, &e))?);
+        let mut place = Place { folder, dir, name: name.to_owned(), replace, words, mode: None };
         place.mode = place.mode_now()?;
         Ok(place)
     }
@@ -797,7 +847,7 @@ impl Place {
     /// it can't be had as it was asked for.
     fn for_the_video(&self) -> Place {
         let name = Path::new(&self.name).with_extension("mp4").into_os_string();
-        Place { folder: self.folder.clone(), dir: self.dir.clone(), name, replace: false, mode: None }
+        Place { folder: self.folder.clone(), dir: self.dir.clone(), name, replace: false, words: self.words, mode: None }
     }
 
     /// As it was asked for.
@@ -814,10 +864,13 @@ impl Place {
         let path = self.asked();
         match entry(&self.dir, &self.name) {
             // (Said before any of it is recorded, not once it all is.)
-            Ok(m) if m.is_dir() => Err(format!("{} is a folder", path.display())),
+            Ok(m) if m.is_dir() => Err(match self.words {
+                SaveWords::Command => format!("{} is a folder", path.display()),
+                SaveWords::Window => self.words.io(&path, &path, &std::io::ErrorKind::IsADirectory.into()),
+            }),
             Ok(m) => Ok(m.is_file().then(|| m.permissions().mode() & 0o777)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("{}: {e}", path.display())),
+            Err(e) => Err(self.words.io(&path, &path, &e)),
         }
     }
 
@@ -831,7 +884,10 @@ impl Place {
         }
         let now = std::fs::read_link(format!("/proc/self/fd/{}", self.dir.as_raw_fd()));
         // (A deleted folder has its last name with that after it.)
-        now.ok().filter(|now| !now.to_string_lossy().ends_with(" (deleted)") || leads(now)).ok_or_else(|| format!("{}: its folder is gone", self.asked().display()))
+        now.ok().filter(|now| !now.to_string_lossy().ends_with(" (deleted)") || leads(now)).ok_or_else(|| match self.words {
+            SaveWords::Command => format!("{}: its folder is gone", self.asked().display()),
+            SaveWords::Window => olo_kit::words::tr("This folder was moved or deleted.").to_owned(),
+        })
     }
 
     /// A file of its own to write into, in the folder it goes to (on its
@@ -845,7 +901,10 @@ impl Place {
     pub fn part(&self) -> Result<(Unfinished, std::fs::File), String> {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let mode = if self.mode.is_some() { 0o600 } else { 0o666 };
-        let cant = |e: std::io::Error| format!("can't write in {}: {e}", or_here(&self.folder).display());
+        let cant = |e: std::io::Error| match self.words {
+            SaveWords::Command => format!("can't write in {}: {e}", or_here(&self.folder).display()),
+            SaveWords::Window => self.words.io(&self.asked(), &self.folder, &e),
+        };
         for _ in 0..1000 {
             let name = OsString::from(format!(".olo-recording-{}-{}.part", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
             match open_in(&self.dir, &name, libc::O_RDWR | libc::O_CREAT | libc::O_EXCL, mode) {
@@ -858,7 +917,27 @@ impl Place {
                 Err(e) => return Err(cant(e)),
             }
         }
-        Err(format!("no free name to write in {}", or_here(&self.folder).display()))
+        Err(self.words.no_name(&self.asked(), || format!("no free name to write in {}", or_here(&self.folder).display())))
+    }
+
+    pub(super) fn encode_error(&self, error: image::ImageError) -> String {
+        match (self.words, error) {
+            (SaveWords::Command, e) => e.to_string(),
+            // Only the original PNG is opened by name while encoding.
+            (_, image::ImageError::IoError(e)) if e.kind() == std::io::ErrorKind::NotFound => olo_kit::words::tr("Screenshot can’t find the original file. It may have moved or changed.").to_owned(),
+            (_, image::ImageError::IoError(e)) => self.write_error(e),
+            _ => olo_kit::words::tr("The computer couldn’t read or write the file.").to_owned(),
+        }
+    }
+
+    pub(super) fn write_error(&self, error: std::io::Error) -> String {
+        match self.words {
+            SaveWords::Command => error.to_string(),
+            SaveWords::Window => {
+                let path = self.asked();
+                self.words.io(&path, &path, &error)
+            }
+        }
     }
 
     /// `part`, written whole and synced, put where it goes, with the
@@ -888,7 +967,10 @@ impl Place {
         // A moved file must stay private even when its intended destination
         // allows everyone to read it.
         if !part.holds() {
-            return Err(format!("{}: {MOVED}", self.asked().display()));
+            return Err(match self.words {
+                SaveWords::Command => format!("{}: {MOVED}", self.asked().display()),
+                SaveWords::Window => olo_kit::words::tr("The selected file changed.").to_owned(),
+            });
         }
         Ok(mode)
     }
@@ -897,7 +979,7 @@ impl Place {
     /// has: for what sets them itself.
     pub fn put(&self, part: &mut Unfinished) -> Result<(PathBuf, Option<FileId>), String> {
         let folder = self.folder_now()?;
-        let said = |name: &OsStr, e: std::io::Error| format!("{}: {e}", folder.join(name).display());
+        let said = |name: &OsStr, e: std::io::Error| self.words.placing(&folder.join(name), &e);
         let (to, id) = if self.replace {
             let id = part.put_at(&self.name, 0).map_err(|e| said(&self.name, e))?;
             (self.name.clone(), id)
@@ -914,7 +996,7 @@ impl Place {
                     Err(e) => return Err(said(&candidate, e)),
                 }
             }
-            to.ok_or_else(|| format!("no free name beside {}", folder.join(&self.name).display()))?
+            to.ok_or_else(|| self.words.no_name(&self.asked(), || format!("no free name beside {}", folder.join(&self.name).display())))?
         };
         Ok((self.folder_now().unwrap_or(folder).join(to), id))
     }

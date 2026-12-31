@@ -28,7 +28,21 @@ pub use olo_folder_view::thumbs::{Of, TINY, Thumb, drawn, whole_times};
 
 /// (The file, the side in device pixels, the scale in thousandths, and
 /// when the file last changed.)
-type Key = (PathBuf, u32, u32, Option<SystemTime>);
+type Key = (PathBuf, u32, u32, Option<Version>);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Version {
+    modified: SystemTime,
+    file: u64,
+}
+
+impl Version {
+    fn listed(entry: &crate::Entry) -> Option<Self> {
+        Some(Self { modified: entry.modified?, file: entry.shown.thumbnail })
+    }
+}
+
+const VERSION: &str = "Thumb::Olo::Version";
 
 enum Slot {
     Loading,
@@ -48,11 +62,12 @@ static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0
 static WAKE: OnceLock<Proxy> = OnceLock::new();
 
 /// Get Info can use the facts from a thumbnail at any scale.
-pub fn summary(path: &Path, modified: Option<SystemTime>) -> Option<Arc<str>> {
+pub fn summary(entry: &crate::Entry) -> Option<Arc<str>> {
+    let version = Version::listed(entry)?;
     let cache = CACHE.lock().ok()?;
     cache.as_ref()?.iter().find_map(|((file, _, _, at), slot)| {
-        if file == path
-            && *at == modified
+        if file == &entry.path
+            && *at == Some(version)
             && let Slot::Ready(Some(thumb), _) = slot
         {
             thumb.summary.clone()
@@ -166,18 +181,33 @@ pub fn kept_at(path: &Path, px: u32) -> PathBuf {
     cache_dir().join(standard(px).0).join(format!("{:x}.png", md5::compute(uri(path).as_bytes())))
 }
 
-fn seconds(at: Option<SystemTime>) -> Option<u64> {
-    at.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs())
+fn seconds(at: Option<Version>) -> Option<u64> {
+    at?.modified.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs())
 }
 
 /// The thumbnail kept on disk for `path` as it was last changed `at`,
 /// if there is one and it's that file's as it is now.
-fn kept(path: &Path, px: u32, at: Option<SystemTime>) -> Option<image::RgbaImage> {
+fn kept(path: &Path, px: u32, at: Option<Version>) -> Option<image::RgbaImage> {
+    use std::os::unix::fs::MetadataExt as _;
+    let saved = at?;
     let file = std::fs::File::open(kept_at(path, px)).ok()?;
-    let mut reader = png::Decoder::new(std::io::BufReader::new(file)).read_info().ok()?;
+    let mut reader = png::Decoder::new(std::io::BufReader::new(&file)).read_info().ok()?;
     let said = |key: &str| reader.info().uncompressed_latin1_text.iter().find(|t| t.keyword == key).map(|t| t.text.clone());
-    if said("Thumb::URI")? != uri(path) || said("Thumb::MTime")?.parse::<u64>().ok() != seconds(at) {
+    if said("Thumb::URI")? != uri(path) || said("Thumb::MTime")?.parse::<u64>().ok()? != seconds(at)? {
         return None;
+    }
+    if let Some(tag) = said(VERSION) {
+        if tag.parse::<u64>().ok()? != saved.file {
+            return None;
+        }
+    } else {
+        // Other programs and earlier Tracker versions only record whole
+        // seconds. Reuse those pictures only if they postdate the file.
+        let cached = file.metadata().ok()?;
+        let original = std::fs::metadata(path).ok()?;
+        if (cached.mtime(), cached.mtime_nsec()) <= (original.ctime(), original.ctime_nsec()) || cached.modified().ok()? < saved.modified {
+            return None;
+        }
     }
     let mut pixels = vec![0; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut pixels).ok()?;
@@ -192,8 +222,14 @@ fn kept(path: &Path, px: u32, at: Option<SystemTime>) -> Option<image::RgbaImage
 
 /// Keep `small` as `path`'s thumbnail of that size (the person's alone;
 /// written whole beside it and moved over).
-fn keep(path: &Path, px: u32, at: Option<SystemTime>, small: &image::RgbaImage) -> Option<()> {
+fn keep(path: &Path, px: u32, at: Option<Version>, small: &image::RgbaImage) -> Option<()> {
     use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    let saved = at?;
+    let seconds = seconds(at)?;
+    // A request can wait in the queue while the editor saves another version.
+    if olo_folder_view::thumbs::version(&std::fs::metadata(path).ok()?) != saved.file {
+        return None;
+    }
     let to = kept_at(path, px);
     // (Not the cache's own pictures, which would never end.)
     if path.starts_with(cache_dir()) {
@@ -206,7 +242,8 @@ fn keep(path: &Path, px: u32, at: Option<SystemTime>, small: &image::RgbaImage) 
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     encoder.add_text_chunk("Thumb::URI".into(), uri(path)).ok()?;
-    encoder.add_text_chunk("Thumb::MTime".into(), seconds(at)?.to_string()).ok()?;
+    encoder.add_text_chunk("Thumb::MTime".into(), seconds.to_string()).ok()?;
+    encoder.add_text_chunk(VERSION.into(), saved.file.to_string()).ok()?;
     encoder.add_text_chunk("Software".into(), "Olo Tracker".into()).ok()?;
     let done = encoder.write_header().and_then(|mut w| w.write_image_data(small.as_raw())).is_ok();
     if done { std::fs::rename(&beside, &to).ok() } else { std::fs::remove_file(&beside).ok().and(None) }
@@ -239,7 +276,7 @@ fn fitted(img: &image::RgbaImage, px: u32) -> image::RgbaImage {
 /// The file made small: from the cache on disk where it has it, else
 /// from the file itself (kept there then), for a box `px` device pixels
 /// a side at `scale`, as the kit draws it (BGRA).
-fn make(path: &Path, of: Of, px: u32, scale: f32, at: Option<SystemTime>) -> Option<Thumb> {
+fn make(path: &Path, of: Of, px: u32, scale: f32, at: Option<Version>) -> Option<Thumb> {
     let side = standard(px).1;
     // Project summaries can contain document titles and file names.
     // Keep those with the image in the bounded memory cache only.
@@ -278,12 +315,11 @@ fn make(path: &Path, of: Of, px: u32, scale: f32, at: Option<SystemTime>) -> Opt
     Some(Thumb { image: Arc::new(RenderImage::new([image::Frame::new(img)])), size, whole, summary })
 }
 
-/// The file at `path` made small for a box `px` device pixels a side at
+/// The listed file made small for a box `px` device pixels a side at
 /// `scale` ([`drawn`]): None while it's made (the windows are drawn
 /// again then), or if it can't be read as what it's said to be.
-pub fn of(path: &Path, of: Of, px: u32, scale: f32) -> Option<Thumb> {
-    let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    let key: Key = (path.to_owned(), px, (scale * 1000.0).round() as u32, mtime);
+pub fn of(entry: &crate::Entry, of: Of, px: u32, scale: f32) -> Option<Thumb> {
+    let key: Key = (entry.path.clone(), px, (scale * 1000.0).round() as u32, Version::listed(entry));
     let asked = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut c = CACHE.lock().ok()?;
     let map = c.get_or_insert_with(HashMap::new);
@@ -363,7 +399,7 @@ mod tests {
             assert_eq!(crate::items::icon_of(&entry), icon, "{name}");
             assert_eq!(olo_xdg::mime::from_name(name).as_deref(), Some(mime));
             let of = crate::items::small_of(&entry).unwrap();
-            let thumb = make(&path, of, 80, 2., entry.modified).unwrap_or_else(|| panic!("no thumbnail for {name}"));
+            let thumb = make(&path, of, 80, 2., Version::listed(&entry)).unwrap_or_else(|| panic!("no thumbnail for {name}"));
             assert!(thumb.summary.as_deref().unwrap().contains(fact), "{name}");
             let info = olo_folder_view::Holder::project_summary(&crate::holder::Tracker { hosted: false }, &entry, &std::sync::atomic::AtomicBool::new(false));
             assert_eq!(info, thumb.summary, "Get Info disagrees with the last column for {name}");
@@ -386,24 +422,145 @@ mod tests {
         assert_eq!([48, 128, 129, 256, 300, 512, 600].map(standard), [("normal", 128), ("normal", 128), ("large", 256), ("large", 256), ("x-large", 512), ("x-large", 512), ("xx-large", 1024)]);
     }
 
+    fn displayed_thumb(entry: &crate::Entry, px: u32) -> Thumb {
+        use std::time::{Duration, Instant};
+        let kind = crate::items::small_of(entry).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(thumb) = of(entry, kind, px, 1.) {
+                return thumb;
+            }
+            assert!(Instant::now() < deadline, "thumbnail did not arrive for {:?}", entry.path);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn replacing_or_editing_a_drawing_at_the_same_time_updates_the_icon_and_get_info() {
+        use olo_folder_view::{
+            info::{InfoMsg, InfoWin},
+            watch::Change,
+        };
+        use olo_kit::{WindowOptions, lint};
+        use std::{
+            os::unix::fs::MetadataExt as _,
+            time::{Duration, Instant, UNIX_EPOCH},
+        };
+
+        if !lint::own_program_in_own_state(std::thread::current().name().unwrap(), |_| {}) {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        olo_folder_view::set_holder(crate::holder::Tracker { hosted: false });
+        let dir = crate::test_dir::new("drawing-preview-");
+        let path = dir.path().join("Map.olodraw");
+        let at = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let save = |file: &Path, width: u32, height: u32| {
+            let page = serde_json::json!({"name":"","width":width,"height":height,"objects":[],"layers":[{}],"guides":[]});
+            std::fs::write(file, serde_json::json!({"version":2,"pages":[page]}).to_string()).unwrap();
+            std::fs::File::open(file).unwrap().set_modified(at).unwrap();
+        };
+        save(&path, 640, 480);
+        let entry = crate::fs::entry(&path).unwrap();
+        assert_eq!(displayed_thumb(&entry, 80).size, (80, 60));
+        let window = olo_kit::open_window(WindowOptions::new("Get Info", 520., 300.), move |cx| InfoWin::new(1, entry, cx));
+        let shown = |dimensions: &'static str| {
+            lint::until_drawn(&window, dimensions, move |_, cx| cx.agent_nodes().iter().any(|n| n.name.as_deref().is_some_and(|s| s.contains(dimensions))));
+        };
+        shown("640 × 480 pt");
+        let changed = |dimensions, size| {
+            let entry = crate::fs::entry(&path).unwrap();
+            let item = Change::Item { dir: dir.path().to_owned(), path: path.clone(), entry: Some(entry.clone()) };
+            window.messenger().send(InfoMsg::Changed(Arc::new(vec![item])));
+            // Ask Get Info while the previous thumbnail is still the only one cached.
+            shown(dimensions);
+            assert_eq!(displayed_thumb(&entry, 80).size, size);
+        };
+        let replacement = dir.path().join("New.olodraw");
+        save(&replacement, 480, 640);
+        std::fs::rename(replacement, &path).unwrap();
+        changed("480 × 640 pt", (60, 80));
+
+        // The second save also keeps the inode and size. Let the filesystem
+        // distinguish the two writes even if its clock has coarse ticks.
+        let file = std::fs::File::open(&path).unwrap();
+        let change_time = || {
+            let m = file.metadata().unwrap();
+            (m.ctime(), m.ctime_nsec())
+        };
+        let before = change_time();
+        save(&path, 320, 320);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while change_time() == before {
+            assert!(Instant::now() < deadline, "the file change time never advanced");
+            std::thread::sleep(Duration::from_millis(5));
+            file.set_modified(at).unwrap();
+        }
+        changed("320 × 320 pt", (80, 80));
+        window.close();
+    }
+
+    #[test]
+    fn thumbnails_follow_quick_saves_and_replacements_that_keep_the_time() {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        let scratch = crate::test_dir::new("thumb-change-");
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env("XDG_CACHE_HOME", scratch.path().join("cache"));
+        })
+        .is_some()
+        {
+            return;
+        }
+        let file = scratch.path().join("Lake.png");
+        let save = |path: &Path, color, ms: u64| {
+            image::RgbaImage::from_pixel(80, 60, image::Rgba(color)).save(path).unwrap();
+            let at = UNIX_EPOCH + Duration::from_millis(1_700_000_000_000 + ms);
+            std::fs::File::open(path).unwrap().set_modified(at).unwrap();
+        };
+        let displayed = |px| {
+            let entry = crate::fs::entry(&file).unwrap();
+            let thumb = displayed_thumb(&entry, px);
+            let bgra = thumb.image.as_bytes(0).unwrap();
+            [bgra[2], bgra[1], bgra[0], bgra[3]]
+        };
+        let red = [255, 0, 0, 255];
+        let blue = [0, 0, 255, 255];
+        save(&file, red, 110);
+        assert_eq!(displayed(40), red);
+        save(&file, blue, 830);
+        assert_eq!(displayed(40), blue, "second save within the same second");
+        let replacement = scratch.path().join("Replacement.png");
+        save(&replacement, red, 830);
+        std::fs::rename(replacement, &file).unwrap();
+        assert_eq!(displayed(40), red, "a replacement with the same modification time");
+        // A different display size reads the same thumbnail on disk.
+        assert_eq!(displayed(60), red);
+    }
+
     /// A picture made small is kept on disk, saying whose it is and from
     /// when, and read back; one of a file changed since isn't.
     #[test]
     fn made_kept_and_read_back() {
         let scratch = crate::test_dir::new("thumbs-");
         let dir = scratch.path();
-        // SAFETY: the only test that sets it; read as the cache's folder.
-        unsafe { std::env::set_var("XDG_CACHE_HOME", dir.join("cache")) };
+        if olo_kit::lint::own_program_with(std::thread::current().name().unwrap(), |child| {
+            child.env("XDG_CACHE_HOME", dir.join("cache"));
+        })
+        .is_some()
+        {
+            return;
+        }
         let file = dir.join("wide.png");
         image::RgbaImage::from_fn(400, 200, |x, _| image::Rgba([(x % 256) as u8, 40, 200, 255])).save(&file).unwrap();
-        let at = std::fs::metadata(&file).unwrap().modified().ok();
+        let at = Version::listed(&crate::fs::entry(&file).unwrap());
         let thumb = make(&file, Of::Picture, 96, 2.0, at).expect("made");
         assert_eq!(thumb.size, (96, 48), "its shape kept, in the box asked for");
         let on_disk = kept(&file, 96, at).expect("kept");
         assert_eq!((on_disk.width(), on_disk.height()), (128, 64), "the cache's own size");
-        assert!(kept_at(&file, 96).starts_with(dir.join("cache/thumbnails/normal")));
+        assert!(kept_at(&file, 96).starts_with(PathBuf::from(std::env::var_os("XDG_CACHE_HOME").unwrap()).join("thumbnails/normal")));
         // Another date: not that file's as it is now.
-        assert!(kept(&file, 96, at.map(|t| t + std::time::Duration::from_secs(5))).is_none());
+        assert!(kept(&file, 96, at.map(|v| Version { modified: v.modified + std::time::Duration::from_secs(5), ..v })).is_none());
         // A tiny picture is kept as it is, drawn whole times its size
         // (nearest: sharp); a small one a point a pixel, smoothly.
         let small = dir.join("small.png");

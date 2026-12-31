@@ -3971,8 +3971,7 @@ fn reason(e: &std::io::Error) -> String {
     if let Some(pictures::NotStored(e)) = e.get_ref().and_then(|e| e.downcast_ref::<pictures::NotStored>()) {
         return match e.kind() {
             ErrorKind::StorageFull | ErrorKind::QuotaExceeded => tr("Its pictures couldn’t be stored. Free some space in your home folder, then open it again.").to_owned(),
-            ErrorKind::PermissionDenied => olo_kit::tr!("Its pictures couldn’t be stored. {}", tr("The folder can’t be written to.")),
-            _ => olo_kit::tr!("Its pictures couldn’t be stored. {}", system_reason(e)),
+            _ => olo_kit::tr!("Its pictures couldn’t be stored. {}", picture_storage_reason(e)),
         };
     }
     match e.kind() {
@@ -3984,6 +3983,16 @@ fn reason(e: &std::io::Error) -> String {
         _ if e.raw_os_error() == Some(libc::EIO) => tr("The computer couldn’t read or write the file.").to_owned(),
         _ if e.to_string() == olo_richtext::NOT_RTF => tr("This isn’t an RTF document.").to_owned(),
         _ => system_reason(e),
+    }
+}
+
+fn picture_storage_reason(error: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    match error.kind() {
+        ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem | ErrorKind::IsADirectory | ErrorKind::NotADirectory | ErrorKind::AlreadyExists => {
+            olo_kit::words::tr("The folder can’t be written to.").to_owned()
+        }
+        _ => system_reason(error),
     }
 }
 
@@ -4061,10 +4070,7 @@ impl DocView {
                     std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => {
                         olo_kit::words::tr("StyledEdit couldn’t store the picture. Free some space in your home folder, then paste again.").to_owned()
                     }
-                    _ => {
-                        let reason = e.to_string();
-                        olo_kit::tr!("StyledEdit couldn’t store the picture. {}.", olo_kit::files::system_reason(&reason).trim_end_matches('.'))
-                    }
+                    _ => olo_kit::tr!("StyledEdit couldn’t store the picture. {}.", picture_storage_reason(&e).trim_end_matches('.')),
                 };
                 self.error(format!("{}\n\n{why}", olo_kit::words::tr("The picture couldn’t be pasted.")), cx);
             }
@@ -9502,19 +9508,29 @@ mod tests {
             return;
         }
         let pictures = crate::pictures::holding();
-        std::fs::create_dir_all(&pictures).unwrap();
-        std::fs::set_permissions(&pictures, std::os::unix::fs::PermissionsExt::from_mode(0o500)).unwrap();
+        let held = crate::pictures::hold(&std::fs::read(PRINTER).unwrap()).unwrap();
+        std::fs::remove_file(&held).unwrap();
+        std::fs::create_dir(&held).unwrap();
         let program_ended = styled_edit();
+        olo_kit::words::set("de");
         let scratch = tempfile::tempdir().unwrap();
         let source = scratch.path().join("Report.docx");
         let d = with_pictures(PRINTER, PRINTER);
         std::fs::write(&source, olo_richtext::write_docx(&super::convert::to_rich(d.text(), d.runs(), d.paras(), Align::Left)).unwrap()).unwrap();
-        let (release, answered) = hold_import();
-        to_hub(ToHub::Open(source));
-        imported(release, answered);
-        assert!(documents().is_empty(), "opened without its pictures");
-        let reason = olo_kit::tr!("Its pictures couldn’t be stored. {}", tr("The folder can’t be written to."));
-        assert!(says(&olo_kit::tr!("“{}” couldn’t be opened.", "Report.docx")) && says(&reason), "{:?}", said());
+        let check = |name: &str| {
+            let (release, answered) = hold_import();
+            to_hub(ToHub::Open(scratch.path().join(name)));
+            imported(release, answered);
+            assert!(documents().is_empty(), "opened without its pictures");
+            let title = olo_kit::tr!("“{}” couldn’t be opened.", name);
+            let reason = olo_kit::tr!("Its pictures couldn’t be stored. {}", tr("The folder can’t be written to."));
+            assert_eq!(said_times(&format!("{title}\n\n{reason}")), 1, "{:?}", said());
+        };
+        check("Report.docx");
+        std::fs::remove_dir(&held).unwrap();
+        std::fs::set_permissions(&pictures, std::os::unix::fs::PermissionsExt::from_mode(0o500)).unwrap();
+        std::fs::rename(source, scratch.path().join("Copy.docx")).unwrap();
+        check("Copy.docx");
         close_what_is_left();
         program_ended.recv_timeout(HANG_GUARD).expect("StyledEdit didn’t end with its alert");
     }

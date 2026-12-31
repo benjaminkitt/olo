@@ -74,7 +74,7 @@ pub fn small(g: &Painter, e: &Entry) -> Option<crate::thumbs::Thumb> {
     }
     // (40 points at most: the icon box less room for its frame and
     // shadow, as an icon's art leaves.)
-    let thumb = crate::thumbs::of(&e.path, small_of(e)?, (crate::thumbs::THUMB * g.scale_factor()).round() as u32, g.scale_factor())?;
+    let thumb = crate::thumbs::of(e, small_of(e)?, (crate::thumbs::THUMB * g.scale_factor()).round() as u32, g.scale_factor())?;
     // Too thin to make out at this size, as drawn: its kind's icon instead.
     crate::thumbs::shows(thumb.size, thumb.whole, g.scale_factor()).then_some(thumb)
 }

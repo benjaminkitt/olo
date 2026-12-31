@@ -1064,6 +1064,7 @@ fn drive_login_session(active: Arc<ActiveLogin>, url_file: PathBuf, manager: &Ag
     };
     let deadline = Instant::now() + Duration::from_secs(600);
     let mut selected_oauth = false;
+    let mut reported_refusals = 0;
 
     while Instant::now() < deadline {
         if active.cancelled.load(Ordering::SeqCst) {
@@ -1173,9 +1174,14 @@ fn drive_login_session(active: Arc<ActiveLogin>, url_file: PathBuf, manager: &Ag
             cleanup_session(&active);
             return;
         }
-        if active.code_submitted.load(Ordering::SeqCst) && !active.line_mode && (screen.contains("invalid_grant") || screen.contains("Failed to exchange") || screen.contains("authentication failed")) {
+        if !active.line_mode && (reported_refusals != 0 || active.code_submitted.load(Ordering::SeqCst)) {
+            // The old prompt can still show an earlier refusal while the program checks
+            // a fresh code. Count only the rows still visible, without retaining their text.
+            let visible = screen.lines().filter(|line| line.contains("invalid_grant") || line.contains("Failed to exchange") || line.contains("authentication failed")).count();
+            reported_refusals = reported_refusals.min(visible);
             let mut snap = active.snapshot.lock().unwrap();
-            if matches!(snap.state, AgyLoginState::Exchanging) {
+            if visible > reported_refusals && snap.state == AgyLoginState::Exchanging {
+                reported_refusals = visible;
                 snap.state = AgyLoginState::AwaitingCode;
                 snap.detail = Some(PASTE_CODE.into());
                 snap.error = Some("Provider rejected that authorization code. Try signing in again or paste a fresh code.".into());
@@ -1556,6 +1562,12 @@ if [ "$code" = "REFUSED" ]; then
   IFS= read -r code
 fi
 if [ "$code" = "VALID-CODE-42" ]; then
+  left=300
+  while [ ! -f "$0.release" ]; do
+    left=$((left - 1))
+    [ "$left" -gt 0 ] || { echo "Timed out waiting for the test to release the exchange" >&2; exit 2; }
+    sleep 0.1
+  done
   mkdir -p "$HOME/.gemini/antigravity-cli"
   printf '{"token":{"access_token":"tok_secret_123","refresh_token":"ref_456","expiry":"2026-12-31T00:00:00Z"},"auth_method":"consumer","id_token_email":"sam@example.com"}' > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
   echo "Signed in!"
@@ -1583,9 +1595,11 @@ exit 1
         assert!(again.error.is_some());
         assert_eq!(again.detail, started.detail, "the host still says it is exchanging a rejected code");
 
-        // (The code's answer may come after submit_code's own wait, on a busy host: the app
-        // polls for it then, as here.)
+        // Leave the first refusal on screen while the program checks the second code.
         let mut done = mgr.submit_code(&started.login_id, "VALID-CODE-42").unwrap();
+        std::fs::write(root.join("fake-agy.release"), []).unwrap();
+        assert_eq!(done.state, AgyLoginState::Exchanging, "the first refusal was reported again for a fresh code");
+        assert!(done.error.is_none());
         let deadline = Instant::now() + Duration::from_secs(30);
         while done.state == AgyLoginState::Exchanging && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));

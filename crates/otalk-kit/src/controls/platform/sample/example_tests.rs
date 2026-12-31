@@ -505,6 +505,17 @@ fn activity_comparison_shows_the_notebooks_own_readings_for_each_page() -> anyho
     check("AI", &[tr("Command Suggestions"), tr("Latency"), tr("Learning")], &[(tr("Latency"), olo_kit::tr!("{} µs", 2)), (tr("Taken"), style::integer(4_311_u64))]);
     check("Sensors", &[tr("Battery"), tr("Temperature")], &[(tr("Fans"), tr("Unavailable").into())]);
     check("System", &[tr("This Computer")], &[(tr("Kernel"), "Linux".into())]);
+    check("Graphs", &[], &[]);
+    let nodes = lint::nodes(window);
+    let charts: Vec<_> = nodes.iter().filter(|n| n.role == "Graph" && !n.offscreen).collect();
+    assert_eq!(charts.len(), 2);
+    for (chart, keys) in charts.iter().zip([&["cpu", "memory", "cached"][..], &["net-rx", "net-tx", "disk-read", "disk-write"]]) {
+        let readings: Vec<_> = keys.iter().map(|key| olo_activity::example_series(key).unwrap()).collect();
+        let summary = readings.iter().map(|s| format!("{}: {}", tr(s.name), s.format(s.values[60]))).collect::<Vec<_>>().join(", ");
+        let legend = readings.iter().map(|s| format!("{} {}", tr(s.name), s.format(s.values[60]))).collect::<Vec<_>>().join(" · ");
+        assert_eq!(chart.value.as_deref(), Some(summary.as_str()));
+        assert!(nodes.iter().any(|n| n.role == "Label" && !n.offscreen && n.name.as_deref() == Some(legend.as_str())), "missing {legend}");
+    }
     check("CPU", &[tr("CPU"), tr("Cores")], &[]);
     lint::drawn(window, |cx| cx.resize_window(olo_kit::size(px(360.), px(220.))));
     lint::until_drawn(window, "the narrow section menu", |_, cx| !cx.resize_pending() && cx.agent_nodes().iter().any(|n| n.role == "ComboBox"));
@@ -514,4 +525,26 @@ fn activity_comparison_shows_the_notebooks_own_readings_for_each_page() -> anyho
     }
     window.close();
     Ok(())
+}
+
+#[test]
+fn activity_preview_keeps_each_line_color_when_readings_move() {
+    use olo_activity::ExampleSeries;
+    use olo_kit::palette::{Palette, ThemeMode, looks};
+
+    // CPU used to take the fifth palette entry, the same pink as GPU.
+    let keys = ["gpu-busy", "cpu-system", "cpu-user", "cpu-iowait", "cpu"];
+    let traffic = ["net-rx", "net-tx", "disk-read", "disk-write"];
+    for p in [Palette::light(), Palette::dark(), looks::palette("oceanic-next", ThemeMode::Light)] {
+        for keys in [&keys[..], &traffic[..]] {
+            let original = ExampleSeries::lines(&p, keys);
+            let reordered = ExampleSeries::lines(&p, &keys.iter().copied().rev().collect::<Vec<_>>());
+            assert_eq!(original.len(), keys.len());
+            for (i, &(series, ink)) in original.iter().enumerate() {
+                assert_eq!(series.key, keys[i]);
+                assert_eq!(ink, reordered[keys.len() - 1 - i].1);
+                assert!(original[..i].iter().all(|(_, used)| *used != ink), "duplicate color for {}", series.key);
+            }
+        }
+    }
 }

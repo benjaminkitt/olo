@@ -19,7 +19,7 @@ mod vault;
 use self::{inspectors::Detail, strips::Mark};
 pub(crate) use vault::choices as vault_choices;
 use super::*;
-use olo_activity::{Section, example_series};
+use olo_activity::{ExampleSeries, Section, example_series};
 use olo_kit::{
     Bounds, FontWeight, Hsla, Painter, PathBuilder,
     palette::{Hue, Palette},
@@ -58,6 +58,7 @@ enum Scene {
     Folder(bool),
     Processes(usize),
     Facts(olo_activity::ExampleDetail),
+    CollectionGraph(Vec<&'static str>),
     Reading(&'static str, String, bool, Vec<&'static str>, Option<activity::Tile>),
     Disk,
     Usage,
@@ -194,7 +195,7 @@ fn browser(n: &Node) -> Piece {
         "Inputs" => detail(&["PointerReports", "TouchpadReports", "InputCounts"]),
         "AI" => detail(&["CommandSuggestions", "SuggestionLatency", "SuggestionTraining"]),
         "System" => detail(&["ComputerInfo", "ResourcePressure", "KernelSettings"]),
-        "Graphs" => vec![card("CPU"), card("Memory"), card("Network")],
+        "Graphs" => activity::collection(),
         "CPU" => detail(&["ProcessorUse", "ProcessorCores", "SystemLoad"]),
         "Memory" => detail(&["MemoryUse", "CompressedSwap", "MemoryPressure", "MemoryCounters"]),
         "Disks" => detail(&["DriveActivity", "VolumeSpace", "StoragePressure"]),
@@ -319,9 +320,10 @@ impl Layout<'_> {
             }
             "ResourceGraph" => {
                 let keys = n.props.get("sources").and_then(Value::as_array).into_iter().flatten().take(8).filter_map(Value::as_str).collect::<Vec<_>>();
-                reading(&keys, true)
+                let legend = !n.props.contains_key("legend") || n.flag("legend");
+                reading_with_tile(&keys, true, legend.then(activity::Tile::graph))
             }
-            "GraphCollection" => return group(["CPU", "Memory", "Network"].map(|s| Piece::Art(reading(&[s], true))).into(), false),
+            "GraphCollection" => return group(activity::collection(), false),
             // The example GPU exposes only its memory counter.
             "GraphicsReadings" if n.props.get("memory").is_some_and(|v| v == false) => return None,
             "VectorPalette" | "BitmapToolbox" => {
@@ -850,16 +852,15 @@ fn diagram(g: &mut Painter, b: Rect, p: &Palette) {
     }
 }
 
-fn trace(g: &mut Painter, b: Rect, p: &Palette, keys: &[&str]) {
+fn trace(g: &mut Painter, b: Rect, lines: &[(&ExampleSeries, Hsla)], separate_scales: bool) {
     if b.size.height < px(m::TIGHT) || b.size.width < px(m::TIGHT) {
         return;
     }
-    let signals = || keys.iter().filter_map(|&key| example_series(key));
-    let ceiling = signals().map(|s| s.ceiling).fold(1., f64::max);
-    for (j, s) in signals().enumerate() {
-        let ink = activity::ink(p, s.key, j);
-        let points = std::array::from_fn::<_, 61, _>(|i| (i as f64, (s.values[i] / ceiling) as f32));
-        charts::paint_trace(g, b, &points, 60., 60., ink, j == 0);
+    let ceiling = lines.iter().map(|(s, _)| s.ceiling).fold(1., f64::max);
+    for (j, &(s, ink)) in lines.iter().enumerate() {
+        let top = if separate_scales { s.graph_top } else { ceiling };
+        let points = std::array::from_fn::<_, 61, _>(|i| (i as f64, (s.values[i] / top) as f32));
+        charts::paint_trace(g, b, &points, 60., 60., ink, !separate_scales && j == 0);
     }
 }
 
@@ -999,6 +1000,13 @@ impl Scene {
                     if icons_only { text(g, slice(slot, false, row, row), s, center, false, ink) } else { text(g, slice(slot, true, 22., w - 22.), s, left, false, ink) }
                 }
             }
+            Self::CollectionGraph(ref keys) => {
+                let lines = ExampleSeries::lines(p, keys);
+                let value = lines.iter().map(|(s, _)| format!("{}: {}", tr(s.name), s.format(s.values[60]))).collect::<Vec<_>>().join(", ");
+                describe(g, b, "Graph", tr("Graph"), Some(&value));
+                let area = activity::Tile::graph().details(g, b, p, &lines, true);
+                trace(g, area, &lines, true);
+            }
             Self::Reading(title, ref value, plot, ref series, ref tile) => {
                 let h = f32::from(b.size.height);
                 let mut top = 0.;
@@ -1023,13 +1031,14 @@ impl Scene {
                         text(g, slice(head, false, row, row), value, left, false, ink)
                     }
                 }
-                if h > top {
+                if h > top && (plot || tile.is_some()) {
                     let mut area = slice(b, false, top, h - top);
+                    let lines = ExampleSeries::lines(p, series);
                     if let Some(t) = tile {
-                        area = t.details(g, area, p, series, plot);
+                        area = t.details(g, area, p, &lines, plot);
                     }
                     if plot {
-                        trace(g, area, p, series)
+                        trace(g, area, &lines, false)
                     }
                 }
             }
@@ -1054,7 +1063,7 @@ impl Scene {
                 style::frame_rect(g, window, style::c(p.control_border));
                 window = style::inset(g, window, 4.);
                 if window.size.height >= px(12.) && window.size.width >= px(12.) {
-                    trace(g, window, p, &["cpu"])
+                    trace(g, window, &ExampleSeries::lines(p, &["cpu"]), false)
                 }
             }
             Self::Login(ref form) => form.paint(g, b, p),

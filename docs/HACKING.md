@@ -21656,8 +21656,11 @@ certificate would change the fingerprint every device saved.
 - **One device at a time.** A device that signs in while another is
   connected takes over: the first is let go, its session's task leaves
   app_server and closes its socket, and only then does the second ask
-  app_server to `enter`. If the first hasn't given the computer back
-  within 30 s, the second is turned away. Its row in Recent Connections
+  app_server to `enter`. The old client gets 750 ms to read the
+  eviction reason before Olo forces shutdown. The next device waits
+  up to 65 s (`TAKEOVER_GUARD`, the desktop and login cleanup guards
+  together) for the previous connection to end. If that wait expires,
+  Olo turns the new device away. Its row in Recent Connections
   says it passed the password and was turned away (`turned_away`, with
   `did_not_sign_in`), and no notice says it was connected. Each
   connection has a number of its own (`Connection::id`, from the clock,
@@ -21698,12 +21701,30 @@ certificate would change the fingerprint every device saved.
   encodes H.264 in full-range BT.709 for RDP's graphics pipeline
   (MS-RDPEGFX 3.3.8.3.1), AVC444 where the device offers it (luma
   alone) and AVC420 otherwise, one codec for the surface's life. It
-  codes a frame only when the device's window has room. A frame that
-  doesn't go is coded again once from a key frame, so the last picture
-  of a still screen arrives. The two threads wait on one condition
-  variable, and every change to what they wait for (a frame, EGFX
-  ready, an acknowledgment, the end) is made under its lock. A device
-  without EGFX gets bitmaps. When the negotiated EGFX version or
+  codes a frame only when the device's window has room. A frame the
+  encoder couldn't submit gets one more try as a key frame, so the
+  last picture of a still screen arrives. The capture thread wakes the
+  coding thread on a condition variable when a picture is ready.
+  An acknowledgment or the end of the session wakes both.
+
+  A client can suspend frame acknowledgments. While it does, the
+  coding thread waits for IronRDP to finish writing each picture
+  before it sends another. Olo uses `DynamicChannelWithCompletion`
+  on its TCP connection. The capture thread can hold one more picture
+  while the write is pending. Stop, a new capability exchange or a
+  channel close releases the wait. If IronRDP discards a picture
+  while the connection stays open, Olo closes the graphics channel
+  and sends a fresh bitmap. A socket write error ends the connection.
+
+  Each device has its own IronRDP server. Disconnect sends
+  `ServerEvent::Shutdown` so the server can end a stalled write.
+  IronRDP queues `Quit` and ordinary display updates behind that write.
+  Before the desktop opens, IronRDP can still be waiting for a client
+  packet and cannot read Shutdown. Disconnect then drops the pending
+  connection. If app_server has already received Enter, Olo waits for
+  its answer and gives the desktop back without starting capture.
+
+  A device without EGFX gets bitmaps. When the negotiated version or
   flags rule out H.264, Olo declines that channel before confirming it
   and sends bitmaps immediately. If the device closes the graphics
   channel but stays connected, Olo sends a bitmap even when nothing

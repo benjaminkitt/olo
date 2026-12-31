@@ -207,8 +207,12 @@ def stale_units(units, cutoff, rustc, since):
     """The units no build wants: unused since CUTOFF, or built by another
     compiler than RUSTC and last used before it first built here (SINCE).
     A hash any live unit has stays."""
-    stale = [u for u in units.values() if u.stamp < cutoff or (rustc is not None and u.rustc is not None and u.rustc != rustc and u.stamp < since)]
-    live = {u.hash for u in units.values()} - {u.hash for u in stale}
+    stale, live = [], set()
+    for u in units.values():
+        if u.stamp < cutoff or (rustc is not None and u.rustc is not None and u.rustc != rustc and u.stamp < since):
+            stale.append(u)
+        else:
+            live.add(u.hash)
     # (The old layout: a hash still live anywhere keeps its files.)
     return [u for u in stale if u.hash not in live]
 

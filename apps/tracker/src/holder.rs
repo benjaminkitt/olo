@@ -40,12 +40,12 @@ impl Holder for Tracker {
         serde_json::to_string(&SavedWindow::Folder(folder)).ok()
     }
 
-    fn thumb(&self, path: &Path, of: Of, px: u32, scale: f32) -> Option<Thumb> {
-        thumbs::of(path, of, px, scale)
+    fn thumb(&self, entry: &Entry, of: Of, px: u32, scale: f32) -> Option<Thumb> {
+        thumbs::of(entry, of, px, scale)
     }
 
     fn project_summary(&self, entry: &Entry, cancel: &AtomicBool) -> Option<std::sync::Arc<str>> {
-        thumbs::summary(&entry.path, entry.modified).or_else(|| crate::projects::summary(&entry.path, entry.kind, cancel).map(Into::into))
+        thumbs::summary(entry).or_else(|| crate::projects::summary(&entry.path, entry.kind, cancel).map(Into::into))
     }
 
     fn thumbs_made(&self) -> u64 {

@@ -538,6 +538,8 @@ pub struct FolderWin {
     /// The item whose name is being edited in place.
     pub editing: Option<Rename>,
     edit_row: Option<usize>,
+    // Leave the view where the person scrolled until the next edit.
+    pub(super) name_changed: bool,
     /// A click on an already-selected item's name starts editing it after
     /// a moment, unless a double-click (open) follows.
     pub pending_edit: Option<(PathBuf, Instant)>,
@@ -706,6 +708,7 @@ impl FolderWin {
             error: None,
             editing: None,
             edit_row: None,
+            name_changed: false,
             pending_edit: None,
             panes: Vec::new(),
             active: 0,
@@ -2388,7 +2391,7 @@ impl FolderWin {
             let e = &self.entries[i];
             let c = Bounds { origin: point(px(inset_x + (i % cols) as f32 * cell.0), px(inset + (i / cols) as f32 * cell.1)), size: size(px(cell.0), px(cell.1)) };
             let l = items::layout_item(c, &e.shown().name, look, e.is_link);
-            if reveal == Some(i) {
+            if reveal == Some(i) || self.name_changed {
                 // A resize can add rows before the scroller knows its new
                 // limits. Reveal the name after layout. A whole icon can
                 // be taller than the view.
@@ -2467,7 +2470,7 @@ impl FolderWin {
         // column's) the header marks nothing; else the column the rows are
         // in order by, and its way (`header_sort`).
         let sort = header_sort(self.sort);
-        let reveal = self.take_show();
+        let reveal = self.take_show().or(self.edit_row.filter(|_| self.name_changed));
         // The window's selection is the list's.
         {
             let mut st = self.list_model.state_mut();
@@ -2588,7 +2591,8 @@ impl FolderWin {
             list
         };
         match field {
-            Some((row, field)) => list.over_cell(row, 0, field).into_any_element(),
+            // Sorting, moving a column or scrolling leaves the name field in charge of typing.
+            Some((row, field)) => list.over_cell(row, 0, field).into_any_element().keeps_focus(),
             None => list.into_any_element(),
         }
     }
@@ -4345,8 +4349,14 @@ impl View for FolderWin {
             (None, ViewMode::Columns) => self.columns_view(cx),
             (None, _) => self.icon_view(cx),
         };
+        self.name_changed = false;
         use olo_kit::NavigationDirection;
         let mut root = div().size_full().flex().flex_col().track_focus(&self.focus);
+        // A scroll bar press would otherwise give the folder the keyboard.
+        // Clicking a row or the Navigator moves focus explicitly.
+        if self.editing.is_some() {
+            root = root.keeps_focus();
+        }
         // Make the content focus target a tab stop in Icon / Column views while
         // the inline Navigator address field is open so Tab and Shift+Tab leave
         // it cleanly (List View's ListView is already a tab stop).
@@ -4976,6 +4986,56 @@ mod tests {
         assert_eq!(super::header_sort(Some((SortKey::Modified, false))), Some((2, false)));
         assert_eq!(super::header_sort(Some((SortKey::Name, true))), Some((0, true)));
         assert_eq!(super::header_sort(Some((SortKey::Kind, false))), Some((3, false)));
+    }
+
+    #[test]
+    fn sorting_and_moving_a_column_keep_typing_in_the_name_field() {
+        use super::{FolderWin, ViewMode};
+        use olo_kit::{MouseButton, lint};
+
+        // Clicking a heading saves the folder's sort order.
+        if !lint::own_program_in_own_state(std::thread::current().name().unwrap(), |_| {}) {
+            return;
+        }
+        olo_kit::words::set("en");
+        let _lint = lint::Lint::new();
+        let dir = crate::test_dir::new("folder-rename-");
+        let path = dir.path().to_owned();
+        let target = path.join("Zeta.txt");
+        std::fs::write(path.join("Alpha.txt"), "A").unwrap();
+        std::fs::write(&target, "Z").unwrap();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Files", 600., 320.), move |cx| FolderWin::new(1, path, ViewMode::List, false, cx));
+        lint::until_drawn(&window, "the two files", |v, _| !v.loading && v.entries.len() == 2);
+        window.update(move |v, cx| {
+            v.edit_name(&target, cx);
+            cx.invalidate();
+        });
+        let find = |role: &'static str, name: &'static str| {
+            lint::drawn(&window, move |cx| cx.agent_nodes().into_iter().find(|n| n.role == role && n.name.as_deref().is_some_and(|s| s.starts_with(name))).unwrap().bounds.center())
+        };
+        let typed = |key: &'static str| {
+            lint::drawn(&window, move |cx| cx.headless_key(key)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+            lint::drawn(&window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "TextInput" && n.focused).and_then(|n| n.value).map(|value| value.to_string()))
+        };
+        let name = find("ColumnHeader", "Name");
+        assert_eq!(typed("p->p").as_deref(), Some("p.txt"));
+        lint::drawn(&window, move |cx| cx.headless_click(name)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        lint::settle(&window);
+        // If the list gets the keyboard, “a” selects Alpha and saves the partial name.
+        assert_eq!(typed("a->a").as_deref(), Some("pa.txt"));
+
+        let across = find("ColumnHeader", "Modified");
+        let left = MouseButton::Left;
+        lint::drawn(&window, move |cx| cx.headless_button(name, left, true)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        lint::drawn(&window, move |cx| cx.headless_move(across, Some(left), Default::default())).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        lint::drawn(&window, move |cx| cx.headless_button(across, left, false)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        assert!(find("ColumnHeader", "Name").x > name.x);
+        assert_eq!(typed("d->d").as_deref(), Some("pad.txt"));
+
+        let path = find("Button", "Path: ");
+        lint::drawn(&window, move |cx| cx.headless_click(path)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        assert_eq!(typed("z->z").as_deref(), Some("z"));
+        window.close();
     }
 
     #[test]

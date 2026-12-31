@@ -909,10 +909,10 @@ impl FolderWin {
             let key = style::key((crate::folder::dated_row_key(&e), e.shown.created, crate::thumbs::made(), f32::from(offset).to_bits()));
             let preview = olo_kit::canvas(move |g, b| {
                 // The painter also draws ahead of the scroll. Fit the
-                // dates to the part of the preview on screen.
+                // preview to the part of the column on screen.
                 let start = b.left() - offset - scroll.offset().x;
                 let view = Bounds::new(point(start, b.top()), size(scroll.bounds().size.width, b.size.height));
-                draw_preview(g, &e, b, b.intersect(&view));
+                draw_preview(g, &e, b.intersect(&view));
             })
             .paint_key(key)
             .watch_scroll_x(&self.cols.scroll)
@@ -963,7 +963,13 @@ impl FolderWin {
                 let l = items::layout_item(cell, &e.shown().name, items::Look::Mini, e.is_link);
                 let visible = handle.bounds().size.width;
                 let width = if visible > px(0.0) { visible.min(px(shown)) } else { px(shown) };
-                Some(r.element_within(cx, &l, Point::default(), Some(width - px(1.0))))
+                if self.name_changed {
+                    let left = px(self.col_left(k));
+                    self.cols.scroll.reveal_across(cx, left, left + width);
+                    handle.reveal(cx, cell.top(), cell.bottom());
+                }
+                // Leave the column's resize grip outside the text field.
+                Some(r.element_within(cx, &l, Point::default(), Some(width - px(m::TIGHT))))
             }
             _ => None,
         };
@@ -1046,73 +1052,103 @@ impl FolderWin {
     }
 }
 
-/// The preview after the last column: the picture itself or a large
-/// icon, the name and kind, and a few facts.
-fn draw_preview(g: &mut Painter, e: &Entry, rect: Bounds<Pixels>, shown: Bounds<Pixels>) {
+/// Draw at the image's device size and return any project summary.
+/// Ask the worker for a smaller image if a portrait is too tall.
+fn preview_picture(g: &mut Painter, e: &Entry, center: Point<Pixels>, width: f32, height: f32) -> Option<std::sync::Arc<str>> {
     let p = theme::palette();
-    let area = Bounds::from_corners(point(rect.left() + px(m::WINDOW_INSET), rect.top() + px(m::WINDOW_INSET)), point(rect.right() - px(m::WINDOW_INSET), rect.bottom() - px(m::WINDOW_INSET)));
-    let image_box = Bounds { origin: point(area.center().x - px(PREVIEW_IMAGE / 2.0), area.top()), size: size(px(PREVIEW_IMAGE), px(PREVIEW_IMAGE * 0.75)) };
     let scale = g.scale_factor();
-    let px_side = (PREVIEW_IMAGE * scale).round() as u32;
-    let project = (!fs::is_remote(&e.path) && e.kind.is_project()).then(|| crate::thumbs::of(&e.path, items::small_of(e)?, px_side, 1.)).flatten();
-    let thumb = project.as_ref().map(|p| p.image.clone()).or_else(|| (!fs::is_remote(&e.path) && e.kind == Kind::Image).then(|| crate::thumbs::get(&e.path, px_side)).flatten());
-    match thumb {
-        Some(img) => {
-            let s = img.size(0);
-            let (w, h) = (s.width.0 as f32 / scale, s.height.0 as f32 / scale);
-            let k = (PREVIEW_IMAGE / w).min(PREVIEW_IMAGE * 0.75 / h).min(1.0);
-            let shown = style::snap_centred(g, image_box.center(), w * k, h * k);
-            let _ = g.paint_image(shown, Default::default(), img, 0, false);
-            let edge = Bounds::from_corners(point(shown.left() - px(1.0), shown.top() - px(1.0)), point(shown.right() + px(1.0), shown.bottom() + px(1.0)));
-            style::frame_rect(g, edge, style::shade(&p, p.document_background, 1.15));
+    let thumb = if (e.kind == Kind::Image || e.kind.is_project()) && !fs::is_remote(&e.path) && height >= crate::thumbs::TINY as f32 {
+        let limit = (height * scale).round() as u32;
+        items::small_of(e).and_then(|of| {
+            let get = |side| crate::thumbs::of(e, of, side, 1.0);
+            let thumb = get((width * scale).round() as u32)?;
+            if thumb.size.1 > limit { get(limit) } else { Some(thumb) }
+        })
+    } else {
+        None
+    };
+    if let Some(thumb) = thumb {
+        let image = style::snap_centred(g, center, thumb.size.0 as f32 / scale, thumb.size.1 as f32 / scale);
+        let _ = g.paint_image(image, Default::default(), thumb.image, 0, false);
+        let edge = Bounds::from_corners(point(image.left() - px(1.0), image.top() - px(1.0)), point(image.right() + px(1.0), image.bottom() + px(1.0)));
+        style::frame_rect(g, edge, style::shade(&p, p.document_background, 1.15));
+        thumb.summary
+    } else {
+        let side = height.min(PREVIEW_ICON);
+        let icon = style::snap_centred(g, center, side, side);
+        icons::paint(g, icon, items::icon_of(e));
+        if let Some(done) = e.progress() {
+            items::paint_progress(g, icon, done, &p);
         }
-        None => {
-            let icon = Bounds { origin: point(image_box.center().x - px(PREVIEW_ICON / 2.0), image_box.center().y - px(PREVIEW_ICON / 2.0)), size: size(px(PREVIEW_ICON), px(PREVIEW_ICON)) };
-            icons::paint(g, icon, items::icon_of(e));
-            if let Some(done) = e.progress() {
-                items::paint_progress(g, icon, done, &p);
-            }
-        }
+        None
     }
-    // Name (bold, up to three lines), kind, then facts in two columns
-    // meeting at the centre, keys right-aligned.
-    let mut y = image_box.bottom() + px(m::SPACING);
-    let bold = style::ui_font(FontWeight::BOLD);
-    for line in items::wrap_lines(&e.shown().name, &bold, area.size.width, 3) {
-        let at = style::label(g, area.center().x, y + px(m::LABEL_ROW / 2.0), Align::Center, line.clone(), style::PLAIN_SIZE, bold.clone(), style::c(p.document_text));
-        olo_kit::agent::record(g, olo_kit::agent::Node::label(line, at));
-        y += px(style::PLAIN_SIZE * style::LINE_HEIGHT);
-    }
-    let plain = style::ui_font(FontWeight::NORMAL);
-    style::label(g, area.center().x, y + px(m::LABEL_ROW / 2.0), Align::Center, e.kind_text(), style::PLAIN_SIZE, plain.clone(), style::disabled_text(&p));
-    y += px(m::LABEL_ROW + m::SPACING);
-    // A narrow window can show only part of the preview beside its
-    // folder. Leave room for the longest translated key and fit the
-    // dates in the space that remains.
+}
+
+/// The preview after the last column. Keep the name visible and show
+/// only complete rows above the horizontal scroll bar.
+fn draw_preview(g: &mut Painter, e: &Entry, shown: Bounds<Pixels>) {
     let left = shown.left() + px(m::WINDOW_INSET);
     let right = shown.right() - px(m::WINDOW_INSET);
-    let gap = px(m::TIGHT);
-    if right - left <= gap * 2.0 {
+    let width = right - left;
+    let mut y = shown.top() + px(m::WINDOW_INSET);
+    let bottom = shown.bottom() - px(m::TIGHT);
+    let line = style::PLAIN_SIZE * style::LINE_HEIGHT;
+    let rows = (f32::from(bottom - y) / line).floor().min(3.0) as usize;
+    if rows == 0 || width < px(items::ICON) {
         return;
     }
-    if let Some(note) = project.as_ref().and_then(|p| p.summary.as_deref()) {
-        let room = area.bottom() - y - px(3. * m::LABEL_ROW + m::SPACING);
-        let rows = (f32::from(room) / m::LABEL_ROW).floor().clamp(0., 2.) as usize;
+    let p = theme::palette();
+    let bold = style::ui_font(FontWeight::BOLD);
+    let name = items::wrap_lines(&e.shown().name, &bold, width, rows);
+    // Make room for the kind and three facts until the picture reaches
+    // a normal folder icon's size. A resize reuses these thumbnail sizes.
+    let room = f32::from(bottom - y) - name.len() as f32 * line - m::SPACING;
+    let height = (room - 4.0 * m::LABEL_ROW - m::SPACING).max(items::ICON).min(room);
+    let sizes = [PREVIEW_IMAGE * 0.75, 128.0, PREVIEW_ICON, 64.0, items::ICON, 32.0, items::MINI];
+    let x = shown.center().x;
+    let mut summary = None;
+    if let Some(h) = sizes.into_iter().find(|&h| h <= height && px(h) <= width) {
+        let w = if h == PREVIEW_IMAGE * 0.75 && width >= px(PREVIEW_IMAGE) { PREVIEW_IMAGE } else { h };
+        summary = preview_picture(g, e, point(x, y + px(h / 2.0)), w, h);
+        y += px(h + m::SPACING);
+    }
+    for line_text in name {
+        let at = style::label(g, x, y + px(m::LABEL_ROW / 2.0), Align::Center, line_text.clone(), style::PLAIN_SIZE, bold.clone(), style::c(p.document_text));
+        olo_kit::agent::record(g, olo_kit::agent::Node::label(line_text, at));
+        y += px(line);
+    }
+    if y + px(line) > bottom {
+        return;
+    }
+    let plain = style::ui_font(FontWeight::NORMAL);
+    style::label_fit(g, x, y + px(m::LABEL_ROW / 2.0), Align::Center, e.kind_text(), style::PLAIN_SIZE, plain.clone(), style::disabled_text(&p), width);
+    y += px(m::LABEL_ROW + m::SPACING);
+    if let Some(note) = summary {
+        // Keep all three file facts visible when adding a project summary.
+        let room = bottom - y - px(3.0 * m::LABEL_ROW + m::SPACING);
+        let rows = (f32::from(room) / m::LABEL_ROW).floor().clamp(0.0, 2.0) as usize;
         if rows > 0 {
-            for line in items::wrap_lines(note, &plain, right - left, rows) {
-                let at = style::label(g, shown.center().x, y + px(m::LABEL_ROW / 2.), Align::Center, line.clone(), style::PLAIN_SIZE, plain.clone(), style::c(p.document_text));
+            for line in items::wrap_lines(&note, &plain, width, rows) {
+                let at = style::label(g, x, y + px(m::LABEL_ROW / 2.0), Align::Center, line.clone(), style::PLAIN_SIZE, plain.clone(), style::c(p.document_text));
                 olo_kit::agent::record(g, olo_kit::agent::Node::label(line, at));
                 y += px(m::LABEL_ROW);
             }
             y += px(m::SPACING);
         }
     }
+    let rows = (f32::from(bottom - y) / m::LABEL_ROW).floor() as usize;
+    if rows == 0 {
+        return;
+    }
+    let gap = px(m::TIGHT);
     let facts =
         [("Size:", e.size_text()), ("Created:", fs::format_time(e.shown.created)), ("Modified:", fs::format_time(e.modified))].map(|(k, v)| (olo_kit::words::label_name(olo_kit::words::tr(k)), v));
-    let keys = facts.iter().map(|(k, _)| style::text_width(*k, style::SMALL_SIZE, plain.clone())).fold(px(0.0), |a, b| a.max(b));
-    let values = facts.iter().map(|(_, v)| style::text_width(v.clone(), style::SMALL_SIZE, plain.clone())).fold(px(0.0), |a, b| a.max(b));
+    // Reserve whole points. Subtracting a fractional split from the
+    // right edge can lose enough width to cut the M off PM.
+    let keys = facts.iter().map(|(k, _)| style::text_width(*k, style::SMALL_SIZE, plain.clone())).fold(px(0.0), |a, b| a.max(b)).ceil();
+    let values = facts.iter().map(|(_, v)| style::text_width(v.clone(), style::SMALL_SIZE, plain.clone())).fold(px(0.0), |a, b| a.max(b)).ceil();
     let split = shown.center().x.min((right - values - gap).max(left + keys + gap));
-    for (k, v) in facts {
+    for (k, v) in facts.into_iter().take(rows) {
         let cy = y + px(m::LABEL_ROW / 2.0);
         let key = style::label_fit(g, split - gap, cy, Align::Right, k, style::SMALL_SIZE, plain.clone(), style::disabled_text(&p), split - gap - left);
         let value = style::label_fit(g, split + gap, cy, Align::Left, v.clone(), style::SMALL_SIZE, plain.clone(), style::c(p.document_text), right - split - gap);
@@ -1188,6 +1224,88 @@ mod tests {
                     assert!(words.iter().any(|name| name.ends_with(suffix)), "{suffix} at {scale}×: {words:?}");
                 }
             }
+            window.close();
+        });
+    }
+
+    #[test]
+    fn dragging_inside_a_long_name_does_not_resize_the_column() {
+        use olo_kit::lint;
+
+        // A drag that reaches the splitter saves the column width.
+        if !lint::own_program_in_own_state(std::thread::current().name().unwrap(), |_| {}) {
+            return;
+        }
+        let _lint = lint::Lint::new();
+        let scratch = crate::test_dir::new("column-rename-");
+        let root = scratch.path().to_owned();
+        let file = root.join("Sunrise over the mountains and the lake in winter.png");
+        std::fs::write(&file, "").unwrap();
+        let window = olo_kit::open_window(olo_kit::WindowOptions::new("Files", 560., 380.), move |cx| FolderWin::new(1, root, crate::ViewMode::Columns, false, cx));
+        lint::until_drawn(&window, "the file", |v, _| !v.loading && v.entries.len() == 1);
+        window.update(move |v, cx| {
+            v.edit_name(&file, cx);
+            cx.invalidate();
+        });
+        lint::drawn(&window, |cx| cx.set_headless_scale(1.5));
+        let field = lint::drawn(&window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "TextInput" && n.focused).unwrap().bounds);
+        let edge = || lint::drawn(&window, |cx| cx.agent_nodes().into_iter().find(|n| n.role == "Splitter").unwrap().bounds.left());
+        let before = edge();
+        let start = point(field.right() - px(0.5), field.center().y);
+        let end = point(start.x - px(40.), start.y);
+        let left = MouseButton::Left;
+        lint::drawn(&window, move |cx| cx.headless_button(start, left, true)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        lint::drawn(&window, move |cx| cx.headless_move(end, Some(left), Default::default())).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        lint::drawn(&window, move |cx| cx.headless_button(end, left, false)).recv_timeout(lint::DRAWN_GUARD).unwrap();
+        assert_eq!(edge(), before, "dragging over text moved the column edge");
+        window.close();
+    }
+
+    #[test]
+    fn a_short_column_preview_keeps_the_name_and_whole_rows_above_the_scroll_bar() {
+        crate::test_language::in_language("en", || {
+            use olo_kit::lint;
+            let _lint = lint::Lint::new();
+            let scratch = crate::test_dir::new("preview-height-");
+            let root = scratch.path().to_owned();
+            std::fs::write(root.join("Notes.txt"), "Notes").unwrap();
+            let window = olo_kit::open_window(olo_kit::WindowOptions::new("Files", 600., 380.), move |cx| FolderWin::new(1, root, crate::ViewMode::Columns, false, cx));
+            lint::until_drawn(&window, "the file", |v, _| !v.loading && v.entries.len() == 1);
+            // A date whose width almost fills the value column at full size.
+            let stamp = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_798_672_500));
+            window.update(move |v, cx| {
+                v.entries[0].shown.created = stamp;
+                v.entries[0].modified = stamp;
+                v.choose(0, 0);
+                cx.invalidate();
+            });
+            for height in [350., 334., 322., 289., 273., 207., 160., 380.] {
+                let size = size(px(600.), px(height));
+                lint::drawn(&window, move |cx| cx.resize_window(size));
+                lint::until_drawn(&window, "the resized preview", move |_, cx| !cx.resize_pending() && cx.viewport_size() == size);
+                let labels = lint::drawn(&window, |cx| {
+                    cx.agent_nodes()
+                        .into_iter()
+                        .filter(|n| n.role == "Label")
+                        .filter_map(|n| {
+                            let text = n.name?;
+                            let whole = !n.bounds.is_empty() && n.clip.is_none_or(|clip| n.bounds.is_contained_within(&clip));
+                            Some((text, whole))
+                        })
+                        .collect::<Vec<_>>()
+                });
+                let visible = |prefix: &str| labels.iter().any(|(s, whole)| *whole && s.starts_with(prefix));
+                assert!(visible("Notes.txt"), "missing preview name at {height} pt in {labels:?}");
+                for label in ["Size ", "Created ", "Modified "] {
+                    if height >= 322. || labels.iter().any(|(s, _)| s.starts_with(label)) {
+                        assert!(visible(label), "incomplete {label}row at {height} pt in {labels:?}");
+                    }
+                }
+            }
+            // Agent labels also include the full text of shortened dates.
+            let date = fs::format_time(stamp);
+            let drawn = lint::drawn(&window, olo_kit::review::drawn_text);
+            assert_eq!(drawn.iter().filter(|t| t.label == date).count(), 2, "expected both dates in full: {drawn:?}");
             window.close();
         });
     }

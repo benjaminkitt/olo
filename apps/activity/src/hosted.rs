@@ -881,6 +881,27 @@ mod tests {
         on_processes(window, |app, _| !app.collapsed.is_empty())
     }
 
+    #[test]
+    fn process_links_reveal_the_target_inside_folded_branches() {
+        let _lint = Lint::new();
+        let window = process_tree();
+        assert!(click_triangle(&window, 3, 1));
+        assert!(click_triangle(&window, 0, 0));
+        let follow = |pid| {
+            on_processes(&window, move |app, cx| {
+                let target = app.processes.iter().find(|p| p.pid == pid).unwrap().id();
+                app.set_section(Section::Overview, cx);
+                app.run(&format!("select:{target}"), cx);
+            });
+            assert_eq!(selected_rows(&window), [format!("Process {pid}")]);
+            on_processes(&window, |app, cx| app.search.read(cx).text(cx).to_owned())
+        };
+        on_processes(&window, |app, cx| app.search.update(cx, |field, cx| field.choose("pid:241", cx)));
+        assert_eq!(follow(241), "pid:241");
+        assert_eq!(follow(202), "");
+        window.close();
+    }
+
     /// A row that scrolls is moved as it was drawn, not drawn again.
     #[test]
     fn a_tree_row_folds_and_opens_wherever_the_list_is_scrolled() {

@@ -909,6 +909,25 @@ fn turning_off_stops_a_device_still_at_the_password() {
     });
 }
 
+/// A connected device can pause after its password, before RDP starts
+/// the desktop. Disconnect must work without another packet from it.
+#[test]
+fn disconnect_during_finalization_never_enters_the_desktop() {
+    run(async || {
+        let mut rig = Rig::start(38, &on(&[Network::Ethernet])).await;
+        rig.state("listening", |s| s.status == Status::Listening).await;
+        let addr = rig.at(rig.ethernet);
+        let after_password = async || {
+            rig.state("a device before the desktop opens", |s| s.connected.is_some()).await;
+            rig.wake.send(Wake::Disconnect).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), rig.state("no device", |s| s.connected.is_none())).await.expect("Disconnect waited for the client's next packet");
+        };
+        assert!(connect_in_steps(addr, SignIn::Right, async || {}, after_password).await.is_err());
+        assert_eq!(rig.seen.lock().unwrap().connections, 0, "asked for the desktop after Disconnect");
+        assert!(rig.recent().connections.iter().any(|row| row.id != 0 && row.ended.is_some() && !row.turned_away));
+    });
+}
+
 /// Five wrong passwords from an address turn it away for ten minutes:
 /// the sixth connection, right password or not, is closed before TLS,
 /// and Recent Connections says why.

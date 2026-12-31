@@ -63,6 +63,8 @@ pub struct Shown {
     // listing, even when the item's disk has stopped answering.
     pub(crate) created: Option<SystemTime>,
     pub(crate) link: Option<std::sync::Arc<PathBuf>>,
+    /// Pictures, videos and projects can change without a new file date.
+    pub thumbnail: u64,
     texts: std::sync::OnceLock<std::sync::Arc<ShownTexts>>,
     look: std::sync::OnceLock<u64>,
     // The worker may have started before the setting changed.
@@ -86,7 +88,7 @@ struct Modified {
 /// Drawing the entry may fill its text and layout caches.
 impl PartialEq for Shown {
     fn eq(&self, other: &Shown) -> bool {
-        self.created == other.created && self.link == other.link
+        self.created == other.created && self.link == other.link && self.thumbnail == other.thumbnail
     }
 }
 
@@ -142,7 +144,7 @@ impl Entry {
             // (A launcher's program can be removed or installed while
             // the launcher's file stays the same.)
             let missing = self.launcher.as_ref().map(|l| (l.missing.is_some(), &l.label));
-            olo_kit::style::key((&self.path, self.is_link, self.broken, &self.leads_out, self.size, self.modified, self.kind.name(), self.downloading, missing))
+            olo_kit::style::key((&self.path, self.is_link, self.broken, &self.leads_out, self.size, self.modified, self.kind.name(), self.downloading, missing, self.shown.thumbnail))
         })
     }
 
@@ -615,6 +617,8 @@ fn entry_checked(path: &Path, launchers: Option<&LauncherRead>) -> std::io::Resu
     let link = if is_link { fs::read_link(path).ok().map(std::sync::Arc::new) } else { None };
     let program = if is_link { link.as_deref().map(PathBuf::as_path) } else { Some(path) };
     let icon = if is_dir || broken { None } else { program.and_then(app_icon) };
+    let kind = kind_for(downloading.as_ref().map_or(path, |(done, _)| done.as_path()), is_dir, mode);
+    let thumbnail = if matches!(kind, Kind::Image | Kind::Video) || kind.is_project() { crate::thumbs::version(&meta) } else { 0 };
     Ok(Some(Entry {
         name,
         path: path.to_owned(),
@@ -625,13 +629,13 @@ fn entry_checked(path: &Path, launchers: Option<&LauncherRead>) -> std::io::Resu
         modified: meta.modified().ok(),
         mode,
         // A download is the kind it will be.
-        kind: kind_for(downloading.as_ref().map_or(path, |(done, _)| done.as_path()), is_dir, mode),
+        kind,
         app_icon: icon,
         launcher,
         downloading: downloading.map(|(_, total)| total),
         leads_out: None,
         ident,
-        shown: Shown { created: meta.created().ok(), link, apps: launchers.map_or(0, |read| read.apps), ..Default::default() },
+        shown: Shown { created: meta.created().ok(), link, thumbnail, apps: launchers.map_or(0, |read| read.apps), ..Default::default() },
     }))
 }
 
@@ -873,7 +877,7 @@ pub fn display_name(path: &Path) -> String {
         return volume_label();
     }
     if path == trash_files() {
-        return "Trash".into();
+        return olo_kit::words::tr("Trash").to_owned();
     }
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
 }
@@ -1319,6 +1323,17 @@ pub fn permissions_string(mode: u32, is_dir: bool) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_system_trash_gets_a_translated_folder_title() {
+        let dir = crate::test_dir::new("tracker-trash-title-");
+        let root = dir.path().to_str().unwrap();
+        crate::test_language::in_locale("de", "UTC", &[("HOME", root), ("XDG_DATA_HOME", root)], || {
+            assert_eq!(display_name(&trash_files()), "Papierkorb");
+            assert_eq!(display_name(&home().join("Projects/Trash")), "Trash");
+            assert_eq!(display_name(&trash_files().join("Trash")), "Trash");
+        });
+    }
 
     fn picture_home(screen: bool, person: bool) -> Option<String> {
         let mut scratch = None;

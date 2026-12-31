@@ -19424,8 +19424,11 @@ spaces when another filter changes. Four tests, each failing on main
   - Decide whether DeskCalc should accept Cmd+Q.
   - Help people recover a damaged Remote Desktop certificate in
     Preferences. An unreadable file stays in place.
-  - Check on hardware that the fingerprint reader starts listening
-    again when a remote session ends.
+  - [x] During a private Remote Desktop test, Lock required a
+    password while the device was connected. After disconnect,
+    Lock asked the simulated fingerprint reader to listen again.
+  - [ ] Confirm that a physical reader completes a local scan
+    after a remote session ends.
 - **BBRv3 and release VM checks.** Check the `in_ack_event`
   timing note against Linux 7.3.10 and run `bbr3-check --compare` on
   an idle host. Consider a balloon device with free page reporting
@@ -19441,16 +19444,18 @@ spaces when another filter changes. Four tests, each failing on main
 - **Window server, Kit and sign-in follow-ups (P3).**
   - Support `xdg_toplevel.show_window_menu` for apps that draw their
     own frames.
-  - The Mac window code still has the old signatures for
-    `on_request_frame`, `on_input` and `start_drag`. It discards
-    the frame and input callbacks. Bring the window and clipboard
-    implementations up to date with the Interface Kit. On macOS,
-    check drawing, input, drag completion and clipboard ownership.
-    Verify staged video uploads and buffer release on Metal.
+  - **If the macOS client goes ahead**, connect the native window
+    callbacks to the display loop. The unfinished backend discards
+    input and frame callbacks and uses the old drag API. Check
+    drawing, input, close requests, drag completion and clipboard
+    ownership on macOS. Verify video uploads and buffer release on
+    Metal. The Linux client uses the Wayland backend.
   - Consider a Kit helper for inline shortcut keycaps.
-  - Decide how Lock should start when PAM asks for a code first,
-    and how Greeter should count security-key touches with several
-    users.
+  - [x] In a private test with PAM set to ask for a code first,
+    Lock showed the code prompt after the first password attempt.
+    It accepted the code and then asked for the password again.
+  - [ ] Decide what Lock should show before the first attempt and
+    how Greeter should count security-key touches with several users.
 - **P3 · Remaining desktop checks and decisions**
   - **Preferences.** Decide whether Screen Saver and Power should
     offer five-second steps for turning off the display. They save
@@ -19878,13 +19883,13 @@ spaces when another filter changes. Four tests, each failing on main
   SSH keys, and `op` in Rex in stages after the release ships, tested in
   private homes with a fake 1Password desktop socket. Leave issue #131
   open until this work lands.
-- **Armada Add Account after a crash (P2).** Once an SSH or
-  QUIC relay accepts the reconnect key, a lost connection
-  can’t tell the daemon whether the app exited. Locally, if
-  Linux can’t watch the app, the connection may close before
-  the daemon can confirm its exit. In either case Add Account
-  can stay disabled for up to ten minutes. A surviving app
-  can still reconnect with the key it holds in memory.
+- **Canceling a disconnected Add Account session in Armada.**
+  Decide whether to let someone cancel their own sign-in after
+  losing the reconnect key. A relay can close while the app is
+  still running. If the host can’t confirm the app’s exit, it
+  reserves the terminal until the ten-minute sign-in deadline.
+  The original app can reconnect with its key. Add Account stays
+  disabled during that wait.
 - **Reviewing a release before publication.** A single publisher
   run checks the same files through upload. A separate dry run still
   builds its own copies. The proposed workflow would let the lead
@@ -19894,10 +19899,11 @@ spaces when another filter changes. Four tests, each failing on main
   frame delays, disposal modes, loop counts, and bounded memory across
   Tracker preview, Quick Look, Viewer, and other image surfaces, pausing
   at zero idle cost when hidden or off-screen.
-- **Antigravity plan prompt (P3).** Verify the exit status of
-  `agy 1.6` when someone presses Q at the plan list. The private
-  sign-in fixture can reproduce a rejected code or a plan prompt,
-  but cannot establish the program's exit status.
+- **Check Antigravity’s exit status at the plan list.** Record
+  how `agy 1.6` exits when someone presses Q. A stand-in showed
+  both outcomes in Armada’s Add Account window. An exit code of
+  zero offered Save Account. A nonzero exit showed No account
+  added and kept the program’s output visible.
 - **Armada navigation.** Decide whether Forward should reopen a
   screen or show its project’s Agent Screens page.
 - **Extra windows for Armada's layout checks.** Add `--open`
@@ -20580,11 +20586,14 @@ spaces when another filter changes. Four tests, each failing on main
   with `FOUND ARMADA:`. What his word does not cover stays his:
   anything that widens what an agent may see or do, anything that
   deletes what a host keeps, pushes, releases, the live daemon.
-  - [x] An older app directs the person to update the app first.
-    Set Up warns before replacing a newer daemon. It keeps newer
-    versions of the helper, Token Manager and Agent Screens.
-  - [ ] Request a separate choice to downgrade the daemon. Without
-    that choice, Set Up should keep the newer daemon.
+  - [x] When the host runs a newer release, Armada directs the
+    user to update the app first. If Set Up would install an
+    older daemon, its confirmation page warns about the change.
+    Set Up keeps newer versions of the helper, Token Manager and
+    Agent Screens.
+  - [ ] **Set Up request.** Keep the newer daemon unless the
+    user explicitly chooses to downgrade it. Confirming the
+    setup plan currently accepts the downgrade too.
   - [ ] `oa board` has no "done" (`oa board move TREE ID done` is
     refused; the lead removed the line): `oa board done`, a short
     "Done today", and the sections by the words the app shows.
@@ -20607,10 +20616,12 @@ spaces when another filter changes. Four tests, each failing on main
   - [x] When an older host refuses to remove an agent or accept
     pasted files, Armada names the current command to update it.
   - [ ] Show Armada notices as desktop notifications.
-  - [x] Armada confirms the IDs of the queued notices it receives.
-    If the bridge loses the reply before the app receives it, the
-    daemon offers the same batch again. Older clients still rely
-    on the daemon's socket write.
+  - [x] Armada confirms the IDs of queued notices as a batch.
+    In a private test, the bridge lost the reply. A receipt for
+    the wrong batch left both notices available on reconnect.
+    Confirming their IDs cleared only those two. A second user’s
+    notice reached that user’s older client, which still relies
+    on a successful socket write.
   - [x] The daemon keeps queued notices when it cannot write
     the whole reply to its socket. A second reader can receive
     newer notices without claiming the earlier ones.
@@ -21206,14 +21217,15 @@ spaces when another filter changes. Four tests, each failing on main
     the tool went on in a new traced daemon, said). `MAIN` told to all
     four builders. **Pushed 13:11 UTC** (`eb7dad138`, with
     ARMADA-HOST-1 D and item 26; the pre-push checks passed, 266 s).
-  - [x] When Antigravity finishes between screen reads before
-    creating its record, `oa wait` and `oa last` can report a
-    new prompt's answer from the screen. A draft and a redraw
-    of the previous exchange stay quiet.
-  - [ ] Check other programs with no usable turn record or hook.
-    Identical prompts remain ambiguous when only the screen is
-    available. Codex's recorded first and later turns reach
-    `oa wait` even when the screen misses all of the turn.
+  - [x] With an Antigravity stand-in and no turn record, `oa wait`
+    returned three answers in order, once each. The first and
+    third turns finished between screen reads. `oa last` returned
+    the third answer. A draft or a redraw of the previous exchange
+    stays quiet. For Codex, Armada can use the recorded answer
+    even when no screen read catches the turn.
+  - [ ] **Check other agent programs.** Test short turns when a
+    program has no usable turn record or hook. Repeated identical
+    prompts can look alike on screen.
   - [ ] **Pi coverage in `armada-live`.** Add the private
     startup, resume, first message and project trust checks.
     Verify other permission questions on a real Pi. Until
@@ -21516,16 +21528,19 @@ spaces when another filter changes. Four tests, each failing on main
     whether or not Armada saw the first turn start. After Escape
     restored a draft, only the resubmitted prompt got a reply.
     Both checks passed with Haiku 5.5 and Opus 5.6 selected.
-  - [ ] Check whether Haiku and Opus use `oa inbox TREE ME --id ID`
-    to verify the sender and the whole message after a tool result.
-    With the local mock, Claude Code 2.1.358 received both in full.
-    Its server could not check the shell command. A separate test
-    agent retrieved its own two messages and could not retrieve
-    another agent’s message.
-  - [ ] Check which tool Haiku and Opus choose to read a long
-    inbox file in auto mode. With each model selected, a scripted
-    Read returned all 40,140 characters. A scripted `cat` required
-    the server’s safety check, which the mock cannot provide.
+  - [x] Claude Code’s white status bullet stays visible in a light
+    terminal (`4dca4ba48`). The private checks covered all three
+    looks at five scales.
+  - [x] Claude Code received the sender, ID and full message after
+    a tool result. A test agent retrieved both of its messages by
+    ID. Armada refused its request for another agent’s message.
+    With either model selected, a scripted Read returned all
+    40,140 characters of the long message.
+  - [ ] **Check what the models choose.** Check whether Haiku and
+    Opus call `oa inbox TREE ME --id ID` after a tool result and
+    which tool they choose for a long inbox file in auto mode.
+    The private provider scripted the calls. A shell command
+    still needed the provider’s safety check.
     **`PLAN ARMADA-HOST-1 C2` read and answered ahead (11:10,
     `ANSWER-PLAN-ARMADA-HOST-1-C2.md`); GO when D is committed.** The
     plan, from the programs' own documentation (each claim a "prove"
@@ -24026,8 +24041,9 @@ spaces when another filter changes. Four tests, each failing on main
   reservation all day. Kache can remove a build folder after one
   unused day and individual units after three on this machine,
   but only when the reservation is free. Olo's `tools/dev/prune-graphs`
-  checks the same lock before opening a profile. A private test
-  confirmed it skips a busy reservation.
+  checks the same lock before opening a profile for cleanup. In a
+  private test it left the graph alone after the unit lock was
+  replaced and removed the idle graph once the reservation cleared.
   Keep that exclusion. The earlier workspace and unit lock experiments
   lost a test binary between build and launch and removed a new graph
   after `cargo clean` replaced its lock. See AGENT-NOTES, “Old builds.”
@@ -31765,6 +31781,54 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- ~~**Build files shared by two Cargo layouts.**~~ If either layout
+  has used a build recently, `tools/dev/sweep` leaves both copies
+  of its fingerprint and the shared output in place. A private test
+  verified that both copies become eligible when the last use ages
+  out. The separate Kache registry request remains open.
+- ~~**Remote Desktop could keep sending pictures faster than the
+  client could read them (`eee696ee1`, #323).**~~ While the client
+  pauses frame acknowledgments, Olo finishes each write before
+  sending the next picture. Disconnect can end a stalled write or
+  cancel startup while the client has stopped replying. A second
+  device can take over. Private tests checked the queue, a fresh
+  picture after a channel reset and sound recovery. Retest the
+  original dragging report with Thincast and TailRemote.
+
+- ~~**Activity Monitor process selection and graphs (`336a8d13c`).**~~
+  A folded row includes only the descendants kept by the search.
+  Process links expand the path to their target. After a reload,
+  Activity Monitor restores the selection and folds for processes
+  that still have the same ID and start time. Command Suggestions
+  waits for its first report. Graphs distinguish CPU pressure from
+  CPU usage and Network send from Disk write in Oceanic Next.
+
+- ~~**Armada’s Add Account window (`421b304c7`).**~~ Two quick clicks open
+  one dialog. Private sign-ins received bursts of 6, 24 and 26
+  keys in order. A confirmed local exit released the sign-in.
+  After a daemon restart, Reconnect offered Try Again once the
+  host confirmed the sign-in had ended. Only clicking Try Again
+  started a new attempt. Cancel discarded it without saving.
+- ~~**Antigravity sign-in in Armada (`421b304c7`).**~~ The sign-in link ends
+  before the surrounding text. The German dialog explained why
+  the code was rejected. While Antigravity checked a new code,
+  Armada ignored the old error still visible in the terminal.
+
+- ~~**Tracker kept an old preview after a quick save and could finish a
+  rename during a sort or drag.**~~ Tracker now notices rewrites and
+  replacements even when the file has its previous date. Sorting,
+  moving a column or scrolling keeps the name field active. Dragging
+  inside the name selects text. A short preview shows whole rows, and
+  the date column leaves room for the last letter. All 17 stale
+  previews updated across the private replays (`ae1dafbfe`).
+- ~~**English file errors in translated windows.**~~ Screenshot names
+  the folder that prevented a save and keeps the preview for another
+  try. StyledEdit explains why it couldn’t store a picture. Tracker
+  translates the system Trash title and preserves folder names. In
+  German, five failed saves left the files alone and each retry wrote
+  the original preview. Command diagnostics stay in English
+  (`653b4397f`).
 
 - ~~**To-Do lists in Trash (`3eb67b308`, QA 022).**~~ To-Do’s
   Undo and Tracker’s Restore recovered the original list folders

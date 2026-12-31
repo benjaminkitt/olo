@@ -6,6 +6,62 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Armada can start a new sign-in when Reconnect can’t find the old one
+
+*16:26*
+
+Armada checked with the same host and confirmed that the sign-in had ended. Try Again opens a fresh terminal. If the host can’t confirm what happened, Armada keeps the option to reconnect.
+
+![Armada can start a new sign-in when Reconnect can’t find the old one](2026-12-30/162625-armada-can-start-a-new-sign-in-when-reconnect-ca.png)
+
+### Distinguish Activity Monitor’s graph lines
+
+*16:22*
+
+CPU usage and CPU pressure used to share a color in this look. Each line now matches a distinct swatch in the legend. The same fix separates Network send and Disk write.
+
+![Distinguish Activity Monitor’s graph lines](2026-12-30/162212-distinguish-activity-monitor-s-graph-lines.png)
+
+### StyledEdit explains why it couldn’t open a document
+
+*16:19*
+
+The folder for embedded pictures couldn’t be written to. StyledEdit explains the problem in German and leaves the original document intact.
+
+![StyledEdit explains why it couldn’t open a document](2026-12-30/161919-stylededit-explains-why-it-couldn-t-open-a-docum.png)
+
+### Screenshot explains why a save failed
+
+*16:19*
+
+Here a folder already has the name Crane.png. Screenshot explains how to choose another name in German and keeps the preview ready to save.
+
+![Screenshot explains why a save failed](2026-12-30/161919-screenshot-explains-why-a-save-failed.png)
+
+### Tracker gives Trash its local name
+
+*16:19*
+
+In German, Tracker calls the system Trash “Papierkorb” in the tab and the location field. A folder you named Trash keeps its name.
+
+![Tracker gives Trash its local name](2026-12-30/161919-tracker-gives-trash-its-local-name.png)
+
+### A photo changes during a rename
+
+*16:03*
+
+Tracker updated the preview when the saved photo turned blue. The editor still holds the draft name Café.png.
+
+![A photo changes during a rename](2026-12-30/160346-a-photo-changes-during-a-rename.png)
+
+### Tracker keeps the name field and dates in view
+
+*16:03*
+
+Typing brings the name field back after scrolling. In a short Columns window the preview keeps the complete date and time on each line.
+
+![Tracker keeps the name field and dates in view](2026-12-30/160346-tracker-keeps-the-name-field-and-dates-in-view.png)
+
 ### Trash shows deleted To-Do lists by title
 
 *15:58*

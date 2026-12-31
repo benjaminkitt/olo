@@ -140,8 +140,15 @@ fn read(conn: Arc<ArmadaConn>) -> Option<Snapshot> {
     let reply = conn.call(Request::ProviderAccounts(Command::List { revision: REVISION })).ok()?;
     let ResponseData::ProviderAccounts(s) = reply else { return None };
     let mut seen = HashSet::new();
-    if s.revision != REVISION || s.programs.iter().any(|p| p.cli == CliKind::Pi || !seen.insert(p.cli)) { return None }
+    if s.revision != REVISION || s.programs.iter().any(|p| p.cli == CliKind::Pi || !seen.insert(p.cli)) {
+        return None;
+    }
     Some(s)
+}
+
+pub(super) fn sign_in_ended(conn: Arc<ArmadaConn>, program: CliKind) -> bool {
+    read(conn)
+        .is_some_and(|s| s.programs.iter().any(|p| p.cli == program && p.mode == Some(Mode::AccountPool) && !matches!(p.phase, Phase::SigningIn) && p.actions.iter().any(|a| matches!(a, Action::Add))))
 }
 
 fn execute(conn: Arc<ArmadaConn>, command: &Command) -> Result<Option<Preview>, Refused> {
