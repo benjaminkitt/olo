@@ -4823,9 +4823,8 @@ spaces when another filter changes. Four tests, each failing on main
   - Olo has no number format by language: German shows "8.8 mm" and
     "4.7°C" with a point where German writes a comma.
   - The Russian live lint of Keyboard ▸ Shortcuts finds Save As and
-    Command Key 4 pt apart at their right edges. DiskBackup's stopped
-    state shows a small baseline difference between its headline and
-    Restore.
+    Command Key 4 pt apart at their right edges. The DiskBackup heading and Restore
+    now share a baseline at all five scales (`fb5d93bb1`).
 
 ### 14:23 UTC, 2026-12-11: A MacBook Pro 14" (M1 Pro) under Fedora Asahi: its keyboard's top row, its graphics, its power modes and its trackpad (pull requests #11 to #14)
 
@@ -13490,18 +13489,21 @@ spaces when another filter changes. Four tests, each failing on main
   core dump; no abort since 22:44:01. The same program ran 8 s without
   fault in a private runtime folder and an empty home (the lead's probe,
   no core kept).
-  - [ ] **Show why an Agent Screen stopped.** The session now
-    stops after five consecutive restarts. Show the reason in
-    `oa screen list` and in the stopped screen’s row.
-  - [ ] **A screen can lose its record and run on**: `oa screen stop
-    NAME` says there's no such screen while its session process and app
-    server run. Likely the account's runtime folder removed under it
-    (lingering turned off that day), the records with it. Wanted: the
-    tool finds a screen's processes whether or not its record stands, or
-    the daemon ends what it started.
-  - [ ] **Why the app server aborted** is not known: no symbols in the
-    release build's stack. To reproduce on a scratch screen whose
-    runtime folder is removed under it.
+  - [x] **Show why an Agent Screen stopped.** The sixth consecutive
+    app_server failure ends the screen after five automatic restarts.
+    `oa screen list`, Armada and Agent Screens show the reason. A
+    normal exit clears the warning.
+  - [x] **A screen can lose its record and run on.** A running screen
+    can restore its missing `NAME.json` from the original launch file.
+    The supervisor checks the launch, settings, sockets and any owner
+    and waits for app_server to answer. An upgrade can carry the open
+    file while the listing is missing. An older session that kept
+    only file identities needs the listing to survive the upgrade.
+    Stop still requires a verified launch.
+  - [ ] **Why app_server aborted.** The original release had no
+    symbols in its stack trace. On a private screen, removing the
+    runtime folder made the session exit when it lost the display
+    lock. The repeated aborts did not recur. Their cause is unknown.
 - **sessionend-quiet (`e891fc436`): the lead's run passed
   (`review-seq/r1`) and it landed as `7ec8fc6d6`.** `clear-follows` PASS
   on the test build and the static daemon; the four stops took 0.74,
@@ -31767,6 +31769,24 @@ people.
   meeting), which needs Slack's client to build against.
 
 ## Done (most recently finished first)
+
+- **Agent Screens** (`57d81e4aa`). Click and drag use the scale of the
+  picture on screen. An invalid destination sends no input. A retired
+  viewer can no longer take the next viewer’s first picture. Stop,
+  startup and repair leave another owner’s files and display listener
+  alone. Sixteen private cases covered the launch record, socket loss,
+  ownership changes and upgrades, including a direct jump from an
+  earlier supervisor.
+- **DiskBackup** (`fb5d93bb1`). If the disk accepts the backup but
+  cannot confirm the directory write, Backup warns you and keeps the
+  key for the published copy. The French label distinguishes an
+  encryption key from a keyboard key. The stopped window’s heading and
+  Restore button line up at all five scales.
+- **Deskbar** (`f4f0db201`). Long quota names stay visible in narrow
+  rows. Graphs use translated periods and quota labels. The checks
+  covered 13 languages and preserved custom names.
+- **Bluetooth** (`a80751e98`). A reply from a previous controller
+  cannot block a request or report its result for a new controller.
 
 - ~~**Browser startup on Intel graphics (#241, `62088dd1b`).**~~
   If a launch script sets NVIDIA offload or software rendering to 0,
