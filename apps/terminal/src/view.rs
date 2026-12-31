@@ -867,6 +867,7 @@ pub fn paint(g: &mut Painter, rect: Bounds<Pixels>, p: Paint, pane: &Pane) -> Pa
     // The hovered link, underlined.
     let cursor_color = hsla(scheme.resolve(Color::Named(NamedColor::Cursor), colors));
     let link_cells = hover.and_then(|h| h.visible_cells(s.shared.link_generation.load(Ordering::Relaxed), offset as usize));
+    s.shared.link_underlined.store(link_cells.is_some(), Ordering::Relaxed);
     if let Some(cells) = link_cells {
         let t = line_px.max(0.5) * 2.0;
         for p in cells {
@@ -2253,6 +2254,64 @@ mod tests {
         visible(None);
         drop(shell.stdin.take());
         assert!(shell.wait().unwrap().success());
+    }
+
+    #[test]
+    fn a_quiet_terminal_window_follows_the_selected_tab_in_both_layouts() {
+        use olo_kit::{View, lint};
+
+        let home = crate::test_dir::new("terminal-title-");
+        if lint::own_program_with(std::thread::current().name().unwrap(), |cmd| {
+            cmd.env_clear().env("OLO_HEADLESS", "1");
+            for key in ["HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"] {
+                cmd.env(key, home.path());
+            }
+            if let Some(path) = std::env::var_os("LD_LIBRARY_PATH") {
+                cmd.env("LD_LIBRARY_PATH", path);
+            }
+        })
+        .is_some()
+        {
+            return;
+        }
+
+        let _lint = lint::Lint::new();
+        let link = Link::test_offline();
+        let tabs = ["Field guide", "Preview"].map(|name| {
+            let mut tab = Tab::new(mouse_link_session_on(&link).0);
+            tab.session.title = Some(name.into());
+            tab
+        });
+        let mut terminal = terminal_for_undo(link);
+        terminal.remembering = true;
+        crate::ui::set_terminal(terminal);
+        let id = Cx.open_window(crate::ui::WindowOptions::new("Terminal", 720, 320));
+        let window = Cx.test_window(id);
+        let mut t = TermWin::new(tabs.into(), 1, None, Vec::new());
+        crate::retitle(&mut Cx, id, &mut t);
+        crate::ui::terminal().windows.insert(id, Win::Term(Box::new(t)));
+        Cx.redraw(id);
+
+        let check = |name: &'static str, active: usize, tiled: bool| {
+            lint::until_drawn(&window, name, move |_, cx| {
+                cx.window_title().as_str() == name && cx.agent_nodes().iter().any(|n| n.role == "Tab" && n.selected == Some(true) && n.name.as_ref().map(|label| label.as_str()) == Some(name))
+            });
+            let saved = crate::ui::terminal().layout();
+            let w = &saved.windows[0];
+            assert_eq!((w.active, w.tiled, w.shell), (active, tiled, w.tabs[active]));
+        };
+        let choose = |command: &'static str| {
+            window.update(move |shell, cx| assert!(shell.command(command, cx)));
+        };
+        check("Preview", 1, false);
+        choose("prev-tab");
+        check("Field guide", 0, false);
+        choose("tile-tabs");
+        choose("next-tab");
+        check("Preview", 1, true);
+        choose("prev-tab");
+        check("Field guide", 0, true);
+        Cx.close_window(id);
     }
 
     #[test]

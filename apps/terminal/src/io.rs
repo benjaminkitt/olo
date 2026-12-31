@@ -118,6 +118,11 @@ impl Scanner {
                     self.capture = Some((Kind::OscHeader, Vec::new()));
                     i = 1;
                 }
+                // Keep a split string terminator together for the title check.
+                Some(b'\\') => {
+                    out.push(Piece::Held(vec![0x1b, b'\\']));
+                    i = 1;
+                }
                 _ => out.push(Piece::Held(vec![0x1b])),
             }
             text_start = i;
@@ -350,6 +355,8 @@ pub struct Shared {
     mode: AtomicU32,
     /// Grid content and layout version, advanced with the term lock held.
     pub link_generation: std::sync::atomic::AtomicU64,
+    /// A new generation must erase the underline even if only the folder changed.
+    pub link_underlined: AtomicBool,
     /// The colour scheme in use, for programs that ask (OSC 4/10/11).
     pub scheme: Mutex<crate::colors::Scheme>,
     /// The shell's pid (0 until known).
@@ -377,6 +384,7 @@ impl Shared {
             grid: AtomicU32::new(((size.cols as u32) << 16) | size.rows as u32),
             mode: AtomicU32::new(TermMode::default().bits()),
             link_generation: Default::default(),
+            link_underlined: AtomicBool::new(false),
             scheme: Mutex::new(scheme),
             pid: AtomicI32::new(0),
             pty: Mutex::new(None),
@@ -480,17 +488,29 @@ impl Shared {
     }
 }
 
+/// What the window needs after taking output.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Update {
+    Buffered,
+    Metadata,
+    Screen,
+}
+
 /// Feeds output to an emulator.
 pub struct Feeder {
     parser: Processor,
     scanner: Scanner,
     title: Option<Vec<u8>>,
     raw_title_pending: bool,
+    /// vte is at a known boundary or inside the title we are collecting.
+    /// After other output, even the next title's ESC can print a replacement
+    /// character for unfinished UTF-8 or apply a pending OSC color change.
+    title_stream: bool,
 }
 
 impl Default for Feeder {
     fn default() -> Self {
-        Feeder { parser: Processor::new(), scanner: Scanner::default(), title: None, raw_title_pending: false }
+        Feeder { parser: Processor::new(), scanner: Scanner::default(), title: None, raw_title_pending: false, title_stream: true }
     }
 }
 
@@ -502,6 +522,7 @@ impl Feeder {
 
     /// The update took too long: show what there is.
     pub fn flush<T: EventListener>(&mut self, term: &mut Term<T>, shared: &Shared) {
+        self.title_stream = false;
         self.parser.stop_sync(term);
         self.finish_title(shared);
     }
@@ -516,7 +537,10 @@ impl Feeder {
     /// The scanner passes OSC 0 and 2 through to vte, starting with the
     /// three-byte header. Keep the original spelling alongside vte's
     /// title event only when trimming would lose part of the folder.
-    fn text<T: EventListener>(&mut self, term: &mut Term<T>, shared: &Shared, bytes: &[u8]) {
+    /// Return true only for title bytes that cannot change the screen.
+    fn text<T: EventListener>(&mut self, term: &mut Term<T>, shared: &Shared, bytes: &[u8]) -> bool {
+        let header = matches!(bytes, b"\x1b]0" | b"\x1b]2");
+        let mut only_title = header && self.title.is_none();
         if let Some(mut title) = self.title.take() {
             let room = MAX_CWD - title.len();
             let end = bytes.iter().take(room + 1).position(|&b| matches!(b, 0x07 | 0x18 | 0x1a | 0x1b));
@@ -531,6 +555,9 @@ impl Feeder {
                 // OSC 22 starts with the same three bytes as OSC 2.
                 // Only a complete title can replace a queued spelling.
                 if let Some(text) = raw.strip_prefix(b";").filter(|_| matches!(bytes[at], 0x07 | 0x1b)) {
+                    // Anything after the terminator or an ESC starting a
+                    // different command may affect the screen too.
+                    only_title = matches!(&bytes[at..], b"\x07" | b"\x1b\\");
                     let spelling = std::str::from_utf8(text).ok().filter(|text| text.ends_with(char::is_whitespace));
                     let queued = self.parser.sync_bytes_count() != 0;
                     if queued || spelling.is_some() || self.raw_title_pending {
@@ -544,14 +571,20 @@ impl Feeder {
                 }
             } else if bytes.len() <= room {
                 title.extend_from_slice(bytes);
+                only_title = title.starts_with(b";");
                 self.title = Some(title);
             }
         }
-        if matches!(bytes, b"\x1b]0" | b"\x1b]2") {
+        if header {
             self.title = Some(Vec::new());
         }
+        let metadata = only_title && self.title_stream;
+        // A fresh header puts vte inside a title, even when its ESC
+        // finished earlier work. Buffered input has yet to reach vte.
+        self.title_stream = (metadata || header) && self.deadline().is_none();
         self.parser.advance(term, bytes);
         self.finish_title(shared);
+        metadata
     }
 
     /// [`Self::feed`] for olo-termd's replay (a Terminal attaching, the
@@ -559,16 +592,16 @@ impl Feeder {
     /// is the daemon's word for the shell, checked there
     /// (`Said::report`), kept whatever program has the terminal now; its
     /// title, as ever, only if the shell's.
-    pub fn feed_replay<T: EventListener>(&mut self, term: &mut Term<T>, shared: &Shared, bytes: &[u8], reply: &mut Vec<u8>) -> bool {
+    pub fn feed_replay<T: EventListener>(&mut self, term: &mut Term<T>, shared: &Shared, bytes: &[u8], reply: &mut Vec<u8>) -> Update {
         shared.replaying.store(true, Ordering::Relaxed);
-        let drawn = self.feed(term, shared, bytes, reply);
+        let update = self.feed(term, shared, bytes, reply);
         shared.replaying.store(false, Ordering::Relaxed);
-        drawn
+        update
     }
 
     /// Parse `bytes` into `term`; anything to tell the program (image
-    /// replies) goes in `reply`. True when there's something new to draw.
-    pub fn feed<T: EventListener>(&mut self, term: &mut Term<T>, shared: &Shared, bytes: &[u8], reply: &mut Vec<u8>) -> bool {
+    /// replies) goes in `reply`.
+    pub fn feed<T: EventListener>(&mut self, term: &mut Term<T>, shared: &Shared, bytes: &[u8], reply: &mut Vec<u8>) -> Update {
         let mut pieces = Vec::new();
         self.scanner.feed(bytes, &mut pieces);
         if let Some(on) = self.scanner.reports.take() {
@@ -577,12 +610,16 @@ impl Feeder {
         if std::mem::take(&mut self.scanner.asked) {
             reply.extend_from_slice(light_or_dark(shared.scheme.lock().unwrap().dark()));
         }
+        // The scanner can hold an ESC or an OSC header across reads.
+        // OSC 7 never reaches vte. Keep the usual wake for images.
+        let mut metadata = self.deadline().is_none() && matches!(self.scanner.capture.as_ref(), None | Some((Kind::OscHeader | Kind::Cwd, _)));
         for piece in pieces {
             match piece {
-                Piece::Text(text) => self.text(term, shared, text),
-                Piece::Held(text) => self.text(term, shared, &text),
+                Piece::Text(text) => metadata &= self.text(term, shared, text),
+                Piece::Held(text) => metadata &= self.text(term, shared, &text),
                 Piece::Cwd(uri) => shared.said_osc7(&uri),
                 image => {
+                    metadata = false;
                     // Apply any synchronized output first so the image
                     // lands after it.
                     if self.parser.sync_bytes_count() > 0 {
@@ -601,7 +638,13 @@ impl Feeder {
                 }
             }
         }
-        self.parser.sync_bytes_count() < bytes.len()
+        if self.parser.sync_bytes_count() >= bytes.len() {
+            Update::Buffered
+        } else if metadata {
+            Update::Metadata
+        } else {
+            Update::Screen
+        }
     }
 }
 
@@ -675,6 +718,42 @@ mod tests {
         let mut s = Scanner::default();
         s.feed(b"\x1b]7;file:///x\x1b[?996n", &mut Vec::new());
         assert!(s.asked);
+    }
+
+    #[test]
+    fn a_title_can_finish_a_visible_change_from_the_previous_read() {
+        use alacritty_terminal::{
+            event::VoidListener,
+            index::{Column, Line},
+            term::Config,
+            vte::ansi::Rgb,
+        };
+
+        let size = Size { cols: 20, rows: 3 };
+        let shared = Shared::new((8, 16), size, crate::colors::Scheme::light());
+        let mut term = Term::new(Config::default(), &size, VoidListener);
+        let mut feeder = Feeder::default();
+        let mut feed = |bytes: &[u8]| feeder.feed(&mut term, &shared, bytes, &mut Vec::new());
+        let title = b"\x1b]2;Build\x07";
+        feed(b"\xe2");
+        feed(b"\x1b]7;file:///work\x07");
+        assert_eq!(feed(title), Update::Screen);
+        feed(b"\x1b]11;#ff0000");
+        assert_eq!(feed(title), Update::Screen);
+        // ESC D ends the title and moves the cursor down a line.
+        assert_eq!(feed(b"\x1b]2;Build\x1bD"), Update::Screen);
+        feed(b"\x1b[?2026hV");
+        assert_eq!(feed(title), Update::Buffered);
+        assert_eq!(feed(b"\x1b[?2026l"), Update::Screen);
+        assert_eq!(term.grid()[Line(0)][Column(0)].c, char::REPLACEMENT_CHARACTER);
+        assert_eq!(term.colors()[NamedColor::Background], Some(Rgb { r: 255, g: 0, b: 0 }));
+        assert_eq!(term.grid()[Line(1)][Column(1)].c, 'V');
+
+        // A timed-out frame must also deliver the glyph before the title.
+        feeder.feed(&mut term, &shared, b"\x1b[?2026hW", &mut Vec::new());
+        feeder.feed(&mut term, &shared, title, &mut Vec::new());
+        feeder.flush(&mut term, &shared);
+        assert_eq!(term.grid()[Line(1)][Column(2)].c, 'W');
     }
 
     #[test]
