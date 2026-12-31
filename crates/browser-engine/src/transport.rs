@@ -389,7 +389,7 @@ fn driver_chosen(system: &Path, var: impl Fn(&str) -> Option<OsString>) -> bool 
         return true;
     }
     let home = var("HOME").map(|home| PathBuf::from(home).join(".local/share"));
-    let data = var("XDG_DATA_HOME").map(PathBuf::from);
+    let data = var("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(PathBuf::from);
     [home, data, Some(system.join("etc"))].into_iter().flatten().any(|dir| !dir.is_absolute() || dir.join("vulkan/loader_settings.d/vk_loader_settings.json").try_exists().unwrap_or(true))
 }
 
@@ -616,7 +616,12 @@ mod tests {
         }
         let check = |backend, minor: Option<u32>, choice: Option<(&str, &str)>, expected: &str| {
             let gpu = minor.map(|n| rustix::fs::makedev(226, n));
-            let mut command = worker_command(backend, root, gpu, root, |name| choice.filter(|(key, _)| *key == name).map(|(_, value)| value.into()));
+            let mut command = worker_command(backend, root, gpu, root, |name| {
+                if name == "HOME" {
+                    return Some(root.as_os_str().to_owned());
+                }
+                choice.filter(|(key, _)| *key == name).map(|(_, value)| value.into())
+            });
             let child = run.prepare(&mut command).current_dir(root).output().unwrap();
             assert!(child.status.success(), "{}{}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
             let report = root.join("disabled");
@@ -637,10 +642,15 @@ mod tests {
         }
         check(Backend::Ladybird, Some(1), None, "nvidia_icd.*");
         check(Backend::Ladybird, Some(128), None, "nvidia_icd.*");
-        let settings = root.join("etc/vulkan/loader_settings.d");
-        fs::create_dir_all(&settings).unwrap();
-        fs::write(settings.join("vk_loader_settings.json"), "{}").unwrap();
-        check(Backend::Ladybird, Some(1), None, "");
+        let empty = Some(("XDG_DATA_HOME", ""));
+        check(Backend::Ladybird, Some(1), empty, "nvidia_icd.*");
+        for (dir, env) in [("etc", None), (".local/share", empty)] {
+            let settings = root.join(dir).join("vulkan/loader_settings.d/vk_loader_settings.json");
+            fs::create_dir_all(settings.parent().unwrap()).unwrap();
+            fs::write(&settings, "{}").unwrap();
+            check(Backend::Ladybird, Some(1), env, "");
+            fs::remove_file(settings).unwrap();
+        }
     }
 
     #[test]
