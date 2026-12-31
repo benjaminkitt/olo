@@ -152,6 +152,11 @@ impl Watchdog {
         Watchdog { epoch, answered, pid: 0, since: epoch, aborted: None, asleep: asleep(), said_held: false }
     }
 
+    pub(super) fn answered_after(&self, at: Instant) -> bool {
+        let answered = self.epoch + Duration::from_millis(self.answered.load(Ordering::Relaxed));
+        self.pid > 0 && self.aborted.is_none() && answered > at.max(self.since)
+    }
+
     /// Report a timeout so the session can check its own listener
     /// before asking app_server to dump core.
     pub fn timeout(&mut self, pid: i32) -> Option<Duration> {

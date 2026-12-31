@@ -120,6 +120,7 @@ pub(crate) enum ReplayMsg {
 /// Notify the pane about newly applied action history or a change to its controls.
 pub(crate) enum ReplayUpdated {
     HistoryApplied,
+    HistoryUnavailable,
     ExportControlsChanged,
 }
 
@@ -768,6 +769,7 @@ impl Replay {
                     tracing::warn!("screen {} history: {message}", self.id_key);
                     self.unavailable = Some(message);
                     self.loaded = true;
+                    cx.emit(ReplayUpdated::HistoryUnavailable);
                     cx.invalidate();
                     return;
                 }
@@ -780,6 +782,7 @@ impl Replay {
                     tracing::warn!("screen {} history: {err}", self.id_key);
                     self.unavailable = Some(err);
                     self.loaded = true;
+                    cx.emit(ReplayUpdated::HistoryUnavailable);
                     cx.invalidate();
                     return;
                 }

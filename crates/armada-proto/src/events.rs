@@ -1703,6 +1703,9 @@ pub struct RemoteScreenInfo {
     pub height: u32,
     pub scale_pct: u32,
     pub running: bool,
+    /// The last session stopped after exhausting the window server's restarts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restart_limit_reached: bool,
     #[serde(default)]
     pub assigned_agent: Option<String>,
     #[serde(default)]

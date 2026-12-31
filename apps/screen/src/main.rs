@@ -1998,9 +1998,10 @@ fn run_command(args: &[String], start: CommandStart<'_>) -> Option<Result<(), St
             tell_after(&s, quick)
         })(),
         "down" => (|| {
-            let (x, y) = point(rest, "down")?;
-            input(vec![SyntheticEvent::Move { x, y }, SyntheticEvent::Button { button: button(rest), pressed: true }])?;
-            tell_after(&screen()?, quick)
+            let s = live_geometry(screen()?)?;
+            let (x, y) = screen_point(&s, rest, "down")?;
+            s.input(vec![SyntheticEvent::Move { x, y }, SyntheticEvent::Button { button: button(rest), pressed: true }])?;
+            tell_after(&s, quick)
         })(),
         "up" => (|| {
             input(vec![SyntheticEvent::Button { button: button(rest), pressed: false }])?;
@@ -2010,8 +2011,11 @@ fn run_command(args: &[String], start: CommandStart<'_>) -> Option<Result<(), St
             let n = |i: usize, w: &str| number(rest.get(i), w);
             let steps = option(rest, "--steps").map(|s| s.parse::<u32>().map_err(|_| "--steps is a number")).transpose()?.unwrap_or(20);
             let ms = option(rest, "--duration").map(|s| s.parse::<u64>().map_err(|_| "--duration is milliseconds")).transpose()?.unwrap_or(300);
-            let s = screen()?;
-            s.input_paced(screens::drag((n(1, "x1")?, n(2, "y1")?), (n(3, "x2")?, n(4, "y2")?), steps, Duration::from_millis(ms)))?;
+            let s = live_geometry(screen()?)?;
+            // Check both ends before moving the pointer or pressing the button.
+            let from = checked_point(&s, (n(1, "x1")?, n(2, "y1")?), "drag start")?;
+            let to = checked_point(&s, (n(3, "x2")?, n(4, "y2")?), "drag end")?;
+            s.input_paced(screens::drag(from, to, steps, Duration::from_millis(ms)))?;
             tell_after(&s, quick)
         })(),
         "scroll" => (|| {
@@ -2028,9 +2032,13 @@ fn run_command(args: &[String], start: CommandStart<'_>) -> Option<Result<(), St
                 }
                 (dx, dy) => (dx.unwrap_or(0.0), dy.unwrap_or(0.0)),
             };
-            let s = screen()?;
-            if let Some(a) = option(rest, "--at") {
-                let (x, y) = pair(a).ok_or("--at is X,Y")?;
+            if !dx.is_finite() || !dy.is_finite() {
+                return Err("scroll distances must be finite".into());
+            }
+            let mut s = screen()?;
+            if let Some(at) = at_point(rest)? {
+                s = live_geometry(s)?;
+                let (x, y) = checked_point(&s, at, "scroll")?;
                 s.input(vec![SyntheticEvent::Move { x, y }])?;
             }
             s.input_paced(screens::scroll(dx, dy, !has(rest, "--no-end")))?;
@@ -2265,12 +2273,7 @@ fn run_command(args: &[String], start: CommandStart<'_>) -> Option<Result<(), St
                     None => return Err("scroll-to needs what to find: the words, or --name, --role, --match or --text".into()),
                 },
             };
-            let at = option(rest, "--at")
-                .map(|a| {
-                    let (x, y) = a.split_once(',').ok_or("--at is X,Y")?;
-                    Ok::<_, String>((x.trim().parse::<f64>().map_err(|_| "--at is X,Y")?, y.trim().parse::<f64>().map_err(|_| "--at is X,Y")?))
-                })
-                .transpose()?;
+            let at = at_point(rest)?.map(|at| checked_point(&s, at, "scroll-to")).transpose()?;
             if let Some(f) = find::pick(find::matches(&trees(&s, q.window)?, &q), q.index)
                 && web_action(&s, &q, rest, &f, "scroll", "")?
             {
@@ -2771,8 +2774,16 @@ fn pair(a: &str) -> Option<(f64, f64)> {
     Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
 }
 
+fn at_point(rest: &[String]) -> Result<Option<(f64, f64)>, String> {
+    let Some(i) = rest.iter().position(|a| a == "--at") else { return Ok(None) };
+    rest.get(i + 1).and_then(|a| pair(a)).map(Some).ok_or_else(|| "--at is X,Y".to_owned())
+}
+
 fn screen_point(screen: &screens::Screen, rest: &[String], what: &str) -> Result<(f64, f64), String> {
-    let (x, y) = point(rest, what)?;
+    checked_point(screen, point(rest, what)?, what)
+}
+
+fn checked_point(screen: &screens::Screen, (x, y): (f64, f64), what: &str) -> Result<(f64, f64), String> {
     if !(0.0..f64::from(screen.width)).contains(&x) || !(0.0..f64::from(screen.height)).contains(&y) {
         return Err(format!("{what} at {x},{y} is outside screen {} ({}×{} logical points)", screen.name, screen.width, screen.height));
     }
@@ -2782,8 +2793,8 @@ fn screen_point(screen: &screens::Screen, rest: &[String], what: &str) -> Result
 /// Where, as agents write it: `X Y`, `X,Y` or `--at X,Y` (the screen's
 /// logical points).
 fn point(rest: &[String], what: &str) -> Result<(f64, f64), String> {
-    if let Some(a) = option(rest, "--at") {
-        return pair(a).ok_or_else(|| "--at is X,Y".to_owned());
+    if let Some(at) = at_point(rest)? {
+        return Ok(at);
     }
     let p = positionals(rest);
     if let Some(xy) = p.get(1).and_then(|a| pair(a)) {
@@ -3506,6 +3517,9 @@ fn local_list_json() -> Result<Vec<serde_json::Value>, String> {
                     json!({ "name": name, "width": kept.width, "height": kept.height, "scale": kept.scale, "sound": kept.sound })
                 }
             };
+            if state == screens::State::Stopped && screens::restart_limit_reached(&name) {
+                v["restart_limit_reached"] = json!(true);
+            }
             v["state"] = json!(state);
             v["title"] = json!(title);
             v
@@ -5160,12 +5174,32 @@ mod tests {
         assert_eq!(sent.try_recv().unwrap(), screens::click(799.75, 599.5, screens::LEFT, 1));
         cli(&args(&["move", name, "0", "0", "--quick"])).unwrap().unwrap();
         assert_eq!(sent.try_recv().unwrap(), [SyntheticEvent::Move { x: 0., y: 0. }]);
-        for command in ["click", "move"] {
+        cli(&args(&["down", name, "799.5", "599.5", "--right", "--quick"])).unwrap().unwrap();
+        assert_eq!(sent.try_recv().unwrap(), [SyntheticEvent::Move { x: 799.5, y: 599.5 }, SyntheticEvent::Button { button: screens::RIGHT, pressed: true }]);
+        cli(&args(&["up", name, "--right", "--quick"])).unwrap().unwrap();
+        assert_eq!(sent.try_recv().unwrap(), [SyntheticEvent::Button { button: screens::RIGHT, pressed: false }]);
+        cli(&args(&["scroll", name, "0", "-8", "--at", "40,50", "--no-end", "--quick"])).unwrap().unwrap();
+        assert_eq!(sent.try_recv().unwrap(), [SyntheticEvent::Move { x: 40., y: 50. }]);
+        assert_eq!(sent.try_recv().unwrap(), [SyntheticEvent::Scroll { dx: 0., dy: -8., at_us: None }]);
+        for command in ["click", "move", "down"] {
             for point in ["800,0", "0,600", "-0.1,1", "1,-1", "NaN,2", "2,inf"] {
                 let result = cli(&args(&[command, name, "--at", point, "--quick"])).unwrap();
                 assert!(result.is_err(), "{command} {point} was accepted on an 800 by 600 screen");
                 assert!(sent.try_recv().is_err(), "{command} {point} reached the compositor");
             }
+        }
+        // Even a bad destination must leave the button and pointer untouched.
+        for command in [
+            &["drag", name, "-0.5", "0", "20", "30", "--quick"][..],
+            &["drag", name, "20", "30", "0", "600", "--quick"],
+            &["drag", name, "20", "30", "NaN", "0", "--quick"],
+            &["scroll", name, "0", "4", "--at", "800,5", "--quick"],
+            &["scroll", name, "--dy", "1", "--at", "0,inf", "--quick"],
+            &["scroll", name, "0", "4", "--at", "--quick"],
+            &["scroll", name, "NaN", "1", "--at", "40,50", "--quick"],
+        ] {
+            assert!(cli(&args(command)).unwrap().is_err(), "{command:?} succeeded");
+            assert!(sent.try_recv().is_err(), "{command:?} reached the compositor");
         }
     }
 
@@ -5776,6 +5810,28 @@ mod tests {
             assert!(!serde_json::to_string(&failed[0]).unwrap().contains("private"));
             assert_eq!(actions.first().unwrap().kind, "take");
         }
+    }
+
+    #[test]
+    fn the_screen_list_reports_only_the_last_launchs_restart_limit() {
+        if private_cli_test("tests::the_screen_list_reports_only_the_last_launchs_restart_limit") {
+            return;
+        }
+        own_folders();
+        let root = history::root().join("qa");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("screen.json"), b"{}").unwrap();
+        let logs = screens::dir().join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let path = logs.join("qa.log");
+        std::fs::write(&path, b"private details\nolo-session: the window server reached its restart limit\n").unwrap();
+        let rows = local_list_json().unwrap();
+        assert_eq!(rows[0]["restart_limit_reached"], true);
+        assert!(!serde_json::to_string(&rows).unwrap().contains("private details"));
+        std::fs::write(&path, b"\nolo-session: the window server reached its restart limit\nolo-session: screen ended\n").unwrap();
+        assert!(local_list_json().unwrap()[0].get("restart_limit_reached").is_none());
+        std::fs::remove_file(&path).unwrap();
+        assert!(local_list_json().unwrap()[0].get("restart_limit_reached").is_none());
     }
 
     #[test]

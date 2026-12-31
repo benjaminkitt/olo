@@ -6,6 +6,14 @@ Olo's visual evolution, newest first. Added with `tools/journal.py`
 
 ## 2026-12-30
 
+### Why an Agent Screen stopped
+
+*17:43*
+
+Armada says when the window server reached its restart limit. A screen that ended normally still says “stopped”.
+
+![Why an Agent Screen stopped](2026-12-30/174320-why-an-agent-screen-stopped.png)
+
 ### DiskBackup lines up the status and Restore button
 
 *17:38*

@@ -24,6 +24,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Exact end of an Agent Screen's launch log after exhausting its restarts.
+pub const SCREEN_RESTART_LIMIT: &[u8] = b"\nolo-session: the window server reached its restart limit\n";
+
 /// What a real session keeps in the runtime folder while it runs: its
 /// display's name ("wayland-1") and its process id, a line each.
 pub fn real_session_file() -> PathBuf {

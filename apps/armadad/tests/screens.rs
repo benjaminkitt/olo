@@ -52,7 +52,14 @@ fn stand_in(dir: &Path) -> (PathBuf, Arc<Mutex<Vec<String>>>) {
                 }
                 other => panic!("the stand-in was asked {other:?}"),
             };
-            let _ = conn.write_all(format!("{}\n", serde_json::to_string(&reply).unwrap()).as_bytes());
+            let mut wire = serde_json::to_value(&reply).unwrap();
+            if let Some(rows) = wire.get_mut("data").and_then(|data| data.get_mut("data")).and_then(serde_json::Value::as_array_mut) {
+                for row in rows.iter_mut().filter(|r| r["screen_id"] == "mail") {
+                    row["running"] = false.into();
+                    row["restart_limit_reached"] = true.into();
+                }
+            }
+            let _ = conn.write_all(format!("{wire}\n").as_bytes());
         }
     });
     (sock, asked)
@@ -92,11 +99,14 @@ fn several_screens_are_stopped_each_and_one_projects_listed() {
     assert_eq!(code, 0, "{err}");
     let listed: Vec<&str> = out.lines().filter_map(|l| l.split_whitespace().next()).collect();
     assert_eq!(listed, ["web", "mail"], "not website's alone: {out}");
+    assert!(out.lines().any(|l| l.starts_with("mail ") && l.contains("window server reached its restart limit")), "{out}");
     let (code, out, _) = oa(&dir, &sock, &["list", "--tree", "website", "--json"]);
     assert_eq!(code, 0);
     let said: serde_json::Value = serde_json::from_str(&out).unwrap();
     let ids: Vec<&str> = said["data"]["data"].as_array().map(|a| a.iter().filter_map(|s| s["screen_id"].as_str()).collect()).unwrap_or_default();
     assert_eq!(ids, ["web", "mail"], "{said}");
+    assert!(said["data"]["data"][0].get("restart_limit_reached").is_none());
+    assert_eq!(said["data"]["data"][1]["restart_limit_reached"], true);
     let (code, _, err) = oa(&dir, &sock, &["list", "--tree"]);
     assert_eq!((code, err.contains("--tree takes a project's id")), (2, true), "{err}");
 }

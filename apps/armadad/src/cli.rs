@@ -4035,7 +4035,8 @@ fn print_human(data: &ResponseData, prefer_toml: bool, show_full: bool, sorted_p
         }
         ResponseData::Screens(screens) => {
             for s in screens {
-                println!("{:<14} {:<18} {}x{} running={} agent={}", s.screen_id, s.name, s.width, s.height, s.running, s.assigned_agent.as_deref().unwrap_or("-"));
+                let reason = if !s.running && s.restart_limit_reached { " · window server reached its restart limit" } else { "" };
+                println!("{:<14} {:<18} {}x{} running={} agent={}{reason}", s.screen_id, s.name, s.width, s.height, s.running, s.assigned_agent.as_deref().unwrap_or("-"));
             }
         }
         ResponseData::Screen(s) => println!("screen {} ({}) {}x{} running={}", s.screen_id, s.name, s.width, s.height, s.running),

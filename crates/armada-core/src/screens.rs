@@ -582,6 +582,7 @@ fn listed_screen(s: &serde_json::Value) -> Option<RemoteScreenInfo> {
         height: s["height"].as_u64().unwrap_or(0) as u32,
         scale_pct: (s["scale"].as_f64().unwrap_or(1.0) * 100.0).round() as u32,
         running: s["state"].as_str() == Some("running"),
+        restart_limit_reached: s["state"] == "stopped" && s["restart_limit_reached"] == true,
         assigned_agent: None,
         active_app: None,
         pid: s["pid"].as_u64().map(|pid| pid as u32),

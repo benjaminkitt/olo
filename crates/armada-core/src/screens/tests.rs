@@ -1,6 +1,34 @@
 use super::*;
 
 #[test]
+fn a_screen_assignment_does_not_keep_its_last_restart_failure() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let private = tempfile::tempdir().unwrap();
+    let home = private.path();
+    let prefix = home.join("tool");
+    let program = prefix.join("bin/olo-screen");
+    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+    let db = Arc::new(Db::open(home.join("state/armada.db")).unwrap());
+    let screens = ScreenManager::with_prefix(db.clone(), home, prefix, home.join("run"));
+    let publish = |rows: &str| {
+        std::fs::write(&program, format!("#!/bin/sh\nprintf '%s\\n' '{rows}'\n")).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    publish(r#"[{"name":"api","state":"stopped","restart_limit_reached":true}]"#);
+    let current = screens.assign("api", Some("builder".into())).unwrap();
+    assert_eq!(serde_json::to_value(current).unwrap()["restart_limit_reached"], true);
+    let saved = serde_json::to_value(db.list_screens().unwrap()).unwrap();
+    assert!(saved[0].get("restart_limit_reached").is_none());
+    for state in ["running", "stopped"] {
+        let field = if state == "running" { ",\"restart_limit_reached\":true" } else { "" };
+        publish(&format!("[{{\"name\":\"api\",\"state\":\"{state}\"{field}}}]"));
+        let live = serde_json::to_value(screens.list_checked(true).unwrap()).unwrap();
+        assert_eq!(live[0]["assigned_agent"], "builder");
+        assert!(live[0].get("restart_limit_reached").is_none());
+    }
+}
+
+#[test]
 fn desktop_screens_work_before_host_setup_and_stay_separate() {
     let scratch = tempfile::tempdir().unwrap();
     let root = scratch.path();
