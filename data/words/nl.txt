@@ -6407,6 +6407,73 @@ Schijf
 Drive Setup
 Drive Setup
 
+{} partitions
+{}-partities
+
+No partitions
+Geen partities
+
+Free space
+Vrije ruimte
+
+Encrypted (LUKS)
+Versleuteld (LUKS)
+
+RAID member
+RAID-lid
+
+Optical drive
+Optisch station
+
+SD card
+SD-kaart
+
+USB drive
+USB-station
+
+Removable drive
+Verwisselbare schijf
+
+Hard disk
+Harde schijf
+
+Solid-state drive
+SSD
+
+Disk image
+Schijfkopie
+
+Disk image “{}”
+Schijfkopie ‘{}’
+
+healthy
+in orde
+
+Failing. Back up your files now.
+De schijf dreigt uit te vallen. Maak nu een back-up van je bestanden.
+
+{n} hours of use
+one: {n} uur in gebruik
+other: {n} uur in gebruik
+
+holds the running system
+bevat het actieve systeem
+
+mounted at {}
+aangekoppeld op {}
+
+locked
+vergrendeld
+
+not mounted
+niet aangekoppeld
+
+nearly full
+bijna vol
+
+{} free. Choose {} to use it.
+{} vrij. Kies ‘{}’ om deze ruimte te gebruiken.
+
 Drive {}:
 Schijf {}:
 
@@ -17846,6 +17913,24 @@ Bereik:
 React
 Reageren
 
+Love reaction
+Geweldig
+
+Like reaction
+Leuk
+
+Dislike reaction
+Niet leuk
+
+Laugh reaction
+Lachen
+
+Emphasize reaction
+Benadrukken
+
+Question reaction
+Vraag stellen
+
 Read
 Gelezen
 
@@ -23844,8 +23929,8 @@ Dit zal {} en {}.
 This will {}.
 Dit zal {}.
 
-They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
-Ze worden trager als het geheugen opraakt. Een programma dat al draait, houdt zijn geheugen tot het opnieuw start.
+Background programs slow down when memory runs short. When a program changes groups, new allocations count toward its new group. Existing memory counts toward the original group until freed.
+Achtergrondprogramma’s worden trager bij een tekort aan geheugen. Als een programma van groep wisselt, telt nieuw toegewezen geheugen mee voor de nieuwe groep. Eerder toegewezen geheugen blijft bij de oorspronkelijke groep meetellen tot het wordt vrijgegeven.
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 Die terminals kunnen uw sleutels dan gebruiken totdat Passwords vergrendelt of tot 10 minuten na het laatste gebruik. De sleutels zelf blijven op deze computer.
@@ -25506,6 +25591,9 @@ Mijne gebruiken
 
 Use Music Quality
 Muziekkwaliteit gebruiken
+
+Couldn’t switch to music quality.
+Overschakelen naar muziekkwaliteit is mislukt.
 
 Use Olo’s typing helper on hosts
 Olo’s typhulp op hosts gebruiken
@@ -32176,6 +32264,165 @@ Een fictieve plaats
 A made-up forecast, for trying Weather out without a key.
 Met deze fictieve voorspelling kunt u Weather zonder API-sleutel uitproberen.
 
+The phone service usually starts when you sign in. Open Olo Doctor to check what happened.
+De telefoondienst start normaal als je je aanmeldt. Open Olo Doctor om te zien wat er is gebeurd.
+
+No phone connected
+Geen telefoon verbonden
+
+Connect an iPhone or Android phone to read and reply to messages. Olo can also offer texted codes when you sign in.
+Verbind een iPhone of Android-telefoon om berichten te lezen en te beantwoorden. Olo kan bij het aanmelden ook codes uit sms-berichten aanbieden.
+
+Connect a Phone…
+Telefoon verbinden…
+
+No such contact
+Contact niet gevonden
+
+No conversation chosen
+Geen gesprek geselecteerd
+
+Show List
+Lijst tonen
+
+No archived conversations.
+Geen gearchiveerde gesprekken.
+
+No conversations match your search.
+Geen gesprekken gevonden voor deze zoekopdracht.
+
+Your messages appear here when your phone connects.
+Je berichten verschijnen hier zodra je telefoon verbinding maakt.
+
+No contacts match your search. To send a message, enter a phone number or email address.
+Geen contacten gevonden. Voer een telefoonnummer of e-mailadres in om een bericht te sturen.
+
+Your phone has no contacts.
+Er staan geen contacten op je telefoon.
+
+On your iPhone, turn on “Sync Contacts” for this computer in Bluetooth settings. You can also enter a number above.
+Schakel op je iPhone ‘Contacten synchroniseren’ in voor deze computer in de Bluetooth-instellingen. Je kunt hierboven ook een nummer invoeren.
+
+Your contacts appear here when your phone shares them. You can also enter a number above.
+Je contacten verschijnen hier zodra je telefoon ze deelt. Je kunt hierboven ook een nummer invoeren.
+
+Message {}
+Bericht sturen naar {}
+
+Not in Contacts
+Niet in Contacten
+
+Choose a conversation from the list, or start one with New.
+Kies een gesprek uit de lijst of start een gesprek met “Nieuw”.
+
+Give a Key…
+API-sleutel invoeren…
+
+Add a town, an airfield or a set of coordinates. Each place shows its local time.
+Voeg een plaats, een vliegveld of coördinaten toe. Elke locatie toont de plaatselijke tijd.
+
+The forecast can’t be fetched
+Kan de weersverwachting niet ophalen
+
+Olo couldn’t find any displays.
+Olo heeft geen beeldschermen gevonden.
+
+Activity will show running processes, their commands and the resources they use.
+Activiteitenweergave toont de actieve processen, hun opdrachten en de bronnen die ze gebruiken.
+
+Add an Account…
+Account toevoegen…
+
+Can’t see the disks
+Kan de schijven niet weergeven
+
+Connect a Google or Fastmail account (or any CalDAV server), and its calendars show here, all together.
+Koppel een Google- of Fastmail-account of een CalDAV-server om alle bijbehorende agenda’s hier te zien.
+
+Kache lists each crate as the build starts compiling it.
+Kache toont elke crate zodra de compilatie ervan begint.
+
+Loading contacts…
+Contacten laden…
+
+Looking for AirPods…
+AirPods zoeken…
+
+Monitoring is off
+Bewaking staat uit
+
+No AirPods are paired with this computer.
+Er zijn geen AirPods aan deze computer gekoppeld.
+
+No builds yet
+Nog geen builds
+
+Nothing on
+Geen afspraken
+
+Open Activity Monitor on your desktop to read live data.
+Open Activiteitenweergave op je bureaublad om actuele gegevens te zien.
+
+Open the case near this computer, press and hold its button until the light flashes white, then pair them in Bluetooth.
+Open het doosje in de buurt van deze computer. Houd de knop ingedrukt tot het lampje wit knippert. Koppel de AirPods daarna via Bluetooth.
+
+Reading activity…
+Activiteit uitlezen…
+
+Start Monitoring…
+Bewaking starten…
+
+Telegram isn’t set up yet
+Telegram is nog niet ingesteld
+
+In Preferences ▸ Integrations, enter the API ID and API hash from my.telegram.org. Then sign in with a code or scan a QR code.
+Voer in Voorkeuren ▸ Integraties de API-ID en API-hash van my.telegram.org in. Meld je daarna aan met een code of scan een QR-code.
+
+Not signed in to Telegram
+Niet aangemeld bij Telegram
+
+Open Telegram in Preferences ▸ Integrations. Sign in with a code or scan a QR code.
+Open Telegram in Voorkeuren ▸ Integraties. Meld je aan met een code of scan een QR-code.
+
+Activity (otalk)
+Activiteit (otalk)
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+Actuele activiteit in dit venster tonen? Activiteitenweergave kan processen, geopende bestanden en omgevingsvariabelen bekijken die je account mag lezen.
+
+Start Monitoring
+Bewaking starten
+
+Full access lets Activity inspect and change other users’ processes.
+Met volledige toegang kan Activiteitenweergave de processen van andere gebruikers bekijken en wijzigen.
+
+The disk service (UDisks) isn’t running.
+De schijfservice (UDisks) draait niet.
+
+Olo can’t reach the system message bus to ask about disks.
+Olo kan de systeembus niet bereiken om de schijven op te vragen.
+
+Conversation Awareness: lower the sound when you speak
+Gespreksdetectie verlaagt het volume als je praat
+
+Personalized Volume: adjust the sound to your surroundings
+Persoonlijk volume past zich aan je omgeving aan
+
+Noise Cancellation with one AirPod in
+Ruisonderdrukking met één AirPod in
+
+Volume Swipe: slide on a stem to change the volume
+Veeg over het steeltje om het volume te wijzigen
+
+Charging case sounds
+Geluiden van de oplaadcase
+
+Closed
+Gesloten
+
+Charging case
+Oplaadcase
+
 Prepare the Upgrade to Fedora {}…
 Upgrade naar Fedora {} voorbereiden…
 
@@ -35594,6 +35841,21 @@ Bij het opstarten wordt een aparte kopie ({}) gebruikt die een upgrade niet verv
 
 Olo's start-up chime is an older version
 Het opstartgeluid van Olo gebruikt een oudere versie
+
+Olo can’t play the chime at boot
+Olo kan het opstartgeluid niet afspelen
+
+The program at {} is missing or can’t run.
+Het programma op {} ontbreekt of kan niet worden uitgevoerd.
+
+Doctor can replace it with the copy from your Olo installation.
+Doctor kan het vervangen door de kopie uit uw Olo-installatie.
+
+Doctor needs a working copy of {} to repair it.
+Voor het herstel heeft Doctor een werkende kopie van {} nodig.
+
+Repair the Chime
+Opstartgeluid herstellen
 
 Olo's chime plays as the computer starts
 Het geluid van Olo klinkt bij het opstarten
@@ -41345,6 +41607,15 @@ Opnieuw trainen…
 
 No sound server is running.
 Er is geen geluidsserver actief.
+
+No input devices.
+Geen invoerapparaten.
+
+No output devices.
+Geen uitvoerapparaten.
+
+Sound plays nowhere until you choose a device.
+Je hoort pas geluid als je een apparaat kiest.
 
 Mouse defaults
 Standaardinstellingen voor de muis

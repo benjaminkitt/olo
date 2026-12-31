@@ -6349,6 +6349,72 @@ Drive
 Drive Setup
 Drive Setup
 
+{} partitions
+{} 分割區
+
+No partitions
+沒有分割區
+
+Free space
+可用空間
+
+Encrypted (LUKS)
+已加密（LUKS）
+
+RAID member
+RAID 成員
+
+Optical drive
+光碟機
+
+SD card
+SD 卡
+
+USB drive
+USB 磁碟機
+
+Removable drive
+卸除式磁碟機
+
+Hard disk
+傳統硬碟
+
+Solid-state drive
+固態硬碟
+
+Disk image
+磁碟映像
+
+Disk image “{}”
+磁碟映像「{}」
+
+healthy
+正常
+
+Failing. Back up your files now.
+磁碟即將故障。請立即備份檔案。
+
+{n} hours of use
+other: 已運作 {n} 小時
+
+holds the running system
+包含執行中的系統
+
+mounted at {}
+已掛載至 {}
+
+locked
+已鎖定
+
+not mounted
+未掛載
+
+nearly full
+即將用完空間
+
+{} free. Choose {} to use it.
+有 {} 可用空間。選擇「{}」即可使用。
+
 Drive {}:
 磁碟機 {}：
 
@@ -17716,6 +17782,24 @@ Reaches:
 React
 新增表情回應
 
+Love reaction
+喜愛
+
+Like reaction
+喜歡
+
+Dislike reaction
+不喜歡
+
+Laugh reaction
+大笑
+
+Emphasize reaction
+強調
+
+Question reaction
+提問
+
 Read
 讀取
 
@@ -23680,8 +23764,8 @@ This will {} and {}.
 This will {}.
 這將{}。
 
-They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
-記憶體不足時，它們會變慢。已在執行的程式會保留現有記憶體，直到重新啟動。
+Background programs slow down when memory runs short. When a program changes groups, new allocations count toward its new group. Existing memory counts toward the original group until freed.
+記憶體不足時，背景程式會變慢。程式移到其他群組後，新配置的記憶體會計入新群組的用量。先前配置的記憶體仍計入原群組的用量，直到釋放為止。
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 之後，這些終端機可以使用您的金鑰，直到 Passwords 鎖定或最後一次使用後 10 分鐘。金鑰本身留在這台電腦上。
@@ -25341,6 +25425,9 @@ Use Mine
 
 Use Music Quality
 使用音樂音質
+
+Couldn’t switch to music quality.
+無法切換到音樂音質。
 
 Use Olo’s typing helper on hosts
 在主機上使用 Olo 輸入輔助程式
@@ -31825,6 +31912,165 @@ A made-up place
 A made-up forecast, for trying Weather out without a key.
 使用這份虛構的預報，無需 API 金鑰即可試用 Weather。
 
+The phone service usually starts when you sign in. Open Olo Doctor to check what happened.
+電話服務通常會在你登入時啟動。請開啟 Olo Doctor 查看原因。
+
+No phone connected
+未連接手機
+
+Connect an iPhone or Android phone to read and reply to messages. Olo can also offer texted codes when you sign in.
+連接 iPhone 或 Android 手機後，即可閱讀和回覆訊息。登入時，Olo 也可以建議你使用簡訊收到的驗證碼。
+
+Connect a Phone…
+連接手機…
+
+No such contact
+找不到此聯絡人
+
+No conversation chosen
+未選取對話
+
+Show List
+顯示清單
+
+No archived conversations.
+沒有已封存的對話。
+
+No conversations match your search.
+沒有符合搜尋條件的對話。
+
+Your messages appear here when your phone connects.
+手機連線後，訊息會顯示在這裡。
+
+No contacts match your search. To send a message, enter a phone number or email address.
+沒有符合搜尋條件的聯絡人。若要傳送訊息，請輸入電話號碼或電子郵件地址。
+
+Your phone has no contacts.
+手機中沒有聯絡人。
+
+On your iPhone, turn on “Sync Contacts” for this computer in Bluetooth settings. You can also enter a number above.
+請在 iPhone 的藍牙設定中，為這台電腦開啟「同步聯絡人」。你也可以在上方輸入電話號碼。
+
+Your contacts appear here when your phone shares them. You can also enter a number above.
+手機分享聯絡人後，聯絡人會顯示在這裡。你也可以在上方輸入電話號碼。
+
+Message {}
+傳送訊息給 {}
+
+Not in Contacts
+不在聯絡人中
+
+Choose a conversation from the list, or start one with New.
+從列表中選取對話，或按一下「新增」開始對話。
+
+Give a Key…
+輸入 API 金鑰…
+
+Add a town, an airfield or a set of coordinates. Each place shows its local time.
+加入城鎮、機場或一組座標。每個地點都會顯示當地時間。
+
+The forecast can’t be fetched
+無法取得天氣預報
+
+Olo couldn’t find any displays.
+Olo 找不到任何顯示器。
+
+Activity will show running processes, their commands and the resources they use.
+「活動」會顯示執行中的行程、各行程的指令和使用的資源。
+
+Add an Account…
+新增帳號…
+
+Can’t see the disks
+無法查看磁碟
+
+Connect a Google or Fastmail account (or any CalDAV server), and its calendars show here, all together.
+連接 Google 或 Fastmail 帳號，或任一 CalDAV 伺服器，即可在這裡一起查看所有行事曆。
+
+Kache lists each crate as the build starts compiling it.
+建置時，每個 crate 開始編譯後，Kache 就會將它列在這裡。
+
+Loading contacts…
+正在載入聯絡人…
+
+Looking for AirPods…
+正在尋找 AirPods…
+
+Monitoring is off
+監控已關閉
+
+No AirPods are paired with this computer.
+沒有與這部電腦配對的 AirPods。
+
+No builds yet
+尚無建置記錄
+
+Nothing on
+沒有行程
+
+Open Activity Monitor on your desktop to read live data.
+請在桌面上開啟「活動監視器」查看即時資料。
+
+Open the case near this computer, press and hold its button until the light flashes white, then pair them in Bluetooth.
+在這部電腦附近開啟充電盒，按住盒上的按鈕，直到指示燈閃爍白光，然後在「Bluetooth」設定中配對 AirPods。
+
+Reading activity…
+正在讀取活動資訊…
+
+Start Monitoring…
+開始監控…
+
+Telegram isn’t set up yet
+尚未設定 Telegram
+
+In Preferences ▸ Integrations, enter the API ID and API hash from my.telegram.org. Then sign in with a code or scan a QR code.
+在「偏好設定 ▸ 服務整合」中輸入從 my.telegram.org 取得的 API ID 和 API 哈希。然後輸入驗證碼或掃描 QR 碼登入。
+
+Not signed in to Telegram
+尚未登入 Telegram
+
+Open Telegram in Preferences ▸ Integrations. Sign in with a code or scan a QR code.
+在「偏好設定 ▸ 服務整合」中開啟 Telegram。輸入驗證碼或掃描 QR 碼登入。
+
+Activity (otalk)
+活動 (otalk)
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+要在此視窗中顯示即時活動嗎？「活動」可以檢視你的帳號有權讀取的行程、開啟的檔案和環境變數。
+
+Start Monitoring
+開始監控
+
+Full access lets Activity inspect and change other users’ processes.
+授予完全存取權限後，「活動」可以檢視和變更其他使用者的行程。
+
+The disk service (UDisks) isn’t running.
+磁碟服務（UDisks）未執行。
+
+Olo can’t reach the system message bus to ask about disks.
+Olo 無法連上系統匯流排以查詢磁碟資訊。
+
+Conversation Awareness: lower the sound when you speak
+對話感知，在你說話時降低音量
+
+Personalized Volume: adjust the sound to your surroundings
+個人化音量，依周遭環境調整音量
+
+Noise Cancellation with one AirPod in
+只戴一隻 AirPod 時使用主動降噪
+
+Volume Swipe: slide on a stem to change the volume
+在耳機柄上上下滑動來調整音量
+
+Charging case sounds
+充電盒提示音
+
+Closed
+已闔上
+
+Charging case
+充電盒
+
 Prepare the Upgrade to Fedora {}…
 準備升級至 Fedora {}…
 
@@ -35196,6 +35442,21 @@ It plays as the computer starts from a copy of its own ({}) that an upgrade does
 
 Olo's start-up chime is an older version
 Olo 開機提示音使用舊版程式
+
+Olo can’t play the chime at boot
+Olo 無法在開機時播放提示音
+
+The program at {} is missing or can’t run.
+{} 的程式不存在或無法執行。
+
+Doctor can replace it with the copy from your Olo installation.
+Doctor 可以用已安裝的 Olo 中的副本取代它。
+
+Doctor needs a working copy of {} to repair it.
+Doctor 需要能正常執行的 {} 副本才能修復。
+
+Repair the Chime
+修復開機提示音
 
 Olo's chime plays as the computer starts
 開機時會播放 Olo 提示音
@@ -40923,6 +41184,15 @@ Train Again…
 
 No sound server is running.
 音效伺服器未執行。
+
+No input devices.
+沒有輸入裝置。
+
+No output devices.
+沒有輸出裝置。
+
+Sound plays nowhere until you choose a device.
+選取裝置後才會播放聲音。
 
 Mouse defaults
 滑鼠預設值

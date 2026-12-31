@@ -6407,6 +6407,73 @@ Laufwerk
 Drive Setup
 Drive Setup
 
+{} partitions
+{}-Partitionen
+
+No partitions
+Keine Partitionen
+
+Free space
+Freier Platz
+
+Encrypted (LUKS)
+Verschlüsselt (LUKS)
+
+RAID member
+RAID-Mitglied
+
+Optical drive
+Optisches Laufwerk
+
+SD card
+SD-Karte
+
+USB drive
+USB-Laufwerk
+
+Removable drive
+Wechsellaufwerk
+
+Hard disk
+Festplatte
+
+Solid-state drive
+SSD
+
+Disk image
+Laufwerksabbild
+
+Disk image “{}”
+Laufwerksabbild „{}“
+
+healthy
+in Ordnung
+
+Failing. Back up your files now.
+Ausfall droht. Sichern Sie jetzt Ihre Dateien.
+
+{n} hours of use
+one: {n} Betriebsstunde
+other: {n} Betriebsstunden
+
+holds the running system
+enthält das laufende System
+
+mounted at {}
+eingehängt unter {}
+
+locked
+gesperrt
+
+not mounted
+nicht eingehängt
+
+nearly full
+fast voll
+
+{} free. Choose {} to use it.
+{} frei. Wählen Sie „{}“, um den Speicherplatz zu nutzen.
+
 Drive {}:
 Laufwerk {}:
 
@@ -17846,6 +17913,24 @@ Erreicht:
 React
 Reagieren
 
+Love reaction
+Gefällt mir sehr
+
+Like reaction
+Gefällt mir
+
+Dislike reaction
+Gefällt mir nicht
+
+Laugh reaction
+Lachen
+
+Emphasize reaction
+Betonen
+
+Question reaction
+Nachfragen
+
 Read
 Gelesen
 
@@ -23844,8 +23929,8 @@ Dies wird {} und {}.
 This will {}.
 Dies wird {}.
 
-They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
-Bei Speichermangel werden sie langsamer. Ein laufendes Programm behält seinen Speicher, bis es neu startet.
+Background programs slow down when memory runs short. When a program changes groups, new allocations count toward its new group. Existing memory counts toward the original group until freed.
+Bei Speichermangel werden Hintergrundprogramme langsamer. Wechselt ein Programm die Gruppe, zählt neu belegter Speicher zur neuen Gruppe. Bereits belegter Speicher zählt bis zur Freigabe zur ursprünglichen Gruppe.
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 Diese Terminals können Ihre Schlüssel dann verwenden, bis Passwords sperrt oder bis 10 Minuten nach der letzten Verwendung. Die Schlüssel selbst bleiben auf diesem Computer.
@@ -25506,6 +25591,9 @@ Meine nehmen
 
 Use Music Quality
 Musikqualität verwenden
+
+Couldn’t switch to music quality.
+Die Musikqualität konnte nicht aktiviert werden.
 
 Use Olo’s typing helper on hosts
 Olos Tipphilfe auf Hosts verwenden
@@ -32176,6 +32264,165 @@ Ein fiktiver Ort
 A made-up forecast, for trying Weather out without a key.
 Mit dieser fiktiven Vorhersage können Sie Weather ohne API-Schlüssel testen.
 
+The phone service usually starts when you sign in. Open Olo Doctor to check what happened.
+Der Telefondienst startet normalerweise bei der Anmeldung. Öffnen Sie Olo Doctor, um die Ursache zu prüfen.
+
+No phone connected
+Kein Telefon verbunden
+
+Connect an iPhone or Android phone to read and reply to messages. Olo can also offer texted codes when you sign in.
+Verbinden Sie ein iPhone oder Android-Telefon, um Nachrichten zu lesen und zu beantworten. Olo kann Ihnen bei der Anmeldung auch Codes aus SMS anbieten.
+
+Connect a Phone…
+Telefon verbinden …
+
+No such contact
+Kontakt nicht gefunden
+
+No conversation chosen
+Keine Unterhaltung ausgewählt
+
+Show List
+Liste einblenden
+
+No archived conversations.
+Keine archivierten Unterhaltungen.
+
+No conversations match your search.
+Keine Unterhaltungen entsprechen Ihrer Suche.
+
+Your messages appear here when your phone connects.
+Hier sehen Sie Ihre Nachrichten, sobald Ihr Telefon verbunden ist.
+
+No contacts match your search. To send a message, enter a phone number or email address.
+Keine Kontakte entsprechen Ihrer Suche. Geben Sie eine Telefonnummer oder E-Mail-Adresse ein, um eine Nachricht zu senden.
+
+Your phone has no contacts.
+Auf Ihrem Telefon sind keine Kontakte gespeichert.
+
+On your iPhone, turn on “Sync Contacts” for this computer in Bluetooth settings. You can also enter a number above.
+Aktivieren Sie auf dem iPhone in den Bluetooth-Einstellungen für diesen Computer „Kontakte synchronisieren“. Sie können oben auch eine Nummer eingeben.
+
+Your contacts appear here when your phone shares them. You can also enter a number above.
+Ihre Kontakte erscheinen hier, sobald Ihr Telefon sie freigibt. Sie können oben auch eine Nummer eingeben.
+
+Message {}
+Nachricht an {}
+
+Not in Contacts
+Nicht in den Kontakten
+
+Choose a conversation from the list, or start one with New.
+Wählen Sie eine Unterhaltung aus der Liste oder beginnen Sie mit „Neu“ eine neue.
+
+Give a Key…
+API-Schlüssel eingeben …
+
+Add a town, an airfield or a set of coordinates. Each place shows its local time.
+Fügen Sie einen Ort, einen Flugplatz oder Koordinaten hinzu. Für jeden Ort wird die Ortszeit angezeigt.
+
+The forecast can’t be fetched
+Vorhersage nicht verfügbar
+
+Olo couldn’t find any displays.
+Olo konnte keine Bildschirme finden.
+
+Activity will show running processes, their commands and the resources they use.
+Die Aktivitätsanzeige zeigt laufende Prozesse, ihre Befehle und die verwendeten Ressourcen.
+
+Add an Account…
+Konto hinzufügen …
+
+Can’t see the disks
+Laufwerke nicht sichtbar
+
+Connect a Google or Fastmail account (or any CalDAV server), and its calendars show here, all together.
+Verbinden Sie ein Google- oder Fastmail-Konto oder einen CalDAV-Server. Die Kalender erscheinen hier zusammen.
+
+Kache lists each crate as the build starts compiling it.
+Kache listet jede Crate auf, sobald die Kompilierung beginnt.
+
+Loading contacts…
+Kontakte werden geladen …
+
+Looking for AirPods…
+AirPods werden gesucht …
+
+Monitoring is off
+Überwachung ist ausgeschaltet
+
+No AirPods are paired with this computer.
+Mit diesem Computer sind keine AirPods gekoppelt.
+
+No builds yet
+Noch keine Builds
+
+Nothing on
+Keine Termine
+
+Open Activity Monitor on your desktop to read live data.
+Öffnen Sie die Aktivitätsanzeige auf dem Desktop, um Live-Daten zu sehen.
+
+Open the case near this computer, press and hold its button until the light flashes white, then pair them in Bluetooth.
+Öffnen Sie das Case in der Nähe dieses Computers. Halten Sie die Taste am Case gedrückt, bis die Anzeige weiß blinkt. Koppeln Sie die AirPods dann unter „Bluetooth“.
+
+Reading activity…
+Aktivität wird eingelesen …
+
+Start Monitoring…
+Überwachung starten …
+
+Telegram isn’t set up yet
+Telegram ist noch nicht eingerichtet
+
+In Preferences ▸ Integrations, enter the API ID and API hash from my.telegram.org. Then sign in with a code or scan a QR code.
+Geben Sie unter Einstellungen ▸ Integrationen die API-ID und den API-Hash von my.telegram.org ein. Melden Sie sich dann mit einem Code an oder scannen Sie einen QR-Code.
+
+Not signed in to Telegram
+Nicht bei Telegram angemeldet
+
+Open Telegram in Preferences ▸ Integrations. Sign in with a code or scan a QR code.
+Öffnen Sie Telegram unter Einstellungen ▸ Integrationen. Melden Sie sich mit einem Code an oder scannen Sie einen QR-Code.
+
+Activity (otalk)
+Aktivität (otalk)
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+Live-Daten in diesem Fenster anzeigen? Die Aktivitätsanzeige kann Prozesse, geöffnete Dateien und Umgebungsvariablen einsehen, für die Ihr Konto Leserechte hat.
+
+Start Monitoring
+Überwachung starten
+
+Full access lets Activity inspect and change other users’ processes.
+Mit vollem Zugriff kann die Aktivitätsanzeige die Prozesse anderer Benutzer einsehen und ändern.
+
+The disk service (UDisks) isn’t running.
+Der Festplattendienst (UDisks) läuft nicht.
+
+Olo can’t reach the system message bus to ask about disks.
+Olo kann den Systembus nicht erreichen, um die Laufwerke abzufragen.
+
+Conversation Awareness: lower the sound when you speak
+Gesprächserkennung senkt die Lautstärke beim Sprechen
+
+Personalized Volume: adjust the sound to your surroundings
+Personalisierte Lautstärke passt sich Ihrer Umgebung an
+
+Noise Cancellation with one AirPod in
+Geräuschunterdrückung mit nur einem AirPod im Ohr
+
+Volume Swipe: slide on a stem to change the volume
+Zum Ändern der Lautstärke am Stiel entlangstreichen
+
+Charging case sounds
+Töne des Ladecases
+
+Closed
+Geschlossen
+
+Charging case
+Ladecase
+
 Prepare the Upgrade to Fedora {}…
 Upgrade auf Fedora {} vorbereiten …
 
@@ -35594,6 +35841,21 @@ Beim Hochfahren spielt eine eigene Kopie ({}) den Ton ab. Updates ersetzen sie n
 
 Olo's start-up chime is an older version
 Olos Startton verwendet eine ältere Version
+
+Olo can’t play the chime at boot
+Olo kann den Startton beim Hochfahren nicht abspielen
+
+The program at {} is missing or can’t run.
+Das Programm unter {} fehlt oder lässt sich nicht ausführen.
+
+Doctor can replace it with the copy from your Olo installation.
+Doctor kann es durch die Kopie aus Ihrer Olo-Installation ersetzen.
+
+Doctor needs a working copy of {} to repair it.
+Für die Reparatur braucht Doctor eine funktionierende Kopie von {}.
+
+Repair the Chime
+Startton reparieren
 
 Olo's chime plays as the computer starts
 Olos Startton erklingt beim Hochfahren
@@ -41345,6 +41607,15 @@ Erneut trainieren…
 
 No sound server is running.
 Es läuft kein Audioserver.
+
+No input devices.
+Keine Eingabegeräte.
+
+No output devices.
+Keine Ausgabegeräte.
+
+Sound plays nowhere until you choose a device.
+Ohne ausgewähltes Gerät wird kein Ton wiedergegeben.
 
 Mouse defaults
 Mausvorgaben

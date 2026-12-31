@@ -148,7 +148,9 @@ def missing(lang):
 
 # Literals handed to the kit's widgets (and `tr!`), the first string
 # argument after at most one plain one (`ui.check(id, "…")`).
-CALLS = (r"(?:Button::new|\.label|\.title|\.item|\.check|\.note|StringView::new|\.hint|\.tip|tr!|words::tr|words::of_text|words::of|en!|words::en|\.bbox|Track::\w+|Panel::plot|\.guide|\.caption|"
+# EmptyState actions show a button. Other .action calls can carry an internal ID.
+CALLS = (r'(?:EmptyState::new|\.(?:detail|action)(?=\(\s*"[A-Z])|'
+         r"Button::new|\.label|\.title|\.item|\.check|\.(?:problem_)?note|StringView::new|\.hint|\.tip|tr!|words::tr|words::of_text|words::of|en!|words::en|\.bbox|Track::\w+|Panel::plot|\.guide|\.caption|"
          r"Column::new|\.submenu|RadioButton::new|CheckBox::new|BBox::new|\.placeholder|\.heading|\.empty_text|\.empty|alert|alert_title|"
          r"\.choose|LinkButton::new|Menu::new|\.button|\.default_button|\.cancel_button|\.message|\.explain|\.radio|"
          r"\.group|\.section|ArrowButton::back|ArrowButton::on|\boff)")
@@ -301,6 +303,10 @@ def self_test():
         open(os.path.join(d, "apps/x/src/main.rs"), "w").write(
             "fn panel() {\n"
             '    words::tr_keyed("Mail Archive", "Archive");\n'
+            '    let empty = EmptyState::new("No chats").icon("phone").detail("Start a conversation.");\n'
+            '    empty.action("Connect a Phone…", connect);\n'
+            '    report.action("internal-id");\n'
+            '    ui.problem_note("Couldn’t refresh the list of Wi-Fi networks.");\n'
             "    let button = |label: &'static str, what: Do| {\n"
             "        let on = on.clone();\n"
             "        Button::new(label).on_click(move |_, cx| on(&what, cx))\n"
@@ -395,7 +401,8 @@ def self_test():
         finally:
             WORDS = words
     want = {"Undo Move", "Try Again", "Disk space", "Mail Archive", "Start…", "Olo Passwords has no SSH keys to offer", "Backup Service", "Start Service", "This file is no longer there."} | marked
-    never = {"not shown", "Archive", "internal", "not a producer", "example", "quoted", "fixture", "Lint Fixture"}
+    want.update({"No chats", "Start a conversation.", "Connect a Phone…", "Couldn’t refresh the list of Wi-Fi networks."})
+    never = {"internal-id", "not shown", "Archive", "internal", "not a producer", "example", "quoted", "fixture", "Lint Fixture"}
     missed, wrong = want - found, never & found
     if missed or wrong:
         sys.exit(f"words self-test: FAIL: missed {sorted(missed)}, gathered {sorted(wrong)}")

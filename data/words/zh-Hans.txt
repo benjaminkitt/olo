@@ -6349,6 +6349,72 @@ Drive
 Drive Setup
 Drive Setup
 
+{} partitions
+{} 分区
+
+No partitions
+无分区
+
+Free space
+可用空间
+
+Encrypted (LUKS)
+已加密（LUKS）
+
+RAID member
+RAID 成员
+
+Optical drive
+光驱
+
+SD card
+SD 卡
+
+USB drive
+USB 驱动器
+
+Removable drive
+可移动驱动器
+
+Hard disk
+机械硬盘
+
+Solid-state drive
+固态硬盘
+
+Disk image
+磁盘映像
+
+Disk image “{}”
+磁盘映像“{}”
+
+healthy
+正常
+
+Failing. Back up your files now.
+磁盘即将发生故障。请立即备份文件。
+
+{n} hours of use
+other: 已运行 {n} 小时
+
+holds the running system
+包含正在运行的系统
+
+mounted at {}
+已挂载到 {}
+
+locked
+已锁定
+
+not mounted
+未挂载
+
+nearly full
+即将用满
+
+{} free. Choose {} to use it.
+有 {} 可用空间。选择“{}”即可使用。
+
 Drive {}:
 驱动器 {}：
 
@@ -17716,6 +17782,24 @@ Reaches:
 React
 添加表情回应
 
+Love reaction
+喜爱
+
+Like reaction
+喜欢
+
+Dislike reaction
+不喜欢
+
+Laugh reaction
+大笑
+
+Emphasize reaction
+强调
+
+Question reaction
+提问
+
 Read
 读取
 
@@ -23680,8 +23764,8 @@ This will {} and {}.
 This will {}.
 这将{}。
 
-They slow down when memory runs short. A program already running keeps the memory it has until it starts again.
-内存不足时，它们会变慢。已在运行的程序会保留现有内存，直到重新启动。
+Background programs slow down when memory runs short. When a program changes groups, new allocations count toward its new group. Existing memory counts toward the original group until freed.
+内存不足时，后台程序会变慢。程序移到其他组后，新分配的内存计入新组的用量。先前分配的内存仍计入原组的用量，直到释放为止。
 
 Those terminals can then use your keys until Passwords locks, or until 10 minutes after their last use. The keys themselves stay on this computer.
 之后，这些终端可以使用您的密钥，直到 Passwords 锁定或最后一次使用后 10 分钟。密钥本身留在这台电脑上。
@@ -25341,6 +25425,9 @@ Use Mine
 
 Use Music Quality
 使用音乐音质
+
+Couldn’t switch to music quality.
+无法切换到音乐音质。
 
 Use Olo’s typing helper on hosts
 在主机上使用 Olo 输入助手
@@ -31825,6 +31912,165 @@ A made-up place
 A made-up forecast, for trying Weather out without a key.
 使用这份虚构的预报，无需 API 密钥即可试用 Weather。
 
+The phone service usually starts when you sign in. Open Olo Doctor to check what happened.
+电话服务通常会在你登录时启动。请打开 Olo Doctor 查看原因。
+
+No phone connected
+未连接手机
+
+Connect an iPhone or Android phone to read and reply to messages. Olo can also offer texted codes when you sign in.
+连接 iPhone 或 Android 手机即可阅读和回复消息。登录时，Olo 还可以建议你使用短信中收到的验证码。
+
+Connect a Phone…
+连接手机…
+
+No such contact
+找不到此联系人
+
+No conversation chosen
+未选择对话
+
+Show List
+显示列表
+
+No archived conversations.
+没有已归档的对话。
+
+No conversations match your search.
+没有符合搜索条件的对话。
+
+Your messages appear here when your phone connects.
+手机连接后，消息会显示在这里。
+
+No contacts match your search. To send a message, enter a phone number or email address.
+没有符合搜索条件的联系人。要发送消息，请输入电话号码或电子邮件地址。
+
+Your phone has no contacts.
+手机中没有联系人。
+
+On your iPhone, turn on “Sync Contacts” for this computer in Bluetooth settings. You can also enter a number above.
+请在 iPhone 的蓝牙设置中，为这台电脑开启“同步联系人”。你也可以在上方输入电话号码。
+
+Your contacts appear here when your phone shares them. You can also enter a number above.
+手机共享联系人后，联系人会显示在这里。你也可以在上方输入电话号码。
+
+Message {}
+给 {} 发消息
+
+Not in Contacts
+不在联系人中
+
+Choose a conversation from the list, or start one with New.
+从列表中选择对话，或点按“新建”开始对话。
+
+Give a Key…
+输入 API 密钥…
+
+Add a town, an airfield or a set of coordinates. Each place shows its local time.
+添加城镇、机场或一组坐标。每个地点都显示当地时间。
+
+The forecast can’t be fetched
+无法获取天气预报
+
+Olo couldn’t find any displays.
+Olo 找不到任何显示器。
+
+Activity will show running processes, their commands and the resources they use.
+“活动”会显示正在运行的进程、各进程的命令和占用的资源。
+
+Add an Account…
+添加账户…
+
+Can’t see the disks
+无法查看磁盘
+
+Connect a Google or Fastmail account (or any CalDAV server), and its calendars show here, all together.
+连接 Google 或 Fastmail 账户，或任意 CalDAV 服务器，即可在这里一起查看所有日历。
+
+Kache lists each crate as the build starts compiling it.
+构建时，每个 crate 开始编译后，Kache 就会将它列在这里。
+
+Loading contacts…
+正在载入联系人…
+
+Looking for AirPods…
+正在查找 AirPods…
+
+Monitoring is off
+监控已关闭
+
+No AirPods are paired with this computer.
+没有 AirPods 与这台电脑配对。
+
+No builds yet
+还没有构建记录
+
+Nothing on
+没有日程
+
+Open Activity Monitor on your desktop to read live data.
+请在桌面上打开“活动监视器”查看实时数据。
+
+Open the case near this computer, press and hold its button until the light flashes white, then pair them in Bluetooth.
+在这台电脑附近打开充电盒，按住盒上的按钮，直到指示灯闪烁白光，然后在“Bluetooth”设置中配对 AirPods。
+
+Reading activity…
+正在读取活动信息…
+
+Start Monitoring…
+开始监控…
+
+Telegram isn’t set up yet
+尚未设置 Telegram
+
+In Preferences ▸ Integrations, enter the API ID and API hash from my.telegram.org. Then sign in with a code or scan a QR code.
+在“偏好设置 ▸ 服务集成”中输入从 my.telegram.org 获取的 API ID 和 API 哈希。然后输入验证码或扫描二维码登录。
+
+Not signed in to Telegram
+尚未登录 Telegram
+
+Open Telegram in Preferences ▸ Integrations. Sign in with a code or scan a QR code.
+在“偏好设置 ▸ 服务集成”中打开 Telegram。输入验证码或扫描二维码登录。
+
+Activity (otalk)
+活动 (otalk)
+
+Show live activity in this window? Activity can inspect processes, open files and environment variables that your account can read.
+要在此窗口中显示实时活动吗？“活动”可以查看你的账户有权读取的进程、打开的文件和环境变量。
+
+Start Monitoring
+开始监控
+
+Full access lets Activity inspect and change other users’ processes.
+授予完全访问权限后，“活动”可以查看和更改其他用户的进程。
+
+The disk service (UDisks) isn’t running.
+磁盘服务（UDisks）未运行。
+
+Olo can’t reach the system message bus to ask about disks.
+Olo 无法连接到系统总线以查询磁盘信息。
+
+Conversation Awareness: lower the sound when you speak
+对话感知，在你说话时降低音量
+
+Personalized Volume: adjust the sound to your surroundings
+个性化音量，根据周围环境调整音量
+
+Noise Cancellation with one AirPod in
+仅佩戴一只 AirPod 时使用主动降噪
+
+Volume Swipe: slide on a stem to change the volume
+在耳机柄上上下滑动以调节音量
+
+Charging case sounds
+充电盒提示音
+
+Closed
+已合上
+
+Charging case
+充电盒
+
 Prepare the Upgrade to Fedora {}…
 准备升级到 Fedora {}…
 
@@ -35196,6 +35442,21 @@ It plays as the computer starts from a copy of its own ({}) that an upgrade does
 
 Olo's start-up chime is an older version
 Olo 开机提示音使用旧版程序
+
+Olo can’t play the chime at boot
+Olo 无法在开机时播放提示音
+
+The program at {} is missing or can’t run.
+{} 处的程序不存在或无法运行。
+
+Doctor can replace it with the copy from your Olo installation.
+Doctor 可以用已安装的 Olo 中的副本替换它。
+
+Doctor needs a working copy of {} to repair it.
+Doctor 需要能正常运行的 {} 副本才能修复。
+
+Repair the Chime
+修复开机提示音
 
 Olo's chime plays as the computer starts
 开机时会播放 Olo 提示音
@@ -40923,6 +41184,15 @@ Train Again…
 
 No sound server is running.
 声音服务器未运行。
+
+No input devices.
+没有输入设备。
+
+No output devices.
+没有输出设备。
+
+Sound plays nowhere until you choose a device.
+选择设备后才会播放声音。
 
 Mouse defaults
 鼠标默认设置
