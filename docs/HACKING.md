@@ -3583,6 +3583,13 @@ shown and the pointer still wants that tip. Leaving or pressing cancels
 it. Only one request per looper can be outstanding. Cards and tips
 shown immediately still open synchronously.
 
+Scrolling a clipped label out from under the pointer dismisses its
+tip, including one that has yet to open. Closing the popup can make
+app_server report the same pointer position again. The kit remembers
+where the scroll dismissed the tip so that moving text cannot open a
+series of replacement tips. Move the pointer or press Command to read
+the new label. Scrolling another view leaves this tip alone.
+
 A tip is a popup of its own, never drawn inside the window (in a
 window smaller than what it says, it would be cut at the edge).
 `tip::on(element, key, text)` gives an element one, about the thing
@@ -4447,6 +4454,13 @@ room for the icon or tab buttons first. Where possible, keep both the
 word and the number that distinguish names like "bed A" and "bed B"
 with seasons 01 and 02 each. Tips, agent queries and selection still
 use the full names.
+
+In a folder panel, Select can follow a folder while its new name
+is on the way to disk. A listing under the old name can finish first
+with no entries or with a missing-folder error. Keep the pending
+selection and its row until the rename replies. If the folder moved,
+follow the selected child under its new path. If the rename failed,
+check the original folder again before accepting it.
 
 Go to File or Folder is in every panel as in Tracker (Ben, 2026-11-16:
 "i should be able to use the go to file/folder shortcut in a picker
@@ -12040,13 +12054,13 @@ Preferences ▸ Rex's caution, isn't empty space at the foot).
   edges are its lengths', nor a piece of a line set in pieces, which
   starts where the piece before it on its line ends: “· Not saved”
   after each name in Save All's report),
-  `off-centre` (text or an icon off-center in the band it sits in, or
-  lines one over the other in a band, such as the two characters on a
-  key of a keyboard's picture, when all of them together are; only
-  bands no clip cuts, since a card at the foot of a scroll view is
-  centered in the whole of it, not in what shows, and only icons no clip
-  cuts: a row's half scrolled under a menu bar isn't in the bar's
-  band), `cramped` (words squeezed into the band they are on, a
+  `off-centre` (text or an icon sits above or below the center of its
+  band). The check treats stacked lines as one block and skips
+  clipped bands and icons. An alert can have a title, an explanation
+  and buttons. Its leading icon should start level with the title.
+  Measuring it against the whole alert would count the button row
+  and flag a correctly placed icon.
+  `cramped` (words squeezed into the band they are on, a
   button's face, a plate, a pill: less than 3 points of it over or
   under their capitals, or less than 4 before or after them; a push
   button has 6.7 and 12, a small one 4 and 7. Ben, 2026-11-22, of a
@@ -17760,6 +17774,10 @@ display's scale, `olo_interface::scale_factor()`), so every separator
 is the same line at 1.25× and 1.75× and none falls between pixels; the
 popup is as tall as its pitch makes it (`Pitch::popup_height`) and a
 field's list opens with its row's label on the field's (`popup_over`).
+Wayland places a popup in whole points. At fractional scales, round
+its position and buffer width separately, and cover the last device
+pixel of the field. If the closest position puts the baseline a pixel
+off, shift the captions and marks together. Keep the hit areas in place.
 A label sits a point above the middle of its highlight (`LABEL_LIFT`:
 caps and descenders weigh the same), the ✓ is centered in the gutter
 before the labels (`CHECK_MIDDLE`, four or five points each side), and a
@@ -20578,8 +20596,16 @@ of graphics memory" says.
 Kache ▸ Settings groups size and cleanup limits under Store. Pool
 sets compile slots, test waits and processor use. Save writes the file.
 Restart kache applies those settings. On Btrfs, Index shows the size,
-extent count when known and copy-on-write state of `index.db`. Changing
-copy-on-write there restarts kache immediately.
+extent count when known and copy-on-write state of `index.db`. Before
+rewriting the index, Olo waits for the running service to stop and for
+its job to finish. It starts the service again only if it was running.
+If the rewrite succeeds and the service fails to start, Doctor keeps
+Undo for the file in Fixed.
+
+Kache and Doctor distinguish a missing settings file from one they
+cannot read. They leave linked, malformed or unreadable files alone.
+Doctor checks the contents again at Fix and at Undo so a later edit
+to `kache/config.toml` invalidates an earlier offer.
 
 Kache's SQLite index tuning (`kache:index-mode` and `kache:index-nocow`
 in `apps/doctor/src/checks.rs`, plus Kache ▸ Settings and
@@ -21996,6 +22022,13 @@ bounded recheck of runtime status. The NVIDIA clock lock is held by the
 follower's NVML context. Fine-grained runtime D3 remains available. On
 resume the follower reconciles hardware state again. `olo-gpu-tune show`
 reports GPU readback as JSON. `--wake` explicitly queries sleeping devices.
+
+When Doctor updates a running power mode follower, it keeps the old
+program and service file until it checks the restart. If the new
+service fails or systemd schedules a retry, Doctor checks that the
+files still match, restores the originals, reloads a restored unit
+and tries to start the old service. A failed state read or an edit
+during the update stops that recovery.
 
 **Not done from here: keeping a card awake while memory is short.**
 A runtime suspend of NVIDIA's card failed for good on 2026-11-20 with
@@ -24767,6 +24800,15 @@ offer).
   pan), formatted documents in `RichView`, sheets in `TableView`, and
   text, listings, fonts, sound and video. The window opens at the size
   its content asks (`ideal_size`) for the display it opens on.
+- Viewer and Quick Look use the same preview descriptions. Translate
+  file kinds, counts and status text. Keep filenames, document text,
+  tags and codec names as supplied. A page's accessible name combines
+  its translated page number with its original text.
+- A click on an explicit `file:/` or `file:///` link in a formatted
+  document uses `olo_xdg::open::Target::parse`. It decodes escaped
+  characters in the absolute path. Ordinary relative links still
+  start in the document's folder. This does not change which links
+  the kit detects in plain text.
 - A video's picture (View menu, `PreviewView::set_video_zoom`,
   `VideoZoom`): Actual Size (⌘0, as before: at most a frame pixel a
   device pixel, smaller to fit), Zoom to Fit (⌘9, as big as fits) or
@@ -28479,12 +28521,18 @@ state (`~/.local/state/olo/doctor/applied.json`: the finding, its
 title, the button's words, when, the steps). The window lists them
 under **Fixed**, each with when and what undoing does, and **Undo**;
 `olo-doctor --fix` lists them as `applied:ID`, and `--fix applied:ID`
-undoes one. Undone, an entry goes; one whose finding is found again
-goes too (the fix isn't in force), as does one a suggestion has an undo
-of its own for. A fix that fails part way keeps the undo of the steps
-that ran. Tested on files (applied, undone: as they were), in the
-helper's protocol, and in the window against a made-up entry. Fixes
-applied before this (2026-11-17) left nothing to undo by.
+undoes one. A successful Undo removes the entry. A failed repair
+keeps Undo for the steps that finished. The window keeps the error
+with that exact entry across rescans. If Undo fails, Try Again
+retries Undo. A later repair with the same ID starts with a clean row.
+
+Doctor usually retires the saved action when the original problem
+returns or a suggestion supplies its own Undo. A power mode update
+can leave new files in place while the service stays stopped. In
+that case Doctor verifies the installed files before offering Undo.
+If Start It succeeds on a second try, Undo stops the service before
+restoring those files. A later manual edit invalidates that offer.
+Doctor began recording these actions on November 17, 2026.
 
 What it looks for:
 
@@ -33661,6 +33709,11 @@ or input to the terminal also stops the timer, including input while
 the agent erases and redraws the prompt. A wheel step that
 sends an arrow counts as input. Scrolling through history, connecting
 another client or reading the screen leaves the timer alone.
+In Rex, wrapping a Codex edit destination at the edge of the pane
+keeps the deadline for that file. Rex uses the terminal's wrap marks
+to tell a wrapped filename from two lines. Before answering, it checks
+the destination and choices again. On older servers that send plain
+rows, the physical rows on both sides must also agree.
 The Rex service also checks the answer list before an automatic
 reply. An explicit reply still has to match the current question.
 Terminal saves Stop with the window, even for a hidden tab. A redraw
@@ -36545,9 +36598,27 @@ deferred so the Tracker can update the window back):
   and which left a device pixel of ground before the next column at
   1.5× and 1.75× (the layout review's seam; `style::Rule::Etched` is
   for a panel's ground).
-  Editing a name is a `TextField` over the label (items.rs `Rename`);
-  Return or a click elsewhere renames, Escape doesn't. In the list view
-  it's over the Name cell (`ColumnListView::over_cell`), no wider than
+  To edit a name, Tracker puts a `TextField` over the label
+  (`items.rs`, `Rename`). Return or a click elsewhere accepts the
+  name. Escape cancels. Tracker runs the rename on a worker because
+  even a local path can be on a slow mount. If the file system
+  refuses a rename that protects the destination, Tracker explains
+  why it stopped. Save As and the folder picker use the same
+  explanation for a new folder. Never retry with a plain rename
+  after checking a free name. Another program could take the name
+  in between. After a failure, Tracker restores the typed name only
+  if the same file and edit are still selected. Each attempt has its
+  own ID so that two requests for the same name cannot take each
+  other's replies. An earlier alert must never submit a half-typed
+  name. Press Return to retry the rejected name. Clicking elsewhere
+  submits only a changed name. Tracker shows failed renames one at
+  a time and waits for the last warning to close before reopening
+  the field for the current edit.
+  When a Tracker alert takes the keyboard from the desktop, closing
+  it can return the keyboard to that desktop on the same connection.
+  Changing windows or workspaces takes precedence.
+  In the list view, the field goes over the Name cell
+  (`ColumnListView::over_cell`), no wider than
   the column (`Rename::element_within`): a name longer than the column
   scrolls in it. The list view, Find's results and Go To's names key
   their rows by what each shows (`folder::row_key`: the path, size,
@@ -44218,18 +44289,16 @@ cannot list or change shares (`Shares` and `SetShares`). See
 "Passwords for agent screens". Run the blocking `olo_keychain::call`
 on a worker thread.
 
-One Passwords serves a display: `serve` refuses ("already
-served") where another answers, and takes a socket nothing answers. So
-before the process exits, Passwords releases both sockets, the keychain's and
-the SSH agent's (`Served` in main.rs: removed if still the files it
-bound, never another's): the kit runs a program on after it quits for
-what it copied, giving up its launch name, and a Passwords opened
-meanwhile found the old one serving, served nothing, and went on so
-once the old one had gone. Chrome's passkeys and logins then answered
-"Passwords isn't running" and Google showed its own QR sheet (Ben's
-google-setup screen, 2026-11-18; found by the second investigator,
-made to happen and stop happening in a test session: text copied in
-Passwords, Quit, Passwords again, the clipboard taken). Requests: `Logins {url}` (title and username of each
+One copy of Passwords serves each display. `serve` returns "already
+served" if another copy answers. When you quit, the kit can keep the
+process alive to supply text you copied. Passwords releases its keychain
+and SSH agent sockets at Quit so a new copy can answer while the old
+one holds the clipboard. `Served` in `main.rs` checks the device and
+inode before removing either socket. This fixed a Google sign-in
+failure on November 18, 2026. Copy text in Passwords, quit, open it
+again and request a login in Chrome before pasting the copied text.
+
+Requests include `Logins {url}` (title and username of each
 login whose website fits the page, honoring 1Password's autofill
 setting; `Locked` if locked), `Fill {url, vault, id}`, `Check {url,
 username, password}` (`Known`, `New` or `Changed`), `Save {…, replace}`,
@@ -59034,6 +59103,11 @@ pressed while the folder is being made or given its name waits for that,
 and Select chooses the folder even when a listing still under way is
 without it. Choosing another row, or going to another folder, also takes
 the name, and the panel stays with what the person chose.
+
+The kit and Armada put a name field inside the folder row. Give
+the field equal top and bottom insets in device pixels. Rounding
+the top inset and height separately at 150% puts the typed name
+one pixel below the other columns.
 
 A name refused, in the picker, the panels or a File Manager's Edit Name,
 is said and is there to edit again with all of it selected, while the
