@@ -481,29 +481,21 @@ pub fn read_heard_newer_at(path: &Path, app_release: Option<&str>) -> Option<Str
 }
 
 /// Start watching the Olo session's `Heard` file with zero polling (inotify via `olo_kit::watch`).
-/// On standalone desktops (or when the Olo runtime directory does not exist), returns `None` and
-/// installs no watcher.
+/// Standalone Armada has no desktop update service.
 pub fn start_heard_watch(standalone: bool, app_release: Option<String>, messenger: olo_kit::Messenger<Msg>) -> Option<olo_kit::watch::Watch> {
     if standalone || cfg!(test) {
         return None;
     }
-    let dir = olo_xdg::state_runtime_dir();
-    if !dir.is_dir() {
-        return None;
-    }
     let path = desktop_heard_path();
-    let file_name = path.file_name()?.to_owned();
-    let initial_exists = path.is_file();
-    let initial = if initial_exists { read_heard_newer_at(&path, app_release.as_deref()) } else { None };
-    if initial_exists || initial.is_some() {
-        messenger.send(Msg::DesktopHeard { exists: initial_exists, newer: initial });
-    }
-    olo_kit::watch::watch([dir], move |changed| {
-        if changed.iter().any(|p| p.file_name() == Some(file_name.as_os_str())) {
-            let exists = path.is_file();
-            let next = if exists { read_heard_newer_at(&path, app_release.as_deref()) } else { None };
-            messenger.send(Msg::DesktopHeard { exists, newer: next });
+    let present = std::sync::atomic::AtomicBool::new(false);
+    olo_kit::watch::follow_files([path.clone()], move |_| {
+        let exists = path.is_file();
+        let was_present = present.swap(exists, std::sync::atomic::Ordering::Relaxed);
+        if !exists && !was_present {
+            return;
         }
+        let newer = if exists { read_heard_newer_at(&path, app_release.as_deref()) } else { None };
+        messenger.send(Msg::DesktopHeard { exists, newer });
     })
 }
 
