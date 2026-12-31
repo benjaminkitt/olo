@@ -557,25 +557,23 @@ pub fn warning_mark(g: &mut Painter, left: Pixels, baseline: Pixels) {
     style::fill_rect(g, Bounds::from_corners(at(sx, dot), at(sx + stem, (dot + stem).min(y1 - 1.0))), ink);
 }
 
-/// A caution under a choice: a 12-point amber triangle with a "!", for
-/// the check box column ([`m::MARK_SIZE`] wide), centred on the first
-/// line of a note in the small size beside it, so the warning's colour
-/// is on the mark and the words stay calm (Preferences ▸ Rex's "Give your
-/// SSH keys only to a host you trust…", and Olo Agent Armada's under Edit
-/// Host's SSH keys). Agents read the words beside it.
+/// An amber triangle under a check box, as in Armada's Edit Host.
+/// Its base aligns with the first line of the small note beside it.
+/// The note supplies the accessible text.
 pub fn caution_mark() -> Element {
     let h = style::line_row(style::SMALL_SIZE);
     canvas(move |g, b| {
         let p = theme::palette();
         let fill_ink = style::c(olo_theme::readable(p.warning, p.panel_background, 3.0));
         let ex_ink = if p.mode == olo_theme::ThemeMode::Dark { style::c(p.document_background) } else { olo_interface::white() };
-        let base = style::baseline_at(g, b.center().y, style::SMALL_SIZE);
-        let cy = base - px(style::SMALL_SIZE * style::CAP_HEIGHT / 2.0) + px(1.0);
+        let line = style::SMALL_SIZE * style::LINE_HEIGHT;
+        let base = style::paragraph_baseline(g, b.top(), line, style::SMALL_SIZE, style::ui_font(FontWeight::NORMAL));
+        let cy = base - px(4.6);
         let cx = b.left() + px(m::MARK_SIZE / 2.0);
         let mut tri = olo_interface::PathBuilder::fill();
         tri.move_to(point(cx, cy - px(5.2)));
-        tri.line_to(point(cx + px(5.6), cy + px(4.6)));
-        tri.line_to(point(cx - px(5.6), cy + px(4.6)));
+        tri.line_to(point(cx + px(5.6), base));
+        tri.line_to(point(cx - px(5.6), base));
         tri.close();
         if let Ok(path) = tri.build() {
             g.paint_path(path, fill_ink);

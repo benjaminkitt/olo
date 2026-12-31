@@ -453,13 +453,16 @@ pub fn countdown_box_about(
     .paint_key(key)
     .absolute()
     .inset_0();
-    let stop = crate::widgets::Button::new("Stop").small().id(id).on_click(on_stop);
+    // A single line and its button share one height and baseline.
+    // With a second line, center the small button beside both lines.
+    let stop = crate::widgets::Button::new("Stop").id(id).on_click(on_stop);
+    let stop = if about.is_some() { stop.small() } else { stop.min_width(0.0) };
     let mut words = div().flex().flex_row().items_center().gap(px(m::MARK_GAP));
     if let Some(lead) = lead {
         words = words.child(lead);
     }
     let words = words.child(StringView::new(text));
-    // (Its parts' height: its words' row, the line under it, and Stop's, shorter.)
+    // Stop fits inside the height of the words and any detail below them.
     let parts = m::CONTROL_HEIGHT + if about.is_some() { m::LABEL_ROW } else { 0.0 };
     let words = match about {
         // (As wide as its words, to its most: a cut line is given its width.)
@@ -485,7 +488,7 @@ mod tests {
 
     #[test]
     fn pressing_stop_does_not_also_click_the_terminal() {
-        use crate::lint::{DRAWN_GUARD, Lint, drawn};
+        use crate::lint::{DRAWN_GUARD, Lint, drawn, until_drawn};
         use olo_interface::{Cx, InteractiveElement as _, MouseButton, View};
         use std::sync::mpsc;
 
@@ -503,6 +506,16 @@ mod tests {
         let _lint = Lint::new();
         let (tx, rx) = mpsc::channel();
         let window = crate::open_window(crate::WindowOptions::new("Countdown", 460., 200.), move |_| Pane(tx));
+        for scale in [1.25, 1.5, 1.75, 2., 1.] {
+            drawn(&window, move |cx| cx.set_headless_scale(scale));
+            until_drawn(&window, "the countdown to take the display scale", move |_, cx| cx.scale_factor() == scale && !cx.resize_pending() && !cx.commit_held());
+            let lines = drawn(&window, crate::review::drawn_lines);
+            let baseline = |text: &str| {
+                let (_, y, _) = lines.iter().find(|(s, ..)| s == text).unwrap_or_else(|| panic!("missing {text} in {lines:?}"));
+                (y * scale).round() as i32
+            };
+            assert_eq!(baseline("Yes in 5 s"), baseline(crate::words::tr("Stop")), "at {scale}×");
+        }
         let nodes = drawn(&window, |cx| crate::agent::tree(cx).nodes);
         let stop = nodes.iter().find(|n| n.role == "Button").unwrap();
         for at in [point(px(stop.x + stop.width / 2.), px(stop.y + stop.height / 2.)), point(px(15.), px(150.))] {
