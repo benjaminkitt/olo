@@ -145,6 +145,12 @@ pub trait Holder: Send + Sync + 'static {
 
     /// Takes what a view asks, on the app's looper.
     fn ask(&self, ask: FolderAsk);
+
+    /// A local rename can finish after another edit of the same name.
+    /// Tracker returns the attempt number with its reply.
+    fn rename_local(&self, win: u64, path: PathBuf, name: String, _attempt: u64) {
+        self.ask(FolderAsk::Rename { win: Some(win), path, name });
+    }
     /// Opening a second folder can finish after the user has switched projects or windows.
     /// A holder that groups views can put the new one beside its source.
     fn open_from(&self, _win: u64, path: PathBuf, from: Option<PathBuf>) {
@@ -246,9 +252,22 @@ pub(crate) mod asked {
 
     static ASKED: Mutex<Vec<(&str, PathBuf)>> = Mutex::new(Vec::new());
 
+    static RENAMES: Mutex<Vec<(PathBuf, String, u64)>> = Mutex::new(Vec::new());
+
+    pub fn take_rename(path: &Path) -> Option<(String, u64)> {
+        let mut sent = RENAMES.lock().unwrap_or_else(|e| e.into_inner());
+        let at = sent.iter().position(|(p, _, _)| p == path)?;
+        let (_, name, attempt) = sent.remove(at);
+        Some((name, attempt))
+    }
+
     struct Recorder;
 
     impl Holder for Recorder {
+        fn rename_local(&self, _: u64, path: PathBuf, name: String, attempt: u64) {
+            RENAMES.lock().unwrap_or_else(|e| e.into_inner()).push((path, name, attempt));
+        }
+
         fn ask(&self, ask: FolderAsk) {
             let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
             match ask {

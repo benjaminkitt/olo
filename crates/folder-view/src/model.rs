@@ -26,6 +26,15 @@ pub enum PendingSelection {
     History(PathBuf),
     Folder(PathBuf),
     Items(Vec<PathBuf>),
+    /// Keep the submitted edit until the worker answers and the new
+    /// name appears. The watch can update the listing before either.
+    Rename {
+        attempt: u64,
+        old: PathBuf,
+        typed: String,
+        ident: (u64, u64),
+        new: Option<PathBuf>,
+    },
     /// Only the response to this guarded listing may select these files.
     Revealed(u64, Vec<PathBuf>),
     Restored(Vec<PathBuf>, Vec<Option<SavedIdentity>>),
@@ -35,6 +44,7 @@ impl PendingSelection {
     fn as_slice(&self) -> &[PathBuf] {
         match self {
             Self::History(path) | Self::Folder(path) => std::slice::from_ref(path),
+            Self::Rename { new, .. } => new.as_slice(),
             Self::Items(paths) | Self::Revealed(_, paths) | Self::Restored(paths, _) => paths,
         }
     }
@@ -595,6 +605,7 @@ impl FolderWin {
 
     /// Start editing the name of `p` in place.
     pub fn edit_name(&mut self, p: &Path, cx: &mut Cx<Self>) {
+        self.cancel_rename_reply();
         self.select_path(p);
         // (A name is edited only where its app changes files.)
         if !self.may_change() {
@@ -617,6 +628,7 @@ impl FolderWin {
                 TextFieldEvent::Typed(_) => {}
             }
         });
+        self.rename_warning = false;
         self.editing = Some(rename);
         self.pending_edit = None;
         if self.path_edit.take().is_some() {
@@ -725,10 +737,14 @@ impl FolderWin {
         self.request_selection(k, dir, PendingSelection::Items(paths));
     }
 
-    // A watch event can show a row before the listing arrives. A new
-    // choice there supersedes the selection saved with the old window.
-    pub(super) fn cancel_restored_selection(&mut self) {
-        self.pending_select.retain(|(_, request)| !matches!(request, PendingSelection::Restored(..)));
+    // A click can arrive before a saved selection or a renamed item
+    // appears in the listing. The new choice takes precedence.
+    pub(super) fn cancel_old_selection(&mut self) {
+        self.pending_select.retain(|(_, request)| !matches!(request, PendingSelection::Restored(..) | PendingSelection::Rename { .. }));
+    }
+
+    pub(super) fn cancel_rename_reply(&mut self) {
+        self.pending_select.retain(|(_, request)| !matches!(request, PendingSelection::Rename { .. }));
     }
 
     pub(super) fn restore_selection(&mut self, paths: Vec<PathBuf>, identities: Vec<Option<SavedIdentity>>) {
@@ -753,6 +769,9 @@ impl FolderWin {
     pub(crate) fn select_pending(&mut self, k: usize, landed: bool) {
         let dir = self.column_at(k).0.to_owned();
         let Some((_, selection)) = self.pending_select.iter().find(|(d, _)| *d == dir).cloned() else { return };
+        if matches!(selection, PendingSelection::Rename { new: None, .. }) {
+            return;
+        }
         if let PendingSelection::Revealed(generation, _) = &selection {
             if k != 0 || *generation != self.root_generation {
                 self.pending_select.retain(|(d, _)| *d != dir);
@@ -806,7 +825,15 @@ impl FolderWin {
     fn select_in(&mut self, k: usize, selection: &PendingSelection) -> bool {
         let paths = selection.as_slice();
         let (_, entries, list) = self.column_at(k);
-        let rows: Vec<usize> = if let PendingSelection::Restored(_, identities) = selection {
+        let rows: Vec<usize> = if let PendingSelection::Rename { old, new: Some(new), typed, ident, .. } = selection {
+            // A filename edit can change the file kind. A trusted
+            // launcher label edit keeps the name and replaces the file.
+            entries
+                .iter()
+                .position(|e| e.path == *new && if old == new { e.active_launcher().and_then(|l| l.application_name()) == Some(typed.as_str()) } else { e.ident == Some(*ident) })
+                .into_iter()
+                .collect()
+        } else if let PendingSelection::Restored(_, identities) = selection {
             let expected: HashMap<_, _> = paths.iter().zip(identities).collect();
             entries.iter().enumerate().filter_map(|(i, e)| expected.get(&e.path)?.as_ref()?.matches(e).then_some(i)).collect()
         } else {

@@ -346,7 +346,7 @@ impl FolderWin {
 
     pub(crate) fn begin_active_selection(&mut self) -> (&mut Vec<Entry>, &mut ListState) {
         if self.view != crate::ViewMode::Columns {
-            self.cancel_restored_selection();
+            self.cancel_old_selection();
             return self.current_mut();
         }
         if self.active_pane().is_none() {
@@ -358,6 +358,7 @@ impl FolderWin {
     // A new choice supersedes any pending selection here or below.
     // Parent columns may still be waiting to highlight this folder.
     fn begin_column_selection(&mut self, k: usize) -> (&mut Vec<Entry>, &mut ListState) {
+        self.cancel_rename_reply();
         if k == 0 {
             self.pending_select.clear();
             (&mut self.entries, &mut self.list)
@@ -453,6 +454,7 @@ impl FolderWin {
             }
             "right" => {
                 if cur.is_some_and(|c| entries[c].is_dir) && self.panes.len() > k {
+                    self.cancel_rename_reply();
                     self.active = k + 1;
                     let p = &mut self.panes[k];
                     if p.list.selected.is_empty() {
@@ -621,7 +623,7 @@ impl FolderWin {
             return;
         }
         if self.editing.is_some() {
-            self.end_rename(true, cx);
+            self.leave_rename(cx);
         }
         self.end_path_edit(cx);
         self.focus.focus(cx);

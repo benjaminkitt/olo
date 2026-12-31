@@ -616,8 +616,14 @@ fn in_private_home() -> bool {
 type Release = std::sync::mpsc::Sender<()>;
 static READING: std::sync::OnceLock<std::sync::mpsc::Sender<Release>> = std::sync::OnceLock::new();
 
-/// Hold a local lookup until the hub answers another message.
-pub(super) fn before_open() {
+pub(super) fn hold_disk() -> std::sync::mpsc::Receiver<Release> {
+    let (reading, held) = std::sync::mpsc::channel();
+    READING.set(reading).unwrap();
+    held
+}
+
+/// Hold a local file operation until the hub answers another message.
+pub(super) fn before_disk() {
     if let Some(reading) = READING.get() {
         let (release, held) = std::sync::mpsc::channel();
         reading.send(release).unwrap();
@@ -632,39 +638,57 @@ fn a_slow_local_open_keeps_the_tracker_hub_responsive() {
     }
     use std::{sync::mpsc, time::Duration};
     struct Ping;
-    let (reading, held) = mpsc::channel();
-    READING.set(reading).unwrap();
+    let held = hold_disk();
     let (answer, heard) = mpsc::channel();
     let (opened, folder) = mpsc::channel();
+    let (renamed, finished) = mpsc::channel();
+    let (closed, gone) = mpsc::channel();
     let ended = lint::program_that_ends(move |app| {
         olo_folder_view::set_holder(holder::Tracker { hosted: false });
         let mut hub = Hub::new(Default::default(), None, Notifier::new(olo_kit::proxy(), "Tracker", APP_ID));
         let mut opened = Some(opened);
         olo_kit::message_handler(app, move |message, _| {
             if message.is::<Ping>() {
-                let _ = answer.send(());
+                let _ = answer.send(HostedFolders::busy());
                 return;
             }
+            if matches!(message.downcast_ref::<ToHub>(), Some(ToHub::Asked(FolderAsk::Closed(_)))) {
+                let _ = closed.send(());
+            }
+            let completed = matches!(message.downcast_ref::<ToHub>(), Some(ToHub::Renamed { .. }));
             hub.message(message);
-            if let Some(Shown { win: Win::Folder(window), .. }) = hub.windows.first()
+            if completed {
+                let _ = renamed.send(HostedFolders::busy());
+            }
+            if let Some(Shown { id, win: Win::Folder(window), .. }) = hub.windows.first()
                 && let Some(send) = opened.take()
             {
-                let _ = send.send(window.clone());
+                let _ = send.send((*id, window.clone()));
             }
         });
     });
-    let check = || {
-        let release = held.recv_timeout(Duration::from_secs(10)).expect("the disk lookup started");
+    let check = |last: Option<&WindowHandle<FolderWin>>| {
+        let release = held.recv_timeout(Duration::from_secs(10)).expect("the disk operation started");
+        if let Some(window) = last {
+            window.close();
+            gone.recv_timeout(Duration::from_secs(10)).expect("the last folder closed");
+        }
         olo_kit::proxy().send(Ping);
         let reply = heard.recv_timeout(Duration::from_secs(5));
         release.send(()).unwrap();
-        reply.expect("the hub stopped answering until the disk replied");
+        assert_eq!(reply.expect("the hub stopped answering until the disk replied"), last.is_some());
     };
     olo_kit::proxy().send(Launch::new(vec![fs::home().join("missing").into_os_string().into_string().unwrap()], None));
-    check();
+    check(None);
     to_hub(FolderAsk::Open { path: fs::home(), from: None });
-    check();
-    folder.recv_timeout(Duration::from_secs(10)).expect("the requested folder opened").close();
+    check(None);
+    let (id, window) = folder.recv_timeout(Duration::from_secs(10)).expect("the requested folder opened");
+    let old = fs::home().join("Private note");
+    olo_folder_view::holder().rename_local(id, old.clone(), "Plans".into(), 1);
+    check(Some(&window));
+    assert!(!finished.recv_timeout(Duration::from_secs(10)).expect("the rename finished"));
+    assert!(!old.exists());
+    assert_eq!(std::fs::read(fs::home().join("Plans")).unwrap(), b"Friday");
     ended.recv_timeout(Duration::from_secs(10)).expect("Tracker closed");
 }
 

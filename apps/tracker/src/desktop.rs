@@ -272,6 +272,10 @@ fn refresh_launchers(launchers: &mut HashMap<PathBuf, Entry>, items: &mut [Item]
     changed
 }
 
+/// One name field and the device and inode shown when it opened.
+/// A later edit of the same file has a different Arc.
+pub type NameEdit = Arc<(u64, u64)>;
+
 /// What the desktop is told: by the app, by itself later.
 pub enum DesktopMsg {
     /// The first listing, taken after watch registration.
@@ -284,6 +288,10 @@ pub enum DesktopMsg {
     Leftovers(crate::ops::Leftovers),
     /// `from` is `to` now: its icon's place goes with it.
     Renamed(Vec<(PathBuf, PathBuf)>),
+    /// The person dismissed the alert about this name.
+    EditNameAgain(PathBuf, String, NameEdit),
+    /// A rename warning is about to take focus or has just closed.
+    RenameWarning(bool),
     /// Icons back where they were (Undo, Redo).
     PutPlaces(Placed),
     ReserveDrop {
@@ -317,6 +325,8 @@ pub struct Desktop {
     band: Option<Band>,
     /// A ~/Desktop item whose name is being edited in place.
     editing: Option<Rename>,
+    name_edit: Option<NameEdit>,
+    rename_warning: bool,
     focus_after_edit: bool,
     /// Where icons were put by hand (the rest fill the grid around them).
     places: Places,
@@ -730,6 +740,8 @@ impl Desktop {
             waiting: BTreeSet::new(),
             band: None,
             editing: None,
+            name_edit: None,
+            rename_warning: false,
             focus_after_edit: false,
             places: Places::default(),
             pending_drops: HashMap::new(),
@@ -985,6 +997,7 @@ impl Desktop {
     }
 
     pub fn select_paths(&mut self, paths: &[PathBuf]) {
+        self.name_edit = None;
         self.waiting.clear();
         self.restore_selection(paths);
     }
@@ -1000,6 +1013,8 @@ impl Desktop {
             self.waiting.clear();
             self.selected = BTreeSet::from([i]);
             let e = &self.items[i].entry;
+            self.name_edit = e.ident.map(Arc::new);
+            self.rename_warning = false;
             let rename = Rename::new(p.to_owned(), Some(e), cx);
             cx.subscribe(&rename.field, |d: &mut Desktop, e: &TextFieldEvent, cx| {
                 if matches!(e, TextFieldEvent::Entered) {
@@ -1252,10 +1267,19 @@ impl Desktop {
         let Some(r) = self.editing.take() else { return };
         if commit && !r.target_changed() {
             let name = r.text(cx);
-            to_hub(FolderAsk::Rename { win: None, path: r.path, name });
+            crate::Hub::rename(None, r.path, name, None, self.name_edit.clone());
+        } else {
+            self.name_edit = None;
         }
         self.focus_after_edit = true;
         cx.invalidate();
+    }
+
+    // Leaving a rejected name untouched dismisses the field. Return
+    // remains an explicit request to try that name again.
+    fn leave_name(&mut self, cx: &mut Cx<Self>) {
+        let changed = self.editing.as_ref().is_some_and(|edit| !edit.retry_unchanged(cx));
+        self.end_rename(changed, cx);
     }
 
     /// The desktop's commands (its menus' and its keys').
@@ -1425,7 +1449,7 @@ impl Desktop {
             return;
         }
         if self.editing.is_some() {
-            self.end_rename(true, cx);
+            self.leave_name(cx);
         }
         self.focus.focus(cx);
         let bar = self.geometry(cx);
@@ -1440,6 +1464,9 @@ impl Desktop {
         // taken the first click's place between clicks.
         let opens = e.button == MouseButton::Left && e.click_count >= 2 && item.is_some() && item == previous;
         let was_selected = hit.is_some_and(|i| self.selected.contains(&i));
+        if !was_selected || ctrl || shift {
+            self.name_edit = None;
+        }
         match hit {
             // Kept for the menu, or a drag, if it's one of them; ⌘ or ⇧
             // adds it (icons placed anywhere have no order for a range).
@@ -1671,6 +1698,23 @@ impl View for Desktop {
                     self.renamed(from, to);
                 }
             }
+            DesktopMsg::RenameWarning(opening) => {
+                self.rename_warning = opening && self.editing.is_some();
+                return;
+            }
+            DesktopMsg::EditNameAgain(path, typed, edit) => {
+                if self.editing.is_some() || !self.name_edit.as_ref().is_some_and(|current| Arc::ptr_eq(current, &edit)) {
+                    return;
+                }
+                let Some(item) = self.selected.first().and_then(|&i| self.items.get(i)) else { return };
+                if self.selected.len() != 1 || item.entry.path != path || item.entry.ident != Some(*edit) {
+                    return;
+                }
+                self.edit_name(&path, cx);
+                if let Some(rename) = self.editing.as_mut() {
+                    rename.retry(typed, cx);
+                }
+            }
             DesktopMsg::PutPlaces(moved) => self.put_places(&moved),
             DesktopMsg::ReserveDrop { job, count, at, snap } => {
                 self.geometry(cx);
@@ -1714,11 +1758,12 @@ impl View for Desktop {
     }
 
     fn window_activated(&mut self, active: bool, cx: &mut Cx<Self>) {
-        if !active {
-            self.last_click = None;
-            if self.editing.is_some() {
-                self.end_rename(true, cx);
-            }
+        if active {
+            return;
+        }
+        self.last_click = None;
+        if !std::mem::take(&mut self.rename_warning) && self.editing.is_some() {
+            self.leave_name(cx);
         }
     }
 
@@ -2310,6 +2355,8 @@ mod tests {
         Open(PathBuf),
         DropInto(PathBuf),
         JobFinished,
+        WarningClosed,
+        Refused(PathBuf, String, NameEdit),
         Drag(Vec<PathBuf>),
         Trash(Vec<PathBuf>),
     }
@@ -2378,11 +2425,22 @@ mod tests {
                     return;
                 }
                 if let Some(hub) = &mut jobs {
-                    let finished = matches!(message.downcast_ref::<ToHub>(), Some(ToHub::JobDone(..)));
+                    let finished = matches!(message.downcast_ref::<ToHub>(), Some(ToHub::JobDone(..) | ToHub::Renamed { .. }));
+                    let dismissed = matches!(message.downcast_ref::<ToHub>(), Some(ToHub::RenameWarningClosed(_)));
                     hub.message(message);
                     if finished {
                         let _ = tx.send(Request::JobFinished);
+                    } else if dismissed {
+                        let _ = tx.send(Request::WarningClosed);
                     }
+                    return;
+                }
+                if let Some(ToHub::Renamed { request, old, again: Some(typed), result: Err(_), .. }) = message.downcast_ref::<ToHub>()
+                    && let Some(edit) = &request.desktop
+                {
+                    let reply = Request::Refused(old.clone(), typed.clone(), edit.clone());
+                    drop(message);
+                    let _ = tx.send(reply);
                     return;
                 }
                 let Some(ToHub::Asked(ask)) = message.downcast_ref::<ToHub>() else { return };
@@ -2584,6 +2642,292 @@ mod tests {
                 click(d, cx, at, 1);
                 assert_eq!(d.selected_paths(), [desktop_dir().join("Albums")]);
             });
+        });
+    }
+
+    #[test]
+    fn two_failed_renames_show_one_warning_at_a_time_and_retry_only_the_last_edit() {
+        desktop_test("two_failed_renames_show_one_warning_at_a_time_and_retry_only_the_last_edit", &["Draft", "Taken", "Other"], |window, heard| {
+            let held = crate::hosted_tests::hold_disk();
+            olo_kit::proxy().send(window.clone());
+            let submit = |name: &'static str| {
+                on_desktop(window, move |d, cx| {
+                    d.edit_name(&desktop_dir().join("Draft"), cx);
+                    d.editing.as_ref().unwrap().field.update(cx, |f, cx| f.set_text(name, cx));
+                    d.end_rename(true, cx);
+                });
+                held.recv_timeout(GUARD).expect("the rename started")
+            };
+            let dismiss = || {
+                let warnings = olo_kit::ask_windows_with(GUARD, |cx, found| {
+                    if cx.update_main_view(|_: &mut olo_kit::widgets::Alert, _| ()).is_some() {
+                        let _ = found.send(cx.window_id());
+                        cx.request_close();
+                    }
+                });
+                assert_eq!(warnings.len(), 1);
+                assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::WarningClosed);
+                warnings[0]
+            };
+            #[derive(PartialEq, Eq, Clone, Copy)]
+            enum Case {
+                InOrder,
+                Reversed,
+                ChangedSelection,
+                LaterEdit,
+                Closed,
+            }
+            use Case::*;
+            for case in [InOrder, Reversed, ChangedSelection, LaterEdit, Closed] {
+                let mut attempts = [submit("Taken"), submit("Other")];
+                if case == Reversed {
+                    attempts.reverse();
+                }
+                for reply in attempts {
+                    reply.send(()).unwrap();
+                    assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::JobFinished);
+                }
+                if case == Closed {
+                    window.close();
+                } else {
+                    on_desktop(window, move |d, cx| match case {
+                        ChangedSelection => d.select_paths(&[desktop_dir().join("Taken")]),
+                        LaterEdit => {
+                            d.edit_name(&desktop_dir().join("Draft"), cx);
+                            d.editing.as_ref().unwrap().field.update(cx, |f, cx| f.set_text("Pending", cx));
+                        }
+                        _ => {}
+                    });
+                }
+                let first = dismiss();
+                if case == Reversed {
+                    on_desktop(window, |d, _| assert!(d.editing.is_none()));
+                }
+                assert_ne!(first, dismiss());
+                if case == Closed {
+                    break;
+                }
+                on_desktop(window, move |d, cx| {
+                    match case {
+                        ChangedSelection => {
+                            assert_eq!(d.selected_paths(), [desktop_dir().join("Taken")]);
+                            assert!(d.editing.is_none());
+                        }
+                        LaterEdit => assert_eq!(d.editing.as_ref().unwrap().text(cx), "Pending"),
+                        _ => assert_eq!(d.editing.as_ref().unwrap().text(cx), "Other"),
+                    }
+                    d.end_rename(false, cx);
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn a_late_return_of_focus_between_rename_alerts_never_submits_a_draft() {
+        desktop_test("a_late_return_of_focus_between_rename_alerts_never_submits_a_draft", &["Draft", "Taken", "Other"], |window, heard| {
+            let held = crate::hosted_tests::hold_disk();
+            olo_kit::proxy().send(window.clone());
+            let edit = |name: &'static str, submit| {
+                on_desktop(window, move |d, cx| {
+                    d.edit_name(&desktop_dir().join("Draft"), cx);
+                    d.editing.as_ref().unwrap().field.update(cx, |f, cx| f.set_text(name, cx));
+                    if submit {
+                        d.end_rename(true, cx);
+                    }
+                });
+            };
+            let dismiss = || {
+                // Only the desktop's looper is held. The warnings can
+                // still close and hand the keyboard back to it.
+                olo_kit::all_windows(|cx| {
+                    if cx.update_main_view(|_: &mut olo_kit::widgets::Alert, _| ()).is_some() {
+                        cx.request_close();
+                    }
+                });
+                assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::WarningClosed);
+            };
+            for both_closed in [false, true] {
+                edit("Taken", true);
+                let first = held.recv_timeout(GUARD).unwrap();
+                edit("Other", true);
+                let second = held.recv_timeout(GUARD).unwrap();
+                edit("Pending", false);
+                for release in [first, second] {
+                    release.send(()).unwrap();
+                    assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::JobFinished);
+                }
+                if !both_closed {
+                    on_desktop(window, |_, cx| cx.headless_active(false));
+                    assert!(olo_kit::wait_for_display_input(GUARD));
+                }
+
+                // Queue real display notifications while this looper is
+                // occupied. Deliver them during the second warning and,
+                // on the next pass, after both warnings have closed.
+                let (step, events) = std::sync::mpsc::channel();
+                let (posted, ready) = std::sync::mpsc::channel();
+                window.with(move |cx| {
+                    posted.send(()).unwrap();
+                    while let Ok(active) = events.recv_timeout(GUARD) {
+                        cx.headless_active(active);
+                        posted.send(()).unwrap();
+                    }
+                });
+                ready.recv_timeout(GUARD).unwrap();
+                let focus = |active| {
+                    step.send(active).unwrap();
+                    ready.recv_timeout(GUARD).unwrap();
+                    assert!(olo_kit::wait_for_display_input(GUARD));
+                };
+                if both_closed {
+                    focus(false);
+                }
+                dismiss();
+                focus(true);
+                focus(false);
+                if both_closed {
+                    dismiss();
+                    focus(true);
+                }
+                drop(step);
+                on_desktop(window, |d, cx| {
+                    assert_eq!(d.editing.as_ref().unwrap().text(cx), "Pending");
+                    assert!(!crate::HostedFolders::busy());
+                });
+                if !both_closed {
+                    dismiss();
+                    on_desktop(window, |d, cx| d.end_rename(false, cx));
+                }
+            }
+            // The next ordinary switch still commits the changed name.
+            on_desktop(window, |_, cx| cx.headless_active(false));
+            held.recv_timeout(GUARD).expect("the actual switch submitted the draft").send(()).unwrap();
+            assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::JobFinished);
+            assert!(desktop_dir().join("Pending").is_dir());
+            assert!(!desktop_dir().join("Draft").exists());
+        });
+    }
+
+    #[test]
+    fn a_rename_alert_leaves_a_later_desktop_name_open() {
+        desktop_test("a_rename_alert_leaves_a_later_desktop_name_open", &["Draft", "Taken"], |window, heard| {
+            let held = crate::hosted_tests::hold_disk();
+            olo_kit::proxy().send(window.clone());
+            on_desktop(window, |d, cx| {
+                d.edit_name(&desktop_dir().join("Draft"), cx);
+                d.editing.as_ref().unwrap().field.update(cx, |f, cx| f.set_text("Taken", cx));
+                d.end_rename(true, cx);
+            });
+            let first = held.recv_timeout(GUARD).expect("the rename started");
+            on_desktop(window, |d, cx| {
+                d.edit_name(&desktop_dir().join("Draft"), cx);
+                d.editing.as_ref().unwrap().field.update(cx, |f, cx| f.set_text("Partial", cx));
+            });
+            first.send(()).unwrap();
+            assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::JobFinished);
+            // The headless display leaves activation to the test.
+            on_desktop(window, |d, cx| {
+                d.window_activated(false, cx);
+                assert_eq!(d.editing.as_ref().unwrap().text(cx), "Partial");
+                // Returning to the desktop and leaving it again commits
+                // normally, even with the earlier warning still open.
+                d.window_activated(true, cx);
+                d.window_activated(false, cx);
+                assert!(d.editing.is_none());
+            });
+            held.recv_timeout(GUARD).expect("the second rename started").send(()).unwrap();
+            assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::JobFinished);
+            assert!(desktop_dir().join("Partial").is_dir());
+            assert!(desktop_dir().join("Taken").is_dir());
+            let warnings = olo_kit::ask_windows_with(GUARD, |cx, found| {
+                if cx.update_main_view(|_: &mut olo_kit::widgets::Alert, _| ()).is_some() {
+                    let _ = found.send(());
+                    cx.request_close();
+                }
+            });
+            assert_eq!(warnings.len(), 1);
+        });
+    }
+
+    #[test]
+    fn a_refused_desktop_name_waits_for_a_change_or_return() {
+        desktop_test("a_refused_desktop_name_waits_for_a_change_or_return", &["Draft", "Taken"], |window, heard| {
+            let held = crate::hosted_tests::hold_disk();
+            let submit = || {
+                on_desktop(window, |d, cx| {
+                    d.edit_name(&desktop_dir().join("Draft"), cx);
+                    d.editing.as_ref().unwrap().field.update(cx, |f, cx| f.set_text("Taken", cx));
+                    d.end_rename(true, cx);
+                });
+            };
+            let refused = || {
+                held.recv_timeout(GUARD).expect("the rename started").send(()).unwrap();
+                let Request::Refused(path, typed, edit) = heard.recv_timeout(GUARD).unwrap() else { panic!("expected a name collision") };
+                on_desktop(window, move |d, cx| d.message(DesktopMsg::EditNameAgain(path, typed, edit), cx));
+            };
+            submit();
+            refused();
+            on_desktop(window, |d, cx| {
+                assert_eq!(d.editing.as_ref().unwrap().text(cx), "Taken");
+                click(d, cx, point(px(640.), px(400.)), 1);
+                assert!(d.editing.is_none() && d.selected.is_empty());
+                // A second request would be held on the worker.
+                assert!(!crate::HostedFolders::busy());
+            });
+            submit();
+            refused();
+            on_desktop(window, |d, cx| d.editing.as_ref().unwrap().field.update(cx, |_, cx| cx.emit(TextFieldEvent::Entered)));
+            refused();
+            olo_kit::proxy().send(window.clone());
+            on_desktop(window, |d, cx| {
+                d.editing.as_ref().unwrap().field.update(cx, |f, cx| f.set_text("Final", cx));
+                click(d, cx, point(px(640.), px(400.)), 1);
+            });
+            held.recv_timeout(GUARD).expect("the corrected name reached the disk").send(()).unwrap();
+            assert_eq!(heard.recv_timeout(GUARD).unwrap(), Request::JobFinished);
+            assert!(desktop_dir().join("Final").is_dir());
+            assert!(desktop_dir().join("Taken").is_dir());
+        });
+    }
+
+    #[test]
+    fn a_refused_desktop_name_returns_only_to_the_same_selected_item() {
+        desktop_test("a_refused_desktop_name_returns_only_to_the_same_selected_item", &["Draft", "Taken"], |window, heard| {
+            for case in 0..4 {
+                on_desktop(window, |d, cx| {
+                    d.edit_name(&desktop_dir().join("Draft"), cx);
+                    d.editing.as_ref().unwrap().field.update(cx, |field, cx| field.set_text("Taken", cx));
+                    d.end_rename(true, cx);
+                });
+                let Request::Refused(path, typed, edit) = heard.recv_timeout(GUARD).unwrap() else { panic!("expected a refused rename") };
+                on_desktop(window, move |d, cx| {
+                    let other = desktop_dir().join("Taken");
+                    match case {
+                        0 => {}
+                        1 => {
+                            d.select_paths(std::slice::from_ref(&other));
+                            d.select_paths(std::slice::from_ref(&path));
+                        }
+                        2 => d.edit_name(&other, cx),
+                        _ => {
+                            fs::rename_new(&path, &desktop_dir().join("Previous")).unwrap();
+                            std::fs::create_dir(&path).unwrap();
+                            d.reload();
+                        }
+                    }
+                    d.message(DesktopMsg::EditNameAgain(path.clone(), typed, edit), cx);
+                    match case {
+                        0 => {
+                            let field = d.editing.as_ref().unwrap();
+                            assert_eq!(field.path, path);
+                            assert_eq!(field.text(cx), "Taken");
+                        }
+                        2 => assert_eq!(d.editing.as_ref().unwrap().path, other),
+                        _ => assert!(d.editing.is_none()),
+                    }
+                    d.end_rename(false, cx);
+                });
+            }
         });
     }
 

@@ -869,6 +869,7 @@ pub struct Rename {
     pub field: Child<TextField>,
     /// An unchanged single-line field must preserve the file's line breaks.
     original: Option<String>,
+    refused: Option<String>,
     link: bool,
     launcher_generation: Option<u64>,
 }
@@ -897,7 +898,22 @@ impl Rename {
             f.set_selection(0..stem, cx);
         });
         field.focus(cx);
-        Rename { path, field, original, link, launcher_generation }
+        Rename { path, field, original, refused: None, link, launcher_generation }
+    }
+
+    /// Leave the rejected name selected so a keystroke can replace it.
+    pub fn retry(&mut self, typed: String, cx: &mut WindowCx) {
+        self.field.update(cx, |field, cx| {
+            field.set_text(typed.as_str(), cx);
+            field.set_selection(0..typed.len(), cx);
+        });
+        self.refused = Some(typed);
+    }
+
+    /// Leaving the field should not repeat the same failed request.
+    /// Return can still retry it after the destination changes.
+    pub fn retry_unchanged(&self, cx: &WindowCx) -> bool {
+        self.refused.as_deref().is_some_and(|name| self.field.read(cx).text() == name)
     }
 
     /// Changing OTalk can switch Edit Name between the file and the app.

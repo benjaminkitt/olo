@@ -36,6 +36,10 @@ impl Holder for Tracker {
         crate::to_hub(ToHub::Asked(ask));
     }
 
+    fn rename_local(&self, win: u64, path: PathBuf, name: String, attempt: u64) {
+        crate::to_hub(ToHub::LocalRename { win, path, name, attempt });
+    }
+
     fn saved(&self, folder: SavedFolder) -> Option<String> {
         serde_json::to_string(&SavedWindow::Folder(folder)).ok()
     }
