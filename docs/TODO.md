@@ -26,47 +26,36 @@ release candidate's layouts before publication.
 
 ## Working on now
 
-- **Screenshot on two displays ([#354](https://github.com/benmyles/olo/issues/354)).**
-  The picker is visible again. Finish checking Return when the
-  other display gets the keyboard, moving a preset, rescaling
-  and unplugging a screen. Dragging from the very edge now starts
-  a selection. At 1.5× it can still lose the last column. A delayed
-  picture can appear on a replacement display with the same name.
-- **Try Voice Processing ([#353](https://github.com/benmyles/olo/issues/353)).**
-  Distinguish a silent take from a failed setting. Keep one input
-  per recording and check for a disconnect, a stalled stream or a
-  change in the selected microphone. Short tiles lose the warning
-  or the playback controls. Some results still appear in English.
-- **Token Manager in a short window.** Keep the port number beside
-  another warning. The full explanation needs to remain readable
-  without advertising a click. Restore the focused button on reload.
-- **Display settings after a reconnect.** An earlier preview can
-  reach the next display on the same port. Changing the refresh
-  rate can also undo a change of resolution. Check HDR and Revert.
-- **Phone after a reconnect.** A preview can outlive the message it
-  summarizes. Keep messages from different databases apart, handle
-  group details arriving separately and withdraw an old reply if
-  the sender or recipients change.
-- **Auto Approve in Rex and Terminal.** A blank numbered option in
-  the middle of a list can start the countdown too soon. Changing
-  the last wrapped line or moving to another answer and back can
-  still send Return.
-- **Kache builds.** Refresh can miss a build that finishes during a
-  read. Include incremental builds in the project list and totals.
-- **Sound after reconnecting.** Check the startup sound and AirPods
-  when the audio service or output changes. A delayed Stop can mute
-  a new microphone and a previous volume can replace a manual change.
-- **Input and startup.** Check the finger rest counted as a click
-  delay, two mice reporting out of order, unrelated old frame times,
-  a Remote Desktop cursor whose click point moved and a fingerprint
-  reader still starting during a remote login. Check for false alarm
-  messages when the desktop watchdog fails to start. An empty
-  `XDG_DATA_HOME` can change which graphics card Browser uses.
-- **Local model speed with Kept Core ([#351](https://github.com/benmyles/olo/issues/351)).**
-  Ollama can start ten workers when only nine processors are
-  available. The report says seven worked well on that laptop.
-  The number of available fast cores varies by machine and
-  by service.
+- **Ethernet routes and dock changes.** Count a lost default route
+  against the adapter that lost it. Check the active profile and
+  routes before repairing a link, including after the dock changes.
+  Verify that changing DNS, the gateway or the MTU keeps the other
+  addresses and labels in a NetworkManager profile.
+- **Tracker renames on mounted drives ([#350](https://github.com/benmyles/olo/issues/350)).**
+  Offer a warning when a drive cannot protect the destination.
+  Recheck the original file and folder, the computer and the kind
+  of edit before moving anything. Ask again on each Undo or Redo if
+  Tracker cannot identify the original. On a private rclone mount,
+  the same file briefly reported a different inode after a rename.
+  Undo refused to move it even though the backing file was unchanged.
+- **Window placement after Scrolling.** A column that was off the
+  screen can reopen one pixel wide in Standard mode. An app that
+  asks for full screen before its first frame can inherit its old
+  size on a different display.
+- **Desktop names.** A long name in Edit Name covers part of the
+  next icon’s label. It does this again after canceling a rename
+  warning.
+- **Swipe readers in Touch ID.** The panel shows “0 of 0” before
+  the reader is ready. It asks for taps on a swipe reader. The
+  German sentence also capitalizes the adjective in the finger name.
+- **Apps Allowed in Passwords.** The window title stays in the old
+  language after a language change.
+- **Typed passwords in Databases.** Changing the account or server
+  leaves the previous password in the form.
+- **The OTalk command in the User’s Guide.** At phone width the
+  last argument falls outside the page.
+- **Building Browser from a fresh Chromium archive.** The build
+  stops before compiling when the archive has a blank Clang revision.
 
 - **Draft for the next release notes.** If you use Olo’s BBRv3
   module, open Olo Doctor and choose “Update It” under “Update the
@@ -19475,6 +19464,9 @@ spaces when another filter changes. Four tests, each failing on main
   - [x] During a private Remote Desktop test, Lock required a
     password while the device was connected. After disconnect,
     Lock asked the simulated fingerprint reader to listen again.
+    A second remote connection while the first reader was stopping
+    exposed an extra enrollment query. The canceled listener now
+    skips that query (`2bb2a6730`).
   - [ ] Confirm that a physical reader completes a local scan
     after a remote session ends.
 - **BBRv3 and release VM checks.** Check the `in_ack_event`
@@ -20182,6 +20174,8 @@ spaces when another filter changes. Four tests, each failing on main
   speaker can leave the marker and silence the login sound.
   Without a boot marker, check the session marker and whether
   Notifications found a sound server and an unmuted output at login.
+  A private server that started during the first attempt reproduced
+  a separate login failure, fixed in `4bf5a41ef`.
 - **Two asks from another project's lead using Agent Screens**: a fill's
   refusal should say when Agent Screens still runs an older version than
   the daemon; and a Vault item should be able to hold a one-time code's
@@ -21818,20 +21812,6 @@ spaces when another filter changes. Four tests, each failing on main
     the selected background. The reviewed red measured 3.40:1 in light
     mode and 3.29:1 in dark mode.
   - *Left out of what landed, by the lead's look:* Underline's new slate mark beside Bold, Italic and Strikeout in the older embossed style (the four redrawn as one family, or none).
-- **When to start an approval countdown in Rex and Terminal.**
-  Both wait for the text of an incomplete numbered choice. The
-  November 29 reviewers cited the Claude Code captures under
-  `/var/tmp/olo-hs/wave2-patches/box-identity/`.
-  - Start when Yes and No are complete. A footer is optional. Wait
-    for an unfinished numbered choice to finish drawing. Leave the
-    question to the person if the selection or the answer list
-    changes, or if the pane accepts input from a person. Connecting
-    or reading leaves the timer alone. A change to a wrapped last
-    answer also stops the countdown (`2d92dffbd`).
-  - Should an edit showing only a filename or a trust prompt
-    with no folder path count down? Both do today.
-  - The agents service also needs the input signal described in
-    “Auto Approve and input from another Rex client” below.
 - **README and website figures still to review.** The November 29
   review kept five figures and set 28 aside for staging, framing or
   sample data changes. Check the sample people and computer names
@@ -21869,15 +21849,18 @@ spaces when another filter changes. Four tests, each failing on main
     already deducted the credit (`a89dcc9bc`).
     Check whether a provider can confirm nine distinct scopes
     on one account while an older reply is still in flight
-    (Astra R3 1 and 10). The test with nine grants rearranges
-    four limits and exercises one scope.
+    (Astra R3 1 and 10). The private regression uses nine
+    different scopes from four limits. It also verifies that
+    a late reset cannot move the cutoff backward.
   - **Activity at handover.** A request recorded since the last
     minute save could disappear from Activity when the next copy
     took over. The worker now finishes earlier writes and saves
     through the final snapshot. Tests for `02de40be9` count each
     request once across a handover or a failed start. With
     `8d4e5dbf7`, the first direct-use notice for the day also
-    reaches the next copy before it opens the vault.
+    reaches the next copy before it opens the vault. Stopping
+    that copy before the next minute now preserves the counts
+    delivered through the pipe (`9c3ad54db`).
   - **Delivery limits.** A slow reader can receive the rest of a
     partial record and the following records in order. After the
     final save, a full 512 KiB queue on Linux, a broken pipe or
@@ -22019,7 +22002,9 @@ spaces when another filter changes. Four tests, each failing on main
     can still leave a tab unclaimed. Ask Rex for a way to look up
     the result by the original creation key. The two attempts
     have separate request IDs. A matching title cannot identify
-    that start.
+    that start. Private checks on Rex 1.1.0-preview.4 and snapshots
+    3927 and 3930 found no creation key in the events or the tab
+    list after the original command disconnected.
   - **Approval arrows.** A visible reversal stops approval. Decide
     whether to wait for each move to appear when a program redraws
     only once for several arrows. That program can hide a backward
@@ -22057,10 +22042,11 @@ spaces when another filter changes. Four tests, each failing on main
 - **Auto Approve and input from another Rex client.** Two authorized
   Olo desktops can stop the same question. The agents service also
   knows when its own input was accepted (`0523f0e38`, `4333c32f7`).
-  In a private Rex 1.0.1 check on API 31, another client checking the
-  size looked the same to an observer as sending an Up key the program
-  did not echo. API 35 groups keys but gives no notice to an observer.
-  The same gap remains in the documented APIs through 75.
+  In four private Rex sessions a connection, a size check and one
+  accepted key with echo off produced the same four global events
+  and two session events. A recorder in the test pane confirmed the
+  key arrived. This held on 1.0.1, 1.1.0-preview.4 and both snapshots
+  3927 and 3930 (API 31, 69 and 75).
   Rex needs to report accepted input per pane without its contents
   and reject an automatic Return if input arrived after the last
   check. Connecting or reading must leave the timer alone.
@@ -23201,12 +23187,14 @@ spaces when another filter changes. Four tests, each failing on main
     With a stand-in for an older host, a failed start restored
     the old service file and program link. A retry installed the
     current version.
-  - **Upstream Rex client selection.** Rex 1.0.1 (API 31) listed
-    one connected app and two lost apps in a private session.
-    `rex do` counted all three and reported an ambiguous target.
-    Recheck when Rex changes its default selection. An explicit
-    `-C` with the connected client's ID worked. Olo's bridge
-    selected that client on its own.
+  - **Upstream Rex client selection.** In a private session one
+    app was connected and two had lost their connections. During
+    the reconnect interval, `rex do` counted all three and reported
+    an ambiguous target even with a session ID. This happened in
+    1.0.1, 1.1.0-preview.4 and both 1.1.0 snapshots 3927 and 3930
+    (API 31, 69 and 75). Both `-C` and `REX_CLIENT` selected the
+    connected app by ID. Olo's bridge selected it on its own.
+    Recheck when Rex changes its default selection.
 - **Every agent feature, with Antigravity's TUI too** (Ben,
   2026-11-23: "make sure that keep it going and auto approve and any
   and all other agent features for both terminal and olo rex work
@@ -31871,6 +31859,80 @@ people.
 
 ## Done (most recently finished first)
 
+- ~~**Fingerprint prompts (`55f4ebb91`).**~~ Cancel releases a
+  scan that was still starting. Lock clears a retry message when the
+  reader stops. Lock, Passwords and Touch ID show the instructions
+  in the selected language.
+- ~~**Kache's store warning (`493966a50`).**~~ The widget and
+  Store card now count the same bytes against the limit. Kache
+  follows new build records when you move the store.
+- ~~**Voice and Token Manager in narrow windows (`63acdf5d6`,
+  `fccea30ef`).**~~ Voice makes room for the final heading in
+  French and keeps the recording result in view. Token Manager
+  shortens its warning heading when another warning shares the row.
+  Point at the heading to read it in full.
+- ~~**Uploads to a full host disk (#357, contributed in PR #358,
+  `7c0a3fd37`).**~~ Armada reads the host's message even if the
+  command stopped before accepting the whole upload. Without an exit
+  status the write still fails. Providers keeps the reason for an
+  installation failure in view alongside the retry action, including
+  in narrow windows (`0b233083f`).
+- ~~**Screenshot at the edges of a display (#354, `b55727453`).**~~
+  The selection covers the last physical pixel at fractional scales.
+  Dragging a preset moves it. Return takes the selected frame even
+  if the keyboard is on another display. A change of scale preserves
+  the crop. Removing the selected display cancels the picture.
+  A late picture cannot cover another display with the same name.
+- ~~**Try Voice Processing (#353, `0859d1f1f`).**~~ A silent take,
+  lost microphone, stalled stream and failed setting each have their
+  own explanation. Playback uses only the available recordings. A
+  microphone change leaves the comparison available without applying
+  it to another input. Short tiles keep the warning and controls.
+- ~~**Display previews and saved settings (`654da18b8`).**~~ A
+  queued edit follows the same connection to the same monitor.
+  A refresh rate change cannot undo another resolution. The last
+  confirmed mode and HDR choice survive a reload during a preview.
+  Keep and Revert respect a newer choice, including an identical
+  setting selected again.
+- ~~**Phone after a reconnect (`113c8f25d`).**~~ The full message
+  replaces its preview. Reused IDs from another database stay
+  separate. Conflicting group details cancel stale replies and
+  cannot turn a later private message into a group.
+- ~~**Auto Approve in Rex and Terminal (`0b97109eb`).**~~ Yes and No
+  can start the timer without a footer. A numbered choice still
+  missing its text keeps the timer off. Changing a wrapped answer
+  or moving to an extra trust choice and back stops the countdown.
+  Reading the pane or connecting leaves it alone.
+- ~~**Token Manager warnings and Activity (`3f26e3f29`,
+  `9c3ad54db`).**~~ Compact warnings keep the port number and
+  the full explanation stays available on hover. Reload restores
+  keyboard focus on the same tab. Stopping the service writes the
+  last minute's changes, including a request from the previous copy.
+- ~~**Kache build counts (`8848e1981`).**~~ If a build finishes
+  while Kache reads its log, Kache refreshes again. Project rankings
+  and the daily totals from `--print` include incremental builds.
+- ~~**AirPods after reconnecting (`44c8a95b5`).**~~ Delayed
+  callbacks leave the new microphone alone. Changes to the default
+  device, volume or Conversation Awareness take precedence over an
+  earlier automatic adjustment.
+- ~~**The sound server starts after login (`4bf5a41ef`).**~~
+  Notifications can wait for its first connection and speaker in
+  one startup attempt. The chime checks the current output and
+  restores its level only if the same server and speaker still
+  have the temporary volume.
+- ~~**Input timing and cursor position (`ea04043de`,
+  `b0a54860d`).**~~ Reports arriving out of order start a new
+  motion path. The click timer excludes finger rest and no longer
+  blames a frame that ended before the click. Remote Desktop sends
+  a changed click point even when the picture stays the same.
+- ~~**The fingerprint reader on a second remote connection
+  (`2bb2a6730`).**~~ A listener canceled while an earlier scan
+  stops leaves the reader free for the next local scan.
+- ~~**Startup checks (`d41657a0e`, `316adfd9f`).**~~ A
+  missing watchdog no longer signals a desktop stall. With an empty
+  `XDG_DATA_HOME`, Browser checks its normal data folder for a
+  graphics driver choice (#241).
+
 - ~~**Screenshot and full-screen windows (#354, contributed in pull
   request #355, `1880b6df9`).**~~ The picker now receives drags over a
   full-screen window. The palette and emoji picker also appear there.
@@ -31913,7 +31975,9 @@ people.
   Preferences leave changes made by hand alone. If an older Olo
   file lists different processors, a separate Update button
   lets you replace it. Undo waits until Doctor can verify the file
-  again and skips unrelated settings.
+  again and skips unrelated settings. Olo leaves thread counts to
+  Ollama and llama.cpp. The slowdown in [#351](https://github.com/benmyles/olo/issues/351)
+  is still unexplained.
 
 - ~~**Viewer’s window size (`5ab095e98`).**~~ Leaving PDF
   Presentation restores the original dimensions, even after a
